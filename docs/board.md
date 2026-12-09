@@ -675,7 +675,8 @@ page's address (`index.html?dock=closed`), the page opens with the dock closed; 
 page reads this part only when it opens, and does not change it in the address. The dock holds the Needs you
 panel, with the same rows and buttons. Its sections are **Issues from others**, **Active Asks**, **Open Decisions**,
 **Approve visible change**, **Approve before build**, **Blocked cards**, **Pipeline changes held for you** and
-**System & Queue Alerts**, each with its count. Each section has a border around its head and its groups.
+**System & Queue Alerts**, each with its count. When the Board cannot read Needs you, it keeps the last rows and each
+count shows a dash. Each section has a border around its head and its groups.
 **System & Queue Alerts** holds each other kind, each under its own title. Its head shows the count, the project that **Show** filters to, **Expand** and **Close**. **Expand** makes the dock
 wider, and **Compact** makes it narrow again. **Close**, the **Needs you** button of the strip, the
 **Needs you** tile and `n` hide the dock and show it again. Under the head, the filters **All**, **Asks &

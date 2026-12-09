@@ -624,7 +624,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, patched, placeTip, attention, countSaid, repoNames, machinePart, partData, holdsOne,
+    return { params, setParams, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, patched, placeTip, attention, countSaid, repoNames, machinePart, partData, holdsOne,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
       setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, askProject, waiting, keepAsked, lacks, feedAsk, refollow,

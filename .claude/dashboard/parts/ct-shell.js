@@ -23,18 +23,23 @@
   const narrow = (px) => typeof window.matchMedia === 'function' && window.matchMedia(`(max-width: ${px}px)`).matches;  // a tablet (1100) or a phone (700): ct-shell.css
   // The panels of tab in the grid: Needs you is in the Action Dock (CT.DOCKED), in no view and out of the layout.
   const idsOn = (tab) => app.idsOf(tab).filter((id) => id !== CT.DOCKED);
-  // Part id's data for the project in view (the one steered, or the one the page is filtered to), or null.
-  const read = (id) => { const d = app.partData(id); return d ? app.project(d) : null; };
+  // Part id's data for the project in view (the one steered, or the one the page is filtered to), or null; null too
+  // while the part lacks that project (app.lacks: its GET part not answered), as the project's panels wait then.
+  const read = (id) => { const d = app.lacks(id) ? null : app.partData(id); return d ? app.project(d) : null; };
   // ---- the address and the panels in view ----
   function fromAddress() {
     let hash = '', q = new URLSearchParams();
     try { hash = decodeURIComponent(window.location.hash.slice(1)); q = new URL(window.location.href).searchParams; } catch { /* a page opened from a file */ }
     return route(app.tab, app.param('view'), hash, { notesOf: q.has('notesOf'), notes: q.has('notes'), declined: q.has('declined') });
   }
-  // The address of the view in view, as a new place in Back (push) or in place of the one there.
-  function write(push) {
+  // The address of the view in view, as a new place in Back (push) or in place of the one there. set: a jump's
+  // one-time ask (app.js's params), put in that address alone.
+  function write(push, set) {
     let to;
-    try { to = addressOf(window.location.href, cur.dest, cur.sub); } catch { return; }
+    try {
+      to = addressOf(window.location.href, cur.dest, cur.sub);
+      if (set) { const u = new URL(to); app.setParams(u, set); to = u.toString(); }
+    } catch { return; }
     if (to === window.location.href) return;
     try { window.history[push ? 'pushState' : 'replaceState']({ tab: destOf(cur.dest)[2], view: cur.sub }, '', to); } catch { /* the view then lasts for this visit */ }
   }
@@ -58,13 +63,23 @@
   }
   // The Tests panel draws the parts of the Tests view in view (CT.testsParts; parts/tests-rows.js reads the view from
   // the page's root): it is drawn again when they change. A view that does not show the panel (Diff Scan) is kept
-  // too, as a snapshot there draws every part: the return to a Tests view draws the panel again.
-  let testsWas = null;
+  // too, as a snapshot there draws every part: the return to a Tests view draws the panel again when the body shows
+  // other parts. testsWas: the parts of the view in view at the last call; testsBody: the parts the body showed then;
+  // testsPart: the part it was drawn from then (p.part, set by each draw of its body: app-feed.js drawBody).
+  let testsWas = null, testsBody = null, testsPart;
   function testsView() {
     const now = CT.testsParts(cur.dest, cur.sub), p = app.panels.get('tests'), was = testsWas;
     testsWas = now;
-    if (!now || now === was) return;
-    if (p && p.ctx) p.ctx.redraw();
+    if (!p || !p.ctx) return;
+    // A draw since the last call drew the body under the view then (was); with none, the body is the one it was.
+    const body = p.part !== testsPart ? was : testsBody;
+    testsBody = body; testsPart = p.part;
+    if (!now || now === body) return;
+    // A body kept through a failed read (its note: app-feed.js keptThrough) shows another view's parts: drawn as the
+    // error it is, not kept again under this view.
+    if (p.note) p.state = 'error';
+    p.ctx.redraw();
+    testsBody = now; testsPart = p.part;
   }
   // The Health panel shows the tab of the view in view (CT.healthTab; parts/health-tuning.js reads the view from the
   // page's root): it is drawn again when that tab changes, so Performance's live reads stop when its view is left.
@@ -90,7 +105,7 @@
   // its tick asked for a draw that its collapse put off (dirty).
   function tickHealth() {
     const p = app.panels.get('health');
-    if (!p || document.hidden || p.state !== 'ready' || typeof p.mod.tick !== 'function') return;  // hidden: app.js's tick draws nothing
+    if (!p || p.state !== 'ready' || typeof p.mod.tick !== 'function') return;
     if (app.tabOf('health') !== app.tab) {
       try { p.mod.tick(p.body, p.ctx); } catch { /* the next part that differs draws the panel whole */ }
     }
@@ -120,21 +135,14 @@
     return v;
   }
   function sync() { cur = fromAddress(); write(false); apply(); draw(); }
-  // The jump's set (app.js's params: in place of the entry in view) after write(true), from address left (entry state).
-  // When write pushed nothing and set changed the address, left is put back and the new address pushed after it.
-  function setPushed(left, state, set) {
-    const pushed = window.location.href !== left, H = window.history;
-    base.params(set);
-    const to = window.location.href;
-    if (!pushed && to !== left) try { const now = H.state; H.replaceState(state, '', left); H.pushState(now, '', to); } catch { /* a file */ }
-  }
   // A jump to panel id: the address of its destination's view is written first (a new place in Back), so the tab's
   // panels and Rules' own views are drawn for it; then app.js scrolls to it and gives it the focus (run()). set: the
-  // jump's one-time ask for the new address (goTo's: ?view= picks the view it lands on, ?rule=), never put in the
-  // address it left, so Back returns to that view (setPushed, also when the address names the view); run(set) when no view shows the panel.
+  // jump's one-time ask for the new address (goTo's: ?view= picks the view it lands on, ?rule=), put in that address
+  // alone as it is pushed (write), never in the address it left, so Back returns to that view (also when the address
+  // names the view); run(set) when no view shows the panel.
   function jump(id, run, set) {
     const tab = app.tabOf(id), at = landing(id, tab, idsOn(tab), set && set.view), was = app.tab;
-    if (at) { cur = at; const left = window.location.href, state = window.history.state; write(true); if (set) setPushed(left, state, set); apply(); viewChanged(was === tab ? was : null); }
+    if (at) { cur = at; write(true, set); apply(); viewChanged(was === tab ? was : null); }
     jumping = true;
     try { run(at ? undefined : set); } finally { jumping = false; }
     if (!at) sync(); else draw();
@@ -178,7 +186,7 @@
       drawTabs() { base.drawTabs(); if (started) { keepHealth(); base.drawHead(); draw(); } },
       // The badges too: a panel's tick can draw it again (Health's Data row turns failing as it ages: tickHealth). A
       // page in a background tab draws nothing, as app.js's tick: the next tick once it is shown draws them.
-      tick() { base.tick(); if (started && !document.hidden) { tickHealth(); drawNav(); drawSub(); drawAlerts(); menuRestart(); if (TOP.place(app)) tileLinks(); } },
+      tick() { base.tick(); if (started && !document.hidden) { tickHealth(); drawNav(); drawSub(); drawAlerts(); if (TOP.place(app)) tileLinks(); } },
     };
   }
   // A tile of the KPI ribbon (its own click, in app-feed.js, opens its panel): the address of the panel's view is
@@ -479,9 +487,11 @@
     if (!day) { el.append(h('p', 'ct-muted', 'Off: no project waits for an all-projects limit.')); return el; }
     const c = tileRead('today') || { value: null }, pct = num(c.value) ? Math.round((c.value / day) * 100) : null;
     const spent = num(c.value) ? `Today ${(c.fmt || app.money)(c.value)} of ${app.money(day)} (${pct}%).` : `Today's spend is not priced, of ${app.money(day)}.`;
-    el.append(meter(pct, 90, held ? 'warn' : 'ok', `${num(pct) ? `${pct}%` : 'not read'} of the all-projects daily limit; the pause comes at 90%`));
+    // The pause mark is All projects' own (panels/machine.js PAUSE_AT); none when that panel file is not loaded.
+    const R = window.DASH_MACHINE_RULES, at = R && num(R.PAUSE_AT) ? R.PAUSE_AT : null, mark = at === null ? null : Math.round(at * 100);
+    el.append(meter(pct, mark, held ? 'warn' : 'ok', `${num(pct) ? `${pct}%` : 'not read'} of the all-projects daily limit${at === null ? '' : `; the pause comes at ${mark}%`}`));
     // While the limit holds the picks, the machine head above says why, with its spend rule.
-    if (!held) el.append(h('p', 'ct-mono ct-muted', `${spent} Pause comes at ${app.money(day * 0.9)}.`));
+    if (!held) el.append(h('p', 'ct-mono ct-muted', at === null ? spent : `${spent} Pause comes at ${app.money(day * at)}.`));
     return el;
   }
   // The weekly limit of the account the cards run on, against the weekly-limit guard of that reading's own project
@@ -505,7 +515,7 @@
   // One project's quick pause: Pause after current, or Resume, as its own record says (mode; else its state).
   function projectRow(p, note) {
     const row = h('div', 'ct-between pulse-project'), left = h('div', 'ct-row'), right = h('div', 'ct-row'), state = String(p.state || 'not read');
-    const act = p.mode ? (p.mode === 'run' ? 'pause' : 'resume') : (state === 'running' ? 'pause' : 'resume');
+    const act = CT.projectAct(p);
     left.append(app.tag(p.repo), app.chip(state, state === 'running' ? 'ok' : state.startsWith('paused') ? 'warn' : 'bad'));
     const b = h('button', 'btn btn-quiet', act === 'pause' ? 'Pause' : 'Resume');
     b.type = 'button'; b.dataset.act = `project-${act}`; b.dataset.project = p.repo;
@@ -551,11 +561,15 @@
     menuRestart();
   }
   // Menu's Restart feed shows while the feed has a fault (#restart shows, app-feed.js status()), set in place as Menu is
-  // drawn and at each 1 s tick, as the alert strip is: an open Menu follows a fault that starts or clears, and keeps
-  // its focus and Restart's first click.
+  // drawn and each time #restart shows or hides (watchRestart): an open Menu follows a fault that starts or clears at
+  // once, and keeps its focus and Restart's first click.
   function menuRestart() {
     const r = byId('menu-pop').querySelector('[data-act="menu-restart"]');
-    if (r) r.hidden = byId('restart').hidden;
+    if (r) app.setHidden(r, byId('restart').hidden);
+  }
+  function watchRestart() {
+    const rs = byId('restart');
+    if (rs && typeof window.MutationObserver === 'function') new window.MutationObserver(menuRestart).observe(rs, { attributes: true, attributeFilter: ['hidden'] });
   }
   // ---- the Needs you Action Dock (the mockup's: M7350-7425) ----
   // The dock holds the Needs you panel (CT.DOCKED) on every view, beside the panels of the view, under its own head:
@@ -620,7 +634,7 @@
   // when that filter is gone (its last item answered), on the filter shown now (All), and with no filter, on the panel.
   function drawFilters(el, c) {
     const box = el.querySelector('.dock-filters'), on = CT.DOCK_FILTERS.filter(([k]) => c && c.all > 0 && (k === 'all' || c[k] > 0));
-    box.hidden = !on.length;
+    app.setHidden(box, !on.length);
     if (!keyed(box, [on, c, dock.filter])) return;
     const was = box.contains(document.activeElement) ? document.activeElement.dataset.dockFilter : null;
     box.replaceChildren(...on.map(([k, label]) => {
@@ -645,7 +659,7 @@
       const head = heads.get(s.key) || h('h3', 'dock-sec'), gs = s.groups.map((k) => groups.find((g) => g.dataset.group === k));
       heads.delete(s.key);
       app.setData(head, 'dockSec', s.key);
-      if (keyed(head, [s.title, s.n, s.tone])) head.replaceChildren(h('span', null, s.title), app.chip(String(s.n), s.tone));
+      if (keyed(head, [s.title, s.n, s.tone])) head.replaceChildren(h('span', null, s.title), app.chip(fig(s.n), s.n === null ? 'quiet' : s.tone));
       app.setHidden(head, gs.every((g) => g.hidden));
       app.setAttr(head, 'data-dock-off', CT.dockShows(dock.filter, s.key) ? null : '');
       const end = gs.filter((g) => !g.hidden).pop();
@@ -664,7 +678,7 @@
   function drawDock() {
     const el = byId('action-dock'), p = docked();
     if (!p || !el.contains(p.el)) return;
-    el.hidden = !dock.open;
+    app.setHidden(el, !dock.open);
     el.classList.toggle('expanded', dock.wide);
     app.setAttr(byId('pill-needs'), 'aria-expanded', String(dock.open));
     // app.js draws the panels of the tab in view alone: on another tab the dock draws its panel from the part held, after
@@ -794,6 +808,7 @@
     OV.start({ app, go });
     window.CT_ACCOUNT.start(app, OV);
     wire();
+    watchRestart();
     started = true;
     draw();
   }

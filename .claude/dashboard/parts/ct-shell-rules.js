@@ -187,6 +187,9 @@
     const p = Array.isArray(projects) ? projects.find((x) => obj(x) && typeof x.repo === 'string' && x.repo === lim.repo) : null;
     return { pct: Math.round(lim.pct), guard: p && num(p.guard) ? p.guard : null, repo: typeof lim.repo === 'string' ? lim.repo : null };
   }
+  // Machine Pulse's quick action of one project (the machine part's project): 'pause' or 'resume', as its own record
+  // says (mode: run is Pause), else as its state says (running is Pause).
+  const projectAct = (p) => (obj(p) && p.mode ? (p.mode === 'run' ? 'pause' : 'resume') : (obj(p) && p.state === 'running' ? 'pause' : 'resume'));
   // The project the steering bar steers, of repos (the host's projects): the address's ?repo= (want) when it is one,
   // else the one the panels' part holds (held: the project the server steers for none), else the first.
   function steered(want, repos, held) {
@@ -265,11 +268,12 @@
   // The sections of the panel's groups (their keys, in the panel's order) with each one's count (counts: {group: n},
   // panels/needs.js counts(); a count that is not a whole number above 0 counts nothing): [{key, title, tone, n,
   // groups}], in the mockup's order, each with its groups in the panel's order; a section with no group is left out.
+  // counts not read (null: the part failed, and the panel keeps its last rows): each n is null, never 0.
   function dockSections(groups, counts) {
-    const c = obj(counts) || {}, gs = Array.isArray(groups) ? groups.filter((g) => typeof g === 'string' && g) : [];
+    const c = obj(counts), gs = Array.isArray(groups) ? groups.filter((g) => typeof g === 'string' && g) : [];
     return DOCK_SECTIONS.map(([key, title, tone]) => {
       const own = gs.filter((g) => dockSectionOf(g) === key);
-      return { key, title, tone, n: own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0), groups: own };
+      return { key, title, tone, n: c ? own.reduce((s, g) => s + (Number.isInteger(c[g]) && c[g] > 0 ? c[g] : 0), 0) : null, groups: own };
     }).filter((s) => s.groups.length);
   }
   // The destinations that fold the Action Dock away on entry (Plan: its stepper takes the page's width).
@@ -497,7 +501,7 @@
     if (![nav && nav.left, nav && nav.width, btn && btn.left, btn && btn.width, left].every(num)) return left;
     return Math.max(0, Math.round(left + btn.left + btn.width / 2 - (nav.left + nav.width / 2)));
   }
-  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, steered,
+  window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, planReviewBody, planRevOf, planArmedLive, planResumable, planTalk, planChat,
     planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };

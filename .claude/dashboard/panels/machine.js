@@ -23,6 +23,9 @@
   const WORDS = new Map([['control record unreadable', 'Settings not read'], [LIMIT, 'Paused by the all-projects daily limit']]);
   const cap1 = (s) => WORDS.get(s) || s.charAt(0).toUpperCase() + s.slice(1);
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  // The share of the all-projects daily limit where no project starts a new card (machinedaywhy(),
+  // conveyor/lib/records.sh): All projects' bar and Machine Pulse (parts/ct-shell.js) put their mark there.
+  const PAUSE_AT = 0.9;
   // A control of one project, found again after a draw by its data-project (a " or \ in the name escaped).
   const ofProject = (repo) => `[data-project="${String(repo).replace(/["\\]/g, '\\$&')}"]`;
   // The projects whose Foreman has the all-projects limit's chip: its own snapshot says that pause, or the machine
@@ -37,7 +40,7 @@
   // figure (an older snapshot), the snapshot's state.
   const meterOver = (state, sent, exact, set) => state === LIMIT
     && (!sent || !num(exact) || !num(set) || exact >= set * PAUSE_AT);
-  window.DASH_MACHINE_RULES = { limitedRepos, meterOver };
+  window.DASH_MACHINE_RULES = { limitedRepos, meterOver, PAUSE_AT };
 
   // Its rules as the Board's facts (ctx.text): the priorities it builds and the labels it never builds as measures,
   // follow-ups on or off as a chip.
@@ -185,7 +188,6 @@
   // each project's own limit; and where the limit is kept. AP.draft: the choice not saved yet, kept over each draw;
   // AP.sent: the limit saved, shown until a part reads another limit than the one it was saved over (was); AP.read:
   // the limit the last part read (0 for off); AP.out: a Save sent and not answered yet, which keeps Save and Enter off.
-  const PAUSE_AT = 0.9;
   const AP = { draft: null, sent: null, note: '', read: 0, out: false };
   const projectsOf = (d) => (Array.isArray(d.projects) ? d.projects.filter((p) => p && typeof p === 'object') : []);
   const usdOf = (dr) => (dr.on ? window.DASH_APP.usd.whole(dr.value) : 'off');  // the Rules part's check (parts/rules-moves.js)

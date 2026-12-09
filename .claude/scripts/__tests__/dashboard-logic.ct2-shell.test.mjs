@@ -35,6 +35,24 @@ test('dockMove: entry to Plan folds and keeps the state, a move in Plan keeps n\
   assert.deepEqual(plain(CT.dockMove({ open: false, kept: null, at: 'live' }, 'tests')), { open: false, kept: null, at: 'tests' });
 });
 
+// Bug it catches: Machine Pulse offering Resume for a project whose record says run, or Pause for a paused one, or
+// trusting a stale running state over the record's own mode.
+test('projectAct: the record\'s mode decides Pause or Resume, else its state', () => {
+  assert.equal(CT.projectAct({ mode: 'run', state: 'paused' }), 'pause');
+  assert.equal(CT.projectAct({ mode: 'pause', state: 'running' }), 'resume');
+  assert.equal(CT.projectAct({ state: 'running' }), 'pause');
+  assert.equal(CT.projectAct({ state: 'paused by guard' }), 'resume');
+  assert.equal(CT.projectAct({}), 'resume');
+});
+
+// Bug it catches: with the Needs you part not read (counts null) each section counted 0, which the dock drew over the
+// rows the panel kept from its last read.
+test('dockSections: counts not read give each section n null, never 0; read counts sum by section', () => {
+  assert.deepEqual(plain(CT.dockSections(['blocked', 'asks'], null)).map((s) => [s.key, s.n]), [['asks', null], ['blocked', null]]);
+  assert.deepEqual(plain(CT.dockSections(['blocked', 'asks', 'stuck'], { blocked: 2, asks: 0, stuck: 1 })).map((s) => [s.key, s.n]),
+    [['asks', 0], ['blocked', 2], ['alerts', 1]]);
+});
+
 // Bug it catches: the Board ignored what `plan list` reports saved (Decisions never done after a decision is stored),
 // or took a saved of another shape (a string "true", an extra key) as done.
 test('planSaved: the record\'s saved flags, only of the shape plansaved() gives', () => {
