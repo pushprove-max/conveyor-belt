@@ -82,33 +82,38 @@ Read the code a finding names, as it stands in this worktree (main), when you ne
 `F<n>: <wait | again | text | extra | docs>`'
 }
 
-# The id of the card that ended the batch card or docs sweep card known by <batched> (its issue number, or for a card
-# with no GitHub issue its Tests page id, healsbatch()), or nothing while its entries stay held. Of the card records and
-# the ended list (endedrecs(), lib/records.sh: an archived card's), the last end line (landed, pushed, closed or
-# blocked) of the newest card of the issue, or of the newest card whose picked line names the Tests page entry (entry,
-# pickplan.sh: the Tests page itself drops a landed card's entry, tcput()), else of the card the Tests page's entry of
-# that id names (TACARDS: a card picked before picked lines named their entry; bug: its entries stayed held for good),
-# ends them when it is pushed or work on main
+# Of the batch cards and docs sweep cards known by <batched>... (each its issue number, or for a card with no GitHub
+# issue its Tests page id, healsbatch()), each whose card ended them, as "<batched> TAB <card id>"; one held still
+# prints nothing. Of the card records and the ended list (endedrecs(), lib/records.sh: an archived card's), the last end
+# line (landed, pushed, closed or blocked) of the newest card of the issue, or of the newest card whose picked line names
+# the Tests page entry (entry, pickplan.sh: the Tests page itself drops a landed card's entry, tcput()), else of the
+# card the Tests page's entry of that id names (TACARDS: a card picked before picked lines named their entry; bug: its
+# entries stayed held for good), ends them when it is pushed or work on main
 # (TADONE, lib/paths.sh: landed, or closed for a reason that is no shut; shut() gives the entries back, healsfree(),
 # lib/followups.sh). A blocked card, an open one, one given back (`retry` moves its lines to the retried file) and one
-# not yet picked hold them still. Fails when the records cannot be read.
-healsbatchcard() { # <batched>
-  local l c n=null
-  if [[ $1 =~ ^[0-9]+$ ]]; then
-    n=$1; l=$(endedrecs && stdb ask issue cards "$1") || return 1
-  else
-    c=$({ endedrecs && stdb ask lines cards; } | jq -Rrn --arg b "$1" 'last(inputs | fromjson? | objects | select(.step == "picked" and .entry == $b) | .card | strings)') || return 1
-    [ -n "$c" ] || c=$(jq -r --arg b "$1" 'last(.cards | arrays | .[] | objects | select(.id == $b) | .card | strings) // empty' "$TACARDS" 2>/dev/null) || c=''
-    [ -n "$c" ] || return 0
-    l=$(cardall "$c") || return 1
-  fi
-  jq -rs --argjson n "$n" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'map(objects | select((.card | strings) and ($n == null or .issue == $n))) as $l
-    | ($l | map(select(.step | IN("landed", "pushed", "closed", "blocked"))) | last) as $e
-    | select($e != null and $e.card == ($l | last).card and ($e | .step == "pushed" or '"$TADONE"')) | $e.card' <<<"$l"
+# not yet picked hold them still. One read of the records and the ended list for all of them, keyed by issue, card and
+# entry in one jq pass (#3164: a read for each batch card took minutes of the turn's healsexpire step). Fails when the
+# records cannot be read.
+healsbatchcards() { # <batched>...
+  local r
+  [ $# != 0 ] || return 0
+  r=$(endedrecs && stdb ask lines cards) || return 1
+  jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" \
+    --slurpfile ta <(jq -c '[.cards | arrays | .[] | objects | select((.id | strings) and (.card | strings)) | {key: .id, value: .card}] | from_entries' "$TACARDS" 2>/dev/null || echo '{}') \
+    'def done: .step == "pushed" or '"$TADONE"';
+    reduce (inputs | fromjson? | objects | select(.card | strings)) as $l ({i: {}, e: {}, c: {}, p: {}};
+      (if $l.issue | type == "number" then ($l.issue | tostring) as $n | .i[$n] = $l.card
+        | if $l.step | IN("landed", "pushed", "closed", "blocked") then .e[$n] = $l else . end else . end)
+      | if $l.step | IN("landed", "pushed", "closed", "blocked") then .c[$l.card] = $l else . end
+      | if $l.step == "picked" and ($l.entry | type == "string") then .p[$l.entry] = $l.card else . end) as $x
+    | $ARGS.positional[] as $b
+    | if $b | test("^[0-9]+$") then ($b | tonumber | tostring) as $n | $x.e[$n] | select(. != null and .card == $x.i[$n])
+      else (($x.p[$b] | select(. != "")) // $ta[0][$b] // "") as $c | select($c != "") | $x.c[$c] | select(. != null) end
+    | select(done) | "\($b)\t\(.card)"' --args "$@" <<<"$r"
 }
 # At each turn (healsexpiry(), lib/heals.sh): the entries of <list> (the self-heals list or the docs list) that a batch
 # card or docs sweep card holds (batched) leave it for the dropped record, with dropped {time, why: fixed, filed: that
-# card's id} (healsgone()), once that card has ended (healsbatchcard()): its change fixed them, and no other writer
+# card's id} (healsgone()), once that card has ended (healsbatchcards()): its change fixed them, and no other writer
 # frees them. Under the list's lock, and for the docs list the self-heals list's too (the dropped record is written
 # under it); a turn that finds a lock held changes nothing and tries at the next. Fails when the list or the records
 # cannot be read, or the list cannot be written.
@@ -117,14 +122,15 @@ healsbatchgone() { # <list>
   [ -s "$f" ] || return 0
   ( flock -n 9 || exit 0
     [ "$f" = "$SELFHEALS" ] || { exec 7>>"$SELFHEALS.lock" && flock -n 7; } || exit 0
-    bs=$(jq -rs '[.[] | objects | .batched | select(. != null) | tostring] | unique[]' "$f") || exit 1
-    while IFS= read -r b; do
-      [ -n "$b" ] || continue
-      c=$(healsbatchcard "$b") || exit 1
-      [ -n "$c" ] || continue
+    bs=$(jq -rs '[.[] | objects | .batched | select(. != null) | tostring | select(. != "")] | unique[]' "$f") || exit 1
+    [ -n "$bs" ] || exit 0
+    mapfile -t bs <<<"$bs"
+    ends=$(healsbatchcards "${bs[@]}") || exit 1
+    while IFS=$'\t' read -r b c; do
+      [ -n "$b" ] && [ -n "$c" ] || continue
       ids=$(jq -cs --arg b "$b" '[.[] | objects | select(.batched != null and (.batched | tostring) == $b) | .id]' "$f") \
         && healsgone "$ids" fixed "$c" "$b" "$f" || exit 1
-    done <<<"$bs" ) 9>>"$f.lock"
+    done <<<"$ends" ) 9>>"$f.lock"
 }
 
 # The pass after landings that closes the open self-heals entries main now fixes (healsfixed()).
