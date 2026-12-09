@@ -525,7 +525,11 @@ stopsince() { # <now>
 }
 
 # <command> run under the main-red record's lock, shared, with the record's push entries ({check, card} each, as one
-# JSON array; [] when none can be read) written to <file> first. What must stay true: the push entries health reads
+# JSON array; [] when none can be read) written to <file> first: each push entry's check (pushred(), lib/redfix.sh),
+# and the file of each case of every entry, cut at 100 characters as a push line's check is, as the check of a failed
+# run before the push (pushtests(), lib/pushrun.sh, files those through mainred()). Bug: a fix card of that run's
+# failure was not named (pushError.fix null). The snapshot's redpush() (pylib/snapshot/records.py) reads them alike.
+# What must stay true: the push entries health reads
 # and the card records it reads are of one time. redpick() (lib/mainred.sh) names a fix card in the record and appends
 # its picked line under that lock, held alone, so a reader that copies the card records in <command> sees both or
 # neither: read apart, a fix card picked between the two reads was named with no line of it (read as gone while it
@@ -534,7 +538,7 @@ stopsince() { # <now>
 redheld() { # <file> <command> [<arg>...]
   local lock='' rc f=$1; shift
   { exec {lock}>>"$MAINRED.lock"; } 2>/dev/null && flock -s -w "$LOCKLIMIT" "$lock" 2>/dev/null
-  { [ -s "$MAINRED" ] && jq -c '[.reds[]? | select(.push != null) | {check: .push.check, card}]' "$MAINRED" 2>/dev/null; } > "$f" || echo '[]' > "$f"
+  { [ -s "$MAINRED" ] && jq -c '[.reds[]? | objects | .card as $c | (select(.push != null) | {check: .push.check, card: $c}), (.cases[]? | objects | select(.file | type == "string") | {check: .file[0:100], card: $c})]' "$MAINRED" 2>/dev/null; } > "$f" || echo '[]' > "$f"
   "$@"; rc=$?
   [ -z "$lock" ] || exec {lock}>&-
   return "$rc"

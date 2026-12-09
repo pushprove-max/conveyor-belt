@@ -1578,7 +1578,10 @@ files run side by side, each in its own process on its own test slot. A file doe
 reads changed since that pass. When the rule Push after a combined test run is on and has `pushbatchtests`
 set to `all`, every file runs. This run never runs a test runner or the whole suite. If a file fails, Conveyor runs that file on each landing
 in turn to find the landing that broke it. Then it files a main-fix card that names that landing, and it holds the
-push until main changes. Push landed pushes the commit that its full test run tested, so it skips this run. The run
+push until main changes. When that main-fix card lands, the loop pushes at once, also while the rule Push after a
+combined test run holds other landings, and the Health panel and Needs you name the card as they do for a "Push
+blocked" card. When a run of every file failed and you then set `pushbatchtests` to `linked`, the next push runs the
+linked files on the same commit. Push landed pushes the commit that its full test run tested, so it skips this run. The run
 needs `test.fileCommand`, or a `test.list` form that can give the test command one file. Without them, the push goes
 on without the run. With `push.check` off, or the Rules tab's **Test before a push** Off, the push goes on without
 the run too ([Which tests a card runs](configuration.md#which-tests-a-card-runs)). These two do not apply while the

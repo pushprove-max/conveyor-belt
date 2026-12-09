@@ -129,18 +129,27 @@ def loads(lines):
 
 
 def redpush(f):
-    """The main-red record's push entries [{check, card}], under its lock held shared (redheld())."""
+    """The main-red record's push entries [{check, card}], under its lock held shared (redheld()): each push entry's
+    check, and the file of each case of every entry (cut at 100 characters), the check of a failed run before the
+    push, as redheld() writes them."""
     p = f.path("MAINRED")
     try:
         with waited(p + ".lock", f.locklimit, shared=True):
             v = readjson(p)
     except TimeoutError:
         v = readjson(p)
+    out = []
     try:
-        return [{"check": r["push"].get("check"), "card": r.get("card")} for r in (v or {}).get("reds") or []
-                if isinstance(r, dict) and r.get("push") is not None]
+        for r in (v or {}).get("reds") or []:
+            if not isinstance(r, dict):
+                continue
+            if r.get("push") is not None:
+                out.append({"check": r["push"].get("check"), "card": r.get("card")})
+            out += [{"check": c["file"][:100], "card": r.get("card")} for c in r.get("cases") or []
+                    if isinstance(c, dict) and isinstance(c.get("file"), str)]
     except (AttributeError, TypeError):
         return []
+    return out
 
 
 def checked(lines):

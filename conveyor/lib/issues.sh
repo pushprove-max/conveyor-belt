@@ -630,7 +630,7 @@ privhit() {
 privwords() {
   local a t terms w l rc
   local row=$PRIVROW
-  a=${1//"$CARDS"/<cards>}; a=${a//"${STATE%/*}"/<state>}
+  ghnamed a "$1"
   # A terms file the host file names that cannot be read: its terms are unknown, so the check cannot be made (as
   # gh_write holds a public write). Bug: the check ran with no terms, and a public rollout's commit carried a term.
   # With a second argument the terms file is not used at all: one that passes termsfile() can still fail to open (a
@@ -671,7 +671,7 @@ privwords() {
 privmask() {
   local w a
   w=$(privwords "$1") || return 1
-  a=${1//"$CARDS"/<cards>}; a=${a//"${STATE%/*}"/<state>}
+  ghnamed a "$1"
   # A private key is masked whole first, from its BEGIN line to its END line, as one mark: the check flags its BEGIN
   # line alone, and its body and END line are the key. Bug: only the BEGIN line was masked. Then a run of several
   # words (privwords()) is masked, then each word.

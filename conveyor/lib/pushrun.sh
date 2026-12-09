@@ -27,6 +27,11 @@
 # transport, tried again later). With the push check off (pushcheck()), it runs nothing and the push goes on.
 # The start of the reason of a push the run before it failed (checkheld() reads it).
 PUSHRAN='the run before the push failed'
+# What the reason of a failed run of every test file (pushall()) says of it, before its ": " (checkheld() reads it).
+PUSHALL='(pushbatchtests all)'
+# Whether the run before the push runs every test file: the rule Push after a combined test run on, with its
+# pushbatchtests all.
+pushall() { pushbatch && [ "$(ctl 2>/dev/null | jq -r '.rules.pushbatchtests' 2>/dev/null)" = all ]; }
 PUSHNOFILE='the test files linked to the landings did not run before the push: the test command cannot be given one test file; set test.fileCommand in .conveyor/project.json'
 pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   local c=$1 n=$2 sha=$3 wt=$CARDS/pushtest lands=() fs=() bad=() l f s i tc fc lm by old what why='' all='' x took=$SECONDS tested=${PUSHTESTED:-$PUSHED.tested}
@@ -38,7 +43,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   pushcheck || { echo "conveyor: the push check is off (push.check, control push-check): no test file runs before the push" >&2; return 0; }
   # With the rule Push after a combined test run on and its pushbatchtests all, every test file runs, and its pass is
   # kept as "<commit> all": a pass of the linked files alone does not clear it.
-  ! pushbatch || [ "$(ctl 2>/dev/null | jq -r '.rules.pushbatchtests' 2>/dev/null)" != all ] || all=' all'
+  ! pushall || all=' all'
   [ "$(cat "$tested" 2>/dev/null)" != "$sha$all" ] || return 0
   rm -f "$wt.log" "$wt.at.log"
   packget test.command tc test.fileCommand fc test.list lm 2>/dev/null || return 0
@@ -62,7 +67,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   # (testtracked()) but the pack's runners of the whole suite (SUITERUNNERS); else the files linked to the landings.
   if [ -n "$all" ]; then
     mapfile -t fs < <(testtracked "$wt" | grep -vxF -f <(printf '%s\n' "${SUITERUNNERS:-}"))
-    what="of ${sha:0:12} (pushbatchtests all)"
+    what="of ${sha:0:12} $PUSHALL"
   else
     mapfile -t fs < <(for l in "${lands[@]}"; do
         s=$(testsel "$wt" narrow "${l%% *}^" "${l%% *}" 2>/dev/null) && [[ $s == *$'\n'* ]] && printf '%s\n' "${s#*$'\n'}"
