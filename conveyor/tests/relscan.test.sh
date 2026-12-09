@@ -408,9 +408,32 @@ t_relscanrecord() {
   jq -e '.patternWarnings | .count == 0 and .items == [] and .dismissed == 1
     and [.dismissedItems[] | [.id, .file, .line, .why]] == [["gone-keep", "old.txt", 1, "taken out on purpose"]]' "$RUN" > /dev/null \
     || fail "the last scan's record still shows the dismissed warning: $(jq -c .patternWarnings "$RUN")"
+  # Bug caught (review E1, E2 of the Diff Scan's marks): the answer named no rev, so a Board tab guessed which record
+  # held its write, and a record of another write (a Dismiss of another warning, read before this one) undid a Keep.
+  # The answer names the rev the write gave the record.
+  [[ $out == *"(the run's record: rev $(jq -r .patternWarnings.rev "$RUN"))" ]] || fail "dismiss's answer names not the record's rev $(jq -c .patternWarnings.rev "$RUN"): $out"
   out=$(loop release-scan keep gone-keep old.txt 1 2>&1) || fail "keep failed: $out"
   jq -e '.patternWarnings | .count == 1 and .dismissed == 0 and .dismissedItems == [] and [.items[] | [.id, .line, has("why")]] == [["gone-keep", 1, false]]' "$RUN" > /dev/null \
     || fail "the last scan's record still shows the kept warning dismissed: $(jq -c .patternWarnings "$RUN")"
+  [[ $out == *"(the run's record: rev $(jq -r .patternWarnings.rev "$RUN"))" ]] || fail "keep's answer names not the record's rev $(jq -c .patternWarnings.rev "$RUN"): $out"
+}
+
+# Bug caught (review E6): dismiss read the rev it names from run.json again once the record's lock was free, so a
+# release-prep that replaced the record (relstart(): no scan in it) in between left the answer with no rev, and the
+# Board guessed which record held the write. The jq stand-in plays that release-prep: it replaces the record at the
+# first jq call after the write, the point where the lock is free.
+t_relscanrevlock() {
+  local d=$T/$CASE/race out jq rev
+  rssetup
+  out=$(rsscan) || fail "the scan failed: $out"
+  jq=$(type -P jq) && mkdir -p "$d/bin" && printf '%s\n' '#!/usr/bin/env bash' \
+    "case \"\$*\" in *'.rev = rev(.rev)'*) \"$jq\" \"\$@\"; r=\$?; touch '$d/wrote'; exit \$r ;; esac" \
+    "[ ! -e '$d/wrote' ] || [ -e '$d/done' ] || { cp '$RUN' '$d/written' && echo '{\"kind\": \"release\", \"step\": \"release-prep\"}' > '$RUN' && touch '$d/done'; }" \
+    "exec \"$jq\" \"\$@\"" > "$d/bin/jq" && chmod +x "$d/bin/jq" || fail "the jq stand-in could not be made"
+  out=$(BASH_ENV='' PATH=$d/bin:$PATH loop release-scan dismiss test-sleep a.test.sh 2 --why 'it waits on purpose' 2>&1) || fail "dismiss failed: $out"
+  [ -e "$d/done" ] || fail "the record was not replaced after the write: $out"
+  rev=$(jq -r '.patternWarnings.rev | numbers' "$d/written") && [ -n "$rev" ] || fail "the write gave the record no rev: $(cat "$d/written")"
+  [[ $out == *"(the run's record: rev $rev)" ]] || fail "dismiss's answer names not the rev it wrote ($rev) once release-prep replaced the record: $out"
 }
 
 # Bug caught (review E2): the Board read release-prep's draft from the list of notes files on main, which lists an

@@ -9,7 +9,7 @@ import vm from 'node:vm';
 
 let api = null;
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/release-scan.js', import.meta.url), 'utf8'),
-  { window: { DASH_APP: { part: (name, fn) => { api = fn({}); } } } });
+  { window: { DASH_APP: { part: (name, fn) => { api = fn({ list: (x) => (Array.isArray(x) ? x : []) }); } } } });  // list: as panels/release.js gives it
 const A = { kind: 'pattern', id: 'test-sleep', severity: null, file: 'a.test.sh', line: 2, summary: 's' };
 const B = { kind: 'trap', id: 'raw-realpath', severity: null, file: 'b.sh', line: 3, summary: 'r' };
 const key = (x) => `${x.id}@${x.file}:${x.line}`;
@@ -59,4 +59,57 @@ test('split: each warning once, in items first', () => {
 test('split: items of another shape and missing lists give nothing', () => {
   assert.deepEqual(where({ items: [{ kind: 'nope', file: 'x' }, { kind: 'trap' }], dismissedItems: null }), { shown: [], gone: [] });
   assert.deepEqual(where({}), { shown: [], gone: [] });
+});
+
+// Bug it catches (review E1): A dismissed, B dismissed, then B kept, before a refresh. The record of A's write (rev 2)
+// still lists B in items; the old guess took it as B's first write and dropped B's mark at the next rev, so the record
+// of B's Dismiss (rev 3) hid the kept B again. The Keep's answer names its write's rev (4): the mark holds below it.
+test('split: a mark holds through records of other writes until the rev its own write gave', () => {
+  const marks = new Map([[key(B), { gone: false, rev: 1, after: 4 }]]);
+  assert.deepEqual(where({ items: [B], rev: 2 }, marks), { shown: ['raw-realpath'], gone: [] });
+  assert.deepEqual(where({ items: [], dismissedItems: [{ ...B, why: 'x' }], rev: 3 }, marks), { shown: ['raw-realpath'], gone: [] }, 'the record of the Dismiss hid the kept warning');
+  assert.deepEqual(where({ items: [B], rev: 4 }, marks), { shown: ['raw-realpath'], gone: [] });
+  assert.equal(marks.size, 0, 'the mark outlived the record of its own write');
+});
+
+// Bug it catches (review E2): Dismiss, Keep, then another tab's Dismiss before a refresh: the old guess read the newer
+// dismissal (a record of another rev, where the Dismiss left it) as the Dismiss's write and kept the warning in the
+// table. From the rev of its own write on, the record is the store's.
+test('split: a record past the rev of the page\'s own write shows another tab\'s newer dismissal', () => {
+  const marks = new Map([[key(A), { gone: false, rev: 1, after: 3 }]]);
+  assert.deepEqual(where({ items: [], dismissedItems: [{ ...A, why: 'again' }], rev: 4 }, marks), { shown: [], gone: [['test-sleep', 'again']] });
+  assert.equal(marks.size, 0);
+});
+
+// Bug it catches: a mark dropped by a record that came before the command's answer, which may have been read before
+// the write: the warning went back to where it was until the next record.
+test('split: a mark whose answer has not come holds at any record', () => {
+  const marks = new Map([[key(A), { gone: true, why: 'waits', rev: 1, wait: true }]]);
+  assert.deepEqual(where({ items: [A], rev: 9 }, marks), { shown: [], gone: [['test-sleep', 'waits']] });
+  assert.equal(marks.size, 1);
+});
+
+// Bug it catches (review E1, E2): a rev misread from the command's answer (commands/release-scan.sh's last line), or a
+// rev taken from an answer that names none.
+test('sentRev: the rev the answer of release-scan dismiss or keep names, null for none', () => {
+  assert.equal(api.sentRev("conveyor: release-scan: test-sleep at a.test.sh:2 is no longer dismissed: the next diff scan gives it again (the run's record: rev 1765270000123)"), 1765270000123);
+  assert.equal(api.sentRev('conveyor: release-scan: dismissed test-sleep at a.test.sh:2: the diff scan leaves it out while that line stays as it is'), null);
+});
+
+// Bug it catches (review E4): release-prep replaces the run record before it scans, so while it read the commits the
+// row said "No diff scan yet" though a scan had run before.
+test('noScanText: a release-prep run with no scan yet is named, not "No diff scan yet"', () => {
+  const t = api.noScanText({ suites: [{ kind: 'release', step: 'release-prep', version: '1.3.0', patternWarnings: null }] });
+  assert.ok(!t.includes('No diff scan yet'), t);
+  assert.match(t, /`release-prep 1\.3\.0`, has written no diff scan yet/);
+  assert.match(api.noScanText({ suites: [] }), /^No diff scan yet:/);
+});
+
+// Bug it catches (review E3): a bookmark with ?project= of a project the host no longer has, which the Board takes as
+// no pick (ctx.only() null), still filtered the head notices by that name, so the project left lost its nightly chip.
+test('inView: a ?project= the Board takes as no pick keeps every notice; a pick keeps its own', () => {
+  const chips = [{ dataset: { repo: 'sample' } }, { dataset: { repo: 'widgetshop' } }];
+  const repos = (cs) => Array.from(cs, (c) => c.dataset.repo);
+  assert.deepEqual(repos(api.inView({ only: () => null, param: () => 'gone-project' }, chips)), ['sample', 'widgetshop']);
+  assert.deepEqual(repos(api.inView({ only: () => 'sample', param: () => 'sample' }, chips)), ['sample']);
 });

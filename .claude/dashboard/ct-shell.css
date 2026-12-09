@@ -1630,8 +1630,8 @@ strong.text-pill { font-weight: 700; }
 .tests-speed-edit, .tests-patterns-edit, .tests-patterns-cards, .tests-patterns-also, .tests-patterns-dismiss { margin-left: var(--sp-3); }
 .tests-figs { grid-template-columns: repeat(auto-fit, minmax(16ch, 1fr)); margin: 0; }
 /* The nightly run's notice, the Card Spine's warning and the Release Tier's line (parts/tests-suite.js headChips): each
-   a row of its own at the head of each view of the Tests tab. */
-.tests-nightly, .tests-spine-off, .tests-release { justify-self: start; }
+   a row of its own at the head of each view of the Tests tab, in a grid body or a block one (Diff Scan's). */
+.tests-nightly, .tests-spine-off, .tests-release { display: flex; width: fit-content; max-width: 100%; justify-self: start; }
 .tests-filters { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); margin-bottom: var(--sp-2); }
 .tests-scroll { overflow-x: auto; }
 .tests-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }

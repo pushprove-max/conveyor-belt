@@ -449,6 +449,8 @@
       // Whether the lists are sorted by project (the machine head's sort): a panel that orders a list itself keeps each
       // project's rows together then.
       sorted: projectSort,
+      // only(): the project Show picks (?project=), or null when it picks none or one the host no longer has.
+      only: () => app.projectOnly(),
       // picking(): true while this panel shows the project choice, not its data (Show at every project, a panel that
       // holds one project): a panel's own draw (a timer, a reply that came back) draws nothing then.
       picking: () => app.needsPick(mod),

@@ -6,7 +6,7 @@
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
 import { deliver, next, tick, settle, cases, panel, TA, T0 } from './dashboard-view.helpers.mjs';
-import { v2, live } from './dashboard-view.ct2-helpers.mjs';
+import { v2, live, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const { snap, tp } = TA;
@@ -167,6 +167,20 @@ test('Diff Scan on the live feed: the chip goes when one live part of Tests alon
   const d = withWords(null);
   w.sources[0].emit('panel', { id: 'tests', part: d.panels.tests, updatedAt: '2026-12-06T17:00:00Z' });
   assert.equal(p.querySelector('.tests-nightly'), null, `a chip in Diff Scan after the Tests part alone turned the rule on: ${p.outerHTML.slice(0, 600)}`);
+});
+
+// Bug it catches (self-heals entry hf506d81ca8b6): Scope picked a project whose Tests part had not come, and Diff Scan
+// kept the nightly chip of the project shown before, whose plain click opens the rule of the project picked.
+test('Diff Scan after Scope picks another project: no head notice of the project shown before', () => {
+  const d = withWords(WORDS), m = d.panels.machine.data;
+  m.repos = ['sample', 'widgetshop']; m.projects.push({ ...m.projects[0], repo: 'widgetshop' });
+  d.panels.tests.data.repos = ['sample', 'widgetshop'];
+  const w = v2({ query: '?tab=tests&view=diffscan&project=sample' });
+  deliver(w, d);
+  const p = panel(w, 'release-diffscan');
+  assert.ok(p.querySelector('a.tests-nightly'), `no nightly chip of sample: ${p.outerHTML.slice(0, 600)}`);
+  showAt(w, 'widgetshop');
+  assert.equal(p.querySelector('a.tests-nightly'), null, `sample's chip under widgetshop: ${p.outerHTML.slice(0, 600)}`);
 });
 
 // Bug it catches: heads() drew Diff Scan again only when the notices' words changed, so a Tests draw for another

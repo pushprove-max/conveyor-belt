@@ -3224,8 +3224,9 @@ the file and line is a link to that line in the commit of the scan. When the sca
 projects together. It shows no number when no scan found a warning: read each row to see if its scan ran.
 
 When the scan found no warnings, the row says "no scan warnings". The row also says when no scan ran yet, when the
-project has no release tag and when the scan failed, with the reason. The **Open the Diff Scan** link in the Release
-panel's **Diff scan warnings** box opens this panel.
+last run was a `release`, which runs no scan, when the last run is a `release-prep` that has not written its scan yet,
+when the project has no release tag and when the scan failed, with the reason. The **Open the Diff Scan** link in the
+Release panel's **Diff scan warnings** box opens this panel.
 
 When the scan has a warning, the row says "These warnings do not stop a release. File a fix card for the real ones and
 dismiss the false ones." Under that line, a legend explains each kind that the table holds: a **Trap** is a pattern

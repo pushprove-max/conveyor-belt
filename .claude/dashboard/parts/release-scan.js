@@ -19,7 +19,7 @@
 // once. Under the table, "N dismissed ›" lists the scan's dismissedItems (each with why, its reason) and the warnings
 // dismissed here, with a Keep each (release-scan-keep [<pattern id>, <file>, <line>, --sha, <the scan's commit>,
 // --base, <its tag>]), which puts the warning back in the table. Each moves the warning in the last scan's record too,
-// so the page keeps what was sent (S) until a scan's record puts the warning where it was sent (split()).
+// so the page keeps what was sent (S) until it draws a record written since the write (split()).
 // What the warnings mean (#3054): with one warning or more, the line "These warnings do not stop a release..." under the
 // range, then a legend of each kind the table holds (a quiet chip, then the words of lib/relscan.sh's comment: LEGEND).
 // The Severity column is drawn only when a warning in the table has one; a row with none in it shows a dash.
@@ -85,41 +85,44 @@
   }
 
   // ---- the Diff Scan view ----
-  const list = (x) => (Array.isArray(x) ? x : []);
-  const releasing = (d) => list(d && d.records).filter((r) => obj(r) && obj(r.release) && r.release.releases === true);
+  let list = null;  // the Release panel's array helper (panels/release.js), which its use() of this part gives
   // The release-prep run whose scan the snapshot gives (lib/snapshot.sh: its first release run with patternWarnings).
   const scanRun = (rec) => list(rec.suites).find((s) => obj(s) && s.kind === 'release' && obj(s.patternWarnings)) || null;
   // The warnings a project's row says its scan found: 0 for no scan, no tag to scan from or a scan that failed.
   const found = (pw) => (obj(pw) && typeof pw.baseTag === 'string' && !(typeof pw.error === 'string' && line(pw.error))
     && Number.isInteger(pw.count) && pw.count > 0 ? pw.count : 0);
-  // The Diff Scan's total: the warnings of each project that releases, as its rows say them (found).
-  const scanTotal = (d) => releasing(d).reduce((a, r) => a + found(r.release.patternWarnings), 0);
+  // The Diff Scan's total: the warnings of each project that releases (rows: the Release panel's releasing() of the
+  // part), as its rows say them (found).
+  const scanTotal = (rows) => rows.reduce((a, r) => a + found(r.release.patternWarnings), 0);
   // ---- Dismiss and Keep ----
   // What was sent from this page, kept from draw to draw: mark, each warning dismissed or kept here, the last one sent
-  // ({gone: true, why: the reason} or {gone: false}, with rev: the drawn record's rev, split()); open, the warnings whose reason field is open (each key: the
+  // ({gone: true, why: the reason} or {gone: false}, with rev, wait and after, split()); open, the warnings whose reason field is open (each key: the
   // words typed); said, a project's last answer; fold, the projects whose dismissed list is open. A key: the project,
   // the scan's commit and tag (a "del" pattern's line is read at the tag), the pattern id, the file and the line, so a
   // scan of another commit or tag closes a form drawn on the last. W: each
-  // key's warning as last drawn ({ctx, repo, pw, p}): a draw that keeps a node (ctx.patch) keeps the listeners of its
-  // first draw, so a control reads its key from its data-warn at the click.
+  // key's warning as last drawn ({ctx, repo, pw, p}), which File a fix card sends.
   // pick: the keys of the warnings checked; P: each project's warnings that have a check box, as last drawn ([key]).
   const S = { mark: new Map(), open: new Map(), said: new Map(), fold: new Set(), pick: new Set() }, W = new Map(), P = new Map();
   // Where the warnings of pw (a scan's patternWarnings) go: shown, the table's ({kind, id, sev, at, sum, x}, itemParts());
   // gone, "N dismissed ›"'s ({p, why}). Each warning once by key(x), first in the scan's items, then in its
   // dismissedItems; its mark (marks.get(key), what was last sent from this page) wins over where the scan put it until
-  // a scan puts it there too, and is then dropped: release-scan dismiss and keep move the warning in the last scan's
-  // record as they write the store (commands/release-scan.sh), so a record that disagrees was read before the write,
-  // and one that agrees is the store's from then on, as another tab or a new scan changes it. Each such write, and each
-  // scan, gives the record a new rev (RELREV, lib/relrun.sh), and a mark keeps the rev of the record drawn when it was sent: a record of another rev was
-  // written since, so it is the store's too, and the mark is dropped even when it disagrees (another tab took the
-  // write back before this one drew it).
+  // a record that holds its write is drawn, and is then dropped: release-scan dismiss and keep move the warning in the
+  // last scan's record as they write the store (commands/release-scan.sh). Each such write, and each scan, gives the
+  // record a rev higher than the one before (RELREV, lib/relrun.sh), and the command's answer names the rev it wrote
+  // (sentRev()). The one rule: a mark holds while its answer has not come (wait: any record drawn may have been read
+  // before the write), and then until a record of the rev the answer names (after) or a later one, which is the store's
+  // even where it disagrees (another tab took the write back since). Each request ends the wait (send()). An answer
+  // that names no rev (the record could not show the write, or the answer was lost) leaves the guess: a record of
+  // another rev than the one drawn when the mark was sent (rev), or one that agrees, drops it.
   function split(pw, marks, key) {
     const all = new Map(), why = (x) => (typeof x.why === 'string' ? line(x.why) : '');
     list(pw.items).forEach((x) => { const p = itemParts(x), k = p && key(x); if (p && !all.has(k)) all.set(k, { p, gone: false, why: '' }); });
     list(pw.dismissedItems).forEach((x) => { const p = itemParts(x), k = p && key(x); if (p && !all.has(k)) all.set(k, { p, gone: true, why: why(x) }); });
     const out = { shown: [], gone: [] };
     all.forEach((e, k) => {
-      if (marks.has(k) && (marks.get(k).gone === e.gone || marks.get(k).rev !== pw.rev)) marks.delete(k);
+      const was = marks.get(k);
+      if (was && !was.wait && (Number.isFinite(was.after) ? Number.isFinite(pw.rev) && pw.rev >= was.after
+        : was.rev !== pw.rev || was.gone === e.gone)) marks.delete(k);
       const m = marks.get(k), gone = m ? m.gone : e.gone;
       if (gone) out.gone.push({ p: e.p, why: m ? m.why : e.why }); else out.shown.push(e.p);
     });
@@ -130,18 +133,21 @@
   // A warning release-scan dismiss takes: a pattern id and a line (a cascade has neither).
   const dismissable = (x) => typeof x.id === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(x.id) && Number.isInteger(x.line) && x.line > 0;
   const idChip = (ctx, id) => ctx.h('span', 'chip chip-quiet release-scan-id', id);
-  // A control of the warning of key k: fn(k, its warning as last drawn) on a click.
-  function button(ctx, label, act, aria, k, fn) {
+  // A control of the warning of key k, w as this draw has it: fn(k, w) on a click. A node ctx.patch keeps takes this
+  // draw's listeners (carry(), parts/app-parts.js), so the click reads the draw now.
+  function button(ctx, label, act, aria, k, w, fn) {
     const b = ctx.h('button', 'btn btn-quiet release-scan-btn', label);
     b.type = 'button'; b.dataset.act = act; b.dataset.warn = k; b.setAttribute('aria-label', aria);
-    b.addEventListener('click', () => { const w = W.get(b.dataset.warn); if (w) fn(b.dataset.warn, w); });
+    b.addEventListener('click', () => fn(k, w));
     return b;
   }
   // One action sent (POST control); undo() on a refusal, and the answer said under the project's warnings: done, or
-  // done(the host's answer) when it is a function.
+  // done(the host's answer) when it is a function. Each request ends in one of the two, even when its answer's words
+  // are lost (the status alone then), so a mark never waits past it (split()).
   function send(ctx, repo, action, args, undo, done) {
+    const status = (r) => `the build machine answered ${r.status}`;
     ctx.post('control', { action, args, repo })
-      .then((r) => r.text().then((t) => [r.ok, String(t).trim() || `the build machine answered ${r.status}`]), () => [false, 'the build machine did not answer'])
+      .then((r) => r.text().then((t) => [r.ok, String(t).trim() || status(r)], () => [r.ok, status(r)]), () => [false, 'the build machine did not answer'])
       .then(([ok, text]) => {
         if (!ok) undo();
         S.said.set(repo, ok ? (typeof done === 'function' ? done(text) : done) : `Not done: ${ctx.refusal(text)}`);
@@ -151,24 +157,24 @@
   // A row's Dismiss; after its first click, the reason field and the Dismiss that sends it.
   const what = (p) => `${p.id} at ${p.at}`;
   function dismissEls(ctx, repo, pw, p) {
-    const k = keyOf(repo, pw, p.x);
-    W.set(k, { ctx, repo, pw, p });
-    if (!S.open.has(k)) return [button(ctx, 'Dismiss', 'release-scan-dismiss-open', `Dismiss ${what(p)}`, k, (key, w) => { S.open.set(key, ''); w.ctx.redraw(); })];
+    const k = keyOf(repo, pw, p.x), w = { ctx, repo, pw, p };
+    W.set(k, w);
+    if (!S.open.has(k)) return [button(ctx, 'Dismiss', 'release-scan-dismiss-open', `Dismiss ${what(p)}`, k, w, (key, w) => { S.open.set(key, ''); w.ctx.redraw(); })];
     const f = ctx.h('input', 'release-scan-why');
     f.type = 'text'; f.maxLength = WHY_MAX; f.placeholder = 'Why it is a false hit, one line'; f.value = S.open.get(k); f.dataset.warn = k;
     f.setAttribute('aria-label', `Why ${what(p)} is a false hit`);
     f.addEventListener('input', () => { S.open.set(f.dataset.warn, f.value); });
-    return [f, button(ctx, 'Dismiss', 'release-scan-dismiss', `Dismiss ${what(p)} with this reason`, k, dismiss)];
+    return [f, button(ctx, 'Dismiss', 'release-scan-dismiss', `Dismiss ${what(p)} with this reason`, k, w, dismiss)];
   }
   // Dismiss with the reason typed: none sends nothing; else the warning leaves the table at once, and comes back on a refusal.
   function dismiss(k, w) {
     const why = line(S.open.get(k) || '').slice(0, WHY_MAX).trim(), x = w.p.x;
     if (!why) { S.said.set(w.repo, `Not dismissed: give the reason ${what(w.p)} is a false hit.`); w.ctx.redraw(); return; }
     S.open.delete(k);
-    const undo = mark(k, { gone: true, why, rev: w.pw.rev });
+    const m = { gone: true, why, rev: w.pw.rev, wait: true }, undo = mark(k, m);
     send(w.ctx, w.repo, 'release-scan-dismiss', [x.id, x.file, String(x.line), '--why', why, ...drawn(w.pw)],
       () => { undo(); S.open.set(k, why); },
-      `Dismissed ${what(w.p)}: the next diff scan leaves it out while that line stays as it is.`);
+      answered(m, `Dismissed ${what(w.p)}: the next diff scan leaves it out while that line stays as it is.`));
     w.ctx.redraw();
   }
   // The scan the page drew, as Dismiss and Keep send it: its commit and its tag (a warning's line is read at one of them).
@@ -179,14 +185,19 @@
     S.mark.set(k, m);
     return () => { if (had) S.mark.set(k, was); else S.mark.delete(k); };
   }
+  // The rev of the run's record that release-scan dismiss or keep wrote, from its answer (commands/release-scan.sh), or
+  // null when it names none (it could not write the record).
+  const sentRev = (t) => { const r = /\(the run's record: rev (\d+)\)/.exec(String(t)); return r ? Number(r[1]) : null; };
+  // An accepted answer's said: mark m (its own object, so an undo that puts it back has it too) stops waiting and takes
+  // the rev the write gave the record.
+  const answered = (m, said) => (t) => { m.wait = false; m.after = sentRev(t); return said; };
   // A dismissed warning's Keep: it goes back in the table at once, and back in the dismissed list on a refusal.
   function keepEl(ctx, repo, pw, p) {
-    const k = keyOf(repo, pw, p.x);
-    W.set(k, { ctx, repo, pw, p });
-    return button(ctx, 'Keep', 'release-scan-keep', `Keep ${what(p)}: the diff scan gives it again`, k, (key, w) => {
-      const x = w.p.x, undo = mark(key, { gone: false, rev: w.pw.rev });
+    const k = keyOf(repo, pw, p.x), w = { ctx, repo, pw, p };
+    return button(ctx, 'Keep', 'release-scan-keep', `Keep ${what(p)}: the diff scan gives it again`, k, w, (key, w) => {
+      const x = w.p.x, m = { gone: false, rev: w.pw.rev, wait: true }, undo = mark(key, m);
       send(w.ctx, w.repo, 'release-scan-keep', [x.id, x.file, String(x.line), ...drawn(w.pw)], undo,
-        `Kept ${what(w.p)}: the next diff scan gives it again.`);
+        answered(m, `Kept ${what(w.p)}: the next diff scan gives it again.`));
       w.ctx.redraw();
     });
   }
@@ -281,13 +292,24 @@
     if (ul.children.length) box.append(ul);
     return box;
   }
+  // The line of a project whose record keeps no scan. Each run's record (release-prep.sh relstart) replaces the one
+  // before it, its scan too: a release run's keeps none, and a release-prep run's none until it has read the commits.
+  // The line names that run, not "no scan yet".
+  function noScanText(rec) {
+    const last = list(rec.suites).find((s) => obj(s) && s.kind === 'release');
+    const ver = last && typeof last.version === 'string' ? ` ${one(last.version)}` : '';
+    const how = 'release-prep scans the commits since the newest tag when it runs.';
+    if (last && last.step === 'release') return `The last run was \`release${ver}\`, which runs no diff scan: ${how}`;
+    if (last && last.step === 'release-prep') return `The last run, \`release-prep${ver}\`, has written no diff scan yet: ${how}`;
+    return `No diff scan yet: ${how}`;
+  }
   // A project's row: its name, the scan's range and time, then its warnings or why it has none.
   function scanRow(ctx, rec) {
     const h = ctx.h, pw = rec.release.patternWarnings, li = h('li', 'row release-scan-view');
     li.dataset.project = String(rec.repo || ''); li.dataset.key = `${VIEW}:${li.dataset.project}`;
     li.appendChild(h('div', 'row-main')).append(h('span', 'title', String(rec.repo || '')));
     const say = (s) => li.appendChild(fill(ctx, h('p', 'row-meta'), s));
-    if (!obj(pw)) { say('No diff scan yet: release-prep scans the commits since the newest tag when it runs.'); return li; }
+    if (!obj(pw)) { say(noScanText(rec)); return li; }
     const run = scanRun(rec), at = run && typeof run.since === 'string' ? ` by release-prep at ${ctx.when(run.since)}` : '';
     const n = found(pw);
     if (typeof pw.baseTag !== 'string') { say(`No release is tagged yet, so the diff scan${at} read no commits.`); return li; }
@@ -297,8 +319,9 @@
     // The table and the dismissed list: the scan's, as this page last sent them (split()).
     const repo = li.dataset.project, repoUrl = repoOf(ctx, rec), kept = list(pw.items).filter(itemParts).length;
     const { shown, gone } = split(pw, S.mark, (x) => keyOf(repo, pw, x));
-    // On the table's rows, not the scan's count: a warning kept here after a scan that counted it dismissed is a row.
-    if (shown.length) li.append(legend(ctx, shown));
+    // On the table's rows and the warnings the record does not keep, not the scan's count: a warning kept here after a
+    // scan that counted it dismissed is a row, and one not kept is still a warning when each kept row is dismissed.
+    if (shown.length || n > kept) li.append(legend(ctx, shown));
     P.set(repo, []);
     if (shown.length) { const t = warnTable(ctx, shown, repoUrl, pw, repo), bar = barEl(ctx, repo); li.append(...(bar ? [bar] : []), t); }
     if (n > kept) say(`${n - kept} more not shown here.`);
@@ -306,8 +329,9 @@
     if (S.said.has(repo)) say(S.said.get(repo));
     return li;
   }
-  // The view's panel module, drawn from part (the Release panel's id).
-  const diffPanel = (part) => ({
+  // The view's panel module, drawn from part (the Release panel's id), with the rows releasing(d) gives (the Release
+  // panel's, panels/release.js): each project that releases with Conveyor.
+  const diffPanel = (part, releasing) => ({
     id: `${part}-${VIEW}`,
     title: 'Diff Scan',
     size: 'full',
@@ -317,15 +341,15 @@
     rows: 'all',
     // Never empty to the Board: render() draws the empty state under the nightly chip, as it draws the rows.
     isEmpty: () => false,
-    empty(el, ctx) { el.append(noScan(ctx)); },
+    empty() {},  // the Board asks for one, and calls it only when isEmpty() is true: never
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the diff scan', message)); },
     // The heading's count: the warnings of every project's scan together, none when no scan found one. No count is
     // not a pass: a scan that failed or did not run adds 0, and its row says why.
-    count: (d) => { const n = scanTotal(d); return n ? warnings(n) : null; },
+    count: (d) => { const n = scanTotal(releasing(d)); return n ? warnings(n) : null; },
     // The Tests part's head notices (the nightly run's chip, the Release Tier's line) head the view, as they head each
-    // Tests view (heads(), below).
+    // Tests view (heads(), below), those of the project in view alone (inView()).
     render(el, d, ctx) {
-      const ul = ctx.h('ul', 'rows'), top = head.chips(), rows = releasing(d);
+      const ul = ctx.h('ul', 'rows'), top = inView(ctx, head.chips()), rows = releasing(d);
       ul.append(...rows.map((r) => scanRow(ctx, r)));
       Object.assign(head, { said: saidOf(top), ctx });
       const body = rows.length ? ul : noScan(ctx);
@@ -341,16 +365,21 @@
   // their words and links as drawn (a link names the project whose rule it opens, so a change of project with the same
   // words draws again), ctx the panel's.
   const head = { chips: () => [], said: '', ctx: null };
+  // The notices of the project Show picks (?project=; each its data-repo, headChips()), all with every project shown.
+  // Bug: after Show picked a project whose Tests part had not come, Diff Scan drew the notices of the one before.
+  // A ?project= that names no project of the host is no pick (ctx.only(), parts/app-tabs.js projectOnly). Bug: a
+  // bookmark of a removed project hid the notices of the project left.
+  const inView = (ctx, chips) => { const only = ctx.only(); return only ? chips.filter((c) => c.dataset && c.dataset.repo === only) : chips; };
   const hrefs = (x) => [...(x.matches && x.matches('a[href]') ? [x] : []), ...(x.querySelectorAll ? x.querySelectorAll('a[href]') : [])];
   // Its class too: the Release Tier's chip turns to a warning with the same words (releaseChip(), parts/tests-suite.js).
   const saidOf = (els) => els.map((x) => [x.className, x.textContent, ...hrefs(x).map((a) => a.getAttribute('href'))].join(' ')).join('\n');
   // Called by each draw of the Tests part (panels/tests.js draw()), and with both Tests panels collapsed by each Tests
   // part they did not draw (parts/tests-suite.js folded), with its notices: the live feed draws only the panels of the
-  // part that changed, so the Tests part itself draws Diff Scan again when their words changed. Diff Scan's tick calls
-  // it too, with the notices it has, for a change that comes with the clock alone.
+  // part that changed, so the Tests part itself draws Diff Scan again when their words or links changed. Diff Scan's
+  // tick calls it too, with the notices it has, for a change that comes with the clock alone.
   function heads(chips) {
     head.chips = chips;
-    if (head.ctx && saidOf(chips()) !== head.said) head.ctx.redraw();
+    if (head.ctx && saidOf(inView(head.ctx, chips())) !== head.said) head.ctx.redraw();
   }
-  window.DASH_APP.part('release-scan', () => ({ scanPart, diffPanel, scanTotal, heads, split, saidOf }));
+  window.DASH_APP.part('release-scan', (shared) => { if (shared && typeof shared.list === 'function') list = shared.list; return { scanPart, diffPanel, scanTotal, heads, split, saidOf, sentRev, noScanText, inView }; });
 })();
