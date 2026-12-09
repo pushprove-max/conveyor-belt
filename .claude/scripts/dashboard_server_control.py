@@ -181,8 +181,9 @@ def control_ok(body):
     if a == 'dismiss':  # declined findings, by their lines' ids ("Dismiss", "Dismiss all shown"); as many as fit the body
         return 1 <= n <= 400 and all(DECLINED_ID.fullmatch(x) for x in v)
     if a == 'heals':  # the Self-heals list's "File a batch card" (batch), the Docs list's "File a docs sweep card" (docs): an area's label, or - for the entries with none
-        if n >= 2 and v[0] in ('harm', 'drop', 'fixed', 'keep'):  # the Self-heals page's "Move up to harm" (one card each: at most HEALS_HARM_MAX), "Drop now", and the Last check's "Drop as fixed" and "Keep (clear the mark)": entry ids; Moved up to harm's "Queue again": harm --again and one dropped entry's id
-            return (n == 3 and globals()['HEALS_ID'].fullmatch(v[2]) is not None) if v[:2] == ['harm', '--again'] else n - 1 <= (globals()['HEALS_HARM_MAX'] if v[0] == 'harm' else 400) and all(globals()['HEALS_ID'].fullmatch(x) for x in v[1:])  # the base part's
+        if n >= 2 and v[0] in ('harm', 'drop', 'fixed', 'keep'):  # the Self-heals page's "Move up to harm" (one card each: at most HEALS_HARM_MAX), "Drop now", and the Last check's "Drop as fixed" and "Keep (clear the mark)": entry ids (of either list for the last two: the check reads the Docs list too); Moved up to harm's "Queue again": harm --again and one dropped entry's id
+            ids = (globals()['HEALS_ID'], globals()['DOCS_ID']) if v[0] in ('fixed', 'keep') else (globals()['HEALS_ID'],)  # the base part's
+            return (n == 3 and globals()['HEALS_ID'].fullmatch(v[2]) is not None) if v[:2] == ['harm', '--again'] else n - 1 <= (globals()['HEALS_HARM_MAX'] if v[0] == 'harm' else 400) and all(any(r.fullmatch(x) for r in ids) for x in v[1:])  # the base part's
         if not (n >= 2 and v[0] in ('batch', 'docs') and (v[1] == '-' or globals()['LABEL'].fullmatch(v[1]) is not None)):  # the base part's
             return n in (2, 3) and v[0] in HEALS_STEPS and globals()['MODEL'].fullmatch(v[1]) is not None and (n == 2 or (v[1] != 'default' and v[2] in globals()['EFFORTS']))  # the Rules tab's Self-heals rows: one step's model [effort], or default
         # The batch sheet's: --held or --queue, --prio P2|P3, --title <text>, in that order, then the entries it keeps (of its list).

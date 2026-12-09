@@ -3522,9 +3522,10 @@ With no entry, the tab says what the list is for.
   Patterns**), and its Commit patterns box shows the scan
   ([Tests page](#tests-page)). When the tab shows more than one project, the button is off: pick one project in
   **Show**. When the build machine refuses the scan, the note above the rows says why.
-  **Check which are fixed** checks each open entry against main as it is now, and drops the fixed entries whose file
-  main changed (`conveyor.sh heals check`, [Harm or self-heals](cards.md#harm-or-self-heals)). A fixed entry whose
-  file did not change stays on the list, marked for you to read. Click it, and it says "Click again
+  **Check which are fixed** checks each open entry of the Self-heals list and of the Docs list against main as it is
+  now, and drops the fixed entries whose file main changed (`conveyor.sh heals check`,
+  [Harm or self-heals](cards.md#harm-or-self-heals)). A fixed entry whose file did not change stays on its list,
+  marked for you to read. N in the ask, and the step cards, count the entries of the two lists. Click it, and it says "Click again
   to check N entries (about $X)". The cost is that of the last check for each entry it read, when that check ran on
   the models, at the efforts, that a check uses now. Otherwise, with both readers at the default, it is an estimate for the default
   models. When a reader is set to another model on the Rules tab (**Self-heals**, under **Models & AI**), the ask says
@@ -3540,7 +3541,9 @@ With no entry, the tab says what the list is for.
   by the build machine's user alone, in `healscheck-failed/` (`ask`, `out` and `err`) beside `healscheck.json` in the
   state folder, until a later check fails. When they cannot be kept, the reason says so. When the tab shows more than one project, the
   button is off, as **Audit self-heal patterns** is. When the build machine refuses, the note above the rows says why.
-  After a check, the line "last check <date> <time>, N fixed of M" shows under the button.
+  After a check, the line "last check <date> <time>, N fixed of M, K of them docs" shows under the button. N and M
+  count the two lists, and K is the part of N from the Docs list. A check that did not read the Docs list shows no
+  "of them docs".
   **Fix comments with <fixer>** fixes the open `cleanup` entries about a comment, a file header or doc text, with no
   card (`conveyor.sh heals fix`, [Commands](commands.md)). The button names the fixer's model, such as **Fix comments
   with Haiku**. Click it, and it says "Click again to fix N comment entries
@@ -3660,7 +3663,9 @@ With no entry, the tab says what the list is for.
   row on the page now: the rows that the search, the kind chip and the tile show, up to the last **Show more**. Clear
   it to uncheck those rows. Rows that the filter hides, or that come after the page, keep their checks.
 - **Docs**: on the **Docs** sub-tab, with none of the list's controls: its lede, then the Docs list by area. Its entries do not expire, so they have no ring. Each row shows the finding's
-  level, its title, its file and line, the issue it was found on, the judge's reason and the proof. **File docs sweep card** on an
+  level, its title, its file and line, the issue it was found on, the judge's reason and the proof. A checked row has
+  the same check chip as a Self-heals row. A **Fixed, file unchanged** row also shows **Last check** and its two
+  buttons, **Drop as fixed** and **Keep (clear the mark)**, as the detail panel does. **File docs sweep card** on an
   area opens the batch sheet for a docs sweep card of its entries. Each row has a check box, and each area's head has
   one that checks or clears all rows of that area. With one row or more checked, a bar shows "N selected", **File docs
   sweep card** and **Clear**. Its **File docs sweep card** opens the batch sheet with the checked entries only, named
