@@ -36,6 +36,7 @@ PRESETJQ=$SUITEKEEP'def pflat: [(del(.rules) | to_entries[] | {key, path: [.key]
   def pmachine($c; $tag): if .path == ["suiteMachine"] and (.value.kind? // null) == "devbox" then .value |= (del(.setupAt) | .tag = $tag | suitekeep($c.suiteMachine)) else . end;
   '
 PRESETID='^[a-z0-9][a-z0-9-]{0,63}$'
+PRESETVER='^[1-9][0-9]{0,8}$' # a preset's version, as apply and save take it (--version)
 
 # <set json> with a devbox suite machine given by its size (and box) alone, as the Board's editor makes one for a
 # project with no devbox (its save and its Copy the file), given the tag and idle stop that `control suite-machine
@@ -311,7 +312,7 @@ presetapplysh() { # <id> [--version <n>] [--skip <rule>]...
   local p v='' sk=()
   p=$(presetgetsh "$1") || return 1; shift
   while [ $# -gt 0 ]; do
-    case $1 in --skip) [ $# -ge 2 ] || break; sk+=("$2") ;; --version) [ $# -ge 2 ] && [[ $2 =~ ^[1-9][0-9]{0,8}$ ]] || break; v=$2 ;; *) break ;; esac; shift 2
+    case $1 in --skip) [ $# -ge 2 ] || break; sk+=("$2") ;; --version) [ $# -ge 2 ] && [[ $2 =~ $PRESETVER ]] || break; v=$2 ;; *) break ;; esac; shift 2
   done
   [ $# = 0 ] || { echo "usage: conveyor.sh preset apply <id> [--version <n>] [--skip <rule>]..." >&2; return 2; }
   [ -z "$v" ] || [ "$(jq -r .version <<<"$p")" = "$v" ] \
@@ -520,7 +521,7 @@ presetsave() { # <name> [--id <id> [--version <n>]] [--what <text>] [--from <id>
   [ $# = 0 ] || shift
   while [ $# -ge 2 ]; do case $1 in --id) id=$2 ;; --version) ver=$2 ;; --what) what=$2 wh=1 ;; --from) from=$2 fr=1 ;; --set) set=$2 ;; *) break ;; esac; shift 2; done
   [ $# = 0 ] && [[ $nm =~ ^[^[:cntrl:]]{1,80}$ ]] && [ "${#what}" -le 400 ] && [[ $what != *[[:cntrl:]]* ]] \
-    && { [ -z "$ver" ] || { [ -n "$id" ] && [[ $ver =~ ^[1-9][0-9]{0,8}$ ]]; }; } \
+    && { [ -z "$ver" ] || { [ -n "$id" ] && [[ $ver =~ $PRESETVER ]]; }; } \
     || { echo "usage: conveyor.sh preset save <name, 1 to 80 characters> [--id <id> [--version <n>]] [--what <text>] [--from <id>] [--set <set json>]" >&2; return 2; }
   [ -n "$set" ] || { c=$(ctl) && set=$(presetrules "$c"); } || return 1
   c=$(presetcheck "$(presetdevbox "$set")") || { echo "conveyor: preset save: --set is not a set of rules (a JSON object); nothing saved" >&2; return 2; }

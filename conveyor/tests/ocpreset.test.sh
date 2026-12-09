@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: a Rules preset that sets an OpenCode seat (README.md, OpenCode builder), checked as `control` checks it.
+# Engine cases: a Rules preset that sets an OpenCode seat (README.md, OpenCode builder), checked as `control` checks it,
+# and the --version shape preset save and apply take.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -119,4 +120,20 @@ EOF
   [ "$rc" = 2 ] && grep -qF "$m has no effort medium on OpenCode." <<<"$out" && [ "$(cat "$ST/control.json")" = "$before" ] \
     && [ "$(cat "$STUB/oc-checks")" = "run --standalone --archived --format json -m $m#medium" ] \
     || fail "preset putback restored an OpenCode fix seat at an effort OpenCode refuses, or exited $rc: $out / $(jq -c .fix "$ST/control.json") / $(cat "$STUB/oc-checks" 2>&1)"
+}
+
+# Save and apply share one --version shape (PRESETVER, lib/preset.sh): 1 to 9 digits, no leading zero. Bug it
+# catches: a parser that loses the shape takes --version 01, which then reaches the write as a version to hold to
+# (save) or is answered as a stale preview (apply), not refused as a usage error.
+t_presetversion() {
+  local out rc
+  ocsetup
+  loop preset save "Ver" --set '{"start":"queue"}' > "$T/$CASE/save" 2>&1 || fail "preset save of ver failed: $(cat "$T/$CASE/save")"
+  out=$(loop preset save "Ver" --id ver --version 01 --set '{"start":"queue"}' 2>&1); rc=$?
+  [ "$rc" = 2 ] && grep -qF "usage: conveyor.sh preset save" <<<"$out" || fail "preset save --id ver --version 01 was not refused as a usage error, exit $rc: $out"
+  out=$(loop preset save "Ver" --id ver --version 1 --set '{"start":"queue"}' 2>&1) || fail "preset save --id ver --version 1 was refused: $out"
+  out=$(loop preset apply ver --version 01 2>&1); rc=$?
+  [ "$rc" = 2 ] && grep -qF "usage: conveyor.sh preset apply" <<<"$out" || fail "preset apply ver --version 01 was not refused as a usage error, exit $rc: $out"
+  out=$(loop preset apply ver --version 1 2>&1); rc=$?
+  [ "$rc" = 2 ] && grep -qF "is at version 2 now, not the version 1" <<<"$out" || fail "preset apply ver --version 1 (ver at version 2) was not refused as stale, exit $rc: $out"
 }

@@ -36,6 +36,12 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         if not (machine_ok(body) if machine else control_ok(body)):
             if not machine and isinstance(body, dict) and body.get('action') == 'atonce':
                 return self.reply(400, 'Test files at once must be a whole number from 1 to 999; nothing changed')
+            # A survey setting's refusal names the setting and, when it is a short word or number, the value, so the
+            # page can say which; no other refusal echoes what was sent (the page reads some refusal texts as its own).
+            v = body.get('args') if isinstance(body, dict) and body.get('action') == 'test-settings' else None
+            if isinstance(v, list) and len(v) == 2 and v[0] in ('survey', 'survey-hour') and isinstance(v[1], str):
+                said = globals()['json'].dumps([v[0], v[1] if globals()['re'].fullmatch(r'[A-Za-z0-9]{1,12}', v[1]) else 'that value'])
+                return self.reply(400, f'the Board takes no test-settings {said}: survey takes off, weekly or monthly, survey-hour an hour from 0 to 23; nothing changed')
             return self.send_error(400)
         # The test map's build (or update) runs the suite on the build machine: an admin's to start or stop.
         if not machine and body['action'] == 'testmap' and role_of(read_store(), user) != 'admin':

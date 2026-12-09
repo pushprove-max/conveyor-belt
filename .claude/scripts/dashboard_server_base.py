@@ -255,6 +255,7 @@ RULE =re.compile(r'(split|pick)=(off|shadow|on)|pushbatchwhen=(100|[1-9][0-9]?|(
                   r'|(P[0-3]|followups|(?!P[0-9]+=|mut(when|min)=|reviewsm(ax|in)=)[A-Za-z0-9][A-Za-z0-9._:/-]{0,79})=(on|off)')
 LABEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,59}')
 PRESET_ID = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')  # a Rules preset's id, as conveyor/lib/preset.sh makes it
+PRESET_VERSION = re.compile(r'[1-9][0-9]{0,8}')  # a preset's version (preset apply|save --version), as preset.sh's PRESETVER
 PRESET_RULE = re.compile(r'[A-Za-z][A-Za-z0-9]{0,39}')  # a rule a preset sets, as its preview names it (preset apply --skip)
 RUN_ID = re.compile(r'[0-9a-f]{12}')  # a full test run's id, as conveyor.sh's full-test anyway takes it
 VERSION = re.compile(r'(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})')  # a release's, as conveyor.sh's release-run takes it

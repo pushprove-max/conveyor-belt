@@ -2,7 +2,7 @@
 """POST /control's release --plain (Order first's release, parts/rules-produce.js) and hold --released (its Undo's
 hold), through dashboard_server.py's handler in this process (dashboard_handlers.py): the answer is the host's whole
 output, the engine's line that names the issues it released or held and then the record, not the last line alone. The conveyor.sh stub prints a record for each
-control call."""
+control call. A shape POST /control refuses is answered with the action and arguments it refused."""
 import unittest
 
 import dashboard_handlers as dh
@@ -36,6 +36,15 @@ class PlainRelease(unittest.TestCase):
         fresh_control()
         out = dh.ctl(act('hold', '--released', 'soon', '5'), self.ct)
         self.assertEqual((out.status, calls()), (400, ''), f'released_hold_bad_time: POST /control hold --released soon 5 answered {out!r}, calls {calls()!r}')
+
+    def test_refusal_names_what_it_refused(self):
+        # Bug it catches: a shape control_ok refuses was answered with a bare 400, so the Board could not say which
+        # action or value was refused (an hour of 24 for the survey).
+        fresh_control()
+        out = dh.ctl(act('test-settings', 'survey-hour', '24'), self.ct)
+        self.assertEqual((out.status, calls()), (400, ''), f'refusal_named: POST /control test-settings survey-hour 24 answered {out!r}, calls {calls()!r}')
+        self.assertIn('test-settings', out.text, f'refusal_named: POST /control test-settings survey-hour 24 answered {out!r}')
+        self.assertIn('["survey-hour", "24"]', out.text, f'refusal_named: POST /control test-settings survey-hour 24 answered {out!r}')
 
 
 if __name__ == '__main__':

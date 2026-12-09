@@ -69,7 +69,7 @@ def preset_ok(v):
     if n >= 2 and v[0] == 'apply':
         rest = v[2:]
         if rest[:1] == ['--version']:
-            if len(rest) < 2 or globals()['re'].fullmatch(r'[1-9][0-9]{0,8}', rest[1]) is None:  # re is the base part's
+            if len(rest) < 2 or globals()['PRESET_VERSION'].fullmatch(rest[1]) is None:  # the base part's
                 return False
             rest = rest[2:]
         return pid.fullmatch(v[1]) is not None and len(rest) % 2 == 0 and len(rest) <= 120 \
@@ -79,7 +79,7 @@ def preset_ok(v):
     if n >= 2 and v[0] == 'save' and n % 2 == 0:
         ok = {'--id': lambda x: pid.fullmatch(x) is not None, '--from': lambda x: x == '' or pid.fullmatch(x) is not None,
               '--what': lambda x: preset_text(x, 400), '--set': preset_json,
-              '--version': lambda x: globals()['re'].fullmatch(r'[1-9][0-9]{0,8}', x) is not None}  # the version the editor opened
+              '--version': lambda x: globals()['PRESET_VERSION'].fullmatch(x) is not None}  # the version the editor opened
         o = v[2::2]
         return 1 <= len(v[1]) and preset_text(v[1], 80) and len(set(o)) == len(o) and ('--version' not in o or '--id' in o) and all(k in ok and ok[k](x) for k, x in zip(o, v[3::2]))
     return False
@@ -209,7 +209,7 @@ def control_ok(body):
         return 3 <= n <= 2 + DEPENDS_MAX and ISSUE.fullmatch(v[0]) is not None and v[1] in ('add', 'remove') and all(ISSUE.fullmatch(x) for x in v[2:])
     if a == 'full-test':  # Run full test suite (none), Push landed (push), Push anyway over the red run shown (anyway, its id)
         return v in ([], ['push']) or (n == 2 and v[0] == 'anyway' and RUN_ID.fullmatch(v[1]) is not None)
-    if a == 'push-now':  # Push now: what landed, pushed through the pre-push hook only, with no full test run
+    if a == 'push-now':  # Push now: what landed, pushed with no full test run (pushtests() runs first, and runs test files only when the push check or Push after a combined test run asks; then the pre-push hook)
         return n == 0
     if a == 'release-run':  # the Release panel's Release (the version typed), Draft notes and Run suite (prep, the version),
         # Release anyway over release-prep's red suite (anyway, the version), Release without tests (skip, the version) and
@@ -441,7 +441,8 @@ NOTE_CARDS = globals()['re'].compile(r'(?<![A-Za-z0-9])c[0-9]{8}T[0-9]{6}-[A-Za-
 
 def note_issue(line):
     """The issue a Plugin problems note proposes, as (title, body): the title is the note's first clause (its text before
-    the first ' · ', cut at the first , ; : or . that ends a clause); the body is the note, then the plugin's version,
+    the first ' · ', cut at the first , ; : or . that ends a clause), but a repeated-block note's (repeatnote(),
+    lib/repeats.sh) is its signature and count, up to the ': ' after its '(<n> cards in <n> days)'; the body is the note, then the plugin's version,
     the engine commit and the system of the checkout this Board runs from, then the "## Done when" section with one
     bullet that the engine's GitHub write asks of every issue it files (issueform(), conveyor/lib/issueform.sh).
     Card ids stay out: one names a project, so

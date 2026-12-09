@@ -4,7 +4,7 @@
 // after panels/index.js and before boot.js starts the page, in its order: ct-shell-rules.js, ct-overlays.js,
 // ct-account.js, ct-top.js and ct-shell.js. jsdom here runs no canvas.
 import assert from 'node:assert/strict';
-import { read, html, boot, full, panel, TAB, LIST, SAYS, EMPTY, family, clone, deliver, next, iso, T0 } from './dashboard-view.helpers.mjs';
+import { read, html, boot, mediaMatches, full, panel, TAB, LIST, SAYS, EMPTY, family, clone, deliver, next, iso, T0 } from './dashboard-view.helpers.mjs';
 
 // The Board's page, index.html, as dashboard-view.helpers.mjs reads it.
 export const V2 = html;
@@ -31,10 +31,7 @@ export const v2 = (o = {}) => boot({ ...o, doc: V2, extra: `${o.before || ''}\n$
 export const resizeTo = (w, width, height) => {
   Object.defineProperty(w, 'innerWidth', { configurable: true, value: width });
   Object.defineProperty(w, 'innerHeight', { configurable: true, value: height });
-  w.matchMedia = (q) => {
-    const max = /max-width: (\d+)px/.exec(q);
-    return { matches: max !== null && width <= Number(max[1]), addEventListener() {} };
-  };
+  w.matchMedia = (q) => ({ matches: mediaMatches(q, width), addEventListener() {} });
   w.dispatchEvent(new w.Event('resize'));
 };
 // v2's page at the app.js tab with each of its panels opened: a panel that starts collapsed is drawn only when it opens,

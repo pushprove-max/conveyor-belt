@@ -262,7 +262,8 @@ export const lookCss = css.slice(0, css.indexOf(SHELL_MARK));
 // of a given width uses cssAt(): each @media block of ct-shell.css (or of the sheet given) that matches a window `width` px wide, unwrapped, and
 // none of the others. A media condition is a comma list of `(min-width: Npx)` and `(max-width: Npx)` joined by `and`;
 // any other feature (prefers-color-scheme, prefers-reduced-motion) is false: the page is checked with the defaults.
-const mediaMatches = (cond, width) => cond.split(',').some((one) => one.trim().split(/\s+and\s+/).every((f) => {
+// boot()'s and resizeTo()'s window.matchMedia answer by it too.
+export const mediaMatches =(cond, width) => cond.split(',').some((one) => one.trim().split(/\s+and\s+/).every((f) => {
   const m = /^\((min|max)-width:\s*(\d+)px\)$/.exec(f.trim());
   if (!m) return false;
   return m[1] === 'min' ? width >= Number(m[2]) : width <= Number(m[2]);
@@ -403,10 +404,7 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
   if (session) Object.defineProperty(w, 'sessionStorage', { configurable: true, get: () => session });
   if (channel) w.BroadcastChannel = channel;
   // The viewport is `width` wide: a max-width query matches at or under it.
-  w.matchMedia = (q) => {
-    const max = /max-width: (\d+)px/.exec(q);
-    return { matches: (reducedMotion && /prefers-reduced-motion: reduce/.test(q)) || (max !== null && width <= Number(max[1])), addEventListener() {} };
-  };
+  w.matchMedia = (q) => ({ matches: (reducedMotion && /prefers-reduced-motion: reduce/.test(q)) || mediaMatches(q, width), addEventListener() {} });
   // jsdom's page is hidden (it is not drawn): the fake page is in view unless the test hides it (seen(w, false)).
   w.pageHidden = false;
   Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => w.pageHidden });
