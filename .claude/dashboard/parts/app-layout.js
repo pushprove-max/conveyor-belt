@@ -70,10 +70,15 @@
     app.prefs = prefsOf(s);
   }
   // The Time goes to the server (time.json) for the plugin's Build pane on its machine; a send that fails leaves the pane on
-  // its own `time` option or the Time sent before.
+  // its own `time` option or the Time sent before. Until the server saves it, this browser keeps the change as not sent
+  // (TIME_SENT_KEY 'change'), and the next visit sends it again (app.js sendKeptTime); once saved, as sent ('1').
   function sendTime() {
-    try { window.localStorage.setItem(TIME_SENT_KEY, '1'); } catch { /* then a kept 24-hour is sent again on the next visit */ }
-    post('time', { time: app.prefs.time }).catch(() => {});
+    const mark = (v) => { try { window.localStorage.setItem(TIME_SENT_KEY, v); } catch { /* no store: nothing to send again */ } };
+    const time = app.prefs.time;
+    mark('change');
+    // An answer to an older send, after the Time changed again in this tab or another (its kept preferences, save()),
+    // leaves the newer change not sent.
+    post('time', { time }).then((r) => { if (r && r.ok && app.prefs.time === time && stored().time === time) mark('1'); }).catch(() => {});
   }
   // A page with a fixed layout (index.html: parts/ct-shell.js sets app.fixedLayout) saves its preferences alone: the
   // layout kept in the same store (each tab's order, hidden panels, lengths and collapsed ones) stays as it was saved.
@@ -142,6 +147,12 @@
       p.tools.collapse.setAttribute('aria-expanded', String(!collapsed));
       p.tools.collapse.setAttribute('aria-label', `${collapsed ? 'Expand' : 'Collapse'} ${p.mod.title}`);
       p.tools.collapse.replaceChildren(icon(collapsed ? 'right' : 'down'));
+    });
+    // A panel this layout leaves out of view (another tab's, hidden or collapsed) is told so (its module's away(), when
+    // it has one): Health's Performance tab cancels its read in flight.
+    panels.forEach((p, id) => {
+      if (typeof p.mod.away !== 'function' || (tabOf(id) === app.tab && !l.hidden.includes(id) && !l.collapsed.includes(id))) return;
+      try { p.mod.away(); } catch { /* the layout is applied all the same */ }
     });
     const vis = shown();
     vis.forEach((id, i) => {
@@ -344,8 +355,9 @@
         return { p, c, cut: JSON.stringify([c.want, c.open, c.n, c.limit, c.total, c.listCtl, c.cut, c.max, Boolean(c.past), c.counted]) };
       });
       cuts.forEach(({ p, c, cut }) => { if (p.cut !== cut) { clipApply(p, c); p.cut = cut; } });
-      // An open tip follows its item to where this draw put it.
-      if (app.tipAt && app.tipAt.isConnected) placeTip(app.tipAt);
+      // An open tip follows its item to where this draw put it, at the next frame: placeTip reads the item's box, and a
+      // read here, after the writes above, would lay the page out a second time in this round.
+      if (app.tipAt && app.tipAt.isConnected) nextFrame(() => { if (app.tipAt && app.tipAt.isConnected) placeTip(app.tipAt); });
     } finally { app.arranging = false; }
     const fns = afterArrange.splice(0);
     fns.forEach((fn) => { try { fn(); } catch { /* one caller's failure does not stop the others */ } });
@@ -371,9 +383,10 @@
     if (app.queued) return;
     app.queued = true;
     // A scroll that starts after the frame was asked for, and before it runs, holds it too.
-    const run = () => { app.queued = false; if (!app.holdArrange()) arrange(); };
-    if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run); else run();
+    nextFrame(() => { app.queued = false; if (!app.holdArrange()) arrange(); });
   }
+  // fn at the next frame; with no frames (no requestAnimationFrame), now.
+  function nextFrame(fn) { if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(fn); else fn(); }
   // Last, so that every name above is set before app.js reads what this part gives back.
   window.DASH_APP.core((given) => {
     app = given;

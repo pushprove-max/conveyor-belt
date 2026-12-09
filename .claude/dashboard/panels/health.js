@@ -473,6 +473,8 @@ window.DASH_APP.panel({
     if (Number.isFinite(snapOldAt)) el.dataset.snapOldAt = String(snapOldAt);
     else delete el.dataset.snapOldAt;
   },
+  // Out of view (app-layout.js applyLayout): the Performance tab's read in flight is cancelled; tick reads again.
+  away() { window.DASH_APP.use('health-tuning', {}).away(); },
   tick(el, ctx) {
     window.DASH_APP.use('health-tuning', {}).wake(el); // the Performance tab's live reads, back in view
     // A Live not heard from in time turns into its age, with no new data to say so, as a row does when alive.js brings

@@ -353,5 +353,5 @@
     box.append(grid, callouts(ctx, S.data, button, tune), breakdown(ctx, S.data, name), charts(ctx, S.data, bar), consumers(ctx, S.data));
     return box;
   }
-  window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el) => view(ctx, el, shared), leave, wake, anomalies }));
+  window.DASH_APP.part('health-perf', (shared) => ({ view: (ctx, el) => view(ctx, el, shared), leave, stop, wake, anomalies }));
 })();

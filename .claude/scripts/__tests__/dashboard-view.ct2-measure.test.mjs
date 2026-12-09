@@ -58,6 +58,23 @@ test('a refresh measures the rows of a cut panel once, in arrange(), not also wh
   assert.deepEqual(seen, [1], 'the read comes after the panel was drawn: the arrange() round');
 });
 
+// Bug it catches: with a tip open, arrange() placed the tip right after its write pass: placeTip read the tip's item
+// box after the cuts were written, a second layout in the same round.
+test('a refresh with a tip open reads the tip\'s item at the next frame, not after the round\'s writes', () => {
+  const w = v2({ query: '?tab=overview&view=active', reducedMotion: true });
+  deliver(w, longBelt());
+  frame(w);
+  const item = Array.from(w.document.querySelectorAll('[data-tip]')).find((el) => !el.closest('[hidden]') && !shown(w, 'belt').contains(el));
+  item.click();
+  assert.equal(item.getAttribute('aria-describedby'), 'tip', 'the tip is open on its item');
+  const asked = counted(w), d = longBelt();
+  d.panels.belt.data.cards[0].title = 'A new title';
+  next(w, d);
+  assert.equal(asked.includes(item), false, 'the round reads no box of the tip\'s item');
+  frame(w);
+  assert.equal(asked.includes(item), true, 'the next frame places the tip under its item');
+});
+
 test('the feed\'s events of one version draw the tiles once, at the next frame; an event for another tab measures nothing; a new Density fits them again', () => {
   const w = v2({ feed: true, reducedMotion: true });
   // jsdom lays nothing out: the tiles' line is given a width, so the tiles are fitted (and measured) as in a browser.

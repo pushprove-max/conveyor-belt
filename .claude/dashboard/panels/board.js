@@ -214,19 +214,19 @@
   // sent (two raises of the cap from the same number would be one raise). undo: what Undo on the line sends, once done;
   // it is called with the project this change went to, and sends to that one even after another project is picked.
   // A whole order is built from the pins shown and names them (--was): the host refuses it when it holds others, such
-  // as a pin set elsewhere that this page has not shown yet. While a change from Rules is out, it waits, as that answer can move a pin (DASH_APP.control). An unpin waits too: an order out from the pins before it would pin again
+  // as a pin set elsewhere that this page has not shown yet. While a change from Rules to the same project is out, it waits, as that answer can move a pin (DASH_APP.control). An unpin waits too: an order out from the pins before it would pin again
   // what it unpins, if the host saved the unpin first. again: the Undo the line keeps when the host refuses this one
   // (an Undo refused as the pins changed since, which can be clicked again once the newest pins are shown).
   function send(action, args, done, repo, undo, again) {
-    if (S.busy || ((action === 'order' || action === 'unpin') && window.DASH_APP.control.out)) return wait();
-    // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
-    const where = S.from, tell = (text, u) => say(text, u, where);
-    S.busy = true; window.DASH_APP.control.sending(1); draw();
-    tell('Sending…');
-    const free = (ok) => { S.busy = false; window.DASH_APP.control.sending(-1); draw(); return ok; };
     // Every action names the project it is for: the one on screen when it was asked for, or the card's own (Needs
     // you). An answer that comes after another project was picked is that project's record: it is not shown.
     const to = repo || S.d.repo;
+    if (S.busy || ((action === 'order' || action === 'unpin') && window.DASH_APP.control.out(to))) return wait();
+    // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
+    const where = S.from, tell = (text, u) => say(text, u, where);
+    S.busy = true; window.DASH_APP.control.sending(1, to); draw();
+    tell('Sending…');
+    const free = (ok) => { S.busy = false; window.DASH_APP.control.sending(-1, to); draw(); return ok; };
     return S.ctx.post('control', { action, args, repo: to }).then((r) => r.text().then((t) => {
       const said = String(t).trim();
       if (!r.ok) { tell(`Not done: ${said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`}`, again || null); return false; }

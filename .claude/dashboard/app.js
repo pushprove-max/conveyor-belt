@@ -16,7 +16,7 @@
   const STORE_KEY = 'conveyor-board-layout-2';
   const TAB_KEY = 'conveyor-board-tab';        // the tab in view last
   const SEEN_KEY = 'conveyor-board-seen';     // the "Needs you" items already shown once
-  const TIME_SENT_KEY = 'conveyor-board-time-sent';  // set once this browser has sent a Time to the server
+  const TIME_SENT_KEY = 'conveyor-board-time-sent';  // '1' once the server saved this browser's Time; 'change': a change not saved yet
   // Overview first, the live page where the owner sees a thing and acts on it, with 3D View, the one to look at rather
   // than act on, beside it (#87); then Rules, each thing set once; then Tests, the test files and the test limits
   // (#520); then Self-heals, the self-heals list (#1562); then Benchmarks, the SWE-bench runs and their arms (#326);
@@ -499,18 +499,6 @@
     byId('customize-close').addEventListener('click', () => { show(false); DASH_FOCUS.focusInto(open); });
     doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden) { show(false); DASH_FOCUS.focusInto(open); } });
   }
-  // On a phone the head's buttons (Account, the feed's restart, Customize, User Guide) are one Menu button's list
-  // (the old Board's .top-actions): a tap opens it, and a second tap, Esc or a tap outside it closes it. A tap on a button
-  // in it leaves it open, so the restart's second click is in reach. Wider, Menu is not shown and the list is the row of
-  // buttons. v2's page has no .top-actions (its Menu is #btn-mobile-menu, parts/ct-shell.js), so this returns at once.
-  function wireMenu() {
-    const box = doc.querySelector('.top-actions'), btn = box && box.querySelector('.top-menu');
-    if (!btn) return;
-    const show = (on) => { box.classList.toggle('open', on); btn.setAttribute('aria-expanded', String(on)); };
-    btn.addEventListener('click', () => show(!box.classList.contains('open')));
-    doc.addEventListener('click', (e) => { if (box.classList.contains('open') && !box.contains(e.target)) show(false); });
-    doc.addEventListener('keydown', (e) => { if (e.key === 'Escape' && box.classList.contains('open')) { show(false); DASH_FOCUS.focusInto(btn); } });
-  }
   // The page's keys, one handler: 1 to 5 open the first five tabs in order, n goes to Needs you, / to the Board filter
   // and ? shows the list of keys (#keys; Esc or Close hides it and gives the focus back to where it was). A key typed in
   // a field, or with Ctrl, Alt or Meta (a browser's own keys), is left alone.
@@ -580,7 +568,8 @@
   // A panel module: {id, title, size (small, wide or full), tab (a tab of TABS: the one tab it is drawn on), rows
   // (its default length: how many rows it shows, or 'all'), rowSelector (what one of its rows is; default '.rows > li'),
   // rowsOnly (true: with none of its rows it has no rows, and is not measured by the blocks of its body: rowsOf()),
-  // render, empty, error, isEmpty, and optionally count, tick, same and attention(data) (how many things on it need
+  // render, empty, error, isEmpty, and optionally count, tick, away() (called while the layout leaves it out of view:
+  // another tab's, hidden or collapsed; applyLayout), same and attention(data) (how many things on it need
   // the owner: the count on its tab), and folded(data, ctx) (called in place of render while it is collapsed: defer()
   // in parts/app-feed.js; it draws nothing in its own body), and projects (true: it lists rows of every project, each naming its repo, so
   // the machine head's filter and sort apply to its part: shownData; 'each': it lists a row of each project itself,
@@ -625,13 +614,18 @@
   // Time is also the default that any other change saves, and would undo a Time set later in another browser. It is
   // kept only when the server keeps no Time yet (first: the server checks as it writes, set_time() in
   // dashboard_server_pages.py): one it keeps was set since, maybe in another browser, and stands (409). Either answer
-  // marks this browser's Time sent; a send that fails is tried again on the next visit.
+  // marks this browser's Time sent; a send that fails is tried again on the next visit. A Time change made here whose
+  // send failed (TIME_SENT_KEY 'change': parts/app-layout.js sendTime) is sent again as a change, whatever its value:
+  // the server keeps it over the Time it holds.
   function sendKeptTime() {
     let sent;
     try { sent = window.localStorage.getItem(TIME_SENT_KEY); } catch { sent = null; }
+    if (sent === 'change') { app.sendTime(); return; }
     if (sent || prefs.time === PREFS0.time) return;
+    // A Time change made here while this send is out marks 'change' (sendTime): this answer then leaves it not sent.
     post('time', { time: prefs.time, first: true }).then((r) => {
-      if (r && (r.ok || r.status === 409)) try { window.localStorage.setItem(TIME_SENT_KEY, '1'); } catch { /* then it is sent again next visit */ }
+      if (!r || !(r.ok || r.status === 409)) return;
+      try { if (window.localStorage.getItem(TIME_SENT_KEY) === null) window.localStorage.setItem(TIME_SENT_KEY, '1'); } catch { /* then it is sent again next visit */ }
     }).catch(() => {});
   }
   // A watch of the window's size for one resize listener (DASH_APP.heightOnlyWatch, for the page's parts too): true when
@@ -671,7 +665,6 @@
     grid.classList.add('fresh');
     modules.forEach((mod, id) => panels.set(id, frame(mod)));
     wireCustomize();
-    wireMenu();
     wireTips();
     wireKeys();
     applyLayout();
@@ -750,17 +743,18 @@
     return panelParts.get(name)(shared);
   }
   // The control record a panel file was answered with goes to every other panel file that keeps one (the Board's and
-  // the Rules'), in this tab and the page's other tabs (parts/app-pins.js), so a whole `control order` from either starts from the newest pins. While a change of one is out, an
-  // order or an unpin from another waits: both would start from the same pins. stale(f, repo, rec): f, an Undo marked
+  // the Rules'), in this tab and the page's other tabs (parts/app-pins.js), so a whole `control order` from either starts from the newest pins. While a change of one is out for a
+  // project, an order or an unpin from another for that project waits: both would start from the same pins. A change
+  // out for another project holds none (each project has its own pins). stale(f, repo, rec): f, an Undo marked
   // with the pins it was made for (an older Board kept one as the last change), no longer holds with rec's pins. back: parts/app-pins.js.
   const ctlHear = new Set(), pinsText = (rec) => (rec && typeof rec === 'object' ? JSON.stringify((Array.isArray(rec.order) ? rec.order : []).map(String)) : null);
-  let ctlOut = 0;
+  const ctlOut = new Map();  // project: how many changes to it are out
   const control = {
     stale(f, repo, rec) { return Boolean(f) && f.repo === repo && Object.prototype.hasOwnProperty.call(f, 'pins') && f.pins !== pinsText(rec); },
     hear(fn) { ctlHear.add(fn); },
     answered(from, repo, rec, at) { ctlHear.forEach((f) => { if (f !== from) f(repo, rec, at); }); },
-    sending(by) { ctlOut += by; },
-    get out() { return ctlOut > 0; },
+    sending(by, repo) { const n = (ctlOut.get(repo) || 0) + by; if (n > 0) ctlOut.set(repo, n); else ctlOut.delete(repo); },
+    out: (repo) => (ctlOut.get(repo) || 0) > 0,
   };
   window.DASH_APP = { panel, head, start, core, part, use, control, parts: PARTS, stamp, form, chip, heightOnlyWatch, median, ruleChip, partData: (id) => app.partData(id), get overlay() { return overlay; },
     get tab() { return tab; }, get joined() { return joined; }, get text() { return findingText; }, get splitUmbrella() { return app.splitUmbrella; } };

@@ -262,6 +262,66 @@ test('Open at start in Preferences is On when the server keeps no choice', async
   assert.deepEqual(w.posts, [], 'nothing is posted with no pick');
 });
 
+// Bug it catches: a Time change kept "this browser has sent its Time" before the POST answered, so a change made
+// while the server was out of reach was never sent again: the next visit skipped the send (app.js sendKeptTime).
+test('a Time change whose send fails is sent again on the next visit', async () => {
+  const w = v2(), real = w.fetch, sent = [];
+  w.fetch = (url, opt) => (url === 'time' ? (sent.push(JSON.parse(opt.body)), Promise.reject(new TypeError('offline'))) : real(url, opt));
+  const t = prefs(w).querySelector('input[name="choice-time"][value="24-hour"]');
+  t.checked = true; t.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  assert.deepEqual(sent, [{ time: '24-hour' }], 'the change is sent once, and the send fails');
+  const kept = Object.fromEntries(Array.from({ length: w.localStorage.length }, (_, i) => w.localStorage.key(i)).map((k) => [k, w.localStorage.getItem(k)]));
+  // Sent as a change (no first): the server keeps it over a Time it holds, as it would have kept the failed send.
+  const again = v2({ store: kept, serverTime: { time: '12-hour' } });
+  assert.deepEqual(again.posts, [{ url: 'time', body: { time: '24-hour' } }], 'the next visit sends the kept Time as a change');
+  await settle();
+  assert.deepEqual(again.timeJson, { time: '24-hour' }, 'the server now keeps the changed Time');
+});
+
+// Bug it catches: the OK to this tab's older Time send marked the Time sent although another tab had since changed the
+// Time and its send had failed (both tabs share the browser's store): the next visit then skipped that newer change.
+test('an older Time answer in one tab does not mark another tab\'s newer failed change as sent', async () => {
+  const w = v2(), real = w.fetch;
+  let answer;
+  w.fetch = (url, opt) => (url === 'time' ? new Promise((ok) => { answer = ok; }) : real(url, opt));
+  const t = prefs(w).querySelector('input[name="choice-time"][value="24-hour"]');
+  t.checked = true; t.dispatchEvent(new w.Event('change', { bubbles: true }));
+  // The other tab, while this send is out: it keeps 12-hour, and its send of it fails.
+  w.localStorage.setItem(STORE, JSON.stringify({ ...JSON.parse(w.localStorage.getItem(STORE)), time: '12-hour' }));
+  w.localStorage.setItem('conveyor-board-time-sent', 'change');
+  answer({ ok: true, status: 200, text: () => Promise.resolve('ok') });
+  await settle();
+  assert.equal(w.localStorage.getItem('conveyor-board-time-sent'), 'change', 'the other tab\'s change stays not sent');
+});
+
+// Bug it catches: the startup send's answer (sendKeptTime, first: true) marked the Time sent although a newer change,
+// made while that send was out, had failed: the next visit then skipped the newer change.
+test('a startup Time answer does not mark a newer failed change as sent', async () => {
+  const w = v2({ store: { [STORE]: JSON.stringify({ time: '24-hour' }) } });
+  assert.deepEqual(w.posts, [{ url: 'time', body: { time: '24-hour', first: true } }], 'the startup send is out, its answer not read yet');
+  const real = w.fetch;
+  w.fetch = (url, opt) => (url === 'time' ? Promise.reject(new TypeError('offline')) : real(url, opt));
+  const t = prefs(w).querySelector('input[name="choice-time"][value="12-hour"]');
+  t.checked = true; t.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle();
+  const kept = Object.fromEntries(Array.from({ length: w.localStorage.length }, (_, i) => w.localStorage.key(i)).map((k) => [k, w.localStorage.getItem(k)]));
+  const again = v2({ store: kept, serverTime: { time: '24-hour' } });
+  assert.deepEqual(again.posts, [{ url: 'time', body: { time: '12-hour' } }], 'the next visit sends the newer change');
+});
+
+// Bug it catches: a collapse of Health (or a tab change that takes it out of the page) left its Performance read
+// (GET perf) running: applyLayout stopped nothing, so the read went on with no tab to show it.
+test('a Performance read in flight is cancelled when Health is collapsed', () => {
+  const w = v2({ list: ['health'], query: '?tab=overview&view=perf' }), real = w.fetch, asks = [];
+  w.fetch = (url, opt) => (/^perf\?/.test(url) ? (asks.push(opt.signal), new Promise(() => {})) : real(url, opt));
+  deliver(w, full());
+  assert.equal(asks.length, 1, 'Performance reads once');
+  assert.equal(asks[0].aborted, false);
+  panel(w, 'health').querySelector('.tool.collapse').click();
+  assert.equal(asks[0].aborted, true, 'the read is cancelled once Health is collapsed');
+});
+
 // ---- a panel's length ----
 // On the belt with n cards: a list cut at its length (5 cards), with no Show more of its own.
 const beltOf = (n) => { const d = full(); const c = d.panels.belt.data.cards[0]; d.panels.belt.data.cards = Array.from({ length: n }, (_, i) => ({ ...clone(c), card: `c9-${100 + i}`, issue: 100 + i, title: `Issue ${i}` })); d.panels.belt.data.cap = n; return d; };

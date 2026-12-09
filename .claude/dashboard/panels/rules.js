@@ -293,10 +293,11 @@
   // host saved that step, whatever the later steps' answers and whichever project is on screen then; the steps it returns, if any, are sent next (Order first: the releases its answer allows). undo: the steps that undo these, for Undo on the line that says they were done (null: none), kept with them as the
   // last change here. to: the project they are for when it is not the one on screen: an Undo pressed after another
   // project was picked goes to the project the change was made in, never to the one picked since. A whole order is
-  // built from the pins shown: while a change from the Board is out, it and an unpin wait (DASH_APP.control). again: the Undo the line keeps when the host refuses a step (an Undo refused as the pins changed since, to click again). told(rec): the line when all are done, from the host's last record (null: none), in place of the forecast one when it gives one (Order first: how many pins are still held).
+  // built from the pins shown: while a change from the Board to the same project is out, it and an unpin wait (DASH_APP.control). again: the Undo the line keeps when the host refuses a step (an Undo refused as the pins changed since, to click again). told(rec): the line when all are done, from the host's last record (null: none), in place of the forecast one when it gives one (Order first: how many pins are still held).
   function run(steps, what, done, undo, to, again, told) {
     if (!(steps = orderBack(steps))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
-    if (S.busy || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out)) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
+    const repo = to || S.d.repo;
+    if (S.busy || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out; asked from the setup, each action goes with setup: true (post()).
     const where = S.from, tell = (text, u) => say(text, u, where), post = (a, as, r) => postTo(a, as, r, where === ONB);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
@@ -305,13 +306,12 @@
     const rule = where === ONB ? OB.rule : null;
     if (where === ONB) { undo = null; if (rule) steps = onbLead(rule, steps); }
     OB.out = rule;
-    S.busy = true; S.refused = null; window.DASH_APP.control.sending(1); draw();
+    S.busy = true; S.refused = null; window.DASH_APP.control.sending(1, repo); draw();
     tell('Sending…');
-    const repo = to || S.d.repo;
     // The project's snapshot the change was sent from, and when it was read: what a value saved here is laid over when
     // its answer comes after another project was picked.
     const sentFrom = repo === S.d.repo ? { d: S.d, read: S.read } : null;
-    let i = 0, left = null;  // left: the last record the host answered with (lanesFrom, lanesLeft, told)
+    let i = 0, left = null;  // left: the last record the host answered with (lanesFrom, lanesLeft, lastWrite, told)
     const next = () => {
       if (i >= steps.length) return Promise.resolve(true);
       const [action, args, saved] = steps[i];
@@ -378,7 +378,7 @@
         return next();
       }, (e) => { moves({ error: `${MOVES[action]}: the host did not answer.` }); back('the host did not answer', null); throw e; });
     };
-    const free = (ok) => { S.busy = false; OB.out = null; window.DASH_APP.control.sending(-1); draw(); return ok; };
+    const free = (ok) => { S.busy = false; OB.out = null; window.DASH_APP.control.sending(-1, repo); draw(); return ok; };
     return next().then((ok) => {
       if (ok) {
         if (rule && repo === OB.repo) onbSet(rule);

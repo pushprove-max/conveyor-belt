@@ -5,7 +5,7 @@
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, act, ruled, rulesP, key } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, act, ruled, rulesP, issuesP, key } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 // The Rules part at <cap> cards at once (the record's), with its lanes (undefined: no key) and laneLend, and its queue:
@@ -101,6 +101,23 @@ test('Rules lanes: the lanes in order with their numbers, and a kind picked then
   key(w, row(w), 'Escape');
   assert.equal(act(row(w), 'lanes-kind-issue').getAttribute('aria-pressed'), 'false', 'Escape drops the kind picked');
   assert.deepEqual(await sent(w, () => lane(w, 3).click()), [], 'a lane tapped with no kind picked sends nothing');
+});
+
+// Bug this guards: the count of changes out (DASH_APP.control) was one for every project, so a change out for one
+// project (a Hold from the Board, not answered yet) made Order first in another project wait, though that change
+// cannot move the other project's pins.
+test('Order first in one project is sent while a change to another project is out', async () => {
+  const w = v2(), c = w.DASH_APP.control, d = full();
+  d.panels.rules.data.open.issues = [20, 21].map((issue) => ({ repo: 'sample', issue, title: `Issue ${issue}`, priority: 'P2', labels: ['P2'] }));
+  deliver(w, d);
+  c.sending(1, 'widgetshop');  // the Board's change to widgetshop, still out (panels/board.js send)
+  try {
+    const all = issuesP(w).querySelector('[data-act="pick-all"]');
+    all.checked = true; all.dispatchEvent(new w.Event('change', { bubbles: true }));
+    act(issuesP(w), 'bulk-order').click();
+    await settle();
+    assert.deepEqual(w.posts.filter((p) => p.url === 'control').map((p) => [p.body.action, p.body.repo]).slice(0, 1), [['order', 'sample']], 'the order for sample is sent');
+  } finally { c.sending(-1, 'widgetshop'); }
 });
 
 // Bugs this guards: the order of a lane's kinds could not be changed, × took off another kind, and a drag from the
