@@ -234,8 +234,6 @@ button, input { font: inherit; color: inherit; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-2); }
 .sheet-note { font-size: var(--fs-sm); color: var(--muted); margin-bottom: var(--sp-3); }
 .choice { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); margin-bottom: var(--sp-4); }
-/* A panel's row in Customize: whether it shows. */
-.custom-row { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .choice legend { width: 100%; font-size: var(--fs-xs); font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: var(--sp-1); }
 .choice-item { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 32px; font-size: var(--fs-sm); cursor: pointer; }
 .choice-item input { width: 16px; height: 16px; accent-color: var(--accent); }
@@ -2776,8 +2774,6 @@ html.b3-filling .action-dock { display: none; }
 #pulse-pop .machine > * { display: inline-flex; }
 #pulse-pop .machine > .machine-fold, #pulse-pop .machine > .machine-filter, #pulse-pop .machine > .machine-sort, #pulse-pop .machine > .phone-note { display: none; }
 #pulse-pop .machine[hidden] { display: none; }
-/* Preferences holds the look and the times; Customize's panel list and its layout restore are index.html's. */
-.ct-prefs #customize-body > fieldset:first-child, .ct-prefs .sheet-restore { display: none; }
 
 /* ---- the shared rich text formatters (parts/app-format.js): terminal box, code block, diffs, finding card ---- */
 .term-box { border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); overflow: hidden; font-family: var(--mono); }

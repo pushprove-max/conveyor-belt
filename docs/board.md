@@ -459,8 +459,7 @@ Preferences, in the top strip, sets how the Board writes times and dates, in thi
 All the Board's times and dates use these settings, **Account & Security** and the Belt 3D clock too. A change shows at
 once. The `/units` pane on the Board's machine also uses the last **Time** you set. When the Board cannot send a
 **Time** change to its machine, it sends it again the next time you open the Board in this browser. With two Board tabs
-open, a change in one tab does not undo a choice that you made in the other. **Restore default layout** sets all these
-choices back to the defaults, also the ones that you set in another tab.
+open, a change in one tab does not undo a choice that you made in the other.
 
 Preferences also has **Open at start**: On (the default) or Off. With Off, a Claude Code session start does not open
 the Board in the browser, in any project on this machine. The Board keeps this choice for all browsers, so each one shows the same value.
@@ -492,7 +491,9 @@ row stops saying **Live**. It then shows how long ago the Board last heard from 
 When the feed is live and no card changes for 300 seconds, the Board goes idle. The feed then sets the flag in
 `idle.json`, in the Board's folder. While the Board is idle, it reads the usage limit, the lanes and the accounts every
 600 seconds, not every 60 seconds, so they can be up to 600 seconds old. For this reason, the mark waits 600 seconds
-more before it says **Stale**. A new issue, a Board action and a card change
+more before it says **Stale**. When you open the page, the page does not know yet if the Board is idle: data that is
+too old for a Board that is not idle shows **Loading** until the page reads `alive.js` for the first time. Data that is
+too old for an idle Board shows **Stale** at once. A new issue, a Board action and a card change
 show on the page as before. The first card change clears the flag, and the Board reads those parts again within 60
 seconds. When the stream from the build machine is down, or the feed stops, the Board does not go idle.
 The Foreman's Conveyor watcher on the same machine reads the same flag. While the Board is idle, the watcher asks the

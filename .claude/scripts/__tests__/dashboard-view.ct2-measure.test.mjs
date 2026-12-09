@@ -7,8 +7,8 @@
 // and the Board panel, whose length is all its rows, is never cut.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { deliver, next, full, iso, clone, tick, cases } from './dashboard-view.helpers.mjs';
-import { v2, $, shown } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, next, full, iso, clone, tick, cases, pending, T0 } from './dashboard-view.helpers.mjs';
+import { v2, $, shown, live } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -172,4 +172,16 @@ test('a feed that closes and opens again draws Health again; every other panel k
     const now = Array.from(el(id).querySelectorAll('.panel-body *'));
     assert.ok(now.length === nodes[id].length && now.every((n, i) => n === nodes[id][i]), `${id} keeps the same nodes`);
   }
+});
+
+// Bug it catches: on opening, the feed's snapshot came before the page's first alive.js, so the mark judged data older
+// than STALE_MS with no idle wait (idleSec unread) and said Stale, and told the owner to restart a healthy idle feed.
+test('a snapshot 400 s old before the first heartbeat is not Stale; the heartbeat of an idle Board says Live', () => {
+  const w = live({}, full(T0 - 380000));
+  const word = () => $(w, '#status').dataset.word;
+  assert.notEqual(word(), 'Stale', 'the idle wait is not known yet');
+  assert.equal($(w, '#restart').hidden, true, 'no Restart before the heartbeat is read');
+  w.DASH_ALIVE = { at: iso(w.clock), snapshotAgeSec: 400, idleSec: 600 };
+  pending(w, 'alive.js').dispatchEvent(new w.Event('load'));
+  assert.equal(word(), 'Live', 'the heartbeat says the Board is in its idle wait');
 });

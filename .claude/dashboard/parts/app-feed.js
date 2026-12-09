@@ -1,22 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-// A panel's draw, Customize's list, the head line's tiles, the machine head, the overlays, the data refresh (data.js
+// A panel's draw, Customize's choices, the head line's tiles, the machine head, the overlays, the data refresh (data.js
 // and the live feed) and a newer copy of the page. Part of app.js, which hands it `app` (its names, and its state
 // through getters and setters) as it loads (DASH_APP.core); boot.js loads it before the panels.
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer, arrange, askParts, skeleton, waiting, keepAsked, lacks, feedAsk, refollow,
+  let app, ALIVE_MS, CLOCKS, DATES, DENSITIES, IDLE_MS, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, arrange, askParts, skeleton, waiting, keepAsked, lacks, feedAsk, refollow,
     arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc, drawTabs,
-    dropHeld, faultsChanged, hold, holdArrange, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
+    dropHeld, faultsChanged, hold, holdArrange, goLogin, h, histDue, icon, idsOf, issueLink, lay, modules, money, motion, namesKey, now,
     num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly, projectSort,
-    readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setAttr, setData, setHidden, setProject,
-    setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when, withOlder;
-  const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, NOTHING, RETRY_MS, STALE_MS, TABS, THEMES, ago, answerer, askParts, skeleton, waiting, keepAsked, lacks, feedAsk, refollow,
+    readHistory, refusal, remote, restartHere, retitle, retryText, say, setAttr, setData, setHidden, setProject,
+    setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, uncounted, undoLine, unread, when, withOlder;
+  const bindNames = () => ({ ALIVE_MS, CLOCKS, DATES, DENSITIES, IDLE_MS, NOTHING, RETRY_MS, STALE_MS, THEMES, ago, answerer, askParts, skeleton, waiting, keepAsked, lacks, feedAsk, refollow,
     arrange, arrangeSoon, asks, attention, byId, change, chip, closeTip, counter, depPicked, depRef, details, doc,
-    drawTabs, dropHeld, faultsChanged, hold, holdArrange, goLogin, h, hideable, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
+    drawTabs, dropHeld, faultsChanged, hold, holdArrange, goLogin, h, histDue, icon, idsOf, issueLink, lay, modules, money, motion,
     namesKey, now, num, olderShown, panels, param, params, parse, partOf, pausedSaid, post, project, projectOnly,
-    projectSort, readHistory, refusal, remote, reset, restartHere, retitle, retryText, say, setAttr, setData, setHidden,
-    setProject, setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, toggle, uncounted, undoLine, unread, when,
+    projectSort, readHistory, refusal, remote, restartHere, retitle, retryText, say, setAttr, setData, setHidden,
+    setProject, setProjectSort, setTab, setText, pickBlock, pickKey, shownData, since, stamp, stateBlock, submitter, tabOf, textParts, tip, uncounted, undoLine, unread, when,
     withOlder } = app);
   // True when panel p was drawn last from this same part: a panel with same() is then told it came again (draw).
   // stale: p was collapsed and not drawn (defer took its head's actions out), so even the same part draws it.
@@ -250,7 +250,7 @@
     if (was !== fault && p.mod.id !== 'health') faultsChanged();
   }
 
-  // ---- Customize: show or hide the panels of the tab in view, density, theme, time, date, open at start, restore ----
+  // ---- Customize (Preferences): density, theme, time, date, open at start ----
   function choice(name, values, current, pick) {
     const set = h('fieldset', 'choice');
     set.append(h('legend', null, name));
@@ -280,35 +280,19 @@
     openAtStart = v === 'on';
     post('open-at-start', { openAtStart }).catch(() => {});
   }
-  // Each panel of the tab in view: whether it shows (fixed for one that always shows). Its width is on its head (frame()).
+  // Preferences: the Density, Theme, Time, Date and Open at start choices.
   function drawCustomize() {
     const box = byId('customize-body'), open = byId('customize-open');
     if (!box) return;
     if (!openRead) readOpenAtStart();
     const held = doc.activeElement && box.contains(doc.activeElement) ? doc.activeElement.id || doc.activeElement.value : null;
-    const set = h('fieldset', 'choice'), l = lay();
-    set.append(h('legend', null, `Panels of ${TABS.find((x) => x[0] === app.tab)[1]}`));
-    l.order.forEach((id) => {
-      const mod = modules.get(id), row = h('div', 'custom-row'), label = h('label', 'choice-item'), input = h('input');
-      input.type = 'checkbox'; input.id = `show-${id}`; input.checked = !l.hidden.includes(id);
-      input.addEventListener('change', () => toggle('hidden', id, !input.checked));
-      // A panel that is always shown keeps its box, ticked and fixed, so the list still names every panel of the tab.
-      if (!hideable(id)) input.disabled = true;
-      label.append(input, h('span', null, hideable(id) ? mod.title : `${mod.title} (always shown)`));
-      row.append(label);
-      set.append(row);
-    });
-    // The layout is kept in this browser alone: the owner's other browsers (the phone, another computer) keep their own.
-    const restore = h('button', 'btn', 'Restore default layout'), row = h('div', 'sheet-restore');
-    restore.type = 'button'; restore.id = 'restore-layout';
-    restore.addEventListener('click', reset);
-    row.append(restore, h('span', 'sheet-note', 'this browser only'));
-    box.replaceChildren(set,
+    const l = lay();
+    box.replaceChildren(
       choice('Density', DENSITIES, app.prefs.density, (v) => change(() => { app.prefs.density = v; })),
       choice('Theme', THEMES, app.prefs.theme, (v) => change(() => { app.prefs.theme = v; })),
       choice('Time', CLOCKS, app.prefs.time, (v) => change(() => { app.prefs.time = v; })),
       choice('Date', DATES, app.prefs.date, (v) => change(() => { app.prefs.date = v; })),
-      choice('Open at start', ['on', 'off'], openAtStart ? 'on' : 'off', pickOpenAtStart), row);
+      choice('Open at start', ['on', 'off'], openAtStart ? 'on' : 'off', pickOpenAtStart));
     if (held) { const again = byId(held) || box.querySelector(`input[value="${held}"]`); DASH_FOCUS.focusQuiet(again); }
     const n = l.hidden.length;
     open.querySelector('.label').textContent = n ? `Customize (${n} hidden)` : 'Customize';
@@ -400,8 +384,7 @@
   }
   function drawHead() {
     if (!app.headView) return;
-    const parts = (app.last && app.last.panels) || {};
-    const part = (id) => { const x = parts[id]; return x && typeof x === 'object' && !x.error && x.data && typeof x.data === 'object' ? x.data : null; };
+    const part = app.partData;
     drawingHead = true;
     app.headView.tiles.forEach((t) => drawTile(t, part));
     drawingHead = false;
@@ -497,17 +480,28 @@
     if (app.failedLoads > 1) return `Stale: the last refreshes could not reach ${remote() ? 'the build machine' : 'the Board'}. This is the last data that loaded. If this continues, ${RESTART}.`;
     return `Stale: the newest data is ${age === null ? 'of unknown age' : `${ago(age)} old`}, so what you see can be out of date. If it stays old, ${RESTART}.`;
   }
-  function status() {
-    const el = byId('status'), up = byId('updated'), at = byId('updated-at');  // at: the update's clock time, for the top row (index.html)
+  // The mark's word and tone for data of this age (ms, or null when there is none): [word, tone].
+  function markOf(age) {
     let word = 'Loading', tone = 'quiet';
-    const age = app.updatedAt === null ? null : now() - app.updatedAt, idleMs = app.alive && Number.isInteger(app.alive.idleSec) && app.alive.idleSec > 0 ? app.alive.idleSec * 1000 : 0;  // the slow idle cycle is not Stale (alive.js idleSec)
+    const idleMs = app.alive && Number.isInteger(app.alive.idleSec) && app.alive.idleSec > 0 ? app.alive.idleSec * 1000 : 0;  // the slow idle cycle is not Stale (alive.js idleSec)
+    // Data older than STALE_MS before the page's first alive.js read ends (for at most ALIVE_MS) stays Loading: the
+    // page does not know yet whether the Board is in its idle wait. Data older than the longest idle wait allows
+    // (IDLE_MS) is Stale either way.
+    const beatDue = firstBeat !== null && now() - firstBeat <= ALIVE_MS;
     if (app.alive !== null && !app.aliveOld && now() - app.aliveSeenAt > ALIVE_MS) { word = 'Feed stopped'; tone = 'bad'; }
     else if (!app.loaded) { if (app.failedLoads) { word = 'No data'; tone = 'bad'; } }
+    else if (beatDue && age !== null && age > STALE_MS && age <= STALE_MS + IDLE_MS && app.failedLoads <= 1) { /* Loading */ }
     else if (age === null || age > STALE_MS + idleMs || app.failedLoads > 1) { word = 'Stale'; tone = 'warn'; }
     // Live only while the feed is open (it sends a panel's newest change, and can skip the ones between); fresh data
     // read from data.js at each refresh is Polling.
     else if (app.feedOpen) { word = 'Live'; tone = 'ok'; }
     else { word = 'Polling'; tone = 'ok'; }
+    return [word, tone];
+  }
+  function status() {
+    const el = byId('status'), up = byId('updated'), at = byId('updated-at');  // at: the update's clock time, for the top row (index.html)
+    const age = app.updatedAt === null ? null : now() - app.updatedAt;
+    const [word, tone] = markOf(age);
     if (el.dataset.word !== word) { el.dataset.word = word; el.replaceChildren(chip(word, tone)); }
     // The restart is in the head only while the mark says the feed has a fault; else it is in the Health panel.
     const rs = byId('restart'), fault = FEED_FAULTS.includes(word);
@@ -738,18 +732,23 @@
   // A hidden page reads nothing (the feed stays open): missed asks shownAgain() for one refresh when it is shown.
   // aliveOld: the heartbeat read before the page was hidden is old, not stopped: status() does not judge the feed by it
   // until the refresh run when shown has read alive.js again (or failed to).
-  let missed = false;
+  // firstBeat: when the page asked for its first alive.js, until that read ends (status() waits on it); then null.
+  let missed = false, firstBeat = null, beatRead = false;
   function refresh(waitFeed = false) {
     if (doc.hidden) { missed = true; return; }
     if (!app.feedOpen && !waitFeed) readData();
+    if (!beatRead && firstBeat === null) firstBeat = now();
+    // The first read's end draws the mark at once, with the idle wait it read.
+    const beatEnd = () => { if (beatRead) return; beatRead = true; firstBeat = null; status(); };
     script('alive.js', () => {
       app.aliveOld = false;
       const a = window.DASH_ALIVE;
-      if (!a || typeof a !== 'object' || parse(a.at) === null) return;
+      if (!a || typeof a !== 'object' || parse(a.at) === null) { beatEnd(); return; }
       if (app.alive === null || a.at !== app.alive.at) app.aliveSeenAt = now();
       app.alive = a;
       if (typeof a.view === 'string') { if (app.view === null) app.view = a.view; else if (a.view !== app.view) { newer = true; newView(); } }
-    }, () => { app.aliveOld = false; });
+      beatEnd();
+    }, () => { app.aliveOld = false; beatEnd(); });
   }
   // A page left open picks up a newer copy of itself only when the owner loses nothing by it (busy()): no focused field,
   // no typed text, no two-click button or question that waits for its second click, no request in flight (but the

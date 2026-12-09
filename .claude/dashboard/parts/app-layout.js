@@ -5,10 +5,10 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, FOLD_MS, MOTION_MS, PREFS0, ROW_PX, ROW_SEL, SIZES, STORE_KEY, TABS, TIME_SENT_KEY, byId, doc,
+  let app, FOLD_MS, MOTION_MS, ROW_PX, ROW_SEL, SIZES, STORE_KEY, TABS, TIME_SENT_KEY, byId, doc,
     drawCustomize, drawTabs, histDue, icon, modules, motion, olderShown, panels, placeTip, post, prefsOf, readHistory,
     redrawAll, refit, rowsAbove, setAttr, setData, setHidden, setStyle, setText, stored, tick;
-  const bindNames = () => ({ FOLD_MS, MOTION_MS, PREFS0, ROW_PX, ROW_SEL, SIZES, STORE_KEY, TABS, TIME_SENT_KEY, byId,
+  const bindNames = () => ({ FOLD_MS, MOTION_MS, ROW_PX, ROW_SEL, SIZES, STORE_KEY, TABS, TIME_SENT_KEY, byId,
     doc, drawCustomize, drawTabs, histDue, icon, modules, motion, olderShown, panels, placeTip, post, prefsOf,
     readHistory, redrawAll, refit, rowsAbove, setAttr, setData, setHidden, setStyle, setText, stored, tick } = app);
 
@@ -193,7 +193,7 @@
     if (`${app.prefs.time} ${app.prefs.date}` !== was) { redrawAll(); tick(); }
     // The project choice is in the first panel shown (pickBlock): a panel hidden, shown or moved changes which one.
     else if (idsOf(app.tab).some((id) => app.needsPick(modules.get(id)))) redrawAll();
-    // A new Time, from its choice or from Restore, also goes to the server.
+    // A new Time also goes to the server.
     if (!was.startsWith(`${app.prefs.time} `)) sendTime();
     if (message) say(message);
   }
@@ -210,20 +210,6 @@
   }
   // Panel id opened when it is collapsed, for a control that jumps into it: a panel's ctx.expand and an overlay's (app-feed.js).
   function expand(id) { if (modules.has(id) && app.layouts[tabOf(id)].collapsed.includes(id)) toggle('collapsed', id, false); }
-  // Restore puts the tab in view back as it was by default, with the density, theme, time and date. A page with a fixed
-  // layout (index.html) keeps its own order: the default order names the panel in its Action Dock, which the grid then took.
-  // Every default is saved, also one this tab already had (no kept preference: save()), over a choice another tab made;
-  // a Time another tab set goes back to the server too (change() sends only this tab's own new Time).
-  function reset() {
-    const mine = app.prefs.time, kept = prefsOf(stored()).time;
-    change(() => {
-      const d = defaults(app.tab);
-      app.layouts[app.tab] = app.fixedLayout ? { ...d, order: lay().order } : d;
-      app.prefs = { ...PREFS0 };
-      ownPrefs = {};
-    }, `Default layout of ${TABS.find((x) => x[0] === app.tab)[1]} restored`);
-    if (mine === PREFS0.time && kept !== PREFS0.time) sendTime();
-  }
 
   // ---- a panel's length ----
   // The rows of a panel: what its module counts as one (rowSelector), shown ones only. A panel with none of them (Cost
@@ -405,6 +391,6 @@
     app = given;
     app.bind(bindNames);
     return { wantOf, setLength, tabOf, partOf, readsOf, drawsFrom, arrangeSoon, arranged, idsOf, say, applyLayout, applyLook, arrange, widthsOf, save, lay,
-      flip, change, move, toggle, expand, inRow, clip, lengthDrag, hideable, reset, lengthOk, readLayout, sendTime, watchPanel };
+      flip, change, move, toggle, expand, inRow, clip, lengthDrag, hideable, lengthOk, readLayout, sendTime, watchPanel };
   });
 })();

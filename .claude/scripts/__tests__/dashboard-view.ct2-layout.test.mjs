@@ -142,7 +142,7 @@ test('a collapse control keeps the keyboard focus after it is used, and moves no
   return settle().then(() => assert.equal(moved, 0, 'a collapse moves no panel in the page'));
 });
 
-// ---- the choices kept in Preferences: restored, reset ----
+// ---- the choices kept in Preferences ----
 test('by default the page is comfortable, with the system theme, and keeps nothing', () => {
   const w = v2();
   const root = w.document.documentElement;
@@ -150,38 +150,6 @@ test('by default the page is comfortable, with the system theme, and keeps nothi
   assert.equal(root.dataset.theme, undefined, 'no theme chosen follows the system');
   assert.equal(w.localStorage.getItem(STORE), null, 'nothing is kept until the owner changes something');
   assert.equal(w.posts.length, 0);
-});
-
-test('Restore default layout in Preferences puts the kept choices back and keeps them that way', () => {
-  const fresh = v2(), ids = listed(fresh);
-  const closed = ids.filter((id) => panel(fresh, id).dataset.collapsed === 'true');
-  const store = { [STORE]: JSON.stringify({ density: 'compact', theme: 'dark', time: '24-hour', date: 'dd/mm/yyyy' }) };
-  const w = v2({ store });
-  const root = w.document.documentElement;
-  const picked = (name) => $(w, `#customize input[name="choice-${name}"]:checked`).value;
-  assert.equal(root.dataset.density, 'compact');
-  assert.equal(root.dataset.theme, 'dark');
-  assert.equal(w.document.getElementById('clock').textContent, '12:00:00', 'the kept 24-hour Time is in use before Restore');
-  prefs(w);
-  assert.deepEqual([picked('time'), picked('date')], ['24-hour', 'dd/mm/yyyy']);
-  panel(w, 'belt').querySelector('.tool.collapse').click();
-  later(w);
-  w.document.getElementById('restore-layout').click();
-  // Bug it catches: Restore that leaves a kept 24-hour Time or dd/mm/yyyy Date in use, on the page or in Preferences.
-  assert.equal(w.document.getElementById('clock').textContent, '12:00:00 PM', 'Restore puts Time back to 12-hour');
-  assert.deepEqual([picked('time'), picked('date')], ['12-hour', 'mm/dd/yyyy']);
-  // Bug it catches: Restore wrote the default order back, which names Needs you, so the grid took it out of the dock.
-  assert.equal($(w, '#panel-needs').parentElement.classList.contains('dock-body'), true, 'Needs you stays in the Action Dock');
-  assert.deepEqual(listed(w), ids);
-  for (const id of ids) {
-    assert.equal(panel(w, id).hidden, false);
-    assert.equal(panel(w, id).dataset.collapsed, String(closed.includes(id)), `${id}: open or closed as by default`);
-  }
-  assert.equal(root.dataset.density, 'comfortable');
-  assert.equal(root.dataset.theme, undefined);
-  assert.deepEqual(saved(w), { density: 'comfortable', theme: 'system', time: '12-hour', date: 'mm/dd/yyyy' });
-  const again = v2({ store: { [STORE]: w.localStorage.getItem(STORE) } });
-  assert.deepEqual([listed(again), again.document.documentElement.dataset.density], [ids, 'comfortable']);
 });
 
 test('a kept layout the page cannot use is ignored piece by piece, never a broken page', () => {
