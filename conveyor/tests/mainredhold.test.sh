@@ -96,7 +96,8 @@ t_mainredholdfix() {
 
 # Bug it catches (E6): every card of issue 0 went on at once, as a main-red fix card does, and with it a Tests page card
 # and a land-branch card (issue 0 too, no entry names them), whose tests then failed on main's own failure. Only a card
-# an entry names is exempt: this card has issue 0 and a branch, and waits for main to change as any card does.
+# an entry names, or a Tests page card about a file main fails (t_mainredholdtests), is exempt: this card has issue 0
+# and a branch, and waits for main to change as any card does.
 t_mainredholdzero() {
   redholdsetup
   redholdwaits 'mainred c1 "a.test: one" a.test "$s"; n=0 br=feature'

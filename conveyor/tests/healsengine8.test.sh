@@ -42,6 +42,8 @@ t_h8shotsbefore() {
 # Bug it catches: lintbrief() wrote `bash <HERE>/conveyor.sh lint` to lint.cmd while the card's hooks run from its copy
 # of the engine (CODE), so the Stop hook refused the line and let a session with findings end. A copy's hook keeps it
 # going (exit 2). The copy: lintstop.sh, and a conveyor.sh whose lint finds one finding (exit 1).
+# Bug it catches too: a hook that kept the session going after a lint that passed (exit 0), which no case reached. The
+# copy's lint then passes (exit 0, in the worktree, where it leaves lint.ran): the hook lets the session end (exit 0).
 t_h8lintstopcode() {
   setup '[]'
   tune '.lint = {commands: [{files: ["*.txt"], run: "true"}]}'
@@ -49,9 +51,13 @@ t_h8lintstopcode() {
     && printf '%s\n' 'echo "a.txt:1: a finding"; exit 1' > "$T/$CASE/code/conveyor/conveyor.sh" || fail "the engine copy could not be made"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'CODE=$T/$CASE/code/conveyor; lintbrief "$T/$CASE/wt" > /dev/null || exit 3
-    (cd "$T/$CASE/wt" && CLAUDE_PROJECT_DIR=$T/$CASE/wt bash "$CODE/lintstop.sh" <<<"{\"stop_hook_active\":false}" 2> "$T/$CASE/hook"); echo "hook=$?"'
+    (cd "$T/$CASE/wt" && CLAUDE_PROJECT_DIR=$T/$CASE/wt bash "$CODE/lintstop.sh" <<<"{\"stop_hook_active\":false}" 2> "$T/$CASE/hook"); echo "hook=$?"
+    printf "%s\n" ": > lint.ran; echo clean; exit 0" > "$CODE/conveyor.sh" || exit 4
+    (cd "$T/$CASE/wt" && CLAUDE_PROJECT_DIR=$T/$CASE/wt bash "$CODE/lintstop.sh" <<<"{\"stop_hook_active\":false}" 2> "$T/$CASE/hookpass"); echo "pass=$?"'
   grep -qx 'hook=2' "$T/$CASE/run.out" && grep -qF 'a.txt:1: a finding' "$T/$CASE/hook" \
     || fail "the Stop hook of the card's engine copy ran no lint on the lint.cmd lintbrief() wrote: $(cat "$T/$CASE/run.out" "$T/$CASE/hook" 2>&1)"
+  grep -qx 'pass=0' "$T/$CASE/run.out" && [ -e "$T/$CASE/wt/lint.ran" ] && [ ! -s "$T/$CASE/hookpass" ] \
+    || fail "the Stop hook on {stop_hook_active: false}, with a lint that ran and passed (exit 0), did not let the session end at once (exit 0, nothing on stderr): $(cat "$T/$CASE/run.out" "$T/$CASE/hookpass" 2>&1)"
 }
 
 # Bug it catches: commitonly() read the location every finding starts with (`<file>:<line>`) as a file the claim

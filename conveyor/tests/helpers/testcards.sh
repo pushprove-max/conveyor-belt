@@ -40,5 +40,4 @@ nisetup() {
   loop control rules "$1=off" > /dev/null || fail "control rules $1=off was refused"
   [ "$(loop control | jq -c --arg r "$1" '.rules[$r]')" = false ] || fail "control rules $1=off did not set the rule off: $(loop control | jq -c .rules)"
 }
-tcfx() { fx_in "$1"; sed -i '/^conveyor: the release limit /d' "$T/$CASE/run.out"; } # fx_in(), less the loop log's release limit line (pick() writes it, testpick() does not): for a check of the whole output
-nipick() { tcfx "${1:+ONLY='$1' }"'locked pick "" "" "[]"'; [ "$RC" = 0 ] || fail "the pick failed: $(cat "$T/$CASE/run.out")"; cat "$T/$CASE/run.out"; } # [<--only list, json>]
+nipick() { fx_in "${1:+ONLY='$1' }"'locked pick "" "" "[]"'; [ "$RC" = 0 ] || fail "the pick failed: $(cat "$T/$CASE/run.out")"; cat "$T/$CASE/run.out"; } # [<--only list, json>]

@@ -406,7 +406,7 @@ t_kindssweepbatched() {
 # the docs list still has that finding in its scope.
 t_kindsdocs() {
   local moved='[P3] docs/cards.md:2 the guide omits the docs list. Proof: docs/cards.md:2' e
-  judging '[]'; ownfiles docs/board.md docs/cards.md
+  judging '[]'; ownfiles docs/board.md
   jq -cn '{id: "d00000000000a", time: "2026-11-20T00:00:00Z", card: "c5", issue: 5, repo: "r", area: "area:board", finding: "[P3] docs/board.md:9 an old word. Proof: docs/board.md:9", why: "stale", effect: "docs drift", from: "review"}' > "$ST/docsdrift.jsonl"
   # The owner's own sweep files with the rule Docs sweeps off, as it is at first (issue 1894).
   [ "$(loop control | jq .rules.docsweeps)" = false ] || fail "rules.docsweeps is not false at first: $(loop control)"
@@ -500,7 +500,7 @@ t_kindsgoafterotherfix() {
 t_kindsgoaftershift() {
   kgoafterfix "printf 'zero\none\ntwo\n' > a.txt" "printf 'zero\nONE\ntwo\n' > a.txt"
   [ "$(heals .finding)" = "$KCLEAN" ] && [ "$(kdocs .finding)" = "$KDRIFT" ] \
-    || fail "after fix round 1 moved a.txt:2 to a.txt:3, round 2 replaced the new a.txt:2 and the GO review, the entries of c0's findings at a.txt:2 left their lists: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
+    || fail "after fix round 1 moved a.txt:2 to a.txt:3, round 2 replaced the new a.txt:2 and the GO review, the cleanup entry at a.txt:2 or the docs entry at b.txt:1 left its list: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
 # Bug (review of card 0): no case showed a GO takes off an entry whose line round 1 moved and round 2 replaced, so
 # fixedheals() could keep every entry after two rounds. Round 1 moves a.txt:2 to a.txt:3, round 2 replaces it.
@@ -527,7 +527,7 @@ t_kindsgoaftermove() {
 t_kindsgoafterlintfix() {
   kgoafterfix "printf 'zero\none\ntwo\nthree\n' > a.txt" "printf 'one\ntwo\nTHREE\n' > a.txt" "printf 'one\ntwo\nthree\n' > a.txt"
   [ "$(heals .finding)" = "$KCLEAN" ] && [ "$(kdocs .finding)" = "$KDRIFT" ] \
-    || fail "after round 1 moved a.txt:2 to a.txt:3, a lint fix put it back at a.txt:2, round 2 replaced a.txt:3 and the GO review, the entries of c0's findings at a.txt:2 left their lists: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
+    || fail "after round 1 moved a.txt:2 to a.txt:3, a lint fix put it back at a.txt:2, round 2 replaced a.txt:3 and the GO review, the cleanup entry at a.txt:2 or the docs entry at b.txt:1 left its list: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
 # An entry a review after fix round 1 lists names its line as round 1 left it: round 1 replaced the a.txt:2 the first
 # review saw, round 2 changes only b.txt, so the later entry at a.txt:2 stands and must stay after the GO.
