@@ -110,7 +110,7 @@
   // The host's answer shows under them; a refused press gives the buttons back.
   const ACTS = {
     land: [['skip-tests-land', 'Skip tests, land', 'final', 'Click again: stop the tests of this card and land it']],
-    fix: [['skip-tests-fix', 'Skip tests, fix', 'spend', 'Click again: stop the tests of this card and fix what failed']],
+    fix: [['skip-tests-fix', 'Skip tests, fix', 'spend', 'Click again: stop the tests of this card and fix what failed, or block it if its fix rounds are used or the failures repeat']],
     shut: [['stop-card', 'Stop, keep work', 'final', 'Click again: stop this card and keep its work'],
       ['start-over', 'Start over', 'final', 'Click again: stop this card, drop its work and build it again']],
   };

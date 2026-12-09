@@ -1618,7 +1618,7 @@ machineoffer() { # <yes|no|empty>
   sizenew .conveyor/test-machine.sh || { rm -f "$f"; return 1; }
   echo "conveyor: wrote .conveyor/test-machine.sh with $n # needs: line(s) from the pack's test commands; it installs nothing yet: the project must finish it with the commands that install what the suite needs, and commit it"
 }
-# Doctor's warning of a pack whose cards cannot run their test files (listcmd(), lib/testrun.sh): a card runs each
+# Doctor's warning of a pack whose cards cannot run their test files (listcmd(), lib/cardlist.sh): a card runs each
 # alone through test.fileCommand, else, when the pack does not set it, through Conveyor's own runner (lib/filerun.sh),
 # so with neither for one of the project's test files (testpaths()), a card whose change is linked to it stops at its
 # test step (a bug card with a fix at Build, bugproof.sh bugproof(): a comment change with no test file in the change, or in a file

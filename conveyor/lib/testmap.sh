@@ -91,7 +91,7 @@ maptests() { # <dir> <language>
   git -C "$1" -c core.quotePath=false ls-files 2>/dev/null | testpaths | grep -E "$rx" || :
 }
 # The command that runs one test file (Node, Ruby), from the pack: test.fileCommand, the path added at its end and in
-# CONVEYOR_TEST_FILE; else test.command with the path given as test.list says (listcmd(), lib/testrun.sh); else the
+# CONVEYOR_TEST_FILE; else test.command with the path given as test.list says (listcmd(), lib/cardlist.sh); else the
 # language's own runner: node --test, or rspec (through bundle exec with a Gemfile).
 mapone() { # <dir> <test file> <language>
   local fc cmd lm q

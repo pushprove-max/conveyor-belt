@@ -2,7 +2,7 @@
 # The test files run before a push (pushtests()) and those a failed pre-push hook names, run alone (hookalone()).
 # lib/push.sh sources it.
 # The run before a push of main (pushone(); the owner, 2026-11-18: a card runs only its own test files, listcmd() in
-# lib/testrun.sh, and the files the test map links to its change run here): the test files the test map and the
+# lib/cardlist.sh, and the files the test map links to its change run here): the test files the test map and the
 # links give each landing since the last push (testsel() narrow, of the landing's own change: the union, in order),
 # each run alone, once: a commit whose run passed ($PUSHED.tested; PUSHTESTED names another such file) is not run again,
 # nor a file whose pass in the test results cache holds with the commit's inputs (cachehits(), lib/testcache.sh).

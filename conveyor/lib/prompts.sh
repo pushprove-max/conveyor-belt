@@ -561,48 +561,48 @@ NARROW='a card runs each of its test files alone, and <why>; set test.fileComman
 # The <why> of a card's run, or of a run of its files, when the pack sets no test.fileCommand and Conveyor's own runner
 # (lib/filerun.sh) cannot run <file>, one of its files, for <reason> (ownrunner(), lib/testlist.sh); and of doctor's
 # warning, <file> one of the project's test files (narrowwarn(), lib/setup.sh).
-# shellcheck disable=SC2034 # used in lib/testrun.sh and lib/setup.sh
+# shellcheck disable=SC2034 # used in lib/testlist.sh and lib/setup.sh
 NORUNNER='the pack sets no test.fileCommand, and Conveyor cannot run <file> itself: <reason>'
 # What a card's test step says when no test file is linked to its change (listcmd()).
-# shellcheck disable=SC2034 # used in lib/testrun.sh
+# shellcheck disable=SC2034 # used in lib/testrun.sh and lib/cardlist.sh
 NONELINKED='no test file is linked to the files the change touches, so no test ran; the release'"'"'s whole-suite run covers this change'
 # What a card's test step says when its change adds or changes no test file, so it runs <n> of
 # the <all> test files linked to its change, at most CARDLINKED (the owner, 2026-11-18: listcmd(),
 # testcap()), or more when the changed-tests command narrows its list (leaves out a linked file, or says so) and selects
 # more (SELALL, SELLINKED).
-# shellcheck disable=SC2034 # used in lib/testrun.sh
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
 CARDLINKED=5
-# shellcheck disable=SC2034 # used in lib/testrun.sh
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
 LINKED='the change adds or changes no test file, so the cap chose <n> of the <all> test files linked to it, those that failed most recently first. The run before the push runs all of them, except each one that passed before with the same inputs.'
 # Added to LINKED when the pack's changed-tests command selects <k> of those <n> (testlist.sh selfirst()), which ran first; SELCAPPED after it when the cap of <max> (3 times test.cardFiles) did not choose <k> more files of its narrowed list: what the cap chose, never how many ran, as a later step can run one of them (the list's left counts those that did not run).
-# shellcheck disable=SC2034 # used in lib/testrun.sh
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
 SELLINKED=' The test command selects <k> of the files that ran for the change, and they ran first.' SELCAPPED=' It selects <k> more files that the cap of <max> (3 times test.cardFiles) did not choose: the cap chose first those that failed most recently, then the linked files.'
 # Added to LINKED when the links (testlist.sh changelinks()) ran <k> linked files past those <n>.
-# shellcheck disable=SC2034 # used in lib/testrun.sh
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
 LINKKEPT=' It also ran <k> more of the linked files, because .conveyor/test-links.json links them to a file that the change touches.'
 # Added to LINKED when the test results cache (testlist.sh readersin()) ran <k> linked files past those <n>.
-# shellcheck disable=SC2034 # used in lib/testrun.sh
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
 READLINKED=' It also ran <k> more of the linked files, because their last pass read a file that the change touches.'
 # What a card's test step says when it ran only the <n> cases its change adds or changes of <m>
 # of its own test files (listcmd(), testlist.sh owncases(): #414), with OWNWHOLE when <w> of them ran whole; <s> is "s" for a
 # count over 1.
-# shellcheck disable=SC2034 # used in lib/testrun.sh
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
 OWNCASES='the card ran <n> changed case<s> of <m> test file<s>'
-# shellcheck disable=SC2034 # used in lib/testrun.sh
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
 OWNWHOLE=', and <w> test file<s> whole'
 # Added to OWNCASES (or after "the card ran ") when the test map gives <k> more test files to the other files of a
 # change that has test files of its own (listcmd()), with MAPLEFT when the cap of <max> left <left> of the <all> out,
 # and MAPREAD when <k> more of them ran past the cap because their last pass read a changed file (testlist.sh
 # readersin()); <its> is "its" for 1 and "their" for more.
-# shellcheck disable=SC2034 # used in lib/testrun.sh
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
 MAPOWN='<k> more test file<s> for the other files that the change touches'
-# shellcheck disable=SC2034 # used in lib/testrun.sh
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
 MAPLEFT=' (<left> of the <all> did not run, as the cap chose <max> of them, those that failed most recently first)'
-# shellcheck disable=SC2034 # used in lib/testrun.sh
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
 MAPREAD=', and <k> more of them past the cap of <max>, because <its> last pass read a file that the change touches'
 # Added to a card's list note (after "the card ran ", after ", and ", or as a sentence " It also ran ... .") when the
 # pack's changed-tests command names <k> test files for the change that the list did not hold (cardlist.sh alsoin()); ALSOCHOSE after it when the cap of <max> (test.cardFiles) chose them from <all>: what the cap chose, never how many did not run, as a later step can run one of the rest.
-# shellcheck disable=SC2034 # used in lib/testrun.sh and lib/cardlist.sh
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
 ALSONAMED='<k> test file<s> that the test command names for the change' ALSOCHOSE=' (the cap of <max> (test.cardFiles) chose them from <all>, those that failed most recently first)'
 # A sentence of a card's list note when the cap of test.cardFiles chose <k> of the <all> test files not on the list yet,
 # and no suite runner, whose last pass read a changed file (cardlist.sh readcap()): what the cap chose, never how many
@@ -612,7 +612,7 @@ READCHOSE='Of the <all> test files not on the list yet whose last pass read a fi
 # The last sentence of a card's list note when the change touches <files>, files that the test map marks as read by
 # most tests (testlist.sh sharedin()): the rule that lists each test file whose last pass read a changed file does not
 # apply to them, as it would list the whole suite.
-# shellcheck disable=SC2034 # used in lib/testrun.sh
+# shellcheck disable=SC2034 # used in lib/cardlist.sh
 SHAREDREAD='The change touches <files>, which most tests read: no test file ran only because its last pass read such a file, and the whole-suite run of the release covers that change.'
 # What the bug-card check says when more test files are linked to its change than the pack's
 # test.cardFiles (testcap()).

@@ -128,7 +128,7 @@ lessshared() {
 # sharedin(), above; READSHARED names them for the list's note, SHAREDREAD). Bug: a card that changed
 # conveyor/tests/lib.sh ran 97 test files, 95 of them whole: each case file's last pass read it. Not a file a run would
 # start with no case (NOCASEOFF, nocaseask()).
-# shellcheck disable=SC2034,SC2154 # READWHOLE is read by listcmd() (lib/testrun.sh), and lk is its own
+# shellcheck disable=SC2034,SC2154 # READWHOLE is read by listcmd() (lib/cardlist.sh), and lk is its own
 readersin() { # <worktree>
   local f c rs=()
   READADD=(); READOUT=(); READCAP=''; READWHOLE=''; READLINKS=0; READSHARED=''
@@ -409,7 +409,7 @@ rerunlist() { # <worktree> <the staged change's id> <testfails() of the run> <HE
 # cases: how many cases the run ran and kept (testrec()), null when its runner does not say.
 # kept: for the test line of a later reuse of this pass (testcache.sh reusedrec()), each file of units that
 # <worktree>.keptat names, with the runs that passed it there (keptadd()): never a file of <worktree>.rerun the card
-# did not select, nor a commit set later (tested() after docstested(), with no run).
+# did not select, nor a commit set later (tested() after a rebuild of only documentation, with no run).
 passlist() { # <worktree>
   local f cmd
   if [ -n "$(testlogs "$1")" ]; then f=$(testfails "$1.test" 0) || return 1
@@ -532,13 +532,13 @@ selfirst() { # <worktree>
   # off: the test files only a link the last passes rule out gives the change (linkslive()). The command reads the links
   # file itself, so it lists them: none is added here (readersin() adds one whose last pass read a changed file).
   # A card's own file (own, below) the command leaves out narrows no file of the map's.
-  # shellcheck disable=SC2154 # own is listcmd()'s (lib/testrun.sh)
+  # shellcheck disable=SC2154 # own is listcmd()'s (lib/cardlist.sh)
   ! grep -qvxF -f <(printf '%s\n' "${own[@]}") < <(printf '%s\n' "${o[@]}" | sed -n $'s/^r\t//p') || r=1
   off=$(LC_ALL=C comm -23 <(changelinks "$1" all | LC_ALL=C sort -u) <(changelinks "$1" | LC_ALL=C sort -u))
   for l in "${o[@]}"; do
     # Nor one of the card's own test files (own, listcmd()), which the list holds already, of any kind: bug, it was listed
     # twice; and listown() gives them in fs too, so the command sees the whole mapped list; SELN and the cap count none.
-    # shellcheck disable=SC2154 # own is listcmd()'s (lib/testrun.sh)
+    # shellcheck disable=SC2154 # own is listcmd()'s (lib/cardlist.sh)
     ! grep -qxF -- "${l#?$'\t'}" <<<"$(printf '%s\n' "${own[@]}")" || continue
     [[ $l != x$'\t'* ]] || { [ "$r" = 1 ] && [ -f "$1/${l#x$'\t'}" ] && ! grep -qxF -- "${l#x$'\t'}" <<<"$off"; } || continue
     ks+=("${l#??}"); case $l in s$'\t'*) ss+=("${l#??}") ;; x$'\t'*) sx+=("${l#??}") ;; *) rr+=("${l#??}") ;; esac

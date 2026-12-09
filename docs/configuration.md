@@ -2357,7 +2357,8 @@ quote (a `>` line that opens a fence).
 The terms file is optional. It holds words that must never reach GitHub, such as people's names, private host names
 and client names, one a line. To use one, name it in the host file as `"terms": "<file>"`. With no terms file, the
 check runs with no word list. When the host file names a terms file that cannot be read, a `public` project posts
-nothing, and `conveyor.sh doctor` names the file.
+nothing and blocks a card whose commit message has `Rollout:` lines before it lands, and `conveyor.sh doctor` names
+the file.
 
 When a card's reply names a word of your terms file, the card records keep `[private]` in its place. This applies
 to the Done-when lines, the reason and the result. The landing pull request and the comment on a blocked card's

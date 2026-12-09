@@ -141,7 +141,7 @@ cacheoff() { # <worktree>
 # cardlanding() in lib/cardland.sh): no run, so no cacheoff(). Its why names, as cacheoff() names a file it keeps
 # off, each test file that pass kept (<worktree>.ready kept, testlist.sh passlist() and keptadd(): each at the commit
 # of the run that passed it, a first run before its run again or a run before the review among them), never the ready head, which a rebuild
-# of only documentation sets with no run (docstested()), nor its units, which hold passes of files the card did not
+# of only documentation sets with no run (tested() in settle() or cardlanding()), nor its units, which hold passes of files the card did not
 # select (<worktree>.rerun); no why when the pass names no file. Its slotWait is the step's wait for test slots
 # (TEST_STEPWAIT, stepwait() below), its mutation check's among them (mutstep(), lib/mutate.sh), and its slotWaitAt
 # when they were (TEST_STEPWAITAT), and its runEnd when its runs ended (TEST_STEPEND), as testrec() writes them.

@@ -1273,7 +1273,9 @@ the run is not run again. With `land`, the card's `test` line has the result `sk
 the card lands. Its `landed` line has the reason `Tests: skipped by the owner`, and its pull request line says the
 same. The card runs no more tests for the same change, also when main moves or when it waits for another card. With
 `fix`, the card's `test` line is a `fail` with `skipped: "owner"` and the failures found so far, and the card goes to
-a fix round with them, also when main moved. Nothing of that run runs on main.
+a fix round with them, also when main moved. A card that has had all its fix rounds for failed tests, or whose
+failures repeat those of a run before an earlier fix round, is blocked with them instead, and the command's line says
+so. Nothing of that run runs on main.
 
 A card's test step runs each test file of its list alone through the pack's `test.fileCommand`, in its worktree. A run that ends with cases that did not pass (they
 failed, or never finished because the run was killed or timed out) runs once more, straight away and on the same test
@@ -3291,10 +3293,9 @@ then changes a file that the fast resolver did not merge, the tests run as befor
 Only when the merge leaves a conflict that the fast resolver does not fit (an earlier landing changed the same lines,
 of a documentation file too), or does not leave the card's change, does one session bring it onto main, and it is reviewed again; unless the clash is in
 documentation files (`*.md`) alone (a README: the change outside them still merges onto main) and that session left the
-change outside them as it was reviewed: then its review and, when they passed on that change, its tests stand. Its
-push checks run first on the new change (`docstested()`): a failure leaves the card not ready, and at its turn
-its landing gate runs them again and blocks it if they fail again. Then the landing gate (lint, persisted-contract and push checks) and its product checks run
-before it lands. Landing is one card at a time (below).
+change outside them as it was reviewed: then its review and, when they passed on that change, its tests stand.
+Then the landing gate (lint, persisted-contract and push checks) and its product checks run on the
+new change before it lands, after the check that each merged file parses (below). The push checks run once there. Landing is one card at a time (below).
 
 After any merge at landing (a clean three-way merge, the fast resolver's merge, the session that brings a card onto main, or the
 landing's rebuild or port), every file the merge changed is checked to parse before any check or test runs: git can
