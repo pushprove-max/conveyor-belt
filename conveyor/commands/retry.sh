@@ -440,11 +440,12 @@ PICKGONE='pick: its process was gone after its pick, before its first step, and 
 # An issue's card stuck in flight (its process gone or stopped, or no process of its step for the pack's stuck) is ended first,
 # blocked with its work kept, outside the lock (unstick(), lib/run.sh): retry then takes it as a blocked card. So is one
 # that ended at its pick (pickgone(), above), as endcard() ends a card whose process is gone. A raise is checked first
-# (usdcheck(), which writes nothing; again under the lock): one refused ends no card. Bug: a refused raise blocked a
-# stuck card, then said nothing changed.
+# (usdcheck(), which writes nothing; again under the lock): one refused ends no card. It is checked again in unstick(),
+# once the stuck cards' processes can write no more spend to <card>.spent, before it ends one. Bugs: a refused raise
+# blocked a stuck card, then said nothing changed; then so did one whose worker wrote its .spent after the first check.
 [ -z "$USDRAISE" ] || usdcheck "$2" "$USDRAISE" || exit 1
 if [[ $2 =~ ^[0-9]+$ ]]; then
-  unstick "$2"
+  if [ -n "$USDRAISE" ]; then unstick "$2" usdcheck "$2" "$USDRAISE" || exit 1; else unstick "$2"; fi
   for pc in $(stdb ask issue cards "$2" 2>/dev/null | jq -r '.card' 2>/dev/null | sort -u); do
     ! pickgone "$pc" || ! endcard "$pc" "$2" "" pick "$PICKGONE" || echo "conveyor: card $pc ended at its pick: no line came after its picked line, and no process of it runs; it is blocked"
   done

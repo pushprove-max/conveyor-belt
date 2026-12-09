@@ -51,6 +51,36 @@ t_retryusdnounstick() {
     || fail "the refused raise still blocked the stuck card $c: $out $(st 'select(.step == "blocked")')"
 }
 
+# Self-heals entry hdd6a839e97a4. Bug it catches: the raise was checked only before unstick(), so a worker that wrote
+# its $6 to <card>.spent after that scan and died before unstick() read its process got blocked with the $6, then the
+# check under the lock refused the raise and said nothing changed. The card's worker is a real process, alive when
+# retry starts: it waits on a FIFO, then writes its $6 to <card>.spent and exits. The first check's archive read (the
+# first gzip call, after its scan of .spent; one archive file is there to be read) gives it the go and waits for it to
+# exit (EOF on a second FIFO, which only the worker holds open), so unstick() then finds its process gone.
+t_retryusdunstickrace() {
+  setup "[$(issue 7 2026-01-01)]"; local c=c20261101T000000-main-7 d=$T/$CASE out rc w s
+  mkdir -p "$ST/archive" "$d/cards" && printf '' | gzip > "$ST/archive/retried-2026-10.jsonl.gz" || fail "the archive fixture could not be written"
+  jq -cn '{step: "build", tokens: {claude: 300000, codex: 0}, model: "claude-opus-5-5", usage: {input: 0, write: 0, write1h: 0, read: 0, output: 300000}}' \
+    > "$d/spent" || fail "the .spent fixture could not be written"
+  mkfifo "$d/go" "$d/gone" || fail "the worker's FIFOs could not be made"
+  # Started from a subshell that ends at once, so the worker is not this shell's child and leaves no zombie at its exit.
+  ( ( exec 3<>"$d/gone"; read -r _ < "$d/go"; cp "$d/spent" "$d/cards/$c.spent" ) > /dev/null 2>&1 & echo $! > "$d/pid" )
+  w=$(<"$d/pid"); s=$(p_started "$w") && [ -n "$s" ] || { kill "$w" 2>/dev/null; fail "the worker's start time could not be read"; }
+  { jq -cn --arg c "$c" '{card: $c, issue: 7, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main"}'
+    jq -cn --arg c "$c" --argjson p "$w" --arg s "$s" '{card: $c, issue: 7, step: "worktree", time: "2026-11-01T00:00:10Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "main",
+      pid: $p, started: $s}'; } >> "$ST/cards.jsonl"
+  # gzip's first call gives the worker its go and waits for its exit, then each call runs the real gzip.
+  printf '#!/usr/bin/env bash\nif mkdir %q 2>/dev/null; then echo go > %q; cat %q > /dev/null; fi\nexec %q "$@"\n' "$d/went" "$d/go" "$d/gone" "$(command -v gzip)" > "$STUB/gzip" \
+    && chmod +x "$STUB/gzip" || { kill "$w" 2>/dev/null; fail "the gzip stub could not be written"; }
+  out=$(loop retry 7 --usd 5 2>&1); rc=$?
+  rm -f "$STUB/gzip"; kill "$w" 2>/dev/null
+  # went: gzip gave the go, then waited for the worker's exit (block() takes .spent onto the blocked line, so not that).
+  [ -e "$d/went" ] && ! p_alive "$w" "$s" || fail "the worker did not write its .spent and exit during the first check, so the race was not forced: $out"
+  [ "$rc" != 0 ] && [[ $out == *"spent \$6"*"nothing changed"* ]] || fail "retry 7 --usd 5 (exit $rc) with a late \$6 .spent was not refused for what it spent: $out"
+  [ -z "$(st 'select(.card == "'"$c"'" and .step == "blocked")')" ] \
+    || fail "the refused raise still blocked the stuck card $c, whose \$6 .spent came after the first check: $out $(st 'select(.step == "blocked")')"
+}
+
 # Self-heals entry heaec5edf404b. Bug it catches: the raise's check hid the archive readers' errors, so a monthly
 # archive file that gzip cannot read refused `retry 7 --usd 50` without naming the file to mend.
 t_retryusdarchive() {

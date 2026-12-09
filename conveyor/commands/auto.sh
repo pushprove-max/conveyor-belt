@@ -243,8 +243,16 @@ EOF
     # changed its length, so its end differs). seen: the keys of the blocked-card decisions already answered with the recommended
     # retry (the ledger's answered rows, then each one this pass answers). A question asked as RRAGAIN says (needsask) is
     # keyed on its "this block:" reason, so the owner's retry of a second review block counts for a later block of that reason.
-    bkey='def bkey: (.question // "") | (capture("^Card \\S+ \\(#(?<n>[0-9]+)\\) is blocked with its work kept: (?<r>.*)\\. What should the engine do with it\\?\\z")?
-        // capture("^Card \\S+ \\(#(?<n>[0-9]+)\\) " + $rr + ", its work kept in .+?\\.patch: this block: (?<r>.*?); the block review-retry gave back: .*\\. What should the engine do with it\\?\\z")?
+    # A plain block's reason is keyed whole. A reason that quotes "; the block review-retry gave back: " (the separator
+    # needsask() puts between the two RRAGAIN reasons) makes the RRAGAIN text say no one place where "this block:" ends,
+    # so such a question gives a key for each place it can end: seen then holds the one a plain block of that reason has.
+    # Bugs: the RRAGAIN reason was cut at the quote and the plain one was not, so auto retried a block of that reason the
+    # owner had retried; then both were cut there, so a plain block that differs only after the quote was held as retried.
+    # The RRAGAIN question itself is always held (below), so only seen reads its keys.
+    bkey='def bkey: "; the block review-retry gave back: " as $s | (.question // "")
+      | (capture("^Card \\S+ \\(#(?<n>[0-9]+)\\) is blocked with its work kept: (?<r>.*)\\. What should the engine do with it\\?\\z")?
+        // (capture("^Card \\S+ \\(#(?<n>[0-9]+)\\) " + $rr + ", its work kept in .+?\\.patch: this block: (?<b>.*)\\. What should the engine do with it\\?\\z")?
+          | .n as $n | (.b | split($s)) as $p | range(1; $p | length) | {n: $n, r: ($p[:.] | join($s))})
         // empty)
       | "\(.n) \(.r | gsub("[0-9]+(\\.[0-9]+)?"; "N") | .[:200])";'
     if [ -e "$L" ]; then

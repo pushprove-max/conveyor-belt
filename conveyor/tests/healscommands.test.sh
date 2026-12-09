@@ -70,6 +70,19 @@ t_hcrragainseen() {
   hcopen blocked-c2 || fail "auto retried a block the owner already retried for the same reason after review-retry"
 }
 
+# Self-heals entry hd1e00d584283. Bug it catches: a block reason that quotes the separator between the two reasons of
+# a review-retry question was keyed up to that quote when asked as RRAGAIN, but whole when asked as a plain block, so
+# the owner's retry was not counted and auto retried a later block of the same reason.
+t_hcrragainsep() {
+  hcauto
+  local r='[P2] x.sh:4 quotes `; the block review-retry gave back: ` in a reason'
+  hcblock blocked-c1 "Card c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c1.patch: this block: $r; the block review-retry gave back: an older reason. What should the engine do with it?"
+  hcdec answer blocked-c1 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
+  hcblock blocked-c2 "Card c2 (#5) is blocked with its work kept: $r. What should the engine do with it?"
+  hcloop auto decide > /dev/null 2>&1 || fail "auto decide failed"
+  hcopen blocked-c2 || fail "auto retried a block whose reason quotes the review-retry separator, which the owner already retried"
+}
+
 # Bug it catches: the review-retry hold matched its header anywhere in the question, so an ordinary block whose reason
 # quotes that text waited for the owner, and auto did not answer it.
 t_hcrragainquote() {

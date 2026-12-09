@@ -131,16 +131,21 @@ pfnumtaken() {
 # filing gives it when nothing else is filed in the repository between: the last number GitHub gave (pflastnumber()),
 # plus k.
 pfsplitsize() {
-  local t1 t2 t3 t4 x top rc=0
+  local t1 t2 t3 t4 x top tb=() n=() k ht hb is='' rc=0
   packget split.doneWhen t1 split.files t2 split.areas t3 split.chars t4 || return 1
   top=$(pflastnumber "$1") || return
+  # The plan's line, then each issue's title and body, as heldissues() (commands/parts.sh) gives them to heldform().
+  mapfile -d '' tb < <(jq -j '"Plan: \(.plan.name) \(.plan.sha256[0:12])", "\u0000", (.issues[] | .title, "\u0000", .body, "\u0000")' "$2/batch.json")
+  ((${#tb[@]} >= 5 && ${#tb[@]} % 2 == 1)) || { plandie "plan $1: the issues of its frozen batch could not be read; nothing filed"; return; }
+  for ((k = 1; k <= ${#tb[@]} / 2; k++)); do n+=($((top + k))); done
+  for ((k = 2; k <= ${#n[@]}; k++)); do
+    heldform ht hb "${tb[2 * k - 1]}" "${tb[2 * k]}" "${tb[0]}" "${n[@]:0:k-1}"
+    is+=$(jq -cn --argjson at "$k" --arg title "$ht" --arg body "$hb" '{$at, $title, $body}')$'\n' || return 1
+  done
   # The first child at or over a threshold ends jq with exit 5 (halt_error), its line on stderr.
-  x=$(jq -r --arg area "$AREA" --argjson t "[$t1,$t2,$t3,$t4]" --argjson top "$top" '"Plan: \(.plan.name) \(.plan.sha256[0:12])" as $line
-    | .issues[] | select(.at > 1) | .at as $k | .title |= .[0:200]
-    | .body |= ([splits("\n")] | map(if test("^[[:space:]]*Depends on:") then gsub("@(?<k>[1-9][0-9]?)"; "#\($top + (.k | tonumber))") else . end) | join("\n"))
-    | .body += "\n\n" + $line
+  x=$(jq -r --arg area "$AREA" --argjson t "[$t1,$t2,$t3,$t4]" '.at as $k
     | ('"$SPLITSIZE"') | select((.doneWhen | length) >= $t[0] or (.files | length) >= $t[1] or .areas >= $t[2] or .chars >= $t[3])
-    | "@\($k) has \(.doneWhen | length) Done-when items, \(.files | length) files, \(.areas) areas and \(.chars) characters" | halt_error' "$2/batch.json" 2>&1 1> /dev/null) || rc=$?
+    | "@\($k) has \(.doneWhen | length) Done-when items, \(.files | length) files, \(.areas) areas and \(.chars) characters" | halt_error' <<<"$is" 2>&1 1> /dev/null) || rc=$?
   [ "$rc" != 5 ] || { plandie "plan $1: issue $x, at or over one of the pack's split thresholds (split.doneWhen $t1, split.files $t2, split.areas $t3, split.chars $t4): make it smaller or two issues; nothing filed"; return; }
   [ "$rc" = 0 ] || { plandie "plan $1: the size of its issues could not be read (${x:0:300}); nothing filed"; return; }
 }

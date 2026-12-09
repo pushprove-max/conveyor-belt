@@ -315,16 +315,36 @@ endcard() { # <card> <issue> <pid, or "" when its process is gone> <its step> <r
 # `retry <issue>` (#466): each open card of the issue stuck in flight, or whose process a signal stopped
 # (stuckcard()), is ended first, as the loop ends one (endcard()), outside the records' lock, which block() takes.
 # retry then takes the issue as it takes a blocked card's; a card with a step running, or not yet started, is left,
-# and retry refuses it, naming `shut`.
-unstick() { # <issue>
-  local c p s how w
+# and retry refuses it, naming `shut`. With a <check> command (`retry --usd`'s usdcheck(), commands/retry.sh), the
+# check runs once each stuck card's process can write nothing more (gone, stopped by a signal, or stopped here by
+# freezecard()), before any card is ended: when it fails, the processes stopped here go on, no card is ended, and
+# unstick fails. Bug: the raise was checked only before unstick(), so a worker that wrote its spend to <card>.spent
+# after that check and then died was blocked with it, and the check under the lock refused the raise.
+unstick() { # <issue> [<check command...>]
+  local c p s how w k='' l=''
   [ -n "${NAMED:-}" ] || names || return 1
   for c in $(stdb ask issue cards "$1" 2>/dev/null | jq -r '.card' 2>/dev/null | sort -u); do
     read -r p s how < <(stuckcard "$c") || continue
+    [ $# -lt 2 ] || [ "$how" != stuck ] || k+=" $(freezecard "$p")"
+    l+="$c $p $s $how"$'\n'
+  done
+  [ -n "$l" ] || return 0
+  if [ $# -ge 2 ] && ! "${@:2}"; then [ -z "${k// /}" ] || kill -CONT $k 2>/dev/null; return 1; fi
+  while read -r c p s how; do
+    [ -n "$c" ] || continue
     [ "$how" != gone ] || p=''
     case $how in gone) w="its process gone" ;; stopped) w="its process stopped" ;; *) w="no process of its $s step for $((STUCK + REVIEW_PAUSE))s" ;; esac
     endcard "$c" "$1" "$p" "$s" "$(stuckwhy "$s" "$how")" && echo "conveyor: card $c was open with $w; it is blocked, its work kept"
-  done
+  done <<<"$l"; return 0 # a card endcard() left open is refused by retry() under the lock, naming why
+}
+# <pid>: freeze() of a card's process, all of them printed, but a database call of it (pylib.state; state.py on an
+# older engine) is let finish: it starts no other, and stopped, it would hold the database's write transaction, so the
+# reads that follow would wait for it until they time out.
+freezecard() {
+  local k q
+  k=$(freeze "$1")
+  for q in $k; do case $(ps -o args= -p "$q" 2>/dev/null) in *pylib.state*|*/state.py*) kill -CONT "$q" 2>/dev/null ;; esac; done
+  echo "$k"
 }
 # `shut <issue | card id>` (#1030): each open card named, every one of the issue's or the one card, is ended as
 # endcard() ends a card stuck in flight, whatever its step and whether its process runs, outside the records' lock,
@@ -336,14 +356,13 @@ unstick() { # <issue>
 # until they time out. Bug (issue 1385): shut read the step, the card then began filing, and shut ended it with a slice
 # filed. Prints a line for each card it ended; a card left in its land or filing step is said on stderr, as is one whose records cannot be read. Fails (1), the others ended, when endcard() could not end one: gonewt() left it open, saying so on stdout, among the lines of the cards ended.
 shutopen() { # <issue | card id>
-  local c n p q s t how k rc=0
+  local c n p s t how k rc=0
   [ -n "${NAMED:-}" ] || names || return 1
   if [[ $1 =~ ^[0-9]+$ ]]; then c=$(stdb ask issue cards "$1" 2>/dev/null | jq -r '.card' 2>/dev/null | sort -u)
   else c=$1; fi
   for c in $c; do
     read -r p s how < <(stuckcard "$c" any) || continue
-    k=''; [ "$how" = gone ] || k=$(freeze "$p")
-    for q in $k; do case $(ps -o args= -p "$q" 2>/dev/null) in *pylib.state*|*/state.py*) kill -CONT "$q" 2>/dev/null ;; esac; done
+    k=''; [ "$how" = gone ] || k=$(freezecard "$p")
     # A card the loop blocked meanwhile has no step now: it is ended as before (endcard() reads it closed), shut's own.
     ! read -r _ t _ < <(stuckcard "$c" any) || s=$t
     n=$(shutends "$c" "$s") || s=''
