@@ -89,8 +89,8 @@ def control_ok(body):
     """Whether the page's body is one action this route takes, with arguments of the shape conveyor.sh takes. The host
     checks again (a CLI it has not installed is refused there, with its reason)."""
     if not (isinstance(body, dict) and isinstance(body.get('action'), str)
-            and set(body) - {'setup'} == globals()['CONTROL_KEYS'] and body.get('setup', True) is True and isinstance(body['repo'], str) and globals()['REPO'].fullmatch(body['repo'])
-            and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args'])):
+            and set(body) - {'setup', 'undoes'} == globals()['CONTROL_KEYS'] and body.get('setup', True) is True and isinstance(body['repo'], str) and globals()['REPO'].fullmatch(body['repo'])
+            and isinstance(body['args'], list) and all(isinstance(a, str) for a in body['args']) and globals()['undoes_ok'](body)):
         return False
     a, v = body['action'], body['args']
     # Order first's release --plain <issue>...: as release; its Undo's hold --released <UTC time> <issue>...: as hold
@@ -99,7 +99,8 @@ def control_ok(body):
         return False
     n = len(v := v[1:] if a == 'release' and v[:1] == ['--plain'] else v[2:] if released else v)
     issues = lambda lo, hi: lo <= n <= hi and all(ISSUE.fullmatch(x) for x in v)
-    if a in ('pause', 'resume', 'stop', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # the Self-heals tab's "Check which are fixed" and "Fix comments", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
+    # record: the record as it is now; it changes nothing (control_script())
+    if a in ('pause', 'resume', 'stop', 'record', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # the Self-heals tab's "Check which are fixed" and "Fix comments", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
         return n == 0 if a not in ('heals-check-stop', 'heals-fix-stop') else n == 1 and re.fullmatch(r'[0-9a-f]{12}', v[0]) is not None
     if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next)
         return (n == 1 or (n == 2 and v[1] == 'keep')) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
@@ -747,8 +748,9 @@ def control_script(action, args, main, today, record=None, user=None):
                 ' && printf \'%%s\\n\\nVisible change approved: %%s%%s\\n\' "$b" "$o" %s'
                 ' | %s gh-write issue edit %s --body-file - >/dev/null && %s' % (
                     q(main), gate, owner, n, q(rest), conv, n, then('conveyor: issue #%s is approved before its build; it is picked in its turn' % args[0])))
+    # record: a Rules Undo's read first (undoRun, panels/rules.js): `control` with no action prints the record and changes nothing.
     # A card's button on the belt runs the base part's card_act_script; every other action is a control command. An action prints one line, so `control` after it prints the record the page reads (rules-moves.js post); depends and Pick for me (card <issue> pick) print their own answer.
-    return globals()['card_act_script'](conv, action, args[0]) if action in globals()['CARD_ACTS'] else f'{conv} control {" ".join(q(x) for x in [action] + args)}' + ('' if action == 'depends' or action == 'card' and args[1:2] == ['pick'] else f' && {conv} control')
+    return f'{conv} control' if action == 'record' else globals()['card_act_script'](conv, action, args[0]) if action in globals()['CARD_ACTS'] else f'{conv} control {" ".join(q(x) for x in [action] + args)}' + ('' if action == 'depends' or action == 'card' and args[1:2] == ['pick'] else f' && {conv} control')
 
 
 def answer_ok(body):

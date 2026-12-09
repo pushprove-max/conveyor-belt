@@ -1592,6 +1592,60 @@ setupkept() { # <c>
     || { echo "conveyor: the setup's rules $SETUPKEYS (CONVEYOR_SETUP_KEYS) are not a JSON array of rule names, or the record's onboarded.rules is not one; nothing changed" >&2; return 1; }
   [ -z "$k" ] || { echo "$k is already set; the setup does not change it" >&2; return 1; }
 }
+# The Board's Undo of a setting (POST /control with undoes: undoes_script(), dashboard_server_base.py) sets
+# CONVEYOR_UNDOES to the change it undoes, its steps of settings, each [action, [arguments]] (conveyor.sh keeps it as
+# UNDOES). What stays true: an Undo writes a value only while that change, made again now, would leave the value as
+# it is, so a save made since (another tab, a command) is never overwritten, and a value no step of the change sets is
+# never checked. Under the lock of the Undo's write (control()'s, or the pack's: conveyor.sh), the Undo and then the
+# change are each made on a copy of the control record and the pack (undodry()); at each value the Undo would change
+# where the change made again leaves another, or when the change cannot be made again, the Undo is refused (exit 3).
+# Unset, or no action (a read, as the host's `control` after the Undo): no check. Steps of no shape it reads, an action
+# that is no setting of the Rules tab (as UNDO_ACTIONS, dashboard_server_base.py), are refused (exit 1).
+UNDOACTS='^(rules|cap|lanes|guard|atonce|suite-mode|fix-session|build-prompt|suite-machine|judge|model|reviewer|account|review-account|start|dep-guard|land-as|pr-merge|push-check|standing|split-limits)$'
+undokept() { # [action [arguments]]: the Undo about to be made
+  local d n i k='' f st=()
+  [ -n "${UNDOES+x}" ] && [ -n "${1:-}" ] || return 0
+  n=$(jq -r --arg re "$UNDOACTS" 'if type == "array" and length > 0 and length <= 100 and all(.[]; type == "array" and length == 2
+      and (.[0] | type == "string" and test($re)) and (.[1] | type == "array" and all(.[]; type == "string"))) then length else error("bad") end' <<<"$UNDOES" 2>/dev/null) \
+    && [ -n "$n" ] && [[ ${1:-} =~ $UNDOACTS ]] \
+    || { echo "conveyor: the change $UNDOES (CONVEYOR_UNDOES) is not a JSON array of [action, [arguments]] steps of settings, or $1 is no setting; nothing changed" >&2; return 1; }
+  # Each copy as undodry() names it: <dir>/control.json and <dir>/.conveyor/project.json.
+  d=$(mktemp -d) || return 1
+  for f in u r; do mkdir -p "$d/$f/.conveyor" && { [ ! -e "$CONTROL" ] || cp "$CONTROL" "$d/$f/control.json"; } \
+    && { [ ! -e "$PACK" ] || cp "$PACK" "$d/$f/.conveyor/project.json"; } || { rm -rf "$d"; return 1; }; done
+  undodry "$d/u" "$@"  # an Undo its own run refuses is refused there, with its reason
+  for ((i = 0; i < n; i++)); do
+    mapfile -d '' st < <(jq -j --argjson i "$i" '.[$i] | .[0], "\u0000", (.[1][] | ., "\u0000")' <<<"$UNDOES")
+    undodry "$d/r" "${st[@]}" || { k="the change $(jq -c --argjson i "$i" '.[$i]' <<<"$UNDOES") cannot be made again now"; break; }
+  done
+  if [ -z "$k" ]; then for f in "$CONTROL:control.json" "$PACK:.conveyor/project.json"; do
+    [ ! -e "$d/u/${f##*:}" ] || k=$(jq -nr --slurpfile a "${f%:*}" --slurpfile u "$d/u/${f##*:}" --slurpfile r "$d/r/${f##*:}" "$UNDODIFF") || k="${f%:*} does not read"
+    [ -z "$k" ] || break
+  done; fi
+  rm -rf "$d"
+  [ -z "$k" ] || { echo "conveyor: another save changed this setting since the change this undoes ($k); nothing changed" >&2; return 3; }
+}
+# undokept()'s check of one file, as it is ($a), with the Undo made ($u) and with the change made again ($r): the first
+# value the Undo changes that the change made again leaves another, as "<path> is <now> now, not <the change's>"; none
+# when there is none. A value is a leaf: an object is compared key by key, a list whole.
+# shellcheck disable=SC2016 # jq's variables
+UNDODIFF='def d($x; $y; $p): if ($x | type) == "object" and ($y | type) == "object" then ([$x, $y] | map(keys[]) | unique[]) as $k | d($x[$k]; $y[$k]; $p + [$k])
+  elif $x == $y then empty else $p end;
+  $a[0] as $a | $r[0] as $r | first(d($a; $u[0]; []) as $p | select(($r | getpath($p)) != ($a | getpath($p)))
+    | "\($p | join(".")) is \($a | getpath($p) | tojson) now, not \($r | getpath($p) | tojson)") // empty'
+# The action <action> made on the copies of the control record and the pack in <dir> (undokept()), its output dropped:
+# the pack commands as conveyor.sh runs them, with <dir> as main, as each loads the pack's path again (PACK,
+# lib/packread.sh); and none of the Undo's check again.
+undodry() { # <dir> <action> [arguments]
+  # shellcheck disable=SC1091,SC2034 # the engine's own commands; the paths are read by what they run
+  ( unset UNDOES CTLSYNC; CONTROL=$1/control.json PACK=$1/.conveyor/project.json HOLDLOG=$1/holds.jsonl PACKLOCKED=1
+    a=$2; d=$1; shift 2
+    case $a in
+      split-limits) MAIN=$d; set -- split-limits "$@"; . "$HERE/commands/split-limits.sh" ;;
+      standing) MAIN=$d; set -- auto standing "$@"; . "$HERE/commands/auto.sh" ;;
+      *) control "$a" "$@" ;;
+    esac ) > /dev/null 2>&1
+}
 # The check of an OpenCode builder, fix or test-fix seat as it is set (`control model|fix|test-fix opencode <model>
 # [effort]`), and of a Self-heals step set to an OpenCode model the pack's models.allowed lists for it (`control heals
 # <step> opencode:<model> [effort]`), before the lock (commands/control.sh): one OpenCode run of the model at the effort as its variant
@@ -1628,6 +1682,7 @@ control() { # [action [arguments]]
   local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' open='' hc='' ma='' pw='' lw=() rl=()
   c=$(ctl) || return 1
   setupkept "$c" || return 1
+  undokept "$@" || return
   [ $# = 0 ] || shift
   # An action's one line on success, its arguments as given (some branches below change $@).
   said=$(ctlsaid "$a" "$@")

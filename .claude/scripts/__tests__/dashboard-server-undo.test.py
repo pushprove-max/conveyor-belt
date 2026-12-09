@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+"""POST /control with undoes, a Rules Undo of a setting (undoes_ok() and undoes_script(), dashboard_server_base.py), and
+the record read, through dashboard_server.py's handler in this process (dashboard_handlers.py). The cases check the
+commands the host would run (the conveyor.sh stub records each call, and its CONVEYOR_UNDOES)."""
+import os
+import unittest
+
+import dashboard_handlers as dh
+from dashboard_handlers import RULINGS, F, act, calls, fresh_control
+
+
+class Undo(unittest.TestCase):
+    def setUp(self):
+        dh.fresh()
+        dh.control_setup()
+        self.ct = dh.login(trust=True, label='control-test')[1]
+
+    def test_undoes_reaches_the_engine(self):
+        # Bug it catches: a Rules Undo wrote its value over a newer save from another tab (45 to 14 days, Undo, 60 saved
+        # elsewhere, Undo again sent 14 over the 60). The change it undoes goes to the engine's write as CONVEYOR_UNDOES,
+        # which makes it again under the lock of that write (undokept(), lib/control.sh); its refusal (exit 3) answers 412.
+        # The split limits, in the pack, go the same way.
+        for body, argv in (({**act('rules', 'healsdays=14'), 'undoes': [['rules', ['healsdays=45']]]}, 'control rules healsdays=14'),
+                           ({**act('split-limits', 'files=6'), 'undoes': [['split-limits', ['files=8']]]}, 'split-limits files=6')):
+            with self.subTest(body=body):
+                fresh_control()
+                out = dh.ctl(body, self.ct)
+                self.assertEqual(out.status, 200, f'POST /control {body} answered {out!r}')
+                want = f'[["{body["undoes"][0][0]}", ["{body["undoes"][0][1][0]}"]]] {argv}'
+                self.assertEqual(dh.lines(os.path.join(F, 'undoes-calls'))[0], want, f'POST /control {body}')
+                fresh_control()
+                dh.write(os.path.join(F, 'undoes-moved'), 'rules.healsdays is 60 now, not 45')
+                out = dh.ctl(body, self.ct)
+                self.assertEqual(out.status, 412, f'POST /control {body} over a newer save answered {out!r}')
+
+    def test_undoes_of_another_shape_is_refused(self):
+        # Bug it catches: undoes the engine does not check (on an action that is no setting, with setup: true, or with a
+        # step the route would refuse) reaching the host, so the Undo would write unchecked or fail late.
+        body = {**act('rules', 'healsdays=14'), 'undoes': [['rules', ['healsdays=45']]]}
+        for bad in ({**act('hold', '5'), 'undoes': [['rules', ['healsdays=45']]]}, {**body, 'setup': True}, {**body, 'undoes': []},
+                    {**body, 'undoes': [['hold', ['5']]]}, {**body, 'undoes': [['rules', 'healsdays=45']]}, {**body, 'undoes': [['rules']]},
+                    {**body, 'undoes': [['cap', ['x;y']]]}, {**body, 'undoes': {'rules': 1}}):
+            with self.subTest(body=bad):
+                fresh_control()
+                self.assertEqual((dh.ctl(bad, self.ct).status, calls()), (400, ''), f'POST /control {bad} ran: {calls()!r}')
+
+    def test_record_read_logs_no_ruling(self):
+        # Bug it catches: a read of the record (record), which changes nothing, wrote a "Board control: record" ruling
+        # row with the whole record as its answer.
+        fresh_control()
+        dh.write(RULINGS, '')
+        out = dh.ctl(act('record'), self.ct)
+        self.assertEqual((out.status, dh.read(RULINGS)), (200, ''), f'POST /control record answered {out!r}')
+
+
+if __name__ == '__main__':
+    unittest.main()

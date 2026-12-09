@@ -23,6 +23,30 @@ test('Rules: the second Undo on the Done line puts Shadow back, not On', async (
   assert.deepEqual(w.posts.map((p) => p.body.args), [['split=shadow'], ['split=off'], ['split=shadow']]);
 });
 
+// Bug it catches: an Undo sent its value without reading the stored value again, so Self-heals expiry 45 to 14 days,
+// Undo on the Done line (back to 45), 60 days saved in another tab, then the new Undo sent healsdays=14 over the 60.
+test('Rules: an Undo sends nothing over a newer save from another tab', async () => {
+  const d = full(), c = d.panels.rules.data.control;
+  c.rules = { ...(c.rules || {}), healsdays: 45 };
+  const w = v2({ query: '?tab=rules&group=queue' }); deliver(w, d);
+  // The host's record: a save answers with it as saved (`control <action> && control`), a read with it as it is.
+  let days = 45;
+  w.reply = { ok: true, status: 200, text: () => {
+    const b = w.posts.at(-1).body;
+    if (b.action === 'rules') days = Number(b.args[0].split('=')[1]);
+    return Promise.resolve(JSON.stringify({ ...c, rules: { ...c.rules, healsdays: days } }));
+  } };
+  const sent = () => w.posts.filter((p) => p.body.action === 'rules').map((p) => p.body.args);
+  act(rulesP(w), 'healsdays-14').click(); await settle(); await settle();
+  undo(w).click(); await settle(); await settle(); await settle();
+  assert.deepEqual(sent(), [['healsdays=14'], ['healsdays=45']], 'an Undo with no save since must still send its value');
+  days = 60;  // saved in another tab
+  undo(w).click(); await settle(); await settle(); await settle();
+  assert.deepEqual(sent(), [['healsdays=14'], ['healsdays=45']], 'the Undo wrote over the 60 days saved in another tab');
+  assert.equal(note(w).textContent, 'Not undone: another save changed this rule since (now Self-heals expiry days 60). Undo would overwrite that save.');
+  assert.equal(undo(w), null, 'the refused Undo is still offered');
+});
+
 // Bug it catches: collapsing Rules took the mark off an armed Undo on its note before its arming ended, so the end of
 // the arming (disarmOld) found no mark and left the label "Undo: skip N" on a button that needs a first click again.
 test('Rules: an Undo armed on the note, then Rules collapsed, says Undo again once its arming ends', async () => {

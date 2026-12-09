@@ -1402,7 +1402,11 @@ that view. It has three rows:
 
 The **Rules** panel holds the settings. At its top, a line says when each change is saved. A line under it shows the
 last change you made here, with **Undo**. While that change has an **Undo**, the same line also shows in a bar at the
-bottom of the window, in each view of the Rules tab. The **Undo** in this bar does the same checks as the other
+bottom of the window, in each view of the Rules tab. As an **Undo** of a setting saves, the build machine checks that
+no other save changed that setting since your change. This includes the settings in the project's
+`.conveyor/project.json`, such as the standing kinds and the split limits. When another save changed it (from another
+tab, or with `conveyor.sh`), the **Undo** keeps that save, saves nothing and says so, and **Last change here** shows no
+**Undo** for that change. The **Undo** in this bar does the same checks as the other
 **Undo**: it asks for a second click when it would skip queued issues, and it does nothing when the lanes changed since.
 What happens to that **Undo** shows in the view you are in. In **Projects** and **Onboarding & Setup**, or when the
 view's panel is collapsed, it shows in the bar. The bar stays until something else is said, also when no **Undo** is

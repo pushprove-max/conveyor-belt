@@ -97,6 +97,9 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
                 if keys is None or files:
                     return self.reply(400, f'the setup does not send {action}; nothing changed')
                 script = globals()['setup_script'](keys, script)
+            # A Rules Undo's change it undoes, which the engine checks as it writes (undoes_ok() checked it, control_ok()).
+            if 'undoes' in body:
+                script = globals()['undoes_script'](body['undoes'], script)
         print('dashboard: control %s by %s from %s' % (' '.join([action] + args), user, self.client_address[0]), file=sys.stderr, flush=True)
 
         def on_host(script):
@@ -116,7 +119,9 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             if run.returncode == 255 and target is not None:
                 return (502, '%s did not answer' % host), None
             if run.returncode != 0:
-                return (409, (run.stderr.strip().splitlines() or ['%s refused it (exit %d)' % (host, run.returncode)])[-1]), None
+                # 412: an Undo refused as another save changed its setting since (exit 3, undokept()), which the Board then drops.
+                said = (run.stderr.strip().splitlines() or [f'{host} refused it (exit {run.returncode})'])[-1]
+                return (412 if run.returncode == 3 and 'undoes' in body else 409, said), None
             # A dismiss or a filed issue changes the history where the live feed's ledger key may not show it: the next
             # GET /history builds it again. Each kept GET /perf and /bench copy goes too (kept_read()): a tuning, a run
             # or a deleted run is seen at once.
@@ -153,8 +158,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
         # The batch sheet's card count (heals batch <area> --count <id>...) changes nothing and is asked each time the
         # sheet draws new entries: it is no ruling, so it writes no row. Nor is a preset's preview (preset diff <id>),
-        # asked when a preset is picked, before any Apply.
-        if (action == 'heals' and args[:1] == ['batch'] and args[2:3] == ['--count']) or (action == 'preset' and args[:1] == ['diff']):
+        # asked when a preset is picked, before any Apply. Nor is a read of the record (record).
+        if (action == 'heals' and args[:1] == ['batch'] and args[2:3] == ['--count']) or (action == 'preset' and args[:1] == ['diff']) or action == 'record':
             return self.reply(200, answer)
         try:  # the ruling row names the Board user who did it, as /answer's does
             log_ruling('Board control: %s' % ' '.join([action] + args), said, user)

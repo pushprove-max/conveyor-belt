@@ -788,13 +788,15 @@ cputwrap() { # <file> <command>
 }
 # The pack in main's checkout changed by a jq filter, checked against the schema and then saved whole by one rename;
 # a pack that does not read or whose change fails the check is left as it was. One writer at a time (a lock in the
-# state folder). An empty test.files entry, and an empty test.files, are taken out.
+# state folder; with PACKLOCKED set, the caller holds it: conveyor.sh's check of a Board Undo, undokept()). An empty
+# test.files entry, and an empty test.files, are taken out.
 packset() { # [jq options] <jq filter>
-  local lock new rc=0
-  { exec {lock}>>"${STATE%/*}/pack.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the pack could not be locked; nothing changed" >&2; return 1; }
+  local lock='' new rc=0
+  [ -n "${PACKLOCKED:-}" ] || { { exec {lock}>>"${STATE%/*}/pack.lock"; } 2>/dev/null && flock "$lock"; } || { echo "conveyor: the pack could not be locked; nothing changed" >&2; return 1; }
   if new=$(jq "${@:1:$#-1}" "(${!#})"' | if .test.files then .test.files |= with_entries(select(.value != {})) | if .test.files == {} then del(.test.files) else . end else . end' "$PACK") \
     && packcheck "$PACK" "$new" "$(<"$SCHEMA")"; then
     printf '%s\n' "$new" > "$PACK.new" && mv -f "$PACK.new" "$PACK" || { rm -f "$PACK.new"; echo "conveyor: the pack $PACK could not be written; nothing changed" >&2; rc=1; }
   else echo "conveyor: the pack $PACK could not be changed; nothing changed" >&2; rc=1; fi
-  exec {lock}>&-; return $rc
+  [ -z "$lock" ] || exec {lock}>&-
+  return $rc
 }

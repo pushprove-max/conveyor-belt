@@ -93,7 +93,8 @@ SETUP_PAGE = b'''<!doctype html><meta charset=utf-8><title>Conveyor Board: set y
   if (r.ok) location = '/login'; else m.textContent = await r.text();
 };</script>
 '''
-# POST /control is {action, args, repo}: an action of `conveyor.sh control`, or approve, decline, retry (with --fresh:
+# POST /control is {action, args, repo}: an action of `conveyor.sh control`, or record (no args: `conveyor.sh control`
+# alone, the record as it is now; no ruling row), or approve, decline, retry (with --fresh:
 # a blocked card's Fix, by its issue, or a blocked split part's Retry fresh, by its card id), unblock (a blocked card's Hold: `conveyor.sh unblock <issue> --hold`) or close of a card, or close-issue of one issue (the Queue page's Close issue),
 # or build of a declined finding (the Declined panel's "File as issue": the id of its line in the record's declined list),
 # or dismiss of declined findings (its "Dismiss" and "Dismiss all shown": the ids of their lines),
@@ -193,6 +194,32 @@ def setup_script(keys, script):
     under the records' lock, refuses the action when the record's onboarded.rules holds one of them (exit 1, its reason
     last on stderr: setupkept(), lib/control.sh), so the check and the write see one record."""
     return f'export CONVEYOR_SETUP_KEYS={shlex.quote(json.dumps(keys))}; {script}'
+
+
+# A Rules Undo of a setting also carries undoes: the steps of settings of the change it undoes, each [action, args]
+# (undoRun, panels/rules.js). Only the actions of a setting take it, as the engine checks them (UNDOACTS,
+# lib/control.sh; UNDO_CHECKED, panels/rules.js), each step one the route takes (control_ok); never with setup: true.
+UNDO_ACTIONS = frozenset({'rules', 'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
+                          'reviewer', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits'})
+
+
+def undoes_ok(body):
+    """Whether the body's undoes, if it has one, is of the shape undoes_script() passes on: else it is refused."""
+    if 'undoes' not in body:
+        return True
+    u = body['undoes']
+    return body['action'] in UNDO_ACTIONS and 'setup' not in body and isinstance(u, list) and 1 <= len(u) <= 100 and all(
+        isinstance(x, list) and len(x) == 2 and x[0] in UNDO_ACTIONS and globals()['control_ok']({'action': x[0], 'args': x[1], 'repo': body['repo']})
+        for x in u)
+
+
+def undoes_script(undoes, script):
+    """The host's script of an Undo with undoes: conveyor.sh is given it (CONVEYOR_UNDOES) and, under the lock of the
+    Undo's write, refuses the Undo with exit 3 when that change, made again now, would leave a value the Undo changes
+    as another (undokept(), lib/control.sh), so a save made since the change is never overwritten."""
+    return f'export CONVEYOR_UNDOES={shlex.quote(json.dumps(undoes))}; {script}'
+
+
 REPO = re.compile(r'[A-Za-z0-9._-]+')  # a record's repo, as dashboard.sh checks it
 ISSUE = re.compile(r'[1-9][0-9]{0,8}')
 REDCARD = re.compile(r'c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0')  # a main-red fix card, which has no issue, as conveyor.sh's retry and shut take it

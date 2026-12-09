@@ -217,15 +217,17 @@
   // sent with setup: true, which the host refuses when it changes a rule the record confirmed before (setup_rules(),
   // dashboard_server_base.py). Order first's release --plain, and its Undo's hold --released, are answered with two
   // lines (dashboard_server_handler.py): the host's line, which names the issues it released or held, as said, then the record.
-  function post(action, args, repo, setup) {
-    return S.ctx.post('control', Object.assign({ action, args, repo }, setup ? { setup: true } : {})).then((r) => r.text().then((t) => {
+  // undoes: an Undo step's change it undoes, its steps of settings (undoRun, panels/rules.js); moved: the host refused it
+  // as another save changed that setting since (412).
+  function post(action, args, repo, setup, undoes) {
+    return S.ctx.post('control', Object.assign({ action, args, repo }, setup ? { setup: true } : {}, undoes ? { undoes } : {})).then((r) => r.text().then((t) => {
       const lined = (action === 'release' && list(args)[0] === '--plain') || (action === 'hold' && list(args)[0] === '--released');
       const whole = String(t).trim(), two = lined && r.ok ? whole.split('\n') : [];
       const [said, body] = two.length === 2 ? two : [whole, whole];
       let rec;
       try { rec = JSON.parse(body); } catch { rec = null; }
       const at = Number(r.headers && typeof r.headers.get === 'function' ? r.headers.get('X-Answered-At') : NaN);
-      return { ok: r.ok, said: said || `the host answered ${r.status}`, rec: rec && typeof rec === 'object' && typeof rec.mode === 'string' ? rec : null,
+      return { ok: r.ok, moved: r.status === 412, said: said || `the host answered ${r.status}`, rec: rec && typeof rec === 'object' && typeof rec.mode === 'string' ? rec : null,
         at: Number.isFinite(at) && at > 0 ? at * 1000 : null };
     }));
   }

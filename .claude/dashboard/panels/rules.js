@@ -193,13 +193,17 @@
   }
   function lastRead(repo = S.d.repo) {
     const v = Object.prototype.hasOwnProperty.call(lastAll(), repo) ? lastAll()[repo] : null;
+    if (!(v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo)) return null;
+    // One kept with no steps of its change (of: one an older page saved) has no Undo: sent, it would not be checked.
     // An Undo of Order first an older page saved, with a plain hold (orderUndoOld): kept with no Undo.
-    return v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo
-      ? Object.assign({}, v, { undo: isUndo(v.undo) && !orderUndoOld(v.what, v.undo) ? v.undo : null }) : null;
+    const undo = isUndo(v.undo) && !orderUndoOld(v.what, v.undo) && Array.isArray(v.of) && v.of.every(isStep) ? v.undo : null;
+    return Object.assign({}, v, { undo, of: undo ? v.of : null });
   }
   const lastPut = (all) => { try { window.localStorage.setItem(LAST_KEY, JSON.stringify(all)); } catch { /* it then shows for no later visit */ } };
-  // lanes: those an Undo that sends a whole lane list was made for (lanesLeft); else undefined.
-  const lastWrite = (what, undo, repo, lanes) => { const all = lastAll(); all[repo] = { what, at: new Date(Date.now()).toISOString(), repo, undo, lanes }; lastPut(all); };
+  // lanes: those an Undo that sends a whole lane list was made for (lanesLeft); else undefined. of: the change's steps
+  // of settings (undoesOf), which its Undo sends with each step (undoRun); rec: the host answered it with its record.
+  // Gives the change's time (at), its key.
+  const lastWrite = (what, undo, repo, lanes, of, rec) => { const all = lastAll(), at = new Date(Date.now()).toISOString(); all[repo] = { what, at, repo, undo, lanes, of, rec }; lastPut(all); return at; };
   // The rules that hold a word, a number or a list (as rulesGuess in rules-moves.js keeps them): each the value of the
   // `control rules` command that puts back the record's value v, or null when v is none the command takes.
   const word = (ok) => (v) => (ok.includes(v) ? v : null);
@@ -302,7 +306,7 @@
     const repo = to || S.d.repo;
     if (S.busy || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out; asked from the setup, each action goes with setup: true (post()).
-    const where = S.from, tell = (text, u) => say(text, u, where), post = (a, as, r) => postTo(a, as, r, where === ONB);
+    const where = S.from, tell = (text, u) => say(text, u, where), post = (a, as, r, check) => postTo(a, as, r, where === ONB, check && check.of);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
     // there is the rule confirmed, and it has no Undo (its row may show the default rather than the value in force).
     // A rule not yet set whose row shows the values copied from a project sends those first (onbLead).
@@ -315,9 +319,18 @@
     // its answer comes after another project was picked.
     const sentFrom = repo === S.d.repo ? { d: S.d, read: S.read } : null;
     let i = 0, left = null;  // left: the last record the host answered with (lanesFrom, lanesLeft, lastWrite, told)
+    // A step the host refused stops the rest. A step of an Undo refused as another save changed its setting since (412:
+    // check, undoRun) has no Undo on the line, and Last change here loses that Undo when it is still that change's (undoGone).
+    const refused = (res, check) => {
+      const of = steps.length > 1 ? ` (${i - 1} of ${steps.length} sent)` : '';
+      if (!(res.moved && check)) { tell(`Not done: ${S.ctx.refusal(res.said)}${of}`, again || null); return false; }
+      undoGone(repo, check.at);
+      tell(`Not undone: another save changed this rule since. Undo would overwrite that save.${of}`);
+      return false;
+    };
     const next = () => {
       if (i >= steps.length) return Promise.resolve(true);
-      const [action, args, saved] = steps[i];
+      const [action, args, saved, check] = steps[i];
       i += 1;
       // A setting shows its new value while it is out; refused, or unanswered, the value shown before it comes back and
       // stands until a snapshot begun at or after the refusal (with no time, the next one), not one that arrived while
@@ -334,9 +347,9 @@
       // An issue it moves shows as moved while it is out (moveMark).
       const moves = (o) => { if (MOVES[action]) moveMark(repo, action, args, o); };
       if (MOVES[action]) { moves({ out: true }); draw(); }
-      return post(action, args, repo).then((res) => {
+      return post(action, args, repo, check).then((res) => {
         moves(res.ok ? { at: res.at, rec: res.rec } : { error: `${MOVES[action]}: ${S.ctx.refusal(res.said)}` });
-        if (!res.ok) { back(res.said, res.at); tell(`Not done: ${S.ctx.refusal(res.said)}${steps.length > 1 ? ` (${i - 1} of ${steps.length} sent)` : ''}`, again || null); return false; }
+        if (!res.ok) { back(res.said, res.at); return refused(res, check); }
         put({ guessed: false });
         const more = saved ? saved(res) : null; if (Array.isArray(more)) steps.splice(i, 0, ...more);  // sent next
         // A model price saved shows at once (pricesSection), its Undo's too. It stands until a snapshot begun at or
@@ -385,8 +398,8 @@
     return next().then((ok) => {
       if (ok) {
         if (rule && repo === OB.repo) onbSet(rule);
-        undo = lanesFrom(undo, left); const held = lanesLeft(undo, left), u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => undoRun(undo, what, repo, u)), repo) : null;
-        lastWrite(what, undo || null, repo, held);
+        undo = lanesFrom(undo, left); const held = lanesLeft(undo, left), of = undoesOf(steps), at = lastWrite(what, undo || null, repo, held, of, !!left);
+        const u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => undoRun(undo, what, repo, u, of, at, !!left)), repo) : null;
         if (done && repo === S.d.repo) done();
         tell((told && told(left)) || notes.join(' ') || 'Done. Queue forecast updates in about a minute.', u);  // u: kept by a refused Undo (again)
       }
@@ -522,7 +535,7 @@
     if (mine && mine.undo && ctl() && lanesHeld(mine.undo, mine.lanes)) {
       const u = mine.undo, armed = S.armed === `undo:${JSON.stringify(u)}` ? undoSkips(u) : [];
       const b = button(armed.length ? undoLabel(armed) : 'Undo', 'btn-quiet', act, `Undo the last change here: ${mine.what}`,
-        () => undoAsk(u, lanesStill(u, mine.lanes, () => undoRun(u, mine.what))));
+        () => undoAsk(u, lanesStill(u, mine.lanes, () => undoRun(u, mine.what, mine.repo, undefined, mine.of, mine.at, mine.rec === true)), mine.repo));
       if (armed.length) { b.classList.add('board-danger'); b.dataset.armed = ''; }
       line.append(b);
     }
@@ -532,11 +545,56 @@
   // done: the Undo of one setting is that setting's change, with its own Undo read from the record shown (as send's),
   // so the value undone can be put back; of a preset write, or of many steps, "undid: <what>", with none. repo: the
   // project of the change (undoAsk sends it only while that project shows); again: the Undo a refused one keeps.
-  function undoRun(u, what, repo, again) {
-    if (u.length !== 1 || u[0][0] === 'preset') return run(u, `undid: ${what}`, null, null, repo, again);
-    const [action, args] = u[0], back = undoOf(ctl(), action, list(args));
-    return run(u, words(action, args), null, back ? [back] : null, repo, again);
+  // of: the change's steps of settings (undoesOf); at: its time in Last change here (lastWrite). Each step of a setting
+  // goes with them (undoes, post()), and the engine, under the lock of its write, refuses it when that change, made
+  // again now, would leave another value where the step writes (undokept(), lib/control.sh): a save made since (another
+  // tab, a command) is kept, and the Board says so (run). An Undo with a step of `rules`, of a change the host answered
+  // with its record (answered), reads the record of its project first, and one that record already shows moved
+  // (rulesMoved) sends nothing and names the value now.
+  function undoRun(u, what, repo, again, of, at, answered) {
+    const where = S.from, to = repo || S.d.repo, check = of && of.length ? { of, at } : null;
+    const steps = u.map((s) => (check && UNDO_CHECKED.has(s[0]) ? [s[0], s[1], s[2], check] : s));
+    // rec: the record the Undo's own Undo is read from (undoOf): the one read first, else the one shown.
+    const send = (rec) => {
+      if (u.length !== 1 || u[0][0] === 'preset') return run(steps, `undid: ${what}`, null, null, to, again);
+      const [action, args] = u[0], back = undoOf(rec, action, list(args));
+      return run(steps, words(action, args), null, back ? [back] : null, to, again);
+    };
+    const ruled = check && answered ? u.filter((s) => s[0] === 'rules') : [];
+    if (!ruled.length) return send(ctl());
+    if (S.busy) return wait();
+    const no = (text, keep) => { say(`Not undone: ${text}`, keep ? again || null : null, where); return false; };
+    return postTo('record', [], to).then((res) => {
+      if (!res.rec) return no(`the Board could not read the rules again: ${S.ctx.refusal(res.said)}`, true);
+      const x = rulesMoved(res.rec, ruled, of);
+      if (!x) return send(res.rec);
+      undoGone(to, at); draw();
+      const now = undoOf(res.rec, 'rules', [x]);
+      return no(`another save changed this rule since${now ? ` (now ${words(...now)})` : ''}. Undo would overwrite that save.`, false);
+    }, () => no('the host did not answer.', true));
   }
+  // The first rule k=v of the `rules` steps ruled of an Undo that the record rec shows moved since the change: one the
+  // Undo would change whose value in rec is not the one the change's steps of (made again on rec) leave, as undokept()
+  // checks it; a Never build label by whether the list holds it. Null when none.
+  function rulesMoved(rec, ruled, of) {
+    const left = of.filter((s) => s[0] === 'rules').reduce((r, s) => guessed(r, 'rules', list(s[1]))[0], rec);
+    const at = (c, k) => (isArea(k) ? list(c.rules && c.rules.never).includes(k) : (c.rules || {})[k]);
+    return ruled.flatMap((s) => list(s[1])).find((x) => {
+      const k = String(x).split('=')[0];
+      return !same(at(guessed(rec, 'rules', [x])[0], k), at(rec, k)) && !same(at(left, k), at(rec, k));
+    }) || null;
+  }
+  // The actions of a setting whose Undo the engine checks (as UNDOACTS, lib/control.sh, and UNDO_ACTIONS,
+  // dashboard_server_base.py), and the steps of them among a change's steps, each [action, args], as its Undo sends them.
+  const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
+    'reviewer', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits']);
+  const undoesOf = (steps) => steps.filter((s) => UNDO_CHECKED.has(s[0])).map((s) => [s[0], list(s[1]).map(String)]);
+  // Last change here of project repo loses its Undo when it is still the change of time at, whose Undo the engine refused
+  // as another save changed its setting since: a later change's Undo, made since in this browser, stays.
+  const undoGone = (repo, at) => {
+    const all = lastAll();
+    if (all[repo] && at && all[repo].at === at) { all[repo] = Object.assign({}, all[repo], { undo: null }); lastPut(all); }
+  };
   const CAP0 = 6;  // the cap of control-defaults.json (CAP0 in paths.sh)
   // The line and the setup, made once, each in the page above the panels (before #grid): the line, then the setup.
   // Set up (or Review) moves the focus to the setup's title.

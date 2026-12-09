@@ -31,7 +31,9 @@ function shownWith(cap, lanes, lend, more) {
 }
 const row = (w) => ruled(w).querySelector('[data-rule="lanes"]');
 const lane = (w, n) => act(row(w), `lane-${n}`);
-const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map((p) => p.body); };
+// The changes sent, without the change each Undo step undoes (undoes: undoRun, panels/rules.js;
+// dashboard-view.ct2-rules-undo-check.test.mjs checks it).
+const sent = async (w, fn) => { fn(); await settle(); await settle(); return w.posts.splice(0).map(({ body: { undoes, ...b } }) => b); };
 // A change sends a lane for each card at once, Card 1 first: the lanes it changes, null for each other (`lanes edit`).
 const lanesSent = (edit) => [{ action: 'lanes', args: ['edit', JSON.stringify(edit)], repo: 'sample' }];
 // Its Undo sends the lanes it changes back, from the lanes the host answered the change with (`lanes edit ... from`).

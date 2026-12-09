@@ -325,6 +325,9 @@ printf '%s\0' "$@" > "F/conveyor-argv"
 # A call with the mark of the owner's answer to a card waiting for their yes (Approve, Decline), which retry reads.
 [ -z "${CONVEYOR_RETRYYES:-}" ] || printf '%s %s\n' "$CONVEYOR_RETRYYES" "$*" >> "F/yes-calls"
 [ ! -e "F/conveyor-refuse" ] || { echo "conveyor: $(cat "F/conveyor-refuse")" >&2; exit 2; }
+# A call with a Rules Undo's change it undoes (CONVEYOR_UNDOES), and, with F/undoes-moved, undokept()'s refusal.
+[ -z "${CONVEYOR_UNDOES+x}" ] || { printf '%s %s\n' "$CONVEYOR_UNDOES" "$*" >> "F/undoes-calls"
+  [ -z "$2" ] || [ ! -e "F/undoes-moved" ] || { echo "conveyor: another save changed this setting since the change this undoes ($(cat "F/undoes-moved")); nothing changed" >&2; exit 3; }; }
 case $1 in
   # The waiting card is c1 of the issue in F/waiting, or the card of no issue in F/waiting-card.
   health) printf '{"waiting":[{"card":"%s","issue":%s}],"before":[{"issue":%s}]}\n' "$(cat "F/waiting-card" 2>/dev/null || echo c1)" "$(cat "F/waiting" 2>/dev/null || echo 0)" "$(cat "F/before" 2>/dev/null || echo 0)" ;;
@@ -380,7 +383,7 @@ sh -c "${@: -1}"
 '''
 FRESH_CONTROL = ('testissue-mark', 'conveyor-calls', 'unlabeled-calls', 'member-calls', 'yes-calls', 'gh-calls', 'gh-writes', 'gh-pwd', 'gh-body', 'ssh-calls',
                  'conveyor-refuse', 'waiting', 'waiting-card', 'before', 'ssh-down', 'shut-none', 'shut-fails', 'shut-unlocked', 'gh-fails', 'shut-saw', 'shut-why', 'gh-argv',
-                 'flaky-saw', 'flaky-pwd', 'conveyor-argv')
+                 'flaky-saw', 'flaky-pwd', 'conveyor-argv', 'undoes-calls', 'undoes-moved')
 
 
 def host_file(records):
