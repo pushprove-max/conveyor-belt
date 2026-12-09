@@ -202,9 +202,9 @@ resetplancommit() { # <plan json>
   printf '%s\n' "$1" > "$R/.conveyor/tests-reset.plan.json"
   git -C "$R" add -f .conveyor/project.json .conveyor/tests-reset.plan.json && git -C "$R" commit -qm plan || fail "the plan file could not be committed"
 }
-# A replay file of the plan whose blob id is <plan blob>, with one missed bug.
+# A replay file of the plan whose blob id is <plan blob>, run on main's head, with one missed bug.
 resetreplayfile() { # <plan blob>
-  jq -cn --arg p "$1" '{head: "abc", plan: $p, commits: [{sha: "abc", subject: "fix: x", class: "missed", failing: [{file: "r2.test.sh", list: "remove"}], uncounted: []}]}' \
+  jq -cn --arg p "$1" --arg h "$(git -C "$R" rev-parse HEAD)" '{head: $h, plan: $p, commits: [{sha: "abc", subject: "fix: x", class: "missed", failing: [{file: "r2.test.sh", list: "remove"}], uncounted: []}]}' \
     > "$R/.conveyor/tests-reset.replay.json"
 }
 
@@ -244,7 +244,7 @@ t_testsresetapply() {
 }
 
 # Bug it catches: apply went on with no plan committed on main, a remove list over 80% without --large, no replay file
-# or a replay of another plan, an existing archive tag, or a remove file in the pack's Spine; made a tag or branch on a
+# or a replay of another plan or of a main whose test or code files changed since, an existing archive tag, or a remove file in the pack's Spine; made a tag or branch on a
 # refusal; refused with --no-replay, or made no branch; or gave a Spine to a pack that has one.
 t_testsresetapplyrefuse() {
   local out
@@ -277,6 +277,17 @@ t_testsresetapplyrefuse() {
     || fail "the Board's report does not give the committed plan and its blob id: $(jq -c '{committed, committedId}' "$ST/testsreset.json")"
   git -C "$R" revert --no-edit HEAD > /dev/null || fail "the plan commit could not be reverted"
   resetrefused "the plan committed on main is not the plan reviewed" --plan "$(jq -r .committedId "$ST/testsreset.json")"
+  # Bug it catches: apply looked only at test files, so it took a replay of a main whose code under test changed since.
+  # Main changes README.md (no test file) after the replay and leaves the plan and every test file as they were; the
+  # replay ran each test on the old code, so its count of missed bugs may no longer hold.
+  printf 'changed code\n' > "$R/README.md" && git -C "$R" commit -qam 'change code' || fail "README.md could not be changed"
+  resetrefused "README.md changed on main after the replay: run tests reset replay first, or give --no-replay" --plan "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)"
+  resetreplayfile "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)"
+  # Bug it catches: apply took a replay of a main that still had a test file the plan keeps. Main deletes a.test.sh
+  # after the replay and leaves the plan, so the plan's blob id still matches the replay's, but the replay's count of
+  # missed bugs credits a.test.sh with catches it can no longer make.
+  git -C "$R" rm -q a.test.sh && git -C "$R" commit -qm 'drop a' || fail "a.test.sh could not be deleted"
+  resetrefused "a.test.sh changed on main after the replay: run tests reset replay first, or give --no-replay" --plan "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)"
   rm "$R/.conveyor/tests-reset.replay.json"
   out=$(loop tests reset apply --no-replay --plan "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)" 2>&1) || fail "tests reset apply --no-replay with no replay file did not go on: $out"
   git -C "$R" rev-parse -q --verify refs/heads/tests-reset > /dev/null && grep -qF "the Card Spine kept as it was" <<<"$out" \

@@ -397,7 +397,8 @@ resetapplytree() { # <head> <remove json> <pack text> <message>
 # spine or remove path that is no test file of main's head (testtracked()), a remove path in another list or that the
 # pack names (test.cardSpine, pipelineFiles, test.control), a remove list
 # over 80% of the test files without --large, no replay file for this plan (RESETREPLAY's `plan` is the blob id replay
-# read) unless --no-replay, and an existing RESETTAG or RESETBRANCH. Then it makes RESETBRANCH from main's head with the
+# read) or a replay of a head that is no commit or whose files differ from main's head's, but the plan file (a test or
+# code file added, deleted or changed since) unless --no-replay, and an existing RESETTAG or RESETBRANCH. Then it makes RESETBRANCH from main's head with the
 # remove files gone and the pack's test.cardSpine set to the plan's spine, each spine file also put in pipelineFiles as
 # `tests spine add` puts it (spineadd(), SPINEADD in commands/tests.sh); a pack whose test.cardSpine lists a file keeps it, and gets no
 # spine. RESETTAG on main's head and the branch are made in one ref change. It prints each line of the branch that
@@ -407,7 +408,7 @@ RESETTAG=archive/pre-test-reset
 RESETBRANCH=tests-reset
 declare -g RESETAGAIN='run tests reset replay first, or give --no-replay' # declare: lint-prefix reads NAME='run tests' as a prefix
 resetapply() { # [--large] [--no-replay] [--plan <blob id>]
-  local large='' norep='' seen='' rel head ph pl tr x n all miss='' pack new c
+  local large='' norep='' seen='' rel head ph pl tr x n all miss='' pack new c rh
   while [ $# != 0 ]; do
     case $1 in
       --large) [ -z "$large" ] || resetusage; large=1 ;;
@@ -446,6 +447,16 @@ resetapply() { # [--large] [--no-replay] [--plan <blob id>]
     [ -f "$RESETREPLAY" ] || { echo "conveyor: tests reset apply: there is no ${RESETREPLAY#"$MAIN"/}: $RESETAGAIN; nothing changed" >&2; return 1; }
     miss=$(jq -e --arg p "$ph" 'select(.plan == $p) | [.commits[] | select(.class == "missed")] | length' "$RESETREPLAY" 2>/dev/null) \
       || { echo "conveyor: tests reset apply: the plan changed after the replay: $RESETAGAIN; nothing changed" >&2; return 1; }
+    # A file changed on main after the replay leaves the plan's blob as it was, but the replay's count no longer holds:
+    # a deleted test file it counted as kept catches nothing now, and a changed code file can make a test fail before
+    # the fix is reversed. Only the plan file itself may differ (replay reads it uncommitted; its blob matched above).
+    rh=$(jq -r '.head | strings' "$RESETREPLAY" 2>/dev/null)
+    [[ $rh =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && git -C "$MAIN" cat-file -e "$rh^{commit}" 2>/dev/null \
+      || { echo "conveyor: tests reset apply: the replay's head is no commit of $BRANCH: $RESETAGAIN; nothing changed" >&2; return 1; }
+    x=$(git -C "$MAIN" -c core.quotePath=false diff --no-renames --name-only "$rh" "$head" --) \
+      || { echo "conveyor: tests reset apply: the changes of $BRANCH since the replay could not be read; nothing changed" >&2; return 1; }
+    x=$(grep -m 1 -vFx -e "$rel" <<<"$x")
+    [ -z "$x" ] || { echo "conveyor: tests reset apply: $x changed on $BRANCH after the replay: $RESETAGAIN; nothing changed" >&2; return 1; }
   fi
   ! git -C "$MAIN" rev-parse -q --verify "refs/tags/$RESETTAG" > /dev/null \
     || { echo "conveyor: tests reset apply: the tag $RESETTAG exists: a reset was applied before; nothing changed" >&2; return 1; }

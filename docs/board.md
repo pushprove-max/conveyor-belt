@@ -3193,7 +3193,8 @@ it. Press a tile to see its files, 100 at a time, with **Show 100 more** and **S
 list. Each file shows its run time, its runs and failures, the cards that changed it and the date of its last change.
 
 Under the tiles, the view shows the result of the replay of past bugs: "<n> of <m> past bugs would be missed by this
-plan". The count follows the switches: when you move the test file of a missed bug to Keep, the count goes down. Under
+plan". The count follows the switches: when you move the test file of a missed bug to Keep, the count goes down. A
+test file that main no longer has counts as removed, also when the plan keeps it. Under
 the line, each missed bug shows its commit and subject, and its test files, each with the same switch. A bug that a
 switch makes missed shows the chip "Missed". A bug in the list stays in the list when you keep it with a switch, with
 the chip "Kept now". After a new replay, the list shows only the bugs of the new replay. When no replay was run, the view shows "No replay yet" and the command `conveyor.sh tests reset replay`.

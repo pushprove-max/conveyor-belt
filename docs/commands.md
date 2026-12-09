@@ -557,8 +557,8 @@ Tests:
     reviewed".
   - `remove` holds more than 80% of the test files. Give `--large` to go on.
   - `remove` holds a file that `test.cardSpine`, `pipelineFiles` or `test.control` names.
-  - there is no replay file, or the plan changed after the replay: "run tests reset replay first, or give
-    --no-replay". With the replay file, the command first prints the number of past bugs that the plan misses.
+  - there is no replay file, the plan changed after the replay, or main added, deleted or changed a file other than
+    the plan file after the replay: "run tests reset replay first, or give --no-replay". With the replay file, the command first prints the number of past bugs that the plan misses.
 - `testaction <judge | explain> <test file>` asks the Tests seat (the model set for test actions) about one test
   file in a read-only session. `testaction run <test file>` runs that test file alone, now, on a test slot.
   `testaction debug <test file> <case> <cli>:<model>:<effort> [...]` starts 1 to 3 debuggers that look for the root

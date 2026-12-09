@@ -64,12 +64,14 @@
         failing: c.failing.filter((x) => isObj(x) && str(x.file)).map((x) => ({ file: x.file, list: str(x.list) ? x.list : null })) }));
     return { head: str(v.head) ? v.head : null, plan: str(v.plan) ? v.plan : null, commits };
   }
-  // The past bugs of replay rp against draft d (draftOf()): {n (the bugs this plan would miss: each failing file of the
-  // bug on Remove; a file the draft does not hold keeps its list of the replay), m (the commits replayed), bugs: [{sha,
-  // subject, files, missed}] (the bugs the replay found missed, that the draft now misses, or whose sha is in shown (the
-  // bugs listed before: a row does not go from under the switch pressed in it), in the replay's order)}.
-  function missedOf(rp, d, shown = new Set()) {
-    const now = (c) => c.failing.length > 0 && c.failing.every((x) => (d.state.get(x.file) || x.list) === 'remove');
+  // The past bugs of replay rp against draft d (draftOf()) of the report's rows: {n (the bugs this plan would miss: each
+  // failing file of the bug on Remove, or in no row, as main no longer has it, though the plan may keep it), m (the
+  // commits replayed), bugs: [{sha, subject, files, missed}] (the bugs the replay found missed, that the draft now
+  // misses, or whose sha is in shown (the bugs listed before: a row does not go from under the switch pressed in it), in
+  // the replay's order)}.
+  function missedOf(rp, d, rows, shown = new Set()) {
+    const have = new Set(rows.map((r) => r.file));
+    const now = (c) => c.failing.length > 0 && c.failing.every((x) => !have.has(x.file) || d.state.get(x.file) === 'remove');
     const bugs = rp.commits.filter((c) => c.class === 'missed' || now(c) || shown.has(c.sha))
       .map((c) => ({ sha: c.sha, subject: c.subject, files: c.failing.map((x) => x.file), missed: now(c) }));
     return { n: bugs.filter((b) => b.missed).length, m: rp.commits.length, bugs };
@@ -266,7 +268,7 @@
       el.append(p);
       return el;
     }
-    const shown = shownOf(S.rsBugs.get(dk('bugs')), rep.replay), mo = missedOf(rep.replay, d, shown.shas), byFile = new Map(rep.rows.map((r) => [r.file, r]));
+    const shown = shownOf(S.rsBugs.get(dk('bugs')), rep.replay), mo = missedOf(rep.replay, d, rep.rows, shown.shas), byFile = new Map(rep.rows.map((r) => [r.file, r]));
     S.rsBugs.set(dk('bugs'), { key: shown.key, shas: new Set([...shown.shas, ...mo.bugs.map((b) => b.sha)]) });
     el.append(h('p', mo.n ? 'warn-note' : 'tests-fact', `${mo.n} of ${mo.m} past bugs would be missed by this plan`));
     if (!mo.bugs.length) return el;
