@@ -6,7 +6,7 @@
 # reason (never a 0 or an empty list that reads as measured), a host that did not answer is said to be unreachable,
 # and a sum with an unpriced step in it is unknown, never the sum of the priced part.
 # This file has the data contract and the host's one-off reads (contract, history, historyserver, work, older,
-# donewhen, shot, excerpts, bench); dashboard-cards.test.sh and dashboard-local.test.sh have the others.
+# donewhen, shot, excerpts, bench), and the host's price notes in a Foreman's folder (pricenotes); dashboard-cards.test.sh and dashboard-local.test.sh have the others.
 set -euo pipefail
 # CONVEYOR_SHELL_TEST_CASE=<part>[,<part>] runs only those parts (each part's `) & started <part>` line below), as the
 # coverage map selects them (.conveyor/test-changed.sh, issue 527); an unknown name exits 2. Unset, every part runs.
@@ -446,6 +446,7 @@ class Page:
         self.wfile, self.client_address = self.out, ('192.0.2.1', 0)
     def authed(self, store=None): return 'ann'
     def own_page(self): return True
+    reply_head = ds.Handler.reply_head  # the real status, headers and body of send_json(), which writes what it returns
     def send_response(self, code): self.code = code
     def send_header(self, *a): return None
     def end_headers(self): return None
@@ -545,7 +546,26 @@ w=$(wrun) || fail "--work exited non-zero"
   || fail "--work does not ask the host once, for the first record: $(cat "$T/ssh-calls")"
 : > "$T/ssh-out"
 w=''; ! w=$(wrun 2>/dev/null) && [ -z "$w" ] || fail "a host that gave no work reading was passed off as an idle machine: $w"
+# A host that stops answering: the time limit ends the read (exit 124) before ssh writes an error. Bug caught: the
+# reason (GET /work and /tuning's 502) named no cause, "gave no work reading: " and nothing after it.
+echo 124 > "$T/ssh-rc"; e=$(wrun 2>&1 >/dev/null) && fail "--work passed with a host that timed out"
+grep -qE 'gave no work reading: no answer in [0-9]+ s$' <<<"$e" || fail "--work with ssh exit 124 and no error does not say the host gave no answer in time: $e"
 ) & started work
+
+# --- the host's price notes in a group's Foreman folder (foremen()): sample's note is copied; then sample gives none
+# and widgetshop gives the same model's note at another time. Bug caught: the copy was taken out (its line was in no
+# snapshot) while the add skipped widgetshop's line (price-notes.txt lists the model): Health lost the note a read ---
+( fresh pricenotes
+jq -c '.foreman = {groups: [["sample", "widgetshop"]]}' "$MAIN/conveyor/host.json" > "$T/host.json" && mv "$T/host.json" "$MAIN/conveyor/host.json"
+n1='- 2026-12-01T00:00:00Z · card - · No built-in price for claude-new-9: the belt runs it · evidence: -' n2=${n1/12-01T/12-02T}
+answer "$(snap "$(jq -cn --arg n "$n1" '{priceNotes: [$n]}')")" "$P_URL" 0 "$(snap '{"priceNotes": []}')" "$C_URL" 0
+run
+b=$OUT/foremen/sample/plugin-bugs.md
+grep -qxF -- "$n1" "$b" || fail "sample's price note was not copied to $b: $(cat "$b" 2>&1)"
+answer "$(snap '{"priceNotes": []}')" "$P_URL" 0 "$(snap "$(jq -cn --arg n "$n2" '{priceNotes: [$n]}')")" "$C_URL" 0
+run
+grep -qF -- ' · No built-in price for claude-new-9: ' "$b" || fail "the note of a model widgetshop still gives was taken out of $b: $(cat "$b")"
+) & started pricenotes
 
 # --- --older (#251): the older runs and test edits of one test file, which data.js no longer carries: the named
 # record's `conveyor.sh history test <file>` in one host command, each run with its card's issue link as the Tests

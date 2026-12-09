@@ -1087,7 +1087,7 @@ When the data does not come, they say why.
   host over SSH copies the host's notes about a model with no built-in price. It removes such a copy, unless it was
   filed on this Board, by itself when it
   refreshes after the host filed or dismissed that note, or, for a host that does not say so, when the host no longer
-  gives the note. You do not click **Dismiss** for it. Such a Board also copies the host's repeated-block notes, one
+  gives a note about that model. You do not click **Dismiss** for it. Such a Board also copies the host's repeated-block notes, one
   note for each repeated cause, so you can file or dismiss them here. A note you dismiss here does not come back from
   the host. When the host file names an `ssh` target, File on GitHub and Dismiss also remove the note from
   `plugin-bugs.md` of each project in the note's group on the build machine, with `conveyor.sh foreman note-drop`, so

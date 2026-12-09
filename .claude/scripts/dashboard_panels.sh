@@ -756,8 +756,8 @@ publish() {
   rm -rf "$RUN" ${LCK:+"$LCK"}; RUN='' PUB='' LCK=''
 }
 
-# --publish: data.js again from the live feed's stream.json and the parts the last cycle kept. With no fresh
-# stream.json it does nothing: the cycle publishes. A part no cycle has kept yet (the first start, its slow reads still
+# --publish: data.js again from the live feed's stream.json and the parts the last cycle kept. When neither stream.json
+# nor stream-alive.json is fresh (stream_conv) it does nothing: the cycle publishes. A part no cycle has kept yet (the first start, its slow reads still
 # out) goes on the page as "not read yet", so the feed's first card events never wait for those reads. stream.json is
 # read once, under the lock, so no build publishes an older one than the build before it did.
 republish() {
