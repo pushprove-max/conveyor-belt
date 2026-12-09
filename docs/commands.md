@@ -730,7 +730,7 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   gives each its title. Entry ids after them put only those entries in the cards, also entries of other areas; each card
   keeps the area's label. When an id is not an open entry of the list, it files nothing and exits 2. `--count`, in
   place of `--held` or `--queue`, files nothing: it prints the number of cards that the same command files now, or 0
-  when no entry is ready.
+  when no entry is ready. It does not wait for a filing of the list that is still running.
 - `heals docs <area | ->` files one docs sweep card with the area's open entries of the docs list, in the same way,
   also when the rule `rules.docsweeps` is off. `release-prep` files none. With `rules.docsweeps` on
   (`control rules docsweeps=on`), the loop files them too, at most one for each area in 24 hours.

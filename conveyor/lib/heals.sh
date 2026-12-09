@@ -54,7 +54,8 @@ healslocks() {
 # label, then held, healsholdnow()) or queued (--queue: an issue released at once, healsholdnow(), so a project whose
 # new issues start held does not hold it). Named ids that are not open entries of the list file nothing (exit 2); one
 # whose card has not ended waits, as above. --count (the sheet's card count) files nothing: it prints the number of
-# cards the same ask would file now, from the same entries, waits and packing (0 when none is ready), and exits 0.
+# cards the same ask would file now, from the same entries, waits and packing (0 when none is ready), and exits 0. It
+# takes no lock, as it writes nothing: the sheet asks it again while a filing of the list runs, and it must not wait.
 healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...]
   local use="usage: conveyor.sh heals batch <area | -> [--held | --queue | --count] [--prio P2|P3] [--title <text>] [<id>...] | heals docs <area | -> [the same]"
   [[ $# -ge 1 && -n $1 && $1 != *$'\n'* && ${2:-docs} =~ ^(docs)?$ ]] || { echo "$use" >&2; return 2; }
@@ -70,10 +71,16 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     *) break ;; esac; done
   for x; do [[ $x =~ ^[hd][0-9A-Za-z-]{1,40}$ ]] || { echo "$use" >&2; return 2; }; done
   local ids; ids=$(jq -cn '$ARGS.positional' --args "$@")
-  ( hold=(); queue=(); heldwhy='it was filed held'; trap 'healsholdnow "${hold[@]}"' EXIT
-    healslocks || exit 1
+  # The trap removes the folder before healsholdnow(), which exits; it gets the subshell's exit status back first.
+  ( hold=(); queue=(); heldwhy='it was filed held'; hd=''; trc=0
+    trap 'trc=$?; [ -z "$hd" ] || rm -rf "$hd"; (exit "$trc"); healsholdnow "${hold[@]}"' EXIT
+    [ -n "$count" ] || healslocks || exit 1
+    # The list is read once, to a file the named ids and the entries both come from: --count holds no lock, so a filing
+    # that marks a named entry between two reads would drop it from the count, not refuse it (exit 2) as a filing does.
+    hd=$(mktemp -d) && { cat "$lf" 2>/dev/null || :; } > "$hd/list" \
+      || { echo "conveyor: the $what could not be read; nothing filed" >&2; exit 1; }
     if [ "$ids" != '[]' ]; then
-      miss=$({ cat "$lf" 2>/dev/null || :; } | jq -rn --argjson ids "$ids" '[inputs | objects | select(.batched == null) | .id] as $have | $ids - $have | join(" ")') \
+      miss=$(jq -rn --argjson ids "$ids" '[inputs | objects | select(.batched == null) | .id] as $have | $ids - $have | join(" ")' "$hd/list") \
         || { echo "conveyor: the $what could not be read; nothing filed" >&2; exit 1; }
       [ -z "$miss" ] || { echo "conveyor: the $what has no open entry $miss; nothing filed" >&2; exit 2; }
     fi
@@ -89,12 +96,15 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     # Tests page entry names the given-back card in its was, a main-red one by its commit, which the given-back card's
     # picked line (in the retried file) names. The retried file is long and the records grow, so each goes to jq as a
     # file, not an argument (Linux refuses one over 128 KiB). A record file that is not there holds no card.
-    # The card records are read before the retried file, and the Tests page's cards once. `retry` (moveout(),
-    # lib/issues.sh) writes a card's lines to the retried file before it takes them out of the card records, so a retry
-    # that ends between the two reads leaves the card in one of them at least (the other way round, in neither).
+    # The card records and the retried file are read in one ask of the database (one reading for both, the card records
+    # brought up to date first), each to a file of a folder removed at the end (as bash strings, their tens of MB took
+    # seconds to copy), and the Tests page's cards once. `retry` (moveout(), lib/issues.sh) writes a card's lines to the
+    # retried file before it takes them out of the card records, so a retry around the ask leaves the card in one of
+    # them at least.
     # testpick() sets the new card in TACARDS before its picked line is written, so an entry whose card was given back
     # waits while either the given-back card or its new one is busy (below).
-    cl=$(stdb ask lines cards) && rt=$(stdb ask lines retried | jq -c 'objects | {card, issue, red: (.mainRed | if type == "string" then . else null end)}' | sort -u) \
+    stdb ask -o "$hd/cards" lines cards -- -o "$hd/retried" lines retried \
+      && rt=$(jq -c 'objects | {card, issue, red: (.mainRed | if type == "string" then . else null end)}' "$hd/retried" | sort -u) \
       && tac=$(jq -c '.cards // []' "$TACARDS" 2>/dev/null || echo '[]') \
       || { echo "conveyor: the card records could not be read; nothing filed" >&2; exit 1; }
     busy=$(jq -cs --slurpfile r <(printf '%s\n' "$rt") --slurpfile ta <(printf '%s\n' "$tac") \
@@ -106,11 +116,16 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
       | ([($ta[0][], $re[0][]) | select((.card | type) == "string" and $ec[.card] == null) | .card, (.was // [])[]]
         + [$re[0][] | select((.card | type) == "string" and $ec[.card] == null) | .sha | strings | . as $s | $r[] | select(.red == $s) | .card]
         | map(select($rs[.] != null and $have[.] == null)) | unique) as $rc
-      | {cards: (($open | map(.card)) + $rc), issues: (($open | map(.issue | select(. != 0))) + ($ri - ($end | map(.issue))))}' <<<"$cl") \
+      | {cards: (($open | map(.card)) + $rc), issues: (($open | map(.issue | select(. != 0))) + ($ri - ($end | map(.issue))))}' "$hd/cards") \
       || { echo "conveyor: the card records could not be read; nothing filed" >&2; exit 1; }
+    # One pass over the list: the named ids, the busy cards and issues and each card the Tests page gave a new card for
+    # (the first that names it in its was) are looked up by key (tojson, so 5 and "5" stay apart), not scanned again
+    # for each entry.
     es=$(jq -cs --arg a "$a" --argjson ids "$ids" --slurpfile b <(printf '%s\n' "$busy") --slurpfile tc <(printf '%s\n' "$tac") \
-      'map(objects | select((if $ids == [] then (.area // "") == $a else .id | IN($ids[]) end) and .batched == null)) | map(.card as $c | . + {wait: (([$c, ((first($tc[0][] | select((.was // []) | index($c))) | .card) // $c)]
-        | any(IN($b[0].cards[]))) or (.from == "review" and (.issue | IN($b[0].issues[]))))})' "$lf" 2>/dev/null) || es='[]'
+      'def idx: map({key: tojson, value: true}) | from_entries; ($ids | idx) as $want | ($b[0].cards | idx) as $bc | ($b[0].issues | idx) as $bi
+      | (reduce $tc[0][] as $t ({}; reduce (($t.was // []) | arrays | .[] | tojson) as $w (.; if has($w) then . else .[$w] = $t.card end))) as $new
+      | map(objects | select((if $ids == [] then (.area // "") == $a else $want[.id | tojson] != null end) and .batched == null))
+      | map(.card as $c | . + {wait: (([$c, ($new[$c | tojson] // $c)] | any($bc[tojson] != null)) or (.from == "review" and $bi[.issue | tojson] != null))})' "$hd/list" 2>/dev/null) || es='[]'
     # A parked [cleanup] entry written as harm before cleanmark() (cleanparked) files as cleanup: healsparked() has not set it when no loop turn ran since the upgrade (bug: a bug label and no Cleanup: line).
     harmargs ha; w=$(jq 'map(select(.wait)) | length' <<<"$es") && es=$(jq -c "${ha[@]}" "$HEALSHARMJQ"'map(select(.wait | not) | del(.wait) | if cleanparked then .effect = "cleanup" else . end)' <<<"$es") || exit 1
     k=$(jq length <<<"$es")
