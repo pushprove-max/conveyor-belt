@@ -148,7 +148,7 @@ Answer with the notes alone, in Markdown, and nothing else.'
 # short hash, which the model names after each line (RELNOTES). An answer most of whose lines name no source is asked for once more with its sources (relsources(), lib/relsrc.sh), and
 # the draft is then traced to them (reltrace()), checked by the style check (relfix()) and by the tests of
 # docs/releases/<version>.md on <commit> (reltested()); each answer is kept in <version>.raw.md beside <file> (relraw()). With no last tag (the first release): from <commit>'s README and docs alone (relfirst()), no commit or issue, and no trace.
-# Prints the trace's and the style check's words; fails, with why on stdout, when the model gives no notes (no line has a source, as in a refusal; the reason is its first line), the draft cannot be traced, or a test still fails on it (reltested()).
+# Prints the trace's and the style check's words; fails, with why on stdout, when the model gives no notes (no line has a source, as in a refusal; the reason is the first nonblank line of the model's raw answer, its first 200 characters, read before reltrace() replaces that answer), the draft cannot be traced, or a test still fails on it (reltested()).
 relnotes() { # <version> <last tag, or empty> <commit> <file>
   local subj ns n j iss js='' p nums hs t first
   if [ -z "$2" ]; then relask "$(relfirst "$1" "$3")" "$4" || return 1; t=$(relfix "$4"); p=$(reltested "$1" "$3" "$4") || { echo "$p"; return 1; }
@@ -729,9 +729,12 @@ release() { # <version>
 }
 # The Board's Release: release-prep, then on its pass release, in the background (above). Without prep, when the
 # record (the newest run) is a passed release-prep of <version> on main's head, main not moved since, and with
-# --machine local of no box, run or reused: release alone, told that commit. With anyway (Release anyway): release --anyway --by <who> alone.
+# --machine local of no box, run or reused: release alone, told that commit. With anyway (Release anyway): release --anyway --by <who> alone,
+# and this shell waits for its end as relskipgo() waits for skip's, CONVEYOR_RELSKIP_WAIT seconds at most (30 when not
+# set), through the FIFO end in a folder of its own under $CARDS/release (relwaitfifo(), relwaitend(), lib/relskip.sh),
+# which the run writes its exit to and removes: ended, run.log is printed (on stderr when it failed) and this shell ends as the run did; still running, one line says so.
 releasego() { # <version> [prep: release-prep alone | anyway <who>]
-  local ok='' lk
+  local ok='' lk d=''
   # The release lock, taken here, before run.log is opened, and kept by the run's process (CONVEYOR_RELEASE_LOCK, its
   # descriptor, for its release-prep and release, rellock()): a second release-run, while the first waits for its
   # hold (a push under way), is refused, and does not wait behind it nor write over its run.log.
@@ -739,7 +742,9 @@ releasego() { # <version> [prep: release-prep alone | anyway <who>]
   flock -n "$lk" || { exec {lk}>&-; echo "conveyor: release-run: release-prep or release is already running; this one is not started" >&2; return 2; }; relother release-run "$1" || { exec {lk}>&-; return 1; } # here, not only in run.log; and before the lock (above), as a lock taken for a moment refuses the release-run relfixes() starts a waiting run with
   [ -n "${2:-}" ] || { ok=$(jq -er --arg v "$1" 'select(.step == "release-prep" and (.endState // .state) == "passed" and .version == $v and .moved == false and (env.CONVEYOR_RELEASE_MACHINE != "local" or ((.machine.kind // "local") == "local" and ((.reused.kept // 0) == 0 or (.reused.machine // "local") == "local")))) | .sha | strings' "$RELRUN" 2>/dev/null) \
     && [ "$ok" = "$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)" ] || ok=''; }
-  ( trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2
+  if [ "${2:-}" = anyway ]; then relwaitfifo anyway || { exec {lk}>&-; return 1; }; d=$RELWAITDIR; fi
+  # 1<>: the FIFO opened read-write, so a run that ends after this shell stopped waiting does not block on it.
+  ( trap '' HUP; [ -z "$d" ] || { exec {RELWAITFD}<&-; trap 'echo $? 1<> "$d/end"; rm -rf "$d"' EXIT; }; exec {LOGFD}>&- && exec {LOGFD}>&2
     export CONVEYOR_RELEASE_PID=$BASHPID CONVEYOR_RELEASE_LOCK=$lk
     # The release hold, from before release-prep to the end of release (also between the two: a card landed there moved
     # main under the release); they inherit it.
@@ -751,6 +756,10 @@ releasego() { # <version> [prep: release-prep alone | anyway <who>]
     elif [ -n "$ok" ]; then CONVEYOR_RELEASE_SHA=$ok bash "$HERE/conveyor.sh" release "$1"
     else bash "$HERE/conveyor.sh" release-prep "$1" ${RELMODE:+"--$RELMODE"} && [ "${2:-}" != prep ] && CONVEYOR_RELEASE_SHA=$(jq -r '.sha // ""' "$RELRUN") bash "$HERE/conveyor.sh" release "$1"; fi ) >"$CARDS/release/run.log" 2>&1 < /dev/null 8>&- &
   exec {lk}>&- # the run's process holds the lock now
+  if [ -n "$d" ] && relwaitend; then
+    if [ "$RELWAITRC" = 0 ]; then cat "$CARDS/release/run.log"; else cat "$CARDS/release/run.log" >&2; fi
+    return "$RELWAITRC"
+  fi
   if [ "${2:-}" = prep ]; then echo "conveyor: release-run: release-prep $1 is running, and nothing is released; its output is in $CARDS/release/run.log"
   elif [ "${2:-}" = anyway ]; then echo "conveyor: release-run: release $1 is running over release-prep's failed suite, by $3; its output is in $CARDS/release/run.log"
   elif [ -n "$ok" ]; then echo "conveyor: release-run: release $1 is running, with the suite that passed on ${ok:0:12}; its output is in $CARDS/release/run.log"

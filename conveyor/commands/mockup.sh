@@ -20,7 +20,7 @@ mockupnot() { # <file>
   [ "$c" = '<' ] || { echo "does not start with < after its blank space, so it is not an HTML document"; return 1; }
 }
 mockupput() { # <issue> <file | ->
-  local tmp c f=$2
+  local tmp c f=${2-} # ${2-}: conveyor.sh sets -u, and a missing file argument gets the usage line below
   [ $# = 2 ] && [[ $1 =~ ^[1-9][0-9]{0,8}$ ]] || { echo "usage: conveyor.sh mockup <issue> <file | ->" >&2; return 2; }
   # conveyor.sh has moved to the main checkout by now: a relative path is of the folder it was called from (CALLED).
   [ "$f" = - ] || [[ $f == /* ]] || f=$CALLED/$f

@@ -217,8 +217,12 @@ EOF
     # pylib/foreman/common_wake.py retryable()) whatever the mode, so an item the owner takes out must stop holding there too.
     h=$(profileheld) || die "the owner's profile could not be read, so it was not sent to the hosts"
     # A host not reached keeps deciding by the items it last got, so the caller (the Stop hook) is told: it fails.
+    # A host never sent any (no sent file) holds no item, as a send of the empty list leaves it: nothing to send there.
     rc=0
-    while IFS= read -r rep; do [ "$(cat "$AD/sent/${rep//\//_}.json" 2>/dev/null)" = "$h" ] || hostrulings "$rep" || rc=1; done < <(remote)
+    while IFS= read -r rep; do
+      s=$(cat "$AD/sent/${rep//\//_}.json" 2>/dev/null) || s='[]'
+      [ "$s" = "$h" ] || hostrulings "$rep" || rc=1
+    done < <(remote)
     exit "$rc" ;;
   decide)
     [ -n "$m" ] || { echo "conveyor: auto is off; /conveyor-belt:auto on or narrow turns it on" >&2; exit 2; }
@@ -233,12 +237,15 @@ EOF
     # The pack's auto.reserved and the owner's profile (owner-way.md): its "Never decide; ask" and "Hard lines" items.
     heldlist RES || die "the pack's auto.reserved or the owner's profile could not be read"
     L=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
-    open='[]' seen='' cnt='{}'
+    open='[]' seen='' cnt='{}' kept=''
     # A blocked-card decision's key: its issue and the first 200 characters of its block reason, digits as N (the card id and the
     # timings in a reason differ on each block of one issue, and the engine cut the reason at 300 characters before the digits
     # changed its length, so its end differs). seen: the keys of the blocked-card decisions already answered with the recommended
-    # retry (the ledger's answered rows, then each one this pass answers).
-    bkey='def bkey: (.question // "") | (capture("\\(#(?<n>[0-9]+)\\) is blocked with its work kept: (?<r>.*)\\. What should the engine do with it\\?\\z")? // empty)
+    # retry (the ledger's answered rows, then each one this pass answers). A question asked as RRAGAIN says (needsask) is
+    # keyed on its "this block:" reason, so the owner's retry of a second review block counts for a later block of that reason.
+    bkey='def bkey: (.question // "") | (capture("^Card \\S+ \\(#(?<n>[0-9]+)\\) is blocked with its work kept: (?<r>.*)\\. What should the engine do with it\\?\\z")?
+        // capture("^Card \\S+ \\(#(?<n>[0-9]+)\\) " + $rr + ", its work kept in .+?\\.patch: this block: (?<r>.*?); the block review-retry gave back: .*\\. What should the engine do with it\\?\\z")?
+        // empty)
       | "\(.n) \(.r | gsub("[0-9]+(\\.[0-9]+)?"; "N") | .[:200])";'
     if [ -e "$L" ]; then
       # Each decision's count of ledger rows (hold()), read before the rows: a row added between the two reads then
@@ -246,7 +253,7 @@ EOF
       cnt=$(jq -cs 'group_by(.id) | map({key: .[0].id, value: length}) | from_entries' "$L") || die "the ledger $L could not be read"
       all=$(CONVEYOR_MAIN=$MAIN bash "$DECISION" list) || die "the ledger $L could not be read"
       open=$(jq -c '[.[] | select(.answeredAt == null)]' <<<"$all") || die "the ledger $L could not be read"
-      seen=$(jq -r "$bkey"'.[] | select(.answeredAt != null and (.id | startswith("blocked-")) and .answer == .proposedDefault) | bkey' <<<"$all") || die "the ledger $L could not be read"
+      seen=$(jq -r --arg rr "$RRAGAIN" "$bkey"'.[] | select(.answeredAt != null and (.id | startswith("blocked-")) and .answer == .proposedDefault) | bkey' <<<"$all") || die "the ledger $L could not be read"
     fi
     w=$(way) d=0 k=0
     # put <text>: the text added to the log just before its "## Waiting for the owner" heading (the end of "## Decisions").
@@ -256,12 +263,14 @@ EOF
     # its count of ledger rows ("<id> <count>") go to <log>.seen, a line each, once: a decision asked again or reopened
     # keeps its id, and in the same second its whole row too (decision.sh stamps whole seconds), but the ledger only
     # grows, a row for each ask, answer and reopen. The engine's needsauto() (lib/needsask.sh) runs a pass for an open
-    # decision whose line no pass wrote.
+    # decision whose line no pass wrote. A decision whose whole text this pass read ($AD/asked/<id>.txt, kept) gets the
+    # line "<id> <count> kept": needsauto() looks for that line while the text is kept, so one held before its text was
+    # kept gets a pass again once the loop keeps it (askkeep).
     hold() { local s
       P="- $1: " L=$(printf -- '- %s: %s (%s)' "$1" "$2" "$3") awk '/^## / { on = ($0 == "## Waiting for the owner") }
         on && index($0, ENVIRON["P"]) == 1 { if (!done) print ENVIRON["L"]; done = 1; next } { print } END { if (!done) print ENVIRON["L"] }' \
         "$log" > "$log.new" && mv "$log.new" "$log" || die "the log $log could not be written"; k=$((k + 1))
-      s=$(jq -r --argjson c "$cnt" '"\(.id | gsub("[\r\n]+"; " ")) \($c[.id] // 0)"' <<<"$row") \
+      s=$(jq -r --argjson c "$cnt" --arg u "${kept:+ kept}" '"\(.id | gsub("[\r\n]+"; " ")) \($c[.id] // 0)\($u)"' <<<"$row") \
         && { grep -qxF -- "$s" "$log.seen" 2>/dev/null || printf '%s\n' "$s" >> "$log.seen"; } || die "the file $log.seen could not be written"; }
     # unhold <id>: the decision's line taken out of "## Waiting for the owner" once this pass answered it: a decision held,
     # then asked again under its id and answered here, no longer waits, and the summary counts that section's lines.
@@ -271,19 +280,23 @@ EOF
       # Split on the unit separator, not on a tab: read joins tabs in a row, so an empty field would move the rest.
       IFS=$'\x1f' read -r id q def asked opts < <(jq -r 'def one: gsub("[\r\n\u001f]+"; " "); [.id, (.question | one), (.proposedDefault | one), .askedAt,
         ((.options // []) | map(one) | join("; "))] | join("\u001f")' <<<"$row")
+      # kept: the decision's whole text is kept, read once here so the line hold() writes says what this pass read.
+      kept=''; [[ $id =~ ^(blocked|mainred)-[A-Za-z0-9._-]+$ ]] && [ -s "$AD/asked/$id.txt" ] && kept=1
       # A card blocked by its review after review-retry gave its issue back once (RRAGAIN, lib/needsask.sh needsask) is the owner's:
-      # review-retry gives an issue back once, so no pass answers it with a second retry.
-      if [[ $id == blocked-* && $q == *") $RRAGAIN, its work kept in "* ]]; then hold "$id" "$q" "review-retry already gave this issue back once"; continue; fi
+      # review-retry gives an issue back once, so no pass answers it with a second retry. Its header starts the question:
+      # a block reason that quotes that text (a finding) is no such question.
+      if [[ $id == blocked-* && $q =~ ^Card\ [^\ ]+\ \(#[0-9]+\)\ (.*)$ && ${BASH_REMATCH[1]} == "$RRAGAIN, its work kept in "* ]]; then hold "$id" "$q" "review-retry already gave this issue back once"; continue; fi
       # Reserved: a word or phrase of the pack's list, or an item of the owner's profile, as whole words (HELDIN,
       # lib/standing.sh), in the question, the recommended option or an option. A question the engine cut (lib/needsask.sh askcut) names only the items held when
       # it was put, so its whole text, kept in $AD/asked/<id>.txt, is read too: an item held since then is past the cut.
       # An engine before that file put such a question with no kept text, and the loop keeps it there only on its next
       # pass (needsask, needsmain askkeep): until then a question of 300 characters or more there may be cut, so it waits.
-      # The engine keeps the text of each one of 300 or more, so a question of exactly 300 waits only until that pass.
+      # The engine keeps the text of each one of 300 or more, so a question of exactly 300 waits only until that pass:
+      # its hold's line in <log>.seen lacks "kept" (hold()), so needsauto() runs a pass for it again once the text is kept.
       # An empty file is taken as none: askkeep renames a whole file into place and never writes an empty one.
       wt=''
       if [[ $id =~ ^(blocked|mainred)-[A-Za-z0-9._-]+$ ]]; then
-        if [ -s "$AD/asked/$id.txt" ]; then
+        if [ -n "$kept" ]; then
           wt=$(cat "$AD/asked/$id.txt") || { hold "$id" "$q" "the whole text of its cut question could not be read"; continue; }
         elif jq -e '.question | (capture("^Card \\S+ \\(#[0-9]+\\) is blocked with its work kept: (?<r>.*)\\. What should the engine do with it\\?$"; "s")
             // capture("^Issue #[0-9]+ was filed by the nightly whole test for a test that fails on main \\((?<r>.*)\\), and the engine holds it\\. What should the engine do with it\\?$"; "s")
@@ -299,20 +312,21 @@ EOF
       if [ -n "$t" ]; then hold "$id" "$q" "reserved: $t"; continue; fi
       # A card blocked again for a reason its issue was already retried for goes to the owner (rules.md "Cards": a repeated
       # block is the owner's), not to a third try that meets the same check.
-      bk=$(jq -r "$bkey"'bkey' <<<"$row")
+      bk=$(jq -r --arg rr "$RRAGAIN" "$bkey"'bkey' <<<"$row")
       if [ -n "$bk" ] && grep -qxF -- "$bk" <<<"$seen"; then hold "$id" "$q" "this issue was already retried with its recommended step for the same block reason"; continue; fi
       # A picker ask with no "(Recommended)" option is in the ledger with the default "none" (ask-records-decision.sh).
       [ -n "${def//[[:space:]]/}" ] && [ "$def" != none ] || { hold "$id" "$q" "no recommended option"; continue; }
       # The owner's latest ruling on the same question: its id and whether it gave the recommended option ("true" or
       # "false"; empty when there is none). Only the latest counts: an earlier answer the owner later changed is not theirs.
-      # The ruling log keeps the label as picked, "(Recommended)" and all; the ledger's default has it cut off.
+      # The ruling log keeps the label as picked, "(Recommended)" and all (recmark, .claude/hooks/lib/decision-id.jq);
+      # the ledger's default has it cut off.
       # The rulings are this machine's ruling log and those the Foreman's machine sent (rulings); the latest by its time.
       rid='' same=''
       if [ "${#RLS[@]}" != 0 ]; then
-        IFS=$'\x1f' read -r rid same <<<"$(jq -nRr --arg q "$q" --arg d "$def" 'def flat: ascii_downcase | [scan("[a-z0-9]+")] | join(" ");
+        IFS=$'\x1f' read -r rid same <<<"$(jq -nRr -L "$HERE/../.claude/hooks/lib" --arg q "$q" --arg d "$def" 'include "decision-id"; def flat: ascii_downcase | [scan("[a-z0-9]+")] | join(" ");
           [inputs | fromjson? | objects | select(.source == "ask" and .void != true and ((.question // "") | flat) == ($q | flat))]
           | sort_by(.utc // "" | tostring) | last
-          | select(. != null) | [(.id // "" | tostring), (((.answer // "") | sub("\\s*\\(Recommended\\)\\s*$"; "") | flat) == ($d | flat) | tostring)]
+          | select(. != null) | [(.id // "" | tostring), (((.answer // "") | sub(recmark; "") | flat) == ($d | flat) | tostring)]
           | join("\u001f")' "${RLS[@]}")"
       fi
       if [ "$same" = false ]; then hold "$id" "$q" "against the owner's latest ruling${rid:+ $rid} on this question"; continue; fi
