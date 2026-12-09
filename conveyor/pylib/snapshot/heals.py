@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's selfheals (healssnap(), lib/snapshot.sh): the self-heals list and the docs list, each open entry
-newest first with its areas, the dropped entries, the last sort, the record of the last `heals check` (check;
+newest first with its areas, the lines a batch card holds (batched), the dropped entries, the last sort, the record of the last `heals check` (check;
 each entry's own check, as its line holds it but an old reader name, checkby()) and of the last `heals fix` with its entries (fix), what a start
 of `heals fix` takes now (fixable), and the default model of each step (stepModels). Each self-heals entry carries where it points, as
 a batch packs it (healspos(), HEALSPOSJQ, lib/healspos.sh): the file its finding names (fileof(), AREAJQ,
@@ -194,6 +194,12 @@ def _open(es):
     return sort_by([x for x in es if x.get("batched") is None], lambda x: x.get("time"))[::-1]
 
 
+def _held(es):
+    """{id: batched} of each line a batch card or docs sweep card holds (its issue number or card id), so the Board can
+    tell which card holds an entry that left the open list."""
+    return {x["id"]: x["batched"] for x in es if x.get("batched") is not None and isinstance(x.get("id"), str)}
+
+
 def _areas(es):
     return sort_by([{"area": grp[0].get("area"), "count": len(grp)} for grp in group_by(es, lambda x: x.get("area"))], lambda x: -x["count"])
 
@@ -309,9 +315,10 @@ def healssnap(f, cards=(), ended=None, snap=None):
         en = healsended(f, xs + es, cards, ended, snap)
         o = [{**x, **healspos(x, m, f.cards or "", tm, nm)} for x in _open(es)]
         o = harmends([{**x, "heal": healof(x)} for x in o], en)
-        do = [{**x, "heal": healof(x)} for x in _open(stream(os.path.join(f.st, "docsdrift.jsonl")))]
+        ds = stream(os.path.join(f.st, "docsdrift.jsonl"))
+        do = [{**x, "heal": healof(x)} for x in _open(ds)]
         dropped = harmends(sort_by(xs, lambda x: g(x, "dropped", "time") if g(x, "dropped", "time") not in (None, False) else "")[::-1], en)
-        return {"entries": o, "areas": _areas(o), "docs": {"entries": do, "areas": _areas(do)}, "dropped": dropped,
+        return {"entries": o, "areas": _areas(o), "batched": _held(es), "docs": {"entries": do, "areas": _areas(do), "batched": _held(ds)}, "dropped": dropped,
                 "sorted": sortpart(lastline(os.path.join(f.st, "healssort.jsonl"))), "check": checkpart(f), "fix": fixpart(f),
                 "fixable": fixable(f, es, m), "stepModels": stepmodels(f)}
     except JqError:

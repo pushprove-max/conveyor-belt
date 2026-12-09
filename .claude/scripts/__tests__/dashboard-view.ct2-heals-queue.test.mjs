@@ -2,10 +2,11 @@
 // The Self-heals tab's Real bug rows (parts/heals-page.js, fillRow, detailEl, barEl): a Real bug row gets Queue harm
 // card on its meta line and in its detail panel, which sends `heals harm <id>` on its second click, and the selection
 // bar reads Queue N harm cards with only Real bug rows checked (issue 3052, part 2). Also the batch sheet's count of
-// cards (parts/heals-cards.js countOf): asked once for a set of entries kept, never while a filing is on its way.
+// cards (parts/heals-cards.js countOf): asked once for a set of entries kept, never while a filing is on its way; and
+// what the sheet says when its filing gets no answer (parts/heals-sheet.js afterNoAnswer): the list read again.
 // Shared setup: dashboard-view.helpers.mjs (the snapshot, the posts) and dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
-import { T0, full, deliver, refresh, settle, cases } from './dashboard-view.helpers.mjs';
+import { T0, full, deliver, refresh, settle, later, cases } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -117,4 +118,73 @@ test('Batch sheet: 5 draws of one set of kept entries send 1 count, and none whi
   filed({ ok: false, status: 500, text: () => Promise.resolve('refused') });
   await settle(); await settle(); await settle();
   assert.deepEqual(counts(), [['batch', 'area:board', '--count', 'bug1', 'bug2']],'the set kept now is counted once the filing ends');
+});
+
+// The Board's clock when it answers the list read again (X-Answered-At, in s): a snapshot is new enough from this on.
+const SEEN = Math.ceil(T0 / 1000);
+// The list a read again (GET part?tab=heals) gives: the entries left (those ids of the three), held (each id a batch
+// card holds, with that card) and the snapshot's start, at (in s).
+function listAgain(w, left, held, at) {
+  const all = [ENTRY('bug1', 'harm'), ENTRY('bug2', 'harm'), ENTRY('cln', 'cleanup')];
+  w.partBody = () => ({ updatedAt: new Date(at * 1000).toISOString(), panels: { declined: { error: null, data: { heals: [{ repo: 'sample',
+    entries: all.filter((e) => left.includes(e.id)), batched: held, docs: { areas: [], entries: [], batched: {} } }] } } } });
+}
+// The batch sheet of area:board (bug1, bug2 and cln kept, counted as 2 cards) whose File and queue gets no answer (the
+// call fails); the list read again is listAgain's (left, held, at).
+async function fileUnanswered(left, held = {}, at = SEEN) {
+  const w = v2({ query: '?tab=selfheals&sheet=batch%7Csample%7Carea%3Aboard' });
+  w.replies = { control: Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('2') }) };
+  show(w); await settle(); await settle(); await settle();
+  listAgain(w, left, held, at);
+  const base = w.fetch;  // the shared stub's part answer has no headers: X-Answered-At, as the Board's
+  w.fetch = (url, opt) => base(url, opt).then((r) => (/^part\?/.test(url) ? { ...r, headers: { get: (n) => (n === 'X-Answered-At' ? String(SEEN) : null) } } : r));
+  let fail;
+  w.replies.control = new Promise((_, no) => { fail = no; });
+  const queueBtn = () => w.document.querySelector('.sh-sheet [data-act="sheet-queue"]');
+  queueBtn().click(); await settle();
+  queueBtn().click(); await settle();
+  fail(new Error('network error')); await settle(); await settle(); await settle();
+  return w;
+}
+const pageNote = (w) => Array.from(w.document.querySelectorAll('.sh-note')).find((n) => !n.closest('.sh-sheet')).textContent;
+
+// Bug it catches (issue 3139): a filing whose call ended with no answer said "Not filed" though the build machine had
+// filed every entry; the list read again shows that they left it. The cards are those that hold them (3), not the
+// count the sheet asked before the filing (2): the filing can file another number.
+test('Batch sheet: no answer, and the list read again has none of the kept entries: the note says they were filed in the 3 cards that hold them', async () => {
+  const w = await fileUnanswered([], { bug1: 101, bug2: 102, cln: 'c-103' });
+  assert.ok((w.partAsks || []).includes('part?repo=sample&tab=heals'), `the list is read again: ${w.partAsks}`);
+  const drawer = w.document.querySelector('.sh-drawer');
+  assert.ok(!drawer || drawer.hidden, 'the sheet ends, as after a filing that answered');
+  const t = pageNote(w);
+  assert.match(t, /^Filed: .*3 kept entries left it, filed in 3 cards\./, t);
+  assert.ok(!t.includes('Not filed'), t);
+});
+
+// Bug it catches (issue 3139, review): the list read at once can be the snapshot from before the filing marked its
+// entries; the sheet said "Nothing was filed" from it. It waits for a snapshot begun after the Board's answer.
+test('Batch sheet: no answer, and the list read again is from before the answer: the sheet waits, then judges the new one', async () => {
+  const w = await fileUnanswered(['bug1', 'bug2', 'cln'], {}, SEEN - 60);
+  const t = w.document.querySelector('.sh-sheet .sh-note').textContent;
+  assert.ok(!t.includes('Nothing was filed'), t);
+  assert.match(t, /Waiting for the next read of the list/, t);
+  listAgain(w, [], { bug1: 101, bug2: 101, cln: 101 }, SEEN);
+  later(w); await settle(); await settle(); await settle();
+  assert.match(pageNote(w), /^Filed: .*3 kept entries left it, filed in 1 card\./);
+});
+
+// Bug it catches (issue 3139): with no answer and every kept entry still on the list, the note must say that nothing
+// was filed, not leave the reader to guess.
+test('Batch sheet: no answer, and the list read again still has all kept entries: the note says nothing was filed', async () => {
+  const w = await fileUnanswered(['bug1', 'bug2', 'cln']);
+  const t = w.document.querySelector('.sh-sheet .sh-note').textContent;
+  assert.match(t, /^Nothing was filed: .*3 kept entries are still on the list/, t);
+});
+
+// Bug it catches (issue 3139): with no answer and only some kept entries gone, the sheet must give both numbers and
+// keep only the entries that stayed, so a second filing does not send the filed ones again.
+test('Batch sheet: no answer, and the list read again has one kept entry: the note gives 2 of 3 and the sheet keeps that entry', async () => {
+  const w = await fileUnanswered(['cln'], { bug1: 101, bug2: 101 });
+  assert.match(w.document.querySelector('.sh-sheet .sh-note').textContent, /^2 of 3 entries were filed; 1 is still on the list\. The filed ones are in 1 card\./);
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-sheet-row'), (li) => li.dataset.key), ['sample:cln']);
 });

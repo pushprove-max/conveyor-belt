@@ -245,7 +245,8 @@ class Heals(unittest.TestCase):
         """Bug caught: the Python snapshot has no selfheals, or points an entry elsewhere than healspos(): the first
         file:line of the finding wins, a path in a card's worktree reads as the repository's, a path out of it or
         with .. is none, a line is given only for a file the map names; batched entries are left out, the newest
-        first, and a list cut by a bad line is read up to it. Each entry of both lists has its way of healing as
+        first, and a list cut by a bad line is read up to it. Issue 3139: each list's batched gives the card that holds
+        each batched entry by its id, so the Board's batch sheet can count the cards a filing with no answer filed. Each entry of both lists has its way of healing as
         healof() (HEALOFJQ) gives it: a heal of the five ways wins, else the first way (in their order) its why
         names, case aside, else null. Issue 2619: each harm mark (dropped, or expired on a list entry) has ended as
         healsended() gives it: an issue whose every card landed or closed in the card lines or the ended list, a
@@ -256,12 +257,13 @@ class Heals(unittest.TestCase):
                   {"time": "2026-11-10T02:00:00Z", "area": "area:core", "finding": "see `README.md` and src/c.py:3",
                    "heal": "bogus", "why": "The LABEL is shown again"},
                   {"time": "2026-11-10T03:00:00Z", "area": "area:docs", "finding": f"{cards}/c1/src/b.py:9 x", "why": ["wait"]},
-                  {"time": "2026-11-10T04:00:00Z", "batched": "x", "finding": "src/a.py:1"},
+                  {"id": "hb", "time": "2026-11-10T04:00:00Z", "batched": "x", "finding": "src/a.py:1"},
                   {"time": "2026-11-10T05:00:00Z", "finding": "plain words hooks/x.ts here"},
                   {"time": "2026-11-10T06:00:00Z", "finding": "../etc/passwd:1 or /etc/x.py:2"}, {"time": "2026-11-10T07:00:00Z", "finding": 42},
                   {"time": "2026-11-10T08:00:00Z", "finding": "f", "expired": {"time": "x", "why": "harm", "filed": 100202}}]
             write(os.path.join(st, "selfheals.jsonl"), "".join(json.dumps(e) + "\n" for e in es) + "{bad\n" + json.dumps(es[0]) + "\n")
-            write(os.path.join(st, "docsdrift.jsonl"), '{"time":"b","area":"d","why":"fix the guide later"}\n{"time":"a","area":"d"}\n7\n')
+            write(os.path.join(st, "docsdrift.jsonl"), '{"time":"b","area":"d","why":"fix the guide later"}\n{"time":"a","area":"d"}\n'
+                  '{"id":"d1","time":"c","batched":100300}\n7\n')
             write(os.path.join(st, "healsdropped.jsonl"), '{"dropped":{"time":"a"}}\n{"dropped":{"time":"b"}}\n{}\n'
                   '{"dropped":{"time":"c","why":"harm","filed":100201}}\n{"dropped":{"time":"d","why":"harm","filed":"t-1"}}\n'
                   '{"dropped":{"time":"e","why":"harm"}}\n{"dropped":{"time":"f","why":"harm","filed":100203}}\n')
@@ -282,9 +284,9 @@ class Heals(unittest.TestCase):
                         {**es[4], **none, "file": "hooks/x.ts"}, {**es[2], **none, "file": "src/b.py", "line": 9},
                         {**es[1], "heal": "again", "file": "src/c.py", "line": None, "tests": []},
                         {**es[0], "file": "src/a.py", "line": 12, "tests": ["tests/test_a.py"]}],
-            "areas": [{"area": None, "count": 4}, {"area": "area:core", "count": 2}, {"area": "area:docs", "count": 1}],
+            "areas": [{"area": None, "count": 4}, {"area": "area:core", "count": 2}, {"area": "area:docs", "count": 1}], "batched": {"hb": "x"},
             "docs": {"entries": [{"time": "b", "area": "d", "why": "fix the guide later", "heal": "wait"}, {"time": "a", "area": "d", "heal": None}],
-                     "areas": [{"area": "d", "count": 2}]},
+                     "areas": [{"area": "d", "count": 2}], "batched": {"d1": 100300}},
             "dropped": [{"dropped": {"time": "f", "why": "harm", "filed": 100203, "ended": True, "state": "closed"}},
                         {"dropped": {"time": "e", "why": "harm", "ended": False, "state": "no record"}},
                         {"dropped": {"time": "d", "why": "harm", "filed": "t-1", "ended": True, "state": "closed"}},

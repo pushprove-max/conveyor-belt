@@ -3635,6 +3635,19 @@ the sheet does not ask while a filing is on its way. Until the number comes, the
 entry whose card has not landed or closed waits for a later batch card, and the answer says so. When the build
 machine refuses, the sheet stays open with its answer.
 
+When the filing gets no answer, the cards can still be filed. The sheet does not say "Not filed". It reads the list
+again. A list from before the filing can still show the entries, so the sheet waits for a new read of the list that
+began after the Board answered. Until then, the note says that it is waiting. Then the note says what the sheet finds:
+
+- No kept entry left the list: the note says that nothing was filed.
+- A batch card holds each kept entry: the sheet closes, and the note on the page says that they were filed and gives
+  the number of cards that hold them.
+- Some kept entries are still on the list: the note says "<n> of <m> entries were filed; <k> are still on the list",
+  and gives the number of cards that hold the filed entries. The sheet keeps only the entries that are still on the
+  list.
+- The list cannot be read, or no new read comes: the note says that the result is not known. Open the Self-heals list
+  again to see which entries are still on it.
+
 The kind of a Real bug, Cleanup or Already guarded entry is the judge's. For a self-heals entry, the kind comes from the entry's
 way of healing: Waits longer, Runs again, Text fixes itself, Extra work only or Docs or comment. When the entry names no way,
 Conveyor finds the way from the words of the judge's reason. The kind shows "not read" only when the entry names no way and no

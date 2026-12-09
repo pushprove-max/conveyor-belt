@@ -4,8 +4,11 @@ to harm: `heals harm --again <id>` runs `conveyor.sh heals harm --again <id>` (h
 through dashboard_server.py's handler in this process (dashboard_handlers.py). Each case checks the command the host
 would run (the conveyor.sh stub records it), and that a refused request runs nothing. A Self-heals row of the Rules
 tab's Models & AI (heals <step> <model> [<effort>] | default) runs `conveyor.sh control heals`."""
+import math
 import os
+import time
 import unittest
+from unittest import mock
 
 import dashboard_handlers as dh
 from dashboard_handlers import HM, F, act, calls, fresh_control
@@ -59,6 +62,36 @@ class HealsHarmAgain(unittest.TestCase):
                 fresh_control()
                 body = act('heals', *args)
                 self.assertEqual((self.ctl(body), calls()), (400, ''), f'heals_step_model_refused: POST /control {body} answered {self.out!r}')
+
+
+class _Feed:
+    """The live feed as part() reads it: data.js as it is now."""
+    def __init__(self, data):
+        self.data = data
+
+    def look(self):
+        pass
+
+    def wait(self, _version, _timeout):
+        return 1, self.data, None, None, None
+
+
+class PartAgain(unittest.TestCase):
+    def test_part_says_when_its_snapshot_began_and_when_it_answered(self):
+        # Bug it catches (issue 3139): the batch sheet whose filing got no answer read GET /part?tab=heals with no time
+        # on it, so a list from before the filing's marks read as "Nothing was filed"; the sheet judges only a snapshot
+        # the collector began at or after the Board's X-Answered-At.
+        dh.fresh()
+        jar = dh.login(trust=True, label='part-test')[1]
+        data = {'updatedAt': '2026-12-08T00:00:00Z', 'panels': {}}
+        parts = {'declined': {'error': None, 'data': {'heals': []}}}
+        with mock.patch.object(dh.ds, 'FEED', [_Feed(data)]), mock.patch.object(dh.ds, 'part_of', lambda p, r, t: parts):
+            before = math.floor(time.time())
+            r = dh.get('/part?repo=sample&tab=heals', jar)
+            after = math.ceil(time.time())
+        self.assertEqual((r.status, r.json()), (200, {'panels': parts, 'updatedAt': '2026-12-08T00:00:00Z'}), f'GET /part?repo=sample&tab=heals answered {r!r}')
+        at = int(r.headers.get('X-Answered-At') or 0)
+        self.assertTrue(before <= at <= after, f'GET /part?repo=sample&tab=heals: X-Answered-At {at} not in [{before}, {after}]')
 
 
 if __name__ == '__main__':

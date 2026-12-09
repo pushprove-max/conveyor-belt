@@ -624,9 +624,11 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
 
     def part(self):
         """GET /part?repo=<repo>&tab=<tab>: what the snapshot event leaves out (shown_only), one project's parts of one
-        tab (PART_TABS), from the data.js the live feed read last: {panels: {id: part}}, part_of(). The page asks when it
-        shows a project or a tab whose data it does not hold yet. 400 for a repo or tab of another shape, 404 for a
-        project the parts do not hold, 503 before the feed has read data.js."""
+        tab (PART_TABS), from the data.js the live feed read last: {panels: {id: part}, updatedAt: when the collector
+        began that snapshot}, part_of(). The page asks when it shows a project or a tab whose data it does not hold yet.
+        X-Answered-At is this machine's clock when it answered, as POST /control gives it: the batch sheet whose filing
+        got no answer judges the list only from a snapshot stamped at or after it. 400 for a repo or tab of another
+        shape, 404 for a project the parts do not hold, 503 before the feed has read data.js."""
         if not self.authed():
             return self.reply(401, 'log in to see the dashboard')
         # The server's names, run in this namespace: globals() names them where a linter reads this file alone.
@@ -645,7 +647,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         parts = g['part_of'](data['panels'], repo, tab)
         if parts is None:
             return self.reply(404, f'the Board holds no project {repo}')
-        self.json_reply(200, {'panels': parts}, {'Cache-Control': 'no-store'})
+        self.json_reply(200, {'panels': parts, 'updatedAt': data.get('updatedAt')},
+                        {'Cache-Control': 'no-store', 'X-Answered-At': str(g['math'].ceil(g['time'].time()))})
 
     def events(self):
         """GET /events[?repo=<project>]: data.js's changes as server-sent events, one panel each; the snapshot holds the
