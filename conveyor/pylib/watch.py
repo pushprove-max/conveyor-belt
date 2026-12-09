@@ -237,7 +237,9 @@ def snapshot_timed_out(state, group, before, took=None, stages=None):
     record is written: a call that took the lock at the kill records its own outcome, not this build's line. While
     another build holds the lock, the line goes whole to snapshot.json.times.<group>.pending, which the next build's
     snaptimesadd (commands/snapshot.sh) adds under the lock: it is kept if the feed ends before that build does
-    (#2865 review: a `snapshot --fresh` waiting at the kill took the lock, and the killed build got no line)."""
+    (#2865 review: a `snapshot --fresh` waiting at the kill took the lock, and the killed build got no line). The
+    build that holds the lock may have looked for pending files before this one was written, so a process that outlives
+    the feed (pending_wait) waits for the lock too and adds the line itself when no build took it first."""
     # Here: the feed's start does not pay for the snapshot's modules.
     from .snapshot.facts import killed_line, times_said, writeatomic
 
@@ -256,8 +258,11 @@ def snapshot_timed_out(state, group, before, took=None, stages=None):
     except OSError:  # another build holds it: that build keeps a snapshot or records why not
         os.close(lock)
         pend = f'{kept}.times.{group}.pending'
-        if line is not None and not writeatomic(pend, line + '\n'):
-            print(f'conveyor: {pend} could not be written; the timeout has no times line', file=sys.stderr)
+        if line is not None:
+            if writeatomic(pend, line + '\n'):
+                pending_wait(state, kept, pend, line, group)
+            else:
+                print(f'conveyor: {pend} could not be written; the timeout has no times line', file=sys.stderr)
         return None
     try:
         rec = None
@@ -274,6 +279,52 @@ def snapshot_timed_out(state, group, before, took=None, stages=None):
         if line is not None:
             times_said(state, line)
         return rec
+    finally:
+        os.close(lock)
+
+
+# pending_wait()'s program: pending_add() of argv[2:], with the engine folder argv[1] (HERE) on the path.
+PENDING_ADD = 'import sys; sys.path.insert(0, sys.argv[1]); from pylib.watch import pending_add; pending_add(*sys.argv[2:])'
+
+
+def pending_wait(state, kept, pend, line, group):
+    """snapshot_timed_out()'s wait for the build lock that another build held, to add the pending file <pend>
+    (pending_add): in a process of its own session, which the Board's stop of the feed (SIGKILL to the feed's process
+    group, GUARD) does not end. It has none of the feed's stdin, stdout or stderr, so a reader of those (ssh, the Board)
+    gets their end when the feed ends. A thread of the feed, snaptimes-<group>, reaps it. Bug (review): a thread of the
+    feed waited for the lock itself, and a stop of the feed before that build let the lock go ended it, so the line
+    stayed pending until another build ran. When it cannot start, the pending file stays for the next build."""
+    try:
+        p = subprocess.Popen([sys.executable, '-I', '-c', PENDING_ADD, HERE, state, kept, pend, line], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError as e:
+        print(f'conveyor: the wait to add {pend} could not start; it is left for the next build: {e}', file=sys.stderr)
+        return
+    threading.Thread(target=p.wait, name=f'snaptimes-{group}', daemon=True).start()
+
+
+def pending_add(state, kept, pend, line):
+    """pending_wait()'s process: once it has the build lock, the pending file <pend> that is still there (no build
+    added it: that build looked for pending files before it was written) gives its line to snapshot.json.times and is
+    removed, both under the lock, so a line is added once. When the lock or the times cannot be opened or written, the
+    pending file stays for the next build. Bug: the line waited for a later build, and with none it never reached the
+    times."""
+    from .snapshot.facts import times_add
+
+    try:
+        lock = os.open(kept + '.lock', os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+    except OSError:
+        return
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not os.path.exists(pend):
+            return  # a build added it
+        if not times_add(state, line):
+            return
+        try:
+            os.remove(pend)
+        except OSError:
+            pass
     finally:
         os.close(lock)
 

@@ -3460,8 +3460,9 @@ time it is printed: it is true while the process that `loop.json` names runs. So
 /units and on the Board before the next snapshot is made. `health.commit` then names the commit that loop runs on. When a
 record line, the control record, a card's live record, the list of issues, the pack, the test map or the release run's
 record changes, one process makes a new snapshot in the background and puts it in place whole. It also does
-this when the snapshot is more than 30 seconds old. But while no card runs and GitHub gives the same answers, it does
-not make a new snapshot for up to 5 minutes after the last one: it dates the last one again, and `snapshotAt` and
+this when the snapshot is more than 30 seconds old. But while no card runs, GitHub gives the same answers and, when
+the host file sets the all-projects daily limit, no project's spend today changes, it does not make a new snapshot
+for up to 5 minutes after the last one: it dates the last one again, and `snapshotAt` and
 `snapshotAge` then count from that time. A reader does
 not wait for it, and it does not get a part of a snapshot. `conveyor.sh snapshot --fresh` makes a new snapshot now,
 prints it and keeps it. When a snapshot is already being made, it waits until that one is done. Then the calls that

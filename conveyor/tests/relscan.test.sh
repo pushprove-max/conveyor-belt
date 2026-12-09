@@ -345,3 +345,21 @@ t_relscanbig() {
   jq -e '.patternWarnings | .count == 2 and ([.items[].file] | unique) == ["a.test.sh"] and .dismissed == 500 and (.dismissedItems | length) == 500' "$RUN" > /dev/null \
     || fail "dismiss of one entry that covers 500 warnings did not move and count each: $(jq -c '.patternWarnings | del(.items, .more, .dismissedItems)' "$RUN")"
 }
+
+# Self-heals list. Bug it catches: a scan saved before the record kept more (the warnings past the first 20 were in its
+# count alone) was changed by a dismiss as though its items were all its warnings: of the 25 warnings of b.test.sh
+# that one entry covers, the 18 among the items moved, and the record said 9 found and 18 dismissed, not 2 and 25.
+# Such a record is left as it
+# is, and the command says why and that the next diff scan shows the dismissal.
+t_relscanoldrec() {
+  local out i; rssetup
+  for i in $(seq 25); do printf '%s %s\n' "$RSW" 1; done > "$R/b.test.sh" && git -C "$R" add b.test.sh \
+    && git -C "$R" commit -qm 'test: b' || fail "the fixture could not be made"
+  rsscan > /dev/null
+  jq -c '.patternWarnings |= del(.more)' "$RUN" > "$RUN.new" && mv "$RUN.new" "$RUN" \
+    && jq -e '.patternWarnings | .count == 27 and (.items | length) == 20' "$RUN" > /dev/null || fail "the scan saved before more could not be made: $(jq -c '.patternWarnings | del(.items)' "$RUN")"
+  out=$(loop release-scan dismiss test-sleep b.test.sh 1 --why 'on purpose' 2>&1) || fail "dismiss in a scan saved before more failed: $out"
+  jq -e '.patternWarnings | .count == 27 and (.dismissed // 0) == 0 and (.items | length) == 20 and ([.dismissedItems[]?] | length) == 0' "$RUN" > /dev/null \
+    || fail "dismiss changed the counts of a scan saved before more, whose warnings past the first 20 it cannot see: $(jq -c '.patternWarnings | {count, dismissed, items: (.items | length), dismissedItems: ([.dismissedItems[]?] | length)}' "$RUN")"
+  [[ $out == *"in its count alone"*"the next diff scan does"* ]] || fail "dismiss did not say why the scan saved before more was left: $out"
+}

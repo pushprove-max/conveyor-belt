@@ -530,3 +530,93 @@ t_snapfeedissues() {
   out=$(CONVEYOR_GITHUB=$f CONVEYOR_SNAP_HOOK=$T/$CASE/hook loop snapshot --fresh 2>&1) || fail "the build from the live feed whose issues file a refresh removed failed: $out"
   [ ! -e "$f/issues" ] || fail "the hook did not remove the feed's issues file"
 }
+
+# snapback: the kept snapshot dated 20 s back, so a line stamped now is one since its build. snapkept: a plain
+# `snapshot` read with the kept lock held, so no build replaces the kept snapshot while it is read.
+snapback() {
+  local t; printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 20))
+  touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot's time could not be set"
+}
+snapkept() {
+  local lk rc; exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
+  loop snapshot; rc=$?; exec {lk}>&-; return $rc
+}
+
+# Self-heals list, two bugs of snapsame() (commands/snapshot.sh), which keeps an idle kept snapshot for up to SNAPIDLE
+# seconds while its inputs are the same. It is called as `conveyor.sh snapshot` loads it (its EXIT trap, after
+# `snapshot --times` exits): the writer that calls it runs in the background, and its one outcome a read could see is
+# a build that did not happen. Bug 1: the sum of GitHub's answers counted a cardparents.new that `conveyor.sh github`
+# had not yet moved into place, so an idle belt was built again. Bug 2: another project's day file (the all-projects
+# daily limit of the host file, which health reads) was no input, so health said the loop runs for minutes after the
+# other project's spend passed the limit; and, the review's, the other project's day file was looked for in its main's
+# conveyor/state when the host file's stateDir is its state folder: the host file's main is that project's real path,
+# and its record names it by a link (`conveyor.sh state-dir` follows it).
+t_snapsamesums() {
+  local o=$T/$CASE/other sd=$T/$CASE/otherstate
+  setup '[]'
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$o/conveyor/state" "$sd" && ln -s "$o" "$T/$CASE/otherlink" && echo '{"usd":0.5}' > "$sd/cards.jsonl.day" \
+    && jq -n --arg m "$R" --arg o "$o" --arg l "$T/$CASE/otherlink" --arg sd "$sd" \
+      '{main: $o, stateDir: $sd, dayUsd: 1, records: [{repo: "belt", main: $m}, {repo: "other", main: $l}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "the host file could not be made"
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  snapsamenow() { ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; trap 'if snapsame; then echo same >&3; else echo due >&3; fi' EXIT
+    . "$SRC/conveyor.sh" snapshot --times > /dev/null 2>&1 ) 3>&1; }
+  [ "$(snapsamenow)" = same ] || fail "snapsame() did not keep the snapshot it had just built"
+  echo '{"x":1}' > "$ST/snapgh/cardparents.new" || fail "the half-written answer could not be made"
+  [ "$(snapsamenow)" = same ] || fail "snapsame() counted a cardparents.new that github() had not moved into place"
+  echo '{"usd":0.9}' > "$sd/cards.jsonl.day" || fail "the other project's day file could not be written"
+  [ "$(snapsamenow)" = due ] || fail "snapsame() kept the snapshot after another project's day spend changed in the host file's stateDir $sd"
+}
+
+# Self-heals list. Bug: after a retry gave back a blocked card of an issue the owner holds, the kept snapshot moved
+# that issue from open.split's labelOrRule to you but left its countIn (the Board's count filters) at labelOrRule; a
+# card that then started rebuilt open.split from those countIn, and put the issue back under labelOrRule. #7 is held
+# by the owner and has a blocked card; the Foreman's retry (CONVEYOR_RETRYBY=foreman, as foreman/lib.sh ask() gives
+# it) takes the card's lines out and leaves the owner's hold, and a card of #8 starts.
+t_snapgoneowner() {
+  local s c=c20261101T000000-belt-7
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2) <(issue 8 2026-11-01 P2))"
+  loop control hold 7 > /dev/null || fail "control hold 7 failed"
+  jq -cn --arg c "$c" '({step: "picked", result: "ok", reason: ""}, {step: "blocked", result: "blocked", reason: "build: stuck"})
+    | {card: $c, issue: 7} + . + {time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: ""}' >> "$ST/cards.jsonl"
+  s=$(loop snapshot --fresh) && jq -e '.open | ([.issues[] | select(.issue == 7) | .countIn] == ["labelOrRule"]) and .split.labelOrRule == 1' <<<"$s" > /dev/null \
+    || fail "the build did not count #7, held by the owner and its blocked card, under labelOrRule: $(jq -c '.open | {split, held}' <<<"$s")"
+  CONVEYOR_RETRYBY=foreman loop retry 7 --no-decision > /dev/null 2>&1 && ! grep -q "\"card\":\"$c\"" "$ST/cards.jsonl" || fail "the Foreman's retry 7 left the card's lines: $(cat "$ST/cards.jsonl")"
+  snapback
+  jq -cn --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{card: "c20261101T000000-belt-8", issue: 8, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "t"}' >> "$ST/cards.jsonl"
+  s=$(snapkept) && jq -e '.open | ([.issues[] | select(.issue == 7) | .countIn] == ["you"]) and .split.you == 1 and .split.labelOrRule == 0 and .split.belt == 1' <<<"$s" > /dev/null \
+    || fail "the kept snapshot after the retry and #8's start does not count #7 as held by you in both its countIn and open.split: $(jq -c '.open | {split, issues: [.issues[] | {issue, countIn}]}' <<<"$s")"
+}
+
+# Self-heals list. Bug it would catch: a card that starts on an issue held only as landed and open (open.held's
+# landedOpen) in a kept snapshot whose issues have no countIn (an older build's) must move that count from
+# split.landedOpen to belt; with no test, a reader that took it from labelOrRule, or from nothing, passed.
+t_snapstartlandedopen() {
+  local s
+  setup "$(jq -cs . <(issue 9 2026-11-01 P2))"
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  jq -c '.open.held = [{issue: 9, reasons: [{kind: "card", step: "landed", card: "c0-9"}], landedOpen: {unmet: 1}}] | .open.issues |= map(del(.countIn))
+      | .open.split = {queued: 0, you: 0, labelOrRule: 2, landed: 0, landedOpen: 1, belt: 0}' "$ST/snapshot.json" > "$ST/snapshot.json.new" \
+    && mv "$ST/snapshot.json.new" "$ST/snapshot.json" || fail "the kept snapshot could not be set"
+  snapback
+  jq -cn --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{card: "c20261101T000000-belt-9", issue: 9, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "t"}' >> "$ST/cards.jsonl"
+  s=$(snapkept) && [ "$(jq -c '.open.split | [.landedOpen, .labelOrRule, .belt]' <<<"$s")" = '[0,2,1]' ] \
+    || fail "the card started on #9 (landed and open) did not move its count from landedOpen to belt: $(jq -c '.open.split' <<<"$s")"
+}
+
+# Self-heals review, two bugs of a kept belt row that a step line since moves (STEPSNOW, commands/snapshot.sh). Bug 1:
+# a test pass before the first review (pretest()'s line, before: "review", lib/cardland.sh) put the row at landing
+# while that review ran, not at review as rows.jq does. Bug 2: the row took the new step but kept the time of its step
+# before as stepAt, the Board's "At this step since".
+t_snapstepnow() {
+  local s t c=c20261101T000000-belt-7
+  setup "$(jq -cs . <(issue 7 2026-11-01 P2))"
+  jq -cn --arg c "$c" '({step: "picked", time: "2026-11-01T00:00:00Z"}, {step: "brief", time: "2026-11-01T00:00:30Z"})
+    | {card: $c, issue: 7} + . + {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl"
+  s=$(loop snapshot --fresh) && jq -e --arg c "$c" 'any(.belt[]; .card == $c and .step == "build")' <<<"$s" > /dev/null \
+    || fail "the snapshot built while $c builds has no build row of it: $(jq -c '.belt' <<<"$s")"
+  snapback; t=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  jq -cn --arg c "$c" --arg t "$t" '{card: $c, issue: 7, step: "test", time: $t, tokens: {claude: 0, codex: 0}, result: "pass", sha: "", reason: "", before: "review"}' >> "$ST/cards.jsonl"
+  s=$(snapkept) && jq -e --arg c "$c" --arg t "$t" 'any(.belt[]; .card == $c and .step == "review" and .stepAt == $t)' <<<"$s" > /dev/null \
+    || fail "the kept snapshot read after $c's test pass before its first review (at $t) does not show it at review since then: $(jq -c --arg c "$c" '[.belt[] | select(.card == $c) | {step, stepAt}]' <<<"$s")"
+}

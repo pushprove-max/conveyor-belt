@@ -168,8 +168,12 @@ rswrite() {
   ls=$(jq -c "$([ "$1" = keep ] && echo '[.patternWarnings.dismissedItems[]?]' || echo '[.patternWarnings | .items[]?, .more[]?]')" "$run" 2>/dev/null) \
     && ls=$(relscankeys "$sha" "$base" "$ls" "$(jq -cn --arg i "$2" --arg f "$3" '[{id: $i, file: $f}]')") \
     && ls=$(jq -c --arg t "$t" --argjson l "$4" '[.[] | select(.text == $t) | .line] + [$l] | unique' <<<"$ls") || ls="[$4]"
+  # A record saved before it kept more (its warnings past the first RELSCANMAX in its count alone) is left as it is: a
+  # dismiss or keep cannot see those warnings, so it would move some and count them wrong (jq fails: nothing written).
+  local old='def oldrec: (.more | type) != "array" and ((.count | numbers) // 0) > ([.items[]?] | length);'
   relrunjq --arg s "$sha" --arg b "$base" --arg k "$1" --arg i "$2" --arg f "$3" --slurpfile ls <(printf '%s\n' "$ls") --arg w "$5" --argjson max "$RELSCANMAX" \
-    "$RELREV"' if .patternWarnings.sha == $s and (.patternWarnings.baseTag // "") == $b then .patternWarnings |= (($k == "keep") as $back
+    "$RELREV$old"' if .patternWarnings.sha == $s and (.patternWarnings.baseTag // "") == $b and (.patternWarnings | oldrec) then error("saved before more")
+    elif .patternWarnings.sha == $s and (.patternWarnings.baseTag // "") == $b then .patternWarnings |= (($k == "keep") as $back
       | def hit: .id == $i and .file == $f and (.line | IN($ls[0][]));
       [.items[]?, .more[]?] as $kept | (if $back then [.dismissedItems[]?] else $kept end) as $src | [$src[] | select(hit)] as $m
       | (if $back then {k: ($kept + [$m[] | del(.why)]), d: [$src[] | select(hit | not)]}
@@ -177,7 +181,9 @@ rswrite() {
       | (($o.k | length) - ($kept | length)) as $n
       | .items = $o.k[:$max] | .more = $o.k[$max:] | .dismissedItems = $o.d | .count += $n | .dismissed -= $n
       | .rev = rev(.rev)) else . end' \
-    || echo "conveyor: release-scan: the run's record could not show it: the next diff scan does" >&2
+    || if jq -e "$old"' .patternWarnings | oldrec' "$run" > /dev/null 2>&1; then
+      echo "conveyor: release-scan: the run's record, a diff scan saved before an update, keeps the warnings past its first $RELSCANMAX in its count alone, so it could not show it: the next diff scan does" >&2
+    else echo "conveyor: release-scan: the run's record could not show it: the next diff scan does" >&2; fi
   if [ "$1" = keep ]; then echo "conveyor: release-scan: $2 at $3:$4 is no longer dismissed: the next diff scan gives it again"
   else echo "conveyor: release-scan: dismissed $2 at $3:$4: the diff scan leaves it out while that line stays as it is"; fi
 }

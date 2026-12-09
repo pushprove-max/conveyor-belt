@@ -3,9 +3,14 @@
 REFRESH seconds while a card is in flight, IDLE_REFRESH while none is (the idle mode: an empty belt sent the whole
 snapshot every 30 s). Run by conveyor/unit/unit.sh when pylib/watch.py changes:
 PYTHONPATH=conveyor python3 -S -m unittest."""
+import fcntl
 import importlib
 import os
+import select
 import shutil
+import signal
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -263,6 +268,67 @@ class LoopNow(Base):
             s.check_loop(False)
             got = [c.kwargs['loopNow'] for c in self.send.call_args_list if c.args == ('loop',)]
             self.assertEqual(got, want, f'loop.json {text}: the loop lines were {got}')
+
+
+# A feed that times a build out while another build holds the lock (snapshot_timed_out), stopped at once as the Board
+# stops it: SIGKILL to its process group. It prints the pids of the processes it started (the pending line's waiter).
+FEED_KILLED = r'''
+import os, signal, subprocess, sys
+from pylib import watch
+real, pids = subprocess.Popen, []
+def spy(*a, **k):
+    p = real(*a, **k)
+    pids.append(p.pid)
+    return p
+subprocess.Popen = spy
+watch.snapshot_timed_out(sys.argv[1], 77, watch.kept_key(sys.argv[1]), 2.5)
+print(*pids, flush=True)
+os.killpg(0, signal.SIGKILL)
+'''
+
+
+class PendingOutlivesFeed(unittest.TestCase):
+    # A real feed process, killed: only a real process group shows what a stop of the feed ends. The wait on the
+    # waiter is an event (a pidfd), which macOS does not have for a process that is not this one's child.
+    @unittest.skipUnless(hasattr(os, 'pidfd_open'), 'no pidfd: the waiter, not a child of the test, cannot be waited on')
+    def test_timed_out_build_line_reaches_the_times_after_the_feed_is_stopped(self):
+        """Bug caught (self-heals review): the feed's own thread waited for the lock to add the killed build's pending
+        line, so a stop of the feed before the build that held the lock let it go left the line pending until another
+        build ran. Here the test holds the lock, the feed is killed, then the lock goes: the line must reach
+        snapshot.json.times and its pending file must go, with no build after."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = tmp.name
+        fd = os.open(os.path.join(d, 'snapshot.json.lock'), os.O_WRONLY | os.O_CREAT)
+        held = [True]
+
+        def release():
+            if held[0]:
+                held[0] = False
+                os.close(fd)
+        self.addCleanup(release)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        conveyor = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        feed = subprocess.run([sys.executable, '-S', '-c', FEED_KILLED, d], env=dict(os.environ, PYTHONPATH=conveyor),
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, start_new_session=True, check=False)
+        self.assertEqual(feed.returncode, -signal.SIGKILL, f'the feed was not killed as the Board stops it: {feed.stderr}')
+        pids = [int(p) for p in feed.stdout.split()]
+        self.assertEqual(len(pids), 1, f'the feed started no one waiter for the pending line: {feed.stdout!r} {feed.stderr}')
+        with open(os.path.join(d, 'snapshot.json.times.77.pending'), encoding='utf-8') as f:
+            line = f.read()
+        release()
+        try:
+            gone = os.pidfd_open(pids[0])
+        except ProcessLookupError:
+            gone = None  # it has ended already
+        if gone is not None:
+            try:
+                self.assertTrue(select.select([gone], [], [], 60)[0], 'the waiter did not end within 60 s of the lock going')
+            finally:
+                os.close(gone)
+        self.assertEqual(sorted(os.listdir(d)), ['snapshot.json.lock', 'snapshot.json.times'])
+        with open(os.path.join(d, 'snapshot.json.times'), encoding='utf-8') as f:
+            self.assertEqual(f.read(), line)
 
 
 if __name__ == '__main__':

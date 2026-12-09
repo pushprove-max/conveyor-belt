@@ -17,6 +17,7 @@ import os
 import re
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -172,17 +173,28 @@ class Times(unittest.TestCase):
     def test_timeout_line_pending_while_the_lock_is_held(self):
         """Bug caught (#2865 review): with another build holding the lock, the feed's line left to a thread of the
         feed, lost when the feed ends first; or written under that build's lock, or with a failure record. The line
-        goes whole to snapshot.json.times.<group>.pending, which the next build adds (snaptimesadd)."""
+        goes whole to snapshot.json.times.<group>.pending, which the next build adds (snaptimesadd).
+        Also caught (self-heals list): the holder had scanned for pending files before the feed wrote its own, and no
+        build came after, so the line never reached snapshot.json.times. Here the holder (the test) never scans: once it
+        lets the lock go, the feed's thread adds the line and removes the pending file."""
         d = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
         fd = os.open(os.path.join(d, "snapshot.json.lock"), os.O_WRONLY | os.O_CREAT)
-        self.addCleanup(os.close, fd)
         fcntl.flock(fd, fcntl.LOCK_EX)
-        self.assertIsNone(watch.snapshot_timed_out(d, 77, watch.kept_key(d), 2.5))
-        self.assertEqual(sorted(os.listdir(d)), ["snapshot.json.lock", "snapshot.json.times.77.pending"])
-        with open(os.path.join(d, "snapshot.json.times.77.pending"), encoding="utf-8") as f:
-            self.assertRegex(f.read(), '^{"at":"[0-9-]+T[0-9:]+Z","pid":77,"fresh":false,"ok":false,'
-                                       '"why":"timed out after [0-9.]+ s","s":{"total":2.500}}\n$')
+        try:
+            self.assertIsNone(watch.snapshot_timed_out(d, 77, watch.kept_key(d), 2.5))
+            self.assertEqual(sorted(os.listdir(d)), ["snapshot.json.lock", "snapshot.json.times.77.pending"])
+            with open(os.path.join(d, "snapshot.json.times.77.pending"), encoding="utf-8") as f:
+                line = f.read()
+            self.assertRegex(line, '^{"at":"[0-9-]+T[0-9:]+Z","pid":77,"fresh":false,"ok":false,'
+                                   '"why":"timed out after [0-9.]+ s","s":{"total":2.500}}\n$')
+        finally:
+            os.close(fd)
+        for t in [t for t in threading.enumerate() if t.name == "snaptimes-77"]:
+            t.join(60)
+        self.assertEqual(sorted(os.listdir(d)), ["snapshot.json.lock", "snapshot.json.times"])
+        with open(os.path.join(d, "snapshot.json.times"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), line)
 
     def test_timeout_line_total_alone_without_stages(self):
         """Bug caught: a stages file missing or empty (a build killed before its first stage ended) taken as an error,

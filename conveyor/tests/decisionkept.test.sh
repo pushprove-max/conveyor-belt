@@ -182,6 +182,31 @@ t_decideansweredsnap() {
 from pylib.foreman import watch_conveyor
 watch_conveyor.status_belt("belt", sys.stdin.read(), 1793498580, 0)' <<<"$s" 2>&1) && [[ $s == *"#7 answered 3m ago, resumes"* ]] \
     || fail "foreman status of the snapshot read after decide $DKC 2 at 02:00, at 02:03, does not say answered 3m ago: $s"
+  # Self-heals list. Bug it catches: once the card's own process read the answer (its start line written, the mark
+  # gone), the kept row still said decision, and a read said the card waits for your decision again. The kept lock is
+  # held: the line makes a build due, and none may replace the kept snapshot.
+  local lk; jq -cn --arg c "$DKC" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{card: $c, issue: 7, step: "start", of: "build", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl" \
+    && rm -f "$DKW.answered" && exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the start line could not be written, or the kept lock held"
+  s=$(loop snapshot 2>/dev/null); exec {lk}>&-
+  jq -e --arg c "$DKC" 'any(.belt[]; .card == $c and .step == "build" and .answered == null)' <<<"$s" > /dev/null \
+    || fail "the kept snapshot read after $DKC's start line does not show it building: $(jq -c --arg c "$DKC" '[.belt[] | select(.card == $c) | {step, answered}]' <<<"$s")"
+}
+
+# Self-heals list. Bug it catches: a card already on the kept belt kept the kept row's step, so a snapshot built while
+# the card built, read after it asked and decide took the answer, said "build", not "answered, resumes". The kept
+# snapshot is dated 20 s back (the decision line is one since its build), and read with its lock held.
+t_decideansweredstep() {
+  dkclaude; local s t lk
+  jq -cn --arg c "$DKC" '{card: $c, issue: 7, step: "brief", time: "2026-11-01T00:00:30Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl"
+  s=$(loop snapshot --fresh 2>/dev/null) && jq -e --arg c "$DKC" 'any(.belt[]; .card == $c and .step == "build")' <<<"$s" > /dev/null \
+    || fail "the snapshot built while $DKC builds has no build row of it: $(jq -c '.belt' <<<"$s")"
+  printf -v t '%(%Y%m%d%H%M.%S)T' $(($(date +%s) - 20)); touch -t "$t" "$ST/snapshot.json" "$ST/snapshot.json.at" || fail "the kept snapshot's time could not be set"
+  jq -cn --arg c "$DKC" --argjson d "$DKASK" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{card: $c, issue: 7, step: "decision", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", decision: $d}' >> "$ST/cards.jsonl"
+  loop decide "$DKC" 2 > /dev/null 2>&1 || fail "decide $DKC 2 did not take the answer"
+  exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
+  s=$(loop snapshot 2>/dev/null); exec {lk}>&-
+  jq -e --arg c "$DKC" 'any(.belt[]; .card == $c and .step == "decision" and .answered == true)' <<<"$s" > /dev/null \
+    || fail "the kept snapshot read after $DKC asked and decide took the answer does not show its row answered: $(jq -c --arg c "$DKC" '[.belt[] | select(.card == $c) | {step, answered}]' <<<"$s")"
 }
 
 # #3041 D3. Bug it catches: the answered mark outlived the wait it marks, so the card's next question (or a stale

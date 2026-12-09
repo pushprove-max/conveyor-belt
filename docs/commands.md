@@ -1144,7 +1144,9 @@ GitHub and releases:
   Board's controls send the scan they show. `dismiss` also exits 2 when
   the warning is already dismissed: run `keep` first to give another reason. Each also moves the warning in the last
   scan's record in `release/run.json`: `dismiss` to `dismissedItems` with its reason, `keep` back to `items`. A
-  dismissal covers each line of that file with the same pattern id and text, so these lines move with it.
+  dismissal covers each line of that file with the same pattern id and text, so these lines move with it. A scan
+  record that an older Conveyor saved keeps only the count of the warnings past its first 20 `items`. Neither
+  command changes that record, and each says so: the next diff scan shows the change.
 - `release-scan file <pattern id>:<file>:<line>...` files one fix card for those warnings of the last diff scan. The
   card's text names each warning's id, file:line, kind and summary. It has the type label, the last priority and the
   area label of the file that most of the warnings name. The card is queued. It is held when a warning names a file
