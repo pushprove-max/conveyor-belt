@@ -2479,8 +2479,10 @@ limit there, its `# timeout: <seconds>` line among the comments it starts with; 
 of its own. The `testTimeout` setting limits the whole run, not each file, so the files before it can use most of
 that time. When a file runs past its own limit, that file is stopped and named as timed out, and the run goes on with
 the next file. When the run's limit stops the run and the runner's logs name a file begun and not ended, the result
-says that the run's limit stopped it. Either way that file counts as failing without the fix. When the run's limit
-stops the run and the logs name no such file, the stop alone is no test failure: only the files that the logs show
+says that the run's limit stopped it. Either way that file is no failing test, so it is no proof: a file that waits
+with no end proves nothing. A run with no other failing test goes back to the build session with the reason "the new
+tests pass without the fix". Each test file there reads its stdin from `/dev/null`. When the run's limit stops the
+run and the logs name no such file, the stop alone is no test failure either: only the files that the logs show
 failed count. A failed run whose logs give no
 result for one of the test files (no pass and no fail of it) proves nothing either way, so it runs once more. When
 that run gives no result for it either, the card is blocked with "the proof run on main gave no result for <file>:

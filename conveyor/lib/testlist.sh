@@ -291,18 +291,19 @@ wideeach() { # <worktree> [read]
   [ $rc = 0 ] || echo "$k"; return $rc
 }
 # One run of the bug-card check in <worktree>: the files <file>... each alone through test.fileCommand, each a `fail`
-# line of the run's list (CONVEYOR_TEST_RERUN). A file that runs past its own time limit (its `# timeout:` line:
-# filecmd()) is stopped and fails, and the output says so; one still running when the run's own limit (the
-# testTimeout setting) stops the run is named by the run's clock (testclock(), TEST_LATE), and the output ends with a
-# line saying the run's limit stopped it. Either is named in <worktree>.late, `<seconds><TAB><file>`, with the run's
-# limit after a second tab for the second; bugproof.sh testfailed() counts it as failing.
+# line of the run's list (CONVEYOR_TEST_RERUN), its stdin from /dev/null (fileeach()). A file that runs past its own
+# time limit (its `# timeout:` line: filecmd()) is stopped, and the output says so; one still running when the run's
+# own limit (the testTimeout setting) stops the run is named by the run's clock (testclock(), TEST_LATE), and the output
+# ends with a line saying the run's limit stopped it. Each file a limit stopped is named in <worktree>.late, a line
+# each, `<seconds><TAB><file>`, with the run's limit after a second tab for the second (its line first);
+# bugproof.sh notlate() counts each as no failing test.
 bugrun() { # <worktree> <file>...
   local w=$1 rc TEST_LATE=1; shift
   rm -f "$w.late"
   printf 'fail\t%s\n' "$@" > "$w.rerun" && tests "$w" test.fileCommand alone; rc=$?
-  if [ -s "$w.late" ]; then latesaid "$w" >> "$w.test"
-  else sed -n 's/^conveyor: \(.*\) timed out: it ran past its time limit, \([0-9]*\) s, and it was stopped there\(; the limit is .*\)\{0,1\}$/\2\t\1/p' "$w.test" 2>/dev/null | head -n 1 > "$w.late"
-    [ -s "$w.late" ] || rm -f "$w.late"; fi
+  [ ! -s "$w.late" ] || latesaid "$w" >> "$w.test"
+  sed -n 's/^conveyor: \(.*\) timed out: it ran past its time limit, \([0-9]*\) s, and it was stopped there\(; the limit is .*\)\{0,1\}$/\2\t\1/p' "$w.test" 2>/dev/null >> "$w.late"
+  [ -s "$w.late" ] || rm -f "$w.late"
   return $rc
 }
 # The line that says a file of the bug-card check's run timed out (<worktree>.late, testclock()).
@@ -312,12 +313,13 @@ latesaid() { # <worktree>
   if [ -n "$r" ]; then printf "conveyor: %s timed out: the run's time limit, %s s (testTimeout), stopped the run after the file ran %s s\n" "$f" "$r" "$n"
   else printf 'conveyor: %s timed out: it ran past its time limit, %s s, and the run was stopped there\n' "$f" "$n"; fi
 }
-# The bug-card check's result line for a run whose file timed out (<worktree>.late): it counts as failing without the fix.
+# The bug-card check's result line for a run whose file timed out (<worktree>.late) and another file failed: the
+# timed-out file is no failing test, so it is no proof (bugproof.sh testfailed()).
 latecount() { # <worktree>
   local n f r
   [ -s "$1.late" ] && IFS=$'\t' read -r n f r < "$1.late" || return 0
-  if [ -n "$r" ]; then printf "%s timed out: the run's time limit, %s s, stopped it after it ran %s s. A test that hangs without the fix counts as failing without it.\n" "$f" "$r" "$n"
-  else printf '%s timed out: it ran past its time limit, %s s, and was stopped. A test that hangs without the fix counts as failing without it.\n' "$f" "$n"; fi
+  if [ -n "$r" ]; then printf "%s timed out: the run's time limit, %s s, stopped it after it ran %s s. A test that a time limit stops is no failing test, so it is no proof.\n" "$f" "$r" "$n"
+  else printf '%s timed out: it ran past its time limit, %s s, and was stopped. A test that a time limit stops is no failing test, so it is no proof.\n' "$f" "$n"; fi
 }
 # The times the runner's own report gives (the pack's test.report: format, and path, a file or folder from the
 # worktree, else <worktree>.report (and each file's <worktree>.report.<n> of a card's run) when its env or args has

@@ -249,7 +249,8 @@ mapadd() { # <worktree> <main worktree>
 # fail there: a test that passes without the fix does not prove it; and one of the cases that failed (bugcase.sh
 # bugcases()) must pass when its file runs there again with the whole change (bugwith(); UNPASSED when none does),
 # before the proved files are locked. A test file that runs past its own time limit
-# there (its `# timeout:` line, else testTimeout: testlist.sh bugrun()) is stopped and fails, and the result says it timed out. A product file whose change adds or changes tests
+# there (its `# timeout:` line, else testTimeout: testlist.sh bugrun()) is stopped, and the result says it timed out: a run its
+# limit ends shows no failing test (#3150), as a file that waits for ever (a pool worker run as a test) proves nothing. A product file whose change adds or changes tests
 # written inside it (the pack's tests.inline: inlinekinds(), inlinesplit()) is one of those files, staged with its
 # test lines changed and the rest of its change (the fix) taken out; when such a test shares a changed line with the
 # fix and the change has no other test, the check fails with that reason (SHARED), unrun. Writes the result in
@@ -432,6 +433,13 @@ causekept() { # <worktree> <issue json>
   mkdir -p "$1.briefs" && lastreply "$1.out" whole \
     | awk '/^Cause: / && n++ < 5 { print substr($0, 1, 300) }' > "$1.briefs/cause" || :
 }
+# Each <test file> that the bug-card check's run in <run worktree> did not stop at a time limit (<run worktree>.late,
+# testlist.sh bugrun(): a file in the second field of each line), a line each; all of them when the run has no such file.
+notlate() { # <run worktree> <test file>...
+  local w=$1; shift
+  [ -s "$w.late" ] || { [ $# = 0 ] || printf '%s\n' "$@"; return 0; }
+  [ $# = 0 ] || printf '%s\n' "$@" | grep -Fxv -f <(cut -f2 "$w.late") || :
+}
 # The part of bugproof() that runs the change's test files (its fs, tf and ins) on main's code in its worktree (its
 # mwt, at its sha) without the fix, then the files of the cases that failed with it (bugwith()), and writes the result
 # in <worktree>.unfixed. It is called by bugproof() alone,
@@ -445,12 +453,16 @@ bugmain() { # <card> <worktree> <issue json>
   # A failed run that proved nothing and gave no result for a file it was given (noresult()) says nothing either
   # way: it runs once more, and when that run gives none either the card is blocked with that reason (exit 2). A run
   # that failed without the bug's own error, or whose command could not run (NOTBUGWHY), is not that: it is no proof,
-  # and the build is told so (exit 1).
-  if [ -z "$stop" ] && [ -z "$held" ] && [ -z "$NOTBUGWHY" ] && nr=$(noresult "$mwt" "$rc" "${fs[@]}"); then
+  # and the build is told so (exit 1). Nor is the file a time limit ended (<mwt>.late, notlate()): its result is that
+  # no test failed; each other file is still held to noresult().
+  local ns=()
+  mapfile -t ns < <(notlate "$mwt" "${fs[@]}")
+  if [ -z "$stop" ] && [ -z "$held" ] && [ -z "$NOTBUGWHY" ] && [ ${#ns[@]} != 0 ] && nr=$(noresult "$mwt" "$rc" "${ns[@]}"); then
     scoped TEST_GIVEN "${#fs[@]}" bugrun "$mwt" "${fs[@]}"; rc=$?
     [ ! -s "$mwt.stop" ] || stop=$(<"$mwt.stop")
     [ -n "$stop" ] || ! testfailed "$mwt" "$rc" "$3" "${fs[@]}" || held=1
-    [ -z "$stop" ] && [ -z "$held" ] && [ -z "$NOTBUGWHY" ] && nr=$(noresult "$mwt" "$rc" "${fs[@]}") || nr=''
+    mapfile -t ns < <(notlate "$mwt" "${fs[@]}")
+    [ -z "$stop" ] && [ -z "$held" ] && [ -z "$NOTBUGWHY" ] && [ ${#ns[@]} != 0 ] && nr=$(noresult "$mwt" "$rc" "${ns[@]}") || nr=''
   fi
   [ -z "$stop" ] || BUGWHY=$stop
   { [ -z "$stop" ] || printf '%s\n' "$stop"
@@ -526,13 +538,13 @@ bugnamed() { # <card> <worktree> <issue json>
   fi
 }
 # Of <test file>..., each that the proof run in <run worktree> (its exit <exit>) failed: one its logs name as failed
-# (testfails()' files) or one its clock stopped (<run worktree>.late, testlist.sh testclock()). A file that passed
-# there is no proof, so buglock() is not given it. A run that wrote no logs names no file: it says only that its one
+# (testfails()' files), not one its clock stopped (<run worktree>.late: no failing test, testfailed()). A file that
+# passed there is no proof, so buglock() is not given it. A run that wrote no logs names no file: it says only that its one
 # file failed, when it ran <files run> = 1 file.
 bugfailed() { # <run worktree> <exit> <files run> [<test file>...]
   local w=$1 rc=$2 n=$3 f fl; shift 3
   if [ -z "$(testlogs "$w")" ]; then [ "$n" != 1 ] || [ $# != 1 ] || printf '%s\n' "$1"; return 0; fi
-  fl=$(testfails "$w.test" "$rc" 2>/dev/null | jq -r '.files[]?.file | strings'; [ ! -s "$w.late" ] || cut -f2 "$w.late")
+  fl=$(testfails "$w.test" "$rc" 2>/dev/null | jq -r '.files[]?.file | strings')
   for f in "$@"; do ! grep -qxF -- "$f" <<<"$fl" || printf '%s\n' "$f"; done
 }
 # The bug-card lock: the test files a proof (bugmain(), bugnamed()) showed failing without the fix (bugfailed()), whose
@@ -793,8 +805,8 @@ bugerror() { # <issue json>
 # A run of the bug-card check (bugproof()) that is proof: it failed, and a test failed in it. With the runner's logs
 # (testlogs()), they must name a file that failed (testfails()); an exit of the runner itself with no test failing (its
 # own check refused the run) proves nothing. A command that writes no logs says no more than its exit. A test file
-# stopped at its own time limit (testlist.sh bugrun(): <worktree>.late, the run's exit 124) failed: a test that hangs without the
-# fix fails without it. Two runs that failed are still no proof, and NOTBUGWHY, set here (and emptied on every call), says
+# stopped at a time limit (testlist.sh bugrun(): <worktree>.late, the run's exit 124) did not fail: a run its limit
+# ends shows no failing test (#3150), as a file that waits for ever proves nothing. Two runs that failed are still no proof, and NOTBUGWHY, set here (and emptied on every call), says
 # which: the test command could not run (exit 126 or 127, or a file's, which fileeach() logs as `TESTRUN cannotrun`), or the issue gives the bug's own error (bugerror()) and no
 # case of <test file>... that failed holds that text in its own failure output (bugcase.sh bugcases(): a fixed string,
 # exact in case, colour codes taken out), not the whole run's output. Callers give NOTBUG as the reason when it is set.
@@ -807,8 +819,7 @@ testfailed() { # <worktree> <exit> <issue json> [<test file>...]
   mapfile -t l < <(testlogs "$1")
   [ ${#l[@]} = 0 ] || x=$(grep -hm1 $'^TESTRUN cannotrun\t' "${l[@]}" 2>/dev/null | head -n 1 | cut -f2-)
   [ -z "$x" ] || { NOTBUGWHY="the test command could not run (exit ${x#*$'\t'}, for ${x%%$'\t'*})"; return 1; }
-  { { [ "$2" = 124 ] && [ -s "$1.late" ]; } \
-    || { [ -z "$(testlogs "$1")" ] || jq -e '.files != []' <<<"$(testfails "$1.test" "$2")" >/dev/null 2>&1; }; } || return 1
+  { [ -z "$(testlogs "$1")" ] || jq -e '.files != []' <<<"$(testfails "$1.test" "$2")" >/dev/null 2>&1; } || return 1
   err=$(bugerror "${3:-}")
   [ -z "$err" ] || [ "$(bugcases "$1" "$2" "$3" "${@:4}")" != '[]' ] && return 0
   NOTBUGWHY="the failure output of each failing case does not hold \"$err\", the text of the issue's \`Bug error:\` line"

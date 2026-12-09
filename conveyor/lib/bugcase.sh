@@ -60,7 +60,8 @@ bugtf() { # <run worktree> <exit>
 
 # The cases of <test file>... that failed in a run on main's code (<run worktree>, its exit <exit>), as a JSON array of
 # {name, file, case}: case "" is the whole file. With the runner's logs, each case testfails() names failed under one
-# of those files, a file that failed with no case named, and a file its clock stopped (<run worktree>.late); with no
+# of those files and a file that failed with no case named, not a file its clock stopped (<run worktree>.late: no
+# failing test, bugproof.sh testfailed()); with no
 # logs, each of those files, as the run says only its exit. When the issue gives the bug's own error (bugerror()), only
 # the cases whose own failure output holds that text, exact in case, colour codes taken out: a case's, its failure line
 # (of the lines that hold the case's whole name, as written or with TAP's `\#` and `\\` read: the first that, its indent
@@ -76,12 +77,12 @@ bugcases() { # <run worktree> <exit> <issue json> [<test file>...]
   local w=$1 rc=$2 is=$3 err tf u; shift 3
   { [ "$rc" != 0 ] && [ $# != 0 ]; } || { echo '[]'; return 0; }
   err=$(bugerror "$is"); tf=$(bugtf "$w" "$rc")
-  u=$(jq -cn --argjson t "$tf" --rawfile late <({ [ ! -s "$w.late" ] || cut -f2 "$w.late"; } 2>/dev/null) '$ARGS.positional as $g
+  u=$(jq -cn --argjson t "$tf" '$ARGS.positional as $g
     | if $t == null then [$g[] | {name: ., file: ., case: ""}]
-      else [($t.files[]? | objects | select(.file as $f | IN($g[]; $f)) | .file as $f
+      else [$t.files[]? | objects | select(.file as $f | IN($g[]; $f)) | .file as $f
           | if (.cases // []) == [] then {name: $f, file: $f, case: ""}
-            else .cases[] | objects | {name: "\($f): \(.name)", file: $f, case: .name, line: ((.line // .name) | sub(" \\(at .*\\)$"; ""))} end),
-        ($late | split("\n")[] | select(. as $f | IN($g[]; $f)) | {name: ., file: ., case: ""})] | unique_by([.file, .case]) end' --args "$@") \
+            else .cases[] | objects | {name: "\($f): \(.name)", file: $f, case: .name, line: ((.line // .name) | sub(" \\(at .*\\)$"; ""))} end]
+        | unique_by([.file, .case]) end' --args "$@") \
     || { echo '[]'; return 0; }
   [ -n "$err" ] || { jq -c 'map(del(.line))' <<<"$u"; return 0; }
   { sed 's/\x1b\[[0-9;]*m//g' "$w.test" 2>/dev/null || :; } | tr -d '\000\r' | jq -cRn --argjson u "$u" --arg err "$err" "$BUGSECJQ$CUTJQ$CASETEXTJQ"'
