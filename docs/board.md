@@ -708,7 +708,8 @@ has the models of the CLI from the Rules tab, then **Other…** to type a name. 
 shows "(not listed)". A seat that cannot start shows **Cannot start** and the reason, for example a Claude or Codex
 model that a plan does not run on. When you change the CLI, the seat keeps its effort if the new CLI takes it. The
 **Planner** seat runs the plan. The **Judge** seat is also the Judge of **Review plan**. The chat's `/review` runs on
-the **Reviewer** and **Judge** seats.
+the **Reviewer** and **Judge** seats. While **Review plan** is locked, `/review` does nothing, and the chat tells you
+which stage is not done.
 
 **Start plan** makes a new plan. It refuses a blank brief, a source with no record picked, and a brief that is too
 long when the source's line is added to it. The refusal tells you how many characters to cut. After a start, the
@@ -751,7 +752,8 @@ put a pin or a box on it. If the frame shows that error, you cannot put a pin or
 Board reads the plan again. If the version changes while the form is open, **Save** does not keep the new pin or
 box: click **Cancel** and put it again. If **Save** cannot read the version again, for example when the build host
 does not answer in time, it keeps nothing and tells you so: click **Save** again when the server answers. **Save**
-also keeps a pin or a box only if the frame you put it on showed that version, not the error. At 768px you cannot
+also keeps a pin or a box only if the frame you put it on showed that version, not the error. This is also true when
+the Board restarted after you put the pin. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
 **Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. Its
 answer becomes the plan's new mockup (`conveyor.sh plan mockup`). The pins stay in this browser tab only.

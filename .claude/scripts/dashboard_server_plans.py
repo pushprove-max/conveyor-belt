@@ -11,8 +11,8 @@
 #   POST /api/plans {repo, cli, model, effort, message[, usd]}   `plan start`, the message on stdin
 #   POST /api/plans/<id>/step {repo, message}            `plan step`, the message on stdin
 #   POST /api/plans/<id>/mockup {repo, message}          `plan mockup`: a step whose answer is saved as the mockup
-#   POST /api/plans/<id>/resume {repo}                   `plan resume`
-#   POST /api/plans/<id>/stop {repo[, run]}              `plan stop`, of that run only when run is given
+#   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
+#   POST /api/plans/<id>/stop {repo, rev[, run]}         `plan stop --rev <rev>`, of that run only when run is given
 #   POST /api/plans/<id>/preflight {repo}                `plan preflight`: each check of a filing, nothing filed
 #   POST /api/plans/<id>/file {repo}                     `plan file`
 #   POST /api/plans/<id>/review {repo, seats[, judge]}   `plan review`, each seat {cli, model, effort, lens} a --seat,
@@ -26,15 +26,18 @@
 #                                                        its sha256 is <sha256>, for the page's iframe: rewritten by
 #                                                        mockup_clean(), with PLAN_MOCKUP_CSP; with &frame=<token>
 #                                                        (PLAN_FRAME), the token is noted once the version is served
+#                                                        (plan_frame_note(): in memory and in PLAN_FRAMES_FILE)
 #   GET  /plan/mockup-seen?frame=<token>                 200 when the same user's GET of /plan/mockup with that token
-#                                                        was served the version, 404 if not (or not yet), for Save of a
-#                                                        pin or box put on that frame (plan-mockup.js)
+#                                                        was served the version, before a restart of the Board too, 404
+#                                                        if not (or not yet), for Save of a pin or box put on that
+#                                                        frame (plan-mockup.js)
 # A start, step, mockup or resume starts the run in the background on the host and returns: the reply is 202 {plan, run,
 # runId} once the host has the run, within PLAN_LAUNCH_LIMIT, before the handler's own timeout. The page then reads
 # the run's output by its log route, from the cursor each reply gives.
 import html  # the mockup's text and attribute values escaped again (mockup_clean())
 import html.parser
 import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
+import os  # already in the namespace run_part() gives, as json above
 import re  # already in the namespace run_part() gives, as json above
 import shlex  # already in the namespace run_part() gives, as json above
 import subprocess  # already in the namespace run_part() gives, as json above
@@ -62,6 +65,9 @@ PLAN_ARTIFACT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')  # an artifact's 
 PLAN_SHA = re.compile(r'[0-9a-f]{64}')  # a mockup version's sha256, as planmockups() (lib/planrun.sh) gives it
 PLAN_FRAME = re.compile(r'[0-9a-f]{32}')  # a lab frame's token, as plan-mockup.js makes one for each frame it draws
 PLAN_FRAMES, PLAN_FRAMES_LOCK, PLAN_FRAMES_MAX = {}, threading.Lock(), 4096  # (user, token) of each frame served, oldest first
+# Each frame served as a [user, token] JSON line (mode 0600), beside the login store, so a restart of the Board keeps
+# them: a pin put on a frame served before `dashboard.sh --restart` is still saved (plan_frame_seen()).
+PLAN_FRAMES_FILE = os.path.join(os.path.dirname(globals()['AUTH']), 'dashboard-frames.jsonl')
 PLAN_MOCKUP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; script-src 'none'; "
                    "connect-src 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'self'; sandbox")
 PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
@@ -491,6 +497,56 @@ def mockup_attrs(tag, attrs):
     return ''.join(out)
 
 
+def plan_frame_note(user, token):
+    """Note that user's lab frame of token was served its version: in PLAN_FRAMES, and as a line of PLAN_FRAMES_FILE,
+    which is cut to its last PLAN_FRAMES_MAX lines once it holds twice as many. A file that cannot be written leaves
+    the note in memory alone, and says so."""
+    line = json.dumps([user, token]) + '\n'
+    with PLAN_FRAMES_LOCK:
+        PLAN_FRAMES[(user, token)] = True
+        while len(PLAN_FRAMES) > PLAN_FRAMES_MAX:
+            del PLAN_FRAMES[next(iter(PLAN_FRAMES))]
+        try:
+            with os.fdopen(os.open(PLAN_FRAMES_FILE, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), 'a', encoding='utf-8') as f:
+                f.write(line)
+                big = f.tell() > 2 * PLAN_FRAMES_MAX * len(line)
+            if big:
+                with open(PLAN_FRAMES_FILE, encoding='utf-8') as f:
+                    keep = f.readlines()[-PLAN_FRAMES_MAX:]
+                tmp = PLAN_FRAMES_FILE + '.tmp'
+                with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w', encoding='utf-8') as f:
+                    f.writelines(keep)
+                os.replace(tmp, PLAN_FRAMES_FILE)
+        except OSError as e:
+            print(f'dashboard: {PLAN_FRAMES_FILE}: {e}; a restart of the Board forgets this frame', file=sys.stderr)
+
+
+def plan_frame_seen(user, token):
+    """Whether user's lab frame of token was served its version: noted in PLAN_FRAMES, or on a line of
+    PLAN_FRAMES_FILE (noted before a restart). Only a [user, token] line counts: a line of any other shape is
+    refused, with its line number said."""
+    with PLAN_FRAMES_LOCK:
+        if (user, token) in PLAN_FRAMES:
+            return True
+        try:
+            with open(PLAN_FRAMES_FILE, encoding='utf-8') as f:
+                for n, line in enumerate(f, 1):
+                    try:
+                        got = json.loads(line)
+                    except ValueError:
+                        got = None
+                    if not (isinstance(got, list) and len(got) == 2 and all(isinstance(x, str) for x in got)
+                            and PLAN_FRAME.fullmatch(got[1])):
+                        print(f'dashboard: {PLAN_FRAMES_FILE}:{n} is not a [user, token] line; refused', file=sys.stderr)
+                    elif got == [user, token]:
+                        return True
+        except FileNotFoundError:
+            return False
+        except (OSError, UnicodeDecodeError) as e:
+            print(f'dashboard: {PLAN_FRAMES_FILE}: {e}; no frame of it is taken as served', file=sys.stderr)
+    return False
+
+
 def mockup_clean(text):
     """The mockup's HTML written out again by MockupClean: a <style> or tag left open at the end is closed."""
     p = MockupClean()
@@ -619,10 +675,7 @@ class Plans:
         self.end_headers()
         self.wfile.write(body)
         if frame:  # noted only once served: a frame refused (409) or cut off is never taken as showing the version
-            with PLAN_FRAMES_LOCK:
-                PLAN_FRAMES[(user, frame[0])] = True
-                while len(PLAN_FRAMES) > PLAN_FRAMES_MAX:
-                    del PLAN_FRAMES[next(iter(PLAN_FRAMES))]
+            plan_frame_note(user, frame[0])
 
     def plan_mockup_seen(self):
         """GET /plan/mockup-seen?frame=<token>: 200 when this user's lab frame of that token was served its version
@@ -635,9 +688,7 @@ class Plans:
         frame = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('frame')
         if not (frame and len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0])):
             return self.reply(400, 'no frame token of the shape the Board names')
-        with PLAN_FRAMES_LOCK:
-            seen = (user, frame[0]) in PLAN_FRAMES
-        if not seen:
+        if not plan_frame_seen(user, frame[0]):
             return self.reply(404, 'that frame was not served its version')
         return self.json_reply(200, {'served': True}, {'Cache-Control': 'no-store'})
 

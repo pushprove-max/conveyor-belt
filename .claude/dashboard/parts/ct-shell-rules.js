@@ -336,15 +336,15 @@
   const partOf = (d, repo) => (obj(d) && d.repo === repo ? d : obj(d) && obj(d.others) && Object.prototype.hasOwnProperty.call(d.others, repo) ? obj(d.others[repo]) : null);
   // The records Start plan's source key lists for project repo (the mockup's M1773-1779), each {id, label, brief}, the
   // brief a pick puts in the brief box (M1862-1865), with what the planner cannot read in its worktree of main: an
-  // issue, each open issue of the Board part's open.issues, its brief with the issue's lead (the first paragraph of
-  // its body); a report, each of the Rules part's researchReports (the snapshot's: the research lane's reports/), its
-  // brief with what the report found (its line of reports/INDEX.md); a note, each
-  // note of the Health part's pluginBugs of repo (the Foreman's plugin-bugs.md). parts is {board, health, rules}, each
-  // a part's data or null. null when the part that lists them is not read, or its list is not there.
+  // issue, each open issue of the Rules part's open.issues (the same list the Board part has), its brief with the
+  // issue's lead (the first paragraph of its body); a report, each of the Rules part's researchReports (the snapshot's:
+  // the research lane's reports/), its brief with what the report found (its line of reports/INDEX.md); a note, each
+  // note of the Health part's pluginBugs of repo (the Foreman's plugin-bugs.md). parts is {health, rules}, each a
+  // part's data or null. null when the part that lists them is not read, or its list is not there.
   function planRecords(key, parts, repo) {
     const p = obj(parts) || {};
     if (key === 'issue') {
-      const b = partOf(p.board, repo), op = b && obj(b.open), xs = op && Array.isArray(op.issues) ? op.issues : null;
+      const b = partOf(p.rules, repo), op = b && obj(b.open), xs = op && Array.isArray(op.issues) ? op.issues : null;
       return xs && xs.filter((x) => obj(x) && Number.isInteger(x.issue) && x.issue > 0).map((x) => {
         const t = text(x.title), id = `#${x.issue}`, lead = text(x.lead);
         return { id, label: cut(t ? `${id} ${t}` : id, RECORD_LABEL), brief: `${t ? `Plan GitHub issue ${id}: ${t}` : `Plan GitHub issue ${id}.`}${lead ? `\n\n${lead}` : ''}` };
@@ -474,6 +474,9 @@
   // run that ended done saved its answer (planfinish()); a running one is live. Only these states end with none.
   const PLAN_RESUMABLE = ['new', 'failed', 'stopped', 'timed out'];
   const planResumable = (p) => Boolean(obj(p)) && PLAN_RESUMABLE.includes(p.state);
+  // The run a stop of plan record p names: the run of p whose answer the chat follows (live, {id, run}), never one of
+  // another plan; with none, the run the plan list says runs; else null (no run of p runs).
+  const planStopRun = (live, p) => (obj(live) && obj(p) && live.id === p.id ? live.run : obj(p) && p.state === 'running' ? p.run : null);
   // The saved talk of plan id (GET api/plans/<id>/talk, its messages.jsonl, lib/planrun.sh: [{run, role: user or
   // assistant, text}]) as its chat lines, oldest first, each with its run: the owner's 'you', the planner's on seat (in
   // words). A message of a run in skip, and a message of another shape, is left out.
@@ -506,6 +509,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planTalk, planChat,
     planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();

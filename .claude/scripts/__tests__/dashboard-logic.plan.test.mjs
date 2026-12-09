@@ -169,9 +169,9 @@ test('plan review: a round takes one accept', () => {
 // worktree of main with no GitHub token and no report, cannot read; the queue latency report's brief left out that it
 // found a way to cut snapshot latency on 500-issue repos.
 test('planRecords: an issue\'s brief carries its lead, a report\'s what it found', () => {
-  const board = { repo: 'b', open: { issues: [{ issue: 7, title: 'Slow scan', lead: ' Scan only new commits. ' }] } };
-  const rules = { repo: 'b', researchReports: [{ path: 'reports/2026-12-05/queue.md', title: 'Queue latency', found: 'Reduce queue snapshot latency on 500-issue repos.' }] };
-  assert.equal(CT.planRecords('issue', { board }, 'b')[0].brief, 'Plan GitHub issue #7: Slow scan\n\nScan only new commits.');
+  const rules = { repo: 'b', open: { issues: [{ issue: 7, title: 'Slow scan', lead: ' Scan only new commits. ' }] },
+    researchReports: [{ path: 'reports/2026-12-05/queue.md', title: 'Queue latency', found: 'Reduce queue snapshot latency on 500-issue repos.' }] };
+  assert.equal(CT.planRecords('issue', { rules }, 'b')[0].brief, 'Plan GitHub issue #7: Slow scan\n\nScan only new commits.');
   assert.equal(CT.planRecords('report', { rules }, 'b')[0].brief,
     'Plan from research report reports/2026-12-05/queue.md: Queue latency\n\nIt found: Reduce queue snapshot latency on 500-issue repos.');
 });
@@ -241,4 +241,14 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
 test('plan file decisions: the heading names a batch only when the plan has one', () => {
   assert.equal(PF.decisionsHead(0), 'Decisions saved in the plan', 'no batch stored yet');
   assert.equal(PF.decisionsHead(2), 'Decisions locked in this batch', 'a batch of 2 issues');
+});
+
+// Bug it catches: a stop that names a run of another plan the chat follows, or a run the plan list no longer says
+// runs, so the host stops the wrong run or the bar offers a stop of nothing.
+test('planStopRun: the run the chat follows of this plan, else the run the list says runs, else none', () => {
+  const p = { id: '0123456789ab', state: 'running', run: 2 };
+  assert.equal(CT.planStopRun({ id: p.id, run: 3 }, p), 3, 'the run whose answer the chat follows');
+  assert.equal(CT.planStopRun({ id: 'ba9876543210', run: 7 }, p), 2, 'never the run of another plan the chat follows');
+  assert.equal(CT.planStopRun(null, p), 2);
+  assert.equal(CT.planStopRun(null, { ...p, state: 'done' }), null, 'no run of a plan that is not running');
 });

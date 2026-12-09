@@ -104,6 +104,25 @@ test('a preflight answer of a plan that changed while it ran is not kept on the 
   assert.match($(w, '#plan-bar').textContent, /Stage 5 is shut, as a stage before it is no longer done\. Preflight said: conveyor: plan 0123456789ab: its last review is stale/);
 });
 
+// Bug it catches: with File armed, a refused preflight after another session's Accept shut stage 5 (no new rev) had
+// its validator's line said in the bar, then the redraw's drop of File put its own line in its place, so no part of
+// the page showed the validator's words.
+test('a refused preflight that drops an armed File keeps the validator\'s line in the bar', async () => {
+  const w = await page(PLAN);
+  await preflight(w, 200, 'passes');
+  $(w, '#plan-file-yes-2').click();
+  $(w, '#plan-file').click();
+  assert.ok($(w, '#plan-confirm'), 'File is armed');
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, saved: { ...PLAN.saved, review: false } }]) });
+  // The refusal an Accept leads to: the review gate's (prvgate(), the first check of `plan preflight`), not an issue check.
+  const stale = `conveyor: plan ${ID} may not be filed: review round 1 is stale: the finding F1 was accepted: the plan must change and be reviewed again; review it again (plan review), or decline each P0 with a reason (plan decide)`;
+  await preflight(w, 409, stale);
+  assert.ok(!$(w, '#plan-confirm'), 'File is no longer armed');
+  const bar = $(w, '#plan-bar').textContent;
+  assert.match(bar, /File is no longer armed/);
+  assert.ok(bar.includes(`Preflight said: ${stale}`), `the validator's line is in the bar: ${bar}`);
+});
+
 // Bug it catches: a yes to a visible change kept by issue alone, so new wording of `## What customers or staff will
 // see` stored after it was filed under the old yes; a redraw (the yes) that closes the open Markdown body and scrolls
 // the preview back to its top; /file not arming File; or File, once on, not sent to the filing route, or left on

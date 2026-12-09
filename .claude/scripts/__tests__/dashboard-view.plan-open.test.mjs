@@ -141,16 +141,16 @@ test('an unsent chat line stays with its plan when another plan is opened', asyn
 });
 
 // Bug it catches: the record menu was drawn once for the project in view, so an issue closed (gone from the next
-// snapshot's Board part) was still offered until another action drew the page again.
+// snapshot's Rules part) was still offered until another action drew the page again.
 test('a new snapshot redraws the record menu while Plan stays open, and keeps the brief typed', async () => {
   const d = full();
-  d.panels.board.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
+  d.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
   const w = await page(d);
   $(w, '#plan-src-issue').click();
   const brief = $(w, '#plan-brief');
   brief.value = 'Half a brief'; brief.dispatchEvent(new w.Event('input', { bubbles: true }));
   const d2 = JSON.parse(JSON.stringify(d));
-  d2.panels.board.data.open = { count: 1, issues: [{ repo: 'sample', issue: 42, title: 'Flaky lock test', labels: [] }] };
+  d2.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 42, title: 'Flaky lock test', labels: [] }] };
   next(w, d2);
   await settle(); await settle();
   assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent), ['Choose a record…', '#42 Flaky lock test'], 'issue 41 closed, 42 opened');

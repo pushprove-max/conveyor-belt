@@ -402,6 +402,20 @@ class PlanRoutes(unittest.TestCase):
             r = dh.get(bad, self.adm)
             self.assertEqual(r.status, 400, f'frame_bad_shape: GET {bad} answered {r!r}')
 
+    def test_mockup_frame_token_outlives_a_restart(self):
+        # Bug it catches: the frames served were noted in the server's memory alone, so after `dashboard.sh --restart`
+        # Save of a pin put on a frame served before it got 404, and a good pin was refused.
+        dh.write(MOCKUP, '<p>kept</p>')
+        served = mockup_get('<p>kept</p>') + '&frame=' + 'c' * 32
+        self.assertEqual(dh.get(served, self.adm).status, 200, f'frame_served: GET {served}')
+        with ds.PLAN_FRAMES_LOCK:
+            ds.PLAN_FRAMES.clear()  # a restart: a new server starts with no frame in memory
+        r = dh.get('/plan/mockup-seen?frame=' + 'c' * 32, self.adm)
+        self.assertEqual((r.status, r.text), (200, '{"served": true}'), f'seen_after_restart: GET plan/mockup-seen of a frame served before the restart answered {r!r}')
+        dh.cli_add('ana', PW2)
+        r = dh.get('/plan/mockup-seen?frame=' + 'c' * 32, dh.login(user='ana', password=PW2)[1])
+        self.assertEqual(r.status, 404, f'seen_other_user_after_restart: GET plan/mockup-seen of another user\'s frame answered {r!r}')
+
     def test_mockup_goes_out_cleaned_under_the_sandbox_csp(self):
         # Bug it catches: the model-written mockup served as it is, so its script, event handler or outside URL runs or
         # loads in the Board's origin, or served with any CSP but the exact sandbox one, a sniffable type or a Referer.
