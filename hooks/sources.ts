@@ -640,8 +640,8 @@ const REBUILDING = /^units: the (.+) snapshot is rebuilding \(\d+m behind; count
 // (local), as another build machine can keep a checkout at the same path. Host names are not compared: one machine can
 // have two. A fetch of an older engine (fetchPath in units.tsx runs the project's engine) prints no maphost line
 // (mapHost null): it matched the feed's record by path alone and names no machine. units.tsx mapOfOwn then takes the
-// map's lines from the plugin's own fetch (map mode) when the older fetch read no map, so mapHost is null here only
-// with the older fetch's own testmap line, when the plugin's fetch did not answer, or when a current fetch (the
+// map's lines from the plugin's own fetch (map mode), so mapHost is null here only when the plugin's fetch did not
+// answer, or answered with no record and no map, or when a current fetch (the
 // project's or the plugin's) names no record: hooks/units-fetch.sh prints no maprec or maphost line, only its own
 // testmap line, for a feed of another machine, with no record of this checkout's name, or when the host file is
 // absent or not understood, even with a live feed of one machine (local). With no maprec line no record is looked

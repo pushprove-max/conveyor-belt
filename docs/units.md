@@ -588,7 +588,9 @@ no line for these three chords:
 ```
 
 The keys work at the prompt. The pane does not have to be open or have the focus, and a session that starts with the
-pane off reads the board when you press a key. Each key does the same as a press of its button:
+pane off reads the board when you press a key. With the pane off, a key that runs an action, not the open key, reads
+your project's snapshot built new for it, unless the Board's live stream is up and gives it. Each key does the same
+as a press of its button:
 
 - `conveyor-belt:units.open` opens the pane at the first press.
 - `conveyor-belt:units.pauseAfterCurrent` pauses at the first press, as its button does.
@@ -722,8 +724,9 @@ again, though its checksum has not changed since. Any other check that finds no 
 whose fetch script has no `stamp` mode, the mod skips this check for it.
 
 The Foreman row follows the Foreman's folder at once: each second the mod looks at the write times of its role mark
-(`session`) and `waiter.pid`, and when either one changes it reads the Foreman line alone and redraws the row, so a
-`/clear` shows within about a second, not at the next fetch. A second with no change reads nothing.
+(`session`), `waiter.pid`, `watchers.pid` and `watchers.down`, and when one of them changes it reads the Foreman line
+alone and redraws the row. So a `/clear`, or a watcher that the waiter stops, shows within about a second, not at the
+next fetch. A second with no change reads nothing.
 
 The fetch is
 `hooks/units-fetch.sh`, run in the main checkout. It reads the machine's host file, `~/.config/conveyor/host.json`
@@ -804,7 +807,8 @@ Then three reads on this machine:
   this checkout, or its stream is down, the map is read as with no feed.
   An engine that `plugin.commit` pins to an older version does not say which machine its map is on. Then `/units`
   asks the plugin's own engine for the map. When that engine says the map is on the machine that the Board reads,
-  `/units` takes the feed's map and shows no warning. When it gives no answer, `/units` does not take the feed's map,
+  `/units` takes the feed's map and shows no warning. When it gives no answer, or cannot reach the machine the map is
+  on, `/units` does not take the feed's map,
   also when the Board reads this machine, and a line under the board says `units: the
   test map is not shown: this project's engine is too old to say which machine the map is on; move plugin.commit in
   .conveyor/project.json to a newer engine`.
