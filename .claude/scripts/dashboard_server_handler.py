@@ -218,20 +218,9 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         Handler.send_json(self, code, globals()['json'].dumps(data).encode(), headers)
 
     def send_json(self, code, body, headers=None, kept=None):
-        """A reply of the JSON bytes body with its Content-Length, so the connection is kept for the next request;
-        gzip-compressed for a client that accepts it. kept, a (path, version) pair, keeps the compressed copy for the
-        next reply of that version (gzipped)."""
-        g = globals()  # accepts_gzip and gzipped: the server's, as this part runs in its namespace
-        if g['accepts_gzip'](self.headers.get('Accept-Encoding')):
-            body = g['gzipped'](*(kept or (None, None)), body)
-            headers = {**(headers or {}), 'Content-Encoding': 'gzip'}
-        self.send_response(code)
-        self.send_header('Content-Type', 'application/json')
-        self.send_header('Content-Length', str(len(body)))
-        for k, v in (headers or {}).items():
-            self.send_header(k, v)
-        self.end_headers()
-        self.wfile.write(body)
+        """A reply of the JSON bytes body, its status and headers by reply_head() (the pages part's): kept, a (path,
+        version) pair, keeps the compressed copy for the next reply of that version."""
+        self.wfile.write(self.reply_head(code, 'application/json', body, headers, kept))
 
     def json_body(self, limit):
         """The page's JSON body, or None when the reply (413, 400) has been sent."""
@@ -609,7 +598,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         """GET /bench?repo=<repo>[&run=<run id>]: the Benchmarks tab's history (every run with each arm's figures, and
         the arms) or one run's tasks by arm, which data.js does not carry: dashboard.sh --bench's JSON (the tab asks when
         it is shown, and when a run is opened). Its copy kept for the live feed's bench part as it is now (bench_tag())
-        is the reply while under BENCH_KEEP seconds old (kept_read()); with no feed read, it is read afresh. 400 for a
+        is the reply while under BENCH_KEEP seconds old (kept_read()), unless it shows an arm checking (bench_keeps());
+        with no feed read, it is read afresh. 400 for a
         repo or run of another shape, 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the benchmarks')
@@ -620,7 +610,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         g = globals()  # the base and pages parts' names, run in this namespace
         args, tag, limit = ['--bench', repo] + ([run_id] if run_id else []), g['bench_tag'](), g['BENCH_LIMIT']
         fetch = g['functools'].partial(self.dash_read, args, limit, f'the benchmarks did not come in {limit} s')
-        self.send_read(fetch() if tag is None else g['kept_read'](('bench', repo, run_id), tag, g['BENCH_KEEP'], fetch))
+        self.send_read(fetch() if tag is None else g['kept_read'](('bench', repo, run_id), tag, g['BENCH_KEEP'], fetch, g['bench_keeps']))
 
     def part(self):
         """GET /part?repo=<repo>&tab=<tab>: what the snapshot event leaves out (shown_only), one project's parts of one

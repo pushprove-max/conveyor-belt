@@ -9,13 +9,15 @@
   'use strict';
   const MAX = 2500;  // the most characters the server takes (PART_DONE_WHEN, .claude/scripts/dashboard_server_base.py)
   const ITEM = /^- \S/;  // one item, as the server and partamend() (conveyor/lib/partwait.sh) read it
+  // A character the server refuses in an item, as Python's isprintable() does (part_ok()): a tab, a CR or another
+  // control or format character, and each space but the plain one (a no-break space that a paste brings, say).
+  const UNPRINTABLE = /(?! )[\p{C}\p{Z}]/u;
   // Why the items x are not sent, or '' when they can be: no item, a line that is not one item, or too long.
   function whyNot(x) {
     const lines = x.split('\n').map((l, i) => [l, i + 1]).filter(([l]) => l.trim());
     if (!lines.length) return 'write at least one item: a line that starts with a dash and a space';
-    const control = (l) => Array.from(l).some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127);  // a tab, a CR or another control character
-    const bad = lines.find(([l]) => !ITEM.test(l) || control(l));
-    if (bad) return `line ${bad[1]} is not one item: start it with a dash and a space, and use no tab`;
+    const bad = lines.find(([l]) => !ITEM.test(l) || UNPRINTABLE.test(l));
+    if (bad) return `line ${bad[1]} is not one item: start it with a dash and a space, and use no tab and only plain spaces`;
     return x.length > MAX ? `the items have ${x.length} characters, more than ${MAX}` : '';
   }
   // The box for the blocked split part c, named t on the page.
@@ -46,5 +48,5 @@
     box.append(items, b, note);
     return box;
   }
-  window.DASH_APP.part('needs-amend', () => ({ amendBox }));
+  window.DASH_APP.part('needs-amend', () => ({ amendBox, whyNot }));
 })();

@@ -22,20 +22,6 @@ def is_filed(line):
     return bool(globals()['NOTE_FILED'].search(line))
 
 
-NOTE_HOLDS = {}  # a plugin-bugs.md path and note line, and the lock of the File and Dismiss requests on it (note_hold())
-
-
-def note_hold(path, line):
-    """The lock a File or Dismiss of the note line in path holds from its check that the note is there, through gh's
-    filing, to the note's removal: the server answers each request on a thread of its own, so a second tab's File of
-    the same note would find it still there and file it again. It is one note's, so a slow filing holds up no request
-    on another note, and a Preview, which changes nothing, takes none. It is this process's own (serve takes no part
-    in it): a gh call can take GH_LIMIT, and noprice.lock, which serve's appends wait on, is held only for the removal.
-    dict.setdefault is one step under the interpreter's lock, so two threads get the same lock."""
-    # threading is the base part's, run in this namespace: globals() names it where a linter reads this file alone.
-    return NOTE_HOLDS.setdefault((path, line), globals()['threading'].Lock())
-
-
 # GET /perf and /bench keep their last good reply (kept_read()), as each read is one slow command on the host: [fresh,
 # stale] in seconds. A copy under fresh seconds old is the reply; one under stale seconds old is the reply too, and a
 # read in the background makes the next copy. Live (5m) is read again every 2.5 s, so its next ask gets that copy;
@@ -44,7 +30,8 @@ PERF_LIVE_KEEP = (2, 30)
 PERF_KEEP = (30, 0)
 BENCH_KEEP = (300, 0)  # the copy is of one state of the live feed's bench part (bench_tag()): no stale copy is given
 READS = {}  # a read's key, and its last good reply: (its monotonic time, its tag, (200, body), the time it goes)
-READ_HOLDS = {}  # a read's key, and [the lock its one run at a time holds, the asks and runs that use it now]
+READ_HOLDS = {}  # a read's key, and [the lock its one run at a time holds, the asks and runs that use it now]; and a
+# plugin note's ('note', its file, its line), held by its File or Dismiss (plugin_note())
 READ_GEN = [0]  # drop_reads() counts it up: a run that started before a drop keeps nothing
 READS_LOCK = globals()['threading'].Lock()
 
@@ -56,15 +43,15 @@ def drop_reads():
         READ_GEN[0] += 1
 
 
-def keep_read(key, tag, gen, got, keep):
-    """got, a read's (code, body), kept for key and tag when it is a 200 and no drop_reads() came since gen, until
-    keep's fresh or stale seconds, the later, are gone. Each copy whose time is gone goes then too: a key asked once
-    is not kept for good."""
+def keep_read(key, tag, gen, got, keep, keeps=None):
+    """got, a read's (code, body), kept for key and tag when it is a 200, keeps(body) is true (with keeps given) and no
+    drop_reads() came since gen, until keep's fresh or stale seconds, the later, are gone. Each copy whose time is gone
+    goes then too: a key asked once is not kept for good."""
     now = globals()['time'].monotonic()
     with READS_LOCK:
         for k in [k for k, v in READS.items() if v[3] <= now]:
             del READS[k]
-        if got[0] == 200 and READ_GEN[0] == gen:
+        if got[0] == 200 and READ_GEN[0] == gen and (keeps is None or keeps(got[1])):
             READS[key] = (now, tag, got, now + max(keep))
     return got
 
@@ -86,10 +73,11 @@ def free_hold(key, hold):
             del READ_HOLDS[key]
 
 
-def kept_read(key, tag, keep, fetch):
+def kept_read(key, tag, keep, fetch, keeps=None):
     """The reply (code, body) of the read key: its copy kept for the same tag, when it is under keep's fresh seconds
     old; or under its stale seconds old, while one read of fetch() in the background keeps the next copy; else
-    fetch()'s own, with one run of a key at a time (a second ask waits, and gets the copy the first kept)."""
+    fetch()'s own, with one run of a key at a time (a second ask waits, and gets the copy the first kept). With keeps,
+    a reply whose body it says no to is not kept (keep_read())."""
     clock, threading = globals()['time'].monotonic, globals()['threading']
     fresh, stale = keep
     with READS_LOCK:
@@ -105,7 +93,7 @@ def kept_read(key, tag, keep, fetch):
 
                 def again():
                     try:
-                        keep_read(key, tag, gen, fetch(), keep)
+                        keep_read(key, tag, gen, fetch(), keep, keeps)
                     finally:
                         hold[0].release()
                         free_hold(key, hold)
@@ -116,7 +104,7 @@ def kept_read(key, tag, keep, fetch):
                 kept, gen = READS.get(key), READ_GEN[0]
             if kept and kept[1] == tag and clock() - kept[0] < fresh:
                 return kept[2]
-            return keep_read(key, tag, gen, fetch(), keep)
+            return keep_read(key, tag, gen, fetch(), keep, keeps)
     finally:
         free_hold(key, hold)
 
@@ -128,6 +116,17 @@ def bench_tag():
     feed = globals()['FEED'][0]
     read = feed.wait(None, 0)[4] if feed is not None else None
     return read.get('bench') if isinstance(read, dict) else None
+
+
+def bench_keeps(body):
+    """Whether GET /bench's reply body may be kept (kept_read()): not while it shows an arm `checking`. A check moves
+    no run, so the feed's bench part (bench_tag()) stays the same until it ends, and the Benchmarks tab reads the
+    history again every few seconds to see it end. A reply with no arms (one run's tasks) is kept."""
+    try:
+        arms = globals()['json'].loads(body).get('arms')
+    except (ValueError, AttributeError):
+        return False
+    return not (isinstance(arms, list) and any(isinstance(a, dict) and a.get('state') == 'checking' for a in arms))
 
 
 def host_argv(target, script):
@@ -287,16 +286,7 @@ class Pages:
     def send_head(self):
         path = urllib.parse.urlsplit(self.path).path
         if self.public() and path == '/setup':
-            g = globals()  # SETUP_PAGE, accepts_gzip, gzipped and io: the base part's and the server's
-            body = g['SETUP_PAGE']
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/html; charset=utf-8')
-            if g['accepts_gzip'](self.headers.get('Accept-Encoding')):
-                body = g['gzipped']('/setup', 0, body)  # one text, compressed once: not a path of the served folder
-                self.send_header('Content-Encoding', 'gzip')
-            self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            return g['io'].BytesIO(body)
+            return self.own_text('/setup', 'text/html; charset=utf-8', globals()['SETUP_PAGE'])  # the base part's
         if path == '/login' and self.authed() not in (None, LOCAL):
             # A trusted device or a live session needs no login: the login page sends it on to the Board.
             self.send_response(302)
@@ -318,13 +308,31 @@ class Pages:
         if path == '/open.json' and not globals()['os'].path.isfile(self.translate_path(self.path)):
             # No Open at start set yet (set_open_at_start writes the file): the default, On, as board_open reads a
             # missing file, so the page's read of it on each load is not a 404.
-            body = globals()['json'].dumps({'openAtStart': True}).encode()
-            self.send_response(200)
-            self.send_header('Content-Type', 'application/json')
-            self.send_header('Content-Length', str(len(body)))
-            self.end_headers()
-            return globals()['io'].BytesIO(body)
+            return self.own_text('/open.json', 'application/json', globals()['json'].dumps({'openAtStart': True}).encode())
         return self.send_error(404) if globals()['retired_page'](self) else self.file_head()  # the auth part's
+
+    def own_text(self, name, ctype, body):
+        """send_head()'s 200 of the server's own text body, of no file of the served folder (reply_head(), its
+        compressed copy kept under name). The body goes back to send_head()'s caller, which sends it to a GET and not
+        to a HEAD."""
+        return globals()['io'].BytesIO(self.reply_head(200, ctype, body, kept=(name, 0)))  # one text: no file's version
+
+    def reply_head(self, code, ctype, body, headers=None, kept=None):
+        """A reply's status and headers for the bytes body, with its Content-Length, so the connection is kept for the
+        next request; gzip-compressed for a client that accepts it. kept, a (path, version) pair, keeps the compressed
+        copy for the next reply of that version (gzipped). It returns the body to send: its caller writes it or not
+        (own_text(), send_json())."""
+        g = globals()  # accepts_gzip and gzipped: the base part's, as this part runs in the server's namespace
+        if g['accepts_gzip'](self.headers.get('Accept-Encoding')):
+            body = g['gzipped'](*(kept or (None, None)), body)
+            headers = {**(headers or {}), 'Content-Encoding': 'gzip'}
+        self.send_response(code)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        return body
 
     def own_page(self):
         """Whether a write comes from this server's own page. A JSON content type makes a browser ask first (a
@@ -534,7 +542,8 @@ class Pages:
         """POST /plugin-dismiss, /plugin-preview or /plugin-file, each {file, line}, /plugin-file with {title, body} too:
         one note of the Plugin problems pane. file must be a plugin-bugs.md the Board read (the Health part of data.js names it), so no other
         file can be read or written; line is the note, whole. Same checks and order as /answer: the login again once the body is in (401).
-        dismiss removes the first line of file that is line; every other line stays; nothing is filed and gh is not run. preview answers the
+        dismiss removes the first line of file that is line, and with a filed price note's line the note of that model
+        it was filed from too; every other line stays; nothing is filed and gh is not run. preview answers the
         issue the note proposes as JSON {title, body, repo} (note_issue(), plugin_repo()) and writes nothing. file files the issue the owner
         confirmed, with its edited title and body: conveyor/privacy/check.sh first, where a hit files nothing and the reply names each hit
         (422); then the issue is created on the repository .claude-plugin/plugin.json names, through conveyor.sh gh-write (the engine's
@@ -571,13 +580,21 @@ class Pages:
             return self.reply(409, 'the Board did not read plugin problems from that file; nothing was changed')
         if act == 'preview':
             return self.note_act(act, body, path, user, repos)
-        # One File or Dismiss of the note at a time, from the check that it is there to its removal (note_hold()): a
-        # second File of the note waits, then finds it gone (409), so it is filed once.
-        with note_hold(path, body['line']):
-            return self.note_act(act, body, path, user, repos)
+        # One File or Dismiss of the note at a time, from the check that it is there, through gh's filing, to its
+        # removal: the server answers each request on a thread of its own, so a second tab's File of the note waits,
+        # then finds it gone (409), so it is filed once. The hold is the note's alone (a slow filing holds up no other
+        # note), and goes with its last user (take_hold(), free_hold()). It is this process's own (serve takes no part
+        # in it): a gh call can take GH_LIMIT, and noprice.lock, which serve's appends wait on, is held only for the removal.
+        key = ('note', path, body['line'])
+        hold = take_hold(key)
+        try:
+            with hold[0]:
+                return self.note_act(act, body, path, user, repos)
+        finally:
+            free_hold(key, hold)
 
     def note_act(self, act, body, path, user, repos):
-        """plugin_note()'s work on the note line body['line'] of path, checked already; a File or Dismiss runs it under note_hold()."""
+        """plugin_note()'s work on the note line body['line'] of path, checked already; a File or Dismiss runs it under the note's hold."""
         try:
             with open(path, encoding='utf-8') as f:
                 lines = [x.rstrip('\n') for x in f]

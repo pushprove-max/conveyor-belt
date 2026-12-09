@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+// Needs you's Change Done-when check, data alone (parts/needs-amend.js whyNot()): the items it lets the page send are
+// the ones the server's part_ok() takes. The part file is run in a bare context that gives it only DASH_APP.part, so
+// no page is built.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+let api = null;
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/needs-amend.js', import.meta.url), 'utf8'),
+  { window: { DASH_APP: { part: (name, fn) => { api = fn({}); } } } });
+
+// Bug it catches: a pasted no-break space passed the page's check (it looked only for control characters), and the
+// server's isprintable() refused it with a bare 400 that named no line.
+test('whyNot: a line with a no-break space is refused by its line; plain spaces are sent', () => {
+  assert.equal(api.whyNot('- Keep the total.\n- Keep the total.'), 'line 2 is not one item: start it with a dash and a space, and use no tab and only plain spaces');
+  assert.equal(api.whyNot('- Keep the total.\n\n- Keep the count.'), '');
+});

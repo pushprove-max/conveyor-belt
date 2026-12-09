@@ -455,9 +455,9 @@ class Events:
     """One feed version's events as the bytes sent: each is encoded by the first follower that sends it and kept for
     every other follower of that version."""
 
-    def __init__(self, data, revs=None, run=None):
+    def __init__(self, data, revs, run=None):
         # threading is the server's, run in this namespace: globals() names it where a linter reads this file alone.
-        self.data, self.revs, self.run, self.done, self.lock = data, revs or {}, run, {}, globals()['threading'].Lock()
+        self.data, self.revs, self.run, self.done, self.lock = data, revs, run, {}, globals()['threading'].Lock()
 
     def event(self, kind, key=None):
         """The snapshot, a panel's event (key: its id) or the updated event, encoded once. The snapshot adds `revs`
@@ -469,7 +469,7 @@ class Events:
             if (kind, key) not in self.done:
                 d = self.data
                 body = (dict(d, panels=shown_only(d['panels'], key), revs=self.revs, revsRun=self.run) if kind == 'snapshot' else
-                        {'id': key, 'part': d['panels'][key], 'rev': self.revs.get(key), 'updatedAt': d.get('updatedAt')}
+                        {'id': key, 'part': d['panels'][key], 'rev': self.revs[key],'updatedAt': d.get('updatedAt')}
                         if kind == 'panel' else
                         {'updatedAt': d.get('updatedAt')})
                 self.done[(kind, key)] = ('event: %s\ndata: %s\n\n' % (kind, json.dumps(body, separators=(',', ':')))).encode()
@@ -515,6 +515,12 @@ class Feed:
             return
         try:
             with open(self.path, encoding='utf-8') as f:
+                # The key of the file read: one put in place since the stat above is not saved under the old file's key,
+                # which would read the same data again at the next look.
+                st = os.fstat(f.fileno())
+                key = (st.st_mtime_ns, st.st_size, st.st_ino)
+                if key == self.seen:
+                    return
                 text = f.read()
             data = json.loads(text[text.index('{'):text.rindex('}') + 1])
         except (OSError, ValueError):
@@ -621,10 +627,11 @@ def etag_matches(header, tag):
 
 def gzipped(path, version, body=None):
     """The gzip bytes of the file at path in its version, or of body (its text): kept while it holds, never for path None."""
-    with GZIP_LOCK:
-        kept = GZIPPED.get(path)
-    if path is not None and kept and kept[0] == version:
-        return kept[1]
+    if path is not None:
+        with GZIP_LOCK:
+            kept = GZIPPED.get(path)
+        if kept and kept[0] == version:
+            return kept[1]
     if body is None:
         with open(path, 'rb') as f:
             body = f.read()
@@ -783,11 +790,10 @@ def suite_plan_script(action, args, conv, home):
     """The command of one checked suite plan action, or of a pattern scan's filing. Filing runs in the record's checkout <home> (gh finds its
     repository there), with no Foreman mark, as test-issue's: the owner pressed the button."""
     q = globals()['shlex'].quote  # the server's import: this part runs in its namespace
-    words = ' '.join(q(x) for x in args)
-    if action == 'suite-plan':
-        return f'{conv} testaction suite-plan stop {q(args[1])}' if args[:1] == ['stop'] else f'{conv} testaction suite-plan {words}'.rstrip()
+    if action == 'suite-plan':  # stop <id> too: testaction suite-plan stop <id>
+        return f'{conv} testaction suite-plan {" ".join(q(x) for x in args)}'.rstrip()
     if action == 'suite-plan-apply':
-        return f'{conv} suite-plan apply {words}'
+        return f'{conv} suite-plan apply {" ".join(q(x) for x in args)}'
     return f'cd {q(home)} || exit 1; mapfile -d "" -t a || exit 1; CONVEYOR_FOREMAN= CLAUDE_CODE_SESSION_ID= {conv} {action.removesuffix("-file")} file "${{a[@]}}"'  # suite-plan-file, or pattern-scan-file (pattern_scan_script()); its arguments on stdin (file_stdin(), the patterns part)
 
 

@@ -3,9 +3,13 @@
 to harm: `heals harm --again <id>` runs `conveyor.sh heals harm --again <id>` (healsharmagain(), lib/healsharmagain.sh),
 through dashboard_server.py's handler in this process (dashboard_handlers.py). Each case checks the command the host
 would run (the conveyor.sh stub records it), and that a refused request runs nothing. A Self-heals row of the Rules
-tab's Models & AI (heals <step> <model> [<effort>] | default) runs `conveyor.sh control heals`."""
+tab's Models & AI (heals <step> <model> [<effort>] | default) runs `conveyor.sh control heals`. BoardServer holds the
+page server's fixes of the Board's self-heals findings."""
+import gzip
+import json
 import math
 import os
+import threading
 import time
 import unittest
 from unittest import mock
@@ -92,6 +96,116 @@ class PartAgain(unittest.TestCase):
         self.assertEqual((r.status, r.json()), (200, {'panels': parts, 'updatedAt': '2026-12-08T00:00:00Z'}), f'GET /part?repo=sample&tab=heals answered {r!r}')
         at = int(r.headers.get('X-Answered-At') or 0)
         self.assertTrue(before <= at <= after, f'GET /part?repo=sample&tab=heals: X-Answered-At {at} not in [{before}, {after}]')
+
+
+class _BenchFeed(_Feed):
+    """The live feed with a bench part read (bench_tag()), the same at each ask: a check of an arm moves no run."""
+    def wait(self, _version, _timeout):
+        return 1, self.data, None, None, {'bench': '{"runsKey":"k1"}'}
+
+
+class BoardServer(unittest.TestCase):
+    """Fixes of the Board's self-heals findings in the page server, each through its real request or caller."""
+    def setUp(self):
+        dh.fresh()
+        self.jar = dh.login(trust=True, label='board-test')[1]
+        dh.ds.drop_reads()
+        self.addCleanup(dh.ds.drop_reads)
+
+    def test_bench_reply_with_an_arm_checking_is_read_again(self):
+        # Bug it catches: GET /bench kept a reply that showed an arm `checking` for BENCH_KEEP; a check moves no run,
+        # so bench_tag() stayed the same and the Board's polls showed `checking` after the check had ended.
+        states, reads = ['checking', 'ready', 'failed'], []
+
+        def read(_h, *_a, **_k):
+            reads.append(1)
+            return 200, json.dumps({'arms': [{'name': 'a', 'state': states[len(reads) - 1]}]}).encode()
+        with mock.patch.object(dh.ds, 'FEED', [_BenchFeed({'panels': {}})]), mock.patch.object(dh.ds.Handler, 'dash_read', read):
+            got = [dh.get('/bench?repo=sample', self.jar).json()['arms'][0]['state'] for _ in range(3)]
+        # The third ask gets the kept `ready` copy: a reply with no arm checking is still kept.
+        self.assertEqual((got, len(reads)), (['checking', 'ready', 'ready'], 2), 'GET /bench three times: arm states, host reads')
+
+    def test_open_json_default_is_gzipped_for_a_gzip_browser(self):
+        # Bug it catches: with no open.json yet, its default {openAtStart: true} went as plain JSON to a browser that
+        # sent Accept-Encoding: gzip, where every other JSON reply is compressed.
+        r = dh.get('/open.json', self.jar, headers=[('Accept-Encoding', 'gzip')])
+        zipped = r.headers.get('Content-Encoding') == 'gzip'
+        self.assertEqual((r.status, zipped, json.loads(gzip.decompress(r.body) if zipped else r.body)),
+                         (200, True, {'openAtStart': True}), f'GET /open.json with Accept-Encoding: gzip answered {r!r}')
+        plain = dh.get('/open.json', self.jar)
+        self.assertEqual((plain.headers.get('Content-Encoding'), plain.json()), (None, {'openAtStart': True}), f'GET /open.json answered {plain!r}')
+
+    def test_stale_dismiss_keeps_no_note_lock(self):
+        # Bug it catches: each File or Dismiss left a lock for its note line in the server's memory until a restart,
+        # even for a note no longer in the file (409).
+        notes = os.path.join(dh.TOP, 'plugin-bugs.md')
+        dh.write(notes, '# Plugin problems\n- 2026-12-03 a note\n')
+        bugs = {'panels': {'health': {'data': {'pluginBugs': [{'file': notes, 'repo': 'sample'}]}}}}
+        dh.write(os.path.join(dh.OUT, 'data.js'), f'window.DATA = {json.dumps(bugs)};\n')
+        r = dh.post('/plugin-dismiss', {'file': notes, 'line': '- 2026-12-02 a note gone'}, self.jar)
+        held = [k for k in dh.ds.READ_HOLDS if notes in k] + list(getattr(dh.ds, 'NOTE_HOLDS', {}))
+        self.assertEqual((r.status, held), (409, []), f'POST /plugin-dismiss of a note not in the file answered {r!r}; holds left: {held}')
+
+    def test_second_file_of_a_note_waits_for_the_first(self):
+        # Bug it catches: a second tab's File of a note, sent while the first is still filing it, found the note still
+        # there and filed it again (two issues). The first File holds the note's lock; the second waits, then gets 409.
+        notes, line = os.path.join(dh.TOP, 'plugin-bugs.md'), '- 2026-12-03 a note'
+        dh.write(notes, f'# Plugin problems\n{line}\n')
+        bugs = {'panels': {'health': {'data': {'pluginBugs': [{'file': notes, 'repo': 'sample'}]}}}}
+        dh.write(os.path.join(dh.OUT, 'data.js'), f'window.DATA = {json.dumps(bugs)};\n')
+        filing, arrived, go, filed = threading.Event(), threading.Event(), threading.Event(), []
+        real_take = dh.ds.take_hold
+
+        def note_file(_h, _body, _user):
+            filed.append(1)
+            if len(filed) == 1:
+                filing.set()
+                go.wait(30)
+            else:
+                arrived.set()  # with no lock the second File reaches gh here
+            return 'https://github.com/example/plugin/issues/1'
+
+        def take_hold(key):
+            hold = real_take(key)
+            if key[0] == 'note' and hold[1] == 2:
+                arrived.set()  # the second File is at the note's lock while the first holds it
+            return hold
+        statuses, ask = [], {'file': notes, 'line': line, 'title': 'a note', 'body': 'a note'}
+
+        def send():
+            statuses.append(dh.post('/plugin-file', ask, self.jar).status)
+        with mock.patch.object(dh.ds.Handler, 'note_file', note_file), mock.patch.object(dh.ds, 'take_hold', take_hold):
+            first = threading.Thread(target=send)
+            first.start()
+            self.assertTrue(filing.wait(30), 'the first POST /plugin-file never reached gh')
+            second = threading.Thread(target=send)
+            second.start()
+            self.assertTrue(arrived.wait(30), 'the second POST /plugin-file reached neither the lock nor gh')
+            go.set()
+            first.join(30)
+            second.join(30)
+        self.assertEqual((sorted(statuses), len(filed)), ([200, 409], 1),
+                         f'two POST /plugin-file of {line!r}, the second sent while the first filed: statuses, gh filings')
+
+    def test_feed_replaced_between_stat_and_open_is_read_once(self):
+        # Bug it catches: Feed.load() keyed its read by the stat taken before the open, so a data.js replaced between
+        # them was saved under the old file's key and read again at the next look, as a new version of the same data.
+        d = os.path.join(dh.TOP, 'feed')
+        os.makedirs(d)
+        feed = dh.ds.Feed(d)
+        dh.write(feed.path, 'window.DATA = {"panels": {"a": 1}};\n')
+        dh.write(feed.path + '.new', 'window.DATA = {"panels": {"a": 2}};\n')
+        real, moved = os.stat, []
+
+        def stat(p, *a, **k):
+            st = real(p, *a, **k)
+            if p == feed.path and not moved:
+                moved.append(os.replace(feed.path + '.new', feed.path))
+            return st
+        with mock.patch.object(dh.ds.os, 'stat', stat):
+            feed.look()
+            feed.look()
+        self.assertEqual((feed.version, feed.data), (1, {'panels': {'a': 2}}), 'two looks at data.js replaced after the first stat: version, data')
 
 
 if __name__ == '__main__':

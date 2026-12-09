@@ -974,7 +974,8 @@ When the data does not come, they say why.
   waits on a sibling, the part has no **Retry fresh**. This can occur when a separate build machine has an older
   engine: update the engine there to get **Retry fresh** back.
   **Change Done-when** has a box for the part's new Done-when items. Put one item on each line, starting with a dash
-  and a space. It runs `conveyor.sh part <card id> amend --done-when <file>`, with the items in the file. The part
+  and a space. Use only plain spaces: the Board does not send a line with a tab or another space, such as a
+  no-break space from a paste, and names that line. It runs `conveyor.sh part <card id> amend --done-when <file>`, with the items in the file. The part
   stays blocked: use **Retry** or **Retry fresh** to build it against the new items. When the Board or the build
   machine refuses the items, the line under the box says why.
 - **Fix.** A blocked card shows a **Fix** button only when Conveyor can fix the reason itself. A line above the
