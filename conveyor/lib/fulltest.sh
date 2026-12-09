@@ -301,7 +301,8 @@ fulltest() { # [--no-cache] [push | anyway <run id> [--by <who>]]
 # When main holds no landed commit origin lacks but landed cards on origin's default branch have no pushed line (a push
 # that failed after its commit reached the remote: issue 3153), it writes their pushed lines with no push
 # (pushfillnow(), lib/push.sh), says how many, and exits 0. Origin's default branch is fetched first (prfetch()), so a
-# pull request merged on GitHub counts.
+# pull request merged on GitHub counts. When those lines cannot be written as GitHub's merged pull requests cannot be
+# read, the refusal says so.
 # Refused (exit 2), with the reason and nothing pushed, when main holds no landed commit origin lacks, while a full
 # test run holds its lock (Run full test suite, Push landed or Push anyway), or while a release run is under way
 # (relshare()); a refusal is written as the last push (nowrefused()), so the Board and /units say why rather than
@@ -318,8 +319,11 @@ pushnow() {
   sha=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || { echo "conveyor: main could not be read; nothing pushed" >&2; return 1; }
   prfetch > /dev/null 2>&1 || : # origin's default branch as it is now (a pull request merged on GitHub), else as last fetched
   if ! o=$(fullowed "$sha"); then
-    n=$(pushfillnow 2>/dev/null) && [ "${n:-0}" -gt 0 ] 2>/dev/null \
+    o=$(mktemp) || o=/dev/null
+    n=$(pushfillnow 2>"$o"); rc=$?; c=$(cat "$o" 2>/dev/null); [ "$o" = /dev/null ] || rm -f "$o"
+    [ $rc = 0 ] && [ "${n:-0}" -gt 0 ] 2>/dev/null \
       && { echo "conveyor: no landed commit of main (${sha:0:12}) is unpushed; wrote $n pushed lines of landed cards whose commits are on $REMOTE/$BRANCH already"; return 0; }
+    [ $rc != 2 ] || { nowrefused "no landed commit of main (${sha:0:12}) is unpushed, and the pushed lines of the cards $REMOTE/$BRANCH holds could not be written: ${c:-pushfill failed}"; return 2; }
     nowrefused "no landed commit of main (${sha:0:12}) is unpushed"; return 2
   fi
   read -r c n <<<"$o"
@@ -359,12 +363,17 @@ fullowed() { # <commit>
   return 1
 }
 fullline() { jq -c --arg t "$(clock)" --arg i "$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')" '{time: $t, id: $i} + .' <<<"$1" >> "$FULLTEST"; } # <the line, without its time and id>
-# The push of <commit> (push()), as {ok, reason}: ok once origin holds it; else the reason of the card's last push line,
-# or, when a release run refused it (push() exit 3, which writes no push line), that reason (RELNOPUSH).
+# The push of <commit> (push()), as {ok, reason}: ok once origin holds it; else, when this push stopped before it
+# started (no push line: a release run, the lock, the rules, or pushfirst() when the missing pushed lines could not be
+# written), the why of its last push record ($PUSHLAST, pushlast(), lib/push.sh), not an older push line's reason;
+# when a release run refused it (push() exit 3), that reason (RELNOPUSH); else the reason of the card's last push line.
 fullpush() { # <commit> <card> <issue>
-  local rc
+  local rc t w
+  t=$(date -u +%FT%TZ)
   PUSHBY=full push "$2" "$3" "$1" > /dev/null 2>&1; rc=$?
   if atorigin "$1"; then echo '{"ok":true,"reason":null}'
+  elif w=$(jq -er --arg c "$2" --arg t "$t" 'select(.by == "full" and .card == $c and .started == false and .time >= $t) | .why // empty' "$PUSHLAST" 2>/dev/null); then
+    jq -cn --arg r "$w" '{ok: false, reason: $r}'
   elif [ $rc = 3 ]; then jq -cn --arg r "$RELNOPUSH" '{ok: false, reason: $r}'
   else stdb ask card "$2" | jq -cs --arg c "$2" '{ok: false, reason: (map(select(.step == "push" and .card == $c and .result == "fail")) | last | .reason // "the push did not reach origin")}'; fi
 }
