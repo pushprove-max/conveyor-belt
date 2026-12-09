@@ -195,7 +195,7 @@
     const v = Object.prototype.hasOwnProperty.call(lastAll(), repo) ? lastAll()[repo] : null;
     if (!(v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo)) return null;
     // One kept with no steps of its change (of: one an older page saved) has no Undo: sent, it would not be checked.
-    // An Undo of Order first an older page saved, with a plain hold (orderUndoOld): kept with no Undo.
+    // An Undo of Order first an older page saved, with a hold step (orderUndoOld): kept with no Undo.
     const undo = isUndo(v.undo) && !orderUndoOld(v.what, v.undo) && Array.isArray(v.of) && v.of.every(isStep) ? v.undo : null;
     return Object.assign({}, v, { undo, of: undo ? v.of : null });
   }

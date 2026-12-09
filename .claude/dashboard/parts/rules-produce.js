@@ -471,7 +471,8 @@
   // those the host's line names (plainReleased), not those its record no longer holds: an issue another tab queued
   // after the answer the batch was chosen from is skipped by the host, and that Queue stays. A line it cannot read
   // names none, so the Undo holds none of that batch again. Each one is held again with the one time the host's line
-  // says the release dated them all with (`hold --released <time>`), and the host holds again only those still
+  // says the release dated them all with (kept as ['hold-back', [<time>, <issue>...]], sent as `hold --released
+  // <time>`: orderBack), and the host holds again only those still
   // released at that time and not held, so a hold or a Queue from another tab since stays (orderBack). The time comes
   // from that line, not from the record read after the release: that read is a second call, and another tab can hold
   // and queue each issue of the batch before it, so the record shows that tab's time alone. One that read does not
@@ -486,7 +487,7 @@
       return first.length ? [['release', ['--plain'].concat(first), (res) => {
         const got = plainReleased(res.said);
         const back = got ? first.filter((n) => got.ns.includes(n) && releasedAt(res.rec, n) === got.at) : [];
-        if (back.length) { orderUndo.splice(reheld, 0, ['hold', ['--released', got.at].concat(back)]); reheld += 1; }
+        if (back.length) { orderUndo.splice(reheld, 0, ['hold-back', [got.at].concat(back)]); reheld += 1; }
         return frees(res.rec, now.slice(RELEASE_MAX));
       }]] : [];
     };
@@ -495,10 +496,13 @@
   // Order first's words for its change (bulk): the head of the last change here that it leaves.
   const ORDER_WHAT = 'pinned first';
   // Whether undo, the Undo of the last change here what (steps isUndo, Rules, takes), is one of Order first an older
-  // page saved: a hold in it is a plain ['hold', [<issue>...]], which holds the issue again with no check of a hold
-  // or a Queue another tab made since. This page's Undo of Order first holds only with --released (plainFrees).
+  // page saved: a hold in it is a ['hold', ...]. A plain ['hold', [<issue>...]] holds the issue again with no check of
+  // a hold or a Queue another tab made since. A ['hold', ['--released', <time>, <issue>...]] can have the time of the
+  // record read after the release, which can be another tab's later Queue of the issue, so the host would hold it again;
+  // its shape does not say where its time came from, so none is kept. This page's Undo of Order first holds only with
+  // ['hold-back', ...], its time from the host's line (plainFrees).
   const orderUndoOld = (what, undo) => (String(what).startsWith(`${ORDER_WHAT} `) || undo.some((s) => s[0] === 'order-back'))
-    && undo.some((s) => s[0] === 'hold' && s[1][0] !== '--released');
+    && undo.some((s) => s[0] === 'hold');
   function bulk(action, xs) {
     const ns = xs.map((x) => String(x.issue)), steps = [], orderUndo = [];
     const was = list((ctl() || {}).order).map(String), to = action === 'order' ? pinnedFirst(ns) : [];
@@ -549,21 +553,23 @@
   // that this page has not seen yet, and the engine refuses an order with no issues. Any
   // other shape of it is refused, and nothing is sent: null. A kept whole order (['order', ...]) is the Undo an older
   // page saved: sent, it would drop each pin set since, so the last change here keeps it with no Undo (isUndo, Rules).
-  // So is a plain hold an older page saved in the Undo of Order first (orderUndoOld, lastRead in Rules).
+  // So is a hold an older page saved in the Undo of Order first (orderUndoOld, lastRead in Rules).
   // The newest pins are those of the project on screen: an
   // Undo for another project is refused before it comes here (undoAsk).
-  // Its holds, ['hold', ['--released', <time>, <issue>...]] (plainFrees), are sent as they are: the host holds again
-  // only those its record, under its lock, does not hold and shows released at that time, and its line names those.
-  // Each one it leaves out (held or queued again since, in another tab) goes in notes, as the line after the Undo.
-  // A hold --released of any other shape is refused, and nothing is sent: null.
+  // Its holds, ['hold-back', [<time>, <issue>...]] (plainFrees), are sent as `hold --released <time> <issue>...`: the
+  // host holds again only those its record, under its lock, does not hold and shows released at that time, and its
+  // line names those. Each one it leaves out (held or queued again since, in another tab) goes in notes, as the line
+  // after the Undo. A hold-back of any other shape is refused, and so is a hold --released (an older page's Undo,
+  // orderUndoOld): nothing is sent, null.
   function orderBack(steps, notes = []) {
     const ids = (t) => { try { const v = JSON.parse(t); return Array.isArray(v) && v.every((n) => typeof n === 'string' && /^[\w.-]+$/.test(n)) ? v : null; } catch { return null; } };
     const out = [];
     for (const s of steps) {
-      if (s[0] === 'hold' && s[1][0] === '--released') {
-        const [, t, ...ns] = s[1];
+      if (s[0] === 'hold' && s[1][0] === '--released') { say(`Not done: this Undo cannot be read: ${JSON.stringify(s)}.`); return null; }
+      if (s[0] === 'hold-back') {
+        const [t, ...ns] = s[1];
         if (!RELEASED_AT.test(t || '') || !ns.length || !ns.every((n) => /^[1-9][0-9]{0,8}$/.test(n))) { say(`Not done: this Undo cannot be read: ${JSON.stringify(s)}.`); return null; }
-        out.push([s[0], s[1], (res) => {
+        out.push(['hold', ['--released', t].concat(ns), (res) => {
           const got = hostNamed(`hold --released ${t}`, res.said), kept = got ? ns.filter((n) => !got.includes(n)) : [];
           if (kept.length) {
             const it = kept.length === 1 ? 'it' : 'them';

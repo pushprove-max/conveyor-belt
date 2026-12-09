@@ -33,7 +33,7 @@ function orderFirst51(firstAnswer, secondAnswer) {
   const rec = { mode: 'run', order: [], held: nums(1, 51).map(Number) }, sent = {};
   produce(rec, sent).bulk('order', nums(1, 51).map((n) => ({ issue: Number(n), plainHold: true })));
   sent.steps[0][2]({ rec })[0][2](firstAnswer)[0][2](secondAnswer);
-  return plain(sent.back.filter((s) => s[0] === 'hold'));
+  return plain(sent.back.filter((s) => s[0].startsWith('hold')));  // a plain hold too: one would hold with no check
 }
 
 // Bug it catches: Order first of 51 held issues; its first release frees #1 to #50 at T1. Before the host's separate
@@ -44,7 +44,7 @@ test('bulk order: Undo does not hold again an issue another tab held and queued 
   const holds = orderFirst51(
     { rec: { mode: 'run', held: [51], released: Object.assign(stamps(nums(2, 50), T1), { 1: T2 }) }, said: plainSaid(nums(1, 50), T1) },
     { rec: { mode: 'run', held: [], released: Object.assign(stamps(nums(2, 50), T1), { 1: T2, 51: T3 }) }, said: plainSaid(['51'], T3) });
-  assert.deepEqual(holds, [['hold', ['--released', T1, ...nums(2, 50)]], ['hold', ['--released', T3, '51']]],
+  assert.deepEqual(holds, [['hold-back', [T1, ...nums(2, 50)]], ['hold-back', [T3, '51']]],
     `the Undo holds ${JSON.stringify(holds)}`);
 });
 
@@ -55,7 +55,7 @@ test('bulk order: Undo does not hold again the one issue of a batch another tab 
   const holds = orderFirst51(
     { rec: { mode: 'run', held: [51], released: stamps(nums(1, 50), T1) }, said: plainSaid(nums(1, 50), T1) },
     { rec: { mode: 'run', held: [], released: Object.assign(stamps(nums(1, 50), T1), { 51: T2 }) }, said: plainSaid(['51'], T3) });
-  assert.deepEqual(holds, [['hold', ['--released', T1, ...nums(1, 50)]]], `the Undo holds ${JSON.stringify(holds)}`);
+  assert.deepEqual(holds, [['hold-back', [T1, ...nums(1, 50)]]], `the Undo holds ${JSON.stringify(holds)}`);
 });
 
 // Bug it catches (F2): an Undo of Order first an older page saved holds by number alone, ['hold', ['1']]. After an
@@ -66,8 +66,19 @@ test('orderUndoOld: an older page\'s Undo of Order first, with a plain hold, is 
   const { orderUndoOld } = produce({ mode: 'run' }, {}), back = ['order-back', ['[]', '["1"]']];
   assert.equal(orderUndoOld('pinned first 1 issue', [['hold', ['1']], back]), true, 'the older Undo with its order-back');
   assert.equal(orderUndoOld('pinned first 1 issue', [['hold', ['1']]]), true, 'the older Undo of an issue not moved');
-  assert.equal(orderUndoOld('pinned first 1 issue', [['hold', ['--released', T1, '1']], back]), false, "this page's Undo");
+  assert.equal(orderUndoOld('pinned first 1 issue', [['hold-back', [T1, '1']], back]), false, "this page's Undo");
   assert.equal(orderUndoOld('queued 1 issue', [['hold', ['1']]]), false, "a Queue's Undo");
+});
+
+// Bug it catches: the page before this one saved its Undo of Order first as ['hold', ['--released', <time>, ...]], and
+// one such time could come from the record read after the release, which can be another tab's later Queue of the issue.
+// The shape does not say where its time came from. After an update, that Undo was still kept, and the host held #51
+// again as its release time still matched. Only this page's shape, ['hold-back', ...], whose time comes from the host's
+// line, stays an Undo.
+test('orderUndoOld: an older page\'s Undo of Order first with hold --released is no Undo', () => {
+  const { orderUndoOld } = produce({ mode: 'run' }, {}), back = ['order-back', ['[]', '["51"]']];
+  assert.equal(orderUndoOld('pinned first 51 issues', [['hold', ['--released', T1, '51']], back]), true, 'with its order-back');
+  assert.equal(orderUndoOld('pinned first 1 issue', [['hold', ['--released', T1, '51']]]), true, 'of an issue not moved');
 });
 
 // Bug it catches: Undo of Order first, clicked before the next snapshot, left the release mark Order first set on #7.
@@ -79,4 +90,12 @@ test('moveMark: the Undo hold --released drops the release mark of Order first',
   moveMark('o/r', 'hold', ['--released', T1, '7'], { out: true });
   moveJudge({ repo: 'o/r', control: { held: [7] } }, null);
   assert.equal(JSON.stringify(S.moved.get('o/r#7')), undefined, 'a mark is left on #7 after the Undo held it again');
+});
+
+// Bug it catches: the Undo of Order first with no pin moved is one hold-back step, so undoRun() (panels/rules.js) put
+// words() of it on Last change here, and that showed the step's own name, "hold-back".
+test('words: the Undo of Order first says what it held again, not its step name', () => {
+  const { words } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: { healbatch: ['Heals batch'] }, list, S: {} });
+  assert.equal(words('hold-back', [T1, '7']), 'held #7 again');
+  assert.equal(words('hold-back', [T1, '7', '8']), 'held 2 issues again');
 });

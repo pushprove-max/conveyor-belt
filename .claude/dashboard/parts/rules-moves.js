@@ -112,6 +112,8 @@
     unpin: (a) => `unpinned #${a[0]}`,
     order: (a) => (a.length ? `pinned order ${a.map((n) => `#${n}`).join(', ')}` : 'no pinned order'),
     'order-back': () => 'pinned order as it was, with the pins set since',
+    // The Undo of Order first's hold, [<time>, <issue>...] (plainFrees, parts/rules-produce.js).
+    'hold-back': (a) => (a.length === 2 ? `held #${a[1]} again` : `held ${a.length - 1} issues again`),
     start: (a) => `new issues start in ${a[0] === 'held' ? 'Held' : 'the Queue'}`,
     'dep-guard': (a) => `dependency guard ${a[0]}`,
     'land-as': (a) => (a[0] === 'pr' ? 'land as one pull request' : 'land on main'),
