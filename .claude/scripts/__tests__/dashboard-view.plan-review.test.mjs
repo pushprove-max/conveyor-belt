@@ -249,9 +249,10 @@ test('Send dispositions names the round the dispositions were made on', async ()
 });
 
 // Bug it catches: a recorded decline with no Reopen, so a mistaken decline of a P0 stayed in the filing gate's
-// exceptions; or a Reopen kept on the Board only, with no `plan decide ... open` sent.
+// exceptions; or a Reopen kept on the Board only, with no `plan decide ... open` sent; or a Reopen sent with no
+// decided, so `plan decide` cannot refuse it over a newer decline of the same finding another tab recorded.
 test('a recorded decline can be reopened, and Send dispositions records the reopen', async () => {
-  const declined = { ...ROUND, findings: [{ ...ROUND.findings[0], disposition: { state: 'decline', reason: 'Not a flaw' } }, ROUND.findings[1]] };
+  const declined = { ...ROUND, findings: [{ ...ROUND.findings[0], disposition: { state: 'decline', reason: 'Not a flaw' }, decided: 2 }, ROUND.findings[1]] };
   const w = await page();
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, round: declined }]) });
   await review(w);
@@ -264,7 +265,20 @@ test('a recorded decline can be reopened, and Send dispositions records the reop
   w.planPosts.length = 0;
   $(w, '#plan-rv-send').click();
   await settle(); await settle();
-  assert.deepEqual(w.planPosts.map((p) => [p.url, p.body.finding, p.body.how, p.body.round]), [[`api/plans/${PLAN.id}/decide`, 'F1', 'open', 1]]);
+  assert.deepEqual(w.planPosts.map((p) => [p.url, p.body.finding, p.body.how, p.body.round, p.body.decided]), [[`api/plans/${PLAN.id}/decide`, 'F1', 'open', 1, 2]]);
+});
+
+// Bug it catches: a second finding accepted in a round: the first accept `plan decide` records marks the round stale,
+// so it refuses the second, which stayed accepted and not sent with Send dispositions off.
+test('Accept is off on the other findings once one finding of the round is accepted', async () => {
+  const w = await page();
+  $(w, '#plan-rv-accept-0').click();
+  await settle();
+  assert.ok($(w, '#plan-rv-accept-1').disabled, 'F2 cannot be accepted too');
+  assert.match($(w, '#plan-rv-accept-1').title, /F1 is accepted: a round takes one accept/);
+  $(w, '#plan-rv-reopen-0').click();
+  await settle();
+  assert.ok(!$(w, '#plan-rv-accept-1').disabled, 'F1 reopened: F2 may be accepted');
 });
 
 // Bug it catches: a Reopen not sent from this tab while another tab reopened the same finding and recorded a

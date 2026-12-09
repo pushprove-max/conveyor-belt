@@ -135,6 +135,27 @@ test('plan review: a finding links to the decision its quote\'s artifact names',
   assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], []).decisions), ['D-01']);
 });
 
+// Bug it catches: a round of an older planRev resolved its quote of `decision/d1` through the name d1 as it is saved
+// now, so a finding on D-01 showed Open D-02 once d1 was saved again as D-02 (which raised the plan's planRev).
+test('plan review: a quote\'s artifact name links only on a round of the plan\'s planRev now', () => {
+  const f = { title: 'The store is unsafe', detail: '', quotes: [{ artifact: 'decision/d1', anchor: 'Files', match: '' }] };
+  const names = new Map([['d1', 'D-02']]), r = { n: 1, rev: 3 };
+  assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], [], RV.liveNames(names, r, 4)).decisions), [], 'an older round links no name');
+  assert.deepEqual(plain(RV.linksOf(f, ['D-01', 'D-02'], [], RV.liveNames(names, r, 3)).decisions), ['D-02'], 'the round of planRev now does');
+});
+
+// Bug it catches: a second finding accepted in a round: the first accept `plan decide` records marks the round stale,
+// so it refuses the second, which stays accepted and not sent with Send dispositions off.
+test('plan review: a round takes one accept', () => {
+  const f = (id) => ({ id, disposition: null }), r = { n: 1, findings: [f('F1'), f('F2')] }, st = { disp: {} };
+  assert.equal(RV.dispose(st, r.findings[0], 'accept', '', r), '');
+  assert.match(RV.dispose(st, r.findings[1], 'accept', '', r), /F1 is accepted already/);
+  assert.deepEqual(plain(RV.dispositions(st, r)).map((d) => [d.id, d.how]), [['F1', 'accept']], 'F2 is not queued');
+  assert.equal(RV.dispose(st, r.findings[1], 'defer', '', r), '', 'another disposition is still taken');
+  RV.dispose(st, r.findings[0], 'open', '', r);
+  assert.equal(RV.dispose(st, r.findings[1], 'accept', '', r), '', 'F1 reopened: F2 may be accepted in its place');
+});
+
 // Bug it catches: a picked issue's or report's brief held only its number or path and title, which the planner, in a
 // worktree of main with no GitHub token and no report, cannot read; the queue latency report's brief left out that it
 // found a way to cut snapshot latency on 500-issue repos.

@@ -378,11 +378,19 @@ plandecisions() {
   printf '%s\n' "${out[@]}" | jq -cs --args '{decisions: ., names: $ARGS.positional}' "${names[@]}"
 }
 # <id>: the plan's latest review round as the Board's Review plan reads it (parts/plan-review.js roundOf), its
-# round.json whole (lib/planreview.sh); null with no round, or one that is no JSON object.
+# round.json whole (lib/planreview.sh) with decisionIds: each name its packet saved a decision as, to the id that
+# decision had then (a decision of no text id, or not JSON, left out), so a quote of decision/<name> links the decision
+# the round reviewed, not one saved under that name since; null with no round, or one that is no JSON object.
 planround() {
-  local n
-  n=$(prvlast "$1")
-  [ "$n" -gt 0 ] && jq -ce 'objects' "$PLANS/$1/reviews/$n/round.json" 2> /dev/null || echo null
+  local n d f r ids='{}'
+  n=$(prvlast "$1") d=$PLANS/$1/reviews/$n
+  [ "$n" -gt 0 ] && r=$(jq -ce 'objects' "$d/round.json" 2> /dev/null) || { echo null; return 0; }
+  for f in "$d"/packet/artifacts/decision/*; do
+    [ -f "$f" ] && [ "${f##*/}" != batch ] || continue
+    ids=$(jq -Rsc --argjson m "$ids" --arg n "${f##*/}" '(try fromjson catch null) as $x
+      | if ($x | type) == "object" and ($x.id | type) == "string" then $m + {($n): $x.id} else $m end' "$f") || return 1
+  done
+  jq -c --argjson m "$ids" '. + {decisionIds: $m}' <<<"$r"
 }
 # The mean cost of one review seat on this host by its CLI, model and effort, as the Board's Review plan estimates the
 # next round's seats: a JSON array of {cli, model, effort, usd, n (the seats it is the mean of)}, from the ledger's

@@ -749,8 +749,9 @@ a version again with the same name, the frame shows an error until the Board rea
 do not show on the new version. Each time the Board shows the mockup, it reads the version again before you can
 put a pin or a box on it. If the frame shows that error, you cannot put a pin or a box on that version until the
 Board reads the plan again. If the version changes while the form is open, **Save** does not keep the new pin or
-box: click **Cancel** and put it again. **Save** also keeps a pin or a box only if the frame you put it on showed that
-version, not the error. At 768px you cannot
+box: click **Cancel** and put it again. If **Save** cannot read the version again, for example when the build host
+does not answer in time, it keeps nothing and tells you so: click **Save** again when the server answers. **Save**
+also keeps a pin or a box only if the frame you put it on showed that version, not the error. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
 **Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. Its
 answer becomes the plan's new mockup (`conveyor.sh plan mockup`). The pins stay in this browser tab only.
@@ -777,13 +778,17 @@ consensus of each finding counts only those reviewers. Each finding shows its qu
 decision or mockup, with the quoted words and if they match. Each open finding has **Accept into plan**, **Decline
 with reason** and **Defer**. **Decline with reason** opens a form below the finding. **Record decline** keeps the
 decline only when you type a reason. **Accept into plan** marks the review stale: change the plan, then review it
-again. The review is also stale when the plan changed after it, for example after a planner turn. A finding you
+again. So a review takes one accept: while one finding is accepted, **Accept into plan** of the other findings is
+off. Before you send it, reopen the accepted finding to accept another in its place. While **Send dispositions** runs,
+the buttons of each finding are off. The review is also stale when the plan changed after it, for example after a planner turn. A finding you
 marked shows **not sent** until you send it, and **Reopen** opens it again. A finding with a recorded disposition
 also has **Reopen** while the review is not stale: it shows **reopened, not sent**, and you can mark it again before
 you send it. If another tab records a new disposition of that finding first, the stage shows the new one and does not
 send your reopen. A finding that names a decision (for
 example `D-01`), or quotes the decision by the name it was saved as (for example `decision/d1`), has a button that
-opens that decision in **Decisions**. A finding that names a pin (for example
+opens that decision in **Decisions**. A quote of a saved name opens the decision that the review read under that
+name, also when the name was saved again since. If the plan no longer has that decision, the finding has no such
+button. A finding that names a pin (for example
 `pin #2`) has a button that opens that pin in the **Mockup lab**, on the version, width and theme of the pin. A pin on
 a mockup version that was saved again since has no button. **Send dispositions** records each finding you marked with
 `plan decide` on the round you marked it on, the declines and defers first and the accepts last. The filing gate then

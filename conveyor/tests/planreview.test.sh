@@ -302,6 +302,20 @@ t_planlistsaved() {
   s=$(loop plan list | jq -c '.[0].saved')
   [ "$s" = '{"decision":true,"mockup":true,"review":false,"filed":true}' ] || fail "plan list kept a stale review as done, or missed the filing: $s"
 }
+# Bug it catches: the Board linked a stale round's quote of decision/d1 through the decision saved as d1 now, so it
+# showed Open D-02 for D-01's review (or, gated on the planRev, no link once a mockup was saved). plan list gives the
+# round the id each name held in its packet: d1 stays D-01 after d1 is saved again as D-02.
+t_planlistroundids() {
+  local s
+  pr_setup
+  echo '{"id": "D-01", "title": "Store"}' > "$T/$CASE/d1" && echo 'two lanes' > "$T/$CASE/d2" \
+    && loop plan artifact "$PRID" decision d1 "$T/$CASE/d1" > /dev/null && loop plan artifact "$PRID" decision lanes "$T/$CASE/d2" > /dev/null \
+    || fail "the decisions could not be stored"
+  pr_review '{"findings": []}'
+  echo '{"id": "D-02", "title": "Store again"}' > "$T/$CASE/d1" && loop plan artifact "$PRID" decision d1 "$T/$CASE/d1" > /dev/null || fail "d1 could not be saved again"
+  s=$(loop plan list | jq -c '.[0].round.decisionIds')
+  [ "$s" = '{"d1":"D-01"}' ] || fail "plan list did not give the round's d1 as D-01, the decision it reviewed (a text one left out): $s"
+}
 # Bug it catches: plan list gave no mockups, so the Board's Mockup lab (parts/plan-mockup.js versionsOf) found no
 # version and never showed a saved mockup; or it kept a changed mockup's old sha256 (its pins stayed on the new text),
 # or did not put the one changed last at the end (the lab shows the last).

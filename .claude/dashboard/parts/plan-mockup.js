@@ -101,7 +101,7 @@
   function fetchDoc(repo, id, v) {
     if (typeof window.fetch !== 'function') return Promise.reject(new Error('this browser cannot read it'));
     return window.fetch(mockUrl(repo, id, v))
-      .then((res) => (res.ok ? res.text() : Promise.reject(new Error(`the server answered ${res.status}`))))
+      .then((res) => (res.ok ? res.text() : Promise.reject(Object.assign(new Error(`the server answered ${res.status}`), { status: res.status }))))
       .then((t) => controlsOf(new window.DOMParser().parseFromString(String(t), 'text/html')));
   }
   const failure = (e) => (e && e.message) || String(e);
@@ -120,10 +120,14 @@
   }
   // The check of a lab frame of version v of api.plan, just drawn: a frame asks the server for v on each draw, and the
   // Board cannot see what it got, so it reads v again at once, kept as readDoc's. A promise of '' if the server still
-  // serves v by its digest, or of why not; on a failure the lab is drawn again, and its layer then takes no pin or box.
-  function frameCheck(api, v) {
+  // serves v by its digest, or of why not (whole: of {why, status}, the server's answer, 409 for v saved again); on a
+  // failure the lab is drawn again, and its layer then takes no pin or box.
+  function frameCheck(api, v, whole) {
     const k = docKey(api.repo, api.plan.id, v), keep = (controls, failed) => docs.set(k, { busy: false, controls, failed, plan: api.plan });
-    return fetchDoc(api.repo, api.plan.id, v).then((c) => { keep(c, ''); return ''; }, (e) => { keep(null, failure(e)); api.paint(); return failure(e); });
+    return fetchDoc(api.repo, api.plan.id, v).then((c) => { keep(c, ''); return ''; }, (e) => {
+      keep(null, failure(e)); api.paint();
+      return whole ? { why: failure(e), status: e && e.status } : failure(e);
+    });
   }
   // Whether the server served the lab frame of token its version (GET plan/mockup-seen): a promise of '' if it did,
   // or of why not. Only this tells what the frame got: a read of v apart from it can find v back at its sha256 after
@@ -234,7 +238,8 @@
     scroll.append(stage);
     const foot = h('div', 'mock-foot');
     foot.append(ctx.text.fill(h('span', 'board-from'), `Isolated \`<iframe sandbox="">\` · ${v.name} · ${vp[1]} · ${st.theme} · ${here.length} pin${here.length === 1 ? '' : 's'} of this version, width and theme.`, '', new Set(), 'why'),
-      h('span', 'board-from', vp[3] ? 'Keyboard: focus the mockup, move the mark with the arrow keys, Enter to put it there.' : 'Preview only: no pins at this width.'));
+      h('span', 'board-from', !vp[3] ? 'Preview only: no pins at this width.' : tool === 'browse' ? 'Browse: neither Enter nor a click puts a pin or box.'
+        : 'Keyboard: focus the mockup, move the mark with the arrow keys, Enter to put it there.'));
     box.append(scroll, foot);
     return box;
   }
@@ -281,17 +286,22 @@
   }
   window.addEventListener('resize', () => document.querySelectorAll('.mock-stage.fit').forEach(fit));
   // Save of the new pin or box d of version v: kept (keep()) once the check of the frame it was put on ends, and then
-  // recheck(): the server's word on what that frame got (frameServed()), then a check of v now (frameCheck()), with
-  // the note as it is then: a Save clicked again while they run keeps nothing more. Not kept (refuse(why)) if a check
-  // says the server refuses v (v replaced while the form is open), or the server did not serve that frame v (its points
-  // may be of an error page), or if it was put on another sha256 of v (the plan list read again since); empty() if the
-  // note is empty by then. Bugs: the frame's check alone was read, which could read v before the frame got the 409 of
-  // v saved again; then a second read of v alone, which v restored to its sha256 passed too.
-  function saveNew(st, d, v, recheck, keep, refuse, empty) {
+  // served(): the server's word on what that frame got (frameServed()), then check(): a check of v now (frameCheck()),
+  // with the note as it is then: a Save clicked again while they run keeps nothing more. Not kept (refuse(why)) if the
+  // frame's check or served() fails (its points may be of the page the server gave in place of v), or check() alone
+  // fails (its {why, status}: a 409 is v replaced since it was put, any other a read that did not end, as a timeout),
+  // or if it was put on another sha256 of v (the plan list read again since); empty() if the note is empty by then.
+  // Bugs: the frame's check alone was read, which could read v before the frame got the 409 of v saved again; then a
+  // second read of v alone, which v restored to its sha256 passed too; then a v replaced after a good frame was said
+  // to be the page put in place of v; then a read that timed out was said to be v saved again.
+  function saveNew(st, d, v, served, check, keep, refuse, empty) {
     const what = d.kind === 'box' ? 'box' : 'pin';
-    d.seen.then((why) => why || (d.digest === v.digest ? recheck() : '')).then((why) => {
+    const now = () => check().then((x) => (x ? { now: x.why, again: x.status === 409 } : ''));
+    d.seen.then((why) => why || (d.digest === v.digest ? served().then((w) => w || now()) : '')).then((why) => {
       if (st.draft !== d) return;
-      if (why) refuse(`The ${what} is not saved: it was put on the page the server gave in place of ${v.name} (${why}). Cancel it and put it again.`);
+      if (why && why.again) refuse(`The ${what} is not saved: ${v.name} was saved again since you put it (${why.now}). Cancel it and put it again.`);
+      else if (why && why.now) refuse(`The ${what} is not saved: ${v.name} could not be read again to check it (${why.now}). Save it again when the server answers.`);
+      else if (why) refuse(`The ${what} is not saved: it was put on the page the server gave in place of ${v.name} (${why}). Cancel it and put it again.`);
       else if (d.digest !== v.digest) refuse(`The ${what} is not saved: ${v.name} was saved again since you put it. Cancel it and put it again.`);
       else if (!d.text.trim()) empty();
       else keep();
@@ -327,7 +337,7 @@
     const save = () => {
       if (!d.text.trim()) empty();
       else if (was) keep(d.text.trim(), doc.controls);
-      else saveNew(st, d, v, () => frameServed(d.frame, v).then((why) => why || frameCheck(api, v)),() => keep(d.text.trim(), doc.controls), refuse, empty);
+      else saveNew(st, d, v, () => frameServed(d.frame, v), () => frameCheck(api, v, true), () => keep(d.text.trim(), doc.controls), refuse, empty);
     };
     [t, a].forEach((f) => f.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
@@ -463,5 +473,5 @@
     });
     return box;
   }
-  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, stateOf, pinsOn, controlsOf, controlDiff, anchorOf, el };
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, stateOf, pinsOn, controlsOf, controlDiff, anchorOf, saveNew, el };
 })();

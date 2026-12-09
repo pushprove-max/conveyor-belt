@@ -303,11 +303,12 @@ class PlanRoutes(unittest.TestCase):
         self.assertIn(f'plan decide {ID} F2 decline - --round 1', calls(), 'decide_command')
         self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), DECLINE['reason'], 'decide_reason_on_stdin')
         dh.write(os.path.join(F, 'conveyor-calls'), '')
-        # Bug it catches: a Reopen of a recorded decline refused on its way, so the decline stays in the gate's exceptions.
-        reopen = {'repo': 'sample', 'finding': 'F2', 'how': 'open', 'round': 3}
+        # Bug it catches: a Reopen of a recorded decline refused on its way, so the decline stays in the gate's exceptions;
+        # or its decided dropped, so `plan decide` cannot refuse it over a newer decline of the same finding.
+        reopen = {'repo': 'sample', 'finding': 'F2', 'how': 'open', 'round': 3, 'decided': 2}
         r = dh.post(f'/api/plans/{ID}/decide', reopen, self.adm)
         self.assertEqual(r.status, 200, f'reopen_200: POST decide {reopen} answered {r!r}')
-        self.assertIn(f'plan decide {ID} F2 open --round 3', calls(), 'reopen_command')
+        self.assertIn(f'plan decide {ID} F2 open --round 3 --decided 2', calls(), f'reopen_command: POST decide {reopen} ran {calls()!r}')
         dh.write(os.path.join(F, 'conveyor-calls'), '')
         # A decision with no round, or one not a whole number above 0, is refused: `plan decide` would then record it
         # on whatever round is the latest, another finding of the same id.
