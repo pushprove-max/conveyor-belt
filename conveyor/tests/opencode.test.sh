@@ -180,7 +180,7 @@ EOF
 # a patch of the shapes it reads is refused or misread: a hunk's context line that starts with `***` or `@@` after its
 # space is refused as a marker, or a blank context line is dropped from the Edit; a hunk's context line
 # ` *** End Patch` ends the screened range, so a later file's edit gets no call (endctx); a file section after the
-# closing `*** End Patch` is ignored, not refused (after); a patch with no closing line is read (noend). One node run
+# closing `*** End Patch` is ignored, not refused (after); a patch whose last line is the context line ` *** End Patch` is read (noend). One node run
 # calls the function directly, as no guard state is needed.
 t_opencodepatchodd() {
   command -v node >/dev/null || fail "node is needed to call patchcalls()"
@@ -193,7 +193,7 @@ const cases = [["nohunk", ok + "*** Update File: .claude/rules/x.md\n-keep\n+dro
   ["stray", ok + "junk\n*** End Patch"],
   ["endctx", ok + " *** End Patch\n*** Update File: .claude/rules/x.md\n@@\n-keep\n+drop\n*** End Patch\n"],
   ["after", ok + "*** End Patch\n*** Update File: .claude/rules/x.md\n@@\n-keep\n+drop\n*** End Patch"],
-  ["noend", ok],
+  ["noend", ok + " *** End Patch"],
   ["good", ok + "*** Delete File: e.txt\n\n*** Update File: c.txt\n*** Move to: d.txt\n@@ top\n keep\n\n-old\n+new\n *** Add File: $1\n @@ x\n*** End of File\n*** Add File: f.txt\n+x\n*** End Patch"]]
 for (const [n, p] of cases) {
   try { console.log(n + " " + JSON.stringify(patchcalls(p, "/w"))) } catch (e) { console.log(n + " refused: " + e.message) }
@@ -211,7 +211,7 @@ for (const [n, p] of cases) {
   grep -qx 'after refused: conveyor: line 7 of this apply_patch call ("\*\*\* Update File: .claude/rules/x.md") comes after \*\*\* End Patch, so its files cannot be screened: refused' <<<"$out" \
     || fail "a patch with an update of .claude/rules/x.md after its closing *** End Patch was not refused by that line: $out"
   grep -qx 'noend refused: conveyor: this apply_patch call has no \*\*\* Begin Patch ... \*\*\* End Patch around it, so its files cannot be screened: refused' <<<"$out" \
-    || fail "a patch of a.txt with no *** End Patch line was not refused: $out"
+    || fail "a patch of a.txt whose last line is the context line \" *** End Patch\", with no closing line, was not refused: $out"
   grep -qxF 'good [["Edit",{"file_path":"/w/a.txt","old_string":"one","new_string":"two","replace_all":false}],["Write",{"file_path":"/w/e.txt","content":""}],["Edit",{"file_path":"/w/c.txt","old_string":"keep\n\nold\n*** Add File: $1\n@@ x","new_string":"keep\n\nnew\n*** Add File: $1\n@@ x","replace_all":false}],["Write",{"file_path":"/w/d.txt","content":"new"}],["Write",{"file_path":"/w/f.txt","content":"x"}]]' <<<"$out" \
     || fail "a patch of an update, a move, a delete and an add was refused or misread: $out"
 }
@@ -224,13 +224,13 @@ t_opencodeguardrules() {
   d=$T/$CASE; mkdir -p "$d/wt"
   printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"no edits to x\"}}"' > "$d/deny.sh"
   printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$d/crash.sh"; chmod +x "$d/deny.sh" "$d/crash.sh"
-  # Each command as cardsettings() writes the engine's: the folder in single quotes ($q), then the script.
-  jq -n --arg d "$d" --arg q "'" '{permissions: {deny: ["Read(**/secret.txt)"]}, hooks: {PreToolUse: [
+  # Each command as cardsettings() writes the engine's ($q quotes the folder); the Grep group is its own (occardhooks()).
+  pre=$(occardhooks "$d/main" "$(jq -n --arg d "$d" --arg q "'" '{hooks: {PreToolUse: [{matcher: "Grep", hooks: [{type: "command", command: "\($q)\($d)\($q)/crash.sh", onFailure: "block", timeout: 30}]}]}}')") \
+    || fail "cardsettings() did not write the Grep group: $pre"
+  jq -n --arg d "$d" --arg q "'" --argjson g "$pre" '{permissions: {deny: ["Read(**/secret.txt)"]}, hooks: {PreToolUse: ([
       {matcher: "Bash", hooks: [{type: "command", command: "\($q)\($d)\($q)/crash.sh", onFailure: "block"}]},
       {matcher: "Edit|Write", hooks: [{type: "command", command: "\($q)\($d)\($q)/deny.sh"}, {type: "command", command: "\($q)\($d)\($q)/crash.sh"}]},
-      {matcher: "Read", hooks: [{type: "command", command: "\($q)\($d)\($q)/crash.sh"}]},
-      {matcher: "Grep", hooks: [{type: "command", onFailure: "block", command: "bash \($disp | @sh) 30 \("\($q)\($d)\($q)/crash.sh" | @sh)"}]}]}}' \
-    --arg disp "$SRC/guard-dispatch.sh" > "$d/s.json"
+      {matcher: "Read", hooks: [{type: "command", command: "\($q)\($d)\($q)/crash.sh"}]}] + $g)}}' > "$d/s.json"
   g() { jq -cn --arg t "$1" --argjson i "$2" '{tool_name: $t, tool_input: $i}' | CLAUDE_PROJECT_DIR=$d/wt bash "$SRC/opencode/guard.sh" "${3:-$d/s.json}" 2>&1; echo "rc=$?"; }
   [ "$(g Edit '{"file_path":"x"}')" = $'no edits to x\nrc=2' ] || fail "a JSON deny was not a refusal with its reason: $(g Edit '{"file_path":"x"}')"
   grep -qz "the guard crash.sh exited 1 and the card's settings mark its failure as blocking: the call is refused.*rc=2" <<<"$(g Bash '{"command":"ls"}')" \
@@ -243,8 +243,9 @@ t_opencodeguardrules() {
   [ "$(g Read '{"file_path":"a.txt"}')" = rc=0 ] || fail "a hook not marked blocking that crashed refused the call: $(g Read '{"file_path":"a.txt"}')"
   [ "$(g Read "{\"file_path\":\"$d/wt/sub/secret.txt\"}")" = "conveyor: the card's settings deny Read(**/secret.txt): $d/wt/sub/secret.txt is not to be read or written in a card session"$'\nrc=2' ] \
     || fail "a read the settings deny was not refused: $(g Read "{\"file_path\":\"$d/wt/sub/secret.txt\"}")"
-  grep -qx rc=0 <<<"$(g Glob '{"pattern":"*"}')" || fail "a tool no hook matches was refused: $(g Glob '{"pattern":"*"}')"
-  grep -qz 'cannot be read, so no guard can run on this call: it is refused.*rc=2' <<<"$(g Glob '{"pattern":"*"}' "$d/nosuch.json")" || fail "with no settings file a call was allowed"
+  grep -qx rc=0 <<<"$(g Glob '{"pattern":"*"}')" || fail "Glob {pattern: *}, which no hook matches, was refused: $(g Glob '{"pattern":"*"}')"
+  grep -qz 'cannot be read, so no guard can run on this call: it is refused.*rc=2' <<<"$(g Glob '{"pattern":"*"}' "$d/nosuch.json")" \
+    || fail "with no settings file the call Glob {pattern: *} was allowed: $(g Glob '{"pattern":"*"}' "$d/nosuch.json")"
 }
 
 # Bugs: an OpenCode build starts with the guard plugin missing and runs unguarded; the card is blocked without saying

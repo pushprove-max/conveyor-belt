@@ -70,3 +70,5 @@ cxwarmbase() {
   [ "$(jq -c . "$CXW.out.cxbase" 2>&1)" = "$(jq -cn --arg f "$CXROLL" '{file: $f, total: {input_tokens: 9100, cached_input_tokens: 4000, output_tokens: 95}}')" ] \
     || fail "session1() did not save the build's running total (9100 in, 4000 cached, 95 out, of $CXROLL) for the resumed fix: $(cat "$CXW.out.cxbase" 2>&1)"
 }
+# cxhooks <the hooks.PreToolUse=<value> argument Codex was given>: its one TOML value, read as Codex parses it, as compact JSON.
+cxhooks() { python3 -I -c 'import sys, tomllib, json; print(json.dumps(tomllib.loads("h = " + sys.argv[1].split("=", 1)[1])["h"]))' "$1" | jq -c .; }
