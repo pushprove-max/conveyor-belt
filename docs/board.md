@@ -2256,8 +2256,10 @@ of the project that `?notesOf=` names, or of the first project that shows that v
 
 The top row of a card shows the project, its newest release tag (or "No release yet"), the number of changes since that
 tag, and one status. The status is the first of these that applies: Suite failed or Suite passed while the run makes
-the coverage map, Suite running, Drafting notes, Suite failed, Main moved since the suite, Notes card under way,
-Released, Notes missing, Suite not run, Ready to release.
+the coverage map or `release-prep` ends after its suite, Suite running (only while its tests run), Drafting notes (or Checking main when the version has
+notes, Setting up the suite while `release-prep` sets up the machine of its suite or uses a pass with no test run, or
+Release under way while `release` runs no tests), Suite failed, Main moved since the suite, Waits on its
+notes card, Released, Notes missing, Suite not run, Ready to release.
 
 Under the top row are three numbered steps. Each step has a mark: done, failed, in progress or to do.
 
@@ -2323,8 +2325,8 @@ in a frame. A click on **This machine** makes Conveyor add `--machine local` to 
 rule on this machine, the question has no machine part.
 
 While a run goes on a devbox or a box over ssh, step 2 shows a line with the machine, the box (the lease of a devbox,
-the address of an ssh box), the commit and when the lease began. Under it are the steps of that machine, each a chip:
-**Start** (with "reused" or its time), **Set up** (with "not needed" or its time), **Check out**, **Run**, **Make the
+the address of an ssh box), the commit and when the run started. Under it are the steps of that machine, each a chip:
+**Start** (with its time), **Set up** (with its time), **Check out**, **Run**, **Make the
 coverage map** (only when the run makes one), **Bring back results** and **Give back the box**. A finished step is green, the step now is blue. A run on this machine shows no
 such line and no chips.
 
@@ -2360,7 +2362,8 @@ To release from the panel:
    suite passed on <commit>", and the release uses that pass.
 
 **Release** is disabled until it can run. Its text says what it waits for. For a version that is released already, it
-says "v<version> is already released".
+says "v<version> is already released". After a run ends, it can still give back its box and remove its work folder.
+Until then, the run button and **Release** stay disabled, and **Release** says "the run of <version> still ends".
 
 `release-prep` scans the changes since the newest tag for known bug patterns ([Releases](releases.md#making-a-release)).
 When the scan found 1 or more warnings, a **Diff scan warnings** box shows above the version and **Release**. It says

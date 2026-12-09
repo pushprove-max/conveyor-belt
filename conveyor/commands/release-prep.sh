@@ -573,8 +573,12 @@ releaseprep() { # <version>
       || { echo "conveyor: release-prep: docs/releases/$v.md on ${sha:0:12} breaks the release notes style, so the suite is not run and no status is posted: $(head -n 10 <<<"$out" | paste -sd ';' -)" >&2; return 1; }
     echo "conveyor: release-prep: ${sha:0:12} holds docs/releases/$v.md: no draft is written"
   else
+    # The record's drafting, while the model writes the draft: the Board says "Drafting notes" from it, as only the checks
+    # above tell an empty notes file on main from notes (openSaid(), .claude/dashboard/panels/release.js).
+    relrec '.drafting = true'
     mkdir -p "${d%/*}" && rm -f "$d" "${d%.md}.sources.json" "${d%.md}.raw.md" && out=$(relnotes "$v" "$last" "$sha" "$d") \
-      || { rm -f "$d" "${d%.md}.sources.json"; echo "conveyor: release-prep: the notes draft could not be written: $out; nothing run" >&2; return 1; }
+      || { rm -f "$d" "${d%.md}.sources.json"; relrec 'del(.drafting)'; echo "conveyor: release-prep: the notes draft could not be written: $out; nothing run" >&2; return 1; }
+    relrec 'del(.drafting)'
     [ -z "$last" ] || out+=" The issues and commits each line comes from are in ${d%.md}.sources.json."; echo "conveyor: release-prep: the notes draft, $from, is $d.$out The release of $v writes it into its release commit as docs/releases/$v.md."
   fi
   relsuite release-prep "$sha"

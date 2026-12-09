@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The check run the snapshot shows (release.checkrun(), pylib/snapshot/release.py) when two snapshots ask for it at
-once: the progress command runs once; and the counts of a running release's record (release.running()). Run by conveyor/unit/unit.sh when a module named below changes, or from the
+once: the progress command runs once; the counts of a running release's record (release.running()); and the closing
+mark of an ended one whose run still holds the release lock (release.release()). Run by conveyor/unit/unit.sh when a module named below changes, or from the
 repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_checkrun.py."""
 # unit: conveyor/pylib/snapshot/release.py
 import fcntl
@@ -103,6 +104,25 @@ class ReleaseKeepsPrepCounts(unittest.TestCase):
         # A release running its own suite (no suiteResult: hoststart() deletes it) still counts from the worktree.
         own = read({k: v for k, v in r.items() if k != "suiteResult"})
         self.assertEqual((own["done"], own["failed"]), (2, 1), "a release's own suite is no longer counted from its worktree")
+
+
+class ReleaseClosing(unittest.TestCase):
+    def test_an_ended_run_that_still_holds_the_lock_is_closing(self):
+        """Bug caught: once relcov() took the coverage mark out, the record was ended while release-prep still held the
+        release lock to give back the box (hostfinish()); the snapshot read it as closed, and the Release panel enabled
+        Release, which release-run then refused. Such a record must read closing, and not once the lock is free."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        rd = os.path.join(d, "cards", "release")
+        os.makedirs(rd)
+        f = type("F", (), {"main": d, "cards": os.path.join(d, "cards"), "o": {"branch": "main"}, "get": lambda _, k: None})()
+        with open(os.path.join(rd, "run.json"), "w") as out:
+            json.dump({"kind": "release", "step": "release-prep", "version": "1.2.0", "state": "refused", "sha": "a" * 40,
+                       "ended": "2026-12-01T10:00:00Z"}, out)
+        with open(os.path.join(rd, "lock"), "a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX)
+            self.assertIs(release.release(f).get("closing"), True, "an ended run whose process still holds the release lock reads as closed")
+        self.assertNotIn("closing", release.release(f), "a run that let the lock go still reads as closing")
 
 
 if __name__ == "__main__":

@@ -527,6 +527,29 @@ class CheckRun(unittest.TestCase):
         secs = [-5, 0, 59.9, 60, 3599, 3600, 3660, 7322.5]
         self.assertEqual([release.took(s) for s in secs], ["0s", "0s", "59s", "1m", "59m", "1h 00m", "1h 01m", "2h 02m"])
 
+    def test_an_ended_run_with_its_pid_is_read_closing_from_its_process_never_from_the_lock(self):
+        """Bug caught (review E3): to read closing, release() took the release lock for a moment, so a release-run whose
+        `flock -n` (releasego(), commands/release-prep.sh) came then was refused, also when the run's process ended
+        between the snapshot's check of it and its probe. A record with its pid reads closing while that process runs
+        and not once it is gone, and the snapshot calls no flock at all."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        rd = os.path.join(tmp.name, "release")
+        os.makedirs(rd)
+        f = type("F", (), {"main": tmp.name, "cards": tmp.name})()
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+
+        def read(pid):
+            with open(os.path.join(rd, "run.json"), "w") as out:
+                json.dump({"kind": "release", "step": "release-prep", "version": "1.2.0", "state": "refused", "sha": "a" * 40,
+                           "ended": "2026-12-01T10:00:00Z", "pid": pid}, out)
+            with mock.patch.object(release.fcntl, "flock", side_effect=AssertionError("the snapshot took the release lock")):
+                return release.release(f)
+
+        self.assertIs(read(os.getpid()).get("closing"), True, "an ended run whose process still runs reads as closed")
+        self.assertNotIn("closing", read(gone.pid), "a run whose process is gone still reads as closing")
+
 # Two engine commits; the later one's card landed after a 120 s wait (waitSec) and a retried one closed after 60 s;
 # a line with no card, an empty retried file and a quote in a title are the odd data.
 DRIFTCARDS = [json.dumps(o, separators=(",", ":")) for o in (

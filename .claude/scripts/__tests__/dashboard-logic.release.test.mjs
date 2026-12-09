@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+// The Release panel's rules that use no page (panels/release.js, its mod.rules): what a run's state means, what
+// Release waits for, and the words of a run on a box. The panel file runs in a bare context with
+// parts/release-skip.js and a DASH_APP that only takes the panel, so no page is built. The suite question, a
+// behaviour of the page: dashboard-view.release-ask.test.mjs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const g = { DASH_APP: { panel: (mod) => { if (!g.mod) g.mod = mod; }, use: () => ({ diffPanel: () => ({}) }) } };
+g.window = g;
+vm.createContext(g);
+for (const f of ['parts/release-skip.js', 'panels/release.js']) vm.runInContext(readFileSync(new URL(`../../dashboard/${f}`, import.meta.url), 'utf8'), g);
+const { stateOf, waitsOf, stepMore, machineSaid } = g.mod.rules;
+const HEAD = 'b'.repeat(40), T = '2026-12-01T10:00:00Z';
+const M = { tag: 'v1.2.0', next: '1.3.0', head: HEAD, written: ['1.3.0'], drafts: [] };
+const GREEN = { kind: 'full test', ended: T, state: 'passed', sha: HEAD };
+const rel = (o) => ({ kind: 'release', step: 'release-prep', version: '1.3.0', since: T, ended: null, state: 'running', sha: null, machine: null, ...o });
+const said = (run, m = M) => { const s = stateOf(true, run, '1.3.0', m, null); return { chip: s.chip[0], suite: s.suite, doing: s.doing && s.doing.said }; };
+
+// Bug it catches (L255, L638): once relcov() took the coverage mark out, the ended record read as closed while
+// release-prep still held the release lock to give back the box; a green full test on the head then enabled Release,
+// which release-run refused. The snapshot's closing (release() in conveyor/pylib/snapshot/release.py) makes it wait.
+test('waitsOf: Release waits while the ended run still holds the release lock, even with a green full test', () => {
+  const run = rel({ ended: T, state: 'refused', sha: HEAD, closing: true });
+  const s = stateOf(true, run, '1.3.0', M, GREEN);
+  assert.equal(s.going, false);
+  assert.equal(waitsOf('1.3.0', M, s, run, true, GREEN), 'the run of 1.3.0 still ends');
+  const free = rel({ ended: T, state: 'refused', sha: HEAD });
+  assert.equal(waitsOf('1.3.0', M, stateOf(true, free, '1.3.0', M, GREEN), free, true, GREEN), '', 'Release waits once the lock is free');
+});
+
+// Bug it catches (L234): an open release before its suite (fetch and checks, or a suite it kept from release-prep)
+// said "Suite running", and a release-prep of a version with notes said that it drafts them.
+test('stateOf: an open run that runs no suite yet says what it does, not "Suite running" or a draft it does not write', () => {
+  assert.deepEqual(said(rel({ step: 'release' })), { chip: 'Release under way', suite: false, doing: 'checks main and makes the release' });
+  assert.deepEqual(said(rel({ step: 'release', sha: HEAD, machine: { kind: 'local' }, suiteResult: 'passed' })),
+    { chip: 'Release under way', suite: false, doing: 'checks main and makes the release' });
+  assert.deepEqual(said(rel({})), { chip: 'Checking main', suite: false, doing: 'checks main before the suite' });
+  assert.deepEqual(said(rel({}), { ...M, written: [] }), { chip: 'Drafting notes', suite: false, doing: 'drafts the notes' });
+  assert.deepEqual(said(rel({ step: 'release', sha: HEAD })), { chip: 'Release under way', suite: false, doing: 'checks main and makes the release' });
+});
+
+// Bug it catches (R53): a run that waits on its notes card said "Notes card under way", though the record cannot say
+// that the card moves: a blocked card is still open there.
+test('stateOf: a run that waits on its notes card says it waits, not that the card is under way', () => {
+  const run = rel({ ended: T, state: 'waiting', notes: { card: 'c1-1' } });
+  assert.equal(stateOf(false, run, '1.3.0', { ...M, written: [] }, null).chip[0], 'Waits on its notes card');
+});
+
+// Bug it catches (R51): a devbox Start or a Set up of 0 whole seconds said "reused" or "not needed", which the record
+// cannot tell (it keeps whole seconds and no reuse mark).
+test('stepMore: a done step of 0 s shows its time, not reused or not needed', () => {
+  const dur = (t) => `${t} s`;
+  assert.equal(stepMore({ kind: 'devbox' }, 'done', 0, dur), '0 s');
+  assert.equal(stepMore({ kind: 'ssh' }, 'done', 0, dur), '0 s');
+});
+
+// Bug it catches (R52): the devbox line said "leased <time>", but the time is the run's start, not the lease's.
+test('machineSaid: the time on a devbox line is the run\'s start, said as started', () => {
+  const at = machineSaid(rel({ sha: HEAD, machine: { kind: 'devbox', name: 'Namespace Devbox S', lease: 'l-1', step: 'run' } }), false).at;
+  assert.equal(`${at.word} ${at.time}`, `started ${T}`);
+});

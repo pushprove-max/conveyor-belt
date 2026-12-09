@@ -14,6 +14,7 @@ import tempfile
 import time
 
 from ..views import enc
+from . import procs
 from .facts import PackError, readjson, readtext, writeatomic
 from .jqv import fromdate_or, isnum, jmin, jround, loads, sort_by, todate
 from .livefiles import redtitle
@@ -47,6 +48,24 @@ def freelock(path, shared=False):
         return False
     except OSError:
         return False
+
+
+def heldlock(path):
+    """Whether another process holds the lock at path; False when it is free or cannot be opened (freelock() reads
+    that as held)."""
+    try:
+        with open(path, "a") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+
+
+def runs(pid):
+    """Whether the process pid (a record's number) runs and is no zombie."""
+    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and procs.state(pid) not in (None, "Z")
 
 
 def _files(d):
@@ -114,6 +133,7 @@ def release(f):
     r = readjson(os.path.join(rd, "run.json"))
     if not isinstance(r, dict) or r.get("kind") != "release":
         return None
+    pid = r.get("pid")
     r = {k: v for k, v in r.items() if k != "pid"}
     if r.get("ended") is None:
         if freelock(os.path.join(rd, "lock")):
@@ -127,6 +147,14 @@ def release(f):
             r = running(f, r, rd)
     elif (r.get("coverage") is None and r.get("endState") is not None) or (r.get("coverage") == "running" and freelock(os.path.join(rd, "lock"))):
         r = {**{k: v for k, v in r.items() if k not in ("coverage", "endState")}, "state": r.get("endState") or r.get("state")}
+    # closing: the end is written and no map is under way, but the run's process (its pid, relstart(): the process that
+    # took the release lock and holds it until it ends, releasego() or rellock() in commands/release-prep.sh) still runs:
+    # it gives back its box and removes its worktree (hostfinish(), relsuite()), and release-run refuses a new run until
+    # it ends. The Release panel holds its buttons meanwhile. Of a record with its pid the lock is never probed: a probe
+    # takes a free lock for a moment, and a release-run that tries it then is refused. Only a record with no pid (one
+    # that relstart() did not write) is probed.
+    if r.get("ended") is not None and r.get("coverage") is None and (runs(pid) if pid is not None else heldlock(os.path.join(rd, "lock"))):
+        r = {**r, "closing": True}
     return r
 
 

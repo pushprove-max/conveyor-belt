@@ -29,7 +29,7 @@
 // (the rule's machine is preset); the question of the mode presets the control record's suiteMode the same way (Draft
 // notes asks it too, as its run goes on to the suite); step 2 shows only the
 // mode the run's record holds, so none until a suite starts. While a run goes on such a box, step 2 says the machine, the box, the commit and the
-// lease, shows the machine's steps as chips and says what Stop does there; a run that did not start (state "not
+// run's start, shows the machine's steps as chips and says what Stop does there; a run that did not start (state "not
 // started") on a box shows its failed step with the reason, one fix line, Run on this machine instead and Run suite again
 // (one that did not start on this machine lists the reason, with the fix line and Run suite again); a run
 // here shows no machine line or steps; step 2 shows the mode of the run under way and of the last run. Stop (`release-run stop <version>`, the version of the run it stops, a second click too) shows while a run is
@@ -46,8 +46,9 @@
   const typed = new Map();  // repo -> the version typed, kept through a redraw
   const said = new Map();   // repo -> what the build machine answered to the last press
   const opened = new Set(); // repos whose changes list is open, kept through a redraw
-  const asking = new Map(); // repo -> {v, args, what}: a press that waits for the suite's mode, kept through a redraw
-  const choice = new Map(); // repo -> 'local': This machine chosen in the question over the rule's, kept through a redraw
+  // repo -> {v, args, what, local}: a press that waits for the suite's mode, kept through a redraw; local: This machine
+  // chosen in that question over the rule's, so a new question (a new entry) starts on the rule's machine.
+  const asking = new Map();
   const drawnFrom = new Map(); // repo -> [record, suites] drawn last: the version field, kept through a refresh, draws them
   const short = (sha) => (typeof sha === 'string' ? sha.slice(0, 12) : '');
   const list = (x) => (Array.isArray(x) ? x : []);
@@ -84,16 +85,16 @@
     return null;
   }
 
-  // The machine question: This machine, or the rule's machine (preset), each with its line. A press sets the choice
-  // and draws the question again; `last` is when the last run on the rule's machine ended, else null.
-  function machineAsk(h, ctx, repo, rule, last) {
+  // The machine question: This machine, or the rule's machine (preset), each with its line. A press sets the choice in
+  // the question a (its local) and draws the question again; `last` is when the last run on the rule's machine ended, else null.
+  function machineAsk(h, ctx, a, rule, last) {
     const box = h('div', 'release-machine');
     box.dataset.figure = 'machine-ask';
     box.setAttribute('role', 'group');
     const q = h('p', 'row-meta', 'On which machine?');
     box.setAttribute('aria-label', q.textContent);
     box.append(q);
-    const here = choice.get(repo) === 'local';
+    const here = a.local === true;
     [['local', 'This machine', ['The belt is slower meanwhile.']],
       ['rule', rule.name, ['the rule\'s choice', ...(last ? [' · last run ', ctx.since(last, ' ago')] : [])]]].forEach(([key, name, line]) => {
       const b = h('button', 'btn release-mode-pick');
@@ -101,7 +102,7 @@
       b.setAttribute('aria-pressed', String((key === 'local') === here));
       const l = h('span', 'board-from'); l.append(...line);
       b.append(h('span', 'release-mode-name', name), l);
-      b.addEventListener('click', () => { if (key === 'local') choice.set(repo, 'local'); else choice.delete(repo); ctx.redraw(); });
+      b.addEventListener('click', () => { a.local = key === 'local'; ctx.redraw(); });
       box.append(b);
     });
     return box;
@@ -117,25 +118,25 @@
     box.setAttribute('role', 'group');
     const q = h('p', 'row-meta', 'Run the test files one by one or in parallel?');
     box.setAttribute('aria-label', q.textContent);
-    if (rule) box.append(machineAsk(h, ctx, repo, rule, last));
+    if (rule) box.append(machineAsk(h, ctx, a, rule, last));
     box.append(q);
     // The machine chosen: the rule's box unless This machine was chosen over it.
-    const on = rule && choice.get(repo) !== 'local' ? rule.name : null;
+    const on = rule && a.local !== true ? rule.name : null;
     MODES.forEach((o) => {
       const b = h('button', 'btn release-mode-pick');
       b.type = 'button'; b.dataset.act = `mode-${o.mode}`;
       b.setAttribute('aria-pressed', String(o.mode === preset));
       b.append(h('span', 'release-mode-name', o.label), h('span', 'board-from', o.mode === preset ? `${o.line(on)} The rule's choice.` : o.line(on)));
       b.addEventListener('click', () => {
-        const local = rule && choice.get(repo) === 'local';
-        asking.delete(repo); choice.delete(repo);
+        const local = rule && a.local === true;
+        asking.delete(repo);
         send(ctx, repo, [...a.args, `--${o.mode}`, ...(local ? ['--machine', 'local'] : [])], a.what);
       });
       box.append(b);
     });
     const no = h('button', 'btn btn-quiet', 'Cancel');
     no.type = 'button'; no.dataset.act = 'mode-cancel';
-    no.addEventListener('click', () => { asking.delete(repo); choice.delete(repo); ctx.redraw(); });
+    no.addEventListener('click', () => { asking.delete(repo); ctx.redraw(); });
     box.append(no);
     return box;
   }
@@ -147,6 +148,13 @@
   // map: the coverage map's command there after the suite (hostmap(), lib/suitehost.sh), shown only once it begins.
   const MSTEPS = [['start', 'Start'], ['setup', 'Set up'], ['checkout', 'Check out'], ['run', 'Run'], ['map', 'Make the coverage map'], ['results', 'Bring back results'], ['done', 'Give back the box']];
   const MAT = { start: 0, setup: 1, checkout: 2, run: 3, map: 4, results: 6, done: 7 };
+  // What a machine step's chip says after its name (m: the record's machine; t: its seconds; dur: ctx.dur): the failed
+  // step's reason, a done step's time, else nothing. The time is in whole seconds (lib/suitehost.sh hoststep()), so 0 s
+  // says nothing of a box reused or a setup not needed: it shows as a time too.
+  function stepMore(m, state, t, dur) {
+    if (state === 'failed') return typeof m.reason === 'string' ? m.reason.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()) : '';
+    return state === 'done' && num(t) ? dur(t) : '';
+  }
   function machineSteps(h, ctx, m, failed) {
     const at = Object.hasOwn(MAT, m.step) ? MAT[m.step] : 0, secs = m.secs && typeof m.secs === 'object' ? m.secs : {};
     const ul = h('ul', 'release-machine-steps');
@@ -154,10 +162,7 @@
     MSTEPS.forEach(([key, label], i) => {
       if (key === 'map' && m.step !== 'map' && !num(secs.map)) return;
       const state = failed && i === at ? 'failed' : i < at ? 'done' : i === at ? 'now' : 'todo';
-      const t = secs[i === 6 ? 'results' : key];
-      let more = '';
-      if (state === 'failed') more = typeof m.reason === 'string' ? m.reason.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()) : '';
-      else if (state === 'done' && num(t)) more = key === 'start' && m.kind === 'devbox' && t === 0 ? 'reused' : key === 'setup' && t === 0 ? 'not needed' : ctx.dur(t);
+      const more = stepMore(m, state, secs[i === 6 ? 'results' : key], ctx.dur);
       const li = h('li', null);
       li.dataset.step = key; li.dataset.state = state;
       li.append(ctx.chip(more ? `${label} · ${more}` : label, { done: 'ok', now: 'info', failed: 'bad', todo: 'quiet' }[state]));
@@ -166,18 +171,26 @@
     return ul;
   }
 
-  // "On <machine> (<box>) · commit <sha7> · leased <time>" and the machine's steps, for a run on a box (not this
-  // machine); null for a run here or a record with no machine.
-  function machineLines(h, ctx, run, failed) {
+  // The machine line of a run on a box (not this machine): "On <machine> (<box>) · commit <sha7>", and at: the word and
+  // time after it, the run's start (its record's since; the record keeps no lease time), none for a run that failed;
+  // null for a run here or a record with no machine.
+  function machineSaid(run, failed) {
     const m = run.machine && typeof run.machine === 'object' && run.machine.kind !== 'local' ? run.machine : null;
-    if (!m) return [];
+    if (!m) return null;
     const box = m.kind === 'devbox' ? m.lease : m.target;
     // The commit is recorded once the machine has started (release-prep), so a run still starting, or one whose start failed, has none.
     const sha = short(run.sha).slice(0, 7);
-    const p = h('p', 'row-meta', `On ${m.name || m.kind}${box ? ` (${box})` : ''}${sha ? ` · commit ${sha}` : ''}`);
+    return { m, line: `On ${m.name || m.kind}${box ? ` (${box})` : ''}${sha ? ` · commit ${sha}` : ''}`,
+      at: typeof run.since === 'string' && !failed ? { word: 'started', time: run.since } : null };
+  }
+  // The machine line (machineSaid()) and the machine's steps; none for a run here or a record with no machine.
+  function machineLines(h, ctx, run, failed) {
+    const ms = machineSaid(run, failed);
+    if (!ms) return [];
+    const p = h('p', 'row-meta', ms.line);
     p.dataset.figure = 'machine';
-    if (typeof run.since === 'string' && !failed) p.append(` · ${m.kind === 'devbox' ? 'leased' : 'started'} `, ctx.since(run.since, ' ago'));
-    return [p, machineSteps(h, ctx, m, failed)];
+    if (ms.at) p.append(` · ${ms.at.word} `, ctx.since(ms.at.time, ' ago'));
+    return [p, machineSteps(h, ctx, ms.m, failed)];
   }
 
   function send(ctx, repo, args, what) {
@@ -232,16 +245,35 @@
     }
     return step(h, 'Full suite', 'done', line, from, reasonsList(h, why));
   }
+  // Whether version ver has the notes the release writes: its draft in the state folder (m.drafts), else
+  // docs/releases/<ver>.md on main (m.written; with no such list, m.notes says it of the next version only).
+  const hasNotes = (m, ver) => (Array.isArray(m.drafts) && m.drafts.includes(ver))
+    || (Array.isArray(m.written) ? m.written.includes(ver) : ver === m.next && m.notes === true);
+  // What an open run does while its tests do not run and it makes no map (stateOf()'s doing): its line's words and its
+  // chip. release-prep checks main (the diff scan, the notes kept: releaseprep() in release-prep.sh) and drafts the
+  // notes of a version with none, or while its record says drafting (an empty notes file on main, which the snapshot
+  // lists as notes, is drafted over too); then, once the record names the commit, it sets up the suite's machine and
+  // checkout (relsuite()), which a pass reused whole ends with no test run; once its suite ended (the record's
+  // suiteResult), it posts the result and ends. release fetches and checks main, and makes the release with the suite it
+  // kept or once its own suite ends.
+  function openSaid(run, m, named) {
+    if (run.step !== 'release-prep') return { said: 'checks main and makes the release', chip: 'Release under way' };
+    if (run.suiteResult === 'passed' || run.suiteResult === 'failed') return { said: `ends its run: the suite ${run.suiteResult}`, chip: run.suiteResult === 'failed' ? 'Suite failed' : 'Suite passed' };
+    if (named) return { said: 'sets up the suite', chip: 'Setting up the suite' };
+    return run.drafting === true || !hasNotes(m, String(run.version)) ? { said: 'drafts the notes', chip: 'Drafting notes' }
+      : { said: 'checks main before the suite', chip: 'Checking main' };
+  }
   // The chip of a release's state (st: the flags stateOf() reads, passed before main moved): its text and its tone.
-  function chipOf(st, run, cur, notes, green) {
-    const { going, mapping, mapFailed, suite, passed, failed, notStarted, moved, released, waiting } = st;
+  function chipOf(st, cur, notes, green) {
+    const { going, mapping, mapFailed, suite, doing, passed, failed, notStarted, moved, released, waiting } = st;
     if (mapping) return mapFailed ?['Suite failed', 'bad'] : ['Suite passed', 'info'];
     if (suite) return ['Suite running', 'info'];
-    if (going) return ['Drafting notes', 'info'];
+    if (going) return [doing.chip, 'info'];
     if (failed) return ['Suite failed', 'bad'];
     if (notStarted) return ['Suite not started', 'bad'];
     if (moved) return ['Main moved since the suite', 'warn'];
-    if (waiting) return ['Notes card under way', 'info'];
+    // The record says only that the run waits on the card: a blocked card is still open there (relfixes()).
+    if (waiting) return ['Waits on its notes card', 'info'];
     // A release just made: its own commits (the version in plugin.json) are on main past the tag, and the next
     // version's notes are not written yet.
     if (released && !notes) return ['Released', 'ok'];
@@ -252,34 +284,8 @@
     return ['Ready to release', 'ok'];
   }
 
-  // The state of one project's release of version v (cur: its last release run, when of v; green: a full test run that
-  // passed on main's head, which release-prep reuses with no test, else null).
-  function stateOf(notes, run, v, m, green) {
-    const cur = run && run.version === v ? run : null;
-    // going: a run is open (Stop shows, no other run starts). An open release-prep runs the suite once it names its commit
-    // or its machine (relsuite() in release-prep.sh): before that, it only drafts the notes. An open release (its fetch and
-    // checks, then the suite when none passed) counts as the suite's run. A run whose end is written while it still
-    // makes the coverage map (coverage: "running", relcov() in lib/relcov.sh) is open too.
-    const going = !!(run && (run.ended === null || run.coverage === 'running'));
-    // mapping: the open run's suite ended (its state passed or failed) and its coverage map is under way: the panel
-    // shows the suite's result, not a suite that runs. The result is the record's suiteResult (relsuite() in
-    // release-prep.sh), as the run's state is refused once its map ends when its status could not be posted; a record
-    // without it, its state.
-    const said = run && (run.suiteResult === 'passed' || run.suiteResult === 'failed') ? run.suiteResult : run && run.state;
-    const mapping = going && run.coverage === 'running' && (said === 'passed' || said === 'failed');
-    const mapFailed = mapping && said === 'failed';
-    const suite = going && !mapping && !(run.step === 'release-prep' && !(typeof run.sha === 'string' && run.sha)
-      && !(run.machine && typeof run.machine === 'object'));
-    // A release made with no suite run (`release-run skip`, its record's skipped) ran no suite, and a full test run that
-    // is green later is not its suite: step 2 says Not run.
-    const skipped = !!(cur && cur.ended !== null && cur.skipped && typeof cur.skipped === 'object');
-    const passed = !!(cur && cur.ended !== null && typeof cur.sha === 'string' && cur.sha && !skipped
-      && (cur.state === 'passed' || cur.state === 'released' || (cur.state === 'refused' && cur.step === 'release' && !cur.failed)));
-    const failed = failedOf(cur, green, m.head);
-    // The suite's machine failed its start, setup or checkout: no test ran (lib/suitehost.sh).
-    const notStarted = !!(cur && cur.ended !== null && cur.state === 'not started');
-    const moved = passed && cur.state !== 'released' && (cur.moved === true || cur.sha !== m.head);
-    const released = !!(run && run.ended !== null && run.state === 'released' && m.tag === `v${run.version}`);
+  // The wait on a notes card of the last run (run) and of the run of the typed version (cur), for stateOf().
+  function notesWaitOf(notes, run, cur) {
     // A run an older engine left waiting on a card that adds its notes draft to main (state waiting, notes.card):
     // release-prep starts no such card now, and nothing starts that run again; Stop ends its wait. Its card id, else ''.
     // A card closed before it landed (its fixes entry closed) is notesClosed, its id, else ''.
@@ -294,13 +300,79 @@
     // (relother(), lib/fulltest.sh), so Stop shows for that version too. stopOf: the waiting run's version, else ''.
     const stopOf = run && run.ended !== null && run.state === 'waiting' && run.notes && typeof run.notes.card === 'string'
       && run.restarted == null ? String(run.version) : '';
+    return { waiting, notesClosed, stopOf };
+  }
+
+  // The state of one project's release of version v (cur: its last release run, when of v; green: a full test run that
+  // passed on main's head, which release-prep reuses with no test, else null).
+  function stateOf(notes, run, v, m, green) {
+    const cur = run && run.version === v ? run : null;
+    // going: a run is open (Stop shows, no other run starts). A run whose end is written while it still makes the
+    // coverage map (coverage: "running", relcov() in lib/relcov.sh) is open too.
+    const going = !!(run && (run.ended === null || run.coverage === 'running'));
+    // closing: the run's end is written and its map made, but its process still holds the release lock as it gives back
+    // the box and removes its worktree (hostfinish(), relsuite() in release-prep.sh; the snapshot's closing): release-run
+    // refuses a new run until it lets the lock go, and `release-run stop` stops nothing.
+    const closing = !going && !!(run && run.ended !== null && run.closing === true);
+    // mapping: the open run's suite ended (its state passed or failed) and its coverage map is under way: the panel
+    // shows the suite's result, not a suite that runs. The result is the record's suiteResult (relsuite() in
+    // release-prep.sh), as the run's state is refused once its map ends when its status could not be posted; a record
+    // without it, its state.
+    const said = run && (run.suiteResult === 'passed' || run.suiteResult === 'failed') ? run.suiteResult : run && run.state;
+    const mapping = going && run.coverage === 'running' && (said === 'passed' || said === 'failed');
+    const mapFailed = mapping && said === 'failed';
+    // suite: the open run's tests run from its record's suiteStarted to its suiteResult (relsuite() in release-prep.sh
+    // writes the one as they start and the other as they end, and takes out a suiteResult kept from before; relstart()
+    // writes a record with no suiteStarted). A record that names its commit or machine
+    // with none sets up the suite, reuses a pass with no test run (a full test run's, suitereuse() 3; release-prep's
+    // status, release()), or keeps an earlier run's suite (relstart()); before that, it checks main or drafts the notes
+    // (doing: openSaid()).
+    const named = !!(run && ((typeof run.sha === 'string' && run.sha) || (run.machine && typeof run.machine === 'object')));
+    const ran = run && (run.suiteResult === 'passed' || run.suiteResult === 'failed');
+    const suite = going && !mapping && !ran && typeof run.suiteStarted === 'string' && run.suiteStarted !== '';
+    const doing = going && !mapping && !suite ? openSaid(run, m, named) : null;
+    // A release made with no suite run (`release-run skip`, its record's skipped) ran no suite, and a full test run that
+    // is green later is not its suite: step 2 says Not run.
+    const skipped = !!(cur && cur.ended !== null && cur.skipped && typeof cur.skipped === 'object');
+    const passed = !!(cur && cur.ended !== null && typeof cur.sha === 'string' && cur.sha && !skipped
+      && (cur.state === 'passed' || cur.state === 'released' || (cur.state === 'refused' && cur.step === 'release' && !cur.failed)));
+    const failed = failedOf(cur, green, m.head);
+    // The suite's machine failed its start, setup or checkout: no test ran (lib/suitehost.sh).
+    const notStarted = !!(cur && cur.ended !== null && cur.state === 'not started');
+    const moved = passed && cur.state !== 'released' && (cur.moved === true || cur.sha !== m.head);
+    const released = !!(run && run.ended !== null && run.state === 'released' && m.tag === `v${run.version}`);
+    const { waiting, notesClosed, stopOf } = notesWaitOf(notes, run, cur);
     const stoppable = !!stopOf;
-    const chip = chipOf({ going, mapping, mapFailed, suite, passed, failed, notStarted, moved, released, waiting }, run, cur, notes, green);
+    const chip = chipOf({ going, mapping, mapFailed, suite, doing, passed, failed, notStarted, moved, released, waiting }, cur, notes, green);
     // Release reuses a passed release-prep of v on main's head, main not moved since (release-run); else it runs the
     // suite first. It reads the state the run's end holds (endState while the map runs, relend() in release-prep.sh), as
     // release-run does (relstart()): a passed suite whose status post failed ends refused, and Release runs it again.
     const reuse = passed && !moved && cur.step === 'release-prep' && (cur.endState ?? cur.state) === 'passed';
-    return { cur, going, mapping, mapFailed, suite, passed: passed && !moved, failed, notStarted, moved, released, reuse, skipped, waiting, stoppable, stopOf, notesClosed, chip };
+    return { cur, going, closing, mapping, mapFailed, suite, doing, passed: passed && !moved, failed, notStarted, moved, released, reuse, skipped, waiting, stoppable, stopOf, notesClosed, chip };
+  }
+
+  // What Release <v> waits for (s: stateOf()'s state; run: the last release run; notes: whether v has notes; green: a
+  // full test run that passed on main's head), the first that applies; '' when it can run.
+  function waitsOf(v, m, s, run, notes, green) {
+    return !VERSION.test(v) ? 'needs a version such as 1.2.0'
+      : releasedAlready(m, s, v) ? `v${v} is already released`
+        : !notes ? `needs the release notes draft ${v}.md in the state folder`
+          : s.mapping ? `the run of ${run.version} makes the coverage map`
+          : s.going && !s.suite ? `${run.step} of ${run.version} ${s.doing.said}`
+          : s.going ? `the suite is running${filesDone(run)}`
+          : s.closing ? `the run of ${run.version} still ends`
+            : s.failed ? `the suite failed: ${failures(s.cur)}`
+              : !s.passed && !green ? `needs the whole suite to succeed on main's head (${short(m.head)})` : '';
+  }
+  // The files done of all of a run under way, as " (N of M files)", else ''.
+  function filesDone(run) {
+    const prog = run.files && typeof run.files === 'object' ? run.files : {};
+    return num(prog.done) && num(prog.of) && prog.of > 0 ? ` (${prog.done} of ${prog.of} files)` : '';
+  }
+  // A failed run's failures, "N failure(s)": its failed count, else its failed cases.
+  function failures(c) {
+    const bad = num(c.failed) ? c.failed : list(c.cases).length;
+    return `${bad} ${bad === 1 ? 'failure' : 'failures'}`;
   }
 
   // One numbered step: its mark (done, failed, in progress or to do), its name and its one line, then what else.
@@ -502,9 +574,9 @@
     const v = (typed.has(rec.repo) ? typed.get(rec.repo) : String(m.next || '')).trim();
     // The notes release writes into its release commit, of the version in the field, the one typed too: the draft saved
     // in the state folder (drafts: each version with one), else a docs/releases/<version>.md already on main (written:
-    // each version with one), which release keeps as it is.
+    // each version with one), which release keeps as it is (hasNotes()).
     const drafted = Array.isArray(m.drafts) && m.drafts.includes(v);
-    const notes = drafted || (Array.isArray(m.written) ? m.written.includes(v) : v === m.next && m.notes === true);
+    const notes = hasNotes(m, v);
     const s = stateOf(notes, run, v, m, green);
     // The head row: the project, its newest tag, the changes since it, the status.
     const head = h('div', 'row-main');
@@ -525,7 +597,7 @@
     const why = [[], [], []];
     if (run && run.ended !== null && run.version === v) list(run.reasons).forEach((r) => why[stepOf(String(r), run)].push(r));
     // 1. The notes.
-    const notesFailed = why[0].length > 0 && run && run.version === v && run.state === 'refused';
+    const notesFailed = why[0].length > 0 && run.state === 'refused';  // why holds reasons only of an ended run of v
     // Stop: the run waits on the card and has no process; the stop ends the wait, so nothing starts when the card lands.
     const waitStop = () => {
       if (!s.stoppable) return null;
@@ -565,7 +637,7 @@
     let s2;
     if (s.going) {
       const line = h('span', null, s.mapping ? `${s.mapFailed ? 'Failed' : 'Passed'} on ${short(run.sha)} · makes the coverage map · `
-        : s.suite ? `Running on ${short(run.sha) || 'main\'s head'} · ` : `release-prep of ${run.version} drafts the notes · `);
+        : s.suite ? `Running on ${short(run.sha) || 'main\'s head'} · ` : `${run.step} of ${run.version} ${s.doing.said} · `);
       if (typeof run.since === 'string') line.append(ctx.since(run.since, ' so far'));
       const stop = h('button', 'btn', 'Stop');
       stop.type = 'button'; stop.dataset.act = 'release-stop';
@@ -577,7 +649,7 @@
       if (run.version !== v) {
         const other = h('p', 'row-meta', s.mapping ? `The run of release ${run.version} makes the coverage map. Stop stops it.`
           : s.suite ? `The suite of release ${run.version} runs. Stop stops it.`
-          : `release-prep of ${run.version} drafts the notes. Stop stops it.`);
+          : `${run.step} of ${run.version} ${s.doing.said}. Stop stops it.`);
         other.dataset.figure = 'stop-other';
         stopBox.append(other);
       }
@@ -638,7 +710,7 @@
     }
     // 3. The tag and the GitHub release.
     const relDone = s.released || (s.cur && s.cur.state === 'released');
-    const relFailed = !relDone && run && run.ended !== null && run.step === 'release' && run.version === v && why[2].length > 0;
+    const relFailed = !relDone && why[2].length > 0 && run.step === 'release';  // why holds reasons only of an ended run of v
     const s3 = step(h, 'Release', relDone ? 'done' : relFailed ? 'failed' : 'todo',
       relDone ? `${m.tag || `v${run.version}`} is tagged and on GitHub` : `The tag v${v} and the GitHub release`, reasonsList(h, why[2]));
     // What Release does with the suite: uses the green suite run, or runs it first (about as long as the last run took).
@@ -684,18 +756,8 @@
       : [s.passed || s.notStarted ? 'Run suite again' : 'Run the full test suite', 'Click again to run the suite', 'Run the whole suite on main\'s head. It releases nothing.', 'The suite is running.'];
     const btn = h('button', 'btn', label);
     btn.type = 'button'; btn.dataset.act = 'release-prep'; btn.title = title;
-    btn.disabled = s.going || !VERSION.test(v);
-    // What Release waits for, the first that applies; none: it can run.
-    const prog = run && run.files && typeof run.files === 'object' ? run.files : {};
-    const bad = s.failed ? (num(s.cur.failed) ? s.cur.failed : list(s.cur.cases).length) : 0;
-    const waits = !VERSION.test(v) ? 'needs a version such as 1.2.0'
-      : releasedAlready(m, s, v) ? `v${v} is already released`
-        : !notes ? `needs the release notes draft ${v}.md in the state folder`
-          : s.mapping ? `the run of ${run.version} makes the coverage map`
-          : s.going && !s.suite ? `release-prep of ${run.version} drafts the notes`
-          : s.going ? `the suite is running${num(prog.done) && num(prog.of) && prog.of > 0 ? ` (${prog.done} of ${prog.of} files)` : ''}`
-            : s.failed ? `the suite failed: ${bad} ${bad === 1 ? 'failure' : 'failures'}`
-              : !s.passed && !green ? `needs the whole suite to succeed on main's head (${short(m.head)})` : '';
+    btn.disabled = s.going || s.closing || !VERSION.test(v);
+    const waits = waitsOf(v, m, s, run, notes, green);
     const rel = h('button', 'btn', waits ? `Release ${v}: ${waits}` : `Release ${v}`);
     rel.type = 'button'; rel.dataset.act = 'release'; rel.disabled = !!waits;
     rel.title = waits ? `Release ${v} waits: ${waits}.` : `${suiteSaid}, then make the tag v${v} and the GitHub release.`;
@@ -774,7 +836,9 @@
   const mod = {
     id: 'release',
     title: 'Release',
-    help: [['.panel-head', 'afterend', 'A release needs release notes and a full test suite run with no failures on the newest commit of main. Release without tests needs only the notes.']],  // app.js, panel()
+    help: [['.panel-head', 'afterend', 'A release needs release notes and a full test suite run with no failures on the newest commit of main. Release without tests runs no suite, but still needs the notes and a checkout on main with no uncommitted changes.']],  // app.js, panel()
+    // The panel's rules that use no page, for dashboard-logic.release.test.mjs.
+    rules: { stateOf, waitsOf, stepMore, machineSaid },
     size: 'small',
     tab: 'overview',
     order: 12,

@@ -5,7 +5,7 @@
 # warning of the last scan in release/scan-dismissed.json, keyed by pattern id, file and line text; relscan() leaves it
 # out of count and items and counts it in dismissed; `release-scan keep` takes it back. `release-scan dismiss | keep
 # --base <tag>`, the tag of the diff scan the Board drew, is refused once the last scan read from another tag; and
-# each moves the warning in the last scan's record.
+# each moves the warning in the last scan's record. And release-prep's drafting mark in its record (t_relscandrafting).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -411,4 +411,18 @@ t_relscanrecord() {
   out=$(loop release-scan keep gone-keep old.txt 1 2>&1) || fail "keep failed: $out"
   jq -e '.patternWarnings | .count == 1 and .dismissed == 0 and .dismissedItems == [] and [.items[] | [.id, .line, has("why")]] == [["gone-keep", 1, false]]' "$RUN" > /dev/null \
     || fail "the last scan's record still shows the kept warning dismissed: $(jq -c .patternWarnings "$RUN")"
+}
+
+# Bug caught (review E2): the Board read release-prep's draft from the list of notes files on main, which lists an
+# empty notes file that release-prep drafts over, so it said "Checking main" while the model drafted. release-prep marks
+# its record drafting while the model writes the draft (releaseprep()), and takes the mark out when the draft fails.
+t_relscandrafting() {
+  local out
+  runsetup ':'
+  : > "$R/docs/releases/1.1.0.md" && git -C "$R" commit -qam 'docs: empty notes' && git -C "$R" push -q origin main || fail "the fixture could not be made"
+  # stub: the drafter keeps the record as it is while the model runs, and gives no notes, so the draft fails
+  printf '#!/usr/bin/env bash\ncat > /dev/null\ncp %q "$STUB/seen"\nexit 1\n' "$RUN" > "$STUB/claude"
+  out=$(loop release-prep 1.1.0 2>&1) && fail "release-prep 1.1.0 went on with no notes drafted: $out"
+  [ "$(jq -c .drafting "$STUB/seen" 2>/dev/null)" = true ] || fail "the record did not say drafting while the model drafted: $(cat "$STUB/seen" 2>&1) $out"
+  [ "$(jq -c .drafting "$RUN")" = null ] || fail "the failed draft left drafting in the record: $(cat "$RUN")"
 }
