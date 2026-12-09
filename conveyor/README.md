@@ -2482,13 +2482,19 @@ that run gives no result for it either, the card is blocked with "the proof run 
 <the run's last lines>", with no second build session and no review. The review is shown the check's
 result. When a fix, test-fix or rebase session changes a test file that the check proved, the check runs again before
 the next review or landing. When it does not hold then, the card is blocked with its reason. A card whose issue is not a bug, and a build that left no change, are not checked. A main-red fix card is
-checked by the cases that main fails, not by its tests (the **main** verdict, above). A change to test files
-alone (every path it changes is a test file, as in a fix to a test that main made wrong) is not checked either: it has
-no fix to take out, so its tests would run on the same code and pass, and the card would be blocked though correct.
+checked by the cases that main fails, not by its tests (the **main** verdict, above). A change with no
+product code is not checked either. Such a change has test files (the paths that the pack's `tests.patterns`
+match, test helpers in a test folder too) and nothing else but test helpers beside them and `.conveyor/project.json`,
+as in a fix to a test that main made wrong. A test helper beside a test file is a file in the same folder that a
+changed test file names by its name without its extension, and that no other file names but a test file and the pack.
+It has no fix to take out, so its tests would run on the same code and pass, and the card would be blocked though
+correct. Its `bugproof` line (result `skipped`) has the reason "the change has no product code", the card goes on to
+its review, and its Test step runs the changed test files. A change to `.conveyor/project.json` with no test file is
+checked.
 A change to test files and to pages (`.md`, `.txt`, `.rst`) that no changed test names is not checked either. Such a
 page is one that the test map and `.conveyor/test-links.json` give no test, and whose file name no test that the
 change changes names. A test that the change does not change can still read it. A page that they link to a test, or that a changed test names, can be the fix, so a change
-to that page is checked. The result says the change is test-only, and the card's `bugproof`
+to that page is checked. The result says the change is test-only but for those pages, and the card's `bugproof`
 line (result `skipped`) gives the reason. The review judges whether each changed test still checks what it was
 written to check. A change that changes only comments in its product files, with or without test files, is
 not checked either, as a comment changes no behaviour and no test of it can fail without the fix. Only
@@ -3417,7 +3423,8 @@ not change, and no extra review session runs. The review's line in the card's re
 review got the checklist.
 
 The reviewer traces each changed branch in the diff before it reads what the issue says the change does. The review
-is shown the `Assumed:` lines of each of the card's build and fix replies under their own heading, beside the diff.
+is shown the `Assumed:` lines of the card's last build or fix reply that has any, under their own heading, beside the
+diff. Each later session is shown these lines too. The reply of a fix of review findings with none withdraws them all.
 The judge gets the same lines that the review gets beside the diff: the card's commit trailers, its `Done when` lines,
 its `Cause:` and `Assumed:` lines and the proof of a bug or speed card's tests.
 
@@ -3696,7 +3703,10 @@ There is one Foreman per project, never one for the machine. A Foreman holds one
 state and decisions; one that watched several projects would mix them in one context and one memory, and would
 manage both worse with every project added. So each project gets its own Foreman: run the same setup and
 `/conveyor-belt:foreman` in that project's own checkout. A Foreman is woken only by its own project's Conveyor
-(blocked cards, waits on your yes, stuck cards, push errors, idle, awaited issues), and keeps its session mark,
+(blocked cards, waits on your yes, stuck cards, long waits on other cards, push errors, idle, awaited issues).
+A long wait is a card in the `longWait` list of `conveyor.sh health`: it has waited on other cards for longer than the
+pack's `tunables.waitLimitMin` minutes in all, and the card it waits on now is still alive. Its item under needs you reads "<card> has waited
+N minutes on <cards>", never "stuck". The Foreman keeps its session mark,
 pending wakes, saved state, decision log (`rulings.jsonl`, the owner's picker answers and typed messages) and watcher positions in `foreman/` in that project's state folder (`conveyor.sh
 state-dir`). The decision log is written on the machine the owner's session runs on, in the state folder of the
 checkout that session is in, never in the plugin install: on the host that is the host file's `stateDir`

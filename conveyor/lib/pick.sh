@@ -692,7 +692,9 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   # With the lanes narrow, laneovl() gives the kinds a free lane starts (tk) first, then the issues.
   if [ "$ln" = true ]; then q=$(RELONLY=$OVLREL laneovl "$3" "$LANESHELD" "$OVL" "$2" "$k" 2>/dev/null) && tk=$(head -n 1 <<<"$q") && [ -n "$tk" ] || return 0; q=$(tail -n +2 <<<"$q")
   else q=$(READ=<(printf '%s\n' "$all") RELONLY=$OVLREL upnext "$OVL" "$2" '' "$3" 2>/dev/null | jq -r --argjson k "$k" '.[0:$k][].number') || return 0; fi
-  q=$(jq -Rcn '[inputs | select(test("^[0-9]+$")) | tonumber]' <<<"$q") || return 0
+  # An issue of the control record's now list starts with no same-file check (turnpick()), so it is never judged here.
+  # Bug: with the machine full the now pick waited, and this check gave the now issue a Depends on line.
+  q=$(jq -Rcn --argjson w "$(nowof "$3")" '[inputs | select(test("^[0-9]+$")) | tonumber | select(IN($w[]) | not)]' <<<"$q") || return 0
   # The ready cards with no GitHub issue the turn's picks would start (testpick() looking only, by entry id), as pick()
   # takes them: none in a turn of retried cards only (<retried>); with an order, only a card placed before its first
   # issue (q's first, given to testpick() as pick() gives it); with the lanes narrow, only a kind a free lane starts

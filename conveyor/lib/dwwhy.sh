@@ -71,19 +71,22 @@ dwheld() { # <worktree> <held> <tree now> <issue json>
 # lines (docschecked()), then the project's checks (treecheck()), a failure going to one CHECKFIX session (after the card
 # prompt and its shots line, mockupshots(), lib/mockup.sh, as cardtest() puts it, lib/cardland.sh) whose change has
 # the Done-when check run again with <reply> (dwagain()); a second failure blocks the card. Fails when the card blocked.
+# When they pass, <reply> is saved (dwsave()) with the tree there now, the one the last Done-when check passed on:
+# saved before a DOCSFIX or CHECKFIX edit, a later gate fix (checkedgate()) found that edit's page changed against the
+# old tree (dwcited()) and ran a DWFIX session it did not need.
 checkedrest() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <reply>
   local out t r dwt
   dwt=$(treeof "$3"); docschecked "$1" "$2" "$3" "$5" "$4" "$dwt" "$6" || return 1
   out=$(treecheck "$3"); r=$?
   [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
-  [ $r != 0 ] || { warmon "$1" "$2" "$3"; return 0; }
+  [ $r != 0 ] || { dwsave "$3" "$4" "$6"; warmon "$1" "$2" "$3"; return 0; }
   began "$1" "$2" fix; dwt=$(treeof "$3") # the tree the last Done-when check read: the first one's, or a DOCSFIX's dwagain()
   t=$(mockupshots "$3"); t=${t:+$t$'\n\n'}$CHECKFIX$'\n'$out; t=$(WARMRESUME=1 session "$3" "$5"$'\n\n'"$t" fix builder "$t" "$5") || { block "$1" "$2" "$3" "fix: $t"; return 1; }
   dwagain "$1" "$2" "$3" "$4" "$dwt" "$6" "$t" "the project's checks failed (test.checkCommand)" || return 1
   ownerwait "$1" "$2" "$3" fix || return 1
   out=$(treecheck "$3"); r=$?
   [ $r != 2 ] || { block "$1" "$2" "$3" "the engine could not run the project's checks: $out"; return 1; }
-  [ $r = 0 ] || { block "$1" "$2" "$3" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return 1; }; warmon "$1" "$2" "$3"
+  [ $r = 0 ] || { block "$1" "$2" "$3" "the project's checks failed again after their one fix session; nothing landed."$'\n'"$out"; return 1; }; dwsave "$3" "$4" "$6"; warmon "$1" "$2" "$3"
 }
 # <worktree>.dwreply: the reply the last Done-when check of checked() read once it passed, its first line the cksum of
 # <issue json> and the tree that check read (treeof()). A new file (mktemp), renamed over the path, so a symlink a

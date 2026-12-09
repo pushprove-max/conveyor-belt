@@ -398,7 +398,10 @@ line to say it is met, as before.
 A card session cannot ask you a question. When the issue is unclear, or two of its lines conflict, the session builds
 the reading that the issue's Done-when lines support and names it in its reply on one line `Assumed: <the reading>:
 <why>`. The reviewer checks that line against the issue, and an `Assumed:` line that the issue does not support is a
-finding. When no reading is safe, the session changes nothing and says what is unclear.
+finding. Each later session is shown the earlier `Assumed:` lines, and the `Assumed:` lines of its reply replace them,
+so a fix can withdraw a reading that the reviewer rejected. The reply of a fix of review findings with no `Assumed:` line withdraws them all. Any other reply
+with no `Assumed:` line keeps the earlier lines. When no reading is safe, the session
+changes nothing and says what is unclear.
 
 When a session needs your decision, it changes nothing and writes one line `NEEDS-OWNER: <the decision>` just before
 the `## Done when` section of its reply. Conveyor blocks the card with the reason "<step>: the session changed nothing
@@ -1002,7 +1005,7 @@ refuse, or keep both. The session says in its reply which of the two it did. A f
 does not get this rule.
 
 A review after a fix round finds more of the same kind when it holds 2 or more accepted findings in a file that the fix
-changed, or when it holds at least one P0 or P1 finding and no fewer of them than the review before it. Its review line
+changed, or when it holds no fewer P0 and P1 findings than the review before it, none after none too. Its review line
 then has `sameClass: true`, and the next fix session is told to name the one fact that must stay true and to make one
 change that removes the whole kind, in place of one guard for each finding.
 
@@ -1092,8 +1095,11 @@ review finding that the judge gave a kind shows it, and an accepted one also sho
 review of the card rules on a finding again, the later ruling counts. A finding that it sends to the list is not also
 filed as a follow-up. A finding on the list that it rules `harm`, or gives no kind, leaves the list. When the judge
 fails, the review stays as the reviewer wrote it: each of its findings has no kind, so it is `harm`. A later `GO`
-review with no finding also takes an entry of the card off the list when the fixes since the review that listed the
-entry removed or replaced its `file:line`. An entry whose line only moved stays. So does an entry with no `file:line`.
+review of the whole change with no finding takes an entry of the card off the list when the code changed a file that
+the entry cites, at its start or in its proof, since the review that listed the entry. An entry whose cited files the
+change did not touch stays. A `GO` review of the fix alone with no finding takes an entry of the card off the list only when the fixes since
+the review that listed the entry removed or replaced its `file:line`. An entry whose line only moved, or got a new line
+beside it, stays. So does an entry with no `file:line`.
 
 Each entry of the self-heals list and the docs list has an area, or, as below, none. It is the area of the file that the finding names,
 from the pack's `labels.areaPaths` ([The pack](configuration.md#the-pack)). A file that no path of the map names gets
@@ -1314,6 +1320,14 @@ Only the build brief of a bug card that gets the build check tells the session t
 failing case before it changes code, then name the cause in its reply on a line
 `Cause: <file>:<line> <what is wrong>`. With the rule Only the Test step runs tests on, it asks for the failing case
 but not for a run. Each review of the card is shown the `Cause:` lines of the build's reply.
+
+The build check of a bug card is skipped for a change with no product code: one that changes test files (the paths
+that `tests.patterns` in `.conveyor/project.json` match, test helpers in a test folder too), with or without test
+helpers beside them and `.conveyor/project.json` itself. A test helper beside a test file is a file in the same folder
+that a changed test file names by its name without its extension, and that no other file names but a test file and
+the pack. The card's `bugproof` line shows `skipped` with the reason "the change has no product code", and the card
+goes on to its review. Its Test step runs the changed test files. A change to `.conveyor/project.json` with no test
+file gets the check.
 
 The build check of a bug card does not block a change that changes only comments in its `.js`, `.mjs`, `.cjs`, `.ts`,
 `.mts` or `.cts` product files, with or without a test file. Its result says the change is comments only, and the

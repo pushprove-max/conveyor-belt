@@ -424,11 +424,14 @@ landpr() { # <"card issue sha" of each card this push carries>...
                  | if . == [] then "" else ": " + join(", ") end)") end), "")' --args "${@%% *}") \
     || { echo "the pull request's body could not be made from the card records"; return 1; }
   text=$(prtext "$text") || { echo "the pull request's text could not be checked for privacy: $text"; return 1; }
+  # The body goes to gh by file (--body-file -: gh_write writes stdin to a file, checks it for privacy as it checks a
+  # --body text, and removes it): as one argument, a body over 131,072 bytes stops the command before it starts
+  # ("Argument list too long", #3151).
   if [ "$n" = 0 ]; then
-    out=$(gh_write pr create --base "$BRANCH" --head "$LANDING" --title "${text%%$'\n'*}" --body "${text#*$'\n'}" 2>&1) && url=$(tail -n 1 <<<"$out") && n=${url##*/pull/} && [[ $n =~ ^[1-9][0-9]*$ ]] \
+    out=$(printf '%s' "${text#*$'\n'}" | gh_write pr create --base "$BRANCH" --head "$LANDING" --title "${text%%$'\n'*}" --body-file - 2>&1) && url=$(tail -n 1 <<<"$out") && n=${url##*/pull/} && [[ $n =~ ^[1-9][0-9]*$ ]] \
       || { echo "the pull request could not be opened: ${out:0:600}"; return 1; }
   else
-    out=$(gh_write pr edit "$n" --title "${text%%$'\n'*}" --body "${text#*$'\n'}" 2>&1) || { echo "pull request #$n could not be updated: ${out:0:600}"; return 1; }
+    out=$(printf '%s' "${text#*$'\n'}" | gh_write pr edit "$n" --title "${text%%$'\n'*}" --body-file - 2>&1) || { echo "pull request #$n could not be updated: ${out:0:600}"; return 1; }
   fi
   prstate "$n" '.url = (if $u == "" then .url else $u end) | .carried = $c' --arg u "$url" --argjson c "$car"
   echo "$n"

@@ -340,6 +340,7 @@ def body(f, k, c, r, old, v):
             if y.get("step") == "landed" and y.get("sha") in cr:
                 by.setdefault(y.get("card"), {"card": y.get("card"), "issue": y.get("issue")})
         carried = [by[q] for q in sorted(by, key=lambda q: (q is not None, q or ""))]
+    sk = stuck.stuck(x)
     lp_ = health.lineparts(r, old, set(v["ahead"]), now, c, yes, lintyes, f.o.get("privshut") or "")
     g = c.get("guard") if isinstance(c, dict) else None
     rd = v["guard"]
@@ -354,7 +355,7 @@ def body(f, k, c, r, old, v):
            "guard": {"at": g, "reading": (rd or {}).get("pct"), "readAt": (rd or {}).get("time"), "missing": g is not None and rd is None,
                      "said": m.gsaid or None},
            "start": c.get("start") if isinstance(c, dict) else None, "newest": r[-1].get("time") if r else None,
-           "blocked": lp_["blocked"], "waiting": lp_["waiting"], "asks": stuck.asks(cs), "stuck": stuck.stuck(x),
+           "blocked": lp_["blocked"], "waiting": lp_["waiting"], "asks": stuck.asks(cs), "stuck": sk, "longWait": stuck.waitlong(x, sk),
            "engineStopped": v["st"]["engine"], "waitingOnCard": stuck.waitingoncard(x), "unpushed": lp_["unpushed"],
            "pushError": health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c, "only": m.only}),
            "pushFailingSince": lp_["pushFailingSince"], "pushFails": lp_["pushFails"],

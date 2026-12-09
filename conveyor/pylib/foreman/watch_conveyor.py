@@ -15,8 +15,8 @@ record's own:
     while no open owner question names its issue (stillblocked()); of a snapshot made before the last change to the
     card records, only a card health still lists blocked, or, when health does not read, one the snapshot's
     recordsNow still holds blocked (recheck()), its line ending "(as of <the snapshot's time>)"
-  a card stuck (health's stuck: no new step and no output, its process gone, a wait on other cards past the
-    limit, with the cards it waited on, or a test case that hangs, by name; a session says whether any live output
+  a card stuck (health's stuck: no new step and no output, its process gone, a wait on a card that is gone, or a
+    test case that hangs, by name; a session says whether any live output
     was recorded and whether its process is gone, uses no CPU, runs no session now or has a program under it that used CPU, and when; one whose own process is alive, health's alive, names its pid and, when alive.shut is true, `conveyor.sh shut <card>` as the step that ends it, after which retry takes it, else that shut leaves it to finish its step); one whose step the engine ended
     for no progress and runs once more (did) is a new problem, and says so ("ended and retried"); a second stall
     blocks the card, and its blocked alert says so; one whose process is stopped by a stop signal (health's
@@ -25,6 +25,8 @@ record's own:
     engine and names the cards it holds, and the command for each of their own processes stopped too; each only once
     two polls in a row, at least a poll apart, list it, and `conveyor.sh health`, read now, too at the same step when it reads,
     with health's reason; when it does not read, only one no new live output can clear (recheck(); for a record read before the last, and then the last, again, and woken at once: restuck())
+  a card that has waited on other cards, the one it waits on now alive, for more than the pack's tunables.waitLimitMin minutes in all (health's
+    longWait): "<card> has waited N minutes on <cards>", the kind waiting, its key waiting:<card>, once a card
   a card that has waited for main to change, or on another card, for the pack's foreman.waitWake minutes (default 10), a card waited on only once it has had no new action for those minutes, is blocked or is off the belt: it names the card, what it waits on and that card's step and last action (for main, each main-red fix card
     open or blocked); once per wait, and "still waiting" after each further waitWake minutes of it
   the record unreachable: no snapshot on three polls in a row and for 2 minutes, and none from one more read with a

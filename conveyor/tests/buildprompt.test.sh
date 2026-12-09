@@ -60,6 +60,11 @@ t_buildpromptfull() {
     # and not read from card-core.md, so a shortened rule fails.
     grep -qxF -- "- When your change puts a file over the project's size limit (the lint's size finding), move one whole part of the file to a new file: functions that belong together, with their comments, loaded where the old file's code is loaded. Do not join lines, put two statements on one line, or cut comments to make the file fit." "$T/$CASE/$k.brief" \
       || fail "the $k build's prompt lacks the card rule on a file over the size limit"
+    # Bug it catches too: the Done-when check reads an issue's inline `Done when:` line (dwinline), but the rule asked
+    # for D<n> lines only with a `## Done when` section, so a main-red fix's build left them out and a DWFIX session
+    # ran. A rule's words have no behaviour to run, so the text the build is told is checked.
+    grep -qF -- "- When the issue has a \`## Done when\` section or \`Done when:\` line, a build, fix or rebase session's final reply ends with a \`## Done when\` section" "$T/$CASE/$k.brief" \
+      || fail "the $k build's prompt does not ask for D<n> lines when the issue has an inline Done when: line"
   done
 }
 # The lines of card-core.md, not empty, that card-lean.md does not have, in $T/$CASE/coreonly.

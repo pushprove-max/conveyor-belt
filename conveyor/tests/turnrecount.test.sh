@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # Engine cases: what the loop's turn (lib/run.sh) counts again after its count: a `land-branch` card started before
-# the pick commits (pickrun(), lib/pick.sh), and the machine hold's look on a moved pin (turncount(), pinends()).
+# the pick commits (pickrun(), lib/pick.sh), the machine hold's look on a moved pin (turncount(), pinends()), the
+# counts loop.json says after the picks (turnpickstep()), and what a turn that asks GitHub for nothing does (turnask()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -44,4 +45,61 @@ t_runoldprobeonce() {
     machineprobe() { slowprobe; }; run 1' > "$STUB/run.out" 2>&1
   unset -f slowprobe
   [ "$(wc -l < "$STUB/probed" 2>/dev/null)" = 1 ] || fail "run 1 with a moved pin and a failing machine hold look started $(wc -l < "$STUB/probed" 2>/dev/null) looks, not one, before it ended: $(cat "$STUB/run.out")"
+}
+
+# Self-heals entry hf67e1cc3340a. Bug it catches: after the picks started a card, loop.json had running and cards
+# counted again but building and waiting as the turn counted them before the picks (the same-file check can take
+# OVERLAP_TIMEOUT), so it said three cards building beside one running. Of the turn's two cards, #8's ended and #9's
+# started to wait (its .idle mark) while the picks ran: one card runs, builds and waits. The case calls turnpickstep(),
+# the step run() runs after its ask; only the pick itself (turnpicks()) is a stand-in, which starts one card.
+t_pickedsay() {
+  local a
+  setup '[]'
+  sleep 600 & a=$! # sleep: the card of #9, alive, adopted by the loop (took)
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'a='"$a"'; declare -A mine=([$a]="c20260101T000000-t-9 9") took=([$a]=x)
+    ( exit 0 ) & mine[$!]="c20260101T000000-t-8 8"
+    pickidle() { return 1; }
+    turnpicks() { wait "$b"; mkdir -p "$CARDS" && : > "$CARDS/c20260101T000000-t-9.idle"; started=$((started + 1)); building=$((building + 1)); return 0; }
+    b=$! running=2 building=2 idles=0 cap=4 self= now=running why= blockrun=0 bhold= rev=0 tst=0 said= started=0 pusher= PICKJQ=$STATE.pickjq
+    turnpickstep; echo "status $?"; jq -c "[.building, .waiting, .running, .cards]" "$SAYS"'
+  kill "$a" 2>/dev/null; wait "$a" 2>/dev/null
+  [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = 'status 0 [1,1,1,["c20260101T000000-t-9"]] ' ] \
+    || fail "turnpickstep() after a pick that started a card, #8's card ended and #9's waiting, did not return the pick's status 0 and say [building, waiting, running, cards] [1,1,1,[#9's]] in loop.json (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entries hb13090125b5a and h0e16a86f99c8. Bug it catches: umbrellas() ran only on a turn that asked GitHub
+# for the open issues, so with the cap full (cap 1, #7's card on it) an umbrella whose last slice ended stayed open
+# until a slot was free. The kept issues (ISSUES) are old: #3, an umbrella whose split slice #5 landed, had no parts
+# in them, but #6 was attached to it since and is open, so it stays open; #4's one part #8 is closed, so #4 closes.
+# Bugs it also catches: a close from the kept issues alone closed #3, and leaving out each issue with parts left #4 open.
+t_umbrellafull() {
+  setup "[$(issue 7 2026-01-01),$(issue 3 2026-01-01),$(issue 4 2026-01-02),$(issue 6 2026-01-03)]"
+  printf '3 6\n4 8\n' > "$STUB/subs"
+  jq -cs '.[1].parts = [{ref: "#8", number: 8, open: false}]' <(issue 3 2026-01-01) <(issue 4 2026-01-02) > "$STUB/kept.json"
+  { landed 5; jq -cn '{card: "c1-3", issue: 3, step: "split", time: "2026-11-01T00:00:01Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "",
+    split: {verdict: "split", why: "two parts", filed: [5]}}'; } >> "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'cd "$R" || exit 8; cp "$STUB/kept.json" "$ISSUES"
+    declare -A shuts=() took=() mine=([999999]="c20260101T000000-t-7 7"); asking="" urgent="" building=1 others=0 cap=1 left=-1 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    turnask; echo "asking=$asking"'
+  grep -qx 'asking=' "$T/$CASE/run.out" || fail "the case's turn asked GitHub to pick, though the cap is full: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$STUB/closed" 2>/dev/null)" = 4 ] \
+    || fail "a turn at the full cap did not close #4 (its part #8 closed) alone, leaving #3 (#6 attached since, open): closed '$(cat "$STUB/closed" 2>/dev/null)' $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry hebe48d3887e4. Bug it catches: before GitHub's limit resets ($ST/ghlimit), a turn with #5 on the
+# now list still asked GitHub for the open issues (nowclosed()), and so did the minute's sample once its kept issues
+# were old, though no open issues are asked for then. Each `gh issue list` of the open issues leaves a line in listed.
+t_ghlimitask() {
+  setup "[$(issue 5 2026-01-01)]"; loop control now 5 > /dev/null || fail "control now 5 was refused"
+  # shellcheck disable=SC2016 # expanded by the gh stub, which sources it
+  echo 'echo list >> "$STUB/listed"' > "$STUB/list-cmd"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'cd "$R" || exit 8; jq -cn --argjson t $((EPOCHSECONDS + 3600)) "{until: (\$t | todate)}" > "$GHLIMIT"
+    cp "$STUB/issues.json" "$ISSUES" && touch -t 202001010000 "$ISSUES"
+    declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=4 left=-1 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    turnask; echo "asking=$asking waits=$waits"; sample 0 4 running > /dev/null'
+  grep -qx 'asking= waits=1' "$T/$CASE/run.out" || fail "the turn did not wait for GitHub's limit: $(cat "$T/$CASE/run.out")"
+  [ ! -e "$STUB/listed" ] || fail "before GitHub's limit resets, the turn or the sample asked GitHub for the open issues $(wc -l < "$STUB/listed") times: $(cat "$T/$CASE/run.out")"
 }

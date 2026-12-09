@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """health's parts of the open cards (health(), lib/views.sh): stuck (each card late, stopped, ended and retried,
-waiting on a card that is gone, waiting too long, or with a test case running too long), waitingOnCard, asks and
-pushWaits. cs is health's $c: each card {card, issue, last, end, out}; t the tunables {stuck, sstuck, casestuck,
-waitlimit} in seconds (waitlimit in minutes) and now epoch seconds."""
+waiting on a card that is gone, or with a test case running too long), longWait (each card not stuck that has waited
+on other cards too long), waitingOnCard, asks and pushWaits. cs is health's $c: each card {card, issue, last, end,
+out}; t the tunables {stuck, sstuck, casestuck, waitlimit} in seconds (waitlimit in minutes) and now epoch seconds."""
 from ..rowsview import fromdate
 from .health import bycard, ending, holder, jqmax, stage
 from .jqv import isnum, jmin
@@ -168,11 +168,13 @@ def waitgone(x, s):
     return s + out
 
 
-def waitlong(x):
+def longs(x, a):
+    """Each open card that has waited on other cards for more than waitlimit minutes in all, its holder alive (a) or
+    not: one whose holder is not alive is stuck, however short its wait on that holder."""
     out = []
     for c in x.cs:
         v, h = x.v(c), x.waitson(c)
-        if c["end"] is not None or h is None or not x.onstep(c) or not isinstance(_g(v, "at"), str):
+        if c["end"] is not None or h is None or x.alive(h) != a or not x.onstep(c) or not isinstance(_g(v, "at"), str):
             continue
         b = _g(v, "waited", "before")
         w = (b if isnum(b) else 0) + x.now - fromdate(v["at"])
@@ -182,6 +184,13 @@ def waitlong(x):
                         "waitedMin": int(w / 60 // 1),
                         "waitedOn": [x.holder(y) for y in (bh if isinstance(bh, list) else [h]) if isinstance(y, str)]})
     return out
+
+
+def waitlong(x, s):
+    """longWait: each open card not in the stuck list s that has waited on live cards for more than waitlimit minutes
+    in all: a wait, not a stuck card (issue 3152)."""
+    sk = {y.get("card") for y in s}
+    return [y for y in longs(x, True) if y["card"] not in sk]
 
 
 def caselong(x):
@@ -201,7 +210,7 @@ def caselong(x):
 
 def stuck(x):
     s = waitgone(x, stalled(x, first(x)))
-    s = also(also(s, waitlong(x)), caselong(x))
+    s = also(also(s, longs(x, False)), caselong(x))
     return [{**y, **({"stopped": x.stopped["cards"][y["card"]]} if x.stopped["cards"].get(y["card"]) else {})} for y in s]
 
 

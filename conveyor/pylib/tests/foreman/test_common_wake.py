@@ -165,6 +165,15 @@ class Recheck(unittest.TestCase):
             self.assertEqual(out["health"]["stuck"][0].get("alive"), new.get("alive"),
                              f"the snapshot's stuck entry {old} was kept over health's {new}")
 
+    def test_recheck_drops_a_long_wait_health_no_longer_lists(self):
+        # Bug caught (issue 3152): a kept snapshot with a longWait entry and no blocked or stuck card skipped the health
+        # read, so the watcher and `foreman status` reported a wait that had ended since (its holder landed).
+        rec = json.dumps({"health": {"blocked": [], "stuck": [], "longWait": [
+            {"card": "c1", "issue": 1, "step": "waiting", "since": "2026-12-08T09:00:00Z", "waitedMin": 31, "waitedOn": [{"issue": 2}]}]}})
+        with mock.patch.object(common_wake, "ask", return_value=(0, json.dumps({"blocked": [], "stuck": [], "longWait": []}))):
+            out = json.loads(common_wake.recheck("alpha", "/x", rec, os.devnull))
+        self.assertEqual(out["health"]["longWait"], [], "the snapshot's long wait was kept, though health lists none now")
+
 
 class OwedLines(unittest.TestCase):
     def setUp(self):

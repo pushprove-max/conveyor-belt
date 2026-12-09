@@ -676,10 +676,15 @@ healsunput() { # <card> <the decisions file> [all]
 }
 # The review of <worktree> stands as the reviewer wrote it (no judge, or a judge that failed: judged()), so no earlier
 # round's ruling of its findings holds: each finding's kind leaves <worktree>.effects (with none, followups() files it
-# as harm) and its entry leaves its list (healsunput()). A GO with no finding line, which can review the fix alone, takes off only the entries whose line the code changed since the review that listed them removed (fixedheals(), lib/donewhen.sh). Fails when either cannot be written again.
+# as harm) and its entry leaves its list (healsunput()). A GO with no finding line of the whole change (REVIEWWHOLE=yes,
+# which cardreview() sets, lib/card.sh) read each file the code changed since the review that listed an entry, so it
+# takes off the entries that cite a place in those files, as one whose fix added the missing line beside the cited
+# one; an entry whose cited files the change all left as they were stays, as that GO did not read them. A GO of the fix alone, or of a port's difference,
+# has not read the rest: it takes off only the entries whose line the code changed since that review removed. Both
+# are fixedheals() (lib/donewhen.sh). Fails when either cannot be written again.
 healsnone() { # <card> <worktree>
   local fs; fs=$(leftovers "$2.review" | jq -Rcs 'split("\n") | map(select(. != ""))') || return 1
-  [ "$fs" != '[]' ] || [ "$(verdict "$2.review")" != GO ] || fs=$(fixedheals "$1" "$2") || return 1
+  [ "$fs" != '[]' ] || [ "$(verdict "$2.review")" != GO ] || fs=$(fixedheals "$1" "$2" "$([ "${REVIEWWHOLE:-}" != yes ] || echo file)") || return 1
   [ "$fs" != '[]' ] || return 0
   [ ! -s "$2.effects" ] || { jq -c --argjson f "$fs" 'select(.finding | IN($f[]) | not)' "$2.effects" > "$2.effects.new" && mv -f "$2.effects.new" "$2.effects"; } || return 1
   healsunput "$1" <(jq -cn --argjson f "$fs" '{d: ($f | map({finding: .}))}') all

@@ -271,13 +271,22 @@ docdrift() { # <worktree> [<reply file>]
   [ $n = 0 ] || echo "and $n more"
 }
 # The `Assumed: ` lines of a session's reply (card-core.md's rule for an unclear issue), kept for the review in
-# <worktree>.assumed (reviewseen(), lib/card.sh), after the session (session(), lib/session.sh): each session adds the
-# lines its reply has that are not there yet, so a later fix session whose reply does not repeat them loses none. The
-# first 10, each cut to 300 characters.
-assumedkeep() { # <worktree>
-  local a; a=$(lastreply "$1.out" whole 2>/dev/null | awk '/^Assumed: / { print substr($0, 1, 300) }') || :
-  [ -n "$a" ] || return 0
-  { cat "$1.assumed" 2>/dev/null; printf '%s\n' "$a"; } | awk '!seen[$0]++ && n++ < 10' > "$1.assumed.new" && mv -f "$1.assumed.new" "$1.assumed"
+# <worktree>.assumed (reviewseen(), lib/card.sh), after the session (session(), lib/session.sh): a reply with such lines
+# replaces the kept ones, so a fix can withdraw an assumption the review rejected (each session is shown them,
+# assumedshown(), and told to repeat each that still holds); a later session whose reply has none, as a Done-when fix,
+# loses none. With all (ASSUMEDALL, the review fix's session, cardfix(), lib/card.sh), a reply with none withdraws them
+# all: a fix that keeps no assumption leaves none for the next review. The first 10, each cut to 300 characters.
+assumedkeep() { # <worktree> [all]
+  local r a; r=$(lastreply "$1.out" whole 2>/dev/null) || r=''
+  a=$(awk '/^Assumed: / { print substr($0, 1, 300) }' <<<"$r")
+  [ -n "$a" ] || { [ "${2:-}" != all ] || [ -z "$r" ] || rm -f "$1.assumed"; return 0; }
+  printf '%s\n' "$a" | awk '!seen[$0]++ && n++ < 10' > "$1.assumed.new" && mv -f "$1.assumed.new" "$1.assumed"
+}
+# The kept `Assumed: ` lines of <worktree> (assumedkeep()) under ASSUMEDKEPT's heading, after two newlines, for a
+# session's prompt (session(), lib/session.sh); nothing when none is kept. A session whose reply replaces them is
+# always shown them, so a fix with none in its own context cannot drop one the review did not reject.
+assumedshown() { # <worktree>
+  [ ! -s "$1.assumed" ] || printf '\n\n%s\n%s' "$ASSUMEDKEPT" "$(<"$1.assumed")"
 }
 # Each draft reply `conveyor.sh precheck` left out of the change (commands/precheck.sh; their paths in
 # <worktree>.briefs/reply, one a line) is left out of the card's change too, after the session (session(),
@@ -489,17 +498,18 @@ ownerwait() { # <card> <issue> <worktree> <step>
 # lines: doneLines). A session that changed nothing and asks the owner a question or waits for the owner's decision
 # (ownerwait()) blocks the card with it and holds its issue, before the check; so does each fix session below that does so. A failed check is not a block: one fix session is told the failed items, as a NO-GO's findings
 # are, and the check runs again on its reply, its line carrying that result; a second failure blocks the card with the items listed.
-# The reply that check read is saved (dwsave()): a narrow gate fix (checkedgate(), lib/dwwhy.sh) checks it again. Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
+# The reply that check read is saved (dwsave()) with the tree the last passing check read, once the checks below pass: a narrow gate fix (checkedgate(), lib/dwwhy.sh) checks it again. Then the docs lines the change leaves untrue that the reply does not keep (docschecked()), and the project's checks
 # (treecheck()), before any review or test: a failure goes to one fix session told their
 # output, and they run again on its change; a second failure blocks the card with that output. A fix session of either that changes the tree has the Done-when check run again on it with the reply that check read (dwagain(), lib/dwwhy.sh), and a failed item blocks the card. Fails when the card blocked. When it holds, the card's keep-warm ping starts (warmon(), lib/claudelast.sh): it keeps the session warm through the checks after it, to the next session, which ends it (began()).
 checked() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields>
   local dwr
-  dwchecked "$@" || return 1; dwr=$(lastreply "$3.out" whole) # the reply that check read, saved for a gate fix's check (checkedgate(), lib/dwwhy.sh)
-  dwsave "$3" "$4" "$dwr"; checkedrest "$1" "$2" "$3" "$4" "$5" "$dwr"
+  dwchecked "$@" || return 1; dwr=$(lastreply "$3.out" whole) # the reply that check read, saved by checkedrest() for a gate fix's check (checkedgate(), lib/dwwhy.sh)
+  checkedrest "$1" "$2" "$3" "$4" "$5" "$dwr"
 }
 # The docs part of checked(): the hits docdrift() gives the staged change (which donewhen() staged) that the last
 # session's reply does not keep go to one fix session, told the hits. A hit never blocks the card (a name match can be
-# a false hit), so the card goes on after that session whatever it did. Fails when the card blocked.
+# a false hit); the session's edit does when the Done-when check on it fails (dwagain(), lib/dwwhy.sh: a TODO it adds
+# that the reply does not name). Fails when the card blocked.
 docschecked() { # <card> <issue> <worktree> <the sessions' prompt> <issue json> <tree before> <reply> (dwagain())
   local h t
   h=$(docdrift "$3" <(lastreply "$3.out" whole)) || { block "$1" "$2" "$3" "the engine could not read the docs lines the change names"; return 1; }
@@ -576,7 +586,7 @@ numbered() { # <worktree>
 # one (marked()); a line of a deleted file moves so too. When the diff adds that text again, but more or fewer times than it removes it, which line moved is not known,
 # so false: not null, as the line can still stand (a fix that moves one line and replaces an identical one). The file
 # is the path <p> names exactly, in the worktree's files ($ls) or the diff; else the one file whose path ends in
-# "/<p>"; when more than one does, which file it names is not known, so false too.
+# "/<p>" (pathsof()); when more than one does, which file it names is not known, so false too.
 # shellcheck disable=SC2016 # jq's $ names, not the shell's
 MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
     if $l | startswith("diff --git ") then . + [{old: null, new: null, hunks: []}]
@@ -592,9 +602,8 @@ MOVEJQ='def files: reduce (split("\n")[]) as $l ([];
   def marked($fs; $k): [$fs[] as $f | $f.hunks[] as $h | foreach $h.m[] as $m ({o: ($h.a - 1), w: ($h.c - 1)};
       if $m[:1] == "-" then .o += 1 elif $m[:1] == "+" then .w += 1 else .o += 1 | .w += 1 end;
       select($m == $k) | {old: $f.old, new: $f.new, o, w})];
-  def moveto($fs; $ls; $p; $n): ($p | ltrimstr("./")) as $q
-    | ($ls + [$fs[].old | strings] | unique) as $all
-    | (if any($all[]; . == $q) then [$q] else [$all[] | select(endswith("/" + $q))] end) as $c
+  def pathsof($all; $p): ($p | ltrimstr("./")) as $q | if any($all[]; . == $q) then [$q] else [$all[] | select(endswith("/" + $q))] end;
+  def moveto($fs; $ls; $p; $n): pathsof($ls + [$fs[].old | strings] | unique; $p) as $c
     | ([$fs[] | select(.old == $c[0])] | first) as $f
     | if ($c | length) > 1 then false elif $f == null then "\($p):\($n)"
       else reduce $f.hunks[] as $h ({off: 0, at: null, gone: null};
@@ -665,8 +674,11 @@ healstree() { # <worktree> <finding>
 # staged tree now, which the GO review read: it holds every fix round since and every change between them, as a lint
 # fix (lintgate(), lib/lint.sh), so a line one change moved is never checked at its old place. Never one with no
 # file:line, one whose line that diff kept or put where it is not known, or one with no tree recorded or whose tree
-# git no longer has.
-fixedheals() { # <card> <worktree>
+# git no longer has. With file (a GO of the whole change, healsnone(), lib/review.sh), each one that cites a
+# file:line, at its start or in its proof, in a file that diff changed, as a fix that adds the missing line beside the
+# cited one; never one whose cited files the diff all left as they were (outside the change, which the GO did not
+# read), nor one whose file is not known (pathsof()).
+fixedheals() { # <card> <worktree> [file]
   local now t d ds=''
   [ -s "$2.rounds/heals.jsonl" ] || { echo '[]'; return 0; }
   now=$(git -C "$2" write-tree) || return 1
@@ -675,12 +687,14 @@ fixedheals() { # <card> <worktree>
     ds+=$(jq -Rsc --arg t "$t" '{t: $t, d: .}' <<<"$d")$'\n' || return 1
   done < <(jq -r '.tree // empty' "$2.rounds/heals.jsonl" | sort -u)
   [ -n "$ds" ] || { echo '[]'; return 0; }
-  { cat "$SELFHEALS" "$DOCSDRIFT" 2>/dev/null || :; } | jq -Rcs --arg c "$1" --slurpfile ds <(printf '%s' "$ds") --slurpfile h "$2.rounds/heals.jsonl" \
+  { cat "$SELFHEALS" "$DOCSDRIFT" 2>/dev/null || :; } | jq -Rcs --arg c "$1" --arg m "${3:-}" --slurpfile ds <(printf '%s' "$ds") --slurpfile h "$2.rounds/heals.jsonl" \
     --rawfile ls <(git -C "$2" ls-files) "$MOVEJQ"'
     ($ds | map({key: .t, value: (.d | files)}) | from_entries) as $fs | ($ls | split("\n") | map(select(. != ""))) as $l
     | [split("\n")[] | fromjson? | objects | select(.card == $c and .from == "review") | .finding | . as $f
       | ([$h[] | select(.finding == $f) | .tree] | last) as $t | select($t != null and $fs[$t] != null)
-      | select([scan("[A-Za-z0-9_./-]+:[0-9]+")] | first // "" | capture("^(?<p>.*):(?<n>[0-9]+)$")? | moveto($fs[$t]; $l; .p; (.n | tonumber)) == null)]'
+      | select(if $m == "file" then any(scan("[A-Za-z0-9_./-]+:[0-9]+") | capture("^(?<p>.*):(?<n>[0-9]+)$") | pathsof($l + [$fs[$t][].old | strings] | unique; .p);
+            length == 1 and (.[0] as $q | any($fs[$t][]; .old == $q or .new == $q)))
+          else [scan("[A-Za-z0-9_./-]+:[0-9]+")] | first // "" | capture("^(?<p>.*):(?<n>[0-9]+)$")? | moveto($fs[$t]; $l; .p; (.n | tonumber)) == null end)]'
 }
 # The review beside the worktree as its fix session is told it (FIX): every line but the DECLINED, MINOR, OUTSIDE, SELFHEALS and ROLLOUT
 # ones (a rollout action is no defect, rollouts()), each finding led by its id (<numbered() lines>).
@@ -696,21 +710,22 @@ repeats() { # <worktree>
   numbered "$1" | jq -c --slurpfile h "$1.rounds/findings.jsonl" --arg d "$1.rounds" 'select(.seen) | . as $f | [$h[] | select(.id == $f.id and (.tracked | not))]
     | select(length > 0) | {id: $f.id, line: $f.line, level: $f.level, rounds: (map(.round) | unique | length), before: last.line, diff: "\($d)/\(last.round).diff"}'
 }
-# Whether the review beside the worktree finds more of the same kind after the latest fix round recorded beside it
+# Whether the review beside the worktree finds more of the same kind after fix round <round>, the round it answers
 # (issue 1950), true or false: true when 2 or more of its accepted findings (findings(): no DECLINED, MINOR or OUTSIDE
-# line) are in a file that round's diff (<round>.diff) changed, or when it holds at least one P0 or P1 finding and no
-# fewer of them than the review that round was told to fix (its records in findings.jsonl). False with no fix round
-# recorded, or when that round's diff is not there. The review line keeps it as sameClass, which the next fix brief reads (fixprompt(), lib/card.sh).
-sameclass() { # <worktree>
-  local r
-  [ -s "$1.rounds/findings.jsonl" ] || { echo false; return 0; }
-  r=$(jq -rs '[.[] | select(.tracked | not) | .round] | max // empty' "$1.rounds/findings.jsonl") || return 1
-  [[ $r =~ ^[0-9]+$ ]] && [ -f "$1.rounds/$r.diff" ] || { echo false; return 0; }
-  findings "$1.review" | jq -rs --argjson r "$r" --slurpfile h "$1.rounds/findings.jsonl" --rawfile d "$1.rounds/$r.diff" "$MOVEJQ"'
+# line) are in a file that round's diff (<round>.diff) changed, or when it holds no fewer P0 and P1 findings than the
+# review that round was told to fix (its records in findings.jsonl), 0 after 0 too. A finding's file is the path it
+# names exactly, in the worktree's files or the diff, else the one file whose path ends in "/<path>" (pathsof()), so a
+# finding in README.md is not in a diff that changed only conveyor/README.md. False with no round (the review answers
+# none, as one after a lint fix: cardreview() passes the round it was told, refix, lib/card.sh), no fix round recorded,
+# or when that round's diff is not there. The review line keeps it as sameClass, which the next fix brief reads (fixprompt(), lib/card.sh).
+sameclass() { # <worktree> <round>
+  [ -s "$1.rounds/findings.jsonl" ] && [[ ${2:-} =~ ^[0-9]+$ ]] && [ -f "$1.rounds/$2.diff" ] || { echo false; return 0; }
+  findings "$1.review" | jq -rs --argjson r "$2" --slurpfile h "$1.rounds/findings.jsonl" --rawfile d "$1.rounds/$2.diff" --rawfile ls <(git -C "$1" ls-files) "$MOVEJQ"'
     def severe: map(select(.level == "P0" or .level == "P1")) | length;
     ($d | files | map(.old, .new) | map(select(. != null)) | unique) as $fs | ([$h[] | select(.round == $r and (.tracked | not))] | severe) as $b
-    | (map(.at | sub(":[0-9]+$"; "") | select(. != "") as $p | select(any($fs[]; . == $p or endswith("/" + $p)))) | length) as $in
-    | $in >= 2 or (severe > 0 and severe >= $b)'
+    | ($ls | split("\n") | map(select(. != "")) + $fs | unique) as $all
+    | (map(.at | sub(":[0-9]+$"; "") | select(. != "") | pathsof($all; .) | select(length == 1 and IN($fs[]; .[0]))) | length) as $in
+    | $in >= 2 or severe >= $b'
 }
 # The review beside the worktree's answers on the findings fix rounds were told, for its record line, one JSON array:
 # {id, answer: its finding again (numbered()), or "holds" for its `EARLIER: E<n> holds` line, first: the round, location
@@ -748,7 +763,8 @@ fixonly() { # <worktree> <round>
   [ "$a" -gt 0 ] && [ $((f * 100)) -le $((a * w)) ]
 }
 # A review of the fix alone (fixonly()) reads the fix, not the whole change: its USER-VISIBLE no (or matches) leaves
-# the last review's yes (or differs) standing (#1854: a fix review's no let a staff-visible change land with no yes).
+# the last review's yes (or differs) standing: a review of the fix alone cannot see the rest of the change, so its no
+# must not take the place of a yes the whole change was given.
 # The review file takes that answer in place of its own, as a reused or kept review, a resume and the approval gate
 # read it from there. So does the last review's INHERITED answer (inheritance(), lib/prompts.sh), given as the fourth
 # argument: a review that says no is not asked for one, and the gate reads it beside the yes (visgate(), lib/card.sh).

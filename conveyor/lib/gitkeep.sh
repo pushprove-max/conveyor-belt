@@ -23,12 +23,14 @@ fullgitkeep() { # <checkout> save|back <dir>
   esac
 }
 # The command, with <checkout>'s Git directory kept as it found it (fullgitkeep()). Its exit is the command's, or 1
-# when that folder could not be saved (the command does not run) or put back.
-fullgitrun() { # <checkout> <command> [arg ...]
-  local k rc
-  k=$(mktemp -d) || return 1
-  fullgitkeep "$1" save "$k" || { rm -rf "$k"; return 1; }
+# when that folder could not be saved (the command does not run) or put back. It runs in a subshell whose TERM trap
+# removes the archive (exit 143): a box's run past testTimeout is ended by a TERM to its process group (HOSTKILL,
+# lib/suitehost.sh), which left the archive in the box's temp folder. Its callers read it inside $(...) already.
+fullgitrun() ( # <checkout> <command> [arg ...]
+  k=$(mktemp -d) || exit 1
+  trap 'rm -rf "$k"; exit 143' TERM
+  fullgitkeep "$1" save "$k" || { rm -rf "$k"; exit 1; }
   "${@:2}"; rc=$?
   fullgitkeep "$1" back "$k" || rc=1
-  rm -rf "$k"; return "$rc"
-}
+  rm -rf "$k"; exit "$rc"
+)

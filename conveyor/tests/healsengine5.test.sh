@@ -11,12 +11,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
-# h5line <card> <issue> <step> <time> [<json>]: a card line appended to the records, its fields after the line's own.
-h5line() {
-  jq -cn --arg c "$1" --argjson n "$2" --arg s "$3" --arg t "$4" --argjson x "${5:-{\}}" \
-    '{card: $c, issue: $n, step: $s, time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "r"} * $x' >> "$ST/cards.jsonl" \
-    || fail "the line $3 of $1 could not be written"
-}
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # cardrecline()
 
 # Bug it catches: release 1.8.0 has ended (its run left 1.8.0 in the hold file), and `release-run 1.9.0` takes the
 # release hold while a push holds its share, before relstart() writes 1.9.0 in run.json: a snapshot made once the hold
@@ -137,10 +132,10 @@ t_h5privshut() {
   local p got now
   fx_in 'printf "%s\n" "$PRIVSHUT"'; p=$(cat "$T/$CASE/run.out")
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  h5line c20261117T100000-r-1 1 picked "$now"
-  h5line c20261117T100000-r-1 1 blocked "$now" "$(jq -cn --arg r "$p: review 3 still holds it" '{reason: $r}')"
-  h5line c20261117T100000-r-2 2 picked "$now"
-  h5line c20261117T100000-r-2 2 blocked "$now" '{"reason": "test: the tests failed"}'
+  cardrecline c20261117T100000-r-1 1 picked "$now"
+  cardrecline c20261117T100000-r-1 1 blocked "$now" "$(jq -cn --arg r "$p: review 3 still holds it" '{reason: $r}')"
+  cardrecline c20261117T100000-r-2 2 picked "$now"
+  cardrecline c20261117T100000-r-2 2 blocked "$now" '{"reason": "test: the tests failed"}'
   got=$(loop snapshot --fresh | jq -c '[(.needsYou.blocked | map(.card)), (.health.blocked | map(.card))]')
   [ "$got" = '[["c20261117T100000-r-2"],["c20261117T100000-r-2"]]' ] || fail "the snapshot's needsYou.blocked and health.blocked: $got"
   got=$(loop health | jq -c '.blocked | map(.card)')

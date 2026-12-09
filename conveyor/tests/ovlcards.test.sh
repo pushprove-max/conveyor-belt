@@ -129,3 +129,18 @@ t_ovlcardsnocall() {
   [ "$RC" = 0 ] && grep -qx 'ovln 1' "$T/$CASE/run.out" || fail "the check failed or did not queue #5 (exit $RC): $(cat "$T/$CASE/run.out")"
   [ ! -e "$STUB/asked" ] || fail "the check asked the model with #5 queued and only $OVB on the belt: $(cat "$STUB/asked")"
 }
+# Self-heals entry hf5456f97d266. Bug it catches: with the machine full the now pick waited, and the same-file check
+# then judged the queue's first issues, #6 of the now list among them, so #6 could get a Depends on line on #4's card,
+# though a now issue starts with no same-file check. #4's card is on the belt; #6 (now) and #7 are queued.
+t_ovlnow() {
+  setup "[$(issue 6 2000-01-01T00:00:00Z P1),$(issue 7 2000-01-02T00:00:00Z P1)]"
+  loop control now 6 > /dev/null || fail "control now 6 was refused"
+  echo '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded by the check's command
+  printf '%s\n' 'cat > "$STUB/asked"' 'echo NONE' > "$STUB/judge"; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  fx_in 'cd "$R" && c=$(ctl) && is=$(asked) && overlap "$is" "" "$c" 2'
+  unset CONVEYOR_OVERLAP_CMD
+  local q; q=$(sed -n '/^# The queued issues$/,/^# The /p' "$STUB/asked" 2>/dev/null)
+  [ "$RC" = 0 ] && grep -q '#7' <<<"$q" && ! grep -q '#6' <<<"$q" \
+    || fail "the same-file check did not judge #7 alone, leaving #6 of the now list out (exit $RC): $(cat "$STUB/asked" 2>&1) $(cat "$T/$CASE/run.out")"
+}

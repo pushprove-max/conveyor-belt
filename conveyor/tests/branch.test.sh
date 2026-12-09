@@ -417,6 +417,9 @@ t_branchslice() {
     || fail "land-branch $a was reviewed against $(cat "$STUB/issue" 2>&1), not slice $a's own issue: $(cat "$(nicards)")"
   [ "$(cat "$STUB/closed" 2>/dev/null)" = 7 ] && [ "$(loop control | jq -c '.held | index(7)')" = null ] \
     || fail "the umbrella #7 was not closed and released once slice $a landed by land-branch and $b landed: $(cat "$STUB/closed" 2>&1) $(loop control | jq -c .held) $(cat "$T/$CASE/run.out")"
+  # Bug it catches: the closed #7 stayed in the open issues kept (ISSUES), which a turn at a full cap reads
+  # (turnask()), so each such turn closed it again until a turn asked GitHub.
+  [ "$(jq -c 'map(.number) | index(7)' "$ST/issues.json")" = null ] || fail "the closed umbrella #7 is still in the kept open issues: $(jq -c 'map(.number)' "$ST/issues.json")"
   # Bug: a second land-branch of a's branch, with one more commit, made a new card the slice's: a card that may block,
   # which a card that depends on slice a would wait on again. Slice a is done: it is refused.
   echo more > "$T/$CASE/lane-$a/s.txt" && git -C "$T/$CASE/lane-$a" commit -qam 'fix(tooling): more' || fail "branch $a could not take a commit"

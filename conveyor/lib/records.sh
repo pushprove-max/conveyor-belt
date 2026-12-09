@@ -780,9 +780,10 @@ sample() { # <slots in use> <cap> <loop state> [the machine hold, while one stan
   local load mem disk queued='' issues line='' w='' ovl room k full
   # queued: the issues a pick would take now, the control record's holds and rules applied (upnext's filter, on its
   # whole list); null when GitHub does not list them. Asked here, out of the loop's turn (run() starts this apart),
-  # one asking at a time.
+  # one asking at a time. Before GitHub's limit resets (ghwait(), lib/ghlimit.sh) the issues kept last are read, as
+  # GitHub is not asked then.
   exec 6>>"$SAMPLES.lock" && flock -n 6 || return 0
-  issues=$({ p_newer "$ISSUES" "$SAMPLE" && cat "$ISSUES" || openissues "$FIELDS"; } 2>/dev/null) && line=$(upnext "$issues" '' all 2>/dev/null) \
+  issues=$({ p_newer "$ISSUES" "$SAMPLE" && cat "$ISSUES" || if ghwait > /dev/null; then cat "$ISSUES"; else openissues "$FIELDS"; fi; } 2>/dev/null) && line=$(upnext "$issues" '' all 2>/dev/null) \
     && queued=$(jq -e 'map(select((.hold | not) and .rule == null and (.waits == [] or .forced) and (.before | not))) | length' <<<"$line" 2>/dev/null) || { queued=''; line=''; }
   if [ -n "$line" ] && { [ "$3" = running ] || [ "$3" = "paused by guard" ]; }; then
     ovl=$(for k in "${!OVL_SEEN[@]}"; do [[ ! $k =~ ^[0-9]+$ ]] || echo "$k"; done | jq -cs .) || ovl='[]'

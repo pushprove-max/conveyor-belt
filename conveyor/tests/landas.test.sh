@@ -287,3 +287,37 @@ t_prrefused() {
   out=$(loop health | jq -c .landingPr)
   [ "$out" = null ] || fail "health still shows the pull request merged on GitHub as open (Land as main): $out"
 }
+
+# Bug (#3151): the landing pull request's body went to gh as one --body argument; once the body passed 131,072 bytes,
+# Linux refused the command ("Argument list too long") and each push failed to open or update the pull request. The
+# body now goes by --body-file: a body over 200,000 bytes is posted whole, and no argument of the call is long. Then
+# the privacy check must still read a body given by file: a term of the terms file in it is refused, and gh not called.
+t_landprbody() {
+  local sha out body f step
+  setup "[$(issue 1 2026-01-01)]"; la_prstub; tune '.push.landAs = "pr"'; echo PUBLIC > "$STUB/visibility"
+  la_land 1
+  jq -nc '{doneWhen: {items: 800, met: 800, failed: []}, doneLines: [range(800) | "D\(. + 1) met: \("the long Done-when line of a big body " * 7)"]}' > "$T/$CASE/big.json"
+  la_rec eval 'l=$(line c1 1 build ok "$(cat "$T/$CASE/big.json")") && locked append "$l"' || fail "card 1's long build line could not be written"
+  la_eng push c1 1 || fail "the push with a body over 200,000 bytes failed: $(tail -n 1 "$ST/cards.jsonl")"
+  # Bug it catches: pr create given a cut body. The body create posted is read before pr edit replaces it.
+  for step in create edit; do
+    if [ "$step" = edit ]; then
+      sha=$(jq -r 'select(.card == "c1" and .step == "landed") | .sha' "$ST/cards.jsonl")
+      out=$(la_eng landpr "c1 1 $sha" 2>&1) || fail "the pull request edit with a body over 200,000 bytes failed: $out"
+    fi
+    body=$(jq -r .body "$STUB/pr.7")
+    [ "${#body}" -gt 200000 ] && [ "$(grep -c '^  - D[0-9]* met: the long Done-when line' <<<"$body")" = 800 ] \
+      && [ "$(tail -n 1 <<<"$body")" = '  - `t/c.test.sh`: three' ] || fail "the body pr $step posted by file is not the whole text (${#body} bytes): $(head -c 300 <<<"$body")"
+  done
+  ! grep -q '"step":"push","result":"fail"' "$ST/cards.jsonl" || fail "the push recorded an error: $(grep '"step":"push"' "$ST/cards.jsonl")"
+  [ "$(grep -c '^pr create .*--body-file ' "$STUB/pr-calls")" = 1 ] && [ "$(grep -c '^pr edit 7 .*--body-file ' "$STUB/pr-calls")" = 1 ] \
+    || fail "gh pr create and pr edit did not each get the body by --body-file: $(cut -c1-300 "$STUB/pr-calls")"
+  # Bug it catches: a body (or any text) given to gh as one argument too long for the command to start.
+  [ -s "$STUB/pr-arglens" ] && [ -z "$(awk '$1 > 4096' "$STUB/pr-arglens")" ] \
+    || fail "a gh pr call had an argument over 4,096 bytes (lengths: $(sort -n "$STUB/pr-arglens" | tail -n 3 | tr '\n' ' ')): $(cut -c1-300 "$STUB/pr-calls")"
+  # Bug it catches: a body by file that skips the privacy check would post the term.
+  mkdir -p "$XDG_CONFIG_HOME/conveyor"; echo 'case:Zed' > "$STUB/terms"; jq -n --arg t "$STUB/terms" '{terms: $t}' > "$XDG_CONFIG_HOME/conveyor/host.json"
+  f=$T/$CASE/term-body; printf 'landed by Zed\n' > "$f"; : > "$STUB/pr-calls"
+  out=$(loop gh-write pr edit 7 --title T --body-file "$f" 2>&1); [ $? = 3 ] && grep -q 'private term (terms file line 1)' <<<"$out" \
+    && [ ! -s "$STUB/pr-calls" ] || fail "gh-write pr edit --body-file with a term of the terms file was not refused before gh: $out; calls: $(cat "$STUB/pr-calls")"
+}

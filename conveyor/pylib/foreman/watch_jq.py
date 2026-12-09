@@ -76,12 +76,19 @@ PROBLEMS_BODY = r'''
         "\(who): its process is stopped (state T) since \(.stopped.since // .since): \(.stopped | cont) resumes it" + (if .process == "busy" and (.cpuAt | type) == "string" then "; a program under it last used CPU at \(.cpuAt)" else "" end)] # busy: health gives it only to a card listed for a stopped process (not late)
       elif .did then ["stuck:\(.card):\(.did)", "stuck", ref, "\(who) is stuck: no progress since \(.since) at \(.step); the engine \(.did) it\($alive)"]
       else ["stuck:\(.card)", "stuck", ref, "\(who) is stuck: " + (
-      if (.waitedOn | type) == "array" then "it has waited on other cards for \(.waitedMin) minutes in all (\([.waitedOn[] | objects | ref] | join(", ")))"
-      elif (.cases | type) == "array" then "its test step has had \(.cases | map(tostring) | join(", ") | one) running since \(.since)"
+      if (.cases | type) == "array" then "its test step has had \(.cases | map(tostring) | join(", ") | one) running since \(.since)"
+      # A wait on a card that is gone (health's late is not on it): the card it waits on, and how long it has waited in all.
+      elif (.waitsOn | type) == "object" and .late != true then "it waits on \(.waitsOn | ref), which is gone, since \(.since)"
+        + (if (.waitedOn | type) == "array" and (.waitedMin | type) == "number"
+           then "; it has waited \(.waitedMin) minutes in all on \([.waitedOn[] | objects | ref] | join(", "))" else "" end)
       # A session says which signs of life it lacks: live output (none recorded in the step) and a working process.
       else "no new step and \(if has("outputAt") and .outputAt == null then "no live output recorded" else "no output" end) since \(.since) (last step: \(.step))"
         + (if .process == "gone" then "; its process is gone" elif .process == "idle" then "; its process has used no CPU"
           + (if (.cpuAt | type) == "string" then " since \(.cpuAt)" else "" end) elif .process == "none" then "; it runs no session now" else "" end) end) + $alive] end),
+    # A card that has waited on other cards, the one it waits on now alive, for more than waitLimitMin minutes in all (health's longWait): a wait, worded
+    # as one, never as a stuck card (issue 3152). An entry with no minutes or no cards is no such wait.
+    (.longWait | arrays | .[] | objects | select((.card | type) == "string" and (.waitedMin | type) == "number" and (.waitedOn | type) == "array")
+      | ["waiting:\(.card)", "waiting", ref, "\(who) has waited \(.waitedMin) minutes on \([.waitedOn[] | objects | ref] | join(", "))"]),
     # An awaited landing while another awaited issue of this record is on the belt, not blocked, is "held landing": poll() sends
     # the held ones in one wake once none is left (holdlandings()). A held landing kept in conveyor-held.txt that this
     # snapshot and its history no longer list (kept, which record() gives unless the history was asked for and did not
@@ -272,11 +279,11 @@ HISTNEED = PUSHED + r'''pushed(null) as $p | [.landed, .pushedCards, .metrics.ca
         | any($await[]; .[0] | (IN($p[]) | not) or (IN($l[]) | not)) or any($owed[]; .[0] | IN($p[]) | not)'''
 
 # The snapshot once ps shows the engine it names stopped (health engineStopped) runs or has ended: a card it held is
-# no longer held by it (one whose own process is stopped stays, as that stop; one with an overdue test, a wait or a
+# no longer held by it (one whose own process is stopped stays, as that stop; one with an overdue test or a
 # retry stays as that, and so does one stuck before the stop, its process gone or silent past its limit: health's late).
 ENGSTOP = r'''.health.stuck |= map(if .stopped.of? == "engine" then
           ((.stopped.own | objects | select(.pid | numbers) | {pid, since, pids, of: "card"}) // null) as $o
-          | if $o then .stopped = $o elif (.cases | type) == "array" or (.waitedOn | type) == "array" or .did != null or .late == true then del(.stopped) else empty end
+          | if $o then .stopped = $o elif (.cases | type) == "array" or .did != null or .late == true then del(.stopped) else empty end
         else . end)
         | .health.engineStopped = null'''
 

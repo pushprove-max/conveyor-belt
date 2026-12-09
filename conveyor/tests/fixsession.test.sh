@@ -9,6 +9,8 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
 
 # Card c7's worktree with a warm Claude session s-warm on record (<worktree>.claudelast as claudelast() writes it: the
 # seat's model and account folder, ended now, a small context, and the tools cltools() gives a session now), so
@@ -137,4 +139,19 @@ t_fixsessionperf() {
   fsperf got
   [ "$(jq -c .fixRoundsBySession "$T/$CASE/got")" = '{"fresh":{"rounds":1,"usdP50":0.1,"aiSecP50":50},"resume":{"rounds":3,"usdP50":0.4,"aiSecP50":200}}' ] \
     || fail "perf's fix rounds by session of 3 resume and 1 fresh rounds in range: $(jq -c .fixRoundsBySession "$T/$CASE/got")"
+}
+
+# Bug (review of card 0): FIX tells a review fix to repeat each Assumed: line that still holds, but a fix that withdrew
+# the card's only rejected reading wrote none, and that empty set kept the rejected line in <worktree>.assumed, which
+# the next review is told to check. One review pass as card() runs it (jpasses(): the real cardreview() and cardfix(),
+# the judge off so the NO-GO stands); the fix session's reply (its brief opens with FIX's heading) has no Assumed: line.
+t_fixassumedgone() {
+  judging "[$(issue 7 2026-01-01)]" off
+  printf '%s\n' '[P1] a.txt:1 the reading is not the issue'"'"'s. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
+  printf '%s\n' 'echo two >> a.txt' 'grep -q "^# Reviewer findings" "$STUB/brief" 2> /dev/null || return 0' \
+    "jq -cn '{type: \"result\", is_error: false, result: \"Followed the issue: no reading is assumed now.\", usage: {input_tokens: 10, output_tokens: 5}}'; exit 0" > "$STUB/build"
+  mkdir -p "$T/$CASE/cards" && echo 'Assumed: the long reading: the issue is unclear' > "$T/$CASE/cards/c7.assumed" || fail "the rejected Assumed: line could not be kept"
+  jpasses 1
+  grep -qF 'no reading is assumed now' "$T/$CASE/cards/c7.out" 2>/dev/null || fail "no review fix session gave its reply: $(cat "$T/$CASE/run.out")"
+  [ ! -e "$T/$CASE/cards/c7.assumed" ] || fail "the review fix's reply with no Assumed: line left the withdrawn line for the next review: $(cat "$T/$CASE/cards/c7.assumed")"
 }
