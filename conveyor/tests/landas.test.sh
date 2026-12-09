@@ -299,15 +299,21 @@ t_landprbody() {
   jq -nc '{doneWhen: {items: 800, met: 800, failed: []}, doneLines: [range(800) | "D\(. + 1) met: \("the long Done-when line of a big body " * 7)"]}' > "$T/$CASE/big.json"
   la_rec eval 'l=$(line c1 1 build ok "$(cat "$T/$CASE/big.json")") && locked append "$l"' || fail "card 1's long build line could not be written"
   la_eng push c1 1 || fail "the push with a body over 200,000 bytes failed: $(tail -n 1 "$ST/cards.jsonl")"
-  # Bug it catches: pr create given a cut body. The body create posted is read before pr edit replaces it.
+  # Bug it catches: pr create or pr edit given a cut body: any line lost or changed (the opening paragraph, "Closes #1",
+  # a Done-when line, the tests). The body create posted is read before pr edit replaces it; each must equal, line for
+  # line, the whole text landpr makes for card 1.
+  { printf '%s\n' "Conveyor lands these cards on $(jq -r .base "$STUB/pr.7") through this pull request, in the order they landed. Merging it closes their issues." \
+      '' '## #1 T1' '' 'Closes #1' '- Card: `c1`' '- Done when: 800 of 800 met'
+    jq -r '.doneLines[] | "  - \(.)"' "$T/$CASE/big.json"
+    printf '%s\n' '- Fix rounds: 0' '- Tests: passed, 2 passed, 0 failed' '  - `t/a.test.sh`: one, two' '  - `t/c.test.sh`: three'; } > "$T/$CASE/big.body"
   for step in create edit; do
     if [ "$step" = edit ]; then
       sha=$(jq -r 'select(.card == "c1" and .step == "landed") | .sha' "$ST/cards.jsonl")
       out=$(la_eng landpr "c1 1 $sha" 2>&1) || fail "the pull request edit with a body over 200,000 bytes failed: $out"
     fi
     body=$(jq -r .body "$STUB/pr.7")
-    [ "${#body}" -gt 200000 ] && [ "$(grep -c '^  - D[0-9]* met: the long Done-when line' <<<"$body")" = 800 ] \
-      && [ "$(tail -n 1 <<<"$body")" = '  - `t/c.test.sh`: three' ] || fail "the body pr $step posted by file is not the whole text (${#body} bytes): $(head -c 300 <<<"$body")"
+    out=$(diff "$T/$CASE/big.body" <(printf '%s\n' "$body") | cut -c1-200 | head -n 6) && [ "${#body}" -gt 200000 ] \
+      || fail "the body pr $step posted by file is not the whole text (${#body} bytes); diff from the expected body: $out"
   done
   ! grep -q '"step":"push","result":"fail"' "$ST/cards.jsonl" || fail "the push recorded an error: $(grep '"step":"push"' "$ST/cards.jsonl")"
   [ "$(grep -c '^pr create .*--body-file ' "$STUB/pr-calls")" = 1 ] && [ "$(grep -c '^pr edit 7 .*--body-file ' "$STUB/pr-calls")" = 1 ] \
