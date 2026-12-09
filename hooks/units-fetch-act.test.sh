@@ -47,7 +47,7 @@ same 'a record of the host file: the action runs here, in its record, and the ho
   "$(printf 'conveyor: paused\nERR \nexit 0')" "$(act "$M/bakery" bakery pause)"
 # The Board's control command is the action, then `control` to read the record it left (control_script): the act sends
 # the same, so the engine runs the action once and the read once.
-same 'it ran the engine of the host file once, for the record bakery' "$(printf 'bakery control pause\nbakery control')" "$(cat "$M/log")"
+same 'it ran the engine of the host file for the record bakery: the action once, then the read once' "$(printf 'bakery control pause\nbakery control')" "$(cat "$M/log")"
 same 'a refusal by the host: its exit, and the last line of its stderr as the reason' \
   "$(printf '\nERR conveyor: not paused; nothing changed\nexit 3')" "$(act "$M/bakery" bakery resume)"
 : > "$M/log"

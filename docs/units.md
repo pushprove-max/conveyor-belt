@@ -512,6 +512,9 @@ Board:
   [ Retry ] [ Hold ] [ Close ]
 ```
 
+After one press, a button of this line shows its full prompt when the buttons still fit on one line. When they do not
+fit, the button shows only `Click again`, and what the second press does goes under the buttons.
+
 Any other line starts with its text, then its buttons. A button of the line with a key has the key after it in dim
 text, for example `[ Pause after current ] p`. The `[ Undo ]` of a done line does not show its key, `u`. One space
 comes between the parts:

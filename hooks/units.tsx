@@ -684,7 +684,7 @@ const askedTick = async ($: EngineInterface) => {
   return tick($)
 }
 // What the named actions and the right-click menu need of this load (units-actions.tsx Load); board: the one the pane draws, null before the first.
-const loadOf = ($: EngineInterface): Load => ({ begin: async () => (await ensureBegun($), !!main), polled: anyWanted, fetch: () => askedTick($), open: () => paneOn($, true), board: () => read($, state).then(s => s && drawnAt($, s as State).then(d => (d.snap ? { snap: d.snap, now: d.now, read: (s as State).now, ctx: ctxOf($) } : null))), readAt: async () => ((await read($, state)) as State | null)?.now ?? null })
+const loadOf = ($: EngineInterface): Load => ({ begin: async () => (await ensureBegun($), !!main), polled: anyWanted, fetch: () => askedTick($), open: () => paneOn($, true), board: () => read($, state).then(s => s && drawnAt($, s as State).then(d => (d.snap ? { snap: d.snap, now: d.now, ctx: ctxOf($) } : null))), readAt: async () => ((await read($, state)) as State | null)?.now ?? null })
 
 export const register: Register = (on, options) => {
   option = { pane: String(options.pane ?? 'auto') }

@@ -1296,10 +1296,10 @@ const refText = (c: Ref) => (c.issue ? `${c.repo}#${c.issue} ` : c.name ? `${nam
 // The first of the right parts given, widest first, that leaves a card's row (titled) its lead and reference whole
 // beside it; the last when none does. fitting() counts no left part, and spread() cuts the left to make room for the
 // right: at 40 columns, `GO r1  $4.10 + 1 step not priced` left 6 columns for the time, check mark and issue.
-const fittingBeside = (c: Ref, lead: Seg[], rights: Seg[][], w: number): Seg[] => {
-  const keep = cols(plain(lead)) + cols(refText(c))
-  return rights.find(r => keep + cols(plain(r)) + 2 <= w) ?? (rights.at(-1) as Seg[])
-}
+const fittingBeside = (c: Ref, lead: Seg[], rights: Seg[][], w: number): Seg[] =>
+  rights.find(fitsBeside(cols(plain(lead)) + cols(refText(c)), w)) ?? (rights.at(-1) as Seg[])
+// Whether a right part fits beside a row's left part of keep columns, two spaces between them, in w columns.
+const fitsBeside = (keep: number, w: number) => (r: Seg[]) => keep + cols(plain(r)) + 2 <= w
 // A card's issue and short title in bold with what it came from ("↳ #12"), the figures on the right whole: the
 // title is what gives way.
 const titled = (c: Ref & { parent: number | null }, lead: Seg[], right: Seg[], w: number, bold = true): Line => {
@@ -1665,7 +1665,7 @@ const landedRight = (l: Landed, run: Seg[], state: Seg | null, keep: number, w: 
   const label: Seg[] = [...run, { t: '  ' }]
   const both: Seg[][] = run.length ? [[...label, state ?? cost(l)], ...(state ? [] : [[...label, cost(l, true)]])] : []
   const bare: Seg[][] = l.closed && under ? [] : state ? [[state]] : [[cost(l)], [cost(l, true)]]
-  const fits = (r: Seg[]) => keep + cols(plain(r)) + 2 <= w
+  const fits = fitsBeside(keep, w)
   return both.find(fits) ?? bare.find(fits) ?? (under || state ? [] : bare.at(-1) ?? [])
 }
 export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Line[] => {
