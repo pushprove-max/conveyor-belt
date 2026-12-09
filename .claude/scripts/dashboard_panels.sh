@@ -49,7 +49,8 @@
 #   landed  cards: the cards that landed today, each with its review count, time, its start and tookSec (from the first
 #           pick-up of its work to the landing, the snapshot's totalSec), usd, its reviews in order (rounds, each with judge:
 #           what the judge made of it, as the snapshot gives it), its fixes (fix rounds), its track and testSkip (as belt's).
-#           count: every card of the day over the records (their snapshots' landedCount added up; cards holds only the
+#           count: the day's landings over the records, every card of the day but a split's umbrella (their snapshots'
+#           landedCount added up; cards holds only the
 #           newest each snapshot keeps), null when a record has none; byRepo: each record's own, for the project filter.
 #   release records: each record's repo, url (its repository's https address, else null), release (main's newest tag,
 #           the commits since it, the next version, whether main holds its notes, main's head, whether it releases

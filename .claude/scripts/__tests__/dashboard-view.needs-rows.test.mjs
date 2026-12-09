@@ -3,7 +3,7 @@
 // issues from others, and the rows a new snapshot or Show more keeps in place. Each case names the bug it catches.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { iso, settle, deliver, next, full, cases, trackOf, openEvery } from './dashboard-view.helpers.mjs';
+import { T0, iso, settle, deliver, next, full, cases, trackOf, openEvery } from './dashboard-view.helpers.mjs';
 import { v2, $, shown, showAt, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -139,4 +139,53 @@ test('Blocked rows: Show 5 more keeps a timeline opened since the last draw open
   assert.equal(body(w).querySelectorAll('[data-group="blocked"] li[data-key^="blocked:"]').length, 6, 'the sixth card shows');
   assert.equal(det().open, true, 'the timeline opened since the last draw stays open');
   assert.ok(det().querySelector(':scope > ol.timeline'), `and keeps its steps: ${det().outerHTML}`);
+});
+
+// The blocked card c2-13 with these recorded steps; waitingTitle: the waiting card changes, so the panel draws again
+// with c2-13 the same.
+const stepsSnap = (names, waitingTitle) => {
+  const data = full();
+  const records = names.map((name, i) => ({ name, state: 'done', sec: 60, at: iso(T0 - 1800000 + i * 60000) }));
+  data.panels.needs.data.cards.blocked[0].track = { ...trackOf('++!...', ''), at: null, records };
+  if (waitingTitle) data.panels.needs.data.cards.waiting[0].title = waitingTitle;
+  return data;
+};
+const SETUP = ['picked', 'worktree ready', 'building'];
+const timeline = (w) => body(w).querySelector('li[data-key="blocked:c2-13"] details.track-detail');
+const setupFold = (det) => det.querySelector(':scope > ol.timeline .tl-parts');
+const close = (w, det) => { det.open = false; det.dispatchEvent(new w.Event('toggle')); };
+
+// Bug it catches: a timeline a snapshot drew again while it was open (its card changed) kept no record of itself, so
+// after it closed and another card's change redrew Needs you, opening it took back the first timeline's nodes, without
+// the fold the owner opened in the newer one.
+test('Blocked row: a timeline drawn again while open, closed and redrawn, opens with the fold opened in the newer one', () => {
+  const w = v2({ open: ['needs'] });
+  deliver(w, stepsSnap(SETUP));
+  openEvery(w, timeline(w));
+  next(w, stepsSnap([...SETUP, 'review 1 (NO-GO)']));
+  assert.equal(timeline(w).open, true, 'the changed card is drawn again open');
+  const fold = setupFold(timeline(w));
+  fold.open = true;
+  close(w, timeline(w));
+  next(w, stepsSnap([...SETUP, 'review 1 (NO-GO)'], 'Button copy, again'));
+  const again = openEvery(w, timeline(w));
+  assert.equal(setupFold(again), fold, `the fold of the newer timeline, not the first one's: ${again.outerHTML.slice(0, 600)}`);
+  assert.equal(fold.open, true, 'the Setup fold the owner opened stays open');
+});
+
+// Bug it catches: a timeline taken back on open (only its card's data was compared) kept the clock times of the Time it
+// was drawn in, so after a switch to 24-hour its step tips still read 12-hour.
+test('Blocked row: a closed timeline opened again after a Time change shows its step times in the new Time', () => {
+  const w = v2({ open: ['needs'] });
+  deliver(w, stepsSnap(SETUP));
+  const steps = (d) => d.querySelector(':scope > ol.timeline').textContent;
+  assert.match(steps(openEvery(w, timeline(w))), / [AP]M\b/, 'drawn first in 12-hour Time');
+  close(w, timeline(w));
+  next(w, stepsSnap(SETUP, 'Button copy, again'));
+  $(w, '#customize-open').click();
+  const t = $(w, '#customize input[name="choice-time"][value="24-hour"]');
+  t.checked = true;
+  t.dispatchEvent(new w.Event('change', { bubbles: true }));
+  const again = openEvery(w, timeline(w));
+  assert.doesNotMatch(steps(again), / [AP]M\b/, `opened again, its step times are 24-hour: ${steps(again).slice(0, 300)}`);
 });

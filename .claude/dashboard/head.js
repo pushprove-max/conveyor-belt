@@ -196,7 +196,8 @@
           const held = sum((s) => (n(s.you) !== null && n(s.labelOrRule) !== null ? s.you + s.labelOrRule : null));
           return { value: queued, sub: queued !== null && held !== null ? `· ${held} held` : null };
         } },
-      // Every card of the day (the part's count: the snapshots' landedCount, dashboard_panels.sh), not its cards, which
+      // The day's landings, every card of the day but a split's umbrella (the part's count: the snapshots' landedCount,
+      // dashboard_panels.sh), not its cards, which
       // hold only the newest each snapshot keeps; a dash when a record did not give its count.
       { key: 'landed', label: 'Landed today', panel: 'landed', drop: 3,
         read: (part) => { const l = part('landed'); return { value: l ? n(l.count) : null }; } },

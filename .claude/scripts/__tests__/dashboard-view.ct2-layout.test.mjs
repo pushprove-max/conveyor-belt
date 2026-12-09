@@ -546,6 +546,39 @@ test('Needs you: a blocked card\'s closed steps are drawn on open, and a redraw 
   assert.equal(labels(openEvery(w, det())).length, 4, 'opened again, it draws the newest steps');
 });
 
+// Bug it catches: a redraw of a closed timeline (Landed: its card's push result; Needs you: another card's change)
+// emptied it, so opening it again built a new timeline with the folds in it (Setup's steps) closed again.
+const SETUP_RECS = ['picked', 'worktree ready', 'building'];
+const setupFold = (det) => det.querySelector(':scope > ol.timeline .tl-parts');
+test('Landed Today: a timeline closed before its push result opens again with the folds the owner opened in it', () => {
+  const w = v2({ query: '?tab=overview&view=landed', open: ['landed'] }), first = landedSnap([...SETUP_RECS, 'landing']), card = first.panels.landed.data.cards[0].card;
+  deliver(w, first);
+  const det = () => shown(w, 'landed').querySelector(`details.track-detail[data-card="${card}"]`);
+  const fold = setupFold(openEvery(w, det()));
+  fold.open = true;
+  det().open = false;
+  det().dispatchEvent(new w.Event('toggle'));
+  next(w, landedSnap([...SETUP_RECS, 'landing', 'push']));
+  const again = openEvery(w, det());
+  assert.deepEqual(labels(again), ['Setup', 'Build', 'Land', 'Push'], 'opened again, it shows the newest steps');
+  assert.equal(setupFold(again).open, true, `the Setup fold the owner opened stays open: ${again.outerHTML.slice(0, 600)}`);
+});
+
+test('Needs you: a closed timeline that another card\'s change redraws opens again with the folds the owner opened in it', () => {
+  const w = v2();
+  deliver(w, blockedSnap(SETUP_RECS));
+  const det = () => shown(w, 'needs').querySelector('li[data-key="blocked:c2-13"] details.track-detail');
+  const fold = setupFold(openEvery(w, det()));
+  fold.open = true;
+  det().open = false;
+  det().dispatchEvent(new w.Event('toggle'));
+  next(w, blockedSnap(SETUP_RECS, 'Button copy, again'));
+  const again = openEvery(w, det());
+  assert.deepEqual(labels(again), ['Setup', 'Build'], 'opened again, it shows its steps');
+  assert.equal(setupFold(again), fold, 'the fold it drew, not a new one');
+  assert.equal(fold.open, true, 'the Setup fold the owner opened stays open');
+});
+
 // ---- long paths and wide tables stay inside their panel ----
 // jsdom lays nothing out and applies no @media rule, so page() adds the rules of ct-shell.css that match a window of the
 // given width (cssAt) and each case reads the computed styles of the drawn panel. edit(d) changes the snapshot before

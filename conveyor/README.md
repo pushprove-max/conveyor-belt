@@ -3482,7 +3482,8 @@ the live feed stops a snapshot at its time limit, it removes the files of that s
 `timed out after <n> s`. The next snapshot that is made has no `snapshotFailed`.
 
 Every snapshot also writes those lists whole to `history.json` in the state folder, and `conveyor.sh history` prints
-that file. The snapshot's `historySum` is a checksum of that file without the wait and run times of the Metrics cards. These times grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page
+that file. The snapshot's `historySum` is a checksum of that file without the wait and run times of the Metrics cards and without its day. The wait and run times
+grow with the clock while a card is blocked or open. So `historySum` changes when an entry changes, but not when only the clock moves. The Board does not read it with the live feed: its Landed, Metrics, Cost and Declined panels ask the page
 server for it (`GET /history`) at most once a minute while one of them is shown and not collapsed, and show the older
 entries from it beside the live ones. The page server reads the history from the host again only when the ledger
 changed: when a project's `historySum` or day changes. A dismiss or an issue filed from the Board makes the next ask

@@ -2,7 +2,8 @@
 // A card whose build session asked the owner a decision, on Needs you (panels/needs.js, which asks for it by name:
 // DASH_APP.use; its cards.asks, the snapshot's needsYou.asks): its question, then one button for each option, in order.
 // A click sends POST /control decide <card> <the option's number, from 1> --asked <when the question was asked>, as
-// `conveyor.sh decide` takes it, and the card's build session goes on with that option. While it is sent and once it is taken, the buttons are disabled and
+// `conveyor.sh decide` takes it, and the card's build session goes on with that option, unless the card's dollar
+// limits are spent, which blocks it (sentNote). While it is sent and once it is taken, the buttons are disabled and
 // the row is greyed until the card leaves Needs you; a refusal gives them back with the host's answer.
 (() => {
   'use strict';
@@ -34,12 +35,17 @@
         .then((r) => {
           if (!r.ok) { lock(false); note.replaceChildren(); ctx.text.fill(note, `Not done: ${r.said}`, null, new Set(), 'why'); return; }
           li.classList.add('is-pending');
-          note.textContent = `Sent option ${i + 1}: the card goes on with it, and leaves Needs you in about a minute.`;
+          note.textContent = sentNote(i);
         });
     }));
     form.append(...buttons);
     li.append(head, meta, ask, form, note);
     return li;
   }
-  window.DASH_APP.part('needs-ask', () => ({ askRow }));
+  // What the row says once the host took option i (from 0): the answer is written, but the card can still block, as
+  // its dollar limits block it once the session that asked has spent them (askowner(), lib/decision.sh).
+  function sentNote(i) {
+    return `Sent option ${i + 1}. The card goes on with it, unless its dollar limit is spent: then it blocks. The Board shows which in about a minute.`;
+  }
+  window.DASH_APP.part('needs-ask', () => ({ askRow, sentNote }));
 })();

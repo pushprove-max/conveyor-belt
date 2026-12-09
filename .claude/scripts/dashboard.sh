@@ -556,8 +556,9 @@ publish_lock() {
   echo "dashboard: another build of data.js holds $OUT/.publish.lock" >&2; return 1
 }
 # --history: the Landed, Metrics, Cost and Declined parts as data.js has them, but built from every entry: each
-# record's `conveyor.sh history` (the lists whole, of which its snapshot holds the newest) laid into its record. The
-# page server gives it at GET /history, which the page asks for while one of those panels is shown, never with the
+# record's `conveyor.sh history` (the lists whole, of which its snapshot holds the newest) laid into its record; its
+# landings only when its day is the record's (near midnight the host's history can be of the next day, whose
+# landings are not the record's day's). The page server gives it at GET /history, which the page asks for while one of those panels is shown, never with the
 # live feed. Printed as {updatedAt, panels}, and kept in cache/history.json, with the ledger key it was built for in
 # cache/history.key. The ledger key is cut from the live feed's records, with no host read
 # (ledger_key). While the live feed's key is the kept one, the kept copy is printed; the page server's POST /control
@@ -589,7 +590,7 @@ history() {
   jq -c --argjson recs "$recs" --rawfile h "$RUN/history" '($h | split("\n")) as $l | ($recs | length) as $n
     | if ($l | index("@@end")) != $n or (.records | type) != "array" then error("no history of every record") else . end
     | ([range(0; $n) as $i | {key: $recs[$i].repo, value: ($l[$i] | fromjson | objects)}] | from_entries) as $x
-    | .records |= map($x[.repo] as $o | if $o == null then . else .snap |= (.landed = $o.landed | .metrics.cards = $o.metrics.cards
+    | .records |= map($x[.repo] as $o | if $o == null then . else .snap |= ((if $o.day == .day then .landed = $o.landed else . end) | .metrics.cards = $o.metrics.cards
         | .cost.cards = $o.cost.cards | .cost.unpriced = $o.cost.unpriced | .declinedRest = $o.declinedRest) end)' \
     "$RUN/conveyor.json" > "$RUN/conveyor.whole" 2>"$RUN/err-history" && mv -f "$RUN/conveyor.whole" "$RUN/conveyor.json" \
     || { echo "dashboard: $host gave no history of every record" >&2; return 1; }

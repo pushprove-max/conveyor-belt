@@ -932,8 +932,8 @@ summary.tl-review { cursor: pointer; }
 .review-judge-at, .review-loop-end, .review > .help-line { flex: 1 1 100%; min-width: 0; }
 .review-judge-at:empty { display: none; }
 .review-loop-end { margin: 0; color: var(--muted); }
-/* The card's cost in its meta row, in the cost colour (as .btn-cost). */
-.row-meta > .live-cost { color: var(--warn); }
+/* The card's cost in its meta row, in the cost colour (as .btn-cost): a live card's, and a landed card's (Landed today). */
+.row-meta > .live-cost, .row-meta > .row-cost { color: var(--warn); }
 .review-findings { color: var(--text); font-size: var(--fs-sm); }
 .review-findings .dw-head { flex-wrap: wrap; }
 .review-findings .dw-head > .finding-at { flex: none; margin: 0; }

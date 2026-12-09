@@ -389,7 +389,7 @@ NEW=$(card c-new "$(ago 60)") OLD=$(card c-old "$(ago 7200)")
 jq -cn --argjson s "$(snap "{\"landed\": [$NEW], \"landedCount\": 2, \"historySum\": \"1-1\"}")" --argjson w "$(snap '{"historySum": "2-2"}')" --arg at "$NOWISO" '{host: "devbox", reachable: true, error: null,
   records: [{repo: "sample", snap: $s, steered: true, repoUrl: "https://github.com/o/r", lastPushAt: null}, {repo: "widgetshop", snap: $w, steered: false, repoUrl: null, lastPushAt: null}],
   stream: {live: true, heardAt: $at, since: null, error: null}}' > "$OUT/stream.json"
-hist() { jq -cn --argjson l "$1" '{landed: $l, metrics: {cards: []}, cost: {cards: [], unpriced: []}, declinedRest: []}'; }
+hist() { jq -cn --argjson l "$1" --arg day "${2:-$DAY}" '{day: $day, landed: $l, metrics: {cards: []}, cost: {cards: [], unpriced: []}, declinedRest: []}'; }
 printf '%s\n%s\n@@end\n' "$(hist "[$NEW, $OLD]")" "$(hist '[]')" > "$T/ssh-out"; : > "$T/ssh-calls"
 hrun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" CONVEYOR_WORKSPACES="$WS" CONVEYOR_SCRATCH="$SCR" \
   CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 20)" bash "$DASH" --history; }
@@ -398,6 +398,11 @@ h=$(hrun) || fail "--history exited non-zero"
   || fail "--history does not give the four parts with the older card of the day: $(jq -c '.panels.landed' <<<"$h" | cut -c1-600)"
 [ "$(grep -c "conveyor.sh' history" "$T/ssh-calls")" = 1 ] && [ "$(wc -l < "$T/ssh-calls")" = 1 ] || fail "--history asks the host for every record's history in one command: $(cat "$T/ssh-calls")"
 [ "$(hrun | jq -c '.panels.landed.data.cards | length')" = 2 ] && [ "$(wc -l < "$T/ssh-calls")" = 1 ] || fail "a second --history with no ledger change asked the host again: $(cat "$T/ssh-calls")"
+# Bug caught: near midnight the host's history is of the new day while the live feed is still of the day before, and
+# its landings were put under that day (Landed today added a new day's card to the old day's count).
+rm "$OUT/cache/history.json"; printf '%s\n%s\n@@end\n' "$(hist "[$NEW, $OLD]" 2001-01-02)" "$(hist '[]' 2001-01-02)" > "$T/ssh-out"
+h=$(hrun) && [ "$(jq -c '.panels.landed.data.cards | map(.card)' <<<"$h")" = '["c-new"]' ] \
+  || fail "a history of another day put its landings into the live day: $(jq -c '.panels.landed' <<<"$h" | cut -c1-600)"
 rm "$OUT/cache/history.json"; echo 255 > "$T/ssh-rc"
 h=''; ! h=$(hrun 2>/dev/null) && [ -z "$h" ] || fail "a host that gave no history was passed off as one: $h"
 ) & started history

@@ -265,11 +265,12 @@ def _nowait(v):
 
 
 def history(f, r, err):
-    """HISTORY written (the lists whole and the card origins), by a file of its own beside it and one rename; its
-    historySum (the cksum of it, less what grows with the clock), None when it cannot be written."""
+    """HISTORY written (the lists whole, the card origins and the snapshot's day, which the Board's --history checks
+    before it lays landed into a record of that day), by a file of its own beside it and one rename; its historySum
+    (the cksum of it, less what grows with the clock and the day), None when it cannot be written."""
     p = f.path("HISTORY")
     try:
-        h = {"landed": r.get("landed"),
+        h = {"day": r.get("day"), "landed": r.get("landed"),
              "metrics": {"cards": g(r, "metrics", "cards"), "origins": {"h24": g(r, "metrics", "rates", "h24", "byOrigin"),
                                                                        "d7": g(r, "metrics", "rates", "d7", "byOrigin")},
                          "blockedSpend": g(r, "metrics", "blockedSpend"), "splitOutcome": g(r, "metrics", "splitOutcome")},
@@ -281,7 +282,7 @@ def history(f, r, err):
                 c["metrics"] = _nowait(c["metrics"])
             elif c is not None and not isinstance(c, dict):
                 raise JqError("a card of metrics.cards is no object")
-        del s["metrics"]["origins"]
+        del s["metrics"]["origins"], s["day"]
         fd, tmp = tempfile.mkstemp(prefix=os.path.basename(p) + ".", dir=os.path.dirname(p))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:

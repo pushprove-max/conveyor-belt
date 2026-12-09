@@ -290,8 +290,8 @@
 # cost.unpriced (newest step first; steps of one time in their order) and declinedRest (and pushedCards, above). Each list whole is in HISTORY, written by every snapshot as it
 # ends; `conveyor.sh history` prints it, and the Board reads it when a panel that shows them opens. historySum: the
 #   cksum of that history as written, less every waitMaxSec and runSec in metrics.cards (thisRun's too), which grow
-#   with the clock while a card is blocked or open, and less metrics.origins, which moves with the clock too (null when
-#   it could not be written); the Board reads the history again only when
+#   with the clock while a card is blocked or open, less metrics.origins, which moves with the clock too, and less day,
+#   which the Board compares on its own (null when it could not be written); the Board reads the history again only when
 #   it or the day changed.
 # health: the health record, which names builderCap, models and efforts as in force (the control record's, else the seed's),
 #   and timesPlan, what Record test times would do while its untimed is above 0 (timesplan(), lib/setup.sh: {kind: report |

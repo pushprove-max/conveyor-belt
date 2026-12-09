@@ -5,10 +5,10 @@
 (() => {
   'use strict';
   // What this part uses of app.js and of its other parts, each bound as it loads (app.bind, at the end).
-  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list, markChips, metaPills, money, now, num, output,
+  let app, SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, edited, fill, form, h, judged, lintRows, list, markChips, metaPills, money, now, num, output,
     parse, pathsIn, proofAt, rawCopy, refill, repoOf, reviewFold, reviewList, setAttr, setData, setHidden, setText, since, testFails, tip, took,
     when;
-  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, fill, form, h, judged, lintRows, list,
+  const bindNames = () => ({ SEEN_KEY, STEP_NAMES, chip, clock, codeEl, doc, earlierLine, edited, fill, form, h, judged, lintRows, list,
     markChips, metaPills, money, now, num, output, parse, pathsIn, rawCopy, refill, reviewFold, reviewList, proofAt, repoOf, setAttr, setData, setHidden, setText, since,
     testFails, tip, took, when } = app);
   const STEP_WORD = { done: 'done', now: 'in progress', skipped: 'skipped', failed: 'failed', todo: 'to come' };
@@ -298,6 +298,10 @@
     det.open = Boolean(was && was.open);
     det.dataset.form = form();
     det.redraw = () => trackDetail(t, card, det, earlier, repoUrl, repo, filed, testSkip, cost);
+    // Closed, a card's own timeline (not an earlier attempt's line in it) is what its shell takes back (FILLED).
+    det.addEventListener('toggle', () => {
+      if (!det.open && !det.classList.contains('tl-earlier')) keepFilled(det, card, drawnOf(t, earlier, testSkip, det.dataset.form));
+    });
     return det;
   }
   // The closed lines of the earlier attempts (trackDetail's earlier), each one's own "Show the time of every step" drawn over the one
@@ -546,6 +550,10 @@
   // keeps them when it closes: it opens again with what it drew. A panel draws an open one again as trackDetail, and a
   // closed one as its shell (it draws its steps again on its next open). The row's record of how it was drawn takes the
   // steps drawn in it (refill), so a kept row of Needs you that did not change stays as it is.
+  // A redraw of a closed row empties its fold (Landed today) or puts a new shell in its place (Needs you); the shell
+  // that opens next takes back the steps the card's fold drew last (FILLED), when none of them is on the page, so a
+  // fold in them the owner opened (Setup's steps, a review's findings) stays open. When the card changed since, its
+  // newest steps are drawn over them in place (refill), which keeps each fold's open state.
   function trackShell(t, card, earlier, newest) {
     const det = h('details', 'track-detail');
     det.append(h('summary', null, 'Show the time of every step'));
@@ -553,14 +561,32 @@
     const prior = Array.isArray(earlier) && earlier.some((e) => e && typeof e === 'object' && e.track && typeof e.track === 'object');
     det.hidden = !stepsOf(t).some((s) => s.name !== 'queued') && !prior;
     if (typeof newest === 'function') {
+      let filled = null;
       det.addEventListener('toggle', () => {
-        if (!det.open || det.querySelector(':scope > ol.timeline')) return;
-        const c = newest(det), full = trackDetail(c.track, c.card, null, c.earlier, repoOf(c), c.repo, undefined, c.testSkip);
-        full.open = true;
-        refill(det, full);
+        if (!det.open) { if (filled) keepFilled(det, card, filled); return; }
+        if (det.querySelector(':scope > ol.timeline')) return;
+        const c = newest(det), drawn = drawnOf(c.track, c.earlier, c.testSkip, form()), kept = typeof card === 'string' ? FILLED.get(card) : null;
+        const back = !!kept && kept.parts.every((n) => !n.isConnected);
+        if (back) edited(det, () => det.append(...kept.parts));
+        if (!back || kept.drawn !== drawn) {
+          const full = trackDetail(c.track, c.card, null, c.earlier, repoOf(c), c.repo, undefined, c.testSkip);
+          full.open = true;
+          refill(det, full);
+        }
+        filled = drawn;
+        keepFilled(det, card, drawn);
       });
     }
     return det;
+  }
+  // The steps a card's fold drew last, by card id: {parts: its nodes but the summary, drawn: the card's track, earlier
+  // attempts, testSkip and the Time and Date form they were drawn from (drawnOf)}. One a card, for the page's life. A
+  // shell records them as it opens and as it closes; an open timeline a panel drew (trackDetail) records them as it
+  // closes, so the fold that opens next takes back the last nodes the owner saw, with the folds opened in them.
+  const FILLED = new Map();
+  const drawnOf = (t, earlier, testSkip, f) => JSON.stringify([t, earlier, testSkip, f]);
+  function keepFilled(det, card, drawn) {
+    if (typeof card === 'string') FILLED.set(card, { parts: Array.from(det.children).filter((n) => n.tagName !== 'SUMMARY'), drawn });
   }
 
   // Why a blocked card stopped, as one sentence first ("2 tests failed after 3 fix rounds: a, b", "Review said NO-GO

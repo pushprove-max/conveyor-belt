@@ -957,7 +957,8 @@ When the data does not come, they say why.
   you** with its question and one button for each option, in order. Until you answer, its track on the belt reads
   `waiting for your decision`, and no step shows as running. A click on an option runs `conveyor.sh decide
   <card id> <option number> --asked <time>`, with the time of the question that the row shows: the build session goes
-  on with that option. The row then goes grey, and the card leaves Needs you when the Board reads Conveyor again. When
+  on with that option. When the card's dollar limit is spent, the answer blocks the card instead. The row then goes
+  grey, and the Board shows which at its next read of Conveyor: the card leaves Needs you, or shows there as blocked. When
   the build machine refuses the answer, the buttons come back and the line under them says why. It refuses when the
   card has an answer already, or when the card does not wait on that question now: it asks another one, or it is shut
   or blocked.
@@ -1880,7 +1881,8 @@ code blocks. A code block shows its language and its number of lines above the c
 **Wrap** to wrap the long lines, and **No wrap** to scroll them again. **Copy** copies the code without the line
 numbers. A **Likely** or **Uncertain** chip marks what the session did not verify, and a finding's level and ID at
 the start of a line show as chips too. Other markup in the text shows as typed. When Conveyor has no text for the card, **Card text** shows
-"no text". **File on GitHub** files an issue with the title and text of the
+"no text". When Conveyor no longer keeps the card's record, the row has no **File on GitHub**, as there is
+nothing to file from. **File on GitHub** files an issue with the title and text of the
 card, as written. Conveyor closes that issue at once with a comment that names the commit, because the work
 is already on main. The row then links the issue. A card that shows **Already fixed** landed no commit, so its row has
 no **File on GitHub**. The card of an issue that Split large issues split shows **Split, not built**, not **Already

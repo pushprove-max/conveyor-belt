@@ -85,8 +85,9 @@ class Assemble(unittest.TestCase):
         self.assertEqual(r["testSlots"], {"used": 0, "of": 2})
         with open(os.path.join(self.st, "moved.json"), encoding="utf-8") as f:
             self.assertEqual({k: v["col"] for k, v in json.load(f).items()}, {"4": "held", "5": "belt", "11": "queue"})
+        # HISTORY carries the snapshot's day: the Board lays its landings only into a record of that day.
         with open(os.path.join(self.st, "history.json"), encoding="utf-8") as f:
-            self.assertEqual([c["card"] for c in json.load(f)["landed"]], [LANDED])
+            self.assertEqual([(h := json.load(f))["day"], [c["card"] for c in h["landed"]]], ["2026-11-10", [LANDED]])
         self.assertEqual((r["queue"]["order"][0]["since"], r["open"]["held"][0]["since"], "cols" in r), ("2026-11-10T12:00:00Z",) * 2 + (False,))
         self.assertRegex(r["historySum"], "^[0-9]+-[0-9]+$")
         self.assertEqual([r[k] for k in ("declined", "declinedRest", "reviewerRates", "landedEstimate")], [[], [], [], 0])
