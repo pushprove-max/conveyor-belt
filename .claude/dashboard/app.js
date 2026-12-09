@@ -750,13 +750,11 @@
   }
   // The control record a panel file was answered with goes to every other panel file that keeps one (the Board's and
   // the Rules'), in this tab and the page's other tabs (parts/app-pins.js), so a whole `control order` from either starts from the newest pins. While a change of one is out, an
-  // order or an unpin from another waits: both would start from the same pins. undo(f, repo, rec, now, no) marks f, an
-  // Undo that sends a whole order, with rec's pins; clicked while now() (or a later rec: stale) holds others, it calls no(). back: parts/app-pins.js.
+  // order or an unpin from another waits: both would start from the same pins. stale(f, repo, rec): f, an Undo marked
+  // with the pins it was made for (an older Board kept one as the last change), no longer holds with rec's pins. back: parts/app-pins.js.
   const ctlHear = new Set(), pinsText = (rec) => (rec && typeof rec === 'object' ? JSON.stringify((Array.isArray(rec.order) ? rec.order : []).map(String)) : null);
   let ctlOut = 0;
   const control = {
-    pins: pinsText,
-    undo(f, repo, rec, now, no) { const g = () => (control.stale(g, repo, now()) ? no() : f()); return Object.assign(g, { repo, pins: pinsText(rec) }); },
     stale(f, repo, rec) { return Boolean(f) && f.repo === repo && Object.prototype.hasOwnProperty.call(f, 'pins') && f.pins !== pinsText(rec); },
     hear(fn) { ctlHear.add(fn); },
     answered(from, repo, rec, at) { ctlHear.forEach((f) => { if (f !== from) f(repo, rec, at); }); },

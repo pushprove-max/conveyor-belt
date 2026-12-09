@@ -59,9 +59,12 @@
 // With more than one project on the host the machine head's Show picks the one shown, as on the Board, and the
 // Rules panel's heading names it ("Rules: sample"); every change names it.
 // The setup (onboard: its steps the groups of SETS, drawOnboard), on the Rules tab only (drawn by DASH_APP.overlay, before #grid): while the project's control
-// record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels with Set up,
-// and the setup in the page below it, in steps, each rule's row as the Rules panel draws it, its default selected until it is set, with a
-// "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
+// record has onboarded null, or a list without a rule the setup asks (each Rules row its engine has), a line above the panels:
+// with Set up for a project not set up yet, whose setup opens by itself in the page below it; with Review for a project
+// set up before, whose setup opens only when Review is pressed (drawOnboard, rules-setup.js). The setup shows, in
+// steps, each rule's row as the Rules panel draws it, until it is set with the value of the preset or project picked on
+// Step 0 selected (onbCopy), else, for a record that names no rule set, its value now (onbOwn), else its default
+// (onbValue, rules-setup.js), with a "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
 // the default); Next sets each rule of its step not set yet to its default, or to the value of the preset or project picked on Step 0
 // (onbCopy, rules-setup.js); Later shuts it for this visit; Finish sends `onboarded` with the keys
 // confirmed, those confirmed before too. A record with no onboarded key (an older engine, which cannot save it) is never asked.
@@ -193,15 +196,27 @@
     return v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo ? Object.assign({}, v, { undo: isUndo(v.undo) ? v.undo : null }) : null;
   }
   const lastPut = (all) => { try { window.localStorage.setItem(LAST_KEY, JSON.stringify(all)); } catch { /* it then shows for no later visit */ } };
-  // pins (lanes): those an Undo that sends a whole order (lanes) was made for (control.pins, lanesLeft); else undefined.
-  const lastWrite = (what, undo, repo, pins, lanes) => { const all = lastAll(); all[repo] = { what, at: new Date(Date.now()).toISOString(), repo, undo, pins, lanes }; lastPut(all); };
+  // lanes: those an Undo that sends a whole lane list was made for (lanesLeft); else undefined.
+  const lastWrite = (what, undo, repo, lanes) => { const all = lastAll(); all[repo] = { what, at: new Date(Date.now()).toISOString(), repo, undo, lanes }; lastPut(all); };
+  // The rules that hold a word, a number or a list (as rulesGuess in rules-moves.js keeps them): each the value of the
+  // `control rules` command that puts back the record's value v, or null when v is none the command takes.
+  const word = (ok) => (v) => (ok.includes(v) ? v : null);
+  const WORD_BACK = {
+    split: word(['off', 'shadow', 'on']), pick: word(['off', 'shadow', 'on']), mutwhen: word(['off', 'test', 'build', 'both']), pushbatchtests: word(['linked', 'all']),
+    mutmin: (v) => (num(v) === null ? null : String(v)),
+    pushbatchwhen: (v) => (Number.isInteger(v) ? String(v) : typeof v === 'string' && /^\d\d:\d\d$/.test(v) ? v : null),
+    serena: (v) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v.length ? v.join(',') : 'off') : null),
+  };
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   // The change that puts a setting back as the record c held it before the change [action, args]; null for an action
-  // that is not one setting (release, order, unpin...) or a role the record names by its model alone.
+  // that is not one setting (release, order, unpin...), a role the record names by its model alone, or a rule whose
+  // value the record does not hold (WORD_BACK).
   function undoOf(c, action, a) {
     if (!c) return null;
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     if (action === 'rules') { if (a.some((x) => /^(reviewsmax|reviewsmin|minorstop)=/.test(String(x)) && (r[String(x).split('=')[0]] ?? null) === null)) return null; // a review rule the record names none of is the pack's: no command puts that back
-      return ['rules', a.map((x) => { const k = String(x).split('=')[0]; if (k === 'reviewsmax' || k === 'reviewsmin') return `${k}=${r[k]}`; if (k === 'healsdays') return `${k}=${num(r.healsdays) === null ? 30 : r.healsdays}`; if (k === 'followupdepth') return `${k}=${num(r.followupdepth) === null ? 3 : r.followupdepth}`; if (k === 'cardusd' || k === 'issueusd' || k === 'dayusd') return `${k}=${r[k] || 'off'}`; if (k === 'teststep') return `${k}=${r[k] === 'solo' ? 'solo' : 'on'}`; return `${k}=${isArea(k) ? (list(r.never).includes(k) ? 'off' : 'on') : r[k] === false ? 'off' : 'on'}`; })];
+      if (a.some((x) => { const k = String(x).split('=')[0]; return own(WORD_BACK, k) && WORD_BACK[k](r[k]) === null; })) return null; // a rule with a word, a number or a list that the record does not hold: no value to put back
+      return ['rules', a.map((x) => { const k = String(x).split('=')[0]; if (own(WORD_BACK, k)) return `${k}=${WORD_BACK[k](r[k])}`; if (k === 'reviewsmax' || k === 'reviewsmin') return `${k}=${r[k]}`; if (k === 'healsdays') return `${k}=${num(r.healsdays) === null ? 30 : r.healsdays}`; if (k === 'followupdepth') return `${k}=${num(r.followupdepth) === null ? 3 : r.followupdepth}`; if (k === 'cardusd' || k === 'issueusd' || k === 'dayusd') return `${k}=${r[k] || 'off'}`; if (k === 'teststep') return `${k}=${r[k] === 'solo' ? 'solo' : 'on'}`; return `${k}=${isArea(k) ? (list(r.never).includes(k) ? 'off' : 'on') : r[k] === false ? 'off' : 'on'}`; })];
     }
     if (action === 'atonce') return num(c.suiteAtOnce) === null ? null : ['atonce', [String(c.suiteAtOnce)]];
     if (action === 'suite-mode') return ['suite-mode', [c.suiteMode === 'parallel' ? 'parallel' : 'serial']]; if (action === 'fix-session') return c.fixSession === 'resume' || c.fixSession === 'fresh' ? ['fix-session', [c.fixSession]] : null; if (action === 'build-prompt') return ['build-prompt', [c.buildPrompt === 'lean' ? 'lean' : 'full']];
@@ -296,7 +311,7 @@
     // The project's snapshot the change was sent from, and when it was read: what a value saved here is laid over when
     // its answer comes after another project was picked.
     const sentFrom = repo === S.d.repo ? { d: S.d, read: S.read } : null;
-    let i = 0, left = null;  // left: the last record the host answered with (control.undo)
+    let i = 0, left = null;  // left: the last record the host answered with (lanesFrom, lanesLeft, told)
     const next = () => {
       if (i >= steps.length) return Promise.resolve(true);
       const [action, args, saved] = steps[i];
@@ -367,10 +382,10 @@
     return next().then((ok) => {
       if (ok) {
         if (rule && repo === OB.repo) onbSet(rule);
-        undo = lanesFrom(undo, left); const held = lanesLeft(undo, left), pins = isUndo(undo) && undo.some((x) => x[0] === 'order'), u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => run(undo, `undid: ${what}`, null, null, repo, shown)), repo) : null;
-        lastWrite(what, undo || null, repo, pins ? window.DASH_APP.control.pins(left) : undefined, held);
+        undo = lanesFrom(undo, left); const held = lanesLeft(undo, left), u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => undoRun(undo, what, repo, u)), repo) : null;
+        lastWrite(what, undo || null, repo, held);
         if (done && repo === S.d.repo) done();
-        const shown =u && pins ? window.DASH_APP.control.undo(u, repo, left, () => (repo === S.d.repo ? ctl() : (S.kept.get(repo) || {}).ctl || null), () => say('Not undone: the pins changed since that change. Its Undo would drop a pin.', null)) : u; tell((told && told(left)) || 'Done. Queue forecast updates in about a minute.', shown);  // shown: kept by a refused Undo (again)
+        tell((told && told(left)) || 'Done. Queue forecast updates in about a minute.', u);  // u: kept by a refused Undo (again)
       }
       return free(ok);
     }, () => { tell('Not done: the host did not answer.'); return free(false); });
@@ -494,20 +509,30 @@
     return p;
   }
   // The line Last change here (head(), and the Presets panel's above its list), its Undo the control act. The Undo of
-  // one setting is that setting's change (with its own Undo); of a preset write, or of many steps, "undid: <what>". One
-  // that sends a whole order (or lanes: lanesHeld) shows only while the pins (lanes) are those its change left (none kept: no Undo).
+  // one setting is that setting's change (with its own Undo); of a preset write, or of many steps, "undid: <what>" (undoRun). One
+  // that sends a whole lane list (lanesHeld) shows only while the lanes are those its change left (none kept: no Undo).
+  // One that sends a whole order is never kept (lastRead).
   function lastLine(act = 'undo') {
     const h = S.ctx.h, last = lastRead(), mine = last && last.repo === S.d.repo ? last : null;
     const line = h('p', 'rules-last');
     line.append(window.DASH_APP.text.fill(h('span', 'rules-last-what'), mine ? `Last change here: ${mine.what}, ${S.ctx.when(mine.at)}` : 'Last change here: none yet', null, new Set(), 'notes'));
-    if (mine && mine.undo && ctl() && (!mine.undo.some((x) => x[0] === 'order') || (typeof mine.pins === 'string' && mine.pins === window.DASH_APP.control.pins(ctl()))) && lanesHeld(mine.undo, mine.lanes)) {
+    if (mine && mine.undo && ctl() && lanesHeld(mine.undo, mine.lanes)) {
       const u = mine.undo, armed = S.armed === `undo:${JSON.stringify(u)}` ? undoSkips(u) : [];
       const b = button(armed.length ? undoLabel(armed) : 'Undo', 'btn-quiet', act, `Undo the last change here: ${mine.what}`,
-        () => undoAsk(u, lanesStill(u, mine.lanes, () => (u.length === 1 && u[0][0] !== 'preset' ? send(u[0][0], u[0][1]) : run(u, `undid: ${mine.what}`, null, null)))));
+        () => undoAsk(u, lanesStill(u, mine.lanes, () => undoRun(u, mine.what))));
       if (armed.length) { b.classList.add('board-danger'); b.dataset.armed = ''; }
       line.append(b);
     }
     return line;
+  }
+  // An Undo's steps u sent, from the line Last change here or from the line that says the change u undoes (what) was
+  // done: the Undo of one setting is that setting's change, with its own Undo read from the record shown (as send's),
+  // so the value undone can be put back; of a preset write, or of many steps, "undid: <what>", with none. repo: the
+  // project of the change (undoAsk sends it only while that project shows); again: the Undo a refused one keeps.
+  function undoRun(u, what, repo, again) {
+    if (u.length !== 1 || u[0][0] === 'preset') return run(u, `undid: ${what}`, null, null, repo, again);
+    const [action, args] = u[0], back = undoOf(ctl(), action, list(args));
+    return run(u, words(action, args), null, back ? [back] : null, repo, again);
   }
   const CAP0 = 6;  // the cap of control-defaults.json (CAP0 in paths.sh)
   // The line and the setup, made once, each in the page above the panels (before #grid): the line, then the setup.
@@ -529,7 +554,7 @@
     title.id = 'onboard-title'; title.tabIndex = -1;
     note.setAttribute('aria-live', 'polite');
     const foot = h('div', 'onboard-foot');
-    foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows its default. Press the default to keep it.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
+    foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows the value of the preset or project picked on Step 0. With none, a rule shows its value now when no rule is set yet, else its default. Press the default to keep the default.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
       button('Back', 'btn-quiet', 'onboard-back', 'Back to the step before', () => onbBack()),
       button('Next', 'btn-primary', 'onboard-next', 'Next step', onbNext));
     dlg.append(title, onbStudio(h('div', 'onboard-body'), note, foot));  // the rail on the left, the step on the right (rules-setup.js)
@@ -596,10 +621,15 @@
     });
   }
   // Draws the tab's panels (only: the one panel with that id), each in the place the page gave it (S.at); a collapsed one when it opens (ctx.later; S.shown forgets it: render).
+  // A collapsed one keeps no [data-armed] (a two-click button waiting, as the page's reload does: busy()): no draw
+  // takes it off when its arming ends, and no click can confirm it there. Its draw on open arms it again if S.armed still names it.
+  // The Undo on its note line is the one kept: the note is not drawn again on open, and disarmOld, which reads every
+  // panel, collapsed or not, puts back its label and takes its mark off once its arming ends.
   function draw(only) {
     // Show at every project: a panel shows the project choice (its own ctx says so; S.ctx may be the setup's), and no
     // draw (a reply that came back, the suite machine's check) puts a project over it. The setup is drawn all the same.
-    const h = S.ctx.h, at = Array.from(S.at).filter(([id, p]) => (!only || id === only) && !p.ctx.picking() && (!p.ctx.later() || (S.shown.delete(id), false)));
+    const folded = (id, el) => { S.shown.delete(id); el.querySelectorAll('[data-armed]').forEach((b) => { if (!b.matches('.rules-note [data-act="undo"]')) delete b.dataset.armed; }); return false; };
+    const h = S.ctx.h, at = Array.from(S.at).filter(([id, p]) => (!only || id === only) && !p.ctx.picking() && (!p.ctx.later() || folded(id, p.el)));
     disarmOld();
     // No record on the host's main, and another to pick (under Show in the machine head): nothing until one is picked.
     if (S.d.repo === null) {
@@ -666,7 +696,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
-  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, send, undoSkips, undoLabel, undoAsk, guarded,
+  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
@@ -685,10 +715,10 @@
   // A new snapshot is the record and what it produces. It replaces the record the host answered with once the
   // collector began it at or after the answer (both times are the page host's clock); one begun before it would show
   // the old value, however late it arrives (Judge On would show Off again), and is turned away while the answer stands
-  // and after: the answer's time stays the floor. A snapshot's time is when it was published, not when its record was
-  // read (the live feed republishes the record it last read), so one that still holds a value a setting changed here
-  // replaced does not replace the answer either, whatever its time. An answer with no time is replaced by the next snapshot; a change
-  // still out, by none. The part holds every project on the host: the one the address picks is drawn; another picked
+  // and after: the answer's time stays the floor. A snapshot begun at or after a timed answer replaces it, even when it
+  // holds a value a setting changed here replaced (the command set it again since). An answer with no time is replaced
+  // by the next snapshot that holds no value a setting changed here replaced (S.was): one that holds one is taken as
+  // read before the change. A change still out is replaced by none. The part holds every project on the host: the one the address picks is drawn; another picked
   // starts with nothing selected, open or asked. A project's changes, answers and refusals are kept while another is
   // drawn; one whose answer a snapshot has replaced keeps that snapshot's record until one begun at or after the
   // answer, so picking it again does not show an older snapshot's value.
@@ -706,8 +736,12 @@
   function take(d, ctx, id, drawn) {
     const view = ctx.project(d), read = readOf(view, ctx);
     if (S.raw && S.raw[0] === d && S.raw[1] === read && S.raw[2] === view.repo) {
-      // A panel that shows a part with the same content (S.idle: the part drew nothing) draws nothing either.
-      if (drawn && S.idle === d) return;
+      // A panel that shows a part with the same content (S.idle: the part that drew nothing, with the Card Spine then
+      // shown, and the Spine each panel drew since) draws nothing either; a Tests part alone that brings a new Spine or
+      // run time draws it (spineKey), and a later one that brings back the Spine before it draws it again.
+      const spine = spineKey(), idle = S.idle && S.idle[0] === d ? S.idle : null;
+      if (drawn && idle && (idle[2].has(id) ? idle[2].get(id) : idle[1]) === spine) return;
+      if (idle) idle[2].set(id, spine);
       draw(id || undefined); return;
     }
     // A part that differs from the one drawn only in when its records were read (readAt, new on every refresh) draws
@@ -718,7 +752,7 @@
       || savedShown(S.pickSaved.get(S.d.repo), S.d.packPick) || savedShown(S.splitSaved.get(S.d.repo), S.d.packSplit));
     if (drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.moved.size || saved)) {
       S.raw = [d, read, view.repo]; S.d = view; S.read = read; S.ctx = ctx;
-      S.idle = d;
+      S.idle = [d, spineKey(), new Map()];
       suite.suiteAgain(ctl());
       return;
     }

@@ -41,6 +41,21 @@ test('Tests: each Spine file has the chip "Spine", and the filter Spine 2 leaves
   assert.deepEqual(names(w), [X, MERGE].sort(), 'the rows the Spine filter leaves');
 });
 
+// Bug it catches: a jump to a rule that put ?rule= in the address it left as well (a replaceState before the push):
+// after Back, the Rules tab copied that rule into its new entry and opened that rule's group again, not the group
+// the owner chose last.
+test('Tests page head: the warning link puts ?rule= in the Rules entry alone, never in the entry it leaves', () => {
+  const off = withSpine();
+  off.panels.tests.data.tests.spine.runs = false;
+  // left: the address of each entry a push leaves, as it is when the push comes (nothing writes it after).
+  const w = show(off), left = [], push = w.history.pushState.bind(w.history);
+  w.history.pushState = (s, t, url) => { left.push(w.location.href); return push(s, t, url); };
+  tp(w).querySelector('a[data-act="spine-rule"]').click();
+  assert.equal(new URL(w.location.href).searchParams.get('tab'), 'rules', `the jump did not open Rules: ${w.location.href}`);
+  assert.ok(left.length > 0, 'the jump pushed no entry');
+  assert.deepEqual(left.map((u) => new URL(u).searchParams.get('rule')).filter((r) => r !== null), [], `an entry left holds ?rule=: ${left}`);
+});
+
 // Bug it catches: a Spine that no card runs (the rule Skip the Test step on: runs false) shows no word of it at the
 // Tests page head, or its warning has no way to that rule, or the warning stays once cards run the Spine again.
 test('Tests page head: a warning chip linked to Skip the Test step while runs is false, none when true', () => {
