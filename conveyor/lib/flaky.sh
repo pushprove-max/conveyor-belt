@@ -38,7 +38,9 @@ flaky() { # <source> <entries, a JSON array of {case} and any of {card, issue, n
 # for it). Closed with a time: kept; open, or closed with no time: taken off; unread: left as it was.
 # flakyoff() keeps a case off by such an entry only when the entry is newer than the closing, and the entry's time is
 # taken before this read, so the snapshot's off agrees with it, until the issue closes again: flakyreclosed() reads it
-# again then, and so does each card test step (flakyoff(), which keeps what it read).
+# again then, and so does each card test step (flakyoff(), which keeps what it read), and the snapshot's GitHub step
+# (flakyreopened()): it takes the kept time off when it sees the issue open, and reads again a closing older than an
+# entry of its case.
 flakyclosed() { # <the record> <the added entries, a JSON array>; prints the record
   local rec=$1 c n s at
   while IFS=$'\t' read -r c n; do
@@ -67,6 +69,31 @@ flakyreclosed() { # <issue>
     rec=$(flakyclosed "$rec" "$e") && flakyput "$rec" || { echo "conveyor: the flaky-test record could not be written; its closing time is not kept" >&2; rc=1; }
   fi
   exec {lock}>&-; return $rc
+}
+# The snapshot's GitHub step (snapask, commands/snapshot.sh; github(), lib/issues.sh), with the open issues it read
+# (a file of openissues' JSON): a case's last filed issue that is open again (reopened on GitHub) has its kept closedAt
+# taken off, under flaky()'s lock; and one not open whose kept closedAt is older than an entry of its case (the case
+# the snapshot shows off by that entry) is read again from GitHub (flakyclosed()), so a reopen and a second close
+# between two of these steps keeps the second closing time. Else the first closing time stays, and the snapshot, which
+# does not ask GitHub for it, marks off a case that an entry between the two closings no longer keeps off, until a
+# card test step reads the issue (flakyoff()). With no closing time, the next close counts with none, as flakyoff()
+# then reads it. No closedAt in the record: no program runs (the snapshot's own step).
+flakyreopened() { # <file of the open issues>
+  local lock rec u e r=''
+  { r=$(< "$FLAKY"); } 2>/dev/null; [[ $r == *'"closedAt"'* ]] && [ -s "$1" ] || return 0
+  { exec {lock}>>"$FLAKY.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the flaky-test record could not be locked; a reopened issue's closing time is kept" >&2; return 1; }
+  # u: [case, issue, ""] of each open one; e: [{case}] of each one to read again, as flakyclosed() takes added entries.
+  if rec=$(jq -ce 'objects' "$FLAKY" 2>/dev/null) && u=$(jq -c --slurpfile o "$1" '[$o[0] | arrays | .[] | objects | .number | numbers] as $open
+      | [.entries | arrays | .[] | objects] as $e
+      | [.filed | arrays | .[] | objects] | group_by(.case) | map(last | select(.closedAt != null) | . as $f
+        | if .issue | IN($open[]) then [.case, .issue, ""]
+          elif any($e[]; .case == $f.case and (.card == null or .note == null) and ((.time | strings) // "") > ($f.closedAt | tostring)) then {case}
+          else empty end)' <<<"$rec") && e=$(jq -c 'map(objects)' <<<"$u") && u=$(jq -c 'map(arrays)' <<<"$u"); then
+    { [ "$u" = '[]' ] || rec=$(flakysetat "$rec" "$u"); } && { [ "$e" = '[]' ] || rec=$(flakyclosed "$rec" "$e"); } \
+      && { [ "$u$e" = '[][]' ] || flakyput "$rec"; } \
+      || { exec {lock}>&-; echo "conveyor: the flaky-test record could not be written; a reopened issue's closing time is kept" >&2; return 1; }
+  fi
+  exec {lock}>&-
 }
 # `conveyor.sh flaky` drops, as it reads the record and before it adds, each case `<file>: <case>` gone from main's
 # checkout ($MAIN), with all its entries and filed issues. Its files: the tracked file at that path or ending in /<file>

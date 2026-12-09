@@ -2492,7 +2492,7 @@ issue number, as a link, and the issue title.
 
 - In Landed today, open **Show the time of every step** to see each step of a card on one time axis. For a card in
   On the belt, open its Card Inspector: **Steps & Timeline** shows the same steps. The judge of a review has a bar
-  of its own, with its own time. The review's time already includes the judge's time, so the time in steps under the axis counts the judge's time one time only.
+  of its own, with its own time. Its **Judge** row is below the row of the review it judges. The review's time already includes the judge's time, so the time in steps under the axis counts the judge's time one time only.
 - An earlier attempt of the card is one closed line above its steps. An attempt that ended shows **Earlier attempt**,
   its start and end times, its time, a red **Ended** chip, and under them the part **Ended because** with the first
   sentence of the reason. An attempt that a review blocked shows "Earlier attempt: <times>, <time>, blocked:" and what

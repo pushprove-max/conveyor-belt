@@ -224,6 +224,9 @@ class Assemble(unittest.TestCase):
             fcntl.flock(other, fcntl.LOCK_EX)
             k, rc = records.copy(f, ISSUES, err)
         self.assertEqual(rc, 3, f"copy() of a lock held past its limit: {err.getvalue()}")
+        # Bug caught too (self-heals batch): the adopt gave up with no word on err, so no log said the new issues
+        # were not held, as lockedfor() says a step that ran out of time.
+        self.assertIn("conveyor: the snapshot's adopt ran out of time: the card records' lock was not free within 1 s", err.getvalue())
         with open(ctl, encoding="utf-8") as h:
             self.assertEqual(h.read(), was, "adopt wrote its hold without the card records' lock")
         self.assertIn(LANDED, "".join(k.cards), "the copy was not taken once adopt gave up")

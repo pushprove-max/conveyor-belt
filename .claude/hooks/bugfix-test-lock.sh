@@ -23,7 +23,8 @@
 # engine's lock of a card's proved tests (conveyor/lib/bugproof.sh buglock()):
 # the lock file itself is then refused too, and the refusal does not offer the
 # edit-the-lock route. Only an accepted review finding whose own file:line is
-# in a test unlocks it, and the engine takes the line out (bugunlock()).
+# in a test, or a conflict in the test when the card's change moves onto main,
+# unlocks it, and the engine takes the line out (bugunlock()).
 
 INPUT=$(cat)
 . "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"

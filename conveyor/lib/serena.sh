@@ -13,7 +13,8 @@ SERENAROLES='build|fix|testfix|review|judge'
 # The line a session's prompt gets with Serena (SERENA_SAY): which tool answers which search, and grep for the rest.
 SERENATIP="Serena finds code by symbol (a function, class or variable). Use find_symbol to find a symbol by name \
 (include_body=true reads its body), find_referencing_symbols to find each caller before you change, rename or remove a \
-function, and get_symbols_overview before you read a whole file. Use grep for strings, comments, config and file names. \
+function, and get_symbols_overview before you read a whole file. Find a file by its name with Glob (or find, in a \
+shell). Use grep for strings, comments and config. \
 When Serena finds nothing, check with grep before you decide the code is not there."
 SERENAMISS='Serena rule on, but serena is not installed'
 # Serena's tools a session may call: its search tools. Every other one writes, runs a command or changes Serena
@@ -23,7 +24,10 @@ SERENAMISS='Serena rule on, but serena is not installed'
 # The Codex guard hook (codex/guard.mjs) reads this one line as it is: keep it one line of names.
 SERENAREAD=(find_symbol find_referencing_symbols get_symbols_overview)
 # A Claude session gets MCP tools deferred, by name alone, until a ToolSearch call loads them: a session that is not
-# told so never calls them (#1823's first cards made no Serena call). Its prompt gives the one call that loads them.
+# told so never calls them (#1823's first cards made no Serena call). Its prompt gives the one call that loads them. A
+# Claude review or judge gets no such line: its tools (reviewtools(), lib/review.sh) hold no ToolSearch, so Serena's
+# tools load at its start. Nor does a session through a proxy whose toolSearch is "false" (proxytoolsearch(),
+# lib/control.sh): it gets no ToolSearch either (serenaargs()).
 SERENALOAD="Serena's tools start deferred: before your first search of code, load them with one ToolSearch call, \
 query \"select:$(printf 'mcp__serena__%s,' "${SERENAREAD[@]}" | sed 's/,$//')\"."
 SERENAWRITE=(create_text_file replace_content replace_in_files delete_lines replace_lines insert_at_line replace_symbol_body
@@ -101,8 +105,11 @@ serenaargs() { # <worktree> <role> <agent>
       [ ${#t[@]} = 0 ] || SERENA_A+=(--allowedTools "${t[@]}")
     else SERENA_NO=$(printf ',mcp__serena__%s' "${SERENAWRITE[@]}"); fi
   fi
-  if [[ $3 == @(codex|antigravity) ]]; then SERENA_SAY=$'\n\n'$SERENATIP; else SERENA_SAY=$'\n\n'"$SERENALOAD $SERENATIP"; fi
+  if [[ $3 == @(codex|antigravity) || $2 == @(review|judge) ]] || [ "$(serenatoolsearch)" = false ]; then SERENA_SAY=$'\n\n'$SERENATIP; else SERENA_SAY=$'\n\n'"$SERENALOAD $SERENATIP"; fi
 }
+# The ENABLE_TOOL_SEARCH the Claude session about to start gets on its route now (proxyroute(), as cltools() reads it in
+# the same shell): the proxy's (proxytoolsearch(), lib/control.sh) on the proxy route, else none.
+serenatoolsearch() { local r; proxypack; r=$(proxyroute) && [ "$r" = proxy ] || return 0; proxytoolsearch "$(claudeproxy)"; }
 # An Antigravity review's or judge's Serena (serenaargs()): <worktree>/.agents/mcp_config.json, the workspace MCP file
 # agy reads, with the one server serena, started by <serena> <its arguments>, and its tools SERENAREAD alone
 # (enabledTools). The same bytes go to <worktree>.mcp.json, beside the worktree, where no session can write: the

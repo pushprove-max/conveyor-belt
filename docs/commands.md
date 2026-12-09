@@ -1034,6 +1034,9 @@ Reading the belt:
   Foreman's watcher line and `foreman status` for the card name these two commands. When `shut` is false, the card is
   in its land step or files its follow-ups, and `shut` leaves it open to finish that step. The watcher line says so.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
+  When the snapshot it prints is old, `snapshot` builds a new one in the background. The messages of that build, such
+  as new issues it could not hold in time, go to `snapshot.json.log` in the state folder, beside `snapshot.json`. The
+  file keeps the last 500 lines.
 - `snapshot --times` prints where the snapshot builds spend their time. Each build that ends, also one that fails,
   adds one JSON line to `snapshot.json.times` in the state folder, beside `snapshot.json`. The file keeps the last 500
   lines. A line has `at` (when the build ended), `pid`, `fresh`, `ok`, `why` (the reason of a failed build) and `s`:

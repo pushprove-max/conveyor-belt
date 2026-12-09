@@ -70,7 +70,7 @@
 # (wtline()), trimmed and cut to 120 characters. A failed file whose failure names no case (python3 on a unittest
 # file) has at, `<file>:<line>: <text>`, of the first stack after its `== ` line that no case took. So a failure that
 # prints no message of its own (node's assert.ok(false) under TAP: only actual and expected) still shows the assertion.
-testfails() { # <test output file> <exit> [the pack's field of the run's command: test.command]; prints {of, files: [{file, cases: [{name, line, at, expected, actual}], at, fail, output, sec}], timeout, passed, okcases: [{file, cases}], passcases: [{file, cases}], notRun, host}
+testfails() { # <test output file> <exit> [the pack's field of the run's command: test.command]; prints {of, files: [{file, cases: [{name, line, at, expected, actual}], at, fail, output, sec}], timeout, passed, okcases: [{file, cases}], passcases: [{file, cases}], stopped, waiting, ownLimit, notRun, host}
   local logs=() log cmd='' named out own wd=${1%.test} wdr=''
   [ -d "$wd" ] && wd=$(cd "$wd" && pwd) && wdr=$(cd "$wd" && pwd -P) || wd=''
   # A file's name may have spaces, at its end too, and words may follow it on a line that is not its beginning in the

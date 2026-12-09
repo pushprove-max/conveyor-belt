@@ -48,7 +48,10 @@ The keys, each <key>=<value>, as the shell has them:
                               staleDays of tests.releaseTier (tests.releasetier()); left out: null there
   healsdefault                HEALSDEFAULT (lib/control.sh), the default model of each Self-heals step: {check.first,
                               check.second, fix.fixer, fix.judge, fix.second}, each a model name; left out: selfheals'
-                              stepModels is null (heals.stepmodels())"""
+                              stepModels is null (heals.stepmodels())
+  privshut                    PRIVSHUT (lib/paths.sh), the start of the reason of a card blocked to be shut at once for a
+                              privacy hit (privshut(), lib/cardland.sh): no blocked list of health or Needs you has it;
+                              empty or left out: none is left out"""
 import json
 import os
 import re
@@ -64,7 +67,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
-        "suitetag", "snaphook", "path", "quiet", "times", "stages", "nightlyoff", "releasestale", "healsdefault")
+        "suitetag", "snaphook", "path", "quiet", "times", "stages", "nightlyoff", "releasestale", "healsdefault", "privshut")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",

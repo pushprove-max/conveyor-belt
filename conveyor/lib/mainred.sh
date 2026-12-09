@@ -650,7 +650,8 @@ linksonly() { # <card> <worktree>
 . "${BASH_SOURCE[0]%/*}/redfix.sh" || return 1
 # Whether a main-red fix card is open: not picked yet ("") or given back by `retry` (no line of it in the card
 # records or the ended list: cardall(), lib/records.sh), on the belt or blocked; not when it landed or closed, its
-# lines archived or not. Records that cannot be read count as open.
+# lines archived or not. Records that cannot be read count as not open: the pipe fails (pipefail, conveyor.sh) when
+# cardall() does.
 redopen() { # <card id, or "">
   [ -n "$1" ] || return 0
   cardall "$1" 2>/dev/null | jq -se 'any(.step | IN("landed", "closed")) | not' >/dev/null

@@ -38,7 +38,7 @@
 # Nor is the finding whose fix did not hold on a card the engine lands by the owner's standing order (rlfind, a retry
 # by review-land: lib/needsask.sh needsland()) held, which logs that landing itself, unless the whole finding holds a word
 # of auto.reserved or an item of the owner's profile: that one is filed held (the control record holds its issue, as
-# `control hold` does, before the card lands), and the snapshot lists it in Needs you (pipeline) while it is held.
+# `control hold` does, as it is filed after the card lands: landfile(), lib/cardland.sh), and the snapshot lists it in Needs you (pipeline) while it is held.
 # The whole test on main (the pack's test.main; a pack that names none has none): a card's test step runs only the
 # tests of what the card touched, so the whole test is run here instead, by `serve` beside its cards and never by a
 # card: no card waits on it, and only while the rule rules.nightly is on (maintest(), below). A run is due when main is at another commit than the last run's and the last try began
@@ -72,6 +72,7 @@
 . "$HERE/lib/fufile.sh" || exit 1 # fufile(): one follow-up of followups()
 . "$HERE/lib/alreadyfix.sh" || exit 1 # alreadyfix(): the one rebuild of an ALREADY-DONE line the reviewer refused (nochange())
 . "$HERE/lib/outsidehold.sh" || exit 1 # outsidenums(), outsidesnap(), outsideholds(): the issues outsidefacts() gives, and their holds
+. "$HERE/lib/issueform.sh" || exit 1 # unfenced(), the one fence reader: the parent issue's release fix line (followups())
 MAIN_TEST_EVERY=3600
 mainput() { printf '%s\n' "$1" > "$MAINTEST.new" && mv -f "$MAINTEST.new" "$MAINTEST" || { rm -f "$MAINTEST.new"; return 1; }; } # <the record>
 maintest() { # [now: the owner's own call, run whatever rules.nightly says]
@@ -182,18 +183,23 @@ leftovers() { { grep -Ev "$NOTFINDING" "$1" 2>/dev/null || [ $? = 1 ]; } | sed -
 # <review file>: the findings followups() files, in its order: the review's finding lines (leftovers()), then the
 # findings of <worktree>.outside that are not among them, each once; none the judge last sorted as a kind kept off the
 # belt (healsleft()), which go to their list instead, and none followups() put on the self-heals list with FUCAP, FULOW, PIPEHEAL or PIPERES (<worktree>.fulow), so unfile() pairs each filed one with its own.
-tofile() { { leftovers "$1"; jq -r '.finding' "${1%.review}.outside" 2>/dev/null; } | awk 'NF && !seen[$0]++' | grep -vxF -f <(healsleft "$1"; cat "${1%.review}.fulow" 2>/dev/null); }
+tofile() { { leftovers "$1"; outsideleft "$1"; } | awk 'NF && !seen[$0]++' | grep -vxF -f <(healsleft "$1"; cat "${1%.review}.fulow" 2>/dev/null); }
 # <review file>: the findings the judge of a card that is no follow-up accepted and last sorted as a kind kept off the
 # belt (LISTKINDS; <worktree>.effects, judged()), each once: its fix rounds fixed none of them when the review holds one still.
 healsleft() { jq -r --argjson k "$LISTKINDS" 'select(.effect | IN($k[])) | .finding' "${1%.review}.effects" 2>/dev/null; }
 # The findings on stdin, JSON lines with line (donewhen.sh findings(), repeats()), that are harm: all but those the judge
 # of <worktree>'s review last sorted as a kind kept off the belt (<worktree>.effects, healsleft()). A finding with no kind
-# is harm. Only a harm finding ends the fix loop as a repeat and becomes a follow-up (afterreview(), loopstop(), lib/card.sh): the others go to their list (followups()).
+# is harm. Only a harm finding becomes a follow-up: the others go to their list (followups()). A repeated harm P0 or P1 ends
+# the fix loop as a repeat whatever else the review holds (afterreview(), lib/card.sh); a repeat of any kind ends it so too
+# when every P0 or P1 of the review is a repeat (loopstop(), given the repeats unfiltered), as a repeated cleanup P2 with no P0 or P1.
 harmonly() { # <worktree>
   jq -c --slurpfile e <(jq -c 'objects' "$1.effects" 2>/dev/null || :) --argjson k "$LISTKINDS" '. as $f | select(any($e[]; .finding == $f.line and (.effect | IN($k[]))) | not)'
 }
 # <review file>: fileable(): followups() has a finding to file or list (a finding line of the review, or an outside one the judge did not sort off the belt), asked before the landing as the filing comes after; else nofiling(): why, with the reviewer's first UNPROVEN line, else its VERDICT line (as afterreview() quotes one), cut at 200 characters.
-fileable() { [ -n "$(leftovers "$1")" ] || [ -n "$(jq -r '.finding' "${1%.review}.outside" 2>/dev/null | grep -vxF -f <(healsleft "$1") | tr -d '[:space:]')" ]; }
+fileable() { [ -n "$(leftovers "$1")" ] || [ -n "$(outsideleft "$1" | tr -d '[:space:]')" ]; }
+# <review file>: the findings of <worktree>.outside, one a line, but those the judge last sorted off the belt
+# (healsleft()): the outside candidates of both tofile() and fileable(), so the landing check and the filing agree.
+outsideleft() { jq -r '.finding' "${1%.review}.outside" 2>/dev/null | grep -vxF -f <(healsleft "$1"); }
 nofiling() { local w; w=$(grep -m1 '^UNPROVEN:' "$1" || grep -m1 '^VERDICT:' "$1"); echo "the last review said NO-GO and named no finding to file${w:+: ${w:0:200}}"; }
 # <finding>, the pack's pipelineFiles on stdin: prints 1 when the finding names one of them, or a file under one. Each
 # path is read as git would: "." parts and doubled slashes dropped, ".." taking the part before it, so another
@@ -331,6 +337,23 @@ rlpick() {
   [ -n "${rlfind:-}" ] && [[ $1 == "$rlfind"* ]] || return 0
   if [ "$(jq --arg f "$1" "$HELDIN"'. as $l | $f | heldin($l)' <<<"$2" 2>/dev/null)" = false ]; then echo rl; else echo hold; fi
 }
+# cardkind() (lib/cardlanes.sh) of <issue json>, its body read as the one fence reader keeps it (unfenced(),
+# lib/issueform.sh). A line the reader refuses (`line <n>: ...`: an HTML comment or block, a fence in a quote) is
+# read as an empty line and the body read again, so the rest of the body keeps its fences: a refused line only ever
+# shows more text, which at worst reads a release fix (a held follow-up, the safe side). Read by followups() for its
+# release fix card. Bug: a `Release fix:` line in a fenced example of an ordinary issue, also one with an HTML comment
+# the reader refuses, made its findings on a pipeline file held follow-ups.
+unfencedkind() { # <issue json>
+  local b r n i=0 max; b=$(jq -r '.body // "" | strings' <<<"$1") || return 1
+  max=$(wc -l <<<"$b")
+  while :; do
+    if r=$(unfenced 0 "" "$b"); then break; elif [ $? != 2 ]; then return 1; fi
+    n=${r#line }; n=${n%%:*}
+    [[ $n =~ ^[1-9][0-9]*$ ]] && [ $((i += 1)) -le "$max" ] || { echo "the fence reader's refusal names no line: $r" >&2; return 1; }
+    b=$(awk -v n="$n" 'NR == n { $0 = "" } 1' <<<"$b") || return 1
+  done
+  jq -r --arg fu "${FOLLOWUP:-}" --arg b "$r" "$CARDKIND"'.body = $b | cardkind($fu)' <<<"$1"
+}
 followups() { # <card> <issue json> <review file>
   local f mark where n pn p2 nums=() more=() found=() pipe cost own='' free rsv rl rel held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
   local why ofc=${3%.review}.outfiled cof=${3%.review}.commitonly ek pk healed=0 lw from lv k kept=() go=() tcrel=() fg=() ff=() ft=() fz=() fl=() fb=() fw=() fr=() fm=() fx=(); local -A gi=(); [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
@@ -340,7 +363,7 @@ followups() { # <card> <issue json> <review file>
   ! standingon review-followup || { packget auto.reserved res || { echo "cannot read the pack's auto.reserved"; return 1; }; own=1; }
   area=$(jq -r --arg p "$AREA" '.labels | map(.name | select(startswith($p))) | .[0] // empty' <<<"$2") || { echo "cannot read the parent issue's labels"; return 1; }
   # A release fix card (cardkind() "release", lib/cardlanes.sh: a `Release fix: <version>` line in its body) keeps its findings on a pipeline file as held follow-ups, not on the self-heals list (PIPEHEAL, below).
-  rel=$(jq -r --arg fu "${FOLLOWUP:-}" "$CARDKIND"'cardkind($fu)' <<<"$2") || { echo "cannot read the parent issue's kind"; return 1; }
+  rel=$(unfencedkind "$2") || { echo "cannot read the parent issue's kind"; return 1; }
   n=$(jq -r .number <<<"$2") && from=$(fromtext "$n") && mapfile -t more < <(jq -r '.milestone.title // empty | "--milestone", .' <<<"$2") || { echo "cannot read the parent issue's milestone"; return 1; } # its area label is each follow-up's fa (filearea(), below); from names the parent's author (fromtext(), lib/paths.sh)
   # Issue 0's parent is the issue its card follows up, if any (--only takes its follow-ups). pn names it in a follow-up card: #<issue>, else the branch,
   # else the card id (bug: "Review follow-up of #"); a follow-up issue keeps "Follow-up to #<n>" (#0 with no parent), the only form jq/upnext.jq and snapshot.sh read.
@@ -670,7 +693,9 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
 # card's closing line is `closed`. A DONE-OUTSIDE line (the issue asks for no change to a tracked file, and the session
 # did its work outside the repository: records in the state folder, issues filed) goes to one review the same way
 # (OUTSIDE): it checks the issue's Done-when lines against the evidence the line names, and on its GO
-# doneoutside() closes the issue with the session's report; a NO-GO's reason holds the reviewer's findings.
+# doneoutside() closes the issue with the session's report; a NO-GO's reason holds the reviewer's findings. A
+# DONE-OUTSIDE line whose evidence the review cannot read (outsidebad(), lib/outsidehold.sh) blocks the card before any
+# review.
 # An answer to the card's decision (the owner's, auto decide's or a Foreman's) that ends the card with no change closes it, before any line is read (wontfix(), lib/decision.sh). Anything else blocks the card with the reason; there is no fix round, but the first NO-GO of an ALREADY-DONE line sends the card back to its build once (alreadyfix(), lib/alreadyfix.sh).
 # The untouched worktree is first moved to main as it stands, so the reviewer reads today's main, not the one the
 # session started from; closed() then refuses a main that has moved on from the commit the reviewer read, unless

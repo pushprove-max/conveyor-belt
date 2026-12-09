@@ -770,10 +770,16 @@ RELLANDING=${STATE%/*}/release.landing
 # relhold <command name>: both, kept until this process ends, for release-prep and release (rellock()) and for the
 # run release-run starts (releasego()). Its release-prep and release are told by CONVEYOR_RELEASE_HOLD (RELHOLD's
 # path) that the run that started them holds it: they inherit it, and a second hold of their own would wait for ever.
-relhold() {
+# The run's version goes into RELHOLD before it is held, and so before the wait on the landings and pushes under way:
+# the snapshot names the release the queue waits for from it while the hold is held (relwait(),
+# pylib/snapshot/assemble.py), as the run's record names the release before (relstart() writes it after the wait).
+# Written after the hold, a snapshot between the two read the hold held and the last run's version. Both callers
+# hold the release lock here (rellock(), releasego()), so no other run writes the file or holds the hold meanwhile.
+relhold() { # <command name> <version>
   local h l
   if [ "${CONVEYOR_RELEASE_HOLD:-}" = "$RELHOLD" ]; then unset CONVEYOR_RELEASE_HOLD; return 0; fi
   { exec {h}>>"$RELHOLD" {l}>>"$RELLANDING"; } 2>/dev/null || { echo "conveyor: $1: the release hold could not be made; nothing run" >&2; return 1; }
+  printf '%s\n' "$2" > "$RELHOLD" 2>/dev/null || :
   flock -x "$h" || { echo "conveyor: $1: the release hold could not be taken; nothing run" >&2; return 1; }
   flock -n -x "$l" && return 0
   echo "conveyor: $1: a card lands on $BRANCH, or a push runs: the run starts once it ends"

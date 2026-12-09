@@ -68,8 +68,8 @@ contractrange() { # <dir> <base> <tip> [<waived>, one a line]
 # answer from <base> to <tip> stands: the checker moves past reviewed, docs and tooling commits, so a docs-only card
 # can get its own tip back, and the push from there checks nothing (bug: that tip was replaced with <from>, and the
 # card was refused on reviewed commits the push skips). With no <from>: <base> when it gives none, or one that is
-# neither under <base> nor from <base> to <tip>. With <from>: <from> when it gives none, or one that is neither (under
-# <base> or from <base> to <tip>) nor at or after <from>: an older checker that has no <from> gives its answer from the
+# neither under <base> nor from <base> to <tip>. With <from>: <from> when it gives none, or one that is not under
+# <base> or from <base> to <tip>, or not at or after <from> (either test failing is enough): an older checker that has no <from> gives its answer from the
 # remote branch, which can leave out a commit after <from> that the push from <from> checks (bug: a card landed on such
 # a commit's test, and that push refused it). When the commit just after the answer, toward <base>, and each commit it
 # brings in from the answer (the other parents of a merge), is in <reviewed> or has its own change of the checker's
@@ -88,8 +88,9 @@ contractbase() { # <dir> <checker> <base> <tip> <reviewed, one a line> [<from>]
       && { [ -z "${6-}" ] || git -C "$1" merge-base --is-ancestor "$6" "$a" 2>/dev/null; } || a=${6:-$3}
     n=$(git -C "$1" rev-list --reverse --ancestry-path "$a..$3" 2>/dev/null | head -n 1)
     [ -n "$n" ] || break
-    # Each commit <n> brings in from the answer (a merge's other parents too), as the checker walks them all.
-    cs=$(git -C "$1" rev-list "$a..$n" 2>/dev/null) && grep -qxF -e "$n" <<<"$cs" || break
+    # Each commit <n> brings in from the answer (a merge's other parents too), as the checker walks them all: <n> is
+    # among them, as it comes from <a>..<base> (so is no ancestor of <a>).
+    cs=$(git -C "$1" rev-list "$a..$n" 2>/dev/null) || break
     for c in $cs; do
       grep -qxF -e "$c" <<<"$5" || case $(cd "$1" && bash "$2" --class-range "$c^" "$c" 2>/dev/null < /dev/null 8>&-) in docs|tooling) ;; *) break 2 ;; esac
     done

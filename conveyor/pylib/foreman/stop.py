@@ -332,10 +332,12 @@ def sentences(rest):
 # that joins or describes: "notice" in "the notice for QA", "report" in "the report that mentions the notice"), and the
 # deferral adds no second thing (no word of ADD: "notices alongside the report", "the follow-up or #7"), unless the
 # "since" names the whole work again; a "since" also names the deferral's own action (not "fixed the notice since
-# sending the notice ..."). So it never excuses other work ("and #7, which waits for your yes", "sent the report that
-# mentions the notice since sending the notice ...", "since filing the release notice ...") or another deferral in the
-# same clause. A "since" is otherwise a reason only in the form "since (only) you or the owner <can, must, ...>", never
-# a time ("since your last message").
+# sending the notice ...", nor "sent the report in since sending out the report ...", nor "sent the report since
+# sending the report back ..."). So it never excuses other work
+# ("and #7, which waits for your yes", "sent the report that mentions the notice since sending the notice ...", "the
+# report mentioning notices since sending notices ...", "the release testing report since sending the release ...",
+# "since filing the release notice ...") or another deferral in the same clause. A "since" is otherwise a reason only
+# in the form "since (only) you or the owner <can, must, ...>", never a time ("since your last message").
 # A reason or a later event counts only before the sentence's first straight quote left in (its reading was unsure,
 # so it did not come out), also in a later clause: a quoted "because" or "hold; it needs your approval" never excuses
 # a deferral, but a "When" before an inch mark (5") is still a condition. A sentence on what was or was not checked is a
@@ -355,13 +357,17 @@ ARTICLE = {"the", "a", "an"}
 DET = {"this", "that", "these", "those"}  # a determiner where a noun starts, else ("that" after a noun) REL
 REL = {"that", "which", "who", "whom", "whose", "where"}
 ADD = {"and", "or", "nor", "plus", "but", "yet", "so", "then", "also", "too", "as", "than", "either", "neither", "both",
-       "versus", "vs", "along", "alongside", "beside", "besides", "including", "with", "together", "i", "we", "you",
-       "he", "she", "they"}
+       "versus", "vs", "along", "alongside", "beside", "besides", "including", "with", "together", "in addition",
+       "apart from", "aside from", "i", "we", "you", "he", "she", "they"}  # the two-word ones are JOINED by _words
+# Two words that add a thing only together: "the latest addition" or "an aside" adds nothing.
+JOINED = {("in", "addition"), ("apart", "from"), ("aside", "from")}
 DESCRIBE = {"via", "per", "about", "above", "across", "after", "against", "amid", "among", "around", "at", "before",
             "behind", "below", "beneath", "between", "beyond", "by", "despite", "during", "except", "excluding", "for",
             "from", "in", "inside", "into", "like", "near", "of", "off", "on", "onto", "out", "outside", "over", "past",
             "since", "through", "throughout", "till", "to", "toward", "towards", "under", "underneath", "unlike",
             "until", "up", "upon", "within", "without"}
+# A particle right after the verb ("sent out the notice") belongs to the verb, not to the work.
+PARTICLE = {"out", "off", "up", "over", "back", "on", "in", "away", "down", "through"}
 AUX = {"is", "are", "was", "were", "be", "been", "has", "have", "had", "still"}  # "The follow-up is not filed yet"
 VERB = {"filed": "file", "filing": "file", "sent": "send", "sending": "send", "fixed": "fix", "fixing": "fix",
         "checking": "check", "retrying": "retry", "opening": "open", "running": "run", "holding": "hold",
@@ -397,19 +403,41 @@ def _unquoted(x):
 
 def _words(s):
     """s's words, lowercased, less articles and a determiner where a noun starts ("that notice", "for this bug"); a
-    "that" after a noun starts a relative clause ("the report that mentions the notice") and stays."""
+    "that" after a noun starts a relative clause ("the report that mentions the notice") and stays. A JOINED pair is one
+    word ("in addition")."""
     out = []
     for x in s.lower().split():
-        if x not in ARTICLE and not (x in DET and (not out or out[-1] in ADD | DESCRIBE)):
+        if out and (out[-1], x) in JOINED:
+            out[-1] += " " + x
+        elif x not in ARTICLE and not (x in DET and (not out or out[-1] in ADD | DESCRIBE)):
             out.append(x)
     return out
 
 
+def _object(w):
+    """The words w as (the PARTICLE that opens or ends them with other words, or None; the other words): "out the
+    notice" and "the notice out" are ("out", ["notice"]). The particle is part of the action, on either side of the
+    object: sending in a report or sending the report in is not sending it out."""
+    if len(w) > 1 and w[0] in PARTICLE:
+        return w[0], w[1:]
+    return (w[-1], w[:-1]) if len(w) > 1 and w[-1] in PARTICLE else (None, w)
+
+
+def _clause_at(work, i):
+    """Whether work[i] may start words that describe the head before it: a REL word, or an -ing word between other
+    words. "testing" in "the release testing report" and "mentioning" in "the report mentioning notices" have the same
+    form, and the head is "report" in one and "report" before the -ing word in the other, so the -ing word always ends
+    the head, and _names takes only the whole work or the words from the -ing word ("the billing notice" keeps its head
+    whole)."""
+    return work[i] in REL or (0 < i < len(work) - 1 and work[i].endswith("ing"))
+
+
 def _task(m, r):
-    """m's deferral in the clause r as (its action, the words of its work). The action is the lead's verb, or, for a
-    lead with none ("I still need to", "next, I'll"), the work's first word: "I still need to send the notice" is
-    ("send", ["notice"]). A lead with no work after it ("The follow-up is not filed yet since ...") takes the clause's
-    words before it, from its last comma, less the helping verbs at their end, as the work."""
+    """m's deferral in the clause r as ((its action, its particle or None), the words of its work). The action is the
+    lead's verb, or, for a lead with none ("I still need to", "next, I'll"), the work's first word: "I still need to send
+    out the notice" or "I still need to send the notice out" is (("send", "out"), ["notice"]). A lead with no work
+    after it ("The follow-up is not filed yet since ...") takes the clause's words before it, from its last comma, less
+    the helping verbs at their end, as the work."""
     lead, w = m.group("lead").lower().split(), _words(m.group("work"))
     if not w:
         w = _words(r[:m.start("lead")].rsplit(",", 1)[-1])
@@ -418,41 +446,48 @@ def _task(m, r):
     verb = next((VERB[x] for x in reversed(lead) if x in VERB), None)
     if verb is None and w:
         verb, w = VERB.get(w[0], w[0]), w[1:]
-    return verb, w
+    part, w = _object(w)
+    return (verb, part), w
 
 
 def _names(obj, work):
     """Whether a reason's obj names the work's one thing: obj is the whole work, or the work has no ADD word and obj is
-    a run of its words that starts in its head (the words before the first ADD, DESCRIBE or REL word) and ends where the
-    head or the work ends ("the notice" names "the quarterly release notice" and "the notice for QA", never "the report
-    that mentions the notice")."""
+    a run of its words that starts in its head (the words before the first ADD or DESCRIBE word or _clause_at) and ends
+    where the head or the work ends ("the notice" names "the quarterly release notice" and "the notice for QA", never
+    "the report that mentions the notice" or "the report mentioning the notice"). A head that ends at an -ing word may
+    be the words before it or not, so only the words from the -ing word to the end name the work: "the testing report"
+    names "the release testing report", but "the release" and "the report" do not."""
     if not obj or obj == work:
         return bool(obj)
     if ADD.intersection(work):
         return False
-    h = next((i for i, x in enumerate(work) if x in ADD | DESCRIBE | REL), len(work))
+    h = next((i for i, x in enumerate(work) if x in ADD | DESCRIBE or _clause_at(work, i)), len(work))
+    if h < len(work) and work[h] not in REL | DESCRIBE:
+        return obj == work[h:]
     return any(work[k:k + len(obj)] == obj and k + len(obj) in (h, len(work)) for k in range(h))
 
 
 def _excused(y, r):
     """The clause y less each deferral that r (y up to the first straight quote left in) gives a reason for: all of y
     on a REASON; else each deferral that a reason names is blanked. That is "<deferral> <work>, which needs your ..."
-    with a work of one thing (no ADD word) and no relative clause ("which" could name the noun inside it), and
-    "<deferral> <work> since <verb>ing <obj> needs your ..." with the deferral's own verb and an obj that _names the
-    work. Each deferral is tried where
-    it starts, so another deferral in the same clause ("I haven't filed X, and I haven't sent Y, which needs your
+    with a work of one thing (no ADD word) and no relative clause or participle (_clause_at: "which" could name the noun
+    inside it), and "<deferral> <work> since <verb>ing <obj> needs your ..." with the deferral's own verb, the same
+    particle or none in the reason ("sent out the notice since sending the notice", never "sent the report since sending
+    the report back"), and an obj that _names the work. Each deferral is tried where it starts, so another deferral in the same clause ("I haven't filed X, and I haven't sent Y, which needs your
     approval") is still found."""
     if REASON.search(r):
         return ""
     spans = []
     for lead in LEADS.finditer(r):
         m = WHICH.match(r, lead.start())
-        if m and _task(m, r)[1] and not (ADD | REL).intersection(_task(m, r)[1]):
+        w = _task(m, r)[1] if m else []
+        if m and w and not ADD.intersection(w) and not any(_clause_at(w, i) for i in range(len(w))):
             spans.append(m.span())
         m = SINCEWORK.match(r, lead.start())
         if m:
-            (verb, work), obj = _task(m, r), _words(m.group("obj"))
-            if VERB[m.group("ger").lower()] == verb and _names(obj, work):
+            ((verb, part), work), (opart, obj) = _task(m, r), _object(_words(m.group("obj")))
+            same = VERB[m.group("ger").lower()] == verb and opart in (None, part)
+            if same and _names(obj, work):
                 spans.append(m.span())
     for s, e in spans:  # blanked in place, so spans that overlap keep their offsets
         y = y[:s] + " " * (e - s) + y[e:]

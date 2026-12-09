@@ -272,14 +272,14 @@ relfirst() { # <version> <commit>
 # Run by release-run (releasego()), it takes the lock that run holds, by the descriptor CONVEYOR_RELEASE_LOCK names
 # when that is open on the lock file: the flock of that same open file holds, where a new open of it would be refused.
 RELLK=''
-rellock() { # <command name>
+rellock() { # <command name> <version>
   local d=${CONVEYOR_RELEASE_LOCK:-}
   unset CONVEYOR_RELEASE_LOCK
   if p_fdis "$d" "$CARDS/release/lock"; then RELLK=$d
   else mkdir -p "$CARDS/release" && { exec {RELLK}>>"$CARDS/release/lock"; } 2>/dev/null || { echo "conveyor: $1: its lock could not be made; nothing run" >&2; return 1; }
   fi
   flock -n "$RELLK" || { echo "conveyor: $1: release-prep or release is already running; this one is not started" >&2; return 2; }
-  relhold "$1"
+  relhold "$1" "$2"
 }
 # The suite's mode: the flag the command is given (release-prep, release-run), else empty: relsuite() takes the record's suiteMode.
 RELMODE=
@@ -560,7 +560,7 @@ releaseprep() { # <version>
   local v=$1 cmd sha last d out
   packget test.full cmd || return 1
   [ -n "$cmd" ] || { echo "conveyor: release-prep: the pack names no full test suite (test.full); nothing run" >&2; return 2; }
-  relother release-prep "$v" && rellock release-prep || return $? # relother: before the lock and its hold (a push under way); relstart() checks again
+  relother release-prep "$v" && rellock release-prep "$v" || return $? # relother: before the lock and its hold (a push under way); relstart() checks again
   relstart release-prep "$v" || return 1
   # The commit `release` releases is the remote's head of the branch, and the tags are the remote's; with Merge PR release, the head of LANDING (relhead(), lib/push.sh), which relfixes() (lib/fulltest.sh) reads too.
   sha=$(relhead) || { echo "conveyor: release-prep: $REMOTE/$BRANCH could not be read; nothing run" >&2; return 1; }
@@ -591,7 +591,7 @@ release() { # <version>
   local v=$1 sha last c rc out terms name t state st notes=docs/releases/$1.md why=() hits=() red='' body='' known='' a f allow=() passed=() cov='' pmode nt='' skipat='' saved='' src
   local P=.claude-plugin/plugin.json M=.claude-plugin/marketplace.json tested=${CONVEYOR_RELEASE_SHA-} at=refs/remotes/$REMOTE/$BRANCH pr='' ran='' pl pm=() # pm: the plugin's two files, none for a project that is not a plugin
   [ -z "${CONVEYOR_RELEASE_SHA+x}" ] || [ -n "$tested" ] || tested=none; unset CONVEYOR_RELEASE_SHA # set by the Board with no commit: nothing passed
-  relother release "$v" && rellock release || return 1 # relother: before the lock and its hold (a push under way); relstart() checks again
+  relother release "$v" && rellock release "$v" || return 1 # relother: before the lock and its hold (a push under way); relstart() checks again
   relstart release "$v" || return 1
   git fetch -q "$REMOTE" "+refs/heads/$BRANCH:refs/remotes/$REMOTE/$BRANCH" 'refs/tags/v*:refs/tags/v*' < /dev/null \
     && sha=$(git rev-parse -q --verify 'HEAD^{commit}') \
@@ -755,7 +755,7 @@ releasego() { # <version> [prep: release-prep alone | anyway <who>]
     export CONVEYOR_RELEASE_PID=$BASHPID CONVEYOR_RELEASE_LOCK=$lk
     # The release hold, from before release-prep to the end of release (also between the two: a card landed there moved
     # main under the release); they inherit it.
-    relhold release-run || exit 1
+    relhold release-run "$1" || exit 1
     export CONVEYOR_RELEASE_HOLD=$RELHOLD
     # release is told the commit release-prep's suite passed on, so a main that moved meanwhile is refused, never run
     # and released again without the owner's second press.

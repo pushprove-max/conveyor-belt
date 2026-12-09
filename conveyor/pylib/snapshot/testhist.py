@@ -242,7 +242,7 @@ class Owners:
         if l.get("result") == "fail":
             if not isinstance(rf, dict):
                 return l
-            n = {**l, "again": self.failedfiles(l)}
+            n = {**l, "again": self.failedfiles(l), "ownFiles": arr(g(l, "failures", "files"))}
             to = rf.get("timeout")
             more = ([to["file"]] if isinstance(to, dict) and isinstance(to.get("file"), str) else []) + [x for x in arr(rf.get("ownLimit")) if isinstance(x, str)]
             fs = [*arr(g(l, "failures", "files")), *arr(rf.get("files")), *({"file": x, "cases": []} for x in more)]
@@ -297,11 +297,7 @@ class Owners:
         if not isinstance(ag, list):
             fs = g(l, "failures", "files")
         elif any(x == fl for x in ag):
-            to = g(rf, "timeout")
-            first = len(arr(g(rf, "files"))) + (1 if isinstance(to, dict) and isinstance(to.get("file"), str) else 0) \
-                + len([x for x in arr(g(rf, "ownLimit")) if isinstance(x, str)])
-            fs = g(l, "failures", "files")
-            fs = None if fs is None else fs[:jlen(fs) - first] if isinstance(fs, (list, str)) else _noslice(fs)
+            fs = l.get("ownFiles")
         else:
             fs = g(rf, "files")
         t = next((x["output"] for x in objs(arr(fs)) if jcmp(x.get("file"), fl) == 0 and isinstance(x.get("output"), str)), None)
@@ -320,10 +316,6 @@ class Owners:
         if len(unique([x.get("source") for x in es])) >= 2 and i is not None and jcmp(tostring(alt(i.get("time"), "")), es[-1].get("time")) < 0:
             return i["issue"]
         return None
-
-
-def _noslice(v):
-    raise JqError(f"cannot index {jtype(v)} with object")
 
 
 def mutsaid(m):

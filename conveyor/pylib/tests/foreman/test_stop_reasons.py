@@ -53,6 +53,16 @@ class OtherReason(unittest.TestCase):
             with self.subTest(reply=r):
                 self.assertEqual(stop.undone_hit(r), "")
 
+    def test_a_reason_for_another_particle_or_a_thing_after_a_participle_does_not_excuse_the_task(self):
+        # Bug caught, each: a particle after the object ("the report in") was read as a word of the work, so approval to
+        # send the report out excused not sending it in; a participle with no article after it ("mentioning notices")
+        # was read as part of the head, so approval for the notices, after "since" or "which", excused the report.
+        for r in ("I haven't sent the report in since sending out the report needs your approval.",
+                  "I haven't sent the report mentioning notices since sending notices needs your approval.",
+                  "I haven't sent the report mentioning notices, which needs your approval."):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "haven't sent")
+
 
 WAKE = "acme: #7 (card c20261201T000000-acme-7) is blocked since 2026-12-01T00:00:00Z: review failed"
 LINE = "acme: not yet reported: blocked #7 (card c20261201T000000-acme-7)"

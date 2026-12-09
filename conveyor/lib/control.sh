@@ -939,10 +939,10 @@ subroles() { routesnow | jq -r '(.subscription.roles // ["builder", "reviewer"])
 # and which on the fallback is the one that failed. The API (kind api, not the fallback) with no key is given none.
 NOKEY=no-key
 proxyenv() {
-  local p b t v r; proxypack; r=$(proxyroute)
+  local p b t v r ts=''; proxypack; r=$(proxyroute)
   [ "$r" != subscription ] || { unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY; return 0; }
   [ "$r" = proxy ] || return 0
-  p=$(claudeproxy); b=$(jq -r '.baseUrl // "https://api.anthropic.com"' <<<"$p"); t=$(jq -r '.toolSearch // "true"' <<<"$p")
+  p=$(claudeproxy); b=$(jq -r '.baseUrl // "https://api.anthropic.com"' <<<"$p"); ! t=$(proxytoolsearch "$p") || ts=1
   routekey "$p"; v=$KEY_V
   [ -n "$v" ] || { [ -z "${PROXY_NOW:-}" ] && [ "$(jq -r .kind <<<"$p")" = api ]; } || v=$NOKEY
   unset ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY
@@ -950,7 +950,15 @@ proxyenv() {
   if [ -z "$v" ]; then :
   elif [ "$(jq -r .kind <<<"$p")" = api ]; then export ANTHROPIC_API_KEY="$v"
   else export ANTHROPIC_AUTH_TOKEN="$v"; fi
-  [[ $b =~ ^https?://api\.anthropic\.com(:[0-9]+)?(/|$) ]] || export ENABLE_TOOL_SEARCH=$t
+  [ -z "$ts" ] || export ENABLE_TOOL_SEARCH=$t
+}
+# The ENABLE_TOOL_SEARCH proxyenv() gives a Claude session through <claudeProxy json>: its toolSearch ("true" unless
+# it names otherwise) when its base URL is not api.anthropic.com; else it gives none and returns 1. serenaargs()
+# (lib/serena.sh) reads it too, for the line that loads Serena's deferred tools.
+proxytoolsearch() { # <claudeProxy json>
+  local b; b=$(jq -r '.baseUrl // "https://api.anthropic.com"' <<<"$1")
+  ! [[ $b =~ ^https?://api\.anthropic\.com(:[0-9]+)?(/|$) ]] || return 1
+  jq -r '.toolSearch // "true"' <<<"$1"
 }
 # A Codex session's provider settings, in the array CODEX_PX: none on the subscription; through the proxy or the OpenAI
 # API (proxyroute codex), Codex's -c settings of a provider, conveyor-proxy, at codexProxy's baseUrl on the Responses

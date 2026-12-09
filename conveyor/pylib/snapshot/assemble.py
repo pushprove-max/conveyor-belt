@@ -47,6 +47,7 @@ from . import (
 from . import control as readcontrol
 from .facts import Facts, PackError, Refused, parse, readjson, readtext
 from .jqv import JqError, alt, enc, fromdate, isnum, tostring
+from .rellimit import held as relheld
 from .rellimit import rellimit
 from .testfiles import testowners
 from .upnext import upnext
@@ -231,6 +232,11 @@ def relwait(f, iss, c, k):
         return None
     r = readjson(os.path.join(f.cards, "release", "run.json"))
     v = r.get("version") if isinstance(r, dict) else None
+    # While a run holds the release hold, its own version (relhold(), lib/push.sh): a new run waits there for a
+    # landing or a push under way before relstart() writes it, and run.json still names the last release then.
+    hv = (readtext(os.path.join(f.st, "release.hold")) or "").strip()
+    if hv and "\n" not in hv and relheld(f):
+        v = hv
     if not isinstance(rl, dict) or not isinstance(v, str):
         return None
     return {"issues": rl.get("issues"), "cards": alt(rl.get("cards"), []), "version": v}
@@ -394,6 +400,7 @@ def inputs(f, err):
             "fuch": parts.fufiles(f, tt["queued"]),
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
             "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
+            "privshut": f.o.get("privshut") or "",
             "prio": parts.pk(f, "labels.priorities", []), "next": nx, "ua": ua, "cf": cf, "cp": cp, "q": q,
             # The issues still filing follow-ups as the open issues were read (filingnow(), DEPS), from the card lines
             # health read (health_() read them above): the queue's cards with no GitHub issue wait on them.

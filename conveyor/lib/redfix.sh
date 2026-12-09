@@ -10,7 +10,10 @@
 # fix card on the belt (redlive()), or one not picked yet (or given back) whose commit origin does not hold, a failure on
 # a later commit adds nothing, as that card's change clears it. One whose commit origin holds (pushed by hand) is no
 # block: redpick() drops it. A blocked fix card clears nothing until a person acts, so a later failure gets its own
-# entry, and the slot of the next fix card. Under the record's lock, as mainred().
+# entry, and the slot of the next fix card. The same failure on the same commit (Push now pushes a commit the loop holds:
+# pushnow(), lib/fulltest.sh) keeps the entry and its blocked card, which a person retries, and gives the entry this
+# push's log and reason. Under the record's lock, as mainred(). A blocked main-red fix card whose entry it gives a new
+# card is closed then (redswapped()).
 pushred() { # <main's commit> <check> <card> <issue> [<the push's log>] [<its reason>]
   local lock rec s c open=false
   [ -n "$1" ] && [ -n "$2" ] || return 1
@@ -18,23 +21,40 @@ pushred() { # <main's commit> <check> <card> <issue> [<the push's log>] [<its re
     || { echo "conveyor: the main-is-red record could not be locked; the push block of $2 gets no fix card" >&2; return 1; }
   rec=$(jq -ce '.reds | arrays' "$MAINRED" 2>/dev/null) || rec='[]'
   while IFS=$'\t' read -r s c; do # The card goes last: read drops an empty tab-separated field between two others.
-    redlive "$c" < /dev/null || continue
-    if [ -z "$c" ] || [ -z "$(cardall "$c" 2>/dev/null)" ]; then ! atorigin "$s" || continue; fi
+    if ! redlive "$c" < /dev/null; then # blocked, on this commit: kept, with this push's log and reason (an older log is pruned)
+      [ "$s" = "$1" ] && redopen "$c" < /dev/null || continue; open=true; break
+    elif [ -z "$c" ] || [ -z "$(cardall "$c" 2>/dev/null)" ]; then ! atorigin "$s" || continue; fi
     exec {lock}>&-; return 0
   done < <(jq -r --arg k "$2" '.[] | select(.push.check? == $k) | [.sha, .card // ""] | @tsv' <<<"$rec")
   # An entry of main's commit already (main red there too): it takes the push block, and its fix card, when on the
   # belt, clears both; one whose card ended (closed as already done, or blocked) is picked again, with a new card.
-  c=$(jq -r --arg s "$1" '.[] | select(.sha == $s) | .card // ""' <<<"$rec") && [ -n "$c" ] && redlive "$c" < /dev/null && open=true
+  [ "$open" = true ] || { c=$(jq -r --arg s "$1" '.[] | select(.sha == $s) | .card // ""' <<<"$rec") && [ -n "$c" ] && redlive "$c" < /dev/null && open=true; }
   jq -c --arg s "$1" --arg k "$2" --arg c "$3" --arg n "$4" --arg l "${5:-}" --arg r "${6:-}" --argjson o "$open" '{push: ({check: $k, card: $c, issue: ($n | tonumber? // 0)}
       + (if $l == "" then {} else {log: $l} end) + (if $r == "" then {} else {reason: $r[-1500:]} end))} as $p
     | {reds: (if any(.[]; .sha == $s) then map(if .sha == $s then . + $p + (if $o then {} else {card: null} end) else . end)
         else . + [{sha: $s, cases: [], card: null} + $p] end | .[-100:])}' <<<"$rec" > "$MAINRED.new" \
     && mv -f "$MAINRED.new" "$MAINRED" || { exec {lock}>&-; echo "conveyor: the push block of $2: the main-is-red record could not be written" >&2; return 1; }
   exec {lock}>&-
+  # The records' lock comes before the main-red record's (pick()'s order), so it is taken once that one is let go.
+  [ -n "$c" ] && [ "$open" = false ] || return 0
+  if [ -n "${LOCKHELD:-}" ]; then redswapped "$c" "$2" "$1"; else locked redswapped "$c" "$2" "$1"; fi
+}
+# Under the records' lock, after pushred() gave a main-red entry a new fix card: <card>, the card it replaced, ends with
+# a closed line when it is still blocked (open, as redopen() says, and not on the belt, as redlive() says: a `retry`
+# since then gave it back) and no entry names it, so it leaves Needs you, where its Retry would queue nothing. Its kept
+# work stays where block() put it. Its reason starts with SWAPPED (lib/paths.sh), so retry() (lib/issues.sh) names it
+# replaced, never fixed: main stays red until the new card lands. Fails, with a line on stderr, when the line cannot be written.
+redswapped() { # <card> <check> <main's commit>
+  local t res
+  redopen "$1" < /dev/null && ! redlive "$1" < /dev/null || return 0
+  jq -e --arg c "$1" 'any(.reds[]?; .card == $c) | not' "$MAINRED" >/dev/null 2>&1 || return 0
+  t="$SWAPPED$2 on ${3:0:12} gave its main-red entry a new fix card, which clears its cases too"
+  res=$(line "$1" 0 closed ok "$(jq -cn --arg r "$t" --argjson e "$(ending)" '{reason: $r} + $e')") && append "$res" \
+    || { echo "conveyor: card $1 could not be closed as replaced by the push block of $2" >&2; return 1; }
 }
 # Whether a push block's fix card can still clear it: not picked yet ("") or given back by `retry` (no line of it in the
 # card records or the ended list: cardall(), lib/records.sh), or on the belt; not when it landed, closed or blocked (redopen() counts a blocked one as open). Records
-# that cannot be read count as on the belt.
+# that cannot be read count as not on the belt: the pipe fails (pipefail, conveyor.sh) when cardall() does.
 redlive() { # <card id, or "">
   [ -n "$1" ] || return 0
   cardall "$1" 2>/dev/null | jq -se 'any(.step | IN("landed", "closed", "blocked")) | not' >/dev/null
@@ -114,10 +134,9 @@ blamed() { # <card> <case> <its file> <its name in the file, or ""> <main's comm
   for c in "$p pass" "$6 fail"; do
     read -r c want <<<"$c"
     [ "$want" = pass ] || [ "$(git rev-parse -q --verify "$c^{commit}" 2>/dev/null)" != "$(git rev-parse -q --verify "$5^{commit}" 2>/dev/null)" ] || continue
-    v=$({ git worktree remove --force "$mwt"; rm -rf "$mwt" "$mwt".*; git worktree prune; mkdir -p "${mwt%/*}" \
-      && git worktree add -q --detach "$mwt" "$c" && deps "$mwt"; } > /dev/null 2>&1 < /dev/null \
+    v=$({ rm -rf "$mwt".*; mkdir -p "${mwt%/*}" && pushwt "$mwt" "$c"; } > /dev/null 2>&1 < /dev/null \
       && scoped TEST_HARD "$(mainlim)" redrun "$mwt" "$cs" | jq -r '.[0].verdict // ""') || v=''
-    git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null
+    pushwt "$mwt"; rm -rf "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null
     [ "$v" = "$want" ] || { echo "conveyor: main is red: $2: run alone at ${c:0:12}, it did not ${want} (${v:-no result}), so landing ${6:0:12} is not named as its cause" >&2; return 1; }
   done
 }
@@ -127,9 +146,6 @@ blamed() { # <card> <case> <its file> <its name in the file, or ""> <main's comm
 redtitles() {
   jq -ce "$REDTITLE"'[.reds[]? | select(.card) | {key: .card, value: redtitle}] | from_entries' "$MAINRED" 2>/dev/null || echo '{}'
 }
-# Whether <card> is a Tests page card ($TACARDS; one that cannot be read names none) about the file of a case on its
-# input, one a line (`<file>: <name>`, or a file): the fix a Foreman files for main, so the case is its own to fix
-# (mainred.sh redhere(), cardland.sh redelse()).
 # A session of a main-red fix card (issue 0, its entry in the main-red record) that left no change: its build session
 # (followups.sh nochange()) or the session that brought its change onto main (claim.sh settle(), issue 2623). A push
 # block's entry (pushred()) first runs the push's check on main as it is now (redpushrun(), issue 2724), as its cases

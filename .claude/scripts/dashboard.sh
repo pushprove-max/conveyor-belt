@@ -435,7 +435,7 @@ lanes() {
 # folder is read there (checkout_of); with no such checkout, the host file's stateDir for its own checkout, else the Board's own foremen/<first project>/ (no Foreman runs here, and the host's notes need a folder on this machine). A main that is also a path here (the same path on both machines) is read here as it is. With an ssh target, the loop on
 # the host notes a model with no built-in price in the host's folder (noprice(), conveyor/lib/control.sh), which this machine does not read: each such note the snapshot of one of the Foreman's projects
 # gives (priceNotes, in <conveyor part>) is added to the folder read here, under the lock the loop takes. Once a model: price-notes.txt in the folder lists the models added, so a note dismissed or filed
-# here does not come back; and none for a model a note in the file already names. A note so added whose model a snapshot names as filed or dismissed on the host (priceFiled) is taken out here, unless filed here; while no snapshot gives priceFiled, one whose model no snapshot of the Foreman's projects gives a note for is. A file can hold a filed line beside the note (stop.sh no longer adds one, but an older file can have it): the note of a model a filed line names is not listed (pluginNotes) or counted (pluginBugs), so Health does not offer File on GitHub for it again. The host's repeated-block notes (repeatnote(), conveyor/lib/repeats.sh; repeatNotes) are added the same way, once a signature (repeat-notes.txt), and none is taken out here.
+# here does not come back; and none for a model a note in the file already names. A note so added whose model a snapshot names as filed or dismissed on the host (priceFiled) is taken out here, unless filed here or a snapshot of the Foreman's projects still gives its model a note; while no snapshot gives priceFiled, one whose model no snapshot of the Foreman's projects gives a note for is. A file can hold a filed line beside the note (stop.sh no longer adds one, but an older file can have it): the note of a model a filed line names is not listed (pluginNotes) or counted (pluginBugs), so Health does not offer File on GitHub for it again. The host's repeated-block notes (repeatnote(), conveyor/lib/repeats.sh; repeatNotes) are added the same way, once a signature (repeat-notes.txt), and none is taken out here.
 # checkout_of <repo> [<ledger>]: the main checkout on this machine whose remote the pack names (.remote, default
 # origin) has that repository's name as the last part of its address (lib.sh's repo_name), looked for in the
 # checkout holding the record's ledger, then in the folders beside the Board's own checkout. Nonzero when none has.
@@ -500,6 +500,8 @@ foremen() { # <conveyor part>
       done < <(jq -j --argjson p "$projects" "$pm"'.records | arrays | .[] | objects | select(.repo | IN($p[])) | .snap | objects | def one: strings | select(test("[\\r\\n]") or contains("\u0000") | not);
           ((.priceNotes | arrays | .[] | one | select(test("^- [^ ]+ · card - · No built-in price for (claude|gpt)-[A-Za-z0-9._\\[\\]-]+: ")) | pmod as $m | ["price-notes.txt", $m, " · No built-in price for \($m): ", .]),
            (.repeatNotes | arrays | .[] | one | select(test("^- [^ ]+ · card [^ ]+ · Repeated block: .+? \\([0-9]+ cards in [0-9]+ days\\): ") and (test("filed as #"; "i") | not)) | capture(" · Repeated block: (?<s>.+?) \\([0-9]+ cards in [0-9]+ days\\): ").s as $s | ["repeat-notes.txt", $s, " · Repeated block: \($s) (", .])) | .[] | ., "\u0000"' "$1" 2>/dev/null)
+      # A copy whose model a snapshot of the Foreman's projects still gives an open note for (priceNotes) stays: a
+      # snapshot not rebuilt since two groups joined can name it in its old folder's priceFiled while it is open here.
       # A copy not filed here goes when a snapshot names its model as filed or dismissed on the host (priceFiled). While
       # no snapshot gives priceFiled, one whose model no snapshot of the Foreman's projects gives a note for goes instead: a
       # note they only stop giving may still be open on the host (the project that noted it left the group). The model, not
@@ -512,7 +514,7 @@ foremen() { # <conveyor part>
       gone=$(jq -Rnc --argjson c "$cur" --rawfile k "$k" "$pm"'($k | split("\n")) as $k | [inputs
           | select(test("^- [^ ]+ · card - · No built-in price for [^ :]+: ") and (test("filed as #"; "i") | not))
           | {l: ., m: pmod} | select(. as $o | ($k | index([$o.m]) != null)
-            and if $c.f then $c.g | index([$o.m]) != null else $c.n | index([$o.m]) == null end)]' "$b") || exit 1
+            and ($c.n | index([$o.m]) == null) and (if $c.f then $c.g | index([$o.m]) != null else true end))]' "$b") || exit 1
       [ "$gone" != '[]' ] || exit 0
       # Its model leaves price-notes.txt too, so the note comes back when a snapshot gives it again (a group of the
       # Foreman's split for a time, and the note was in a project's snapshot this folder did not read). Each file is

@@ -142,7 +142,7 @@ pushcheck() {
   [ -n "$v" ] || packget push.check v 2>/dev/null || v=true
   [ "$v" != false ]
 }
-# A worktree of the run before the push (pushtests()), with main's dependency links, made anew at <commit>; with no
+# A worktree of the run before the push (pushtests()), or of a run alone on main's history (blamed(), lib/redfix.sh), with main's dependency links, made anew at <commit>; with no
 # commit, removed.
 pushwt() { # <worktree> [<commit>]
   git worktree remove --force "$1" 2>/dev/null; rm -rf "$1" "$1.testlog" "$1.failat" "$1.rerun"; git worktree prune 2>/dev/null

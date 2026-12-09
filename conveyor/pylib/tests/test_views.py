@@ -361,6 +361,33 @@ class Rows(unittest.TestCase):
         got = [r["at"] for r in track.track(json.loads(out)[0], None, None)["records"] if r["name"].startswith("judge")]
         self.assertEqual(got, ["2026-11-01T00:00:45Z", "2026-11-01T00:00:59Z"])
 
+    def test_judge_row_comes_after_the_review_it_judges(self):
+        """Bug caught (#3142): reviewlines() writes a review's judge line before its review line, and the track's records
+        kept that order, so the Card Inspector showed each Judge row above the review it judges. Each judge of a review
+        now comes directly after its review, with the same sec and at (judgedAt) it had; a judge of a split, and a
+        judge of a review with no review line after it (a pass that stopped between the two writes), keep their place.
+        track.py and jq/track.jq give the same."""
+        lines = [line("picked", time="2026-11-01T00:00:00Z", title="t"),
+                 line("judge", time="2026-11-01T00:00:10Z", of="split", model="m", sec=3),
+                 line("judge", time="2026-11-01T00:00:50Z", of="review", model="m", sec=25, judgedAt="2026-11-01T00:00:45Z"),
+                 line("review", time="2026-11-01T00:00:50Z", result="NO-GO"),
+                 line("fix", time="2026-11-01T00:01:20Z", took=20),
+                 line("judge", time="2026-11-01T00:01:59Z", of="review", model="m", sec=5),
+                 line("review", time="2026-11-01T00:01:59Z", result="GO"),
+                 line("judge", time="2026-11-01T00:02:30Z", of="review", model="m", sec=7)]
+        code, out, err = run("rows", *ROWARGS, data="\n".join(lines) + "\n")
+        self.assertEqual((code, err), (0, ""))
+        want = [["judge", 3, "2026-11-01T00:00:10Z"], ["review 1 (NO-GO)", None, "2026-11-01T00:00:50Z"],
+                ["judge", 25, "2026-11-01T00:00:45Z"], ["fix 1", None, "2026-11-01T00:01:20Z"],
+                ["review 2 (GO)", None, "2026-11-01T00:01:59Z"], ["judge", 5, "2026-11-01T00:01:59Z"],
+                ["judge", 7, "2026-11-01T00:02:30Z"]]
+        def rows(recs):
+            return [[r["name"], r["sec"] if r["name"].startswith("judge") else None, r["at"]] for r in recs
+                    if r["name"].split(" ")[0] in ("judge", "review", "fix")]
+        self.assertEqual(rows(track.track(json.loads(out)[0], None, None)["records"]), want, "track.py's records")
+        recs = jq(source("jq/track.jq") + " map(track(null; null))", json.loads(out))
+        self.assertEqual(rows(json.loads(recs)[0]["records"]), want, "track.jq's records")
+
     def test_timeline_rows_between_a_review_and_the_landing(self):
         """Bug caught: the timeline had no row for the fit onto main, a lint run's row no result, and the waits before
         the Test step no row at all, so the time between a passed review and the landing showed as nothing (the rows

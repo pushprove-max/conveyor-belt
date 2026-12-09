@@ -340,7 +340,7 @@ def body(f, k, c, r, old, v):
             if y.get("step") == "landed" and y.get("sha") in cr:
                 by.setdefault(y.get("card"), {"card": y.get("card"), "issue": y.get("issue")})
         carried = [by[q] for q in sorted(by, key=lambda q: (q is not None, q or ""))]
-    lp_ = health.lineparts(r, old, set(v["ahead"]), now, c, yes, lintyes)
+    lp_ = health.lineparts(r, old, set(v["ahead"]), now, c, yes, lintyes, f.o.get("privshut") or "")
     g = c.get("guard") if isinstance(c, dict) else None
     rd = v["guard"]
     try:

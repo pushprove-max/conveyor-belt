@@ -2,9 +2,10 @@
 """The parts of health (lib/views.sh, health()) made of the card lines, and the machine parts of the snapshot, each as
 its jq there makes it. rec and old are the card records and the retried lines as health reads them (healthlines()).
 
-  lineparts(rec, old, ahead, now, ctl, yes, lintyes)
+  lineparts(rec, old, ahead, now, ctl, yes, lintyes, priv)
                           blocked, waiting, unpushed, pushFailingSince, pushFails, pushFlaky, refused, untimed, split
-                          and unchecked; ahead: the commits main has that the remote lacks; now: epoch seconds
+                          and unchecked; ahead: the commits main has that the remote lacks; now: epoch seconds; priv:
+                          the fact privshut (privshut())
   pusherror(rec, old, ahead, red, ctx)
                           pushError, its fix card's holder too (red: the main-red record's push entries)
   landingpr(rec, lp), landingmerged(rec, lm)
@@ -206,9 +207,17 @@ def unchecked(rec):
     return n
 
 
-def lineparts(rec, old, ahead, now, ctl, yes, lintyes):
-    """The parts of health made of the card lines alone, by their health names, in health's order."""
-    b, un = blocks(cards(rec), rec, old), unpushed(rec, ahead)
+def privshut(x, priv):
+    """Whether the block x is privshut()'s (lib/cardland.sh), whose card the engine shuts at once: its reason starts
+    with priv (the fact privshut, PRIVSHUT). Listed blocked in the gap before the shut, it named the card for the
+    owner, and the Foreman could wake for it, though nothing waits for the owner there (needsask() leaves it out too)."""
+    return priv != "" and isinstance(x.get("reason"), str) and x["reason"].startswith(priv)
+
+
+def lineparts(rec, old, ahead, now, ctl, yes, lintyes, priv=""):
+    """The parts of health made of the card lines alone, by their health names, in health's order. priv: the fact
+    privshut; a block whose reason starts with it is in neither blocked nor waiting (privshut())."""
+    b, un = [x for x in blocks(cards(rec), rec, old) if not privshut(x, priv)], unpushed(rec, ahead)
     f = fails(rec, un)
     return {"blocked": [x for x in b if not foryes(x, yes, lintyes)], "waiting": [x for x in b if foryes(x, yes, lintyes)],
             "unpushed": un, "pushFailingSince": f[0].get("time") if f else None, "pushFails": len(f),

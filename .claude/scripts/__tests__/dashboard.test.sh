@@ -586,6 +586,11 @@ grep -qxF -- "$n1" "$b" || fail "sample's price note was not copied to $b: $(cat
 answer "$(snap '{"priceNotes": []}')" "$P_URL" 0 "$(snap "$(jq -cn --arg n "$n2" '{priceNotes: [$n]}')")" "$C_URL" 0
 run
 grep -qF -- ' · No built-in price for claude-new-9: ' "$b" || fail "the note of a model widgetshop still gives was taken out of $b: $(cat "$b")"
+# Bug caught too: sample's snapshot, not rebuilt since its group joined widgetshop's, still names the model in
+# priceFiled (dismissed in its old folder), while widgetshop's gives the note open: the open note was taken out.
+answer "$(snap '{"priceNotes": [], "priceFiled": ["claude-new-9"]}')" "$P_URL" 0 "$(snap "$(jq -cn --arg n "$n2" '{priceNotes: [$n]}')")" "$C_URL" 0
+run
+grep -qF -- ' · No built-in price for claude-new-9: ' "$b" || fail "a stale priceFiled took out the note widgetshop still gives open from $b: $(cat "$b")"
 ) & started pricenotes
 
 # --- --older (#251): the older runs and test edits of one test file, which data.js no longer carries: the named

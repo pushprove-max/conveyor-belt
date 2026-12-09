@@ -94,6 +94,35 @@ class Undone(unittest.TestCase):
             with self.subTest(reply=r):
                 self.assertEqual(stop.undone_hit(r), "haven't sent")
 
+    def test_a_reason_for_a_task_after_a_participle_or_in_addition_to_does_not_excuse_both(self):
+        # Bug caught: a participle ("mentioning") or "in addition to" was in no word set, so the head ran past it and
+        # approval for the notice, after "since" or "which", excused the unsent report too.
+        for r in ("I haven't sent the report mentioning the notice since sending the notice needs your approval.",
+                  "I haven't sent the report mentioning the notice, which needs your approval.",
+                  ("I haven't sent the release notice in addition to the test report since sending the release notice"
+                   " needs your approval."),
+                  "I haven't sent the release notice in addition to the test report, which needs your approval."):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "haven't sent")
+
+    def test_a_reason_for_a_task_after_a_particle_still_excuses_it(self):
+        # Bug caught: "out" after the verb was read as a preposition that ends the head, so the head was empty and no
+        # reason could name the notice: a valid approval reason was refused.
+        for r in ("I haven't sent out the notice since sending the notice needs your approval.",
+                  "I haven't sent out the notice since sending out the notice needs your approval."):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), "")
+
+    def test_a_task_with_an_ing_word_is_named_only_whole_or_from_the_ing_word(self):
+        # Bug caught: an -ing word ended the head, so "the release" was read as the head of "the release testing report"
+        # and its approval excused the unsent report. Only the whole task or the words from the -ing word name it.
+        for r, hit in (("I haven't sent the release testing report since sending the release needs your approval.",
+                        "haven't sent"),
+                       ("I haven't sent the release testing report since sending the testing report needs your approval.",
+                        "")):
+            with self.subTest(reply=r):
+                self.assertEqual(stop.undone_hit(r), hit)
+
     def test_a_reason_for_a_described_task_or_a_subject_task_still_excuses_it(self):
         # Bug caught: a preposition that describes the task ("for QA") counted as a second task, and a deferral whose
         # work is the sentence's subject ("The follow-up is not filed yet") had no work, so valid reasons were refused.

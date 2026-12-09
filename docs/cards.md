@@ -1336,7 +1336,9 @@ card's worktree, and the `bugfix-test-lock.sh` hook refuses an Edit, Write or Mu
 itself. The session can still change the code. The build session is not locked. The lock file is not part of the
 card's change. When the judge accepts a review finding whose own file and line are in a locked test file, that file is
 unlocked before the fix round, so the session can correct the test. A finding about other code that cites the test as
-proof, or an `UNPROVEN:` line, unlocks nothing. When a session changes a proved test file, the check runs again before
+proof, or an `UNPROVEN:` line, unlocks nothing. When main moved and the card's change conflicts with it, each
+locked test file that conflicts is unlocked before the session that fits the card onto main, so the session can merge
+it. A locked test file that does not conflict stays locked. When a session changes a proved test file, the check runs again before
 the next review or landing, and the card is blocked when the check does not hold.
 
 When the repository is public on GitHub, a follow-up's finding is filed with each part the privacy check flags
@@ -1608,7 +1610,10 @@ A push that fails is one of two kinds:
   a fix card with no issue, titled "Push blocked: <check> fails on main". The loop starts it before the queued cards,
   and also when the cap is reached, as it starts a "Main is red" card. When that card lands, the loop pushes at once,
   also while the rule Push after a combined test run holds other landings. If origin has the blocked commit before
-  the loop starts the card (you pushed it yourself), the loop does not start the card. Needs you and the Foreman's
+  the loop starts the card (you pushed it yourself), the loop does not start the card. When Push now fails the same
+  check on the same commit and the fix card is blocked, Conveyor keeps that card and makes no second one: retry it.
+  When main is red at that commit and its "Main is red" card is blocked, the new fix card takes its place, and the
+  blocked card closes as replaced, and `retry` of it changes nothing and says so. Needs you and the Foreman's
   wake show the block only when you must act: when it has no fix card, when no loop is running, when the loop is
   paused and has not started the fix card, when the loop runs with `--only` and has not started the fix card (such a
   loop starts no fix card), when its fix card is blocked, closed or gone, or when it landed and the rule Push on landing is off. Then they name the fix card, and Needs you shows the

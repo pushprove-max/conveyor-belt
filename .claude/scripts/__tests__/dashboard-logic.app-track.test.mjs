@@ -22,6 +22,14 @@ test('fixNow: a fix running after a failed fit to main is named for main having 
   assert.equal(app.fixNow(t).name, 'Fix 1: main changed under it');
 });
 
+// Bug it catches: with a review's judge row after its review (track.py lorder()), the judge was the step before the
+// fix, so a done fix after a NO-GO review lost its cause and was named "Fix 1", not "Fix 1: review findings".
+test('stepBefore: a fix after a judged review reads the review, not its judge', () => {
+  const { stepBefore } = win.DASH_TRACK_RULES;
+  const all = [{ name: 'review 1 (NO-GO)', state: 'done' }, { name: 'judge', state: 'done' }, { name: 'fix 1', state: 'done' }];
+  assert.equal(stepBefore(all, 2).name, 'review 1 (NO-GO)');
+});
+
 // Bug it catches: a step's reason linked a file the card's change adds to the default branch (blob/HEAD) before the
 // card was pushed, where the file is not yet: a dead link. A pushed card's reasons link to that branch.
 test('reasonRef: no link before the Push step is done, the default branch once it is', () => {

@@ -12,6 +12,7 @@
 . "$HERE/lib/install.sh" || exit 1
 . "$HERE/lib/testaction.sh" || exit 1
 . "$HERE/lib/snapshot.sh" || exit 1
+. "$HERE/lib/flaky.sh" || exit 1 # flakyreopened(), which github() runs
 names || exit 1
 [ -d "${2:-}" ] || { echo "usage: conveyor.sh github <folder>" >&2; exit 2; }
 # shellcheck disable=SC2034 # GITHUB is read in lib/issues.sh and lib/control.sh

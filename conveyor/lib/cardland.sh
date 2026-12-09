@@ -210,9 +210,10 @@ prereview() {
 cardtest() {
   MUTLINE='[]' MUTWHY=''; mergeparse; sx=$?; [ -z "$parsecheck" ] || return $sx
   # The landing gate (lintgate(), lib/lint.sh), before any check or test: a fix of lint findings goes round to a review, a last review (lfix), and back here, where a finding left on the change
-  # that fix left blocks. Then the pre-push hook's persisted-contract check (contractgate(), lib/contract.sh): a refusal goes to one fix session and back to review the same way. Then main's push checks on the card's change (pushgate(), lib/contract.sh): a failure, or a run past its time limit, blocks it.
+  # that fix left blocks. Then the pre-push hook's persisted-contract check (contractgate(), lib/contract.sh): a refusal goes to one fix session and back to review the same way. Then the Test step begins, and main's push checks on the card's change (pushgate(), lib/contract.sh): a failure, or a run past its time limit, blocks it.
+  # The Test step's start line comes before the push checks, so their live record (pushgatelive(), step test) is the running step's and the Board shows their slot wait and hook run. Bug: it came after them, and the snapshot dropped that record.
   lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" land; sx=$?; [ $sx != 2 ] || lintfixed=1 # lintfixed: the review after this fix gets no P1 fix round (afterreview(), lib/card.sh)
-  [ $sx != 0 ] || { contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" && pushgate "$c" "$n" "$wt"; sx=$?; }; case $sx in 1) return ;; 2) kept=''; docpass=''; go=next; return ;; esac
+  [ $sx != 0 ] || { contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br" && { began "$c" "$n" test; pushgate "$c" "$n" "$wt"; }; sx=$?; }; case $sx in 1) return ;; 2) kept=''; docpass=''; go=next; return ;; esac
   # The product checks, on every pass that would land: a failure blocks the card, never a finding to fix. Not on
   # the pass that runs again on main as it is now what failed in a red run (tmain): there a failing check is that
   # red run failing again, and goes to the one fix round; on the passes after the fix it blocks again.
@@ -222,7 +223,6 @@ cardtest() {
   fi
   # The changed tests, before the follow-ups are filed: a card that fails them twice files nothing. The order of the
   # cards that wait on its files is fixed now (orderfix(), lib/claim.sh): each lands after the card its claim names.
-  began "$c" "$n" test
   hiddenbegin "$c" "$n" "$issue" # whether a split part is the last part as its step starts (lib/hidden.sh)
   locked orderfix "$c" || echo "conveyor: card $c: the engine could not fix the order of the cards that wait on its files: they wait by the claim rules alone"
   # The project's checks first (donewhen.sh treecheck(): kept for the tree the last session's check ran on, so not run again
@@ -776,7 +776,8 @@ landconflict() {
 # (afterreview(), lib/card.sh: after priv; issue 1670): nothing of it lands, and nothing waits for the owner. The hit
 # goes on the self-heals list (healsadd(), lib/followups.sh) as a possible false hit of the privacy check; then the card
 # is blocked, its work kept (block(), lib/push.sh), with a reason that starts with PRIVSHUT, which needsask() (lib/needsask.sh),
-# run beside the card, puts to no owner though it reads the block before the shut; and shut at once by the engine (shut()
+# run beside the card, puts to no owner though it reads the block before the shut, and which health's blocked (health(),
+# lib/views.sh) and the snapshot's (lineparts(), pylib/snapshot/health.py; needsYou.blocked) leave out; and shut at once by the engine (shut()
 # engine, lib/issues.sh: ENGSHUT), so `retry` can take it again. A hit that cannot be written to the list leaves the card
 # blocked for the owner, saying so.
 privshut() { # <card> <issue number> <worktree> <issue json> <the hit> <the review's number>

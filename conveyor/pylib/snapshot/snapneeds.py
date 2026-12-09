@@ -4,6 +4,7 @@ the rule Pick settings that had trial cards ($pg). The comments there say what e
 import re
 
 from .cards import needs
+from .health import privshut
 from .jqv import (
     JqError,
     alt,
@@ -165,7 +166,9 @@ def pushwhy(h, chk, fx, ctl):
     elif fx.get("only") is True:
         t += ", and the loop runs only the issues given to --only, so it picks no fix card: stop it and start the loop without --only"
     elif st == "queued" and h.get("state") != "running":
-        t += f", and the loop is {tostring(h.get('state'))}, so it picks no card: resume the loop"
+        # Resume ends only a pause or a stop of the owner's; any other state (state(), lib/control.sh: a guard, a daily
+        # limit, the disk floor) names its own cause, which a resume leaves as it is.
+        t += f", and the loop is {tostring(h.get('state'))}, so it picks no card" + (": resume the loop" if h.get("state") in ("paused", "stopped") else "")
     return t
 
 
@@ -267,6 +270,9 @@ def shutdeps(s):
     if ws is None:
         return None
     out, shuts, pg = [], s.i["shuts"], partsgo(s)
+    # A dependency the control record holds stays held after a retry (the pick skips it): the reason asks for its
+    # release first. Bug: it said only `retry`, and the retried card waited in queue.holding.
+    held = each(g(alt(s.ctl, {}), "held"), True)
     for w in ws:
         if truth(w.get("forced")):
             continue
@@ -278,10 +284,11 @@ def shutdeps(s):
             ki = tostring(k.get("issue"))
             mine = k.get("issue") in ow
             who = "the owner" if k.get("reason") == shuts[1] else "the engine"
+            run = f"conveyor.sh control release {ki}, then conveyor.sh retry {ki}," if k.get("issue") in held else f"conveyor.sh retry {ki}"
             out.append({"issue": w.get("issue"), "title": alt(w.get("title"), "")[:200], "dependency": k.get("issue"), "card": k.get("card"),
                         "since": g(k, "x", "endAt"),
                         "reason": f"#{tostring(w.get('issue'))} waits for #{ki}" + ("" if mine else ", an open follow-up of a dependency on its Depends on: line")
-                                  + f", but {who} shut its card {tostring(k.get('card'))}, so no card builds #{ki}. Run conveyor.sh retry {ki} to build it, or "
+                                  + f", but {who} shut its card {tostring(k.get('card'))}, so no card builds #{ki}. Run {run} to build it, or "
                                   + (f"remove #{ki} from the Depends on: line of #{tostring(w.get('issue'))}" if mine else f"close #{ki}") + "."})
     return sort_by(out, lambda r: [r["issue"], r["dependency"]])
 
@@ -293,7 +300,10 @@ def needsyou(s, pg):
                       "question": c["x"]["decision"].get("question"), "options": c["x"]["decision"].get("options"), "since": c.get("stepAt")}
                      for c in s.c if c.get("result") == "" and c.get("step") == "decision" and isinstance(g(c, "x", "decision"), dict)],
             "waiting": [waiting(s, c) for c in s.c if c.get("step") == "blocked" and isyes(s, c)],
-            "blocked": [blocked(s, c) for c in s.c if c.get("step") == "blocked" and not isyes(s, c)] + pushitem(s),
+            # Not a card blocked to be shut at once for a privacy hit (privshut()): the engine shuts it, and nothing
+            # waits for the owner there.
+            "blocked": [blocked(s, c) for c in s.c if c.get("step") == "blocked" and not isyes(s, c)
+                        and not privshut(c, i.get("privshut", ""))] + pushitem(s),
             "before": h.get("before"), "engine": i["eng"], "testRules": i["tr"], "prices": i["np"], "stopped": stopped(h), "pick": picks(s, pg),
             "pipeline": pipeline(s), "farDeps": fardeps(s), "shutDeps": shutdeps(s), "nightly": nightly(s)}
 

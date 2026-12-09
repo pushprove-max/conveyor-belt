@@ -72,9 +72,9 @@ class StepPills(unittest.TestCase):
         c = next(c for c in json.loads(out)["belt"] if c["card"] == OPEN)
         recs = c["track"]["records"]
         got = {("running" if r["state"] == "now" else r["name"]): [r.get(k) for k in FOUR] for r in recs if any(k in r for k in FOUR)}
-        self.assertEqual(list(got), ["building", "judge", "review 1 (NO-GO)", "running"], recs)
+        self.assertEqual(list(got), ["building", "review 1 (NO-GO)", "judge", "running"], recs)
         self.assertEqual([v[0:2] + [v[3]] for v in got.values()],
-                         [["claude-opus-5-5", "medium", "claude"], ["claude-opus-5-5", "medium", "claude"], ["gpt-5.6-terra", "high", "codex"],
+                         [["claude-opus-5-5", "medium", "claude"], ["gpt-5.6-terra", "high", "codex"], ["claude-opus-5-5", "medium", "claude"],
                           ["claude-opus-5-5", "medium", "claude"]], recs)
         # Each priced: the dollars timeline() gives the step (the card's metrics), the running fix's its live dollars so far.
         usd = {s["step"]: s["usd"] for s in c["metrics"]["timeline"]}
