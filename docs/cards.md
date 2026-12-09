@@ -1547,7 +1547,9 @@ conflict, and its tests run again.
 Each time a card's change is put on a main that moved, the card's records get a `fit` line with the result `ok` or
 `failed`. Its `fitKind` is `clean` (the change applied as it is), `threeway` (a three-way merge with no conflict),
 `judge` (the fast resolver) or `session` (a fitting session). Its
-`sec` is the seconds the fit took.
+`sec` is the seconds the fit took. A fitting session that leaves a conflict-marker line (`<<<<<<< `, `=======` or
+`>>>>>>> `) in a file that conflicts fails: the `fit` line says `failed`, and the card is blocked with a reason that
+names the file, before lint.
 
 Each fit starts with a `start` line with `of` `fit`, before its `fit` line. A lint run after the card's review
 starts with a `start` line with `of` `lint`, before its `lint` line: at the landing gate and in

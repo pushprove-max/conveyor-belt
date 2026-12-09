@@ -43,3 +43,26 @@ t_fitlockconflict() {
   [ "$(cat "$FXWT/.claude/bugfix-lock")" = $'.claude/bugfix-lock\no.test.sh' ] \
     || fail "the lock after the fit is not o.test.sh alone: $(cat "$FXWT/.claude/bugfix-lock" 2>&1)"
 }
+
+# The same proved, locked t.test.sh that conflicts at the move, and a fitting session (a stand-in: no model) that
+# merges it but leaves a `=======` conflict-marker line in it.
+# Bug it catches (#3144): the fit line said ok with the marker still in the change, and only lint stopped the card later.
+t_fitlockmarker() {
+  setup '[]'
+  fx_wt 'printf "one\ncard\nthree\n" > t.test.sh' t.test.sh $'one\ntwo\nthree'
+  printf 'one\nmain\nthree\n' > "$R/t.test.sh" && git -C "$R" commit -qam "main changes line 2" || fail "main could not move"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9; caught="" waitsec=0 behind="[]" parsecheck=""
+    buglock "$FXWT" t.test.sh && bugkeep "$FXWT" t.test.sh || exit 7
+    fastfit() { return 2; } # the fast resolver does not run: the session fits the card
+    checked() { :; }
+    session() { printf "one\ncard\n=======\nmain\nthree\n" > "$1/t.test.sh"; echo "{}"; }
+    settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle: $?"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = "settle: 1" ] || fail "settle() did not stop the card: $(cat "$T/$CASE/run.out")"
+  [ "$(st 'select(.card == "c7" and .step == "fit") | "\(.result) \(.fitKind)"')" = "failed session" ] \
+    || fail "the fit line does not say failed session: $(st 'select(.card == "c7") | tojson')"
+  [ "$(st 'select(.card == "c7") | .step' | grep -x -A 1 fit | tail -n 1)" = blocked ] \
+    || fail "the line after the fit line is not the blocked line: $(st 'select(.card == "c7") | .step' | paste -sd ' ')"
+  [[ $(st 'select(.card == "c7" and .step == "blocked") | .reason') == *t.test.sh* ]] \
+    || fail "the blocked reason does not name t.test.sh: $(st 'select(.card == "c7" and .step == "blocked") | .reason')"
+}
