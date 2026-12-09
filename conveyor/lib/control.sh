@@ -2291,10 +2291,12 @@ pyonce() { # <name> <command> [args]
 # The wake of the running loop: the process loop.json (SAYS) names, while it is that process, is sent URG, which ends
 # its turn's wait at once (run() and turnwait(), lib/run.sh). A loop on an engine before this one ignores URG, as its
 # default is. With no loop running, nothing is sent. Wakes are coalesced: at most one is sent each 2 s. The stamp
-# loop.wake, beside loop.json, holds when the last one was sent (microseconds, $EPOCHREALTIME); a call within 2 s of it
-# sends nothing, as the loop's turn that wake began reads the record after it. A stamp that is empty, not a number or
-# later than now is read as no stamp. A call while another one holds the stamp's flock sends nothing: that one is
-# sending the wake now.
+# loop.wake, beside loop.json, holds when the last one was sent (microseconds, $EPOCHREALTIME). A call within 2 s of it
+# sends no wake now: it starts one wake, sent once those 2 s end, in a process of its own that holds the stamp's flock
+# until then and no other descriptor of the caller's (closefds(), lib/slots.sh). Bug: such a call sent nothing, so a
+# card that ended just after a wake's turn, with the loop waiting again, waited for the turn's timer. A stamp that is
+# empty, not a number or later than now is read as no stamp. A call while another one holds the stamp's flock sends
+# nothing: that one sends the wake now, or once its 2 s end, after this call.
 wakeloop() {
   local e t
   IFS=$'\t' read -r e t < <(jq -r '[.pid, .started] | @tsv' "$SAYS" 2>/dev/null) && [[ $e =~ ^[1-9][0-9]*$ ]] && p_alive "$e" "$t" || return 0
@@ -2302,7 +2304,12 @@ wakeloop() {
     flock -n 9 || exit 0
     s='' n=${EPOCHREALTIME//[!0-9]/}
     read -r s < "${SAYS%.json}.wake" || :
-    [[ $s =~ ^[1-9][0-9]{0,17}$ ]] && ((n >= s && n - s < 2000000)) && exit 0
+    if [[ $s =~ ^[1-9][0-9]{0,17}$ ]] && ((n >= s && n - s < 2000000)); then
+      w=$((s + 2000000 - n))
+      ( { declare -F closefds > /dev/null || . "$HERE/lib/slots.sh"; } || exit 1; closefds 9; sleep "$((w / 1000000)).$(printf '%06d' $((w % 1000000)))" \
+        && p_alive "$e" "$t" && kill -URG "$e" && printf '%s\n' "${EPOCHREALTIME//[!0-9]/}" > "${SAYS%.json}.wake" ) < /dev/null > /dev/null 2>&1 &
+      exit 0
+    fi
     kill -URG "$e" 2>/dev/null && printf '%s\n' "$n" > "${SAYS%.json}.wake"
   ) 2>/dev/null 9>> "${SAYS%.json}.wake"
   return 0

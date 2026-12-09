@@ -145,3 +145,18 @@ t_runoldprober() {
   unset -f oldprobe
   [ -e "$STUB/probed" ] || fail "run 1 with a moved pin ended while its machine hold look still ran: $(cat "$STUB/run.out")"
 }
+
+# Self-heals entry hd54cd3108e61. Bug it catches: a wake asked for within 2 s of the last one (wakeloop(),
+# lib/control.sh: a card that ends just after a hold's wake, with the loop waiting again) sent nothing, so the loop
+# slept on to its turn's timer. The stand-in loop writes a line into a FIFO at each URG; two calls at once must reach
+# it twice: the second once the 2 s end. The FIFO is the barrier: the case waits on its lines, not on a clock.
+t_wakelate() {
+  local lp fd n=0
+  setup '[]'; mkfifo "$STUB/urg" && exec {fd}<>"$STUB/urg" || fail "no FIFO for the wakes"
+  bash -c 'trap "echo urg >&3" URG; while :; do sleep 0.1; done' 3<>"$STUB/urg" & lp=$! # sleep: the stand-in loop on its timer, its URG trap run between sleeps
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'jq -cn --argjson p '"$lp"' --arg s "$(p_started '"$lp"')" "{pid: \$p, started: \$s}" > "$SAYS" && wakeloop && wakeloop'
+  while [ "$n" -lt 2 ] && read -r -t "$(loadlimit 5)" -u "$fd" _; do n=$((n + 1)); done
+  kill "$lp" 2>/dev/null; wait "$lp" 2>/dev/null; exec {fd}>&-
+  [ "$n" = 2 ] || fail "two wakeloop calls within 2 s woke the stand-in loop $n times, not twice (exit $RC): $(cat "$T/$CASE/run.out")"
+}

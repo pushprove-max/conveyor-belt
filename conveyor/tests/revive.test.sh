@@ -535,3 +535,15 @@ t_revivefilingcapheals() {
   [ "$RC" = 0 ] && grep -qxF 9 "$STUB/closed" 2>/dev/null && [ "$(st "select(.card == \"$c\" and .step == \"blocked\") | .filing")" = true ] \
     || fail "revivefiling did not withdraw #9, which capheals() filed before the process stopped (exit $RC): $(st "select(.card == \"$c\")") $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entry h86ddbc568fbc. Bug it catches: revive() said issue #7 was given back before `retry` ran, so a retry
+# that failed (here it cannot write the records) left the card blocked under a line that said #7 was back in the queue.
+t_gonebackfail() {
+  local ended c=c20260101T000000-t-7
+  setup "[$(issue 7 2026-01-01)]"
+  sleep 0 & ended=$!; wait $ended # sleep: a stand-in for the card's process, ended
+  gonecard $c 7 $ended "$(date)"; wtchange $c
+  fx_in 'retry() { echo "conveyor: retried.jsonl could not be synced" >&2; return 1; }; revive ""'
+  ! grep -qF 'is given back' "$T/$CASE/run.out" && grep -qF "card $c had an open record and its process was gone; it is blocked, its work kept; issue #7 was not given back" "$T/$CASE/run.out" \
+    || fail "revive() with a retry that failed did not say #7 was not given back (exit $RC): $(cat "$T/$CASE/run.out")"
+}

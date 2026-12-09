@@ -745,7 +745,7 @@ growstop() { # <card> <issue> <worktree> <grown json> <why>
 # defaultBranch changed to a branch without it leaves its parent open. A landed commit git no longer has (pruned once
 # its branch went) is not on main either. An umbrella whose slice cards each have a done line, but some only with a
 # landed commit off main (the status reader can count those as landed), is not closed, and one line names it and those
-# slices. With no open issue that has parts and no split line in the records, none can be closed: once the ended list and the card records are read (endedrecs(), recs(): that read starts programs, such as stdb()'s stat and the cat of skipunknown()), it stops, and neither git, jq nor GitHub is asked (it runs at each turn that asks GitHub). With <done line>, a card record line read as the last one (a part's own landed line: hiddenlast(), lib/hidden.sh), it is the reader alone: it closes nothing, and prints `<kind>\t<issue>` (parts, split or unlanded) for each issue it would read so, a filed slice plainly shut read as ended; exit 1 when the records or main cannot be read.
+# slices. With no open issue that has parts and no split line in the records, none can be closed: once the ended list and the card records are read (endedrecs(), recs(): that read starts programs, such as stdb()'s stat and the cat of skipunknown()), it stops, and neither git, jq nor GitHub is asked (it runs at each turn: its reader at a turn that asks GitHub for nothing, turnask(), lib/run.sh). With <done line>, a card record line read as the last one (a part's own landed line: hiddenlast(), lib/hidden.sh), it is the reader alone: it closes nothing, and prints `<kind>\t<issue>` (parts, split or unlanded) for each issue it would read so, a filed slice plainly shut read as ended; exit 1 when the records or main cannot be read.
 umbrellas() { # <open issues, a json list> [<done line>]
   local k n s w cur x m b cs off g u=${2:+1}
   # The ended list (endedrecs()) first, as older cards: a slice whose lines went to the archive is still done. Then the records now (recs(), not the turn's turncards(): a `retry <umbrella>` while the turn asked GitHub moves a
@@ -766,6 +766,8 @@ umbrellas() { # <open issues, a json list> [<done line>]
     x=$(CUT=$cur GHGATE=$([ -z "$w" ] || echo umbrellagate) gh_write issue close "$n" --comment "$m" 2>&1 >/dev/null) \
       || { echo "conveyor: #$n is $([ "$k" = parts ] && echo "a parent whose parts are all closed or landed" || echo "an umbrella whose follow-ups have all landed, are already done on main or were shut"), and it could not be closed (${x:0:300}); the next turn tries again" >&2; continue; }
     CONVEYOR_RELEASEBY=closed locked control release "$n" >/dev/null 2>&1 || :
+    # Closed: it leaves the open issues kept (ISSUES), which a turn that asks GitHub for nothing reads (turnask(), lib/run.sh).
+    [ ! -s "$ISSUES" ] || { jq -c --argjson n "$n" 'map(select(.number != $n))' "$ISSUES" > "$ISSUES.new" && mv -f "$ISSUES.new" "$ISSUES"; } 2>/dev/null
   done < <(jq -rs --slurpfile open <(printf '%s' "$1") --rawfile off <(printf '%s' "$off") --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --arg rd "$u" "$DEPS$SPLITGROWN$PLAINSHUT"'$open[0] as $open
     # A card whose landed commit main does not hold: its landed and pushed lines are left out.
     | ($off | split("\n") - [""]) as $off | ([.[] | select(.step == "landed" and (.sha | IN($off[]))) | .card] | unique) as $offc
