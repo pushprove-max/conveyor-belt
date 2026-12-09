@@ -170,8 +170,8 @@ runnerfiles() {
 # card that is not alive; a build, fix, rebase or review with no progress for this long is ended and runs once more
 # (watch()). SESSION_STUCK: a card whose session (build, fix, rebase) has had no output and no CPU use for this long
 # is listed too, when that is sooner. CASE_STUCK: so is a card whose test step has one case running for this long (the
-# ceiling of one case). WAIT_LIMIT, in minutes (waitLimitMin): so is a card that has waited on other cards for longer
-# than this in total. SAMPLE: a sample is taken at most this often. LIVE: a running step's live record is brought up to date
+# ceiling of one case). WAIT_LIMIT, in minutes (waitLimitMin): `health` lists under longWait, not stuck, a card that
+# has waited on other cards for longer than this in total. SAMPLE: a sample is taken at most this often. LIVE: a running step's live record is brought up to date
 # this often; `watch` streams it. CLOSE_WAIT: after a push, GitHub is given this long to show a landed card's
 # issue closed. PUSH_RETRY: a failed push is tried again at least this often. PUSH_TIMEOUT: the pre-push hook caps its
 # fast checks at 600 s. TEST_TIMEOUT: its clock starts once the run has its test slot (tests()), not while it waits for one, and stops while a runner of it waits for a whole-suite turn (testclock). LIMIT_TTL: the weekly

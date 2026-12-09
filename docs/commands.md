@@ -1033,6 +1033,10 @@ Reading the belt:
   keep its work, then `conveyor.sh retry <issue>` gives it back (`retry <card id>` for a card with no issue). The
   Foreman's watcher line and `foreman status` for the card name these two commands. When `shut` is false, the card is
   in its land step or files its follow-ups, and `shut` leaves it open to finish that step. The watcher line says so.
+  The `longWait` list of the health record names an open card that has waited on other cards for longer than the
+  pack's `tunables.waitLimitMin` minutes in all, while the card it waits on now is still alive. Such a card is not on
+  the `stuck` list. `waitedMin` gives the minutes and `waitedOn` gives each card it waited on, including cards that
+  have landed since. A card that waits on a card that is gone, or that makes no progress, stays on the `stuck` list.
 - `snapshot` prints the Board's snapshot. `watch` prints a snapshot, then a line for each change.
   When the snapshot it prints is old, `snapshot` builds a new one in the background. The messages of that build, such
   as new issues it could not hold in time, go to `snapshot.json.log` in the state folder, beside `snapshot.json`. The

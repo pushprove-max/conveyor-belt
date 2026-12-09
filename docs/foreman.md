@@ -361,6 +361,12 @@ seconds again:
   gives the reason that health gives now. When health does not read, a card that is stuck only for no output, and
   whose process still runs, is not reported as stuck, because the snapshot can be older than its output. A card
   whose process is gone is still reported.
+- A card that has waited on other cards for longer than the pack setting `tunables.waitLimitMin` in all, while the
+  card it waits on now is still alive: health lists it in `longWait`, not in `stuck`. The wake and `foreman status`
+  give it under needs you as a wait, not as a stuck card: "<card> has waited N minutes on <cards>". The cards include
+  each card it waited on, also one that has landed since. The wake comes once for the card. A card that waits on a
+  card that is gone stays a stuck card: "<card> is stuck: it waits on <card>, which is gone, since <time>", and, when
+  the wait is longer than the setting, "; it has waited N minutes in all on <cards>".
 - The machine fails test files on main, and no change to main explains it: the wake names those files. The loop
   picks no card until they pass again ([Cards](cards.md#tests)).
 - The loop picks no card because cards in a row ended blocked: the wake names their issues, for example

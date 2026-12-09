@@ -288,17 +288,20 @@ cards() {
 # waiting and waitsOn for a card waiting on a same-file card, never the landing it waits to begin; late: true on one
 # whose process is gone or that is past its limit, so stuck whatever a stop says), and
 # every open card that has waited STUCK seconds on a same-file card that is not alive (not on the belt, or its process
-# gone: the wait never ends) (step waiting, since: when
-# the wait began, waitsOn: that card's {card, issue, state}, as the belt's), every open card whose session (build,
+# gone: the wait never ends), or more than WAIT_LIMIT minutes in all on other cards, the one it waits on now not alive (step waiting, since: when
+# the wait began, waitsOn: that card's {card, issue, state}, as the belt's; waitedMin and waitedOn as longWait's on one
+# that waited that long), every open card whose session (build,
 # fix, rebase) has had no output and no CPU use for SESSION_STUCK seconds (each listed session, this or its process
 # gone, has outputAt: the newest session line its live record of the step read, null when none was recorded (an edit
 # in its worktree is not output), and process: "gone" (the card's process), "idle" with cpuAt: its session runs (the
 # live record names its pid) and when the engine's watch of the step last read it using CPU (the live record's cpuAt,
 # watch()), null when it read none, "busy" with cpuAt: no session runs now, but a process under the card's own process used CPU at cpuAt, within the limit (the live record's treeCpuAt, watch()): only on a card listed as stopped, as such a card is not late,
-# or "none": no session runs now and nothing under the card used CPU within the limit, as in the pause before a step runs again; a card whose treeCpuAt is within its limit is not late), every open card that has waited on other cards for more
-# than WAIT_LIMIT minutes in all (step waiting, since and waitsOn as above, waitedMin: the whole minutes of all its
-# waits, waitedOn: each card it waited on, in order, as waitsOn), and every open card whose test step has a case
-# running for CASE_STUCK seconds (step test, cases: their names, since: when the first of them started; testcases()); engineStopped ({pid, since, pids: it and each stopped process under it}: the
+# or "none": no session runs now and nothing under the card used CPU within the limit, as in the pause before a step runs again; a card whose treeCpuAt is within its limit is not late), and every open card whose test step has a case
+# running for CASE_STUCK seconds (step test, cases: their names, since: when the first of them started; testcases());
+# longWait: every open card not in stuck that has waited on other cards for more than WAIT_LIMIT minutes in all, the
+# one it waits on now alive (card,
+# issue, step waiting, since and waitsOn as stuck's, waitedMin: the whole minutes of all its waits, waitedOn: each card
+# it waited on, in order, as waitsOn, alive as stuck's): a wait, not a stuck card (issue 3152); engineStopped ({pid, since, pids: it and each stopped process under it}: the
 # loop's own process, as loop.json names it, while a stop signal holds it, with or without cards; else null); waitingOnCard (card, issue, since: when the
 # wait began, waitsOn as stuck's): every open card waiting at its claim (the live record of the step it is running names
 # the card it waits on and was brought up to date within STUCK seconds); unpushed (card, issue, sha, since): the landed commits in main that neither the last push that worked nor
@@ -747,6 +750,15 @@ health() {
       def alive($h): ($h | IN($open[])) and ($h | IN($gone[]) | not);
       # A stuck list with more entries: one for a card the list holds already adds what it says to the entry of that card.
       def also($more): reduce $more[] as $m (.; (map(.card) | index($m.card)) as $i | if $i == null then . + [$m] else .[$i] += $m end);
+      # A card that has waited on other cards for more than WAIT_LIMIT minutes in all: its waits that ended
+      # (waited.before of the live record, seconds) and the one it is in, its holder alive ($a true) or not. One whose
+      # holder is not alive is stuck, however short its wait on that holder; longWait keeps those on a live holder not
+      # in stuck (no progress, a stop): a wait on live cards is a wait, not a stuck card (issue 3152).
+      def longwaits($a): [$c[] | select(.end == null) | $live[.card] as $v | ($v.waits.on // null) as $h
+          | select($h != null and alive($h) == $a and .last.step == "start" and .last.of == $v.step and ($v.at | type) == "string")
+          | ((($v.waited.before | numbers) // 0) + $now - ($v.at | fromdate)) as $w | select($w > $waitlimit * 60)
+          | {card, issue, step: "waiting", since: $v.at, waitsOn: holder($h), waitedMin: ($w / 60 | floor),
+             waitedOn: [(($v.waited.behind | arrays) // [$h])[] | strings | holder(.)]}];
     {time: ($now | todate), repo: $repo, loop: $loop, room: $room, machine: $machine, cores: $cores, commit: $commit, state: $state, reason: (if $why == "" then null else $why end),
        guard: {at: $ctl.guard, reading: $r.pct, readAt: $r.time, missing: ($ctl.guard != null and $r == null), said: (if $gsaid == "" then null else $gsaid end)}, start: $ctl.start, newest: (last.time // null),
        # Not a card blocked to be shut at once for a privacy hit (PRIVSHUT, privshut(), lib/cardland.sh): the engine
@@ -779,14 +791,8 @@ health() {
          | . + [$c[] | select(.end == null and (.card | IN($s[].card) | not)) | $live[.card] as $v | ($v.waits.on // null) as $h
              | select($h != null and (alive($h) | not) and ($v.at | type) == "string" and $now - ($v.at | fromdate) >= $stuck)
              | {card, issue, step: "waiting", since: $v.at, waitsOn: holder($h)}]
-         # A card that has waited on other cards for more than WAIT_LIMIT minutes in all, each holder alive: its waits
-         # that ended (waited.before of the live record, seconds) and the one it is in. One stuck already (its holder
-         # gone, say) is said to have waited that long too.
-         | also([$c[] | select(.end == null) | $live[.card] as $v | ($v.waits.on // null) as $h
-             | select($h != null and .last.step == "start" and .last.of == $v.step and ($v.at | type) == "string")
-             | ((($v.waited.before | numbers) // 0) + $now - ($v.at | fromdate)) as $w | select($w > $waitlimit * 60)
-             | {card, issue, step: "waiting", since: $v.at, waitsOn: holder($h), waitedMin: ($w / 60 | floor),
-                waitedOn: [(($v.waited.behind | arrays) // [$h])[] | strings | holder(.)]}])
+         # A long wait whose holder is not alive is stuck, said to have waited that long.
+         | also(longwaits(false))
          # A test step with a case that has run for CASE_STUCK, whatever the other cases print, and when none prints.
          | also([$c[] | select(.end == null and .last.step == "start" and .last.of == "test") | $live[.card] as $v
              | [select($v.step == "test") | $v.cases | arrays | .[] | objects | select((.name | type) == "string" and (.since | type) == "string" and $now - (.since | fromdate) >= $casestuck)] as $k
@@ -815,6 +821,7 @@ health() {
          | $lp[0] // null | if . == null then null else . + {cards: ([($pp[] | select(.pr == $lp[0].number) | .card), $lp[0].carried[]] | unique | length)} end),
        landingMerged: ([.[] | select(.step == "pushed" and (.pr | type) == "number" and (.pr <= $lm[0].number or (.card | IN($lm[0].carried[]?)))) | .issue | numbers] as $mi
          | $lm[0] // null | if . == null then null else del(.carried) + {issues: ($mi | unique)} end)}
+    | [.stuck[].card] as $sk | .longWait = [longwaits(true)[] | select(.card | IN($sk[]) | not) | . + ($own[.card] // null | if . then {alive: {pid: .}} else {} end)]
     | walk(if type == "object" and (.card | type) == "string" and $names[.card] then .name = $names[.card] else . end)' "$hd/rec" > "$hd/out" && aliveshut "$hd/out"
   rc=$?; rm -rf "$hd"; return $rc
 }

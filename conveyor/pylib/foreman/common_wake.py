@@ -222,14 +222,17 @@ NOWBLOCKED = r'''(if ((.recordsNow | objects | [.blocked, .waiting] | all(type =
     | .health.waiting = [.recordsNow.waiting[] | objects | select(.card | type == "string")] | .blockedNow = true
   else . end) | '''
 
-RECHECK_NEED = r'''(.recordsNewer == true and (.health.blocked | arrays | length > 0)) or (.health.stuck | arrays | length > 0)'''
+RECHECK_NEED = r'''(.recordsNewer == true and (.health.blocked | arrays | length > 0)) or (.health.stuck | arrays | length > 0)
+  or (.health.longWait | arrays | length > 0)'''
 RECHECK = r'''([$h | fromjson? | objects] | first) as $h | (.recordsNewer == true) as $n | ([$h.blocked, .recordsNow.blocked? | arrays] | first) as $b | ([.recordsNow.lines? | arrays] | first) as $l
       | ([$h.stuck | arrays | map(objects)] | first) as $s | if $n and $b and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
       | if (.health.stuck | type) != "array" then .
         elif $s then .health.stuck |= map(objects | {card, step} as $k | first($s[] | select({card, step} == $k)) // empty)
         else .health.stuck |= map(objects | select(.late == true and .process != "gone" and ((.process | type) == "string" or (.alive | type) == "object")
-            and ([.stopped, .waitsOn, .waitedOn, .cases, .did] | all(. == null)) | not))
-          | if $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end end'''
+            and ([.stopped, .waitsOn, .cases, .did] | all(. == null)) | not))
+          | if $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end end
+      | ([$h.longWait | arrays | map(objects)] | first) as $w
+      | if (.health.longWait | type) != "array" or $w == null then . else .health.longWait |= map(objects | .card as $k | first($w[] | select(.card == $k)) // empty) end'''
 
 
 def recheck(repo, main, rec, err):
@@ -240,7 +243,8 @@ def recheck(repo, main, rec, err):
     the step the snapshot names: one stuck since at a newer step is not the stuck card the snapshot's line names. A
     stuck card health lists so is given as health gives it now, its reason too (one restarted since for a stall is
     "ended and retried", no longer the snapshot's no output) and its process (alive), as that can have ended or
-    started since. When health does not read, the blocked cards the snapshot's recordsNow (commands/snapshot.sh)
+    started since. A long wait (longWait) is kept only while health lists it, as health gives it now: a wait that
+    ended since the snapshot is not reported (issue 3152); when health does not read, the snapshot's are kept. When health does not read, the blocked cards the snapshot's recordsNow (commands/snapshot.sh)
     holds and, of the stuck ones, only those no new live output can
     clear: each but one late for silence alone (no stop, wait, overdue test case or stall retry named) whose own
     process is alive (a session's process not gone, or another step's alive): a live process is never named stuck
