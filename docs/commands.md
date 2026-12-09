@@ -118,7 +118,8 @@
   it back. A card can also stop at its pick, with no line after it. When no loop runs, or the loop's list of its cards
   was written after the pick and leaves that card out, `retry` says that the card ended at its pick, blocks it and
   gives it back. When a `Depends on:` line holds the issue, an empty one too, `retry` first names that line: the pick
-  does not take the issue while that line stands. If `retry` then refuses, the reason it refuses is its last line.
+  does not take the issue while that line stands. If `retry` then refuses, the reason it refuses is its last line. If
+  `retry` gives the card back, it names that line again as its last line of output, which the Board shows.
   `retry` refuses a card whose process runs, and says to stop it with `shut` first. When `health` lists that
   card as stuck with its own process alive and `alive.shut` true (see `alive` under `health` below), the refusal names
   the card and `conveyor.sh shut <card>`. After that `shut`, the same `retry` gives the card back. The refusal names the

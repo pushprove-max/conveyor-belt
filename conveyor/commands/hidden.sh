@@ -41,7 +41,8 @@ hiddenonmain() { # <sha> <path>
     | capture("^[0-7]+ (?<t>[a-z]+) [0-9a-f]+\t(?<path>.*)$"; "s") | {path, file: (.t != "tree")} | select(clash($p)) | .path)'
 }
 # Clears what a failed or stopped write left on <path> in the files folder <files>: put moves a file in before it
-# writes hidden.json, so a write that fails there leaves a file and its folders with no entry. Run under the store's
+# writes hidden.json, so a write of a new path that fails there leaves a file and its folders with no entry (one that
+# fails on a stored path leaves its old entry, with the new bytes in its file). Run under the store's
 # lock once hiddenroom() has passed, so no stored path is on it (HIDDENCLASH): a file or link at a folder of <path> and
 # a folder at <path> are such leftovers. Fails when one cannot be deleted.
 hiddenclear() { # <files> <path>
