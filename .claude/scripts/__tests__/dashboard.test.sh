@@ -448,9 +448,9 @@ def counted(cmd, *a, **k):
 ds.run_script = counted
 class Page:
     """A stand-in request: logged in, from the page's own address, its reply kept."""
-    def __init__(self, inm=None, body=None, patch=True):  # patch: it says it reads a patch, as the Board's page does
+    def __init__(self, inm=None, body=None, patch='2'):  # patch: the X-History-Patch it sends, as the Board's page does
         self.directory, self.out, self.code, self.tag, self.close_connection = OUT, io.BytesIO(), None, None, False
-        self.headers = ({'If-None-Match': inm} | ({'X-History-Patch': '1'} if patch else {})) if inm else {}
+        self.headers = ({'If-None-Match': inm} | ({'X-History-Patch': patch} if patch else {})) if inm else {}
         if body is not None:
             raw = json.dumps(body).encode()
             self.headers['Content-Length'], self.rfile = str(len(raw)), io.BytesIO(raw)
@@ -463,7 +463,7 @@ class Page:
     def end_headers(self): return None
     def reply(self, code, text, headers=None): self.code, self.text = code, text
     def send_error(self, code): self.code = code
-def get(inm=None, patch=True):
+def get(inm=None, patch='2'):
     p = Page(inm, patch=patch)
     ds.Handler.history(p)
     return p
@@ -504,10 +504,14 @@ if not (dcode == 200 and e.code == 200 and reads() == 4 and b'd0123456789ab' in 
     bad.append('a POST /control dismiss makes the next ask read the host again: %s %s, %d reads' % (dcode, e.code, reads()))
 # Bug caught: a page of an older Board, which reads no patch, sent the ETag of a copy sent lately and got a patch with
 # no panels; it dropped it and asked again with the same ETag, its older entries stale. The Board's page, which says it
-# reads one (X-History-Patch: 1), gets the patch from the same ETag, so the page with no header is what gets it whole.
-new, old = (json.loads(get(c.tag, patch=p).out.getvalue()) for p in (True, False))
-if not ('patch' in new and 'panels' not in new and isinstance(old.get('panels'), dict) and 'patch' not in old and reads() == 4):
-    bad.append('only a page that sends X-History-Patch: 1 gets a patch: with it %s, without it %s' % (sorted(new), sorted(old)))
+# reads one (X-History-Patch: 2), gets the patch from the same ETag, so the page with no header is what gets it whole.
+# Also caught: a tab opened before the patch form changed sends X-History-Patch: 1 and reads only {a} splices; it got
+# an {r} patch, which its patched() drops, so its history stayed stale until the next poll. It too gets the whole copy.
+new, old, splice = (json.loads(get(c.tag, patch=p).out.getvalue()) for p in ('2', None, '1'))
+if not ('patch' in new and 'panels' not in new and reads() == 4
+        and all(isinstance(o.get('panels'), dict) and 'patch' not in o for o in (old, splice))):
+    bad.append('only a page that sends X-History-Patch: 2 gets a patch: with it %s, without it %s, with 1 %s'
+               % (sorted(new), sorted(old), sorted(splice)))
 for name in ('history.json', 'history.key'):
     if os.path.exists(os.path.join(OUT, 'cache', name)):
         os.remove(os.path.join(OUT, 'cache', name))

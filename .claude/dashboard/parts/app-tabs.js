@@ -140,8 +140,9 @@
     if (histTimer !== null) window.clearTimeout(histTimer);
     histTimer = window.setTimeout(() => { histTimer = null; if (!doc.hidden && olderShown()) readHistory(); }, HISTORY_MS);
     let tag = null;
-    // X-History-Patch says this page reads a patch: a page of an older Board, which sends none, gets the whole copy.
-    window.fetch('history', histTag ? { headers: { 'If-None-Match': histTag, 'X-History-Patch': '1' } } : undefined).then((r) => {
+    // X-History-Patch: 2 says this page reads a patch of the {r} form (patched()): a page of an older Board, which sends
+    // none or 1, gets the whole copy (dashboard_server_history.py history_since()).
+    window.fetch('history', histTag ? { headers: { 'If-None-Match': histTag, 'X-History-Patch': '2' } } : undefined).then((r) => {
       if (!r.ok) return null;  // a 304 too: the history the page has is the server's
       tag = r.headers.get('ETag');
       return r.json();
@@ -184,9 +185,21 @@
       }
       return out;
     }
-    const a = node.a;
-    if (keys === 'a' && Array.isArray(old) && Array.isArray(a) && a.length === 3 && Number.isInteger(a[0]) && Number.isInteger(a[1])
-      && a[0] >= 0 && a[1] >= 0 && a[0] + a[1] <= old.length && Array.isArray(a[2])) return old.slice(0, a[0]).concat(a[2], old.slice(old.length - a[1]));
+    if (keys !== 'r' || !Array.isArray(old) || !Array.isArray(node.r)) return undefined;
+    let out = [];
+    for (const run of node.r) {
+      const items = runItems(old, run);
+      if (items === undefined) return undefined;
+      out = out.concat(items);
+    }
+    return out;
+  }
+  // runItems(old, run): the items a run of an {r} node gives: [i, n], the n items of old from index i, or {v: [<items>]},
+  // items the new array adds; undefined for a run of any other form, or one past the end of old.
+  function runItems(old, run) {
+    if (Array.isArray(run) && run.length === 2 && Number.isInteger(run[0]) && Number.isInteger(run[1]) && run[0] >= 0 && run[1] >= 0
+      && run[0] + run[1] <= old.length) return old.slice(run[0], run[0] + run[1]);
+    if (isObj(run) && Object.keys(run).join() === 'v' && Array.isArray(run.v)) return run.v;
     return undefined;
   }
   // sameJson(a, b): whether two values read from JSON are the same, key order too, as their JSON texts would be: a
@@ -611,7 +624,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
-    return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, placeTip, attention, countSaid, repoNames, machinePart, partData, holdsOne,
+    return { params, redrawAll, param, projectOnly, tip, histDue, olderShown, readHistory, patched, placeTip, attention, countSaid, repoNames, machinePart, partData, holdsOne,
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
       setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, askProject, waiting, keepAsked, lacks, feedAsk, refollow,

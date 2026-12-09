@@ -30,10 +30,12 @@ test('v2 page: every panel is one file in panels/ and one entry of the list, eac
 // (or every panel title) again. jsdom has no layout, so the check is the computed styles of index.html's stylesheet
 // (ct-shell.css), loaded into the page.
 test('v2 page: the Belt 3D title shows in its header, as the other titles do', () => {
-  const b = v2({ tab: 'belt3d' }), t = v2({ tab: 'tests' });
-  for (const w of [b, t]) { const st = w.document.createElement('style'); st.textContent = css; w.document.head.append(st); }
-  const look = (w, id) => { const c = w.getComputedStyle(shown(w, id).querySelector('.panel-title')); return [c.position, c.width, c.height, c.overflow, c.clipPath, c.display, c.visibility]; };
-  const belt = look(b, 'belt3d'), tests = look(t, 'tests');
+  // One page: shown() moves it from the Belt 3D view to the Tests view.
+  const w = v2({ tab: 'belt3d' }), st = w.document.createElement('style');
+  st.textContent = css;
+  w.document.head.append(st);
+  const look = (id) => { const c = w.getComputedStyle(shown(w, id).querySelector('.panel-title')); return [c.position, c.width, c.height, c.overflow, c.clipPath, c.display, c.visibility]; };
+  const belt = look('belt3d'), tests = look('tests');
   assert.notEqual(belt[1], '1px', 'the Belt 3D title is not cut to one pixel');
   assert.notEqual(belt[0], 'absolute', 'the Belt 3D title is not taken out of the header');
   assert.deepEqual(belt, tests, 'the Belt 3D title has the same look as the Tests title');

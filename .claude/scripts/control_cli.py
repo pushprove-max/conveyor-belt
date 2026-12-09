@@ -59,7 +59,8 @@ def known_actions():
 
 
 def command(ds, name, repo, args):
-    """The command for one action of actions.json on the record repo. Refused, with the reason, as the server refuses it."""
+    """(the action it posts as, 'machine' for POST /machine's; the command) for one action of actions.json on the
+    record repo. Refused, with the reason, as the server refuses it."""
     if name not in known_actions():
         raise Refused(f'{name} is not an action of .claude/dashboard/actions.json')
     try:
@@ -73,7 +74,7 @@ def command(ds, name, repo, args):
         if args or not ds.machine_ok({'action': MACHINE[name]}):
             raise Refused(f'the Board does not send {name} with arguments')
         try:
-            return ds.machine_script(MACHINE[name], main, target)
+            return 'machine', ds.machine_script(MACHINE[name], main, target)
         except ValueError as e:
             raise Refused(str(e)) from e
     action, more = POSTS.get(name, (name, []))
@@ -82,15 +83,7 @@ def command(ds, name, repo, args):
     if not ds.control_ok(body) or (name == 'fix' and len(args) < 2):
         raise Refused(f'the Board does not send {" ".join([name, *args])}')
     today = datetime.datetime.now(ds.ET).strftime('%Y-%m-%d')
-    return ds.control_script(action, body['args'], main, today, record, ds.LOCAL)
-
-
-def limit(ds, name):
-    """The seconds the server gives the action (control_timeout), by the action it posts as."""
-    if name in MACHINE:
-        return ds.control_timeout('machine')
-    action = POSTS.get(name, (name, []))[0]
-    return ds.control_timeout(LEADS.get(name, (action, []))[0])
+    return action, ds.control_script(action, body['args'], main, today, record, ds.LOCAL)
 
 
 def main(argv):
@@ -101,9 +94,9 @@ def main(argv):
         return 2
     try:
         ds = server()
-        c = command(ds, argv[0], argv[1], argv[2:])
+        action, c = command(ds, argv[0], argv[1], argv[2:])
         if wait:
-            print(limit(ds, argv[0]))
+            print(ds.control_timeout(action))
         print(c)
     except Refused as e:
         print(f'control_cli.py: {e}; nothing changed', file=sys.stderr)

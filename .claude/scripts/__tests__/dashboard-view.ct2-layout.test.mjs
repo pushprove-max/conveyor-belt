@@ -637,8 +637,8 @@ test('at 1440px a long path in a Self-heals row breaks onto more lines inside th
   assert.deepEqual([s.overflowWrap, s.minWidth], ['anywhere', '0px'], `the place of ${finding} breaks inside its flex row`);
 });
 
-// Bug it catches: Cost's table of 8 columns (.tests-table.picks) was wider than its panel: its cells did not break
-// and the table had no box that scrolls it in its panel.
+// Bug it catches: Cost's table of 8 columns (.tests-table.picks) was wider than its panel, as its cells did not break.
+// The check of its scroll box (.tests-scroll, which it already had) keeps a change from taking that box away.
 test('at 1440px the Cost picks table breaks its cells and scrolls inside its panel', () => {
   const w = page(1440, 'cost', (d) => {
     d.panels.cost.data.cards.picks = [{ repo: 'sample', group: LONG_SH, model: 'claude-sonnet-5-5', effort: 'medium', cards: 2, landed: 1, usd: null, firstTry: 1, reviews: 1, open: 1 }];

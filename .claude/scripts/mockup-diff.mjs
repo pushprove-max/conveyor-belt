@@ -11,8 +11,10 @@
 // Exit 0 with no difference, 1 with any, 2 when a file cannot be read.
 // The page argument may carry an address part, which the page reads as a browser would, to show one view
 // (`index.html?tab=rules&group=models`); --data <snapshot.json> gives the page that snapshot as its data.js, and the page
-// is read once it drew it. With no --data, the page is read as it loads, with no data; the Board's page (one that
-// loads app.js, boardPage()) is then refused with exit 2, as it would show only its loading view.
+// is read once it drew it. With no --data, the page is read as it loads, with the local files it asks for: a data.js
+// beside it too, which it then draws. The Board's page (one that loads app.js, boardPage()) is then refused with
+// exit 2 (load(); inert() with --inert), as with no snapshot it draws whatever data.js lies beside it, or only its
+// loading view with none: not data the card chose.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
 // layout: spacing, colours and wrapping are not compared.
 // mockup-diff.mjs --inert <mockup.html> <page.html>: the same report with the page read inert too: no script of
@@ -41,7 +43,11 @@ export const MOCKUP_SH = fileURLToPath(new URL('../../conveyor/commands/mockup.s
 // error that names the line.
 export function limitOf(text) {
   const all = text.split('\n'), lines = all.filter((l) => l.startsWith('MOCKUP_MAX='));
-  if (lines.length !== 1) throw new Error(`${MOCKUP_SH}: ${lines.length} lines set MOCKUP_MAX, not 1`);
+  if (!lines.length) throw new Error(`${MOCKUP_SH}: no line sets MOCKUP_MAX`);
+  if (lines.length > 1) {
+    const at = all.flatMap((l, i) => (l.startsWith('MOCKUP_MAX=') ? [i + 1] : []));
+    throw new Error(`${MOCKUP_SH}:${at.join(',')}: ${lines.length} lines set MOCKUP_MAX, not 1`);
+  }
   const m = /^MOCKUP_MAX=(?:\$\(\((\d+(?: \* \d+)*)\)\)|(\d+))$/.exec(lines[0]);
   if (!m) throw new Error(`${MOCKUP_SH}:${all.indexOf(lines[0]) + 1}: a MOCKUP_MAX line of an unknown shape: ${lines[0]}`);
   return (m[1] || m[2]).split(' * ').reduce((p, x) => p * Number(x), 1);
@@ -141,8 +147,9 @@ export function address(arg) {
 }
 
 // boardPage(html): true when the page is the Board's page: it loads app.js (`<script src="app.js">`, or `./app.js`),
-// which reads data.js. Opened from disk with no snapshot, that page shows its loading view and not its data, so
-// main() and conveyor.sh shots refuse it with no --data.
+// which reads data.js. Opened from disk with no snapshot, that page draws whatever data.js lies beside it, or only its
+// loading view with none, so
+// main() (its page's load() or inert(), noBoard()) and conveyor.sh shots refuse it with no --data.
 export function boardPage(html) {
   return /<script[^>]*src=["']?(\.\/)?app\.js["' >]/.test(html);
 }
@@ -276,10 +283,11 @@ export function frames(html, plain = false) {
 
 // load(arg, data): the document of page argument arg (a file, with an address part: address()) once its scripts ran;
 // with data (snapshot() text), once the page read it as its data.js and drew it. Throws when the file is missing, not
-// a file or too big, or when a page given data does not read its data.js in wait ms.
+// a file or too big, when a page given data does not read its data.js in wait ms, or as noBoard() does with no data.
 export async function load(arg, data = null, wait = DATA_WAIT_MS) {
   const { file, at } = address(arg);
   const html = readCapped(file);
+  if (data === null) noBoard(arg, html);
   const { JSDOM, VirtualConsole } = jsdom();
   const opts = { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: new VirtualConsole() };
   let drawn = null;
@@ -304,10 +312,21 @@ export async function load(arg, data = null, wait = DATA_WAIT_MS) {
 // inert(arg): the document of page argument arg (address(): the address part is left out, as no script reads it) as
 // its HTML is, parsed with no script run (no runScripts, so no <script> and no on* attribute runs) and no resource
 // loaded (no resources option: no script, style, frame or image is asked of disk or network). The page has no file:
-// address, so nothing it names resolves to the host's files. Throws as readCapped() does.
-export function inert(arg) {
+// address, so nothing it names resolves to the host's files. Throws as readCapped() does, and with page (the page
+// compared, not the mockup) as noBoard() does.
+export function inert(arg, page = false) {
   const { JSDOM, VirtualConsole } = jsdom();
-  return new JSDOM(readCapped(address(arg).file), { virtualConsole: new VirtualConsole() });
+  const html = readCapped(address(arg).file);
+  if (page) noBoard(arg, html);
+  return new JSDOM(html, { virtualConsole: new VirtualConsole() });
+}
+
+// noBoard(arg, html): throws, with board set on the error, when html (of page argument arg) is the Board's page
+// (boardPage()), which with no snapshot draws whatever data.js lies beside it, or only its loading view with none.
+function noBoard(arg, html) {
+  if (boardPage(html)) {
+    throw Object.assign(new Error(`${arg} is the Board's page, which with no --data <snapshot.json> draws whatever data.js lies beside it, or none`), { board: true });
+  }
 }
 
 // scripted(doc): true when the document has code that an inert read does not run: a <script> element or an `on...`
@@ -344,18 +363,15 @@ export async function main(args) {
   let data = null;
   if (at >= 0) { try { data = snapshot(args[3]); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${e.message}` }; } }
   args = args.slice(0, 2);
-  if (data === null) {
-    const { file } = address(args[1]);
-    let html;
-    try { html = readCapped(file); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
-    if (boardPage(html)) return { code: 2, out: `mockup-diff: ${args[1]} is the Board's page, which shows no data with no --data <snapshot.json>` };
-  }
   const lists = [];
   let unrun = false;
   for (const [n, file] of args.entries()) {
     let dom;
     // The mockup (n 0) is always read inert: a stored mockup is HTML from outside the repository, so none of its code runs.
-    try { dom = isInert || n === 0 ? inert(file) : await load(file, data); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
+    // The page (n 1) with no --data is refused when it is the Board's page (noBoard(), in load() and inert()).
+    try { dom = n === 0 ? inert(file) : isInert ? inert(file, true) : await load(file, data); } catch (e) {
+      return { code: 2, out: e.board ? `mockup-diff: ${e.message}` : `mockup-diff: cannot read ${file}: ${e.message}` };
+    }
     try {
       lists.push(items(dom.window.document));
       if (n === 0) unrun = scripted(dom.window.document);

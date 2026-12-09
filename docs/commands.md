@@ -646,7 +646,7 @@ Tests:
   page a snapshot as its `data.js`, as `node .claude/scripts/mockup-diff.mjs` does. The snapshot is the Board's data,
   with a `panels` object. Both commands refuse a file that has no `panels` object, such as the output of
   `conveyor.sh snapshot`, because the page shows nothing from it. `mockup-diff.mjs` refuses the Board's page (a page
-  that loads `app.js`) with no `--data`, because that page shows no data from the file alone. `shots` refuses that
+  that loads `app.js`) with no `--data`, because that page then draws the `data.js` file beside it, or no data, and not a snapshot you chose. `shots` refuses that
   page with no `--data` only when no `data.js` file is in the same folder. With a `data.js` file there, as with the
   Board in the state folder, the page reads its data from that file. `shots` never opens the mockup from disk. It serves the mockup file alone
   from 127.0.0.1, with its scripts off, and the mockup loads nothing else. A picture, style or script file that the

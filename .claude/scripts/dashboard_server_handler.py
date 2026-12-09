@@ -419,7 +419,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         changed. Its kept copy, while that script would print it, is served from the file with no process
         (kept_history). One build at a time per served folder: a second ask waits for it and gets the copy it kept.
         The ETag is that of the key and the copy, and an If-None-Match that names it is a 304, with no read of the copy;
-        one that names a copy sent lately, with X-History-Patch: 1, gets only the patch from it (history_reply). The page asks for it while one of
+        one that names a copy sent lately, with X-History-Patch: 2 (history_since()), gets only the patch from it (history_reply). The page asks for it while one of
         those panels is shown. 502 with the reason when it gives none."""
         if not self.authed():
             return self.reply(401, 'log in to see the history')
@@ -449,9 +449,9 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             self.send_response(304)
             self.end_headers()
             return
-        # A patch goes only to a page that says it reads one (X-History-Patch: 1, parts/app-tabs.js): a page of an older
-        # Board drops a body with no panels and asks again with the same ETag, so it gets the whole copy.
-        since = self.headers.get('If-None-Match') if self.headers.get('X-History-Patch') == '1' else None
+        # A patch goes only to a page that says it reads this form (X-History-Patch: 2, parts/app-tabs.js): a page of an
+        # older Board drops a body it cannot apply and asks again with the same ETag, so it gets the whole copy.
+        since = globals()['history_since'](self.headers)  # the history part's, run in this namespace
         reply = globals()['history_reply'](self.directory, body, self.tag, since)  # the history part's, run in this namespace
         # The compressed copy is kept by its tag, so the next page load with no If-None-Match does not compress it again.
         # A patch is not the copy, so it is not kept under the copy's tag.
