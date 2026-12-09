@@ -63,9 +63,10 @@ def heldlock(path):
         return False
 
 
-def runs(pid):
-    """Whether the process pid (a record's number) runs and is no zombie."""
-    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and procs.state(pid) not in (None, "Z")
+def runs(pid, start):
+    """Whether the process pid (a record's number) runs, started at start (a record's text, p_started's form) and is no
+    zombie: a pid the host gave to another process since has another start."""
+    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 and isinstance(start, str) and procs.alive(pid, start)
 
 
 def _files(d):
@@ -133,8 +134,8 @@ def release(f):
     r = readjson(os.path.join(rd, "run.json"))
     if not isinstance(r, dict) or r.get("kind") != "release":
         return None
-    pid = r.get("pid")
-    r = {k: v for k, v in r.items() if k != "pid"}
+    pid, start = r.get("pid"), r.get("started")
+    r = {k: v for k, v in r.items() if k not in ("pid", "started")}
     if r.get("ended") is None:
         if freelock(os.path.join(rd, "lock")):
             try:
@@ -147,13 +148,16 @@ def release(f):
             r = running(f, r, rd)
     elif (r.get("coverage") is None and r.get("endState") is not None) or (r.get("coverage") == "running" and freelock(os.path.join(rd, "lock"))):
         r = {**{k: v for k, v in r.items() if k not in ("coverage", "endState")}, "state": r.get("endState") or r.get("state")}
-    # closing: the end is written and no map is under way, but the run's process (its pid, relstart(): the process that
-    # took the release lock and holds it until it ends, releasego() or rellock() in commands/release-prep.sh) still runs:
-    # it gives back its box and removes its worktree (hostfinish(), relsuite()), and release-run refuses a new run until
-    # it ends. The Release panel holds its buttons meanwhile. Of a record with its pid the lock is never probed: a probe
-    # takes a free lock for a moment, and a release-run that tries it then is refused. Only a record with no pid (one
-    # that relstart() did not write) is probed.
-    if r.get("ended") is not None and r.get("coverage") is None and (runs(pid) if pid is not None else heldlock(os.path.join(rd, "lock"))):
+    # closing: the end is written and no map is under way, but the run's process (its pid and started, relstart(): the
+    # process that took the release lock and holds it until it ends, releasego() or rellock() in
+    # commands/release-prep.sh) still runs: it gives back its box and removes its worktree (hostfinish(), relsuite()),
+    # and release-run refuses a new run until it ends. The Release panel holds its buttons meanwhile. The record keeps
+    # its pid after the run ends, so the process must also have started when the record says: the host can give the
+    # pid to another process. Of a record with its pid and started the lock is never probed: a probe takes a free lock
+    # for a moment, and a release-run that tries it then is refused. Only a record with no pid or no started (one that
+    # relstart() did not write, or an engine before started was written) is probed.
+    if r.get("ended") is not None and r.get("coverage") is None and (
+            runs(pid, start) if pid is not None and start is not None else heldlock(os.path.join(rd, "lock"))):
         r = {**r, "closing": True}
     return r
 

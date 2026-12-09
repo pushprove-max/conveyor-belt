@@ -531,7 +531,11 @@ class CheckRun(unittest.TestCase):
         """Bug caught (review E3): to read closing, release() took the release lock for a moment, so a release-run whose
         `flock -n` (releasego(), commands/release-prep.sh) came then was refused, also when the run's process ended
         between the snapshot's check of it and its probe. A record with its pid reads closing while that process runs
-        and not once it is gone, and the snapshot calls no flock at all."""
+        and not once it is gone, and the snapshot calls no flock at all.
+        Bug caught too (the reused pid): the record keeps its pid after the run ends, and closing read only that some
+        process had it. Once the host gave the pid to another process, the record read closing with the lock free, and
+        the Release panel held Run suite and Release while that process lived. The record's started (relstart(), the
+        pid's start) must match too."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         rd = os.path.join(tmp.name, "release")
@@ -540,15 +544,20 @@ class CheckRun(unittest.TestCase):
         gone = subprocess.Popen(["true"])
         gone.wait()
 
-        def read(pid):
+        def read(pid, started):
             with open(os.path.join(rd, "run.json"), "w") as out:
                 json.dump({"kind": "release", "step": "release-prep", "version": "1.2.0", "state": "refused", "sha": "a" * 40,
-                           "ended": "2026-12-01T10:00:00Z", "pid": pid}, out)
+                           "ended": "2026-12-01T10:00:00Z", "pid": pid, "started": started}, out)
             with mock.patch.object(release.fcntl, "flock", side_effect=AssertionError("the snapshot took the release lock")):
                 return release.release(f)
 
-        self.assertIs(read(os.getpid()).get("closing"), True, "an ended run whose process still runs reads as closed")
-        self.assertNotIn("closing", read(gone.pid), "a run whose process is gone still reads as closing")
+        me = release.procs.started(os.getpid())
+        got = read(os.getpid(), me)
+        self.assertIs(got.get("closing"), True, "an ended run whose process still runs reads as closed")
+        self.assertNotIn("started", got, "the record's started is served to the Board")
+        self.assertNotIn("closing", read(gone.pid, me), "a run whose process is gone still reads as closing")
+        # The finding's input: the finished run's pid now belongs to another live process, one that started later.
+        self.assertNotIn("closing", read(os.getpid(), "Thu Jan  1 00:00:00 1970"), "a run whose pid the host gave to another process reads as closing")
 
 # Two engine commits; the later one's card landed after a 120 s wait (waitSec) and a retried one closed after 60 s;
 # a line with no card, an empty retried file and a quote in a title are the odd data.

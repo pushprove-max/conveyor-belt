@@ -73,7 +73,12 @@ t_suiterunsgone() {
   rm -f "$STUB/suite-in"; touch "$STUB/hold"
   ( loop release-prep 1.1.0 > "$STUB/prep.out" 2>&1 ) & bg=$!
   wait_until "[ -e '$STUB/suite-in' ]" 'cat "$STUB/prep.out" 2>&1'
-  p=$(jq -r .pid "$RUN") && kill -KILL "$p" || fail "release-prep's process could not be killed"
+  # Bug (reused pid): the record kept only the run's pid, so once the run ended and the host gave that pid to another
+  # process, the snapshot read the run as closing (release(), pylib/snapshot/release.py). relstart() records the pid's
+  # start too, which the snapshot matches.
+  p=$(jq -r .pid "$RUN") && [ "$(jq -r .started "$RUN")" = "$( . "$SRC/lib/portable.sh"; p_started "$p")" ] \
+    || fail "release-prep's record does not carry its process's start: $(cat "$RUN")"
+  kill -KILL "$p" || fail "release-prep's process could not be killed"
   wait "$bg"
   wait_until "flock -n '$lk' true" 'cat "$STUB/prep.out" 2>&1'
   fx_in 'rellimit "[]" > /dev/null'
