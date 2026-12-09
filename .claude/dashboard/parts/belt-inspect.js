@@ -18,9 +18,10 @@
   // a retry's new card lists among its earlier attempts), its tab, the ctx of the panel that opened it and
   // what draws the card's buttons there (acts), and the buttons drawn (actsBox, for actsKey); json: the card as last
   // drawn, so a snapshot that left it as it was draws nothing; dwShut: the owner closed the card's Done-when line;
-  // judge: the judge chip open on each review (its index: the chip's label), forgotten when the Inspector closes.
+  // dwFresh: the Done when tab is not drawn yet since the Inspector opened or its tab changed (own(): it reads again
+  // items whose read failed); judge: the judge chip open on each review (its index: the chip's label), forgotten when the Inspector closes.
   // lines(c): the card's step and live lines for its summary (panels/belt.js), or null (Landed today's cards).
-  const S = { el: null, key: null, card: null, repo: null, id: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false, judge: new Map() };
+  const S = { el: null, key: null, card: null, repo: null, id: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false, dwFresh: true, judge: new Map() };
   let live = null;  // the Live Activity modal
 
   // ---- the Stages board ----
@@ -200,7 +201,7 @@
     // Opened again after a close (or on another card): no judge list open, and the Reviews blocks drawn new.
     if (S.key !== k || !shown()) { S.judge = new Map(); if (el.querySelector('.insp-body').dataset.tab === 'reviews') el.querySelector('.insp-body').dataset.tab = ''; }
     if (tab && R().tabs(c).some(([t]) => t === tab)) S.tab = tab;
-    Object.assign(S, { key: k, card: c, repo: c.repo, id: c.card, ctx, acts, lines, json: null, gone: false, belt });
+    Object.assign(S, { key: k, card: c, repo: c.repo, id: c.card, ctx, acts, lines, json: null, gone: false, belt, dwFresh: true });
     draw();
     OV.dialog(el, 'drawer', el.querySelector('.insp-tabs [aria-selected="true"]'), from);
   }
@@ -224,6 +225,7 @@
     if (tab === S.tab) return;
     S.tab = tab;
     S.json = null;
+    S.dwFresh = true;
     draw();
     const b = S.el.querySelector(`.insp-tabs [data-tab="${tab}"]`);
     S.ctx.focusQuiet(b);
@@ -383,9 +385,17 @@
   // can act on it now. A card of a project the steered one is not has them too, from that project's part: while the
   // page reads that part, both tabs say so (.board-reading). On Done when the check's line is open, and its items read,
   // until the owner closes it while the Inspector is on this card (S.dwShut); on the Board's rows it keeps its own state.
+  // Its first draw of a view (S.dwFresh) reads again items whose read failed, a read of the Board's rows too.
+  // The Done when tab's fold for cardFoot (null on another tab); it uses up S.dwFresh, so only the first draw reads again.
+  function dwFold(tab) {
+    if (tab !== 'donewhen') return null;
+    const fold = { open: () => !S.dwShut, set: (o) => { S.dwShut = !o; }, fresh: S.dwFresh };
+    S.dwFresh = false;
+    return fold;
+  }
   function own(ctx, c, tab) {
     const h = ctx.h, holder = h('div');
-    const fold = tab === 'donewhen' ? { open: () => !S.dwShut, set: (o) => { S.dwShut = !o; } } : null;
+    const fold = dwFold(tab);
     if (window.DASH_APP.cardFoot) window.DASH_APP.cardFoot(holder, 'inspect', c, () => { S.json = null; if (shown()) draw(); }, !c.landed && !S.gone, ctx, fold);
     const foot = holder.querySelector(':scope > .board-foot'), dw = foot && foot.querySelector(':scope > .board-donewhen');
     const reading = foot && foot.querySelector(':scope > .board-reading');

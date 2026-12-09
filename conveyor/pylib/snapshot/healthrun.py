@@ -203,6 +203,9 @@ class Machine:
         if self.loop and sy.get("state") == "control record unreadable" and isinstance(sy.get("pid"), int) and _alive(sy["pid"]):
             st, why = "control record unreadable", sy.get("reason") or ""
         self.state, self.why = st, why
+        # The state a record of mode run gives, by the same checks (the Board's line for a Run the host took before
+        # the next snapshot); None with no whole record.
+        self.runst = healthin.statenow(f, {**c, "mode": "run"}, pct, self.free, spent) if isinstance(c, dict) else None
         self.gsaid = healthin.guardhold(st, (c or {}).get("guard") if isinstance(c, dict) else None, pct)
         self.commit = sy.get("commit") if self.loop and isinstance(sy.get("commit"), str) else None
         ok = self.loop and isnum(sy.get("building")) and isnum(sy.get("waiting"))
@@ -345,7 +348,7 @@ def body(f, k, c, r, old, v):
     mh = jsonfile(os.path.join(f.st, "machinehold.json"), lambda y: {q: y.get(q) for q in ("since", "card", "sha", "controls", "cases")})
     red = k.redpush or []
     out = {"time": todate(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
-           "commit": m.commit, "state": m.state, "reason": m.why or None,
+           "commit": m.commit, "state": m.state, "reason": m.why or None, "runState": m.runst, "nowMax": f.nowmax,
            "guard": {"at": g, "reading": (rd or {}).get("pct"), "readAt": (rd or {}).get("time"), "missing": g is not None and rd is None,
                      "said": m.gsaid or None},
            "start": c.get("start") if isinstance(c, dict) else None, "newest": r[-1].get("time") if r else None,

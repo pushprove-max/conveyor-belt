@@ -152,6 +152,9 @@ the note under **Pause all projects** say what the button does, at each width.
     resume picks at a reading of 62%. Right after you save another guard or daily dollar limit in Rules, and until the
     Board gets new data, the state, the line and the guard's mark on the **Weekly Claude limit used** bar keep the guard and the limit that the Board's data was read with. The project's row of **Projects and Foremen** shows no reading, so it says to set
     the guard above the weekly reading, or to turn it off.
+    When you click **Resume** after you change the guard or the daily limit in Rules, and until the Board gets new
+    data, the state shows **Resuming**: Conveyor checks the guard and the daily limit at the next pick, and the Board
+    shows the result in about a minute.
     When GitHub refuses to give a card its issue because the GitHub limit of the account is used up, the card goes back
     to the queue. It is not blocked, so you do not retry it. The state stays **Running**, with the reason beside it:
     "GitHub's limit for this account is used up; picking again at <time>". Conveyor starts no new card before that
@@ -2080,8 +2083,13 @@ issue that is not open, a cycle, or an issue whose card already runs.
 
 Each card in the Held and Queue columns also has **Start now**, at every screen width. Use it to build one issue next.
 Click it. It shows "Click again to start #N now". Click it again: the Board sends `conveyor.sh control now` for the
-issue. Conveyor releases the issue and builds it at the next pick, before the queue order. When all slots are full,
-its card takes a slot beyond **Cards at once**. The umbrella of a split has no **Start now**. An issue that waits on
+issue. Conveyor releases the issue and builds it at the first pick with room for it, before the queue order. Room is
+a free slot under **Cards at once**, or else a slot beyond it. Only a few **Start now** cards run beyond **Cards at
+once** at a time. When that many already run and no slot under **Cards at once** is free, the issue waits for a slot to free. The line above the Held and Queue
+columns says this rule. It does not promise a pick, because the Board cannot see each slot that is in use. When the
+Board shows that many **Start now** cards beyond **Cards at once**, the line also says what frees room: a free slot
+under **Cards at once**, for example after you raise it, or a card that ends. The
+umbrella of a split has no **Start now**. An issue that waits on
 an open issue in its `Depends on:` lines has none either, unless `control force` sent it past them. When Conveyor
 refuses the issue, the line above the Held and Queue columns shows its message. **Pause all projects**, a paused or
 stopped project, a loop that does not run, the weekly-limit guard and the daily dollar limit still stop the pick. In that case the line says

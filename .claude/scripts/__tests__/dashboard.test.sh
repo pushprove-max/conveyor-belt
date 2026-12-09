@@ -285,7 +285,7 @@ printf '{"oauthAccount":{"emailAddress":"noreply-b@example.com"}}' > "$T/userhom
 jq -cn --arg d "$T/userhome/.claude" '{seven_day: {utilization: 92, resets_at: null}, five_hour: {utilization: 10, resets_at: null},
   account: {folder: $d, email: "noreply-b@example.com"}}' > "$OUT/cache/claude-usage"
 rm -f "$OUT/cache/claude-usage.retry"
-answer "$(snap '{"limits":[{"account":null,"uses":["build","review"],"pct":3,"readAt":"'"$NOWISO"'","email":"noreply-a@example.com"}]}')" "$P_URL" 0 \
+answer "$(snap '{"health":{"runState":"paused by guard","nowMax":3},"limits":[{"account":null,"uses":["build","review"],"pct":3,"readAt":"'"$NOWISO"'","email":"noreply-a@example.com"}]}')" "$P_URL" 0 \
   "$(snap '{"limits":[{"account":"second","uses":["build"],"pct":40,"readAt":"'"$NOWISO"'","email":"noreply-c@example.com"},{"account":"third","uses":["review"],"pct":null,"readAt":null,"email":null}]}')" "$C_URL" 0
 run CLAUDE_CONFIG_DIR="$T/userhome/.claude"
 q '.panels.health.data.accounts.list | any(.machine == null and .email == "noreply-b@example.com" and .usedPct == 92)' "this machine's own login names account B, read at 92%"
@@ -294,6 +294,10 @@ q '.panels.health.data | .limits == [{repo: "sample", account: null, uses: ["bui
   "the limit panel has each account the cards run on, with the build machine's reading and login, not this machine's 92% of account B"
 q '.panels.board.data.limit == {pct: 3, from: "loop"} and .panels.board.data.others.widgetshop.limit == {pct: 40, from: "loop"}' \
   "a record with no guard reading shows its accounts' highest reading, never this machine's own login's"
+# Bug it catches: the Board part left out health's runState and nowMax, so the Board judged a Run the host took with
+# its own copy of the picker's checks and promised Start now a slot beyond the cap that the engine had no room for.
+q '[.panels.board.data.runState, .panels.board.data.nowMax, .panels.board.data.others.widgetshop.runState] == ["paused by guard", 3, null]' \
+  "the Board part has the engine's runState and nowMax, null where health gives none"
 ) & PIECES+=($!)
 ( setup contract-4; mkdir -p "$OUT"; quiet
 # --- the live feed: a fresh stream.json is Conveyor's part, and no host is asked; --publish builds data.js

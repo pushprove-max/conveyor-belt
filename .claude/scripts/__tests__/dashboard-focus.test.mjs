@@ -70,6 +70,37 @@ test('opening a list inside an open list of names keeps the outer list open at t
   assert.ok(fourAgain && !fourAgain.querySelector('.fact-more'), "#4's slice list is drawn open too");
 });
 
+// Bug it catches: a refresh that drew a card's tags anew (renew, parts/app-parts.js: its priority chip changed, P2 to
+// P1) put the tags in place of the old ones and left the focus on nothing, so the name the "N more" press had focused
+// lost it. The focus goes to the name at its place in the new tags, and the list stays open.
+test('a part drawn anew by renew keeps the focus on the name at its place in an opened list', () => {
+  const { w } = page();
+  const app = {
+    h: (tag, cls, text) => { const e = w.document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; },
+    bind: (f) => f(), findingText: {},
+  };
+  w.DASH_APP = { core: (fn) => Object.assign(app, fn(app)) };
+  w.eval(read('parts/app-facts.js'));
+  w.eval(read('parts/app-parts.js'));
+  const tags = (p) => {
+    const t = app.h('div', 'board-tags');
+    t.append(app.h('span', 'chip', p), app.findingText.names('issue', ['#1', '#2', '#3', '#4', '#5'], (i) => `#i${i}`, '#30 split'));
+    return t;
+  };
+  const row = app.h('div', 'board-card');
+  row.append(tags('P2'));
+  app.marked(row);
+  w.document.body.append(row);
+  row.querySelector('.fact-more').click();
+  assert.equal(w.document.activeElement.textContent, '#4', 'the press focused the first name it opened');
+  const fresh = app.h('div', 'board-card');
+  fresh.append(tags('P1'));
+  app.renew(row, fresh);
+  assert.equal(row.querySelector('.chip').textContent, 'P1', 'the tags were drawn anew');
+  assert.equal(row.querySelector('.fact-more'), null, 'the list stays open');
+  assert.equal(w.document.activeElement, row.querySelectorAll('.fact-names a')[3], 'the focus is on #4 of the new tags');
+});
+
 // Bug it catches: focusQuiet without preventScroll scrolls the page at a redraw; focusInto with it leaves a move the
 // user asked for (a jump to a row) out of sight. A missing element (a row that a draw took out) must not throw.
 test('focusQuiet focuses with no scroll, focusInto lets the page scroll, and each does nothing for a missing element', () => {

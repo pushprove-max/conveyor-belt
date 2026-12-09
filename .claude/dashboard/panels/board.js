@@ -63,7 +63,7 @@
   const PAGE = 100;     // a column shows this many cards, then more on a click (the owner's figure for the Board)
   const STATES = {
     running: ['Running', 'ok'], paused: ['Paused', 'warn'], 'paused by guard': ['Paused by guard', 'warn'], 'paused by daily limit': ['Paused by daily limit', 'warn'],
-    stopped: ['Stopped', 'bad'], 'control record unreadable': ['Settings not read', 'bad'],
+    stopped: ['Stopped', 'bad'], 'control record unreadable': ['Settings not read', 'bad'], resuming: ['Resuming', 'quiet'],
   };
   const COLS = [['held', 'Held (not built)'], ['queue', 'Queue (builds next)']];
   const STEP = { brief: 'getting ready', build: 'building', fix: 'fixing', tests: 'testing', landing: 'landing', push: 'pushing', issue: 'closing the issue' };

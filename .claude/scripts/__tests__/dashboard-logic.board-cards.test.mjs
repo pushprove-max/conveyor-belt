@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Board cards part's "Waiting on" chip (parts/board-cards.js waitingChip), run with plain-data stand-ins for the
-// page's parts: each part it draws is an object that says which part made it, so no page is needed. And the Undo of a
+// page's parts: each part it draws is an object that says which part made it, so no page is needed. Its pick state
+// (pickState) on plain data. And the Undo of a
 // queue move (parts/board-rows.js pinsBack), with the send it makes caught.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -34,6 +35,41 @@ test('waitingChip: an issue reference it cannot read is its text, a card id a ca
   const names = twelve.kids.find((x) => x && x.list).list;
   // Made plain first: the part's arrays and objects are of the vm's realm, which deepEqual tells apart.
   assert.deepEqual(JSON.parse(JSON.stringify(names)), ['tools #0', { named: 'card', text: card }, { link: 'tools #7' }]);
+});
+
+// The part's Start now line and pick state on a project's data (d) and the control record the host just answered (ctl).
+function picking(d, ctl) {
+  const S = { d, ctl, ctx: { machineState: () => 'running', pausedSaid: (st) => (st === 'running' ? null : `${st}.`) } };
+  const own = (x) => ({ building: issues(x.building), review: issues(x.review) });
+  const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+  return parts['board-cards']({ S, issues, num, ownCols: own, ctl: () => S.ctl || d.control });
+}
+
+// Bug it catches: a Run the host took before the snapshot showed it was judged by the Board's own copy of the
+// picker's checks, with today's spend that counts steps priced as an estimate ($9.0932 of a $10 limit), so the Board
+// said "paused by daily limit" while the picker, which leaves those steps out ($8.99), ran. The state is the engine's
+// for a record of mode run (the snapshot's runState).
+test("pickState: a Run the host took shows the engine's state for mode run, not the Board's own count", () => {
+  const d = { repo: 'r', control: { mode: 'pause' }, state: 'paused', runState: 'running', todayUsd: 9.0932, guard: null };
+  const ctl = { mode: 'run', guard: null, rules: { dayusd: 10 } };
+  assert.equal(picking(d, ctl).pickState().st, 'running');
+  assert.equal(picking({ ...d, runState: 'paused by guard' }, ctl).pickState().st, 'paused by guard', 'a hold the engine gives shows');
+});
+
+// Bug it catches: Start now promised "the next pick" when nowroom() (lib/control.sh) could still hold the issue: a
+// project only resuming (a Run whose raised daily limit no snapshot judged yet), or fewer than nowMax rows marked
+// beyond the cap while a card that took such a slot still pushes (its row has no beyond). The line names the rule.
+test('nowSaid: a resuming project or a belt below nowMax never promises the next pick', () => {
+  const now = { beyond: 'control now' }, d = { repo: 'r', loop: true, state: 'running', control: { mode: 'run' }, nowMax: 3, guard: null };
+  const rule = /#7 starts at the first pick with room for it: a free slot under the cap, else a slot beyond the cap while fewer than 3 Start now cards run there\./;
+  const pushing = picking({ ...d, building: [now, now, {}] }, null).nowSaid('7');
+  assert.match(pushing, rule);
+  assert.doesNotMatch(pushing, /next pick/, `below nowMax: ${pushing}`);
+  const back = { ...d, control: { mode: 'pause', guard: 50, rules: { dayusd: 50 } }, state: 'paused', runState: 'paused by daily limit', todayUsd: 95 };
+  const resuming = picking({ ...back, building: [now, now], review: [now] }, { mode: 'run', guard: 50, rules: { dayusd: 100 } }).nowSaid('7');
+  assert.match(resuming, /^Conveyor checks the weekly-limit guard and the daily limit at the next pick\./, `resuming: ${resuming}`);
+  assert.match(resuming, rule);
+  assert.doesNotMatch(resuming, /starts at the next pick|that is the next pick/, `resuming: ${resuming}`);
 });
 
 // Bug it would catch: the Undo of a queue move that pinned 51 issues, with no pins before, sends only the first unpin

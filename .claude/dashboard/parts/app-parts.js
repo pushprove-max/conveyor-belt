@@ -217,7 +217,10 @@
       if (o && o.made !== f.made) {
         if (o.shell === f.shell && !f.children.length && !f.matches(CONTROLS)) { retext(o, f); o.made = f.made; }
         else if (o.shell === f.shell && o.matches(INNER)) { renew(o, f); o.made = f.made; }
-        else { const held = heldFocus(o); keepOpen(o, f); o.replaceWith(f); giveFocus(held, f); o = f; }
+        else {
+          // The focus in o (a list's name opened with "N more") goes to the same node in f, as place() gives it (heldFocus).
+          const held = heldFocus(o); keepOpen(o, f); o.replaceWith(f); giveFocus(held, f); o = f;
+        }
       } else if (!o) {
         if (prev) prev.after(f); else box.prepend(f);
         o = f;
@@ -371,24 +374,28 @@
     out.forEach((n) => { while (at && helpLine(at)) at = at.nextSibling; if (at === n) at = n.nextSibling; else box.insertBefore(n, at); });
     giveFocus(held, focus ? put.get(focus) : null);
   }
-  // A node put out for its copy (place, renew) gives the focus it held to the node at its place in the copy, and a
-  // field its caret when the copy has the same text. heldFocus(o): the focus in o (null when o holds none), read before
-  // o leaves the page; giveFocus(held, to): given to the node at its place in to, once to is on the page. The place is
-  // the path of child places down from o, so a part before it that grew (a file list a fuller snapshot adds) moves it not.
+  // A node put out for its copy (place, renew) gives the focus it held to the node of the copy drawn as the focus is
+  // (its tag, attributes and text: sameShell), the same one of those as it was in o, so a part the copy adds or leaves
+  // out before it (a priority chip) moves nothing. A node drawn anew (a button whose words changed) is the node at its
+  // place in the copy: the path of child places down from o, so a part before it that grew (a file list a fuller
+  // snapshot adds) moves it not. Either is of its tag and not disabled; a field keeps its caret when the copy has the
+  // same text. heldFocus(o): the focus in o (null when o holds none), read before o leaves the page; giveFocus(held, to):
+  // given to its node in to, once to is on the page.
   function heldFocus(o) {
     const a = document.activeElement;
-    if (o.nodeType !== 1 || !a || !o.contains(a)) return null;
-    const where = [];
-    for (let x = a; x !== o; x = x.parentElement) where.unshift(Array.prototype.indexOf.call(x.parentElement.children, x));
-    return { a, where, caret: a.matches(TYPED) ? [a.value, a.selectionStart, a.selectionEnd] : null };
+    return o.nodeType !== 1 || !a || !o.contains(a) ? null : focusAt(o, a);
   }
-  function giveFocus(held, to) {
-    if (!held || !to || to.nodeType !== 1) return;
-    const { a, where, caret } = held, b = where.reduce((n, i) => (n ? n.children[i] : null), to);
-    if (b && b.tagName === a.tagName && !b.disabled && typeof b.focus === 'function') {
+  function giveFocus(held, to) { if (held) held(to); }
+  function focusAt(o, a) {
+    const all = (n) => [n, ...n.querySelectorAll('*')], like = (n) => all(n).filter((x) => sameShell(x, a) && x.textContent === a.textContent);
+    const where = [], nth = like(o).indexOf(a), caret = a.matches(TYPED) ? [a.value, a.selectionStart, a.selectionEnd] : null;
+    for (let x = a; x !== o; x = x.parentElement) where.unshift(Array.prototype.indexOf.call(x.parentElement.children, x));
+    return (to) => {
+      const b = !to || to.nodeType !== 1 ? null : like(to)[nth] || where.reduce((n, i) => (n ? n.children[i] : null), to);
+      if (!b || b.tagName !== a.tagName || b.disabled || typeof b.focus !== 'function') return;
       DASH_FOCUS.focusQuiet(b);
       if (caret && b.matches(TYPED) && b.value === caret[0] && caret[1] !== null) b.setSelectionRange(caret[1], caret[2]);
-    }
+    };
   }
   // o is made like f; false when f is to be put in its place. Kept as it is: a button its first click armed (ctx.twice:
   // the second click acts) while f arms the same (data-arm),the field that has the focus and that the owner typed in (typed: a key typed stays; its

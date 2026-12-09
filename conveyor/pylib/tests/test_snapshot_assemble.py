@@ -175,6 +175,19 @@ class Assemble(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIsNone(json.loads(out)["health"]["snapshotBuildP95"], "4 builds give a p95")
 
+    def test_health_gives_the_run_state_and_nowmax(self):
+        """Bug caught: the Board judged a Run it sent before the next snapshot with its own copy of the picker's
+        checks, and promised Start now a slot beyond the cap with no count of how many the engine runs there. Health
+        gives both from the engine: runState, the state of the record with mode run (here a stopped record that
+        would run), and nowMax, the fact NOWMAX (nowmax=3 in the fixture's facts)."""
+        ctl = os.path.join(self.st, "control.json")
+        self.addCleanup(write, ctl, "{}\n")
+        write(ctl, '{"mode": "stop"}\n')
+        rc, out, err = self.run_(self.args)
+        self.assertEqual(rc, 0, err)
+        h = json.loads(out)["health"]
+        self.assertEqual([h["state"], h["runState"], h["nowMax"]], ["stopped", "running", 3], out[:600])
+
     def test_control_read_before_records(self):
         """Bug caught: the control record is read live after the card records are copied, so a hold a split puts
         between the two reads (splitcheck(), lib/slices.sh: the split line first, then the hold) shows its issue
