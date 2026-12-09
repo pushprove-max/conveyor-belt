@@ -575,3 +575,16 @@ t_fullyield() {
     [ "$out" = null ] && grep -qF "$d/bad, line 2, is \"$v\"" "$d/err" || fail "the line '$v' did not make yieldSec null, named by its line: $out $(cat "$d/err")"
   done
 }
+
+# Bug it catches: the area fullfix() files a case under (fullarea()) must be the area of the first line of the test map
+# that names its file, by its name alone or by its path (mapread()'s areas, lib/testmap.sh, which finds each test line's
+# file once); an areas list that kept a later line's area, or did not find the name alone as the tracked file, gives
+# area:two. The map is committed, as fullarea() reads it at the run's commit.
+t_fullareamap() {
+  setup '[]'
+  mkdir -p "$R/t" && echo : > "$R/t/x.test.sh" && printf '%s\n' '{"area": "area:one", "test": "x.test.sh"}' '{"area": "area:two", "test": "t/x.test.sh"}' \
+    '{"area": "area:two", "file": "a.txt"}' > "$R/areas.jsonl" && git -C "$R" add -A && git -C "$R" commit -qm map || fail "the test map could not be committed"
+  tune '.test.map = "areas.jsonl"'
+  fx_in 'cd "$R" && fullarea HEAD t/x.test.sh'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = area:one ] || fail "the case of t/x.test.sh is not filed under the area of the first map line that names it (rc $RC): $(cat "$T/$CASE/run.out")"
+}

@@ -54,9 +54,11 @@
           elif $l.step == "fix" then put(place("fix"); main("done")) | if .phase == "main" then .nfix += 1 else . end
           # A held test line (card(): the machine's failures, issue 221) is no failure: the step is neither failed nor done.
           # A test line before the first review (before: "review") leaves the tests step's state as it is (the Test step comes after the reviews):
-          # its fail starts the pretest phase, and its pass ends it, so the first review is drawn as review 1 (a review ends it too: above).
+          # its fail starts the pretest phase, and so does its held (cardfailed(): the card waits for the machine before
+          # its first review, the start line after it unmarked), and its pass ends it, so the first review is drawn as
+          # review 1 (a review ends it too: above).
           elif $l.step == "test" and $l.before == "review" then put(11; null)
-            | if $l.result == "fail" and .phase == "main" then .phase = "pretest" elif $l.result == "pass" and .phase == "pretest" then .phase = "main" else . end
+            | if ($l.result | IN("fail", "held")) and .phase == "main" then .phase = "pretest" elif $l.result == "pass" and .phase == "pretest" then .phase = "main" else . end
           elif $l.step == "test" then place("test") as $i | put($i; if $l.result == "fail" then "failed" elif $l.result == "pass" and $i == 11 then "done" else null end)
             | if $l.result == "fail" and .phase == "main" then .phase = "tfix" else . end
           # The landing that met the conflict ran until the rebuild began: those seconds stay with the landing. The

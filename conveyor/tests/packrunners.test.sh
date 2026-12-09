@@ -4,7 +4,7 @@
 # Engine cases (#3001): this repository's pack runners, each run by the engine function that calls it: the checks,
 # .conveyor/checks.sh (test.checkCommand: donewhen.sh treecheck()); the one-file runner, .conveyor/test-file.sh
 # (test.fileCommand: testrun.sh tests()); and the suite runner's list mode, .conveyor/test-full.sh (test.command:
-# fulltest.sh suitereuse()), its runs of the engine's case files and its stop; and the browser guard the checks run,
+# fulltest.sh suitereuse()), its runs of the engine's case files, its stop and its parallel mode's reap(); and the browser guard the checks run,
 # .conveyor/no-browser-tests.sh. Each case copies the runner from this checkout into the case's main. A pool worker
 # (test.poolCommand: fileeach.sh fe_pool) is a stand-in that prints what docs/configuration.md tells a worker to print.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -369,6 +369,35 @@ EOF
     CONVEYOR_SUITE_FILES=$d/files bash .conveyor/test-full.sh) > "$d/out" 2>&1
   flock -w 40 "$d/life" true || fail "cards A and B did not end"
   [ "$(cat "$d/order" 2>&1)" = $'A\nB\nfile' ] || fail "card B did not take the slot before the file started (order: $(cat "$d/order" 2>&1)): $(cat "$d/out")"
+}
+
+# Bug it catches: reap() in parallel mode, with no look of its own for a worker that ended before its wait began,
+# left that worker to `wait -n`, which in a bash before 5.3 does not return a job that ended before it was called: it
+# waited for the next file that runs instead. Two files at once: a.test.sh ends at once; the stub slot_take for
+# b.test.sh returns only once the suite's shell has collected a's worker (kill -0 of its pid fails only then: a worker
+# that has ended but is not collected still answers it), so when reap() waits, a is a job that `wait -n` of a bash
+# before 5.3 no longer returns. The stub waits in a loop with no pause, as no event marks that collection, up to the case's limit;
+# the host file sets testTmpMB to 1, so the space's free room (share_noroom) never makes the suite run one file at a
+# time, which would leave b waiting for a c that has not started. b.test.sh waits for c.test.sh's word, and c starts only when reap() takes the ended a: without it b
+# runs out its limit (20 seconds times the load factor) and fails. In bash 5.3 `wait -n` returns the ended job too, so there only a bash before 5.3
+# shows the fault. The suite runs as a process: reap() is a part of its main loop, which no function call reaches.
+t_packfullreapended() {
+  local d=$T/$CASE rc lim
+  setup '[]'; lim=$(loadlimit 20)
+  packcopy .conveyor/test-full.sh .conveyor/test-share.sh
+  mkdir -p "$d/slots" "$XDG_CONFIG_HOME/conveyor" && printf '{"testTmpMB": 1}\n' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    && mkfifo "$d/go" && printf '%s\n' a.test.sh b.test.sh c.test.sh > "$d/files" \
+    && printf '%s\n' "slot_pool() { SLOT_DIR='$d/slots' SLOT_N=4 SLOT_HOME='' SLOT_TAG=''; }" 'slot_held() { return 1; }' 'slot_free() { :; }' \
+      'slot_mine() { :; }' \
+      "slot_take() { TAKES=\$((\${TAKES:-0} + 1)); [ \"\$TAKES\" != 2 ] || { local s=\$SECONDS; while kill -0 \"\$!\" 2>/dev/null && [ \$((SECONDS - s)) -lt $lim ]; do :; done; }; }" \
+      > "$d/slots.sh" \
+    && echo : > "$R/a.test.sh" && printf 'read -r -t %s w <> %q && [ "$w" = go ]\n' "$lim" "$d/go" > "$R/b.test.sh" \
+    && printf 'timeout %s sh -c %q _ %q\n' "$lim" 'echo go > "$1"' "$d/go" > "$R/c.test.sh" && git -C "$R" add -f a.test.sh b.test.sh c.test.sh \
+    || fail "the stub slots and test files could not be made"
+  (cd "$R" && CONVEYOR_SUITE_MODE=parallel CONVEYOR_SUITE_AT_ONCE=2 CONVEYOR_TEST_SLOTS=$d/slots.sh CONVEYOR_SUITE_FILES=$d/files \
+    bash .conveyor/test-full.sh) > "$d/out" 2>&1; rc=$?
+  [ "$rc" = 0 ] && grep -qxF -- '-- ok a.test.sh' "$d/out" && grep -qxF -- '-- ok b.test.sh' "$d/out" && grep -qxF -- '-- ok c.test.sh' "$d/out" \
+    || fail "the run did not take the worker that ended before its wait, so b.test.sh waited for c.test.sh in vain (rc $rc): $(cat "$d/out")"
 }
 
 # Bug it catches: the browser guard's second pass split a line into words once, so a `$'shots'` inside a command

@@ -51,3 +51,29 @@ t_swearmscancel() {
   [ "$RC" = 143 ] && grep -qx copied "$T/$CASE/run.out" && [ -z "$z" ] \
     || fail "a check cancelled after its admission did not end at the TERM (rc $RC) or left its copy of the project's files ($z): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug: the end of a run (swe_end) asked Docker for name=conveyor-<run>-, which a trial's or preflight's container
+# (conveyor-swe-<run>-...) does not hold, so those stayed; the stand-in Docker listed every container whatever the
+# filter, so no case saw it. The stand-in now applies the filter as Docker does. The run's two containers go; another
+# run's (r12, whose name holds r1 but not r1-) and an arms check's stay.
+t_swestopboxes() {
+  swe; local k=conveyor-swe-r1-conveyor-proj__a-1-preflight g=sweb.eval.proj__a-1.conveyor-r1-proj__a-1
+  mkdir -p "$SWE_FX/boxes/$k" "$SWE_FX/boxes/$g" "$SWE_FX/boxes/conveyor-swe-r12-conveyor-proj__a-1" "$SWE_FX/boxes/conveyor-swe-check-conveyor-proj__a-1" \
+    && echo '{"id":"r1","state":"running"}' > "$B/live.json" || fail "the containers could not be made"
+  fx_in 'export HERE=$SRC RTAG=x; . "$SRC/lib/install.sh" && . "$SRC/bench/swe.sh" || exit 9
+    SWE_RUN=r1; swe_end stopped gone'
+  [ "$(sort "$SWE_FX/removed" 2>&1)" = "$(printf '%s\n' "$k" "$g" | sort)" ] \
+    || fail "the run's end did not remove its own containers alone: removed $(cat "$SWE_FX/removed" 2>&1); $(cat "$T/$CASE/run.out")"
+}
+
+# Bug: the refusal of an arm that leaves no priority on blamed the arm's policy alone, though the task's control
+# record is the project's record with the arm's policy over it (swe_ctl): here the record turns P0 to P2 off and the
+# arm only P3, and the refusal must name both.
+t_swepolicyoff() {
+  swe
+  jq -c '.rules += {P0: false, P1: false, P2: false}' "$ST/control.json" > "$ST/c.new" && mv "$ST/c.new" "$ST/control.json" || fail "the control record could not be changed"
+  fx_in 'export HERE=$SRC RTAG=x; . "$SRC/lib/install.sh" && . "$SRC/bench/swe.sh" || exit 9
+    swe_pack "{\"id\": \"proj__a-1\", \"cmd\": \"true\"}" "$T/$CASE/sb" "$SWE_FX/eng/conveyor/conveyor.sh" "{\"name\": \"a\", \"policy\": {\"P3\": false}}"'
+  [ "$RC" = 1 ] && grep -qxF "the arm's policy and your control record together turn off every priority the task's issue can have, so its card would never be picked" "$T/$CASE/run.out" \
+    || fail "the refusal did not name the arm's policy and the control record (rc $RC): $(cat "$T/$CASE/run.out")"
+}

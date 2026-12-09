@@ -339,7 +339,7 @@ mapbuild() { # <dir> [update]
   fi
   [ -z "$kept" ] || rm -rf "$tmp"; return $rc
 }
-# A build or an update by hand (`conveyor.sh testmap build` or `update`, the Board's Build the test map): mapbuild() on
+# A build or an update by hand (`conveyor.sh testmap build` or `update`, the Board's Build and Update the test map): mapbuild() on
 # the main checkout, in the background, on one of the machine's test slots as a test run takes one (tests(),
 # lib/testrun.sh). Its record is test-map.build.json beside the map (mapbuildpath()): {pid (its runner, while it runs),
 # start, end (seconds since 1970; end null while it runs), state (waiting for a test slot, running, made, failed or
@@ -536,10 +536,11 @@ mapstop() { # <worktree> <why>
 # holds them: {"area": <name>, "file": <source>}, {"area": <name>, "test": <test file>} (a name with no / is the tracked
 # test file of that name), {"area": <name>, "tests": "all"} (every source of the area is shared), {"area": <name>,
 # "why": <text>} and {"outside": <path>} (a file no area needs). A map that cannot be read, a line of none of these
-# kinds, or a test it names that is no tracked test file, fails it (exit 1, the reason on stdout). Given <file>, a map
-# of the project's own is read from it in place of the worktree's (testsel(): the map at the change's base); given
-# <commit> too, a test it names is one tracked at that commit, not in the worktree's index: a map read as another
-# commit has it names that commit's tests, and a test the card's change deletes would else fail the whole map.
+# kinds, or a test it names by its name alone (no /) that is no one tracked test file, fails it (exit 1, the reason on
+# stdout); a test named by a path is taken as it is, not checked against the tracked files. Given <file>, a map of the
+# project's own is read from it in place of the worktree's (testsel(): the map at the change's base); given <commit>
+# too, a test it names by its name alone is one tracked at that commit, not in the worktree's index: a map read as
+# another commit has it names that commit's tests, and a test the card's change deletes would else fail the whole map.
 mapread() { # <worktree> [<file> [<commit>]]
   local m f out age=null sha bare=1 mt in
   packget test.map m || { echo "the pack's test.map could not be read"; return 1; }
@@ -549,8 +550,9 @@ mapread() { # <worktree> [<file> [<commit>]]
   fi
   # The tracked test files, through testpaths() and so names() and the runner list (runnerfiles(), lib/prompts.sh), are
   # read only when a line of areas names a test by its name alone (tfile), as a runner is no test file of that name: no
-  # other map needs them (#1650). The map is read once, as <file> can be a pipe (the map at <commit>, by git show) that
-  # a second read finds empty; a file that cannot be read is left to jq, for its error.
+  # other map needs them (#1650). A map of the project's own is read once here, as <file> can be a pipe (the map at
+  # <commit>, by git show) that a second read finds empty (the made map, a file, was read once above for its commit);
+  # a file that cannot be read is left to jq, for its error.
   in=$f
   mt=$(cat -- "$f" 2> /dev/null) && in=/dev/stdin
   jq -ne 'any(inputs; type == "object" and (.test | type) == "string" and (.test | contains("/") | not))' "$in" <<<"$mt" > /dev/null 2>&1 || bare=''
@@ -562,15 +564,17 @@ mapread() { # <worktree> [<file> [<commit>]]
         | if length == 1 then .[0] else error("\($f): \($n) is named, but there is no one tracked test file of that name") end end;
     (if length == 1 and (.[0] | type) == "object" and (.[0].sources | type) == "object" then {sources: .[0].sources, tests: (.[0].tests // []), all: []}
      elif length == 1 and (.[0] | type) == "object" and all(.[0][]; type == "array") then {sources: .[0], tests: ([.[0][][]] | unique), all: []}
-     else . as $ls | reduce .[] as $l ({}; if ($l | type) == "object" and ($l | keys) == ["outside"] then .
+     else reduce .[] as $l ({a: {}, areas: {}}; if ($l | type) == "object" and ($l | keys) == ["outside"] then .
          elif ($l | type) == "object" and ($l.area | type) == "string" and ($l | length) == 2 then
-           .[$l.area] |= ((. // {files: [], tests: []}) | if ($l.file | type) == "string" then .files += [$l.file]
-             elif ($l.test | type) == "string" then .tests += [$l.test | tfile] elif $l.tests == "all" then .all = true
-             elif ($l.why | type) == "string" then . else error("\($f): not a line of the map: \($l | tojson)") end)
+           # The file of a test line is found once (tfile); its area is that of the first line that names it.
+           if ($l.test | type) == "string" then ($l.test | tfile) as $t | .areas[$t] //= $l.area | .a[$l.area] |= ((. // {files: [], tests: []}) | .tests += [$t])
+           else .a[$l.area] |= ((. // {files: [], tests: []}) | if ($l.file | type) == "string" then .files += [$l.file]
+             elif $l.tests == "all" then .all = true
+             elif ($l.why | type) == "string" then . else error("\($f): not a line of the map: \($l | tojson)") end) end
          else error("\($f): not a line of the map: \($l | tojson)") end)
+       | .areas as $ar | .a
        | {sources: (reduce (.[] | .tests as $t | .files[] | [., $t]) as [$s, $t] ({}; .[$s] = ((.[$s] // []) + $t | unique)) | with_entries(select(.value != []))),
-          tests: ([.[].tests[]] | unique), all: [.[] | select(.all) | .files[]],
-          areas: (reduce ($ls[] | objects | select((.area | type) == "string" and (.test | type) == "string" and length == 2) | [(.test | tfile), .area]) as [$t, $a] ({}; .[$t] //= $a))} end)
+          tests: ([.[].tests[]] | unique), all: [.[] | select(.all) | .files[]], areas: $ar} end)
     | (.tests | length) as $n
     | {by: "map", age: $age, sources: .sources, areas: (.areas // {}), shared: (.all + [.sources | to_entries[] | select((.value | length) * 2 > $n) | .key] | unique)}' "$in" <<<"$mt" 2>&1) \
     || { out=${out#jq: error (at *): }; echo "${out:-$f: the test map cannot be read}"; return 1; }

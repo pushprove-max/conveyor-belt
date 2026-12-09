@@ -137,7 +137,7 @@ class Seventeen:
         r = ln.get("result")
         if ln.get("before") == "review":
             self.put(11, ln, None)
-            if r == "fail" and self.phase == "main":
+            if r in ("fail", "held") and self.phase == "main":
                 self.phase = "pretest"
             elif r == "pass" and self.phase == "pretest":
                 self.phase = "main"

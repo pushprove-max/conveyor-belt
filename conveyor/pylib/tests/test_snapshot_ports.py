@@ -225,6 +225,20 @@ class Track(unittest.TestCase):
             self.assertEqual(rows, [{"name": "back to Build", "state": "done", "sec": None, "at": "2026-11-10T01:46:00Z",
                                      "chip": [why, "warn"]}], "one row a rebuild, at its first start line")
 
+    def test_held_test_before_the_first_review_skips_no_review(self):
+        """Bug caught: a run before the first review that the machine held (cardfailed(): its `test held` line, marked
+        before "review", then an unmarked start line of the test step while the card waits) left the track's phase at
+        main, so the reviews and fixes still to come (detail slots 6 to 10, the six steps' Review and Fix) were drawn as
+        skipped. jq's track gives the same."""
+        log = [ln("picked", "01:00:00"), ln("worktree", "01:01:00"), ln("brief", "01:02:00"), ln("start", "01:02:01", of="build"),
+               ln("build", "01:10:00", took=400), ln("start", "01:10:01", of="test", before="review"),
+               ln("test", "01:20:00", took=600, result="held", before="review"), ln("start", "01:20:01", of="test")]
+        cards = [{"card": "c-held", "issue": 7, "step": "start", "result": "", "title": "t", "x": {"log": log}}]
+        got = [track.track(c, 3, None) for c in cards]
+        self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(track(3; null))", cards), "jq's track and its port")
+        self.assertEqual([s["state"] for s in got[0]["detail"][6:11] if s["state"] == "skipped"], [], "a review slot drawn as skipped")
+        self.assertNotIn("skipped", [s["state"] for s in got[0]["steps"][1:3]], "the six steps' Review or Fix drawn as skipped")
+
     def test_model_steps_carry_model_effort_usd_and_cli(self):
         """Bug caught (#3053): the track's records (the Card Inspector's step rows) held no model, effort, dollars or CLI.
         Each record of a line with a priced model step has model (the priced one), effort, usd (timeline()'s) and cli

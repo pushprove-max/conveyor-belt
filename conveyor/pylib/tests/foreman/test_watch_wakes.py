@@ -21,6 +21,7 @@ CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.r
 if CODE not in sys.path:
     sys.path.insert(0, CODE)
 common = importlib.import_module("pylib.foreman.common")
+common_wake = importlib.import_module("pylib.foreman.common_wake")
 R = importlib.import_module("pylib.foreman.watch_record")
 W = importlib.import_module("pylib.foreman.watch_conveyor")
 NOW = calendar.timegm((2026, 12, 3, 10, 0, 0))
@@ -58,6 +59,19 @@ class LastBlockedReminds(Watcher):
             self.assertEqual(W.Poll(NOW).run(), 0)
         self.assertEqual(len(puts), 1, puts)
         self.assertIn("alpha: not yet reported: blocked #5 (card c5)\n", puts[0])
+
+
+class SessionEnded(Watcher):
+    # Bug it catches: a poll that checked the session's process (ended()) after it put its wake left that wake in
+    # pending, with poll's 2 and nothing marked reported; no session would relay it. With the process gone the poll puts
+    # no wake: pending holds none, and conveyor-reported.txt holds no key of the block.
+    def test_ended_session_puts_no_wake(self):
+        R.RECS = [("beta", self.t)]
+        rows = {"beta": ["beta\tblocked:c1\tblocked\t#7\t#7 is blocked"]}
+        with mock.patch.object(R.Record, "rows", lambda r: rows[r.repo]), mock.patch.object(W, "ended", return_value=True):
+            self.assertEqual(W.Poll(NOW).run(), 2)
+        self.assertEqual([x for x in os.listdir(common.PENDING) if x.endswith(".wake")], [])
+        self.assertNotIn("beta/blocked:c1", common_wake.lines_of(R.SEEN))
 
 
 class OwedKeyOnce(Watcher):
