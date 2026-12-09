@@ -35,6 +35,11 @@ class Setup(unittest.TestCase):
                 self.assertEqual(out.status, 200, f'POST /control build-prompt {v} with setup answered {out!r}')
                 self.assertIn(f'control build-prompt {v}', calls(), f'POST /control build-prompt {v} with setup ran: {calls()!r}')
 
+    def test_healbatch_is_its_own_setup_row(self):
+        # Bug it catches: setup_rules() booked `rules healbatch=on` (Auto-file self-heals batches) as the row Never
+        # build, as SETUP_NAMED did not name it, so the Setup box marked the wrong row as set.
+        self.assertEqual(dh.ds.setup_rules('rules', ['healbatch=on']), ['healbatch'])
+
     def test_build_prompt_setup_refuses_another_word(self):
         # Bug it catches: a setup send of build-prompt with a value `control build-prompt` does not take reaching the
         # engine (its usage error after a run) in place of the host's 400 with no command run: the host's value check

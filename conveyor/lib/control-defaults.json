@@ -37,6 +37,7 @@
     "flakyheld": false,
     "docsweeps": false,
     "harmbatch": false,
+    "healbatch": false,
     "nightly": false,
     "p2followups": "queue",
     "mutwhen": "off",

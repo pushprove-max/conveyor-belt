@@ -38,6 +38,7 @@ class Rules(Shape):
     flakyheld: bool = ABSENT
     docsweeps: bool = ABSENT
     harmbatch: bool = ABSENT
+    healbatch: bool = ABSENT
     nightly: bool = ABSENT
     testissues: bool = ABSENT
     foremanissues: bool = ABSENT

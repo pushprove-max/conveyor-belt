@@ -153,7 +153,7 @@ SETUP_SAME = frozenset({'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'review
 # The named rules of `control rules <name>=<value>` (lib/control.sh), each its own row; any other name is an area of
 # the row Never build.
 SETUP_NAMED = frozenset({'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'pushbatch', 'flakyheld',
-                         'docsweeps', 'harmbatch', 'nightly', 'testissues', 'foremanissues', 'followupissues', 'releaseissues',
+                         'docsweeps', 'harmbatch', 'healbatch', 'nightly', 'testissues', 'foremanissues', 'followupissues', 'releaseissues',
                          'splitissues', 'split', 'pick', 'healsdays', 'followupdepth', 'cardusd', 'issueusd', 'dayusd', 'serena', 'teststep', 'reviewsmax', 'reviewsmin', 'minorstop'})
 
 

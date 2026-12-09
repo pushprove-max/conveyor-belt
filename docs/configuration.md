@@ -1775,6 +1775,10 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
   only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
   `conveyor.sh control rules harmbatch=on|off` sets it
   ([Harm or self-heals](cards.md#harm-or-self-heals)),
+- `rules.healbatch`: the rule Auto-file self-heals batches. It is off at first, and a control record with no
+  `rules.healbatch` reads as off. `conveyor.sh control rules healbatch=on|off` sets it, and a preset holds it. The
+  loop does not file cards for this rule. Only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board)
+  files a Self-heals batch card,
 - `rules.p2followups`: what Conveyor does with the follow-ups of a review that has no P0 or P1 finding. A finding
   with no level counts as P1. It is `queue` at first, and a control record with no `rules.p2followups` reads as
   `queue`. With `queue`, each follow-up goes to the queue. With `hold`, Conveyor files each follow-up held, so it
@@ -2051,8 +2055,8 @@ issue. It can also set the lanes (`lanes`) and whether they lend themselves (`la
 Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, `testFix`), Fix session
 (`fixSession`), where a collaborator's new
 issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
-`docsweeps`, `harmbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build), `serena`,
-`reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
+`docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build),
+`serena`, `reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
 Factory default sets the three review rules to the pack's setting. A preset never holds the per-card settings
 (`cards`), `filing`, `pickBack`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.
 It never holds the time a devbox last ran its setup (`setupAt`).

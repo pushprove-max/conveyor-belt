@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules destination (index.html): the effort menu of an OpenCode builder (#3066), on the Builder row
 // of Rules, Card seats, and on the Fix and Test fix seats of the Presets editor. The snapshot gives the builder seat
-// OpenCode's six efforts (modelSettings.builder.clis.opencode.efforts), and a fix seat takes the builder's.
+// OpenCode's six efforts (modelSettings.builder.clis.opencode.efforts), and a fix seat takes the builder's. Also the
+// Presets editor's Save its rules as a preset, whose rules it keeps.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, next, full, settle, act, rulesP, panel, cases, cssAt, TA, startFrom } from './dashboard-view.helpers.mjs';
@@ -80,6 +81,28 @@ test('Presets editor: the Fix and Test fix seats with opencode picked list the s
   const set = JSON.parse(sent.body.args[sent.body.args.indexOf('--set') + 1]);
   assert.deepEqual([set.fix, set.testFix], [{ cli: 'opencode', model: 'openrouter/vendor/m-1', effort: 'high' },
     { cli: 'opencode', model: 'openrouter/vendor/m-1', effort: 'max' }], 'Save drops a seat\'s OpenCode effort');
+});
+// Bug it catches: Save its rules as a preset dropped rules.healbatch (Auto-file self-heals batches), as the editor's
+// RULES had no row for it, though `preset save` (PRESETRULES, lib/preset.sh) keeps it.
+test('Presets editor: Save its rules as a preset keeps the project\'s rules.healbatch', async () => {
+  const d = snapOf(); d.panels.rules.data.control.rules = { ...d.panels.rules.data.control.rules, healbatch: true };
+  const w = v2({ query: '?tab=rules' }); deliver(w, d);
+  const P = () => panel(w, 'rules-presets');
+  act(P(), 'preset-save-rules').click();
+  await settle();
+  // Bug it catches: with no Rules row of its own, the editor put the rule under the first part of Automation & Foreman
+  // (Foreman acts without asking), not in Self-heals & maintenance beside Auto-file harm batches.
+  const rows = [...P().querySelectorAll('.rules-row[data-rule], h6.rules-group-name')];
+  const at = rows.findIndex((x) => x.dataset.rule === 'healbatch');
+  assert.ok(at > 0, 'the editor drew no row for rules.healbatch');
+  assert.equal(rows[at - 1].dataset.rule, 'harmbatch', 'Auto-file self-heals batches is not directly under Auto-file harm batches');
+  assert.equal(rows.slice(0, at).filter((x) => x.tagName === 'H6').pop().textContent, 'Self-heals & maintenance');
+  w.posts.splice(0);
+  act(P(), 'preset-save').click();
+  await settle(); await settle();
+  const sent = w.posts.find((p) => p.url === 'control' && p.body.action === 'preset' && p.body.args[0] === 'save');
+  assert.ok(sent, 'Save sent no `preset save` to control');
+  assert.equal(JSON.parse(sent.body.args[sent.body.args.indexOf('--set') + 1]).rules.healbatch, true, 'the saved preset left out rules.healbatch');
 });
 
 const builderRow = (w) => rulesP(w).querySelector('.rules-row[data-rule="builder"]');

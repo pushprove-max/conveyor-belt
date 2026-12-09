@@ -42,6 +42,7 @@
     testFix: 'no row sets it: the card\'s builder repairs failed tests unless the record names a seat of its own',
     cores: 'a row, not a key: the build machine\'s reserved cores, for every project', reviewstops: 'a row that sets nothing: why the last 50 cards stopped reviewing',
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
+    'rules.healbatch': 'no row sets it: conveyor.sh control rules healbatch=on|off turns the rule Auto-file self-heals batches on or off',
     'rules.p2followups': 'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
     judgeLight: 'no row sets it: conveyor.sh control judge light <model> [effort] sets the light judge, and default takes it off',
     'heals-models': 'a row of no key of control-defaults.json: each step of the Self-heals tab\'s two runs starts on its default model',
