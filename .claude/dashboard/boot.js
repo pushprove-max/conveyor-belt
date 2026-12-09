@@ -10,15 +10,16 @@
   const appParts = list(window.DASH_APP.parts);
   const files = appParts.concat(list(window.DASH_PARTS), ids.map((id) => `panels/${id}.js`));
   let left = files.length, lost = false;
+  // The page's own alert (#banner, index.html), shown and moved where the panels go.
   const reload = () => {
-    const box = document.createElement('div'), btn = document.createElement('button');
-    box.className = 'banner';
+    const box = document.getElementById('banner') || Object.assign(document.createElement('p'), { className: 'banner' }), btn = document.createElement('button');
     box.setAttribute('role', 'alert');
+    box.hidden = false;
     btn.type = 'button';
     btn.className = 'btn';
     btn.textContent = 'Reload';
     btn.addEventListener('click', () => window.location.reload());
-    box.append('The page could not load all of its files. ', btn);
+    box.replaceChildren('The page could not load all of its files. ', btn);
     const grid = document.getElementById('grid');
     if (grid) { grid.replaceChildren(box); grid.setAttribute('aria-busy', 'false'); } else document.body.prepend(box);
   };

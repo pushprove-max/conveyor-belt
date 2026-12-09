@@ -336,6 +336,10 @@ t_prooflines() {
   jpasses 1
   [ "$(st 'select(.step == "review") | .proofLines | tojson' | sed -n 1p)" = '{"match":1,"differs":1,"none":1}' ] \
     || fail "the first review's line does not count one finding of each proof line: $(st 'select(.step == "review") | .proofLines | tojson' | sed -n 1p)"
+  # Bug: a GO the judge made by declining every finding kept no tail, so the Board's Review step drew neither the
+  # declined findings nor Show output.
+  [ "$(st 'select(.step == "review") | .tail // "" | [scan("(?m)^DECLINED: ")] | length' | sed -n 1p)" = 3 ] \
+    || fail "the GO review's line, all three findings declined, does not keep its DECLINED lines as its tail: $(st 'select(.step == "review") | tojson' | sed -n 1p | head -c 600)"
   # Bug (#2039): the review line's proofLines is checked by the record check as cardfix() writes it.
   recok "$ST/cards.jsonl" "cardreview() and cardfix() with proofLines"
 }

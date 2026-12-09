@@ -2423,6 +2423,8 @@ issue number, as a link, and the issue title.
   sentence of the reason. An attempt that a review blocked shows "Earlier attempt: <times>, <time>, blocked:" and what
   blocked it, with "blocked" as a red chip. Hover over a step's row to see its name, its state as a chip, its time
   and, for a failed step, why it failed. Open the line to see the full reason and the attempt's own steps.
+- A file and line in a step's reason shows as code. After the card is pushed, it is also a link to that line on
+  GitHub. Before the push, the file may not be on the main branch yet, so it has no link.
 - In Metrics, a step line of 110 characters or more whose parts are joined with " · " or "; " shows one small item for
   each part, the first in bold. The same is true for such a cell in a Metrics or Cost table.
 - Each step is one row: its name, a chip with its state (Done, Running, Failed, To come or Skipped), its pills, its

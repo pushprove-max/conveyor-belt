@@ -195,3 +195,18 @@ test('the Test step row draws "Hidden tests 1 of 2"; its tip has each says, code
   assert.deepEqual(Array.from(box.querySelectorAll('code'), (c) => c.textContent), ['none']);
   pill.click();
 });
+
+// Bug it catches: a step's reason linked a file the card adds to the default branch (blob/HEAD) before the card was
+// pushed, where the file is not yet: a dead link. The card is on GitHub (repoUrl), so the path would link without the
+// Push check (reasonRef in the fill() call of stepSaid).
+test('a step reason of a card not pushed yet draws its file as a code span with no link', () => {
+  const w = v2({ query: '?tab=overview', open: ['belt'] }), d = full(), c = d.panels.belt.data.cards[0];
+  c.repoUrl = 'https://github.com/example/repo';
+  c.track.records = RECORDS().map((r) => (r.name === 'building' ? { ...r, why: 'lint: `conveyor/new.js:801` is over the size limit' } : r));
+  c.track.steps = trackOf('++++>.', null).steps;
+  deliver(w, d);
+  const why = inspectSteps(w, shown(w, 'belt').querySelector(`li[data-key*="${c.card}"]`)).querySelector('p.detail-why');
+  assert.ok(why, 'the Build row draws its reason');
+  assert.deepEqual(Array.from(why.querySelectorAll('code'), (x) => x.textContent), ['conveyor/new.js:801']);
+  assert.deepEqual(Array.from(why.querySelectorAll('a'), (a) => a.href), [], 'no link before the Push step is done');
+});

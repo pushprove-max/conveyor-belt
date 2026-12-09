@@ -587,7 +587,7 @@ def lmore(ln):
     out = st == "blocked" or (st == "test" and r != "pass") or (st == "review" and r == "NO-GO")
     lc = ln.get("lintCommands")
     d = {"why": lwhy(ln),
-         "output": ln.get("tail") if out or (st == "review" and test(alt(ln.get("tail"), ""), "(^|\n)(OUTSIDE|SELFHEALS): ")) else None,
+         "output": ln.get("tail") if out or (st == "review" and test(alt(ln.get("tail"), ""), "(^|\n)(OUTSIDE|SELFHEALS|DECLINED): ")) else None,
          "failures": ln.get("failures") if st == "test" and r != "pass" else None, "coverage": ln.get("coverage") if st == "test" else None,
          "reason": ln.get("reason") if st == "fix" else None, "checkFailed": ln.get("checkFailed"), "gate": ln.get("gate") if st == "lint" else None,
          "lint": lc if st == "lint" and jlen(lc) > 0 else None,

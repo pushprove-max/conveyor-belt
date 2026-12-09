@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0
+// The rules of a card's step track (parts/app-track.js) that use no page, run as plain data: the name of the fix in
+// progress (fixNow) and the commit a step's reason links its files at (DASH_TRACK_RULES.reasonRef).
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const read = (f) => readFileSync(new URL(`../../dashboard/${f}`, import.meta.url), 'utf8');
+// The six step names from their one source, app.js.
+const STEP_NAMES = JSON.parse(/const STEP_NAMES = (\[[^\]]*\]);/.exec(read('app.js'))[1].replaceAll("'", '"'));
+const app = { bind: (f) => f(), num: (v) => typeof v === 'number' && Number.isFinite(v), STEP_NAMES };
+// DASH_SPLIT: the part loaded before it (parts/app-split.js), which these rules do not use.
+const win = { DASH_APP: { core: (fn) => Object.assign(app, fn(app)) }, DASH_SPLIT: {} };
+vm.runInNewContext(read('parts/app-track.js'), { window: win });
+const six = (push) => ({ steps: STEP_NAMES.map((name, i) => ({ name, state: i === 5 ? push : 'done' })) });
+
+// Bug it catches: when the fast resolver failed, the failed "fits main" row came between the passed tests and the
+// running fix, so the fix was named "Fix 1" with no cause, not "Fix 1: main changed under it".
+test('fixNow: a fix running after a failed fit to main is named for main having moved', () => {
+  const t = { records: [{ name: 'tests passed', state: 'done' }, { name: 'fits main', state: 'failed' }, { name: 'fix after failed tests', state: 'now' }] };
+  assert.equal(app.fixNow(t).name, 'Fix 1: main changed under it');
+});
+
+// Bug it catches: a step's reason linked a file the card's change adds to the default branch (blob/HEAD) before the
+// card was pushed, where the file is not yet: a dead link. A pushed card's reasons link to that branch.
+test('reasonRef: no link before the Push step is done, the default branch once it is', () => {
+  const { reasonRef } = win.DASH_TRACK_RULES;
+  assert.equal(reasonRef(six('todo')), null, 'a card not pushed yet');
+  assert.equal(reasonRef({ records: [] }), null, 'a track with no six steps');
+  assert.equal(reasonRef(six('done')), undefined, 'a pushed card');
+});

@@ -100,9 +100,10 @@ def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step |
                gate: (if .step == "lint" then .lint.gate else null end),
                # A lint line's commands (lintline()): the Board shows a row for each.
                lintCommands: (if .step == "lint" then .lint.commands else null end),
-               # A GO review has its tail too when it holds a finding the judge found outside the card's change (an OUTSIDE line, card.sh).
+               # A GO review has its tail too when it holds a finding the judge found outside the card's change (an OUTSIDE line, card.sh),
+               # sorted to its list (SELFHEALS) or declined (DECLINED: a GO the judge made by declining every finding).
                tail: (if .step == "blocked" or (.step == "test" and .result != "pass") or (.step == "review" and .result == "NO-GO") then .tail
-                 elif .step == "review" and (.tail // "" | test("(^|\n)(OUTSIDE|SELFHEALS): ")) then .tail else null end),
+                 elif .step == "review" and (.tail // "" | test("(^|\n)(OUTSIDE|SELFHEALS|DECLINED): ")) then .tail else null end),
                # A filed line's outside findings, each {finding, issue}: the Board names the follow-up of each under its review.
                outside: (if .step == "filed" then .outside else null end),
                failures: (if .step == "test" and .result != "pass" then .failures else null end),

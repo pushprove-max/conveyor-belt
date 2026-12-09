@@ -49,5 +49,5 @@
     const take = new Set(followups(lists).next.concat(readyCards(lists))), seen = new Set();
     return inPick(lists.cards, lists.order, (x) => take.has(x)).filter((x) => typeof x.card !== 'string' || (!seen.has(x.card) && !!seen.add(x.card)));
   }
-  globalThis.DASH_FOLLOWUPS = { place, ready, followups, readyCards, nextCards };
+  globalThis.DASH_FOLLOWUPS = { place, ready, inPick, followups, readyCards, nextCards };
 })();

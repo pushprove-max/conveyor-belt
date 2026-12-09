@@ -40,7 +40,8 @@ def filingfail(x):
                                                                       and r.startswith(FILINGWHY) and FILINGKEPT in r))
 STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "landing": 5}
 KINDS = ("harm", "self-heals", "cleanup", "already guarded", "docs drift")
-OUTSIDE = re.compile(r"(^|\n)(OUTSIDE|SELFHEALS): ", re.MULTILINE)
+# A judged line of a GO review's tail (rows.jq tail): a finding outside the change, sorted to its list or declined.
+OUTSIDE = re.compile(r"(^|\n)(OUTSIDE|SELFHEALS|DECLINED): ", re.MULTILINE)
 NOFINDING = re.compile(r"^(NEW CARD|UNPROVEN|DECLINED):|^\s*$")
 KEPT = re.compile(r"kept patch of card (?P<c>c[A-Za-z0-9-]+)")
 

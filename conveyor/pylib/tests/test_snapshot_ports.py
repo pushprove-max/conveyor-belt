@@ -9,6 +9,7 @@ changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/te
 # unit: conveyor/pylib/snapshot/metrics.py
 # unit: conveyor/pylib/snapshot/jqv.py
 # unit: conveyor/pylib/snapshot/onmain.py
+# unit: conveyor/pylib/rowsview.py
 import hashlib
 import importlib
 import json
@@ -23,6 +24,7 @@ track = importlib.import_module("pylib.snapshot.track")
 metrics = importlib.import_module("pylib.snapshot.metrics")
 jqv = importlib.import_module("pylib.snapshot.jqv")
 onmain = importlib.import_module("pylib.snapshot.onmain")
+rowsview = importlib.import_module("pylib.rowsview")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 enc = jqv.enc
 NOW, ln, RUNS, SAMPLES = snapfix.NOW, snapfix.ln, snapfix.RUNS, snapfix.SAMPLES
@@ -92,6 +94,25 @@ class Track(unittest.TestCase):
         self.assertEqual(names, want, "the port's labels of an issue line with open items, and of one with none")
         got = json.loads(jq(source("jq/track.jq") + ' map(track(2; null) | [.records[] | .name | select(startswith("issue"))])', cards))
         self.assertEqual(got, want, "jq's labels of an issue line with open items, and of one with none")
+
+    def test_review_the_judge_declined_keeps_its_output(self):
+        # Bug it catches: a review the judge turned to GO by declining every finding lost its tail (output null), so
+        # the Board's Review step drew neither the declined findings nor their raw text; a plain GO still has none.
+        tail = "DECLINED: [P2] a.sh:3 x is wrong. (judge: not caused by the change)"
+        cards = [{"card": c, "issue": 7, "step": "landed", "result": "landed", "title": "t", "x": {"log": [
+                      ln("build", "02:00:00", took=60), ln("review", "02:05:00", took=60, result="GO", tail=t), ln("landed", "02:06:00", took=5)]}}
+                 for c, t in (("cD", tail), ("cG", "No findings."))]
+        want = [[tail], [None]]
+        outs = [[r.get("output") for r in track.track(c, 2, None)["records"] if r["name"].startswith("review")] for c in cards]
+        self.assertEqual(outs, want, "the port's output of a review the judge declined all of, and of a plain GO")
+        got = json.loads(jq(source("jq/track.jq") + ' map(track(2; null) | [.records[] | select(.name | startswith("review")) | .output])', cards))
+        self.assertEqual(got, want, "jq's output of a review the judge declined all of, and of a plain GO")
+        # The card's log, which the track reads, keeps that tail too: rows.jq and its port (rowsview.logline).
+        review = {"card": "cD", "issue": 7, "step": "review", "time": "2026-11-10T02:05:00Z", "result": "GO", "tail": tail}
+        self.assertEqual(rowsview.logline(review, 0, None, {}).get("tail"), tail, "the port's log entry of the review")
+        args = ["-s", "--argjson", "max", "3", *[a for n in ("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut") for a in ("--arg", n, "-")]]
+        rows = json.loads(jq(source("jq/rows.jq"), review, *args))
+        self.assertEqual([x.get("tail") for x in rows[0]["x"]["log"]], [tail], "rows.jq's log entry of the review")
 
     def test_steps_after_a_passed_review(self):
         """Bug caught (#2958): after a GO review the fit check and the lint after it have no step the track knows, so

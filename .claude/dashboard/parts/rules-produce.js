@@ -245,40 +245,52 @@
       stat('skipped', String(sk.length + skippedCards().length), 'skipped by a rule'));
     return stats;
   }
+  // An issue's place in the pins (order), Infinity when it has none.
+  const pinOf = (order) => (i) => { const k = order.indexOf(i); return k < 0 ? Infinity : k; };
+  // Builds next as data, in the order pick takes it: each entry an issue ({ issue }) or a run of ready cards with no
+  // GitHub issue ({ cards, where }, where: the key of its fold). next: the issues, those that wait among them, in their
+  // order; q: the ready ones; cards: the ready cards, put in pick order (inPick: their place in the pins, `control
+  // order`, then the snapshot's order); order: the pins. Pick takes a ready pinned issue after the cards placed before
+  // it, and the other cards after the last ready pinned issue, before the rest (pick(), conveyor/lib/pick.sh). A
+  // waiting pinned issue is drawn after the cards placed before it too: pick takes those while the issue waits. It
+  // uses nothing of the page: window.DASH_PRODUCE_RULES gives it to dashboard-logic.rules-produce.test.mjs.
+  function nextPlan(next, q, cards, order) {
+    const F = window.DASH_FOLLOWUPS, pin = pinOf(order), ready = F.inPick(cards, order, () => true), place = (x) => F.place(order, x);
+    let at = 0;
+    next.forEach((y, i) => { if (q.includes(y) && pin(y.issue) !== Infinity) at = i + 1; });
+    const plan = [];
+    let k = 0;
+    // The cards not taken yet that are placed before lim (an issue's place; with none, every one left).
+    const cardsTo = (lim, where) => {
+      let j = k;
+      while (j < ready.length && (lim === null || place(ready[j]) < lim)) j += 1;
+      if (j > k) plan.push({ cards: ready.slice(k, j), where });
+      k = j;
+    };
+    for (let i = 0; i <= next.length; i += 1) {
+      const y = next[i];
+      if (i === at) cardsTo(null, 'next');
+      else if (y && pin(y.issue) !== Infinity) cardsTo(pin(y.issue), `next-${y.issue}`);
+      if (y) plan.push({ issue: y });
+    }
+    return plan;
+  }
+  window.DASH_PRODUCE_RULES = { nextPlan };
   // Builds next: the queue (q) in its order, with each issue that waits on another card (w) and the ready cards with no
   // GitHub issue, where pick would take them. A card that cannot start has no row: pick passes it over, and its row
   // would push the issue picked next out of the list (the waiting list shows what it waits on).
   function nextUp(el, q, w) {
     const h = S.ctx.h;
     const order = list((ctl() || {}).order);
-    const next = q.slice();
+    const next = q.slice(), pin = pinOf(order);
     // A pinned issue goes where its pin puts it (before each later pin and every unpinned issue); an unpinned one goes
     // among the unpinned by pick's rank.
-    const pin = (i) => { const k = order.indexOf(i); return k < 0 ? Infinity : k; };
     const before = (x, y) => { const a = pin(x.issue), b = pin(y.issue); return a !== b ? a < b : a === Infinity && ahead(x, y); };
     w.forEach((x) => { const at = next.findIndex((y) => before(x, y)); next.splice(at < 0 ? next.length : at, 0, x); });
-    // A ready card's place in the order (`control order`, control.place in parts/app-pins.js); the placed cards go
-    // first, lowest first, and the rest keep the snapshot's order. sort is stable.
-    const place = (x) => window.DASH_APP.control.place(order, x);
-    const ready = readyCards().slice().sort((x, y) => place(x) - place(y) || 0);
-    // Pick takes a ready pinned issue after the cards placed before it, and the other cards after the last ready
-    // pinned issue, before the rest (pick(), conveyor/lib/pick.sh).
-    let at = 0;
-    next.forEach((y, i) => { if (q.includes(y) && pin(y.issue) !== Infinity) at = i + 1; });
     const rows = [];
-    let k = 0;
-    // The cards not taken yet that are placed before lim (an issue's place; with none, every one left).
-    const cardsTo = (lim, where) => {
-      let j = k;
-      while (j < ready.length && (lim === null || place(ready[j]) < lim)) j += 1;
-      rows.push(...folded(where, ready.slice(k, j), (x) => cardRow('rules-next', x, waitMarks(x))));
-      k = j;
-    };
-    for (let i = 0; i <= next.length && rows.length < NEXT_ROWS; i += 1) {
-      const y = next[i];
-      if (i === at) cardsTo(null, 'next');
-      else if (y && q.includes(y) && pin(y.issue) !== Infinity) cardsTo(pin(y.issue), `next-${y.issue}`);
-      if (y) rows.push(nextRow(y));
+    for (const p of nextPlan(next, q, readyCards(), order)) {
+      if (rows.length >= NEXT_ROWS) break;
+      rows.push(...(p.cards ? folded(p.where, p.cards, (x) => cardRow('rules-next', x, waitMarks(x))) : [nextRow(p.issue)]));
     }
     el.append(h('h4', 'board-label', 'Builds next, in this order'));
     if (rows.length) {
@@ -442,7 +454,8 @@
     // (dropOnQueue, panels/board.js): the engine skips a held issue, pinned or not. Which ones comes from the host's
     // answer to the pin, not from the snapshot shown: an issue the snapshot shows as a plain hold (plainHold) is
     // released only when that record still holds it and has not held it again after an edit (released.<n>.changed).
-    // Each later batch is chosen again from the answer to the batch before it. Each batch is `release --plain`: the host
+    // Each later batch is chosen again from the answer to the batch before it, not split once (batches()): an issue
+    // another tab released meanwhile is not sent, so its Undo does not hold it again. Each batch is `release --plain`: the host
     // checks the same again under its lock (control(), conveyor/lib/control.sh), so a hold set again after an edit
     // after that answer stays too. Any other hold stays, and its Undo holds again the ones each saved release released:
     // those its answer no longer holds (all it sent when the answer has no held list).

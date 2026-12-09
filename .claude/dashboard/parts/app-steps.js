@@ -168,7 +168,7 @@
   const LINT_RESULT = { pass: ['Pass', 'ok'], 'no files': ['No files', 'quiet'], error: ['Error', 'bad'] };
   // A lint command's result chip: a count of 0 (findings on lines the change did not touch) passes the step, quiet;
   // a count above 0, or no count, is red.
-  const lintChip = (c) => (c.result === 'findings' ? [`Findings: ${num(c.findings) ? c.findings : 0} of this change`, num(c.findings) && c.findings === 0 ? 'quiet' : 'bad']
+  const lintChip = (c) => (c.result === 'findings' ? [`Findings: ${num(c.findings) ? c.findings : 0} of this change`, c.findings === 0 ? 'quiet' : 'bad']
     : LINT_RESULT[c.result] || (c.result.startsWith('skipped: ') ? [`Skipped: ${c.result.slice(9)}`, 'warn'] : [c.result, 'quiet']));
   // A lint step's commands (the record's lint: [{n, run, result, sec, findings, reported: [{file, line, text}], why}]):
   // one closed fold whose summary counts them ("5 lint commands · 3 pass · 2 with no file or no finding of this
@@ -183,7 +183,7 @@
     if (!ran.length) return null;
     const failed = (c) => lintChip(c)[1] === 'bad';
     const pass = ran.filter((c) => c.result === 'pass').length;
-    const quiet = ran.filter((c) => c.result === 'no files' || (c.result === 'findings' && num(c.findings) && c.findings === 0)).length;
+    const quiet = ran.filter((c) => c.result === 'no files' || (c.result === 'findings' && c.findings === 0)).length;
     const was = (sel, k, key) => (mine ? Array.from(mine.querySelectorAll(sel)).find((x) => x.dataset[k] === key) : null);
     const fold = h('details', 'lint-fold'), list = h('ul', 'lint-cmds'), old = was('details.lint-fold', 'step', step);
     fold.dataset.step = step;

@@ -20,12 +20,15 @@
   // only waits with a name and seconds (track.py lwaits()).
   const waitsSaid = (w) => (Array.isArray(w) ? w : []).map((x) => `${x.name}: ${took(x.sec)}`).join(' · ');
   // The step before the timeline record i (fixOf: what a fix follows), read past the "between steps" rows, as a wait
-  // starts no fix; { name: '' } when none. It uses nothing of the page: window.DASH_TRACK_RULES gives it to
-  // dashboard-logic.ct2-track.test.mjs.
+  // starts no fix; { name: '' } when none. It and reasonRef use nothing of the page: window.DASH_TRACK_RULES gives
+  // them to dashboard-logic.app-track.test.mjs.
   const stepBefore = (all, i) => (Array.isArray(all) ? all.slice(0, Math.max(0, i)) : [])
     .filter((x) => x && typeof x === 'object' && x.name !== 'between steps').pop() || { name: '' };
-  window.DASH_TRACK_RULES = { stepBefore };
   const sixOf = (t) => (t && Array.isArray(t.steps) && t.steps.length === 6 && t.steps.every((s, i) => s && s.name === STEP_NAMES[i] && STEP_WORD[s.state]) ? t : null);
+  // The commit a step's reason of track t links its files at, as fill()'s ref: undefined (the default branch) once the
+  // card's Push step is done; null (code spans with no link) before, as a file the change adds is not on that branch yet.
+  const reasonRef = (t) => { const six = sixOf(t); return six && six.steps[5].state === 'done' ? undefined : null; };
+  window.DASH_TRACK_RULES = { stepBefore, reasonRef };
   // "Review 2 of 3", "Fix 2": a step that ran more than once, or the round in progress. Tests that passed only when the
   // cases that had not passed ran again: "Test passed on re-run", never a plain success. A fix the Done-when check on
   // the build's reply started is Build's (track.jq replyFix), never Fix: "Build · reply check fix" while it runs. So is
@@ -141,7 +144,8 @@
   // line's reason when it names one (a failed Done-when check on the reply, main moved, lint findings), else the step
   // before it (a NO-GO review's findings, a failed test run). The fix in progress has no line yet, so it is named only
   // where the step before it leaves one cause: failed tests; a lint line (lint findings, at either lint gate); a build,
-  // rebuild or fix whose Done-when check failed (checkFailed: the check on its reply); tests that passed (main moved).
+  // rebuild or fix whose Done-when check failed (checkFailed: the check on its reply); tests that passed, or a fit to
+  // main that failed (main moved: the fitting session follows a failed fit).
   // After a review it may be the findings, the commit trailers or main having moved (a GO, or a last NO-GO, still
   // lands), and after a session whose reply passed its check the project's checks (checked(), donewhen.sh) or main
   // moved: "Fix N" alone until its line says. all: the card's recorded steps; i: the place of one in it. null when it
@@ -186,7 +190,8 @@
   function fixCause(reason, p, running) {
     const prev = p.name, causeOf = (r) => (FIX_CAUSE.find(([re]) => re.test(r)) || [])[1] || null;
     if (!running) return causeOf(reason) || (reason ? null : prev === 'tests failed' ? 'tests failed' : /^review \d+ \(NO-GO\)$/.test(prev) ? 'review findings' : null);
-    return p.checkFailed === true ? 'reply check' : prev === 'tests failed' ? 'tests failed' : prev === 'lint' ? 'lint findings' : prev === 'tests passed' ? 'main moved' : null;
+    const moved = prev === 'tests passed' || (prev === 'fits main' && p.state === 'failed');
+    return p.checkFailed === true ? 'reply check' : prev === 'tests failed' ? 'tests failed' : prev === 'lint' ? 'lint findings' : moved ? 'main moved' : null;
   }
   // records: one per recorded line, each with its own seconds; detail (17 summed slots) from a snapshot without them.
   const stepsOf = (t) => (t && Array.isArray(t.records) ? t.records : t && Array.isArray(t.detail) ? t.detail : []).filter((s) => s && typeof s.name === 'string' && STEP_WORD[s.state]);
@@ -419,7 +424,8 @@
   }
   // What step s of bar b says under the bar. A blocked step's sentence and the output it failed on, and a NO-GO review's
   // findings, as Needs you shows them. A lint step with its commands shows a row for each in place of its reason
-  // (lintRows). A reason (a judge's free text too, track.jq) draws its code as code (fill). A failed test run shows its
+  // (lintRows). A reason (a judge's free text too, track.jq) draws its code as code (fill), its files linked only once
+  // the card is pushed (reasonRef). A failed test run shows its
   // failing files in place of its reason, a row a file that opens to its cases (testFails), and its output under "Show
   // full output". Its output stays open through a redraw: the toggle it replaces is the one of the same step (its place
   // among the card's steps, which only grow).
@@ -435,7 +441,7 @@
       // The rows say each command's result: the one note of the reason they do not is kept (lintline(), lib/lint.sh).
       if (/(^|; )tools ran as installed(;|$)/.test(s.why || '')) els.push(h('p', 'detail-why', 'Tools ran as installed'));
     }
-    else if (typeof s.why === 'string' && s.why) els.push(fill(h('p', 'detail-why'), s.why, at.repoUrl, new Set(pathsIn(s.why)), 'detail-why'));
+    else if (typeof s.why === 'string' && s.why) els.push(fill(h('p', 'detail-why'), s.why, at.repoUrl, new Set(pathsIn(s.why)), 'detail-why', undefined, reasonRef(at.t)));
     const cov = testCoverage(s.coverage);
     if (cov) els.push(cov);
     const old = at.mine ? Array.from(at.mine.querySelectorAll('details.output')).find((x) => x.dataset.step === step) : null;
@@ -486,8 +492,8 @@
   // only when each of its six steps (track.steps) has: none runs or is to come; with no six steps, when no step runs.
   function totalSaid(total, ax) {
     const { bars, from, timed, open, wait, cost, t } = ax;
-    const six = t && Array.isArray(t.steps) ? t.steps.filter((s) => s && typeof s === 'object') : [];
-    const ended = !open && (six.length ? six.every((s) => s.state !== 'now' && s.state !== 'todo') : true);
+    const six = sixOf(t);
+    const ended = !open && (six ? six.steps.every((s) => s.state !== 'now' && s.state !== 'todo') : true);
     const to = Math.max(from, ...bars.map((b) => b.from + b.secs * 1000)), span = to - from, work = bars.reduce((a, b) => a + (b.parts[0].name === 'judge' ? 0 : b.secs), 0);
     const at = (ms) => when(new Date(ms).toISOString());
     const text = (timed ? `${took(span / 1000)} from ${at(from)} to ${open ? 'now' : at(to)}${work < span / 1000 - 60 ? `, ${took(work)} of it in steps` : ''}` : `${took(work)} in steps`)
@@ -509,7 +515,7 @@
     const from = bars.length ? Math.min(...bars.map((b) => b.from)) : 0;
     const said = () => totalSaid(total, { bars, from, timed, open, wait, cost, t });
     const span = Math.max(from, ...bars.map((b) => b.from + b.secs * 1000)) - from, axis = span + (open ? Math.max(60000, span / 10) : 0);
-    // Left and width are shares of the axis; a step of no measurable time is still drawn, at its least width.
+    // Left and width are shares of the axis; a step of no measurable time has no bar (barWords hides it).
     const share = (ms) => (axis > 0 ? (ms / axis) * 100 : 0);
     bars.forEach((b) => {
       b.left = share(b.from - from);
