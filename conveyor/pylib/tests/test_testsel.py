@@ -226,6 +226,13 @@ class Readers(unittest.TestCase):
         self.assertEqual(rd.readers([("M", "src/x.sh")], LAST, 3, TESTS, rec,{}), ["t/a.test.sh"])
         self.assertEqual(rd.ran_lines([("t", "s", "b", "3-", "")], {"s\tb": [(3, 1, 1)]}), ["t"])
 
+    def test_moved_lines_follow_the_hunks_and_cover_each_line_of_a_hunk_that_touches_them(self):
+        # Bug caught: a row a hunk touched (a fix of whitespace alone keeps its pass) stayed of the old blob, and a
+        # moved row that claimed fewer lines than the test ran would keep a pass that a later change near them breaks.
+        hs = rd.hunks("K\ts\tb\n@@ -1,0 +2 @@\n@@ -3 +4,2 @@\n@@ -6 +6,0 @@\nK\tu\tc\n!\n", "the hunks")
+        rows = [("v", "s", "b", "8-9", "-"), ("w", "s", "b", "2-3", "6"), ("x", "u", "c", "1", "1")]
+        self.assertEqual(rd.moved_lines(rows, hs), [("9-10", "-"), ("3-5", "7"), None])
+
     def test_the_files_refuse_lines_they_do_not_know(self):
         # Catches a short or long line of the passes, the lines or the hunks read as another file's, unnamed.
         with self.assertRaisesRegex(rd.Refused, "testpasses.tsv line 2:"):

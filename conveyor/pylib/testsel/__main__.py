@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""python3 -S -m pylib.testsel <select | rerun | cov | narrow | readers>, run in conveyor/, one JSON request object on
+"""python3 -S -m pylib.testsel <select | rerun | cov | narrow | readers | move>, run in conveyor/, one JSON request object on
 stdin.
 
 select prints the <worktree>.testlist object (lib/cardlist.sh listcmd(), listown()): its mode, files, by, age,
@@ -31,6 +31,10 @@ narrow prints the narrowing decisions of .conveyor/test-changed.sh (narrow(), be
 linked engine case files run whole, cnarrow, and the runner cases of a file main changed.
 readers prints readersin()'s math (readers(), below; lib/testlist.sh readersin() runs it): the test files whose last
 pass read a changed file that the list adds, those on it that run whole, and the changed files most tests read.
+move prints, a line for each row of the file its request names as rows (`<test>\t<source>\t<blob>\t<lines>\t<gaps>`),
+the row's `<lines>\t<gaps>` moved by the hunks of the file it names as hunks (ranlines.jq's $d of each source and
+blob against the new blob: readers.py moved_lines()), or an empty line for a row with no hunks on record, which stays as it is
+(lib/testlines.sh linesmove() runs it).
 A request or file of a shape it does not know: exit 3, naming the line.
 """
 import json
@@ -484,15 +488,24 @@ def rerun(req: dict) -> tuple[int, str, str]:
     return rc, rr.write(new) if new else "", why
 
 
+def move(req: dict) -> str:
+    rows = rd._tsv(_text(req.get("rows")), "the rows to move", 5, "`<test file>\\t<source>\\t<blob>\\t<lines>\\t<gaps>`", 5)
+    hs = rd.hunks(_text(req.get("hunks")), "the ranlines hunks")
+    return "".join(("" if m is None else f"{m[0]}\t{m[1]}") + "\n" for m in rd.moved_lines([(t, s, b, ln, g) for t, s, b, ln, g in rows], hs))
+
+
 def main(argv: list[str]) -> int:
     run = {"select": select, "cov": cov, "narrow": narrow, "readers": readers}
-    if len(argv) != 1 or argv[0] not in (*run, "rerun"):
-        print("usage: python3 -S -m pylib.testsel <select | rerun | cov | narrow | readers> < request.json", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in (*run, "rerun", "move"):
+        print("usage: python3 -S -m pylib.testsel <select | rerun | cov | narrow | readers | move> < request.json", file=sys.stderr)
         return 3
     try:
         req = json.load(sys.stdin)
         if not isinstance(req, dict):
             raise Refused("the request line 1: no JSON object")
+        if argv[0] == "move":
+            sys.stdout.write(move(req))
+            return 0
         if argv[0] != "rerun":
             print(json.dumps(run[argv[0]](req), separators=(",", ":"), ensure_ascii=False))
             return 0

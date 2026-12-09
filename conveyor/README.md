@@ -1886,7 +1886,8 @@ line that the test file ran: it changes or removes one of the lines, or it adds 
 file with no such lines for the changed file, or whose blob is no longer in the repository, gets on the list as
 before. When a fix changes such a file, the card's next test run uses these lines only if they come from a run in
 which the test file and each file it read were the same as in the card's last test run. If not, the test file runs
-again. In this repository, the page tests of the Board give these lines for the scripts of the page.
+again. When the card keeps the pass of a test file at a fix, its lines move with the fix: a line that the fix changes
+counts as each line that takes its place. So a pass stays kept over many fixes, until one touches a line it ran. In this repository, the page tests of the Board give these lines for the scripts of the page.
 A card's test list also gets each test file whose last kept pass read a file that the change touches, or listed a
 folder that the change adds a file to or deletes a file from. Such a file runs whole, also when the card's own change
 selects only some of its cases. This rule does not apply to a changed file that the test map marks as shared (a file

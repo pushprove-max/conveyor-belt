@@ -7,7 +7,7 @@
 # it ran of a source in that pass, as its log names them (`TESTRUN lines`: the lines with code that ran, and the lines
 # whose end ran, as ranges, `3-7,12`, `-` for none; the blob is the source's content in that run; the tree is the
 # worktree's index in that run, none when it could not be read). cachekeep() writes them
-# with the pass, in place of the file's earlier ones, and cachereaders() lists the file for a change to that source
+# with the pass, in place of the file's earlier ones (linesmove() moves them onto a tree that kept the pass), and cachereaders() lists the file for a change to that source
 # only when the change touches one of those lines (lineshit()). Bug: every page test of the Board reads every script
 # of the page, so a change to one function of one script listed each of them (96 test files for card 1798, of which
 # none ran a changed line).
@@ -129,16 +129,16 @@ linesoff() { # <worktree> <rows> <tree>
 }
 # <rows> less those of the test files <files> (one a line) names.
 rowsless() { O=$2 awk -F'\t' 'BEGIN { n = split(ENVIRON["O"], x, "\n"); for (i = 1; i <= n; i++) o[x[i]] = 1 } !($1 in o)' <<<"$1"; } # <rows> <files>
-# ranlines.jq's $d (lineshit(); pylib.testsel's hunks, rerunsince()) of the `<source>\t<blob>` lines on stdin: for each
-# once, a line `K\t<source>\t<blob>`, then the hunks of the staged source against that blob, or `!` when the blob
-# cannot be read or, given <tree>, is not the source in <tree>.
-lineshunks() { # <worktree> [<tree>]
+# ranlines.jq's $d (lineshit(); pylib.testsel's hunks, rerunsince(), linesmove()) of the `<source>\t<blob>` lines on
+# stdin: for each once, a line `K\t<source>\t<blob>`, then the hunks of the staged source (given <to tree>, the source
+# in that tree) against that blob, or `!` when the blob cannot be read or, given <tree>, is not the source in <tree>.
+lineshunks() { # <worktree> [<tree>] [<to tree>]
   local p b d=''
   while IFS=$'\t' read -r p b; do
     d+="K"$'\t'"$p"$'\t'"$b"$'\n'
     if [ -n "${2:-}" ] && [ "$(git -C "$1" rev-parse -q --verify "$2:$p" 2>/dev/null)" != "$b" ]; then d+='!'$'\n'
     elif git -C "$1" cat-file -e "$b" 2>/dev/null; then
-      d+=$(diff -U0 <(git -C "$1" cat-file -p "$b" 2>/dev/null) <(git -C "$1" show ":$p" 2>/dev/null) | grep '^@@ ' || :)$'\n'
+      d+=$(diff -U0 <(git -C "$1" cat-file -p "$b" 2>/dev/null) <(git -C "$1" show "${3:-}:$p" 2>/dev/null) | grep '^@@ ' || :)$'\n'
     else d+='!'$'\n'; fi
   done < <(LC_ALL=C sort -u)
   printf '%s' "$d"
@@ -239,6 +239,41 @@ rerunread() { # <worktree> <tree a> <tree b>
   # each row, so another card's row of a test file whose own version ran another line kept the card's pass.
   local rows; rows=$(cat "$TESTLINES" 2>/dev/null) || rows=''
   if [ -n "$rows" ]; then rowsless "$rows" "$(linesoff "$1" "$rows" "$2")" > "$1.rerun.lines"; else : > "$1.rerun.lines"; fi
+}
+# Once rerunsince() (lib/testlist.sh) moved <worktree>.rerun on from <tree a>, the tree last tested, to <tree b>, each
+# $TESTLINES row of <tree a> of a test file whose pass the list keeps moves onto <tree b>: its blob is the source as
+# <tree b> has it, its lines and gaps moved by the hunks of the two blobs (lineshunks() to <tree b>, which
+# pylib.testsel move reads as rerunsince() and lineshit() read them: readers.py moved_lines()), and its tree <tree b>.
+# A line a hunk changes becomes each line the hunk gives (moved_lines()). A row stays as it is when a blob cannot be
+# read or pylib.testsel cannot run. Written as lineskeep() writes, under the lock of $TESTCACHE. Bug: the kept pass's rows stayed of <tree a>
+# while the list's tree moved on, so at the next fix linesoff() put them off as another tree's (its source differs),
+# and the test ran again though no fix touched a line it ran.
+linesmove() { # <worktree> <tree a> <tree b>
+  [ -n "$2" ] && [ -n "$3" ] && [ "$2" != "$3" ] && [ -s "$TESTLINES" ] || return 0
+  local ps lock t s b l g h i k nb q all=() at=() to=() moved=()
+  ps=$(awk -F'\t' '$1 == "pass" { print $2 }' "$1.rerun" 2>/dev/null); [ -n "$ps" ] || return 0
+  { exec {lock}>>"$TESTCACHE.lock"; } 2>/dev/null || return 0
+  flock "$lock" || { exec {lock}>&-; return 0; }
+  mapfile -t all < "$TESTLINES"; : > "$1.lines.move"
+  for i in "${!all[@]}"; do
+    IFS=$'\t' read -r t s b l g h <<<"${all[i]}"
+    [ "$h" = "$2" ] && grep -qxF -- "$t" <<<"$ps" && nb=$(git -C "$1" rev-parse -q --verify "$3:$s" 2>/dev/null) || continue
+    if [ "$nb" = "$b" ]; then all[i]=$t$'\t'$s$'\t'$b$'\t'$l$'\t'$g$'\t'$3
+    else at+=("$i"); to+=("$nb"); printf '%s\t%s\t%s\t%s\t%s\n' "$t" "$s" "$b" "$l" "$g" >> "$1.lines.move"; fi
+  done
+  # moved: a line for each row of .lines.move, `<lines>\t<gaps>` on the new blob, or empty for a row that stays.
+  if [ "${#at[@]}" -gt 0 ] && cut -f2,3 "$1.lines.move" | lineshunks "$1" "$2" "$3" > "$1.lines.hunks" \
+    && q=$(jq -cn --arg r "$1.lines.move" --arg h "$1.lines.hunks" '{rows: $r, hunks: $h}') \
+    && mapfile -t moved < <(PYTHONPATH="$CODE" python3 -S -c "$PYMOD" pylib.testsel move <<<"$q" 2>/dev/null) \
+    && [ "${#moved[@]}" = "${#at[@]}" ]; then
+    for k in "${!at[@]}"; do
+      [ -n "${moved[k]}" ] || continue
+      IFS=$'\t' read -r t s _ <<<"${all[${at[k]}]}"; all[${at[k]}]=$t$'\t'$s$'\t'${to[k]}$'\t'${moved[k]}$'\t'$3
+    done
+  fi
+  rm -f "$1.lines.move" "$1.lines.hunks"
+  { printf '%s\n' "${all[@]}" > "$TESTLINES.new" && mv -f "$TESTLINES.new" "$TESTLINES"; } || rm -f "$TESTLINES.new"
+  exec {lock}>&-
 }
 # pylib.testsel's hunks (rerunread(), readersin()) of <changes> (`<status>\t<file>` lines) in <worktree>: lineshunks()
 # of each $TESTLINES row of a source the change edits (status M), with [<tree>] as lineshunks() reads it; none when

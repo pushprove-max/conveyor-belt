@@ -503,7 +503,7 @@ runfiles() { # <worktree>
 # Of the test files linked to a card's change (fs, listcmd()), those the changed-tests command (test.command) selects a
 # case of go first, in the order of its list, then the rest, in theirs (#1723); SELN is how many it selected, for
 # testcap()'s CAPFIRST. It is asked when the linked files fit under the cap (testcap()) too: bug, it was asked only
-# past the cap, so a change to one function's body (machinedown() of lib/machine.sh, its area 3 files) never ran the
+# past the cap, so a change to one function's body (machinedown() of lib/machine.sh, its area's few files) never ran the
 # case files outside them that the command's coverage map selects (serviceown.test.sh's servicereboot). The command can narrow a linked file to none of its
 # cases (.conveyor/test-changed.sh, by its coverage map), so a cap that kept the first linked files by name ran files
 # that ran no case, and left out the file of the cases it selected; and it lists first the files it ranks first (a hook
@@ -558,21 +558,22 @@ treediff() { # <worktree> <from> <to>
 # it is sent ALRM, its own timer's signal, so it ends the run as on its own timeout: TERM to the command's group, KILL
 # 30 s later, exit 124. It holds no descriptor of the loop's (a lock, the slot) while it runs.
 # With TEST_LATE (the bug-card check's run, bugrun()), when the run's own limit ends the run, a file the runner's logs
-# (testlogs(); its output when it wrote none) name as begun (`== <file>`), not ended (`-- ok|FAIL <file>`, or the
-# output's line that its own `# timeout:` limit stopped it, which filecmd() writes in place of `-- FAIL`) and not
-# stopped by its own limit (`-- timeout <file>`, filecmd(), lib/testrun.sh) is named
+# (testlogs(); its output when it wrote none) name as begun (`== <file>`), not ended (`-- ok|FAIL <file>`, or, in the
+# output, the line that its own `# timeout:` limit stopped it, which fileeach() prints in place of `-- FAIL`) and not
+# stopped by its own limit (`-- timeout <file>`, which fileeach() logs, lib/fileeach.sh) is named
 # in <worktree>.late as `<seconds><TAB><file><TAB><limit>`: the seconds it ran (from the last look that did not see it
 # begun, so never fewer than it ran, and at most a look's second more), and the run's limit (TEST_TIMEOUT, scaled).
 # Bug (R332): the line held the limit as the file's seconds, so a file that began after others had used most of the
 # run's time was said to have run past its time limit; timed from the first look that saw it begun, a file that began
 # just after a look and ran to the limit at the next was said to have run 0 s. A file's own limit is its run's
 # (filecmd()). Bug: a file its own limit stopped gets no `-- ok|FAIL` line, so it stayed open, and the proof said the
-# run's limit stopped it though a later file hung, or ended its run (its runner logs `-- ok` before its own cleanup:
-# .conveyor/test-changed.sh). Its `-- timeout` line ends it, in whatever log order. Of the files left open, the one
-# begun last is named, by the first `== ` line of each in the logs: the runner's log `files` has the files in the
-# order they began and is read before `test-changed.log`, which logs a file's `== ` line only once it ended or was told
-# to end; named by awk's array order, or by its last `== ` line, a file begun before was named in place of the one
-# begun after it.
+# run's limit stopped it though a later file hung, or ended its run (its runner logs `-- ok` before its own cleanup).
+# Its `-- timeout` line ends it, in whatever log order. With logs, the output is not read: their `-- timeout` line says
+# what its line says (bug: each look read the whole output again). Of the files left open (side by side,
+# fileeach() runs more than one at a time), the one begun last is named, by the first `== ` line of each in the logs:
+# the runner's log `files` has the files in the order they began and is read first, so a later `== ` line of the same
+# file, in another log, does not move it; named by awk's array order, a file begun before was named in place of the
+# one begun after it.
 testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT, scaled>
   local s=$SECONDS w wt=${2%.turnwait} f open l=() lim=${3:-${TEST_TIMEOUT:-3600}} p=$SECONDS now
   local -A at=() # at: the last look before each file was seen begun (p: the look before this one), for its own seconds
@@ -584,7 +585,7 @@ testclock() { # <timeout's pid> <turn wait file> <the run's limit: TEST_TIMEOUT,
       mapfile -t l < <(testlogs "$wt"); [ ${#l[@]} != 0 ] || l=("$wt.test")
       open=
       while IFS= read -r f; do open=$f; [ -n "${at[$f]:-}" ] || at[$f]=$p
-      done < <({ cat "${l[@]}"; [ "${l[0]}" = "$wt.test" ] || grep -a '^conveyor: .* timed out: it ran past its time limit' "$wt.test"; } 2>/dev/null \
+      done < <(cat "${l[@]}" 2>/dev/null \
         | awk '/^== / { f = substr($0, 4); o[f] = 1; if (!(f in r)) { r[f] = ++n; b[n] = f } } /^-- ok / { delete o[substr($0, 7)] }
         /^-- FAIL / { delete o[substr($0, 9)] } /^-- timeout / { x[substr($0, 12)] = 1 }
         /^conveyor: .* timed out: it ran past its time limit, [0-9]+ s, and it was stopped there(; the limit is .*)?$/ {
@@ -647,7 +648,7 @@ rerunsince() { # <worktree> <the staged change's id> <HEAD> <tree> [<merged file
   fi
   rm -f "$1.rerun.why" "$1.rerun.ffwhy" "$1.rerun.hunks" "$1.rerun.lines" "$1.rerun.sh"
   case $rc in
-    0) mv -f "$1.rerun.new" "$1.rerun" || { RERUN_WHY="the list for this run could not be written"; return 1; }; keptprune "$1"; return 0 ;;
+    0) mv -f "$1.rerun.new" "$1.rerun" || { RERUN_WHY="the list for this run could not be written"; return 1; }; keptprune "$1"; linesmove "$1" "$ot" "$4"; return 0 ;;
     1|2) RERUN_WHY=$why ;;
     *) RERUN_WHY="the list for this run could not be made (exit $rc): ${why:-no why}"; rc=1 ;;
   esac
@@ -668,7 +669,7 @@ mainlinks() { # <worktree> <the commit last tested on> [key]
     | sort -u | while IFS=$'\t' read -r f k; do [ ! -f "$1/$f" ] || printf '%s\n' "$f${k:+$'\t'$k}"; done
 }
 # <worktree>'s .conveyor/test-links.json, on one line, less each link the last passes rule out (#1829). A link names a
-# test file for each file of the landing that broke it, whatever the test reads, and a pass in $TESTCACHE names the
+# test file for files of the landing that broke it (those landingof(), lib/mainred.sh, keeps), and a pass in $TESTCACHE names the
 # files the test read: readersin() can run the test when its last pass read a file the change touches (up to
 # readcap()'s cap, test.cardFiles), so a link to a
 # test file that has a pass there adds no test the change can reach, and with no such read it ran one the change

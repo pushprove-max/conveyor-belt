@@ -454,3 +454,62 @@ t_rerunkeptempty() {
   [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep -cE $'^(pass|ok|fail)\t' "$w.rerun")" = 0 ] && [ "$(sed -n 's/^changed\t//p' "$w.rerun")" = a.test.sh ] \
     || fail "after a fix to a.test.sh on a list with no pass, ok or fail line (rerunsince \$wt new HEAD tree), it failed or did not name a.test.sh alone as changed (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
 }
+
+# Card c7's last run passed v.test.sh and q.test.sh; $TESTLINES says v.test.sh ran lines 4 to 6 of s.js (8 lines) on
+# the tree last tested. A fix of whitespace alone adds a blank line after line 1 of s.js and indents line 4, a line
+# v.test.sh ran, and the list for the run again (rerunsince()) keeps the pass of v.test.sh (codesame()); a second fix
+# then changes old line 3 (line 4 now). The list after it keeps that pass too: the second fix touched no line it ran.
+# Bug it catches: the kept pass left its row on the old tree and blob while the list's tree moved on (always, or when
+# a hunk of the first fix touched one of its lines), so at the second fix linesoff() put the row off as another
+# tree's, and v.test.sh ran again for nothing.
+t_rerunkeptlinestwice() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 t1 b
+  echo v > "$R/v.test.sh"; echo q > "$R/q.test.sh"; printf '%s\n' 1 2 3 4 5 6 7 8 > "$R/s.js"
+  cachelistsetup v.test.sh q.test.sh s.js
+  b=$(git -C "$R" rev-parse HEAD:s.js) && t1=$(git -C "$w" write-tree) \
+    && printf 'change\told\nbase\t%s\ntree\t%s\n' "$(git -C "$w" rev-parse HEAD)" "$t1" > "$w.rerun" && printf 'pass\t%s\n' {v,q}.test.sh >> "$w.rerun" \
+    && printf '%s\n' 1 '' 2 3 '  4' 5 6 7 8 > "$w/s.js" && git -C "$w" add -A || fail "the first fix could not be staged"
+  LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
+    cachelistrun 'printf "v.test.sh\ts.js\t%s\t4-6\t4-6\t%s\n" '"$b $t1"' > "$TESTLINES" || exit 1
+      rerunsince "$wt" one "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tv.test.sh\npass\tq.test.sh' ] \
+    || fail "after a first fix that added a blank line after line 1 of s.js and indented line 4 (rerunsince \$wt one HEAD tree), the list did not keep the passes of v.test.sh and q.test.sh (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
+  printf '%s\n' 1 '' 2 THREE '  4' 5 6 7 8 > "$w/s.js" && git -C "$w" add -A || fail "the second fix could not be staged"
+  LASTPASS=$'v.test.sh\ts.js\nq.test.sh\tq.test.sh' \
+    cachelistrun 'rerunsince "$wt" two "$(git -C "$wt" rev-parse HEAD)" "$(git -C "$wt" write-tree)"; echo $? > "$T/$CASE/rc"'
+  [ "$(cat "$T/$CASE/rc")" = 0 ] && [ "$(grep $'^pass\t' "$w.rerun")" = $'pass\tv.test.sh\npass\tq.test.sh' ] \
+    || fail "after a second fix to old line 3 of s.js (rerunsince \$wt two HEAD tree), the list dropped the pass of v.test.sh, which ran old lines 4 to 6 alone (exit $(cat "$T/$CASE/rc")): $(cat "$w.rerun" "$T/$CASE/run.out" 2>&1)"
+}
+
+# cachehits() of a $TESTCACHE with a pass and a reads-only row (`-` before its hash, cachekeep(): r.test.sh read an
+# untracked path) hands cachesums() the pass's files alone. Bug it catches: each lookup hashed the reads-only row's
+# files too, though its `-` key never matches a hash, so every lookup did that work for nothing.
+t_rerunhitsreads() {
+  setup '[]'
+  echo v > "$R/v.test.sh"; echo r > "$R/r.test.sh"
+  cachelistsetup v.test.sh r.test.sh
+  LASTPASS=$'v.test.sh\tv.test.sh' cachelistrun 'printf "%s\tc0\tr.test.sh\tr.test.sh\tnode_modules/x.js\n" -h9 >> "$TESTCACHE" || exit 1
+    eval "sums0 ()$(declare -f cachesums | tail -n +2)"; cachesums() { tee -a "$T/$CASE/hashed" | sums0 "$@"; }; cachehits "$wt" > /dev/null'
+  [ "$(cat "$T/$CASE/hashed" 2>/dev/null)" = $'v.test.sh\tv.test.sh' ] \
+    || fail "cachehits \$wt, with a pass of v.test.sh and a reads-only row of r.test.sh in \$TESTCACHE, gave cachesums other lines than the pass's: $(cat "$T/$CASE/hashed" "$T/$CASE/run.out" 2>&1)"
+}
+
+# testclock() with TEST_LATE: the runner's log `files` names a.test.sh begun, then b.test.sh begun and stopped by its
+# own limit (`-- timeout`), and the run's output is a FIFO no one writes. At the run's limit (1 s) it sends ALRM to the
+# run (here a sleep) and names a.test.sh, not b.test.sh, the file begun last, in <worktree>.late. Bugs it catches: each
+# look read the whole output for a `timed out` line that the log's `-- timeout` line already gives, and the FIFO makes
+# that read block, so no ALRM came; a clock that left out the `-- timeout` line named b.test.sh.
+# The sleep's own 20 s bounds the wait: a direct check cannot see a read but by its effect, and the stand-in for
+# timeout's pid ends by ALRM or by itself. The FIFO is opened and closed after, to free a blocked reader.
+t_rerunclocklogs() {
+  setup '[]'
+  local w=$T/$CASE/wt c
+  mkdir -p "$w.testlog" && printf '%s\n' 'TESTRUN files=2' '== a.test.sh' '== b.test.sh' '-- timeout b.test.sh' > "$w.testlog/files" && mkfifo "$w.test" \
+    || fail "the run's log and output could not be made"
+  c='sleep 20 & p=$!' # sleep: the stand-in for timeout's pid, ended by ALRM; its 20 s bound a clock that blocks
+  c+='; (TEST_LATE=1 testclock "$p" '"$(printf %q "$w.turnwait")"' 1) & c=$!; wait "$p"; echo "$?" > '"$(printf %q "$T/$CASE/rc")"
+  fx_in "$c"'; kill "$c" 2>/dev/null; exec 3<> '"$(printf %q "$w.test")"'; exec 3>&-; wait "$c"'
+  [ "$(cat "$T/$CASE/rc")" = 142 ] && [ "$(cut -f2,3 "$w.late" 2>/dev/null)" = $'a.test.sh\t1' ] \
+    || fail "testclock with TEST_LATE, a log naming a.test.sh open, b.test.sh timed out and a FIFO as the output, did not send ALRM (exit $(cat "$T/$CASE/rc")) or name a.test.sh in .late: $(cat "$w.late" "$T/$CASE/run.out" 2>&1)"
+}
