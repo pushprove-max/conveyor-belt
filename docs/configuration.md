@@ -227,7 +227,9 @@ command that runs one test file.
 
 When a bug card has no file that the patterns match, the card goes back to its build. If it still has none, the card
 is blocked with the reason `no test file found in the change (patterns: <list>)`. When a test file runs other test
-files, the check stops it, and the reason tells you to set `test.fileCommand`. Correct `tests.patterns` or
+files, the check stops it, and the reason tells you to set `test.fileCommand`. A result line that names no test file of
+the card's worktree does not count as another test file. An example is a line about a fixture file that a test of
+your own test runner prints. Correct `tests.patterns` or
 `test.fileCommand`, then retry the card. When your test files run alone as plain scripts, for example `node <file>`,
 setup suggests that value when the pack has no `test.fileCommand`.
 
