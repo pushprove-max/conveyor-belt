@@ -33,9 +33,10 @@
   // What a run of n entries costs, in usd. With each step at its default (atDefault: healsAtDefault, parts/board-seats.js):
   // n times the pack's heals.fix.estimate (the fixable part's estimate, the engine's default when not set), as `heals
   // fix` gives it; null when the part gives no number. With another model: the usd an entry of the last run (rec)
-  // once it is done on the models a run takes now (now: {fixer, judge, second}, as its record's models), else null:
-  // the Board has no estimate for that model.
-  const sameModels = (rec, now) => !!now && ['fixer', 'judge', 'second'].every((k) => typeof now[k] === 'string' && obj(rec.models)[k] === now[k]);
+  // once it is done on the models and efforts a run takes now (now: {fixer, judge, second, efforts: {fixer, judge,
+  // second}}, as its record's models and efforts; chk.effortOf reads an effort), else null: the Board has no estimate for that model.
+  const sameModels = (rec, now) => !!now && ['fixer', 'judge', 'second'].every((k) => typeof now[k] === 'string' && obj(rec.models)[k] === now[k]
+    && chk.effortOf(obj(rec.efforts)[k]) === chk.effortOf(obj(now.efforts)[k]));
   const estimate = (part, n, atDefault = true, rec = null, now = null) => (atDefault ? (part && n0(part.estimate) !== null ? part.estimate * n : null)
     : rec && rec.state === 'done' && sameModels(rec, now) && costsOf(rec).perEntry !== null ? costsOf(rec).perEntry * n : null);
   // The chips of an entry marked by a run (mark: its fix {run, result, why}; line: its run's line, or null), each
@@ -131,7 +132,8 @@
   }
   function draw(head) {
     const x = listOf(), rec = recOf(x), part = x && x.fixable, rs = fixable(rowsOf(x), part), n = rs ? rs.length : null;
-    const now = Object.fromEntries(['fixer', 'judge', 'second'].map((k) => [k, chk.modelOf(x, `fix.${k}`).model]));
+    const steps = ['fixer', 'judge', 'second'].map((k) => [k, chk.modelOf(x, `fix.${k}`)]);
+    const now = { ...Object.fromEntries(steps.map(([k, s]) => [k, s.model])), efforts: Object.fromEntries(steps.map(([k, s]) => [k, s.effort])) };
     const at = chk.atDefault(x, 'fix'), ask = askOf(n || 0, estimate(part, n || 0, at, rec, now), at), fixer = fixerOf(x);
     const mode = rec && rec.state === 'running' ? 'stop' : x && n === 0 ? 'none' : 'start', repo = x ? x.repo : null, unknown = mode === 'start' && n === null;
     const sig = JSON.stringify([repo, mode === 'stop' ? `stop|${rec.id}` : `${mode}|${ask}|${fixer}`]);

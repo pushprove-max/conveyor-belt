@@ -126,6 +126,16 @@ t_healsfixclis() {
     || fail "a pack's heals.fix.second in no list was not refused (exit $rc): $out"
 }
 
+# Bug it catches: the fix record kept only each step's model, so after `control heals fix.second <model> high` the
+# Board priced the next run from a run at medium effort. The record must keep the effort each step ran at.
+t_healsfixefforts() {
+  hfc_setup
+  loop control heals fix.second claude-opus-5-5 high > /dev/null || fail "control heals fix.second claude-opus-5-5 high was refused"
+  hfc_run
+  [ "$(jq -c '[.models.second, .efforts.fixer, .efforts.second]' "$ST/healsfix.json")" = '["claude-opus-5-5","medium","high"]' ] \
+    || fail "the fix record does not keep each step's effort: $(hfc_why)"
+}
+
 # Bug it catches: an OpenCode write session that ended 0 with no answer text got no second try (its empty answer
 # file passed for an answer); a second try ran on the first one's half-made edit, which it could call stale; a Codex
 # write session could write in /tmp, where the run keeps its other worktrees and files.

@@ -50,7 +50,15 @@
     q.set('t', String(t));
     return `me/qr?${q}`;
   };
-  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed, sentFor, qrSrc };
+  const listOf = (a) => (Array.isArray(a) ? a : []);
+  // The setup link of user who given this visit (links: by user, each {url, exp}) while it is still good: the server
+  // lists it as that user's live link (users: GET /users's, setupExpires, the expires its add or reset gave). One used,
+  // or replaced by another admin's reset, has another or none: null.
+  function linkOf(users, links, who) {
+    const u = listOf(users).find((x) => x && x.user === who), l = links && Object.hasOwn(links, who) ? links[who] : null;
+    return u && l && typeof l.exp === 'number' && u.setupExpires === l.exp ? l.url : null;
+  }
+  const rules = { nameOk, tabsOf, tabOf, guardOf, unnamed, sentFor, qrSrc, linkOf };
   window.CT_ACCOUNT = { rules };
   const DA = window.DASH_APP;
   if (!DA || typeof document === 'undefined') return;
@@ -64,7 +72,7 @@
   // ends, as the server gave it. No prototype: a user may be named __proto__), fresh (the user whose link was given
   // last: it shows under Add user too), opened (a count of the dialog's openings: a read started before the last one is
   // dropped) and read (/me has answered since the dialog opened).
-  const st = { me: null, list: null, tab: null, err: '', wiz: null, armed: false, links: Object.create(null), fresh: null, opened: 0, read: false };
+  const st = { me: null, list: null, tab: null, err: '', wiz: null, armed: false, links: Object.create(null), fresh: null, opened: 0, read: false, offs: 0 };
   const h = (tag, cls, text) => app.h(tag, cls, text);
   const say = (el, text) => { DA.text.fill(el, String(text), null, new Set(), 'notes'); return el; };
   const at = (t) => (t ? app.when(t) : 'never');
@@ -102,7 +110,6 @@
   const devName = (d) => (unnamed(d) ? 'device' : String(d.label));
   // A device as a Revoke says it: its id alone when unnamed (never "the device device"), else "<label> (<id>)".
   const devSaid = (d) => (unnamed(d) ? String(d.id) : `${d.label} (${d.id})`);
-  const listOf = (a) => (Array.isArray(a) ? a : []);
 
   // ---- the server ----
   function read(path) {
@@ -246,18 +253,24 @@
     // The setup under way is the same node at each draw: a read of the account keeps its code and its recovery codes.
     return card(null, head, st.wiz && st.wiz.el);
   }
+  // The server drops a setup under way with the codes (its pending secret), so the dialog drops it too: its QR and
+  // Verify & enable would be refused. st.offs counts the Turn offs sent: a setup asked before one (mfaStart) can be
+  // dropped by it, though its answer comes after.
   function mfaOff() {
+    st.offs += 1;
     send('me', { action: 'mfa-off' }).then((r) => {
+      if (r.ok) st.wiz = null;
       OV.toast(r.ok ? 'Authenticator codes are off.' : `Authenticator codes not changed: ${r.text || 'refused'}`, r.ok ? 'warn' : 'bad');
       load();
     });
   }
   // Set up authenticator, and Re-enroll authenticator with the codes on: the server keeps the codes in use until mfa-on
-  // verifies the new secret, so Cancel leaves them as they were.
+  // verifies the new secret, so Cancel leaves them as they were. A Turn off sent after it may have dropped its secret
+  // on the server: its answer is not shown.
   function mfaStart() {
-    const mine = sentAs();
+    const mine = sentAs(), offs = st.offs;
     return send('me', { action: 'mfa-setup' }).then((r) => {
-      if (!mine()) return;
+      if (!mine() || offs !== st.offs) return;
       if (!r.ok || !r.data || typeof r.data.secret !== 'string') { OV.toast(`Authenticator codes not set up: ${r.text || 'no key came back'}`, 'bad'); return; }
       st.wiz = { el: qrStep(r.data.secret) };
       draw();
@@ -369,12 +382,8 @@
     box.append(row);
     return box;
   }
-  // A setup link given this visit that is still good: the server lists it as its user's live link (setupExpires, the
-  // expires its add or reset gave). One used, or replaced by another admin's reset, has another or none.
-  function linkFor(who) {
-    const u = listOf(st.list && st.list.users).find((x) => x && x.user === who), l = st.links[who];
-    return u && l && typeof l.exp === 'number' && u.setupExpires === l.exp ? l.url : null;
-  }
+  // A setup link given this visit that is still good (rules.linkOf).
+  const linkFor = (who) => linkOf(st.list && st.list.users, st.links, who);
   function addUser(name, role) {
     const who = name.value.trim();
     if (!nameOk(who)) { OV.toast('A user name has 1 to 40 characters: letters, digits, ., _ or -.', 'bad'); DASH_FOCUS.focusInto(name); return; }

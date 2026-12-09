@@ -622,7 +622,8 @@ On the right of the strip:
   any place on the page.
 - **Account** opens **Account & Security**. **Your account** holds your details, **Log out**, your trusted devices,
   the authenticator codes and **Change password**. With the codes on, **Re-enroll authenticator** starts a new setup, on a
-  second click. Your codes in use work until the new setup is verified, and **Cancel** keeps them. An admin also has **Users (Admin)** and **No login on this
+  second click. Your codes in use work until the new setup is verified, and **Cancel** keeps them. **Turn off
+  authenticator codes** also ends a setup that is under way, and the setup goes off the page. An admin also has **Users (Admin)** and **No login on this
   device**. On the machine the Board runs on, with no login, **Users** comes first. A change to another user, such as
   **Reset password** or the **Revoke** of one of their devices, needs a second click. A new setup link shows under
   **Add user** and under its user until the user sets a password with it, or until a newer link for that user replaces it. The last admin has no **Make
@@ -3502,7 +3503,7 @@ With no entry, the tab says what the list is for.
   main changed (`conveyor.sh heals check`, [Harm or self-heals](cards.md#harm-or-self-heals)). A fixed entry whose
   file did not change stays on the list, marked for you to read. Click it, and it says "Click again
   to check N entries (about $X)". The cost is that of the last check for each entry it read, when that check ran on
-  the models that a check uses now. Otherwise, with both readers at the default, it is an estimate for the default
+  the models, at the efforts, that a check uses now. Otherwise, with both readers at the default, it is an estimate for the default
   models. When a reader is set to another model on the Rules tab (**Self-heals**, under **Models & AI**), the ask says
   "no estimate for this model" until a check on that model is done. A reader set to its default model, at no effort
   or at medium, counts as the default. A model that the pack no longer allows counts as not set, as the check then
@@ -3523,8 +3524,8 @@ With no entry, the tab says what the list is for.
   (about $X)". N counts the entries that a run takes now: the entries of kind cleanup that name a file on main and
   have one of the words "comment", "header says", "doc says", "docs say" or "describes". The cost is N times the
   pack's `heals.fix.estimate`. When a step of the run is set to another model on the Rules tab, the cost is that of
-  the last done run for each entry when that run used the same three models, and before such a run the ask says "no
-  estimate for this model". When the Board cannot read the files on main, the button is off. Click again to start
+  the last done run for each entry when that run used the same three models at the same efforts, and before such a
+  run the ask says "no estimate for this model". When the Board cannot read the files on main, the button is off. Click again to start
   the run. While a run is on, the button is **Stop the fix
   run**: click it, then click it again. It stops only the run that the tab shows, and it lands what passed so far.
   When no entry is open for it, the button is off and says "No comment or doc entry is open". When the tab shows more

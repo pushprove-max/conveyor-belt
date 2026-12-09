@@ -161,5 +161,12 @@
     const ready = o.track && typeof o.track === 'object' && list(o.track.steps).some((s) => s && s.name === 'Land' && s.state === 'now' && s.ready === true);
     return (o.step === 'tests' && !ready) || o.step === 'proof' ? 'running tests' : 'no AI model in this step';
   }
-  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, passedChip, backChips, waitWords, testSkippedNow, idleWords };
+  // The card of list cards that the Card Inspector, open on card shown, shows next: the one with its project and card
+  // id, else a retry of it (a new card id of the same project whose earlier attempts hold shown's id), else null.
+  function sameCard(cards, shown) {
+    const xs = list(cards).filter((x) => x && typeof x === 'object'), s = shown && typeof shown === 'object' ? shown : {};
+    return xs.find((x) => x.repo === s.repo && x.card === s.card)
+      || xs.find((x) => x.repo === s.repo && list(x.earlier).some((e) => e && e.card === s.card)) || null;
+  }
+  window.BELT_RULES = { STAGES, FIXES, stageOf, columns, pushBoxes, queuedFollowups, splitText, beyondText, gaveWayTip, doneCount, breakdown, JUDGE, fixOutcome, tabs, passedChip, backChips, waitWords, testSkippedNow, idleWords, sameCard };
 })();

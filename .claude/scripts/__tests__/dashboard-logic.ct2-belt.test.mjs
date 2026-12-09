@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The rules of On the belt's row that use no page (parts/belt-rules.js, window.BELT_RULES), run as plain data: the
-// words of a waiting row (waitWords) and what a row says in place of a model (idleWords).
+// words of a waiting row (waitWords), what a row says in place of a model (idleWords) and the card the Card
+// Inspector follows (sameCard).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -19,6 +20,16 @@ test('waitWords: a landing-turn wait says the track\'s words; a same-file wait n
   assert.equal(R.waitWords({ step: 'waiting', waitsOn: on, track: track('waiting for the landing turn', { ready: true }) }), 'waiting for the landing turn');
   assert.equal(R.waitWords({ step: 'waiting', waitsOn: on, track: track('landing') }), 'waiting on #12 (landing)', 'a wait at a claim: its track names the landing');
   assert.equal(R.waitWords({ step: 'waiting', waitsOn: null, track: { label: 'waiting for ' } }), 'waiting on a card', 'a label that names nothing, and no card');
+});
+
+// Bug it catches: the Card Inspector lost a card that a retry started again under a new card id, or followed a card of
+// another project whose earlier attempts hold the same id.
+test('sameCard: the same card, else its retry in the same project, else none', () => {
+  const shown = { repo: 'a', card: 'c1' }, same = { repo: 'a', card: 'c1' }, retry = { repo: 'a', card: 'c2', earlier: [{ card: 'c1' }] };
+  assert.equal(R.sameCard([retry, same], shown), same, 'the card itself first');
+  assert.equal(R.sameCard([null, { repo: 'b', card: 'c9', earlier: [{ card: 'c1' }] }, retry], shown), retry);
+  assert.equal(R.sameCard([{ repo: 'b', card: 'c1' }, { repo: 'a', card: 'c3', earlier: 'odd' }], shown), null);
+  assert.equal(R.sameCard(undefined, shown), null);
 });
 
 // Bug it catches: after a GO, a card checking that its change still fits main has step "tests" (rowsview.py), so its

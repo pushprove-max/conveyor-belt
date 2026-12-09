@@ -14,14 +14,14 @@
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const keyOf = (c) => `${c.repo}:${c.card}`;
   const refOf = (c) => (num(c.issue) && c.issue > 0 ? `#${c.issue}` : (typeof c.name === 'string' && c.name) || c.card);
-  // The Inspector: its drawer (el), the card it shows (key, card; repo and id: its project and card id as drawn, which
-  // a retry's new card lists among its earlier attempts), its tab, the ctx of the panel that opened it and
+  // The Inspector: its drawer (el), the card it shows (key, card: its project and card id, which a retry's new card
+  // lists among its earlier attempts: R().sameCard), its tab, the ctx of the panel that opened it and
   // what draws the card's buttons there (acts), and the buttons drawn (actsBox, for actsKey); json: the card as last
   // drawn, so a snapshot that left it as it was draws nothing; dwShut: the owner closed the card's Done-when line;
   // dwFresh: the Done when tab is not drawn yet since the Inspector opened or its tab changed (own(): it reads again
   // items whose read failed); judge: the judge chip open on each review (its index: the chip's label), forgotten when the Inspector closes.
   // lines(c): the card's step and live lines for its summary (panels/belt.js), or null (Landed today's cards).
-  const S = { el: null, key: null, card: null, repo: null, id: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false, dwFresh: true, judge: new Map() };
+  const S = { el: null, key: null, card: null, tab: 'steps', ctx: null, acts: null, lines: null, actsBox: null, actsKey: null, json: null, gone: false, dwShut: false, dwFresh: true, judge: new Map() };
   let live = null;  // the Live Activity modal
 
   // ---- the Stages board ----
@@ -29,9 +29,12 @@
   // part's, R().pushBoxes). ui: what panels/belt.js gives, open(card, from) (its Inspector), lane(card) (the lane chip
   // in its kind's colour), facts(card) (its time in the step and its cost and tokens), said(action) (a `now:` line's
   // words) and live(card, from) (its Live Activity). The columns, cards and boxes stay the same nodes from one draw to
-  // the next (ctx.list, by key), so a focused control, and the control an overlay was opened from, stay in the page.
+  // the next (ctx.list, by key), so a focused control, and the control an overlay was opened from, stay in the page. A
+  // card that moves to another column is the same node there (made: the cards drawn before, by key), so the Inspector
+  // opened from its Inspect gives the focus back to it.
   function stages(ctx, box, cards, pushes, ui) {
     const h = ctx.h, cols = R().columns(cards), boxes = R().pushBoxes(pushes);
+    const made = new Map(Array.from(box.querySelectorAll('.stage-col:not(.stage-push) > .stage-cards > .pcard'), (el) => [el.dataset.key, el]));
     if (box.children.length !== cols.length) box.replaceChildren(...cols.map(({ name }) => {
       const col = h('section', name === 'Push' ? 'stage-col stage-push' : 'stage-col'), head = h('div', 'stage-head');
       col.dataset.stage = name;
@@ -46,7 +49,7 @@
       head.lastChild.textContent = String(n);
       col.setAttribute('aria-label', push ? `Push: ${n} unpushed` : `${name}: ${n} ${n === 1 ? 'card' : 'cards'}`);
       if (push) ctx.list(list, boxes, (b) => b.repo, (b) => pushBox(ctx, b.repo), (el, b) => drawPushBox(ctx, el, b));
-      else ctx.list(list, cs, keyOf, () => stageCard(ctx, ui), (el, c) => drawStageCard(ctx, el, c, ui));
+      else ctx.list(list, cs, keyOf, (c) => made.get(keyOf(c)) || stageCard(ctx, ui), (el, c) => drawStageCard(ctx, el, c, ui));
       idle.hidden = list.children.length > 0;
     });
   }
@@ -201,7 +204,7 @@
     // Opened again after a close (or on another card): no judge list open, and the Reviews blocks drawn new.
     if (S.key !== k || !shown()) { S.judge = new Map(); if (el.querySelector('.insp-body').dataset.tab === 'reviews') el.querySelector('.insp-body').dataset.tab = ''; }
     if (tab && R().tabs(c).some(([t]) => t === tab)) S.tab = tab;
-    Object.assign(S, { key: k, card: c, repo: c.repo, id: c.card, ctx, acts, lines, json: null, gone: false, belt, dwFresh: true });
+    Object.assign(S, { key: k, card: c, ctx, acts, lines, json: null, gone: false, belt, dwFresh: true });
     draw();
     OV.dialog(el, 'drawer', el.querySelector('.insp-tabs [aria-selected="true"]'), from);
   }
@@ -213,11 +216,9 @@
   // what was open (the old timeline is that attempt's line now: trackDetail).
   function refresh(ctx, cards, belt = true) {
     if (!shown() || S.belt !== belt) return;
-    const list = (Array.isArray(cards) ? cards : []).filter((x) => x && typeof x === 'object');
-    const c = list.find((x) => keyOf(x) === S.key)
-      || list.find((x) => x.repo === S.repo && Array.isArray(x.earlier) && x.earlier.some((e) => e && e.card === S.id));
+    const c = R().sameCard(cards, S.card);
     if (!c) { if (belt && !S.gone) { S.gone = true; draw(); } return; }
-    Object.assign(S, { gone: false, key: keyOf(c), card: c, repo: c.repo, id: c.card });
+    Object.assign(S, { gone: false, key: keyOf(c), card: c });
     S.ctx = ctx;
     draw();
   }

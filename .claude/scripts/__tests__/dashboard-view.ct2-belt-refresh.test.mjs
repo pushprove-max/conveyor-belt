@@ -4,7 +4,7 @@
 // dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
 import { cases, deliver, next, full, iso, settle, expand, P, T0 } from './dashboard-view.helpers.mjs';
-import { v2, shown, inspectSteps, $ } from './dashboard-view.ct2-helpers.mjs';
+import { v2, shown, inspectSteps, key, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
@@ -23,6 +23,47 @@ test('Card Inspector: a review keeps its block when its fix starts', () => {
   d2.panels.belt.data.cards[0].reviews[0].fixed = true;
   next(w, d2);
   assert.equal($(w, '#card-inspect .insp-body > section.insp-review'), was, 'the review block is the same node after its fix started');
+});
+
+// Bug it catches: a new review of the card changed its count of reviews, so the open review fold read its findings
+// again and drew them anew: the Reviewed lines fold the reader had open came back closed.
+test('Card Inspector: an open Reviewed lines stays open when a new review of the card finishes', async () => {
+  const w = v2({ query: '?tab=overview', open: ['belt'] }), d = full(), c = d.panels.belt.data.cards[0];
+  const finding = { text: '[P2] src/a.sh:2 The comment says adds two. Proof: the line prints the sum.' };
+  w.reviewsReply = { ok: true, status: 200, json: () => Promise.resolve({ reviews: [{ round: c.reviews[0].round, time: '2026-11-09T01:15:00Z', findings: [finding] }] }) };
+  deliver(w, d);
+  inspectSteps(w, shown(w, 'belt').querySelector(`li[data-key*="${c.card}"]`));
+  $(w, '#card-inspect .insp-tabs [data-tab="reviews"]').click();
+  $(w, '#card-inspect section.insp-review details.review-fold').open = true;
+  await settle(); await settle();
+  const lines = () => $(w, '#card-inspect details.review-fold details.finding-lines');
+  assert.ok(lines(), 'the finding shows its Reviewed lines');
+  lines().open = true;
+  await settle();
+  const d2 = full(), c2 = d2.panels.belt.data.cards[0];
+  c2.reviews.push({ ...c2.reviews[0], round: c2.reviews[0].round + 1, verdict: 'GO' });
+  next(w, d2);
+  await settle(); await settle(); await settle();
+  assert.equal(w.reviewsAsks.length, 2, 'the new count reads the findings again');
+  assert.ok(lines() && lines().open, 'the Reviewed lines the reader opened came back closed');
+});
+
+// Bug it catches: each Stages column kept its own list, so a card that moved from Build to Review was a new node and
+// the Inspect button the Inspector was opened from left the page: Escape had no control to give the focus back to.
+test('Stages: Escape gives the focus back to Inspect after the card moved to another column', () => {
+  const w = v2({ query: '?tab=overview', open: ['belt'] }), step = (s) => { const d = full(); Object.assign(d.panels.belt.data.cards[0], { step: s, track: null }); return d; };
+  const d = step('build'), c = d.panels.belt.data.cards[0];
+  deliver(w, d);
+  shown(w, 'belt').querySelector('[data-belt-view="stages"]').click();
+  const go = shown(w, 'belt').querySelector(`.stage-col[data-stage="Build"] .pcard[data-key="${c.repo}:${c.card}"] .pcard-go`);
+  assert.ok(go, 'the card is in Build');
+  go.click();
+  assert.equal($(w, '#card-inspect').hidden, false, 'Inspect opens the Card Inspector');
+  next(w, step('review'));
+  assert.ok(shown(w, 'belt').querySelector(`.stage-col[data-stage="Review"] .pcard[data-key="${c.repo}:${c.card}"]`), 'the card moved to Review');
+  key(w, 'Escape');
+  assert.equal(w.document.activeElement, go, 'the focus is not on the Inspect button the Inspector was opened from');
+  assert.ok(go.isConnected, 'the Inspect button left the page');
 });
 
 // Belt 3D with its floor stubbed: no WebGL in jsdom, so the scene is a stub that hands the page its pick().

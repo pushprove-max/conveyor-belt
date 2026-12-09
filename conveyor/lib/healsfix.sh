@@ -26,7 +26,7 @@
 # reason; the failed step's branch stays, and the reason names it (healsfixprune() keeps those of 3 runs at most).
 # A stop (healsfixstop()) ends the step that runs and lands what passed so far; the other entries stay open. A failed run lands, drops and marks nothing.
 # HEALSFIX: {id, repo, sha, started, ended, state: running | done | stopped | failed, pid and pidStarted while it runs,
-# reason (failed), models: {fixer, judge, second}, steps: [{name: fixer | checks | judge | second, done, of}], usd,
+# reason (failed), models: {fixer, judge, second}, efforts: {fixer, judge, second} (each step's effort, healsmodel()'s), steps: [{name: fixer | checks | judge | second, done, of}], usd,
 # landing: [{step: judge | second, branch, landed, sha | nothing | reason}], counts: {judgeLanded, secondLanded, staleDropped,
 # open}}. The run's file, a line an entry: {id, file, fixer, proof, judge, second (each {model, verdict or grade, why,
 # usd} or null), result, why, nothing (true on an entry whose step had nothing to land, else absent), old, new (the changed lines of its file's change, before and after)}.
@@ -69,6 +69,7 @@ healsfixmodels() {
     HFSTEP[$k]=$s
   done
   HFFIXER=$(jq -r .model <<<"${HFSTEP[fixer]}") HFJUDGE=$(jq -r .model <<<"${HFSTEP[judge]}") HFSECOND=$(jq -r .model <<<"${HFSTEP[second]}")
+  HFEFFORTS=$(jq -cn --argjson f "${HFSTEP[fixer]}" --argjson j "${HFSTEP[judge]}" --argjson s "${HFSTEP[second]}" '{fixer: $f.effort, judge: $j.effort, second: $s.effort}')
 }
 # The entries of a run against main's commit <sha>, a line each: {id, file, finding}.
 healsfixentries() { # <sha>
@@ -102,8 +103,8 @@ healsfixstart() {
   elif [ "$n" = 0 ]; then rc=0; echo "conveyor: no comment or doc entry is open; no fix started"
   else
     id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
-    r=$(jq -cn --arg id "$id" --arg repo "$REPO" --arg sha "$sha" --arg t "$(clock)" --argjson n "$n" --arg f "$HFFIXER" --arg j "$HFJUDGE" --arg s "$HFSECOND" \
-      '{id: $id, repo: $repo, sha: $sha, started: $t, ended: null, state: "running", pid: null, models: {fixer: $f, judge: $j, second: $s},
+    r=$(jq -cn --arg id "$id" --arg repo "$REPO" --arg sha "$sha" --arg t "$(clock)" --argjson n "$n" --arg f "$HFFIXER" --arg j "$HFJUDGE" --arg s "$HFSECOND" --argjson e "$HFEFFORTS" \
+      '{id: $id, repo: $repo, sha: $sha, started: $t, ended: null, state: "running", pid: null, models: {fixer: $f, judge: $j, second: $s}, efforts: $e,
         steps: [{name: "fixer", done: 0, of: $n}, {name: "checks", done: 0, of: 0}, {name: "judge", done: 0, of: 0}, {name: "second", done: 0, of: 0}],
         usd: 0, landing: [], counts: {judgeLanded: 0, secondLanded: 0, staleDropped: 0, open: 0}}') && taput "$HEALSFIX" "$r" && : > "${HEALSFIX%.json}-$id.jsonl" \
       || { rm -rf "$w"; exec {fd}>&-; echo "conveyor: the record of the self-heals fix could not be written; no fix started" >&2; return 1; }

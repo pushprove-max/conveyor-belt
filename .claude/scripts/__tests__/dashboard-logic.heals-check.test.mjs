@@ -99,6 +99,31 @@ test('estimate: the default price only with every step at its default; with anot
   assert.equal(fix.estimate(part, 3, false, { ...run, models: { ...fnow, fixer: 'claude-haiku-5-5' } }, fnow), null);
 });
 
+// Bug it catches: the price compared the readers' models alone, so after `control heals check.second <model> high`
+// (or a fix step's effort) the Board gave the last run's medium-effort price, not "no estimate for this model". A
+// record from before efforts were kept ran at the default effort.
+test('estimate: a done run gives no price for the same models at another effort', () => {
+  const models = { first: { model: 'claude-haiku-5-5', entries: 4 }, second: { model: 'claude-sonnet-5-5' } };
+  const high = { first: 'claude-haiku-5-5', second: 'claude-sonnet-5-5', efforts: { first: null, second: 'high' } };
+  assert.equal(estimate({ state: 'done', usd: 0.4, models }, 10, false, high), null, 'a record with no effort ran at medium');
+  const ranHigh = { first: { ...models.first, effort: 'medium' }, second: { ...models.second, effort: 'high' } };
+  assert.equal(estimate({ state: 'done', usd: 0.4, models: ranHigh }, 10, false, high), 1, 'a run at high prices the next one at high');
+  const fnow = { fixer: 'claude-haiku-5-5', judge: 'claude-haiku-5-5', second: 'claude-opus-5-5' }, part = { estimate: 0.1 };
+  const run = { state: 'done', usd: 0.5, models: fnow, efforts: { fixer: 'medium', judge: 'medium', second: 'medium' }, entries: [{ id: 'a' }, { id: 'b' }] };
+  assert.equal(fix.estimate(part, 3, false, run, { ...fnow, efforts: { second: 'high' } }), null);
+  assert.equal(fix.estimate(part, 3, false, { ...run, efforts: { ...run.efforts, second: 'high' } }, { ...fnow, efforts: { second: 'high' } }), 0.75);
+});
+
+// Bug it catches: a check done before the record kept each reader's open count showed no split under Still open,
+// though every entry it marked open was still on the list with its reader; one that left the list gives no split.
+test('splitOf: a record with no split counts it from its open entries while they are all on the list', () => {
+  const rec = recOf({ repo: 'r', check: { id: 'k1', state: 'done', counts: { open: 2 }, models: { first: { model: 'claude-haiku-5-5' }, second: { model: 'claude-sonnet-5-5' } } } });
+  const mark = (by, run = 'k1') => ({ check: { run, verdict: 'open', by } });
+  const n = { first: 'Haiku', second: 'Sonnet' };
+  assert.equal(splitOf(rec, n, [mark('first'), mark('second'), mark('first', 'k0')]), '1 Haiku · 1 Sonnet');
+  assert.equal(splitOf(rec, n, [mark('first')]), '', 'one open entry left the list');
+});
+
 // Bug it catches (#3087 review): the check's results named the readers chosen since, not the ones that did the work.
 test('namesOf: a check names the models its record ran on, and a reader it keeps none of as the first or second reader', () => {
   const { namesOf } = parts['heals-check']({ num, seats });

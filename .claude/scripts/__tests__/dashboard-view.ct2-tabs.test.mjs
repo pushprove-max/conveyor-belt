@@ -23,6 +23,23 @@ test('Back or Forward with the feed lost reopens it for the project of the addre
   assert.deepEqual(w.sources.slice(1).map((s) => s.url), ['events?repo=widgetshop'], 'one new feed, for widgetshop');
 });
 
+// Bug it catches: the Stages board's Push & Checks link (and Back or Forward) changed ?repo= on the tab in view, and
+// the redraw at popstate never asked for that project's parts, so its controls waited for data until the next snapshot.
+test('An address on the same tab with another ?repo= asks for that project\'s parts at once', async () => {
+  const at = (repo) => { const u = new URL(w.CT_SHELL.addressOf(w.location.href, 'live', 'push')); u.searchParams.set('repo', repo); return u.toString(); };
+  const d = two();
+  ['board', 'rules'].forEach((id) => { d.panels[id].data.repos = ['sample', 'widgetshop']; });  // the feed holds sample's alone
+  const w = live({ query: '?tab=overview' }, d);
+  w.history.pushState(null, '', at('sample'));
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle();
+  w.partAsks = [];
+  w.history.pushState(null, '', at('widgetshop'));
+  w.dispatchEvent(new w.PopStateEvent('popstate'));
+  await settle();
+  assert.ok(w.partAsks.some((u) => u.startsWith('part?repo=widgetshop&')), `no part of widgetshop was asked for: ${w.partAsks}`);
+});
+
 // Bug it catches: Rules › Self-heals wrote ?view= and ?group= into the Self-heals address before it pushed Rules, so
 // Back brought them back on Self-heals.
 test('Rules › Self-heals puts its view and group in the Rules address alone: Back returns to Self-heals as it was', async () => {

@@ -70,12 +70,17 @@
       });
   }
   // The fold's body as its read stands, and the summary's "N of M fixes hold" once the next review answered any, both
-  // drawn in place (ctx.patch): a kept row's parts stay the nodes they are.
+  // drawn in place (ctx.patch): a kept row's parts stay the nodes they are. A new count of reviews reads the findings
+  // again, and the body is drawn anew: each Reviewed lines fold the reader had open (det.linesOpen, by its place among
+  // the findings' folds) opens again on the findings drawn next.
   function paint(det) {
     const ctx = det.ctx, h = ctx.h, got = READS.get(keyOf(det.dataset)), sum = det.firstElementChild;
     det.painted = true;
     if (got && got.busy) got.shown.add(det);
+    const was = det.querySelector(':scope > .review-findings');
+    if (was) det.linesOpen = Array.from(was.querySelectorAll('details.finding-lines'), (d) => d.open);
     const shown = got && got.data ? findings(det, got.data) : null, chip = sum.querySelector('.review-holds');
+    if (shown && det.linesOpen) shown.el.querySelectorAll('details.finding-lines').forEach((d, i) => { if (det.linesOpen[i]) d.open = true; });
     if (chip) chip.remove();
     // On a card row (row()) it is one of the row's parts, before the judge chips.
     const host = sum.querySelector(':scope > .review-parts') || sum;

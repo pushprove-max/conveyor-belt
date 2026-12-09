@@ -683,6 +683,7 @@
       window.DASH_APP.showChanged?.(app.param('project'));  // Needs you ends a walk-through of another project, as setProject() does
       if (t) setTab(t, false);
       app.refollow();  // a feed lost before Back or Forward reconnects for the project of the address now in view
+      app.askParts();  // the parts of the project the address names now (?repo=), as a steer asks for them
       if (tab === was) { if (a) applyLayout(); if (last) { idsOf(tab).forEach((id) => draw(panels.get(id), last.panels[partOf(id)])); arrangeSoon(); } }
       drawHead();
     });
