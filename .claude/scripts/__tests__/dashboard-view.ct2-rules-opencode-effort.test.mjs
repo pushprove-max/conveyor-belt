@@ -120,6 +120,22 @@ test('Rules: On in Auto-file self-heals batches, under Auto-file harm batches, s
   await settle(); await settle();
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['healbatch=off'], repo: 'sample' }], 'Undo did not send rules healbatch=off');
 });
+// Bug it catches: the preset marks counted healbatch under the row Auto-file harm batches, so after a preset with both
+// rules Off and `rules healbatch=on`, the unchanged harm row showed "has Off" and its Put back changed healbatch.
+test('Rules: a preset with both batch rules Off, then healbatch=on, marks only Auto-file self-heals batches as modified', async () => {
+  const d = snapOf(), c = d.panels.rules.data.control;
+  c.rules = { ...c.rules, harmbatch: false, healbatch: true };
+  c.preset = { id: 'solo', version: 1, set: { rules: { harmbatch: false, healbatch: false } } };
+  const w = v2({ query: '?tab=rules' }); deliver(w, d);
+  const row = (k) => rulesP(w).querySelector(`.rules-row[data-rule="${k}"]`);
+  assert.equal(row('harmbatch').dataset.drift, undefined, 'Auto-file harm batches is marked modified though only healbatch differs');
+  assert.equal(row('harmbatch').querySelector('[data-act^="preset-putback"]'), null, 'Auto-file harm batches has a Put back');
+  assert.equal(row('healbatch').dataset.drift, 'true', 'Auto-file self-heals batches is not marked modified');
+  w.posts.splice(0);
+  act(row('healbatch'), 'preset-putback-healbatch').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body.args), [['putback', 'healbatch']], 'Put back did not put back healbatch alone');
+});
 
 const builderRow = (w) => rulesP(w).querySelector('.rules-row[data-rule="builder"]');
 const hits = (el) => [...el.querySelectorAll('.rules-price-linebtn')].map((b) => b.dataset.model);
