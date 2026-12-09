@@ -118,7 +118,8 @@ test('Rules: On in Auto-file self-heals batches, under Auto-file harm batches, s
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['healbatch=on'], repo: 'sample' }], 'On did not send rules healbatch=on');
   act(rulesP(w).querySelector('.rules-note'), 'undo').click();
   await settle(); await settle();
-  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['healbatch=off'], repo: 'sample' }], 'Undo did not send rules healbatch=off');
+  // The Undo goes with the change it undoes (undoes, undoRun in panels/rules.js), so the host keeps a save made since.
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['healbatch=off'], repo: 'sample', undoes: [['rules', ['healbatch=on']]] }], 'Undo did not send rules healbatch=off with the change it undoes');
 });
 // Bug it catches: the preset marks counted healbatch under the row Auto-file harm batches, so after a preset with both
 // rules Off and `rules healbatch=on`, the unchanged harm row showed "has Off" and its Put back changed healbatch.
