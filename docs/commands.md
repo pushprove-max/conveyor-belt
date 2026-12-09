@@ -357,7 +357,7 @@ The loop:
 Cards:
 
 - `parts <parent> <issue>...` attaches the issues as GitHub sub-issues of the parent. `parts <parent> --new <title> <body>...` files the parts in order, each held and each waiting on the one before it, and attaches them ([Issues](#issues)).
-- `planissues <plan-file> [--mockup <file | ->] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...` files the issues of an approved plan, held, in the order given, with no type label unless a body's `Labels:` line names it; that line can also name the area label ([Foreman](foreman.md#filing-a-plan)). It files nothing when an item of the plan is in no body and not in the plan's `## Not filed` section, when a body has no `Benefit:` or `Guards:` line, or, in a public repository, when the privacy check flags a title or a body. With `--mockup`, it also files nothing when a mockup line that draws a control is in no body's `Mockup lines:` range and not on the plan's `Mockup not built:` line ([Foreman](foreman.md#filing-a-plan)). With `--mockup -`, it reads the mockup from stdin. The Foreman runs it as `foreman.sh ask <project> planissues <plan-file> --mockup <file> ...`, which sends the mockup from the Foreman's machine. With `--check`, it makes each check, files nothing and writes nothing to GitHub. With `--filed`, the numbers are the issues filed before for the first titles and bodies: it makes each check of all of them, files only the issues after them, and reads each `Depends on: @<k>` line as those numbers. A body with a `Mockup lines:` line needs `--mockup`.
+- `planissues <plan-file> [--mockup <file | ->] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...` files the issues of an approved plan, held, in the order given, with no type label unless a body's `Labels:` line names it; that line can also name the area label ([Foreman](foreman.md#filing-a-plan)). It files nothing when an item of the plan is in no body and not in the plan's `## Not filed` section, when a body has no `Benefit:` or `Guards:` line, or, in a public repository, when the privacy check flags a title or a body. With `--mockup`, it also files nothing when a mockup line that draws a control is in no body's `Mockup lines:` range and not on the plan's `Mockup not built:` line ([Foreman](foreman.md#filing-a-plan)). With `--mockup -`, it reads the mockup from stdin. The Foreman runs it as `foreman.sh ask <project> planissues <plan-file> --mockup <file> ...`, which sends the mockup from the Foreman's machine. With `--check`, it makes each check, files nothing and writes nothing to GitHub. With `--filed`, the numbers are the issues filed before for the first titles and bodies: it makes each check of all of them, files only the issues after them, and reads each `Depends on: @<k>` line as those numbers. A body with a `Mockup lines:` line outside a fenced code block needs `--mockup`.
 - `retry <issue>` gives a blocked card back; with `--fresh`, its next card builds from nothing. `shut <issue>` stops an open card and shuts it, or shuts a blocked card, with the reason "shut by the owner": the loop does not pick the issue again until you run `retry <issue>`. The Board's Close closes the issue, then runs `shut <issue> --closed`: the loop picks the issue again after it is opened again, unless the control record still holds it. Close leaves a held issue held, so when you open it again, also release it with `control release <issue>`. `unblock <issue> --hold` holds a
   blocked card's issue and keeps its work. A main-red fix
   card has no issue. It shows as "Main is red (<commit>)". A card from the Tests page with the Rules tab's Tests page
@@ -909,19 +909,21 @@ Plans:
   it with a reason.
 - `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
   the first refusal: the gate (`plan gate`), a batch that is not of the form below, or a check of `planissues --check`
-  (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line in
-  a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
+  (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line outside
+  a fenced code block in a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
   repository), a child at or over one of the pack's split thresholds (the `split` settings in
-  `.conveyor/project.json`), or a repository that `gh` files in and cannot read.
+  `.conveyor/project.json`) as it is filed, with its plan line and each `Depends on: @<k>` counted as the widest issue
+  number, or a repository that `gh` files in and cannot read.
 - `plan file <id>` files the plan's batch. The batch is the plan's decision `batch` (`plan artifact <id> decision
   batch <file>`), so the review reads it too. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
   "issues": [{"title": "...", "body": "..."}, ...]}`. `plan` names the decision that holds the plan's Markdown.
   `mockup` names the approved mockup, and can be left out. `issues` has 2 to 40 issues: `@1` is the umbrella, `@2`
-  to the last are its children, in order. `@1` is not built, so it cannot have a `Mockup lines:` line. The command
+  to the last are its children, in order. `@1` is not built, so it cannot have a `Mockup lines:` line outside a fenced code block. The command
   first makes each check of `plan preflight` on a frozen copy of the batch. Then it files the issues held
   (`planissues`), makes sure that each is held and has no built label (the `labels.built` setting), attaches each
-  child to `@1` (`parts`), and stores the mockup for each child with a `Mockup lines:` line (`mockup`). The plan's `filing/journal.json` records each issue's link,
+  child to `@1` (`parts`), and stores the mockup for each child with a `Mockup lines:` line (`mockup`). A `Mockup lines:` line in a fenced code
+  block is an example: it is not checked, and it does not make its issue a UI child. The plan's `filing/journal.json` records each issue's link,
   its digest (sha256) and each step done. When a step fails after each issue is filed, run `plan file <id>` again to
   go on. When a create fails or stops part way, the command stops and exits 1. It prints each issue as reconciled
   (filed, with its link), ambiguous (asked of GitHub with no link back: look for it on GitHub) or not filed. After

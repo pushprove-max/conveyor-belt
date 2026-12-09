@@ -279,7 +279,8 @@ mockuplabels() { # <mockup file> <ranges> <body>
 # With `--mockup <file>` after the plan file, the bodies must also build the mockup (mockupcover, which prints each
 # `Mockup not built:` line of the plan after the filing). Without it, a plan with a line that names a `.html` file (a
 # word that ends in `.html`, any case) is refused, exit 2, nothing filed: such a plan has a mockup to check.
-# A body with a line that starts with `Mockup lines:` and no --mockup is refused too, exit 2: its ranges are of a mockup.
+# A body with a line outside fenced blocks that starts with `Mockup lines:` (mockuplined(), lib/issueform.sh) and no
+# --mockup is refused too, exit 2: its ranges are of a mockup.
 # With `--check` after the plan file (and the mockup) it makes each check above and each of heldissues (heldcheck()), files nothing and
 # writes nothing to GitHub, and prints one line when all pass (`conveyor.sh plan preflight`, commands/plan-file.sh).
 # With `--filed <n>[,<n>...]` there, fewer numbers than issues: the first issues were filed before as those numbers (a
@@ -306,7 +307,7 @@ planissues() { # <plan file> [--mockup <file>] [--filed <n>[,<n>...] | --check] 
     echo "conveyor: planissues: plan line ${t%%:*} names an HTML file, so the plan has a mockup: give it with --mockup <file> after the plan file; nothing filed" >&2; return 2
   fi
   for ((i = 2; i <= $#; i += 2)); do
-    [ -n "$mk" ] || ! grep -q '^Mockup lines:' <<<"${!i}" \
+    [ -n "$mk" ] || ! mockuplined "${!i}" \
       || { echo "conveyor: planissues: issue $((i / 2)) has a \"Mockup lines:\" line, so the plan has a mockup: give it with --mockup <file> after the plan file; nothing filed" >&2; return 2; }
     b=$(printf '%s' "${!i}" | LC_ALL=C tr -s '[:space:]' ' '); bodies+=$b$'\n'; raw+=("${!i}")
   done
