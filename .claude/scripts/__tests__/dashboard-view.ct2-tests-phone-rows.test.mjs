@@ -10,7 +10,7 @@ import { deliver, next, act, cases, cssAt, settle, TA } from './dashboard-view.h
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
-const { MERGE, snap, tp, rowOf, open } = TA;
+const { MERGE, X, snap, tp, rowOf, open } = TA;
 const WHOLE = 'conveyor/conveyor.test.sh';
 const show = (d = snap()) => { const w = v2({ query: '?tab=tests&view=explorer' }); deliver(w, d); return w; };
 const names = (w) => Array.from(tp(w).querySelectorAll('.tests-row'), (r) => r.dataset.file);
@@ -187,6 +187,40 @@ test('Tests: a snapshot that drops the last selected file closes Bulk Optimize w
   try { next(w, d); } finally { w.HTMLElement.prototype.focus = own; }
   assert.equal(modal.hidden, true, 'the redraw closes the preview');
   assert.deepEqual(calls.filter(([el]) => el === opener).map(([, a]) => a), ['[{"preventScroll":true}]'], 'the focus goes back to Optimize with no scroll');
+});
+
+// Bulk Optimize's modal open on the files of d (each selected), and the issue box of file in it.
+function optimizing(d, files) {
+  const w = show(d);
+  files.forEach((f) => act(rowOf(w, f), 'select').click());
+  act(tp(w), 'bulk-optimize').click();
+  const modal = w.document.querySelector('.tests-optimize-modal');
+  return { w, modal, item: (f) => Array.from(modal.querySelectorAll('.tests-preview[data-file]')).find((x) => x.dataset.file === f), note: () => modal.querySelector('.tests-refused') };
+}
+
+// Bug it catches: Remove drew the preview again but not the note beside it, so after File refused a blank title the
+// modal still asked to fix the title of the issue just removed.
+test('Tests: Remove of the issue whose title File refused takes its error out of Bulk Optimize', () => {
+  const { modal, item, note } = optimizing(snap(), [MERGE, X]);
+  TA.type(act(item(MERGE), 'many-title'), '');
+  act(modal, 'bulk-file').click();
+  const input = `drafts ${MERGE} (title blank) and ${X}, File, then Remove ${MERGE}`;
+  assert.match(note().textContent, new RegExp(`issue about ${MERGE} first`), `${input}: File says to fix ${MERGE}`);
+  act(item(MERGE), 'many-remove').click();
+  assert.equal(note().textContent, '', `${input}: no error is left of the issue removed`);
+  assert.equal(note().hidden, true, `${input}: the error line is hidden`);
+});
+
+// Bug it catches: when the newest snapshot made the only file of the preview a runner, File took it out and the note
+// still said "Check the preview, then file it." with nothing left to file.
+test('Tests: File with its only file now wholeOnly does not ask to file again', () => {
+  const d = snap(), { w, modal, note } = optimizing(d, [MERGE]);
+  d.panels.tests.data.tests.files.find((f) => f.file === MERGE).wholeOnly = true;
+  next(w, d);
+  act(modal, 'bulk-file').click();
+  const input = `preview of ${MERGE}, a snapshot marks it wholeOnly, then File`;
+  assert.match(note().textContent, /Nothing was filed\. No issue is left to file\./, `${input}: the note`);
+  assert.doesNotMatch(note().textContent, /file it/, `${input}: the note asks to file nothing`);
 });
 
 // The Tests part of a window `width` px wide: ct-shell.css's rules at that width (cssAt) in a style element, so

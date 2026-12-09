@@ -3095,7 +3095,8 @@ settings are saved:
 
 - **Test actions**: "Model for Tests actions", the CLI, model and effort that Judge and Explain the slowdown use. It
   is saved in the control record. "In force" shows the saved model, as the measures CLI, Model and Effort, only while
-  you have a change that is not saved.
+  you have a change that is not saved, or while the saved CLI is not on this machine. Then the CLI menu shows it as
+  "<cli> (not installed)".
   A suite plan (`conveyor.sh testaction suite-plan`) uses the same model. When a card runs 20 or more test files with
   `node --test` or pytest from the checkout's root, and `test.poolCommand` is not set, the plan gives the built-in worker of that runner as a
   `test.poolCommand` toggle. For files that a card runs with Vitest, Jest, Go or Rust, it gives a card instead
@@ -3108,6 +3109,7 @@ settings are saved:
   filed" (`conveyor/README.md`, The test-speed survey).
 - **Auto-file**: the switch for the test rules (`conveyor.sh testrules`), their guards and their fields, saved in the
   pack file. The preview of what the rules matched is under the switch, and the log of what they filed is at the end.
+  A rule with the measure `budget` shows no fields, only a line that says it is ignored: no test file has a CPU budget.
   Each log line shows its time, the chip "Filed" with the issue link or the chip "Stopped" with the measure By (the
   guard), the measure Rule and the file, with the rule and the file as code, then the reason. Each is in a box of its own (`conveyor/README.md`, Test actions).
 

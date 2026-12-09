@@ -17,11 +17,13 @@
   let scrolledAt = null, timer = null, releasing = false, arrangeHeld = false;
   const scrolling = () => scrolledAt !== null && now() - scrolledAt < SCROLL_MS;
   // A key press the browser scrolls the page with is part of the scroll, not the owner's action: Page Down held down
-  // would otherwise draw at each repeat. In a field the key moves the caret, so it is an action there. Space on a button
-  // is a click as well, which ends the hold.
+  // would otherwise draw at each repeat. In a field the key moves the caret, so it is an action there. A checkbox or a
+  // radio button is no such field: the page scrolls. Space on a button, a checkbox or a radio button is a click as
+  // well, which ends the hold.
   const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ']);
+  const FIELDS = 'input:not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable]';
   const scrollsPage = (e) => SCROLL_KEYS.has(e.key) && !e.defaultPrevented
-    && !(e.target && typeof e.target.closest === 'function' && e.target.closest('input, textarea, select, [contenteditable]'));
+    && !(e.target && typeof e.target.closest === 'function' && e.target.closest(FIELDS));
   // Runs fn now, or, while the page scrolls, when the hold ends: the last fn given for key, in place of an earlier one.
   function hold(key, fn) {
     if (releasing || (!scrolling() && !held.size && !arrangeHeld)) { fn(); return; }

@@ -56,3 +56,42 @@ test('Commit patterns: Run scan\'s Started box stays after a switch to another p
   showAt(w, 'sample');
   assert.match(box() ? box().textContent : '', /Started/, 'the Started box is gone after a switch away and back');
 });
+
+// Test Settings as a snapshot d shows it.
+const settingsOf = (d) => { const w = v2({ query: '?tab=tests&view=settings' }); deliver(w, d); return w; };
+const ruleBox = (w, name) => Array.from(sp(w).querySelectorAll('.tests-rule')).find((r) => r.dataset.rule === name);
+
+// Bug it catches: the CLI menu listed only the host's CLIs, so a saved seat whose CLI is not installed showed
+// "Default (none)", and In force, shown only while a change was unsaved, was hidden: the saved seat showed nowhere.
+test('Test settings: a saved Tests model whose CLI is not installed shows that CLI, and In force', () => {
+  const d = snap({ model: { cli: 'codex', model: 'gpt-6.1-sol', effort: 'high' } });
+  delete d.panels.tests.data.clis.codex;
+  const w = settingsOf(d), cli = sp(w).querySelector('[data-act="tmodel-cli"]'), was = sp(w).querySelector('.tests-in-force');
+  const input = 'saved seat codex · gpt-6.1-sol · high, host CLIs claude only';
+  assert.equal(cli.value, 'codex', `${input}: the CLI menu shows the saved CLI`);
+  assert.equal(cli.selectedOptions[0].textContent, 'codex (not installed)', `${input}: the CLI menu says it is not installed`);
+  assert.equal(was.hidden, false, `${input}: In force shows the saved seat`);
+  assert.match(was.textContent, /codex.*gpt-6\.1-sol.*high/, `${input}: In force names the saved seat`);
+});
+
+// Bug it catches: the engine skips a rule of the measure budget (testrules.sh), but the Board showed it On with a
+// blank Measure, as if it filed issues.
+test('Test settings: an auto-file rule of the measure budget says it is ignored, not On', () => {
+  const rules = { ...TA.RULES, list: [{ name: 'old budget', on: true, measure: 'budget', limit: 1, runs: 3, minRuns: 3 }] };
+  const w = settingsOf(snap({ rules })), box = ruleBox(w, 'old budget');
+  assert.match(box.textContent, /Ignored: no test file has a CPU budget/, 'rule old budget, measure budget, on: says it is ignored');
+  assert.equal(box.querySelector('[data-act="rule-on-field"]'), null, 'rule old budget, measure budget, on: has no On field');
+});
+
+// Bug it catches: Limit and Runs in a row took their help from the snapshot's measure, so after Measure was saved as
+// flaky they still showed the help of a CPU rule until the next snapshot.
+test('Test settings: a Measure saved as flaky shows the count help of Limit before a new snapshot', async () => {
+  const w = settingsOf(snap()), help = (k) => ruleBox(w, 'over usual').querySelector(`[data-limit="rule-${k}"] .rules-what`).textContent;
+  TA.pick(ruleBox(w, 'over usual').querySelector('[data-act="rule-measure-field"]'), 'flaky');
+  ruleBox(w, 'over usual').querySelector('[data-act="rule-measure-save"]').click();
+  await settle(); await settle(); await settle();
+  const input = 'rule over usual, measure usual saved as flaky, no new snapshot';
+  assert.equal(ruleBox(w, 'over usual').querySelector('[data-act="rule-measure-field"]').value, 'flaky', `${input}: Measure shows flaky`);
+  assert.match(help('limit'), /count in those days/, `${input}: the Limit help`);
+  assert.equal(help('runs'), 'This rule does not use this setting.', `${input}: the Runs in a row help`);
+});

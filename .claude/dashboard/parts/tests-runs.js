@@ -4,7 +4,7 @@
 // preview's Last runs) and parts/tests-rows.js (Last run took on hover) read them; parts/tests-suite.js reads
 // releaseLine (the Release Tier's line at the page's head) and spineOff (the Card Spine's warning), which
 // parts/rules-spine.js reads too; parts/tests-rows.js reads mapOwn (the test map's state line and controls), and it and parts/tests-actions.js
-// read optKey (an Optimize filing's row key). Tested with no page in dashboard-logic.ct2-tests.test.mjs.
+// read optKey (an Optimize filing's row key); parts/tests-actions.js reads runner (a file Optimize leaves out). Tested with no page in dashboard-logic.ct2-tests.test.mjs.
 (() => {
   'use strict';
   // The kind of a run: "whole suite", "run by hand" (a line of suiteruns.jsonl with how "hand": a run of chosen files),
@@ -46,5 +46,8 @@
   // Recent actions: its issue; for a card of no issue its entry's id, as two filed in one second share their time; the
   // time alone for a snapshot from before id.
   const optKey = (o) => o.issue ?? o.id ?? o.time;
-  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey };
+  // Whether a test file of the snapshot is a runner (wholeOnly): its time is its files' time, so Optimize leaves it out,
+  // at the open of its preview and at File (parts/tests-actions.js).
+  const runner = (f) => !!f && typeof f === 'object' && f.wholeOnly === true;
+  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner };
 })();

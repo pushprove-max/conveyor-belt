@@ -32,7 +32,7 @@
       draw();
     };
     const select = seatSelect;
-    const cli = select('tmodel-cli', 'Tests model: CLI', [['', 'Default (none)']].concat(Object.keys(clis).map((c) => [c, c])), v.cli,
+    const cli = select('tmodel-cli', 'Tests model: CLI', seatClis(clis, v.cli), v.cli,
       (x) => edit({ cli: x, model: '', effort: '', other: false }));
     const model = select('tmodel-model', 'Tests model: model', v.cli ? [['', 'Pick a model']].concat(listed.map((m) => [m, m]), [[OTHER, 'Other…']]) : [['', 'No model']],
       typed ? OTHER : v.model, (x) => (x === OTHER ? edit({ other: true, model: listed.includes(v.model) ? '' : v.model }) : edit({ model: x, other: false })));
@@ -48,12 +48,25 @@
     const save = button('Save', 'btn-primary', 'tmodel-save', 'Save the Tests model: CLI, model and effort', () => seatSave(repo));
     const cancel = button('Cancel', 'btn-quiet', 'tmodel-cancel', 'Put the Tests model back as it is in force', () => { S.tmodel.delete(repo); draw(); });
     // In force says what is saved only while the selects show another value (an unsaved change): else it repeats them.
-    const was = h('span', 'tests-in-force fact-row');
-    was.append(h('span', 'board-label', 'In force'), ...(inForce ? seatFacts(inForce.cli, inForce.model, inForce.effort || 'default effort') : [h('span', 'board-from', 'none')]));
-    function mark() { const on = unsaved(); [flag, save, cancel, was].forEach((x) => { x.hidden = !on; }); }
+    // A saved CLI this host does not have lists no efforts, so its effort cannot show: In force shows then too.
+    const was = seatWas(h, inForce);
+    const lost = !!set.cli && !obj(clis[set.cli]);
+    function mark() { const on = unsaved(); [flag, save, cancel].forEach((x) => { x.hidden = !on; }); was.hidden = !on && !lost; }
     mark();
     out.push(effort, flag, save, cancel, was);
     return out;
+  }
+  // The Tests model's CLI menu: Default, each CLI of this host, and a picked CLI this host does not have (off its
+  // PATH), as on the Rules tab, so it shows as picked.
+  function seatClis(clis, picked) {
+    const gone = picked && !obj(clis[picked]) ? [[picked, `${picked} (not installed)`]] : [];
+    return [['', 'Default (none)']].concat(Object.keys(clis).map((c) => [c, c]), gone);
+  }
+  // The Tests model's In force line: the saved seat's facts, or none.
+  function seatWas(h, inForce) {
+    const was = h('span', 'tests-in-force fact-row');
+    was.append(h('span', 'board-label', 'In force'), ...(inForce ? seatFacts(inForce.cli, inForce.model, inForce.effort || 'default effort') : [h('span', 'board-from', 'none')]));
+    return was;
   }
   // A menu of the Tests model (seatCtl): opts [value, text], value picked; fn(value) on a change.
   function seatSelect(act, label, opts, value, fn) {
@@ -87,7 +100,7 @@
   function chosen(files, how) {
     const out = { files: [], left: [] };
     files.filter((f) => S.sel.has(f.file)).forEach((f) => {
-      const why = how === 'judge' && !tmodel() ? NO_SEAT : how === 'optimize' && f.wholeOnly === true ? RUNNER_WHY : null;
+      const why = how === 'judge' && !tmodel() ? NO_SEAT : how === 'optimize' && window.DASH_TESTS_RULES.runner(f) ? RUNNER_WHY : null;
       if (why) out.left.push({ file: f.file, why }); else out.files.push(f);
     });
     return out;
@@ -200,6 +213,11 @@
   // Optimize asks for the preview, not at each refresh, so a refresh keeps what is typed in it; each draw of the Tests
   // panel calls this. Esc, Close or another overlay closes it, which ends the preview as Cancel does.
   let modal = null;
+  // What to do after File left files out, by the n issues of the preview still to file.
+  const fileNext = (n) => (n ? 'Check the preview, then file it.' : 'No issue is left to file.');
+  // The modal's note of answer x, with n issues left in the preview. A note of files left out (runner) says what to do
+  // next by the issues left now: a Remove can leave none.
+  const refusedSaid = (x, n) => [x.note, x.runner ? fileNext(n) : null, x.said, ...x.lines.filter((l) => !l.ok).map((l) => `${l.file}: ${l.text}`)].filter(Boolean).join(' ');
   function manyModal() {
     const OV = window.CT_OVERLAYS, a = asking('many') ? S.ask : null;
     if (!OV) return;
@@ -225,7 +243,7 @@
     }
     // Why the last File N issues filed nothing, or which files it could not file: the bar that says it is behind the modal.
     const x = S.answers && S.answers.what === 'Optimize' && !S.answers.pending ? S.answers : null, note = modal.querySelector('.sheet-body > .tests-refused');
-    note.textContent = x ? [x.note, x.said, ...x.lines.filter((l) => !l.ok).map((l) => `${l.file}: ${l.text}`)].filter(Boolean).join(' ') : '';
+    note.textContent = x ? refusedSaid(x, a.items.length) : '';
     note.hidden = !note.textContent;
     const wait = modal.querySelector('.sheet-body > .tests-sending'), n = a.items.length;
     wait.replaceChildren(...(busy ? [progress(`Filing ${n} ${n === 1 ? 'issue' : 'issues'}`), ` Filing ${n} ${n === 1 ? 'issue' : 'issues'}: ${SENDING}`] : []));
@@ -243,11 +261,14 @@
       const item = h('div', 'tests-preview');
       item.dataset.file = it.file;
       // Remove: this file's issue is not filed; the preview is drawn again in place, its count and File N issues with it.
+      // File's refusal of this issue (its title or text) goes too: the bar and the modal are drawn again without it.
       const rm = button('Remove', 'btn-quiet', 'many-remove', `Remove the issue about ${it.file}: it is not filed`, () => {
         a.items = a.items.filter((x) => x !== it);
         const now = manyPreview();
         el.replaceWith(now);
         S.ctx.focusInto(now.querySelector('[data-act="many-title"], [data-act="bulk-cancel"]'));
+        if (S.answers && S.answers.what === 'Optimize' && S.answers.about === it.file) { S.answers = null; draw(); }
+        else if (S.answers && S.answers.what === 'Optimize' && S.answers.runner) draw();  // its next step goes by the issues left
         say(`The issue about ${it.file} is removed. ${a.items.length} ready to file.`);
       });
       item.append(h('p', 'board-label', it.file), rm,
@@ -259,20 +280,20 @@
     const file = button(`File ${n} ${n === 1 ? 'issue' : 'issues'}`, 'btn-primary', 'bulk-file', `File ${n} ${n === 1 ? 'issue' : 'issues'}`, () => {
       // A file that the newest snapshot marks a runner (wholeOnly) since the preview opened is taken out, as Optimize
       // leaves one out at the open (chosen()), and nothing is filed: the preview is drawn again, and the bar says why.
-      const now = list(tests() && tests().files).filter((f) => obj(f) && f.wholeOnly === true).map((f) => f.file);
+      const now = list(tests() && tests().files).filter(window.DASH_TESTS_RULES.runner).map((f) => f.file);
       const runners = a.items.filter((it) => now.includes(it.file));
       if (runners.length) {
         a.items = a.items.filter((it) => !runners.includes(it));
         a.left = a.left.concat(runners.map((it) => ({ file: it.file, why: RUNNER_WHY })));
-        const why = `Left out, as the newest figures run it only with the whole suite: ${runners.map((it) => it.file).join(', ')}. Nothing was filed. Check the preview, then file it.`;
+        const why = `Left out, as the newest figures run it only with the whole suite: ${runners.map((it) => it.file).join(', ')}. Nothing was filed.`;
         const again = manyPreview();
         el.replaceWith(again);
         S.ctx.focusInto(again.querySelector('[data-act="many-title"], [data-act="bulk-cancel"]'));
-        S.answers = { what: 'Optimize', lines: [], left: [], note: why }; draw(); say(why); return;
+        S.answers = { what: 'Optimize', lines: [], left: [], note: why, runner: true }; draw(); say(`${why} ${fileNext(a.items.length)}`); return;
       }
       const bad = a.items.find((it) => !it.title.trim() || /[\r\n]/.test(it.title.trim()) || !it.body.trim());
       // The bar shows why, by the button clicked; the preview already names the files left out.
-      if (bad) { const why = `Type a title of one line and a text for the issue about ${bad.file} first.`; S.answers = { what: 'Optimize', lines: [], left: [], note: why }; draw(); say(why); return; }
+      if (bad) { const why = `Type a title of one line and a text for the issue about ${bad.file} first.`; S.answers = { what: 'Optimize', lines: [], left: [], note: why, about: bad.file }; draw(); say(why); return; }
       bulk('Optimize', 'test-issue', a.items.flatMap((it) => [it.file, it.title.trim(), it.body.trim()]), a.items.map((it) => it.file), a.left, () => { S.ask = null; });
     });
     file.disabled = !n;  // each issue removed: nothing to file
@@ -297,7 +318,7 @@
     return el;
   }
   // The fix its card made: sped up, split into <files>, merged into <files> or deleted.
-  const fixSaid = (o) => ((o.fix === 'split' || o.fix === 'merged') && intoEl(o) ? intoEl(o, `${o.fix} into `) : typeof o.fix === 'string' ? o.fix : null);
+  const fixSaid = (o) => ((o.fix === 'split' || o.fix === 'merged') && intoEl(o, `${o.fix} into `)) || (typeof o.fix === 'string' ? o.fix : null);
   // What a landed Optimize did (#130): its proof's CPU s before and after (with no after, the median of the file's runs
   // since it landed), the change, and whether it helped (the file got faster); null when its numbers are not on record.
   function gainOf(o) {
@@ -598,17 +619,21 @@
     const h = S.ctx.h, box2 = h('div', 'tests-rule'), name = x.name;
     box2.dataset.rule = name;
     box2.append(h('p', 'board-label', `Rule: ${name}`));
-    const fld = (k, words, help, o) => box2.append(row(`rule-${k}`, words, help, null, ...setting(`rule:${k}:${name}`, Object.assign({ act: `rule-${k}`, label: `${words} of rule ${name}`,
+    // The measure saved, before a snapshot names it too, as its field shows it (setting()).
+    const measure = shown(`rule:measure:${name}`);
+    // The engine skips a rule of the measure budget (testrules.sh), which the pack file may still hold.
+    if (measure === 'budget') { box2.append(h('p', 'board-from', 'Ignored: no test file has a CPU budget, so this rule files no issue. Remove it, or set another measure, with conveyor.sh testrules on the build machine.')); return box2; }
+    const fld =(k, words, help, o) => box2.append(row(`rule-${k}`, words, help, null, ...setting(`rule:${k}:${name}`, Object.assign({ act: `rule-${k}`, label: `${words} of rule ${name}`,
       send: (v) => rulesCmd(['set', name, k, v]), said: (v) => `rule ${name}: ${k} now ${v}` }, o))));
     fld('on', 'On', 'On: this rule files issues. Off: it files none.', { choices: ONOFF, check: () => null });
     fld('measure', 'Measure', 'What the rule measures in the test runs of each file.', { choices: MEASURES, check: () => null });
     // A count rule (flaky, failed) matches at its limit and does not use runs in a row (testrulesmatches()).
-    const count = x.measure === 'flaky' || x.measure === 'failed';
+    const count = measure === 'flaky' || measure === 'failed';
     fld('limit', 'Limit (times, or a count)', count ? 'A file matches when its count in those days is 1 or more and is this limit or more.' : 'A file matches when its measure is over this limit.', { type: 'number', check: checkBy(LIMIT, 'The limit is a number of 0 or more, as 1 or 1.5.') });
     fld('runs', 'Runs in a row', count ? 'This rule does not use this setting.' : 'A file matches only when its last runs, this many, are all over the limit.', { type: 'number', check: checkBy(WHOLE1, 'Runs in a row is a whole number of 1 or more.') });
     fld('minRuns', 'Least runs on record', 'The rule does not look at a file with fewer runs on record.', { type: 'number', check: checkBy(WHOLE0, 'Least runs on record is a whole number of 0 or more.') });
     if (count) fld('days', 'Days', 'The rule counts the test steps of this many past days.', { type: 'number', check: checkBy(WHOLE1, 'Days is a whole number of 1 or more.') });
-    if (x.measure === 'clock') fld('minClock', 'Least clock s of a run', 'A file matches only when each of those runs took at least this many clock seconds.', { type: 'number', check: checkBy(LIMIT, 'Least clock s is a number of 0 or more.') });
+    if (measure === 'clock') fld('minClock', 'Least clock s of a run', 'A file matches only when each of those runs took at least this many clock seconds.', { type: 'number', check: checkBy(LIMIT, 'Least clock s is a number of 0 or more.') });
     return box2;
   }
   // What auto-file did (autofile), from the rules' record r.

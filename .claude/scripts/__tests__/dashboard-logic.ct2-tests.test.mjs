@@ -45,3 +45,11 @@ test('mapOwn: own decides; an older snapshot\'s made map with no made time and n
   assert.equal(M({ ...old, made: '2026-11-20T10:00:00Z', own: true }), true);
   assert.equal(M(null), false);
 });
+
+// Bug it catches: Optimize leaving out a file that is no runner (wholeOnly missing, false or a string), and so filing
+// no issue for it, or filing one for a runner, whose time is its files' time.
+test('runner: only a file whose wholeOnly is true', () => {
+  const R = ctx.window.DASH_TESTS_RULES.runner, f = { file: 'conveyor/conveyor.test.sh' };
+  assert.equal(R({ ...f, wholeOnly: true }), true);
+  for (const x of [f, { ...f, wholeOnly: false }, { ...f, wholeOnly: 'true' }, null, undefined]) assert.equal(R(x), false, JSON.stringify(x));
+});
