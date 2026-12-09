@@ -765,6 +765,10 @@ PRIVSHUT="a privacy hit in the card's own change is still there after its $PRIVF
 # OWNSHUT is (its issue still open, nothing landed), but it names no owner.
 # shellcheck disable=SC2034 # read by lib/issues.sh, lib/views.sh, lib/snapshot.sh, lib/slices.sh, lib/testaction.sh and commands/shut.sh
 ENGSHUT='shut by the engine'
+# How the reason of the closed line of a blocked main-red fix card starts when a push block gave its entry a new fix
+# card (redswapped(), lib/redfix.sh): retry() (lib/issues.sh) names such a card replaced, not fixed, as main stays red.
+# shellcheck disable=SC2034 # read by lib/redfix.sh and lib/issues.sh
+SWAPPED='Replaced: the push block of '
 # The end line of one card's lines (a jq def, cardend, on a json array), for retry() (lib/issues.sh) and healsharmstate()
 # (lib/healsharmagain.sh): its last landed, closed or blocked line, a blocked line a later end line supersedes left out; null if none.
 # shellcheck disable=SC2034 # read by lib/issues.sh and lib/healsharmagain.sh

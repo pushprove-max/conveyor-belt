@@ -331,13 +331,20 @@ t_pushblockblockedmoved() {
 # Review follow-up of #1683, finding 1. Bug it catches: a push block at a commit whose main-red fix card had blocked was
 # added to that card's entry, which kept the blocked card, so redpick() made no fix card for the block until a person
 # retried it. Main is red at c1's commit, its fix card cx blocked; the push of that commit fails typecheck-web
-# (pushred(), as the push files it): the entry is given a new fix card, named in the record.
+# (pushred(), as the push files it): the entry is given a new fix card, named in the record. Bugs it catches too: cx,
+# closed as replaced outside the records' lock, was given back by a `retry cx` between redswapped()'s read and write
+# (paused at line(); the retry waits at the lock); retry then said cx closed as already fixed, though main is red.
 t_pushblockblockedred() {
-  local l1 c
+  local l1 c p r
   pfix
   jq -cn --arg s "$l1" '{reds: [{sha: $s, cases: [{case: "lib/a.test.sh: adds", file: "lib/a.test.sh", by: "c9", files: ["lib/a.test.sh"], last: ""}], card: "cx"}]}' > "$ST/mainred.json"
   jq -cn '{card: "cx", issue: 0, step: "picked", time: "2026-11-18T10:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", mainRed: "x"}, {card: "cx", issue: 0, step: "blocked", time: "2026-11-18T10:02:00Z", tokens: {claude: 0, codex: 0}, result: "failed", sha: "", reason: "tests failed"}' >> "$ST/cards.jsonl"
-  fx_in "cd \"\$R\" && pushred $l1 typecheck-web c1 1 && locked redpick"; c=$(cat "$T/$CASE/run.out"); c=${c%% *}
+  ( eng "eval \"\$(declare -f line | sed '1s/^line /swapline /')\"; line() { [ \"\${FUNCNAME[1]}\" != redswapped ] || { ev_signal at && ev_wait go; }; swapline \"\$@\"; }; pushred $l1 typecheck-web c1 1" ) > "$T/$CASE/red.out" 2>&1 & p=$!
+  ev_wait at || fail "pushred $l1 typecheck-web c1 1 did not close cx: $(cat "$T/$CASE/red.out")"; ( eng 'locked retry cx' ) > "$T/$CASE/retry.out" 2>&1 & r=$!
+  wait_until 'lockwaits "$r" || ! kill -0 "$r" 2>/dev/null'; ev_signal go; wait "$p"; wait "$r"
+  [[ $(< "$T/$CASE/retry.out") == *'cx closed as replaced'* ]] && [ "$(st 'select(.card == "cx") | "\(.step) \(.reason)"' | tail -n 1 | cut -c1-16)" = 'closed Replaced:' ] \
+    || fail "retry cx, run while pushred closed cx as replaced: cx was given back, or retry did not say it was replaced: $(cat "$T/$CASE/retry.out" "$T/$CASE/red.out") $(st 'select(.card == "cx")')"
+  fx_in "cd \"\$R\" && locked redpick"; c=$(cat "$T/$CASE/run.out"); c=${c%% *}
   [[ $c =~ -0$ ]] && [ "$(jq -r .reds[0].card "$ST/mainred.json")" = "$c" ] && [ "$(jq -r .reds[0].push.check "$ST/mainred.json")" = typecheck-web ] \
     || fail "with main red at $l1 and its fix card cx blocked, pushred $l1 typecheck-web c1 1 then redpick did not give the entry a new fix card: $(cat "$T/$CASE/run.out" "$ST/mainred.json")"
 }

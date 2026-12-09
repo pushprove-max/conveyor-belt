@@ -4,13 +4,17 @@
 # Engine cases of the loop's push turn (pushturn(), lib/push.sh) when another writer or the network acts on the push
 # between turns: a Push now refused after the loop's push job ended does not hide why that job did not start
 # (pushended(), $PUSHLOOP); a transport failure of the immediate push of a failed run's fix card does not put that
-# landing back on the batch schedule (pushfixowed()). The fixtures are pushtests.test.sh's (pushfix, pushnow, PUSHTURN,
-# STUBPUSH), in helpers/pushtests.sh.
+# landing back on the batch schedule (pushfixowed()); a push block filed again on the same commit (Push now) keeps its
+# blocked fix card, with the new push's log (redfix.sh pushred(); one that takes a blocked main-red fix card's entry
+# closes that card: t_pushblockblockedred, pushblockfix.test.sh). The
+# fixtures are pushtests.test.sh's (pushfix, pushnow, PUSHTURN, STUBPUSH), in helpers/pushtests.sh, and
+# pushflaky.test.sh's (pfix), in helpers/pushflaky.sh.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pushtests.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/pushflaky.sh"
 
 # Bug it catches: the loop read why its push job did not start from $PUSHLAST, which a Push now refused (a full test
 # run holds its lock) writes too. Refused between the job's end and the loop's next turn, it hid the loop's why (the
@@ -56,4 +60,25 @@ t_pushfixtransport() {
   pushnow "$STUBPUSH$PUSHTURN"
   [ "$(cat "$STUB/pushcalls" 2>&1)" = "$c 0" ] && [ "$(cat "$T/$CASE/push.out")" = null ] \
     || fail "after a transport failure, the landed fix card $c was held for the batch rule: $(cat "$STUB/pushcalls" "$T/$CASE/push.out" 2>&1)"
+}
+
+# Main-red fix card <card>'s picked line, then its blocked line, in the card records.
+blockedfix() { # <card>
+  jq -cn --arg c "$1" '{card: $c, issue: 0, step: "picked", time: "2026-11-18T10:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", mainRed: "x"},
+    {card: $c, issue: 0, step: "blocked", time: "2026-11-18T10:02:00Z", tokens: {claude: 0, codex: 0}, result: "failed", sha: "", reason: "tests failed"}' >> "$ST/cards.jsonl"
+}
+
+# Bug it catches: Push now (pushnow(), lib/fulltest.sh) pushes a commit the loop holds again, and its check fails the
+# same way. pushred() skipped the entry's blocked fix card cf and set its card to null, so redpick() started a second
+# fix card for the same failure and left cf with no entry. The block filed again keeps cf, and the pick starts none.
+# Bug it catches too: the kept entry kept the first push's log, which push() prunes, so cf's retry read a gone log
+# (redissue()): the entry takes the new push's log and reason.
+t_pushnowsameblock() {
+  local l1
+  pfix
+  jq -cn --arg s "$l1" '{reds: [{sha: $s, cases: [], card: "cf", push: {check: "typecheck-web", card: "c1", issue: 1, log: "old.log", reason: "old"}}]}' > "$ST/mainred.json"
+  blockedfix cf
+  fx_in "cd \"\$R\" && pushred $l1 typecheck-web c1 1 new.log again && locked redpick"
+  [ "$RC" = 0 ] && [ "$(jq -c '[.reds[] | .card, .push.log, .push.reason]' "$ST/mainred.json")" = '["cf","new.log","again"]' ] && [ "$(st 'select(.step == "picked") | .card')" = cf ] \
+    || fail "pushred $l1 typecheck-web c1 1 new.log again, its fix card cf blocked, then redpick: the entry did not keep cf with the new log and reason, or a second fix card was picked:$(cat "$T/$CASE/run.out" "$ST/mainred.json")"
 }

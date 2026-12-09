@@ -36,8 +36,8 @@
 # fe_pool, the same), so CONVEYOR_TEST_END is its end with no such wait. Past it,
 # timeout ends the file and everything it started, and the output says it timed out, and with a factor over 1, the
 # line's own seconds and the factor. Its log keeps it begun with no `-- ok|FAIL` line, and a `-- timeout <file>` line
-# in the log alone (no reader of results reads it: testclock() does, so the run's limit is never said to have stopped
-# it), and the run, once its other files ran, exits 124, as a run that ran out of time does: testfails() names it as
+# in the log alone (testclock() reads it, so the run's limit is never said to have stopped it, and testfails() names
+# the file in ownLimit), and the run, once its other files ran, exits 124, as a run that ran out of time does: testfails() names it as
 # the run's timeout, not as a failed file (which the check on main, mainred.sh verdicts(), would count as main's), and
 # the mutation check and the Board's Run action read the exit as timed out. A file with no such line has the run's
 # limit (testTimeout: testlist.sh testclock()). When the run itself is ended (TERM, as at that limit), each file still
@@ -242,9 +242,8 @@ fe_pool() {
   # Worker <k>'s file ended, its exit <x>: 0 or 1 by its end line (on line <b>), 124 past its limit, D its worker ended.
   # Each `TESTRUN sec` line of the file's output that names this file goes to <log> before its end line, as the
   # worker printed it: the worker prints it on its stdout, and timed() (lib/testlist.sh) reads times from the logs.
-  fp_done() { # <k> <x> [b]
-    local w=$1 x=$2 j=${wi[$1]} b=${3:-}
-    [ -n "$b" ] || b=$(awk 'END { print NR + 1 }' "$o/w$w.out")
+  fp_done() { # <k> <x> <b>: the line fp_end gave
+    local w=$1 x=$2 j=${wi[$1]} b=$3
     fp_cut "$w" "$b"
     awk -v f="${fs[j - 1]}" 'index($0, "TESTRUN sec\t" f "\t") == 1' "$o/$j" >> "$l"
     [ "$x" != D ] || { echo "conveyor: the pool worker ended while it ran ${fs[j - 1]}, so the file failed"; x=1; } >> "$o/$j"
