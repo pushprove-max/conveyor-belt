@@ -405,7 +405,11 @@ class Record:
         return rc
 
     def thirdpoll(self, key, path, hread):
-        """The key left in cur only on the third poll in a row that lists it."""
+        """The key left in cur only on the third poll in a row that lists it, and on each poll while it stays reported.
+        Each poll that lists it saves its time, the third and later too. A key still reported is the same outage: no
+        good read came since its wake, as one drops the key (ok() leaves it out of cur), and polls that did not read
+        (notread()) keep it but do not time this file. Counted again after such a gap, the reported key went and the
+        alert woke again three polls later."""
         if not any(x.startswith(key + "\t") for x in self.cur):
             rm(path)
             return
@@ -413,14 +417,15 @@ class Record:
         n = int(w[0]) if DIGITS.fullmatch(w[0]) and DIGITS.fullmatch(w[1]) and self.now - int(w[1]) <= GAP * 3 else 0
         if not (hread and n != 0 and w[2] == hread):
             n += 1
-        if n >= 3:
-            return
+        if f"{self.repo}/{key}" in common_wake.lines_of(SEEN):
+            n = 3
         try:
             with open(path, "w", encoding="utf-8", errors="surrogateescape") as fh:
-                fh.write(f"{n} {self.now} {hread}\n")
+                fh.write(f"{min(n, 3)} {self.now} {hread}\n")
         except OSError:
             pass
-        self.cur = [x for x in self.cur if not x.startswith(key + "\t")]
+        if n < 3:
+            self.cur = [x for x in self.cur if not x.startswith(key + "\t")]
 
     def stuck(self):
         """A stuck or stopped card only once two snapshots in a row, at least a poll apart, list it; at once when its
@@ -462,7 +467,10 @@ class Record:
         self.cur = pushblock.pushsame(self.repo, self.rec, self.cur, SEEN)
 
     def notread(self):
-        """The rows of a record that did not read: its reported keys stay reported, health's rows are this poll's."""
+        """The rows of a record that did not read: its reported keys stay reported, health's rows are this poll's. When
+        health read, its blocked, waiting and blockpause keys and the still-blocked reminders are health's alone: the
+        reminders, as stillblocked() makes them again from health's blocked rows, else a key was kept and made again,
+        and written twice to conveyor-reported.txt."""
         s = common_wake.lines_of(SEEN)
         p = self.repo + "/"
         for k, path in (("idle", self.idle), ("ghreach", self.ghreach), ("gh", self.ghout)):
@@ -471,7 +479,7 @@ class Record:
         health = self.used == "health"
         self.cur = [x[len(p):] + "\t\t\t" for x in seen_list() if x.startswith(p)
                     and (x != p + "unreachable" or (not self.tried and self.goes))
-                    and not (health and (re.match(r"(blocked|waiting|blockpause):", x[len(p):]) or (self.nb == "" and x[len(p):].startswith("before:"))))]
+                    and not (health and (re.match(r"(blocked|waiting|blockpause|stillblocked):", x[len(p):]) or (self.nb == "" and x[len(p):].startswith("before:"))))]
         self.cur += self.hcur
         if health:
             self.stillblocked()

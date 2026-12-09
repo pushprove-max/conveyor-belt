@@ -84,7 +84,8 @@ PROBLEMS_BODY = r'''
     # An awaited landing while another awaited issue of this record is on the belt, not blocked, is "held landing": poll() sends
     # the held ones in one wake once none is left (holdlandings()). A held landing kept in conveyor-held.txt that this
     # snapshot and its history no longer list (kept, which record() gives unless the history was asked for and did not
-    # read: it landed over 7 days ago) is made again from the kept row, so it still goes.
+    # read: it landed over 7 days ago) is made again from the kept row, so it still goes, but only while its issue is still
+    # awaited at that count ($await): a "-<issue>" line ends the wait of a landing already held too.
     (([$snap.belt | arrays | .[] | objects | select(.landed != true) | .issue | numbers | select(IN($await[][0]) and IN($pushed[]) == false)]
         - [$snap.health.blocked | arrays | .[] | objects | .issue | numbers]) as $flying
       | (if ($flying | length) > 0 then "held landing" else "landed" end) as $kind
@@ -93,7 +94,7 @@ PROBLEMS_BODY = r'''
             | .sha | strings | select(. != "")) // "") as $sha
         | ["landed:\(.[0]):\(.[1])", $kind, "#\(.[0])", "#\(.[0]) landed\(if $sha == "" then "" else " as \($sha[0:12])" end): your step is due"]),
         ([$await[] | select(.[0] | IN($pushed[])) | "landed:\(.[0]):\(.[1])"] as $fresh
-        | $ARGS.named.kept // [] | .[] | select(.key | IN($fresh[]) | not) | [.key, $kind, .issues, .text])),
+        | $ARGS.named.kept // [] | .[] | select(.key | IN($await[] | "landed:\(.[0]):\(.[1])") and (IN($fresh[]) | not)) | [.key, $kind, .issues, .text])),
     owed($pushed), # an owed-check line of state.md whose issue landed (OWED), once a line
     # A held follow-up card not on the belt whose `Where:` file has a commit on main since the card was made (the
     # snapshot's queue.cards fileChanged, pylib/snapshot/parts.py fufiles()): once a card and commit, as its key holds
@@ -132,7 +133,8 @@ PROBLEMS_BODY = r'''
           | ((($snap.control | objects | .landAs) // $snap.packLandAs) == "pr"
               and (($snap.control | objects | .prMerge) // $snap.packPrMerge) == "button") as $bymerge
           | ([$snap.health.landingPr | objects | select(.merged == null and .closed == null) | .number | numbers][0]) as $pr
-          # landingMerged: the last landing pull request merged (landingPr drops it), named only if each fix went in by it or an earlier one.
+          # landingMerged: the last landing pull request merged (landingPr drops it), named only if each fix is in its issues
+          # (health's landingMerged.issues: the issues its pushes, or an earlier one's, close, and those of the cards it carried).
           | ([$snap.health.landingMerged | objects | select(.issues | arrays | . as $in | all($fx[]; .issue | IN($in[]))) | .number | numbers][0]) as $merged
           | (if .restarted != null then select($now - (.restarted | fromdate? // $now) >= 2 * $poll)
               | ["restart", "release-prep was started again at \(.restarted), but no run began: run `conveyor.sh release-run prep \($v)`"]
@@ -293,7 +295,7 @@ HELDWHY = r'''def num: if type == "number" then "#\(.)" else tostring end;
   def heldwhy($h): ($h.reasons | arrays | any(.[]; objects | .kind == "card" and .step == "closed")) as $closed | ((($h.sliceCards // []) | length > 0) and $closed) as $cards | ($cards or ((($h.umbrella // []) | length > 0) and $closed)) as $split
     | if .kind == "you" then (if $split then empty elif (.changed | type) == "string" then "changed by @\(.changed) after your yes: read it again, then control release" else "your hold: control release" end)
     elif .kind == "label" then "label \(.label): remove the label"
-    elif .kind == "rule" then "rule \(.rule): \(if ((.rule | strings | startswith("the line \"")) // false) then "edit the Depends on: line of #\($h.issue)" else "change the rule" end)" elif .kind == "standing" then "rule no live benefit: ask the owner; on yes, comment a \"Benefit approved: <reason>\" line on the issue"
+    elif .kind == "rule" then "rule \(.rule): \(if ((.rule | strings | startswith("the line \"")) // false) then "edit the Depends on: line of #\($h.issue)" else "change the rule" end)" elif .kind == "standing" then "rule no live benefit: ask the owner, and on yes comment a \"Benefit approved: <reason>\" line on the issue"
     elif .kind == "waits" then "waits for \(.waitsFor | arrays | map(num) | join(" "))"
     elif .kind == "approve" then "waits for your yes"
     elif .kind == "card" and .step == "closed" and $split then (if $cards then ($h.sliceCards | map(select(.state | IN("landed", "ended") | not) | .card + (if .state == "shut" then " (shut)" else "" end)) | "held as the umbrella of a split: \(if . == [] then "each slice landed\(if any($h.sliceCards[]; .state == "ended") then " or was shut" else "" end); the loop closes it at its next turn" else "waits for \(join(" "))" end)") else "split: waits for its parts \($h.umbrella | map(num) | join(" "))" end)

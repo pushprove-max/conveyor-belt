@@ -12,7 +12,8 @@ is still to be read wakes at once, in a wake of its own (poll()). The problems, 
     earlier review-retry of its issue (an issue is given back once), each of which it leaves blocked (retryable(),
     common_wake.py, reviewretry()); a card still blocked 30 minutes after a poll first listed it, and once an hour after,
     while no open owner question names its issue (stillblocked()); of a snapshot made before the last change to the
-    card records, only a card health still lists blocked (recheck()), its line ending "(as of <the snapshot's time>)"
+    card records, only a card health still lists blocked, or, when health does not read, one the snapshot's
+    recordsNow still holds blocked (recheck()), its line ending "(as of <the snapshot's time>)"
   a card stuck (health's stuck: no new step and no output, its process gone, a wait on other cards past the
     limit, with the cards it waited on, or a test case that hangs, by name; a session says whether any live output
     was recorded and whether its process is gone, uses no CPU, runs no session now or has a program under it that used CPU, and when; one whose own process is alive, health's alive, names its pid and, when alive.shut is true, `conveyor.sh shut <card>` as the step that ends it, after which retry takes it, else that shut leaves it to finish its step); one whose step the engine ended
@@ -21,8 +22,8 @@ is still to be read wakes at once, in a wake of its own (poll()). The problems, 
     stopped) names the stopped process, since when health first read it so, and the command that resumes it, in
     place of stuck, and a stopped engine (health's engineStopped), idle or not, is one item that does so for the
     engine and names the cards it holds, and the command for each of their own processes stopped too; each only once
-    two polls in a row, at least a poll apart, list it, and `conveyor.sh health`, read now, too at the same step when it reads
-    (recheck(); for a record read before the last, again before the wake: restuck())
+    two polls in a row, at least a poll apart, list it, and `conveyor.sh health`, read now, too at the same step when it reads,
+    with health's reason; when it does not read, only one no new live output can clear (recheck(); for a record read before the last, again before the wake: restuck())
   a card that has waited for main to change, or on another card, for the pack's foreman.waitWake minutes (default 10), a card waited on only once it has had no new action for those minutes, is blocked or is off the belt: it names the card, what it waits on and that card's step and last action (for main, each main-red fix card
     open or blocked); once per wait, and "still waiting" after each further waitWake minutes of it
   the record unreachable: no snapshot on three polls in a row and for 2 minutes, and none from one more read with a
@@ -36,7 +37,8 @@ is still to be read wakes at once, in a wake of its own (poll()). The problems, 
   a whole-suite run (a release's or the full test's, snapshot suites) that ended: its result, commit, reasons and
     failed cases (a full test run whose process is gone, with no result: an error, with that reason)
   the fix cards of a red release run (its record's fixes): each has landed, once, with release-prep started again
-    or why it did not start; one closed with no landed card, once, naming it, as the release then waits on the Foreman
+    or why it did not start; one closed with no landed card, once, naming it, as the release then waits on the Foreman;
+    neither once the owner stopped the run's wait (its waitStopped)
   a push that failed its check (health's pushError.kind check), at once and again for each commit it fails on: the
     loop does not push again until main moves. Only while the owner must act (pushError.fix.needsYou: no loop runs, or its fix card, redfix.sh pushred(), is blocked, closed or gone, or landed with no automatic push): that card is named; or while that card is in flight (a step of the belt), once a card: it is named with its step, and the wake asks for nothing. One with the check and error of the first block since the last push that went through names that block as a repeat; the push that went through after one woke wakes once; a new block on the same commit wakes on its own (pushblock.py pushsame())
   a card's test step that refused a full run of its tests (health's refused: the engine's tests()), once a test line
@@ -338,8 +340,8 @@ class Poll:
         commit is still named when the batch ends after the snapshot's day (the snapshot lists a day's landings); the
         rows themselves are made again every poll, as nothing reports them yet; one its snapshot and history no longer
         list (it landed over 7 days ago) is made again from the kept row (record(): kept). A poll with no row for a kept
-        landing (its record did not read) keeps it. This only reads the file: it sets cur (the held rows left out, or
-        made plain "landed" rows) and hnew (what the file holds next). run() writes hnew once the wake is in pending, so
+        landing (its record did not read) keeps it, while its issue is still awaited at that count. This only reads
+        the file: it sets cur (the held rows left out, or made plain "landed" rows) and hnew (what the file holds next). run() writes hnew once the wake is in pending, so
         a wake that is not put (the session's process has ended, pending not written) leaves the file as it was and
         the next poll sends the same landings."""
         old, stored = "", []
@@ -348,7 +350,10 @@ class Poll:
             old, stored = t[0], t[1:]
             self.cur = heldtext(self.cur)
         keys = {key2(x) for x in self.cur}
-        left = [x for x in stored if key2(x) not in keys]
+        # A kept landing whose wait the Foreman ended ("-<issue>": await_of() no longer gives it) is dropped, not kept
+        # as one of a record that did not read.
+        aw = {repo: {f"landed:{i}:{c}" for i, c in json.loads(await_of(repo))} for repo in {f(x, 0) for x in stored if x}}
+        left = [x for x in stored if key2(x) not in keys and f(x, 1) in aw.get(f(x, 0), set())]
         held = [x for x in self.cur if f(x, 2) == "held landing"]
         if not held:
             self.hnew = heldrows(old, left)

@@ -350,6 +350,10 @@ seconds again:
   yes, as "fix card <id> is held for the owner". Each wait wakes the Foreman once. If the wait goes on for the same
   time again, the next wake says "still waiting". A card that waits for main to change is never reported as stuck
   while its process runs.
+- A stuck card: the wake names the card and the reason. The watcher reads `conveyor.sh health` again, and the wake
+  gives the reason that health gives now. When health does not read, a card that is stuck only for no output, and
+  whose process still runs, is not reported as stuck, because the snapshot can be older than its output. A card
+  whose process is gone is still reported.
 - The machine fails test files on main, and no change to main explains it: the wake names those files. The loop
   picks no card until they pass again ([Cards](cards.md#tests)).
 - The loop picks no card because cards in a row ended blocked: the wake names their issues, for example

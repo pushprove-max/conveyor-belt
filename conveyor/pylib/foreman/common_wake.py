@@ -224,8 +224,12 @@ NOWBLOCKED = r'''(if ((.recordsNow | objects | [.blocked, .waiting] | all(type =
 
 RECHECK_NEED = r'''(.recordsNewer == true and (.health.blocked | arrays | length > 0)) or (.health.stuck | arrays | length > 0)'''
 RECHECK = r'''([$h | fromjson? | objects] | first) as $h | (.recordsNewer == true) as $n | ([$h.blocked, .recordsNow.blocked? | arrays] | first) as $b | ([.recordsNow.lines? | arrays] | first) as $l
-      | ([$h.stuck | arrays | map(objects | {card, step})] | first) as $s | if $n and $b and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
-      | if (.health.stuck | type) != "array" then . elif $s then .health.stuck |= map(select({card, step} | IN($s[]))) elif $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end'''
+      | ([$h.stuck | arrays | map(objects)] | first) as $s | if $n and $b and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
+      | if (.health.stuck | type) != "array" then .
+        elif $s then [.health.stuck[] | objects | {card, step}] as $k | .health.stuck = [$s[] | select({card, step} | IN($k[]))]
+        else .health.stuck |= map(objects | select(.late == true and .process != "gone" and ((.process | type) == "string" or (.alive | type) == "object")
+            and ([.stopped, .waitsOn, .waitedOn, .cases, .did] | all(. == null)) | not))
+          | if $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end end'''
 
 
 def recheck(repo, main, rec, err):
@@ -233,11 +237,15 @@ def recheck(repo, main, rec, err):
     the retried lines and the live records, still lists so: blocked ones when the records changed after the snapshot
     was made (recordsNewer; #1114: a card retried since was named blocked again), stuck ones always, as new live output
     (.live) changes no card record (#1784: a card in its test step was named stuck from an older snapshot), and only at
-    the step the snapshot names: one stuck since at a newer step is not the stuck card the snapshot's line names. When
-    health does not read, the blocked cards the snapshot's recordsNow (commands/snapshot.sh) holds and, of a snapshot
-    older than the records, the stuck ones with no line since (recordsNow's lines); rec itself when health is not
-    needed or the snapshot does not read so. Health's stderr goes to err, as _limited takes it: a file its notes are
-    added to, or a function given each line as it comes: its read marks a moved card's note said (qsay(),
+    the step the snapshot names: one stuck since at a newer step is not the stuck card the snapshot's line names. A
+    stuck card health lists so is given as health gives it now, its reason too (one restarted since for a stall is
+    "ended and retried", no longer the snapshot's no output). When health does not read, the blocked cards the
+    snapshot's recordsNow (commands/snapshot.sh) holds and, of the stuck ones, only those no new live output can
+    clear: each but one late for silence alone (no stop, wait, overdue test case or stall retry named) whose own
+    process is alive (a session's process not gone, or another step's alive): a live process is never named stuck
+    from an old snapshot, and a card whose process is gone, in any step, still is. And of a snapshot older than the
+    records, only those with no line since (recordsNow's lines); rec itself when health is not needed or the snapshot
+    does not read so. Health's stderr goes to err, as _limited takes it: a file its notes are added to, or a function given each line as it comes: its read marks a moved card's note said (qsay(),
     lib/views.sh; over ssh too), and only a file the next poll reads (heard()) keeps one a stop mid-read cuts."""
     if jq(RECHECK_NEED, rec, "-e")[0] != 0:
         return rec
