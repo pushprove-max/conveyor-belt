@@ -311,7 +311,7 @@ def control_ok(body):
         return n in (1, 2) and MODEL.fullmatch(v[0]) is not None and (n == 1 or v[1] in EFFORTS)
     if a == 'test-issue':  # File an issue about a test file, or one about each of a list: the file, the title, then the body the owner read and edited
         return n % 3 == 0 and 3 <= n <= 3 * TEST_FILES_MAX and all(
-            TEST_FILE.fullmatch(f) is not None and said_ok(t) and len(t) <= 200 and 1 <= len(b.strip()) and len(b) <= TEST_ISSUE_BODY
+            TEST_FILE.fullmatch(f) is not None and globals()['said_ok'](t) and len(t) <= TEST_ISSUE_TITLE and 1 <= len(b.strip()) and len(b) <= TEST_ISSUE_BODY
             and all(line.isprintable() for line in b.split('\n')) for f, t, b in zip(v[0::3], v[1::3], v[2::3]))
     if a == 'preset':  # the Rules tab's presets (conveyor.sh preset; the host checks each value again)
         return preset_ok(v)
@@ -343,6 +343,7 @@ RULE_KEYS = frozenset({'on', 'measure', 'limit', 'runs', 'minRuns', 'days', 'min
 RULE_VALUE = re.compile(r'true|false|usual|clock|flaky|failed|[0-9]{1,6}(\.[0-9]{1,3})?')
 USD = re.compile(r'off|[1-9][0-9]{0,4}|100000')  # a dollar limit `control rules` and `machine daylimit` take: whole dollars 1 to 100000, or off
 TEST_ISSUE_BODY = 2500  # the most characters of an issue body the Tests page files: 3 bytes each still fit MAX_CONTROL_BODY
+TEST_ISSUE_TITLE = 200  # the most characters of an issue's title the Tests page files (TITLE_MAX, panels/tests.js)
 # The most files of one Tests page action on a list of files; such a body may be TEST_FILES_MAX times MAX_CONTROL_BODY.
 TEST_FILES_MAX = 20
 MAX_TEST_LIST_BODY = TEST_FILES_MAX * MAX_CONTROL_BODY

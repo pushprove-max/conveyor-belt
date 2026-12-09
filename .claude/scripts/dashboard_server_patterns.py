@@ -19,11 +19,36 @@ import os  # already in the namespace run_part() gives, as json above
 import re  # likewise
 import shlex  # likewise
 
-# The most a pattern-scan-file request may be: the Board sends a File press whole, as one request (the host checks every
-# edit before it files one card), and a scan has at most 15 cards (PSMAXCARDS, lib/patternscan.sh), each with an edited
-# title of up to 200 characters and a text of up to TEST_ISSUE_BODY (the Board's BODY_MAX), each character 3 bytes at
-# most in the JSON (121,500 bytes), and room for the rest of the request.
-PS_FILE_BODY = 15 * (200 + globals()['TEST_ISSUE_BODY']) * 3 + globals()['MAX_CONTROL_BODY']
+
+def lib_max(root, name, var):
+    """The number var=<N> of root's conveyor/lib/<name>, read there so a limit of the Board and the engine's never
+    differ. Any other shape than one var=<N> is a ValueError that names the file, so the server does not start with a
+    limit it cannot read. A Board run from its release folder (no such file) has none: None."""
+    path = os.path.join(root, 'conveyor', 'lib', name)
+    if not os.path.lexists(path):
+        return None
+    with open(path, encoding='utf-8') as f:
+        found = re.findall(rf'(?<![A-Za-z0-9_]){var}=([^\s;]*)', f.read())
+    if len(found) != 1 or not re.fullmatch(r'[1-9][0-9]{0,3}', found[0]):
+        raise ValueError(f'{path}: one {var}=<N> expected, found {found}')
+    return int(found[0])
+
+
+def ps_file_body(cards):
+    """The most a pattern-scan-file request may be: the Board sends a File press whole, as one request (the host checks
+    every edit before it files one card), and a scan has at most cards cards (PS_MAX_CARDS), each with an edited title
+    of up to TEST_ISSUE_TITLE characters (the Board's TITLE_MAX) and a text of up to TEST_ISSUE_BODY (the Board's
+    BODY_MAX), each character 3 bytes at most in the JSON, and room for the rest of the request. A Board run from its
+    release folder (cards None: no patternscan.sh) takes MAX_TEST_LIST_BODY, the most of a Tests page list action, and
+    the host checks the cards."""
+    g = globals()  # the base and control parts' limits, run in this namespace
+    if cards is None:
+        return g['MAX_TEST_LIST_BODY']
+    return cards * (g['TEST_ISSUE_TITLE'] + g['TEST_ISSUE_BODY']) * 3 + g['MAX_CONTROL_BODY']
+
+
+PS_MAX_CARDS = lib_max(globals()['PLUGIN_ROOT'], 'patternscan.sh', 'PSMAXCARDS')  # PLUGIN_ROOT: the control part's
+PS_FILE_BODY = ps_file_body(PS_MAX_CARDS)
 RS_SHA = re.compile(r'[0-9a-f]{40,64}')  # the commit a diff scan read (release-scan's --sha), as the Board draws it
 RS_TAG = re.compile(r'v[0-9]+\.[0-9]+\.[0-9]+')  # the tag it read from (release-scan's --base), a vX.Y.Z as release-prep's lasttag()
 PS_PATH = re.compile(r'[A-Za-z0-9_./-]{1,200}')  # --area: a path of the project, 1 to 200 characters (ps_area_ok())
@@ -72,18 +97,10 @@ PS_EFFORTS = plugin_efforts(globals()['PLUGIN_ROOT'])  # PLUGIN_ROOT: the contro
 
 
 def relscan_max(root):
-    """release-scan-file's most warnings: the most a diff scan keeps, RELSCANMAX of root's conveyor/lib/relscan.sh, read
-    there so the two never differ. Any other shape than one RELSCANMAX=<N> is a ValueError that names the file, so the
-    server does not start with a limit it cannot read. A Board run from its release folder (no relscan.sh) has no limit
-    here: None, and the host refuses each warning its last scan does not hold."""
-    path = os.path.join(root, 'conveyor', 'lib', 'relscan.sh')
-    if not os.path.lexists(path):
-        return None
-    with open(path, encoding='utf-8') as f:
-        found = re.findall(r'(?<![A-Za-z0-9_])RELSCANMAX=([^\s;]*)', f.read())
-    if len(found) != 1 or not re.fullmatch(r'[1-9][0-9]{0,3}', found[0]):
-        raise ValueError(f'{path}: one RELSCANMAX=<N> expected, found {found}')
-    return int(found[0])
+    """release-scan-file's most warnings: the most a diff scan keeps, RELSCANMAX of root's conveyor/lib/relscan.sh
+    (lib_max()). A Board run from its release folder (no relscan.sh) has no limit here: None, and the host refuses each
+    warning its last scan does not hold."""
+    return lib_max(root, 'relscan.sh', 'RELSCANMAX')
 
 
 RS_FILE_MAX = relscan_max(globals()['PLUGIN_ROOT'])
@@ -91,7 +108,9 @@ RS_FILE_MAX = relscan_max(globals()['PLUGIN_ROOT'])
 
 def pattern_scan_model_ok(x):
     """Whether x is <cli>:<model>:<effort>: a CLI of the engine's list, a model as that CLI names it (it may hold :), and
-    an effort that CLI takes."""
+    an effort of PS_EFFORTS for that CLI: one that CLI takes, as paths.sh lists it; a Board run from its release folder
+    (no paths.sh) takes any effort of the shared list for each seat CLI, and the host's tamodel() refuses one that CLI
+    does not take (plugin_efforts())."""
     cli, _, rest = x.partition(':')
     model, _, effort = rest.rpartition(':')
     return effort in PS_EFFORTS.get(cli, ()) and globals()['MODEL'].fullmatch(model) is not None  # MODEL: the base part's

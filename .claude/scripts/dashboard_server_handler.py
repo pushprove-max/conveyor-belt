@@ -160,10 +160,11 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         # is every line of their receipt, or of their end when it came first; so is a batch or docs card's (what it filed,
         # what waits, then its hold: lib/heals.sh); so is a preset's (an export is JSON of many lines), and a suite plan's
         # apply or filing, a pattern scan's filing (a line a setting or card), or a suite reset's apply (tests-reset.js applyOf()); the ruling row keeps its last line.
+        # So is a Diff Scan filing's (release-scan file: the card filed and the warnings it left out, then its hold, lib/heals.sh).
         # So is Order first's release --plain, and its Undo's hold --released: the engine's line, which names the issues
         # it released or held, then the record (post(), parts/rules-moves.js).
         whole = (action == 'bench' and (args[:1] in (['diff'], ['run']) or args[:2] == ['arms', 'check'])) or (action == 'tests-reset' and args[:1] == ['apply']) \
-            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file') \
+            or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file', 'release-scan-file') \
             or (action == 'release' and args[:1] == ['--plain']) or (action == 'hold' and args[:1] == ['--released'])
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
         if results is None and merged_after(run):
@@ -224,7 +225,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
     def logout(self):
         """POST /logout: ends this browser's login on the server (end_session) and clears its cookies; each device
         dropped is audited. Same origin check as /login; a body is read and not used. A browser with no login gets
-        the same 200, so a second logout is no error."""
+        the same 200, so a second logout is no error; but one that still sends a pp_device cookie (a stale one too)
+        gets 503 when the login store cannot be read or written, as its device may not be removed."""
         g = globals()  # the base and auth parts', as this part runs in the server's namespace
         if not self.own_page():
             return self.send_error(403)

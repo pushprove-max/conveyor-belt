@@ -821,7 +821,7 @@ def suite_file_rest_ok(v):
         if v[0] == '--cards' and not cards and len(v) >= 2 and SUITE_CARDS.fullmatch(v[1]):
             cards, v = True, v[2:]
         elif (v[0] == '--edit' and len(v) >= 4 and re.fullmatch(r'[1-9][0-9]{0,2}', v[1]) and v[1] not in edited
-              and said_ok(v[2]) and len(v[2]) <= 200 and v[3].strip() and all(x.isprintable() for x in v[3].split('\n'))):
+              and said_ok(v[2]) and len(v[2]) <= globals()['TEST_ISSUE_TITLE'] and v[3].strip() and all(x.isprintable() for x in v[3].split('\n'))):
             edited.add(v[1])
             v = v[4:]
         else:

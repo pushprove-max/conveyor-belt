@@ -3232,7 +3232,8 @@ When a warning is a real bug, check the box in its row. The box in the table hea
 row checked, a bar above the table shows "N selected", **File a fix card** and **Clear**. Click **File a fix card**
 twice: the first click asks "Click again to file 1 fix card", and the second sends `conveyor.sh release-scan file` with
 the checked warnings ([Commands](commands.md)). It files one card for all of them, and the row says the card and
-names each warning it left out because a card already holds it. **Clear** clears the checks. A
+names each warning it left out because a card already holds it. When the new card is held, the row also shows why it
+is held. **Clear** clears the checks. A
 warning that a card holds, while that card has not ended, shows the chip "in card <card>" in place of its check box,
 and it goes in no second card. A cascade warning has no line, so it has no check box.
 
