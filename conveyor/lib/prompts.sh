@@ -21,6 +21,17 @@ GLOBRX=$RX'def globrx: (if startswith("/") then "^" else "(^|/)" end) as $a | en
     | if . == "**/" then "([^/]*/)*" elif . == "**" then "(/|[^/])*" elif . == "*" then "[^/]*" elif . == "?" then "[^/]" else rx end]
   | $a + join("") + (if $d then "" else "$" end);
   def globsrx: "(" + (map(globrx) | join("|")) + ")";'
+# The one matcher of a key of .conveyor/test-links.json, used with RX before it: linkrx, the key as a regular
+# expression of a whole path, * any characters but / and a ** path part zero or more folders (a/**, **/b.ts,
+# a/**/b.ts; not .*, which misses a path's newline; ** parts in a row as one, linkparts); null for a key whose ** is not a whole part (linkbad, lib/pack.sh,
+# whose check refuses it). linkof($p): the key (the input) links path $p: it is $p, or a key with a * that matches it.
+# linksto() and testsel() match the links with it, linkspecs() reads linkbad; pylib/testsel/select.py link_rx() is its twin.
+# shellcheck disable=SC2034 # read by linksto() (lib/testlist.sh) and testsel() (lib/testrun.sh)
+LINKRX=$LINKBAD'def linkrx: if linkbad then null else linkparts as $s | ($s | length) as $n
+  | "^" + reduce range($n) as $i (""; (if $i > 0 and $s[$i - 1] != "**" then "/" else "" end) as $d
+    | . + if $s[$i] != "**" then $d + ($s[$i] | rx | gsub("\\\\\\*"; "[^/]*"))
+          elif $i < $n - 1 then $d + "([^/]*/)*" elif $d != "" then "(/[^/]*)*" else "([^/]*/)*[^/]*" end) + "$" end;
+  def linkof($p): . == $p or (contains("*") and (linkrx as $r | $r != null and ($p | test($r))));'
 # What names sets is kept while the pack's and the schema's text are those it read (NAMED, cleared by packok when either
 # changes), so a turn on an unchanged pack starts no program for it. Main's package.json, whose scripts can name the
 # test runner (runnerfiles()), is read too: when its text is not the one kept (NAMED_PJ), names makes all again. So is

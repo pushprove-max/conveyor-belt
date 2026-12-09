@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 60
+# Engine cases (#3175): a key of .conveyor/test-links.json with a ** path part links each file under it at any depth,
+# in a card's list (listcmd(): linksto()) and in the run before a push (pushtests(): testsel() narrow of a landing),
+# while a * still stays in one folder; the pack check refuses a key whose ** is not a whole path part.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Bug it catches: a key matched within one folder only, so src/x/** gave a file 7 folders deep no linked test, in the
+# card's list and before the push (testsel() read only the key that is the path), and main went red. Bug it catches
+# too: src/x/* began to cross a /, so src/x/a/b.ts got its test.
+t_linkanydepth() {
+  setup '[]'
+  linkset '{"src/x/**": ["t/deep.test.sh"], "src/x/*": ["t/flat.test.sh"]}'
+  mkdir -p "$R/src/x/a/b/c/d/e/f/g" "$R/t"
+  fx_wt 'echo two >> src/x/a/b/c/d/e/f/g/probe.ts; echo two >> src/x/a/b.ts' \
+    src/x/a/b/c/d/e/f/g/probe.ts one src/x/a/b.ts one t/deep.test.sh '# deep' t/flat.test.sh '# flat'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'listcmd "$FXWT"; printf "%s\n" "$TEST_FILES" > "$T/$CASE/card"
+    git -C "$FXWT" commit -qm probe && testsel "$FXWT" narrow HEAD^ HEAD | tail -n +2 > "$T/$CASE/push"'
+  grep -qx t/deep.test.sh "$T/$CASE/card" || fail "the card's list left out t/deep.test.sh, linked by src/x/**: $(cat "$T/$CASE/card" "$T/$CASE/run.out")"
+  grep -qx t/deep.test.sh "$T/$CASE/push" || fail "the push check left out t/deep.test.sh, linked by src/x/**: $(cat "$T/$CASE/push" "$T/$CASE/run.out")"
+  ! grep -qx t/flat.test.sh "$T/$CASE/card" "$T/$CASE/push" || fail "src/x/* matched src/x/a/b.ts: $(cat "$T/$CASE/card" "$T/$CASE/push")"
+}
+
+# Bug it catches: a key with ** inside a path part (a/b**) passed the pack check, and the readers then took it as a
+# glob of one folder; the check names the key. The same pack with a whole ** part passes, so the key is the cause.
+t_linkbadkey() {
+  mkdir -p "$T/$CASE/p" && cp "$FIXTURE/project.json.tmpl" "$T/$CASE/p/project.json" || fail "the pack could not be copied"
+  echo '{"src/x/**": ["t/a.test.sh"]}' > "$T/$CASE/p/test-links.json"
+  out=$(bash "$SRC/lib/pack.sh" check "$T/$CASE/p/project.json" 2>&1) || fail "pack.sh check refused the key src/x/**: $out"
+  echo '{"src/x/**": ["t/a.test.sh"], "a/b**": ["t/a.test.sh"]}' > "$T/$CASE/p/test-links.json"
+  out=$(bash "$SRC/lib/pack.sh" check "$T/$CASE/p/project.json" 2>&1) && fail "pack.sh check passed the key a/b**"
+  grep -qF 'the key "a/b**" has ** inside a path part' <<<"$out" || fail "pack.sh check did not name the key a/b**: $out"
+}
+
+# Bug it catches: brokeby() (lib/mainred.sh) weighs a landing that changed only documents by testdocs(), which dropped
+# a link key ending in ** (docs/**) as no document, and gave README.md/**/** to git's glob, which leaves out README.md
+# that the links match; so the landing that changed a linked document was not found to have broken the test.
+t_linkdocspecs() {
+  setup '[]'
+  mkdir -p "$R/docs" "$R/t" && printf 'one\n' > "$R/docs/configuration.md" && printf 'one\n' > "$R/README.md" \
+    && printf '# a\n' > "$R/t/a.test.sh" && git -C "$R" add docs README.md t || fail "main's files could not be staged"
+  linkset '{"README.md/**/**": ["t/a.test.sh"], "docs/**": ["t/a.test.sh"]}'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$CONVEYOR_MAIN" && mapfile -t d < <(testdocs t/a.test.sh HEAD "") && git ls-files -- "${d[@]}" > "$T/$CASE/docs"'
+  grep -qx docs/configuration.md "$T/$CASE/docs" || fail "testdocs() left out docs/configuration.md, linked by docs/**: $(cat "$T/$CASE/docs" "$T/$CASE/run.out")"
+  grep -qx README.md "$T/$CASE/docs" || fail "testdocs() left out README.md, linked by README.md/**/**: $(cat "$T/$CASE/docs" "$T/$CASE/run.out")"
+}

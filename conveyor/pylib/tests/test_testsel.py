@@ -292,6 +292,21 @@ class Links(unittest.TestCase):
         self.assertEqual(sl.links_to(LINKS, ["conveyor/tests/s/q.test.sh", "t/count.test.sh", "odd"],
                                      HAVE.__contains__, warned.append), [])
 
+    def test_links_to_double_star_part_matches_any_depth(self):
+        # Catches #3175: src/x/** linked no file 7 folders deep (a key matched within one folder only), a * that
+        # began to cross a / with it, and a key with ** inside a part (a/b**) read as a glob rather than named.
+        links = {"src/x/**": ["t/a.test.sh"], "src/y/*": ["t/c.test.sh"], "**/k.ts": ["x1"], "a/b**": ["x2"]}
+        warned = []
+        self.assertEqual(sl.links_to(links, ["src/x/a/b/c/d/e/f/g/probe.ts", "src/y/a/b.ts", "q/r/k.ts", "a/bc"],
+                                     HAVE.__contains__, warned.append),
+                         [("t/a.test.sh", "src/x/**"), ("x1", "**/k.ts")])
+        self.assertEqual(len(warned), 1)
+        self.assertIn("the key a/b** has ** inside a path part", warned[0])
+        # Catches a run of ** parts at the end that could not all match zero parts: README.md/**/** left out README.md,
+        # which README.md/** links.
+        self.assertEqual(sl.links_to({"README.md/**/**": ["t/a.test.sh"]}, ["README.md"], HAVE.__contains__, warned.append),
+                         [("t/a.test.sh", "README.md/**/**")])
+
     def test_links_live_drops_a_link_a_pass_rules_out(self):
         # Catches #1829: a link to a test file whose last pass did not read the linked file ran it anyway.
         live = sl.links_live({"src/x.sh": ["t/a.test.sh", "t/b.test.sh"], "conveyor/lib/l.sh": ["conveyor/tests/e.test.sh"],

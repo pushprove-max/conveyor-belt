@@ -592,13 +592,24 @@ maplinked() { # <test file> <commit> <worktree>
 }
 # The documents (.md, .txt, .rst) <test file> reads, as git pathspecs (mainred.sh brokeby()): each name or glob its
 # <text> holds, in any folder, and each document the test map (maplinked()) or the links of <commit>
-# (.conveyor/test-links.json) give it. Run in the main checkout.
+# (.conveyor/test-links.json) give it, a link key that ends in * (docs/**) among them, as it can match a document.
+# Run in the main checkout.
 testdocs() { # <test file> <commit> <its text>
   local dx='\.([Mm][Dd]|[Tt][Xx][Tt]|[Rr][Ss][Tt])'
   grep -oE "[A-Za-z0-9_.*-]+$dx" <<<"$3" | sed 's|^|:(top,glob)**/|'
-  { maplinked "$1" "$2" .
-    git show "$2:.conveyor/test-links.json" 2>/dev/null | jq -r --arg f "$1" 'objects | to_entries[] | select(any(.value[]?; . == $f)) | .key' 2>/dev/null
-  } | grep -E "$dx\$" | sed 's/^/:(top,literal)/'
+  { maplinked "$1" "$2" . | sed 's/^/:(top,literal)/'
+    linkspecs "$1" "$2"
+  } | grep -E "($dx|\\*)\$"
+}
+# The keys of the links of <commit> (.conveyor/test-links.json) that link <test file>, as git pathspecs: a key with a *
+# (LINKRX, lib/prompts.sh) as a glob, whose * and ** git reads as the links do (its ? and [ escaped), any other key as
+# it is. ** parts in a row are one (linkparts), and a key ending in /** is also given without it, as the links match a
+# itself for a/** and git's glob does not. Bug (#3175): src/x/** was a literal path, so no landing under src/x was found
+# to have broken the test.
+linkspecs() { # <test file> <commit>
+  git show "$2:.conveyor/test-links.json" 2>/dev/null | jq -r --arg f "$1" "$LINKBAD"'objects | to_entries[] | select(any(.value[]?; . == $f)) | .key
+    | if contains("*") and (linkbad | not) then linkparts | join("/"), (select(length > 1 and .[-1] == "**") | .[:-1] | join("/"))
+      | if contains("*") | not then ":(top,literal)" + . else ":(top,glob)" + gsub("(?<c>[?\\[\\\\])"; "\\\(.c)") end else ":(top,literal)" + . end' 2>/dev/null
 }
 # The files <test file> reads, as git pathspecs (mainred.sh brokeby()): the file itself, each file name or glob its
 # <text> holds, in any folder (not one that is only "*.<extension>", which names every file of a kind), and each file
@@ -606,9 +617,9 @@ testdocs() { # <test file> <commit> <its text>
 testinputs() { # <test file> <commit> <its text>
   printf ':(top,literal)%s\n' "$1"
   grep -oE '[A-Za-z0-9_.*-]+\.[A-Za-z][A-Za-z0-9]*' <<<"$3" | grep -vE '^\*\.' | sort -u | sed 's|^|:(top,glob)**/|'
-  { maplinked "$1" "$2" .
-    git show "$2:.conveyor/test-links.json" 2>/dev/null | jq -r --arg f "$1" 'objects | to_entries[] | select(any(.value[]?; . == $f)) | .key' 2>/dev/null
-  } | sort -u | sed 's/^/:(top,literal)/'
+  { maplinked "$1" "$2" . | sed 's/^/:(top,literal)/'
+    linkspecs "$1" "$2"
+  } | sort -u
 }
 
 # The files of <lines> (one a line), the first 12 joined by ", ", and how many more there are.

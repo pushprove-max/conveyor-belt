@@ -424,7 +424,11 @@ If the change adds or changes no test file, the card runs 5 of the test files li
 
 - the test files that `.conveyor/test-links.json` links to a changed file, if your project has that file
   (`{"<file>": ["<test file>", ...]}`), and the test files that the [test map](#the-test-map) says cover it. A key
-  with a `*` links each file that it matches, and the `*` matches any characters except `/`;
+  with a `*` links each file that it matches, and the `*` matches any characters except `/`. A `**` that is a whole
+  part of the path matches zero or more folders, so `src/adapters/**` links each file under `src/adapters/` at any
+  depth, and `src/**/api.ts` links each `api.ts` under `src/`. A file that more than one key matches gets the test
+  files of each key. The pack check (`conveyor.sh doctor`) refuses a key with `**` in a part with other characters,
+  such as `a/b**`, and names the key;
 - if neither gives a test, the test files whose name holds the name of that file, from the nearest folders. For
   example, a change to `src/cart/total.js` runs the test file of `total` in `src/cart/`, not one in another folder.
 
