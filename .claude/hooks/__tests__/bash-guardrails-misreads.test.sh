@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# bash-guardrails.sh on commands it misread. Bugs it catches: a here-document that `python3 -c` reads as data was
+# judged as code and its sample `open(..., 'w')` refused; a pipe stage after the runner of a here-document was judged
+# to run the body too, from its own folder; `rg -e node -e '--test'` got the node heap flag among rg's options; a line
+# inside one decoded word (`$'a\\\n-i'`) was read as sed's -i or grep's -r. Each refusal case beside a pass is the real
+# form of the same command, which the fix must still refuse.
+set -u
+HOOK=$(cd "$(dirname "$0")/.." && pwd)/bash-guardrails.sh
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+mkdir -p "$T/p/.claude" "$T/p/conveyor" "$T/p/docs"
+echo code > "$T/p/conveyor/conveyor.sh"; : > "$T/p/docs/cards.md"; : > "$T/p/.claude/keep.sh"
+git init -q "$T/p" && git -C "$T/p" add -A # tracked top-level folders, the code the write guard protects: .claude, conveyor
+FAIL=0
+# <expected exit> <command> <why it matters>: the hook, outside a card session, exits so and rewrites no command.
+check() {
+  local rc=0
+  jq -cn --arg c "$2" --arg d "$T/p" '{tool_input: {command: $c}, cwd: $d, session_id: "s1"}' \
+    | (cd "$T/p" && env -u AWS_PROFILE CONVEYOR_CARD='' CLAUDE_PROJECT_DIR=$T/p bash "$HOOK") > "$T/out" 2> "$T/err" || rc=$?
+  if [ "$rc" = "$1" ] && ! [ -s "$T/out" ]; then echo "ok   $2"
+  else echo "FAIL $2 (exit $rc, wanted $1, rewrite: $(head -c 300 "$T/out")): $3"; sed 's/^/     /' "$T/err"; FAIL=1; fi
+}
+check 0 "stdbuf -o L python3 -c \"import sys; print(sys.stdin.read())\" <<'TXT'
+open('conveyor/x.sh', 'w')
+TXT" 'python3 -c prints the here-document as data, so its open() writes nothing'
+check 2 "python3 -c \"import sys; print(sys.stdin.read())\" <<'TXT' | python3 -
+open('conveyor/x.sh', 'w')
+TXT" 'the printed body is copied to a python3 that runs it, which writes conveyor/x.sh'
+check 0 "env -C /tmp python3 - <<'EOF' | env -C .claude python3 -
+open('guard-scratch.sh', 'w')
+EOF" 'the first python3 runs the body in /tmp; the second reads its output, not the body'
+check 2 "python3 - <<'EOF'
+open('conveyor/x.sh', 'w')
+EOF" 'a python3 that runs the here-document writes conveyor/x.sh'
+check 0 "rg -n -e node -e '--test' docs/cards.md" 'rg runs no node, so it gets no heap flag'
+check 0 "sed \$'a\\\\\\n-i' conveyor/conveyor.sh" 'the -i line is inside the sed script, so sed only prints'
+check 2 "sed -i 's/a/b/' conveyor/conveyor.sh" 'a real -i word still writes conveyor/conveyor.sh'
+check 0 "printf '%s\\n' alpha | grep -F \$'alpha\\n-r'" 'the -r line is inside the pattern, so grep reads stdin alone'
+check 2 "printf '%s\\n' alpha | grep -rF alpha" 'a real -r word searches the working folder'
+# An env option value Bash can expand into more words (a glob here) may hold -u AWS_PROFILE: the AWS prefix check
+# refuses it, as strip_prefix no longer marks such a value.
+check 2 'AWS_PROFILE=dev env -C /tm* aws sts get-caller-identity' 'a glob in an env option value can drop the profile'
+exit $FAIL
