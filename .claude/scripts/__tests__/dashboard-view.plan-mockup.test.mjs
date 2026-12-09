@@ -281,6 +281,28 @@ test('a pin put on a good frame is not saved when its version is replaced while 
   assert.doesNotMatch(said, /in place of/, 'the pin was put on v3 itself, not on a page in its place');
 });
 
+// Bug it catches: Save clicked again after its read of v3 timed out kept the pin with no control, as the composer was
+// drawn again with the failed read (no controls) and kept the pin with those, not the controls the new read got.
+test('a pin saved again after a read that timed out keeps the control it is on', async () => {
+  const w = await page(), fetch = w.fetch;
+  w.fetch = (url, opt) => (w.down && /^plan\/mockup\?/.test(url) ? Promise.resolve({ ok: false, status: 504, text: () => Promise.resolve('') }) : fetch(url, opt));
+  $(w, '#plan-mock-vp-mobile').click();  // a new frame, served v3 at its sha256
+  await settle();
+  clickAt(w, 350, 300);
+  await settle();
+  typeIn(w, '#plan-pin-text', 'Bigger Save');
+  typeIn(w, '#plan-pin-anchor', 'Save');
+  w.down = true;  // the build host times out on Save's read of v3
+  $(w, '#plan-pin-save').click();
+  await settle(); await settle();
+  assert.match($(w, '#plan-pin-composer').textContent, /could not be read again to check it \(the server answered 504\)/);
+  w.down = false;  // the host is back, before the plan list is read again
+  $(w, '#plan-pin-save').click();
+  await settle(); await settle();
+  assert.equal(cards(w).length, 1, 'the pin is kept on the second Save');
+  assert.match(cards(w)[0], /button "Save"/, 'with the control the second read of v3 found');
+});
+
 // Bug it catches: a Control diff (and a pin's control) that keeps a version's failed read after the plan list is read
 // again with that version restored to its sha256, until the page is loaded again.
 test('a version restored to its sha256 is read again once the plan list is read again', async () => {

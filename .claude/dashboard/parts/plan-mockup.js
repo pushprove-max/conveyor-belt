@@ -334,10 +334,13 @@
     };
     const refuse = (why) => { d.why = why; api.paint(); quiet('plan-pin-text'); };
     const empty = () => refuse('Write the change first: an empty pin is not saved.');
+    // v's controls as last read when the pin is kept, not doc's of this draw: Save's own read of v (frameCheck()) may
+    // have ended since, as after a read that timed out, whose doc had no controls.
+    const controls = () => (docs.get(docKey(api.repo, api.plan.id, v)) || doc).controls;
     const save = () => {
       if (!d.text.trim()) empty();
-      else if (was) keep(d.text.trim(), doc.controls);
-      else saveNew(st, d, v, () => frameServed(d.frame, v), () => frameCheck(api, v, true), () => keep(d.text.trim(), doc.controls), refuse, empty);
+      else if (was) keep(d.text.trim(), controls());
+      else saveNew(st, d, v, () => frameServed(d.frame, v), () => frameCheck(api, v, true), () => keep(d.text.trim(), controls()), refuse, empty);
     };
     [t, a].forEach((f) => f.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
