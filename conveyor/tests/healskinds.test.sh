@@ -494,6 +494,18 @@ t_kindsgoafterotherfix() {
   [ "$(heals .finding)" = "$KCLEAN" ] && [ "$(kdocs .finding)" = "$KDRIFT" ] \
     || fail "after fix round 1 changed only c.txt and the GO review, the entries of c0's findings at a.txt:2 and b.txt:1 left their lists: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
+# Bug (review of 1686): an entry left its list only when the fix removed or replaced its line, so a fix that adds the
+# missing line after a.txt:2 (two, which stays) kept the entries even after a GO of the whole change, which found
+# neither finding still there. A GO of the fix alone (kgoafterfix's, REVIEWWHOLE unset) must keep both: a line added
+# beside a.txt:2 does not show that the name tmp changed (review of card 0).
+t_kindsgoafteraddedline() {
+  kgoafterfix "printf 'one\ntwo\nthe missing line\n' > a.txt"
+  [ "$(heals .finding)" = "$KCLEAN" ] && [ "$(kdocs .finding)" = "$KDRIFT" ] \
+    || fail "after fix round 1 added a line after a.txt:2 and a GO of the fix alone, the entry at a.txt:2 or at b.txt:1 left its list: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
+  REVIEWWHOLE=yes judgeone 0 "$STUB/review"
+  [ -z "$(heals 'select(.card == "c0")')$(kdocs 'select(.card == "c0")')" ] \
+    || fail "after a GO of the whole change with no finding (REVIEWWHOLE=yes), a list still holds an entry of c0: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
+}
 # Bug (review of 1686): fixedheals() checked the entry's line in the last round's diff alone. Round 1 puts a line above
 # a.txt:2 (its line is a.txt:3 now) and round 2 replaces the new a.txt:2: the cleanup entry at a.txt:2 stood, yet it
 # left its list. Neither round touches b.txt, so the docs entry at b.txt:1 stands as well and must stay too.

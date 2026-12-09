@@ -514,7 +514,7 @@ makes the whole kind impossible, and delete the point guards it replaces. Do not
 # The Done-when check (donewhen.sh dwchecked()): the one fix session's words after the brief, before the failed items and the reply the check read.
 # shellcheck disable=SC2034 # used in lib/donewhen.sh
 DWFIX='# The Done-when check failed: fix these items, and end your reply with the whole `## Done when` section, every item, not only the failed ones
-Each line of the issue'"'"'s `## Done when` needs a line `D<n> met: <evidence>` or `D<n> not met: <why>`, in order; a tag such as
+Each item of the issue'"'"'s `## Done when` section (each bullet), or of its `Done when:` line (each part between `; `), needs a line `D<n> met: <evidence>` or `D<n> not met: <why>`, in order; a tag such as
 [uncertain] goes after the colon. Evidence names something checkable: a test (file and case name), a file and line, or a command and its result. Every TODO
 or [VERIFY] marker the change adds is named in the reply, on a line with its file.'
 # The docs check (donewhen.sh docschecked()): what the one fix session is told, after the brief; the hits follow it.
@@ -532,13 +532,19 @@ one in the code: do not turn a check off. The checks run again on your change.'
 # The heading of the `Assumed:` lines of the card's sessions' replies (<worktree>.assumed: assumedkeep(),
 # lib/donewhen.sh, with those of the blocked card whose kept patch it carries, resumeplan(), lib/card.sh), as
 # reviewseen() (lib/card.sh) shows them.
+# The same lines as each session is shown them (session(), lib/session.sh), as its reply's `Assumed:` lines replace them.
+# shellcheck disable=SC2034 # used in lib/session.sh
+ASSUMEDKEPT='# The card'"'"'s Assumed lines
+The replies of this card'"'"'s sessions named these readings of an unclear issue, and the review checks each. `Assumed:`
+lines in your reply replace them: repeat each that still holds, and leave out one you withdraw. A reply with no
+`Assumed:` line keeps them, but the reply of a fix of review findings: it withdraws them all.'
 # shellcheck disable=SC2034 # used in lib/card.sh
 ASSUMEDREVIEW='# The card'"'"'s Assumed lines
 The replies of this card'"'"'s sessions, or of an earlier card whose change this card carries, named these readings of an
 unclear issue. Check each against the issue: an `Assumed:` line the issue does not support is a finding, written as any
 finding is.'
 DONEWHENREVIEW='# The card'"'"'s Done-when lines
-The last checked reply ended with these lines, one for each line of the issue'"'"'s `## Done when`. Conveyor writes a line
+The last checked reply ended with these lines, one for each item of the issue'"'"'s `## Done when` section or `Done when:` line. Conveyor writes a line
 `D<n> met: withdrawn: ...` in place of an item that a rule withdraws: that line is not the session'"'"'s. For each, check
 whether its evidence holds: write `DONE-WHEN: D<n> holds` when it does; a claim that is false (the evidence is not
 there, or does not show the line holds) is a finding, written as any finding is. A `Note:` line names a file a D<n>

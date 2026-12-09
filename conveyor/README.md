@@ -3417,7 +3417,8 @@ not change, and no extra review session runs. The review's line in the card's re
 review got the checklist.
 
 The reviewer traces each changed branch in the diff before it reads what the issue says the change does. The review
-is shown the `Assumed:` lines of each of the card's build and fix replies under their own heading, beside the diff.
+is shown the `Assumed:` lines of the card's last build or fix reply that has any, under their own heading, beside the
+diff. Each later session is shown these lines too. The reply of a fix of review findings with none withdraws them all.
 The judge gets the same lines that the review gets beside the diff: the card's commit trailers, its `Done when` lines,
 its `Cause:` and `Assumed:` lines and the proof of a bug or speed card's tests.
 

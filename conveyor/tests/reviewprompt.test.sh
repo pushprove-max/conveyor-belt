@@ -352,8 +352,8 @@ t_prooflines() {
 # stubbed. Bug (F2 of its follow-up): the case called assumedkeep() itself, so it still passed with the call gone from
 # session(), and a Done-when fix hid the build's `Assumed:` line again. No reply and a reply with no `Assumed:` line add nothing; of a stream of
 # two replies only the last one counts (the older one's line is stale); a bullet or indented line is not an `Assumed:`
-# line; a later reply with none keeps the earlier lines; one that repeats a line adds it once; 10 are kept, each cut
-# to 300 characters.
+# line; a later reply with none keeps the earlier lines; a later reply with some replaces them; a line given twice is
+# kept once; 10 are kept, each cut to 300 characters.
 t_reviewassumed() {
   local w=$T/$CASE/w long out want i
   mkdir -p "$T/$CASE"
@@ -372,9 +372,14 @@ t_reviewassumed() {
   out=$(seen) && [ "$out" = "$want" ] || fail "the build reply's two Assumed: lines (one cut to 300) were not shown under their heading, given a stale older reply, a bullet and an indented line: $out"
   reply $'Added the missing line.\n## Done when\nD1 met: t_x' > "$w.out"
   out=$(seen) && [ "$out" = "$want" ] || fail "a Done-when fix reply with no Assumed: line lost the build's Assumed: lines from the review: $out"
-  reply "$(printf 'Assumed: r1: why 1\n'; for i in 3 4 5 6 7 8 9 10 11; do printf 'Assumed: r%s: why %s\n' $i $i; done)" > "$w.out"
-  want+=$(for i in 3 4 5 6 7 8 9 10; do printf '\nAssumed: r%s: why %s' $i $i; done)
-  out=$(seen) && [ "$out" = "$want" ] || fail "a fix reply that repeated r1 and added r3 to r11 did not leave the first 10 unique Assumed: lines: $out"
+  # Bug (review of #1952): the kept lines only grew, so a fix that withdrew the long reading the review rejected and
+  # gave a corrected one left both, and each later review was told to check the withdrawn one again.
+  reply $'Followed the issue.\nAssumed: r1: why 1\nAssumed: r2: the corrected reading' > "$w.out"
+  want=$(eval "$(defs)"; printf '\n\n%s\nAssumed: r1: why 1\nAssumed: r2: the corrected reading\n' "$ASSUMEDREVIEW")
+  out=$(seen) && [ "$out" = "$want" ] || fail "a fix reply with r1 and a corrected r2 in place of the long reading still showed the withdrawn line, or lost r1 or r2: $out"
+  reply "$(printf 'Assumed: r1: why 1\n'; for i in 1 2 3 4 5 6 7 8 9 10 11; do printf 'Assumed: r%s: why %s\n' $i $i; done)" > "$w.out"
+  want=$(eval "$(defs)"; printf '\n\n%s' "$ASSUMEDREVIEW"; for i in 1 2 3 4 5 6 7 8 9 10; do printf '\nAssumed: r%s: why %s' $i $i; done)
+  out=$(seen) && [ "$out" = "$want" ] || fail "a fix reply that gave r1 twice and r2 to r11 did not leave the first 10 unique Assumed: lines: $out"
 }
 
 # Bug (#2093): the review of a change that adds a shell call (subprocess) got no security checklist, so an injection,
