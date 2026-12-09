@@ -232,6 +232,37 @@ t_checkfixshots() {
     || fail "the check fix's prompt (exit $RC) has no shots line for a card with a mockup: $(cat "$STUB/fixprompt" "$T/$CASE/run.out" 2>&1)"
 }
 
+# Bug it catches: when the project's checks failed at the start of the Test step (cardtest(), lib/cardland.sh), the
+# fix session was sent (TESTSTEP, lib/buildprompt.sh) to <worktree>.test, which still held an earlier run's pass, and
+# that run's per-file logs stayed. The checks' failure must be in that file, and the old logs gone, as the session starts.
+t_checkfixtestfile() {
+  ckpt after_build
+  echo 'PASS: an earlier run' > "$FXWT.test" && mkdir -p "$FXWT.testlog" && echo ok > "$FXWT.testlog/a.log" || fail "the earlier run's output"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R"; c=c7 n=7 wt=$FXWT issue="{}" sprompt="Build it." br="" parsecheck="" tmain="" away=""
+    mergeparse() { :; }; lintgate() { :; }; contractgate() { :; }; pushgate() { :; }; checks() { :; }; locked() { :; }
+    began() { :; }; hiddenbegin() { :; }; redbrief() { :; }; checkedgate() { :; }
+    treecheck() { echo "lint: a.sh:1 bad"; return 1; }
+    session() { { cat "$wt.test"; [ ! -e "$wt.testlog" ] || echo "the old testlog"; } > "$STUB/seen"; echo "{}"; }
+    cardtest; echo "go=$go"'
+  [ "$RC" = 0 ] && grep -qx 'go=next' "$T/$CASE/run.out" && grep -qF 'lint: a.sh:1 bad' "$STUB/seen" \
+    && ! grep -qe 'PASS: an earlier run' -e 'the old testlog' "$STUB/seen" \
+    || fail "the check fix session (exit $RC) saw no checks' failure in <worktree>.test, or the earlier run's: $(cat "$STUB/seen" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug it catches: cardrulestail() (lib/prompts.sh) matched a glob cut after its leading folders to a path that names no
+# file there, so an issue that quotes a log's tests/test_b.py got the area rule of conveyor/tests/*, though main has no
+# conveyor/tests/test_b.py. A path that names a file under the cut folders (panels/board.js) still gets its rule.
+t_cardrulestailfile() {
+  setup '[]'
+  mkdir -p "$R/conveyor/tests" "$R/.claude/dashboard/panels" "$R/arules" && touch "$R/.claude/dashboard/panels/board.js" \
+    && echo 'TESTS AREA RULE' > "$R/arules/tests.md" && echo 'BOARD AREA RULE' > "$R/arules/board.md" || fail "main's files"
+  tune '.areas = {"conveyor/tests/*": "arules/tests.md", ".claude/dashboard/panels/*": "arules/board.md"}'
+  fx_in 'cardrules "{\"title\": \"t\", \"body\": \"tests/test_b.py failed; see panels/board.js\"}" > "$T/$CASE/rules"'
+  [ "$RC" = 0 ] && ! grep -qx 'TESTS AREA RULE' "$T/$CASE/rules" && grep -qx 'BOARD AREA RULE' "$T/$CASE/rules" \
+    || fail "the card rules (exit $RC) of an issue naming tests/test_b.py (no such file under conveyor/tests) and panels/board.js: $(grep 'AREA RULE' "$T/$CASE/rules" 2>&1; cat "$T/$CASE/run.out")"
+}
+
 # Bugs it catches (stall.test.sh's t_warmfixtidy, and the fix that made tidy() remove .times and the report files
 # again): tidy() (lib/push.sh) left a card's .claudelast or .ready files behind (two of its paths were joined into
 # one), or its .times, .reported, .report and numbered .report files, so a later card of the same id read them.

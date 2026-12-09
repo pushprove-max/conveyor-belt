@@ -1612,7 +1612,8 @@ reads the first line of each file. A line of another shape, or a line of a file 
 gives an error that names the line, and then no file gets a function as its reason.
 Then the files that failed most recently run. A change with no linked test file runs nothing and passes, its list
 `{"mode": "changed", "files": 0, ..., "why": "..."}`. When linked files are left out, the list has `left` (how many did not run) and a `why` that
-says the run before the push runs them all, except each one that passed before with the same inputs. The Board shows this note with the step. The live record and the test
+says the run before the push runs them all, except each one that passed before with the same inputs (with the rule Push
+after a combined test run on and its `pushbatchtests` set to `all`, it runs each of them). The Board shows this note with the step. The live record and the test
 line hold `list`: `{"mode": "changed", "files": <count>, "by": "own", "map", "name" or "spine", "age": <commits>}` (`spine`: the pack sets
 `test.cardSpine`, [docs/configuration.md](../docs/configuration.md#the-card-spine); `age`, the
 commits the made test map is behind, only with one). A list with files also has `reasons`: for each test file, one
@@ -1628,7 +1629,7 @@ runs the test files the test map and the links give each landing since the last 
 side by side on the free test slots when more than one file runs (`test.fileCommand`). While these files run,
 `conveyor.sh health` shows `pushing.files`: the files chosen, the files done and the files that failed. It
 does not run a file whose kept pass in the test results cache has the inputs that main has (a card's Test step keeps
-one), unless `pushbatchtests` is `all`, which runs every file. A file that fails is run on the landings in turn, goes to the main-fix card of main's commit naming the landing that
+one), unless the rule Push after a combined test run is on and its `pushbatchtests` is `all`, which runs every file. A file that fails is run on the landings in turn, goes to the main-fix card of main's commit naming the landing that
 broke it, and holds the push (`lib/push.sh` `pushtests`, [Push](../docs/cards.md#push)), unless the push check is off
 (`push.check`, `conveyor.sh control push-check`). A run that reports more test files than it was given is stopped,
 and the card is blocked with a reason that names the file that ran the rest.

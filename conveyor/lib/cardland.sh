@@ -230,10 +230,13 @@ cardtest() {
   # the check and its output. That is not its tests failing: no test-fix round (tfix) is used and the card
   # is not blocked for it; one fix session is told the output (after the card prompt and its shots line, mockupshots(), lib/mockup.sh, as cardfix() puts it), and dwwhy.sh checkedgate() runs the checks again on its change.
   # The line is marked checks: no test ran, so the card's first run of its tests is still its first (testlist.sh testedbefore()).
+  # <worktree>.test, which the session's rules name as the last Test step's result (TESTSTEP, lib/buildprompt.sh), holds
+  # this failure, not an earlier run's output and logs (norun(), lib/testrun.sh).
   out=$(treecheck "$wt"); t=$(testroute checks $?)
   [ "$t" != block ] || { block "$c" "$n" "$wt" "the engine could not run the project's checks: $out"; return; }
   if [ "$t" = checkfix ]; then
     packget test.checkCommand t || t=test.checkCommand
+    norun "$wt" "$out"$'\n'"No test file ran."
     record "$c" "$n" test fail "$(jq -cn --arg k "$t" --arg o "$out" '{reason: "the project'"'"'s checks failed (test.checkCommand: \($k)); no test file ran",
       checks: true, failures: {of: 0, files: [{file: $k, cases: []}], timeout: null}, tail: ($o | .[-4000:])}')"
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing; began "$c" "$n" fix

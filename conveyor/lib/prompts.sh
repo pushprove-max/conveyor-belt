@@ -145,8 +145,9 @@ runnerfiles() {
   # The schema's default, [], names none: no jq for it.
   [ "${e:-[]}" = '[]' ] || while IFS= read -r w; do [ -z "$w" ] || cs+=("${w#./}"); done < <(jq -r '.[]? | strings' <<<"$e" 2>/dev/null)
   [ ! -f "$pj" ] || p=1
-  # Main's test files, by testpaths() with no runner list (names() clears it before it runs this; run alone, testpaths()
-  # runs names()): this list is part of what makes that list.
+  # Main's test files, by testpaths() with no runner list (names() clears it before it runs this): this list is part of
+  # what makes that list. Run alone, testpaths() runs names() first, which sets the runner list again, so that run
+  # leaves out the runner files that list names.
   mapfile -t -O "${#cs[@]}" cs < <({ if [ -n "$p" ]; then jq -r '.scripts | objects | to_entries[]
       | select((.value | type) == "string" and (.key | test("^[^\t\n]+$"))) | "\(.key)\t\(.value | gsub("\n"; ";"))"' "$pj" 2>/dev/null; fi
       git -C "$MAIN" -c core.quotePath=false ls-files 2>/dev/null | { TESTRUNNERS='' testpaths 2>/dev/null || :; } | awk '{ print "\t" $0 }'; } \
@@ -237,8 +238,8 @@ cardrules() { # <issue json>
   done < <([ -z "$a" ] || jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$a"); [ -z "$c" ] || r+=$'\n\n'$c
   cardrulesout "$r" # lib/buildprompt.sh
 }
-# shellcheck disable=SC2053 # <named path> <glob>: true when the glob, a pattern, matches the path as written; or, when the path names its folders from below the top (its first folder is none at the top of main's checkout, so hooks/sources.ts never matches .claude/hooks/*), the glob cut after one or more leading folders and still with a / matches it: panels/board.js matches .claude/dashboard/panels/board.js, and a bare file name never matches by its tail.
-cardrulestail() { local x=$1 g=$2; [[ $x == $g ]] && return 0; [[ $x == */* && ! -d $MAIN/${x%%/*} ]] || return 1; while [[ $g == */*/* ]]; do g=${g#*/}; [[ $x == $g ]] && return 0; done; return 1; }
+# shellcheck disable=SC2053 # <named path> <glob>: true when the glob, a pattern, matches the path as written; or, when the path names its folders from below the top (its first folder is none at the top of main's checkout, so hooks/sources.ts never matches .claude/hooks/*), the glob cut after one or more leading folders and still with a / matches it, and those folders (p) and the path name a file in main's checkout: panels/board.js matches .claude/dashboard/panels/board.js, a quoted log's tests/test_b.py never matches conveyor/tests/* with no conveyor/tests/test_b.py, and a bare file name never matches by its tail.
+cardrulestail() { local x=$1 g=$2 p=''; [[ $x == $g ]] && return 0; [[ $x == */* && ! -d $MAIN/${x%%/*} ]] || return 1; while [[ $g == */*/* ]]; do p+=${g%%/*}/; g=${g#*/}; [[ $x == $g ]] && (cd "$MAIN" 2>/dev/null && compgen -G "$p$x" >/dev/null) && return 0; done; return 1; }
 # The card's settings file (plan section 10), written to <file>: the generic card settings, with the hooks of the
 # pack's .conveyor/hooks.json (Claude Code's hooks.json shape, {"hooks": {<event>: [<matcher group>...]}}) after the
 # generic ones of each event. A pack adds hooks, never removes or changes one: nothing else of its file is read, and a
@@ -528,13 +529,17 @@ For each line, change the page so it is true again, or end your reply with one l
 CHECKFIX='# The project'"'"'s checks failed: fix what they name and nothing else
 These checks run after each session and before any review or test. Their output names each file and line. Fix each
 one in the code: do not turn a check off. The checks run again on your change.'
-# The heading of the `Assumed:` lines of the last session's reply, as reviewseen() (lib/card.sh) shows them.
+# The heading of the `Assumed:` lines of the card's sessions' replies (<worktree>.assumed: assumedkeep(),
+# lib/donewhen.sh, with those of the blocked card whose kept patch it carries, resumeplan(), lib/card.sh), as
+# reviewseen() (lib/card.sh) shows them.
 # shellcheck disable=SC2034 # used in lib/card.sh
 ASSUMEDREVIEW='# The card'"'"'s Assumed lines
-The last session'"'"'s reply named these readings of an unclear issue. Check each against the issue: an `Assumed:` line
-the issue does not support is a finding, written as any finding is.'
+The replies of this card'"'"'s sessions, or of an earlier card whose change this card carries, named these readings of an
+unclear issue. Check each against the issue: an `Assumed:` line the issue does not support is a finding, written as any
+finding is.'
 DONEWHENREVIEW='# The card'"'"'s Done-when lines
-The build session ended its reply with these lines, one for each line of the issue'"'"'s `## Done when`. For each, check
+The last checked reply ended with these lines, one for each line of the issue'"'"'s `## Done when`. Conveyor writes a line
+`D<n> met: withdrawn: ...` in place of an item that a rule withdraws: that line is not the session'"'"'s. For each, check
 whether its evidence holds: write `DONE-WHEN: D<n> holds` when it does; a claim that is false (the evidence is not
 there, or does not show the line holds) is a finding, written as any finding is. A `Note:` line names a file a D<n>
 line gives that is not in the worktree, or a met D<n> of a code change that cites no test file: judge whether it holds.'
@@ -573,7 +578,7 @@ NONELINKED='no test file is linked to the files the change touches, so no test r
 # shellcheck disable=SC2034 # used in lib/cardlist.sh
 CARDLINKED=5
 # shellcheck disable=SC2034 # used in lib/cardlist.sh
-LINKED='the change adds or changes no test file, so the cap chose <n> of the <all> test files linked to it, those that failed most recently first. The run before the push runs all of them, except each one that passed before with the same inputs.'
+LINKED='the change adds or changes no test file, so the cap chose <n> of the <all> test files linked to it, those that failed most recently first. The run before the push runs all of them, except each one that passed before with the same inputs; with the rule Push after a combined test run on and its pushbatchtests set to all, it runs each of them.'
 # Added to LINKED when the pack's changed-tests command selects <k> of those <n> (testlist.sh selfirst()), which ran first; SELCAPPED after it when the cap of <max> (3 times test.cardFiles) did not choose <k> more files of its narrowed list: what the cap chose, never how many ran, as a later step can run one of them (the list's left counts those that did not run).
 # shellcheck disable=SC2034 # used in lib/cardlist.sh
 SELLINKED=' The test command selects <k> of the files that ran for the change, and they ran first.' SELCAPPED=' It selects <k> more files that the cap of <max> (3 times test.cardFiles) did not choose: the cap chose first those that failed most recently, then the linked files.'
@@ -608,7 +613,7 @@ ALSONAMED='<k> test file<s> that the test command names for the change' ALSOCHOS
 # and no suite runner, whose last pass read a changed file (cardlist.sh readcap()): what the cap chose, never how many
 # ran, as the note's other parts count each file that ran (OWNWHOLE, MAPREAD, READLINKED, ALSONAMED).
 # shellcheck disable=SC2034 # used in lib/cardlist.sh
-READCHOSE='Of the <all> test files not on the list yet whose last pass read a file that the change touches, the cap of test.cardFiles chose <k>, those that failed most recently first.'
+READCHOSE='Of the <all> test files, suite runners not counted, not on the list yet whose last pass read a file that the change touches, the cap of test.cardFiles chose <k>, those that failed most recently first.'
 # The last sentence of a card's list note when the change touches <files>, files that the test map marks as read by
 # most tests (testlist.sh sharedin()): the rule that lists each test file whose last pass read a changed file does not
 # apply to them, as it would list the whole suite.

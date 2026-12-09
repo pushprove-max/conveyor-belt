@@ -549,7 +549,7 @@ cardreview() {
       ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; if [ -n "$pk" ]; then fixproof "$c" "$wt" "$issue" "$sf" "$pk"; else optproof "$c" "$wt" "$issue" "$sf"; fi || { SPEEDCHECKED=$([ -n "$pk" ] || echo "$SPEEDCHECK") BLOCKCLASS='proof check' block "$c" "$n" "$wt" "review $pass: $(<"$wt.unfixed")"; return; }
       ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; pt=$(cardgit "$wt" add -A && cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; [ -n "$pk" ] || ps=$(stabilised "$wt")
     fi
-    # The review sees the card's commit trailers beside the diff, the D<n> lines of the last checked reply and its Assumed: lines.
+    # The review sees the card's commit trailers beside the diff, the D<n> lines of the last checked reply and the Assumed: lines of the card's sessions (<worktree>.assumed).
     more=$(reviewseen "$wt" "$(if [ -n "$sk" ]; then echo "$sk"; elif [ -n "$sf" ]; then echo "$SPEEDREVIEW"; else echo "$BUGREVIEW"; fi)") \
       || { block "$c" "$n" "$wt" "review $pass: the engine could not read the commit trailers of the card"; return; }
     # What this review reads, kept on its line: the staged change (its patch-id, and its tree, from which a judge replay rebuilds
