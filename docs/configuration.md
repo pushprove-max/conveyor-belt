@@ -2197,10 +2197,12 @@ the same family. Left at default, the judge runs on another CLI than the reviewe
 
 The rule **Serena** is off in a new project. It names the card sessions that start with Serena, a code search tool:
 build, fix, test fix, review and judge. Such a session can find a function, and the code that calls it, without
-reading whole files. Its prompt tells a Claude session to load Serena's search tools with one ToolSearch call before
-its first search of code. It then names a tool for each search: `find_symbol` to find a symbol by name,
-`find_referencing_symbols` to find each caller of a function, and `get_symbols_overview` before it reads a whole file.
-It sends a search for strings, comments, settings or file names to grep. It can
+reading whole files. The prompt of a Claude build, fix or test fix session tells it to load Serena's search tools
+with one ToolSearch call before its first search of code. A Claude review or judge gets Serena's tools at its start,
+so its prompt has no such line, nor has a session on a proxy route whose `toolSearch` is `"false"` (`claudeProxy`). The prompt then names a tool
+for each search: `find_symbol` to find a symbol by name, `find_referencing_symbols` to find each caller of a function,
+and `get_symbols_overview` before it reads a whole file. It sends a search for a file by its name to Glob (or find,
+in a shell), and a search for strings, comments or settings to grep. It can
 use only Serena's search tools: Serena's tools that change files or run commands are not open to it. Serena starts
 with its web dashboard off and its search tools on, whatever your `~/.serena/serena_config.yml` says. Serena's own
 project files, in `.serena/`, never join a card's change: the repository's `.git/info/exclude` file names `/.serena/`. A Codex session gets
