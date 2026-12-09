@@ -353,5 +353,35 @@ class Ask(Base):
             self.assertIn("the Judge seat's model says so: a lane command", err.getvalue())
 
 
+class Made(unittest.TestCase):
+    def setUp(self):
+        old = (run.IN, run.VALS, run.SID)
+        self.addCleanup(lambda: setattr(run, "IN", old[0]) or setattr(run, "VALS", old[1]) or setattr(run, "SID", old[2]))
+
+    def filed(self, cmd):
+        """What filed() tells the Foreman after cmd printed one issue link, with no record to hold it in (the holds,
+        the queue and filing-target.sh are the hook test's: filing-hook.test.sh)."""
+        t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, t, True)
+        run.read_input(json.dumps({"session_id": "s1", "tool_input": {"command": cmd},
+                                   "tool_response": {"stdout": "https://github.com/o/alpha/issues/7\n"}}))
+        out = io.StringIO()
+        with mock.patch.object(filing, "_records", return_value=("", "")), \
+                mock.patch.object(filing, "queue_again", return_value=""), \
+                mock.patch.object(filing, "_sh", return_value=(0, "\n")), \
+                mock.patch.object(filing.cf, "kept_file", return_value=t + "/kept"), redirect_stdout(out):
+            self.assertEqual(filing.filed(), 0)
+        return out.getvalue()
+
+    def test_quoted_example_is_no_second_create(self):
+        # Bug caught: filed joined the line continuation inside a quoted body before it dropped the quotes, so an
+        # example `gh \<newline> issue create` in the body counted as a second filing and one linked issue drew the
+        # missing-link warning. Two real calls (one in a command substitution, one split by an unquoted continuation)
+        # with one link still draw it.
+        self.assertEqual(self.filed("gh issue create --title t --body 'Example:\n\n gh \\\n issue create --title x --body y'"), "")
+        self.assertIn("shows no link for each issue it filed",
+                      self.filed('u="$(gh issue create --title a)"; gh \\\n issue create --title b'))
+
+
 if __name__ == "__main__":
     unittest.main()

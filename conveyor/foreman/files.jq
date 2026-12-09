@@ -166,7 +166,9 @@ def unedits: if strict then cmds | map(select(test("\\bgh(-write)?\(flags)\\s+ap
 def globbed: qcmds | map(gsub("'[^']*'|\"(?:[^\"\\\\]|\\\\(?s:.))*\"|\\\\(?s:.)"; "_")) | join(";") | unedits | cmds
   | any(test("\\bgh(-write)?\(flags)\\s+api(?!\\S)") and test("[*?\\[]|\\{\\S*(,|\\.\\.)"));
 def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-Z]*[dFT])");
-.tool_input.command // "" | masked
+# With --arg text 1 (and strict) it prints the command as masked reads it, and tests nothing: filed counts the
+# `issue create` calls in that text, so a quoted body that shows one is no call.
+.tool_input.command // "" | masked | if ($ARGS.named.text // "") != "" then . else .
 # A backslash and newline are joined before unfiled cuts the command (cmds), as bash joins the two lines; an escaped
 # backslash (`\\`) before a newline is kept, so that newline still ends the command.
 | gsub("(?<b>\\\\\\\\)|\\\\\\n"; .b // "")
@@ -180,4 +182,4 @@ def writes: test("(?i:\\bpost\\b)|\\s-(-(data|json|form|upload-file|body)|[a-zA-
   or test("repos/[^/\\s]+/[^/\\s]+/issues(?![/\\w.-])|/graphql(?![/\\w.-])")
   or (cmds | any(test("\\bcurl\\b.*\\s(-[a-zA-Z]*K|--config\\b)") or test("\\bwget\\b.*\\s(-[a-zA-Z]*[ie]|--(config|input-file|execute)\\b)")
     or (test("\\b(curl|wget)\\b") and test("[$`]") and writes)
-    or (test("\\bcurl\\b.*\\s--expand-(url|request-target)(?![\\w-])") and test("\\{\\{") and writes)))
+    or (test("\\bcurl\\b.*\\s--expand-(url|request-target)(?![\\w-])") and test("\\{\\{") and writes))) end

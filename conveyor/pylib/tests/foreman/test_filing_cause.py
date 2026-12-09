@@ -370,6 +370,13 @@ class Command(Base):
                 self.assertEqual((rc, out), (0, filing_cause.PLAN_LINE + "\n" if refused else ""), f"{cmd}: {extra!r}")
         self.assertIn("ask <project> planissues", filing_cause.PLAN_LINE, "the refusal names the command to use")
 
+    def test_search_for_testissue_is_no_filing(self):
+        # Bug caught: a search whose pattern names `conveyor.sh testissue` was read as a testissue filing and refused
+        # with the Cause text, so the Foreman could not search its guide. A real testissue ask is still a filing.
+        self.assertIsNone(filing_cause.filing_read(hook("rg -n 'conveyor.sh testissue' docs/foreman.md")))
+        f = filing_cause.filing_read(hook("bash foreman.sh ask alpha testissue t.test.sh 'Title' 'body'"))
+        self.assertTrue(f is not None and f.ti, "the testissue ask")
+
 
 class FencedDoneWhen(Base):
     def test_fenced_done_when_is_no_section(self):
@@ -418,6 +425,13 @@ class FencedDoneWhen(Base):
         self.assertTrue(filing_exceptions.issue_no_exceptions(text), "the unfenced flat docs line is refused")
         self.assertIsNone(by_sections("the Done-when check", text, lambda: filing_donewhen.issue_no_donewhen(plain)),
                           "the unfenced section passes issueform")
+
+    def test_indented_done_when_is_no_section(self):
+        # Bug caught: the exceptions check read an indented `## Done when` example under `## Notes` as the issue's
+        # Done-when section and refused its flat docs line, though issueform reads only the heading at the line start.
+        body = ("## Notes\n- Example:\n ## Done when\n - docs/x.md says no tests run\n"
+                "## Done when\n- A test shows the row.\n")
+        self.assertIsNone(filing_exceptions.issue_no_exceptions(common.unfenced(body)))
 
 
 class IssueformTwin(unittest.TestCase):

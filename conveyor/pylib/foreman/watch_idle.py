@@ -27,6 +27,10 @@ from ..rowsview import truth
 from . import common
 
 IDLE_S, REAL_S, MAX_PINGS, TAIL, POLL_S = 3000, 300, 10, 500, 60
+# The ping's text, and PING_RE, which finds it as a whole line of a user line's text (each number any digits; a wake
+# can hold other wakes' lines too): a line that quotes it, or part of it, in other words of its own is the owner's.
+PING = "Keepalive: idle {idle} min, refreshing the 1-hour cache (ping {count} of {max}). Nothing to do: reply Idle.\n"
+PING_RE = re.compile("^" + re.sub(r"\\\{\w+\\\}", r"[0-9]+", re.escape(PING.rstrip("\n"))) + "$", re.MULTILINE)
 
 
 def tail(path, n=TAIL):
@@ -94,7 +98,7 @@ def turn_usage(path, at):
 
 def owner_since(path, at):
     """True when a user line at or after epoch at in the last TAIL lines of the transcript starts a turn the ping did
-    not (the owner's): not meta, not a tool result, and not the ping (its text holds no "Keepalive: idle "). A line
+    not (the owner's): not meta, not a tool result, and not the ping (no line of its text is a whole ping, PING_RE). A line
     jq stops on (a message that is no object) before such a line makes it False, as the bash watcher's jq ended there.
     Bug: an owner turn soon after a ping, with a reply that wrote the cache and read none (a model switch), was read as
     the ping's reply and stopped the pings."""
@@ -108,7 +112,7 @@ def owner_since(path, at):
         if isinstance(c, list):
             c = None if any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c) \
                 else "\n".join(x["text"] for x in c if isinstance(x, dict) and isinstance(x.get("text"), str))
-        if isinstance(c, str) and "Keepalive: idle " not in c:
+        if isinstance(c, str) and not PING_RE.search(c):
             return True
     return False
 
@@ -202,8 +206,7 @@ def poll():
         _write(state, f"{MAX_PINGS} {at}\n")
         return False
     count += 1
-    if not common.pending_put(f"Keepalive: idle {(now - last) // 60} min, refreshing the 1-hour cache (ping {count} of "
-                              f"{MAX_PINGS}). Nothing to do: reply Idle.\n"):
+    if not common.pending_put(PING.format(idle=(now - last) // 60, count=count, max=MAX_PINGS)):
         return False
     return _write(state, f"{count} {now}\n")
 

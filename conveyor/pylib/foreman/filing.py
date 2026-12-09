@@ -9,6 +9,7 @@ and no other): a filing that finds a record held by another's still in flight ha
 filing to end starts them in the queue again (queue_again). No shared lock: it is refused."""
 import contextlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -332,14 +333,23 @@ def _linked():
 
 
 def _made():
-    """The command's `issue create` calls, counted as files.jq reads the command: quotes and backslashes dropped
-    (`gh issue 'create'`), and only after gh or gh-write and their flags, so a title that says "issue create" is no
-    create. A line continuation (a backslash and a newline) is dropped first, as bash drops it."""
+    """The command's `issue create` calls, counted as files.jq reads the command: by its strict read (--arg text 1),
+    where a quoted text with a space is one word, so a quoted body that shows `gh \\<newline> issue create` is no call,
+    and a command substitution in double quotes still is; then quotes and backslashes dropped (`gh issue 'create'`),
+    and only after gh or gh-write and their flags, so a title that says "issue create" is no create. A line
+    continuation (a backslash and a newline) out of quotes is dropped first, as bash drops it."""
     n = 0
     for v in run.VALS:
         try:
-            c = g(g(v, "tool_input"), "command")
-            c = gsub(gsub(c if c is not None and c is not False else "", "\\\\\n", ""), "\\$?[\"']|\\\\", "")
+            r = subprocess.run(["jq", "-j", "--arg", "strict", "1", "--arg", "text", "1", "-f", common.FHERE + "/files.jq"],
+                               input=json.dumps(v).encode("utf-8", "surrogateescape"), stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, check=False)
+        except OSError:
+            continue
+        if r.returncode != 0:
+            continue
+        try:
+            c = gsub(gsub(r.stdout.decode("utf-8", "surrogateescape"), "\\\\\n", ""), "\\$?[\"']|\\\\", "")
         except JqError:
             continue
         n += sum(len(CREATE.findall(x)) for x in c.split("\n"))

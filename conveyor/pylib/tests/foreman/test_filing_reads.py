@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The filing hook's verdict (pylib/foreman/filing_cause.py main and verdict) on a search that names a filing command
+and on a Done-when section with an indented heading (filing_exceptions.py). Run by conveyor/unit/unit.sh when either
+changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+# unit: conveyor/pylib/foreman/filing_cause.py
+# unit: conveyor/pylib/foreman/filing_exceptions.py
+import io
+import json
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+from pylib.foreman import filing_cause, filing_exceptions
+
+GOOD = """## What happens now
+The pane shows no board.
+## Cause
+The file is never trimmed.
+Benefit: the pane shows the board in the live case.
+## Done when
+- A test shows the board in the pane."""
+
+
+def hook(cmd):
+    """The hook input of a Bash call of cmd."""
+    return json.dumps({"tool_input": {"command": cmd}})
+
+
+class Verdict(unittest.TestCase):
+    """A temp folder (TMPDIR) that holds the body file, and a repository folder (CONVEYOR_MAIN)."""
+
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        os.mkdir(self.t + "/tmp")
+        os.mkdir(self.t + "/alpha")
+        env = mock.patch.dict(os.environ, TMPDIR=self.t + "/tmp", CONVEYOR_MAIN=self.t + "/alpha")
+        env.start()
+        self.addCleanup(env.stop)
+
+    @staticmethod
+    def run_main(raw):
+        """(exit, stdout) of the hook's main on the hook input raw."""
+        stdin, out = io.TextIOWrapper(io.BytesIO(raw.encode())), io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with mock.patch("sys.stdin", stdin), mock.patch("sys.stdout", out):
+            rc = filing_cause.main([])
+            out.flush()
+        return rc, out.buffer.getvalue().decode()
+
+    def body(self, text):
+        """The hook's verdict on gh issue create of a body file that holds text."""
+        p = self.t + "/tmp/body.md"
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+        return self.run_main(hook(f"gh issue create --title t --body-file {p}"))
+
+    def test_search_with_a_redirection_is_no_filing(self):
+        # Bug caught: a search that names `conveyor.sh testissue` and ends with a stream redirection (2>/dev/null) was
+        # not read word for word, so its pattern was read as a testissue filing and the search refused.
+        for cmd in ("rg -n 'conveyor.sh testissue' docs/foreman.md 2>/dev/null", "grep -rn 'ask alpha testissue' docs 2>&1"):
+            self.assertEqual(self.run_main(hook(cmd)), (3, ""), cmd)
+
+    def test_redirection_hides_no_filing(self):
+        # Catches a SEARCH_REDIR read that hid a real command: a testissue in a search's command substitution, and one
+        # with a redirection that is no search, are still checked filings (refused here: no Cause in their body).
+        for cmd in ("rg x $(conveyor.sh testissue t.test.sh 'Title' 'body') 2>/dev/null",
+                    "bash conveyor.sh testissue t.test.sh 'Title' 'body' 2>/dev/null"):
+            rc, out = self.run_main(hook(cmd))
+            self.assertTrue(rc == 0 and out, f"{cmd}: {(rc, out)}")
+
+    def test_indented_heading_in_done_when_ends_no_section(self):
+        # Bug caught: an indented `## Done when` heading inside the real section ended it for the Exceptions check, so
+        # DONEWHEN's flat docs item after it went unchecked and the issue was filed with no Exceptions line.
+        self.assertEqual(self.body(GOOD + "\n ## Done when\n- docs/x.md says no tests run\n"),
+                         (0, filing_exceptions.NO_EXCEPTIONS % "- docs/x.md says no tests run" + "\n"))
+
+    def test_indented_example_under_notes_is_no_section(self):
+        # Bug caught: an indented `## Done when` example under `## Notes` was read as the Done-when section and its
+        # flat docs line refused, though issueform reads only a heading at the line start.
+        self.assertEqual(self.body(GOOD + "\n## Notes\n- Example:\n ## Done when\n - docs/x.md says no tests run\n"),
+                         (0, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
