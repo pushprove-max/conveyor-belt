@@ -6,6 +6,9 @@ issues() { jq -cs '.[0] + .[1:]' "$STUB/issues.json" $([ ! -e "$STUB/list-filed"
 bodyof() { issues | jq -c --argjson n "$1" --rawfile b <(cat "$STUB/body.$1" 2>/dev/null) 'first((.[] | select(.number == $n) | {body}), {body: $b})'; }
 # The issue numbers a GraphQL question names, each `issue(number: <n>`, one a line.
 qissues() { printf '%s\n' "$@" | grep -o 'issue(number: [0-9]*' | grep -o '[0-9]*$'; }
+# The newest issue number GitHub lists: $STUB/newest-base (100100 when there is none) + the issues filed (gh api
+# repos/<o>/<r>/issues?...); gh issue create gives the next one.
+newest() { echo $(($(cat "$STUB/newest-base" 2>/dev/null || echo 100100) + $(cat "$STUB/filed" 2>/dev/null | wc -l))); }
 # An argument over Linux's limit for one argument (128 KiB) stops gh before it starts, as execve refuses it there: so on
 # each host. A GraphQL question read from stdin (`-F query=@-` or `--field query=@-`, as gh reads a typed field's value
 # from a file) is read here; with `-f` (a raw field) gh sends `@-` itself, so that stays as it is.
@@ -155,11 +158,17 @@ case $2 in
   # `gh: This issue was deleted (HTTP 410)` and fails, as gh does.
   # gh api repos/<o>/<r>/issues/<n>/events --jq <filter>: the issue's renames in $STUB/issues.json ([{from, to}], oldest
   # first, as GitHub lists its events) each a renamed event, the filter run on them as gh runs it (a string raw).
+  # gh api repos/<o>/<r>/issues?state=all&per_page=1 --jq '.[0].number // 0': the newest number (newest()), so the next
+  # create below is one more. A number after it that is in neither
+  # $STUB/issues.json nor $STUB/deleted was never given: its read below says `gh: Not Found (HTTP 404)`, as gh does.
+  repos/*/issues\?*) newest ;;
   repos/*/issues/[0-9]*/events) n=${2%/events}; n=${n##*/}; q=.; p=''; for a; do [ "$p" != --jq ] || q=$a; p=$a; done
     issues | jq -r --argjson n "$n" "[first(.[] | select(.number == \$n)) | .renames // [] | .[] | {event: \"renamed\", rename: .}] | $q" ;;
   repos/*/issues/[0-9]*) n=${2##*/issues/}; [[ $n =~ ^[0-9]+$ ]] || exit 0; for a; do [[ $a != body=* ]] || { jq -c --argjson n "$n" --arg b "${a#body=}" 'map(if .number == $n then .body = $b else . end)' "$STUB/issues.json" > "$STUB/issues.new" && mv -f "$STUB/issues.new" "$STUB/issues.json"; }; done
     echo "$*" >> "$STUB/issue-asked"
     ! grep -qx "$n" "$STUB/deleted" 2>/dev/null || { echo '{"message":"This issue was deleted","status":"410"}'; echo 'gh: This issue was deleted (HTTP 410)' >&2; exit 1; }
+    [ "$n" -le "$(newest)" ] || jq -e --argjson n "$n" 'any(.[]; .number == $n)' "$STUB/issues.json" > /dev/null 2>&1 \
+      || { echo '{"message":"Not Found","status":"404"}'; echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
     jq -c --argjson n "$n" '{number: $n, html_url: "https://github.com/o/r/issues/\($n)"} + (first(.[] | select(.number == $n)) // null
       | if . == null then {} else {user: {login: (.author.login? // (.author | strings) // "o")}, author_association: (.authorAssociation // "OWNER"),
         body, created_at: .createdAt, state: (.state // "OPEN" | ascii_downcase)} end)' "$STUB/issues.json" 2>/dev/null \
@@ -181,7 +190,7 @@ case $2 in
   # is sourced first (it sees the issue as it was before the edit).
   edit) n=$3; [ ! -f "$STUB/edit-cmd" ] || . "$STUB/edit-cmd"; shift 3; while [ $# -gt 0 ]; do [ "$1" != --remove-label ] || { jq -c --argjson n "$n" --arg l "$2" 'if .number == $n then .labels |= map(select(.name != $l)) else . end' "$STUB/filed" > "$STUB/filed.new" && mv -f "$STUB/filed.new" "$STUB/filed"; }
     [ "$1" != --body-file ] || { b=$(cat -- "$2"; echo x); jq -c --argjson n "$n" --arg b "${b%x}" 'if .number == $n then .body = $b else . end' "$STUB/filed" > "$STUB/filed.new" && mv -f "$STUB/filed.new" "$STUB/filed"; }; shift; done ;;
-  create) shift 2; n=$((100101 + $(cat "$STUB/filed" 2>/dev/null | wc -l))); l=(); m=
+  create) shift 2; n=$(($(newest) + 1)); l=(); m=
     [ ! -f "$STUB/create-cmd" ] || . "$STUB/create-cmd"
     # The option that gave the body (--body or --body-file) is noted in $STUB/body-from, a line per issue filed.
     while [ $# -gt 0 ]; do case $1 in --title) t=$2 ;; --body) b=$2; echo "$1" >> "$STUB/body-from" ;; --body-file) b=$(cat -- "$2"); echo "$1" >> "$STUB/body-from" ;; --label) l+=("$2") ;; --milestone) m=$2 ;; esac; shift 2; done

@@ -913,8 +913,9 @@ Plans:
   a fenced code block in a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
   repository), a child at or over one of the pack's split thresholds (the `split` settings in
-  `.conveyor/project.json`) as it is filed, with its plan line and each `Depends on: @<k>` counted as the widest issue
-  number, or a repository that `gh` files in and cannot read.
+  `.conveyor/project.json`) as it is filed, with its plan line and each `Depends on: @<k>` counted as the number that
+  the filing gives `@<k>` (the last issue number GitHub gave in the repository, deleted issues included, plus k), or a
+  repository that `gh` files in and cannot read.
 - `plan file <id>` files the plan's batch. The batch is the plan's decision `batch` (`plan artifact <id> decision
   batch <file>`), so the review reads it too. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
   "issues": [{"title": "...", "body": "..."}, ...]}`. `plan` names the decision that holds the plan's Markdown.

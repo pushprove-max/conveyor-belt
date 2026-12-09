@@ -198,7 +198,7 @@ t_plandepslabels() {
 # a "Mockup lines:" range in a batch with no mockup (never checked, and the UI child got no mockup), or a second JSON
 # value after the batch (read as the first alone).
 t_planpreflightmore() {
-  local H=/home # put together here, as privacy.test.sh does, so this file holds no home path itself
+  local H=/home x # put together here, as privacy.test.sh does, so this file holds no home path itself
   pf_setup
   # A public repository for the whole case: the first visibility read is kept for an hour (privmode()).
   echo PUBLIC > "$STUB/visibility"
@@ -233,6 +233,17 @@ t_planpreflightmore() {
   loop split-limits chars=$((${#PFB3} + 23)) > /dev/null || fail "split.chars could not be set"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue @3 has .* and [0-9]* characters' "$T/$CASE/out" \
     || fail "a child under split.chars only before its plan line was added passed the preflight: $(cat "$T/$CASE/out")"
+  # Bug it catches: the preflight counted `Depends on: @1` as #2147483647 (11 characters), so a child under split.chars
+  # once filed with @1 as #100101 (the stub's next number) was refused; nor may it count @1 as shorter than #100101.
+  # The size of @3 (the longest child) as filed: the title (12), a newline, the body with its 20-character line
+  # "\nDepends on: #100101", a blank line and the plan line (23 characters).
+  pf_batch "$PFB2" "$PFB3"$'\nDepends on: @1'
+  x=$((12 + 1 + ${#PFB3} + 20 + 2 + 23))
+  loop split-limits chars=$((x + 1)) > /dev/null || fail "split.chars could not be set"
+  loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 || fail "a child of $x characters once filed was refused under split.chars $((x + 1)): $(cat "$T/$CASE/out")"
+  loop split-limits chars=$x > /dev/null || fail "split.chars could not be set"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q "issue @3 has .* and $x characters" "$T/$CASE/out" \
+    || fail "a child of $x characters once filed was not refused at split.chars $x: $(cat "$T/$CASE/out")"
   loop split-limits chars=default > /dev/null || fail "split.chars could not be reset"
   # Bug it catches: a repository gh cannot read refused the preflight with a line that named plan file.
   echo 'x y' > "$STUB/default-repo"
@@ -297,6 +308,14 @@ t_planfencedmockup() {
   pf_batch "${PFB2/'## Done when'/$f}" "$PFB3"
   x=$(loop plan list | jq -c '[.[0].batch[].ui]')
   [ "$x" = '[false,false,true]' ] || fail "plan list gave a child whose only Mockup lines line is fenced as a UI child: $x"
+  # The filing stops at the label edit of #100103, before any mockup is stored.
+  echo '[ "$n" != 100103 ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/edit-cmd" # stub: an edit of #100103 that ends at its time limit
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.state, [.issues[].ui]]')" = '["stopped",[false,false,true]]' ] \
+    || fail "the filing did not stop at the label edit of #100103 with a journal of UI children [false,false,true]: $(cat "$T/$CASE/out"; pf_journal .)"
+  rm -f "$STUB/edit-cmd"
+  # Bug it catches: a journal that older code stopped holds ui true for @2; plan file resumed from it and stored the
+  # mockup for #100102, though plan list showed @2 as no UI child.
+  pf_journal '.issues[1].ui = true' > "$T/$CASE/j" && mv -f "$T/$CASE/j" "$ST/plans/$PFID/filing/journal.json" || fail "the journal could not be written"
   loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "a batch with a fenced Mockup lines example in @1 and @2 was not filed: $(cat "$T/$CASE/out")"
   [ "$(pf_journal '[.issues[].ui]')" = '[false,false,true]' ] && [ ! -e "$ST/mockups/100102.html" ] && [ -e "$ST/mockups/100103.html" ] \
     || fail "the filing stored the mockup for a child whose only Mockup lines line is fenced: $(pf_journal .; ls "$ST/mockups")"
