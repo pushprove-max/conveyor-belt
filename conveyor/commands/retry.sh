@@ -259,7 +259,7 @@ usdraise() { # <issue> <dollars>
 landable() { # <issue> [fresh]
   local c r_ rows='[]'
   [[ $1 =~ ^[0-9]+$ ]] && [ -z "${2:-}" ] || { echo "a retry by review-land takes an issue number, and no --fresh"; return 1; }
-  jq -e 'select(.scope == "full")' "$ST/auto/mode.json" >/dev/null 2>&1 && standingon review-retry \
+  automode "$ST/auto/mode.json" | jq -e '.scope == "full"' >/dev/null && standingon review-retry \
     || { echo "auto is not on (scope full) with the standing kind review-retry on, so review-land does not land issue #$1"; return 1; }
   heldlist r_ || { echo "the pack's auto.reserved or the owner's profile could not be read"; return 1; }
   c=$({ stdb ask issue cards "$1" && stdb ask issue retried "$1"; } | jq -rs --argjson n "$1" --arg rb "$REVIEWBLOCK" --argjson r "$r_" "$REVIEWAGAIN"'retrylines([]) as $all

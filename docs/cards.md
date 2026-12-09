@@ -593,7 +593,7 @@ that decision, the answer blocks the card, and the reason names the option. For 
 session's Edit, Write or MultiEdit of a `<card id>.decided` file. These guards do not stop a session's shell command
 that writes that file, or that runs `conveyor.sh decide` with the card's mark removed from its environment.
 The question is also an open decision `ask-<card id>` in the decision ledger, so the Foreman and `auto decide` see
-it. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
+it. This is also true for a card that `conveyor.sh run` started. In the ledger, each option starts with its number, for example `2. keep`. An option that ends with
 "(Recommended)" is its recommended option. With no such option, it has none, and
 `auto decide` leaves it to you. While auto is on ([Away and auto](foreman.md#away-and-auto)), it decides a question
 with a recommended option that nothing reserves, logs it, and sends that option to the card. It lists every other one

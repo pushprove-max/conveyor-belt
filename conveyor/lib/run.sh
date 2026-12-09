@@ -448,6 +448,17 @@ turndue() {
     elif enginepin p 2>/dev/null && installed "$p" ro && machined "$VERSIONS/$p/conveyor/conveyor.sh"; then due=$VERSIONS/$p/conveyor/conveyor.sh; fi
   fi; return 0
 }
+# At turnopen(), in run()'s own variables: the blocked cards with kept work, and the held issues the nightly whole test
+# filed, put to the owner as decisions, the auto pass over a new one while auto is on, and the step each answer names
+# (needsjob(), lib/needsask.sh): looked at once every IDLE seconds, a job beside the cards as relfixes() is (asker). In a
+# `run`, only the decisions of the questions of its own cards, as the last turn counted them (runcards: runasks(),
+# lib/needsask.sh): a `run --only` acts on no other issue. Bug: the job ran only in a serve, so a card of
+# `run --only <issue>` waited on its question with no ledger decision.
+askjob() {
+  [ -z "$nopack" ] && [ $((SECONDS - atried)) -ge "$IDLE" ] && { [ -z "$asker" ] || ! p_jobruns "$asker"; } || return 0
+  if [ -n "$serve" ]; then atried=$SECONDS; ( needsjob ) 8>&- < /dev/null & asker=$!
+  elif [ -n "$runcards" ]; then atried=$SECONDS; ( runasks "$runcards" ) 8>&- < /dev/null & asker=$!; fi
+}
 # The parts of a turn of the loop, called in order by run(), in run()'s own variables (the only locals of their own are
 # turnended()'s frozen and turnrestart()'s on): turnopen(), turnended(), turnside(), turncount(), turnrestart(),
 # turnask() and turnpick(). The turn's start, in run()'s own variables: the push that ended, the script a `serve`
@@ -477,12 +488,7 @@ turnopen() {
   if [ -n "$serve" ] && [ -z "$nopack" ] && [ $((SECONDS - rtried)) -ge "$IDLE" ] && { [ -z "$fixer" ] || ! p_jobruns "$fixer"; }; then
     rtried=$SECONDS; ( relfixes ) 8>&- < /dev/null & fixer=$!
   fi
-  # The blocked cards with kept work, and the held issues the nightly whole test filed, put to the owner as decisions,
-  # the auto pass over a new one while auto is on, and the step each answer names (needsjob(), lib/needsask.sh): looked
-  # at once every IDLE seconds, a job beside the cards as relfixes() is.
-  if [ -n "$serve" ] && [ -z "$nopack" ] && [ $((SECONDS - atried)) -ge "$IDLE" ] && { [ -z "$asker" ] || ! p_jobruns "$asker"; }; then
-    atried=$SECONDS; ( needsjob ) 8>&- < /dev/null & asker=$!
-  fi
+  askjob
   # The seats and the host's CLIs are worked out once in this shell (clis, its words dropped), so the check below,
   # the pick and the cards this turn starts find them kept (seat, hostclis, seatready).
   [ -n "$nopack" ] || clis >/dev/null 2>&1 || :
