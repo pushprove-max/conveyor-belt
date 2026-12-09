@@ -754,7 +754,8 @@
   const control = {
     stale(f, repo, rec) { return Boolean(f) && f.repo === repo && Object.prototype.hasOwnProperty.call(f, 'pins') && f.pins !== pinsText(rec); },
     hear(fn) { ctlHear.add(fn); },
-    answered(from, repo, rec, at) { ctlHear.forEach((f) => { if (f !== from) f(repo, rec, at); }); },
+    // holds: the answer is to Pause, Resume or Stop (the Board's hear()).
+    answered(from, repo, rec, at, holds) { ctlHear.forEach((f) => { if (f !== from) f(repo, rec, at, holds === true); }); },
     sending(by, repo) { const n = (ctlOut.get(repo) || 0) + by; if (n > 0) ctlOut.set(repo, n); else ctlOut.delete(repo); },
     out: (repo) => (ctlOut.get(repo) || 0) > 0,
   };

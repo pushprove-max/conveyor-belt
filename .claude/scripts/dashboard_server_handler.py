@@ -107,6 +107,9 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
                 script = globals()['undoes_script'](body['undoes'], script)
         print('dashboard: control %s by %s from %s' % (' '.join([action] + args), user, self.client_address[0]), file=sys.stderr, flush=True)
 
+        def merged_after(run):
+            return action == 'merge-pr' and run.returncode == 3
+
         def on_host(script):
             """The host's run of one script, over ssh, or here on one machine (no target): (None, its run), or (the
             HTTP code and text of the answer, None)."""
@@ -123,7 +126,9 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
                 return (500, 'could not start %s: %s' % (argv[0], e)), None
             if run.returncode == 255 and target is not None:
                 return (502, '%s did not answer' % host), None
-            if run.returncode != 0:
+            # merge-pr's exit 3 is a merge GitHub made, with main or an issue not brought in line after it (prmerge(),
+            # lib/push.sh): it is done, so the Board takes Merge off, and its answer says what failed after it.
+            if run.returncode != 0 and not merged_after(run):
                 # 412: an Undo refused as another save changed its setting since (exit 3, undokept()), which the Board then drops.
                 said = (run.stderr.strip().splitlines() or [f'{host} refused it (exit {run.returncode})'])[-1]
                 return (412 if run.returncode == 3 and 'undoes' in body else 409, said), None
@@ -161,6 +166,8 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
             or (action == 'heals' and args[:1] in (['batch'], ['docs'])) or action in ('preset', 'suite-plan-apply', 'suite-plan-file', 'pattern-scan-file') \
             or (action == 'release' and args[:1] == ['--plain']) or (action == 'hold' and args[:1] == ['--released'])
         answer = run.stdout.strip() if results is None and whole and run.stdout.strip() else said
+        if results is None and merged_after(run):
+            answer = '\n'.join([said] + run.stderr.strip().splitlines())
         # The batch sheet's card count (heals batch <area> --count <id>...) changes nothing and is asked each time the
         # sheet draws new entries: it is no ruling, so it writes no row. Nor is a preset's preview (preset diff <id>),
         # asked when a preset is picked, before any Apply. Nor is a read of the record (record).

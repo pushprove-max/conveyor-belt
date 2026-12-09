@@ -2,7 +2,8 @@
 """POST /control's release --plain (Order first's release, parts/rules-produce.js) and hold --released (its Undo's
 hold), through dashboard_server.py's handler in this process (dashboard_handlers.py): the answer is the host's whole
 output, the engine's line that names the issues it released or held and then the record, not the last line alone. The conveyor.sh stub prints a record for each
-control call. A shape POST /control refuses is answered with the action and arguments it refused."""
+control call. A shape POST /control refuses is answered with the action and arguments it refused. Also merge-pr (the
+Board's Merge): a merge made with a failed follow-up (`pr merge` exit 3) is answered as done, with both lines."""
 import unittest
 
 import dashboard_handlers as dh
@@ -45,6 +46,22 @@ class PlainRelease(unittest.TestCase):
         self.assertEqual((out.status, calls()), (400, ''), f'refusal_named: POST /control test-settings survey-hour 24 answered {out!r}, calls {calls()!r}')
         self.assertIn('test-settings', out.text, f'refusal_named: POST /control test-settings survey-hour 24 answered {out!r}')
         self.assertIn('["survey-hour", "24"]', out.text, f'refusal_named: POST /control test-settings survey-hour 24 answered {out!r}')
+
+    def test_merge_made_with_a_failed_follow_up_is_done(self):
+        # Bug it catches: `pr merge` exits 3 when GitHub merged the pull request but main or an issue was not brought in
+        # line after it; the server answered 409, so the Board kept Merge, and a second click sent another merge-pr.
+        # The answer is 200 with the merged line and what failed after it. A refusal (exit 2) stays a 409.
+        fresh_control()
+        dh.write(dh.os.path.join(dh.F, 'pr-after'), 'main here was not brought to origin/main after the merge: offline')
+        out = dh.ctl(act('merge-pr', '5'), self.ct)
+        said = ('conveyor: pull request #5 is merged into origin/main\n'
+                'conveyor: main here was not brought to origin/main after the merge: offline')
+        self.assertEqual((out.status, out.text), (200, said),
+                         f'merge_follow_up_failed: POST /control merge-pr 5 answered {out!r}, calls {calls()!r}')
+        fresh_control()
+        dh.write(dh.os.path.join(dh.F, 'conveyor-refuse'), 'no pull request is open; nothing merged')
+        out = dh.ctl(act('merge-pr', '5'), self.ct)
+        self.assertEqual(out.status, 409, f'merge_refused: POST /control merge-pr 5 answered {out!r}, calls {calls()!r}')
 
 
 if __name__ == '__main__':

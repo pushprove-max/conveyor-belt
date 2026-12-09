@@ -48,3 +48,27 @@ test('pinsBack: the Undo of a move that pinned 51 issues unpins all 51, 50 a req
   await pinsBack([], moved, 'r');
   assert.deepEqual(sent, [['unpin', moved.slice(0, 50)], ['unpin', ['51']]]);
 });
+
+// Bug it catches: pickState took the guard and the daily limit from a control answer (a Rules save of the guard, or a
+// Hold after `control rules dayusd=20`) while the state, today's spend and the guard's reading were still the older
+// snapshot's, so the bar said "$9.20 reached 90% of $20.00", or "paused at 90%" at a reading of 62%. The state the
+// snapshot gave is said with that snapshot's own guard and limit: a daily-limit pause through pausedSaid, a weekly
+// guard pause through the snapshot's own guard line (guardSaid, which a guard of 90% against the snapshot's 50% skips).
+test('pickState: a snapshot state is said with that snapshot\'s guard and limit, not a newer answer\'s', () => {
+  let said = null;
+  const pausedSaid = (st, repo, guard, reason, o) => { said = { st, guard, limit: o.limit, reading: o.reading }; return 'line'; };
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  // The newer answer (a guard of 90%, a limit of $20) came after a snapshot read with a guard of 50% and a limit of $10.
+  const stateOf = (state) => {
+    said = null;
+    const S = { ctx: { pausedSaid }, ctl: { mode: 'run', guard: 90, rules: { dayusd: 20 } },
+      d: { repo: 'sample', state, reason: null, todayUsd: 9.2, guard: { at: 50, reading: 62, said: 'paused at the weekly guard of 50%: the reading is 62%' },
+        control: { mode: 'run', guard: 50, rules: { dayusd: 10 } } } };
+    return parts['board-cards']({ S, num, ctl: () => S.ctl || S.d.control }).pickState();
+  };
+  assert.equal(stateOf('paused by daily limit').st, 'paused by daily limit');
+  assert.deepEqual(said, { st: 'paused by daily limit', guard: 50, limit: 10, reading: 62 });
+  assert.deepEqual(JSON.parse(JSON.stringify(stateOf('paused by guard'))),
+    { st: 'paused by guard', why: 'Paused at the weekly guard of 50%: the reading is 62%.' });
+  assert.equal(said, null, 'the guard pause is not said again with the newer guard of 90%');
+});

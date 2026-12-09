@@ -149,8 +149,8 @@ the note under **Pause all projects** say what the button does, at each width.
     shows **Paused by guard**. A line under it shows the reading, the guard and when picks resume: "Picks held by the
     usage guard: 62% of 50%; picks resume when the weekly reading falls under 50%, or the guard is set above 62% or
     turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)." A guard of 55% does not
-    resume picks at a reading of 62%. Right after you save another guard in Rules, and until the Board gets new data,
-    the line shows the new guard, the reading and the percent to set the guard above. The project's row of **Projects and Foremen** shows no reading, so it says to set
+    resume picks at a reading of 62%. Right after you save another guard or daily dollar limit in Rules, and until the
+    Board gets new data, the state, the line and the guard's mark on the **Weekly Claude limit used** bar keep the guard and the limit that the Board's data was read with. The project's row of **Projects and Foremen** shows no reading, so it says to set
     the guard above the weekly reading, or to turn it off.
     When GitHub refuses to give a card its issue because the GitHub limit of the account is used up, the card goes back
     to the queue. It is not blocked, so you do not retry it. The state stays **Running**, with the reason beside it:
@@ -2257,7 +2257,9 @@ the state folder ([Push](cards.md#push)).
 holds, for example "(3 landed cards)". Click it, then click again: Conveyor
 merges the pull request at once, with a merge commit. While the merge runs, the button is off. When GitHub merges
 it, or it was merged already, the pull request and its button go from Push and tests at once, and the line under them
-shows Conveyor's reply. They do not come back while the Board's data still names that pull request. When GitHub refuses the merge (a failed check, a conflict), the
+shows Conveyor's reply. They do not come back while the Board's data still names that pull request. When GitHub merges
+it but Conveyor cannot then bring main up to date or close an issue, the pull request goes too, and the line also
+shows what failed. When GitHub refuses the merge (a failed check, a conflict), the
 pull request stays open, and GitHub's reason shows beside **Merge the pull request** ([Merge PR](configuration.md#merge-pr)).
 When the GitHub limit of the account is used up, the reason starts with "GitHub's limit for this account is used up;
 it resets at HH:MM", in your browser's time zone. Click **Merge the pull request** again after that time.

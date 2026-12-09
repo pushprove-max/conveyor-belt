@@ -84,17 +84,28 @@
     if (num(day) !== null && day > 0 && num(d.todayUsd) !== null && d.todayUsd * 100 >= day * 90 - 1e-6) return 'paused by daily limit';
     return 'running';
   }
-  function pickState() {
-    const d = S.d, c = ctl(), mode = c ? c.mode : null;
-    const st = S.ctl && mode !== (d.control || {}).mode ? (mode === 'run' ? runState(d, c) : { pause: 'paused', stop: 'stopped' }[mode]) : d.state;
-    // The guard's hold in the engine's one line, health's guard.said (guardhold(), lib/control.sh), made a sentence:
-    // it names the reading the guard must go above. It speaks of the guard it was read at (guard.at): once Rules saves
-    // another guard, until the next snapshot, and when the snapshot has none, pausedSaid's line with the guard in force.
-    const gs = st === 'paused by guard' && d.guard && typeof d.guard.said === 'string' && c && num(c.guard) !== null && c.guard === d.guard.at
+  // The guard's hold in the engine's one line, health's guard.said (guardhold(), lib/control.sh), made a sentence:
+  // it names the reading the guard must go above. It speaks of the guard it was read at (guard.at): when g has
+  // another guard, or the snapshot has none, '' (pausedSaid's line with g's guard).
+  function guardSaid(st, d, g) {
+    const gs = st === 'paused by guard' && d.guard && typeof d.guard.said === 'string' && g && num(g.guard) !== null && g.guard === d.guard.at
       ? d.guard.said.trim() : '';
-    if (gs) return { st, why: `${gs[0].toUpperCase()}${gs.slice(1)}${/[.!?]$/.test(gs) ? '' : '.'}` };
-    return { st, why: S.ctx.pausedSaid(st, d.repo, c && num(c.guard) !== null ? c.guard : null, st === d.state ? d.reason : null,
-      { spent: d.todayUsd, estimate: d.todayEstimate, limit: c && c.rules ? c.rules.dayusd : null, reading: d.guard ? d.guard.reading : null }) };
+    return gs ? `${gs[0].toUpperCase()}${gs.slice(1)}${/[.!?]$/.test(gs) ? '' : '.'}` : '';
+  }
+  // The record the bar's state is read with: the answer's when its mode is not the snapshot's (own: the state is the
+  // answer's), else the snapshot's own, as its state, spend and reading are of that record, not of an answer that came
+  // after it. The pause line (pickState) and the weekly meter (board.js bar) both speak of its guard and limit.
+  function stateRecord() {
+    const d = S.d, c = ctl(), own = Boolean(S.ctl) && (c ? c.mode : null) !== (d.control || {}).mode;
+    return { own, c, g: own ? c : (d.control && typeof d.control === 'object' ? d.control : null) };
+  }
+  function pickState() {
+    const d = S.d, { own, c, g } = stateRecord(), mode = c ? c.mode : null;
+    const st = own ? (mode === 'run' ? runState(d, c) : { pause: 'paused', stop: 'stopped' }[mode]) : d.state;
+    const gs = guardSaid(st, d, g);
+    if (gs) return { st, why: gs };
+    return { st, why: S.ctx.pausedSaid(st, d.repo, g && num(g.guard) !== null ? g.guard : null, st === d.state ? d.reason : null,
+      { spent: d.todayUsd, estimate: d.todayEstimate, limit: g && g.rules ? g.rules.dayusd : null, reading: d.guard ? d.guard.reading : null }) };
   }
   // Start now's line once the host took it: a loop that does not run, Pause all projects (the machine's state: it leaves
   // the project's own state as it was), a paused or stopped project, the weekly-limit guard and the daily dollar limit
@@ -699,6 +710,6 @@
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
       ownCols, projectOf, seats, seatsNote, draw, guarded, sorted, selKey, selBox } = shared);
-    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, nowSaid, startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
+    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, stateRecord, nowSaid, startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
   });
 })();
