@@ -136,7 +136,8 @@ Some pack settings that this site names:
 - `worktree.setup`: a command that each new worktree runs once, from its top, before the build and the tests, for
   example `npm ci`. Use it in place of `linkFromMain` when a card can change a lockfile. When it fails, the card is
   blocked with the end of its output.
-- `tunables.pushRetry`: the seconds between two tries of a push that failed for the network or the remote.
+- `tunables.pushRetry`: the seconds between two tries of a push that failed for the network or the remote, or
+  because the pre-push hook stopped its checks at its time limit.
 - `tunables.minFreeDiskGb`: the free disk floor, in GB, of the folder that holds the card worktrees. The default is
   3. Before each pick, the loop reads the free space of that folder. When it is under the floor, no new card starts,
   and the loop's state, `foreman status` and the Board's health say `paused: free disk <n> GB under the <floor> GB

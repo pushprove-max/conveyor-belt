@@ -101,7 +101,7 @@ BARE = re.compile(r" \(as of [0-9]{2}:[0-9]{2}Z\)$")
 TAIL = re.compile(r"^( \(as of [0-9]{2}:[0-9]{2}Z\))?(; (the review-retry of #[0-9]+ failed|#[0-9]+ was retried \(review-retry\), "
                   r"but the act was not logged|review-retry left it for the owner): .*)?$")
 SINCE = re.compile(r" is blocked since (?P<t>[0-9T:-]+Z):")
-QUIET = ("suite ended", "release started again", "kind no lane takes", "push fix in flight")  # status lines with no "needs you"
+QUIET = ("suite ended", "release started again", "kind no lane takes", "push fix in flight", "push timed out")  # status lines with no "needs you"
 
 
 def wake(rows):

@@ -183,6 +183,21 @@ PROBLEMS_BODY = r'''
            # hookexcerpt()), whole, on one line: so the
            # Foreman can judge the failure with no run again (issue 2707).
            + (($e.excerpt | strings | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | select(. != "") | "; the end of its output: " + .) // "")]
+        # A push whose pre-push hook ended at its own time budget (health pushError kind timeout, conveyor/lib/push.sh
+        # pushone()): the check it stopped gave no result, so no fix card; once a failure, naming when the hook
+        # killed its checks and the host's load1 when its over-budget line gives them. From the third in a row on one
+        # commit (timeouts), once a commit: the machine is too busy for the push checks (issue 3161). It says only what
+        # happened, never that a push comes again: whether one does rests on the loop, the push rules and holds
+        # (owed(), pushturn(), conveyor/lib/push.sh), which this wake cannot see whole. With no loop running it does not
+        # say that nothing is asked: the noloop item asks for a loop in the same poll.
+        elif ($e | type) == "object" and $e.kind == "timeout" then
+          ([$e.reason | strings | scan("over budget: killed at ([0-9]+)s")] | last | .[0]?) as $at
+          | ([$e.reason | strings | scan("\"load1\":([0-9.]+)")] | last | .[0]?) as $ld
+          | ((if $at then " at \($at)s" else "" end) + (if $ld then " (host load \($ld))" else "" end)) as $how
+          | if ($e.timeouts | numbers) >= 3 then ["pushbusy:\($e.sha)", "push too busy", "",
+              "push timed out \($e.timeouts) times in a row on \(($e.sha | strings | .[0:12]) // "main's commit"): the pre-push hook killed its checks\($how), so the machine is too busy for the push checks"]
+            else ["pushtimeout:\($e.sha):\($e.time)", "push timed out", "",
+              "push ran out of time: the pre-push hook killed its checks\($how), so the check it stopped gave no result and no fix card is made\(if .loop == true then ", and nothing is asked of you" else "" end)"] end
         elif $pushheld or (.time | fromdate) - (.pushFailingSince | fromdate) > $push then ["push", "push failing", "", "the push has failed since \(.pushFailingSince): \(.pushError.reason // "" | one)"]
         else empty end),
     # A push that went on over a pre-push hook that failed naming test files that each passed alone (health pushFlaky,

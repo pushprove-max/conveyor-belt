@@ -53,8 +53,9 @@ depsreason() { # <the folders, from depsmissing>
 # on a slot it holds already (CONVEYOR_TEST_SLOT: a loop an engine case runs) pushes on that one, as its tests run.
 # The push, so the pre-push hook's test run, gets the load factor (CONVEYOR_LOAD_FACTOR: loadfactor(), lib/loadfactor.sh). When
 # it works the commit, the remote and the branch are written to $PUSHED; when it fails, a push line under the given card (the last one landed)
-# holds the commit, the end of what git and the hook said, and why it failed (kind: check or transport; a check
-# failure names the check: the word after the last "FAILED" the hook printed, else the pre-push hook). A hook that
+# holds the commit, the end of what git and the hook said, and why it failed (kind: check or transport, with timedOut
+# when the hook ended at its own time budget: pushkind(), lib/pushrun.sh; a check failure names the check: the word
+# after the last "FAILED" the hook printed, else the pre-push hook). A hook that
 # failed naming test files has them run alone first (hookalone()): when each passes, the same commit is pushed again
 # through the hook, once (never with --no-verify); when that push works, the files go on the flaky-test record with one issue, held when rules.flakyheld is on (flakypush(), lib/flaky.sh), and each pushed line
 # names them (flaky: {files, issues}). The worktree goes either way; nothing but this
@@ -154,7 +155,7 @@ pushrules() {
     || { pwhy=$PUSHRULEOFF; echo "conveyor: $pwhy; nothing pushed" >&2; return 1; }
 }
 pushone() { # <card> <issue> [<commit>]
-  local wt=$CARDS/push sha out rc=0 a c n s t state round=0 before=() nb=() got=() pend=() rest=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim=''; local -A said=()
+  local wt=$CARDS/push sha out rc=0 a c n s t state round=0 before=() nb=() got=() pend=() rest=() took=$SECONDS try m want=${3:-} at la to rh='' ff=() fl='' ho='' pf plim='' tmo; local -A said=()
   pushrules || return 1
   to=$BRANCH; [ "$la" != pr ] || to=$LANDING
   pushfirst "$la" "$want" && return 0
@@ -214,12 +215,12 @@ pushone() { # <card> <issue> [<commit>]
   # A failed check names the test the output names failed (its last "FAILED <name>"), else the pre-push hook (pcheck,
   # for pushlast()); the push line names the push's log too. A check failure's reason ends with where the hook's tests failed (failat(), lib/failat.sh: the
   # push worktree's files, read from the commit), one line each; its excerpt is the failed test files' part of the hook's output (hookexcerpt(), lib/pushrun.sh), which health's pushError and the Foreman's push blocked wake and status show.
-  [ $rc = 0 ] || { a=transport; [ $rc = 124 ] || [ $rc = 137 ] || ! hookfailed "$wt.trace" || a=check; rm -f "$wt.trace"
+  [ $rc = 0 ] || { pushkind $rc "$wt.trace" "$out"; rm -f "$wt.trace"
     [ $a != check ] || pcheck=$(tail -c 20000 <<<"$out" | tr -d '\000' | jq -Rrs '[scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\S+)")] | last[0] // "the pre-push hook" | .[0:100]')
     m=''; [ "$a" != check ] || m=$(failat "$wt" "$sha" <<<"$out" | sed 's/^/conveyor: a test of the hook failed at /')
-    record "$1" "$2" push fail "$(jq -cn --arg s "$([[ $sha =~ ^[0-9a-f]{40,64}$ ]] && echo "$sha")" --argjson t "$took" --arg k "$a" --arg c "$pcheck" --arg l "${plog:-}" \
+    record "$1" "$2" push fail "$(jq -cn --arg s "$([[ $sha =~ ^[0-9a-f]{40,64}$ ]] && echo "$sha")" --argjson t "$took" --arg k "$a" --arg c "$pcheck" --arg l "${plog:-}" --argjson tmo "$tmo" \
     --arg x "$([ $a != check ] || hookexcerpt "$out")" --arg r "exit $rc (124 is the ${plim:-$PUSH_TIMEOUT}s timeout): $(tail -c 1200 <<<"${out:-$sha}" | tr -d '\000')${m:+$'\n'$m}" '{sha:$s,reason:$r,sec:$t,kind:$k}
-      + (if $k == "check" then {check: $c} else {} end) + (if $l == "" then {} else {log: $l} end) + (if $k == "check" and $x != "" then {excerpt: $x} else {} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
+      + (if $tmo then {timedOut: true} else {} end) + (if $k == "check" then {check: $c} else {} end) + (if $l == "" then {} else {log: $l} end) + (if $k == "check" and $x != "" then {excerpt: $x} else {} end)')"; [ $a != check ] || ! [[ $sha =~ ^[0-9a-f]{40,64}$ ]] || pushred "$sha" "$pcheck" "$1" "$2" "${plog:-}" "$(tail -c 1500 <<<"$out" | tr -d '\000')${m:+$'\n'$m}" || :; return; }
   rm -f "$wt.trace"
   # Pushed through the hook's second run, after a first run that failed under load: each pushed line says so (flaky: {files, issues}).
   [ ${#ff[@]} = 0 ] || { fl=$(flakypush "$sha" "$ho" "${ff[@]}") || :; fl=",\"flaky\":${fl:-$(jq -cn '{files: $ARGS.positional, issues: []}' --args "${ff[@]}")}"; }
@@ -763,12 +764,17 @@ idleone() {
 pushing() { jq -cn --argjson p "${pproc:-$BASHPID}" --arg s "$1" --arg g "$2" --arg l "${plog:-}" --arg st "${pstart:-}" '(now | todate) as $t | {pid:$p,since:$t,started:(if $st == "" then $t else $st end),sha:$s,stage:$g,base:$ARGS.positional} + (if $l == "" then {} else {log:$l} end)' --args "${before[@]+"${before[@]}"}" > "$PUSHING" 2>/dev/null || :; } # <commit> <stage>
 # Did the push's pre-push hook exit non-zero? Read from git's trace2 events of the push (the file given): the first
 # event is the push's own, and only its own children count (a check that runs git, or pushes in a test of its own,
-# writes its events there too, under another session id). No file, or no such event: no.
-hookfailed() { # <trace2 event file>
-  jq -Rne 'first(inputs | fromjson? | objects | .sid | strings) as $s
-    | reduce (inputs | fromjson? | objects | select(.sid == $s)) as $e ({hooks: [], failed: false};
+# writes its events there too, under another session id). No file, or no such event: no. hookcode() prints the
+# last such non-zero exit code (hooktimedout(), lib/pushrun.sh, reads the hook's timeout exit, 124), else nothing.
+hookcode() { # <trace2 event file>
+  jq -Rnr 'first(inputs | fromjson? | objects | .sid | strings) as $s
+    | reduce (inputs | fromjson? | objects | select(.sid == $s)) as $e ({hooks: [], code: null};
         if $e.event == "child_start" and $e.child_class == "hook" and ($e.hook_name // ($e.argv[0] | tostring | split("/") | last)) == "pre-push" then .hooks += [$e.child_id]
-        elif $e.event == "child_exit" and $e.code != 0 and (.hooks | index([$e.child_id])) != null then .failed = true else . end) | .failed' "$1" >/dev/null 2>&1
+        elif $e.event == "child_exit" and $e.code != 0 and (.hooks | index([$e.child_id])) != null then .code = ($e.code | tostring) else . end) | .code // empty' "$1" 2>/dev/null
+}
+hookfailed() { # <trace2 event file>
+  local c
+  c=$(hookcode "$1") && [ -n "$c" ]
 }
 # The last push failed its check (kind check) on the commit main is at now: the loop does not push again until main
 # moves (a fix lands), for the check fails the same way on the same commit. A failure of the run before the push

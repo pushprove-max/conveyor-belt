@@ -573,6 +573,9 @@ class CardRecord(Shape):
     carried: AStrs = ABSENT
     partial: AStrs = ABSENT
     kind: Annotated[Literal["check", "transport"], ALT] = ABSENT
+    # A failed push whose pre-push hook killed its checks at its own time budget (pushone(), lib/push.sh), kind
+    # transport: a name of its own, as portDiff, which an older check leaves for a newer reader and retries as transport.
+    timedOut: Literal[True] = ABSENT
     # A fit line's kind: a name of its own, as portDiff, which an older check does not know and leaves for a newer
     # reader, where a kind it does not know (a push failure's kind) is bad.
     fitKind: Annotated[Fit, ALT] = ABSENT
@@ -698,6 +701,7 @@ def card_rules(r):
         g("before") is None or step == "test" or (step == "start" and of in ("test", "lint")),
         g("flaky") is None or step == "pushed",
         g("excerpt") is None or step == "push",
+        "timedOut" not in r or (step == "push" and g("kind") == "transport"),
         "trust" not in r or step == "review",
         "scope" not in r or step == "review",
         "pingedAt" not in r or step == "warm",

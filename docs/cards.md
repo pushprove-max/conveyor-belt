@@ -1629,7 +1629,7 @@ then stay at the push step. When their commits later reach the remote's default 
 pull request on GitHub), the loop's next push turn, or Push now, marks those cards pushed with no push. With Land as
 `pr`, each card names the pull request that merged it.
 
-A push that fails is one of two kinds:
+A push that fails is one of three kinds:
 
 - `check`: the pre-push hook failed (typecheck, tests, lint), or a test file failed in the run before the push. A retry fails the same way,
   so the loop does not run the checks again until main's commit changes. When the pre-push hook failed, Conveyor makes
@@ -1648,6 +1648,16 @@ A push that fails is one of two kinds:
   output names no failed file under its own `== <file>` line, they show the last lines of the whole output. While the fix card is on the belt, the Health panel on the Overview tab names it in the Last push row.
 - `transport`: git, the network or the remote failed. The loop tries again every `tunables.pushRetry` seconds. Needs
   you shows it once a retry fails too.
+- `timeout`: the pre-push hook stopped its own checks at its time limit, so the check it stopped gave no result. Conveyor reads
+  this from a line `<name>: over budget: killed at <n>s` in the hook's output, or from the hook's exit code 124. The
+  hook can print the check it stopped as `FAILED <check>` or `RED <check>` on the last line before that line. When no
+  other check is named as failed, the push is a time-out. Conveyor names no check and makes no fix card. The loop tries
+  the push again as it does for `transport`, every `tunables.pushRetry` seconds, when your push rules let it push. In
+  `conveyor.sh health`, `pushError.kind` is `timeout` and `pushError.timeouts` counts the time-outs in a row on that
+  commit. The Foreman's wake says that the push ran out of time, with the host load when the line gives it. The wake does
+  not say whether the push runs again. While the loop runs, it asks you for nothing. When no loop runs, the Foreman's
+  no-loop item asks you to start the loop. After the third time-out in a row on one commit, the wake says once that the machine is too busy for the push checks. When another check is named as failed,
+  the push is a `check` failure, as above.
 
 With the rule Land as set to `pr`, Conveyor reads the branch `conveyor/landing` on the remote after `git push` and before
 it opens or updates the pull request. When that branch is not at the pushed commit, for example when a `pushurl` sends

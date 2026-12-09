@@ -122,6 +122,9 @@ PROBLEM = (
     # The push block's fix card in a step of the belt, with a loop running: its own row and kind, not push blocked.
     ("push:abc:c9:flight\tpush fix in flight", snap({"pushFailingSince": T, "pushError": {
         "kind": "check", "sha": "abc", "fix": {"card": "c9", "state": "build", "needsYou": False}}})),
+    # A push the pre-push hook's own time budget ended: once a failure, then once a commit from the third in a row.
+    (f"pushtimeout:abc:{T}\tpush timed out", snap({"pushFailingSince": T, "pushError": {"kind": "timeout", "sha": "abc", "time": T, "timeouts": 1}})),
+    ("pushbusy:abc\tpush too busy", snap({"pushFailingSince": T, "pushError": {"kind": "timeout", "sha": "abc", "time": T, "timeouts": 3}})),
     (f"pushflaky:{T}\t", snap({"pushFlaky": {"time": T, "issues": [7], "files": ["a.test.sh"]}})),
     (f"refused:c1:{T}\t", snap({"refused": [dict(CARD, reason="r")]})),
     (f"machine:{T}\t", snap({"machineHold": {"since": T, "controls": ["x"]}})),
