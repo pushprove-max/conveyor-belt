@@ -80,6 +80,59 @@ t_stderr() {
   endsession; gone || fail "a waiter still runs after the session's process ended"
 }
 
+# Bug: two stops can read the same old waiter; the first ends it and takes waiter.lock, and the second, whose KILL then
+# finds no process, still wrote "did not stop in 10 s: killed" for a pid it never killed, and 5 s later blamed the KILL.
+# Two real stops A and B read the same old waiter H: H is held with SIGSTOP (its TERM waits) until both logged that
+# they take over from it, so neither has the lock or wrote waiter.pid yet. H then ends, one stop takes the lock and runs
+# as the waiter, and the other waits 10 s, then 5 s (fixed times in waiter.sh), and passes: its lines name no KILL.
+t_stalekill() {
+  fixture stalekill
+  local in='{"session_id":"s1","stop_hook_active":false}' a b win lose
+  # A cancel (the runner's TERM to this case's group) does not reach H, which runs in a group of its own: the trap lets
+  # H go on, so it sees the session's end and stops its watcher, rather than staying stopped with its watcher on.
+  trap 'kill -CONT "$H" 2>/dev/null; kill "$SP" 2>/dev/null; exit 143' TERM INT HUP
+  kill -STOP "$H"
+  echo "$in" | CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2>&1 & a=$!
+  echo "$in" | CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2>&1 & b=$!
+  wait_until "[ \$(grep -c 'the stop takes over from the waiter $H,' $FD/waiter.log) = 2 ]" \
+    || { kill -CONT "$H"; fail "the two stops did not both read the waiter $H: $(cat "$FD/waiter.log")"; }
+  kill -CONT "$H"; trap - TERM INT HUP
+  wait -n "$a" "$b" || fail "the stop that lost the lock did not pass with exit 0: $(cat "$FD/waiter.log")"
+  if kill -0 "$a" 2>/dev/null; then win=$a lose=$b; else win=$b lose=$a; fi
+  [ "$(wpid)" = "$win" ] || fail "the stop $win that took the lock is not the waiter in waiter.pid ($(wpid)): $(cat "$FD/waiter.log")"
+  grep -q " $lose the waiter $H had ended, and another process held waiter.lock for 10 s" "$FD/waiter.log" || fail "the stop $lose did not say the waiter $H had ended: $(cat "$FD/waiter.log")"
+  grep -q " $lose waiter.lock is still held 5 s later by another process than the waiter $H; this stop passes" "$FD/waiter.log" || fail "the stop $lose did not say who held the lock 5 s later: $(cat "$FD/waiter.log")"
+  ! grep -q "waiter $H did not stop in 10 s: killed\|after the KILL" "$FD/waiter.log" || fail "a stop logged a KILL of the ended waiter $H: $(cat "$FD/waiter.log")"
+  endsession; gone || fail "a waiter still runs after the session's process ended"
+}
+
+# Bug: the waiter a stop hands off to wrote watchers.down again with the same name its starter had just written, by a
+# truncating write: a /units fetch in between read an empty file and showed the watcher left out as starting, and the
+# write moved the file's time, which /units shows as down since. A stop's waiter that leaves out watch-x, as
+# watchers.down already says (an hour old), must leave the file and its time as they are.
+t_downkeep() {
+  fixture downkeep
+  printf 'watch-x\n' > "$FD/watchers.down" && touch -d '1 hour ago' "$FD/watchers.down" && touch -d '30 minutes ago' "$T/ref" || fail "the fixture was not made"
+  echo '{"session_id":"s1","stop_hook_active":false}' | CONVEYOR_FOREMAN_DOWN=watch-x CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2>&1 &
+  S=$!
+  wait_until "[ \"\$(wpid)\" = $S ]" || fail "the stop's waiter $S never named itself in waiter.pid: $(cat "$FD/waiter.log")"
+  [ "$(cat "$FD/watchers.down")" = watch-x ] || fail "watchers.down does not name watch-x: $(cat "$FD/watchers.down")"
+  [ "$T/ref" -nt "$FD/watchers.down" ] || fail "the waiter wrote watchers.down again with the same name: its time moved to $(p_stat "$FD/watchers.down")"
+  endsession; gone || fail "a waiter still runs after the session's process ended"
+}
+
+# Bug: the renew wake told the Foreman to run `foreman.sh procedures` whole (12K characters) for one section, against
+# the owner rule to read one section. The stop's waiter whose renew time is over at once (CONVEYOR_FOREMAN_RENEW=0)
+# relays the renew wake, which must name the one section.
+t_renew() {
+  fixture renew
+  echo '{"session_id":"s1","stop_hook_active":false}' | CONVEYOR_FOREMAN_RENEW=0 CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2> "$T/stop.err"
+  rc=$?
+  [ "$rc" = 2 ] && grep -q '^Renew: ' "$T/stop.err" || fail "the stop did not relay the renew wake (exit $rc): $(cat "$T/stop.err")"
+  grep -qF 'run foreman.sh procedures "Findings that repeat"' "$T/stop.err" || fail "the renew wake does not name the one procedures section: $(cat "$T/stop.err")"
+  endsession; gone || fail "a waiter still runs after the session's process ended"
+}
+
 # D2: the Foreman's own stop (the real `foreman.sh off`) ends the watchers with no restart. Bug: with no host file, off
 # took the records as not understood and ended with an error before it stopped the waiter. CONVEYOR_MAIN: the
 # checkout the launcher names, as off never runs for no checkout.
@@ -151,7 +204,7 @@ t_oldindex() {
   ) || exit 1
 }
 
-cases=(update stderr off sessionend giveup longps oldindex)
+cases=(update stderr stalekill downkeep renew off sessionend giveup longps oldindex)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

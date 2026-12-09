@@ -195,15 +195,20 @@ else
     fi
     # A waiter can take over 10 s to end on TERM (it stops its watchers, 5 s a group, or relays a wake): it gets KILL, as
     # a stop that passes leaves no waiter. The watchers of a killed waiter stay in watchers.pid, which the orphans step
-    # below stops. The lock is still held 5 s after the KILL only by another process that inherited fd 7.
+    # below stops. The lock is still held 5 s after the KILL only by another process that inherited fd 7. When the KILL
+    # finds no process, the old waiter had ended, and another process holds the lock: a stop that read the same old
+    # waiter took it first (its waiter runs), or one that inherited fd 7.
     # waiter.ending names the waiter told to end before its TERM: /units (hooks/units-fetch.sh) reads its watchers,
     # which it stops before it ends, as starting, not down, until this waiter writes its own waiter.pid.
     [[ ${old:-} =~ ^[0-9]+$ ]] && printf '%s\n' "$old" > "$FD/waiter.ending"
     kill -TERM "$old" 2>/dev/null
     if ! flock -w 10 7; then
-      [[ ${old:-} =~ ^[0-9]+$ ]] && kill -KILL "$old" 2>/dev/null
-      log "the waiter $old did not stop in 10 s: killed"
-      flock -w 5 7 || { log "waiter.lock is still held 5 s after the KILL of the waiter $old; this stop passes"; exit 0; }
+      if [[ ${old:-} =~ ^[0-9]+$ ]] && kill -KILL "$old" 2>/dev/null; then
+        log "the waiter $old did not stop in 10 s: killed"
+      else
+        log "the waiter $old had ended, and another process held waiter.lock for 10 s (a stop that took over first, or one that inherited fd 7)"
+      fi
+      flock -w 5 7 || { log "waiter.lock is still held 5 s later by another process than the waiter $old; this stop passes"; exit 0; }
     fi
   fi
 fi
@@ -231,8 +236,15 @@ while read -r g t; do
 done 2>/dev/null < "$FD/watchers.pid"
 [ ${#orphans[@]} -eq 0 ] || { log "stops the watchers ${orphans[*]}, which a waiter killed before it could stop them left running"; stop_groups "${orphans[@]}"; }
 rm -f "$FD/watchers.pid"
-# downfile <watcher left out, or empty>: watchers.down names it; with none left out the file is removed.
-downfile() { if [ -n "$1" ]; then printf '%s\n' "$1" > "$FD/watchers.down"; else rm -f "$FD/watchers.down"; fi; }
+# downfile <watcher left out, or empty>: watchers.down names it; with none left out the file is removed. A file that
+# names it already is left as it is (a held waiter's starter wrote it: its time is since when /units shows it down);
+# another is written whole through a temporary file, so /units never reads it empty in between.
+downfile() {
+  if [ -z "$1" ]; then rm -f "$FD/watchers.down"
+  elif [ "$(cat "$FD/watchers.down" 2>/dev/null)" != "$1" ]; then
+    printf '%s\n' "$1" > "$FD/watchers.down.$$" && mv -f "$FD/watchers.down.$$" "$FD/watchers.down"
+  fi
+}
 # handoff [<watcher left out>]: starts the waiter that listens until the next stop, on this one's lock (its fd 7), in
 # a process group of its own, its output nowhere (a hook's stderr open would hold the wake back), and names it in
 # waiter.pid before this one ends, so a stop that comes next finds it. The signals deliver ignores are set back first:
@@ -282,7 +294,8 @@ ACK=$(mktemp) || { why='no temporary file could be made'; exit 0; }
 # kept as <wake>.sent-<session>.<session's process> until a later stop shows the session got it (below).
 # A stderr that takes no wake has no reader: the session no longer reads this hook's output, though its process runs
 # (Claude Code's /restart runs the new program in the same process; issue 594). Such a waiter can never wake the
-# session, so it ends, its wake left pending: the next hook of the session starts a waiter, and the next stop delivers.
+# session, so it ends, its wake left pending: its restarter (reviver) starts a waiter that listens until the next stop,
+# and the next stop delivers.
 # SIGPIPE is ignored for that write, as Claude Code's hooks have it, so the waiter sees the failed write and says why.
 # A blocked card a pending wake names that was retried (blocked again since or not), landed or shut since it was put
 # is taken out of it first (lib.sh pending_fresh): a retry run in the turn would otherwise come back as a blocked wake
@@ -374,7 +387,7 @@ while :; do
   if [ "$MODE" = --held ]; then
     left=$look
   elif [ "$left" -le 0 ]; then
-    echo "Renew: $((renew / 3600)) hours with nothing to report. When your state has no pitfalls item or one over 7 days old, run foreman.sh procedures and follow its Findings that repeat; else no action needed. Reply: Idle" | pending_put
+    echo "Renew: $((renew / 3600)) hours with nothing to report. When your state has no pitfalls item or one over 7 days old, run foreman.sh procedures \"Findings that repeat\" and follow it; else no action needed. Reply: Idle" | pending_put
     deliver; why="$why (the renew)"; stop_all; handoff; exit 2
   fi
   sleep "$(( left < look ? left : look ))" 7>&- & sp=$!

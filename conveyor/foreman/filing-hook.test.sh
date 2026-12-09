@@ -21,9 +21,9 @@ input() { jq -cn --arg c "$1" '{session_id: "s1", tool_use_id: "x", tool_input: 
 # case_ <name>: the plugin folder P (the Foreman's scripts, the stub shim) and a project alpha with a research lane's
 # folder, which runs filing and filed with no session marked; each record command is noted in calls. alpha holds the
 # body.md the filings name: the research lane refuses a filing whose body file it cannot read (filing.py _plugin).
+fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
 case_() {
   T=$B/$1 M=$B/$1/alpha P=$B/$1/plugin
-  fail() { echo "FAIL [$CASE]: $*" >&2; exit 1; }
   export XDG_CONFIG_HOME=$T/config HOME=$T/home CONVEYOR_LANE=research CONVEYOR_FOREMAN_DIR=$T/fd CONVEYOR_MAIN=$M CLAUDE_PROJECT_DIR=$M CLAUDE_PLUGIN_ROOT=$P
   # The judge of a filing in a host project (plugin-issue --judge, pylib/foreman/plugin_issue.py) answers that the issue is
   # the project's own.
@@ -66,15 +66,17 @@ out=$(run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", to
 jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "a filing command run in the background was not refused: $out"
 }
 
-# Bug caught: the hook runner of the filing tests (hook_stdout, tests/hookout-helper.sh) took the hook's stderr in with
-# its stdout, so a deny printed only to stderr passed each check that a filing was refused, though Claude Code reads a
-# PreToolUse deny on stdout only. A hook line that prints a deny on stderr gives no output, and the deny is on stderr.
+# Bug caught: the hook runners of the filing tests (run() and hook(), before tests/hookout-helper.sh's hook_stdout) ran
+# the hook with 2>&1, so a deny printed only to stderr passed each check that a filing was refused, though Claude Code
+# reads a PreToolUse deny on stdout only. A hook line that prints a deny on stderr gives no output, and the deny is on
+# stderr. The line goes through run(), the runner the filing cases use; it runs only printf, so it needs no filing
+# fixture: the file's own folder B is its working folder (M, which run() reads).
 t_stderr() {
-CASE=stderr; case_ stderr
-local h='printf %s\\n "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\"}}" >&2'
-out=$(run "$h" '{}' 2>"$T/err")
+CASE=stderr
+local h='printf %s\\n "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\"}}" >&2' M=$B
+out=$(run "$h" '{}' 2>"$B/stderr.err")
 [ -z "$out" ] || fail "a deny printed to stderr was taken as the hook's output; hook line: $h; output: $out"
-jq -e '.hookSpecificOutput.permissionDecision == "deny"' "$T/err" >/dev/null || fail "the hook's stderr was not passed on; hook line: $h; stderr: $(cat "$T/err")"
+jq -e '.hookSpecificOutput.permissionDecision == "deny"' "$B/stderr.err" >/dev/null || fail "the hook's stderr was not passed on; hook line: $h; stderr: $(cat "$B/stderr.err")"
 }
 
 # A testissue command files through the engine, not gh: its filing hook still starts foreman.sh filing (which refuses a
@@ -112,7 +114,7 @@ case $out in *'Not held in Conveyor'*) fail "the example link in gh's help text 
 ! grep -q 'control adopt' "$T/calls" 2>/dev/null || fail "the example link in gh's help text on stdout was held; command: $c; calls: $(cat "$T/calls")"
 c='gh issue create -R example/alpha --bogus --title a 2>&1; gh issue create -R example/alpha --title b --body b'
 out=$(hook PostToolUse "$c" "{tool_response: {stdout: \"${HELP}https://github.com/example/alpha/issues/41\\n\", stderr: \"\"}}")
-case $out in *'Not held in Conveyor'*) fail "the issue the second create filed was not held; command: $c; output: $out" ;; esac
+case $out in *'Not held in Conveyor'*) fail "filed named an issue as not held (the example link in gh's help text taken for a filed issue?); command: $c; output: $out" ;; esac
 grep -qx 'alpha control adopt 41' "$T/calls" || fail "the issue the second create filed was not held; command: $c; calls: $(cat "$T/calls" 2>/dev/null)"
 ! grep -q 'control adopt.* 42\|cli' "$T/calls" || fail "the example link in gh's help text was held; command: $c; calls: $(cat "$T/calls")"
 }

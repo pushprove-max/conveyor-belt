@@ -145,7 +145,7 @@ out=$(hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason
 # marked and held beta (a one-record fallback after filing_targets).
 t_onerecord() {
 CASE=onerecord; case_ onerecord
-local c='sub=create; gh issue --repo example/alpha "$sub" --title example' out r
+local c='sub=create; gh issue --repo example/alpha "$sub" --title example' out
 jq --arg b "$T/beta" '.records = [{repo: "beta", main: $b}] | .foreman.groups = [["beta"]]' "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" \
   && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the fixture was not made"
 out=$(hook filing "$c")
