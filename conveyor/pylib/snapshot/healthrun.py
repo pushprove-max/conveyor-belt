@@ -356,7 +356,7 @@ def body(f, k, c, r, old, v):
            "engineStopped": v["st"]["engine"], "waitingOnCard": stuck.waitingoncard(x), "unpushed": lp_["unpushed"],
            "pushError": health.pusherror(r, old, set(v["ahead"]), red, {"loop": m.loop, "state": m.state, "ctl": c}),
            "pushFailingSince": lp_["pushFailingSince"], "pushFails": lp_["pushFails"],
-           "pushing": None if pu is None else {**{q: y for q, y in pu.items() if q != "base"}, "cards": carried},
+           "pushing": None if pu is None else {**{q: y for q, y in pu.items() if q != "base"}, "cards": carried, "ahead": len(v["ahead"])},
            "pushLast": v["pl"],
            "pushWaits": stuck.pushwaits(pushwait(f), un, fail, m.loop, c, pu, t["turn"], now),
            "pushFlaky": lp_["pushFlaky"], "gh": m.gh, "ghReached": m.ghr, "ghWhy": None if m.gh else m.ghwhy, "ghRead": m.ghread,

@@ -346,6 +346,10 @@ t_pushlive() {
   s=$(loop snapshot --fresh); l=$(jq -r '.health.pushing.log' <<<"$s")
   [ "$(jq -c '.health.pushing | [.sha, .stage, .line, .stale, (.pid | type), (.sec | type), (.since | type)]' <<<"$s")" = "[\"$A\",\"hook\",\"1/3 passed\",false,\"number\",\"number\",\"string\"]" ] \
     && grep -qF "$l" "$ST/pushnow.log" || fail "the snapshot does not show the running push's commit, stage, process, elapsed time and newest line, or pushnow.log does not name its log: $(jq -c .health.pushing <<<"$s"), $(cat "$ST/pushnow.log")"
+  # A first push (no pushLast) still says main is ahead of the remote: the push's own count, from main now, in both the
+  # snapshot's health and loop health. Bug it catches: the Board's running view read pushLast.ahead, absent here.
+  [ "$(jq -c '[.health.pushLast, .health.pushing.ahead]' <<<"$s")" = "[null,1]" ] && [ "$(loop health | jq .pushing.ahead)" = 1 ] \
+    || fail "a first push in progress does not count main's commit ahead of the remote: $(jq -c '[.health.pushLast, .health.pushing]' <<<"$s"), $(loop health | jq -c .pushing)"
   # Review of issue 1078: once the remote holds the commit, the push that waits for GitHub to close the issue is no
   # longer the hook's (GitHub shows issue 7 open, then closed: the push waits for it, closeWait set above).
   echo OPEN > "$STUB/state.7"; : > "$STUB/go"

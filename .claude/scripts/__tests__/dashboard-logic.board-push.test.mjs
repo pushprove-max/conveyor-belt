@@ -90,3 +90,33 @@ test('partState: a part the snapshot counts done is landed after its landing day
   assert.deepEqual({ ...partState('#75', [], raw, ['#75']) }, { state: 'landed', card: held(75), col: 'held', title: 't75' });
   assert.equal(partState('#76', [], raw, ['#75']).state, 'waiting');
 });
+
+// Bug it catches: S.merged held one pull request for all projects, so an ok Merge in project b ended the hold of
+// project a's merged #1994, and a's Merge row came back while a's data still named #1994. A snapshot of b that no
+// longer lists b's pull request ends b's hold only.
+test('mergeHold, mergeHeld and mergeFree: a Merge in a second project keeps the first project\'s hold', () => {
+  const { mergeHold, mergeHeld, mergeFree } = parts['board-push']({ S: {}, num });
+  const held = new Map();
+  mergeHold(held, 'a', 1994, 100);
+  mergeHold(held, 'b', 7, 200);
+  assert.equal(mergeHeld(held, 'a', 1994), true, 'a\'s hold stays after b\'s Merge');
+  assert.equal(mergeHeld(held, 'a', 7), false, 'a hold names its own pull request');
+  mergeFree(held, 'a', { number: 1994 }, 300);
+  assert.equal(mergeHeld(held, 'a', 1994), true, 'a snapshot that still lists the pull request keeps its hold');
+  mergeFree(held, 'b', null, 150);
+  assert.equal(mergeHeld(held, 'b', 7), true, 'a snapshot begun before the answer keeps the hold');
+  mergeFree(held, 'b', null, 250);
+  assert.deepEqual([mergeHeld(held, 'b', 7), mergeHeld(held, 'a', 1994)], [false, true], 'b\'s snapshot ends b\'s hold only');
+});
+
+// Bug it catches: Health's Push landed and Push now stayed on during a live push, as the rule of a push in progress
+// was read for the Board's own pair only (pushPair's at). The rule, as both pairs read it now.
+test('pushBlocked: a live push stops both buttons; a stale one and no push do not', () => {
+  const { pushBlocked } = parts['board-push']({ S: {}, num });
+  const un = [{ issue: 7 }];
+  assert.equal(pushBlocked(un, { sha: 'abc', stale: false }), 'a push is under way for this project');
+  assert.equal(pushBlocked(un, { sha: 'abc', stale: true }), null);
+  assert.equal(pushBlocked(un, null), null);
+  assert.equal(pushBlocked([], { stale: false }), 'nothing that landed waits for a push');
+  assert.equal(pushBlocked(null, null), 'the Board does not know which landed cards wait for a push');
+});

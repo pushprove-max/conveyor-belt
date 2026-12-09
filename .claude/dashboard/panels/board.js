@@ -76,7 +76,7 @@
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
     dw: new Map(), dwOpen: new Set(),  // a card's Done-when items by card and check stamp ({busy, data, error}), and the cards whose line is open
     partsOpen: new Set(), casesOpen: new Set(),  // the parents whose row of parts is open; the full test runs (project:run) whose failed cases fold is open
-    merged: null, count: null };  // the pull request a Merge GitHub took ({repo, number, at: its answer's time or null}), off the page (mergeCtl); the count pressed at the head (split())
+    merged: new Map(), count: null };  // the pull request a Merge GitHub took in each project (repo -> {number, at: its answer's time or null}), off the page (mergeCtl); the count pressed at the head (split())
   const DEPENDS_MAX = 20;  // the issues one depends takes (dashboard_server.py)
   const CTL_HOLD_MS = 180000;  // an answer to Pause, Resume or Stop shows at most this long while no snapshot has its mode
 
@@ -655,7 +655,7 @@
     }
     if (pushes) {
       if (!pushes.querySelector('.board-pushes')) pushes.replaceChildren(h('div', 'board-pushes'), noteLine(), h('div', 'board-check'));
-      rows(pushes.querySelector('.board-pushes'), pushTests(S.raw && S.raw[0], window.DASH_APP.tab === 'overview' && !pushes.closest('[data-ct-off]') ? S.at.get(PUSH).ctx : null));
+      rows(pushes.querySelector('.board-pushes'), pushTests(S.raw && S.raw[0], window.DASH_APP.tab === 'overview' && !pushes.closest('[data-ct-off]')));
       rows(pushes.querySelector('.board-check'), checkTiles());
     }
     [top, pushes].forEach((x) => { if (x) busyOff(x, '.board-top button, .board-top select, .board-pushes button'); });
@@ -772,17 +772,12 @@
   const retire = (view, read) => {
     // A dependency answered shows on the card until a snapshot begun at or after the answer (with no time, the next).
     S.depSaid.forEach((v, k) => { if (v.at === null || (read !== null && read >= v.at)) S.depSaid.delete(k); });
-    // A merged pull request stays off until a snapshot begun at or after the merge's answer (with no time, the next)
-    // no longer lists it. An ok Merge means merged (or merged already), so no time brings it back: the collector can
-    // date a snapshot after the merge that still read it open (#1932), for minutes (#1998).
-    const m = S.merged, lp = view.landingPr;
-    if (m && m.repo === view.repo) {
-      const gone = !(lp && typeof lp === 'object' && lp.number === m.number);
-      if (gone && (m.at === null || (read !== null && read >= m.at))) S.merged = null;
-    }
+    // A merged pull request of this project stays off until a snapshot begun at or after the merge's answer (with no
+    // time, the next) no longer lists it (mergeFree); another project's hold stays.
+    mergeFree(S.merged, view.repo, view.landingPr, read);
   };
   // A part that differs from the one drawn only in readAt (key: its text with no readAt) while nothing waits on that time (render).
-  const idleOn = (drawn, view, key) => drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged || S.depSaid.size);
+  const idleOn = (drawn, view, key) => drawn && S.d && S.bare === key && view.repo === S.d.repo && !(S.ctl || S.turned || S.merged.size || S.depSaid.size);
   // A snapshot begun before the floor (the last answer's time) with no answer out (render).
   const turnedAway = (read) => S.d && !S.ctl && S.floor !== null && read !== null && read < S.floor;
   const render = (id) => (el, d, ctx) => {
@@ -816,7 +811,7 @@
     notPushed, waitsOnly, labelsOf, unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm,
     draw, LONG, readOf };
   ['board-rows', 'board-select', 'board-filters', 'board-drawers', 'board-push', 'board-seats', 'board-cards', 'board-followups'].forEach((p) => Object.assign(shared, window.DASH_APP.use(p, shared)));
-  const { pushTests, drawnWhenShown, agedMark, split, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
+  const { pushTests, drawnWhenShown, mergeFree, agedMark, split, colShown, countLine, countPressed, slicesOf, parents, chipsOf, rulesLink, card, foot, footChanged, filtering, sorted, shape, viewParts,
     EMPTY, UNMATCHED, queueEmpty, unshaped, groupOf, groupTitle, groupHelp, groupRank, unmatched, heldCardsOf, heldCards, built,
     rows, one, drawnAs, busyOff, boxes, glide, pinsBack, followups, queueChip, followSplit, followGroups, pinLive, pinCount, pickState, stateRecord, nowSaid, headButton, selKey, selBox, selAll, selDrawn } = shared;
   // A row of On the belt, Needs you or Landed today (li, its panel's id, its card c, that panel's redraw, and acts:
@@ -847,7 +842,7 @@
     // off (S.merged): one begun at or after the merge's answer that no longer lists it ends the hold.
     same(el, d, ctx) {
       const read = readOf(ctx.project(d), ctx);
-      if ((S.ctl || S.turned || S.merged) && read !== S.read) render(id)(el, d, ctx);
+      if ((S.ctl || S.turned || S.merged.size) && read !== S.read) render(id)(el, d, ctx);
     },
     // Each second, whether or not a new snapshot came: a running check run's elapsed time and its running lanes'
     // times count on (a snapshot equal to the last one is not drawn again).

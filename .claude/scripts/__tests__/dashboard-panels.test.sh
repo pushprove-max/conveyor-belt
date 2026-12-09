@@ -66,4 +66,10 @@ q '.panels.metrics.data.compare | [.projects[0].firstGo, .machine.firstGo]' '[1,
 # after a Save compared a figure the engine does not count (dayspent() counts the exact steps alone).
 parts '{"limit": null}' "$(snap '{"cost": {"today": 451, "todayExact": 450}}')" "$(snap '{"cost": {"today": 2, "todayExact": 2}}')"
 q '.panels.machine.data | [.todayUsd, .todayExact]' '[453,452]' "every project's exact dollars summed apart from today's figure"
+
+# Bug it catches: Health's records left out the snapshot's push in progress, so Health's Push landed and Push now
+# stayed on during a live push (the page greys them from records[].pushing).
+PUSHING='{"pid": 42, "since": "2026-12-09T11:59:00Z", "sha": "abc1234def01", "stage": "hook", "stale": false}'
+parts '{"limit": null}' "$(snap "{\"health\": {\"pushing\": $PUSHING}}")"
+q '.panels.health.data.records[0].pushing' "$(jq -c . <<<"$PUSHING")" "Health's record carries the push in progress"
 echo "dashboard-panels: ok"

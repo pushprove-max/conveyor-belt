@@ -310,7 +310,8 @@ cards() {
 # each passed alone, pushone(), lib/push.sh, in the last 24 hours; else null); pushing (the push in progress,
 # {pid, since, started, sha, stage: as pushing() in lib/push.sh writes it, log, sec: the seconds since its stage
 # began, line: the newest line of its log or its last "N/M passed", tail: the last 20 lines of its log that are not
-# blank, each cut at 300 characters, stale: its process is gone and it did not end, cards: the cards it carries, each {card, issue}},
+# blank, each cut at 300 characters, stale: its process is gone and it did not end, cards: the cards it carries, each {card, issue},
+# ahead: the commits main has now that the remote lacks, landings since the last push included},
 # whoever started it, else null; a landing during it waits for the next push); pushLast (the last push that ended, as
 # pushlast() in lib/push.sh writes it, its ahead counted now, else null); pushWaits ({card, issue, sha: the newest
 # unpushed landing, since: the oldest's landing time, lastTurn: the loop's last turn (PUSHWAIT, pushheld() in
@@ -779,7 +780,7 @@ health() {
        waitingOnCard: [$c[] | select(.end == null and atclaim) | $live[.card] as $v | {card, issue, since: $v.at, waitsOn: holder($v.waits.on)}],
        unpushed: $un, pushError: ($fail | last | if . then {time, sha, reason, kind: (.kind // null), check: (.check // null), card, issue} + (if .log then {log} else {} end) + (if .excerpt then {excerpt} else {} end)
          + (if .kind == "check" then .check as $k | {fix: ([$rd[0][]? | select(.check == $k)] | last | if . == null then null elif .card == null then {card: null, state: "queued"} else holder(.card) end
-           | if . == null then null else . + {needsYou: ($loop != true or (.state | IN("blocked", "closed", "gone") or (. == "queued" and $state != "running") or (. == "landed" and $ctl.rules.push == false)))} end)} else {} end) else null end), pushFailingSince: ($fail[0].time // null), pushFails: ($fail | length), pushing: (if $pushing == null then null else $pushing + {cards: $carried} | del(.base) end), pushLast: $pushlast,
+           | if . == null then null else . + {needsYou: ($loop != true or (.state | IN("blocked", "closed", "gone") or (. == "queued" and $state != "running") or (. == "landed" and $ctl.rules.push == false)))} end)} else {} end) else null end), pushFailingSince: ($fail[0].time // null), pushFails: ($fail | length), pushing: (if $pushing == null then null else $pushing + {cards: $carried, ahead: ($ahead | length)} | del(.base) end), pushLast: $pushlast,
        pushWaits: (($pw[0] // null) as $w | ($un | last) as $u
          | if $u == null or $loop != true or $ctl.rules.push == false or ($pushing != null and ($pushing.stale | not)) or any($fail[]; .sha == $u.sha) then null
            elif $w != null and $w.sha == $u.sha and ($w.turns | numbers) >= 3 and ($w.held | type) == "string" then {held: $w.held, turns: $w.turns}

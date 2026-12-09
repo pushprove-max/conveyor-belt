@@ -57,30 +57,34 @@
   }
   // A failed case of a run and what was done with it: its fix card (and why it is not a new one, when it is not), on the
   // flaky record, declined with the reason (which says it is outside the code), or not confirmed as a code bug, with
-  // why (no issue filed).
+  // why (no issue filed). A verdict VERDICTS does not know: not judged.
   function caseItem(x) {
-    const h = S.ctx.h, li = h('li', 'board-push-case');
+    const h = S.ctx.h, li = h('li', 'board-push-case'), v = VERDICTS.find(([k]) => k === x.verdict);
     li.dataset.verdict = String(x.verdict || '');
     li.dataset.case = String(x.case || '');  // its key in place (board-rows.js), so a refresh keeps each case's own row
-    let what = 'not judged';
-    if (x.verdict === 'fix') what = `${num(x.issue) !== null ? `fix card #${x.issue}${x.reused ? ' (reused)' : ''}` : 'no fix card filed'}${x.why ? `: ${x.why}` : ''}`;
-    else if (x.verdict === 'flaky') what = `flaky: ${window.DASH_APP.text.rerunSaid(x)}`;
-    else if (x.verdict === 'declined') what = `declined: ${x.why || 'outside the code'}`;
-    else if (x.verdict === 'unconfirmed') what = `not confirmed as a code bug, no issue filed${x.why ? `: ${x.why}` : ''}`;
+    const what = x.verdict === 'flaky' ? `flaky: ${window.DASH_APP.text.rerunSaid(x)}` : (v ? v[4](x) : NOT_JUDGED);
     li.append(h('span', 'board-push-name', String(x.case || '')), window.DASH_APP.text.fill(h('span', 'board-from'), what, null, new Set(), 'declined'));
     return li;
   }
+  // The verdicts of a failed case, in the order the fold's summary counts them: [verdict, its count word for one, for
+  // more, the tile's kind, its row's words for case x (caseItem)]. One table for both, so the rows and the summary
+  // never disagree on which verdicts there are.
+  const NOT_JUDGED = 'not judged';
+  const VERDICTS = [
+    ['fix', 'confirmed as a code bug', 'confirmed as code bugs', 'bad',
+      (x) => `${num(x.issue) !== null ? `fix card #${x.issue}${x.reused ? ' (reused)' : ''}` : 'no fix card filed'}${x.why ? `: ${x.why}` : ''}`],
+    ['flaky', 'flaky', 'flaky', 'warn', () => 'flaky: passed its one rerun'],
+    ['declined', 'declined', 'declined', null, (x) => `declined: ${x.why || 'outside the code'}`],
+    ['unconfirmed', 'not confirmed as a code bug', 'not confirmed as code bugs', null, (x) => `not confirmed as a code bug, no issue filed${x.why ? `: ${x.why}` : ''}`]];
   // The failed cases fold's summary, as count tiles [n, word, kind]: how many cases first, then how many of each
-  // verdict (caseItem's words), in caseItem's order, a verdict with none left out. [[3, 'failed cases', 'bad'],
+  // verdict (VERDICTS' words), in VERDICTS' order, a verdict with none left out. [[3, 'failed cases', 'bad'],
   // [1, 'confirmed as a code bug', 'bad'], [2, 'not confirmed as code bugs', null]].
-  const VERDICT_WORDS = [['fix', 'confirmed as a code bug', 'confirmed as code bugs', 'bad'], ['flaky', 'flaky', 'flaky', 'warn'],
-    ['declined', 'declined', 'declined', null], ['unconfirmed', 'not confirmed as a code bug', 'not confirmed as code bugs', null]];
   function caseCounts(cases) {
     const all = Array.isArray(cases) ? cases : [];
     const of = (v) => all.filter((x) => (x && x.verdict) === v).length;
-    const known = new Set(VERDICT_WORDS.map(([v]) => v));
+    const known = new Set(VERDICTS.map(([v]) => v));
     const rest = all.filter((x) => !known.has(x && x.verdict)).length;
-    const parts = VERDICT_WORDS.map(([v, one, many, kind]) => [of(v), one, many, kind]).concat([[rest, 'not judged', 'not judged', null]])
+    const parts = VERDICTS.map(([v, one, many, kind]) => [of(v), one, many, kind]).concat([[rest, NOT_JUDGED, NOT_JUDGED, null]])
       .filter(([n]) => n > 0).map(([n, one, many, kind]) => [n, n === 1 ? one : many, kind]);
     return [[all.length, all.length === 1 ? 'failed case' : 'failed cases', 'bad'], ...parts];
   }
@@ -126,11 +130,11 @@
     if (gave) box.append(gave);
     if (cases.length) {
       // Closed on first draw: a red run can list a hundred cases. A kept row takes its new copy's attributes (board-rows.js
-      // sync), so the fold the reader opened is drawn open from S.casesOpen, as a parent's parts are (S.partsOpen). The
+      // sync), so the fold the reader opened is drawn open as it is drawn now, else from S.casesOpen (foldOpen). The
       // handler is the first draw's on a kept fold: it reads the run's key from the fold, which each draw sets.
       const det = h('details', 'board-push-fold'), ul = h('ul', 'board-push-cases');
       det.dataset.run = `${rec().repo || ''}:${x.id || x.time || ''}`;
-      det.open = S.casesOpen.has(det.dataset.run);
+      det.open = foldOpen(det.dataset.run, (y) => y.dataset.run === det.dataset.run);
       det.addEventListener('toggle', (e) => { const d = e.currentTarget; if (d.open) S.casesOpen.add(d.dataset.run); else S.casesOpen.delete(d.dataset.run); });
       cases.forEach((c) => ul.append(caseItem(c)));
       // The tiles in one wrapping row with the facts' gap (.fact-row), beside the fold's marker.
@@ -217,18 +221,19 @@
   // stage, PUSH_STAGE), since when, on which commit, its process and the time it has taken, then the last lines of
   // its log (pushTail); stale, with its log, when its process is gone and it did not end. Else the last push
   // that ended: passed, or failed with the failed check and its log, or started no push; and main still ahead of the
-  // remote (the last push's ahead, which health counts again from main at each read: lib/views.sh), under a push in
-  // progress too. null: none.
+  // remote (the last push's ahead, which health counts again from main at each read: lib/views.sh). Under a push in
+  // progress: the push's own ahead, counted from main now, so a landing since the last push counts, and a first push
+  // has it too. null: none.
   function pushState() {
     const d = rec(), h = S.ctx.h, r = d.pushing && typeof d.pushing === 'object' ? d.pushing : null, l = d.pushLast && typeof d.pushLast === 'object' ? d.pushLast : null;
     const box = h('div', 'board-push-state');
-    if (r) { pushRunning(box, r); box.append(...pushAhead(l)); return box; }
+    if (r) { pushRunning(box, r); box.append(...pushAhead(r)); return box; }
     if (!l) return null;
     return pushEnded(box, l);
   }
   const pushStr = (v) => (typeof v === 'string' ? v : ''), pushOn = (sha) => (pushStr(sha) ? ` on ${short(sha)}` : '');
   const pushLog = (f) => (pushStr(f) ? [S.ctx.h('span', 'board-from', `Log: ${f}`)] : []);
-  // Main still ahead of the remote, by the last push's record l (pushState); none when l counts no commit. Its first
+  // Main still ahead of the remote, by the push record l (pushState); none when l counts no commit. Its first
   // class is its own: the in-place redraw (ctx.patch) pairs a child by its tag and first class, so a running push that
   // turns stale would put its stale line in this node, after the log.
   const pushAhead = (l) => (l && num(l.ahead) ? [S.ctx.h('span', 'board-push-ahead board-push-bad',`Main is still ${l.ahead} ${l.ahead === 1 ? 'commit' : 'commits'} ahead of the remote.`)] : []);
@@ -251,10 +256,25 @@
   // pushing.tail) in the shared terminal box, so each line the pre-push hook wrote shows, not the newest alone; and its
   // newest line or last "N/M passed" (line) above it when the box does not hold that line. A record from before tail:
   // that line alone.
+  // The box it replaces (was) keeps the Wrap the reader turned on, over each new line the hook writes.
   function pushTail(r) {
     const tail = Array.isArray(r.tail) ? r.tail.filter((x) => typeof x === 'string') : [];
     const line = pushStr(r.line) && !tail.includes(r.line) ? [S.ctx.h('span', 'board-push-line', r.line)] : [];
-    return tail.length ? [...line, S.ctx.text.termBox(tail.join('\n'), { title: 'Push log' })] : line;
+    const sec = drawnSection(), was = sec ? sec.querySelector('.board-push-state > .term-box') : null;
+    return tail.length ? [...line, S.ctx.text.termBox(tail.join('\n'), { title: 'Push log', was })] : line;
+  }
+  // rec()'s section of Push & Checks as the last draw put it in the page (pushTests sets its data-repo), or null.
+  function drawnSection() {
+    const repo = String(rec().repo);
+    return Array.from(document.querySelectorAll('.board-pushes > section.board-push')).find((x) => x.dataset.repo === repo) || null;
+  }
+  // Whether the fold of key in rec()'s section (pick finds it among the drawn folds) is drawn open: as the page shows
+  // it now, else (no such fold drawn) as S.casesOpen holds it. S.casesOpen alone lags the reader's click: the toggle
+  // event it queues can come after a redraw, which would close the fold (the lint fold reads its drawn fold too:
+  // parts/app-steps.js).
+  function foldOpen(key, pick) {
+    const sec = drawnSection(), was = sec ? Array.from(sec.querySelectorAll('details.board-push-fold')).find(pick) : null;
+    return was ? was.open : S.casesOpen.has(key);
   }
   // The cards the push in progress r carries (health's pushing.cards) and how long the whole push has run (started):
   // the time above starts again at each stage, and a hook that writes nothing gives no line. None from a record without them.
@@ -332,12 +352,11 @@
     return { recs: busy.length ? busy : recs, missing: held.filter(([, d]) => !d).map(([r]) => r) };
   }
   // Push & Checks' controls (pushTest), one section a project of pushScope, each named by its project's tag when there
-  // are more than one. whole: the Board's part as the page holds it (board.js's S.raw). ask: the panel's ctx while it
-  // is in view (on its tab, and not marked data-ct-off, as index.html marks a panel of another view), else null. In view,
-  // the page asks for each project's record it lacks (ctx.askProject), and a line under the controls says which are
-  // asked for, or why one did not come. The answer draws the panel again through the page's own draw of it
-  // (ask.redraw), which keeps the state it is in: a load error of a project steered while the ask was out stays, where
-  // the Board's draw() would put the Board's last record (another project's controls) over it.
+  // are more than one, or when the one section is another project's than the one shown. whole: the Board's part as the
+  // page holds it (board.js's S.raw). ask: the panel is in view (on its tab, and not marked data-ct-off, as index.html
+  // marks a panel of another view). In view, the page asks for each project's record it lacks (ctx.askProject), and a
+  // line under the controls says which are asked for, or why one did not come. The ask's end, failed or not, draws the
+  // Overview's parts again (askOne, parts/app-tabs.js), this panel with them.
   function pushTests(whole, ask) {
     const h = S.ctx.h, { recs, missing } = pushScope(whole, S.d, S.ctx.param('project'));
     const out = recs.map((d) => {
@@ -350,7 +369,7 @@
         return el;
       } finally { R = null; }
     });
-    const said = ask && typeof S.ctx.askProject === 'function' ? missing.map((r) => [r, S.ctx.askProject(r, () => ask.redraw())]).filter(([, w]) => w !== null) : [];
+    const said = ask && typeof S.ctx.askProject === 'function' ? missing.map((r) => [r, S.ctx.askProject(r)]).filter(([, w]) => w !== null) : [];
     const asking = said.filter(([, w]) => !w).map(([r]) => r);
     if (asking.length) { const p = h('p', 'board-from', `Asking the build machine for the push controls of ${asking.join(', ')}.`); p.dataset.figure = 'push-asking'; out.push(p); }
     said.filter(([, w]) => w).forEach(([r, w]) => {
@@ -386,19 +405,23 @@
     if (ps) landed.append(ps);
     return landed;
   }
+  // Why neither Push landed nor Push now can work for the landed cards un (null: not known) with the push record
+  // pushing (health's push in progress, or null), else null. A push in progress holds the push lock, so a second one
+  // starts no push; a stale one (its process is gone) stops neither.
+  function pushBlocked(un, pushing) {
+    if (un === null) return 'the Board does not know which landed cards wait for a push';
+    if (!un.length) return 'nothing that landed waits for a push';
+    return isObj(pushing) && pushing.stale !== true ? 'a push is under way for this project' : null;
+  }
   // Push landed and Push now, each greyed when it cannot work, and the reasons why (whyNot, each once): landedCtl and
   // Health's Dashboard code row (DASH_APP.pushPair) draw them. un, f, off: as landedCtl has them. at: Health's
-  // {repo, where}: the project the pair pushes, and the name of its answer line (say), which also prefixes its arm
-  // keys, so a first click in Push and tests never arms Health's copy, nor the reverse.
+  // {repo, where, pushing}: the project the pair pushes, the name of its answer line (say), which also prefixes its arm
+  // keys, so a first click in Push and tests never arms Health's copy, nor the reverse, and its push in progress.
   function pushPair(un = unpushed(), f = fullOf(), off = fullOff(), at = null) {
     const key = (k) => (at ? `${at.where}:${k}` : k);
     const go = (action, args) => (b) => { if (at) S.from = at.where; return send(action, args, null, at ? at.repo : toOf(b)); };
     const push = guarded(key('push-landed'), 'spend', 'Push landed', 'Click again to run the full suite, then push', 'push-landed','Run the full test suite on main. When it is green, Conveyor pushes what landed', go('full-test', ['push']));
-    // A push in progress holds the push lock, so a second one starts no push. Not for a stale push (its process is gone),
-    // nor for Health's pair (at), whose record has no push in progress.
-    const r = at ? null : rec().pushing;
-    const nothing = un === null ? 'the Board does not know which landed cards wait for a push' : !un.length ? 'nothing that landed waits for a push'
-      : r && typeof r === 'object' && r.stale !== true ? 'a push is under way for this project' : null;
+    const nothing = pushBlocked(un, at ? at.pushing : rec().pushing);
     push.disabled = !!(off || nothing);
     // Push now: what landed, pushed as Conveyor pushes a card when the push rule is on (the test files linked to the
     // landings first, when Test before a push or Batch pushes after combined tests is on, or every test file but the
@@ -411,7 +434,7 @@
     return { push, pushNow, whyNot: [...new Set([off, nothing, nowOff].filter(Boolean))] };
   }
   // Health's Dashboard code row (DASH_APP.pushPair) gets Push landed and Push now as the Board draws them (pushPair),
-  // for rec, Health's record of the Board checkout's own project ({repo, unpushed, fullTest}), whichever project the
+  // for rec, Health's record of the Board checkout's own project ({repo, unpushed, fullTest, pushing}), whichever project the
   // Board shows, then why one cannot work and the line that shows the answer (footNote, by HEALTH_AT). null for a rec
   // it cannot read. ctx (Health's) makes the buttons while no Board panel has been drawn (each folded): the Board's
   // first draw puts its own. redraw (Health's) draws the row again after each click, when the first click is
@@ -424,17 +447,19 @@
     if (!S.ctx) S.ctx = ctx;
     S.armRedraw = typeof redraw === 'function' ? redraw : null;
     const f = rec.fullTest && typeof rec.fullTest === 'object' ? rec.fullTest : null, where = row ? `${HEALTH_AT}:${row}` : HEALTH_AT;
-    const { push, pushNow, whyNot } = pushPair(Array.isArray(rec.unpushed) ? rec.unpushed : null, f, fullOff(f), { repo: rec.repo, where });
+    const { push, pushNow, whyNot } = pushPair(Array.isArray(rec.unpushed) ? rec.unpushed : null, f, fullOff(f), { repo: rec.repo, where, pushing: rec.pushing });
     [push, pushNow].forEach((b) => b.addEventListener('click', armRedraw));
     const foot = S.ctx.h('div', 'board-foot');
     foot.append(SHARED.footNote(where));
     return [push, pushNow, ...whyNot.map(cannot), foot];
   }
   // Health drawn again (S.armRedraw). ctx.patch keeps a node with data-armed as it is, so a guarded button that is no
-  // longer armed loses it first, and shows its own words again.
+  // longer armed loses it first, and shows its own words again. Only guarded()'s buttons (data-to marks them), whose
+  // arm is S.armed: a two-click button of another part (ctx.twice, as Restart the Board's feed) keeps its marker while
+  // it waits for its second click, which the page's reload check (busy(), parts/app-feed.js) reads.
   function armRedraw() {
     if (!S.armRedraw) return;
-    document.querySelectorAll('button[data-guard][data-armed]').forEach((b) => { if (b.dataset.arm !== S.armed) delete b.dataset.armed; });
+    document.querySelectorAll('button[data-guard][data-armed][data-to]').forEach((b) => { if (b.dataset.arm !== S.armed) delete b.dataset.armed; });
     S.armRedraw();
   }
   // Run full test suite (pushTest), with the run in progress and the last run's result.
@@ -452,13 +477,13 @@
     full.append(...[newestResult(f, rel), earlierRuns(f)].filter(Boolean));
     return full;
   }
-  // Earlier runs, under the line: f.runs[1..9] as rows in one closed fold (kept open over a redraw: S.casesOpen); null
+  // Earlier runs, under the line: f.runs[1..9] as rows in one closed fold (kept open over a redraw: foldOpen); null
   // with one run or none. It takes a whole line of .board-ctl, and a row wraps on a phone (ct-shell.css).
   function earlierRuns(f) {
     const h = S.ctx.h, runs = isObj(f) && Array.isArray(f.runs) ? f.runs.filter(isObj).slice(1, 10) : [];
     if (!runs.length) return null;
     const det = h('details', 'board-push-fold board-push-earlier'), ul = h('ul', 'rows compact'), key = `${rec().repo || ''}:earlier-runs`;
-    det.dataset.figure = 'earlier-runs'; det.open = S.casesOpen.has(key);
+    det.dataset.figure = 'earlier-runs'; det.open = foldOpen(key, (y) => y.dataset.figure === 'earlier-runs');
     det.addEventListener('toggle', (e) => { if (e.currentTarget.open) S.casesOpen.add(key); else S.casesOpen.delete(key); });
     det.append(h('summary', null, `Earlier runs (${runs.length}) ›`), ul);
     runs.forEach((r) => {
@@ -564,6 +589,19 @@
     });
     return a;
   }
+  // The pull requests an ok Merge answered for (S.merged, held): repo -> {number, at: its answer's time, or null}, one
+  // hold a project, so a Merge in one project never ends another project's hold. mergeHeld: whether pull request
+  // number of repo is held. mergeFree: a snapshot of repo begun at read whose landing PR (lp) no longer is the held
+  // one ends its hold, when begun at or after the answer (with no time, the next). An ok Merge means merged (or merged
+  // already), so no time brings it back: the collector can date a snapshot after the merge that still read it open
+  // (#1932), for minutes (#1998).
+  const mergeHold = (held, repo, number, at) => { held.set(repo, { number, at }); };
+  const mergeHeld = (held, repo, number) => { const m = held.get(repo); return !!m && m.number === number; };
+  function mergeFree(held, repo, lp, read) {
+    const m = held.get(repo);
+    if (!m || (isObj(lp) && lp.number === m.number)) return;
+    if (m.at === null || (read !== null && read >= m.at)) held.delete(repo);
+  }
   // Merge: the open pull request of Land as pr (health's landingPr), with its card count and link, whatever the rule
   // Merge PR says. A merge cannot be undone: it acts on a second click. GitHub's reason for a refused merge shows here.
   // null with no open pull request, and for the one an ok Merge answered for (S.merged) while the data still names it:
@@ -571,7 +609,7 @@
   function mergeCtl() {
     const h = S.ctx.h, d = rec(), pr =d.landingPr && typeof d.landingPr === 'object' && Number.isInteger(d.landingPr.number) ? d.landingPr : null;
     if (!pr) return null;
-    if (S.merged && S.merged.repo === d.repo && S.merged.number === pr.number) return null;
+    if (mergeHeld(S.merged, d.repo, pr.number)) return null;
     const box = h('div', 'board-ctl'), n = Number.isInteger(pr.cards) ? pr.cards : 0, link = h('a', 'board-push-item', `PR #${pr.number}`);
     box.dataset.push = 'merge';
     if (typeof pr.url === 'string' && /^https:\/\//.test(pr.url)) { link.href = pr.url; link.target = '_blank'; link.rel = 'noopener'; }
@@ -581,8 +619,8 @@
         const repo = toOf(b) || S.d.repo, number = Number(b.dataset.pr);
         // With the browser's time zone: a merge GitHub's limit refused says when the limit resets in it. send calls its
         // done only for the project shown: an ok Merge of another project's pull request takes it off too.
-        send('merge-pr', [String(number), '--time', new Intl.DateTimeFormat().resolvedOptions().timeZone], (at) => { S.merged = { repo, number, at }; }, repo)
-          .then((ok) => { if (ok && repo !== S.d.repo) { S.merged = { repo, number, at: null }; draw(); } });
+        send('merge-pr', [String(number), '--time', new Intl.DateTimeFormat().resolvedOptions().timeZone], (at) => { mergeHold(S.merged, repo, number, at); }, repo)
+          .then((ok) => { if (ok && repo !== S.d.repo) { mergeHold(S.merged, repo, number, null); draw(); } });
       });
     merge.dataset.pr = String(pr.number);
     box.append(h('span', 'board-label', 'Landing PR'), link, h('span', 'board-value', `(${n} landed ${n === 1 ? 'card' : 'cards'})`), merge);
@@ -802,7 +840,7 @@
       new window.MutationObserver(() => { if (S.count && (root.dataset.ctDest !== 'queue' || root.dataset.ctSub !== 'board')) pickCount(null); })
         .observe(root, { attributes: true, attributeFilter: ['data-ct-dest', 'data-ct-sub'] });
     }
-    return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, guarded, split, countMap, counted, colShown, countLine, countPressed: pressed,
+    return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, pushBlocked, mergeHold, mergeHeld, mergeFree, guarded, split, countMap, counted, colShown, countLine, countPressed: pressed,
       slicesOf, sliceState, partChip, partsDone, partState, parents, lastHead, newestRun };
   });
 })();

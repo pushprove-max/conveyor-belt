@@ -1150,10 +1150,12 @@ When the data does not come, they say why.
   for example "main has 3 commits that origin/main does not. The Board updates itself after they are pushed." When
   Conveyor runs on this machine and a card that landed in this checkout waits for a push, the row has **Push landed**
   and **Push now**, the same buttons as in Push and tests. They push the project of this checkout, whichever project
-  the Board shows. Click one, then click again. The answer shows under the buttons. When no card that landed waits
-  for a push, push main to origin/main by hand.
+  the Board shows. They are greyed while a push of that project is under way. Click one, then click again. The
+  Next step names only the buttons that can work now. The answer shows under the buttons. When no card that landed
+  waits for a push, push main to origin/main by hand.
 - **Last push** in Health shows "N not pushed" when cards landed and are not pushed. The row has **Push landed** and
-  **Push now** for the project of the row, the same buttons as in Push and tests. Click one, then click again. A click
+  **Push now** for the project of the row, the same buttons as in Push and tests. They are greyed while a push of that
+  project is under way, as in Push and tests. When they are on, click one, then click again. A click
   in one row does not prepare the buttons of another row or of another project. The answer shows under the buttons.
   The Next step names only the buttons that can work now. When a push fails, the row has the same buttons while
   cards that landed wait for a push, also when the fix card is on main. When the fix card is on main and Conveyor
@@ -2268,7 +2270,8 @@ started, with the time since then, also for a hook that writes nothing. Then the
 lines of the push's log that are not blank, so you can read each line the pre-push hook writes. When the newest
 "N/M passed" line of a test run is older than those lines, it shows above the box. A push whose process is gone and that did not end shows as
 stale, with the path of its log. After the push: passed, or failed with the failed test and the path of its log, or
-"started no push" and why. "Main is still N commits ahead of the remote" shows when it is, also while a push runs. Each push has its own log in
+"started no push" and why. "Main is still N commits ahead of the remote" shows when it is, also while a push runs.
+While a push runs, N counts each commit on main that the remote does not have, also on a first push. Each push has its own log in
 the state folder ([Push](cards.md#push)).
 
 **Merge the pull request** shows while the pull request of Send landed cards to `pr` is open, whatever the rule Merge pull request says. Its line

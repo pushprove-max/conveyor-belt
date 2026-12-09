@@ -109,6 +109,27 @@ test('a closed Last push Show output holds no output rows until it is opened', (
   assert.equal(box().open, true, 'the box stays open after its draw');
 });
 
+// Bug it catches: Health's Last push pair skipped the rule of a push in progress (pushPair read it for the Board's
+// own pair only, and Health's records had no pushing), so its Push landed and Push now stayed on during a live push.
+// Its Dashboard code row then still said to click the greyed pair twice.
+test('a Last push row greys Push landed and Push now while a push is under way', () => {
+  const d = full();
+  Object.assign(health(d).records[0], { steered: true, unpushed: [{ card: 'c5-7', issue: 7, name: '#7', since: iso(T0 - 600000) }],
+    pushing: { pid: 42, since: iso(T0 - 60000), sha: 'abc1234def01', stage: 'hook', stale: false } });
+  health(d).host.local = true;
+  health(d).update = { error: 'main is ahead of origin/main', ahead: 2, head: 'abc1234' };
+  // With the Board's panel file too: its part (parts/board-push.js) gives Health the pair (DASH_APP.pushPair).
+  const w = page(d, { list: ['health', 'board'] });
+  for (const name of ['Last push', 'Dashboard code']) {
+    const row = dd(w, name);
+    const btn = (t) => Array.from(row.querySelectorAll('button')).find((b) => b.textContent === t);
+    assert.ok(btn('Push now') && btn('Push landed'), `${name} has its pair: ${row.textContent}`);
+    assert.deepEqual([btn('Push landed').disabled, btn('Push now').disabled], [true, true], `${name}: both buttons are off`);
+    assert.match(row.textContent, /a push is under way for this project/);
+    assert.doesNotMatch(row.textContent, /click (Push landed|Push now)/, `${name} says to click a greyed button: ${row.textContent}`);
+  }
+});
+
 const dataRow = (w) => dd(w, 'Age of the data on this page');
 
 // Bug it catches: when alive.js brought another heard time between data, tick() drew the row again (dataRow) with a
