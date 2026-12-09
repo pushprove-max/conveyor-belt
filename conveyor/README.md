@@ -379,7 +379,9 @@ card on the belt are not read. The same-file check also covers cards with no Git
 of the card queue that the free slots can start, beside the cards on the belt, with or without a queued issue. Such a
 card waits only on a card on the belt, by a `Depends on:` line in its entry. When the check adds such a line, that
 turn starts only the cards the check read, and the next turn checks the others first. The next turn removes that line
-when the card or issue it names ends blocked, closed or shut, also after a `retry` of that card.
+when the card or issue it names ends blocked, closed or shut, also after a `retry` of that card. A split part never
+waits on its own parent issue: the check adds no such line, and the next turn that runs the check removes one that an
+entry has, while the parent is still open.
 
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the

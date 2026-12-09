@@ -658,8 +658,8 @@ turnpicked() { local r; turnpick; r=$?; [ "$r" = 2 ] && [ -z "${due:-}" ] || ret
 # only as pick() takes them, its first <free slots>, read only with a card on the belt) by entry id, each with its title
 # and the first 4000 characters of its entry's body. A queued card waits only on a card on the belt: it gets
 # `Depends on: <card id>` or `Depends on: #N` in its entry (tcovl(), lib/ovlcards.sh), which testpick() waits on,
-# listed in its ovlDeps; that line goes once the card or issue it names ends blocked, closed or shut (ovlended()), the
-# retried cards' lines read too. The turn then starts only the cards the check read (OVLCARDS). A queued issue never
+# listed in its ovlDeps; that line goes once the card or issue it names ends blocked, closed or shut, or at once when
+# it names the entry's own parent (ovlended()), the retried cards' lines read too. The turn then starts only the cards the check read (OVLCARDS). A queued issue never
 # waits on a card id. A queued card is judged once against the same belt (OVL_SEEN, c:<entry id>): one judged before
 # is not sent again. It does not count in OVLN. A call no valid answer line could come from is not made.
 declare -gA OVL_SEEN=()
@@ -725,7 +725,8 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   for r in "${l[@]}"; do
     IFS=$'\t' read -r n d f <<<"$r"
     # A queued card with no GitHub issue: the line goes in its entry (no issue to comment on), and ovlDeps lists it, so
-    # the line goes once its card or issue ends without landing (ovlended()). The turn then starts only the cards this
+    # the line goes once its card or issue ends without landing (ovlended()). tcovl() adds no line on the entry's own
+    # parent. The turn then starts only the cards this
     # check read (OVLCARDS, tcready(), lib/testaction.sh): the card that now waits frees a slot, which the next ready
     # card, never judged, would take; the next turn judges it.
     if [[ $n == c:* ]]; then w=$d; [[ $d != [0-9]* ]] || w=#$d

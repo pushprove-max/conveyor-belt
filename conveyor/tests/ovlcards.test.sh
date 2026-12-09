@@ -70,6 +70,36 @@ t_ovlcardsblocked() {
   [ "$RC" = 0 ] && [ "$(ovlcq)" = 1 ] && [ "$(ovlcentry)" = '{"body":"Change ovlpick() in conveyor/lib/pick.sh too.","ovlDeps":null}' ] \
     || fail "after $OVB ended blocked, the next turn did not take out the check's line and start cQ (exit $RC): entry $(ovlcentry), picked $(ovlcq); $(cat "$T/$CASE/run.out")"
 }
+# Card c5's issue #5 (open: a split's umbrella, held until its parts land) on the belt beside OVB; cQ is a split part of
+# #5 (parent 5) and cR has no parent. <fields> (a JSON object) merged into cQ's entry. The check's answer is <answer>.
+ovlcparent() { # <answer> [<fields>]
+  ovlcsetup "$1"
+  printf '[%s]\n' "$(issue 5 2000-01-01T00:00:00Z P1)" > "$STUB/issues.json"
+  echo '{"card":"c5","issue":5,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' >> "$ST/cards.jsonl"
+  jq -c --argjson f "${2:-null}" '.cards |= map(if .id == "cQ" then . + {parent: 5, label: "Split part of #5"} + ($f // {}) else . end)' \
+    "$ST/testactions/cards.json" > "$ST/testactions/cards.new" && mv "$ST/testactions/cards.new" "$ST/testactions/cards.json" || fail "cQ's parent was not set"
+  ovlcadd cR "Card R" 2026-11-01T00:00:02Z
+}
+# Bug it catches (#3166): the check paired split part cQ with its own parent #5, an umbrella that waits for its parts,
+# so cQ got Depends on: #5 and neither was built. cQ now gets no line and starts; cR, paired with #5 too, still waits.
+t_ovlcardsparent() {
+  ovlcparent "printf '%s\n' 'cQ DEPENDS #5: conveyor/lib/pick.sh' 'cR DEPENDS #5: conveyor/lib/pick.sh'"
+  ovlcturns 'echo "q1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cQ\")] | length" "$ST/cards.jsonl")"; cp "$ST/testactions/cards.json" "$STUB/after1"'
+  grep -qx 'q1 1' "$T/$CASE/run.out" || fail "split part cQ did not start in the first turn: $(cat "$T/$CASE/run.out")"
+  jq -e '.cards[] | select(.id == "cQ") | .body == "Change ovlpick() in conveyor/lib/pick.sh too." and .ovlDeps == null' "$STUB/after1" >/dev/null \
+    || fail "the check gave split part cQ a Depends on line on its own parent #5: $(cat "$STUB/after1")"
+  jq -e '.cards[] | select(.id == "cR") | (.body | endswith("\nDepends on: #5")) and .ovlDeps == [5]' "$STUB/after1" >/dev/null \
+    || fail "cR, whose parent #5 is not, did not get Depends on: #5: $(cat "$STUB/after1")"
+  [ "$RC" = 0 ] && [ "$(ovlcq)" = 1 ] && [ "$(ovlcq cR)" = 0 ] || fail "cQ did not start or cR did (exit $RC): cQ $(ovlcq), cR $(ovlcq cR); $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches (#3166): a part that holds the line on its own parent from before waited with no end, as ovlended()
+# took the line out only once #5 ended. The next turn takes the line and its item out, and cQ starts.
+t_ovlcardsparentheal() {
+  ovlcparent 'echo NONE' '{"body": "Change ovlpick() in conveyor/lib/pick.sh too.\nDepends on: #5", "ovlDeps": [5]}'
+  ovlcturns 'echo "q1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cQ\")] | length" "$ST/cards.jsonl")"'
+  [ "$RC" = 0 ] && grep -qx 'q1 1' "$T/$CASE/run.out" && [ "$(ovlcentry)" = '{"body":"Change ovlpick() in conveyor/lib/pick.sh too.","ovlDeps":null}' ] \
+    || fail "the turn did not take out cQ's line on its own parent #5 and start cQ (exit $RC): entry $(ovlcentry); $(cat "$T/$CASE/run.out")"
+}
 # Bug it catches: a NONE answer must leave cQ to be picked as before: it starts in the first turn with no line added.
 t_ovlcardsnone() {
   ovlcsetup 'echo NONE'
