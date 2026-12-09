@@ -176,7 +176,7 @@ keptend() { # <issue> <the blocked card>
 # (lib/control.sh) asks it, else in a python3 of its own. Its exit is the command's.
 claimpy() { # <command> [arg...]
   local run=(python3 -S -c "$PYMOD" pylib.claim.__main__)
-  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc claim "$CONVEYOR_STDB_SOCK")
+  [ -z "${CONVEYOR_STDB_SOCK:-}" ] || [ -n "${CONVEYOR_STDB_DIRECT:-}" ] || run=(stdbrpc claim "$CONVEYOR_STDB_SOCK" "${#run[@]}" "${run[@]}")
   PYTHONPATH="$CODE" "${run[@]}" "${CARDS:-/}" "$@" < /dev/null
 }
 # Whether the change staged at <worktree> differs from <tree>, a three-way merge with its conflict markers in it, only

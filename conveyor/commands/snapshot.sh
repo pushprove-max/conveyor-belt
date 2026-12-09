@@ -347,7 +347,7 @@ snaptimesprint() {
 snappy() {
   local rc
   if [ -n "${CONVEYOR_STDB_SOCK:-}" ] && [ -z "${CONVEYOR_STDB_DIRECT:-}" ]; then
-    stdbrpc snapshot "$CONVEYOR_STDB_SOCK" "$ST" "${SNAPARGS[@]}" "stages=${CONVEYOR_SNAPSTAGES:+$CONVEYOR_SNAPSTAGES.py}" times=1 < /dev/null; rc=$?
+    stdbrpc snapshot "$CONVEYOR_STDB_SOCK" 0 "$ST" "${SNAPARGS[@]}" "stages=${CONVEYOR_SNAPSTAGES:+$CONVEYOR_SNAPSTAGES.py}" times=1 < /dev/null; rc=$?
     [ "$rc" = 69 ] || return "$rc"
   fi
   (PYTHONPATH="$HERE" exec python3 -S -c "$PYMOD" pylib.snapshot.__main__ "$ST" "${SNAPARGS[@]}" "stages=${CONVEYOR_SNAPSTAGES:+$CONVEYOR_SNAPSTAGES.py}" times=1 < /dev/null)
