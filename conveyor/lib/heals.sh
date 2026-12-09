@@ -6,6 +6,7 @@
 # (the self-heals list's at most HEALSBATCHMAX a card; the docs list's in one card).
 . "${BASH_SOURCE[0]%/*}/healspos.sh" && . "${BASH_SOURCE[0]%/*}/healsharmagain.sh" || return 1 # healsmap(), HEALSPOSJQ: where an entry points (healsgroups()); healsharmone(): healsharm()'s card of one entry; healsharmagain(): `heals harm --again`
 . "${BASH_SOURCE[0]%/*}/healsharmbatch.sh" && . "${BASH_SOURCE[0]%/*}/healsrejudge.sh" || return 1 # healsharmbatch(): the loop's harm batch cards; healsrejudge(): the one-time fill of heal; healsfixed(): the close of entries main fixes; healsbatchgone(): the close of an ended batch card's entries
+. "${BASH_SOURCE[0]%/*}/healsselfbatch.sh" || return 1 # healsselfbatch(): the loop's Self-heals batch cards
 # shellcheck disable=SC2034 # jq: healof, an entry's way of healing (the Board's kind of a self-heals entry, read by healssnap(), lib/snapshot.sh): its heal when that is one of the five ways, else the first way whose words its why (a string) holds, else null.
 HEALOFJQ='def healof: if .heal | IN("wait", "again", "text", "extra", "docs") then .heal else ((.why | strings) // "") as $w | first(["wait", "\\b(waits?|waited|waiting|longer|later|delay(?:ed|s)?|slow(?:er)?|time ?outs?|time limit)\\b"],
   ["again", "\\b(again|retr(?:y|ies|ied)|re-?runs?|next (?:turn|run|pass|tick|pick|round))\\b"], ["text", "\\b(text|label|message|wording|says|shown|display(?:s|ed)?|polls?)\\b"], ["extra", "\\b(extra|wasted?|costs?|redundant|more work)\\b"], ["docs", "\\b(docs?|comments?|readme|guide)\\b"] | select(.[1] as $re | $w | test($re; "i")) | .[0]) // null end;'
@@ -419,9 +420,10 @@ healssweptnow() {
 # whose card has no landed or closed line (cardall(), lib/records.sh). An answer that cannot be read counts as open, so
 # no second card is filed on no answer. A card shut before it lands gives its entries back (healsfree(),
 # lib/followups.sh), so it holds none. With <list> the self-heals list (healsharmbatch()), the same for a card that
-# holds an entry of <area> that a harm batch card takes (a harm batch card: harmentry, lib/healsharmbatch.sh).
-healssweepopen() { # <area> [<list>]
-  local b st c lf=${2:-$DOCSDRIFT} h='' ha; [ "$lf" != "$SELFHEALS" ] || h=harm; harmargs ha
+# holds an entry of <area> that a harm batch card takes (a harm batch card: harmentry, lib/healsharmbatch.sh); with
+# self after it (healsselfbatch()), for a card that holds an entry of <area> that harmentry does not accept.
+healssweepopen() { # <area> [<list> [self]]
+  local b st c lf=${2:-$DOCSDRIFT} h='' ha; [ "$lf" != "$SELFHEALS" ] || h=${3:-harm}; harmargs ha
   while IFS= read -r b; do
     [ -n "$b" ] && [ -z "${HEALSENDED[$b]:-}" ] || continue
     if [[ $b =~ ^[0-9]+$ ]]; then
@@ -438,7 +440,7 @@ healssweepopen() { # <area> [<list>]
       [ -z "$c" ] || { cardall "$c" | jq -e 'select(.step | IN("landed", "closed"))' >/dev/null 2>&1; } || return 0
     fi
     HEALSENDED[$b]=1
-  done < <(jq -r --arg a "$1" --arg h "$h" "${ha[@]}" "$HEALSHARMJQ"'objects | select(.batched != null and (.area // "") == $a and ($h == "" or harmentry)) | .batched | tostring' "$lf" 2>/dev/null | sort -u)
+  done < <(jq -r --arg a "$1" --arg h "$h" "${ha[@]}" "$HEALSHARMJQ"'objects | select(.batched != null and (.area // "") == $a and ($h == "" or ($h == "harm") == harmentry)) | .batched | tostring' "$lf" 2>/dev/null | sort -u)
   return 1
 }
 # release-prep (commands/release-prep.sh): the docs list's open entries by area, one line ("area:board 2, no area 1"),

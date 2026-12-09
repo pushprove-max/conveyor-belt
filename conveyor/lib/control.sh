@@ -1883,7 +1883,7 @@ control() { # [action [arguments]]
       # (pushbatch(), lib/push.sh), pushbatchwhen when its run starts (a number of landings, 1 to 100, kept as a number, or
       # a UTC time of day, HH:MM, kept as that text: batchdue()) and pushbatchtests which tests it runs (linked or all,
       # kept as that word: pushtests(), lib/pushrun.sh), flakyheld whether a flaky-test issue filed or reopened is held
-      # (flakypush(), lib/flaky.sh), docsweeps whether the loop files docs sweep cards (healssweep(), lib/heals.sh), harmbatch whether it files harm batch cards (healsharmbatch(), lib/healsharmbatch.sh),
+      # (flakypush(), lib/flaky.sh), docsweeps whether the loop files docs sweep cards (healssweep(), lib/heals.sh), harmbatch whether it files harm batch cards (healsharmbatch(), lib/healsharmbatch.sh), healbatch whether it files Self-heals batch cards (healsselfbatch(), lib/healsselfbatch.sh),
       # nightly whether `serve` runs the whole test on main (nightlyon(), maintest() in lib/followups.sh),
       # testissues, foremanissues, followupissues, releaseissues and splitissues whether a Tests page action, a Foreman order, a review follow-up, a release fix card or a split part files a GitHub issue for its card (testissue(), cardnew(), lib/testaction.sh); split (Split large issues) and pick (Pick
       # settings) are off, shadow or on, kept as that word; cardusd, issueusd and dayusd (the daily limit: daywhy(),

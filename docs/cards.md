@@ -1141,8 +1141,8 @@ three models (`heals.fix.fixer` and `heals.fix.judge`, by default `claude-haiku-
 a model on Claude, Codex or OpenCode in its place, and so do the **Self-heals** rows of the Rules tab. On the Board,
 **Fix comments with <fixer>** (the fixer's model, such as Haiku) on the Self-heals tab
 starts it and stops it, and shows each step and the result ([Self-heals tab](board.md#self-heals-tab)).
-Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it for `harm` entries when
-the rule below is on. The Foreman's status gives the count and does not report the list as something to do.
+Other than an entry that the check marks `fixed-unchanged`, nothing on the list needs you until a batch card is filed: you file it, or the loop files it when
+one of the rules below is on. The Foreman's status gives the count and does not report the list as something to do.
 With the rule `rules.harmbatch` on (`conveyor.sh control rules harmbatch=on`), the loop files the parked `harm`
 entries for you: at a turn that has a free slot, it files one harm batch card for each area that has `harm` entries
 and no open harm batch card. The card holds up to 10 of the area's `harm` entries, and it goes to the queue, so you
@@ -1150,6 +1150,10 @@ do not have to release it. The loop also takes a `cleanup` entry that went on th
 `[cleanup]` P2 or P3 of a follow-up card, of a card at the depth cap, or of the rule `rules.p2followups` set to
 `batch`), as it takes a `harm` entry. It does not take a `cleanup` entry that the judge sorted. When that card lands or closes, the next `harm` entries of the area get a new card. The
 rule is off at first: then the loop files no harm batch card, and you file them ([Configuration](configuration.md)).
+With the rule `rules.healbatch` on (`conveyor.sh control rules healbatch=on`), the loop also files the other
+entries: at a turn that has a free slot, it files one Self-heals batch card for each area that has ready entries that
+are not harm entries and no open Self-heals batch card. The card holds up to 10 of these entries, and it goes to the
+queue. The rule is off at first.
 A batch card tells its builder to check each `already guarded` entry first. When the check that its reason names no
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.
 A batch card that holds only `cleanup` and `already guarded` entries has no bug label, as a `cleanup` follow-up has
