@@ -709,7 +709,7 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
 # line, also quotes the session's last reply (lastreply()); with none it says so (that the build ended so twice, when it was resumed once for it), and the end of the session's error
 # output is the line's tail. A card reaches here only after its session ended well: session() fails on any other exit.
 nochange() { # <card> <issue> <worktree> <brief>
-  local c=$1 n=$2 wt=$3 said t res err kept why r k ins claim ev='' who=${adfix:+$ADWHO} # ADWHO: alreadyfix.sh
+  local c=$1 n=$2 wt=$3 said line t res err kept why r k ins claim ev='' who=${adfix:+$ADWHO} # ADWHO: alreadyfix.sh
   kept=$(nckept "$c"); why=$kept
   if r=$(lastreply "$wt.out") && [ -n "$r" ]; then why+="$NCREPLY$r"
   elif [ -e "$wt.out" ]; then
@@ -723,13 +723,13 @@ nochange() { # <card> <issue> <worktree> <brief>
   said=$(endline "$r")
   case $said in "ALREADY-DONE: "*[![:space:]]*) k=fixed ;; "DONE-OUTSIDE: "*[![:space:]]*) k=outside ;; *) k='' ;; esac
   [ -n "$k" ] && [ -z "$(git -C "$wt" status --porcelain 2>&1)" ] || { ncblock "$c" "$n" "$wt" "$NOCHANGE" "$why"; return; }
-  said=${said:0:1000}
+  line=$said said=${said:0:1000} # outsidefacts() reads the whole line, as outsidebad() checks it (#3160: a cut line named fewer comments)
   if [ $k = fixed ]; then
     ins=$CONFIRM claim="said that main already fixes the issue"
     err=$(git -C "$wt" checkout -q --detach "refs/heads/$BRANCH" 2>&1) \
       || { ncblock "$c" "$n" "$wt" "the session said that main already fixes the issue, but the engine could not move the worktree to main for the review:${err:0:400}." "$kept $said"; return; }
   else ins=$OUTSIDE claim="said that it did the issue's work outside the repository" err=$(outsidebad "$r" | tr '\n' ' ') # #2971: evidence its review cannot read (a card's .trailers file) blocks with no review
-    [ -z "$err" ] || { ncblock "$c" "$n" "$wt" "${who:-the session} made no change and $claim, but its line names no evidence that the review can read, so it was not reviewed: ${err% }" "$kept $said"; return; }; ev=$(outsidefacts "$said" "$n" "$(p_stat "$wt.before" | cut -d' ' -f2)"); fi
+    [ -z "$err" ] || { ncblock "$c" "$n" "$wt" "${who:-the session} made no change and $claim, but its line names no evidence that the review can read, so it was not reviewed: ${err% }" "$kept $said"; return; }; ev=$(outsidefacts "$line" "$n" "$(p_stat "$wt.before" | cut -d' ' -f2)"); fi
   began "$c" "$n" review
   kept=" Its session's output and the last error output (of its review, when the review started) are kept in kept/$c/."
   t=$(reviewed "$wt" "$4$ev"$'\n\n# The session changed nothing and ended its reply with this line\n'"$said" "$ins") \
@@ -760,9 +760,12 @@ nochange() { # <card> <issue> <worktree> <brief>
 # before a file does not leave the file out, then the folders. In a folder, the files the session changed (at or after
 # its start, the time of the <worktree>.before that session() writes as it begins) first, the smallest first, so the
 # records it wrote come before older files and session logs; the files the limit leaves out are counted. What cannot
-# be read says so. Each issue ends with its hold, as the snapshot's held list gives it, read once at the review (outsidesnap(), outsideholds()); "hold not read" when no snapshot read, and the review goes on. Each line of an issue's text or a file is quoted (`> `; bug: one forged a `Conveyor:` hold line and an issue heading).
+# be read says so. Each issue comment it names (outsidecomments(), the first 10, the count of the rest given) as GitHub
+# gives it, read from this repository's remote: its author, time and body cut to 4000 characters, under the issue it is
+# on, the card's own too (#3160); "GitHub did not give this comment." when it cannot be read; with no text, the issue
+# GitHub gives it on when that is not the issue the line names it under (its `issue_url`). Each issue ends with its hold, as the snapshot's held list gives it, read once at the review (outsidesnap(), outsideholds()); "hold not read" when no snapshot read, and the review goes on. Each line of an issue's text or a file is quoted (`> `; bug: one forged a `Conveyor:` hold line and an issue heading).
 outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start, epoch seconds>]
-  local w i j f p s m o='' left=40000 more ns hs h q nm
+  local w i j f p s m o='' left=40000 more ns hs h q nm cs c k
   ns=$(outsidenums "$1")
   [ -z "$ns" ] || hs=$(outsidesnap | outsideholds "$ns" 2>/dev/null) || hs=''
   for i in $ns; do
@@ -785,7 +788,18 @@ outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start,
   done < <(grep -oE 'conveyor/state/[^[:space:]`"'"'"',;:)]*' <<<"$1" | awk '!s[$0]++' | head -n 20 \
     | while IFS= read -r w; do p=$ST/${w#conveyor/state/}; s=1; [[ $w == *..* ]] || [ ! -f "${p%/}" ] || s=0; echo "$s $w"; done \
     | LC_ALL=C sort -s -k1,1n | cut -d' ' -f2-)
-  [ -z "$o" ] || printf '\n\n# The evidence the line names, read by the engine: the issues from GitHub, the files from the state folder%s' "$o"
+  cs=$(outsidecomments "$1"); k=0
+  while IFS=$'\t' read -r i c; do
+    [ -n "$c" ] || continue; k=$((k + 1)); [ "$k" -le 10 ] || continue
+    j=$(timeout 20 gh api "repos/{owner}/{repo}/issues/comments/$c" 2>/dev/null </dev/null \
+      | jq -er --arg i "$i" 'objects | select(.id) | (.issue_url // "" | strings | capture("/issues/(?<n>[0-9]+)$").n // "") as $on
+        | if $on != $i then "GitHub gives this comment on \(if $on == "" then "no issue it names" else "issue #\($on)" end), not on issue #\($i): its text is not shown."
+          else "By \(.user.login // "an unknown author") at \(.created_at // "an unknown time"):\n\(.body // "" | .[0:4000])" | [splits("\r\n|\r|\n") | "> " + .] | join("\n") end' 2>/dev/null) \
+      || j="GitHub did not give this comment."
+    o+=$'\n\n## Comment '"$c on issue #$i"$'\n'"$j"
+  done <<<"$cs"
+  [ "$k" -le 10 ] || o+=$'\n\n'"The line named $((k - 10)) more comments, which the engine did not read: it reads at most 10."
+  [ -z "$o" ] || printf '\n\n# The evidence the line names, read by the engine: the issues and comments from GitHub, the files from the state folder%s' "$o"
 }
 
 # A card whose session did the issue's work outside the repository, and whose reviewer confirmed it: the issue is

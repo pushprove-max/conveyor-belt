@@ -10,6 +10,16 @@ outsidenums() { # <DONE-OUTSIDE line>
     | awk '!s[$0]++ && ++n <= 50'
 }
 
+# A comment link a DONE-OUTSIDE line can name: https://github.com/<owner>/<repo>/issues/<n>#issuecomment-<id>.
+OUTSIDECOMMENTLINK='https://github\.com/[^/[:space:]]+/[^/[:space:]]+/issues/[0-9]+#issuecomment-[0-9]+'
+# Prints `<issue> TAB <comment id>` for each issue comment <line> names, as `#<n> comment <id>` or by its link
+# (OUTSIDECOMMENTLINK), in order, once each id (#3160: the review of a card whose work was a comment could not read it).
+outsidecomments() { # <DONE-OUTSIDE line>
+  grep -oE "#[0-9]+ +comment +[0-9]+|$OUTSIDECOMMENTLINK" <<<"$1" \
+    | sed -E 's/^#([0-9]+) +comment +([0-9]+)$/\1\t\2/; s/^.*\/issues\/([0-9]+)#issuecomment-([0-9]+)$/\1\t\2/' \
+    | awk -F'\t' '!s[$2]++'
+}
+
 # The snapshot the Board reads (`conveyor.sh snapshot`, commands/snapshot.sh, the reader `foreman status` asks), at most
 # OUTSIDEAGE seconds old: the kept one, else one built fresh (`snapshot --fresh`); both within OUTSIDEWAIT seconds in
 # all. Fails when none could be read in that time (#3049).
@@ -50,9 +60,9 @@ endline() { # <reply>
 }
 
 # What a reply's DONE-OUTSIDE line (endline()) names that its review cannot read, one problem a line; nothing when the
-# reply ends with no DONE-OUTSIDE line or the line holds. The review is shown only records in conveyor/state/ and issues
-# named as #<number> (outsidefacts(), lib/followups.sh), so the line must name one of them, and each path it names
-# must be under conveyor/state/ (#2961: lines that named a picture in /tmp, a card's .trailers file or no evidence at
+# reply ends with no DONE-OUTSIDE line or the line holds. The review is shown only records in conveyor/state/, issues
+# named as #<number> and issue comments (outsidecomments()) (outsidefacts(), lib/followups.sh), so the line must name
+# one of them, and each path it names must be under conveyor/state/ or be a comment link (#2961: lines that named a picture in /tmp, a card's .trailers file or no evidence at
 # all each went to a review that blocked the card). A path is a word with a `/`, or a file name with no folder (a
 # name, a dot and an extension of two or more characters that starts with a letter, an optional `:<line>`; #2971: a
 # bare `c1.trailers` passed). Precheck prints these (commands/precheck.sh), and nochange() blocks such a line before
@@ -61,10 +71,10 @@ outsidebad() { # <reply>
   local said w ok=''
   said=$(endline "$1")
   [[ $said == "DONE-OUTSIDE:"* ]] || return 0
-  [ -z "$(outsidenums "$said")" ] || ok=1
+  [ -z "$(outsidenums "$said")" ] && [ -z "$(outsidecomments "$said")" ] || ok=1
   while IFS= read -r w; do
-    if [[ $w == conveyor/state/?* && $w != *..* ]]; then ok=1
-    else printf 'The DONE-OUTSIDE line names %s, which is not in conveyor/state/: its review reads only records in conveyor/state/ and issues named as #<number>. Make the change in the repository, or name the record or the issue.\n' "$w"; fi
+    if [[ $w == conveyor/state/?* && $w != *..* ]] || [[ $w =~ ^$OUTSIDECOMMENTLINK$ ]]; then ok=1
+    else printf 'The DONE-OUTSIDE line names %s, which is not in conveyor/state/: its review reads only records in conveyor/state/, issues named as #<number> and issue comments named as #<number> comment <id> or by their link. Make the change in the repository, or name the record, the issue or the comment.\n' "$w"; fi
   done < <(tr -s '[:space:]' '\n' <<<"${said#DONE-OUTSIDE:}" | sed -E "s/^[\`\"'(<[]+//; s/[\`\"'),;:.>]+\$//" | grep -E '/|[^.]\.[[:alpha:]][[:alnum:]]+(:[0-9]+)?$')
-  [ -n "$ok" ] || echo 'The DONE-OUTSIDE line names no record in conveyor/state/ and no issue as #<number>: its review has no evidence to read. Make the change in the repository, or name the record or the issue.'
+  [ -n "$ok" ] || echo 'The DONE-OUTSIDE line names no record in conveyor/state/, no issue as #<number> and no issue comment: its review has no evidence to read. Make the change in the repository, or name the record, the issue or the comment.'
 }
