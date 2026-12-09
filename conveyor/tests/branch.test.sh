@@ -69,7 +69,7 @@ t_lanejudgelink() {
   fx_in "w=$w && git -C \"\$MAIN\" worktree add -q --detach \"\$w\" && CALLSEAT='{\"agent\":\"codex\",\"model\":\"x\",\"effort\":\"low\"}' judgecall \"\$w\" instructions findings"
   # The call succeeds and its answer reaches <worktree>.judge, the file judgecall reads (not only a path codex took).
   [ "$RC" = 0 ] && [ "$(cat "$w.judge" 2>/dev/null)" = '{"ok":1}' ] && [ "$(wc -l < "$STUB/reviews")" = 1 ] && ! grep -qs 'Not a directory' "$w.judge.err" \
-    || fail "judgecall on a worktree named through a symlink failed (exit $RC) or gave codex an answer file it refuses or judgecall does not read: $(cat"$w.judge.err" 2>&1) $(cat "$T/$CASE/run.out" 2>&1)"
+    || fail "judgecall on a worktree named through a symlink failed (exit $RC) or gave codex an answer file it refuses or judgecall does not read: $(cat "$w.judge.err" 2>&1) $(cat "$T/$CASE/run.out" 2>&1)"
 }
 t_branchnolink() {
   branchsetup
@@ -243,11 +243,11 @@ t_brancholdentryyes() {
   local tip
   branchsetup; lane dep d.txt dee 'fix(tooling): dep'$'\n\n''Depends on: #7'; tip=$(git -C "$R" rev-parse dep)
   fx_in 'mkdir -p "$ST/kp" "$TESTACTS" && git diff main dep > "$ST/kp/c1-0.patch" && for c in c2-0 c3-0 c4-0 c5-0; do cp "$ST/kp/c1-0.patch" "$ST/kp/$c.patch"; done && : > "$ST/kp/c7-0.patch" || exit 3
-    jq -n "{cards: ([\"c1-0\", \"c2-0\", \"c3-0\", \"c5-0\", \"c6-0\", \"c7-0\"] | map({id: (\"e\" + .), card: ., label: \"Branch: dep\", body: \"old\n\nVisible change approved: x\n\"})) + [{id: \"e4\", card: \"c4-0\", label: \"Split part of #7\", body: \"part\"}]}" > "$TACARDS" || exit 3
+    jq -n "{cards: ([\"c1-0\", \"c2-0\", \"c3-0\", \"c5-0\", \"c6-0\", \"c7-0\"] | map({id: (\"e\" + .), card: ., label: \"Branch: dep\", body: \"old\n\nVisible change approved: x\n\"})) + [{id: \"e4\", card: \"c4-0\", label: \"Split part of #7\", body: \"part\"}]}" > "$TACARDS" && was=$(jq -c .cards "$TACARDS") || exit 3
     lns() { line "$1" 0 picked ok "{\"branch\":\"dep\",\"title\":\"dep\"${2:-}}"; line "$1" 0 blocked fail "$(jq -cn --arg r "${YES}x" "{reason: \$r, kept: \"kp\"}")"; }
     yn() { jq -r --arg c "$1" ".cards[] | select(.card == \$c) | .body | [scan(\"Visible change (?:approved|declined): \")] | length" "$TACARDS"; }
-    # A refused card: its whole entry as the fixture wrote it (id, label and body, the old text and its one yes), or the entry it has now.
-    same() { jq -r --arg c "$1" "[.cards[] | select(.card == \$c)] | if . == [{id: (\"e\" + \$c), card: \$c, label: \"Branch: dep\", body: \"old\n\nVisible change approved: x\n\"}] then \"same\" else \"changed \(tojson)\" end" "$TACARDS"; }
+    # A refused card: its whole entry as the fixture wrote it before the approvals ($was: id, label and body), or the entry it has now.
+    same() { jq -r --arg c "$1" --argjson was "$was" "[.cards[] | select(.card == \$c)] | if . == [\$was[] | select(.card == \$c)] then \"same\" else \"changed \(tojson)\" end" "$TACARDS"; }
     . "$SRC/lib/testcardact.sh"
     while read -r l; do append "$l"; done < <(lns c1-0; lns c2-0; lns c3-0 ",\"tip\":\"'"$tip"'\""; lns c4-0; lns c5-0 ",\"tip\":\"'"${tip//?/0}"'\""; lns c6-0; lns c7-0)
     cardyeson c1-0 "Visible change approved: x" 2>&1; echo "notip $? $(same c1-0)"

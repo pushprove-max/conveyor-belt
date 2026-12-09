@@ -356,7 +356,7 @@ t_reviewassumed() {
   defs() { sed -n "/^ASSUMEDREVIEW='/,/'\$/p; /^DONEWHENREVIEW='/,/'\$/p" "$SRC/lib/prompts.sh"; sed -n '/^reviewseen() {/,/^}/p' "$SRC/lib/card.sh"
     sed -n '/^lastreply() {/,/^}/p' "$SRC/lib/followups.sh"; sed -n '/^assumedkeep() {/,/^}/p' "$SRC/lib/donewhen.sh"
     sed -n '/^session() {/,/^}/p' "$SRC/lib/session.sh"; sed -n '/^ASKFILE=/p' "$SRC/lib/paths.sh"; } # ASKFILE: the decision file session() removes
-  seen() { ( eval "$(defs)"; trailerview() { :; }; newtexts() { :; }; usdstop() { :; }; treeof() { :; }; apitries() { :; }; replyout() { :; }
+  seen() { ( eval "$(defs)"; trailerview() { :; }; newtexts() { :; }; usdstop() { :; }; treeof() { :; }; apitries() { :; }; replyout() { :; }; claudedyn() { :; }; hiddenseen() { :; }
     session "$w" prompt fix >/dev/null && reviewseen "$w" proof ); } # one session (its reply already in $w.out), then the review
   reply() { jq -cn --arg r "$1" '{type: "result", is_error: false, result: $r}'; }
   out=$(seen) && [ -z "$out" ] || fail "with no reply ($w.out missing), the review was shown: $out"
@@ -449,7 +449,7 @@ t_trusted() {
   git -C "$w" rm -rq --cached hooks || fail "hooks/a(tab)b.txt could not be unstaged"
   echo plain > "$w/hooks/a"$'\n'"b.txt" && git -C "$w" add "hooks/a"$'\n'"b.txt" || fail "hooks/a(newline)b.txt could not be staged"
   TRUSTPATHS='["/hooks/**.txt"]'; trustis 0 'adds hooks/a(newline)b.txt, which the glob /hooks/**.txt matches across the newline'
-  TRUSTPATHS='["/hooks/**.md"]'; trustis 1 'adds hooks/a(newline)b.txt alone, outside the glob /hooks/**.md'
+  TRUSTPATHS='["/hooks/**.md"]'; trustis 1 'adds hooks/a(newline)b.txt, outside the glob /hooks/**.md, beside the token.txt, old.py and c/x.txt changes that need no checklist'
   git -C "$w" rm -rq --cached hooks || fail "hooks/a(newline)b.txt could not be unstaged"
   TRUSTPATHS='["a/", "b/*.txt"]'
   echo plain > "$w/b/x.txt" && git -C "$w" add b/x.txt || fail "b/x.txt could not be staged"

@@ -32,3 +32,10 @@ usdsession() { # <issue> <card> <build|fix>: session() for the card (SEATCARD it
   fx_in 'SEATCARD=$USDN; w=$CARDS/$USDC; cd "$R" && began "$USDC" "$USDN" "$USDS" || exit 1
     t=$(session "$w" "Do it." "$USDS"); rc=$?; [ $rc = 0 ] || block "$USDC" "$USDN" "$w" "$USDS: $t"; echo "step: $rc"'
 }
+# A card picked on <lane> of <issue>, as the loop's pick writes its line, in the card records or <file>.
+heldline() { # <card> <issue> <lane> [<file>]
+  jq -cn --arg c "$1" --argjson n "$2" --argjson l "$3" '{card: $c, issue: $n, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "on the belt", lane: $l}' >> "${4:-$ST/cards.jsonl}"
+}
+# The same-file check's model for a turn a case runs (CONVEYOR_OVERLAP_CMD): it keeps the prompt in $T/$CASE/asked and
+# answers NONE, so the check holds no issue back.
+asknone() { printf 'cat > %q; echo NONE' "$T/$CASE/asked"; }

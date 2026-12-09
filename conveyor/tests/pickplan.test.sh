@@ -4,7 +4,8 @@
 # Engine cases: the pick plans outside the card records' lock, with its GitHub reads, and holds it only to choose again
 # on the records read there, with the plan's GitHub answers, and append the picked line (pick(), lib/pickplan.sh).
 # Each case runs the loop's pick turn (turnpick, lib/run.sh), the real caller, but t_pickplanpause, which calls pick()
-# as a paused loop's turn does: turnpick() needs the turn's lanes and cap, which a pause does not read; and
+# as a paused loop's turn does, as only its picked line and give-back are under test, not the lanes and cap
+# turnpick() adds; and
 # t_pickplanpausefix and t_pickplanpauseheld, which call the turn's ask (turnask()) and then pick() (with the lanes it
 # holds given, LANESHELD, in the first, after one turnpick() that runs its same-file check), as the pause's gate is
 # under test, not the cap (nor, in the second, the same-file check that turnpick() adds); and
@@ -15,45 +16,12 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/pickplan.sh" # ppgh(), ppturn()
 
 # The cards with no GitHub issue: each "<id> <time> [<body>]" an entry that waits to be picked.
 ppcards() {
   mkdir -p "$ST/testactions" && jq -Rcn '{cards: [inputs | split(" ") | {title: "card \(.[0])", body: (.[2:] | join(" ") | if . == "" then "Do it." else . end), time: .[1], id: .[0], card: null, label: "Card"}]}' \
     > "$ST/testactions/cards.json" || fail "the record of the cards with no GitHub issue was not written"
-}
-# The pick's GitHub read: by default the entry cF depends on other/repo#5, whose state the plan asks of gh
-# (farstates(), testpick()); else the gh call <test> matches, answered <answer>. Its first read signals $STUB/ingh,
-# then does <what the read does> (a slow GitHub, or a wait on $STUB/go, which it opens first so no signal is lost);
-# each read does <what each read does> (with its count, n), then gives the answer, by default that the issue is open,
-# so a card that depends on it waits. Each read counts in $STUB/ghreads. Other gh calls go to the fixture's stub.
-ppgh() { # <what the read does> [<test: a bash test of the gh call's arguments> <answer> [<what each read does>]]
-  local s m=${2:-'[ "$1 $2" = "issue view" ] && [[ " $* " == *" --repo other/repo "* ]]'} a=${3:-}
-  [ -n "$a" ] || a='{"state":"OPEN"}'
-  mv "$STUB/gh" "$STUB/gh.shared" || fail "the fixture's gh stub was not moved aside"
-  s=$(printf '%s\n' '#!/usr/bin/env bash' \
-    "if $m; then" \
-    '  n=$(( $(cat "$STUB/ghreads" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/ghreads"; '"${4:-:}" \
-    '  if [ "$n" = 1 ]; then exec 3<> "$STUB/go"; printf "in\n" 1<> "$STUB/ingh"; '"$1"'; fi' \
-    "  echo '$a'; exit 0" \
-    'fi' 'exec "$STUB/gh.shared" "$@"')
-  # stub: the shared stub cannot pause one GitHub read the pick makes (by default gh's issue view of another repository, which the plan makes outside the lock) at the point the case controls
-  printf '%s\n' "$s" > "$STUB/gh" && chmod +x "$STUB/gh" || fail "the gh stub was not written"
-}
-# The loop's pick turn (turnpick: run()'s variables for a turn below a cap of 1, so the same-file check judges one issue
-# and calls no model; serve, so a failed pick does not end it), in the background, after <before> (in the turn's
-# shell: a variable of the turn set, a function wrapped). Once the plan's GitHub read began (ingh), the case's other
-# process does <commands> (as one, in this shell), then lets the read end (go). The turn's output is in turn.out, the
-# issues it started in started.
-ppturn() { # <commands> [<before>]
-  local lim; lim=$(loadlimit 20)
-  fx_in 'mkfifo "$STUB/ingh" "$STUB/go"; exec {ing}<> "$STUB/ingh"
-    cardrun() { echo "$2" >> "$T/$CASE/started"; }
-    asking=1 urgent="" red="" building=0 cap=1 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
-    declare -A mine=()
-    '"${2:-}"'
-    { turnpick; echo "turn: $?"; wait; } > "$T/$CASE/turn.out" 2>&1 &
-    if read -r -t '"$lim"' -u "$ing" _; then '"$1"'; else echo "no GitHub read began"; fi
-    printf "go\n" 1<> "$STUB/go"; wait'
 }
 # ppcount <issue>: the picked lines of <issue> in the card records.
 ppcount() { jq -s --argjson n "$1" '[.[] | select(.step == "picked" and .issue == $n)] | length' "$ST/cards.jsonl"; }
@@ -372,22 +340,25 @@ t_pickplanback() {
 # Bug it catches: the commit read a card blocked the first time as given back while its process was still ending,
 # which retry() refuses (#585: that process still keeps its work), so it picked the card's entry again under a new
 # card beside the old one. Here cA, blocked once, has a last worktree line that names a live process (a read on a
-# FIFO): the turn starts nothing, cA's entry keeps cA, and cA's lines stay in the card records.
+# FIFO): cA's entry keeps cA, and cA's lines stay in the card records. cB beside it, blocked once too, names that
+# pid with another start time (the pid used again). A filter (tcfirst(), lib/partwait.sh) that gave back no card while
+# one is ending, or took a pid alone as the card's process, kept cB too. Here cB is given back and its entry picked
+# under a new card.
 t_pickplanending() {
   setup '[]'
-  printf '%s\n' 'cA 2026-11-01T00:00:01Z' | ppcards
-  jq -c '.cards[0].card = "cA"' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "cA's card was not set"
+  printf '%s\n' 'cA 2026-11-01T00:00:01Z' 'cB 2026-11-01T00:00:02Z' | ppcards
+  jq -c '.cards[0].card = "cA" | .cards[1].card = "cB"' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "cA's and cB's cards were not set"
   fx_in 'mkfifo "$STUB/hold"; { read -r _ < "$STUB/hold"; } & p=$!; s=$(p_started "$p") || exit 4
-    locked append "$(line cA 0 picked ok "{\"title\":\"card cA\",\"noIssue\":\"Card\",\"entry\":\"cA\"}")" && locked append "$(line cA 0 worktree ok "{\"pid\":$p,\"started\":\"$s\"}")" \
-      && locked append "$(line cA 0 blocked ok "{\"reason\":\"the build failed\"}")" || exit 4
+    for c in cA cB; do [ "$c" = cA ] || s="Mon Jan  1 00:00:00 2001"; locked append "$(line "$c" 0 picked ok "{\"title\":\"card $c\",\"noIssue\":\"Card\",\"entry\":\"$c\"}")" \
+      && locked append "$(line "$c" 0 worktree ok "{\"pid\":$p,\"started\":\"$s\"}")" && locked append "$(line "$c" 0 blocked ok "{\"reason\":\"the build failed\"}")" || exit 4; done
     cardrun() { echo "$2" >> "$T/$CASE/started"; }
     asking=1 urgent="" red="" building=0 cap=1 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=()
-    turnpick; echo "turn: $?"; echo "cA lines left: $(stdb ask card cA | wc -l)"; kill "$p"; wait'
+    turnpick; echo "turn: $?"; for c in cA cB; do echo "$c lines left: $(stdb ask card "$c" | wc -l)"; done; kill "$p"; wait'
   local out; out=$(cat "$T/$CASE/run.out")
-  [ ! -e "$T/$CASE/started" ] && [ "$(jq -c '[.cards[] | [.id, .card]]' "$ST/testactions/cards.json")" = '[["cA","cA"]]' ] \
-    || fail "with cA blocked once and its process still ending, the turn picked cA's entry again: started $(cat "$T/$CASE/started" 2>&1), $(jq -c . "$ST/testactions/cards.json"): $out"
-  grep -q '^cA lines left: 3$' <<<"$out" || fail "with cA's process still ending, cA's lines did not stay in the card records: $out"
+  [ "$(wc -l < "$T/$CASE/started" 2>/dev/null)" = 1 ] && [ "$(jq -c '[.cards[] | [.id, (.card == .id), .was]]' "$ST/testactions/cards.json")" = '[["cA",true,null],["cB",false,["cB"]]]' ] \
+    || fail "with cA blocked once and its process still ending, and cB blocked once on that pid used again, the turn did not pick cB's entry alone under a new card: started $(cat "$T/$CASE/started" 2>&1), $(jq -c . "$ST/testactions/cards.json"): $out"
+  grep -q '^cA lines left: 3$' <<<"$out" && grep -q '^cB lines left: 0$' <<<"$out" || fail "with cA's process still ending, cA's lines did not stay in the card records, or cB's were not given back: $out"
 }
 
 # <id>...: each entry's card set to its id, with its picked line and a blocked one: a card blocked on its first build,
@@ -563,10 +534,10 @@ t_pickplanpausefix() {
   local dry; dry=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1) && [ "$dry" = 21 ] || fail "paused, with release 1.1.0 failed, the dry pick printed '$dry', not 21"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
   loop control cap 2 > /dev/null && loop control lanes '[["red"],["red"]]' > /dev/null && loop control lanes lend on > /dev/null || fail "cap 2, two lanes of main-red fixes or lend on was refused"
-  jq -cn '{card: "cB", issue: 9, step: "picked", time: "2026-11-30T04:00:05Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "in flight", lane: 1}' >> "$ST/cards.jsonl"
+  heldline cB 9 1
   sleep 60 & local b=$! # sleep: a live process stands in for cB on lane 1 (lanestaken() asks kill -0); it is killed, not waited on
   fx_in "$PPTURN"'turnask > /dev/null 2>&1; echo "asked: [$asking] $(jq -c "map(.number)" <<<"${issues:-[]}")"; cardrun() { :; }; mine['"$b"']="cB 9"
-    CONVEYOR_OVERLAP_CMD="cat > \"$T/$CASE/asked\"; echo NONE" building=1 red="" turnpick; wait; for h in "[1]" "[2]"; do LANESHELD=$h pick "" "" "$issues"; done'
+    CONVEYOR_OVERLAP_CMD=$(asknone) building=1 red="" turnpick; wait; for h in "[1]" "[2]"; do LANESHELD=$h pick "" "" "$issues"; done'
   kill "$b"
   local out; out=$(cat "$T/$CASE/run.out")
   grep -qxF 'asked: [1] [5,21,22]' <<<"$out" || fail "paused, with release 1.1.0 failed, the turn did not ask for the open issues: $out"
