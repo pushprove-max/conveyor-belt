@@ -247,8 +247,8 @@ yesstop() {
   rerunsetup; echo old > "$R/.lintrc"; git -C "$R" add .lintrc || fail "main's .lintrc"; rerunfiles
   printf 'l%s\n' 1 2 3 4 5 6 7 8 > "$R/a.test" && git -C "$R" commit -qam "a.test of eight lines" || fail "main's a.test"
   tune '.lint = {commands: [{files: ["*.txt", "*.test"], run: "true"}], policy: [".lintrc"]}'
-  # The change is of its own test file (a.test) alone with .lintrc: the card's Test step runs before its review
-  # (pretest(), lib/cardland.sh) on its whole selection, and $STUB/pretests has the fixture's command run its tests
+  # The change is of its own test file (a.test) alone with .lintrc: its changed tests run before its review
+  # (pretest(), lib/cardland.sh: a run marked before "review", not the Test step) on its whole selection, and $STUB/pretests has the fixture's command run its tests
   # there (filemode(), lib.sh).
   echo 'echo more >> a.test; echo new > .lintrc' > "$STUB/build"; : > "$STUB/pretests"
   # loop: the stop comes after a whole card's path (its tests, its review, the landing gate) that the yes resumes from
@@ -266,11 +266,13 @@ yeslines() { st 'select(.issue == 7 and .step != "blocked") | "\(.step) \(.reaso
 
 # Bug (#3014): a card approved after its lint policy stop ran its Test step and its review again, though main had
 # changed none of its files: about an hour for a change already tested and reviewed. It lands from the kept patch with
-# no review, and its tests' passes stand: the test command does not run again.
+# no review, and its tests' passes stand: the test command does not run again. Nor does lint: its pass from before the
+# stop stands (a lint line after the yes was the review gate running lint again on the unchanged change).
 t_lintyesresume() {
   yesstop
   # loop: the resumed card's whole path from the yes to its landing, which steps it runs and which it does not
   loop run 1 > "$T/$CASE/run2.out" 2>&1 || fail "the run after the yes exited non-zero"
+  [ "$(yeslines | grep -c '^lint ')" = 0 ] || fail "the approved card ran lint again though main changed none of its files: $(yeslines | tr '\n' '|')"
   [[ $(yeslines | sed -n 's/^worktree //p') == "landing from the kept patch of card "*": no build and no review" ]] \
     && [ "$(yeslines | grep -c '^review ')" = 0 ] && grep -q '^landed ' <<<"$(yeslines)" \
     || fail "the approved card did not land from its kept patch with no review: $(yeslines | tr '\n' '|')"
@@ -287,4 +289,6 @@ t_lintyesmainmoved() {
   loop run 1 > "$T/$CASE/run2.out" 2>&1 || fail "the run after the yes exited non-zero"
   [ "$(ran 2)" = "one two" ] && grep -q '^landed ' <<<"$(yeslines)" \
     || fail "the approved card did not run a.test again after main changed it, or did not land: $(ran 2): $(yeslines | tr '\n' '|')"
+  # a.test is a file lint reads (*.test): the lint pass from before the stop no longer stands, and lint runs again.
+  grep -q '^lint ' <<<"$(yeslines)" || fail "the approved card kept its lint pass though main changed a.test, a file lint reads: $(yeslines | tr '\n' '|')"
 }

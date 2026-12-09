@@ -640,7 +640,8 @@ lintcmdline() { local s; s=$(cd "${CODE:-$HERE}" && pwd -P) && printf 'bash %s/c
 # never landed on a busy belt), no command's triggers
 # or size exempt file, and no file a command without {files} reads: lint gives the same result there, so that pass is the card's. A command with {files} (a size entry too) whose trigger the change changes, or any command when the change
 # changes the pack's lint field, read every file its `files` match (lintscope()): for it, main must have changed none of those files either. A later run that finds the change red (turnchecks(), lib/claim.sh) removes <worktree>.linted: a linter can read a file no trigger names, so that finding, not the earlier pass, decides.
-lintpassed() { printf '%s\t%s\t%s\n' "$(cardpatch "$1")" "$2" "$(git hash-object --stdin <<<"$3")" > "$1.linted"; } # <worktree> <base> <lint field>
+# LINTEDAS: <worktree>, a tab and the line lintpassed() last wrote, in the shell's own memory (lintedown(), lib/push.sh).
+lintpassed() { LINTEDAS=$1$'\t'$(printf '%s\t%s\t%s' "$(cardpatch "$1")" "$2" "$(git hash-object --stdin <<<"$3")") && printf '%s\n' "${LINTEDAS#*$'\t'}" > "$1.linted"; } # <worktree> <base> <lint field>
 lintstands() { # <worktree> <lint field>
   local p b k h i n all=''
   local -a ps fs cf
@@ -680,6 +681,9 @@ LINTFIX=$'# Lint findings: fix them and nothing else\nThe pack\'s lint commands 
 # A pass of either gate (issue 2568) stands at the landing gate while lintstands() holds (the change unchanged since, on a
 # main that changed none of the card's files that a lint command reads, nor any trigger or size exempt file, as
 # lintstands() above details; a file of the card's that no command reads may change): no command runs and no lint line is written, the last lint line the result.
+# So too at the review gate of a card that lands from a kept patch the owner said yes to (mode land, resumeplan(),
+# lib/card.sh, which takes that card's <worktree>.linted with its patch, kept by block() only when lintedown(), lib/push.sh): its
+# pass from before the stop stands. The run after a fix session writes its pass too.
 # Each run of either gate leaves its reported findings in <worktree>.briefs/lint.found (lintfound), or none, so that
 # `conveyor.sh lint` in a later session, and the Stop hook that runs it (lintstop.sh), fail each one still there.
 lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <branch> [land]
@@ -689,7 +693,7 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   [ -n "$l" ] || return 0
   [ -z "${lfix:-}" ] || p=$(cardpatch "$wt") || p=''
   [ -n "$land" ] || [ -z "$p" ] || [ "$p" != "$lfix" ] || return 0
-  [ -z "$land" ] || ! lintstands "$wt" "$l" || { echo "conveyor: card $c: main changed none of its files that lint reads, nor the lint settings, since its lint passed, so that pass stands and lint does not run again"; return 0; }
+  [ -z "$land" ] && [ "${mode:-}" != land ] || ! lintstands "$wt" "$l" || { echo "conveyor: card $c: main changed none of its files that lint reads, nor the lint settings, since its lint passed, so that pass stands and lint does not run again"; return 0; }
   base=$(git -C "$wt" rev-parse -q --verify HEAD) && o=$(mktemp) || { block "$c" "$n" "$wt" "lint: the engine could not start the lint check, so nothing landed"; return 1; }
   # A run that follows a review, a fit or a fix round gets its start line (lib/records.sh): the landing gate's, and the
   # review gate's on a later pass of the review loop (lrelint, card()'s local). Not the review gate's run right after
@@ -724,7 +728,7 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   rm -f "$o"
   [ $rc != 2 ] || { block "$c" "$n" "$wt" "lint: an execution error after its fix session, so nothing landed: $LINT_WHY"; return 1; }
   [ $rc != 1 ] || { block "$c" "$n" "$wt" "lint: $k findings left after its fix session; nothing landed"$'\n'"$t"; return 1; }
-  return 2
+  lintpassed "$wt" "$base" "$l"; return 2
 }
 
 # The probe of one lint command <command json>, as doctor and setup run it, its result on one line: a command with

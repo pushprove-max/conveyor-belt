@@ -748,7 +748,8 @@ So a change of lint policy needs no yes when the card's issue names the file, or
 
 To approve, add a `Visible change approved:` line to the issue, as for a visible change. The next turn of the loop
 then gives the card back. Its next card lands the kept patch with no build and no review, unless your yes gives a
-condition (below). A retry with no new
+condition (below). Lint does not run again for that card when main has changed no file that lint reads and no lint
+setting since the lint pass before the stop. A retry with no new
 approval line stops again, with no build. Your yes covers that one policy change. If a later session of the card
 changes a policy file, the card stops again for a new yes. It also stops again when the fast resolver merges the
 card with main and the merge changes the policy change that you approved. Your yes stays when a later card of the issue blocks in its

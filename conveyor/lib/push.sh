@@ -1297,6 +1297,11 @@ keptsync() { stdb sync "$1/$2.patch" && stdb sync "$1/$2.base" && stdb sync "$1"
 # them is the kept patch too (bug: `retry` looked for it in the kept folder alone, and found none).
 # The worktree goes only after the blocked line, still under the card's lock: bug (#2713), a stop between the two left
 # an open card with no worktree, which the next loop blocked again with no change to keep.
+# True when <worktree>.linted is the pass that lintpassed() (lib/lint.sh) last wrote in this engine process
+# (LINTEDAS): a session can write the file, not the engine's memory. block() keeps the file only then, as a retry that
+# lands on the owner's yes lets its review gate take that pass (resumeplan(), lib/card.sh): a pass a session wrote
+# after the last lint run, or with Lint check off, is not kept.
+lintedown() { [ -n "${LINTEDAS:-}" ] && [ "$LINTEDAS" = "$1"$'\t'"$(cat "$1.linted" 2>/dev/null)" ]; } # <worktree>
 block() { # <card> <issue> <worktree> <reason> [post the reason on the issue whatever the review holds]
   local k=$ST/kept/$1 f kept='' left='' stay='' hold='' patch='' pfiles='' pnote='' reason=${4%%$'\n'*} tail='' shown body d size=null sp named=null err ws=null bl hb
   # One block of a card at a time: `retry` or `shut` (endcard(), lib/run.sh) and the loop (turnended(), revive()) can
@@ -1375,8 +1380,8 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   # out.first, out.first-2 and so on: the output of each earlier try with no price to read (outfirst(), lib/records.sh), and outerr.first and on, a Codex
   # try's stderr, which the last try's output (out) wrote over: a build that stalled twice is blocked with no line for outkeep() to keep them by.
   # events.first and err.first, then -2 and on: a failed review's first attempt's, which its kept folder could not hold then (reviewleft()). The conversation id of an agy build shut before session1() kept it is kept first (agyidkeep()): once its .out is moved, tidy() (agypurge(), lib/claudelast.sh) cannot read it.
-  # keptat: the commit of the run that passed each pass of rerun (testlist.sh keptadd()), which the retry's reuse of its pass names; dwerr: dwwhy(); mockup.html: the copy of the issue's mockup its build and review read (cardmockup(), lib/mockup.sh): a retry that would land with no review is reviewed again when the mockup stored then is another (resumeplan(), lib/card.sh); one not moved is removed below, and the retry is reviewed again.
-  agyidkeep "$3" "$3.out"; for f in "$3".{out,err,dwerr,review,test,testlog,withdrawn,approvals,body,trailers,rounds,rerun,keptat,bugproved,covered,outside,effects,stabilised,assumed,mockup.html,out.first,outerr.first,events.first,err.first} "$3".out.first-* "$3".outerr.first-* "$3".events.first-* "$3".err.first-*; do
+  # keptat: the commit of the run that passed each pass of rerun (testlist.sh keptadd()), which the retry's reuse of its pass names; linted: its lint pass (lintpassed(), lib/lint.sh), which a retry that lands from the kept patch keeps while lintstands() holds, kept only when this process wrote it (lintedown(): one a session wrote is removed); dwerr: dwwhy(); mockup.html: the copy of the issue's mockup its build and review read (cardmockup(), lib/mockup.sh): a retry that would land with no review is reviewed again when the mockup stored then is another (resumeplan(), lib/card.sh); one not moved is removed below, and the retry is reviewed again.
+  lintedown "$3" || rm -f "$3.linted"; agyidkeep "$3" "$3.out"; for f in "$3".{out,err,dwerr,review,test,testlog,withdrawn,approvals,body,trailers,rounds,rerun,keptat,linted,bugproved,covered,outside,effects,stabilised,assumed,mockup.html,out.first,outerr.first,events.first,err.first} "$3".out.first-* "$3".outerr.first-* "$3".events.first-* "$3".err.first-*; do
     [ -e "$f" ] || continue
     if mkdir -p "$k" 2>/dev/null && mv -f "$f" "$k/" 2>/dev/null; then kept=$k; else left=1; fi
   done
