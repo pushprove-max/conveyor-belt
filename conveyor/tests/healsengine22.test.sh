@@ -45,3 +45,63 @@ t_h22sharedown() {
     && grep -q 'the fast resolver merged no file it read, so the test does not run again' "$T/$CASE/run.out" \
     || fail "an older manifest of another card that read the merged file dropped this card's own pass: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (#3157): an engine case file runs git in the card's linked worktree, and git reads the worktree's
+# Git folder (<common>/worktrees/<name>) and the common Git folder (config, refs), both outside the checkout:
+# cardstore() kept the X lines and tc_store() refused every such pass. The owner's answer: those two folders are
+# ignored; any other outside read still refuses. The tracer is a stand-in, as the tracer leaves out each read under
+# /tmp, where the fixture is; each manifest holds the X lines the tracer writes for a checkout outside it, the paths
+# git's own for the fixture's linked worktree. a.test.sh read only the two folders: kept. Each of b, c and d read one
+# more path that is not the card's own: another worktree's folder under worktrees/, a PATH lookup in the home folder
+# that found nothing, a path that only starts with the common folder's name. Each is refused.
+t_h22owngit() {
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.fileCommand = "true"'
+  fx_wt ':' a.test.sh 't_a() { :; }' b.test.sh 't_b() { :; }' c.test.sh 't_c() { :; }' d.test.sh 't_d() { :; }'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cachedeps() { echo "$STUB/tracer.so"; }; wt=$FXWT
+    { read -r g; read -r c; } < <(git -C "$wt" rev-parse --path-format=absolute --git-dir --git-common-dir)
+    [[ $g == "$c"/worktrees/* ]] && mkdir -p "$wt.deps" "$wt.testlog" || exit 8
+    for t in a b c d; do printf "%s\n" "== $t.test.sh" "-- ok $t.test.sh" >> "$wt.testlog/run.log"
+      printf "%s\n" "F $t.test.sh" "X $g/HEAD" "X $g/commondir" "X $c/config" "X $c/packed-refs" "X $c/refs/heads/HEAD" > "$wt.deps/$t.test.sh"; done
+    printf "X %s\n" "$c/worktrees/c8/HEAD" >> "$wt.deps/b.test.sh"; printf "X %s\n" "$HOME/.local/bin/git" >> "$wt.deps/c.test.sh"
+    printf "X %s\n" "${c}x/config" >> "$wt.deps/d.test.sh"; printf "pass\t%s.test.sh\n" a b c d > "$wt.rerun" || exit 8
+    cardstore "$wt" 1; echo "stored $(cut -f1 "$wt.deps/.stored" | paste -sd, -)"'
+  grep -qx 'stored a.test.sh' "$T/$CASE/run.out" \
+    || fail "the pass that read only the worktree's own Git folders was not kept, or a pass that read another outside path was (wanted a.test.sh alone): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3157), through the real caller: a card's run (tests()) gives each engine case file to
+# .conveyor/test-file.sh in the card's linked worktree; ga runs git there as conveyor/tests/lib.sh does at its start, gb
+# runs git in another card's worktree too. Only ga's pass is kept (cardstore(), <worktree>.deps/.stored). The real
+# tracer leaves out each read under /tmp, where the fixture is, so a git on the run's PATH stands in for it: each git
+# run writes to the run's manifest the case file and, as X lines, the Git folders git names for it (rev-parse). With
+# no run of the case file there is no manifest, and nothing is kept.
+t_h22gitrun() {
+  local b=$T/$CASE/gbin f
+  setup '[]'
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.cache = "manifest" | .test.fileCommand = $c'
+  mkdir -p "$b" "$R/.conveyor" "$R/conveyor/tests" && cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$R/.conveyor/" \
+    || fail "the one-file runner could not be copied into main"
+  # stub: the tracer stand-in named above; it runs the real git after it writes its lines
+  printf '%s\n' '#!/usr/bin/env bash' 'd=.; [ "${1:-}" != -C ] || d=$2; f=${CONVEYOR_DEPS_OUT##*/}' \
+    "[ -z \"\${CONVEYOR_DEPS_OUT:-}\" ] || { echo \"F \${f//://}\"; $(type -P git) -C \"\$d\" rev-parse --path-format=absolute --git-dir --git-common-dir | sed 's/^/X /'; } >> \"\$CONVEYOR_DEPS_OUT\"" \
+    "exec $(type -P git) \"\$@\"" > "$b/git" && chmod +x "$b/git" || fail "the tracer stand-in could not be made"
+  for f in ga gb; do
+    printf '%s\n' '#!/usr/bin/env bash' 'git -C "$(cd "$(dirname "$0")/../.." && pwd -P)" rev-parse -q --verify HEAD > /dev/null || exit 1' > "$R/conveyor/tests/$f.test.sh"
+  done
+  printf '%s\n' "git -C '$T/$CASE/cards/c8' rev-parse -q --verify HEAD > /dev/null || exit 1" >> "$R/conveyor/tests/gb.test.sh"
+  # The fixture's main ignores conveyor/ (its state folder): the case files are added with -f, as the engine's are tracked.
+  git -C "$R" add -f .conveyor conveyor/tests || fail "main's case files could not be added"
+  fx_wt 'echo "echo ok" >> conveyor/tests/ga.test.sh; echo "echo ok" >> conveyor/tests/gb.test.sh'
+  git -C "$R" worktree add -q --detach "$T/$CASE/cards/c8" || fail "the other card's worktree could not be made"
+  # The tracer env of the run that runs this file (LD_PRELOAD, CONVEYOR_DEPS_*) goes first: the stand-in git would
+  # write the fixture's lines to that run's manifest.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB
+    cachedeps() { echo "$STUB/tracer.so"; }; PATH='"$b"':$PATH; tests "$FXWT"; echo "rc $?"; echo "stored $(cut -f1 "$FXWT.deps/.stored" | paste -sd, -)"'
+  # The fixture run's output is indented: its own `== <file>` and `-- ok <file>` lines would be read by the run of
+  # this file as files it ran.
+  grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx 'stored conveyor/tests/ga.test.sh' "$T/$CASE/run.out" \
+    || fail "the card's run did not keep the pass of the case file that ran git in its own worktree alone: $(cat "$T/$CASE/run.out" "$FXWT.test" 2>&1 | sed 's/^/  | /')"
+}

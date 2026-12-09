@@ -774,7 +774,9 @@ These test files always run:
 - a file whose entry in `test.files` sets `"noCache": true` (the default is `false`);
 - a file that reads or looks for a path outside your checkout, outside `$TMPDIR` and outside the system folders
   (`/usr`, `/lib`, `/proc`, `/dev` and `/tmp`). Conveyor cannot see a change there, so it keeps no pass of that file.
-  The run's own log folder does not count: Conveyor empties it for each run.
+  The run's own log folder does not count: Conveyor empties it for each run. The Git folders of a card's own
+  worktree also do not count: its folder under the common Git folder's `worktrees/`, and the common Git folder
+  outside `worktrees/`. A read in the folder of another worktree still counts.
   A program that you start by its name looks for itself in each `PATH` folder. If a `PATH` folder is in your home
   folder, start the program by its full path;
 - each file of a run of failed cases alone.

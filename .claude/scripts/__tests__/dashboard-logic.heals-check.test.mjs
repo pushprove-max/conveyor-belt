@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Self-heals check's record as the Board reads and draws it (parts/heals-check.js recOf, fixedOf, stepOf, splitOf,
+// The Self-heals check's record as the Board reads and draws it (parts/heals-check.js recOf, fixedOf, docsOf, stepOf, splitOf,
 // readBy), called with plain data.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,7 +16,7 @@ const pageSrc = readFileSync(new URL('../../dashboard/parts/heals-page.js', impo
 vm.runInNewContext(pageSrc, { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; },
   use: (name, deps) => { if (name === 'heals-check') ({ num } = deps); return {}; } } } });
 parts['heals-page']();
-const { recOf, fixedOf, stepOf, splitOf, readBy } = parts['heals-check']({ num });
+const { recOf, fixedOf, docsOf, stepOf, splitOf, readBy } = parts['heals-check']({ num });
 
 // Bug it catches: a Board that serves its last good data.js from before the steps were named first and second reads
 // models.first and finds none, so it shows "2 fixed of 0", progress at zero, no open split, and credits the first
@@ -38,6 +38,15 @@ test('recOf: a project check with haiku and sonnet names draws the same counts, 
   assert.equal(readBy({ by: 'second' }, n), 'Haiku, then Sonnet');
   // A record with both names keeps the new one's counts.
   assert.equal(fixedOf(recOf({ check: { state: 'done', models: { haiku: { entries: 1 }, first: { entries: 3 } } } })), '0 fixed of 3');
+});
+
+// Bug it catches: a last check line that counts the two lists together but never says how many of the fixed entries
+// were on the Docs list, or one that names a Docs part ("0 of them docs") for a check that kept none.
+test('docsOf: the last check line names the Docs part from counts.docs, and none for a record without it', () => {
+  const rec = { state: 'done', counts: { fixedDropped: 3, fixedUnchanged: 2, open: 4, unsure: 0, docs: { fixedDropped: 1, fixedUnchanged: 1, open: 2, unsure: 0 } }, models: { first: { entries: 9 } } };
+  assert.equal(`${fixedOf(rec)}${docsOf(rec)}`, '5 fixed of 9, 2 of them docs');
+  assert.equal(docsOf({ ...rec, counts: { fixedDropped: 3 } }), '');
+  assert.equal(docsOf({ ...rec, counts: { ...rec.counts, docs: [1] } }), '');
 });
 
 // The Self-heals steps of the control record and the two runs' estimates, of parts/board-seats.js's seat-menus part

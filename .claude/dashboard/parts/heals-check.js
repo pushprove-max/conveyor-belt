@@ -10,8 +10,9 @@
 //   the check box under the tiles: a state chip, main's commit and the usd; three step cards while it is not done, its
 //     four result tiles and what each model read once done; not drawn with no check;
 //   the chip of an entry row (rowChips), the detail panel's Last check with Drop as fixed (`heals fixed`) and Keep
-//     (`heals check keep`) for an entry marked fixed-unchanged (detailEls), and the chip and line of an entry the
-//     check dropped (gone).
+//     (`heals check keep`) for an entry marked fixed-unchanged (detailEls; a Docs row of parts/heals-docs.js shows
+//     both too), and the chip and line of an entry the check dropped (gone).
+// A check reads the two lists: the ask counts the open entries of both, and the last check's line names the Docs part.
 (() => {
   // The usd of an entry with no done check to count from (#2741: the default models, Haiku and Sonnet, at list price):
   // for those models alone (healsAtDefault, parts/board-seats.js); with another one there is no estimate until a check is done.
@@ -71,6 +72,9 @@
   // What the page draws of check record rec (recOf's): the title line's count, a step card's done and of, the Still
   // open tile's split; and who read an entry's check c. n: the readers' short names (namesOf).
   const fixedOf = (rec) => { const c = obj(rec.counts); return `${(num(c.fixedDropped) || 0) + (num(c.fixedUnchanged) || 0)} fixed of ${read(rec) || 0}`; };
+  // The Docs part of fixedOf's count: ", N of them docs" from counts.docs (lib/healscheck.sh: the totals count the two
+  // lists, docs the docs list's part), "" for a record that keeps no docs part (a check from before it read the docs list).
+  const docsOf = (rec) => { const c = obj(rec.counts).docs; if (!c || typeof c !== 'object' || Array.isArray(c)) return ''; return `, ${(num(c.fixedDropped) || 0) + (num(c.fixedUnchanged) || 0)} of them docs`; };
   const stepOf = (rec, k) => { const s = obj((Array.isArray(rec.steps) ? rec.steps : []).find((y) => obj(y).name === k)); return { done: num(s.done) || 0, of: num(s.of) || 0 }; };
   // A record from before it kept each reader's open count: the entries of list es that this check (its id) marked open,
   // by their reader, when they are all still on the list (as many as counts.open), else no split.
@@ -124,17 +128,17 @@
   const readEl = () => h('p', 'sh-read sh-check-read');
   // At each draw of the title line: the button and the last done check's line.
   function draw(head) {
-    const x = listOf(), rec = recOf(x), n = entriesOf(x).length, r1 = modelOf(x, 'check.first'), r2 = modelOf(x, 'check.second');
+    const x = listOf(), rec = recOf(x), n = entriesOf(x).length + entriesOf(x && x.docs).length, r1 = modelOf(x, 'check.first'), r2 = modelOf(x, 'check.second');
     const now = { first: r1.model, second: r2.model, efforts: { first: r1.effort, second: r2.effort } };
     const ask = askOf(n, estimate(rec, n, atDefault(x, 'check'), now));
     const repo = x ? x.repo : null, stop = !!rec && rec.state === 'running', sig = JSON.stringify([repo, stop ? `stop|${rec.id}` : `start|${ask}`]);
     let b = head.querySelector('.sh-check-btn');
     if (b.dataset.sig !== sig) { const f = make(sig, stop, ask, repo, stop ? rec.id : null); b.replaceWith(f); b = f; }
     b.disabled = !x || S.busy;
-    S.ctx.setAttr(b, 'title', x ? 'Checks each open entry against main. Drops the fixed entries whose file changed, and marks the others for you' : audit.ONE);
+    S.ctx.setAttr(b, 'title', x ? 'Checks each open entry of the Self-heals and Docs lists against main. Drops the fixed entries whose file changed, and marks the others for you' : audit.ONE);
     const line = head.querySelector('.sh-check-read'), done = rec && rec.state === 'done';
     line.hidden = !done;
-    if (done) S.ctx.setText(line, `last check ${day(rec.ended, true)}, ${fixedOf(rec)}`);
+    if (done) S.ctx.setText(line, `last check ${day(rec.ended, true)}, ${fixedOf(rec)}${docsOf(rec)}`);
   }
 
   // ---- the check box ----
@@ -215,7 +219,7 @@
     box.append(h('p', 'sh-label', 'Last check'), dl);
     if (c.verdict === 'fixed-unchanged') {
       const acts = h('div', 'sh-acts'), drop = h('button', 'btn btn-primary', 'Drop as fixed'), keep = h('button', 'btn btn-quiet', 'Keep (clear the mark)');
-      const now = () => S.m.es.find((x) => x.key === r.key && marked(x.e));
+      const now = () => S.m.es.concat(S.m.docs).find((x) => x.key === r.key && marked(x.e));  // a Docs row's too (parts/heals-docs.js)
       drop.type = 'button'; drop.dataset.act = 'heals-fixed'; drop.disabled = S.busy;
       keep.type = 'button'; keep.dataset.act = 'heals-keep'; keep.disabled = S.busy;
       ctx.twice(drop, 'final', 'Click again to drop it as fixed', () => { const x = now(); if (x) send([x], 'fixed'); });
@@ -238,6 +242,6 @@
   window.DASH_APP.part('heals-check', (shared) => {
     ({ S, h, said, plural, patch, send, audit, num, seats } = shared);
     // post, day, STATE, short, modelOf, atDefault, seats: Fix comments' too (parts/heals-fix.js)
-    return { seats, atDefault, namesOf, checkNamesOf, button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone, post, day, STATE, short, modelOf, recOf, fixedOf, stepOf, splitOf, readBy, estimate, effortOf, ESTIMATE };
+    return { seats, atDefault, namesOf, checkNamesOf, button, readEl, draw, boxEl, drawBox, marked, rowChips, detailEls, gone, post, day, STATE, short, modelOf, recOf, fixedOf, docsOf, stepOf, splitOf, readBy, estimate, effortOf, ESTIMATE };
   });
 })();

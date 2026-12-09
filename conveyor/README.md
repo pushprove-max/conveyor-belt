@@ -188,6 +188,8 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   ([Pick settings](../docs/configuration.md#pick-settings)).
 - `healsdays`: the days an entry of the self-heals list can go unfixed and unseen before it leaves the list, a whole
   number from 1 to 3650 (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](../docs/configuration.md#self-heals-expiry)).
+- `batchsize`: the rule Batch card size, the most entries one batch card of the self-heals list holds, a whole number
+  from 1 to 20, 10 at first (`conveyor.sh control rules batchsize=<1-20>`). A card filed before a change keeps its entries.
 - `healbatch`: the rule Auto-file self-heals batches, off by default. On, the loop files a Self-heals batch card of up
   to `rules.batchsize` (10 at first) self-heals entries for each area of the self-heals list with no open Self-heals batch card
   (`conveyor.sh control rules healbatch=on|off`).
@@ -204,7 +206,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   Claude Code session gets the smaller of the dollars left under the two limits as its `--max-budget-usd`. With less
   than $1 left under either limit, the session does not start and the card is blocked.
 
-Every rule is on by default, except `push` and `visible`, which are off, `pick`, which is `off`, `healsdays`, which is a number of days, 30 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
+Every rule is on by default, except `push` and `visible`, which are off, `pick`, which is `off`, `healsdays`, which is a number of days, 30 at first, `batchsize`, which is a number of entries, 10 at first, `followupdepth`, which is a depth, 3 at first, `blockrun`, which is a number of cards, 3 at first, `mutwhen`, which is `off`, `mutmin`, which is a score, 70 at first, and `cardusd` and `issueusd`, which are numbers of dollars, 10 and 25 at first. An issue a rule excludes is left out of the pick and listed as skipped, with the rule
 that skips it. A record saved before a rule existed reads that rule at its default.
 
 `conveyor.sh control order <issue>...` sets the whole order list (`order` in the record), in the order given: it

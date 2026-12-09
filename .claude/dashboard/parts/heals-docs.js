@@ -8,12 +8,14 @@
 // read at each draw, so a reload and the Back button keep it. The tab's count in the top bar does not change.
 // Part 4: each Docs row has a check box and each area head one that checks or clears all rows of its area; with a row
 // checked, a selection bar (sh-bar, as the Self-heals list's) files a docs sweep card of the checked entries only.
+// Check which are fixed reads the docs list too: a row shows its check chip, and a row marked fixed-unchanged its Last
+// check with Drop as fixed and Keep (parts/heals-check.js), as a Self-heals row does.
 (() => {
   'use strict';
   const TABS = [['list', 'Self-heals list'], ['docs', 'Docs']];
   // The Docs entries checked, by key: a set of their own, as the page keeps S.checked to the Self-heals list's entries.
   const picks = new Set();
-  let S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ;
+  let S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk;
   const picked = (ctx) => (ctx.param('list') === 'docs' ? 'docs' : 'list');
   const bar = (ctx, labels) => window.DASH_APP.use('health-tuning').bar(ctx, 'Self-heals', labels, picked(ctx), (id) => {
     ctx.params({ list: id === 'docs' ? 'docs' : null });
@@ -98,20 +100,24 @@
         const li = h('li', 'sh-row sh-doc');
         li.append(pickEl((on) => (on ? picks.add(r.key) : picks.delete(r.key))), h('div'));
         return li;
-      }, (li, r) => {
-        const box = li.firstChild.firstChild, main = h('div', 'sh-row-main'), t = h('p', 'sh-open');
-        if (box.checked !== picks.has(r.key)) box.checked = picks.has(r.key);
-        ctx.setAttr(box, 'aria-label', `Select: ${r.title}`);
-        t.append(pTag(r.level), said(h('span', 'sh-row-title'), r.title, r.e));
-        const meta = h('p', 'sh-row-meta');
-        meta.append(h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(r.e)}`));
-        main.append(t, meta, ...notesOf(r.e));
-        swap(li.lastChild, main);
-      });
+      }, fillRow);
     });
   }
+  // A Docs row's text, its check box's state and its check, put in anew only where it changed.
+  function fillRow(li, r) {
+    const box = li.firstChild.firstChild, main = h('div', 'sh-row-main'), t = h('p', 'sh-open');
+    if (box.checked !== picks.has(r.key)) box.checked = picks.has(r.key);
+    S.ctx.setAttr(box, 'aria-label', `Select: ${r.title}`);
+    t.append(pTag(r.level), said(h('span', 'sh-row-title'), r.title, r.e));
+    const meta = h('p', 'sh-row-meta');
+    meta.append(...chk.rowChips(r.e), h('code', 'sh-at', r.place || `file ${NOT_READ}`), h('span', 'sh-from', `from ${fromOf(r.e)}`));
+    // A row marked fixed-unchanged shows its Last check with Drop as fixed and Keep, as a Self-heals row's detail
+    // panel does (parts/heals-check.js); written in place (patch), so a refresh keeps an armed Drop as fixed.
+    main.append(t, meta, ...notesOf(r.e), ...(chk.marked(r.e) ? chk.detailEls(r) : []));
+    if (li.lastChild.className === 'sh-row-main') patch(li.lastChild, Array.from(main.childNodes)); else swap(li.lastChild, main);
+  }
   window.DASH_APP.part('heals-docs', (shared) => {
-    ({ S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ } = shared);
+    ({ S, h, patch, swap, said, pTag, notesOf, fromOf, areasOf, areaOf, areaHead, areaRows, openSheet, NOT_READ, chk } = shared);
     return { tabsEl, draw };
   });
 })();

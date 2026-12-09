@@ -20,7 +20,7 @@ brec() { jq -cn --arg c "$1" --argjson n "$2" --arg s "$3" '{card: $c, issue: $n
   result: "ok", sha: (if $s == "landed" then "abc1234" else "" end), reason: "", repo: "main"}'; }
 
 # Self-heals entry hc97116a2123b. Bug it catches: a batch card with no GitHub issue picked before the engine wrote
-# entry on its picked line was never found (healsbatchcard()): its entries stayed on the list after it landed. The
+# entry on its picked line was never found (healsbatchcards()): its entries stayed on the list after it landed. The
 # Tests page record still links the entry to its card (TACARDS: id, card), and the turn finds it there.
 t_healsbatchnoentry() {
   local c=c20261101T000000-main-0
@@ -50,4 +50,38 @@ t_healsfixedseen() {
   [ "$rc" = 2 ] && [ "$(jq -r .id "$ST/selfheals.jsonl")" = h-1 ] || fail "heals fixed h-1 dropped the entry again on the mark made before the review listed it again (exit $rc): $out"
   out=$(loop heals check keep h-1 2>&1); rc=$?
   [ "$rc" = 2 ] || fail "heals check keep h-1 kept the entry on the mark made before the review listed it again (exit $rc): $out"
+}
+
+# Bug it catches (#3164): healsbatchgone() read the card records and the ended list again for each batch card the
+# list holds (a healsbatchcard() call for each, and cardall() for a Tests page entry), so with hundreds of batch cards the
+# turn's healsexpire step took minutes on a loaded machine. 200 batch cards: 100 with an issue (20 of them archived to
+# the ended list) and 100 with a Tests page entry, the even ones landed and the odd ones open or blocked. The step reads
+# the card records and the ended list once for all of them, and the entries of each landed card leave as fixed by it.
+t_healsbatchgonereads() {
+  local all=$T/$CASE/all.jsonl want
+  setup '[]'
+  mkdir -p "$ST/testactions" "$ST/archive"
+  echo '{"cards": []}' > "$ST/testactions/cards.json"
+  jq -cn 'range(1; 201) as $i | "c20261101T000000-main-\($i)" as $c | (if $i <= 20 then "ended" else "cards" end) as $f
+    | (if $i <= 100 then {n: (200000 + $i), b: (200000 + $i)} else {n: 0, b: "e\($i)", entry: "e\($i)"} end) as $k
+    | {card: $c, issue: $k.n, time: "2026-11-30T12:00:00Z", result: "ok", reason: "", repo: "main"} as $r
+    | {f: $f, l: ($r + {step: "picked"} + ($k | del(.n, .b)))},
+      (if $i % 2 == 0 then {f: $f, l: ($r + {step: "landed", sha: "abc1234"})}
+       elif $i > 100 then {f: $f, l: ($r + {step: "blocked", result: "fail", reason: "r"})} else empty end),
+      {f: "list", l: {id: "h-\($i)", card: "c1-7", issue: 7, repo: "r", area: "area:engine", finding: "F \($i)", why: "w",
+        effect: "self-heals", from: "review", time: "2026-11-30T00:00:00Z", batched: $k.b}}' > "$all"
+  jq -c 'select(.f == "cards") | .l' "$all" >> "$ST/cards.jsonl"
+  jq -c 'select(.f == "ended") | .l' "$all" > "$ST/archive/ended.jsonl"
+  jq -c 'select(.f == "list") | .l' "$all" > "$ST/selfheals.jsonl"
+  want=$(jq -cn '[range(2; 201; 2) | ["h-\(.)", "fixed", "c20261101T000000-main-\(.)"]] | sort')
+  fx_in 'eval "real_$(declare -f stdb)"; eval "real_$(declare -f endedrecs)"
+    stdb() { [ "${1:-}" != ask ] || echo "stdb $*" >> "$STUB/reads"; real_stdb "$@"; }
+    endedrecs() { echo endedrecs >> "$STUB/reads"; real_endedrecs; }
+    healsbatchgone "$SELFHEALS"'
+  [ "$RC" = 0 ] && [ "$(wc -l < "$STUB/reads")" -le 2 ] \
+    || fail "healsbatchgone of 200 batch cards read the card records or the ended list more than once each (rc $RC, $(wc -l < "$STUB/reads" 2>&1) reads): $(head -n 5 "$STUB/reads" "$T/$CASE/run.out" 2>&1)"
+  [ "$(jq -cs 'map([.id, .dropped.why, .dropped.filed]) | sort' "$ST/healsdropped.jsonl" 2>&1)" = "$want" ] \
+    && [ "$(jq -cs 'map(.id | ltrimstr("h-") | tonumber % 2) | unique' "$ST/selfheals.jsonl")" = '[1]' ] \
+    && [ "$(jq -s length "$ST/selfheals.jsonl")" = 100 ] \
+    || fail "the entries of the 100 landed batch cards did not all leave as fixed by them, or an open one left: $(jq -c . "$ST/healsdropped.jsonl" 2>&1 | head -n 3)"
 }

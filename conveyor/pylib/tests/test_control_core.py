@@ -266,12 +266,12 @@ class Actions(Base):
         """Bug caught: a rule set otherwise than control() sets it (an area rule in never, a number, a dollar limit
         off as 0, the Serena roles sorted, pick= clearing pickBack), a rule it does not take changed the record, or
         a pair of test rules that cannot hold together was saved."""
-        r = self.rec("rules", "area:old=on", "area:new=off", "healsdays=7", "cardusd=off", "pushbatchwhen=02:30",
+        r = self.rec("rules", "area:old=on", "area:new=off", "healsdays=7", "batchsize=5", "cardusd=off", "pushbatchwhen=02:30",
                      "serena=review,build,review", "P2=on", "pick=shadow", keys=["prefix=area:"])
-        self.assertEqual([r["rules"][k] for k in ("never", "healsdays", "cardusd", "pushbatchwhen", "serena", "P2", "pick")],
-                         [["area:new"], 7, 0, "02:30", ["build", "review"], True, "shadow"])
+        self.assertEqual([r["rules"][k] for k in ("never", "healsdays", "batchsize", "cardusd", "pushbatchwhen", "serena", "P2", "pick")],
+                         [["area:new"], 7, 5, 0, "02:30", ["build", "review"], True, "shadow"])
         self.assertIsNone(r["pickBack"])
-        for args in (("P4=off",), ("healsdays=3651",), ("serena=all",), ("area:x y=on",)):
+        for args in (("P4=off",), ("healsdays=3651",), ("batchsize=21",), ("serena=all",), ("area:x y=on",)):
             with self.subTest(args=args):
                 self.assertEqual(self.act("rules", *args, keys=["prefix=area:"])[0], 2)
         self.assertEqual(self.act("rules", "P1=on")[0], 2, "rules with no prefix= key")

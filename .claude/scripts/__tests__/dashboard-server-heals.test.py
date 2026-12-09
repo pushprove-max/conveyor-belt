@@ -52,6 +52,18 @@ class HealsHarmAgain(unittest.TestCase):
                 body = act('heals', *args)
                 self.assertEqual((self.ctl(body), calls()), (400, ''), f'heals_harm_again_refused: POST /control {body} answered {self.out!r}')
 
+    def test_docs_row_check_actions_reach_their_command(self):
+        # Bug it catches: a Docs row's "Drop as fixed" and "Keep" (heals fixed|keep <docs id>) refused as no Self-heals
+        # id, so a fixed-unchanged Docs row could never leave the list or lose its mark; Drop now stays Self-heals only.
+        docs = 'd0123456789ab'
+        for args, code, want in ((('fixed', docs, ID), 200, ['heals', 'fixed', docs, ID]),
+                                 (('keep', docs), 200, ['heals', 'check', 'keep', docs]), (('drop', docs), 400, '')):
+            with self.subTest(args=args):
+                fresh_control()
+                body = act('heals', *args)
+                self.assertEqual((self.ctl(body), self.ran() if code == 200 else calls()), (code, want),
+                                 f'heals_docs_check_actions: POST /control {body} answered {self.out!r}')
+
     def test_step_model_runs_control_heals(self):
         # Bug it catches: a Self-heals row of the Rules tab (heals <step> <model> [<effort>] | default) runs
         # `conveyor.sh heals batch ...` or is refused, so the step's model never changes; other shapes run nothing.

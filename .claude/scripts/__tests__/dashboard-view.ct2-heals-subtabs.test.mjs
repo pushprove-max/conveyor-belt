@@ -60,3 +60,30 @@ test('Sub-tabs: list=docs in the address opens the page on Docs', () => {
   assert.equal(shown($(w, '.sh-docs-area')), true);
   assert.deepEqual(listShown(w), []);
 });
+
+// Bug it catches: a Docs row that a check marked shows no check chip, or a fixed-unchanged one has no Last check and no
+// Drop as fixed and Keep, so the owner cannot act on the Docs entries the check found fixed (issue 3158).
+test('Docs rows: the check chip of each checked entry, and Last check with Drop as fixed and Keep on a fixed-unchanged one', async () => {
+  const w = v2({ query: '?tab=selfheals&list=docs' }), d = full();
+  const check = (verdict) => ({ run: 'r1', time: AT, sha: 'abcdef1234', verdict, why: 'The page now names the flag.', by: 'second', ...(verdict === 'fixed-unchanged' ? { file: 'docs/d1.md' } : {}) });
+  d.panels.declined.data.heals = [{ repo: 'sample', repoUrl: 'https://github.com/example/sample', sorted: null, days: 30, areas: [], dropped: [], entries: [],
+    docs: { areas: [], entries: [{ ...ENTRY('d1', 'area:docs'), check: check('fixed-unchanged') }, { ...ENTRY('d2', 'area:docs'), check: check('open') }, ENTRY('d3', 'area:docs')] } }];
+  deliver(w, d);
+  const row = (id) => Array.from(w.document.querySelectorAll('.sh-doc')).find((li) => li.textContent.includes(`src/${id}.js`));
+  const chip = (id) => (row(id).querySelector('.sh-row-meta > .chip') || {}).textContent || null;
+  assert.equal(chip('d1'), 'Check: fixed, file unchanged');
+  assert.match(chip('d2'), /^Check: open · /);
+  assert.equal(chip('d3'), null, 'an entry with no check has no chip');
+  assert.equal(row('d2').querySelector('.sh-last-check'), null, 'only a fixed-unchanged row shows its Last check');
+  const last = row('d1').querySelector('.sh-last-check');
+  assert.match(last.textContent, /Fixed, file unchanged/);
+  assert.match(last.textContent, /The page now names the flag\./);
+  w.posts.splice(0);
+  last.querySelector('[data-act="heals-keep"]').click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => [p.body.action, p.body.args, p.body.repo]), [['heals', ['keep', 'd1'], 'sample']]);
+  const drop = row('d1').querySelector('[data-act="heals-fixed"]');
+  drop.click(); drop.click();
+  await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => [p.body.action, p.body.args, p.body.repo]), [['heals', ['fixed', 'd1'], 'sample']]);
+});
