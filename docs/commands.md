@@ -364,7 +364,8 @@ Cards:
   blocked card's issue and keeps its work. A main-red fix
   card has no issue. It shows as "Main is red (<commit>)". A card from the Tests page with the Rules tab's Tests page
   actions On (Skip GitHub issues for) has no issue too. It shows as "Tests page: <file>". For these cards, use
-  `retry <card id>` and `shut <card id>`. `retry 0` lists the blocked ones by card id. `control release <card id>`
+  `retry <card id>` and `shut <card id>`. When you shut a main-red fix card, main stays red: the cards that wait for
+  main go on waiting until main changes. `retry 0` lists the blocked ones by card id. `control release <card id>`
   releases such a card that started held.
 - `land-branch <branch> [--lint-policy yes]` lands a branch's tip as one card, reviewed and tested as any card. A branch named as a card
   id (`c<time>-<project>-<issue>`) lands as that issue. A branch named as the card id of a split part

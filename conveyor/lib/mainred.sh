@@ -29,7 +29,7 @@
 #   select it, the pack sets no test.fileCommand and its test command cannot be given one file (#1275), or its file
 #   is one the card's own change adds, which main does not have: issue 323): the card's to fix, as before. A file the change edits runs on main in main's version: failing there too, it is main's. A
 #   document (#367) is no test file and does not run on main: its failure is the card's, with why "no test file: a
-#   selection error"; a file its runner found no tests in (#3095, notests()), with why "the runner found no tests in it: a selection error". One that passed on main, in a file the card does not change and reads none it changes, is a flaky sighting (flakycard(), cardread()).
+#   selection error"; a file its runner found no tests in (#3095, notests()), with why "the runner found no tests in it: a selection error". One that passed on main, in a file the card does not change and reads none it changes, is a flaky sighting (flakycard(), cardread()), but not one the step's time limit alone stopped in the card's run (testfails() stopped, not NOTPASSED: #1927).
 # - flaky: it failed on the first run and passed on the run again (PASSEDAGAIN; flakyrun() records it).
 # Prints the test line's part: {verdicts: [{case, verdict, why (a selection error's alone)}]} and, when the cases ran on main, mainRun: {sha, sec (the
 # seconds the card's own run on main took, its wait for a slot included: 0 when it read every result from another
@@ -123,7 +123,7 @@ verdicts() { # <card> <worktree> <testfails() of the card's last run, or null>
 }
 # The run on main of <units> ([{file, case}]: verdicts(), mainwait()), once for each commit of main and file however
 # many cards ask (issue 1313). $MAINPROBE keeps the results at one commit of main and state of its dependency folders,
-# {sha, deps, hits, files: {<file>: {ctl, res, ok}}} (deps: depkey() and the engine's commit, RAN, so a run after the
+# {sha, deps, hits, files: {<file>: {ctl, res, ok}}} (deps: probekey(), so a run after the
 # folders change, as when an install repairs them, never reads a result of the run before it: R98; nor does an engine
 # whose testfails() reads a run another way, as issue 1639's no longer names a file's own failure line as its case;
 # res: the file's entry in testfails() of the run that ran it, {file, cases: []} when it failed there naming no case; null when it has none, as the file passed there; ok: the cases of the file it named passed, null for the file itself, none of a file it reported ok without running it: flaky.sh okempty()),
@@ -159,7 +159,7 @@ mainprobe() { # <name> <units, json> <units no control is taken from, json> <oth
     { exec {l}>>"$MAINPROBE.locks/$k"; } 2>/dev/null || continue
     if flock "$l"; then lk+=("$l"); else exec {l}>&-; fi
   done < <(jq -r '[.[].file] | unique[]' <<<"$ur" | while IFS= read -r k; do printf '%s' "$k" | cksum; done | cut -d' ' -f1 | sort -un)
-  dk=$(depkey; printf 'engine %s\n' "$RAN"); ua=$ur
+  dk=$(probekey); ua=$ur
   o=$(jq -ce --arg s "$sha" --arg d "$dk" 'objects | select(.sha == $s and .deps == $d)' "$MAINPROBE" 2>/dev/null) \
     && hits=$(jq -c '.hits' <<<"$o") && ctl=$(jq -cn --slurpfile h <(printf '%s' "$hits") --slurpfile u <(printf '%s' "$3") --slurpfile c <(printf '%s' "$p") "$pick") \
     && got=$(jq -c --slurpfile u <(printf '%s' "$ur") --slurpfile c <(printf '%s' "$ctl") '.files as $fs | [$u[0][].file | select($fs[.] and ($c[0] - $fs[.].ctl == []))] | unique | map({key: ., value: $fs[.].res}) | from_entries' <<<"$o") \
@@ -204,7 +204,7 @@ mainprobe() { # <name> <units, json> <units no control is taken from, json> <oth
   [ -z "$rc" ] || m=$(jq -cn --arg sha "$sha" --argjson s "$s" --argjson rc "$rc" '{sha: $sha, sec: $s, exit: $rc}')
 }
 # Keeps in $MAINPROBE, under a lock of its own, the results of mainprobe()'s run of <units> (its sha, dk, hits, ctl,
-# mf, mp): those of a file cachehits() names, that ran out of time (testfails() timeout and stopped), that still waited for temp space then (waiting) or that did not start
+# mf, mp): those of a file cachehits() names, that ran out of time (testfails() stopped, which holds timeout's file too), that still waited for temp space then (waiting) or that did not start
 # for want of room in the temp space (testfails() host: kept, it was a pass for the next probe, #1662) are not kept. Results at main's kept commit and
 # dependency state are added to the kept ones; those of another commit or state replace them only while it is main's commit.
 mainkeep() { # <name> <units, json>
@@ -213,7 +213,7 @@ mainkeep() { # <name> <units, json>
   jq -cn --slurpfile o <(jq -ce objects "$MAINPROBE" 2>/dev/null) --arg s "$sha" --arg d "${dk-}" --arg now "$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)" \
     --slurpfile u <(printf '%s' "$2") --slurpfile h <(printf '%s' "$hits") --slurpfile c <(printf '%s' "$ctl") --slurpfile m <(printf '%s' "$mf") --slurpfile p <(printf '%s' "${mp:-[]}") \
     '($o[0] // {}) as $o | $h[0] as $h | $m[0] as $m
-      | ([$u[0][].file] | unique - $h - ($m.stopped // []) - ($m.waiting // []) - [$m.timeout.file // empty] - ($m.host // []) | map({key: ., value: {ctl: $c[0], res: (. as $f | first($m.files[]? | select(.file == $f)) // null), ok: [. as $f | $p[0][] | select(.file == $f) | .case]}}) | from_entries) as $new
+      | ([$u[0][].file] | unique - $h - ($m.stopped // []) - ($m.waiting // []) - ($m.host // []) | map({key: ., value: {ctl: $c[0], res: (. as $f | first($m.files[]? | select(.file == $f)) // null), ok: [. as $f | $p[0][] | select(.file == $f) | .case]}}) | from_entries) as $new
       | if $o.sha == $s and $o.deps == $d then $o | .files += $new elif $s == $now then {sha: $s, deps: $d, hits: $h, files: $new} else empty end' > "$MAINPROBE.new" \
     && { [ ! -s "$MAINPROBE.new" ] || mv -f "$MAINPROBE.new" "$MAINPROBE"; } || echo "conveyor: card $1: its run on main could not be kept for the other cards" >&2
   rm -f "$MAINPROBE.new"; exec {k}>&-
@@ -264,6 +264,11 @@ depkey() {
     find -H "$MAIN/$p" -printf '%C@\n' 2>/dev/null | sort -n | tail -n 1
   done < <(jq -j '.[]? | strings | "\(.)\u0000"' <<<"$ps" 2>/dev/null)
 }
+# The key of mainprobe()'s kept results: depkey() and the format of those results. Raise the format's number in a change
+# to how testfails() reads a run or to what mainkeep() keeps: a kept result of the old format is then never read. Not
+# the engine's commit (RAN): samecode() (lib/install.sh) moves it on a commit that changes no engine code, and a
+# documentation-only update would run main's tests again for nothing.
+probekey() { depkey; printf 'format 2\n'; }
 # The machine hold (issue 221): a case that failed on main as on the card, though its inputs did not change since it
 # last passed (testcache.sh cachehits()), or while every control (verdicts()) that ran beside it on the same slot failed
 # and no change to main explains it (mainchanged(), issue 1613), is the machine's (verdicts(): machine), not main's. $MACHINEHOLD keeps
@@ -402,14 +407,14 @@ repairproof() { # <card> <worktree>
 }
 # One run of <command> in <worktree> in a clean harness (repairproof()): a session of its own (p_setsid), no file
 # descriptor above 2 of the loop's (closefds), and a minimal environment: the loop's PATH, HOME, USER, LOGNAME, LANG,
-# LC_ALL, TMPDIR and XDG_CONFIG_HOME, the card's mark (CONVEYOR_CARDRUN: leftin(), lib/run.sh), core.fsmonitor=false (nofsmonitor()), and the variables a run is given (README.md), with the load factor
+# LC_ALL, TMPDIR and XDG_CONFIG_HOME, the card's mark (CONVEYOR_CARDRUN: leftin(), lib/run.sh), core.fsmonitor=false (nofsmonitor()), the run's git config (testgit()), and the variables a run is given (README.md), with the load factor
 # (CONVEYOR_LOAD_FACTOR: loadfactor(), lib/loadfactor.sh) as testonce() gives it. CONVEYOR_TEST_SLOTS names the
 # worktree's own conveyor/lib/slots.sh when it has one (the engine's own repository: the harness the change may
 # repair), else the running engine's. It holds no test slot of the loop's: the runners take their own. Output in
 # <worktree>.test, progress logs in <worktree>.testlog; exit as the command's, under the test timeout times the load
 # factor (LOADSCALE, lib/testrun.sh), as testclock() scales a card's run: each file's own limit is scaled (filecmd()).
 cleanrun() { # <worktree> <command> [<list>]
-  local lib=$HERE/lib e=() v pid rs='' l='' lf lim
+  local lib=$HERE/lib e=() g=() v pid rs='' l='' lf lim
   [ ! -f "$1/conveyor/lib/slots.sh" ] || lib=$1/conveyor/lib
   for v in PATH HOME USER LOGNAME LANG LC_ALL TMPDIR XDG_CONFIG_HOME CONVEYOR_CARDRUN; do [ -z "${!v+x}" ] || e+=("$v=${!v}"); done; GIT_CONFIG_COUNT='' nofsmonitor e # env -i drops the engine's core.fsmonitor=false (lib/nofsmonitor.sh)
   rm -rf "$1.testlog" "$1.report" "$1.testfiles"; mkdir "$1.testlog" 2>"$1.test" || return 1
@@ -421,10 +426,12 @@ cleanrun() { # <worktree> <command> [<list>]
   rs=$(printf '%s\n' "${RUNOFF:-}" "$rs" | grep . | sort -u)
   lf=$(loadfactor); lim=$(awk -v n="$TEST_TIMEOUT" -v f="$lf" "$LOADSCALE") || lim=$TEST_TIMEOUT
   printf '%s\n' "$lim" > "$1.limit" || return 1 # for the line that says the run timed out (testfails()), as testonce() keeps it
-  (cd "$1" && closefds && p_setsid env -i "${e[@]}" CONVEYOR_LOAD_FACTOR="$lf" CONVEYOR_TEST_SLOTS="$lib/slots.sh" CONVEYOR_TEST_LOG="$1.testlog" CONVEYOR_TEST_RERUN="${3:-}" \
+  # The run's git config, as testonce() gives it (testgit(), lib/testgit.sh; none with CONVEYOR_TEST_GIT_FSYNC=1): env -i drops GIT_CONFIG_GLOBAL.
+  (cd "$1" && closefds && { [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || { testgit "$1.gitconfig" && g=("GIT_CONFIG_GLOBAL=$1.gitconfig"); }; } \
+    && p_setsid env -i "${e[@]}" "${g[@]}" CONVEYOR_LOAD_FACTOR="$lf" CONVEYOR_TEST_SLOTS="$lib/slots.sh" CONVEYOR_TEST_LOG="$1.testlog" CONVEYOR_TEST_RERUN="${3:-}" \
     CONVEYOR_TEST_FILELIST="$l" CONVEYOR_TEST_CASES="${TEST_CASES:-}" timeout --kill-after=30 "$lim" bash -c "$2") > "$1.test" 2>&1 < /dev/null &
   pid=$!
-  watch $pid "$1.test" "$1.live" test; v=$?; runnernote "$rs" >> "$1.test"; return $v
+  watch $pid "$1.test" "$1.live" test; v=$?; runnernote "$rs" >> "$1.test"; rm -f "$1.gitconfig"; return $v
 }
 # One run of bugproof.sh redproof(): the cases <cases json> ([{name, file, files, case}], case "" for a file that failed naming no
 # case; files, the files that define it, mainred()) alone in <worktree>, each a `fail` line of the run's list
@@ -454,7 +461,7 @@ redrun() { # <worktree> <cases json>
   local own=false; ! testlogs "$1" | grep -qvxF "$1.testlog/files" || own=true # a log of the runner's own, beside filecmd()'s
   jq -c --slurpfile t <(printf '%s' "$t") --argjson rc "$rc" --argjson own "$own" --argjson ran "$ran" '$t[0] as $t | def of($x): . == $x.file or ($x.case != "" and IN($x.files[]?; .));
     map(. as $c | . + {verdict: (if $t == null then (if $rc == 0 then "pass" elif $ran then "fail" else "none" end)
-    elif any($t.files[]?; (.file | of($c)) and ($c.case == "" or ($own | not) or any(.cases[]?; .name == $c.case))) or $t.timeout.file? == $c.file or IN(($t.stopped? // [])[]; $c.file) then "fail"
+    elif any($t.files[]?; (.file | of($c)) and ($c.case == "" or ($own | not) or any(.cases[]?; .name == $c.case))) or IN(($t.stopped? // [])[]; $c.file) then "fail"
     elif (($c.case == "" or ($own | not)) and any($t.passed[]?; . == $c.file)) or any(($t.okcases // []) + ($t.passcases // []) | .[]; (.file | of($c)) and any(.cases[]?; . == $c.case)) then "pass"
     else "none" end)})' <<<"$2"
 }
@@ -650,7 +657,8 @@ redopen() { # <card id, or "">
 }
 # Under the lock (pick()), ahead of the queue: the fix card of the oldest red main commit whose card is not picked yet
 # or was given back by `retry` (mainred()); with REDONLY set (a commit: run.sh redfix(), issue 1688), that commit's
-# card or none. Its picked line is titled "Main is red: <cases>" and names main's commit
+# card or none. Its picked line is titled as REDTITLE gives it ("Main is red: <cases>", or a push block's
+# "Push blocked: <check> fails on main") and names main's commit
 # (mainRed), and, when it takes the slot beyond the project's cap (BEYOND, run(): redfix()), says why (beyond); the
 # record names the card; with the lanes (LANEOF, pick()), the line names its kind, red, and lane. Prints "<card> 0 false", `wait` when the machine holds it back, nothing when
 # no commit waits for a card; asked to look only (REDPROBE, lanequeue(), lib/cardlanes.sh), red when it would pick one, picking none.
@@ -708,29 +716,46 @@ redlisted() { # <case>...
   return 1
 }
 # Whether main is red as a card starts its tests: the main-red record holds an entry for main's commit now whose fix card is not landed
-# or closed (redopen()). Prints main's commit, then each case of that entry, one a line; fails when main is not red. With a worktree as
+# or closed (redopen()), or was shut (redshut()): no fix of it landed. Prints main's commit, then each case of that entry, one a line; fails when main is not red. With a worktree as
 # the second argument, it asks about the commit that worktree is on (its base, which main may have moved past): the record holds an
-# entry for it, its fix card landed or not, as a test run on it fails there still. Four kinds of card never wait on main. A main-red fix
+# entry for it, its fix card landed or not, as a test run on it fails there still. Two kinds of card never wait on main. A main-red fix
 # card (an entry of the record names it, of any commit) tests its own fix, and another fix card's wait on it could hold both for good
-# (the card cap bars a fix card from the slot beyond it, run.sh redfix()). Nor does a Tests page card ($TACARDS; one that cannot be read
-# names none) about a file a case of the entry fails in (`<file>: <name>`, or a file): the fix a Foreman files for main, started beyond
-# the cap for the cards that wait (pick.sh redtests()), would wait for its own repair. Other cards of issue 0 (a branch's, another Tests
-# page card's) wait as any card. A run limited by --only (ONLY) starts no fix card (pick.sh, run.sh redfix()), so no card of it waits for
-# one. Nor does a card that a loop with no limit on its picks does not run (LOOPFIX, set by run.sh cardrun()): `land-branch` runs no
-# loop and may land the very repair, and a run of a number of cards may have spent its picks (run.sh turnpick()), so each would wait for good.
+# (the card cap bars a fix card from the slot beyond it, run.sh redfix()). Nor does a Tests page card filed to repair main (redfix.sh
+# redtacard(), of a case of any entry): the fix a Foreman files for main, started beyond the cap for the cards that wait (pick.sh
+# redtests()), would wait for its own repair. Other cards of issue 0 (a branch's, another Tests page card's) wait as any card. A card
+# that a loop with no limit on its picks does not run (LOOPFIX, set by run.sh cardrun()), or of a run limited by --only (ONLY), waits
+# only while the entry's fix card runs (redrunning()): such a run starts no fix card (pick.sh, run.sh redfix()), `land-branch` runs no loop
+# and may land the very repair, and a run of a number of cards may have spent its picks (run.sh turnpick()), so a wait on a fix card
+# that does not run could be for good; the wait ends as that card lands or is blocked.
 redhere() { # <the card's id> [<a worktree>]
-  local sha out now; [ -n "${LOOPFIX:-}" ] && [ -z "${ONLY:-}" ] && [ -s "$MAINRED" ] || return 1
+  local sha out now c; [ -s "$MAINRED" ] || return 1
   ! jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1 || return 1
   now=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || return 1
   sha=$now; [ -z "${2:-}" ] || sha=$(git -C "$2" rev-parse -q --verify HEAD 2>/dev/null) || return 1
   out=$(jq -r --arg s "$sha" '[.reds[]? | select(.sha == $s)] | first // empty | (.card // ""), (.cases[].case)' "$MAINRED" 2>/dev/null) || return 1
-  [ "$(wc -l <<<"$out")" -gt 1 ] && { [ "$sha" != "$now" ] || redopen "$(head -n 1 <<<"$out")"; } || return 1
-  ! tail -n +2 <<<"$out" | redtacard "$1" || return 1
+  [ "$(wc -l <<<"$out")" -gt 1 ] || return 1; c=$(head -n 1 <<<"$out")
+  if [ -n "${LOOPFIX:-}" ] && [ -z "${ONLY:-}" ]; then [ "$sha" != "$now" ] || redopen "$c" || redshut "$c" || return 1
+  else [ -n "$c" ] && redrunning "$c" || return 1; fi
+  ! jq -r '.reds[]?.cases[]?.case | strings' "$MAINRED" 2>/dev/null | redtacard "$1" || return 1
   printf '%s\n' "$sha"; tail -n +2 <<<"$out"
 }
+# Whether main-red fix card <card> was shut (shut(), lib/issues.sh: a closed line whose reason is SHUT, OWNSHUT or
+# ENGSHUT) and never landed: no fix of its entry landed, so main is still red at that commit. A card closed as already
+# done (bugproof.sh redclosed(): its cases passed on main) is not shut. Fails when its records cannot be read.
+redshut() { # <card id>
+  cardall "$1" 2>/dev/null | jq -se --arg s "$SHUT" --arg o "$OWNSHUT" --arg e "$ENGSHUT" \
+    'any(.step == "closed" and (.reason | IN($s, $o, $e))) and (any(.step == "landed") | not)' >/dev/null
+}
+# Whether card <card id> runs now: it has no landed, closed or blocked line, and the process its last worktree line names
+# is alive (CARDPROCJQ, lib/run.sh, as revive() reads it). Fails when its records cannot be read.
+redrunning() { # <card id>
+  local p t
+  IFS=$'\t' read -r p t < <(cardall "$1" 2>/dev/null | jq -rs "$CARDPROCJQ"'[opencards | procline | [.pid, .started] | @tsv] | first // empty' 2>/dev/null) && p_alive "$p" "$t"
+}
 # A card waits here, in its test step, for main to change as long as main is red at its commit (redhere()): it ends when
-# main is at a commit the record holds no open entry for, the very state in which a card that reaches its test step starts
-# its tests. No run on main: the entry is its word. Its live record says so and is brought up to date as it waits;
+# redhere() no longer holds it (main at a commit whose entry's fix card landed or closed and was not shut, or none; for
+# a card with no LOOPFIX or of --only, that fix card no longer running), the very state in which a card that reaches its
+# test step starts its tests. No run on main: the entry is its word. Its live record says so and is brought up to date as it waits;
 # <worktree>.idle stands meanwhile, as in mainwait().
 redholdwait() { # <worktree> <the card's id>
   local at out; at=$(date -u +%FT%TZ)

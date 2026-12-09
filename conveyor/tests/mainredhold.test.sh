@@ -3,8 +3,9 @@
 # timeout: 300
 # Engine cases: a card does not start its test step's runs while main is red (cardland.sh mainredhold(), claim.sh settle(),
 # mainred.sh redhere() and redholdwait()): with a main-red entry for main's commit whose fix card is not landed, it waits
-# for main to change; once main is at a commit with no such entry, it runs them. Only a card of a loop with no limit on its
-# picks waits (run.sh cardrun(): LOOPFIX), as only that loop is sure to start the fix card.
+# for main to change; once main is at a commit with no such entry, it runs them. A card of a loop with no limit on its
+# picks waits (run.sh cardrun(): LOOPFIX), as only that loop is sure to start the fix card; any other card waits only
+# while that fix card runs (redrunning()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -108,17 +109,17 @@ t_mainredholdzero() {
 # Bug it catches (follow-up of #1813): the fix a Foreman files for a red main is a Tests page card about the failing
 # test file ($TACARDS; no entry of the main-red record names it), which the loop starts beyond the cap (pick.sh
 # redtests()). It reached its test step and waited for main to change as any card: for its own repair, and for good when
-# no other fix card comes. Card c7 of issue 0, the Tests page card about a.test, with main failing a.test: one, runs its
-# tests at once.
+# no other fix card comes. Card c7 of issue 0, the Foreman's Tests page card about a.test (foreman), with main failing
+# a.test: one, runs its tests at once.
 t_mainredholdtests() {
   redholdsetup
-  redholdnow 'mainred c1 "a.test: one" a.test "$s"; n=0; mkdir -p "${TACARDS%/*}"; echo "{\"cards\": [{\"id\": \"t1\", \"file\": \"a.test\", \"card\": \"c7\"}]}" > "$TACARDS"' \
+  redholdnow 'mainred c1 "a.test: one" a.test "$s"; n=0; mkdir -p "${TACARDS%/*}"; echo "{\"cards\": [{\"id\": \"t1\", \"file\": \"a.test\", \"card\": \"c7\", \"foreman\": true}]}" > "$TACARDS"' \
     "the Tests page card c7 about a.test, with main failing a.test: one"
 }
 
 # Bug it catches: the exemption of t_mainredholdtests taken too wide or read loosely. redhere() for card c7, with main's
 # entry failing `a.test: one` and the file b.test: only a Tests page card record that names c7 as its card now with one
-# of those files lets it run. No record, an empty one, c7 about another file, another card about a.test, c7 only in an
+# of those files, marked as a Foreman session's (foreman), lets it run. No record, an empty one, c7 about another file, another card about a.test, c7 only in an
 # entry's earlier cards (was), a file that is a whole case name, and a record that is not json each leave it waiting.
 t_redheretests() {
   setup "[$(issue 7 2026-01-01)]"
@@ -126,7 +127,7 @@ t_redheretests() {
     echo "{\"reds\": [{\"sha\": \"$s\", \"cases\": [{\"case\": \"a.test: one\"}, {\"case\": \"b.test\"}], \"card\": \"cfix\"}]}" > "$MAINRED"
     for r in none "{\"cards\": []}" "{\"cards\": [{\"file\": \"z.test\", \"card\": \"c7\"}, {\"file\": \"a.test\", \"card\": \"c8\"}]}" \
       "{\"cards\": [{\"file\": \"b.test\", \"card\": \"c9\", \"was\": [\"c7\"]}]}" "{\"cards\": [{\"file\": \"a.test: one\", \"card\": \"c7\"}]}" "not json" \
-      "{\"cards\": [{\"file\": \"z.test\", \"card\": \"c8\"}, {\"file\": \"a.test\", \"card\": \"c7\"}]}" "{\"cards\": [{\"file\": \"b.test\", \"card\": \"c7\"}]}"; do
+      "{\"cards\": [{\"file\": \"z.test\", \"card\": \"c8\"}, {\"file\": \"a.test\", \"card\": \"c7\", \"foreman\": true}]}" "{\"cards\": [{\"file\": \"b.test\", \"card\": \"c7\", \"foreman\": true}]}"; do
       if [ "$r" = none ]; then rm -f "$TACARDS"; else printf "%s\n" "$r" > "$TACARDS"; fi
       if redhere c7 > /dev/null; then echo "waits: $r"; else echo "runs: $r"; fi
     done'
@@ -247,7 +248,7 @@ t_mainredholdstale() {
 # Bug it catches (E9): `land-branch`, which runs no loop and may be landing the very repair of main, waited for main to
 # change as any card does, and so would a card of a run of a number of cards (`run 1`) once its picks are spent: no fix card
 # starts, and the wait never ends. cardrun() marks (LOOPFIX) only a card of a loop with no limit on its picks; without the
-# mark the card runs its tests at once, with the entry for main's commit open.
+# mark the card runs its tests at once, with the entry for main's commit open and no fix card of it running.
 t_mainredholdnoloop() {
   redholdsetup
   redholdnow 'mainred c1 "a.test: one" a.test "$s"; unset LOOPFIX' "a card that no loop with no limit on its picks runs waited for main"
@@ -286,4 +287,47 @@ t_mainwaitfirst() {
     mainwait "$CARDS/c7" 0000000000000000000000000000000000000000 "a.test: one"'
   [ "$(cat "$T/$CASE/run.out")" = 'waiting for main to change: a.test: one fail on main at 000000000000 too' ] \
     || fail "mainwait (main moved past 0000) had no wait record as its first run on main began: $(cat "$T/$CASE/run.out")"
+}
+
+# redhere() for card c7 after <commands>, with main's commit in s and the main-red record and the Tests page record in
+# place; prints "<label>: waits" or "<label>: runs" for each `ask <label>` the commands make.
+redask() { # <commands>
+  setup "[$(issue 7 2026-01-01)]"
+  fx_in 'cd "$R" || exit 8; s=$(git rev-parse "refs/heads/$BRANCH"); mkdir -p "${TACARDS%/*}"
+    ask() { if redhere c7 > /dev/null; then echo "$1: waits"; else echo "$1: runs"; fi; }
+    '"$1"
+}
+
+# Bug it catches: a card of `run 2`, of a run limited by --only or of land-branch (no LOOPFIX, or ONLY) ran its tests on
+# red main while the fix card of main's commit was running: the run failed on main's own case. It waits while that fix
+# card is open and its process alive, and runs once the fix card is blocked, as no loop is sure to start it again.
+t_mainredholdlive() {
+  redask 'echo "{\"reds\": [{\"sha\": \"$s\", \"cases\": [{\"case\": \"a.test: one\"}], \"card\": \"cfix\"}]}" > "$MAINRED"
+    append "$(line cfix 0 worktree ok "{\"pid\": $$, \"started\": \"$(p_started $$)\"}")" || exit 8
+    (unset LOOPFIX; ask numbered); (LOOPFIX=1 ONLY="[7]"; ask only)
+    append "$(line cfix 0 blocked ok "{}")" || exit 8
+    (unset LOOPFIX; ask blocked)'
+  [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = 'numbered: waits only: waits blocked: runs ' ] \
+    || fail "redhere with the fix card of main's commit running, then blocked, for a card of run 2 and of --only: not waits, waits, then runs: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: `conveyor.sh shut <fix card>` wrote a closed line, which redopen() reads as done, so a card started its
+# tests on main still red at that commit. A fix card shut by hand holds as an open one does; one closed as already done
+# (its cases passed on main: bugproof.sh redclosed()) holds no more.
+t_mainredholdshut() {
+  redask 'LOOPFIX=1; echo "{\"reds\": [{\"sha\": \"$s\", \"cases\": [{\"case\": \"a.test: one\"}], \"card\": \"cfix\"}]}" > "$MAINRED"
+    append "$(line cfix 0 closed ok "{\"reason\": \"$OWNSHUT\"}")" || exit 8; ask shut
+    jq -c ".reds[0].card = \"cdone\"" "$MAINRED" > "$MAINRED.new" && mv "$MAINRED.new" "$MAINRED" || exit 8
+    append "$(line cdone 0 closed ok "{\"reason\": \"failed on main, then passed its one run alone on main: closed as already done\"}")" || exit 8; ask done'
+  [ "$(tr '\n' ' ' < "$T/$CASE/run.out")" = 'shut: waits done: runs ' ] \
+    || fail "redhere with the fix card shut by the owner, then closed as already done: not waits, then runs: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: the Foreman's fix for a failure of an older red commit (a.test, whose entry's fix card is still open)
+# waited on the entry of main's commit now (b.test): redhere() read the Tests page exemption against that entry alone.
+t_mainredholdolder() {
+  redask 'LOOPFIX=1; git commit -q --allow-empty -m newer || exit 8; old=$s; s=$(git rev-parse "refs/heads/$BRANCH")
+    echo "{\"reds\": [{\"sha\": \"$old\", \"cases\": [{\"case\": \"a.test: one\"}], \"card\": \"cold\"}, {\"sha\": \"$s\", \"cases\": [{\"case\": \"b.test: two\"}], \"card\": \"cnew\"}]}" > "$MAINRED"
+    echo "{\"cards\": [{\"file\": \"a.test\", \"card\": \"c7\", \"foreman\": true}]}" > "$TACARDS"; ask older'
+  [ "$(cat "$T/$CASE/run.out")" = 'older: runs' ] || fail "the Tests page card for the older entry's a.test waited on the entry of main's commit: $(cat "$T/$CASE/run.out")"
 }

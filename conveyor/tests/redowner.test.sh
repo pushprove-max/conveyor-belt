@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases: which Tests page card is the repair of a red main (redfix.sh redtacard()), as the real testissue()
+# records it with rules.testissues off, read by the wait for main before a card's tests (mainred.sh redhere()) and by
+# the verdict of its failures (cardland.sh redelse()).
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Bug it catches: a Tests page card the owner asked (the Board's Optimize card, through testissue()) about a.test, after
+# main went red on it, skipped the wait for main in redhere() and took main's failure as its own in redelse(); and once
+# the owner shut the main-red fix card, the Foreman's repair of a.test waited on that very failure, as redtacard() read
+# the shut card's entry as none. The owner's card waits (redelse 1), the Foreman's runs (redelse 2), and the Foreman's
+# still runs after `shut` of the fix card. A record with no foreman mark, as an engine before it wrote every card (an
+# Optimize card queued before the upgrade: the bug was that only a newer owner mark made it wait), waits too, and still
+# does after the owner holds and releases it. Bug E5: a Foreman's repair an older engine wrote (held, no mark) and the
+# real `control release` released after the upgrade lost its held and had no mark, so it waited on its own repair (and
+# redtests() offered no slot beyond the cap for it): it runs.
+t_redowner() {
+  setup "[$(issue 7 2026-01-01)]"
+  loop control rules testissues=off > /dev/null || fail "control rules testissues=off was refused"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 8; LOOPFIX=1; . "$HERE/lib/testcardact.sh" || exit 8
+    echo one > a.test && git add a.test && git commit -qm "a test" || exit 8; s=$(git rev-parse "refs/heads/$BRANCH")
+    echo "{\"reds\": [{\"sha\": \"$s\", \"cases\": [{\"case\": \"a.test: one\"}], \"card\": \"cfix\"}]}" > "$MAINRED"
+    v="{\"mainRun\": {\"sha\": \"$s\"}, \"verdicts\": [{\"case\": \"a.test: one\", \"verdict\": \"main\"}]}"
+    # asked <label> <CONVEYOR_FOREMAN> [<jq edit: to a record of an older engine> [<control action>...]]
+    asked() { local l=$1 fm=$2 e=${3:-.} a; shift 2; shift $(($# > 0)); rm -f "$TACARDS"
+      CONVEYOR_FOREMAN=$fm CLAUDE_CODE_SESSION_ID="" testissue a.test "Optimize the test file a.test" body > /dev/null 2>&1 || exit 8
+      jq -c "$e" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || exit 8
+      for a; do testcardact "$a" "$(jq -r ".cards[0].id" "$TACARDS")" > /dev/null 2>&1 || exit 8; done
+      jq -c ".cards[0].card = \"c7\"" "$TACARDS" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" || exit 8
+      if redhere c7 > /dev/null; then printf "%s: waits " "$l"; else printf "%s: runs " "$l"; fi
+      redelse c7 0 "" "$v" null > /dev/null; echo "redelse $?"; }
+    asked owner ""; asked older 1 "del(.cards[0].foreman, .cards[0].held)"; asked olderowner "" "del(.cards[0].foreman)" hold release
+    asked olderforeman 1 "del(.cards[0].foreman)" release; asked foreman 1
+    append "$(line cfix 0 closed ok "{\"reason\": \"$OWNSHUT\"}")" || exit 8; asked shut 1'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf '%s\n' 'owner: waits redelse 1' 'older: waits redelse 1' 'olderowner: waits redelse 1' 'olderforeman: runs redelse 2' 'foreman: runs redelse 2' 'shut: runs redelse 2')" ] \
+    || fail "a.test failing on main, a card on it asked by the owner, one with no foreman mark (an older engine's record), an older owner's record held then released, an older Foreman's record released, one by a Foreman session, then one after shut of the fix card: not waits/1 three times, then runs/2 three times: $(tr '\n' ';' < "$T/$CASE/run.out")"
+}

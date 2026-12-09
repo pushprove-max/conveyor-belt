@@ -190,7 +190,8 @@ cardheld() { # <control record> <issue>
 }
 # With the cap reached and no commit from run.sh redfix(): the test files the loop's own cards that wait for main (live
 # mainWait, its cases `<file>: <name>` or a file) fail on, as a json list, when a card with no GitHub issue about one of
-# them (a Tests page card in $TACARDS, the fix a Foreman files for main) is released and not picked: the loop picks it
+# them (a Tests page card in $TACARDS marked as a Foreman session's, foreman: the fix a Foreman files for main; one the
+# owner asked, an Optimize card say, is none) is released and not picked: the loop picks it
 # (testpick() reads REDFILES) in the slot beyond the cap, as for redfix() (issue 1813: four cards waited for main, its
 # fix card for a slot). Nothing when there is none, when such a card of the loop's own in progress does not wait for main
 # itself (one at a time), or with --only.
@@ -200,7 +201,7 @@ redtests() { # <the loop's own cards in progress, card ids one a line>
   # card records or the ended list). Those lines unread: only an entry with no card, as testpick() then takes only those.
   local had h=true; had=$(stdb ask issue cards 0 && echo && endedrecs) || { had=''; h=false; }
   jq -c --slurpfile lv <(live) --rawfile had <(printf '%s' "$had") --argjson h "$h" --argjson own "$(jq -Rsc '[splits("\n") | select(. != "")]' <<<"$1")" '([$own[] | $lv[0][.].mainWait.cases[]? | strings
-    | (index(": ") as $i | if $i then .[:$i] else . end)] | unique) as $f | select($f != []) | [.cards[]? | objects | select(.file | strings | IN($f[]))] as $tc
+    | (index(": ") as $i | if $i then .[:$i] else . end)] | unique) as $f | select($f != []) | [.cards[]? | objects | select(.foreman == true and (.file | strings | IN($f[])))] as $tc
     | ([$had | splits("\n") | fromjson? | objects | .card | strings] | INDEX(.)) as $lines
     | select(all($tc[] | .card | strings | select(IN($own[])); $lv[0][.].mainWait? != null))
     | select(any($tc[]; (.held | not) and (.card == null or ($h and (.card | strings | $lines[.] == null))))) | $f' "$TACARDS" 2>/dev/null
