@@ -76,7 +76,7 @@
     li.append(head);
     // Paused or stopped: who did it and how to start it again, in one line.
     const why = ctx.pausedSaid(p.state, p.repo, p.guard, p.reason, { spent: p.todayUsd, estimate: p.todayEstimate, limit: p.rules ? p.rules.dayusd : null });
-    if (why) li.append(h('p', 'project-paused', why));
+    if (why) li.append(ctx.text.fill(h('p', 'project-paused'), why, null, new Set(), 'paused'));
     if (p.reason) li.append(h('p', 'reason', p.reason));
     // Its rules, its two models and its judge, one line each, so the projects compare side by side.
     li.append(rulesSaid(p.rules, ctx), seats(p.models, ctx));

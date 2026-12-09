@@ -333,8 +333,8 @@ the note under **Pause all projects** say what the button does, at each width.
     Self-heals tile; with no filter, **open** is pressed. A tile with a count of 0 cannot be pressed. The numbers on
     the tiles always count all open issues, not the filtered list. The filter stays when the Board updates and
     works together with the project shown and the row of filters. When an update cannot say how the open issues
-    split, no tile shows and no filter applies, and the pressed filter comes back with the next update that can. It ends when you go to another page, and the
-    address does not keep it.
+    split, no tile shows and no filter applies, and the pressed filter comes back with the next update that can. It ends when you leave **Held & Queued**, also
+    for **Umbrellas**, and the address does not keep it.
   - Card buttons: in **On the belt**, a card's buttons follow its steps on the same line, at the left. A button shows only while its
     command can act on the card now. Each button acts on the second press. The first press
     changes its text to say what the second press does.
@@ -1235,7 +1235,8 @@ When the data does not come, they say why.
 - In **Lanes**, each lane is a card. It shows the project's tag, the lane, its branch, and how many commits are ahead
   of main and how many files are not committed, each as its own count. Under them is the command for the lane now,
   with **Copy**: `conveyor.sh lane fast land`, `conveyor.sh lane fast reset` after its card landed, or the `create`
-  command of a lane that has no worktree. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
+  command of a lane that has no worktree. While the Fast lane has a change to a file that git tracks, it shows no
+  `land` or `reset` command: commit the change first. A new file alone does not stop them. A project with no lane shows `conveyor.sh lane fast create` with **Copy**.
   The landing of the Fast lane shows the card that lands it, and code in its reason shows as code. While its card is
   in review, the measure **Review** shows the round, such as "1 of 3", with a bar. A landing that waits for your yes
   shows its reason in a reason block under its chip.
@@ -2191,7 +2192,8 @@ On the Control Tower v2 page, with every project shown, **Push & Checks** shows 
 project that has something to push or check: landed cards not pushed, a push under way, a full test run under way or
 red, a release's suite under way or red, an open Landing PR, or a check run. Each project's name is above its controls, and each button acts on that
 project. A check run shows **Lanes** as a measure, such as 3 of 5 with its bar, and **Left** with the time left. Under
-them, count tiles show the lanes passed, failed, running and queued. Each failed or running lane shows as code. When no project has something to push or check, each project shows its controls. While the Board asks the
+them, count tiles show the lanes passed, failed, running and queued. Each failed or running lane shows as code.
+**Every lane** lists the lanes a few at a time: **Show more** shows more of them, and **Show all** shows all of them. When no project has something to push or check, each project shows its controls. While the Board asks the
 build machine for another project's data, a line says so. Push landed runs
 the project's full test suite, the `test.full` of the pack (the project's settings, `.conveyor/project.json`), on main.
 Setup sets `test.full` to your test command in a new pack. Green, it pushes the landed commits that the run tested. Red,

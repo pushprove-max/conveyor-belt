@@ -149,6 +149,20 @@
     }
     return 'empty';
   }
+  // Clears panel p's body and head actions when its state leaves or is not 'ready'. An empty panel that states
+  // emptyInPlace (Needs you) and stays empty is drawn in place (ctx.patch) and true is given back: what it says under
+  // its tick (its fix cards, opened with "N more") keeps its nodes and the focus in them. Another panel's empty() can
+  // write on the body itself (Health's dataset), so it is drawn anew.
+  function emptyInPlace(p, state, data) {
+    const mod = p.mod, stays = state === 'empty' && p.state === 'empty' && mod.emptyInPlace === true;
+    if (!stays && (state !== 'ready' || p.state !== 'ready')) p.body.replaceChildren();
+    if (state !== 'ready' || p.state !== 'ready') p.ctx.headActs();
+    if (!stays) return false;
+    const fresh = h('div');
+    mod.empty(fresh, p.ctx, data);
+    p.ctx.patch(p.body, Array.from(fresh.childNodes));
+    return true;
+  }
   // Draws panel p's body for its part and what is wrong with it (partFault); gives back the state it is drawn in: the
   // state 'error' when the panel threw.
   function drawBody(p, part, { state, message, raw }) {
@@ -166,8 +180,8 @@
       if (shown.wait) ({ state, message, raw } = { state: 'error', message: `The Board could not get this project's data, so it cannot show it. ${retryText()}`, raw: shown.wait.failed });
       const data = shown.data;
       if (shown.empty) state = 'empty';
-      if (state !== 'ready' || p.state !== 'ready') { p.body.replaceChildren(); p.ctx.headActs(); }
-      if (state === 'error') {
+      if (emptyInPlace(p, state, data)) { /* drawn in place */ }
+      else if (state === 'error') {
         mod.error(p.body, message, p.ctx);
         const detail = raw && p.body.querySelector('.state-detail');
         if (detail) tip(detail, details(raw));

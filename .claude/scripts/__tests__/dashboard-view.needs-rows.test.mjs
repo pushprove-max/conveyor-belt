@@ -3,7 +3,7 @@
 // issues from others, and the rows a new snapshot or Show more keeps in place. Each case names the bug it catches.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs.
 import assert from 'node:assert/strict';
-import { T0, iso, settle, deliver, next, full, cases, trackOf, openEvery } from './dashboard-view.helpers.mjs';
+import { T0, iso, settle, deliver, next, full, cases, trackOf, openEvery, clone, EMPTY } from './dashboard-view.helpers.mjs';
 import { v2, $, shown, showAt, two } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -188,4 +188,20 @@ test('Blocked row: a closed timeline opened again after a Time change shows its 
   t.dispatchEvent(new w.Event('change', { bubbles: true }));
   const again = openEvery(w, timeline(w));
   assert.doesNotMatch(steps(again), / [AP]M\b/, `opened again, its step times are 24-hour: ${steps(again).slice(0, 300)}`);
+});
+
+// Bug it catches: an empty Needs you drawn again for a new part (here only its behind changed) was cleared and drawn
+// whole, so the fourth fix card's link, opened with "1 more" and holding the focus, was a new node and the focus left.
+test('Needs you: an empty panel drawn again keeps the focus in the fix cards it opened', () => {
+  const d = full(), retrying = [1, 2, 3, 4].map((i) => ({ repo: 'sample', repoUrl: 'https://github.com/example/sample', fix: 100 + i }));
+  d.panels.needs.data = { ...clone(EMPTY.needs), retrying };
+  const w = v2({ open: ['needs'] }); next(w, d);
+  const line = () => body(w).querySelector('.needs-retrying');
+  line().querySelector('.fact-more').click();
+  line().querySelectorAll('a')[3].focus();
+  const e = clone(d);
+  e.panels.needs.data.behind = [{ repo: 'sample', at: iso(T0) }];
+  next(w, e);
+  assert.ok(body(w).querySelector('.behind'), 'the new part was drawn');
+  assert.equal(w.document.activeElement, line().querySelectorAll('a')[3], 'the focus left the fourth fix card');
 });

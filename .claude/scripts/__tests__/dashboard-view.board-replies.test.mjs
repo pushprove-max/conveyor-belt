@@ -4,7 +4,7 @@
 // panel is clicked. Shared setup: dashboard-view.helpers.mjs (the snapshot, the posts) and
 // dashboard-view.ct2-helpers.mjs (the page).
 import assert from 'node:assert/strict';
-import { T0, full, iso, clone, next, settle, act, bcard, inCol, record, cases, panel, note } from './dashboard-view.helpers.mjs';
+import { T0, full, iso, clone, next, settle, act, bcard, inCol, record, cases, panel, note, CONTROL } from './dashboard-view.helpers.mjs';
 import { v2, two, showAt, shown } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -60,4 +60,32 @@ test('Board: each seat that Apply sends answers in the Board, also after a click
   assert.equal(w.posts.filter((p) => p.url === 'control').length, 4, 'the pick and three seats were sent');
   assert.match(note(w), /^Done\./);
   assert.equal(other.textContent, '');
+});
+
+// Bug it catches: a control record answered on Rules before the Board had a part (the Rules tab's snapshot holds the
+// Rules part alone) was dropped by hear(), so the Board's first draw, from a snapshot read before the answer, showed
+// the old mode.
+test('Board: a control record answered before the Board first drew stands at its first draw', () => {
+  const d = full(); delete d.panels.board;
+  const w = v2({ query: '?tab=rules' }); next(w, d);
+  w.DASH_APP.control.answered(null, 'sample', { ...CONTROL, mode: 'pause' }, T0 + 60000, false);
+  const loop = shown(w, 'board-loop');
+  next(w, full());
+  assert.equal(loop.querySelector('.board-state').dataset.state, 'paused');
+});
+
+// Bug it catches: a first click in Push and tests took the arming from Health's Push now and stopped its timer, but
+// did not draw Health again, so Health kept "Click again" (data-armed) after its arming had ended.
+test('Health: a Push landed armed in Push and tests ends the arming Health\'s Push now shows', async () => {
+  const d = full(), landed = [{ card: 'c5-7', issue: 7 }], fullTest = { command: true, why: null, running: null, last: null };
+  Object.assign(d.panels.board.data, { unpushed: landed, fullTest });
+  Object.assign(d.panels.health.data.records[0], { unpushed: landed, fullTest });
+  const w = v2({ query: '?tab=overview&view=push' }); next(w, d);
+  const healthNow = () => panel(w, 'health').querySelector('button[data-act="push-now"]');
+  healthNow().click();
+  assert.equal(healthNow().dataset.armed, '', 'Health armed by its first click');
+  act(shown(w, 'board-push'), 'push-landed').click();
+  await settle();
+  assert.equal(healthNow().dataset.armed, undefined, 'Health still shows its arming');
+  assert.equal(healthNow().textContent, 'Push now');
 });

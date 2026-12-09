@@ -343,20 +343,25 @@ limit() {
 # that carry one, each such line read, so one long message cannot hide it.
 latest_cwd() { grep -F '"cwd":' "$1" 2>/dev/null | jq -rR 'fromjson? | .cwd? | strings | select(test("\n") | not)' 2>/dev/null | tail -n 1; }
 
-# One lane's worktree on this machine: {present, branch, ahead, subject, first, dirty, run}. ahead is the commits it
+# One lane's worktree on this machine: {present, branch, ahead, subject, first, dirty, tracked, run}. ahead is the commits it
 # has that main does not, subject the newest of them and first the oldest (the title Conveyor gives a card of a
-# branch that names no issue); dirty counts its files with an uncommitted change, new files too. run is the newest Claude
+# branch that names no issue); dirty counts its files with an uncommitted change, new files too, and tracked those of
+# them git already tracks (the changes lane fast land and reset refuse: lanehere, conveyor/lib/lane.sh). run is the newest Claude
 # session in the folder (begun there, or working there now): when it began, when its record last moved, whether
 # that was in the last ACTIVE seconds, and how its first prompt opens. A folder that is not there is {present: false}.
 lane() { # <worktree>
-  local d=$1 br ahead=null subj='' first='' dirty=null f g c cwd run=null
+  local d=$1 br ahead=null subj='' first='' dirty=null tracked=null st f g c cwd run=null
   [ -e "$d/.git" ] || { echo '{"present":false}'; return 0; }
   br=$(git -C "$d" symbolic-ref -q --short HEAD 2>/dev/null) || br=''
   if ahead=$(git -C "$d" rev-list --count main..HEAD 2>/dev/null); then
     [ "$ahead" = 0 ] || { subj=$(git -C "$d" log -1 --format=%s 2>/dev/null); first=$(git -C "$d" log --reverse --format=%s main..HEAD 2>/dev/null | head -n 1); }
   else ahead=null; fi
-  dirty=$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null | grep -c .) || dirty=${dirty:-0}
+  st=$(git -C "$d" status --porcelain --untracked-files=all 2>/dev/null)
+  dirty=$(grep -c . <<<"$st") || dirty=${dirty:-0}
   [[ $dirty =~ ^[0-9]+$ ]] || dirty=null
+  # A line of a new file starts ??; each other line is a tracked change.
+  tracked=$(grep -c '^[^?]' <<<"$st") || tracked=${tracked:-0}
+  [[ $tracked =~ ^[0-9]+$ ]] || tracked=null
   # The newest record in the folder's ~/.claude/projects entry (Claude Code's folder naming; twin of pp_session_log).
   f=$(ls -t "$HOME/.claude/projects/$(sed 's/[^a-zA-Z0-9]/-/g' <<<"$d")"/*.jsonl 2>/dev/null | head -1)
   # Claude Code files a session under the folder it began in, and each record carries the folder it works in now
@@ -385,8 +390,8 @@ lane() { # <worktree>
          if $o == null or (.s and .t) then ., break $done else empty end)) as $r
       | {startedAt: $r.s, lastAt: ($last | todate), active: ($now - $last < $active),
          topic: ($r.t | if . then gsub("\\s+"; " ") | .[0:160] else null end)}' "$f" 2>/dev/null) || run=null
-  jq -cn --arg b "$br" --argjson a "$ahead" --arg s "$subj" --arg f "$first" --argjson d "$dirty" --argjson run "${run:-null}" \
-    'def n: if . == "" then null else . end; {present: true, branch: ($b | n), ahead: $a, subject: ($s | n), first: ($f | n), dirty: $d, run: $run}'
+  jq -cn --arg b "$br" --argjson a "$ahead" --arg s "$subj" --arg f "$first" --argjson d "$dirty" --argjson t "$tracked" --argjson run "${run:-null}" \
+    'def n: if . == "" then null else . end; {present: true, branch: ($b | n), ahead: $a, subject: ($s | n), first: ($f | n), dirty: $d, tracked: $t, run: $run}'
 }
 # The lanes of every record of the host file, in its order: {records: [{repo, fast, research}]}. A lane is read from
 # the folder the record's lanes.fast.worktree or lanes.research.worktree names on this machine (a path starting ~/

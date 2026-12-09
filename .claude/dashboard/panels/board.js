@@ -277,7 +277,8 @@
   }
   // One the Rules panel was answered with is drawn as the Board's own for the project shown; one for another project is kept for it (S.kept) until it is picked again (render). The line's Undo stays: an Undo of a change to the pins works out what it sends from the newest pins when it is clicked (pinsBack).
   const keepFor = (repo, rec, ms, holds) => S.kept.set(repo, { floor: null, ...S.kept.get(repo), ctl: rec, ctlAt: ms, ctlHolds: holds === true });
-  const hear = (repo, rec, ms, holds) => { if (S.d && repo === S.d.repo) { heard(rec, ms, holds); draw(); } else if (S.d) keepFor(repo, rec, ms, holds); };
+  // One heard before the Board has a part (another tab's snapshot holds none) is kept too: render takes it at the first draw.
+  const hear = (repo, rec, ms, holds) => { if (S.d && repo === S.d.repo) { heard(rec, ms, holds); draw(); } else keepFor(repo, rec, ms, holds); };
   window.DASH_APP.control.hear(hear);
 
   // ---- moving cards between Held and Queue ----
@@ -375,7 +376,7 @@
     // as a code on the bar.
     else if (d.commit) S.ctx.tip(chip, `${word}: Conveyor started on its code of commit ${d.commit.slice(0, 7)}`);
     if (st === d.state && d.reason) state.append(h('span', 'board-from', d.reason));
-    if (why) state.append(h('span', 'board-paused', why));
+    if (why) state.append(S.ctx.text.fill(h('span', 'board-paused'), why, null, new Set(), 'paused'));
     el.append(state);
     // Each control names the project it acts on, and Stop now its cost: how many cards in progress it sends back to
     // the queue (the snapshot's building and review cards). A card the engine's stop leaves running (stays, from the server: landed, filing
@@ -425,9 +426,12 @@
     return el;
   }
   // A two-step control (Stop now, Remove the label): the first click arms it, the second acts; it forgets the first
-  // after ms (Close issue on the Queue page's bar waits longer: guarded() in parts/board-push.js).
+  // after ms (Close issue on the Queue page's bar waits longer: guarded() in parts/board-push.js). One arming at a time:
+  // a first click that takes it from another control (Health's pair) draws Health again too, as that one's timer ends here.
   function arm(what, ms = ARM_MS) {
+    const was = S.armed;
     S.armed = what; draw();
+    if (was && was !== what) shared.armRedraw();
     if (S.unarm) window.clearTimeout(S.unarm);
     S.unarm = window.setTimeout(() => { if (S.armed === what) { S.armed = false; draw(); shared.armRedraw(); } }, ms);
   }
@@ -491,7 +495,8 @@
     det.append(h('summary', null, `Every lane (${lanes.length})`), ul);
     det.open = !!S.lanesOpen[key];
     det.addEventListener('toggle', () => { S.lanesOpen[key] = det.open; relength(); });
-    const shown = S.lanesShown[key] || LANES;
+    // Show all keeps 'all', not a count: its button, kept in place (board-rows.js), shows every lane of a later run too.
+    const shown = S.lanesShown[key] === 'all' ? lanes.length : S.lanesShown[key] || LANES;
     ul.append(...lanes.slice(0, shown).map((l) => {
       const li = h('li');
       li.append(lane(l), ` · ${l.state}`);
@@ -501,7 +506,8 @@
       return li;
     }));
     if (lanes.length > shown) {
-      det.append(button('Show more', 'btn-quiet', 'lanes-more', `Show ${LANES} more lanes`, () => { S.lanesShown[key] = (S.lanesShown[key] || LANES) + LANES; draw(); }));
+      det.append(button('Show more', 'btn-quiet', 'lanes-more', `Show ${LANES} more lanes`, () => { S.lanesShown[key] = (S.lanesShown[key] || LANES) + LANES; draw(); }),
+        button(`Show all (${lanes.length})`, 'btn-quiet', 'lanes-all', `Show all ${lanes.length} lanes`, () => { S.lanesShown[key] = 'all'; draw(); }));
     }
     tile.append(det);
     return tile;
@@ -588,6 +594,8 @@
     if (key === 'held' || key === 'queue') {
       col.addEventListener('dragover', (e) => {
         if (!S.dragging) return;
+        // A sorted Queue gives a card of its own no place (drop, below): it takes no such drop.
+        if (key === 'queue' && S.dragging.col === 'queue' && sorted('queue')) return;
         e.preventDefault();
         if (!col.classList.contains('over')) { elOf(PART).querySelectorAll('.over').forEach((x) => x.classList.remove('over')); col.classList.add('over'); }
       });
@@ -677,13 +685,14 @@
       COLS.forEach(([k, t]) => board.append(column(k, t)));
       const view = h('div', 'board-view'); view.append(h('div', 'board-viewbar'));
       el.replaceChildren(view, h('div', 'board-counts'), h('div', 'board-parents'), noteLine(), board,
-        h('p', 'foot', 'Drag a card between Held and Queue, or onto a queued card to put it first. On a card, the arrow keys do the same.'));
+        h('p', 'foot', 'Drag a card between Held and Queue, or, in Column order, onto a queued card to put it before that card. On a card, the arrow keys do the same.'));
     }
     const before = boxes(el, motion), fu = followups();
     rows(el.querySelector('.board-viewbar'), viewParts());
     rows(el.querySelector('.board-counts'), [split(), followSplit(fu)].filter(Boolean).concat(countLine()));
     const pa = el.querySelector('.board-parents'), pf = parents(), count = countPressed();  // a count pressed (parts/board-push.js): no parent's row, no group built
-    pa.hidden = pf.hidden || !!count;
+    // But on Umbrellas (ct-shell.js names the view in view on the root), whose parents' rows are what it shows.
+    pa.hidden = pf.hidden || (!!count && document.documentElement.dataset.ctSub !== 'umbrellas');
     rows(pa, Array.from(pf.children));
     const raw = unshaped(), filled = el.querySelector('.board').dataset.filled === '1';
     COLS.forEach(([k]) => {
@@ -752,6 +761,13 @@
   const switchTo = (repo) => {
     const k = S.kept.get(repo) || { ctl: null, ctlAt: null, floor: null, d: null }; S.kept.delete(repo); S.kept.set(S.d.repo, { ctl: S.ctl, ctlAt: S.ctlAt, ctlHolds: S.ctlHolds, floor: S.floor, d: S.d }); S.d = k.d || null; S.ctl = k.ctl; S.ctlAt = k.ctlAt; S.ctlHolds = k.ctlHolds === true; S.floor = k.floor; S.moved.clear(); S.turned = false; S.unlabeled.clear(); S.groups.clear(); S.released.clear(); S.armed = false; S.dep = null; S.depSaid.clear(); S.seats = null; S.picks.clear();
   };
+  // The first draw (no S.d yet) takes the record heard for its project before it (hear), which then stands as the
+  // Board's own answer until a snapshot replaces it (render).
+  const firstKept = (repo) => {
+    const k = S.kept.get(repo);
+    if (!k || !k.ctl) return;
+    S.kept.delete(repo); S.ctl = k.ctl; S.ctlAt = k.ctlAt; S.ctlHolds = k.ctlHolds === true;
+  };
   // The answers snapshot view, read at read, makes old (render).
   const retire = (view, read) => {
     // A dependency answered shows on the card until a snapshot begun at or after the answer (with no time, the next).
@@ -779,6 +795,7 @@
     if (idleOn(drawn, view, key)) { S.idle = d; return; }
     S.idle = null; S.bare = key;
     if (S.d && view.repo !== S.d.repo) switchTo(view.repo);
+    else if (!S.d) firstKept(view.repo);
     d = view;
     retire(view, read);
     if (turnedAway(read)) { S.turned = true; draw(undefined, true); return; }

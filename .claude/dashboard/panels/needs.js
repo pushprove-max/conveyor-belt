@@ -206,6 +206,8 @@ window.DASH_APP.panel({
   same(el, d, ctx) { needsOpened(el, d, ctx); window.DASH_APP.needsDrawn?.(); },
   // A list that was not read (cards.before null) is never "nothing".
   isEmpty(d) { return Boolean(d.cards && d.decisions && !d.decisionsError && d.cards.before !== null) && this.count(d) === 0; },
+  // Drawn again while empty, in place (parts/app-feed.js drawBody): the fix cards opened with "N more" keep the focus.
+  emptyInPlace: true,
   empty(el, ctx, d) {
     el.append(ctx.state('empty', 'Nothing needs you', 'Nothing blocks a card, and no test fails on main. No project refused a Conveyor update, and no visible change waits for your yes. No pipeline change waits for you, and no decision is open.'));
     // Each project whose snapshot is behind its card records (ctx.behind): its cards here are the records' own.
@@ -282,7 +284,7 @@ window.DASH_APP.panel({
       const meta = h('p', 'row-meta');
       meta.append(ctx.tag(c.repo), ctx.since(c.since, ' ago'));
       // The card's issue as each hint names it: a new named() link a call (a node shows in one place only), "its issue" with none.
-      const repo = ctx.text.repoOf(c), n = () => (c.issue > 0 ? ctx.text.named('issue', `#${c.issue}`, repo ? `${repo}/issues/${c.issue}` : '') : 'its issue');
+      const n = () => (c.issue > 0 ? ctx.text.named('issue', `#${c.issue}`, c.url || '') : 'its issue');
       if (kind === 'blocked') return blockedRow(c, li, head, meta, n, again);
       li.append(head, h('p', 'reason', `What customers or staff will see: ${c.sentence || 'the reviewer gave no sentence'}`));
       // A follow-up whose change goes beyond the yes of an issue above it says what goes beyond it, as its reviewer said.

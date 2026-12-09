@@ -414,8 +414,9 @@
   // for rec, Health's record of the Board checkout's own project ({repo, unpushed, fullTest}), whichever project the
   // Board shows, then why one cannot work and the line that shows the answer (footNote, by HEALTH_AT). null for a rec
   // it cannot read. ctx (Health's) makes the buttons while no Board panel has been drawn (each folded): the Board's
-  // first draw puts its own. redraw (Health's) draws the row again after each click and when the first click is
-  // forgotten (arm in panels/board.js), so the row shows what a second click does. row: another Health row's own name
+  // first draw puts its own. redraw (Health's) draws the row again after each click, when the first click is
+  // forgotten and when another control's first click takes its place (arm in panels/board.js), so the row shows what a
+  // second click does. row: another Health row's own name
   // (the Last push row of a project), so its pair is armed and answered apart from the Dashboard code row's.
   const HEALTH_AT = 'health:push';
   function healthPair(rec, ctx, redraw, row = null) {
@@ -793,11 +794,13 @@
       clearFilters, unshaped, drawerButton, draw, readOf, shape } = shared);
     window.DASH_APP.pushPair = healthPair;
     window.DASH_APP.yieldNote = yieldNote;
-    // The count pressed ends when the owner leaves the Queue page (ct-shell.js names the page in view on the root). A
-    // load with no page (the logic tests) has no root to watch.
+    // The count pressed ends when the owner leaves the Queue page's Held & Queued (ct-shell.js names the page and its
+    // view in view on the root): Umbrellas draws the same panel, and a count hides its parents' rows. A load with no
+    // page (the logic tests) has no root to watch.
     if (typeof window.MutationObserver === 'function') {
-      new window.MutationObserver(() => { if (S.count && document.documentElement.dataset.ctDest !== 'queue') pickCount(null); })
-        .observe(document.documentElement, { attributes: true, attributeFilter: ['data-ct-dest'] });
+      const root = document.documentElement;
+      new window.MutationObserver(() => { if (S.count && (root.dataset.ctDest !== 'queue' || root.dataset.ctSub !== 'board')) pickCount(null); })
+        .observe(root, { attributes: true, attributeFilter: ['data-ct-dest', 'data-ct-sub'] });
     }
     return { caseCounts, autoPushHelp, pushTests, drawnWhenShown, pushScope, agedMark, armRedraw, guarded, split, countMap, counted, colShown, countLine, countPressed: pressed,
       slicesOf, sliceState, partChip, partsDone, partState, parents, lastHead, newestRun };
