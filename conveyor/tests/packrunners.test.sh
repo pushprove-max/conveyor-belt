@@ -319,6 +319,42 @@ t_packfullterm() {
   grep -qxF 'stub: the output of the stopped case' <<<"$out" || fail "the engine runner's output on the stop's TERM is not in the suite's output: $out"
 }
 
+# Bug it catches: a run that gives way (giveway) took its slot back and started its next file without asking again,
+# so card B, which asked while the run waited in flock for card A to let the slot go, lost the slot to that file. The
+# slots library is a stub (an ask is a file ask.<card>, open until that card holds slot 1). Cards A and B are real
+# processes that wait in flock for slot 1, end their ask and write their name in order as they get it. A flock wrapper
+# starts A when the run gives its slot up, and B, the weak point, once the run has its slot back but before giveway
+# reads the asks again. B's turn must come before the file's: A B file. Without the fix the file runs first.
+t_packfullgiveback() {
+  local d=$T/$CASE
+  setup '[]'
+  packcopy .conveyor/test-full.sh .conveyor/test-share.sh
+  mkdir -p "$d/bin" "$d/slots" && : > "$d/ask.A" && printf 'a.test.sh\n' > "$d/files" \
+    && printf '%s\n' "slot_pool() { SLOT_DIR='$d/slots' SLOT_HOME_K=1 SLOT_TAG=''; exec {SLOT_HOME}>>\"\$SLOT_DIR/1\" && flock -w 5 \"\$SLOT_HOME\"; }" \
+      "slot_askwaits() { compgen -G '$d/ask.*' > /dev/null; }" > "$d/slots.sh" \
+    && printf 'echo file >> %q\n' "$d/order" > "$R/a.test.sh" && git -C "$R" add -f a.test.sh || fail "the stub slots could not be made"
+  # The run's flock: the real one, then a card's start. A card closes the run's slot descriptor (the last word), so the
+  # run's lock ends with the run, and holds the life lock shared, taken here before it starts, so the case can wait.
+  cat > "$d/bin/flock" <<'EOF' || fail "the flock wrapper could not be made"
+#!/usr/bin/env bash
+fd=${*: -1}; "$GW_FL" "$@"; rc=$?
+card() {
+  : > "$GW_D/$1.go"; : > "$GW_D/ask.$1"
+  exec 9>> "$GW_D/life" && "$GW_FL" -s 9 || exit 1
+  ( eval "exec $fd>&-"; "$GW_FL" -w 30 "$GW_D/slots/1" bash -c 'rm -f "$1" && echo "$2" >> "$3"' _ "$GW_D/ask.$1" "$1" "$GW_D/order" ) \
+    < /dev/null > /dev/null 2>&1 &
+}
+if [ "$1" = -u ]; then [ -e "$GW_D/A.go" ] || card A
+elif [ $# = 1 ] && [ -e "$GW_D/A.go" ] && [ ! -e "$GW_D/B.go" ]; then card B; fi
+exit "$rc"
+EOF
+  chmod +x "$d/bin/flock" || fail "the flock wrapper could not be made runnable"
+  (cd "$R" && GW_FL=$(type -P flock) GW_D=$d PATH="$d/bin:$PATH" CONVEYOR_TEST_SLOTS=$d/slots.sh CONVEYOR_TEST_YIELD=$d/yield \
+    CONVEYOR_SUITE_FILES=$d/files bash .conveyor/test-full.sh) > "$d/out" 2>&1
+  flock -w 40 "$d/life" true || fail "cards A and B did not end"
+  [ "$(cat "$d/order" 2>&1)" = $'A\nB\nfile' ] || fail "card B did not take the slot before the file started (order: $(cat "$d/order" 2>&1)): $(cat "$d/out")"
+}
+
 # Bug it catches: the browser guard's second pass split a line into words once, so a `$'shots'` inside a command
 # substitution in double quotes stayed one word with its quotes, and a test that runs the shots command that way was
 # not refused; and a second pass that split the words of the first split again read a quoted apostrophe ("'") before

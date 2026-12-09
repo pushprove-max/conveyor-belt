@@ -23,7 +23,8 @@
 # in its order, not one process a file: their cases run in one pool, and the runner prints each file's `== <file>`, its
 # output, its `TESTRUN sec` line and its `-- ok|FAIL <file>` line as that file's last case ends (in parallel mode,
 # where the run is a worker's, the suite prints them all once the worker ends: reap). Under the test cache's per-file
-# contract (CONVEYOR_DEPS_DIR, below) each runs in a process of its own, as any other file does.
+# contract (CONVEYOR_DEPS_DIR, below) and in a run that gives way (CONVEYOR_TEST_YIELD, below) each runs in a process
+# of its own, as any other file does.
 # A file named a case when a name was added, or written again (a case file runs cases the runner named already).
 # With CONVEYOR_SUITE_FILES, a file of paths one a line (release-prep's run that reuses the passes of an earlier run,
 # conveyor/commands/release-prep.sh), it runs only the test files of its list that git lists: a path in it that is no
@@ -63,7 +64,8 @@ AT=${CONVEYOR_SUITE_AT_ONCE:-2}; unset CONVEYOR_SUITE_AT_ONCE
 # `node --test --test-name-pattern`. Set empty: every file runs alone. Unset: the Board's test files
 # (.claude/scripts/__tests__/*.test.mjs) run through one persistent Board pool (BOARD),
 # .claude/scripts/__tests__/run-board-pool.mjs: one process in either mode, held to no slot or core, as its own
-# threads run the cases of each file side by side.
+# threads run the cases of each file side by side; under the per-file contract (CONVEYOR_DEPS_DIR) and in a run that
+# gives way (CONVEYOR_TEST_YIELD), both below, there is no pool, and each of those files runs alone.
 BOARD=''
 if [ -n "${CONVEYOR_SUITE_POOL+set}" ]; then POOL=$CONVEYOR_SUITE_POOL PMATCH=${CONVEYOR_SUITE_POOLFILES:-}
 else POOL='node .claude/scripts/__tests__/run-board-pool.mjs' PMATCH='.claude/scripts/__tests__/*.test.mjs' BOARD=1; fi
@@ -328,20 +330,25 @@ fi
 # asked once a second. While it waits and none of its files runs (filesrun), it gives its home slot up (SLOT_HOME,
 # the slot the step that started it holds: flock -u, as slot_whole does, since the lock is the descriptor's, which
 # that step holds too), so a card can take it when no other slot is free; once no ask waits, it takes that slot back
-# on the same descriptor, waiting while a card holds it. It adds the seconds it waited to YIELD as they pass, a line
+# on the same descriptor, waiting while a card holds it, and asks again: a card that asked while it waited there has
+# its turn before the next file starts. It adds the seconds it waited to YIELD as they pass, a line
 # each (yielded), so a run its time limit stops keeps the wait it had. It says so once a wait, and each line
 # slot_askwaits gives of an ask it cannot read once while it is the same.
 giveway() {
   local last=$SECONDS said='' out gave=''
   [ -n "$YIELD" ] || return 0
-  while out=$(slot_askwaits "$SLOT_TAG" 2>&1); do
-    [ -n "$said" ] || echo "test-full: a card's test run waits for a test slot: no new file starts until it has one" >&2
-    [ "$out" = "${said#x}" ] || [ -z "$out" ] || printf '%s\n' "$out" >&2
-    said=x$out
-    [ -n "$gave" ] || [ -z "$SLOT_HOME" ] || filesrun || { flock -u "$SLOT_HOME" && gave=1; }
-    sleep 1; yielded
+  while :; do
+    while out=$(slot_askwaits "$SLOT_TAG" 2>&1); do
+      [ -n "$said" ] || echo "test-full: a card's test run waits for a test slot: no new file starts until it has one" >&2
+      [ "$out" = "${said#x}" ] || [ -z "$out" ] || printf '%s\n' "$out" >&2
+      said=x$out
+      [ -n "$gave" ] || [ -z "$SLOT_HOME" ] || filesrun || { flock -u "$SLOT_HOME" && gave=1; }
+      sleep 1; yielded
+    done
+    [ -n "$gave" ] || return 0
+    flock "$SLOT_HOME" || { echo "test-full: its test slot $SLOT_HOME_K could not be taken back" >&2; yielded; return 0; }
+    gave=''; yielded
   done
-  [ -z "$gave" ] || { flock "$SLOT_HOME" || echo "test-full: its test slot $SLOT_HOME_K could not be taken back" >&2; yielded; }
 }
 # The seconds since giveway's last (its local), as a line of YIELD, when there are any.
 yielded() {
