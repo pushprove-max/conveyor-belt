@@ -98,7 +98,8 @@ review() { # <worktree> <brief> [instructions, in place of REVIEW]
     || { sed -E 's/^((DECLINED|MINOR|OUTSIDE|SELFHEALS):[[:space:]]*)+//' "$1.review" > "$1.review.new" && mv -f "$1.review.new" "$1.review"; } || { echo "the review could not be read"; return 1; }
   return $rc
 }
-# A failed review's events, err and session file (a Codex review's alone has one), copied to the card's kept folder ($ST/kept/<card>) as
+# A failed review's events, err and session file (only a Codex review has one, and only when rollout() finds it: none
+# for a run that ended before its thread.started event), copied to the card's kept folder ($ST/kept/<card>) as
 # <card>.review.events, .err and .session (<card>.review-2.events and so on for a later review). Prints "; its events are
 # kept in <name>" with the events file's name in that folder, or nothing when its events could not be kept (a reason
 # that names the events file may point at the err file beside it: nostartsaid()). Fails when any of the three could not be
@@ -133,26 +134,34 @@ nostartkept() { # <reviewkeep()'s note>
 # nostart()'s reason (NOSTART_WHY) with no word of the CLI's: its first line alone, naming the kept events or err file
 # (reviewkeep()) where it pointed at "its words below": the CLI's words are in its events, or in its err when it wrote them
 # to stderr alone. With no note (nothing was kept) it names the card's kept folder that could not hold them and, as the
-# folder to make writable, the nearest one of it, kept or the state folder that is there, so staff have a step they can take.
+# folder to make writable, the nearest one of it, kept or the state folder that is there, so staff have a step they can
+# take: that step comes right after the cause, before the step that needs the words.
 # With no err beside the kept events file (its copy failed), it says the words are in the kept events file or only in the err
 # that could not be kept: Codex can write a settings error to stderr alone, so the events file may not hold them.
 nostartsaid() { # <reviewkeep()'s note> <worktree>
-  local w=${NOSTART_WHY%%$'\n'*} k=kept/${2##*/} n=${1##*; its events are kept in } where='its words in the kept events or err file'
+  local w=${NOSTART_WHY%%$'\n'*} k=kept/${2##*/} n=${1##*; its events are kept in } where='its words in the kept events or err file' h
   if [ -n "$1" ]; then
     [ -e "$ST/kept/${n%.review*}/${n%.events}.err" ] || where='its words, in the kept events file or only in its err that could not be kept,'
     printf '%s%s' "${w//its words below/$where}" "$1"
   elif [[ $w == *'its words below'* ]]; then
+    # h: the cause and exit, up to the last "): " before the words (nostart()'s "<cause> (<exit>): <todo>"); the step
+    # staff can take comes first, then the todo that needs the words. Bug: the todo came first.
+    h=${w%%its words below*}; h=${h%): *}; [ "$h" != "${w%%its words below*}" ] || h=''
     [ -d "$ST/$k" ] || k=kept; [ -d "$ST/$k" ] || k=''
-    printf '%s; its words could not be kept in kept/%s in the state folder: make %sthe state folder writable, so that the next try keeps them' \
-      "${w//its words below/its words}" "${2##*/}" "${k:+$k in }"
+    if [ -n "$h" ]; then w=${w#"$h): "}
+      printf '%s): its words could not be kept in kept/%s in the state folder: make %sthe state folder writable, so that the next try keeps them; then %s' \
+        "$h" "${2##*/}" "${k:+$k in }" "${w//its words below/its words}"
+    else printf '%s; its words could not be kept in kept/%s in the state folder: make %sthe state folder writable, so that the next try keeps them' \
+      "${w//its words below/its words}" "${2##*/}" "${k:+$k in }"; fi
   else printf '%s' "$w"; fi
 }
-# A worktree put back after a Codex review or judge run with no Codex sandbox (codexsb()): its index read back from
-# <tree>, the one it was given (everything is staged before a review), so a file the run staged is unstaged too; then its
-# files made to match it, each file it added removed, bar Serena's .serena/ (git's exclude file names it): git restore
-# and clean alone kept a staged file.
+# A worktree put back after a Codex review or judge run with no Codex sandbox (codexsb()): its index and its files
+# restored from <tree>, the one it was given (everything is staged before a review), so a file the run staged, an
+# ignored one it added with git add -f too, leaves both; then each untracked file it added removed, bar Serena's .serena/
+# (git's exclude file names it). Bugs: git restore and clean alone kept a staged file; read-tree --reset before them left
+# a force-added ignored file in the worktree, as git clean skips an ignored file.
 cxputback() { # <worktree> <tree>
-  [ -n "$2" ] && git -C "$1" read-tree --reset "$2" && git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq
+  [ -n "$2" ] && git -C "$1" restore -q --source="$2" --staged --worktree -- . && git -C "$1" clean -fdq
 }
 # <a call's line> with <sec> added to its sec: the seconds of a first call whose login failed, before its retry through
 # the proxy (codexreview(), claudereview(), judgecall()), so bookSec (bookstamp(), lib/records.sh) does not count that
@@ -190,7 +199,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
     if kn=$(reviewkeep "$1" "$roll" codex); then rm -f "$roll"; fi; s="review reported no token usage$kn"
     [ "$(verdict "$1.review")" != none ] || no=2
   else
-    # Its events, err and session file are kept, and the reason names the events file only: Codex's own words (which can
+    # Its events, err and session file (when rollout() found one) are kept, and the reason names the events file only: Codex's own words (which can
     # hold a credential in a URL) are never copied into a reason, as a reason goes to a GitHub comment.
     if kn=$(reviewkeep "$1" "$roll" codex); then rm -f "$roll"; fi; s="review failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT"))$kn"
     [ "$(verdict "$1.review.new" 2>/dev/null)" != none ] || no=2; fi
@@ -305,7 +314,7 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
   # The card's review account, else its builder's.
   d=$(acctenv "${RACCT:-$ACCT}") || { echo "$d"; return 1; }
   reviewtools; p=$(noshell "$1" "$2" "$3" "$REVIEW_SAY") || { echo "$p"; return 1; }; serenaargs "$1" review claude # Serena by the rule Serena (lib/serena.sh)
-  claudedyn; sec=$SECONDS # CLAUDE_DYN (lib/control.sh)
+  sec=$SECONDS # CLAUDE_DYN: set by reviewtools() (claudedyn(), lib/control.sh)
   (cd "$1" && proxyenv && cacheenv && acctrun "$d" && reviewpath && slot_keepwords && exec "${KEEP[@]}" timeout --kill-after=30 "$REVIEW_TIMEOUT" claude -p --model "$4" --effort "$5" "${REVIEW_TOOLS[@]}" "${SERENA_A[@]}" \
     --add-dir "$1.rv" --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" \
     <<<"$p$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
@@ -320,11 +329,9 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
     && jq -Rrn '[inputs | fromjson? // empty | objects | select(.type == "result")] | last | .result | strings | sub("\\s+$"; "")' "$1.events" > "$1.review.new" 2>/dev/null \
     && [ -s "$1.review.new" ] && mv -f "$1.review.new" "$1.review"; then
     routedone 1
-    if jq -e 'has("tokens")' <<<"$f" >/dev/null; then
-      # One whose usage is only part of what it used (unread) keeps its events and err too; with no verdict, reviewed() does.
-      ! jq -e 'has("unread")' <<<"$f" >/dev/null || [ "$(verdict "$1.review")" = none ] || reviewkeep "$1" "" >/dev/null
-      jq -c 'del(.ok, .cause)' <<<"$f" && return 0
-    fi
+    # One whose usage is only part of what it used (unread) keeps nothing here: with no verdict, reviewed() keeps its events
+    # and err. Bug: one with a verdict kept them too, as a failed review's.
+    jq -e 'has("tokens")' <<<"$f" >/dev/null && jq -c 'del(.ok, .cause)' <<<"$f" && return 0
     # One that reported no token usage, or failed (below), keeps its events and err as a failed Codex review's are (reviewkeep()): a run again overwrites both; clean() removes them with the card.
     kn=$(reviewkeep "$1" ""); s="review reported no token usage$kn"; [ "$(verdict "$1.review")" != none ] || no=2
   else kn=$(reviewkeep "$1" ""); s="review failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT"))$kn"$'\n'"$(cliwords "$(tail -n 60 "$1.err")")"
@@ -393,8 +400,9 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # finding of a kind kept off the belt is fixed in the card's fix rounds as before; its effect goes to
 # <worktree>.effects ({finding, effect, reason} a line, with a self-heals ruling's heal and a first review's round1, the last ruling of a finding kept), which afterreview() (lib/card.sh) reads at the last review, where it blocks no
 # card, and followups() should it be left there. A finding of an always-accepted kind is harm whatever kind its
-# reason gives, its reason saying so: it is never moved, and it blocks a card at its last review as any harm finding
-# does. A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own but the one above, and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()). HEALWAYS: the ways a self-heals finding heals, as the judge is told them (JUDGE, below; healsrejudgeprompt(), lib/healsrejudge.sh), set here, not in lib/paths.sh, as JUDGE reads it when this file is sourced, also by a test that sources this file alone.
+# reason gives, its reason saying so: it is never moved, and at the card's last review it goes where any harm finding
+# goes as the card lands (afterreview(), lib/card.sh): it is filed as a follow-up, or, on a follow-up at the depth cap,
+# a P2 or P3 goes on the self-heals list and a P0 or P1 gets its own card (capheals(), lib/fufile.sh). A docs drift finding is docs drift on the card's own lines too (issue 2010): it gets no fix round of its own but the one above, and never blocks the card. The lists keep the last ruling too: a finding an earlier round put on one that this round does not leaves it (healsunput()). HEALWAYS: the ways a self-heals finding heals, as the judge is told them (JUDGE, below; healsrejudgeprompt(), lib/healsrejudge.sh), set here, not in lib/paths.sh, as JUDGE reads it when this file is sourced, also by a test that sources this file alone.
 HEALWAYS='`wait` (a card waits longer), `again` (a step runs again), `text` (wrong text that the next poll or turn corrects), `extra` (extra work or cost only) or `docs` (a doc or comment)' HARMRULE='Sort each finding you accept or mark outside by what its failure does, never by how likely it is:
 - harm: data is lost or written wrong (card records, issues, kept work); wrong code lands or pushes, or a check
   passes that should fail; the belt or a card gets stuck and nothing recovers it without a person; a stop that
@@ -554,7 +562,7 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
     ocidkeep "$1" "$1.judge.events" # its session, for tidy() to delete, as the review's (opencodereview())
     [ $rc != 0 ] || jq -Rrn "$OPENCODEANSWER" "$1.judge.events" > "$1.judge" 2>/dev/null || rc=1
     git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
-    f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$OCREVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c --arg m "$model" '{model, effort, sec, tokens, usage, stats, unread} | if .stats then .stats.models = [$m] else . end | del(.[] | nulls)' 2>/dev/null)
+    f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$OCREVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats, unread} | .stats.models = [.model] | del(.[] | nulls)' 2>/dev/null) # OCREVIEWREAD gives model and stats in each object
   elif [ "$agent" = antigravity ]; then agyjudge "$1" "$2" "$3" "$model" "$effort" || return 1 # lib/agy.sh: it sets rc, sec and f
   else
     codexsb read-only; js=()
@@ -566,7 +574,7 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
     [ "${CODEX_SB[0]}" = -s ] || [ -z "$t" ] || cxputback "$1" "$t" || rc=1
     rm -rf "$1.rv"; [ ${#js[@]} = 0 ] || [ $rc != 0 ] || { p=$(jq -Rrs "$HEALSONE"'{structured_output: (fromjson? // null)} | '"$jl" "$1.judge" 2>/dev/null) && [ -n "$p" ] && printf '%s\n' "$p" > "$1.judge"; }
     roll=$(rollout "$1.judge.events"); [ -z "$roll" ] || { run=$(grep '"token_count"' "$roll" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null); rm -f "$roll"; }
-    f=$(jq -cRn --arg m "${mid:-$model}" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" "$REVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c --arg m "${mid:-$model}" '{model, effort, sec, tokens, usage, stats} | if .stats then .stats.models = [$m] else . end' 2>/dev/null)
+    f=$(jq -cRn --arg m "${mid:-$model}" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" "$REVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats} | .stats.models = [.model]' 2>/dev/null) # REVIEWREAD gives model and stats in each object
   fi
   return 0 # a read above that failed (no events: a try ended before its CLI) leaves f empty, and is no failure to start
 }

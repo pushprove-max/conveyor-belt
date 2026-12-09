@@ -131,9 +131,11 @@ t_contractusagecodexreview() {
 }
 # A Codex review run alone, as t_contractusagecodexreview runs one, with the stub's arguments kept in $STUB/codex-args.
 # The worktree holds the build's change, built.txt, staged as a review is given it; the stub's review writes wrote.txt
-# and stages new.txt; the worktree's files and its staged files are printed after.
+# and stages new.txt, and new.pyc, a file git's exclude file ignores, by git add -f; the worktree's files and its
+# staged files are printed after.
 cxreview() { # [NAME=value: the review's environment]
-  cread 'sed -i "2a printf \"%s\\\\n\" \"\$*\" >> \"\$STUB/codex-args\"" "$STUB/codex" && echo GO > "$STUB/review.1" && echo "echo x > wrote.txt; echo y > new.txt; git add new.txt" > "$STUB/review-cmd" && w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" \
+  cread 'sed -i "2a printf \"%s\\\\n\" \"\$*\" >> \"\$STUB/codex-args\"" "$STUB/codex" && echo GO > "$STUB/review.1" && echo "echo x > wrote.txt; echo y > new.txt; git add new.txt; echo z > new.pyc; git add -f new.pyc" > "$STUB/review-cmd" && w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" \
+    && x=$(git -C "$w" rev-parse --path-format=absolute --git-common-dir)/info && mkdir -p "$x" && echo "*.pyc" >> "$x/exclude" \
     && echo built > "$w/built.txt" && git -C "$w" add built.txt && '"$*"' REVIEW_TIMEOUT=60 codexreview "$w" brief instructions cx-1 low > /dev/null && cat "$STUB/codex-args" && ls "$w" && git -C "$w" diff --cached --name-only | sed "s/^/staged: /"'
 }
 # Bug: in a benchmark's task container Codex's own sandbox cannot start a command, so a review run with -s read-only
@@ -147,6 +149,9 @@ t_cxreviewbox() {
     || fail "the review in a benchmark's container kept Codex's sandbox: $(cat "$T/$CASE/out")"
   ! grep -q '^wrote.txt$' "$T/$CASE/out" || fail "the unsandboxed review's write was left in the worktree: $(cat "$T/$CASE/out")"
   ! grep -q 'new.txt$' "$T/$CASE/out" || fail "the file the unsandboxed review staged was left in the index or the worktree: $(cat "$T/$CASE/out")"
+  # Bug: an ignored file the review staged by git add -f left the index but stayed in the worktree, as git clean
+  # skips an ignored file.
+  ! grep -q 'new.pyc$' "$T/$CASE/out" || fail "the ignored file the unsandboxed review staged with git add -f was left in the index or the worktree: $(cat "$T/$CASE/out")"
   grep -qx 'built.txt' "$T/$CASE/out" && grep -qx 'staged: built.txt' "$T/$CASE/out" \
     || fail "the build's staged built.txt was lost when the worktree was put back after the unsandboxed review: $(cat "$T/$CASE/out")"
 }
@@ -209,6 +214,27 @@ t_cxreviewsandbox() {
   cxreview || fail "the review failed: $(cat "$T/$CASE/out")"
   grep -q -- '^exec --json -s read-only ' "$T/$CASE/out" && ! grep -q -- 'dangerously-bypass-approvals' "$T/$CASE/out" \
     || fail "the review lost Codex's read-only sandbox: $(cat "$T/$CASE/out")"
+}
+# Bug: a Codex review that stopped before any work, whose words could not be kept (the kept folder is a file here, so
+# no folder can be made in it), gave a reason that first told staff to fix what its words say, words they cannot read;
+# the step they can take, making the folder writable so the next try keeps them, came last.
+t_cxnostartunkept() {
+  # shellcheck disable=SC2016 # expanded in cread's shell
+  cread 'echo 1 > "$STUB/codex-rc" && : > "$ST/kept" && w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" \
+    && { REVIEW_TIMEOUT=60 codexreview "$w" brief instructions cx-1 low; echo "rc=$?"; }'
+  grep -q '^the codex CLI stopped before any work (exit 1): its words could not be kept in kept/c7 in the state folder: make the state folder writable, so that the next try keeps them; then fix what its words say' "$T/$CASE/out" \
+    && grep -qx 'rc=2' "$T/$CASE/out" || fail "the reason of a review whose words could not be kept did not give the step staff can take first: $(cat "$T/$CASE/out")"
+}
+# Bug: a Claude review whose usage was only part read (one of its two results holds no usage) and that ended with a
+# verdict copied its events and err to the kept folder, as a review that failed or gave no verdict keeps them.
+t_claudepartverdict() {
+  # shellcheck disable=SC2016 # expanded in cread's shell
+  cread 'printf "%s\n" "{\"type\":\"result\",\"is_error\":false,\"result\":\"x\",\"usage\":{\"input_tokens\":1,\"cache_creation_input_tokens\":0,\"cache_read_input_tokens\":0,\"output_tokens\":1}}" \
+      "{\"type\":\"result\",\"is_error\":false,\"subtype\":\"success\",\"result\":\"VERDICT: GO\"}" > "$STUB/claude-usage" && : > "$STUB/build" \
+    && w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" && REVIEW_TIMEOUT=60 claudereview "$w" brief instructions m low | jq -c "{unread}" \
+    && { find "$ST/kept" -type f 2>/dev/null || :; } | sed "s/^/kept: /"' || fail "the review failed: $(cat "$T/$CASE/out")"
+  grep -q '^{"unread":"1 of 2 results' "$T/$CASE/out" || fail "the review's usage was not read as part of it: $(cat "$T/$CASE/out")"
+  ! grep -q '^kept: ' "$T/$CASE/out" || fail "a review with a verdict and part of its usage read kept its events: $(cat "$T/$CASE/out")"
 }
 # Bugs: an OpenCode build session starts only past ocready() (`opencode --version` is 2.x) and its usage is read from
 # the events `opencode run --format json` prints (OPENCODEREAD); out of step, an OpenCode card is unbuilt or unread.
