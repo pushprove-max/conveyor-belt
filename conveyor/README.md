@@ -189,7 +189,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
 - `healsdays`: the days an entry of the self-heals list can go unfixed and unseen before it leaves the list, a whole
   number from 1 to 3650 (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](../docs/configuration.md#self-heals-expiry)).
 - `batchsize`: the rule Batch card size, the most entries one batch card of the self-heals list holds, a whole number
-  from 1 to 20, 10 at first (`conveyor.sh control rules batchsize=<1-20>`). A card filed before a change keeps its entries.
+  from 1 to 20, 10 at first (`conveyor.sh control rules batchsize=<1-20>`, or Batch card size on the Board's Rules tab; [Batch card size](../docs/configuration.md#batch-card-size)). A card filed before a change keeps its entries.
 - `healbatch`: the rule Auto-file self-heals batches, off by default. On, the loop files a Self-heals batch card of up
   to `rules.batchsize` (10 at first) self-heals entries for each area of the self-heals list with no open Self-heals batch card
   (`conveyor.sh control rules healbatch=on|off`).

@@ -89,8 +89,16 @@
   ];
   // The name and what it does of each rule the Rules tab and the Presets editor both show in full, by its row's data-rule: the one source of both.
   const ROWCOPY = { 'suite-mode': ['Release suite mode', 'Default way a release runs its test files unless you pick another mode when starting the release.'], teststep: ['Skip Test step at 1 card at once', 'Skip the Test step while Cards at once is 1, because no two cards can overlap. Runs again automatically above 1.'], teststeponly: ['Run tests in the Test step only', 'Stop build and fix sessions from running test commands. Sessions read the last Test step output instead.'], start: ['Your new issues start in', 'Choose if issues you open enter the queue right away or wait in Held. Follow-ups still enter the queue unless a Foreman command is filing them.'], pick: ['Auto-pick models by card group', 'Let the Judge choose Builder, Reviewer and Judge models for each card group from your allowed lists. A seat set on a single card always wins.'], reviewsmax: ['Most reviews per card', 'A card gets at most this many reviews: a choice, or any whole number from 1 to 50 in Custom. Default 3.'], reviewsmin: ['Least reviews per card', 'A card with findings gets at least this many reviews: until then, minor findings do not end the reviews, and the card fixes them and is reviewed again. A clean review always ends the reviews. Default 1.'], minorstop: ['Minor findings end the reviews', 'On: once the card has had Least reviews per card, a review that finds only P2 or P3 problems ends the reviews. The card lands, and each finding becomes a follow-up card. Off: the card fixes them in the same card and is reviewed again, up to the most reviews.'], reviewstops: ['Why the last 50 cards stopped reviewing', "Which rule ended the reviews of each of the last 50 cards, from this project's review records."],
-    healbatch: ['Auto-file self-heals batches', 'The loop files a Self-heals batch card of up to rules.batchsize (10 at first) self-heals entries for each area of the Self-heals list with no open Self-heals batch card.'],
+    batchsize: ['Batch card size', 'The most entries one batch card of the Self-heals list holds.'],
+    // What each batch rule does says the Batch card size in force, n (batchSize).
+    harmbatch: ['Auto-file harm batches', (n) => `The loop files a harm batch card of up to ${n} parked harm entries for each area of the Self-heals list with no open harm batch card.`],
+    healbatch: ['Auto-file self-heals batches', (n) => `The loop files a Self-heals batch card of up to ${n} self-heals entries for each area of the Self-heals list with no open Self-heals batch card.`],
     'fix-session': ['Fix session', "A review fix or a test fix resumes the card's build session, or starts a new session with the same prompt."] };
+  // Batch card size in force, of the record's rules r: rules.batchsize, a whole number from 1 to 20, else 10, as
+  // healsbatchmax() (lib/heals.sh) reads it.
+  const batchSize = (r) => { const n = r && typeof r === 'object' ? r.batchsize : null; return Number.isInteger(n) && n >= 1 && n <= 20 ? n : 10; };
+  // The fixed choices of Batch card size, on the Rules tab and in the Presets editor, and the words of each.
+  const BATCH_SIZES = [1, 3, 5, 10], batchEntries = (n) => `${n} ${n === 1 ? 'entry' : 'entries'}`;
   // The seven groups of the Rules panel, the setup's steps (rules-setup.js) and the Presets editor (rules-presets.js), in
   // the index's order: key, name, what it holds, and its parts, each [key, heading, then its rows (by their rule)].
   const SETS = [
@@ -105,7 +113,7 @@
       ['prepush', 'Pre-push verification', 'push-check', 'pushbatch']]],
     ['spend', 'Spend & limits', 'Set how much the belt can use and spend.', [['usage', 'Usage & dollar guards', 'guard', 'cardusd', 'issueusd', 'dayusd']]],
     ['automation', 'Automation & Foreman', 'Choose what the Foreman and the belt do without asking.', [['standing', 'Foreman acts without asking & Skip GitHub issues', ...STANDING.map(([k]) => `standing-${k}`),
-      'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues'], ['heals', 'Self-heals & maintenance', 'healsdays', 'docsweeps', 'harmbatch', 'healbatch']]],
+      'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues'], ['heals', 'Self-heals & maintenance', 'healsdays', 'docsweeps', 'batchsize', 'harmbatch', 'healbatch']]],
   ];
   // The heading of the part of SETS that holds the row of the rule k, or null (no group has it).
   const partOf = (k) => { const p = SETS.flatMap((s) => s[3]).find((x) => x.slice(2).includes(k)); return p ? p[1] : null; };
@@ -224,7 +232,7 @@
     const r = c.rules && typeof c.rules === 'object' ? c.rules : {};
     if (action === 'rules') { if (a.some((x) => /^(reviewsmax|reviewsmin|minorstop)=/.test(String(x)) && (r[String(x).split('=')[0]] ?? null) === null)) return null; // a review rule the record names none of is the pack's: no command puts that back
       if (a.some((x) => { const k = String(x).split('=')[0]; return own(WORD_BACK, k) && WORD_BACK[k](r[k]) === null; })) return null; // a rule with a word, a number or a list that the record does not hold: no value to put back
-      return ['rules', a.map((x) => { const k = String(x).split('=')[0]; if (own(WORD_BACK, k)) return `${k}=${WORD_BACK[k](r[k])}`; if (k === 'reviewsmax' || k === 'reviewsmin') return `${k}=${r[k]}`; if (k === 'healsdays') return `${k}=${num(r.healsdays) === null ? 30 : r.healsdays}`; if (k === 'followupdepth') return `${k}=${num(r.followupdepth) === null ? 3 : r.followupdepth}`; if (k === 'cardusd' || k === 'issueusd' || k === 'dayusd') return `${k}=${r[k] || 'off'}`; if (k === 'teststep') return `${k}=${r[k] === 'solo' ? 'solo' : 'on'}`; return `${k}=${isArea(k) ? (list(r.never).includes(k) ? 'off' : 'on') : r[k] === false ? 'off' : 'on'}`; })];
+      return ['rules', a.map((x) => { const k = String(x).split('=')[0]; if (own(WORD_BACK, k)) return `${k}=${WORD_BACK[k](r[k])}`; if (k === 'reviewsmax' || k === 'reviewsmin') return `${k}=${r[k]}`; if (k === 'healsdays') return `${k}=${num(r.healsdays) === null ? 30 : r.healsdays}`; if (k === 'followupdepth') return `${k}=${num(r.followupdepth) === null ? 3 : r.followupdepth}`; if (k === 'batchsize') return `${k}=${batchSize(r)}`; if (k === 'cardusd' || k === 'issueusd' || k === 'dayusd') return `${k}=${r[k] || 'off'}`; if (k === 'teststep') return `${k}=${r[k] === 'solo' ? 'solo' : 'on'}`; return `${k}=${isArea(k) ? (list(r.never).includes(k) ? 'off' : 'on') : r[k] === false ? 'off' : 'on'}`; })];
     }
     if (action === 'atonce') return num(c.suiteAtOnce) === null ? null : ['atonce', [String(c.suiteAtOnce)]];
     if (action === 'suite-mode') return ['suite-mode', [c.suiteMode === 'parallel' ? 'parallel' : 'serial']]; if (action === 'fix-session') return c.fixSession === 'resume' || c.fixSession === 'fresh' ? ['fix-session', [c.fixSession]] : null; if (action === 'build-prompt') return ['build-prompt', [c.buildPrompt === 'lean' ? 'lean' : 'full']];
@@ -754,7 +762,7 @@
   const relength = () => S.at.forEach((p) => p.ctx.relength());
   // What the parts of this file hold (parts/rules-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use. A kept lane's handlers use on.
-  const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, ROWCOPY, SETS, partOf, ARM_MS,
+  const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, SETS, partOf, ARM_MS,
     KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, BAR, OB, num, list, ctl, same, plural, prio, pre,
     isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, draftOf,
     draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength, PANELS, placed };

@@ -2,7 +2,8 @@
 // Control Tower v2's Rules destination (index.html): the effort menu of an OpenCode builder (#3066), on the Builder row
 // of Rules, Card seats, and on the Fix and Test fix seats of the Presets editor. The snapshot gives the builder seat
 // OpenCode's six efforts (modelSettings.builder.clis.opencode.efforts), and a fix seat takes the builder's. Also the
-// Presets editor's Save its rules as a preset, whose rules it keeps, the Rules row Auto-file self-heals batches, and
+// Presets editor's Save its rules as a preset, whose rules it keeps, the Rules rows Auto-file self-heals batches and
+// Batch card size, and
 // Presets on this machine's row of another project after Change preset.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
@@ -121,6 +122,25 @@ test('Rules: On in Auto-file self-heals batches, under Auto-file harm batches, s
   await settle(); await settle();
   // The Undo goes with the change it undoes (undoes, undoRun in panels/rules.js), so the host keeps a save made since.
   assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['healbatch=off'], repo: 'sample', undoes: [['rules', ['healbatch=on']]] }], 'Undo did not send rules healbatch=off with the change it undoes');
+});
+// Bug it catches: the Rules tab had no row Batch card size, so rules.batchsize could be set only with the command; or
+// the row sat away from Auto-file harm batches, dropped a size set with the command, sent another value, its Undo did
+// not send the size before, or the batch rows still said a fixed "up to 10" in place of the size in force.
+test('Rules: 5 entries in Batch card size, above Auto-file harm batches, sends batchsize=5, and its Undo sends the size before', async () => {
+  const d = snapOf(); d.panels.rules.data.control.rules = { ...d.panels.rules.data.control.rules, batchsize: 7, harmbatch: false, healbatch: false };
+  const w = v2({ query: '?tab=rules' }); deliver(w, d);
+  const row = rulesP(w).querySelector('.rules-row[data-rule="batchsize"]');
+  assert.ok(row, 'the Rules tab drew no row Batch card size');
+  assert.equal(row.nextElementSibling && row.nextElementSibling.dataset.rule, 'harmbatch', 'the row is not directly above Auto-file harm batches');
+  assert.deepEqual([...row.querySelectorAll('[data-act^="batchsize-"]')].map((b) => b.textContent), ['1 entry', '3 entries', '5 entries', '7 entries', '10 entries']);
+  for (const k of ['harmbatch', 'healbatch']) assert.match(rulesP(w).querySelector(`.rules-row[data-rule="${k}"]`).textContent, /up to 7 /, `${k} does not say the size in force`);
+  w.posts.splice(0);
+  act(row, 'batchsize-5').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['batchsize=5'], repo: 'sample' }], '5 entries did not send rules batchsize=5');
+  act(rulesP(w).querySelector('.rules-note'), 'undo').click();
+  await settle(); await settle();
+  assert.deepEqual(w.posts.splice(0).map((p) => p.body), [{ action: 'rules', args: ['batchsize=7'], repo: 'sample', undoes: [['rules', ['batchsize=5']]] }], 'Undo did not send rules batchsize=7 with the change it undoes');
 });
 // Bug it catches: the preset marks counted healbatch under the row Auto-file harm batches, so after a preset with both
 // rules Off and `rules healbatch=on`, the unchanged harm row showed "has Off" and its Put back changed healbatch.

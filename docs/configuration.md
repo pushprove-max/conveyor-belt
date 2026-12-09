@@ -881,6 +881,16 @@ while its entry is on the list is of the card that saw it: the next batch card o
 closes. An entry that a shut batch card gave back counts its days from that day. An entry with no date of its own is dated
 when Conveyor first checks the list, so it stays for the whole number of days. Conveyor checks the list at each turn of its loop.
 
+## Batch card size
+
+The rule `batchsize` (`rules.batchsize` in the control record) sets the most entries one batch card of the Self-heals
+list holds. The number is from 1 to 20, and 10 at first. A control record with no `rules.batchsize`, or with a value
+that does not read, gives 10. `conveyor.sh control rules batchsize=<1-20>` sets it and refuses any other value. The
+row **Batch card size** on the Rules tab sets 1, 3, 5 or 10 entries, and also shows the number in force when it is
+another. The rule applies to each batch card filed after you set it: by **File a batch card** on the Board, by
+`conveyor.sh heals batch`, and by the rules **Auto-file harm batches** and **Auto-file self-heals batches**. A card
+filed before keeps its entries. A docs sweep stays one card for its area.
+
 ## Self-heals fix
 
 The pack's `heals.fix` sets the default models of `conveyor.sh heals fix` ([Commands](commands.md)).
@@ -1778,7 +1788,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - `rules.harmbatch`: whether the loop files harm batch cards. It is off at first, and a control record with no
   `rules.harmbatch` reads as off. When it is on, the loop files one harm batch card for each area of the self-heals
   list that has parked `harm` or `cleanup` entries and no open harm batch card. A parked entry went on the list in
-  place of a follow-up. The card holds up to `rules.batchsize` (10 at first) of those entries and goes
+  place of a follow-up. The card holds up to `rules.batchsize` ([Batch card size](#batch-card-size), 10 at first) of those entries and goes
   to the queue, so you do not have to release it. The loop files it at a turn that has a free slot. When it is off,
   only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
   `conveyor.sh control rules harmbatch=on|off` sets it
@@ -1786,7 +1796,7 @@ accounts. `conveyor.sh control` or the Board's Rules tab sets it. Every value is
 - `rules.healbatch`: the rule Auto-file self-heals batches. It is off at first, and a control record with no
   `rules.healbatch` reads as off. When it is on, the loop files one Self-heals batch card for each area of the
   self-heals list that has ready entries that are not harm batch entries and no open Self-heals batch card. The card
-  holds up to `rules.batchsize` (10 at first) of those entries and goes to the queue. The loop files it at a turn that has a free slot. When it is
+  holds up to `rules.batchsize` ([Batch card size](#batch-card-size), 10 at first) of those entries and goes to the queue. The loop files it at a turn that has a free slot. When it is
   off, only `conveyor.sh heals batch <area>` (or "File a batch card" on the Board) files one.
   `conveyor.sh control rules healbatch=on|off`, or **Auto-file self-heals batches** on the Board's Rules tab, sets it,
   and a preset holds it,
@@ -2066,7 +2076,7 @@ issue. It can also set the lanes (`lanes`) and whether they lend themselves (`la
 Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, `testFix`), Fix session
 (`fixSession`), where a collaborator's new
 issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
-`docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build),
+`batchsize` (Batch card size), `docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build),
 `serena`, `reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
 Factory default sets the three review rules to the pack's setting. A preset never holds the per-card settings
 (`cards`), `filing`, `pickBack`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.

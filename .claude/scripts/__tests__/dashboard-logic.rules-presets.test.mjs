@@ -16,7 +16,7 @@ const S = { d: null, read: null, presetsSaved: new Map() };
 const api = factory({ S, list: (v) => (Array.isArray(v) ? v : []) });
 
 let presets = null;
-const shared = { ROWKEYS: { cap: ['cap'] }, ROWCOPY: {}, MUT_WHEN: [], MUT_MIN: [], USD_STEPS: [] };
+const shared = { ROWKEYS: { cap: ['cap'] }, ROWCOPY: {}, BATCH_SIZES: [], MUT_WHEN: [], MUT_MIN: [], USD_STEPS: [] };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/rules-presets.js', import.meta.url), 'utf8'),
   { window: { DASH_APP: { part: (name, fn) => { presets = fn(shared); }, control: { hear: () => {} } } } });
 

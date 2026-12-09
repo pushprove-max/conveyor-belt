@@ -46,12 +46,12 @@
   const SEATS = ['model', 'reviewer', 'judge', 'tests'];
   // The rules a preset can set, as lib/preset.sh's PRESETRULES (under the record's rules) and PRESETTOP.
   const UNDER = new Set(['P0', 'P1', 'P2', 'P3', 'followups', 'push', 'visible', 'lint', 'failfast', 'teststeponly', 'testskip', 'teststep', 'pushbatch',
-    'pushbatchwhen', 'pushbatchtests', 'split', 'pick', 'cardusd', 'issueusd', 'dayusd', 'healsdays', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues',
+    'pushbatchwhen', 'pushbatchtests', 'split', 'pick', 'cardusd', 'issueusd', 'dayusd', 'healsdays', 'batchsize', 'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues',
     'blockrun', 'followupdepth', 'docsweeps', 'harmbatch', 'healbatch', 'flakyheld', 'mutwhen', 'mutmin', 'never', 'serena', 'reviewsmax', 'reviewsmin', 'minorstop']);
   // The fix seats: a seat as the others, but one that names a model alone is kept by a save (presetrules(), lib/preset.sh).
   const FIXSEATS = ['fix', 'testFix'], ANYSEAT = SEATS.concat(FIXSEATS);
   const ON = [[true, 'On'], [false, 'Off']], PACK = "Pack's setting";
-  // Each rule: its key, name, what it does (null for a rule whose Rules row has them in ROWCOPY, panels/rules.js, filled from there when
+  // Each rule: its key, name, what it does (a function of the Batch card size in force for a batch rule; null for a rule whose Rules row has them in ROWCOPY, panels/rules.js, filled from there when
   // rules.js asks for the part), its group in the editor (a key of SETS, read by groupOf() for a rule no row shows), and its choices ([value, words], or
   // [value, words, the data-act word it had before the words changed]: the Rules tab's, with the value set when it is another); a number the Rules tab steps ({step: [lowest, highest], from: the value
   // stepped from when none is set, off: the words of null}), a seat (seat), the judge's levels (levels), kinds (kinds),
@@ -82,8 +82,8 @@
     ['issueusd', 'Issue dollar limit', 'The most all cards of one issue can spend.', 'spend', []], ['dayusd', 'Project daily dollar limit', 'The most this project can spend in a day. At 90% of it no new card starts.', 'spend', 'usd'],
     ['healsdays', 'Self-heals expiry', 'The days an unfixed, unseen entry stays on the Self-heals list. A Real bug, or a parked cleanup entry that waits for a harm batch, does not expire.', 'automation', [[7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']]],
     ['docsweeps', 'Auto-file docs sweeps', 'The loop files a docs sweep card for each area of the Docs list with an open entry and no open sweep card, at most one a day for each area.', 'automation', ON],
-    ['harmbatch', 'Auto-file harm batches', 'The loop files a harm batch card of up to rules.batchsize (10 at first) parked harm entries for each area of the Self-heals list with no open harm batch card.', 'automation', ON],
-    ['healbatch', null, null, 'automation', ON],
+    // The choices of Batch card size are the Rules tab's own (BATCH_SIZES, panels/rules.js), filled when rules.js asks for the part.
+    ['batchsize', null, null, 'automation', []], ['harmbatch', null, null, 'automation', ON], ['healbatch', null, null, 'automation', ON],
     ['push', 'Auto-push landed cards', 'The loop pushes each landing, or the landings together after their combined test run when Batch pushes after combined tests is On.', 'landing', ON], ['landAs', 'Send landed cards to','Main, or one pull request.', 'landing', [['main', 'Main'], ['pr', 'Pull request'], [null, PACK]]],
     ['prMerge', 'Merge pull request', 'Who merges the pull request.', 'landing', [['button', 'Button'], ['release', 'Release'], ['idle', 'Idle'], [null, PACK]]], ['pushCheck', 'Test before a push', 'The linked test files run on main before a push.', 'landing', [[true, 'On'], [false, 'Off'], [null, PACK]]],
     ['pushbatch', 'Batch pushes after combined tests', 'Landings wait and are pushed together.', 'landing', ON], ['pushbatchwhen', 'Combined run is due', 'After this many landings, or at a UTC time of day.', 'landing', [[2, '2 landings'], [3, '3 landings'], [5, '5 landings'], [10, '10 landings']]],
@@ -149,7 +149,7 @@
     if (m.kind === 'ssh') return `${name}: ${str(m.target) || 'no address'}${str(m.dir) ? ` in ${m.dir}` : ''}`;
     return m.kind === 'local' ? name : JSON.stringify(v);
   }
-  const SAID = { guard: (v) => `${v}%`, cardusd: usd, issueusd: usd, dayusd: usd, healsdays: (v) => `${v} days`,
+  const SAID = { guard: (v) => `${v}%`, cardusd: usd, issueusd: usd, dayusd: usd, healsdays: (v) => `${v} days`, batchsize: (v) => SH.batchEntries(v),
     pushbatchwhen: (v) => (typeof v === 'number' ? `${v} landings` : `at ${v} UTC`), mutmin: (v) => `${v}%`,
     blockrun: (v) => (v === 0 ? 'Off' : plural(v, 'card', 'cards')), lanes: lanesSaid,
     serena: (v) => (list(v).length ? list(v).map((x) => nameIn(SERENA_ROLES, x)).join(', ') : 'Off') };
@@ -716,7 +716,9 @@
   function editRow(k) {
     const h = S.ctx.h, e = P.edit, [, name, what, , kind] = RULE.get(k), inP = e.on.has(k), r = h('div', `rules-row${inP ? '' : ' pre-row-off'}`), key = h('div', 'rules-key'), box = h('div', 'rules-ctl');
     r.dataset.rule = k;
-    key.append(h('span', 'board-label', name), h('span', 'rules-what', what));
+    // A batch rule's words name the Batch card size in force: the draft's when it is in the preset, else the project's.
+    const said = typeof what === 'function' ? what(SH.batchSize({ batchsize: e.on.has('batchsize') ? e.set.batchsize : at(ctlNow(), 'batchsize') })) : what;
+    key.append(h('span', 'board-label', name), h('span', 'rules-what', said));
     const lab = h('label', 'pre-inset'), cb = h('input');
     cb.type = 'checkbox'; cb.checked = inP; cb.dataset.act = `preset-in-${k}`; cb.setAttribute('aria-label', `${name} in the preset`);
     // Put in, a rule takes the project's value shown: Lanes only the lanes the editor shows (editLanes), none past its cap.
@@ -824,6 +826,7 @@
     // A rule whose Rules row is in ROWCOPY (panels/rules.js) has that row's name and what it does.
     Object.keys(shared.ROWCOPY).forEach((r) => { const k = (ROWS[r] || [])[0]; if (RULE.has(k)) [RULE.get(k)[1], RULE.get(k)[2]] = shared.ROWCOPY[r]; });
     window.DASH_APP.control.hear(heard);
+    RULE.get('batchsize')[4] = shared.BATCH_SIZES.map((n) => [n, shared.batchEntries(n)]);
     RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]); ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
     return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights, countOf, presetHeard };  // the setup's Step 0 cards show the chips too; its rail, countOf
   });

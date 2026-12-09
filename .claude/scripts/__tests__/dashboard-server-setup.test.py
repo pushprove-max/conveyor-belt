@@ -41,6 +41,20 @@ class Setup(unittest.TestCase):
         # build, as SETUP_NAMED did not name it, so the Setup box marked the wrong row as set.
         self.assertEqual(dh.ds.setup_rules('rules', ['healbatch=on']), ['healbatch'])
 
+    def test_batchsize_takes_1_to_20_alone(self):
+        # Bug it catches: the host refused the row Batch card size's `rules batchsize=5` (400), or booked it as the
+        # row Never build, or passed a size `control rules` refuses (0, 21, x, or on as an area rule's word).
+        fresh_control()
+        out = dh.ctl({**act('rules', 'batchsize=5'), 'setup': True}, self.ct)
+        self.assertEqual(out.status, 200, f'POST /control rules batchsize=5 with setup answered {out!r}')
+        self.assertIn('control rules batchsize=5', calls(), f'POST /control rules batchsize=5 with setup ran: {calls()!r}')
+        self.assertEqual(dh.ds.setup_rules('rules', ['batchsize=5']), ['batchsize'])
+        for v in ('0', '21', 'x', 'on', '05'):
+            with self.subTest(value=v):
+                fresh_control()
+                out = dh.ctl(act('rules', f'batchsize={v}'), self.ct)
+                self.assertEqual((out.status, calls()), (400, ''), f'POST /control rules batchsize={v} answered {out!r}, ran {calls()!r}')
+
     def test_record_only_reads(self):
         # Bug it catches: a Rules Undo wrote its value over a newer save from another tab, as the Board could not read
         # the record again first (undoRun, panels/rules.js). record runs `control` alone, which changes nothing; with

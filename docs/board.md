@@ -1291,7 +1291,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    and Batch pushes after combined tests.
 6. **Spend & limits**: Pause at the weekly Claude limit and the dollar limits.
 7. **Automation & Foreman**: the rules of Foreman acts without asking, the switches of Skip GitHub issues for,
-   Self-heals expiry, Auto-file docs sweeps, Auto-file harm batches and Auto-file self-heals batches.
+   Self-heals expiry, Auto-file docs sweeps, Batch card size, Auto-file harm batches and Auto-file self-heals batches.
 8. **Other rules**: a rule of the Rules tab that no group above has. This step shows only when there is such a rule.
 
 A step shows only the rules that your Conveyor has. Each rule shows its name, what it does and the controls of the
@@ -1666,11 +1666,14 @@ one control, and the value in force is the selected part.
      no GitHub issue, each On or Off.
    - **Self-heals & maintenance**: **Self-heals expiry** (the days an entry of the Self-heals list can go unfixed and
      unseen before it leaves the list. A **Real bug** does not expire), **Auto-file docs sweeps** (On or Off: `conveyor.sh control rules
-     docsweeps=on|off`), **Auto-file harm batches** (On or Off: `conveyor.sh control rules harmbatch=on|off`. On, the loop
-     files a harm batch card of up to `rules.batchsize` (10 at first) parked harm entries for each area of the Self-heals list with no open harm
-     batch card) and, under it, **Auto-file self-heals batches** (On or Off: `conveyor.sh control rules
-     healbatch=on|off`. On, the loop files a Self-heals batch card of up to `rules.batchsize` (10 at first) self-heals entries for each area of the
-     Self-heals list with no open Self-heals batch card).
+     docsweeps=on|off`), **Batch card size** (the most entries one batch card of the Self-heals list holds: 1, 3, 5 or
+     10 entries, and the number in force when it is another; `conveyor.sh control rules batchsize=<1-20>`, 10 at first),
+     **Auto-file harm batches** (On or Off: `conveyor.sh control rules harmbatch=on|off`. On, the loop
+     files a harm batch card for each area of the Self-heals list with no open harm batch card. The card holds parked
+     harm entries, at most the Batch card size) and, under it, **Auto-file self-heals batches** (On or Off: `conveyor.sh control rules
+     healbatch=on|off`. On, the loop files a Self-heals batch card for each area of the Self-heals list with no open
+     Self-heals batch card. The card holds self-heals entries, at most the Batch card size). These two rows show the
+     Batch card size in force.
 
 You set the order of the issues in **Held and queued issues** on Overview: **Move up**, **Move down**, or a drag. Its
 Queue column also shows each pinned card ID at its place in the pinned order, with **Move up**, **Move down** and
