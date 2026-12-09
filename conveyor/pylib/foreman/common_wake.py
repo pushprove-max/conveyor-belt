@@ -226,7 +226,7 @@ RECHECK_NEED = r'''(.recordsNewer == true and (.health.blocked | arrays | length
 RECHECK = r'''([$h | fromjson? | objects] | first) as $h | (.recordsNewer == true) as $n | ([$h.blocked, .recordsNow.blocked? | arrays] | first) as $b | ([.recordsNow.lines? | arrays] | first) as $l
       | ([$h.stuck | arrays | map(objects)] | first) as $s | if $n and $b and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
       | if (.health.stuck | type) != "array" then .
-        elif $s then [.health.stuck[] | objects | {card, step}] as $k | .health.stuck = [$s[] | select({card, step} | IN($k[]))]
+        elif $s then .health.stuck |= map(objects | {card, step} as $k | first($s[] | select({card, step} == $k)) // empty)
         else .health.stuck |= map(objects | select(.late == true and .process != "gone" and ((.process | type) == "string" or (.alive | type) == "object")
             and ([.stopped, .waitsOn, .waitedOn, .cases, .did] | all(. == null)) | not))
           | if $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end end'''
@@ -239,8 +239,9 @@ def recheck(repo, main, rec, err):
     (.live) changes no card record (#1784: a card in its test step was named stuck from an older snapshot), and only at
     the step the snapshot names: one stuck since at a newer step is not the stuck card the snapshot's line names. A
     stuck card health lists so is given as health gives it now, its reason too (one restarted since for a stall is
-    "ended and retried", no longer the snapshot's no output). When health does not read, the blocked cards the
-    snapshot's recordsNow (commands/snapshot.sh) holds and, of the stuck ones, only those no new live output can
+    "ended and retried", no longer the snapshot's no output) and its process (alive), as that can have ended or
+    started since. When health does not read, the blocked cards the snapshot's recordsNow (commands/snapshot.sh)
+    holds and, of the stuck ones, only those no new live output can
     clear: each but one late for silence alone (no stop, wait, overdue test case or stall retry named) whose own
     process is alive (a session's process not gone, or another step's alive): a live process is never named stuck
     from an old snapshot, and a card whose process is gone, in any step, still is. And of a snapshot older than the
@@ -298,19 +299,26 @@ def setasidekeep(path, repo, notes, seen):
     return True
 
 
-def restuck(last, rows, recs, seen):
-    """rows (the poll's, "<repo> TAB <key> TAB <kind> TAB <issues> TAB <text>") less each stuck or stopped card, not
-    reported yet, of a record read before last that recheck() of its kept snapshot, made now, no longer lists stuck at
-    the same step: the reads of the records after it can take minutes, in which the card can land or move on. A record
-    whose kept snapshot does not read keeps its rows. recheck()'s stderr goes to the record's error file, which the next
-    poll keeps the notes of (setasidekeep()); each set-aside note that recheck's health read said adds its row once."""
-    for repo, main in recs:
-        if repo == last:
+def restuck(last, rows, recs, seen, snaps, put):
+    """(rows, 0): rows (the poll's, "<repo> TAB <key> TAB <kind> TAB <issues> TAB <text>") less each stuck or stopped
+    card, not reported yet, of a record read before last that recheck() of its snapshot of this poll (snaps, by repo:
+    the one its rows came from, not the kept file, which `foreman status` can rewrite with the card at a newer step),
+    made now, no longer lists stuck at the same step: the reads of the records after it can take minutes, in which the
+    card can land or move on. The record last is checked so too once an earlier one was: those health reads take as
+    long. Each such row health still lists wakes at once, put(<its rows>), as reidle() does: the next record's health
+    read, or reidle()'s snapshot reads, come after its wake, not between its check and its wake; (rows, put's exit)
+    when put does not give 0. A record with no snapshot of this poll that reads keeps its rows. recheck()'s stderr goes
+    to the record's error file, which the next poll keeps the notes of (setasidekeep()); each set-aside note that
+    recheck's health read said adds its row once."""
+    waited = False
+    for repo, main in [x for x in recs if x[0] != last] + [x for x in recs if x[0] == last]:
+        if repo == last and not waited:
             continue
         s = lines_of(seen)
-        snap = _read(f"{common.FD}/conveyor-snapshot-{repo}.json")
+        snap = snaps.get(repo, "")
         if not any(_unrep(r, repo, s) for r in rows) or not has_object(snap):
             continue
+        waited = True
         err = f"{common.FD}/conveyor-watch-{repo}.err"
         rc, keep = jq(".health.stuck | arrays | .[] | objects | .card | strings", recheck(repo, main, snap, err), "-r")
         k = {"\t".join(r.split("\t")[:2]) for r in rows}
@@ -319,7 +327,11 @@ def restuck(last, rows, recs, seen):
             continue
         kept = set(keep.split("\n"))
         rows = [r for r in rows if not _unrep(r, repo, s) or (fld(fld(r.split("\t"), 1).split(":"), 1) in kept)]
-    return rows
+        now = [r for r in rows if _unrep(r, repo, s)]
+        r = put(now) if now else 0
+        if r:
+            return rows, r
+    return rows, 0
 
 
 def _unrep(r, repo, seen):

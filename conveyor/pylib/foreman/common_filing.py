@@ -217,17 +217,47 @@ def _ended(fin):
             pass
 
 
+def _at(line):
+    """The time a line of $SF/in was added (its 4th field, epoch seconds); None for an older engine's, with none."""
+    f = line.split("\t")
+    return int(f[3]) if len(f) > 3 and re.fullmatch(r"[0-9]+", f[3]) else None
+
+
+def in_mtime():
+    """$SF/in's mtime, epoch seconds; None when it does not read."""
+    try:
+        return int(os.stat(SF + "/in").st_mtime)
+    except OSError:
+        return None
+
+
+def keep_mtime(m):
+    """After this engine wrote $SF/in, its mtime is m again (its mtime before the write) while an older engine's line
+    is in it: such a line has no time and takes its age from the mtime, so a write of this engine must not make it young
+    (a refused filing's line would then keep start held for good while filings come under 600 s apart)."""
+    if m is None:
+        return
+    try:
+        rows = common._read(SF + "/in", whole=True)
+    except OSError:
+        return
+    if any(_at(x) is None for x in rows.split("\n") if x):
+        try:
+            os.utime(SF + "/in", (m, m))
+        except OSError:
+            pass
+
+
 def ends():
     """Under the shared lock: each end left in $SF/ended takes its line from $SF/in (its first 3 fields); a line added
-    over 600 s ago (its 4th field, epoch seconds; with none, as an older engine's, the file's mtime) is dropped, said on
+    over 600 s ago (its 4th field, epoch seconds; with none, as an older engine's, the file's mtime, which this engine's
+    writes leave as it was: keep_mtime()) is dropped, said on
     stderr (a call another hook refused gets no filed hook); a line kept is kept whole, as an older engine ends its own
     by the whole line."""
     fin = SF + "/in"
-    try:
-        m = int(os.stat(fin).st_mtime)
-    except OSError:
-        m = None
+    m = in_mtime()
     _ended(fin)
+    keep_mtime(m)
     try:
         rows = common._read(fin, whole=True)
     except OSError:
@@ -236,10 +266,9 @@ def ends():
         return
     now, keep, gone = common.filing_now(), [], []
     for x in rows.removesuffix("\n").split("\n"):
-        f = x.split("\t")
-        at = int(f[3]) if len(f) > 3 and re.fullmatch(r"[0-9]+", f[3]) else m
-        if now - at > 600:
-            gone.append(f[0])
+        at = _at(x)
+        if now - (m if at is None else at) > 600:
+            gone.append(x.split("\t")[0])
         else:
             keep.append(x)
     if not gone:
@@ -249,6 +278,7 @@ def ends():
             o.writelines(x + "\n" for x in keep)
     except OSError:
         return
+    keep_mtime(m)
     print(f"foreman filing: a filing of session {' '.join(gone)} had no filed hook in 600 s (another hook refused its "
           f"call, or its session ended); it no longer holds new issues ({SF}/in)", file=sys.stderr)
 

@@ -24,7 +24,7 @@ record's own:
     place of stuck, and a stopped engine (health's engineStopped), idle or not, is one item that does so for the
     engine and names the cards it holds, and the command for each of their own processes stopped too; each only once
     two polls in a row, at least a poll apart, list it, and `conveyor.sh health`, read now, too at the same step when it reads,
-    with health's reason; when it does not read, only one no new live output can clear (recheck(); for a record read before the last, again before the wake: restuck())
+    with health's reason; when it does not read, only one no new live output can clear (recheck(); for a record read before the last, and then the last, again, and woken at once: restuck())
   a card that has waited for main to change, or on another card, for the pack's foreman.waitWake minutes (default 10), a card waited on only once it has had no new action for those minutes, is blocked or is off the belt: it names the card, what it waits on and that card's step and last action (for main, each main-red fix card
     open or blocked); once per wait, and "still waiting" after each further waitWake minutes of it
   the record unreachable: no snapshot on three polls in a row and for 2 minutes, and none from one more read with a
@@ -245,7 +245,7 @@ class Poll:
 
     def __init__(self, now):
         self.now, self.p0 = now, int(time.time())
-        self.cur, self.sent, self.failed, self.hnew, self.lates = [], [], [], [], []
+        self.cur, self.sent, self.failed, self.hnew, self.lates, self.snaps = [], [], [], [], [], {}
 
     def files(self, repo):
         return [f"{common.FD}/conveyor-{k}-{repo}.txt" for k in ("down", "ghreach", "ghout")]
@@ -381,7 +381,9 @@ class Poll:
         minutes: a slow snapshot, health, then the longer read), or, after the last, run() reads the idle records again
         (reidle()), whose asks can take as long. 0, or putnow()'s exit when it was not put."""
         for n, (repo, main) in enumerate(R.RECS, 1):
-            one = R.Record(repo, main, self.now, await_of(repo)).rows()
+            rec = R.Record(repo, main, self.now, await_of(repo))
+            one = rec.rows()
+            self.snaps[repo] = rec.rec  # the snapshot its rows came from, for restuck()
             self.cur += one
             self.failed += [p for p in self.files(repo) if (R.words(p, 3) or ["", ""])[1] == str(self.now)]
             if len(R.RECS) < 2:
@@ -394,18 +396,23 @@ class Poll:
                 return r
         return 0
 
+    def recheckrows(self):
+        """A stuck card of a record read before the last (and then of the last, once those reads took time), and each
+        idle record, are checked again now, as their rows are minutes old (restuck(), reidle(): each stuck or idle row
+        still so wakes at once, in a wake of its own, before the next record's read). Returns as putnow()."""
+        if len(R.RECS) < 2:
+            return 0
+        self.cur, r = common_wake.restuck(R.RECS[-1][0], self.cur, R.RECS, R.SEEN, self.snaps, self.putnow)
+        return r or self.reidle()
+
     def run(self):
         r = self.records()
         if r:
             return r
         self.downend()
-        # A stuck card of a record read before the last, and each idle record, are checked again now, as their rows are
-        # minutes old (restuck(), reidle(): each idle row still idle wakes at once, in a wake of its own).
-        if len(R.RECS) >= 2:
-            self.cur = common_wake.restuck(R.RECS[-1][0], self.cur, R.RECS, R.SEEN)
-            r = self.reidle()
-            if r:
-                return r
+        r = self.recheckrows()
+        if r:
+            return r
         self.holdlandings()
         s = common_wake.lines_of(R.SEEN)
         new = [x for x in self.cur if f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""]

@@ -137,8 +137,10 @@ def _enter():
         if sl is not None:
             cf.ends()
             open(sf + "/held", "a").close()
+            m = cf.in_mtime()
             with open(sf + "/in", "a", encoding="utf-8", errors="surrogateescape") as f:
                 f.write(f"{run.SID}\t{common.FD}\t{cf.TID}\t{common.filing_now()}\n")
+            cf.keep_mtime(m)
     except OSError:
         if sl is not None:
             os.close(sl)
