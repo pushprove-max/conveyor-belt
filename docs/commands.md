@@ -457,7 +457,8 @@ Tests:
   session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
   `## Done when` section. When that reply ends with a `DONE-OUTSIDE` line, it lists each path the line names that is not
-  under `conveyor/state/` (a file name with no folder too) and is not an issue comment's link, and says so when the line
+  under `conveyor/state/` (a file name with no folder too) and is not an issue comment's link (when the line has an
+  evidence part, `; evidence:`, only the paths after it), and says so when the line
   names no path in `conveyor/state/` (a state file, or the state folder itself), no issue as `#<number>` and no issue comment: the review of the line can read only those. It also lists the lines of the pages that the change does not change (the `.md` files under
   `docs/` and each `README.md`) that name a function, command, pack setting or rule key that the change removes or renames, as
   `<page>:<line>: names <name>, which this change removed`. When another pack setting has the same key as the removed

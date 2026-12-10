@@ -68,16 +68,19 @@ endline() { # <reply>
 # one of them, and each path it names must be under conveyor/state/ or be a comment link (#2961: lines that named a picture in /tmp, a card's .trailers file or no evidence at
 # all each went to a review that blocked the card). A path is a word with a `/`, or a file name with no folder (a
 # name, a dot and an extension of two or more characters that starts with a letter, an optional `:<line>`; #2971: a
-# bare `c1.trailers` passed). Precheck prints these (commands/precheck.sh), and nochange() blocks such a line before
-# its review (lib/followups.sh).
+# bare `c1.trailers` passed). When the line has an evidence part (`; evidence:`, or `evidence:` first on the line, as
+# rules/card-core.md writes it), only the words after its first one are read as paths: the text before it is the
+# description (#3179: `A/B/C` in a description blocked the card; a word such as `counterevidence:` is no separator). Precheck
+# prints these (commands/precheck.sh), and nochange() blocks such a line before its review (lib/followups.sh).
 outsidebad() { # <reply>
-  local said w ok=''
+  local said ev w ok=''
   said=$(endline "$1")
   [[ $said == "DONE-OUTSIDE:"* ]] || return 0
+  ev=${said#DONE-OUTSIDE:}; [[ ! $ev =~ (^|;)[[:space:]]*evidence:(.*) ]] || ev=${BASH_REMATCH[2]}
   [ -z "$(outsidenums "$said")" ] && [ -z "$(outsidecomments "$said")" ] || ok=1
   while IFS= read -r w; do
     if [[ $w =~ ^$OUTSIDESTATEPATH$ && $w != *..* ]] || [[ $w =~ ^$OUTSIDECOMMENTLINK$ ]]; then ok=1
     else printf 'The DONE-OUTSIDE line names %s, which is not in conveyor/state/: its review reads only records in conveyor/state/, issues named as #<number> and issue comments named as #<number> comment <id> or by their link. Make the change in the repository, or name the record, the issue or the comment.\n' "$w"; fi
-  done < <(tr -s '[:space:]' '\n' <<<"${said#DONE-OUTSIDE:}" | sed -E "s/^[\`\"'(<[]+//; s/[\`\"'),;:.>]+\$//" | grep -E '/|[^.]\.[[:alpha:]][[:alnum:]]+(:[0-9]+)?$')
+  done < <(tr -s '[:space:]' '\n' <<<"$ev" | sed -E "s/^[\`\"'(<[]+//; s/[\`\"'),;:.>]+\$//" | grep -E '/|[^.]\.[[:alpha:]][[:alnum:]]+(:[0-9]+)?$')
   [ -n "$ok" ] || echo 'The DONE-OUTSIDE line names no record in conveyor/state/, no issue as #<number> and no issue comment: its review has no evidence to read. Make the change in the repository, or name the record, the issue or the comment.'
 }
