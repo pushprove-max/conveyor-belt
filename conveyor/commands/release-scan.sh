@@ -143,6 +143,12 @@ rswrite() {
   # its commit and its tag (a "del" pattern's line is read at the tag, so a newer tag of the same commit changes it).
   { [ -z "$6" ] || [[ $sha == "$6"* ]]; } && { [ -z "$7" ] || [ "=$base" = "$7" ]; } \
     || { echo "conveyor: release-scan: the last diff scan is ${base:-no tag}..${sha:0:12}, not ${7:+${7#=}..}${6:0:12}: reload the Diff Scan and try again; nothing changed" >&2; return 2; }
+  # A record saved before it kept more (its warnings past the first RELSCANMAX in its count alone): a dismiss or keep
+  # cannot see those warnings, so it cannot show the write, and the record would keep its old counts. Nothing is written.
+  # Bug: the store was written and the record left, so the Board showed the old counts until the next diff scan.
+  local old='def oldrec: (.more | type) != "array" and ((.count | numbers) // 0) > ([.items[]?] | length);'
+  ! jq -e "$old"' .patternWarnings | oldrec' "$run" > /dev/null 2>&1 \
+    || { echo "conveyor: release-scan: the last diff scan was saved before an update and keeps the warnings past its first $RELSCANMAX in its count alone: run the diff scan again, then try again; nothing changed" >&2; return 2; }
   # side: the warning's, as the scan read its pattern (relscanwline()); in a scan kept from before side was recorded,
   # its pattern's in the patterns file as it is now (relscansides()).
   if ! side=$(jq -er --arg i "$2" --arg f "$3" --argjson l "$4" --argjson sides "$(relscansides || echo '{}')" '.patternWarnings | first(.items[]?, .more[]?, .dismissedItems[]?
@@ -172,9 +178,9 @@ rswrite() {
   ls=$(jq -c "$([ "$1" = keep ] && echo '[.patternWarnings.dismissedItems[]?]' || echo '[.patternWarnings | .items[]?, .more[]?]')" "$run" 2>/dev/null) \
     && ls=$(relscankeys "$sha" "$base" "$ls" "$(jq -cn --arg i "$2" --arg f "$3" '[{id: $i, file: $f}]')") \
     && ls=$(jq -c --arg t "$t" --argjson l "$4" '[.[] | select(.text == $t) | .line] + [$l] | unique' <<<"$ls") || ls="[$4]"
-  # A record saved before it kept more (its warnings past the first RELSCANMAX in its count alone) is left as it is: a
-  # dismiss or keep cannot see those warnings, so it would move some and count them wrong (jq fails: nothing written).
-  local old='def oldrec: (.more | type) != "array" and ((.count | numbers) // 0) > ([.items[]?] | length);' rv='' rec
+  # A record saved before it kept more (oldrec, above) that replaced the last one since that check is left as it is:
+  # the write would move some of its warnings and count them wrong (jq fails: the record is not written).
+  local rv='' rec
   # rv: the record's rev once it shows the write, which the answer names (the Board's Diff Scan keeps what it sent
   # until it draws a record of that rev or a later one, split() in parts/release-scan.js); a later write's is higher.
   # It is read from the record as written under the lock (--print): a release-prep may replace the file once it is free.

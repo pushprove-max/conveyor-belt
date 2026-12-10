@@ -52,7 +52,7 @@ if [ "${2:-}" = spine ] && [[ ${3:-} =~ ^(add|remove|clear)$ ]]; then
   if [ ${#fs[@]} -gt 0 ]; then
     spinebad "$MAIN" "${fs[@]}" || { echo "conveyor: tests spine add: $SPINEBAD cannot join the Card Spine: $SPINEWHY; nothing changed" >&2; exit 1; }
     # A file only staged passes spinebad(), but packcommit() commits the pack alone and a card starts from the branch
-    # tip: there the file is missing and the card stops at its Test step. So each file must be in a commit of it.
+    # tip: there the file is missing and the card stops at its Test step. So each file must be in its tip.
     for f in "${fs[@]}"; do
       [ "$(git -C "$MAIN" cat-file -t "refs/heads/$BRANCH:$f" 2>/dev/null)" = blob ] \
         || { echo "conveyor: tests spine add: $f cannot join the Card Spine: it is not in the tip of $BRANCH; commit it first; nothing changed" >&2; exit 1; }

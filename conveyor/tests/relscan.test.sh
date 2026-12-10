@@ -396,19 +396,21 @@ t_relscanbig() {
 # Self-heals list. Bug it catches: a scan saved before the record kept more (the warnings past the first 20 were in its
 # count alone) was changed by a dismiss as though its items were all its warnings: of the 25 warnings of b.test.sh
 # that one entry covers, the 18 among the items moved, and the record said 9 found and 18 dismissed, not 2 and 25.
-# Such a record is left as it
-# is, and the command says why and that the next diff scan shows the dismissal.
+# Such a record is left as it is. And (self-heals list) the dismissal was still saved, so the Board showed 27 found
+# and 0 dismissed until the next diff scan: the command now writes nothing, exits 2 and says to run the scan again.
 t_relscanoldrec() {
-  local out i; rssetup
+  local out i rc st=$T/$CASE/cards/release/scan-dismissed.json; rssetup
   for i in $(seq 25); do printf '%s %s\n' "$RSW" 1; done > "$R/b.test.sh" && git -C "$R" add b.test.sh \
     && git -C "$R" commit -qm 'test: b' || fail "the fixture could not be made"
   rsscan > /dev/null
   jq -c '.patternWarnings |= del(.more)' "$RUN" > "$RUN.new" && mv "$RUN.new" "$RUN" \
     && jq -e '.patternWarnings | .count == 27 and (.items | length) == 20' "$RUN" > /dev/null || fail "the scan saved before more could not be made: $(jq -c '.patternWarnings | del(.items)' "$RUN")"
-  out=$(loop release-scan dismiss test-sleep b.test.sh 1 --why 'on purpose' 2>&1) || fail "dismiss in a scan saved before more failed: $out"
+  out=$(loop release-scan dismiss test-sleep b.test.sh 1 --why 'on purpose' 2>&1); rc=$?
+  [ "$rc" = 2 ] || fail "dismiss in a scan saved before more exited $rc, not 2: $out"
+  [ ! -s "$st" ] || jq -e 'length == 0' "$st" > /dev/null || fail "dismiss in a scan saved before more saved the dismissal, which the record cannot show: $(cat "$st")"
   jq -e '.patternWarnings | .count == 27 and (.dismissed // 0) == 0 and (.items | length) == 20 and ([.dismissedItems[]?] | length) == 0' "$RUN" > /dev/null \
     || fail "dismiss changed the counts of a scan saved before more, whose warnings past the first 20 it cannot see: $(jq -c '.patternWarnings | {count, dismissed, items: (.items | length), dismissedItems: ([.dismissedItems[]?] | length)}' "$RUN")"
-  [[ $out == *"in its count alone"*"the next diff scan does"* ]] || fail "dismiss did not say why the scan saved before more was left: $out"
+  [[ $out == *"in its count alone"*"run the diff scan again"*"nothing changed"* ]] || fail "dismiss did not say why the scan saved before more was refused: $out"
 }
 
 # Bug caught (review E1): a Board form drawn on a scan from v1.0.0 that, once v1.0.1 is tagged and the same head is

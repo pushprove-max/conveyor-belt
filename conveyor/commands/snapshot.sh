@@ -58,19 +58,27 @@ esac
 # plan's progress) count too. Of the test actions' folder, its files count but not the folder's own time or neverloads, which
 # the build itself writes (testfiles.sh), so a build would make the next one due. GitHub's limit (GHLIMIT, health's
 # reason while it lasts) and the benchmark runs file (bench/swe/runs.jsonl, the bench part's runsKey: `bench swe runs
-# archive` changes it alone) count too, and the benchmark folder (sw) by its own time as M does: `bench swe runs delete`
-# of the last run removes runs.jsonl.
+# archive` changes it alone) count too. `bench swe runs delete` of the last run removes runs.jsonl: a runs file there
+# or not as it was when the kept build began (KEPTRUNS, 1 or 0, which snapkeep keeps with the snapshot) makes it due.
+# With no such line (an older engine's build), the benchmark folder (sw) counts by its own time as M does. Bug: it
+# always did, and a build that wrote the benchmark's versions.json there (putversions(), pylib/snapshot/bench.py)
+# made the next build due.
 # The pack (M/project.json: its test.map, say), the map file the project keeps itself (KEPTMAP: the one the kept build
 # read, as snapkeep names it) and the release run's record (release/run.json, which `release-run stop` writes alone) count
-# too: each is edited in place, which dates no folder. KEPTMAP is read with a builtin: no program more on a read.
-KEPTMAP=$KEPT.map
+# too: each is edited in place, which dates no folder. KEPTMAP and KEPTRUNS are read with a builtin: no program more on a read.
+KEPTMAP=$KEPT.map KEPTRUNS=$KEPT.runs
 snapinputs() {
-  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' own=()
+  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' own=() rw='' swd=()
   local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUES" "$ISSUESREAD" "$CARDS" "$CARDS/mainrun" "$M"
     "$HOST" "${STATE%/*}/suiteruns.jsonl" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
   { read -r mp < "$KEPTMAP"; } 2>/dev/null && [ -n "$mp" ] && f+=("$mp") && own=(-o -path "$mp")
+  { read -r rw < "$KEPTRUNS"; } 2>/dev/null
+  case $rw in
+    1) [ -e "$sw/runs.jsonl" ] || return 0; swd=(! -path "$sw") ;;
+    0) [ ! -e "$sw/runs.jsonl" ] || return 0; swd=(! -path "$sw") ;;
+  esac
   [ -z "$GITHUB" ] || f+=("$GITHUB/issues")
-  [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" ! -path "$sw/*" -o -path "$CARDS/mainrun" -o -name '*.live' \
+  [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" ! -path "$sw/*" "${swd[@]}" -o -path "$CARDS/mainrun" -o -name '*.live' \
     -o -path "$sw/runs.jsonl" -o -path "$M/test-map.json" -o -path "$M/test-map.run.json" -o -path "$M/project.json" -o -path "$CARDS/release/run.json" "${own[@]}" \) \
     -newer "$KEPT" -print -quit 2>/dev/null)" ]
 }
@@ -366,7 +374,7 @@ snapbuild() {
   t=${EPOCHREALTIME/[.,]/}; snappy; rc=$?; snaptime python "$t"; return "$rc"
 }
 snapkeep() {
-  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=() e ep q
+  local feed=$GITHUB n=$KEPT.$BASHPID rc GITHUB=${GITHUB:-$SNAPGH} a p c=$KEPTREAD.$BASHPID g had=() e ep q w=$KEPTRUNS.$BASHPID
   [ -z "$feed" ] || for a in "$feed"/*; do [[ $a = *.new ]] || [ "$a" = "$feed/issues" ] || [ ! -e "$a" ] || had+=("$a"); done
   for a in "$KEPT".*.asked; do
     p=${a#"$KEPT".}; p=${p%.asked}
@@ -378,6 +386,9 @@ snapkeep() {
   local tm=''; packget test.map tm 2>/dev/null || tm=''
   case $tm in '' | off) tm='' ;; /*) ;; *) tm=$MAIN/$tm ;; esac
   printf '%s\n' "$tm" > "$KEPTMAP" 2>/dev/null || :
+  # Whether the benchmark runs file is there as this build begins, for snapinputs: kept (KEPTRUNS) only with the
+  # snapshot this build keeps, so a failed build leaves the kept snapshot's.
+  { [ -e "$ST/bench/swe/runs.jsonl" ] && echo 1 || echo 0; } > "$w" 2>/dev/null || rm -f "$w"
   # The build's stderr goes to KEPT.err (one build at a time: the lock), whose first line a failure records
   # (snapfailed), and to the caller's stderr as it is written (tee, waited for before KEPT.err is read). A notice the
   # build gives as it runs (that it is made anew, a set-aside record put back, the history not written) is no error:
@@ -395,7 +406,8 @@ snapkeep() {
   # A count that could not be taken leaves the last one, now older than the kept snapshot: recordsnow takes none.
   [ "$rc" != 0 ] || printf '%s\n' "$g" > "$KEPT.gh" || :
   if [ "$rc" = 0 ]; then [ ! -e "$c" ] || { mv -f "$c" "$KEPTREAD" && touch "$KEPTREAD"; } 2>/dev/null || :; [ ! -e "$SNAPFAIL" ] || rm -f "$SNAPFAIL"
-  else rm -f "$n" "$c"; snapfailed "$rc"; fi
+    mv -f "$w" "$KEPTRUNS" 2>/dev/null || rm -f "$w" "$KEPTRUNS"
+  else rm -f "$n" "$c" "$w"; snapfailed "$rc"; fi
   snaptimesadd "$rc"
   return "$rc"
 }
@@ -473,7 +485,9 @@ snaplogkeep() {
 # issue was not held, so the owner ran the command that had done its work again and again. An issue left with no
 # reason that is not in the pick list (the kept queue.holding names each one there) gets the reason a build gives it
 # (reasons(), pylib/snapshot/snapopen.py): {kind: "parent"} for a follow-up, which waits for its parent to land, else
-# {kind: "other"}; one in the pick list is picked as the next build shows.
+# {kind: "other"}; one in the pick list is picked as the next build shows. An issue held by you alone that no longer
+# is moves out of open.split's you to the count its row is in now (heldin, SNAPDEFS), its countIn too when every
+# issue has one (countins: open.split is then their tally). Bug: a released follow-up stayed counted as held by you.
 snapheld() {
   local cn='' ch
   if [ ! -s "$CONTROL" ]; then cn=1
@@ -486,11 +500,18 @@ snapheld() {
   if LC_ALL=C grep -q '"kind":"you"' "$KEPT"; then
     jf+="$ch"' | (if $ctl == "" then {} else ($ctl | fromjson? | objects | .released | objects) // {} end) as $rel
       | [.queue | objects | .holding | arrays | .[] | objects | .issue | numbers] as $qh
-      | if $ch == null then . else (.open | objects | .held | arrays | .[] | objects
+      | if $ch == null then . else (.open | objects) |= ([.held | arrays | .[] | objects | select(owneronly) | .issue] as $y0
+        | (.held | arrays | .[] | objects
           | select((.issue | numbers | IN($ch[]) | not) and any(.reasons | arrays | .[]; objects | .kind == "you")))
           |= (.reasons |= map(select((objects | .kind == "you") | not))
             | if .reasons == [] and (.issue | IN($qh[]) | not) then .reasons = [{kind: (if .followup == true then "parent" else "other" end)}] else . end
-            | .released = ($rel[.issue | tostring] | if type == "object" then .at else . end | strings // null)) end'
+            | .released = ($rel[.issue | tostring] | if type == "object" then .at else . end | strings // null))
+        | [.held | arrays | .[] | objects | select((.issue | IN($y0[])) and (owneronly | not)) | {issue, k: heldin}] as $d
+        | if countins then .issues |= map(.issue as $i | ([$d[] | select(.issue == $i) | .k] | first) as $k
+            | if $k != null and .countIn == "you" then .countIn = $k else . end) | .split = tally
+          elif (.split | type) == "object" then .split |= reduce $d[].k as $k (.;
+            .you -= 1 | .[if $k == "landedOpen" and (.landedOpen | type) != "number" then "labelOrRule" else $k end] += 1)
+          else . end) end'
   fi
   # The same record's held for control.held, which the Board's All open issues reads as held by you: a release and a
   # pick between the build's copy of the record and its read of the records left the issue there while the belt
@@ -512,7 +533,8 @@ snapheld() {
           | if $v == null then . else .[$k] = $v end) end'
   fi
 }
-# Of the main-red fix cards started since the build ($z, snapprint()), the one of the commit whose push failed its
+# Of the main-red fix cards picked since the build ($z: recordsNow's redPicks, snapprint()), whether ended since or
+# not (bug: a fix card picked and blocked before the next build was named nowhere), the one of the commit whose push failed its
 # check (health.pushError.sha) is the push block's fix card when the build named none or named that card (the build
 # read the main-red record before the pick): pushError.fix is {card, issue, state: its step, name}, needsYou only when
 # no loop runs, as health says of a card in progress (FIXHOLDNOW, after it, gives the state health reads). So a wake
@@ -533,8 +555,10 @@ ASKSNOW=' | (.needsYou | objects | .asks | arrays) |= map(.card as $c | select((
 # decision row, answered while decide's mark holds. Bug: the kept row's step stayed until the next build: "build" for a
 # card that asked and was answered since, and "decision" (waits for your decision) for one that resumed after it. A
 # row whose step changes is at it since that step line (stepAt, the Board's "At this step since"); bug: it kept the
-# time of the step before.
-STEPSNOW=' | (.belt | arrays) |= map(if type == "object" and (.card | type) == "string" and ($r.steps[.card].step | type) == "string" and .step != $r.steps[.card].step
+# time of the step before. So is a row whose step line since is newer than its stepAt in the same step (a build start
+# after an answered decision); bug: it kept the time of the first build start.
+STEPSNOW=' | (.belt | arrays) |= map(if type == "object" and (.card | type) == "string" and ($r.steps[.card].step | type) == "string"
+      and (.step != $r.steps[.card].step or ((.stepAt | strings) // "") < $r.steps[.card].at)
     then .step = $r.steps[.card].step | .stepAt = $r.steps[.card].at else . end)'
 # snapprint()'s filter, after the started cards, of the acts of each belt row whose card has a line since (snapacts()):
 # land and fix the build read stay while the card's Test step's start is still its last start or closing line, and
@@ -605,8 +629,11 @@ snaploopnow() {
 # The jq defs of snapprint()'s filters, before its program: owneronly, a held row (open.held) whose one kind of reason
 # is your hold, which openpart()'s heldcount() (pylib/snapshot/snapopen.py) counts as held by you; countins, open's
 # issues each have their countIn (the Board's count filters) and open.split is there; tally, open.split as the tally
-# of those countIn, as openpart() gives it.
+# of those countIn, as openpart() gives it; heldin, the count of a held row not held by you alone, as openpart() and
+# heldcount() give it (landedOpen, landed, else labelOrRule), and queued for a row left with no reason (in the pick list).
 SNAPDEFS='def owneronly: [.reasons | arrays | .[] | objects | .kind] | unique == ["you"];
+  def heldin: if .reasons == [] then "queued" elif .landedOpen != null then "landedOpen"
+    elif any(.reasons | arrays | .[]; objects | .notPushed == true) then "landed" else "labelOrRule" end;
   def countins: (.split | type) == "object" and (.issues | type) == "array" and all(.issues[]; (.countIn | type) == "string");
   def tally: reduce .issues[].countIn as $k ({queued: 0, you: 0, labelOrRule: 0, landed: 0, landedOpen: 0, belt: 0}; .[$k] += 1);
 '
@@ -716,7 +743,7 @@ snapprint() {
   [[ $r != *'"lines":["'* ]] || jf+=$ASKSNOW; [[ $r != *'"steps":{"'* ]] || jf+=$STEPSNOW; [[ $r != *'"gone":["'* ]] || jf+=$GONENOW; [[ $r != *'"started":[{'* ]] || jf+="$kb"' | [$r.started[].issue | numbers | select(. > 0)] as $n
       | [(.queue | objects | (.next, .order, .holding, .waiting)), (.open | objects | .held) | arrays | .[] | objects | select(.followup == true) | .issue | numbers] as $kfu | .belt =(.belt // []) + ($r.started | map(. + bykept + {followup: (.cardKind == "followup" or ((.issue // 0) > 0 and (.issue | IN($kfu[]))))} | del(.mainRed, .entry)))
       | (.queue | objects | (.next, .order, .waiting) | arrays) |= map(select((.issue | IN($n[])) | not))
-      | [$r.started[] | select((.issue // 0) == 0)] as $z | [$z[] | (.entry, .card) | strings] as $zc | [$z[].mainRed | strings] as $zs'"$PUSHFIXNOW"'
+      | [$r.started[] | select((.issue // 0) == 0)] as $z | [$z[] | (.entry, .card) | strings] as $zc | [$z[].mainRed | strings] as $zs
       | (.queue | objects | .cards | arrays) |= map(select(any((.pins // [.card])[]; IN($zc[])) | not))
       | (.queue | objects | .red | arrays) |= map(select(.sha | IN($zs[]) | not))
       | (.queue | objects | select(.unserved | type == "array")) |= ([(.order | arrays | .[] | objects | .issue), (.cards | arrays | .[] | objects | .card), (.red | arrays | .[] | objects | .sha)] as $left
@@ -729,6 +756,7 @@ snapprint() {
                 | if (.landedOpen | type) == "number" then .landedOpen -= $lo else .labelOrRule -= $lo end | .belt += ($g | length)) else . end)
       | ([$r.blocked, $r.waiting | arrays | .[].card | strings]) as $now
       | (.needsYou | objects | (.waiting, .blocked) | arrays) |= map(select(.push == true or (.issue | IN($n[]) | not) or (.card | IN($now[]))))'
+  [[ $r != *'"redPicks":[{'* ]] || jf+=' | $r.redPicks as $z'"$PUSHFIXNOW"
   [[ $r != *'"holds":{"'* ]] || jf+=$FIXHOLDNOW; [ -z "$am" ] || jf+=$ANSNOW; [[ $r != *'"acts":{"'* ]] || jf+=$ACTSNOW
   # recordsNow and the filter go by file (-f) too: either can be more than one argument may be (Linux: 128 KiB). Both are written by printf, a builtin (#2609).
   if [ "$jf" != . ]; then jq -c --slurpfile rs <(printf '%s' "${r:-null}") --rawfile fn <(printf '%s' "$nj") --rawfile am <(printf '%s' "$am") --rawfile ctl <(printf '%s' "$ct") --rawfile pb <(printf '%s' "$pb") -f <(printf '%s' "$SNAPDEFS"'$rs[0] as $r | '"$na$jf") "$KEPT" | tail -c +2
@@ -760,7 +788,9 @@ snapprint() {
 # belt, snapprint() adds followup, as a build gives it: true when its kind is followup or the kept queue's next, order,
 # holding or waiting, or the kept open.held (an issue a rule skipped), lists its issue as a follow-up, so the Board's
 # follow-up counts keep a card that moves from Queue to the belt); mainRed and entry: the
-# main commit (redpick()) and the Tests page entry (testpick()) its picked line names, else null}; steps, {card: {step,
+# main commit (redpick()) and the Tests page entry (testpick()) its picked line names, else null}; redPicks, each
+# main-red fix card picked since that the kept belt does not hold and the records still hold, ended since or not, as
+# {card, issue, name, step, mainRed} (PUSHFIXNOW); steps, {card: {step,
 # at}} of each card the kept belt holds with a step line since and no closing line since: its step as started gives it,
 # and at, the time of that step line (STEPSNOW); lines, each card with a line
 # since (one the kept snapshot names stuck has moved on: the Foreman's watcher, recheck(); one of the kept
@@ -842,6 +872,9 @@ recordsnow() { # <snapshotAt> [<counts>]
              | (map(select(.step == "picked")) | last) as $p
              | {card: .[0].card, issue: $p.issue, name: $names[.[0].card], title: $titles[.[0].card], lane: ($p.lane // null), cardKind: ($p.cardKind // null),
                 mainRed: ($p.mainRed // null), entry: ($p.entry // null), step: (stepof(stepline) // "brief"), stepAt: last.time, landed: false, fromRecords: true}],
+         redPicks: [$new | group_by(.card)[] | select(any(.step == "picked") and $have[.[0].card] != null and $onbelt[.[0].card] == null)
+             | (map(select(.step == "picked")) | last) as $p | select(($p.mainRed | type) == "string")
+             | {card: .[0].card, issue: $p.issue, name: $names[.[0].card], step: (stepof(stepline) // "brief"), mainRed: $p.mainRed}],
          steps: ([$new | group_by(.card)[] | select($onbelt[.[0].card] != null and $ended[.[0].card] == null) | stepline as $l | select($l != null)
            | {key: .[0].card, value: {step: stepof($l), at: $l.time}}] | from_entries),
          lines: ([$new[].card] | unique),
