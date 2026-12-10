@@ -657,8 +657,9 @@
       const b = button(`Put back a flaky case: ${name}`, 'btn-quiet', 'flaky-back', `Put back the flaky case ${c.case}`, () => send('test-close',
         [String(c.issue), `Put back from the Board's Tests page: the case "${name}" runs on card test steps again.`.slice(0, SAID_MAX)], () => `Put back: ${c.case}. Its flaky issue #${c.issue} is closed.`));
       // Its entries leave the record when a flaky entry is added once they are 30 days old (flaky(), lib/flaky.sh), or
-      // at any age when `conveyor.sh flaky` finds the case gone from main's test files (flakyprune()).
-      const ends = 'a flaky entry recorded after they are 30 days old removes them, and so does taking the case out of the tests on main';
+      // at any age when `conveyor.sh flaky` finds the case gone from main's test files (flakyprune()), unless it cannot
+      // read or close the case's flaky issue: then it keeps them for the next run.
+      const ends = 'a flaky entry recorded after they are 30 days old removes them. When the case is out of the tests on main, conveyor.sh flaky add or flaky off can also remove them, but it keeps them while it cannot read or close the case\'s flaky issue';
       if (num(c.issue) === null || c.closed === true) { b.disabled = true; b.title = num(c.issue) === null ? `It has no flaky issue to close. It stays off while its entries stay on record: ${ends}.` : `Its flaky issue #${c.issue} is closed, and it was kept off after that. It stays off while those entries stay on record: ${ends}.`; }
       line.append(b, ' ', debugBtn(file, name, 'flaky'));
       el.append(line);

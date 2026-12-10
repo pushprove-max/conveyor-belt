@@ -365,8 +365,9 @@
     return o;
   }
   // A project's kept Compare state (B.kept), made the first time it is asked for: diffs, data (its history as last read,
-  // the runs a read finds gone are of it) and n (cmp.n as the project was left: a return is no change of the pickers).
-  function keptOf(repo) { if (!B.kept.has(repo)) B.kept.set(repo, { diffs: new Map(), data: null, n: 0 }); return B.kept.get(repo); }
+  // the runs a read finds gone are of it), n (cmp.n as the project was left: a return is no change of the pickers) and
+  // a and b (Compare's sides then: a return whose address names them is no change of the pickers either).
+  function keptOf(repo) { if (!B.kept.has(repo)) B.kept.set(repo, { diffs: new Map(), data: null, n: 0, a: '', b: '' }); return B.kept.get(repo); }
   const hist = () => obj(B.hist && B.hist.data) || null;
   const allRuns = () => list(hist() && hist().runs).filter((r) => obj(r) && typeof r.id === 'string');
   // An archived run (bench swe's archived, its time) is in the run history alone: in no figure, Compare or plan.
@@ -618,14 +619,18 @@
     const view = ctx.project(d);
     ctx.title(Array.isArray(view.repos) && view.repos.length > 1 && view.repo ? `Benchmarks: ${view.repo}` : null);
     if (B.repo !== undefined && view.repo !== B.repo) {
-      keptOf(B.repo).n = B.cmp.n;
-      Object.assign(B, { sel: [], task: null, from: null, cmp: { a: '', b: '', n: keptOf(view.repo).n }, plan: planNew(), landed: false });
+      Object.assign(keptOf(B.repo), { n: B.cmp.n, a: B.cmp.a, b: B.cmp.b });
+      // The sides the project had when it was left, when the address came with the project and names them (Back to its
+      // place): fromAddr() then reads no picker change, so a reading still missing is not asked again. Bug: they were
+      // set to none, and each such return asked the model again. Any other address is read by fromAddr() as before.
+      const k = keptOf(view.repo), here = leftHere(), same = !here && (ctx.param('cmpa') || '') === k.a && (ctx.param('cmpb') || '') === k.b;
+      Object.assign(B, { sel: [], task: null, from: null, cmp: { a: same ? k.a : '', b: same ? k.b : '', n: k.n }, plan: planNew(), landed: false });
       B.runs.clear();
       // The page, the task and the sides the address has still as the panel left them (B.seen), at no other place in
       // Back, were the other project's (the project steered in place, or on another tab before): the page is chosen
       // again. Others came with the project (Back, Forward, a link), even of the same page: they are its own, and stay.
       // The task's origin kept at that place (benchFrom) was the other project's too: fromAddr() would give it back.
-      if (leftHere()) {
+      if (here) {
         ctx.params({ view: null, task: null, cmpa: null, cmpb: null });
         try { window.history.replaceState({ ...obj(window.history.state), benchFrom: null }, '', window.location.href); } catch { /* as params() */ }
       }

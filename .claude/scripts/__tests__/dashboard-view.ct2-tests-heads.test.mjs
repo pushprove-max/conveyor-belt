@@ -26,6 +26,24 @@ test('Diff Scan view: the Release Tier line turns to a warning as the clock pass
   assert.ok(line() && line().classList.contains('chip-warn'), `the line kept the normal colour after the run passed 14 days: ${line() && line().outerHTML}`);
 });
 
+// Bug it catches: a collapsed Diff Scan deferred the redraw its tick asked once the Release Tier line turned to a
+// warning, so the words it drew last never changed and each second's tick asked a layout frame again.
+test('Diff Scan view: collapsed, its tick past the 14 days asks no layout each second, and its expand shows the warning', () => {
+  const d = snap();
+  d.panels.tests.data.tests.releaseTier = { files: 5, lastWhole: new Date(T0 - 13.99 * 86400000).toISOString(), staleDays: 14 };
+  const w = v2({ query: '?tab=tests&view=diffscan&project=sample', reducedMotion: true });
+  deliver(w, d);
+  panel(w, 'release-diffscan').querySelector('.tool.collapse').click();
+  tick(w, 3600000);
+  w.frames.splice(0).forEach((f) => f(T0));
+  tick(w, 1000);
+  tick(w, 1000);
+  assert.equal(w.frames.length, 0, 'a tick of the collapsed Diff Scan asked a layout frame');
+  panel(w, 'release-diffscan').querySelector('.tool.collapse').click();
+  const line = panel(w, 'release-diffscan').querySelector('.tests-release');
+  assert.ok(line && line.classList.contains('chip-warn'), `the expand drew the line in the normal colour: ${line && line.outerHTML}`);
+});
+
 // Bug it catches: Run scan kept one sent state for the page, so a scan started in a second project replaced the first
 // project's, and a switch back showed Run scan with no Started box before the data showed the scan.
 test('Commit patterns: a scan started in another project keeps the first project\'s Started box', async () => {

@@ -376,10 +376,12 @@
   // Called by each draw of the Tests part (panels/tests.js draw()), and with both Tests panels collapsed by each Tests
   // part they did not draw (parts/tests-suite.js folded), with its notices: the live feed draws only the panels of the
   // part that changed, so the Tests part itself draws Diff Scan again when their words or links changed. Diff Scan's
-  // tick calls it too, with the notices it has, for a change that comes with the clock alone.
+  // tick calls it too, with the notices it has, for a change that comes with the clock alone. Collapsed, Diff Scan is
+  // only marked to be drawn on its expand (ctx.later()): a redraw is deferred there and leaves head.said as it was, so
+  // each second's tick asked a layout round again.
   function heads(chips) {
     head.chips = chips;
-    if (head.ctx && saidOf(inView(head.ctx, chips())) !== head.said) head.ctx.redraw();
+    if (head.ctx && saidOf(inView(head.ctx, chips())) !== head.said && !head.ctx.later()) head.ctx.redraw();
   }
   window.DASH_APP.part('release-scan', (shared) => { if (shared && typeof shared.list === 'function') list = shared.list; return { scanPart, diffPanel, scanTotal, heads, split, saidOf, sentRev, noScanText, inView }; });
 })();

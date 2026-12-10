@@ -66,3 +66,26 @@ test('Compare: a reading missing is not asked again after a change of project an
   assert.equal(act(bp(w), 'cmp-a').value, first, 'the same pair is shown');
   assert.deepEqual(sent(w), [], 'the missing reading is not asked again');
 });
+
+// Bug it catches: a change of project set Compare's sides to none, so Back to the project's address with the same pair
+// read the sides as a picker change and the model was asked again for a reading still missing.
+test('Compare: a reading missing is not asked again after Scoreboard, a change of project and Back', async () => {
+  const w = await twoProjects(BH.study(), flip(null)), s = act(bp(w), 'cmp-a');
+  s.value = 'arm:caveman'; s.dispatchEvent(new w.Event('change'));
+  await tick2();
+  assert.equal(sent(w).filter((a) => a[0] === 'diff').length, 2, 'the first draw and the pair picked each ask once');
+  const pair = [act(bp(w), 'cmp-a').value, act(bp(w), 'cmp-b').value];
+  go(w, 'score');
+  await tick2();
+  showAt(w, 'widgetshop');
+  await tick2();
+  const back = new Promise((r) => w.addEventListener('popstate', r, { once: true }));  // jsdom moves Back in a later task
+  w.history.back();
+  await back;
+  await tick2();
+  assert.match(w.location.search, /cmpa=/, `Back gave no address with Compare's sides: ${w.location.href}`);
+  go(w, 'compare');
+  await tick2();
+  assert.deepEqual([act(bp(w), 'cmp-a').value, act(bp(w), 'cmp-b').value], pair, 'the same pair is shown');
+  assert.deepEqual(sent(w), [], 'the missing reading is not asked again');
+});
