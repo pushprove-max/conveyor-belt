@@ -765,6 +765,9 @@ the card's settings file (`<worktree>.settings`: `card-settings.json` and the pa
 session loads the guard plugin (the plugin folder `opencode/v2/`, with OpenCode's `execute.before` tool hook), which
 before each tool call gives the call, in the shape Claude Code gives a hook, to `opencode/guard.sh`, and that runs the
 same hooks of the same file and refuses the call as Claude Code does, with the hook's message, as the table shows.
+A `read`, `grep` or `glob` call that no hook matcher and no `permissions.deny` rule of the settings file can match runs
+with no `guard.sh`, as `guard.sh` would allow it. When the plugin cannot read the settings file in full, the call goes
+to `guard.sh`.
 
 | Guard | Claude session | OpenCode session |
 | --- | --- | --- |
@@ -781,7 +784,7 @@ gives the line number. This includes a change line before the first `@@` line of
 indent, and a line after the closing `*** End Patch`. A context line ` *** End Patch` in a hunk does not close the
 patch. A hook marked `onFailure: block` that
 crashes or runs past its timeout refuses the call, as for Claude; guards that cannot run at all (no settings file, a
-runner that fails) refuse every call. No guard of a Claude session goes unenforced in an OpenCode one, so the card's
+runner that fails) refuse every call that goes to `guard.sh`. No guard of a Claude session goes unenforced in an OpenCode one, so the card's
 report names none. The seat refuses to start, and the card blocks saying why, when OpenCode is not 2.x (a 1.x is refused
 with the 2.x install command), when `opencode run --help` of a 2.x does not show `--standalone` and
 `--archived`, when the guard plugin or `guard.sh` is missing, or when the card's settings file is.

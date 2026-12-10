@@ -2,13 +2,15 @@
 // The guard plugin of an OpenCode 2.x card session (README.md, OpenCode builder), written for OpenCode 2.x's
 // plugin API. OpenCode 2.x loads a configured plugin only as a folder, from the "./server" export of its package.json;
 // session.sh names this folder as the one `plugin` of the config file OPENCODE_CONFIG names (ocready()) and starts no
-// 2.x session without it. Its setup() hooks each tool call (ctx.tool.hook("execute.before")) and gives the call to
-// ../guard.sh, in the shape Claude Code gives a PreToolUse hook (tool_name, tool_input), and guard.sh runs the card's
+// 2.x session without it. Its setup() hooks each tool call (ctx.tool.hook("execute.before")) and gives each call but
+// the unguarded ones below to ../guard.sh, in the shape Claude Code gives a PreToolUse hook (tool_name, tool_input), and guard.sh runs the card's
 // guards on it: the hooks of the card's settings file. A call they refuse fails here with their message (a throw:
 // OpenCode 2.x makes it the call's Tool.Error, runs no tool whose before hook fails, and tells the model the message);
-// a command a hook rewrote runs as rewritten. A tool this file does not map to one of Claude's is refused, as is any
-// call when the guards cannot run: never run unguarded.
-import { abs, patchcalls, screen } from "../screen.mjs"
+// a command a hook rewrote runs as rewritten. A read, grep or glob call that no hook matcher and no deny rule of the
+// settings covers is allowed with no spawn of guard.sh (unguarded, ../screen.mjs). A tool this file does not map to
+// one of Claude's is refused, as is any call that goes to guard.sh when the guards cannot run (a settings file
+// unguarded() cannot read sends the call to guard.sh, which refuses it).
+import { abs, patchcalls, screen, unguarded } from "../screen.mjs"
 
 // OpenCode 2.x's tools by Claude's name for them, each with the input a Claude hook reads (a path made absolute from
 // the worktree). patch (2.x's apply_patch, the same patch text) is screened file by file below (patchcalls,
@@ -42,7 +44,10 @@ function before(call) {
   }
   // A command run in another folder (shell's workdir) is screened from that folder, as Claude Code's cwd.
   const cwd = map[0] === "Bash" && typeof input.workdir === "string" && input.workdir !== "" ? abs(dir, input.workdir) : dir
-  const rewrite = screen(settings, dir, cwd, call.sessionID, map[0], map[1](input, dir))
+  const mapped = map[1](input, dir)
+  // A read or search call no hook and no deny rule of the settings can touch is allowed with no spawn of guard.sh.
+  if (unguarded(settings, dir, map[0], mapped)) return
+  const rewrite = screen(settings, dir, cwd, call.sessionID, map[0], mapped)
   if (!rewrite) return
   // Only a command's rewrite can be put back into OpenCode's call as it was meant; any other is refused.
   if (map[0] === "Bash" && typeof rewrite.command === "string") call.input = { ...input, command: rewrite.command }
