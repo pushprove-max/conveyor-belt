@@ -127,8 +127,9 @@ tcretry() { TACARDSHELD=1 RETRYWHY=$TCRETRY retry "$1" > /dev/null 2>&1 && echo 
 # either. Each entry of the record comes out once, in its place: testpick() saves the record it prints and picks by
 # index, so a dropped entry would be lost for good. Fails when one would not.
 tcparents() { # <the record's cards json> <the open issues json> <the card lines read, one a line>
-  local s
-  s=$(parentlines "$@") || return 1
+  local s rc
+  s=$(parentlines "$@"); rc=$? # 3: a question of GitHub got no answer, its parents read as unread (parentbodies())
+  [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
   jq -c --argjson s "$s" "$PARENTDEPS"'. as $r | parentdeps($s; if type == "string" then {pdeps: .} else {punread: true} end)
     | if length == ($r | length) then . else error("the record of cards lost an entry") end' <<<"$1"
 }
@@ -182,13 +183,23 @@ closedissues() { # <the issue numbers, one a line> <the open issues read this tu
 # The bodies of the parents not in the open issues, asked in one GraphQL question for each 100 of them, not one
 # `gh issue view` each: about 60 parents read each minute in each project spent the account's hourly GraphQL limit
 # (2026-11-30). A parent the answer lacks (deleted, or the question failed) keeps no body, so it is said unread below.
+# parentbodies() fails, printing the bodies so far, when the question got no whole answer, and parentlines() then
+# prints its lines all the same and exits 3: the pick reads them as before (tcparents()), and a keeper of the last good
+# answer (queuedfarkeep(), lib/snapshot.sh) keeps it. A whole answer has a repository object, and each error in it, and
+# each issue it gives as null, is GitHub's NOT_FOUND of one issue (deleted, or a pull request): any other error (a
+# resource limit, a timeout) leaves an issue unresolved, so the answer is partial. Bug: a failed or partial question
+# gave {"9":null} with exit 0, which replaced the kept cardparents, and its changed sum built an idle belt again.
 parentbodies() { # <the bodies so far, {"<n>": "<body>"}> <the issue fields of one question>
   local a
   a=$(issuesask "$2")
-  jq -c --argjson s "$1" '$s + ((.data.repository // {}) | with_entries(select(.value.body | strings) | {key: (.key | ltrimstr("i")), value: .value.body}))' <<<"${a:-null}" 2>/dev/null || printf '%s\n' "$1"
+  jq -ce --argjson s "$1" '(.data.repository | objects) as $a
+    | (.errors // [] | arrays) as $er | [$er[] | select(.type == "NOT_FOUND") | .path | arrays | select(length == 2 and .[0] == "repository") | .[1]] as $nf
+    | if ($er | all(.type == "NOT_FOUND")) and ($a | to_entries | all(.value != null or (.key | IN($nf[])))) then $s + ($a | with_entries(select(.value.body | strings) | {key: (.key | ltrimstr("i")), value: .value.body}))
+      else error("partial") end' <<<"${a:-null}" 2>/dev/null \
+    || { printf '%s\n' "$1"; return 1; }
 }
 parentlines() { # <the record's cards json> <the open issues json> <the card lines read, one a line>
-  local ps p out r='{}' qs='' n=0
+  local ps p out r='{}' qs='' n=0 miss=''
   ps=$(printf '%s\n%s\n' "$1" "$3" | jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r
     | ([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed
     | $r[] | select((.held | not) and $landed[.card // ""] == null and ((.label | strings) // "" | startswith("Review follow-up of "))) | .parent | numbers | select(. >= 1)' | sort -un) || return 1
@@ -198,9 +209,9 @@ parentlines() { # <the record's cards json> <the open issues json> <the card lin
   # The parents not in the open issues, in one jq run, not one for each parent (#2563).
   for p in $(jq -r --argjson ps "$ps" '$ps - map(.number) | .[]' <<<"$2"); do
     qs+=" i$p: issue(number: $p) { body }"; n=$((n + 1))
-    [ "$n" -lt 100 ] || { r=$(parentbodies "$r" "$qs"); qs='' n=0; }
+    [ "$n" -lt 100 ] || { r=$(parentbodies "$r" "$qs") || miss=1; qs='' n=0; }
   done
-  [ -z "$qs" ] || r=$(parentbodies "$r" "$qs")
+  [ -z "$qs" ] || r=$(parentbodies "$r" "$qs") || miss=1
   # The whole answer in one jq run (#2563): each stderr line on a line of its own (a body's line has no newline), then
   # the answer, last. The open issues and the bodies go on its input, as Linux refuses an argument over 128 KiB.
   out=$(printf '%s\n%s\n' "$2" "$r" | jq -nr --argjson ps "$ps" "$DEPS"'input as $o | input as $r
@@ -211,7 +222,7 @@ parentlines() { # <the record's cards json> <the open issues json> <the card lin
           else {p: $p, line: ([$j.body | splits("\r?\n") | select(test("^\\s*Depends on:"))] | join("\n"))} end end]
     | {lines: (map({key: (.p | tostring), value: .line}) | from_entries), say: [.[].say | strings]} | (.say[]), (.lines | tojson)') || return 1
   [ "${out%$'\n'*}" = "$out" ] || printf '%s\n' "${out%$'\n'*}" >&2
-  printf '%s\n' "${out##*$'\n'}"
+  printf '%s\n' "${out##*$'\n'}"; [ -z "$miss" ] || return 3
 }
 # The sibling card a part's lines (retry()'s) say it is blocked on (its last end line is a blocked one with waitsOn), or
 # nothing: Retry of the part retries that sibling. Nothing while partback() gives the part back.

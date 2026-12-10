@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The belt and the queue as the snapshot's last jq gives them (lib/snapshot.sh snapshot(), the comments there; unserved,
+"""The belt and the queue as the snapshot gives them (the comments in lib/snapshot.sh; unserved,
 LANEUNSERVED in lib/cardlanes.sh)."""
 from . import cards
 from .jqv import (
@@ -195,7 +195,7 @@ def queue(s):
     nx, ordr = i["next"], q.get("order")
     rules = alt(g(s.ctl, "rules"), {})
     cs = cards.queuecards(cards.tcqueue(i["tt"]["queued"], s.c, i["iss"], i["cf"], i["cp"], i["shuts"], i["fu"], rules, i["prio"], i["fn"],
-                                        alt(i.get("soff"), [])), i["rw"],
+                                        alt(i.get("soff"), []), alt(i.get("rp"), [])), i["rw"],
                           s.places, alt(i.get("fuch"), {}))
     hd, sk, wt = alt(q.get("holding"), None), alt(q.get("skipped"), None), alt(q.get("waiting"), None)
     out = {"next": None if nx is None else [{**e, "parent": s.parent(e), **s.umbrella(e), **s.byof(e), **room(s, e)} for e in nx],

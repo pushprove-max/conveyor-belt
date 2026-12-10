@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What the cards with no GitHub issue that wait to be picked depend on, as snapshot() (lib/snapshot.sh) reads it
+"""What the cards with no GitHub issue that wait to be picked depend on, as the snapshot (assemble.py) reads it
 when there is no GitHub folder: queuedparents() (the `Depends on:` lines of the parent issue of each waiting review
 follow-up: parentlines() and parentbodies(), lib/partwait.sh) and queuedfar() (the state of each issue of another
 repository their lines name: farstates(), lib/issues.sh). tcqueue (cards.py) reads the two as cp and cf. A value of a
@@ -100,7 +100,7 @@ def queuedfar(f, rec, lines, cp):
 
 
 def far(f):
-    """(cf, cp): queuedfar()'s and queuedparents()'s answers, read now as snapshot() reads them with no GitHub folder;
+    """(cf, cp): queuedfar()'s and queuedparents()'s answers, read now as the snapshot reads them with no GitHub folder;
     None for each that cannot be read, and both None with no record of the cards (TACARDS) or an empty one."""
     p = os.path.join(f.st, "testactions", "cards.json")
     try:

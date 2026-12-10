@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The card parts of the snapshot (lib/snapshot.sh, snapshot()), each as its jq there makes it:
+"""The card parts of the snapshot, each as the jq of lib/snapshot.sh made it:
 
   queue(upall, rw, area, fu)    queue's order, holding, skipped and waiting, of the whole pick list (upnext ... all)
   waitson(q, ...)               q with waitsOn on each waiting issue: the state of each issue it waits on (depstate)
@@ -14,7 +14,7 @@
 
 rw is the release limit ({issues, cards, version}, or None while it is off); area the pack's labels.areaPrefix; fu the
 follow-up label (FOLLOWUP); rows the snapshot's rows ($c), every the rows and the retried ones ($all[0]), tid the
-cards' record by entry id ({<id>: {card, all}}: snapshot()'s $tid); e the record of the cards with no GitHub issue
+cards' record by entry id ({<id>: {card, all}}: assemble.tacards()'s tid); e the record of the cards with no GitHub issue
 ($tt[0].queued), iss and issues the open issues (None while not listed), cf and cp queuedfar()'s and queuedparents()'s
 answers, shuts [SHUT, OWNSHUT, ENGSHUT], rules the control record's rules, prio the pack's priority labels."""
 import re
@@ -112,7 +112,7 @@ def drop(o, *ks):
 
 
 def queue(upall, rw, area, fu):
-    """queue's order, holding, skipped and waiting (snapshot()), of the pick list upall; None for none."""
+    """queue's order, holding, skipped and waiting, of the pick list upall; None for none."""
     if upall is None:
         return None
     es = [entry(x, area, fu) for x in upall]
@@ -286,10 +286,13 @@ def depwaits(body, d):
 
 def cardwaits(body, d):
     """The card ids body's `Depends on:` lines name that have not ended, an issue's card as its issue number.
-    ended($d): the card of the entry a line names (by its id, card or a card given back), else that id, landed or closed."""
-    own = [y for y in carddeps(body) if alt(next((
-        e.get("card") for e in d["e"] if y in (e.get("id"), e.get("card"), *each(alt(e.get("was"), [])))), None), y) not in d["ended"]]
-    return [int(m.group(1)) if (m := CARDNUM.search(y)) else y for y in own]
+    ended($d): the card of the entry a line names (by its id, card or a card given back), else that id, landed or closed;
+    an id no entry names (a trimmed entry) has ended too when a card picked with it as its entry landed, as testpick()'s
+    cardlanded() reads it ($entrylanded, lib/testaction.sh). Bug: that card was shown waiting on it for good."""
+    def ended(y):
+        e = next((e for e in d["e"] if y in (e.get("id"), e.get("card"), *each(alt(e.get("was"), [])))), None)
+        return alt(e.get("card"), y) in d["ended"] if e is not None else y in d["ended"] or y in d["entrylanded"]
+    return [int(m.group(1)) if (m := CARDNUM.search(y)) else y for y in carddeps(body) if not ended(y)]
 
 
 def pins(x, iss):
@@ -337,19 +340,22 @@ def tcentry(x, d):
     return o
 
 
-def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio, now=(), off=()):
+def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio, now=(), off=(), rp=()):
     """tcqueue (TCQUEUE): each card of e with no GitHub issue that waits to be picked, in record order; None for no
     record. now: filingnow() of the card lines (the rows do not keep a landed line's filing). off: the landed commits
-    main does not hold (offmain(), parts.onmain()): a card landed so has not ended, as testpick() reads it."""
+    main does not hold (offmain(), parts.onmain()): a card landed so has not ended, as testpick() reads it. rp: the
+    slices a grown change's filing closed, with those filed in their place (growwaits.replaced()), which testpick()'s
+    follow-up chains hold beside the filed follow-ups ($fw). Bug: a card that depends on such a slice showed no wait."""
     if e is None:
         return None
     far, off = {}, set(off)
     for f in [alt(x.get("far"), {}) for x in each(alt(iss, []))] + [alt(cf, {})]:
         far = jadd(far, f)
+    ended = {r.get("card") for r in rows if tadone(r, shuts) and not (r.get("step") == "landed" and isinstance(r.get("sha"), str) and r["sha"] in off)}
     d = {"e": each(e), "iss": iss, "cp": cp, "fu": fu, "rules": rules, "prio": prio, "far": far, "done": landed(rows), "now": list(now),
          "open": None if iss is None else [x.get("number") for x in each(iss)],
-         "fc": [{"issue": r.get("issue"), "followups": g(r, "x", "followups")} for r in rows if truth(g(r, "x", "followups"))],
-         "ended": {r.get("card") for r in rows if tadone(r, shuts) and not (r.get("step") == "landed" and isinstance(r.get("sha"), str) and r["sha"] in off)}}
+         "fc": [{"issue": r.get("issue"), "followups": g(r, "x", "followups")} for r in rows if truth(g(r, "x", "followups"))] + list(rp),
+         "ended": ended, "entrylanded": {g(r, "x", "entry") for r in rows if isinstance(g(r, "x", "entry"), str) and r.get("card") in ended}}
     have = {r.get("card") for r in rows}
     xs = [x for x in d["e"] if x.get("card") is None or x.get("card") not in have]
     return splitwaits(xs, [tcentry(x, d) for x in xs], rows)

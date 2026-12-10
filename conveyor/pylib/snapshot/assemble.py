@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot in one process (lib/snapshot.sh snapshot()): each input of snapmain.out() read from its source with
-this package's readers, in the order snapshot() reads them, then the record ("> $d/out") and what the shell adds to
+"""The snapshot in one process (snapbuild(), commands/snapshot.sh, runs it after snapfacts()): each input of
+snapmain.out() read from its source with this package's readers, then the record ("> $d/out") and what the shell adds to
 it before it prints it (snaptail.py).
 
 Usage: python3 -S -m pylib.snapshot <state folder> <key>=<value>...    (from conveyor/; stdb_rpc -m snapshot runs it
@@ -26,6 +26,7 @@ from . import (
     acts,
     bench,
     cards,
+    growwaits,
     healthin,
     healthrun,
     hostcli,
@@ -404,6 +405,7 @@ def inputs(f, err):
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "m0": f.models0, "rr": parts.reports(f), "psp": parts.splitset(f), "prv": parts.reviewset(f),
             "pst": parts.presetlist(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
+            "rp": growwaits.replaced(records.loads(k.cards + k.retried), iss, f.get("owners") or []),
             "shots": parts.yesshots(f, k.yes), "onm": onm})
     with procs.stage("tests"):
         tp = tests.parts(f, ks, c, since, defs, refs)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The jq meanings the snapshot's port reads its values with (pylib/snapshot/: the port of snapshot(), lib/snapshot.sh),
+"""The jq meanings the snapshot reads its values with (pylib/snapshot/, the port of the jq of lib/snapshot.sh),
 beside those of pylib/rowsview.py (g, alt, truth, each, jcmp, jadd, fromdate): sort_by, group_by, unique_by, min_by
 and max_by in jq's order; todate, strflocaltime and the day of a time; round as jq's (half away from zero); tostring
 as jq writes a number; and the regular expressions of jq's test, capture, sub and gsub (jq 1.8's Perl syntax: ^ at

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's Declined part and reviewerRates (lib/snapshot.sh snapshot(), after its record; reviewerrates()),
+"""The snapshot's Declined part and reviewerRates (after its record; reviewerrates()),
 from the declined list of the snapshot's copy and the review and picked lines of the card records, the retried ones
 and the archive's, as JUDGEDLINE keeps them (rowsio.judgedline()). The comments there say what each field means.
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's smaller parts (snapshot(), lib/snapshot.sh), each as its shell and jq there make it: the prices
+"""The snapshot's smaller parts (assemble.py), each as the shell and jq of lib/snapshot.sh made it: the prices
 (dashboard_limit.py cardlines), the files and screenshots of each card waiting for the owner's yes, the cards whose
 branch is on main (branchon()) and the landed commits main lacks (offmain(), lib/lane.sh), the three days, the whole
 test's failure, the engine's refused commit, the flaky cases, the test rules' burst, the models with no price and their
@@ -426,8 +426,8 @@ def fulltest(f):
 
 def wholeruns(cards, n=10):
     """The last n whole-suite runs of either starter (CARDS/suite-runs.jsonl, wholerun(), lib/fulltest.sh), newest
-    first by their end (time): a run found dead is added when found, after runs that ended later than it. Lines of one
-    time keep the file's order; a line that is not an object is left out, and a project with no file gets []."""
+    first by their end (time): a run found dead is added when found, after runs that ended later than it. Of lines of
+    one time, the last in the file comes first; a line that is not an object is left out, and a project with no file gets []."""
     rs = jsonl(readtext(os.path.join(cards, "suite-runs.jsonl")))
     return sorted(rs, key=lambda r: r.get("time") if isinstance(r.get("time"), str) else "")[-n:][::-1]
 

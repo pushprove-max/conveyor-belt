@@ -642,8 +642,9 @@ class Reports(unittest.TestCase):
 class WholeRuns(unittest.TestCase):
     def test_runs_are_the_last_ten_newest_first(self):
         """Bug (#3062): the snapshot gave no list of whole-suite runs, so the Board could show only one starter's last
-        run. fullTest.runs is the last 10 lines of CARDS/suite-runs.jsonl, newest first: of 12 lines (a bad one among
-        them, left out), runs 12 down to 3; the oldest ones, or the file's order, would fail it."""
+        run. fullTest.runs is the 10 latest runs of CARDS/suite-runs.jsonl by their end (time), newest first, and of lines
+        of one time the last in the file comes first: of 12 lines with no time (a bad one among them, left out), runs 12
+        down to 3; the oldest ones, or the file's order, would fail it."""
         parts = importlib.import_module("pylib.snapshot.parts")
         with tempfile.TemporaryDirectory() as d:
             with open(os.path.join(d, "suite-runs.jsonl"), "w", encoding="utf-8") as fh:

@@ -565,7 +565,9 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
     command -v opencode >/dev/null || { jq -cn --arg m "$model" '{model: $m, failed: "the judge is the OpenCode model \($m), and OpenCode (opencode) is not on PATH"}'; return 1; }
     rm -rf "$1.rv"; mkdir "$1.rv" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
     judgerun "$1" "$model" "$effort" judgeoc "$@"; rc=$?; sec=$((SECONDS - s0)); ! judgeout "$1" || return 1; rm -rf "$1.rv"
-    ocidkeep "$1" "$1.judge.events" # its session, for tidy() to delete, as the review's (opencodereview())
+    # Its session, for tidy() to delete, as the review's (opencodereview()); not for the replay and sort judges, whose
+    # worktrees are removed with no tidy() (lib/replay.sh, lib/heals.sh, lib/healsrejudge.sh), so nothing reads the file.
+    case ${CALLSTEP:-} in replay | sort) ;; *) ocidkeep "$1" "$1.judge.events" ;; esac
     [ $rc != 0 ] || jq -Rrn "$OPENCODEANSWER" "$1.judge.events" > "$1.judge" 2>/dev/null || rc=1
     git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$OCREVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats, unread} | .stats.models = [.model] | del(.[] | nulls)' 2>/dev/null) # OCREVIEWREAD gives model and stats in each object
@@ -690,12 +692,12 @@ healsnone() { # <card> <worktree>
   healsunput "$1" <(jq -cn --argjson f "$fs" '{d: ($f | map({finding: .}))}') all
 }
 # Whether the light judge (judgelight(), lib/control.sh) may judge the review beside <worktree>: none of its findings
-# is at P0 (a finding's level is its first [P0] to [P3] mark, P1 with none, as minor() reads it), and its staged
+# is at P0 (a finding's level as counts() reads it, lib/donewhen.sh: its first [P0] to [P3] mark, P1 with none), and its staged
 # change touches no pipeline file (the pack's pipelineFiles, or a file under one: onpipeline(), lib/followups.sh).
 # Fails in every other case, and when the findings, the change or the pack cannot be read: the judge then stands.
 lightok() { # <worktree>
   local pipe names f x
-  leftovers "$1.review" | jq -Rne '[inputs | capture("\\[(?<p>P[0-3])\\]").p // "P1"] | all(. != "P0")' >/dev/null || return 1
+  f=$(leftovers "$1.review") && counts <(printf '%s\n' "$f") | jq -e '.P0 == 0' >/dev/null || return 1
   names=$(git -C "$1" diff --cached --no-renames --name-only) && packget pipelineFiles pipe || return 1
   while IFS= read -r f; do
     [ -n "$f" ] || continue; x=$(onpipeline "$f" <<<"$pipe") && [ -z "$x" ] || return 1

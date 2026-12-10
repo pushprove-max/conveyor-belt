@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's tests, testMap and testActions (lib/snapshot.sh snapshot(), after reviewerRates): the tests part of
+"""The snapshot's tests, testMap and testActions (after reviewerRates): the tests part of
 each test file's figures, the test settings and the totals (testspart(), lib/testfiles.sh, whose comments say what
 each field holds; spine, the Card Spine, is this part's alone: spine()), the Test map part (mapboard(), testmap.py)
 and the test actions (testacts(), testmap.py, with the Tests seat and the limits of a debug run). tests is None when the pack cannot be read or the shell's jq stops on a

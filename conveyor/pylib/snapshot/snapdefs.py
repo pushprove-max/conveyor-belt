@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The definitions the snapshot's last jq (lib/snapshot.sh snapshot()) builds its record with: the dollars of a list of
+"""The definitions the snapshot (snapmain.out()) builds its record with: the dollars of a list of
 steps (priced, leftout, estimated, usd, gap), a card's seats (seatsof) and cost so far (sofar), and Snap, the inputs
 with what that jq works out of them once ($c, $runsOf, $laterk, the times of a card, its parent, umbrella, split part,
 who opened its issue, a landed card's row and the forecast). The comments in lib/snapshot.sh say what each means."""

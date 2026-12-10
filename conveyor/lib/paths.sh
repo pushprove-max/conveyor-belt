@@ -468,7 +468,7 @@ declare -gA CLIBIN=([antigravity]=agy)
 # The host's report (hostclis()): {at: when it was read, clis: {<cli>: its models, or null}, seen: [<cli>...], px},
 # one key of clis for each CLI that was installed then; seen, each CLI a report of this host has listed (seatwait());
 # px, true when Codex's list was read with the Codex proxy on (pxon()), so it is read again once a role leaves the proxy. Read again once it is CLI_TTL seconds old by `watch`'s slower timer (github()), by a
-# snapshot with no `watch` feed (snapshot()) and before a seat starts (seatready()), by `conveyor.sh clis`, and for one CLI by `control` when a seat is set to it.
+# snapshot with no `watch` feed (hostclis(), pylib/snapshot/hostcli.py) and before a seat starts (seatready()), by `conveyor.sh clis`, and for one CLI by `control` when a seat is set to it.
 CLIS=${STATE%/*}/clis.json
 CLI_TTL=600
 # Why a seat {model, agent} cannot start on this host, from the host's report $h ({<cli>: models or null}, the CLIs

@@ -478,7 +478,7 @@ queuedfar() { # [the parents' lines json]
 # The `Depends on:` lines of the parent issue of each waiting review follow-up, as testpick() reads them (parentlines(),
 # lib/partwait.sh): {"<parent>": its lines, or null when they cannot be read}. A parent in <the open issues> (a json
 # list, as openissues() gives it; none when left out) is read from there, the others are asked of GitHub. Fails when
-# the record or the card records cannot be read.
+# the record or the card records cannot be read, and (3) when a question of GitHub got no answer (parentlines()).
 queuedparents() { # [the open issues json]
   local have rec
   [ -s "${TACARDS:-}" ] || { echo '{}'; return 0; }

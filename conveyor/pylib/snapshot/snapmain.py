@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The record the snapshot's last jq prints (lib/snapshot.sh snapshot(), "> $d/out"), from its inputs: Snap's (i, the
-jq's named arguments). The comments in lib/snapshot.sh say what each part means."""
+"""The record the snapshot prints (assemble.py, "> $d/out"), from its inputs: Snap's (i, the inputs assemble.py
+reads). The comments in lib/snapshot.sh say what each part means."""
 from . import cards, release
 from .health import withnames
 from .jqv import alt, each, g, group_by, isnum, loads, max_by, sort_by, truth

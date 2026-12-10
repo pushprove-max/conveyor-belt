@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The open issues as the snapshot's last jq gives them (lib/snapshot.sh snapshot(), the comments above $cols and
-$openpart there): the column of each ($cols, for moved.json), open (held, umbrellas, issues, split), and the newest
+"""The open issues as the snapshot gives them (the comments in lib/snapshot.sh): the column of each ($cols, for moved.json), open (held, umbrellas, issues, split), and the newest
 card of an issue when the owner or the engine shut it (shutcard; depstate is cards.depstate())."""
 from ..ruletext import paragraphs
 from .cards import followup, needs, tadone

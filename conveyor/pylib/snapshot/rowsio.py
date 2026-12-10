@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The card rows the snapshot reads (snapshot(), lib/snapshot.sh): the rows of the copy, from the row summary kept
+"""The card rows the snapshot reads (assemble.py): the rows of the copy, from the row summary kept
 beside the card records (keptrows(): snaprows(), in its file and format), and of the retried lines (made here from
 the lines whole by pylib.rowsview, with no summary kept), those of the archived cards (archrows(): the archive files
 to the sizes the copy noted), their join (ARCHJOIN), and each row with its live record, its proof run and the other

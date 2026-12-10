@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The open issues the snapshot reads (snapshot(), lib/snapshot.sh), as openissues() and labelled() (lib/issues.sh)
+"""The open issues the snapshot reads (assemble.py), as openissues() and labelled() (lib/issues.sh)
 read them: the copy `watch` keeps in the GitHub folder (GITHUB), else GitHub itself through gh, which runs only where
 the shell runs it. gh(), the one place this port starts gh, runs it in main's checkout."""
 import json

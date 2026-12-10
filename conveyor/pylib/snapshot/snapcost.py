@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The cost and metrics parts of the snapshot's last jq (lib/snapshot.sh snapshot(), the comments there): the dollars of
+"""The cost and metrics parts of the snapshot (the comments in lib/snapshot.sh): the dollars of
 today, the 7 days and a landed card, the steps with no price, each card's dollars, the rule Pick settings' picks and
 trials; the totals of today, the 7 days and the 7 before, each day's, the slots by hour, the cards, blockedSpend,
 splitOutcome, resume and warm, the rates and the projection."""

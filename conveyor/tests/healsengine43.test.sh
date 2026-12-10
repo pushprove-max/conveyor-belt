@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 120
+# Engine cases of one self-heals batch of area:engine (43), each by a direct call of the function that had the fault,
+# or by the command that runs it: the waits the snapshot shows on a card with no GitHub issue (tcqueue(),
+# pylib/snapshot/cards.py, through `conveyor.sh snapshot`) beside the pick's (testpick(), lib/testaction.sh), the kept
+# parents' lines of the GitHub folder (queuedfarkeep(), lib/snapshot.sh; parentlines(), lib/partwait.sh), the session
+# file of an OpenCode judge call (judgecall()), the light judge's routing (lightok()) and the OpenCode reviewer's
+# install text (opencodereview()), each of lib/review.sh.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Self-heals entries h9f47886d9219 and ha999fe04d264. Bugs they catch: the snapshot's queue.cards showed no wait on D
+# (`Depends on: #101`), though card cX of #7 closed #101 and filed #102 in its place and #102 is open, as the pick holds
+# D; and it showed E (`Depends on:` the trimmed entry e9) waiting on e9, though card c5, picked with e9 as its entry,
+# landed on main, as the pick takes E. The pick's own reading of the same records is asked too: the snapshot is to
+# show what the pick does. The snapshot runs as `conveyor.sh snapshot --fresh`: its inputs are read in assemble.py,
+# which a direct call of tcqueue() would leave out.
+t_h43snapwaits() {
+  local h out c5=c20261202T000000-ex-5 e9=c20261201T000000-ex-9
+  setup "[$(issue 102 2026-01-01)]"; h=$(git -C "$R" rev-parse HEAD) || fail "main's head could not be read"
+  jq -cn --arg h "$h" --arg c "$c5" --arg e "$e9" '({issue: 7, card: "cX", step: "picked", time: "2026-11-01T00:00:00Z"},
+      {issue: 7, card: "cX", step: "start", time: "2026-11-01T00:00:01Z", of: "file", replaces: [{n: 101, files: ["a.sh"], open: true}]},
+      {issue: 7, card: "cX", step: "grown", result: "split", time: "2026-11-01T00:00:02Z", grown: {verdict: "split", why: "w", files: 2, limit: 1, mode: "on",
+        filed: [102], slices: [{files: ["a.sh"], dependsOn: [], doneWhen: ["d"], title: "s"}]}},
+      {issue: 7, card: "cX", step: "landed", time: "2026-11-01T00:00:03Z", sha: $h, product: false},
+      {issue: 0, card: $c, step: "picked", time: "2026-11-02T00:00:01Z", entry: $e, noIssue: "Foreman order"},
+      {issue: 0, card: $c, step: "landed", time: "2026-11-02T00:00:02Z", sha: $h, product: false})
+    | {tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .' >> "$ST/cards.jsonl" || fail "the card lines could not be written"
+  mkdir -p "$ST/testactions" && jq -cn --arg e "$e9" '{cards: [{id: "D", title: "d", body: "Do d.\n\nDepends on: #101"},
+      {id: "E", title: "e", body: "Do e.\n\nDepends on: \($e)"}]}' > "$ST/testactions/cards.json" \
+    || fail "the record of the cards with no GitHub issue could not be written"
+  # loop: the snapshot's inputs are read by its one process (assemble.py), which no direct call of tcqueue() runs.
+  out=$(loop snapshot --fresh) || fail "no snapshot: $out"
+  [ "$(jq -c '[.queue.cards[] | {card, waitsFor}]' <<<"$out")" = '[{"card":"D","waitsFor":[102]},{"card":"E","waitsFor":[]}]' ] \
+    || fail "the snapshot's waits on D (#102, filed in #101's place) and E (none: $e9 landed as $c5): $(jq -c '.queue.cards' <<<"$out")"
+  printf '[%s]' "$(issue 102 2026-01-01)" > "$T/$CASE/iss"
+  fx_in 'LOCKHELD="" TCPROBE=id testpick "$(cat "$T/$CASE/iss")" | sed -n "s/^c:\([^ ]*\) .*/\1/p" | tr "\n" " "'
+  [ "$(cat "$T/$CASE/run.out")" = "E " ] || fail "the pick did not take E alone, as the snapshot shows: $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h0007ae1f5494. Bug it catches: with GitHub's answer to the question of the parents' bodies failed
+# (issuesask() printed nothing), parentlines() said #9's lines could not be read ({"9":null}) and exited 0, so
+# queuedfarkeep() wrote that over the last good cardparents, and the changed sum built an idle belt again. The last
+# good file is kept.
+t_h43parentskeep() {
+  local g=$T/$CASE/gh
+  setup '[]'
+  mkdir -p "$ST/testactions" "$g" && echo '[]' > "$g/issues" && echo '{"9":"Depends on: #3"}' > "$g/cardparents" \
+    && jq -cn '{cards: [{id: "F", title: "f", body: "Fix f.", label: "Review follow-up of #9", parent: 9}]}' > "$ST/testactions/cards.json" \
+    || fail "the GitHub folder or the record of the cards with no GitHub issue could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in '. "$HERE/lib/snapshot.sh" || exit 9; issuesask() { return 1; }; queuedfarkeep "'"$g"'"; echo "rc=$?"'
+  [ "$(cat "$g/cardparents")" = '{"9":"Depends on: #3"}' ] && grep -qx 'rc=0' "$T/$CASE/run.out" \
+    || fail "a failed question of the parents' bodies changed the kept cardparents: $(cat "$g/cardparents"); $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry hd066285ff837. Bug it catches: an OpenCode judge call of the sort or replay judge wrote the card's
+# session file (<worktree>.ocids), which its worktree, removed with no tidy(), leaves for no reader. A review's judge
+# keeps it (tidy() deletes the session by it), so the stand-in's session is kept there and not by the sort judge.
+t_h43judgeocids() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'echo "VERDICT: GO" > "$STUB/opencode-answer"; w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" \
+    && echo built > "$w/built.txt" && git -C "$w" add built.txt && export REVIEW_TIMEOUT=60 CALLSEAT="{\"agent\":\"opencode\",\"model\":\"opencode:p/m\",\"effort\":\"low\"}" || exit 1
+    CALLSTEP=sort judgecall "$w" instructions findings > /dev/null 2>&1; [ ! -e "$w.ocids" ] || echo sort-kept
+    judgecall "$w" instructions findings > /dev/null 2>&1; [ ! -s "$w.ocids" ] || echo review-kept'
+  [ "$(cat "$T/$CASE/run.out")" = review-kept ] || fail "the sort judge kept <worktree>.ocids, or the review's judge did not: $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h39b1600a90a2. lightok() read a finding's level with its own copy of counts()'s parser (lib/donewhen.sh);
+# it reads counts() now. The routing stays: a P2 or an unmarked (P1) finding lets the light judge take the review, a
+# P0 finding keeps the judge. Bug it catches: a reading of counts() that counted no P0 sent a P0 review to the light judge.
+t_h43lightok() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'w=$CONVEYOR_CARDS/c7 && git -C "$R" worktree add -q --detach "$w" && echo built > "$w/built.txt" && git -C "$w" add built.txt || exit 1
+    printf "%s\n" "[P2] a.sh:1 a small slip" "an unmarked finding" "NO-GO" > "$w.review"; lightok "$w" && echo light
+    printf "%s\n" "[P2] a.sh:1 a small slip" "[P0] b.sh:2 data lost" "NO-GO" > "$w.review"; lightok "$w" || echo stands'
+  [ "$(cat "$T/$CASE/run.out")" = "$(printf 'light\nstands')" ] || fail "lightok() did not let a P2 and P1 review go to the light judge and keep the judge on a P0: $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h95fb9eb61101. Bug it catches: no check read the install text a review gives when its seat is an
+# OpenCode model and opencode is not on PATH (review() stops at seatwait() first), so it could name the old package
+# (opencode-ai), which has no 2.x release. It names @opencode/cli, as `conveyor.sh doctor` does (lib/setup.sh).
+t_h43ocinstall() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'mkdir -p "$T/$CASE/wt" && PATH=/nonexistent opencodereview "$T/$CASE/wt" b i prov/m-1 high; echo "rc=$?"'
+  grep -qF 'is not on PATH: install OpenCode 2.x (npm install -g @opencode/cli) and sign in' "$T/$CASE/run.out" && grep -qx 'rc=1' "$T/$CASE/run.out" \
+    || fail "opencodereview() with no opencode on PATH did not name @opencode/cli: $(cat "$T/$CASE/run.out")"
+}

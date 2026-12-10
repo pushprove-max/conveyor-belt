@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What needs the owner, as the snapshot's last jq gives it (needsYou, lib/snapshot.sh snapshot()), and the groups of
-the rule Pick settings that had trial cards ($pg). The comments there say what each item means."""
+"""What needs the owner, as the snapshot gives it (needsYou), and the groups of the rule Pick settings that had trial
+cards ($pg). The comments in lib/snapshot.sh say what each item means."""
 import re
 
 from .cards import needs
@@ -161,7 +161,8 @@ def pushwhy(h, chk, fx, ctl):
     if st == "landed" and isinstance(r, dict) and r.get("push") is False:
         t += ", and the rule Push when a card lands is off: push main with Push now"
     elif h.get("loop") is not True:
-        t += ", and no loop is running to pick it or push main: start the loop"
+        # A landed fix card has no pick left: only the push waits for a loop.
+        t += ", and no loop is running to push main: start the loop" if st == "landed" else ", and no loop is running to pick it or push main: start the loop"
     # Before the paused branch: a resume keeps --only, so the loop would still pick no fix card.
     elif fx.get("only") is True:
         t += ", and the loop runs only the issues given to --only, so it picks no fix card: stop it and start the loop without --only"
