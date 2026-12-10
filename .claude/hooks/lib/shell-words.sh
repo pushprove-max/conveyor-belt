@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Shell-text readers shared by bash-guardrails.sh, machine-service-guard.sh and mac-test-refusal.sh:
-# split_search_segments, seg_words, load_words and shq. Sourced, never run; nothing here expands or runs the text it
+# split_search_segments, seg_words, seg_words_into, load_words and shq. Sourced, never run; nothing here expands or runs the text it
 # reads.
 
 # Split a command line into segments at `;`, `&`, `|` and newlines, one per
@@ -66,9 +66,17 @@ sw_ansi() {
 # fd number, `&`, `<` or `>` leads it: `foo>src/x` is `foo` plus a redirect.
 # An unquoted `$'...'` or `$"..."` loses its `$` as in bash, with the escapes of `$'...'` decoded.
 # A backslash before a line end, outside single quotes, joins the lines as bash does, and an unquoted line end ends a
-# word. Each word ends with NUL, never a line end: a word can hold one (`$'a\nb'`, a quoted multi-line text), and a
-# reader that cut at line ends read one word as several. Read the words with `mapfile -d '' -t`.
+# word. seg_words_into puts the words in the array SEG_WORDS, in this shell: a reader of many lines starts no
+# process for each. seg_words prints them, each ended with NUL, never a line end: a word can hold one (`$'a\nb'`, a
+# quoted multi-line text), and a reader that cut at line ends read one word as several. Read its words with
+# `mapfile -d '' -t`.
 seg_words() {
+  local SEG_WORDS
+  seg_words_into "$1"
+  [ ${#SEG_WORDS[@]} = 0 ] || printf '%s\0' "${SEG_WORDS[@]}"
+}
+seg_words_into() {
+  SEG_WORDS=()
   local TEXT=$1 W="" QUOTE="" HAVE=0 CHAR NEXT I RUN SW_LC=${LC_ALL-}
   local LC_ALL=C # bytes, as in split_search_segments; a `$'...'` is decoded in the caller's locale (SW_LC)
   for ((I=0; I<${#TEXT}; I++)); do
@@ -98,12 +106,12 @@ seg_words() {
            if [ "$NEXT" != "'" ]; then W+=$CHAR; continue; fi
            local SW_RAW SW_END; sw_ansi "$TEXT" "$I"
            I=$SW_END; LC_ALL=$SW_LC; W+=${SW_RAW@E}; LC_ALL=C ;;
-      ' '|$'\t'|$'\n') [ "$HAVE" = 1 ] && printf '%s\0' "$W"; W=""; HAVE=0 ;;
-      '>') [[ $HAVE = 1 && ! $W =~ ^([0-9]*|&)$ && $W != *[\<\>] ]] && { printf '%s\0' "$W"; W=""; }; W+=$CHAR; HAVE=1 ;;
+      ' '|$'\t'|$'\n') [ "$HAVE" = 1 ] && SEG_WORDS+=("$W"); W=""; HAVE=0 ;;
+      '>') [[ $HAVE = 1 && ! $W =~ ^([0-9]*|&)$ && $W != *[\<\>] ]] && { SEG_WORDS+=("$W"); W=""; }; W+=$CHAR; HAVE=1 ;;
       *) W+=$CHAR; HAVE=1 ;;
     esac
   done
-  [ "$HAVE" = 1 ] && printf '%s\0' "$W"
+  [ "$HAVE" = 0 ] || SEG_WORDS+=("$W")
 }
 
 # WORDS = the segment's words, minus a leading `(`/`{` and the shell keywords

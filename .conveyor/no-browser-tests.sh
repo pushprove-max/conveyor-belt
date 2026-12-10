@@ -25,7 +25,7 @@ bad=$(grep -n -I -E "$pat" "${files[@]}" 2>/dev/null; [ ${#tests[@]} = 0 ] || CM
   'BEGIN { p = ENVIRON["CMDPAT"]; q = ENVIRON["QUOTEPAT"] } { l = $0; gsub(q, "", l); if (l ~ p) print FILENAME ":" FNR ":" $0 }' "${tests[@]}" 2>/dev/null)
 # A `$'...'` or `$"..."` quote keeps its `$` once the quote marks are taken out (`$'shots'` reads `$shots`), and
 # `$'...'` can spell a letter as an escape (`$'\x73hots'`), so a test line with one is split into words as bash reads
-# it (seg_words, the hooks' shared reader) and matched again. A command substitution in double quotes (`"$(...)"`)
+# it (seg_words_into, the hooks' shared reader, in this shell) and matched again. A command substitution in double quotes (`"$(...)"`)
 # is one word to seg_words, its quotes left as they are, but bash runs its text as a command of its own: the text
 # after each `$(` or backquote of the line, as written, is split and matched again, until none is left. It is cut from
 # the line and not from the split words: the split takes out the quotes around a quote mark (`"'"`), which a second
@@ -37,8 +37,8 @@ if [ -n "$ansi" ]; then
   while IFS= read -r line; do
     text=${line#*:*:}
     while [ -n "$text" ]; do
-      mapfile -d '' -t words < <(seg_words "$text")
-      [[ " ${words[*]}" =~ $cmdpat ]] && { bad+=${bad:+$'\n'}$line; break; }
+      seg_words_into "$text"
+      [[ " ${SEG_WORDS[*]}" =~ $cmdpat ]] && { bad+=${bad:+$'\n'}$line; break; }
       if [[ $text =~ (\$\(|\`)(.*) ]]; then
         text=${BASH_REMATCH[2]}; [ "${BASH_REMATCH[1]}" != '`' ] || text=$(sed -E 's/\\([$`\\])/\1/g' <<<"$text")
       else text=; fi
