@@ -704,7 +704,9 @@ hides it there. When you leave **Plan**, the dock is open or closed again as it 
 stage**. A stage gets a tick only when the plan has saved its result. You can open a stage only when each stage
 before it has a tick. **File held issues** also opens when a filing of the plan has started, even if the review is
 stale, so you can see its journal and go on with it. **Mockup lab** gets a tick without a mockup when the plan's batch
-names no mockup and no issue has a `Mockup lines:` line. Clicks do not change the ticks. Plan shows one project at a time. Use the steering bar to pick
+names no mockup and no issue has a `Mockup lines:` line. **Decisions** gets a tick when the plan has saved 1 decision
+or more that the Board can read, and each decision it saved has a choice, also a second copy of a decision that the
+Board does not show. A decision saved under the name `plan` or `batch` does not count. Clicks do not change the ticks. Plan shows one project at a time. Use the steering bar to pick
 the project. Each project keeps its own stage, the plan you opened and its Start plan draft when you change to another
 project.
 

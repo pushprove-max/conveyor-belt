@@ -271,6 +271,41 @@ t_plandecsave() {
   [ "$(jq -sc '[.[] | select(.run == 5 and .kind == "saved")] | length' "$ST/plans/$id/events.jsonl")" = 12 ] \
     || fail "the 12 blocks saved have no saved event each: $(cat "$ST/plans/$id/events.jsonl")"
 }
+# Issue 3218. Bug it catches: no command stored the owner's pick, so a reload lost it and the planner read none; the
+# Decisions tick was true while a decision had no choice; a pick of an option or a decision the plan does not have, at
+# an old planRev, or while a turn runs (its end saves decisions too) changed the plan. The plan is written by hand, in
+# the state each step needs: no turn is run.
+t_planpick() {
+  local id=0123456789ab d l out rc a
+  setup '[]'
+  mkdir -p "$ST/plans/$id" && jq -cn --arg id "$id" '{id: $id, planRev: 0, cli: "claude", model: "claude-sonnet-5-5", effort: "high", planusd: 5,
+    state: "done", run: 1, pid: null, pstart: null, created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", reason: null}' > "$ST/plans/$id/plan.json" \
+    || fail "the plan could not be written"
+  for d in D-01 D-02; do
+    jq -cn --arg id "$d" '{id: $id, title: "Store", options: [{id: "A", name: "Files"}, {id: "B", name: "SQLite"}]}' > "$T/$CASE/$d" \
+      && loop plan artifact "$id" decision "$d" "$T/$CASE/$d" > /dev/null || fail "the decision $d could not be stored"
+  done
+  loop plan pick "$id" D-01 B > "$T/$CASE/out" 2>&1 || fail "plan pick D-01 B failed: $(cat "$T/$CASE/out")"
+  l=$(loop plan list)
+  [ "$(jq -c '.[0] | [(.decisions | map(.chosen)), .saved.decision]' <<<"$l")" = '[["B",null],false]' ] \
+    || fail "the pick was not stored as D-01's chosen B, or the tick was true with D-02 not chosen: $l"
+  for a in 'D-01 E' 'D-09 A' 'D-02 A --rev 0'; do
+    # shellcheck disable=SC2086 # each word of $a is one argument of the pick
+    out=$(loop plan pick "$id" $a 2>&1); rc=$?
+    [ "$rc" = 2 ] && [[ $out == *"nothing changed"* ]] && [ "$(loop plan list)" = "$l" ] || fail "plan pick $id $a was not refused, or changed the plan (exit $rc): $out"
+  done
+  jq -c '.state = "running"' "$ST/plans/$id/plan.json" > "$T/$CASE/run.json" && cp "$T/$CASE/run.json" "$ST/plans/$id/plan.json" || fail "the plan could not be set running"
+  l=$(loop plan list)
+  out=$(loop plan pick "$id" D-02 A 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"a turn is running: pick again when it ends"* ]] && [ "$(loop plan list)" = "$l" ] \
+    || fail "a pick while a turn runs was not refused, or changed the plan (exit $rc): $out"
+  jq -c '.state = "done"' "$ST/plans/$id/plan.json" > "$T/$CASE/run.json" && cp "$T/$CASE/run.json" "$ST/plans/$id/plan.json" || fail "the plan could not be set done"
+  loop plan pick "$id" D-02 A --rev "$(pl_rec "$id" .planRev)" > /dev/null || fail "plan pick D-02 A at the plan's planRev failed"
+  [ "$(loop plan list | jq -c '.[0].saved.decision')" = true ] || fail "the tick was not true with each decision chosen: $(loop plan list)"
+  loop plan pick "$id" D-01 none > /dev/null || fail "plan pick D-01 none failed"
+  [ "$(loop plan list | jq -c '.[0] | [(.decisions | map(.chosen)), .saved.decision]')" = '[[null,"A"],false]' ] \
+    || fail "none did not take D-01's choice away: $(loop plan list)"
+}
 # Bug it catches: a run that spent past its plan's --usd cap went on running (here it would hold until stopped), or
 # the plan could run again, so planning spend had no bound.
 t_planbudget() {

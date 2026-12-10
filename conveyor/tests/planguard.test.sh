@@ -178,3 +178,44 @@ store
 done' ] \
     || fail "planfinish of the answer in $T/$CASE/answer, run from a host folder with its own pylib, did not replace the 140 KiB decision/store, keeping chosen B, with no note, and end run 1 done: $(head -c 2000 "$T/$CASE/run.out")"
 }
+
+# The engine's plan code loaded, and a plan 0123456789ab (state done) with the decisions D-01 and D-02, options A and
+# B, D-01 saved with "chosen": null: the fixture of the plan pick cases below, written in the engine (prvput()).
+# shellcheck disable=SC2016 # expanded where fx_in runs it
+PGPICK='. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && . "$HERE/commands/plan-file.sh" && planhome || exit 1
+  p=0123456789ab; mkdir -p "$PLANS/$p" || exit 1
+  jq -cn "{id: \"$p\", planRev: 0, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"done\", run: 1, pid: null, pstart: null}" > "$PLANS/$p/plan.json" || exit 1
+  for d in D-01 D-02; do
+    prvput "$p" decision "$d" "$(jq -cn --arg d "$d" "{id: \$d, title: \"Store\", options: [{id: \"A\", name: \"Files\"}, {id: \"B\", name: \"SQLite\"}]} + if \$d == \"D-01\" then {chosen: null} else {} end")" > /dev/null || exit 1
+  done
+'
+# Review E1. Bug it catches: a pick of none on a decision saved with "chosen": null was taken as no change (its chosen
+# read as ""), so the key stayed in the decision and the pick said nothing changed.
+t_planpicknull() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in "$PGPICK"'plancmd pick "$p" D-01 none > /dev/null && jq -e "has(\"chosen\") | not" "$PLANS/$p/artifacts/decision/D-01"'
+  [ "$RC" = 0 ] || fail "plan pick D-01 none left the null chosen in D-01 (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# Reviews E2 and E5. Bug it catches: plan list read a plan with no lock, so a pick between its reads gave a planRev,
+# a Decisions tick and decisions of different states, and a `plan pick --rev` made on that list wrote over the newer
+# choice. With D-01 and D-02 chosen, plan list is paused between the tick's read and the decisions' read (planmockups()
+# waits on a FIFO and does nothing else); there the index lock must be held, and the real `plan pick D-01 none`, a
+# separate command, ends only after the list: the list is all of the state before the pick, and the pick is stored.
+t_planpicklist() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in "$PGPICK"'plancmd pick "$p" D-01 B > /dev/null && plancmd pick "$p" D-02 A > /dev/null || exit 1
+    r=$(jq .planRev "$PLANS/$p/plan.json") && mkfifo "$T/$CASE/at" "$T/$CASE/go" || exit 1
+    eval "$(declare -f planmockups | sed "1s/planmockups/planmockups0/")"
+    planmockups() { echo > "$T/$CASE/at"; read -r _ < "$T/$CASE/go"; planmockups0 "$@"; }
+    planlist > "$T/$CASE/list" & l=$!
+    read -r _ < "$T/$CASE/at"
+    free=$(flock -n "$PLANS/index.lock" true && echo yes)
+    (plancmd pick "$p" D-01 none) > "$T/$CASE/pick" 2>&1 & k=$!
+    echo > "$T/$CASE/go"
+    wait "$l" && wait "$k" && [ -z "$free" ] || { echo "free: $free; pick: $(cat "$T/$CASE/pick")"; exit 1; }
+    jq -e --argjson r "$r" ".[0] | .planRev == \$r and .saved.decision and (.decisions | map(.chosen)) == [\"B\", \"A\"]" "$T/$CASE/list" > /dev/null \
+      && jq -e "has(\"chosen\") | not" "$PLANS/$p/artifacts/decision/D-01" > /dev/null'
+  [ "$RC" = 0 ] || fail "plan list let the pick of D-01 none write between its reads, or gave a planRev, tick and decisions not all of the state before it (exit $RC): $(cat "$T/$CASE/run.out" "$T/$CASE/list")"
+}

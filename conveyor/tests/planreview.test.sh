@@ -285,7 +285,8 @@ t_planlistsaved() {
   echo 'stepper' > "$T/$CASE/m" && loop plan artifact "$PRID" mockup stage1 "$T/$CASE/m" > /dev/null || fail "the mockup could not be stored"
   pr_review '{"findings": []}'
   s=$(loop plan list | jq -c '.[0].saved')
-  [ "$s" = '{"decision":true,"mockup":true,"review":true,"filed":false}' ] || fail "plan list did not show the decision, mockup and review saved: $s"
+  # Issue 3218: a text decision is none the Board can draw or pick, so it gives no Decisions tick.
+  [ "$s" = '{"decision":false,"mockup":true,"review":true,"filed":false}' ] || fail "plan list did not show the mockup and review saved, or ticked a text decision: $s"
   # Bug it catches: plan list gave no decision's text, so the Board's Decisions stage (parts/plan-decisions.js
   # decisionsOf) showed none of those saved: a JSON one comes whole, by name, a text one as null (the Board counts it
   # as not read), and batch, the filing's (commands/plan-file.sh), not at all.
@@ -300,7 +301,8 @@ t_planlistsaved() {
   echo 'stepper with a pin' > "$T/$CASE/m" && loop plan artifact "$PRID" mockup stage1 "$T/$CASE/m" > /dev/null || fail "the mockup could not be changed"
   mkdir -p "$ST/plans/$PRID/filing" && echo '{"state":"done","issues":[]}' > "$ST/plans/$PRID/filing/journal.json" || fail "the journal could not be written"
   s=$(loop plan list | jq -c '.[0].saved')
-  [ "$s" = '{"decision":true,"mockup":true,"review":false,"filed":true}' ] || fail "plan list kept a stale review as done, or missed the filing: $s"
+  # D-01 has no chosen yet, so still no Decisions tick (issue 3218).
+  [ "$s" = '{"decision":false,"mockup":true,"review":false,"filed":true}' ] || fail "plan list kept a stale review as done, missed the filing, or ticked a decision with no choice: $s"
   # Issue 3194, review E1. Bug it catches: plan list gave no sharedAccount, so the Board's Plan page lost its line that
   # the plan spends the cards' usage limit once reloaded; or it read an older run's start event, or failed on a start
   # event still being written. The newest whole start event decides; a plan with no events is false.

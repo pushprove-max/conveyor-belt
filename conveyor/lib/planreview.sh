@@ -87,7 +87,7 @@ prvartifact() {
 }
 # <id> <kind> <name> <text>: the artifact written, then one more planRev and the latest round stale; nothing when its
 # text is as it was. The caller holds the plan's lock. The text is written first to .<name>.<pid>, a name the readers
-# that take no lock (`plan list`, a run's prompt: lib/planrun.sh) never glob and no artifact has, then renamed. Bug:
+# that take no lock (a run's prompt: lib/planrun.sh) never glob and no artifact has, then renamed. Bug:
 # written to <name>.<pid>, it was read as one more decision, or a half-written one.
 prvput() {
   local id=$1 f=$PLANS/$1/artifacts/$2/$3 t=$PLANS/$1/artifacts/$2/.$3.$BASHPID rev

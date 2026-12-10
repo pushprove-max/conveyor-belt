@@ -905,10 +905,14 @@ Plans:
   messages, the events and the output of the earlier turns stay. If the turn ended before the stop got to it, the
   command says how it ended. With `<run>`, the command stops only that run: if another run of the plan runs, it stops
   nothing and exits 2.
-- With `--rev`, `plan resume` and `plan stop` change nothing and exit 2 if the plan's `planRev` (in `plan list`) is
-  not that number, for example when a run started after you read it.
+- `plan pick <id> <decision> <option | none> [--rev <planRev>]` keeps the option you pick, for example `B`, as the
+  `chosen` of the decision that the plan keeps as `<decision>`. `none` takes the choice away. A changed choice adds 1
+  to the plan's `planRev` and makes the last review stale. The command changes nothing and exits 2 for a decision the
+  plan does not have, an option the decision does not have, or while a turn runs: pick again when it ends.
+- With `--rev`, `plan resume`, `plan stop` and `plan pick` change nothing and exit 2 if the plan's `planRev` (in
+  `plan list`) is not that number, for example when a run started after you read it.
 - `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `saved` tells
-  if the plan has a decision, a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
+  if the plan has 1 decision or more and each has a choice (`plan pick`; a decision saved as `plan` does not count), a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
   decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name
   that each one was saved as, in the same order. The decision `batch` is not in either. Its `sharedAccount` is `true`
