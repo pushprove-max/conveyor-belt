@@ -127,7 +127,7 @@ Follow-up depth: $((depth + 1))$(fuattempts "$c" "$j" "$pn" "$pm")${from:+$'\n'$
     # It starts held, each one: its parent has landed, so its Depends on: line no longer stops a pick, and followups()
     # releases it (tcrel) only once every follow-up is filed. Bug: a pick took it while a later one was filed, and that
     # filing's failure withdrew the others but left the picked one on the belt.
-    num=$(tcadd "" "$title" "$body"$'\n'"Depends on: $c" held "Review follow-up of $pn" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${kind:+"$kind"} ${mark:+"$mark"} ${fa:+"$fa"})" "$n") \
+    num=$(tcadd "" "$title" "$body"$'\n'"Depends on: $c" held "$(revlabel "$pn")" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${kind:+"$kind"} ${mark:+"$mark"} ${fa:+"$fa"})" "$n") \
       || { unfile "$n" "$r"; echo "follow-up not filed (finding: ${ff[$1]:0:200}): its card could not be started"; return 1; }
     id=$num ia=--arg
   else

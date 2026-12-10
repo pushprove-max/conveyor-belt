@@ -1313,7 +1313,9 @@ reason says that its issue is a follow-up. Below the cap, a P2 or P3 that names 
 goes on the self-heals list, with the pipeline reason below. If a finding cannot be written to the list, the card lands and then stops, as below. If the depth of the
 issue cannot be read, the card counts as at the cap. A card whose issue is at the cap (depth 3 at first) files no
 follow-ups. Each `harm` P0 or P1 that is left gets a card of its own, at once: it has the follow-up label, the type
-label and its priority, and it goes in the queue. It is not on the self-heals list. The card's filed line names each such issue, so an issue that depends on the card's issue waits until they land. It also waits while they are filed, from the time the card lands. A finding that names one of the pack's `pipelineFiles` is filed held,
+label and its priority, and it goes in the queue. It is not on the self-heals list. When `followupissues` is off, the
+card has no GitHub issue, and the Board's cards list shows it as `Review follow-up of #<issue>`, or with the branch or
+id of the reviewed card when that card has no issue. The card's filed line names each such issue, so an issue that depends on the card's issue waits until they land. It also waits while they are filed, from the time the card lands. A finding that names one of the pack's `pipelineFiles` is filed held,
 with its `Cost to every card:` line, as **Move up to harm** files one ([Harm or self-heals](#harm-or-self-heals)).
 Its `harm` P2 and P3 findings go on the self-heals list with the kind `harm`, and the reason names the cap.
 

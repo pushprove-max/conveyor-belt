@@ -65,3 +65,19 @@ t_healsharmagain() {
   out=$(loop heals harm --again h-none 2>&1); rc=$?
   [ "$rc" = 2 ] && [ "$(filedn)" = 1 ] || fail "heals harm --again on an id the dropped record does not hold did not exit 2: $out"
 }
+
+# Issue 3211. Bug it catches: with rules.followupissues off, healsharmone() labelled the card of a P0 or P1 finding of a
+# review at the follow-up depth cap (harmcap, as healscap() sets it) "Self-heals moved up to harm", as if the owner had
+# moved it up from the list; it is "Review follow-up of #<issue>", else of the card id. The lanes still read all as followup.
+t_healsharmlabel() {
+  local want='[["Review follow-up of #7","followup"],["Review follow-up of c0-none","followup"],["Self-heals moved up to harm","followup"]]'
+  setup '[]'
+  loop control rules followupissues=off > /dev/null || fail "control rules did not take followupissues=off"
+  mkdir -p "$ST/testactions"; echo '{"cards": []}' > "$ST/testactions/cards.json"
+  aline h-cap7 null | jq -c 'del(.dropped)' > "$ST/selfheals.jsonl"
+  aline h-capnone null | jq -c 'del(.dropped) | .issue = 0 | .card = "c0-none"' >> "$ST/selfheals.jsonl"
+  aline h-list null | jq -c 'del(.dropped)' >> "$ST/selfheals.jsonl"
+  fx_in 'harmcap="[P1] a.txt:1 cap seven" healsharm h-cap7 && harmcap="[P1] a.txt:2 cap none" healsharm h-capnone && healsharm h-list \
+    && jq -c --arg fu "$FOLLOWUP" "$CARDKIND"'"'"'[.cards[] | [.label, cardkind($fu)]]'"'"' "$TACARDS"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = "$want" ] || fail "heals harm did not label the depth-cap cards as review follow-ups (exit $RC): $(cat "$T/$CASE/run.out")"
+}
