@@ -43,13 +43,13 @@ from .common import (
 # FRESH (lib.sh): the forms of a wake's card line, each with its kind.
 FRESH_YES = "needs the owner's yes"
 FRESH_LINES = (
-    ((r"^(?<r>[A-Za-z0-9._-]+): (?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner's yes "
+    ((r"^(?<r>(?:[^\t\n:]|:(?! ))+): (?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner's yes "
       r"since (?<t>[0-9T:-]+Z): (?<why>.*)$"), FRESH_YES),
-    ((r"^(?<r>[A-Za-z0-9._-]+): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? is blocked since (?<t>[0-9T:-]+Z): "
+    ((r"^(?<r>(?:[^\t\n:]|:(?! ))+): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? is blocked since (?<t>[0-9T:-]+Z): "
       r"(?<why>.*)$"), "blocked"),
-    ((r"^(?<r>[A-Za-z0-9._-]+): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? has been blocked for [0-9hm]+ "
+    ((r"^(?<r>(?:[^\t\n:]|:(?! ))+): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? has been blocked for [0-9hm]+ "
       r"\(since (?<t>[0-9T:-]+Z)\): (?<why>.*)$"), "still blocked"),
-    (r"^(?<r>[A-Za-z0-9._-]+): not yet reported: blocked (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))?$", None))
+    (r"^(?<r>(?:[^\t\n:]|:(?! ))+): not yet reported: blocked (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))?$", None))
 
 
 def _fresh_same(c, i):

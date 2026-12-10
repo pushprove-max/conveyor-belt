@@ -175,6 +175,16 @@ class Recheck(unittest.TestCase):
         self.assertEqual(out["health"]["longWait"], [], "the snapshot's long wait was kept, though health lists none now")
 
 
+class FreshGone(unittest.TestCase):
+    def test_fresh_gone_reads_a_repo_name_with_a_colon(self):
+        # Bug caught (self-heals list): with no host file the checkout's folder name is the repo's name, but FRESH_LINES
+        # read a repo name with no colon, so a line of the checkout "Alpha:Work" matched no form and a wake of #7,
+        # retried since, was kept as if still blocked.
+        line = "Alpha:Work: #7 is blocked since 2026-12-08T09:58:00Z: tests failed"
+        self.assertTrue(common_wake.fresh_gone(line, {"Alpha:Work": []}),
+                        f"the line {line!r} was kept, though health of Alpha:Work holds no blocked card")
+
+
 class OwedLines(unittest.TestCase):
     def setUp(self):
         self.t = os.path.realpath(tempfile.mkdtemp())

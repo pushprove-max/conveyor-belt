@@ -133,6 +133,23 @@ t_renew() {
   endsession; gone || fail "a waiter still runs after the session's process ended"
 }
 
+# Bug caught (self-heals list): a wake relayed to the session's old process, which opened a turn there (a meta user
+# entry with the wake after the stop sent-stop names), was put back in pending at the first stop of the resumed
+# session (same session, a new process) and relayed again. The stop's renew wake (CONVEYOR_FOREMAN_RENEW=0) makes the
+# stop relay what is pending at once: the old wake must not be in it.
+t_resumed() {
+  fixture resumed
+  local tr=$T/transcript.jsonl
+  echo 'an old wake' > "$FD/last-wake.txt" && echo k1 > "$FD/sent-stop" && mkdir -p "$FD/pending" \
+    && echo 'an old wake' > "$FD/pending/20261206T000000Z-1-t.wake.sent-s1.1" || fail "the fixture's sent wake was not made"
+  printf '%s\n' '{"type":"assistant","uuid":"k1"}' '{"type":"user","isMeta":true,"message":{"content":"an old wake"}}' '{"type":"assistant","uuid":"k2"}' > "$tr"
+  jq -cn --arg t "$tr" '{session_id: "s1", stop_hook_active: false, transcript_path: $t}' | CONVEYOR_FOREMAN_RENEW=0 CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2> "$T/stop.err"
+  rc=$?
+  ! grep -q 'an old wake' "$T/stop.err" || fail "the resumed session's stop relayed again a wake whose turn the old process ran: $(cat "$T/stop.err")"
+  [ "$rc" = 2 ] && grep -q '^Renew: ' "$T/stop.err" || fail "the stop did not relay the renew wake (exit $rc): $(cat "$T/stop.err")"
+  endsession; gone || fail "a waiter still runs after the session's process ended"
+}
+
 # D2: the Foreman's own stop (the real `foreman.sh off`) ends the watchers with no restart. Bug: with no host file, off
 # took the records as not understood and ended with an error before it stopped the waiter. CONVEYOR_MAIN: the
 # checkout the launcher names, as off never runs for no checkout.
@@ -250,7 +267,7 @@ t_startline() {
   [ "$s" = 2026-01-02T00:00:01Z ] || fail "down_since is '$s', not the move's 2026-01-02T00:00:01Z, after a waiter ended before its watchers: $(cat "$FD/waiter.log")"
 }
 
-cases=(update stderr stalekill downkeep renew off sessionend giveup longps oldindex oldclaimage startline)
+cases=(update stderr stalekill downkeep renew resumed off sessionend giveup longps oldindex oldclaimage startline)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

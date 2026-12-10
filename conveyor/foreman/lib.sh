@@ -408,7 +408,7 @@ pending_fresh() {
   local f repos now wnow t
   t=$(bash "$FHERE/watch-alerts.sh" --fresh 2>/dev/null) && [[ $t =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + t))
   bash "$FHERE/flaky-fresh.sh" 2>/dev/null || :
-  repos=$(cat "$PENDING"/*.wake 2>/dev/null | sed -nE 's/^([A-Za-z0-9._-]+): (.+ is blocked since |.+ has been blocked for |.+ needs the owner'\''s yes since |not yet reported: blocked ).*/\1/p' | sort -u)
+  repos=$(cat "$PENDING"/*.wake 2>/dev/null | sed -nE 's/^(([^:]|:[^ ])+): (.+ is blocked since |.+ has been blocked for |.+ needs the owner'\''s yes since |not yet reported: blocked ).*/\1/p' | sort -u)
   [ -n "$repos" ] || return 0
   now=$(blocked_now both <<<"$repos")
   [ "$(jq -c '[.blocked, .waiting] | map(length) | add' <<<"$now")" != 0 ] || return 0
@@ -435,10 +435,10 @@ pending_fresh() {
 # there: the watcher names its card in no wake's first line (watch_conveyor.py: the late cards are left out of it),
 # so its stale line would take out the name of a fresh card of the same ref.
 FRESH='def yes: "needs the owner'\''s yes";
-  def line: [(capture("^(?<r>[A-Za-z0-9._-]+): (?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner'\''s yes since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = yes),
-    (capture("^(?<r>[A-Za-z0-9._-]+): (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? is blocked since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = "blocked"),
-    (capture("^(?<r>[A-Za-z0-9._-]+): (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? has been blocked for [0-9hm]+ \\(since (?<t>[0-9T:-]+Z)\\): (?<why>.*)$") | .k = "still blocked"),
-    capture("^(?<r>[A-Za-z0-9._-]+): not yet reported: blocked (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))?$")] | first;
+  def line: [(capture("^(?<r>(?:[^\\t\\n:]|:(?! ))+): (?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner'\''s yes since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = yes),
+    (capture("^(?<r>(?:[^\\t\\n:]|:(?! ))+): (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? is blocked since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = "blocked"),
+    (capture("^(?<r>(?:[^\\t\\n:]|:(?! ))+): (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? has been blocked for [0-9hm]+ \\(since (?<t>[0-9T:-]+Z)\\): (?<why>.*)$") | .k = "still blocked"),
+    capture("^(?<r>(?:[^\\t\\n:]|:(?! ))+): not yet reported: blocked (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))?$")] | first;
   def card: line
   | select(. != null and (.why == null or (.why | test("; #[0-9]+ was retried \\(review-retry\\), but the act was not logged: ") | not))) | . as $c
   | (if $c.k == yes then $ARGS.named.wnow else $now end) as $cur
@@ -464,4 +464,14 @@ FRESH='def yes: "needs the owner'\''s yes";
 stop_key() {
   [ -f "${1:-}" ] || return 0
   grep -F '"type":"assistant"' "$1" | jq -r 'select(.type == "assistant") | .uuid // empty | strings' 2>/dev/null | tail -n 1
+}
+# wake_opened <transcript> <stop key> <wake's first line>: 0 when the wake relayed at that stop opened a turn: a user
+# entry after the assistant entry of that key holds the line in its text (as pylib/foreman/stop.py _opens reads a wake
+# turn). Nonzero with no transcript, key or line, a key not in it, or no such entry.
+wake_opened() {
+  [ -f "${1:-}" ] && [ -n "${2:-}" ] && [ -n "${3:-}" ] || return 1
+  jq -Rne --arg k "$2" --arg w "$3" 'first(foreach (inputs | fromjson? | objects) as $e (false;
+      . or ($e.type == "assistant" and $e.uuid == $k);
+      select(. and $e.type == "user" and ($e.message.content | if type == "string" then . elif type == "array"
+        then [.[] | objects | select(.type == "text") | .text | strings] | join("\n") else "" end | contains($w))))) // false' "$1" >/dev/null 2>&1
 }

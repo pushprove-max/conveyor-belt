@@ -47,8 +47,9 @@
 # takes over the waiter that runs, held or not, and relays the sent wakes again when stop.sh refused the stop they were
 # relayed at (refused-stops, lib.sh stop_key). Any other stop of the same session in the same process drops them: the
 # stop the waiter itself refused to relay them reached the session with them (issue 605). A stop of another session
-# (after a claim), or of the same session in another process (it quit before the hook's exit 2 and was resumed),
-# relays them again.
+# (after a claim) relays them again. A stop of the same session in another process (it was resumed) drops them when its
+# transcript shows a turn the wake opened (lib.sh wake_opened), and relays them again when it shows none (the process
+# quit before the hook's exit 2).
 # The waiter and its watchers run from the install the shim started it from (versions/<commit>). Once a minute it
 # reads the commit the project runs now (its pack's plugin.commit, else for a pack that follows the plugin its
 # conveyor-engine.json commit, as shim.sh reads them); when that is another installed commit, it stops its watchers
@@ -314,7 +315,7 @@ deliver() {
   [[ ${t##*$'\n'} =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + ${t##*$'\n'}))
   local text; text=$(pending_run "$ACK" "$(sed '$d' <<<"$t")") || return 1
   trap '' TERM HUP INT PIPE
-  printf '%s\n' "$text" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending for the next hook's waiter"; stop_all; reviver; exit 0; }
+  printf '%s\n' "$text" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending, and the waiter its restarter starts relays it at the next stop"; stop_all; reviver; exit 0; }
   trap - PIPE
   live
   printf '%s\n' "$text" > "$FD/last-wake.txt"
@@ -341,20 +342,27 @@ onterm() {
 }
 trap onterm TERM HUP INT
 # The wakes relayed before (<wake>.sent-<session>.<session's process>, deliver, at the stop sent-stop names): a stop of
-# another session, or of the same session in another process (the process they were relayed to ended before it read
-# them, between deliver and exit 2, and the session was resumed), or one that follows a refused stop when stop.sh
-# refused the stop they were relayed at, puts them back in pending, so it relays them again; any other stop of their
-# session's process drops them, as they reached it.
+# another session, or of the same session in another process whose transcript shows no turn the wake opened (the
+# process they were relayed to ended before it read them, between deliver and exit 2, and the session was resumed:
+# lib.sh wake_opened), or one that follows a refused stop when stop.sh refused the stop they were relayed at, puts them
+# back in pending, so it relays them again; any other stop of their session drops them, as they reached it (a turn the
+# wake opened in a process that was then closed, and resumed, too).
 if [ -z "$MODE" ] && [ -n "$AFTER" ]; then
-  lost=false
+  lost=false opened=''
+  { read -r sent < "$FD/sent-stop"; } 2>/dev/null || sent=''
   if [ "$AFTER" = true ]; then
-    { read -r sent < "$FD/sent-stop"; } 2>/dev/null || sent=''
     # refused-stops: the stops a hook refused (stop.sh: pylib/foreman/common.py refused_put), one stop_key a line.
     [ -z "$sent" ] || ! grep -qxF -- "$sent" "$FD/refused-stops" 2>/dev/null || lost=true
   fi
   for f in "$PENDING"/*.wake.sent-*; do
     [ -f "$f" ] || continue
-    if [ "$lost" = false ] && [ "${f##*.sent-}" = "$SID.$CONVEYOR_FOREMAN_SESSION_PID" ]; then rm -f "$f"; else mv -f "$f" "${f%.sent-*}"; fi
+    to=${f##*.sent-} keep=true
+    if [ "$lost" = false ] && [ "$to" = "$SID.$CONVEYOR_FOREMAN_SESSION_PID" ]; then keep=false
+    elif [ "$lost" = false ] && [ -n "$SID" ] && [[ $to == "$SID".* ]]; then
+      [ -n "$opened" ] || { opened=false; wake_opened "$(jq -r '.transcript_path // empty | strings' <<<"$IN" 2>/dev/null)" "$sent" "$(head -n 1 "$FD/last-wake.txt" 2>/dev/null)" && opened=true; }
+      [ "$opened" = false ] || keep=false
+    fi
+    if [ "$keep" = true ]; then mv -f "$f" "${f%.sent-*}"; else rm -f "$f"; fi
   done
 fi
 [ "$MODE" = --held ] || ! deliver || { rm -f "$ACK"; handoff; exit 2; }

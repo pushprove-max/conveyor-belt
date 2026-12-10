@@ -49,7 +49,19 @@ local out; out=$(fresh "Conveyor: alpha: blocked: #7" "alpha: #7 is blocked sinc
 [ -z "$out" ] || fail "with no host file, a wake of #7 blocked that health no longer holds blocked was kept: $out"
 }
 
-cases=(nyrsummary nohostfile)
+# Bug caught (self-heals list): with no host file, a checkout whose folder name has a space ("Alpha Work") is the
+# project's name, but pending_fresh read a repo name of letters, digits, ., _ and - alone, so it read no repo in the
+# wake and relayed a wake of #7 retried since, stale.
+t_spacename() {
+fixture spacename nohost
+M="$T/Alpha Work"; export CONVEYOR_MAIN=$M
+mkdir -p "$M/.conveyor" && echo '{}' > "$M/.conveyor/project.json" || fail "the checkout was not made"
+echo '{"blocked": []}' > "$T/health"
+local out; out=$(fresh "Conveyor: Alpha Work: blocked: #7" "Alpha Work: #7 is blocked since 2026-12-08T09:58:00Z: tests failed")
+[ -z "$out" ] || fail "with no host file and the checkout 'Alpha Work', a wake of #7 blocked that health no longer holds blocked was kept: $out"
+}
+
+cases=(nyrsummary nohostfile spacename)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

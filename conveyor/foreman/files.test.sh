@@ -219,6 +219,8 @@ CASE=heredoc
 local c ex=$'\nHere\'s an example:\ngh api repos/o/n/issues -f title=a --jq .number\nEOF'
 strict() { jq -cn --arg c "$1" '{tool_input: {command: $c}}' | jq -e --arg strict 1 -f "$SRC/files.jq" >/dev/null; }
 strict "cat <<'EOF' >/dev/null$ex" && fail "the strict read read a filing in a cat here-document; command: cat <<'EOF' >/dev/null$ex"
+# Bug caught (self-heals list): textdoc took only a single-quoted word, so a "EOF" one was read as a filing.
+strict "cat <<\"EOF\"$ex" && fail "the strict read read a filing in a cat here-document with a double-quoted word; command: cat <<\"EOF\"$ex"
 for c in "bash <<'EOF'$ex" "cat <<'EOF' | bash$ex" $'cat <<\'EOF\'\nx\nEOF\ngh api repos/o/n/issues -f title=a'; do
   strict "$c" || fail "the strict read read no filing; command: $c"
 done
