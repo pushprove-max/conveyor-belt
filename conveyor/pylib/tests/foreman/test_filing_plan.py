@@ -76,6 +76,16 @@ class Yes(unittest.TestCase):
                     typed("Let’s drop plan.md")):
             self.assertTrue(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
 
+    def test_a_plural_possessive_or_a_backslash_beside_no_quote_is_still_a_yes(self):
+        # Bugs caught (self-heals list): the apostrophe of a plural possessive (reviewers') was read as an unpaired
+        # quote, and any backslash (\d+) as one that may escape a quote, so plan-drop refused a plain yes.
+        for row in (typed("Please drop plan.md. It was the reviewers' draft."), ask("Drop plan.md, the leads’ draft?"),
+                    typed("Please drop plan.md. Keep the \\d+ example."), ask("Drop plan.md (see C:\\notes)?")):
+            self.assertTrue(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
+        # A backslash before a quote mark, and an s' that closes a quote round a longer name, still refuse.
+        for row in (typed("Please drop plan.md, not \\'x"), typed("drop 'old plan.md drafts'")):
+            self.assertFalse(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
+
 
 # pylib/foreman/filing_plan.py mockup_left and its caller common_filing.ask (issue 2771): the Foreman's
 # `ask <project> planissues` is refused with no `--mockup <file>` while the session's transcript shows it opened an HTML
@@ -121,6 +131,12 @@ class MockupLeft(unittest.TestCase):
         self.assertIn("--mockup <file>", why, "planissues with no --mockup after a 100 KiB + 1 HTML file was opened")
         self.assertIn(os.path.realpath(self.big), why)
         self.assertNotIn("edge.html", why, "an HTML file of 100 KiB exactly is no mockup by the size rule")
+
+    def test_line_continuation_inside_double_quotes_opens_the_file(self):
+        # Bug this would catch: Bash takes a backslash and line break out inside double quotes too, so
+        # `cat "big.\<newline>html"` reads big.html; read as the text `big.\<newline>html`, it opened no mockup.
+        self.transcript(("Bash", {"command": 'cat "big.\\\nhtml"'}))
+        self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)))
 
     def test_option_or_small_file_passes(self):
         # Bug caught: the refusal also hit a run that gives the mockup, or a session that opened only a small HTML file.

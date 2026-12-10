@@ -16,7 +16,6 @@ lock, since a second flock of that file from the same caller would wait for ever
 lock (CONTROL.lock), as ctlput() does, unless the caller holds it (`control pause`: ctllocked(), lib/control.sh).
 ctlput()'s sync (CTLSYNC) stays the caller's (ctlsync(), lib/control.sh).
 """
-import calendar
 import contextlib
 import json
 import math
@@ -26,6 +25,7 @@ import time
 from decimal import Decimal
 
 from .. import locks, tables
+from ..cardruns import epoch
 from ..schema import SchemaError, load_control
 from .checks import isnum, unwhole
 
@@ -250,9 +250,10 @@ def heldat(path):
         return None
     except OSError as e:
         raise ValueError(f"conveyor: {p} cannot be read: {e}") from None
-    if not HELDATRE.fullmatch(t):
+    at = epoch(t[:-1]) if HELDATRE.fullmatch(t) else None
+    if at is None:
         raise ValueError(f"conveyor: {p}: line 1 is {t.split(chr(10))[0][:40]!r}, not a time as YYYY-MM-DDTHH:MM:SSZ")
-    return calendar.timegm(time.strptime(t[:-1], "%Y-%m-%dT%H:%M:%SZ"))
+    return at
 
 
 def write(path, old, rec, held, log, err, lockheld=False):

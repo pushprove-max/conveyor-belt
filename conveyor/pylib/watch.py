@@ -81,7 +81,7 @@ import threading
 import time
 from typing import ClassVar
 
-from .watchloop import LoopLines
+from .watchloop import UNREAD, LoopLines, read_loop
 
 HERE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')  # the engine folder: pylib's parent
 SH = os.path.join(HERE, 'conveyor.sh')
@@ -479,13 +479,10 @@ class Stream:
     # ---- the loop's process: the one loop.json names ----
     def loop_runs(self, ask_ps):
         """True while it runs, False when no loop.json names a running one, None when loop.json cannot be read.
-        A pid whose start time ps confirmed is taken as the loop while it lives, until ask_ps."""
-        try:
-            with open(os.path.join(self.state, 'loop.json')) as f:
-                said = json.load(f)
-        except FileNotFoundError:
-            return False
-        except (OSError, ValueError):
+        A pid whose start time ps confirmed is taken as the loop while it lives, until ask_ps. The read it made is
+        loop_read, for check_loop's counts."""
+        self.loop_read = said = read_loop(self.state)
+        if said is None:
             return None
         pid = said.get('pid') if isinstance(said, dict) else None
         if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
@@ -502,13 +499,17 @@ class Stream:
         return self.loop_pid == pid
 
     def check_loop(self, ask_ps):
-        runs = self.loop_runs(ask_ps)
-        if runs is not None and runs != self.loop:
-            self.loop = runs
-            if self.started:
-                self.ask('loop')
-        with self.emit:  # a loop line when what loop.json says changed since the last loop or lag line (watchloop.py)
-            if self.started and (now := self.loops.changed(self.loop)) is not None:
+        # Read and sent as one: a lag line (snapshots) reads loop.json under emit too, so a read made before a newer
+        # lag line can never be sent after it and lay older counts over its newer ones.
+        with self.emit:
+            self.loop_read = UNREAD  # loop_runs sets it to the loop.json it read: the counts come from that one read
+            runs = self.loop_runs(ask_ps)
+            if runs is not None and runs != self.loop:
+                self.loop = runs
+                if self.started:
+                    self.ask('loop')
+            # A loop line when what loop.json says changed since the last loop or lag line (watchloop.py).
+            if self.started and (now := self.loops.changed(self.loop, self.loop_read)) is not None:
                 Out.send('loop', loopNow=now)
 
     def snapshots(self):

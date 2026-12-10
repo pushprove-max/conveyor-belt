@@ -281,6 +281,24 @@ class LoopNow(Base):
             got = [c.kwargs['loopNow'] for c in self.send.call_args_list if c.args == ('loop',)]
             self.assertEqual(got, want, f'loop.json {text}: the loop lines were {got}')
 
+    def test_each_look_at_the_loop_reads_loop_json_once(self):
+        # Bug caught (self-heals list): check_loop parsed loop.json in loop_runs for the process and then again in
+        # LoopLines.changed for the counts. One look reads it once, and that read still gives the loop line.
+        s = self.stream()
+        s.started, s.loop, s.loop_pid = True, True, os.getpid()  # the pid ps confirmed: no ps
+        self.loop_json(json.dumps({'pid': os.getpid(), 'building': 1, 'waiting': 0}))
+        real, opened = open, []
+
+        def spy(path, *a, **k):
+            opened.append(path)
+            return real(path, *a, **k)
+        with mock.patch('builtins.open', spy):
+            s.check_loop(False)
+        reads = [p for p in opened if str(p).endswith('loop.json')]
+        self.assertEqual(len(reads), 1, f'one look at the loop read loop.json {len(reads)} times')
+        got = [c.kwargs['loopNow'] for c in self.send.call_args_list if c.args == ('loop',)]
+        self.assertEqual(got, [{'loop': True, 'building': 1, 'waitingCount': 0}], f'the loop lines were {got}')
+
 
 # A feed that times a build out while another build holds the lock (snapshot_timed_out), stopped at once as the Board
 # stops it: SIGKILL to its process group. It prints the pids of the processes it started (the pending line's waiter).

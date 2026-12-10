@@ -242,7 +242,8 @@ class StatusTail(unittest.TestCase):
         # the one the status read writes, dated now. The move line cleared the outage start, so both views showed the
         # time of that read in place of the move's. The Python view (`foreman status`) and the bash one (lib.sh
         # down_since, read by `hooks/units-fetch.sh foreman` for /units) must both date it from the move.
-        self.log("2026-12-06T14:37:00Z 41 started from /v/a", "2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "b",
+        # The move line is written out as waiter.sh writes it, so the case reads the real text, not the view's own word.
+        self.log("2026-12-06T14:37:00Z 41 started from /v/a", "2026-12-06T14:37:11Z 41 moves to the install b",
                  "2026-12-06T14:37:41Z 42 " + common_wake.REVIVE_TRY + "/v/b (try 1 of 10)")
         self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T14:37:11Z; last poll ended "
                          "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")
@@ -251,10 +252,13 @@ class StatusTail(unittest.TestCase):
         # cleared the outage, so both views dated it from that copy's end (14:37:13) in place of the move. And an
         # install between two moves (b) that ran its watchers ends the outage of the first move (14:30:05): the start
         # is the last move, not the first.
-        self.log("2026-12-06T14:30:00Z 40 started from /v/a", "2026-12-06T14:30:05Z 40 " + common_wake.MOVES + "b",
-                 "2026-12-06T14:30:06Z 41 started from /v/b", "2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "c",
+        # A retry line last, as `waiter.sh --revive` writes when it starts the watchers again: the time shown stays the
+        # move's.
+        self.log("2026-12-06T14:30:00Z 40 started from /v/a", "2026-12-06T14:30:05Z 40 moves to the install b",
+                 "2026-12-06T14:30:06Z 41 started from /v/b", "2026-12-06T14:37:11Z 41 moves to the install c",
                  "2026-12-06T14:37:12Z 43 a hook of the session found no waiter running: it starts one",
-                 "2026-12-06T14:37:13Z 44 ended: no temporary file could be made")
+                 "2026-12-06T14:37:13Z 44 ended: no temporary file could be made",
+                 "2026-12-06T14:37:41Z 45 " + common_wake.REVIVE_TRY + "/v/c (try 1 of 10)")
         self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T14:37:11Z; last poll ended "
                          "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")
         # One CLI run, of the log above: lib.sh down_since is bash, and its one reader is units-fetch.sh's foreman line.
@@ -276,7 +280,7 @@ class StatusTail(unittest.TestCase):
         self.assertIn("watcher: down since 2026-12-06T14:37:11Z (", shown.stdout, f"foremanOf of {rows[0][1:]}: {shown.stderr}")
         # A new copy that did start its watchers (its "started from" line, written once they run) ends that outage:
         # the move no longer dates one.
-        self.log("2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "b", "2026-12-06T14:37:12Z 43 started from /v/b",
+        self.log("2026-12-06T14:37:11Z 41 moves to the install b", "2026-12-06T14:37:12Z 43 started from /v/b",
                  "2026-12-06T15:00:00Z 43 ended: the session ended")
         self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T15:00:00Z; last poll ended "
                          "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")

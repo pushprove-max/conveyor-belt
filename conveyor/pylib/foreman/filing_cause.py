@@ -33,7 +33,7 @@ import subprocess
 import sys
 
 from .. import fences
-from . import common, filing_actions, filing_donewhen, filing_exceptions
+from . import common, filing_actions, filing_donewhen, filing_exceptions, filing_plan
 
 NO_CAUSE = ('Not run: a fix issue needs a "## Cause" section, and this one has none. Name the source of the problem, not '
             'only what the reader sees. The section holds three things. First, where the bad data or behaviour comes from '
@@ -69,8 +69,8 @@ FILING_TI = re.compile(rf"(?:^|[{SP};&|])(?:ask[{SP}]+[^{SP}]+|[^{SP};&|]*convey
 # FILING_CARD: a `card` word after `ask <project>`, in a command with its quote marks taken out.
 FILING_CARD = re.compile(rf"(?:^|[{SP};&|])ask[{SP}]+[^{SP}]+[{SP}]+card(?:[{SP}]|\Z)")
 # SEARCH_TOOLS: the first words of a search command, whose words are text it looks for (card_text). git grep is left
-# out: its -O option runs a shell command.
-SEARCH_TOOLS = ("rg", "grep", "egrep", "fgrep")
+# out: its -O option runs a shell command. The plan gate's search words (filing_plan.SEARCH) are the one list.
+SEARCH_TOOLS = tuple(filing_plan.SEARCH)
 PLAN = re.compile(r"^[ \t]*Plan:", re.MULTILINE)
 BENEFIT = re.compile(r"^[ \t]*(?:Benefit|Guards):[ \t]*[^" + SP + "]", re.MULTILINE)
 REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
