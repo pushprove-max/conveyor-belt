@@ -96,7 +96,7 @@ repo_name() {
 # foreman.groups names that record, every record that list names, in its order; a name no record has is passed
 # over. foreman.groups is lists of names with no name in two lists, or twice in one: a project in two groups would
 # have two Foremen, so such groups are not understood. Paths are compared with their links resolved, so a record that
-# names its checkout by a link is still this checkout's.
+# names its checkout by a link is still this checkout's. mine own: that own record alone, never its group.
 mine() {
   local recs repo main real h
   recs=$(records) && h=$(hostjson) || return 1
@@ -105,13 +105,13 @@ mine() {
     printf '%s\t%s\t%s\n' "$repo" "$main" "$real"
   done <<<"$recs")
   real=$(cd "$CONVEYOR_MAIN" 2>/dev/null && pwd -P) || real=$CONVEYOR_MAIN
-  jq -er --arg m "$CONVEYOR_MAIN" --arg p "$real" --arg n "$(repo_name)" --arg recs "$recs" '
+  jq -er --arg m "$CONVEYOR_MAIN" --arg p "$real" --arg n "$(repo_name)" --arg recs "$recs" --arg only "${1:-}" '
     [$recs | split("\n")[] | select(. != "") | split("\t") | {repo: .[0], main: .[1], real: .[2]}] as $r
     | (.foreman.groups // []) as $gs
     | select($gs | type == "array" and all(type == "array" and all(type == "string")) and ([.[][]] | length == (unique | length)))
     | (first($r[] | select(.main == $m or .real == $p)) // first($r[] | select($n != "" and .repo == $n))
         // {repo: ($m | split("/") | last), main: $m, none: true}) as $own
-    | if $own.none then [$own]
+    | if $own.none or $only == "own" then [$own]
       else (first($gs[] | select(any(.[]; . == $own.repo))) // [$own.repo]) as $g
         | [$g[] as $n | $r[] | select(.repo == $n)] end
     | .[] | "\(.repo)\t\(.main)"' <<<"$h" 2>/dev/null \
@@ -404,12 +404,23 @@ blocked_now() {
 # out (watch-alerts.sh --fresh), and a flaky push line's held issues are said as the control record holds them now (flaky-fresh.sh).
 # PENDING_DROPPED: +1 a wake it removes whole, one put while it read health too (tells a watcher that put one from one that died).
 PENDING_DROPPED=0
+# fresh_alias: {<this checkout's folder name>: <this checkout's own record, as mine own matches it>} as JSON, so a
+# wake the checkout queued under its folder name before a record named it reads that record's health; {} when no
+# record is this checkout's, or the folder name is a record's own name.
+fresh_alias() {
+  local recs own folder=${CONVEYOR_MAIN##*/}
+  recs=$(records 2>/dev/null) && own=$(mine own 2>/dev/null) || return 1
+  if awk -F'\t' -v f="$folder" '$1 == f { y = 1 } END { exit !y }' <<<"$recs"; then echo '{}'; return 0; fi
+  jq -cn --arg f "$folder" --arg r "${own%%$'\t'*}" 'if $r == $f then {} else {($f): $r} end'
+}
 pending_fresh() {
-  local f repos now wnow t known
+  local f repos now wnow t known alias
   t=$(bash "$FHERE/watch-alerts.sh" --fresh 2>/dev/null) && [[ $t =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + t))
   bash "$FHERE/flaky-fresh.sh" 2>/dev/null || :
-  # repos: each repo a card line can be of (FRESHFORMS splits); blocked_now passes over one with no record.
-  repos=$(cat "$PENDING"/*.wake 2>/dev/null | jq -Rr "$FRESHFORMS"'splits | select(.r != "" and (.rest | forms) != null) | .r' 2>/dev/null | sort -u)
+  alias=$(fresh_alias) || alias='{}'
+  # repos: each repo a card line can be of (FRESHFORMS splits), the folder name read as the record it links to (alias);
+  # blocked_now passes over one with no record.
+  repos=$(cat "$PENDING"/*.wake 2>/dev/null | jq -Rr --argjson alias "$alias" "$FRESHFORMS"'splits | select(.r != "" and (.rest | forms) != null) | $alias[.r] // .r' 2>/dev/null | sort -u)
   [ -n "$repos" ] || return 0
   now=$(blocked_now both <<<"$repos")
   [ "$(jq -c '[.blocked, .waiting] | map(length) | add' <<<"$now")" != 0 ] || return 0
@@ -419,7 +430,7 @@ pending_fresh() {
   known=$({ mine; records; printf '%s\n' "${CONVEYOR_MAIN##*/}"; } 2>/dev/null | cut -f1 | jq -Rcn '[inputs | select(. != "")]') || return 0
   for f in "$PENDING"/*.wake; do
     [ -f "$f" ] || continue
-    t=$(jq -Rrs --argjson now "$now" --argjson wnow "$wnow" --argjson known "$known" "$FRESH" "$f" 2>/dev/null) || continue
+    t=$(jq -Rrs --argjson now "$now" --argjson wnow "$wnow" --argjson known "$known" --argjson alias "$alias" "$FRESH" "$f" 2>/dev/null) || continue
     if [ -z "$t" ]; then rm -f "$f" && PENDING_DROPPED=$((PENDING_DROPPED + 1)); elif [ "$t" != "$(cat "$f")" ]; then printf '%s\n' "$t" > "$f.tmp" && mv -f "$f.tmp" "$f"; fi
   done
 }
@@ -443,7 +454,8 @@ pending_fresh() {
 # alone: a checkout no record names is named for its folder, which can hold ": " or end in ":", so a line's repo is
 # the first split whose repo is a known record ($known, whether or not its health read, or this checkout's folder name:
 # a record "Alpha" read must not take the line of a checkout "Alpha: Work" whose read failed, or that a record names
-# by another name since), and its line is kept when that repo's health did not
+# by another name since). The folder name reads the health of the record that names this checkout since ($alias,
+# fresh_alias). A line is kept when that repo's health did not
 # read ($now, or $wnow for a needs-the-yes line; pylib/foreman/common_wake.py fresh_gone).
 FRESHFORMS='def yes: "needs the owner'\''s yes";
   def forms: [(capture("^(?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner'\''s yes since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = yes),
@@ -457,8 +469,8 @@ FRESH=$FRESHFORMS'
     | select(.r as $r | any($ARGS.named.known[]; . == $r))) // null;
   def card: line
   | select(. != null and (.why == null or (.why | test("; #[0-9]+ was retried \\(review-retry\\), but the act was not logged: ") | not))) | . as $c
-  | (if $c.k == yes then $ARGS.named.wnow else $now end) as $cur
-  | select($cur[$c.r] != null and (any($cur[$c.r][]; . as $i | ($i.why | tostring | startswith("asks: ") | not) and $i.ref == $c.ref and ($c.id == null or $i.card == $c.id) and ($c.t == null or $i.since == $c.t)
+  | (if $c.k == yes then $ARGS.named.wnow else $now end) as $cur | ($ARGS.named.alias[$c.r] // $c.r) as $h
+  | select($cur[$h] != null and (any($cur[$h][]; . as $i | ($i.why | tostring | startswith("asks: ") | not) and $i.ref == $c.ref and ($c.id == null or $i.card == $c.id) and ($c.t == null or $i.since == $c.t)
       and ($c.why == null or ($c.why | if $c.k == yes then . else sub("; (the review-retry of #[0-9]+ failed|review-retry left it for the owner): [\\s\\S]*$"; "")
         | sub(" \\(as of [0-9]{2}:[0-9]{2}Z\\)$"; "") end) == $i.why)) | not));
   split("\n") | (if .[-1] == "" then .[:-1] else . end) as $l

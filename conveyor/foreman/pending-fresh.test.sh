@@ -76,15 +76,23 @@ local out; out=$(fresh "Conveyor: Alpha:: blocked: #7" "Alpha:: #7 is blocked si
 # Bug caught (review finding): the checkout "Alpha: Work", not yet registered, queued a wake of #7 blocked; then the
 # host file got a record Work whose main is a link to that checkout. The known names were then Alpha and Work, so the
 # line fell back to Alpha, read "Work: #7" as Alpha's card and dropped the wake while #7 was still blocked.
+# Bug caught (self-heals list): the folder name "Alpha: Work" was then known but not linked to the record Work, so
+# its line read no health and was relayed stale after #7 was retried under Work. Each record's health is its own
+# file here ($T/health.<repo>), so Alpha holds no #7 while Work still does, then not.
 t_registeredname() {
 fixture registeredname nohost
 M="$T/Alpha: Work"; export CONVEYOR_MAIN=$M
+export CONVEYOR_FOREMAN_ASK="[ \"\$CONVEYOR_CMD\" = health ] || exit 3; cat \"$T/health.\$CONVEYOR_REPO\""
 mkdir -p "$M/.conveyor" "$T/alpha" && echo '{}' > "$M/.conveyor/project.json" && ln -s "$M" "$T/work" || fail "the checkout was not made"
 jq -n --arg a "$T/alpha" --arg w "$T/work" '{records: [{repo: "Alpha", main: $a}, {repo: "Work", main: $w}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file was not made"
-echo '{"blocked": []}' > "$T/health"
+echo '{"blocked": []}' > "$T/health.Alpha"
+echo '{"blocked": [{"issue": 7, "since": "2026-12-08T09:58:00Z", "reason": "tests failed"}]}' > "$T/health.Work"
 local w=("Conveyor: Alpha: Work: blocked: #7" "Alpha: Work: #7 is blocked since 2026-12-08T09:58:00Z: tests failed") out
 out=$(fresh "${w[@]}")
-[ "$out" = "$(printf '%s\n' "${w[@]}")" ] || fail "the wake of 'Alpha: Work' queued before it was registered as Work was changed by Alpha's health: '$out'"
+[ "$out" = "$(printf '%s\n' "${w[@]}")" ] || fail "the wake of 'Alpha: Work' queued before it was registered as Work, #7 still blocked in Work's health, was changed: '$out'"
+echo '{"blocked": []}' > "$T/health.Work"
+out=$(fresh "${w[@]}")
+[ -z "$out" ] || fail "the wake of 'Alpha: Work' queued before it was registered as Work was kept after Work's health no longer holds #7 blocked: '$out'"
 }
 
 cases=(nyrsummary nohostfile spacename colonname registeredname)
