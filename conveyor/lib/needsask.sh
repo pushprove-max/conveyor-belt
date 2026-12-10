@@ -50,8 +50,16 @@ askcut() {
 # still holds the decision. Written to a new file, then renamed: auto decide may read the file at the same time, and must
 # never read it empty or in part.
 askkeep() {
-  local f=$ST/auto/asked/$1.txt
   [ ${#2} -ge 300 ] || return 0
+  askput "$1.txt" "$2"
+}
+# askthis <id> <reason>: the block reason alone of a question asked as RRAGAIN says ("this block: <reason>; the block
+# review-retry gave back: <reason>"), kept in $ST/auto/asked/<id>.this.txt, where auto decide reads it (bkey): when
+# either reason quotes that separator, the question's text does not say where "this block:" ends.
+askthis() { askput "$1.this.txt" "$2"; }
+# askput <file name> <text>: the text in $ST/auto/asked/<file name>, written to a new file, then renamed (askkeep).
+askput() {
+  local f=$ST/auto/asked/$1
   mkdir -p "$ST/auto/asked" && printf %s "$2" > "$f.$$.new" && mv "$f.$$.new" "$f" || { rm -f "$f.$$.new"; return 1; }
 }
 # askedby <ledger> <rows: decision.sh list's array>: the rows, each with _by "owner" when decision.sh marked that row as
@@ -91,7 +99,10 @@ needsask() {
     # r1: the block review-retry gave back, when this card came after that retry: both reasons are asked. The row is
     # joined with tabs, not @tsv: the reasons hold no tab or line break (gsub below), and @tsv doubles each backslash.
     h="Card $c (#$n) is blocked with its work kept:"
-    [ -z "$r1" ] || { h="Card $c (#$n) $RRAGAIN, its work kept in $ST/$k/$c.patch:"; r="this block: $r; the block review-retry gave back: $r1"; }
+    # The reason of this block alone is kept on each pass (askthis), for a question put before it was kept too.
+    [ -z "$r1" ] || { h="Card $c (#$n) $RRAGAIN, its work kept in $ST/$k/$c.patch:"
+      askthis "blocked-$c" "$r" || echo "conveyor: the block reason of decision blocked-$c could not be kept in $ST/auto/asked" >&2
+      r="this block: $r; the block review-retry gave back: $r1"; }
     if jq -e --arg id "blocked-$c" 'any(.[]; .id == $id)' <<<"$rows" >/dev/null; then
       askkeep "blocked-$c" "$r" || echo "conveyor: the whole block reason of decision blocked-$c could not be kept in $ST/auto/asked" >&2
       continue

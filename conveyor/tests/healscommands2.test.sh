@@ -4,12 +4,15 @@
 # Engine cases of one self-heals batch of area:engine/commands, one a fault, each through the kept snapshot's real
 # reader (`conveyor.sh snapshot`, snapprint() in commands/snapshot.sh) or the writer's input check (snapinputs()): a
 # card back in the step it was in, a released hold of a follow-up, a push fix card that blocked before a build named
-# it, and the benchmark cache written by a build.
+# it, and the benchmark cache written by a build; then the name of a card blocked on its filing, a held Test step, the
+# step a card has begun (done.step), a kept null control and the local day (snapsame()); then two of `auto decide`
+# (commands/auto.sh): the block reason of a review-retry question put before its reason was kept, and a long kept reason.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh" # keptsnap(), keptline(), keptread(), utcat()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh" # snapsamenow()
 
 # Bug it catches: a card kept at build that asked and was answered since (a decision line, then its build start line)
 # is at build again, so STEPSNOW, which changed stepAt only with the step, kept the first build's time as the Board's
@@ -71,4 +74,118 @@ t_hc2benchcache() {
   s=$(hc2due); [ "$s" = same ] || fail "the kept snapshot is $s after only the benchmark cache versions.json was written"
   rm "$sw/runs.jsonl" || fail "runs.jsonl could not be removed"
   s=$(hc2due); [ "$s" = due ] || fail "the kept snapshot is $s after runs.jsonl was removed"
+}
+
+# Self-heals entry hc0de5919160e. Bug it catches: a Tests page card (no GitHub issue) blocked on its failed filing,
+# off the belt and picked before the build, lost its name (null) in recordsNow.blocked once its push ended: the push
+# made the old blocked line its closing line, which dropped the kept health row that held the name.
+t_hc2filingname() {
+  local c=c20261117T100000-r-0 why='the card landed, but its filing failed' s
+  setup '[]'
+  keptsnap "$(jq -cn --arg c "$c" --arg w "$why" '{health: {blocked: [{card: $c, issue: 0, name: "Tests page: a.test.sh", reason: $w, since: "2026-11-17T10:03:00Z"}]}, needsYou: {blocked: []}}')"
+  keptline "$c" 0 picked 2026-11-17T10:00:00Z '{"testFile": "a.test.sh"}'; keptline "$c" 0 landed 2026-11-17T10:02:00Z
+  keptline "$c" 0 blocked 2026-11-17T10:03:00Z "$(jq -cn --arg w "$why" '{result: "", reason: $w, filing: true}')"
+  keptline "$c" 0 pushed "$(utcat "$EPOCHSECONDS")"
+  s=$(keptread | jq -c '[.recordsNow.blocked[] | [.card, .name]]')
+  [ "$s" = "[[\"$c\",\"Tests page: a.test.sh\"]]" ] || fail "recordsNow.blocked after the push of a no-issue card blocked on its filing: $s"
+}
+
+# Self-heals entry hc17b7041cb2e. Bug it catches: a card whose Test step is held for a machine fault (cardfailed()
+# writes `test held`) still waits in its Test step, but STEPSNOW moved its kept row from tests to landing.
+t_hc2testheld() {
+  local c=c20261117T100000-r-7 s
+  setup '[]'
+  keptsnap "{\"belt\": [{\"card\": \"$c\", \"issue\": 7, \"step\": \"tests\", \"stepAt\": \"2026-11-17T10:00:00Z\"}]}"
+  keptline "$c" 7 picked 2026-11-17T10:00:00Z
+  keptline "$c" 7 test "$(utcat "$EPOCHSECONDS")" '{"result": "held"}'
+  s=$(keptread | jq -r --arg c "$c" '.belt[] | select(.card == $c) | .step')
+  [ "$s" = tests ] || fail "$c, its Test step held for a machine fault since the build: its kept row's step is $s"
+}
+
+# Self-heals entry h81da0b212625. Bug it catches: a card that began landing (done.step land) and then went to wait for
+# room under the cap (caphold(): a start line with waitFor cap) since the build kept done.step land, so Stop now
+# counted it as staying though halt() puts it back in the queue.
+t_hc2capdone() {
+  local c=c20261117T100000-r-7 s
+  setup '[]'
+  keptsnap "{\"belt\": [{\"card\": \"$c\", \"issue\": 7, \"step\": \"landing\", \"done\": {\"step\": \"land\"}}]}"
+  keptline "$c" 7 picked 2026-11-17T10:00:00Z
+  keptline "$c" 7 start "$(utcat "$EPOCHSECONDS")" '{"of": "rebase", "waitFor": "cap"}'
+  s=$(keptread | jq -c --arg c "$c" '[.belt[] | select(.card == $c) | .done.step]')
+  [ "$s" = '[null]' ] || fail "$c, waiting for room under the cap since the build: its kept row's done.step is $s"
+}
+
+# Self-heals entry h2c86b44b8111. Bug it catches: a build that could not read the control record kept control null,
+# and after the record was mended a `control now` showed in no `now:` line of `foreman status` until the next build.
+t_hc2ctlnull() {
+  local c=c20261117T100000-r-0 s
+  setup '[]'
+  keptsnap '{"control": null}'
+  jq -cn --arg c "$c" '{now: [$c, 7]}' > "$ST/control.json" || fail "the control record could not be written"
+  s=$(keptread | jq -c '.control | [.now, .mode]')
+  [ "$s" = "[[\"$c\",7],\"run\"]" ] || fail "the kept snapshot of control null after control now $c 7: control's now and mode are $s"
+}
+
+# Self-heals entry h0220c1c95788. Bug it catches: the day files' sum (snapdaysum()) was of their bytes alone, so after
+# local midnight, with the same day files, snapsame() kept an idle snapshot whose health still counted yesterday's
+# spend against the all-projects daily limit. Zone a is at local noon now, so its midnight is 11 hours or more away
+# (a fixed zone of the build and the first read could else fall on two sides of it); zone b is 13 hours from it, the
+# next or the day before.
+t_hc2daysum() {
+  local o=$T/$CASE/other sd=$T/$CASE/otherstate h a b
+  h=$((12 - 10#$(date -u +%H)))
+  if [ "$h" -le 1 ]; then b=$((h + 13)); else b=$((h - 13)); fi
+  a="<AAA>$((-h))" b="<BBB>$((-b))"
+  setup '[]'
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" "$o/conveyor/state" "$sd" && echo '{"usd":0.9}' > "$sd/cards.jsonl.day" \
+    && jq -n --arg m "$R" --arg o "$o" --arg sd "$sd" \
+      '{main: $o, stateDir: $sd, dayUsd: 1, records: [{repo: "belt", main: $m}, {repo: "other", main: $o}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+    || fail "the host file could not be made"
+  TZ=$a loop snapshot --fresh > /dev/null || fail "no snapshot"
+  [ "$(TZ=$a snapsamenow)" = same ] || fail "snapsame() did not keep the snapshot it had just built, in the same local day (TZ $a)"
+  [ "$(TZ=$b snapsamenow)" = due ] || fail "snapsame() kept the snapshot of another local day (TZ $b), with the same day files"
+}
+
+# The engine with the case's own decision ledger and ruling log (decision.sh's and auto.sh's test seams); hc2dec:
+# decision.sh on that ledger. hc2block <id> <question>: an open blocked-card decision with the engine's three options.
+hc2loop() { CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_RULING_LOG=$T/$CASE/rulings.jsonl loop "$@"; }
+hc2dec() { CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl CONVEYOR_MAIN=$R bash "$SRC/../.claude/scripts/decision.sh" "$@"; }
+hc2block() {
+  hc2dec add "$1" "$2" 'Retry keeping the work' "conveyor engine: card blocked" \
+    --options '["Retry keeping the work","Fresh retry","Leave it held"]' --reask "a new card is blocked" > /dev/null 2>&1 || fail "decision $1 could not be added"
+}
+# hc2auto: auto on (full) for the case; hc2open <id>: 0 while the decision is open.
+hc2auto() { setup '[]'; : > "$T/$CASE/rulings.jsonl"; hc2loop auto on > /dev/null 2>&1 || fail "auto on failed"; }
+hc2open() { hc2dec list | jq -e --arg id "$1" 'any(.[]; .id == $id and .answeredAt == null)' > /dev/null; }
+
+# Bug it catches: a question asked as RRAGAIN says by an engine before askthis() (lib/needsask.sh), answered and retried
+# before the upgrade, has no kept reason, and needsask() no longer sees its card blocked to keep one; bkey (auto.sh)
+# keyed each place "this block:" could end, so a plain block whose reason is the false one (the earlier reason quotes
+# the separator) was held as already retried. auto decide reads c1's reason from the retried file the retry moved it to.
+t_hc2rragainold() {
+  hc2auto
+  local c1=c20261101T000100-main-5 s='; the block review-retry gave back: ' r y='the fix for [P2] y.sh:5 dropped spend'
+  r='the fix for [P2] x.sh:4 missed a check did not hold after 2 rounds'
+  jq -cn --arg c "$c1" --arg w "$r" '{card: $c, issue: 5, step: "blocked", time: "2026-11-01T00:02:00Z", tokens: {claude: 0, codex: 0}, result: "blocked",
+    sha: "", reason: $w, repo: "main", kept: "kept/c0", retriedAt: "2026-11-01T00:03:00Z", retriedBy: "owner"}' > "$ST/retried.jsonl" \
+    || fail "the retried file could not be made"
+  hc2block "blocked-$c1" "Card $c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c0/$c1.patch: this block: $r$s$y${s}no result did not hold after 2 rounds. What should the engine do with it?"
+  hc2dec answer "blocked-$c1" 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
+  hc2block blocked-c2 "Card c2 (#5) is blocked with its work kept: $r$s$y. What should the engine do with it?"
+  hc2loop auto decide > "$T/$CASE/out" 2>&1 || fail "auto decide failed: $(cat "$T/$CASE/out")"
+  ! hc2open blocked-c2 || fail "auto held a plain block as retried after an upgrade, its reason not the one the owner retried: $(cat "$T/$CASE/out")"
+}
+
+# Bug it catches: the kept "this block" reasons went to jq as one argument, so on Linux a kept reason over 128 KiB made
+# auto decide fail ("Argument list too long") before it read any open question.
+t_hc2thisbig() {
+  hc2auto
+  hc2block blocked-c1 "Card c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c1.patch: this block: a; the block review-retry gave back: b. What should the engine do with it?"
+  hc2dec answer blocked-c1 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
+  mkdir -p "$ST/auto/asked" && printf '%*s' 140000 '' | tr ' ' x > "$ST/auto/asked/blocked-c1.this.txt" || fail "the kept reason could not be written"
+  hc2block blocked-c2 "Card c2 (#6) is blocked with its work kept: another reason. What should the engine do with it?"
+  # BASH_ENV '': the jq program, as a host with no libjq.so.1 runs it; the jq builtin (tools/sh-accel) starts no process,
+  # so it has no limit on an argument's size.
+  BASH_ENV='' hc2loop auto decide > "$T/$CASE/out" 2>&1 || fail "auto decide failed with a long kept reason: $(head -c 600 "$T/$CASE/out")"
+  ! hc2open blocked-c2 || fail "auto decide did not answer the open block with a long kept reason: $(head -c 600 "$T/$CASE/out")"
 }
