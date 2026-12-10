@@ -560,7 +560,7 @@ def fit(doc):
     for n in (4, 2, 1):
         if len(t.encode()) <= MAXBYTES:
             return t
-        for x in doc.get('cascades', []) + doc['diffSignatures']:
+        for x in doc.get('cascades', []) + doc.get('diffSignatures', []):
             x['sampleShas'] = x['sampleShas'][:n]
         for x in doc['selfHeals']['clusters'] if 'selfHeals' in doc else []:
             x['sampleIds'] = x['sampleIds'][:n]

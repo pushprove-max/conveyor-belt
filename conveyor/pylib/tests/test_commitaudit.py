@@ -250,6 +250,26 @@ class Landed(unittest.TestCase):
             got = json.load(fh)
         self.assertEqual(sorted(got), ['defenses', 'headSha', 'mode', 'range', 'repo', 'scannedCommits', 'selfHeals'])
 
+    def test_a_self_heals_scan_over_the_size_limit_with_no_diff_signatures_is_trimmed(self):
+        # Bug caught: --source selfheals --diffs none leaves out the empty diffSignatures, and fit() read
+        # doc['diffSignatures'] before it trimmed, so a dossier over MAXBYTES raised KeyError on each scan. Here 50 open
+        # findings on deleted files with 2,700-character paths make the stale list alone over MAXBYTES.
+        d = tempfile.mkdtemp(dir=self.tmp.name)
+        with open(os.path.join(d, 'selfheals.jsonl'), 'w', encoding='utf-8') as fh:
+            for i in range(50):
+                p = f'gone{i}/' + 'x' * 2700 + '.sh'
+                fh.write(json.dumps({'id': f'h{i}', 'finding': f'[P2] {p}:3 A finding on a deleted file.',
+                                     'batched': None}) + '\n')
+        out = os.path.join(d, 'out.json')
+        rc = ca.main(['--repo', self.repo, '--head', self.sha['M70'], '--diffs', 'none', '--source', 'selfheals',
+                      '--state', d, '--out', out])
+        self.assertEqual(rc, 0)
+        self.assertLessEqual(os.path.getsize(out), ca.MAXBYTES)
+        with open(out, encoding='utf-8') as fh:
+            got = json.load(fh)
+        self.assertNotIn('diffSignatures', got)
+        self.assertTrue(0 < len(got['selfHeals']['dropStale']) < 50)
+
 
 # The rules of the fixture repository of Similar: each paragraph is over 100 characters, so a note cuts it.
 SRCRULE = ('Each shell script quotes every variable expansion before it passes the value to a command, so a path '
