@@ -397,8 +397,9 @@ class Poll:
     def records(self):
         """Each record read in turn; with two records or more, a card of one newly blocked or waiting for the owner's
         yes wakes at once, in a wake of its own, marked reported: another record is still to be read (which can take
-        minutes: a slow snapshot, health, then the longer read), or, after the last, run() reads the idle records again
-        (reidle()), whose asks can take as long. 0, or putnow()'s exit when it was not put."""
+        minutes: a slow snapshot, health, then the longer read), or, after the last, run() asks health of an earlier
+        record again (restuck()) or reads an idle record again (reidle()), whose asks can take as long; with neither,
+        the last's block waits for run()'s wake. 0, or putnow()'s exit when it was not put."""
         for n, (repo, main) in enumerate(R.RECS, 1):
             rec = R.Record(repo, main, self.now, await_of(repo))
             one = rec.rows()
@@ -408,9 +409,16 @@ class Poll:
             if len(R.RECS) < 2:
                 continue
             s = common_wake.lines_of(R.SEEN)
+            last = n == len(R.RECS)
             soon = [x for x in one if f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""
                     and f(x, 2) in ("blocked", "needs the owner's yes")]
-            r = self.putnow(soon, n == len(R.RECS)) if soon else 0
+            # After the last, only a read of recheckrows() delays run()'s wake: restuck()'s health read of an earlier
+            # record, or an idle row reidle() reads again; with neither, the block goes in it with the poll's other new
+            # rows, in one wake.
+            if last and not any(self.idlerow(x, s) for x in self.cur) and not common_wake.rereads(
+                    repo, self.cur, R.RECS, R.SEEN, self.snaps):
+                soon = []
+            r = self.putnow(soon, last) if soon else 0
             if r:
                 return r
         return 0

@@ -49,6 +49,13 @@ class Undone(unittest.TestCase):
             with self.subTest(reply=r):
                 self.assertEqual(stop.undone_hit(r), "")
 
+    def test_a_single_quote_with_a_comma_and_no_sentence_end_is_quoted_text(self):
+        # Bug caught (self-heals list): a single quote with ", " inside that closes with no sentence end before its mark
+        # stayed in, so the stop refused a reply that only names the phrase. One whose mark may be a possessive's
+        # (after "s") still stays in: it may close nothing, and the offer after it is the reply's own.
+        self.assertEqual(stop.undone_hit("The hook matches 'Yes, but want me to file it' in this reply."), "")
+        self.assertNotEqual(stop.undone_hit("I read 'the docs, want me to update the owners' notes?"), "")
+
     def test_a_reason_for_another_card_or_after_a_quote_is_still_refused(self):
         # Bug caught: a fix above that let any reason in the sentence, any "which" or any "since", or any "when" with a
         # quote left in excuse the deferral: a wait on #7 is no reason to leave this follow-up, and a "when" or

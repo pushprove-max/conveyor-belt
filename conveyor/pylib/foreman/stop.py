@@ -279,7 +279,8 @@ def wake_hit(rest):
 # open, which leaves a single quote unsure (a possessive, the maintainers' notes, or a stray quote can look like its
 # closing mark), so a single quote's text is one clause: it never holds a sentence end (".", "!", "?") or a clause end
 # (";", ":", ",") before a space. But a single quote whose closing mark comes right after a sentence end can hold
-# clause ends ('Yes, but want me to file it?'), as no possessive ends in one. Each straight-quote removal runs again until none is left, as a match takes the
+# clause ends ('Yes, but want me to file it?'), as no possessive ends in one; so can one whose mark comes right after
+# a letter or digit other than "s", "x" or "z" ('Yes, but want me to file it'), the letters a possessive's mark follows. Each straight-quote removal runs again until none is left, as a match takes the
 # space after it that the next quote opens after ('not yet' 'I haven't filed it'). A closing backtick, "*" or "_" ends
 # a sentence too, so "I logged **`No action.`** I haven't filed it." is two.
 LQ, RQ, LS, RS, AP = "\u201c", "\u201d", "\u2018", "\u2019", "\x01"
@@ -293,15 +294,20 @@ _QUOTES = (
 # _SC: a single quote's text of one clause; _ST: one that can hold clause ends, and a sentence end only at its end
 # (added after it); _DL and _SL: the quotes before the last of a list joined by "," (["a","b"]). Such a single quote can
 # hold clause ends with or without a sentence end after them (['Yes, but want me to file it','x']), as the "','" that
-# closes it ends no possessive.
+# closes it ends no possessive. _SE: the last quote's text with no sentence end: one clause, or one that can hold clause
+# ends when its closing mark comes right after a letter or digit other than "s", "x" or "z" ('Yes, but want me to file
+# it'), as a possessive's mark (the maintainers' notes, the boss' file) comes after one of those three. _LE: the last
+# quote of such a list, whose "']" closes it after any letter (['x','Yes, but want me to file the changes']).
 _SC = r"(?:[^'.!?;:,]|[.!?;:,][^'\s])*[;:,]?"
 _ST = r"(?:[^'.!?]|[.!?][^'\s])*"
 _DL, _SL = r'(?:[^"]*",")*', "(?:" + _ST + "[.!?]?',')*"
+_SE = "(?:" + _ST + r"(?<=[^\W_sSxXzZ])|" + _SC + ")"
+_LE = "(?:" + _ST + "[.!?]?',')+" + _ST + r"'(?=\])"
 _STRAIGHT = (
     (re.compile(r'^((?:[^"]*[\s(\[])?[*_]*)"' + _DL + r'[^"]*([.!?])"' + _CQ),
      re.compile(r'^((?:[^"]*[\s(\[])?[*_]*)"' + _DL + r'[^"]*"' + _CQ)),
     (re.compile(r"^((?:[^']*[\s(\[])?[*_]*)'" + _SL + _ST + "([.!?])'" + _CQ),
-     re.compile(r"^((?:[^']*[\s(\[])?[*_]*)'" + _SL + _SC + "'" + _CQ)))
+     re.compile(r"^((?:[^']*[\s(\[])?[*_]*)'(?:" + _SL + _SE + "'|" + _LE + ")" + _CQ)))
 _SPLIT = re.compile("([.!?][\"" + RQ + RS + r"')`*_]*)\s+")
 
 

@@ -240,7 +240,7 @@ RECHECK_NEED = r'''(.recordsNewer == true and (.health.blocked | arrays | length
 RECHECK = r'''([$h | fromjson? | objects] | first) as $h | (.recordsNewer == true) as $n | ([$h.blocked, .recordsNow.blocked? | arrays] | first) as $b | ([.recordsNow.lines? | arrays] | first) as $l
       | ([$h.stuck | arrays | map(objects)] | first) as $s | if $n and $b and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
       | if (.health.stuck | type) != "array" then .
-        elif $s then .health.stuck |= map(objects | {card, step} as $k | first($s[] | select({card, step} == $k)) // empty)
+        elif $s then [.health.stuck[] | objects | {card, step}] as $k | .health.stuck = [$s[] | select({card, step} | IN($k[]))]
         else .health.stuck |= map(objects | select(.late == true and .process != "gone" and ((.process | type) == "string" or (.alive | type) == "object")
             and ([.stopped, .waitsOn, .cases, .did] | all(. == null)) | not))
           | ([.snapshotAt | strings] | first) as $at
@@ -342,7 +342,7 @@ def restuck(last, rows, recs, seen, snaps, put, waited=False):
             continue
         s = lines_of(seen)
         snap = snaps.get(repo, "")
-        if not any(_unrep(r, repo, s) for r in rows) or not has_object(snap):
+        if not _reads(repo, rows, s, snap):
             continue
         waited = True
         err = f"{common.FD}/conveyor-watch-{repo}.err"
@@ -367,6 +367,18 @@ def restuck(last, rows, recs, seen, snaps, put, waited=False):
             return rows, r
         notes = [] if now else notes
     return rows, 0
+
+
+def _reads(repo, rows, s, snap):
+    """Whether restuck() asks health of the record repo (snap: its snapshot of this poll): a stuck or stopped row of
+    it is not reported yet (s: the reported keys), and the snapshot reads."""
+    return any(_unrep(r, repo, s) for r in rows) and has_object(snap)
+
+
+def rereads(last, rows, recs, seen, snaps):
+    """Whether restuck() (its arguments) asks health of a record read before last: a read that can take minutes."""
+    s = lines_of(seen)
+    return any(_reads(repo, rows, s, snaps.get(repo, "")) for repo, _ in recs if repo != last)
 
 
 # The end of a stuck row's text that names the card's own process alive (watch_jq PROBLEMS's $alive), its pid the group.

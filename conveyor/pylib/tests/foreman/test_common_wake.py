@@ -243,6 +243,16 @@ class Recheck(unittest.TestCase):
             self.assertEqual(out["health"]["stuck"][0].get("alive"), new.get("alive"),
                              f"the snapshot's stuck entry {old} was kept over health's {new}")
 
+    def test_recheck_keeps_healths_order_of_stuck_cards(self):
+        # Bug caught (self-heals list): recheck mapped over the snapshot's stuck list, so `foreman status` named the
+        # cards in the snapshot's order (c2, c1) in place of fresh health's (c1, c2).
+        one = {"issue": 1, "step": "build", "since": "2026-12-08T09:00:00Z"}
+        rec = json.dumps({"health": {"blocked": [], "stuck": [{"card": "c2", **one}, {"card": "c1", **one}]}})
+        h = json.dumps({"blocked": [], "stuck": [{"card": "c1", **one}, {"card": "c2", **one}]})
+        with mock.patch.object(common_wake, "ask", return_value=(0, h)):
+            out = json.loads(common_wake.recheck("alpha", "/x", rec, os.devnull))
+        self.assertEqual([x["card"] for x in out["health"]["stuck"]], ["c1", "c2"], "the snapshot's order was kept over health's")
+
     def test_recheck_drops_a_long_wait_health_no_longer_lists(self):
         # Bug caught (issue 3152): a kept snapshot with a longWait entry and no blocked or stuck card skipped the health
         # read, so the watcher and `foreman status` reported a wait that had ended since (its holder landed).

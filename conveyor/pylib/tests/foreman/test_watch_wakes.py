@@ -47,18 +47,51 @@ class Watcher(unittest.TestCase):
 class LastBlockedReminds(Watcher):
     # Bug it catches: the last record's new block woke at once, in place of the poll's own end wake, with no
     # "not yet reported" line for alpha's block whose wake still waits in pending, so the Foreman lost that reminder.
+    # alpha's idle row makes run() read alpha again after beta, so beta's block wakes early, in putnow()'s wake.
     def test_last_block_wake_names_the_unreported_block(self):
         R.RECS = [("alpha", self.t), ("beta", self.t)]
         old = "#5 is blocked since 2026-12-03T08:00:00Z: tests failed"
         self.put("pending/1.wake", f"alpha: {old}\n")
         self.put("conveyor-reported.txt", "alpha/blocked:c5\n")
-        rows = {"alpha": [f"alpha\tblocked:c5\tblocked\t#5\t{old}"], "beta": ["beta\tblocked:c1\tblocked\t#7\t#7 is blocked"]}
+        rows = {"alpha": [f"alpha\tblocked:c5\tblocked\t#5\t{old}", "alpha\tidle\tidle\t\talpha is idle"],
+                "beta": ["beta\tblocked:c1\tblocked\t#7\t#7 is blocked"]}
+        puts = []
+        with mock.patch.object(R.Record, "rows", lambda r: rows[r.repo]), mock.patch.object(W, "ended", return_value=False), \
+                mock.patch.object(R, "ask", return_value=(1, "")), \
+                mock.patch.object(common, "pending_put", side_effect=lambda t: puts.append(t) or True):
+            self.assertEqual(W.Poll(NOW).run(), 0)
+        self.assertEqual(len(puts), 1, puts)
+        self.assertIn("beta: #7 is blocked", puts[0])
+        self.assertIn("alpha: not yet reported: blocked #5 (card c5)\n", puts[0])
+
+    def test_last_block_wakes_before_an_earlier_records_stuck_reread(self):
+        # Bug it catches (review): with a new stuck row of alpha and no idle row, beta's new block waited for
+        # restuck()'s health read of alpha, which can take minutes (its timeout), in place of waking before it.
+        R.RECS = [("alpha", self.t), ("beta", self.t)]
+        rows = {"alpha": ["alpha\tstuck:c2:build\tstuck\t#2\t#2 is stuck at build"],
+                "beta": ["beta\tblocked:c1\tblocked\t#7\t#7 is blocked"]}
+        puts, at = [], []
+
+        def rows_of(r):
+            r.rec = json.dumps({"health": {"stuck": [{"card": "c2"}]}})
+            return rows[r.repo]
+        with mock.patch.object(R.Record, "rows", rows_of), mock.patch.object(W, "ended", return_value=False), \
+                mock.patch.object(common_wake, "recheck", side_effect=lambda *a: at.append(list(puts)) or "{}"), \
+                mock.patch.object(common, "pending_put", side_effect=lambda t: puts.append(t) or True):
+            self.assertEqual(W.Poll(NOW).run(), 0)
+        self.assertEqual(len(at), 1, "restuck() did not ask alpha's health again")
+        self.assertTrue(any("beta: #7 is blocked" in x for x in at[0]), f"beta's block was not put before the read: {at[0]}")
+
+    def test_last_block_shares_the_wake_of_the_polls_other_rows_with_no_idle_reread(self):
+        # Bug it catches (self-heals list): with no idle record read again after it, the last record's new block still
+        # woke at once, and its owed check, new in the same poll, went in a second wake.
+        R.RECS = [("alpha", self.t), ("beta", self.t)]
+        rows = {"alpha": [], "beta": ["beta\tblocked:c1\tblocked\t#7\t#7 is blocked", "beta\towed:7:1\tcheck owed\t#7\ta check is owed for #7"]}
         puts = []
         with mock.patch.object(R.Record, "rows", lambda r: rows[r.repo]), mock.patch.object(W, "ended", return_value=False), \
                 mock.patch.object(common, "pending_put", side_effect=lambda t: puts.append(t) or True):
             self.assertEqual(W.Poll(NOW).run(), 0)
-        self.assertEqual(len(puts), 1, puts)
-        self.assertIn("alpha: not yet reported: blocked #5 (card c5)\n", puts[0])
+        self.assertEqual(puts, [W.wake(rows["beta"])], "the block and the owed check went in two wakes")
 
 
 class SessionEnded(Watcher):
