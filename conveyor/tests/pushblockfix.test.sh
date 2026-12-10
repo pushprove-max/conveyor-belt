@@ -339,8 +339,9 @@ t_pushblockblockedred() {
   pfix
   jq -cn --arg s "$l1" '{reds: [{sha: $s, cases: [{case: "lib/a.test.sh: adds", file: "lib/a.test.sh", by: "c9", files: ["lib/a.test.sh"], last: ""}], card: "cx"}]}' > "$ST/mainred.json"
   jq -cn '{card: "cx", issue: 0, step: "picked", time: "2026-11-18T10:01:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", mainRed: "x"}, {card: "cx", issue: 0, step: "blocked", time: "2026-11-18T10:02:00Z", tokens: {claude: 0, codex: 0}, result: "failed", sha: "", reason: "tests failed"}' >> "$ST/cards.jsonl"
-  ( eng "eval \"\$(declare -f line | sed '1s/^line /swapline /')\"; line() { [ \"\${FUNCNAME[1]}\" != redswapped ] || { ev_signal at && ev_wait go; }; swapline \"\$@\"; }; pushred $l1 typecheck-web c1 1" ) > "$T/$CASE/red.out" 2>&1 & p=$!
-  ev_wait at || fail "pushred $l1 typecheck-web c1 1 did not close cx: $(cat "$T/$CASE/red.out")"; ( eng 'locked retry cx' ) > "$T/$CASE/retry.out" 2>&1 & r=$!
+  # at is signalled again as pushred ends: one that never reaches redswapped() fails at once (no swapped mark), not at timeout.
+  { ( eng "eval \"\$(declare -f line | sed '1s/^line /swapline /')\"; line() { [ \"\${FUNCNAME[1]}\" != redswapped ] || { : > \"\$T/\$CASE/swapped\" && ev_signal at && ev_wait go; }; swapline \"\$@\"; }; pushred $l1 typecheck-web c1 1" ) > "$T/$CASE/red.out" 2>&1; ev_signal at; } & p=$!
+  ev_wait at && [ -e "$T/$CASE/swapped" ] || fail "pushred $l1 typecheck-web c1 1 did not close cx: $(cat "$T/$CASE/red.out")"; ( eng 'locked retry cx' ) > "$T/$CASE/retry.out" 2>&1 & r=$!
   wait_until 'lockwaits "$r" || ! kill -0 "$r" 2>/dev/null'; ev_signal go; wait "$p"; wait "$r"
   [[ $(< "$T/$CASE/retry.out") == *'cx closed as replaced'* ]] && [ "$(st 'select(.card == "cx") | "\(.step) \(.reason)"' | tail -n 1 | cut -c1-16)" = 'closed Replaced:' ] \
     || fail "retry cx, run while pushred closed cx as replaced: cx was given back, or retry did not say it was replaced: $(cat "$T/$CASE/retry.out" "$T/$CASE/red.out") $(st 'select(.card == "cx")')"

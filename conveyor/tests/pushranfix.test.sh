@@ -71,7 +71,7 @@ t_pushruleoffretry() {
     pushturn > /dev/null 2>&1; [ -z "$pusher" ] || wait "$pusher"; pushended
     echo "why: $(jq -r .why "$PUSHLAST")"
     bash "$SRC/conveyor.sh" control rules push=on > /dev/null
-    '"$STUBPUSH"'pushturn; jq -r .held "$PUSHWAIT"'
+    '"$STUBPUSH"'pushturn; [ -z "$pusher" ] || wait "$pusher"; jq -r .held "$PUSHWAIT"' # wait: the stub push runs in the background and writes pushcalls, read below
   [ "$(head -n 1 "$T/$CASE/push.out")" = "why: the rule Push when a card lands was turned off after this turn read it" ] \
     || fail "the push did not stop for the rule turned off as it started: $(cat "$T/$CASE/push.out")"
   [ "$(cat "$STUB/pushcalls" 2>&1)" = "c2 2" ] && [ "$(tail -n 1 "$T/$CASE/push.out")" = null ] \

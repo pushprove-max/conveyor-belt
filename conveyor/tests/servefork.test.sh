@@ -29,14 +29,15 @@ t_serveforkcpu() {
   fx_in 'append "$(line c-5 5 picked ok)"'; [ "$RC" = 0 ] || fail "c-5's picked line was not written: $(cat "$T/$CASE/run.out")"
   # A real process, not the Zygote's (loop()), as the Zygote is not given fd 8, the run lock a restart keeps; the exec
   # keeps the pid, so c-5's process (the sleep) is the new loop's child, as a card in flight is after turnrestart().
-  ( sleep 300 & # sleep: c-5's card process, in flight until the case ends it below; no wait on it
+  # Its pid is kept in c5.pid: found by name under the loop, it could be read with the loop's own turn timer, a sleep too.
+  ( sleep 300 & echo "$!" > "$STUB/c5.pid" # sleep: c-5's card process, in flight until the case ends it below; no wait on it
     # loop: only a real `serve`, restarted with a card in flight, shows the forks it leaves while it waits for work
     CONVEYOR_ADOPT="$! c-5 5 x" CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards exec bash "$SRC/conveyor.sh" serve
   ) 8>> "$ST/cards.jsonl.run" > "$STUB/serve.out" 2>&1 & lp=$!
   wait_until "[ -n \"\$(st 'select(.issue == 7 and .step == \"pushed\")')\" ]" \
     || { pkill -P "$lp" 2>/dev/null; loopend "$lp"; fail "the loop did not land and push issue 7's card (blocks: $(st 'select(.issue == 7 and .step == "blocked") | .reason' | head -c 600)): $(tail -n 20 "$STUB/serve.out")"; }
-  cp=$(pgrep -P "$lp" -x sleep)
-  [ -n "$cp" ] && [ -z "$(st 'select(.card == "c-5" and .step == "blocked")')" ] \
+  cp=$(cat "$STUB/c5.pid" 2>/dev/null)
+  [ -n "$cp" ] && kill -0 "$cp" 2>/dev/null && [ -z "$(st 'select(.card == "c-5" and .step == "blocked")')" ] \
     || { pkill -P "$lp" 2>/dev/null; loopend "$lp"; fail "the restarted loop did not keep c-5 while its process ran (process: ${cp:-gone}): $(tail -n 20 "$STUB/serve.out")"; }
   kill "$cp"
   wait_until "[ -n \"\$(st 'select(.card == \"c-5\" and .step == \"blocked\")')\" ]" \

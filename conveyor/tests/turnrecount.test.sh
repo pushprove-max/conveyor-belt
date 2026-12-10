@@ -50,23 +50,28 @@ t_runoldprobeonce() {
 
 # Self-heals entry hf67e1cc3340a. Bug it catches: after the picks started a card, loop.json had running and cards
 # counted again but building and waiting as the turn counted them before the picks (the same-file check can take
-# OVERLAP_TIMEOUT), so it said three cards building beside one running. Of the turn's two cards, #8's ended and #9's
-# started to wait (its .idle mark) while the picks ran: one card runs, builds and waits. The case calls turnpickstep(),
-# the step run() runs after its ask; only the pick itself (turnpicks()) is a stand-in, which starts one card.
+# OVERLAP_TIMEOUT), so it said three cards building and none waiting beside one running. Of the loop's two cards, #8's
+# (a job of the loop) ends and #9's (adopted, as after a restart) starts to wait (its .idle mark) while the picks run:
+# one card runs, builds and waits, and #8's is gone from running and cards. The case runs run() itself, so it fails too
+# if run() stops counting again after its picks (turnpickstep()). Stand-ins: the ask (turnask()), the picks' idle check
+# (pickidle()), the pick itself (turnpicks(), which starts one card and ends #8's), the heals batches, the background
+# jobs (nojobs) and turnmark(), which starts #8's card as the first turn opens and reads loop.json as the next opens,
+# before that turn counts again.
 t_pickedsay() {
   local a
   setup '[]'
   sleep 600 & a=$! # sleep: the card of #9, alive, adopted by the loop (took)
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'a='"$a"'; declare -A mine=([$a]="c20260101T000000-t-9 9") took=([$a]=x)
-    ( exit 0 ) & mine[$!]="c20260101T000000-t-8 8"
-    pickidle() { return 1; }
-    turnpicks() { wait "$b"; mkdir -p "$CARDS" && : > "$CARDS/c20260101T000000-t-9.idle"; started=$((started + 1)); building=$((building + 1)); return 0; }
-    b=$! running=2 building=2 idles=0 cap=4 self= now=running why= blockrun=0 bhold= rev=0 tst=0 said= started=0 pusher= PICKJQ=$STATE.pickjq
-    turnpickstep; echo "status $?"; jq -c "[.building, .waiting, .running, .cards]" "$SAYS"'
+  serveeng "$SRC" 'nojobs; turnask() { asking=1; }; pickidle() { return 1; }; healsharmbatch() { return 1; }; healsselfbatch() { return 1; }
+    turnpicks() { ev_signal c8; wait "$b"; mkdir -p "$CARDS" && : > "$CARDS/c20260101T000000-t-9.idle"; started=$((started + 1)); building=$((building + 1)); return 0; }
+    eval "orig_$(declare -f turnmark)"
+    turnmark() { [ "$1" != open ] || [ -z "${opened:-}" ] || { jq -c "[.building, .waiting, .running, .cards]" "$SAYS"; exit 0; }
+      [ "$1" != open ] || { ev_wait c8 & b=$! mine[$!]="c20260101T000000-t-8 8" opened=1; }
+      orig_turnmark "$@"; }
+    CONVEYOR_ADOPT="'"$a"' c20260101T000000-t-9 9 x" run 1' 8>> "$ST/cards.jsonl.run" > "$STUB/run.out" 2>&1
   kill "$a" 2>/dev/null; wait "$a" 2>/dev/null
-  [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = 'status 0 [1,1,1,["c20260101T000000-t-9"]] ' ] \
-    || fail "turnpickstep() after a pick that started a card, #8's card ended and #9's waiting, did not return the pick's status 0 and say [building, waiting, running, cards] [1,1,1,[#9's]] in loop.json (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(tail -n 1 "$STUB/run.out")" = '[1,1,1,["c20260101T000000-t-9"]]' ] \
+    || fail "run() after a pick that started a card while #8's card ended and #9's started to wait did not say [building, waiting, running, cards] [1,1,1,[#9's]] in loop.json: $(cat "$STUB/run.out")"
 }
 
 # Self-heals entries hb13090125b5a and h0e16a86f99c8. Bug it catches: umbrellas() ran only on a turn that asked GitHub

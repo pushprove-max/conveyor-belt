@@ -345,9 +345,6 @@ la_mergednopush() {
   "$STUB/gh" pr merge 7 --merge > /dev/null && git -C "$R" fetch -q origin '+refs/heads/main:refs/remotes/origin/main' \
     || fail "pull request 7 could not be merged on the stub's GitHub, or origin's main fetched"
 }
-# The pushed lines of each of cards 1 to 3, as "<card>:<count>:<pr>" (the pr of its last one).
-la_pushedof() { jq -rs '[.[] | select(.step == "pushed")] as $p | ["c1", "c2", "c3"] | map(. as $c | [$p[] | select(.card == $c)]
-  | "\($c):\(length):\(last.pr // "-")") | join(" ")' "$ST/cards.jsonl"; }
 # Issue 3153. Bug it catches: cards whose commits reached origin's main by a merge of the pull request, after their push
 # failed at the pull request's update, never got a pushed line: no push was owed (atorigin), so the loop's push turn
 # wrote none, and the Board showed them at "push" with no end. A second turn checks that no card gets a second line.

@@ -87,6 +87,10 @@ EOF
   chmod +x "$STUB/gh"
 }
 
+# The pushed lines of each of cards 1 to 3, as "<card>:<count>:<pr>" (the pr of its last one).
+la_pushedof() { jq -rs '[.[] | select(.step == "pushed")] as $p | ["c1", "c2", "c3"] | map(. as $c | [$p[] | select(.card == $c)]
+  | "\($c):\(length):\(last.pr // "-")") | join(" ")' "$ST/cards.jsonl"; }
+
 # The state of pull request <n> in the stub (OPEN or MERGED).
 la_prst() { jq -r .state "$STUB/pr.$1" 2>/dev/null; }
 
