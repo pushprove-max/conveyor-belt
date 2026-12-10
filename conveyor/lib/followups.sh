@@ -823,11 +823,13 @@ doneoutside() { # <card> <issue> <DONE-OUTSIDE line> <the session's report>
 # of it, its `:<line>` and quotes taken off, that is a file or folder in the commit read) changed since; a line that
 # names none is refused as before. Then the closed line is written. Prints the reason when it fails.
 # With <how>, what showed it in place of a reviewer (mainholds(): the card's own test files and Done-when check), the
-# issue's comment and each reason say that, not that the reviewer confirmed it.
+# issue's comment and each reason say that, not that the reviewer confirmed it. That proof is a run of the whole tree
+# at the worktree's commit, so any move of main refuses the close: a change to a file the line does not name (the
+# product fix) can undo it.
 closed() { # <card> <issue> <worktree> <ALREADY-DONE line> [<how>]
   local err l h m w p ps=() ws by=${5:-the reviewer confirmed it}
   h=$(git -C "$3" rev-parse HEAD) m=$(git rev-parse "refs/heads/$BRANCH")
-  if [ "$m" != "$h" ]; then
+  if [ "$m" != "$h" ] && [ -z "${5:-}" ]; then
     read -ra ws <<<"${4#ALREADY-DONE:}"
     for w in "${ws[@]}"; do
       [[ $w =~ ^[^[:alnum:]._/-]*([[:alnum:]._/-]+) ]] || continue

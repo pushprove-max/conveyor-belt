@@ -54,6 +54,19 @@ t_fitheldlost() {
     || fail "settle on c7 (no change after the fit; n.test.sh fails on main) did not block it as the change lost, or closed it: $(cat "$T/$CASE/run.out") $(fhlines)"
 }
 
+# Bug it catches: main moved after the card's test file passed and before the locked close, by a commit that drops the
+# product fix (c.txt's line "card") but leaves n.test.sh alone; the close checked only n.test.sh, the one file its
+# reason names, and closed issue 7 though its case now fails on main. bugrun() runs as it is, then main gets that
+# commit, so the move comes at the weak point. It is blocked saying main changed after the check, and not closed.
+t_fitheldmoved() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fitheld $'ONE\ncard\nthree' 7 n.test.sh 'grep -qx card c.txt' 'eval "$(declare -f bugrun | sed "1s/^bugrun/realbugrun/")"
+    bugrun() { local rc=0; realbugrun "$@" || rc=$?; printf "ONE\nmain\nthree\n" > "$R/c.txt" && git -C "$R" commit -qam "drop the fix" || exit 8; return $rc; }'
+  [[ $(st 'select(.card == "c7" and .step == "blocked") | .reason') == *"main changed after that check"* ]] \
+    && [ -z "$(st 'select(.card == "c7" and .step == "closed")')" ] && [ ! -e "$STUB/closed" ] \
+    || fail "settle on c7 (n.test.sh passed, then main dropped c.txt's line card before the close) closed it, or did not block it as main changed: $(cat "$T/$CASE/run.out") $(fhlines)"
+}
+
 # Done when 2. Bug it catches: main's copy of the card's test file lacked the card's case (main wrote its own n.test.sh,
 # which passes), so the card's own case never ran, yet the passing file closed the card. It is blocked as lost, naming
 # the line main lacks.
