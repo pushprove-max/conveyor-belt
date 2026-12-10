@@ -10,11 +10,11 @@ import subprocess
 import sys
 
 from . import procs, records
+from .cards import carddeps
 from .facts import PackError, readjson, readtext
 from .jqv import isnum, loads, sort_by, unique
 from .upnext import openedby
 
-CARDRE = re.compile(r"c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])")
 NONE = {"issues": [], "cards": []}
 
 
@@ -132,7 +132,7 @@ def grow(s, lines, issues, ta, fu):
         c = list(s["cards"])
         for t in ta:
             ids = [y for y in [t.get("id"), t.get("card"), *(t.get("was") or [])] if isinstance(y, str)]
-            deps = [m for y in re.split(r"\r?\n", t.get("body") or "") if re.match(r"^\s*Depends on:", y) for m in CARDRE.findall(y)]
+            deps = carddeps(t.get("body"))
             if any(y in s["cards"] for y in ids) or t.get("parent") in i \
                     or (fu in (t.get("labels") or []) and any(m in s["cards"] for m in deps)):
                 c += ids

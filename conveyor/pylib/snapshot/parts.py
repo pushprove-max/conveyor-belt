@@ -197,9 +197,10 @@ def fufiles(f, es):
     return out
 
 
-def onmain(f, rows):
+def onmain(f, rows, ended):
     """(onmain, the landed commits of the cards of issue 0 main lacks): the blocked land-branch cards whose branch's
-    change main holds, and soff (offmain())."""
+    change main holds, and soff (offmain()) of the landed lines of rows and of the ended list's records (ended), as
+    testpick() gives offlanded() both (lib/testaction.sh)."""
     mc = (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{branch(f)}^{{commit}}") or "").strip()
     mt = (git(f, "rev-parse", "-q", "--verify", f"{mc}^{{tree}}") or "").strip() if mc else ""
     if not mt:
@@ -213,6 +214,8 @@ def onmain(f, rows):
             landed0.append(r["sha"])
         elif r.get("step") == "blocked" and isinstance(x.get("branch"), str) and _on(f, r, mc, mt):
             on.append(r["card"])
+    landed0 += [r["sha"] for r in ended if isinstance(r, dict) and r.get("issue") == 0 and r.get("step") == "landed"
+                and isinstance(r.get("sha"), str)]
     return on, offmain(f, mc, landed0) if landed0 else []
 
 

@@ -425,9 +425,9 @@ class Reads(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             f = mock.Mock(st=d)
             empty = {"tac": {}, "tid": {}, "queued": None}
-            self.assertEqual((assemble.landedtsv(f), assemble.tacards(f)), ([], empty))
+            self.assertEqual((records.landedtsv(f), assemble.tacards(f)), ([], empty))
             write(os.path.join(d, "landed.tsv"), "c1\t4\tabc\t2026-11-10T01:00:00Z\nc2\t5\nc3\tx\nc4\n\n")
-            self.assertEqual(assemble.landedtsv(f), [
+            self.assertEqual(records.landedtsv(f), [
                 {"card": "c1", "issue": 4, "step": "landed", "sha": "abc", "time": "2026-11-10T01:00:00Z"},
                 {"card": "c2", "issue": 5, "step": "landed", "sha": "", "time": ""}])
             p = os.path.join(d, "testactions", "cards.json")

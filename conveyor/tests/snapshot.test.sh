@@ -75,7 +75,8 @@ snapstopcase() {
   wait_until "[ -e '$T/$CASE/stop.rc' ] && [ -z \"\$(ls -A '$T/$CASE/tmp1')\" ] && [ -z \"\$(ls -A '$T/$CASE/tmp2')\" ]" \
     || fail "the stopped snapshot did not end, or left its scratch folder: $(ls -AR "$T/$CASE/tmp1" "$T/$CASE/tmp2")"
   # Bug (self-heals list): the Python build, stopped by TERM, ended with no cleanup run and left its own link to the
-  # kept copy of the card records (cards.jsonl.copy.r<pid>, made before cardruns) in the state folder for good. Both
+  # kept copy of the card records (cards.jsonl.copy.r<pid>, made before cardruns) in the state folder until the next
+  # copy's records.dropended() found its process gone. Both
   # builds have ended here (the case waited for the one made, and the stopped one emptied its scratch folder).
   [ -z "$(find "$ST" -maxdepth 1 -name 'cards.jsonl.copy.r*')" ] \
     || fail "a snapshot left its link to the kept copy of the card records in the state folder: $(find "$ST" -maxdepth 1 -name 'cards.jsonl.copy.r*')"

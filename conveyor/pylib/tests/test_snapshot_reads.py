@@ -395,6 +395,25 @@ class PickList(unittest.TestCase):
         self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, {**O, "off": ["b" * 40]})], [[]])
         self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, {**O, "off": []})], [[]])
 
+    def test_soff_reads_the_ended_list(self):
+        # Bug it catches (self-heals list): soff, the landed commits of issue 0 main lacks, came from the live rows
+        # alone, while testpick() reads the ended list too (offlanded() of the records and endedrecs). A split part
+        # archived with its commit off main read as landed, and the queue named the part that depends on it ready.
+        with tempfile.TemporaryDirectory() as d:
+            def g(*a):
+                return subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
+                                      capture_output=True, text=True, check=True).stdout.strip()
+            g("init", "-q", "-b", "main")
+            g("commit", "-q", "--allow-empty", "-m", "base")
+            g("checkout", "-q", "-b", "side")
+            g("commit", "-q", "--allow-empty", "-m", "part A")
+            off = g("rev-parse", "HEAD")
+            f = mock.Mock(main=d, o={"branch": "main"})
+            ended = [{"card": "c20261101T000000-ex-0", "issue": 0, "step": "landed", "sha": off},
+                     {"card": "c20261101T000001-ex-4", "issue": 4, "step": "landed", "sha": off}]
+            self.assertEqual(parts.onmain(f, [], ended), ([], [off]))
+            self.assertEqual(parts.onmain(f, [], []), ([], []))
+
     def test_issue_card_wait(self):
         # Bug it catches (#2621, review E1 and E2), as t_pwissuecard: a card of a GitHub issue has no entry, so one given
         # back (x, of #3) stayed a wait after the next card of #3 (y) landed; a split card (s, of #4) read as done by its

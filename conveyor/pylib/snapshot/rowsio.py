@@ -108,15 +108,39 @@ def summaryrows(f, k, c, err, text, had):
     return [views.parse(x.split("\t")[1], f"line {i} of {sf}") for i, x in enumerate(kept, 2)]
 
 
-def archived(archat):
+def archived(archat, live):
     """The lines of the archive files, each read to the size the copy noted (archrecs()); one with another inode than
-    the copy noted was written whole since (a set-aside record put back in it: records.qhome()), and is read whole."""
-    out = []
+    the copy noted was written whole since (a set-aside record put back in it: qarchput(), lib/qsplit.sh), and is read
+    whole, less each card's lines from its first line the copy's live records (live: its lines) hold: an archive run
+    after the copy moved that card's lines there, and a record of it put back goes among them (timeplace()); read,
+    they would give the card a second row. Its lines before that one were archived before the copy, and stay."""
+    out, held = [], None
     for p, s, i in archat:
         with open(p, "rb") as fh:
-            data = fh.read(s) if os.fstat(fh.fileno()).st_ino == i else fh.read()
-        out += gzip.decompress(data).decode("utf-8", "replace").split("\n")
+            same = os.fstat(fh.fileno()).st_ino == i
+            data = fh.read(s) if same else fh.read()
+        ys = gzip.decompress(data).decode("utf-8", "replace").split("\n")
+        if not same:
+            held = set(live) if held is None else held
+            ys = movedout(ys, held)
+        out += ys
     return [x for x in out if x != ""]
+
+
+def movedout(ys, held):
+    """ys less each card's lines from its first line in held on (archived())."""
+    gone, out = set(), []
+    for y in ys:
+        try:
+            o = loads(y)
+        except ValueError:
+            o = None
+        c = o.get("card") if isinstance(o, dict) and isinstance(o.get("card"), str) else None
+        if y in held and c is not None:
+            gone.add(c)
+        if y not in held and (c is None or c not in gone):
+            out.append(y)
+    return out
 
 
 def archpush(lines):
@@ -163,11 +187,12 @@ def judgedline(lines):
     return out
 
 
-def archrows(archat, c):
-    """(the archived rows, their pushes, their judged lines); ([], [], []) with no archive."""
+def archrows(archat, c, live):
+    """(the archived rows, their pushes, their judged lines); ([], [], []) with no archive. live: the copy's lines
+    (archived())."""
     if not archat:
         return [], [], []
-    lines = archived(archat)
+    lines = archived(archat, live)
     return rows(lines, c), archpush(lines), judgedline(lines)
 
 

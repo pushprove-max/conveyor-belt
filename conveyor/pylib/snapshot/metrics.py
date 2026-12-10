@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A card's measurements and a window's totals (jq/metrics.jq: cardm, totals, blockedspend, splitoutcome and their
 helpers), and each card with its metrics and the sums of its issue's runs, with the stretches waiting on the owner (CARDRUNS, lib/snapshot.sh,
-kept by issue between builds: linesum.runs()). Each function has the name of the jq it stands for."""
+kept by issue between builds: runskept.cardruns()). Each function has the name of the jq it stands for."""
 import bisect
 import math
 
@@ -344,7 +344,7 @@ def runs(cs, now, smp, every, yes):
 def cardruns_each(cs, now, smp, every, yes):
     """cardruns() card by card: (the card, its waits to its issue's next pick, its waits to its issue's close). A
     card's figures read only the cards of its issue (and those of its name), the samples of its issue's time before its
-    pick (Samples), now, every and yes (linesum.runs() and runskept.py make them again by issue)."""
+    pick (Samples), now, every and yes (runskept.cardruns() makes them again by issue)."""
     blocks = []
     for c in cs:
         if g(c, "x", "blockedAt") is not None:

@@ -463,11 +463,17 @@ def adopted(c, issues, fu, owners, landed, tc, fresh=False, fp=()):
 
 def landedissues(f, cards):
     """The landed issues (landedissues()): those of the landed lines of the records, then of the landed list."""
-    out = [o.get("issue") for o in loads(cards) if o.get("step") == "landed"]
-    for l in (readtext(os.path.join(f.st, "landed.tsv")) or "").split("\n"):
-        p = l.split("\t")
-        if len(p) > 1 and p[1].isdigit():
-            out.append(int(p[1]))
+    return [o.get("issue") for o in loads(cards) if o.get("step") == "landed"] + [o["issue"] for o in landedtsv(f)]
+
+
+def landedtsv(f):
+    """landedall() as upread() reads it: each card of the landed list as its landed line."""
+    out = []
+    for y in (readtext(os.path.join(f.st, "landed.tsv")) or "").split("\n"):
+        p = y.split("\t")
+        if len(p) >= 2 and re.fullmatch("[0-9]+", p[1]):
+            out.append({"card": p[0], "issue": int(p[1]), "step": "landed", "sha": p[2] if len(p) > 2 else "",
+                        "time": p[3] if len(p) > 3 else ""})
     return out
 
 

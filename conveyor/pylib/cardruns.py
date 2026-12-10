@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """How the engine's Python readers take a time and a number as jq does: epoch() (jq's fromdate of a time the engine
 writes) and isnum() (a JSON number); Memo, a string's result kept for one build. The snapshot's card runs, made again only for the issues whose cards changed,
-are snapshot/linesum.py's runs()."""
+are snapshot/runskept.py's cardruns()."""
 from __future__ import annotations
 
 import calendar

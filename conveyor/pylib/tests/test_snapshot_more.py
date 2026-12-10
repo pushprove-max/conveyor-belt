@@ -825,7 +825,7 @@ class OpenCards(unittest.TestCase):
                                                                                 rec("c5", "blocked", h="07"))))])
             with gzip.open(p10, "rt", encoding="utf-8") as g:
                 self.assertEqual(g.read().splitlines(), [rec("c6", h="04"), t6, rec("c6", "landed", h="08")])
-            self.assertEqual(rowsio.archived(noted), [rec("c6", h="04"), t6, rec("c6", "landed", h="08")])
+            self.assertEqual(rowsio.archived(noted, files["cards"]), [rec("c6", h="04"), t6, rec("c6", "landed", h="08")])
             with open(os.path.join(a, "ended.jsonl"), encoding="utf-8") as h:
                 self.assertEqual([(x["card"], x["step"], x.get("times")) for x in map(json.loads, h)],
                                  [("c7", "landed", None), ("c6", "test", {"a.test.sh": 3}), ("c6", "landed", None)])
@@ -836,6 +836,32 @@ class OpenCards(unittest.TestCase):
             self.assertIn("card c7 passes the record check now, but the card's lines have left", err.getvalue())
             self.assertIn(f"card c6 passes the record check now; it is back with the card's lines in {a}/cards-2026-10.jsonl.gz",
                           err.getvalue())
+
+    def test_rewritten_archive_drops_lines_the_copy_holds(self):
+        """Bug caught (self-heals list): after the copy, an archive run moved card c2's lines into a month file and a
+        check then wrote that file whole (a new inode); the snapshot read it whole, so c2's landing came from the
+        archive and from the copy's live records, and the Board counted it twice. A file of the inode the copy noted
+        is still read to its noted size."""
+        import gzip
+
+        rowsio = importlib.import_module("pylib.snapshot.rowsio")
+        c1 = '{"card":"c1","issue":1,"step":"landed"}'
+        c2 = '{"card":"c2","issue":2,"step":"landed"}'
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "cards-2026-11.jsonl.gz")
+            with open(p, "wb") as g:
+                g.write(gzip.compress((c1 + "\n").encode()))
+            st = os.stat(p)
+            noted = [(p, st.st_size, st.st_ino)]
+            with open(p, "ab") as g:
+                g.write(gzip.compress((c2 + "\n").encode()))
+            self.assertEqual(rowsio.archived(noted, [c2]), [c1], "an appended member was read past the noted size")
+            with open(p + ".qput", "wb") as g:
+                g.write(gzip.compress((c1 + "\n" + c2 + "\n").encode()))
+            os.replace(p + ".qput", p)
+            self.assertNotEqual(os.stat(p).st_ino, st.st_ino)
+            self.assertEqual(rowsio.archived(noted, [c2]), [c1], "a line of the copy's live records was read again from the archive")
+            self.assertEqual(rowsio.archived(noted, []), [c1, c2])
 
 
 class Machine(unittest.TestCase):
