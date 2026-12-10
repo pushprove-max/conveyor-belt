@@ -18,25 +18,22 @@ SPLITGROWN='def splitgrown($ids; $grown; f): ([$ids[] | f] | unique) as $k
 # shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/snapshot.sh (sliceCards)
 PLAINSHUT='def plainshut($shut; $own): .step == "closed" and ((.reason // "") | IN($shut, $own));'
 # The lines of an issue (its input, as ownbodied() below gave it) that are its own text, each with its \r and trailing
-# blanks cut: those of its ownbody not quoted (>) and not indented code: a line indented four columns or more (four
-# spaces, or a tab after up to three) that starts the body or comes after a blank line or another such line. An indented
-# line just after a text line is still that paragraph's text, as GitHub shows it (indented code cannot interrupt a
-# paragraph). splitmade() and growopen() find a slice's notes there, on any line: an owner may write above them, and an
-# issue that quotes a slice is not that slice. Bug: an open issue that quoted a grown slice in a code block was taken for
-# it, and closed; one that pasted a slice's note as indented code was held as that slice; a slice whose owner indented
-# its note under a line of text lost its split hold. Here, not in lib/slices.sh: testpick() (lib/testaction.sh,
+# blanks cut: those of its ownbody not quoted (>). ownbody has no indented code: the fence reader leaves it out, as it
+# knows list items and headings (a note indented after a blank line in a list item is the item's text; one indented
+# right after a heading is code). splitmade() and growopen() find a slice's notes there, on any line: an owner may write
+# above them, and an issue that quotes a slice is not that slice. Bug: an open issue that quoted a grown slice in a code
+# block was taken for it, and closed; one that pasted a slice's note as indented code was held as that slice; a slice
+# whose owner indented its note under a line of text, or in a list item, lost its split hold. Here, not in lib/slices.sh: testpick() (lib/testaction.sh,
 # which sources this file) and the pick (jq/upnext.jq, through upread(), lib/pick.sh) read the notes too. An issue
 # whose body has a slice note ("Follow-up of #") and no ownbody did not go through ownbodied(): an error, never a guess.
 BODYLINES='def bodylines: if has("ownbody") then .ownbody elif (.body // "" | test("Follow-up of #"))
     then error("bodylines: issue #\(.number) has a slice note and was not read by ownbodied() (lib/grow.sh)") else "" end
-  | split("\n") | map(rtrimstr("\r") | sub("\\s+$"; ""))
-  | reduce .[] as $l ({o: [], c: true}; if .c and ($l | test("^( {4}| {0,3}\t)")) then . # c: an indented line here is code
-      else .c = ($l == "") | .o += (if $l | test("^\\s*>") then [] else [$l] end) end) | .o;'
+  | split("\n") | map(rtrimstr("\r") | sub("\\s+$"; "") | select(test("^\\s*>") | not));'
 # ownbodied <issues json>: the issues, each whose body has a slice note ("Follow-up of #", the line each reader of
-# BODYLINES finds) with ownbody, its text without its fenced code blocks as the one fence reader (unfenced(),
+# BODYLINES finds) with ownbody, its text without its fenced code blocks and indented code as the one fence reader (unfenced(),
 # lib/issueform.sh) reads them. Bug: a reader of its own took a fence it did not know (a ~~~ line in a ``` block, or a
 # fence after a list marker) as text, and a slice note the owner quoted in that block as the issue's own. A body the
-# reader refuses (HTML, a lone CR) is read whole, every line its own, as the benefit hold reads one (lib/benefit.sh):
+# reader refuses (HTML, a lone CR) is read whole but for its indented code (CODELESS), as the benefit hold reads one (lib/benefit.sh):
 # the pick holds such an issue rather than start it; the refusal, which names the line, goes to stderr.
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # unfenced(), the one fence reader
 ownbodied() { # <issues json>
@@ -46,15 +43,23 @@ ownbodied() { # <issues json>
   m=$(ownunfenced <<<"$ts") || return 1
   jq -c --slurpfile m <(printf '%s\n' "$m") '[., $m] | transpose | map(.[0] + if .[1] == null then {} else {ownbody: .[1]} end)' <<<"$1"
 }
-# Each text of stdin, a JSON string a line (null stays null), as unfenced() keeps it (the text whole when it refuses
-# it, its refusal to stderr), a JSON string a line.
+# A jq def on a text the fence reader refuses: the text without its indented code, as a reader that knows no list items
+# reads it: a line indented four columns or more (four spaces, or a tab after up to three) at the start, after a blank
+# line or after another such line (one just after a text line is that paragraph's text). Its Python twin is codeless()
+# (pylib/snapshot/upnext.py). Bug: such a text was read whole, so a note an issue pasted there as code held the issue
+# as a slice.
+CODELESS='def codeless: split("\n") | reduce .[] as $l ({o: [], c: true}; ($l | sub("\\s+$"; "")) as $y
+  | if .c and ($y | test("^( {4}| {0,3}\t)")) then . else .c = ($y == "") | .o += [$l] end) | .o | join("\n");'
+# Each text of stdin, a JSON string a line (null stays null), as unfenced() keeps it (the text whole but for CODELESS
+# code when it refuses it, its refusal to stderr), a JSON string a line.
 ownunfenced() {
   local t u
   while IFS= read -r t; do
     if [ "$t" != null ]; then
       t=$(jq -r . <<<"$t") || return 1
-      if u=$(unfenced 0 "" "$t"); then t=$u
+      if u=$(unfenced 0 "" "$t" 0 1); then t=$u
       elif [ $? = 2 ]; then printf 'conveyor: an issue with a slice note is read whole: %s\n' "$u" >&2
+        t=$(printf '%s' "$t" | jq -Rrs "$CODELESS codeless") || return 1
       else return 1; fi
       t=$(printf '%s' "$t" | jq -Rs .) || return 1
     fi

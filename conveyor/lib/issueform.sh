@@ -5,8 +5,9 @@
 # first line that starts with "Done when:" (any case) and has text after the colon is read: its text runs from the
 # colon to the next empty line or heading. It is cut at each "; ", a leading "and " is dropped from each piece, and
 # each piece that has text is one item.
-# unfenced <inline> <quote> <text> [<mark>]: the text without its fenced code blocks, as the one fence reader,
-# pylib/fences.py, reads it (its text says which shapes it reads, and what <inline>, <quote> and <mark> do): each line it
+# unfenced <inline> <quote> <text> [<mark> [<code>]]: the text without its fenced code blocks, as the one fence reader,
+# pylib/fences.py, reads it (its text says which shapes it reads, and what <inline>, <quote>, <mark> and <code> do; with
+# <code> 1, the readers of a slice's note, ownbodied() in lib/grow.sh, its indented code is left out too): each line it
 # keeps, with a \n after it, and 0. A text with a shape the reader does not read (a carriage return not in a CRLF line
 # end, a line that can open an HTML block, or a code fence in a quote) is refused: it prints the refusal, `line <n>: <what is there>`, and
 # returns 2. With <mark> 1 (the benefit hold, BENEFIT in lib/benefit.sh) each line is kept: a line in a block gets \001
@@ -17,7 +18,7 @@
 FENCES_PY=$(cd "${BASH_SOURCE[0]%/*}/../pylib" && pwd -P)/fences.py || return 1
 # Each CRLF line end is read as LF first, the last line's too (a command substitution that read a body file took its LF
 # and left its CR), as GitHub reads it; a CR anywhere else is refused.
-unfenced() { local t=${3//$'\r\n'/$'\n'}; python3 -I -S "$FENCES_PY" "$1" "$2" "${4:-0}" <<<"${t%$'\r'}"; }
+unfenced() { local t=${3//$'\r\n'/$'\n'}; python3 -I -S "$FENCES_PY" "$1" "$2" "${4:-0}" "${5:-0}" <<<"${t%$'\r'}"; }
 # <body>: exit 0 when the body has a line that starts with `Mockup lines:` outside fenced blocks, as planissues reads
 # its ranges (mockupfile(), commands/parts.sh): a line in a fenced block is an example. Exit 1 when it has none, or when
 # the fence reader refuses the body (planissues refuses that body itself, heldcheck()).

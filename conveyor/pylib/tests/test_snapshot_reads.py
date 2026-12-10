@@ -337,9 +337,18 @@ class PickList(unittest.TestCase):
         bodies = ["a\n```\n~~~\n" + note + "\n```\nb", "a\n~~~~\n~~~\n```\n" + note + "\n~~~~\nb",
                   "a\n````\n```\n" + note + "\n````\nb", "a\n```x\n" + note + "\n``` x\n```\nb",
                   "a\n```js`x\n" + note, "a\n> " + note + "\nb", "a\n- ~~~\n  " + note + "\n  ~~~\nb",
-                  "a\n<!-- x -->\n> q\n" + note + "\r\n", "a\n\n    " + note + "\n\t" + note + "\nb", "a\nb", "", None]
+                  "a\n<!-- x -->\n> q\n" + note + "\r\n", "a\n\n    " + note + "\n\t" + note + "\nb", "a\nb", "", None,
+                  "- Work for this slice:\n\n    " + note, "a\n## Pasted\n    " + note + "\nb",
+                  "<!-- template -->\n\n    " + note, "Work for this slice includes <<EOF\n    " + note]
+        # Bug they catch (the review of the indented-code fix): a reader of its own, which knew no list items and no
+        # headings, dropped the note indented after a blank line in a list item (GitHub shows it as the item's text)
+        # and kept the note pasted as code right after a heading. Then a body the fence reader refuses (HTML) was read
+        # whole, so a note pasted as code after it was the issue's; and a `<<EOF` line ended the paragraph, so the note
+        # indented under it was dropped.
         want = [["a", "b"], ["a", "b"], ["a", "b"], ["a", "b"], ["a", "```js`x", note], ["a", "b"], ["a", "b"],
-                ["a", "<!-- x -->", note], ["a", "", "b"], [], [], []]
+                ["a", "<!-- x -->", note], ["a", "", "b"], [], [], [],
+                ["- Work for this slice:", "", "    " + note], ["a", "## Pasted", "b"],
+                ["<!-- template -->"], ["Work for this slice includes <<EOF", "    " + note]]
         self.assertEqual([upnext.ownlines(b) for b in bodies], want)
         prog = '. conveyor/lib/grow.sh && ownbodied "$1" | jq -c "$BODYLINES map(bodylines)"'
         r = subprocess.run(["bash", "-c", prog, "_", json.dumps([{"number": i + 1, "body": b} for i, b in enumerate(bodies)])],
@@ -348,6 +357,20 @@ class PickList(unittest.TestCase):
         # A reader that did not go through ownbodied() stops rather than read the note as the issue's own.
         with self.assertRaises(AssertionError):
             jq(quoted("lib/grow.sh", "BODYLINES") + " map(bodylines)", [{"number": 1, "body": bodies[0]}])
+
+    def test_split_hold_note(self):
+        # Bugs it catches, as t_picksplitnote, through the snapshot's split hold (splitwait): a slice whose note is
+        # indented in a list item (#7) or under a `<<EOF` line (#9) lost its hold, though GitHub shows the note as text;
+        # an issue that pasted the note as code after a heading (#8) or after HTML the fence reader refuses (#10) was held.
+        n = "Follow-up of #2: slice 1 of 2. Conveyor card c1 split #2."
+        bodies = {2: "", 5: "Work for this slice:\n    " + n, 6: "Pasted:\n\n    " + n, 7: "- Work for this slice:\n\n    " + n,
+                  8: "## Pasted\n    " + n, 9: "Work for this slice includes <<EOF\n    " + n, 10: "<!-- template -->\n\n    " + n}
+        xs = [{"number": k, "title": "t", "body": b, "labels": []} for k, b in bodies.items()]
+        cards = [{"card": "c1", "issue": 2, "step": "start", "of": "file", "time": "2026-11-01T00:00:00Z", "result": "ok"}]
+        held = "the split of #2, whose slices are being filed now"
+        self.assertEqual([[x["number"], x["rule"]] for x in upnext.upnext(xs, cards, [], O) if x["number"] > 2],
+                         [[5, held], [6, None], [7, held], [8, None], [9, held], [10, None]])
+
     def test_card_wait_offmain(self):
         # Bug it catches, as t_pwissueoffmain: a landed line whose commit main does not hold (off, offlanded()) read as
         # done, so an issue that depends on that card went ahead while the Board's split cards showed it waiting. Another

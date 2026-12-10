@@ -72,29 +72,38 @@ def level(ls, prio):
     return "P3" if r == len(prio) else f"P{min(r, 3)}"
 
 
+def codeless(ys):
+    """The lines ys of a body the fence reader refuses (HTML, a lone CR), as CODELESS (lib/grow.sh) keeps them: each but
+    a line indented four columns or more (four spaces, or a tab after up to three) at the start, after a blank line or
+    after another such line, which GitHub shows as code. Bug: such a body was read whole, so a note pasted there as code
+    held the issue as a slice."""
+    out, code = [], True  # code: an indented line here is indented code
+    for y in ys:
+        z = re.sub(r"\s+$", "", y)
+        if code and re.match(r"^( {4}| {0,3}\t)", z):
+            continue
+        code = z == ""
+        out.append(y)
+    return out
+
+
 def ownlines(body):
     """bodylines (BODYLINES, lib/grow.sh) of an issue as ownbodied() reads it, which upnext.jq reads: a body with a
-    slice note has its fenced code blocks taken out by the one fence reader (pylib/fences.py; read whole when it refuses
-    the body), and its quoted lines and its indented code (a line indented four columns or more at the body's start, or
-    after a blank line or another such line; one just after a text line is that paragraph's text); a body with none has
-    no lines read. Bug: a reader of its own took a fence it did not know (a ~~~ line in a ``` block, a fence after a list
-    marker) as text, and a slice note in it as the issue's."""
+    slice note has its fenced code blocks and its indented code taken out by the one fence reader (pylib/fences.py, which
+    knows list items and headings; read whole but for codeless() code when it refuses the body), and its quoted lines; a
+    body with none has no lines read. Bug: a reader of its own took a fence it did not know (a ~~~ line in a ``` block, a
+    fence after a list marker) as text, and a slice note in it as the issue's; another dropped a note indented in a list
+    item and kept one pasted as code right after a heading."""
     if not isinstance(body, str) or "Follow-up of #" not in body:
         return []
     t = body.replace("\r\n", "\n").removesuffix("\r")
     try:
-        t = unfenced(t + "\n")
+        t = unfenced(t + "\n", code=True)
     except Unparsed:
-        pass
+        t = "\n".join(codeless(t.split("\n")))
     t = t.rstrip("\n")
-    out, code = [], True  # code: an indented line here is indented code
-    for y in (re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")) if t else ():
-        if code and re.match(r"^( {4}| {0,3}\t)", y):
-            continue
-        code = y == ""
-        if not re.match(r"^\s*>", y):
-            out.append(y)
-    return out
+    ys = (re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")) if t else ()
+    return [y for y in ys if not re.match(r"^\s*>", y)]
 
 
 class Ctx:

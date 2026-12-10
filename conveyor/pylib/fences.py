@@ -19,7 +19,11 @@ less than a nested one. A thematic break (`***`, also `* * *`, which is no list 
 before it. A tab indents to the next multiple of four columns,
 after a list marker too. An ordered marker that does not start at 1 is no list marker on a line that goes on a
 paragraph (outside a list), as such a list cannot interrupt the paragraph. With mark each line is kept: a line in a
-block gets \\x01 before it and its opening fence \\x02, and its closing fence stays as it is.
+block gets \\x01 before it and its opening fence \\x02, and its closing fence stays as it is. With code a line of
+indented code outside a block is left out too: a line indented four columns past the text of the list items it is in,
+where no paragraph goes on (after a blank line, a heading or other indented code, or at the start of a list item); a
+line so indented just after paragraph text goes on that paragraph and is kept. The readers of a slice's note use it, so
+a note an issue pastes as code is not the issue's own.
 
 The reader reads only the shapes above, and refuses a text with any other shape it would have to read to find the
 fences (Unparsed, which names the line): a carriage return (GitHub reads it as a line end, this reader does not), and,
@@ -29,10 +33,10 @@ on its line, also after paragraph text), inside which GitHub reads no fence and 
 a code fence in a quote (`> ````, after its indent and list markers), which GitHub shows as code. A `<` that starts no
 HTML block (`<5 s`, `<home path>/x`, a tag inside a line of text) is read as text, as GitHub reads it.
 
-Usage: python3 fences.py <inline 0|1> <quote> [<mark 0|1>]: the text on stdin (never in the arguments, which any local
+Usage: python3 fences.py <inline 0|1> <quote> [<mark 0|1> [<code 0|1>]]: the text on stdin (never in the arguments, which any local
 account can read: an issue body can be private), each line it keeps on stdout with a \\n after it; exit 2 with the
 refusal (`line <n>: ...`; with mark, the benefit hold's line HELD that holds it) on stdout when it refuses the text,
-and exit 64 for a wrong argument."""
+and exit 64 for a wrong argument (code 1 goes with mark 0 only)."""
 import re
 import sys
 
@@ -116,11 +120,12 @@ class Reader:
     outermost item is at LI; open, n and oq: the fence character, length and quote of the open block; fq: the quote
     the fence read last follows."""
 
-    def __init__(self, inline, quote, mark):
-        self.inline, self.bq, self.mark = inline, quote, mark
+    def __init__(self, inline, quote, mark, code=False):
+        self.inline, self.bq, self.mark, self.code = inline, quote, mark, code
+        self.icode = False  # the line read last is indented code (para())
         self.W = self.W1 = self.I1 = self.LI = 0
         self.M, self.S = [], []
-        self.P = self.L = False
+        self.P = self.L = self.Q = False  # Q: P as Markdown reads it (para())
         self.open, self.n, self.oq, self.fq, self.c, self.base = "", 0, "", "", "", ""
 
     def isq(self, c):
@@ -216,6 +221,7 @@ class Reader:
         line indented four columns in its item with no paragraph open, or at the start of a new list item (which no
         paragraph of the item before goes on), is indented code: it ends any paragraph and opens none, so a `=` line
         after it is text, not an underline."""
+        self.icode = not blank(rec) and (not self.Q or bool(self.M)) and col(self.base) >= 4
         if blank(rec) or HEADING.match(rec) or BREAK.match(self.base) or (
                 self.P and not self.M and SETEXT.match(self.base)) or (
                 (not self.P or self.M) and col(self.base) >= 4):
@@ -228,6 +234,10 @@ class Reader:
             if not self.P and col(rec) < self.LI:
                 self.L = False
             self.P = True
+        # Q is P as Markdown reads it: a here-document line does not end a paragraph there, so an indented line after
+        # it is that paragraph's text, not indented code. Bug: a `<<EOF` line ended the paragraph, and the code read
+        # dropped the slice note indented under it.
+        self.Q = self.P
         # The line that opens a here-document ends the command text: the body starts a new paragraph.
         if not self.inline and HEREDOC.match(rec):
             self.P = False
@@ -246,9 +256,10 @@ class Reader:
             if QFENCE.match(self.c):
                 raise Unparsed(no, QUOTE % self.c[:40])
             self.para(rec)
-            out.append(line)
+            if not (self.code and self.icode):
+                out.append(line)
             return None
-        self.open, self.n, self.oq, self.P = ch, k, self.fq, False
+        self.open, self.n, self.oq, self.P, self.Q = ch, k, self.fq, False, False
         if self.W:
             if not self.L or self.I1 < self.LI:
                 self.LI = self.W1
@@ -297,28 +308,30 @@ class Reader:
             line = self.inside(line, out) if self.open else self.outside(no, rec, line, out)
 
 
-def unfenced(text, inline=False, quote="", mark=False):
+def unfenced(text, inline=False, quote="", mark=False, code=False):
     """The lines of text kept (see the module's text), each with a \\n after it: text is read as a line a \\n, and a
-    last \\n ends its last line. Raises Unparsed on a shape the reader does not read."""
+    last \\n ends its last line. With code, indented code is left out too. Raises Unparsed on a shape the reader does
+    not read."""
     if "\r" in text:
         raise Unparsed(text[:text.index("\r")].count("\n") + 1, CR)
     recs = text.split("\n")
     if recs[-1] == "":
         recs.pop()
-    r, out = Reader(inline, quote, mark), []
+    r, out = Reader(inline, quote, mark, code), []
     for no, rec in enumerate(recs, 1):
         r.record(no, rec, out)
     return "".join(y + "\n" for y in out)
 
 
 def main(argv):
-    if len(argv) not in (2, 3) or argv[0] not in ("0", "1") or (len(argv) == 3 and argv[2] not in ("0", "1")):
-        sys.stdout.write("usage: fences.py <inline 0|1> <quote> [<mark 0|1>]\n")
+    # code goes with mark 0 only: a marked text keeps each line.
+    if len(argv) not in (2, 3, 4) or argv[0] not in ("0", "1") or any(x not in ("0", "1") for x in argv[2:]) or argv[2:] == ["1", "1"]:
+        sys.stdout.write("usage: fences.py <inline 0|1> <quote> [<mark 0|1> [<code 0|1>]]\n")
         return 64
     text = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
-    mark = len(argv) == 3 and argv[2] == "1"
+    mark = len(argv) >= 3 and argv[2] == "1"
     try:
-        got = unfenced(text, argv[0] == "1", argv[1], mark)
+        got = unfenced(text, argv[0] == "1", argv[1], mark, len(argv) == 4 and argv[3] == "1")
     except Unparsed as e:
         got, rc = (HELD % e if mark else str(e)) + "\n", 2
     else:
