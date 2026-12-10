@@ -439,11 +439,12 @@ t_pickplanshutback() {
 # Bugs it catches: the pick for the slot beyond the cap (BEYOND: a Tests page card of a red file) ran whole under the
 # records' lock, its GitHub reads (farstates()) too, and gave a card blocked the first time back (retry()) before its
 # own picked line, under that lock. Here cF's read of other/repo#5 waits: the lock must be free meanwhile; then cA,
-# blocked once, is picked again under a new card, and its lines move out after that picked line.
+# blocked once, is picked again under a new card, and its lines move out after that picked line. Both cards are a
+# Foreman session's (foreman), as the slot beyond the cap takes no other (testpick(), lib/testaction.sh).
 t_pickplanred() {
   setup '[]'
   printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' 'cA 2026-11-01T00:00:01Z' | ppcards
-  jq -c '.cards |= map(.file = "a.test.sh")' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "the cards' file was not set"
+  jq -c '.cards |= map(.file = "a.test.sh" | .foreman = true)' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "the cards' file and Foreman mark were not set"
   ppback cA
   ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
   ppturn "$(ppfree)" 'building=1 redtc="[\"a.test.sh\"]"; '"$PPSPY"
