@@ -11,11 +11,13 @@ a fraction or an exponent, or -0, is kept with its text as jq writes it back (Nu
 tests of it and Python's agree. A record that holds any other number is refused, with the place of that number named.
 Text that is not UTF-8, a lone surrogate, and anything ctlcheck() refuses, are refused too.
 
-The write runs under the caller's records' lock (locked(), lib/records.sh), as ctlput() does: it takes no lock of its
-own, since a second flock of that file from the same caller would wait for ever. ctlput()'s sync (CTLSYNC) stays the
-caller's (ctlsync(), lib/control.sh).
+The write runs under the caller's records' lock (locked(), lib/records.sh), as ctlput() does: it does not take that
+lock, since a second flock of that file from the same caller would wait for ever. It takes the control record's own
+lock (CONTROL.lock), as ctlput() does, unless the caller holds it (`control pause`: ctllocked(), lib/control.sh).
+ctlput()'s sync (CTLSYNC) stays the caller's (ctlsync(), lib/control.sh).
 """
 import calendar
+import contextlib
 import json
 import math
 import os
@@ -23,7 +25,7 @@ import re
 import time
 from decimal import Decimal
 
-from .. import tables
+from .. import locks, tables
 from ..schema import SchemaError, load_control
 from .checks import isnum, unwhole
 
@@ -253,14 +255,16 @@ def heldat(path):
     return calendar.timegm(time.strptime(t[:-1], "%Y-%m-%dT%H:%M:%SZ"))
 
 
-def write(path, old, rec, held, log, err):
+def write(path, old, rec, held, log, err, lockheld=False):
     """ctlput(), lib/control.sh, but its sync: the record rec at path, printed by dump(), unless that is old, the
     record as read (dump()). held: the file's own held list (read()); each issue of it rec does not hold is logged
     (holdlog()), log being (its path, by, at). A record whose holdlists() differ from old's is stamped (stamp()) at at
     first; one with the same lists and no stamp yet (a record from before stamps) at the file's own time (filetime()),
     which its lists are no newer than. Bug: `control cap` after an upgrade left no stamp and made the file newer than a
     list read before it, so the snapshot kept a closed issue in startSeen (listsseen(), pylib/snapshot/records.py).
-    Returns the record printed; Refused when it cannot be written, and the record is then unchanged."""
+    Returns the record printed; Refused when it cannot be written, and the record is then unchanged.
+    The write is made under the control record's own lock (ctllocked(), lib/control.sh; not taken again when the
+    caller holds it: lockheld, the key ctlheld, as the daemon has not the caller's CTLHELD), and keeps the mode on disk as ctlput() does (keepmode())."""
     new = dump(rec)
     if new == old:
         return new
@@ -268,6 +272,31 @@ def write(path, old, rec, held, log, err):
         was = json.loads(old)
     except (TypeError, ValueError):
         was = None
+    with contextlib.ExitStack() as s:
+        if not lockheld:
+            try:
+                s.enter_context(locks.held(path + ".lock"))
+            except OSError as e:
+                raise Refused(f"conveyor: the control record's lock {path}.lock could not be taken; nothing changed") from e
+        return written(path, old, was, rec, held, log, err)
+
+
+def keepmode(path, was, rec):
+    """The mode on disk put in rec, when it differs from the record as read (was) and rec keeps the one read: a
+    `control pause` saved after the writer's read (it takes no card records' lock) is not undone. A writer that sets
+    the mode itself wins. A file that does not read keeps rec as it is."""
+    try:
+        disk = json.loads(readfile(path)).get("mode")
+    except (OSError, ValueError, AttributeError):
+        return
+    if isinstance(was, dict) and isinstance(disk, str) and disk != was.get("mode") and rec.get("mode") == was.get("mode"):
+        rec["mode"] = disk
+
+
+def written(path, old, was, rec, held, log, err):
+    """write() under the control record's lock."""
+    keepmode(path, was, rec)
+    new = dump(rec)
     if not isinstance(was, dict) or holdlists(was) != holdlists(rec):
         stamp(path, log[2])
     elif not os.path.exists(path + HELDAT):

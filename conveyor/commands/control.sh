@@ -89,4 +89,6 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
   # With no action it only reads the record (ctlread(), lib/control.sh), which ctlput() writes whole (a new file moved
   # in place): no lock, so a reader such as the Foreman's (foreman/flaky-fresh.sh, a 10 s limit) is not held up by a
   # command that holds the lock while GitHub answers (control start).
-  if [ $# = 0 ]; then control; else locked control "$@"; fi; fi
+  # A pause takes the control record's own lock alone (ctllocked(), lib/control.sh), not the card records' one that a
+  # turn's pick holds while it commits: it is saved at once, in the middle of a turn's picks too.
+  if [ $# = 0 ]; then control; elif [ "$*" = pause ]; then ctllocked control pause; else locked control "$@"; fi; fi

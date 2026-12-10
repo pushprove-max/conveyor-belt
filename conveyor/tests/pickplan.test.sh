@@ -474,6 +474,25 @@ t_pickplannow() {
     || fail "the now pick of #7 alone gave back cA, blocked once, which it never asked for: $out"
 }
 
+# Bug it catches: `control pause` waited for the card records' lock, which a turn's pick holds while it commits (up to
+# LOCKLIMIT s), so a pause given in a turn's pick part was saved only after it, or never. Here the turn's now pick of
+# #7 holds that lock, its control record read and its write of the record (pickedput()'s now list) not yet made: the
+# pause must be saved in under 5 s (scaled with the load) while the pick holds the lock, and the pick's write after it
+# must keep the pause (a write on the record it read before the pause would undo it).
+t_pickplanpausesaved() {
+  setup "[$(issue 7 2026-01-01)]"
+  loop control now 7 > /dev/null || fail "control now 7 was refused"
+  local five; five=$(loadlimit 5)
+  ppturn 's=${EPOCHREALTIME/./}; loop control pause > /dev/null; echo "pause: $? $(( (${EPOCHREALTIME/./} - s) / 1000 )) ms $(jq -r .mode "$CONTROL")"' \
+    'eval "$(declare -f ctlput | sed "1s/^ctlput/ppctlput/")"
+    ctlput() { [ "${PICKPASS:-}:${LOCKHELD:-}" != commit:1 ] || [ -e "$STUB/held" ] || { : > "$STUB/held"; exec {g}<> "$STUB/go"; printf "in\n" 1<> "$STUB/ingh"; read -r -t '"$(loadlimit 20)"' -u "$g" _; }; ppctlput "$@"; }'
+  local out ms; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  [ "$(cat "$T/$CASE/started" 2>&1)" = 7 ] && [ -e "$STUB/held" ] || fail "the turn's now pick did not start #7 with the records' lock held at its control record write: $out"
+  ms=$(sed -n 's/^pause: 0 \([0-9]*\) ms pause$/\1/p' <<<"$out")
+  [ -n "$ms" ] && [ "$ms" -lt "$((five * 1000))" ] || fail "control pause was not saved in under $five s while the turn's pick held the records' lock: $out"
+  [ "$(jq -c '[.mode, .now]' "$ST/control.json")" = '["pause",[]]' ] || fail "the pick's write of the control record undid the pause saved after its read, or kept #7 in now: $(jq -c '[.mode, .now]' "$ST/control.json"): $out"
+}
+
 # Bug it catches: the turn's pick for a card with no GitHub issue (NOISSUE, turnpick(), lib/run.sh) said `issue` for
 # an issue whose body changed since the turn's plan (the same-file check's `Depends on` line), which the commit passes
 # over, so the turn ran the same-file check again for it. Here the second pick commits on the turn's kept plan with

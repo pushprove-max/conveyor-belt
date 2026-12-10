@@ -354,7 +354,8 @@ A pick has two steps. First it makes a plan without the card records' lock: it r
 what the queue needs, and it keeps the list of candidates in their order. Then it takes the lock and goes down that
 list. It does not read the queue again, and it does not ask GitHub again. It checks each candidate against the
 records, the control record and the release run as they are then. While a pick holds the lock, no card can write its
-records, but no card waits for a GitHub read or for a read of the queue. So the pick does not take an issue or a card
+records, but no card waits for a GitHub read or for a read of the queue. A `control pause` does not wait for this
+lock, so it is saved at once. A pick that holds the lock when the pause comes can still start its card. So the pick does not take an issue or a card
 that was held, shut or picked by another process during the plan, nor an issue whose text changed after the plan
 (for example, a `Depends on` line from the same-file check), and it obeys a cap, a rule, a pause or a release
 run that changed during the plan. A card or an issue that comes during the plan waits for the next plan. When 3

@@ -2249,6 +2249,7 @@ ctlpy() { # <file> <hold log> <by> [args]
     hold) [[ ! ${CONVEYOR_HOLDBY:-} =~ ^(split|ask)$ ]] || k=("holdby=$CONVEYOR_HOLDBY") ;;
     model | reviewer | judge | tests | fix | test-fix) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("allowed=$ma") ;;
     card | heals) k=("efforts=$EFFORTS"); [ -z "$ma" ] || k+=("allowed=$ma") ;; account | review-account) k=("host=$HOST") ;; esac
+  [ -z "${CTLHELD:-}" ] || k+=("ctlheld=1") # the daemon that may run it has not this shell's environment
   ctlrun apply "$1" "$CODE/lib/control-defaults.json" \
     cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" cardidre="$CARDIDRE" serena="$SERENAROLES" \
     holdlog="$2" by="$3" clock="${CONVEYOR_NOW:-}" releaseby="${CONVEYOR_RELEASEBY:-}" unlabeled="${CONVEYOR_UNLABELED:-}" "${k[@]}" \
@@ -2418,9 +2419,28 @@ depends() ( # <issue> <add|remove> <issue>...
 # from before stamps) is stamped at the record file's own time, which its lists are no newer than. Bug: `control cap`
 # after an upgrade left no stamp and made the file newer than a list read before it, so the snapshot kept a closed
 # issue in startSeen.
+# The write is made under the control record's own lock (ctllocked(), below), and keeps the mode on disk when it
+# differs from <the record as read>'s and <the new record> keeps the one read: a `control pause` saved after this
+# writer's read (it takes no card records' lock) is not undone by it. A writer that sets the mode itself wins.
 ctlput() { # <the record as read> <the new record> [<who or what drops a hold>]: written only when it changed
-  local d ch t f='[($o.held // []) - ($n.held // []) | .[] | numbers] | tojson, ([$d * $o | .held, .startSeen, .released] != [$d * $n | .held, .startSeen, .released])'
   [ "$2" != "$1" ] || { [ -z "${CTLSYNC:-}" ] || ctlsync; return; }
+  set -- "$1" "$2" "${3:-${FUNCNAME[1]:-the engine}}"
+  if [ -n "${CTLHELD:-}" ]; then ctlwrite "$@"; else ctllocked ctlwrite "$@"; fi
+}
+# <command> [args], run under the control record's lock (CONTROL.lock), which each write of the record takes (ctlput()
+# and pylib/control/core.py write(), told by CTLHELD that the caller holds it). `control pause` takes this lock alone
+# (commands/control.sh), not the card records' one, which a turn's pick holds while it commits: a pause given in a
+# turn's pick part is saved at once. Never take the card records' lock under it: their writers take this one under theirs.
+ctllocked() {
+  ( { exec {CTLFD}>>"$CONTROL.lock"; } 2>/dev/null && flock "$CTLFD" || { echo "conveyor: the control record's lock $CONTROL.lock could not be taken; nothing changed" >&2; exit 1; }
+    export CTLHELD=1; "$@" )
+}
+ctlwrite() { # ctlput()'s write, under the control record's lock: <the record as read> <the new record> <who or what drops a hold>
+  local d ch t new=$2 m f='[($o.held // []) - ($n.held // []) | .[] | numbers] | tojson, ([$d * $o | .held, .startSeen, .released] != [$d * $n | .held, .startSeen, .released])'
+  m=$(jq -rn --slurpfile o "$CONTROL" --argjson a "$1" --argjson n "$2" \
+    '$o[0].mode | strings | select(. != $a.mode and $n.mode == $a.mode)' 2>/dev/null) || m=''
+  [ -z "$m" ] || new=$(jq -c --arg m "$m" '.mode = $m' <<<"$2") || return 1
+  set -- "$1" "$new" "${@:3}"
   d=$(jq -rn --slurpfile o "$CONTROL" --argjson n "$2" --argjson d "$CTL0" "\$o[0] as \$o | $f" 2>/dev/null) \
     || d=$(jq -rn --argjson o "$1" --argjson n "$2" --argjson d "$CTL0" "$f" 2>/dev/null) || d=$'[]\ntrue'
   ch=${d#*$'\n'} d=${d%%$'\n'*}
@@ -2431,7 +2451,7 @@ ctlput() { # <the record as read> <the new record> [<who or what drops a hold>]:
   fi
   { printf '%s\n' "$2" > "$CONTROL.new" && mv -f "$CONTROL.new" "$CONTROL"; } \
     || { echo "conveyor: cannot write $CONTROL; the control record is unchanged" >&2; return 1; }
-  [ "$d" = '[]' ] || holdlog "$d" "${3:-${FUNCNAME[1]:-the engine}}"
+  [ "$d" = '[]' ] || holdlog "$d" "$3"
   [ -z "${CTLSYNC:-}" ] || ctlsync
 }
 # The time (clock()) of a write that changes held, startSeen or released (or, with none yet, of the record's last

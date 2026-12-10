@@ -67,6 +67,13 @@ class Base(unittest.TestCase):
             rc = control.main(argv)
         return rc, out.getvalue(), err.getvalue()
 
+    def bashenv(self):
+        """The environment of a bash that runs ENGINE: the caller's, with no setting that changes control()'s answer."""
+        env = dict(os.environ, PATH=os.environ.get("PATH", ""), HOME=self.dir)
+        for k in ("CONVEYOR_RELEASEBY", "CONVEYOR_UNLABELED", "CTLSYNC", "CTLHELD", "CONVEYOR_SETUP_KEYS", "CONVEYOR_STDB_SOCK", "CONVEYOR_PY_VERIFY"):
+            env.pop(k, None)
+        return env
+
     def rec(self, *args, keys=()):
         rc, out, err = self.act(*args, keys=keys)
         self.assertEqual(rc, 0, f"control {' '.join(args)} {keys}: {err}")
@@ -242,6 +249,48 @@ class Actions(Base):
         self.assertEqual((rc, self.file()), (1, was), err)
         self.assertIn(f"cannot write {at}", err)
 
+    def cap_with_pause_at(self, name):
+        """`control cap 2` with the engine's `control pause` (PAUSE) started when core.<name> returns in it, the record
+        at mode run: what the pause said of the control record's lock (got: it ran whole before the cap went on). The
+        pause and the cap have ended, each with exit 0."""
+        self.put({"mode": "run"})
+        real, r, w, ps, said = getattr(core, name), *os.pipe(), [], []
+
+        def then_pause(*a):
+            got = real(*a)
+            if not ps:
+                ps.append(subprocess.Popen(["bash", "-c", PAUSE, "pause", CONVEYOR, self.dir, str(w)], env=self.bashenv(),
+                                           pass_fds=(w,), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+                os.close(w)
+                said.append(os.read(r, 16).decode().strip())  # the barrier: once the pause has tried the lock
+                if said[0] == "got":
+                    ps[0].wait(timeout=60)
+            return got
+        try:
+            with mock.patch.object(core, name, then_pause):
+                self.rec("cap", "2")
+        finally:
+            if not ps:
+                os.close(w)
+            os.close(r)
+        self.assertTrue(ps, f"core.{name} was not called in `control cap 2`")
+        out, err = ps[0].communicate(timeout=60)
+        self.assertEqual(ps[0].returncode, 0, f"control pause: {out} {err}")
+        return said[0] if said else ""
+
+    def test_a_write_keeps_a_pause_saved_after_its_read(self):
+        """Bug caught: `control pause` takes no card records' lock, so a writer under that lock (a `control cap`) that
+        read the record before the pause was saved wrote its mode back, and the pause was undone (keepmode())."""
+        self.assertEqual(self.cap_with_pause_at("read"), "got", "the pause was held up before the cap took the lock")
+        self.assertEqual([json.loads(self.file())[k] for k in ("mode", "cap")], ["pause", 2])
+
+    def test_a_pause_waits_for_a_write_that_holds_the_control_records_lock(self):
+        """Bug caught: a write of the record (write()) that does not hold the control record's lock from its read of
+        the mode on disk (keepmode()) to its write let a `control pause` save in between, and wrote the mode it read
+        over the pause."""
+        self.assertEqual(self.cap_with_pause_at("keepmode"), "wait", "the pause took the lock while the cap held it")
+        self.assertEqual([json.loads(self.file())[k] for k in ("mode", "cap")], ["pause", 2])
+
     def test_order_unpin_cap_guard_and_mode(self):
         """Bug caught: an order (each pin once, card ids kept as text), its --was check, an unpin, a cap (the lanes
         past it dropped; keep refused when one has kinds), a guard or a mode change differs from control()'s."""
@@ -344,9 +393,8 @@ class Calls(Base):
 
 
 # The engine's own control(), sourced with the engine's facts (lib/control.sh, lib/paths.sh's CAP0 and records.sh's
-# PYMOD read from their files), its GitHub reads and side effects stubbed: each line of the actions file is run, and
-# prints the line, its exit, then its stdout, control.json and the log of dropped holds, each as a JSON text.
-HARNESS = r'''
+# PYMOD read from their files), its GitHub reads and side effects stubbed. ENGINE's args: <conveyor> <state folder>.
+ENGINE = r'''
 R=$1 S=$2
 HERE=$R CODE=$R STATE=$S/cards.jsonl CONTROL=$S/control.json HOLDLOG=$S/holds-dropped.jsonl
 eval "$(sed -n "/^PYMOD='/,/^import runpy/p" "$R/lib/records.sh")"
@@ -355,6 +403,10 @@ eval "$(grep '^CAP0=' "$R/lib/paths.sh")"
 names() { :; }; openissues() { echo '[]'; }; endedrecs() { :; }; turncards() { :; }; packget() { printf -v "$2" %s 'area:'; }
 movedlocked() { :; }; blockclear() { :; }; signinback() { :; }; splitunnote() { :; }; askother() { :; }; askunnote() { :; }; wakeloop() { echo "$a" >> "$S/woke"; }
 nowrefuse() { echo '[6,7]'; }; relsums() { echo '{"5":"'"$(printf 'a%.0s' {1..64})"'"}'; }; stdb() { [ "$1" = sync ]; }
+'''
+# Each line of the actions file is run, and prints the line, its exit, then its stdout, control.json and the log of
+# dropped holds, each as a JSON text.
+HARNESS = ENGINE + r'''
 while IFS= read -r l; do
   # A line's leading NAME=value words are its environment; the rest, shell-quoted, control()'s arguments.
   ( export CONVEYOR_NOW=1767225600; eval "set -- $l"; while [[ ${1:-} =~ ^[A-Z_]+= ]]; do export "$1"; shift; done
@@ -362,6 +414,14 @@ while IFS= read -r l; do
   h=null; [ ! -e "$S/holds-dropped.jsonl" ] || h=$(jq -Rsc . < "$S/holds-dropped.jsonl")
   printf '%s\t%s\t%s\t%s\t%s\n' "$l" "$rc" "$(jq -Rsc . < "$S/out")" "$(jq -Rsc . < "$S/control.json")" "$h"
 done < "$S/actions"
+'''
+# `control pause` as commands/control.sh runs it (ctllocked control pause), which says on the fd <arg 3> whether it
+# took the control record's lock at once (got) or must wait for it (wait), before it waits: the test's event barrier.
+PAUSE = ENGINE + r'''
+B=$3
+flock() { if command flock -n "$@"; then echo got >&"$B"; else echo wait >&"$B"; command flock "$@"; fi; }
+export CONVEYOR_NOW=1767225600
+ctllocked control pause
 '''
 
 
@@ -377,10 +437,7 @@ class Parity(Base):
         dropped holds)]. One bash for all the lines: control() is lib/control.sh's own, which only a bash runs."""
         with open(os.path.join(self.dir, "actions"), "w", encoding="utf-8") as f:
             f.write("\n".join(x for x, _ in actions) + "\n")
-        env = dict(os.environ, PATH=os.environ.get("PATH", ""), HOME=self.dir)
-        for k in ("CONVEYOR_RELEASEBY", "CONVEYOR_UNLABELED", "CTLSYNC", "CONVEYOR_SETUP_KEYS", "CONVEYOR_STDB_SOCK", "CONVEYOR_PY_VERIFY"):
-            env.pop(k, None)
-        p = subprocess.run(["bash", "-c", HARNESS, "harness", CONVEYOR, self.dir], env=env, capture_output=True, text=True, check=False)
+        p = subprocess.run(["bash", "-c", HARNESS, "harness", CONVEYOR, self.dir], env=self.bashenv(), capture_output=True, text=True, check=False)
         self.assertEqual(p.returncode, 0, p.stderr)
         got = []
         for x in p.stdout.splitlines():
