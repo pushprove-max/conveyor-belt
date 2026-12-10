@@ -305,7 +305,8 @@ The loop:
 - At each turn, the loop starts a card in each free slot, up to the number of cards at once (`conveyor.sh control
   cap`). It stops at the first pick that starts no card, and tries again at the next turn. A hold, a release, an
   order, the end of a card or a new card that is not held wakes it. The turn then starts the cards it had already
-  chosen, in free slots, and stops. After an order, it starts none of them, but it can still start a card in the new order. Cards that `control now` added start first. The next turn then starts at once.
+  chosen, in free slots, and stops. After an order, it starts none of them, but it can still start a card in the new order. Cards that `control now` added start first. When `control now` names an
+  issue that the turn did not read, the turn stops at the wake. The next turn then starts at once, and reads that issue.
   With no wake, a turn fills every free slot.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
   `machine resume` pause and resume every project. `machine daylimit <1-100000 | off>` sets the all-projects daily
@@ -1184,9 +1185,10 @@ GitHub and releases:
   card's text names each warning's id, file:line, kind and summary. It has the type label, the last priority and the
   area label of the file that most of the warnings name. The card is queued. It is held when a warning names a file
   in `pipelineFiles`. With `rules.releaseissues` off it is a card with no GitHub issue. The command keeps
-  `{id, file, text, nth, card, time}` for each warning in `release/scan-filed.json` in the cards folder. The key is a
-  dismissal's, with the line read at the tag for a pattern whose `side` is `del`, and `nth`: which of the warnings
-  with the same id, file and text it is, in line order. While that card has not landed or closed, and was not shut
+  `{id, file, text, line, at, card, time}` for each warning in `release/scan-filed.json` in the cards folder. The key
+  is a dismissal's, with the line read at the tag for a pattern whose `side` is `del`, and the line number in commit
+  `at`. A scan of that commit holds only the warning at that line. A scan of another commit, or an entry with no
+  `at`, holds each warning of that id, file and text, as it cannot tell which line was filed. While that card has not landed or closed, and was not shut
   or closed before its first pick, the scan gives the warning with `filed: <card>`, and the command does not file it
   in a second card. Past 500 entries, the command drops those of cards that have ended. It exits 2 and files nothing when the last scan holds no such warning,
   or when each warning is in such a card already. `release-prep` and `release` do not wait for the card.

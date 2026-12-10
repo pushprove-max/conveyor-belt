@@ -25,9 +25,10 @@ RSWARN='^([^:]+):(.+):([1-9][0-9]*)$' # <pattern id>:<file>:<line>, the file up 
 # to every card" line, when a warning names one of the pack's pipelineFiles (onpipeline(), lib/followups.sh). With the
 # control record's rules.releaseissues false it is a card with no GitHub issue (tcadd(), lib/testaction.sh); else an
 # issue, held or released once the store's lock is let go (healsholdnow(), lib/heals.sh). A warning whose key
-# (relscankeys(): its line read where the diff has it, at the tag for a "del" pattern) an entry of the store has, with
-# a card that has not ended (relscanfiled()), goes in no second card. The store gets an entry for each warning filed,
-# and, past RELSCANKEEP entries, loses those of cards that have ended; the run's record gets its filed mark. Refused,
+# (relscankeys(): its line read where the diff has it, at the tag for a "del" pattern) an entry of the store holds,
+# with a card that has not ended (relscanfiled(), relscanheld()), goes in no second card. The store gets an entry for
+# each warning filed (in place of an older one of its key at that line of that commit), and, past RELSCANKEEP entries,
+# loses those of cards that have ended; the run's record gets its filed mark. Refused,
 # with nothing filed: a warning the last scan does not hold (exit 2), every warning named already in such a card
 # (exit 2), a store that does not read or a line that does not read (exit 1).
 rsfile() { # <pattern id>:<file>:<line>...
@@ -82,9 +83,10 @@ rsfile() { # <pattern id>:<file>:<line>...
       [ -n "$num" ] || { ghunfiled "the diff scan's fix card" "$rc" "$out"; exit 1; }
       if [ -n "$held" ]; then hold+=("$num"); else queue+=("$num"); fi
     fi
-    new=$(jq -c --argjson es "$es" --argjson ks "$ks" --arg c "$num" --arg at "$(clock)" '($c | tonumber? // $c) as $c
-      | [$ks[] | . as $k | select(any($es[]; .i == $k.i)) | {id, file, text, nth, card: $c, time: $at}] as $add
-      | map(. as $e | select(any($add[]; .id == $e.id and .file == $e.file and .text == $e.text and .nth == $e.nth) | not)) + $add' <<<"$s") || new=''
+    # An older entry of a filed warning's key, line and commit (of a card that has ended, or none) gives way to its new one.
+    new=$(jq -c --argjson es "$es" --argjson ks "$ks" --arg c "$num" --arg now "$(clock)" '($c | tonumber? // $c) as $c
+      | [$ks[] | . as $k | select(any($es[]; .i == $k.i)) | {id, file, text, line, at, card: $c, time: $now}] as $add
+      | map(. as $e | select(any($add[]; [.id, .file, .text, .line, .at] == [$e.id, $e.file, $e.text, $e.line, $e.at]) | not)) + $add' <<<"$s") || new=''
     # Past RELSCANKEEP entries, those of cards that have ended go: an entry of a card that has not ended stays, so that
     # its warnings go in no second card.
     if [ -n "$new" ] && [ "$(jq length <<<"$new")" -gt "$RELSCANKEEP" ]; then
@@ -133,7 +135,7 @@ esac && [ -n "$3" ] && [ -n "$4" ] && [[ $5 =~ ^[1-9][0-9]*$ ]] || { echo "$RSUS
 # <dismiss | keep> <pattern id> <file> <line> <reason, or empty> <the scan's commit, or empty> <"=" and the scan's tag,
 # or empty>: run under the records' lock, so two writes never race.
 rswrite() {
-  local sha base t s new ls run=$CARDS/release/run.json
+  local sha base t s new ls side run=$CARDS/release/run.json
   sha=$(jq -er '.patternWarnings | select(type == "object") | .sha | strings' "$run" 2>/dev/null) \
     || { echo "conveyor: release-scan: there is no diff scan in $run, so no warning $2 at $3:$4 to $1; nothing changed" >&2; return 2; }
   base=$(jq -r '.patternWarnings.baseTag // ""' "$run")
@@ -141,11 +143,13 @@ rswrite() {
   # its commit and its tag (a "del" pattern's line is read at the tag, so a newer tag of the same commit changes it).
   { [ -z "$6" ] || [[ $sha == "$6"* ]]; } && { [ -z "$7" ] || [ "=$base" = "$7" ]; } \
     || { echo "conveyor: release-scan: the last diff scan is ${base:-no tag}..${sha:0:12}, not ${7:+${7#=}..}${6:0:12}: reload the Diff Scan and try again; nothing changed" >&2; return 2; }
-  if ! jq -e --arg i "$2" --arg f "$3" --argjson l "$4" '.patternWarnings | [.items[]?, .more[]?, .dismissedItems[]?]
-      | any(.[]; .id == $i and .file == $f and .line == $l)' "$run" > /dev/null 2>&1; then
+  # side: the warning's, as the scan read its pattern (relscanwline()); in a scan kept from before side was recorded,
+  # its pattern's in the patterns file as it is now (relscansides()).
+  if ! side=$(jq -er --arg i "$2" --arg f "$3" --argjson l "$4" --argjson sides "$(relscansides || echo '{}')" '.patternWarnings | first(.items[]?, .more[]?, .dismissedItems[]?
+      | select(.id == $i and .file == $f and .line == $l)) | (.side | strings) // $sides[.id | tostring] // "add"' "$run" 2>/dev/null); then
     echo "conveyor: release-scan: the last diff scan (${sha:0:12}) holds no warning $2 at $3:$4; nothing changed" >&2; return 2
   fi
-  t=$(relscanwline "$sha" "$base" "$2" "$3" "$4") || { echo "conveyor: release-scan: line $4 of $3 where the diff of ${base:-no tag}..${sha:0:12} has it cannot be read; nothing changed" >&2; return 1; }
+  t=$(relscanwline "$sha" "$base" "$side" "$3" "$4") || { echo "conveyor: release-scan: line $4 of $3 where the diff of ${base:-no tag}..${sha:0:12} has it cannot be read; nothing changed" >&2; return 1; }
   s=$(relscanstore) || { echo "conveyor: release-scan: $s; nothing changed" >&2; return 1; }
   if [ "$1" = keep ]; then
     jq -e --arg i "$2" --arg f "$3" --arg t "$t" 'any(.[]; .id == $i and .file == $f and .text == $t)' <<<"$s" > /dev/null \

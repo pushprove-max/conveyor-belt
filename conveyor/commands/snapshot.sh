@@ -53,9 +53,9 @@ esac
 # Whether an input of the kept snapshot changed after its build began (KEPT's time is when that build began). The map's
 # folder (M) counts by its own time as well as by its map files': a run's progress file that is removed (mapend(), as
 # `testmap stop` ends a build) is newer than nothing, but its removal dates the folder. The host file (testTmpfs, read
-# by spnow(), lib/suiteplan.sh), the suite's timings (SUITERUNS, lib/testlist.sh) and the test actions' records and
-# output (TESTACTS, lib/testaction.sh: a suite plan's progress) are named here as those files name them: their libs
-# are not loaded yet. Of the test actions' folder, its files count but not the folder's own time or neverloads, which
+# by spnow(), lib/suiteplan.sh) and the suite's timings (SUITERUNS, lib/testlist.sh) are named here as those files
+# name them: their libs are not loaded yet. The test actions' records and output (TESTACTS, lib/paths.sh: a suite
+# plan's progress) count too. Of the test actions' folder, its files count but not the folder's own time or neverloads, which
 # the build itself writes (testfiles.sh), so a build would make the next one due. GitHub's limit (GHLIMIT, health's
 # reason while it lasts) and the benchmark runs file (bench/swe/runs.jsonl, the bench part's runsKey: `bench swe runs
 # archive` changes it alone) count too, and the benchmark folder (sw) by its own time as M does: `bench swe runs delete`
@@ -65,7 +65,7 @@ esac
 # too: each is edited in place, which dates no folder. KEPTMAP is read with a builtin: no program more on a read.
 KEPTMAP=$KEPT.map
 snapinputs() {
-  local M=$MAIN/.conveyor ta=${STATE%/*}/testactions sw=$ST/bench/swe mp='' own=()
+  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' own=()
   local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUES" "$ISSUESREAD" "$CARDS" "$CARDS/mainrun" "$M"
     "$HOST" "${STATE%/*}/suiteruns.jsonl" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
   { read -r mp < "$KEPTMAP"; } 2>/dev/null && [ -n "$mp" ] && f+=("$mp") && own=(-o -path "$mp")

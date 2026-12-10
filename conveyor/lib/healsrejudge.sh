@@ -299,12 +299,13 @@ those cards'"'"' changes fixed it (a change made outside them did).' \
 # (`heals drop`, with dropped.why dropped and no reason), become fixed by that check, as healscheckrun()
 # (lib/healscheck.sh) records one. For each line {id, file, why} of HEALSCHECK1203 (lib/paths.sh), the dropped record
 # (HEALSDROPPED) with that id and dropped.why dropped gets dropped.why fixed and check {run: check-20261203, time: its
-# dropped time, why: the line's why}; no other record changes. Under the list's lock, then the mark HEALSCHECK1203DONE.
+# dropped time, why: the line's why}; no other record changes. Under the list's lock, then the mark HEALSCHECK1203DONE;
+# while another process holds that lock, nothing changes and no mark is written, so a later job does it.
 # No file: nothing changes and no mark is written. A line that is not such an object (a blank one too) changes nothing,
 # writes no mark and fails, naming the line.
 healscheck1203() {
   [ ! -e "$HEALSCHECK1203DONE" ] && [ -e "$HEALSCHECK1203" ] || return 0
-  ( flock 9 || exit 1
+  ( flock -n 9 || exit 0 # a writer holds the list (`heals batch` across its GitHub calls): the next upkeep job tries again, as healsexpire() does
     [ ! -e "$HEALSCHECK1203DONE" ] || exit 0
     m=$(jq -nRc '[inputs] | to_entries | map((.key + 1) as $n | (.value | try fromjson catch null) as $e
       | if ($e | type) == "object" and ($e | keys - ["id", "file", "why"] | length) == 0 and ($e.id | type) == "string"

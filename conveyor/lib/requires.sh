@@ -25,8 +25,8 @@ req_names() {
 # What a requirement is, as its lines name it.
 req_desc() {
   case $1 in
-    bash) echo "bash 5.1 or newer" ;; jq) echo "jq 1.8 or newer" ;; python3) echo "Python 3 with venv" ;;
-    gh) echo "gh, the GitHub CLI" ;; claude) echo "the Claude Code CLI (claude) 2.1.337 or newer" ;;
+    bash) echo "bash $(req_min bash) or newer" ;; jq) echo "jq $(req_min jq) or newer" ;; python3) echo "Python 3 with venv" ;;
+    gh) echo "gh, the GitHub CLI" ;; claude) echo "the Claude Code CLI (claude) $(req_min claude) or newer" ;;
     codex) echo "the Codex CLI (codex)" ;; openssl) echo "openssl, with -addext" ;;
     coreutils|findutils|gnu-sed|grep) echo "Homebrew's $1" ;; *) echo "$1" ;;
   esac

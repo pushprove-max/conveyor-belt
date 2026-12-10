@@ -599,6 +599,10 @@ turnside() {
 # checkout has run RESTARTGAP seconds (turnopen()): the run ends, or the loop restarts (run()), once the machine hold's
 # look under way (prober) has ended.
 pinends() { [ -n "$old" ] && [ "$running" = 0 ] && [ -z "${!mine[*]}" ] && [ -z "$pusher" ] && { [ -z "$FOLLOW" ] || [ "$SECONDS" -ge "$RESTARTGAP" ]; }; }
+# pinends() with no machine hold's look (prober) and no Self-heals upkeep job (keeper) left to wait for, as runends()
+# waits for them: run() then picks nothing this turn (it ends, restarts or waits for the pinned install), and the stale
+# notice (turncount()) says so.
+pinskips() { pinends && { [ -z "${prober:-}" ] || ! p_jobruns "$prober"; } && ! upkeeps; }
 # The turn's count of the cards, in run()'s own variables (running, idles, building, inuse; others: the cards of
 # `land-branch` in building, cardsother()), the machine hold's look, the
 # loop's notice that its code is stale (old), and what it says of itself (SAYS, loop.json).
@@ -644,10 +648,10 @@ turncount() {
   fi
   # Looked at again at each turn: a commit taken or landed later that brings the engine back to the code the loop runs
   # (the first take after a pin, when the pin's own code was not stale until then, or one that takes a change back)
-  # makes it not stale, and the loop picks again (stale() moves RAN to it and says so). A release run under way holds the restart till it ends (relwait(), lib/pick.sh). old: "due" while due is set (the loop may pick on its stale code: turnopen()), so the loop still picks, else "held"; said again as it changes. A loop from its checkout is never held: a checkout that moved on after turnopen() read it sets due here, so this turn's picks go on (fresh()), each card on the checkout's new code (cardon()); its restart still waits for new (the push and RESTARTGAP, turnopen()).
+  # makes it not stale, and the loop picks again (stale() moves RAN to it and says so). A release run under way holds the restart till it ends (relwait(), lib/pick.sh). old: "due" while due is set (the loop may pick on its stale code: turnopen()), so the loop still picks, else "held"; said again as it changes. A loop from its checkout is never held: a checkout that moved on after turnopen() read it sets due here, so this turn's picks go on (fresh()), each card on the checkout's new code (cardon()), but when run() skips this turn's pick (pinskips(): idle, with RESTARTGAP passed), and the notice says nothing new is picked; its restart still waits for new (the push and RESTARTGAP, turnopen()).
   if ! stale || relwait; then old=''
   elif { [ -n "$due" ] || [ -z "$FOLLOW" ] || due=$HERE/conveyor.sh; } && t=$([ -n "$due" ] && echo due || echo held) && [ "$old" != "$t" ]; then
-    old=$t; enginepin p f 2>/dev/null || f=''; t=$([ -n "$due" ] && [ -z "$new" ] && echo "cards are still picked until the restart" || echo "nothing new is picked") # new: restarts before this turn's pick
+    old=$t; enginepin p f 2>/dev/null || f=''; t=$([ -n "$due" ] && [ -z "$new" ] && ! pinskips && echo "cards are still picked until the restart" || echo "nothing new is picked") # new: restarts before this turn's pick; pinskips: run() skips this turn's pick
     if [ -n "$FOLLOW" ]; then echo "conveyor: the checkout has moved on from this loop's $RAN; $t, and the loop restarts on the checkout's new code once its push is done$([ "$SECONDS" -ge "$RESTARTGAP" ] || echo " and it has run $RESTARTGAP seconds")"
     elif [ -n "$f" ]; then echo "conveyor: $([ -n "$p" ] && echo "the project's engine is now Conveyor commit $p, not this loop's $OWN" || echo "the project follows the plugin's $f and has taken no commit of it on this machine yet"); $t, and the loop $([ -n "$serve" ] && echo "restarts on the project's engine once its push is done" || echo "ends once its cards and push are done")"
     else echo "conveyor: the pack pins another Conveyor commit than this loop's $OWN; $t, and the loop $([ -n "$serve" ] && echo "restarts on the pinned commit once its push is done" || echo "ends once its cards and push are done")"; fi
@@ -744,7 +748,7 @@ turnask() {
   # seconds have gone since the last start (ktried); the turn never waits for it. A `run` (not a serve) that may end at
   # this turn (runends()) with no job running sweeps the docs in the turn (healssweep(), which checks then whatever
   # the minute), so it does not end with a docs sweep ready that a card's drift made after the last job started.
-  turnmark healsparked; fudepthcap; if [[ $(declare -p took 2>/dev/null) == 'declare -A took='* ]]; then healsparked "${#took[@]}"; else healsparked 0; fi # took counts only as run()'s assigned associative array, as a caller's scalar or valueless took fails "${#took[@]}" under set -u and ends the turn; first when no adopted or land-branch card still runs older code, then at each turn, the parked findings of the self-heals list become harm (healsparked())
+  turnmark healsparked; fudepthcap; healsparked "${#took[@]}" # took: run()'s cards it took over; first when no adopted or land-branch card still runs older code, then at each turn, the parked findings of the self-heals list become harm (healsparked())
   if ! upkeeps; then
     turnkept
     if [ -z "${new:-}" ] && [ $((SECONDS - ${ktried:--1000000})) -ge "$UPKEEPGAP" ]; then ktried=$SECONDS; ( turnupkeep ) 8>&- < /dev/null & keeper=$!; fi
@@ -885,7 +889,7 @@ run() { # [max-cards] [serve]
     turnmark side; turnside
     turnmark count; turncount
     turnmark restart; [ -z "$old" ] || [ -z "$new" ] || turnrestart
-    if pinends && { [ -z "$prober" ] || ! p_jobruns "$prober"; } && ! upkeeps; then # a machine hold's look that runs (prober) and the Self-heals upkeep job (keeper) are waited for, as runends() waits for them; a loop from its checkout short of RESTARTGAP seconds (turnopen()) picks and waits as any turn does: a turn at once (the continue below) would only find its restart not due again, with no wait between
+    if pinskips; then # a machine hold's look that runs (prober) and the Self-heals upkeep job (keeper) are waited for, as runends() waits for them; a loop from its checkout short of RESTARTGAP seconds (turnopen()) picks and waits as any turn does: a turn at once (the continue below) would only find its restart not due again, with no wait between
       # A `run` ends here; a card that landed after this turn's push check is owed a push first, as below.
       [ -n "$serve" ] || { pushdecided || continue; break; }
       # A pin, or a checkout's HEAD, first seen to move after this turn began (new is read at its start) is restarted

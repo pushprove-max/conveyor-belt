@@ -186,6 +186,51 @@ t_relscanfilesame() {
   [ $rc = 2 ] && jq -e '.cards | length == 2' "$tc" > /dev/null || fail "line 2 was filed again ($rc): $out"
 }
 
+# Self-heals entry he38dd94ef8ac. Bug caught: the store keyed a filed warning by its rank among the lines of its text
+# alone, so fixing line 2 made filed line 3 rank 0, the next scan dropped its filed mark, and file filed it again.
+t_relscanfilefixed() {
+  local w out rc c tc; rssetup; tc=$ST/testactions/cards.json
+  rsedit "$(printf 'echo one\n%s 1\n%s 1\n' "$RSW" "$RSW")"
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1) || fail "release-scan file of line 3 failed: $out"
+  c=$(jq -r '.cards[0].id' "$tc")
+  rsedit "$(printf 'echo one\necho fixed\n%s 1\n' "$RSW")"
+  w=$(rsscan); jq -e --arg c "$c" '[.items[] | [.line, .filed]] == [[3, $c]]' <<<"$w" > /dev/null || fail "line 3 lost its filed mark once line 2 was fixed: $w"
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e '.cards | length == 1' "$tc" > /dev/null || fail "line 3 was filed again once line 2 was fixed ($rc): $out $(cat "$tc")"
+}
+
+# Self-heals entry h2943291f26c7. Bug caught: file read a warning's side from the patterns file as it is now, so once
+# the "del" pattern was taken out after the scan, it read the deleted file's line at the commit scanned and exited 1.
+t_relscanfiledelgone() {
+  local out tc; rssetup 'keep me'; tc=$ST/testactions/cards.json
+  git -C "$R" rm -q old.txt && git -C "$R" commit -qm 'old.txt gone' || fail "the fixture could not be made"
+  mkdir -p "$ST/testactions" && echo '[{"id": "gone-keep", "regex": "keep me", "side": "del", "reason": "a kept line taken out"}]' > "$ST/testactions/patterns.json" \
+    || fail "the patterns file could not be made"
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  echo '[]' > "$ST/testactions/patterns.json" || fail "the pattern could not be taken out"
+  out=$(loop release-scan file gone-keep:old.txt:1 2>&1) || fail "a deleted line's warning could not be filed once its pattern was taken out: $out"
+  jq -e '.cards | length == 1 and (.[0].body | contains("gone-keep at old.txt:1"))' "$tc" > /dev/null || fail "the deleted line's card does not name it: $(cat "$tc")"
+}
+
+# Bug caught (review of the side fix): a scan saved before its warnings kept side gave a "del" pattern's warning side
+# "add", so file and dismiss read the deleted file's line at the commit scanned and exited 1; such a warning takes its
+# pattern's side in the patterns file as it is now.
+t_relscanfiledelold() {
+  local out tc; rssetup 'keep me'; tc=$ST/testactions/cards.json
+  git -C "$R" rm -q old.txt && git -C "$R" commit -qm 'old.txt gone' || fail "the fixture could not be made"
+  mkdir -p "$ST/testactions" && echo '[{"id": "gone-keep", "regex": "keep me", "side": "del", "reason": "a kept line taken out"}]' > "$ST/testactions/patterns.json" \
+    || fail "the patterns file could not be made"
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  jq -c '.patternWarnings.items |= map(del(.side))' "$RUN" > "$RUN.new" && mv "$RUN.new" "$RUN" || fail "the scan saved before side could not be made"
+  out=$(loop release-scan file gone-keep:old.txt:1 2>&1) || fail "a deleted line's warning of a scan saved before side could not be filed: $out"
+  jq -e '.cards | length == 1 and (.[0].body | contains("gone-keep at old.txt:1"))' "$tc" > /dev/null || fail "the deleted line's card does not name it: $(cat "$tc")"
+  out=$(loop release-scan dismiss gone-keep old.txt 1 --why 'on purpose' 2>&1) || fail "a deleted line's warning of a scan saved before side could not be dismissed: $out"
+}
+
 # Bug caught: a warning whose card was shut, or whose issue was closed, before its first pick, kept as filed for good.
 t_relscanfileshut() {
   local w out c tc; rssetup; tc=$ST/testactions/cards.json
