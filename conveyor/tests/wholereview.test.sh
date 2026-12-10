@@ -110,6 +110,27 @@ t_wholereviewfar() {
     || fail "a parent with a part in another repository got no review, or its brief does not hold that part's body (brief: $(cat "$STUB/wr.brief" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
 }
 
+# Review E10 of 3214. Bug it catches: wrparts() gave jq every far part's body in one argument; three far bodies of
+# 45,000 bytes pass Linux's 128 KiB limit for one argument, jq did not start, and the parent stayed open on every turn.
+# `enable -n jq` turns off the test runs' jq builtin (tools/sh-accel/), which has no argument limit, so the engine runs
+# /usr/bin/jq as in use.
+t_wholereviewfarlong() {
+  setup '[]'; wrparts
+  # Each body is 45,000 bytes: a `## What to build` line that the brief's cut keeps, then filler under `## Notes` that
+  # it drops. The brief must hold each kept line, so empty bodies fail the case.
+  local n; for n in 1 2 3; do
+    { printf '## What to build\nFAR-LONG of o/r#%s\n## Notes\n' "$n"; head -c 45000 /dev/zero | tr '\0' 'f'; } | head -c 45000 > "$STUB/repo.o_r.$n.body"
+  done
+  fx_in "enable -n jq 2> /dev/null; [ \"\$(type -t jq)\" = file ] || echo 'jq is no file'
+    $(wrstub '"VERDICT: GO"')
+    umbrellas '[{\"number\":7,\"title\":\"t\",\"body\":\"PARENT-BODY of 7\",\"labels\":[],\"parts\":[{\"number\":8,\"open\":false,\"ref\":\"#8\"},{\"number\":null,\"open\":false,\"ref\":\"o/r#1\"},{\"number\":null,\"open\":false,\"ref\":\"o/r#2\"},{\"number\":null,\"open\":false,\"ref\":\"o/r#3\"}]}]'"
+  ! grep -q 'jq is no file' "$T/$CASE/run.out" || fail "jq stayed a builtin, so the case proves nothing"
+  [ "$(wc -l < "$STUB/wr.calls" 2>/dev/null)" = 1 ] && grep -qx 7 "$STUB/closed" 2>/dev/null \
+    && [ "$(grep -cxE '# Part o/r#[123]' "$STUB/wr.brief")" = 3 ] \
+    && [ "$(grep -cxE 'FAR-LONG of o/r#[123]' "$STUB/wr.brief")" = 3 ] \
+    || fail "a parent with three 45,000-byte parts in another repository got no review holding each part's text: $(cut -c1-300 "$T/$CASE/run.out")"
+}
+
 # Issue 3214. Bug it catches: a parent whose parts were each closed by hand, none landed, got a paid review of no change.
 t_wholereviewbyhand() {
   setup '[]'

@@ -67,15 +67,16 @@ wrparts() { # <parent json> <records> <stored mockup, or "">
     # stdout alone is the answer: gh may write a notice to stderr even when it answers (farstates(), lib/issues.sh).
     x=$(timeout 60 gh issue view "${r##*#}" --repo "${r%#*}" --json body 2>"$e" < /dev/null | jq -er '.body | strings') \
       || { x=$(tr '\n' ' ' < "$e"); x="$WRFAR ${x:0:300}"; }
-    far=$(jq -c --arg r "$r" --arg b "$x" '.[$r] = $b' <<<"$far") || { rm -f "$e"; return 1; }
+    # The bodies reach jq by file, as wrbrief()'s do: Linux refuses one argument over 128 KiB.
+    far=$(jq -c --arg r "$r" --rawfile b <(printf '%s' "$x") '.[$r] = $b' <<<"$far") || { rm -f "$e"; return 1; }
   done < <(jq -r '.parts[] | select(.number | type != "number") | .ref | strings | select(test("^[^/# ]+/[^/# ]+#[0-9]+$"))' <<<"$1")
   rm -f "$e"
-  ps=$(jq -cRn --slurpfile b <(printf '%s' "$b") --argjson parts "$(jq -c '[.parts[] | {number, ref}]' <<<"$1")" --argjson far "$far" --arg nofar "$WRFAR" '
+  ps=$(jq -cRn --slurpfile b <(printf '%s' "$b") --argjson parts "$(jq -c '[.parts[] | {number, ref}]' <<<"$1")" --slurpfile far <(printf '%s' "$far") --arg nofar "$WRFAR" '
     ([inputs | fromjson? | objects] | to_entries | map(select((.value.step | IN("landed", "closed")) and (.value.issue | IN($parts[].number | numbers))))
       | group_by(.value.issue) | map({key: (.[0].value.issue | tostring), value: (map([(.value.time | strings) // "", .key]) | min)}) | from_entries) as $at
     | [$parts[] | (.number | numbers | tostring) as $k | {ref: (.ref // "#\(.number)"), number, at: $at[$k], body: ($b[0][$k].body | strings)}]
       + [$parts[] | select(.number | type != "number") | {ref: ((.ref | strings) // "in another repository"), number: null, at: null,
-          body: ($far[.ref | strings] // "\($nofar) its reference is not owner/repo#N")}]
+          body: ($far[0][.ref | strings] //"\($nofar) its reference is not owner/repo#N")}]
     | sort_by([(.at == null), .at]) | map(del(.at) + {mockup: ""})' < <(printf '%s\n' "$2")) \
     && [ "$(jq 'length' <<<"$ps")" = "$(jq '.parts | length' <<<"$1")" ] || return 1
   # Each part's `Mockup lines:` line, read outside fenced blocks as planissues reads it (unfenced(), lib/issueform.sh).
