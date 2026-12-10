@@ -246,8 +246,8 @@ relrevs() { # <open issues json> <the control record> [read | put]
 # After the same-file check's call (overlap(), lib/pick.sh): an issue the owner released again while it ran (its entry,
 # not held, has a sum or a time (at: a release of the old text) the record overlap() was given did not have) has in OVL
 # its old text, which the pick holds (edited()), or a text the check did not judge. It gets the text kept at that
-# release (RELBODIES); unless the check judged that text, the turn starts no
-# card (OVLN 0) and waits (run()'s waits: else a `run` ends here, runends()), and the next one judges it (OVL_SEEN),
+# release (RELBODIES); unless the check judged that text, or a run's --only (ONLY) leaves the issue out, the turn's pick
+# from the queue starts no card (OVLN 0; the urgent pick, turnpick(), still can) and waits (run()'s waits: else a `run` ends here, runends()), and the next one judges it (OVL_SEEN),
 # unless this check's answer made it wait (overlap(): OVL_SEEN[<issue>]).
 # shellcheck disable=SC2034 # waits is run()'s (lib/run.sh)
 ovlrel() { # <the control record overlap() was given> <the cards on the belt json> <the issues judged json>
@@ -266,8 +266,11 @@ ovlrel() { # <the control record overlap() was given> <the cards on the belt jso
     if [ "$(jq -j --argjson n "$n" '.[] | select(.number == $n) | .body // ""' <<<"$OVL" | p_sha256)" = "$s" ]; then
       ! jq -e --argjson n "$n" 'index($n) != null' <<<"${3:-[]}" >/dev/null 2>&1 || continue
     else OVL=$(jq -c --argjson n "$n" --rawfile b "$f" 'map(if .number == $n then .body = $b else . end)' <<<"$OVL") || return 0; fi
-    OVLN=0 waits=1; unset 'OVL_SEEN[$n $2]'
-    echo "conveyor: you released a new text of #$n while the same-file check ran; no card starts in this turn, and the next turn picks from that text" >&2
+    unset 'OVL_SEEN[$n $2]'
+    # An issue outside a run's --only (ONLY) gets its text for rehold() alone: the run cannot pick it, so its picks go on.
+    [ -z "${ONLY:-}" ] || jq -e --argjson n "$n" 'index($n) != null' <<<"$ONLY" >/dev/null 2>&1 || continue
+    OVLN=0 waits=1
+    echo "conveyor: you released a new text of #$n while the same-file check ran; the queue starts no card in this turn (a card that a card on the belt waits on still can), and the next turn picks from that text" >&2
   done <<<"$x"
 }
 # The notes card a pause lets through: the card release-prep started that the project's release record waits on (state

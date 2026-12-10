@@ -381,7 +381,9 @@ card waits only on a card on the belt, by a `Depends on:` line in its entry. Whe
 turn starts only the cards the check read, and the next turn checks the others first. The next turn removes that line
 when the card or issue it names ends blocked, closed or shut, also after a `retry` of that card. A split part never
 waits on its own parent issue: the check adds no such line, and the next turn that runs the check removes one that an
-entry has, while the parent is still open.
+entry has, while the parent is still open. The check reads two queued issues together before they start side by
+side. If you hold an issue that the check read, and the pick would start an issue that the check did not read, that
+turn starts no card. The next turn checks the queue again.
 
 A finished card stays in the live card records (`cards.jsonl` in the state folder) for 2 days after its last line.
 A finished card is one that was closed or shut, or one that landed and was pushed. If the card has a GitHub issue, the

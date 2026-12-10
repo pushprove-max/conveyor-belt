@@ -1998,8 +1998,9 @@ Before each pick, Conveyor compares the text of each such issue with the kept su
 your release and before the issue was picked, Conveyor holds the issue again, with the reason "Changed by @<login>
 after your yes: read it again to build it". `<login>` is the person who last edited the text. `released[<issue>]` then
 also has `changed: <login>`. Read the new text, then release the issue again: the new release keeps the sum of the
-new text. If you release it while the same-file check runs, Conveyor does not hold it again: it starts no card in
-that turn. When the issue is ready to start on a later turn, the same-file check judges the new text first, unless
+new text. If you release it while the same-file check runs, Conveyor does not hold it again: it starts no card from
+the queue in that turn. A card that a card on the belt waits on can still start. A `run --only` that does not name
+the issue starts its cards as usual. When the issue is ready to start on a later turn, the same-file check judges the new text first, unless
 the check that ran during your release made the issue wait on another issue: the issue then keeps that `Depends on:
 #N` line, and the check does not judge it again. Conveyor does not hold your own issue again after you edit it. A `Depends on: #N` line that the same-file
 check adds is not a change by someone else: if no one else changed the text, Conveyor keeps the text with that line
