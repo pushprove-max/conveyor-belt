@@ -572,7 +572,9 @@ that it releases. Then:
 
 - The notes draft follows the file in place of the first three rules above and the rule on changes that a user does
   not see. Each heading of the draft is a README section name or a heading that your file names, for example
-  `### Behind the scenes`. Its lines still name no file, path, issue or commit.
+  `### Behind the scenes`. Where your file gives a word in capitals, or a word in `<>` or `{}`, in place of the
+  version, for example `# Release VERSION`, the heading `# Release 1.1.0` also passes. A version or a word in small
+  letters in that place is fixed text, and the heading must match it. Its lines still name no file, path, issue or commit.
 - The check lets a `###` heading pass. It still stops on an issue number, a commit hash, a path or file name, and
   "Closes", also in notes that you write yourself.
 - When the commit does not have the file, or the file has more than 4,000 characters, `release-prep` and `release`

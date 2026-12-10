@@ -102,3 +102,21 @@ t_relstylelimit() {
   [ "$RC" = 1 ] && grep -qF 'which has 4001 characters, over the limit of 4000' "$T/$CASE/run.out" \
     || fail "a style file of 4,001 characters was not refused (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug: the heading check (relheadsrefuse()) let a heading pass only when its exact text was in the style file, so a
+# file that asks for "# Release VERSION" refused release-prep's draft "# Release 1.1.0". Run through release-prep, so
+# the case fails too when relnotes() does not give the check the version. A placeholder is a word in capitals: a heading
+# whose version stands where the file has another version ("1.0.0") or a word in small letters ("notes"), or with
+# words the file lacks, stays refused.
+t_relstyleversion() {
+  local out d RSTEXT='Start with # Release VERSION and replace VERSION with the release number. Old notes had # Compatible with 1.0.0 and # Shipped notes.'
+  relsetup true nonotes; rsstyle ''
+  relmodel $'# Release 1.1.0\n\nCards can be held. [#5]\n\n### Cards\n\n- **Hold**: a card can wait for you. [#5]'
+  out=$(loop release-prep 1.1.0 2>&1) || fail "the style file's # Release VERSION did not let the draft's # Release 1.1.0 pass: $out"
+  d=$(loop state-dir)/release/1.1.0.md
+  grep -qxF '# Release 1.1.0' "$d" || fail "the draft is not the model's: $(cat "$d" 2>&1) $out"
+  printf '# Release 1.1.0 is huge\n\n# Compatible with 1.1.0\n\n# Shipped 1.1.0\n\n- **Hold**: a card can wait. [#5]\n' > "$T/$CASE/bad.md"
+  fx_in '. "$SRC/lib/relstyle.sh"; relheadsrefuse HEAD "$T/$CASE/bad.md" 1.1.0'
+  [ "$RC" = 1 ] && grep -qF 'Release 1.1.0 is huge;Compatible with 1.1.0;Shipped 1.1.0' "$T/$CASE/run.out" \
+    || fail "a heading that is not the file's with a placeholder in place of the version was not refused (exit $RC): $(cat "$T/$CASE/run.out")"
+}

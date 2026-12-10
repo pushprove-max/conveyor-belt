@@ -616,13 +616,25 @@ relsections() { # <commit>
 # 0 when every heading of the draft <file> (a line that starts with "#", whatever its level, but the title "# <version>")
 # names a README section of <commit>, or, with the pack's release.notesStyle (relstyle(), lib/relstyle.sh), is text
 # the style file holds: a heading of the project's own layout, which the model did not make up; else 1, with why on stdout.
+# The style file can name the version with a word of its own ("# Release VERSION" for the draft's "# Release 1.1.0"):
+# a heading that holds <version> passes too when the file holds it with a placeholder in each place of the version:
+# a word in capitals (VERSION, X.Y.Z) or a word in <> or {} (<version>, {version}). A word in small letters or a
+# number (another version) is the file's own text, not a placeholder; every other word of the heading must still be
+# the file's.
 relheadsrefuse() { # <commit> <file> <version>
-  local h s l k=''
+  local h s l k='' v e p='([A-Z][A-Z._-]*|<[A-Za-z._-]+>|\{[A-Za-z._-]+\})'
   h=$(grep -E '^#' "$2" | grep -vxE "#[[:space:]]+${3//./\\.}[[:space:]]*" | sed -E 's/^#+[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/' \
     | grep -vxFf <(relsections "$1") || [ $? = 1 ]) || { echo "the draft's headings could not be read"; return 1; }
   s=$(relstyle "$1") || { echo "$s"; return 1; }
   if [ -n "$s" ]; then
-    while IFS= read -r l; do [ -z "$l" ] || grep -qF -- "$l" <<<"$s" || k+=$l$'\n'; done <<<"$h"
+    # The heading and the version with each character special in an extended regular expression escaped, so the
+    # version's place in the heading can be found in its pattern.
+    v=$(sed 's/[].[\*^$+?(){}|]/\\&/g' <<<"$3")
+    while IFS= read -r l; do
+      [ -z "$l" ] || grep -qF -- "$l" <<<"$s" \
+        || { [ -n "$3" ] && [[ $l == *"$3"* ]] && e=$(sed 's/[].[\*^$+?(){}|]/\\&/g' <<<"$l") && grep -qE -- "${e//"$v"/"$p"}" <<<"$s"; } \
+        || k+=$l$'\n'
+    done <<<"$h"
     h=${k%$'\n'}
   fi
   [ -z "$h" ] || { echo "the draft has headings that name no section of the README${s:+ and are not in the file of release.notesStyle}:$(paste -sd ';' - <<<"$h")"; return 1; }
