@@ -385,7 +385,7 @@ t_pickjson() {
   out=$(pickfn pick '' '' "$(cat "$STUB/issues.json")") || fail "the pick failed: $(cat "$T/$CASE/err")"
   err=$(cat "$T/$CASE/err")
   [ "${out#* }" = '6 false' ] && [ "$(st 'select(.step == "picked") | .issue')" = 6 ] || fail "the other ready issue was not picked by the same pick: out=$out $(st .)"
-  grep -qF 'conveyor: the pick step could not read the title and created time of #5x as JSON; #5x is skipped, and the next ready issue is picked' <<<"$err" \
+  grep -qF 'conveyor: the pick step read #5x, which is no issue number; #5x is skipped, and the next ready issue is picked' <<<"$err" \
     || fail "the issue skipped is not named with the step in the log: $err"
   # Catches a commit that skips #5x with the line above but still checks it against its plan (planissue()), so #5x
   # counts as one of the 3 plan failures: planfail() names each failure in the log.

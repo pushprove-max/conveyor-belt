@@ -31,7 +31,7 @@
   an issue you released stays released. Release a held issue again to build it.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
-  ready issue of `now` before the queue order, with no lane or same-file check. When all slots are full, its card takes
+  ready issue of `now` after a main-red fix card that a free lane starts, and before the queue order, with no lane or same-file check. When all slots are full, its card takes
   a slot beyond the cap, and the Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
   most 3 of their cards run beyond the cap. An issue leaves `now` when a card of it is picked or when it closes. A
   paused loop or project, and the daily dollar limit, still stop the pick. `control now` refuses the umbrella of a

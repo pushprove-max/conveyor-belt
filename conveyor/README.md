@@ -250,7 +250,7 @@ follow-up of an issue with no split part is picked as before. The Board's queue 
 
 `conveyor.sh control now <issue>` adds the issue to `now` in the record (an empty list in a new record, 3 issues at
 most). It releases the issue as `control release` does and wakes the loop. At the loop's next turn, after a card that
-a card on the belt waits on and a main-red fix card, the pick takes a ready issue of `now`. It goes ahead of the order
+a card on the belt waits on and a main-red fix card that a free lane starts, the pick takes a ready issue of `now`. It goes ahead of the order
 list and the queue, with no lane and no same-file check. When no slot under the cap is free, the card takes a slot
 beyond the cap, and its picked line says `beyond: "control now"`. The loop asks for this pick while fewer than 3 cards
 of `now` run beyond the cap. A main-red fix card beyond the cap does not count. An issue leaves `now` when a card of it is picked, by this pick, another pick or `land-branch`.
@@ -378,8 +378,9 @@ their `Depends on:` lines name. With the lanes on, the lanes' plan and the pick 
 for the cards that the `Depends on:` lines name all at once, and only for cards that it can start: a held card and a
 card on the belt are not read. The same-file check also covers cards with no GitHub issue: it reads the ready cards
 of the card queue that the free slots can start, beside the cards on the belt, with or without a queued issue. Such a
-card waits only on a card on the belt, by a `Depends on:` line in its entry. When the check adds such a line, that
-turn starts only the cards the check read, and the next turn checks the others first. The next turn removes that line
+card waits only on a card on the belt, by a `Depends on:` line in its entry. When the check adds such a line, or a
+`Depends on: #N` line to a queued issue, that turn starts only the cards the check read, and the next turn checks the
+others first. The next turn removes that line
 when the card or issue it names ends blocked, closed or shut, also after a `retry` of that card. A split part never
 waits on its own parent issue: the check adds no such line, and the next turn that runs the check removes one that an
 entry has, while the parent is still open. The check reads two queued issues together before they start side by
