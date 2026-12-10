@@ -411,16 +411,19 @@ t_pickkept() {
 # owner indented it just under a line of text (#5), which GitHub shows as that paragraph's text, and its hold. Then
 # the reader of its own, which knew no list items and no headings, lost the note indented after a blank line inside a
 # list item (#7, the item's text on GitHub) and its hold, and held #8, which pasted the note as code right after a
-# heading.
+# heading. Then the reader read `  2. ~~~` after a nested `  1. Inner` as paragraph text of the item it ended, so it
+# refused the fence and held #9, whose note is in that fence, which GitHub shows as code.
 t_picksplitnote() {
   local n='Follow-up of #2: slice 1 of 2. Conveyor card c1 split #2.' out
   setup "$(jq -cs --arg n "$n" '.[1].body = "Work for this slice:\n    \($n)" | .[2].body = "Pasted:\n\n    \($n)"
-    | .[3].body = "- Work for this slice:\n\n    \($n)" | .[4].body = "## Pasted\n    \($n)"' \
-    <(issue 2 2026-01-01) <(issue 5 2026-01-02) <(issue 6 2026-01-03) <(issue 7 2026-01-04) <(issue 8 2026-01-05))"
+    | .[3].body = "- Work for this slice:\n\n    \($n)" | .[4].body = "## Pasted\n    \($n)"
+    | .[5].body = "- Work\n  1. Inner\n  2. ~~~\n     \($n)\n     ~~~"' \
+    <(issue 2 2026-01-01) <(issue 5 2026-01-02) <(issue 6 2026-01-03) <(issue 7 2026-01-04) <(issue 8 2026-01-05) \
+    <(issue 9 2026-01-06))"
   mkdir -p "$ST" && jq -cn '{card:"c1",issue:2,step:"start",of:"file",time:"2026-11-01T00:00:00Z",result:"ok"}' > "$ST/cards.jsonl" \
     || fail "the fixture could not be written"
   out=$(pickfn upnext "$(cat "$STUB/issues.json")" '' all) || fail "upnext failed: $(cat "$T/$CASE/err")"
-  [ "$(jq -c '[.[] | select(.number > 2) | [.number, .rule]]' <<<"$out")" = '[[5,"the split of #2, whose slices are being filed now"],[6,null],[7,"the split of #2, whose slices are being filed now"],[8,null]]' ] \
+  [ "$(jq -c '[.[] | select(.number > 2) | [.number, .rule]]' <<<"$out")" = '[[5,"the split of #2, whose slices are being filed now"],[6,null],[7,"the split of #2, whose slices are being filed now"],[8,null],[9,null]]' ] \
     || fail "the pick did not hold #5 (its note under a line of text) and #7 (its note in a list item) alone for the split of #2: $(jq -c 'map([.number, .rule])' <<<"$out")"
 }
 

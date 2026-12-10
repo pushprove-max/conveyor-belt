@@ -229,7 +229,14 @@ class Cli(unittest.TestCase):
         # GitHub shows, and the slice lost its hold.
         note = "Follow-up of #2: slice 1 of 2. Conveyor card c1 split #2."
         for text, want in (("<!-- template\n\n    " + note + "\n-->", "<!-- template\n"),
-                           ("- Work\n- <span>\n  ~~~\n  " + note + "\n  ~~~", "- Work\n- <span>\n  ~~~\n  " + note + "\n  ~~~\n")):
+                           ("- Work\n- <span>\n  ~~~\n  " + note + "\n  ~~~", "- Work\n- <span>\n  ~~~\n  " + note + "\n  ~~~\n"),
+                           # Bugs it catches: an HTML block in a list item waited for a blank line, though an unindented
+                           # line ends the item, so the note in the `~~~` fence after it was kept (`- <details>`, and
+                           # `- <span>` after `- Work`); and `  2. <span>` in the item of `- Work` was read as a new
+                           # list, not that paragraph's text, so its HTML block kept the note GitHub shows as code.
+                           ("- <details>\n~~~\n" + note + "\n~~~", "- <details>\n"),
+                           ("- Work\n- <span>\n~~~\n" + note + "\n~~~", "- Work\n- <span>\n"),
+                           ("- Work\n  2. <span>\n  ~~~\n  " + note + "\n  ~~~", "- Work\n  2. <span>\n")):
             with self.subTest(text):
                 self.assertEqual(self.run_main(["0", "", "0", "2"], text + "\n"), (0, want), f"main(code 2) on {text!r}")
                 self.assertEqual(upnext.ownlines(text), want.rstrip("\n").split("\n"), f"ownlines({text!r})")

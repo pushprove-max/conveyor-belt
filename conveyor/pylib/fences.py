@@ -18,18 +18,19 @@ item, indented at least as far as its text, is in the item in the same way, and 
 less than a nested one. A thematic break (`***`, also `* * *`, which is no list item) ends the list and the paragraph
 before it. A tab indents to the next multiple of four columns,
 after a list marker too. An ordered marker that does not start at 1 is no list marker on a line that goes on a
-paragraph (outside a list), as such a list cannot interrupt the paragraph. With mark each line is kept: a line in a
-block gets \\x01 before it and its opening fence \\x02, and its closing fence stays as it is. With code a line of
-indented code outside a block is left out too: a line indented four columns past the text of the list items it is in,
-where no paragraph goes on (after a blank line, a heading or other indented code, or at the start of a list item); a
-line so indented just after paragraph text goes on that paragraph and is kept. The readers of a slice's note use it, so
-a note an issue pastes as code is not the issue's own. Only they use code 2, the loose read of a text the reader
-refuses: it refuses none of the shapes below. A line that starts an HTML block is kept, with the lines of its block (up
-to its end mark, or for a block tag or a whole tag alone the next blank line; of a comment, `<?`, `<!X` or `<![CDATA[`,
-which a browser hides, only its first line), none read as a fence or as indented code, and no paragraph goes on after
-it; a whole tag alone after paragraph text is that paragraph's text, but not after a list marker; a code fence in a
-quote is text; a carriage return is a line end. Bug: a reader of their own, which knew no headings and no list items,
-read such a text, so a note pasted as code under a heading was kept, and one in a list item lost.
+paragraph (outside a list, or in each open list item), as such a list cannot interrupt the paragraph. With mark each
+line is kept: a line in a block gets \\x01 before it and its opening fence \\x02, and its closing fence stays as it
+is. With code a line of indented code outside a block is left out too: a line indented four columns past the text of
+the list items it is in, where no paragraph goes on (after a blank line, a heading or other indented code, or at the
+start of a list item); a line so indented just after paragraph text goes on that paragraph and is kept. The readers of
+a slice's note use it, so a note an issue pastes as code is not the issue's own. Only they use code 2, the loose read
+of a text the reader refuses: it refuses none of the shapes below. A line that starts an HTML block is kept, with the
+lines of its block (up to its end mark, or for a block tag or a whole tag alone the next blank line, or a line indented
+less than its list item, which ends the item; of a comment, `<?`, `<!X` or `<![CDATA[`, which a browser hides, only
+its first line), none read as a fence or as indented code, and no paragraph goes on after it; a whole tag alone after
+paragraph text is that paragraph's text, but not after a list marker; a code fence in a quote is text; a carriage
+return is a line end. Bug: a reader of their own, which knew no headings and no list items, read such a text, so a
+note pasted as code under a heading was kept, and one in a list item lost.
 
 The reader reads only the shapes above, and refuses a text with any other shape it would have to read to find the
 fences (Unparsed, which names the line): a carriage return (GitHub reads it as a line end, this reader does not), and,
@@ -139,6 +140,7 @@ class Reader:
         self.inhtml = False  # loose: an HTML block is open (html())
         self.hend = None  # its end mark, None when a blank line ends it
         self.hide = False  # a browser hides its text: its later lines are left out
+        self.hw = 0  # the text column of the list item it is in: a line indented less ends it
         self.W = self.W1 = self.I1 = self.LI = 0
         self.M, self.S = [], []
         self.P = self.L = self.Q = False  # Q: P as Markdown reads it (para())
@@ -193,7 +195,7 @@ class Reader:
         line is in each open list item it is indented at least as far as, so it is read after the indent of the last
         of them. A line indented less than an item that is no paragraph text going on ends that item."""
         self.fq = ""
-        k = len(self.S)
+        n = k = len(self.S)
         if not blank(line):
             while k > 0 and self.S[k - 1] > col(line):
                 k -= 1
@@ -201,7 +203,12 @@ class Reader:
                 del self.S[k:]
         w = self.S[k - 1] if k else 0
         x = cut(line, w) if w else line
-        c = self.item(x, self.P and not self.L, w)
+        # The line goes on the paragraph (so `2.` starts no list) outside a list, or in each open item, which holds the
+        # paragraph; a line out of an item can start a new list. n is the count of items open before this line ended
+        # any. Bugs: a line in the item was read as out of it, so `  2. <span>` after `- Work` opened an HTML block that
+        # hid the fence of a note GitHub shows as code; and `  2. ~~~` after `  1. Inner` was read as in the item of
+        # `- Work`, which holds no paragraph, so its fence was refused and the note in it kept.
+        c = self.item(x, self.P and (not self.L or 0 < k == n), w)
         # base is the line in its item, before the up to three spaces item() strips: a break or an underline is read
         # from it, so a line indented four columns (`    ***`) goes on the paragraph.
         self.c, self.base = c, c if self.M else x
@@ -263,12 +270,13 @@ class Reader:
 
     def html(self, line, out):
         """loose: line starts an HTML block (c, after its indent and list markers), which GitHub shows as HTML up to its
-        end: the line with its end mark (HEND), or else the next blank line. Its lines are kept, but the later lines of a
+        end: the line with its end mark (HEND), or else the next blank line, or before a line indented less than its list
+        item (record()). Its lines are kept, but the later lines of a
         block a browser hides (a comment), none is read as a fence or as indented code, and no paragraph is open after
         it. Bug: the lines of a comment left open on its first line were kept, so a note in it held the issue."""
         self.P = self.Q = self.icode = False
         out.append(line)
-        self.inhtml, self.hend, self.hide = True, None, False
+        self.inhtml, self.hend, self.hide, self.hw = True, None, False, self.W
         for start, end, hide in HEND:
             if g := start.match(self.c):
                 self.inhtml, self.hend, self.hide = not end.search(self.c, g.end()), end, hide
@@ -337,6 +345,10 @@ class Reader:
 
     def record(self, no, rec, out):
         """Read the line rec (line no of the text) and put what is kept of it in out."""
+        # A line indented less than the list item of an open HTML block ends the item, and the block in it: it has no
+        # lazy line. Bug: such a block waited for a blank line, so it kept a note in the `~~~` fence after `- <details>`.
+        if self.inhtml and not blank(rec) and col(rec) < self.hw:
+            self.inhtml = False
         if self.inhtml:  # loose: a line of an open HTML block (html())
             self.inhtml = not (blank(rec) if self.hend is None else self.hend.search(rec))
             if not self.hide:
