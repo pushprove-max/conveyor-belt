@@ -18,16 +18,25 @@ FLAKY=${STATE%/*}/flaky.json
 FLAKY_KEEP=30 FLAKY_DAYS=7 FLAKY_SOURCES=3
 FLAKY_LABEL=flaky-test
 flakyput() { printf '%s\n' "$1" > "$FLAKY.new" && mv -f "$FLAKY.new" "$FLAKY" || { rm -f "$FLAKY.new"; return 1; }; } # <the record>
+# Each issue's state and closing time as GitHub gave them in this write of the record, `<state>\t<closedAt>` ("" when
+# the answer did not read), by issue: each locked writer (flaky(), flakyreclosed(), flakyreopened()) empties it first,
+# so flakyclosed() and flakyfile() read an issue once a write, not once each (a GitHub call of up to 20 s under the
+# lock). Kept in this shell: flakyghread() is never called in a $(...), whose read would be lost.
+declare -gA FLAKYGH=()
+flakyghread() { # <issue>; sets FLAKYGH[<issue>] when this write has not read it yet
+  [ -n "${FLAKYGH[$1]+x}" ] || FLAKYGH[$1]=$(timeout 20 gh issue view "$1" --json state,closedAt 2>/dev/null \
+    | jq -r '"\(.state // "")\t\(.closedAt // "")"' 2>/dev/null) || FLAKYGH[$1]=''
+}
 flaky() { # <source> <entries, a JSON array of {case} and any of {card, issue, note}> [nofile: file no issue]
   local lock rec now c rc=0
   { exec {lock}>>"$FLAKY.lock"; } 2>/dev/null || { echo "conveyor: the flaky-test record could not be locked; nothing added" >&2; return 1; }
   flock "$lock" || { exec {lock}>&-; echo "conveyor: the flaky-test record could not be locked; nothing added" >&2; return 1; }
-  now=$(clock)
+  FLAKYGH=(); now=$(clock)
   rec=$(jq -ce 'objects' "$FLAKY" 2>/dev/null) || rec='{}'
   rec=$(jq -c --arg s "$1" --arg now "$now" --slurpfile add <(printf '%s' "$2") --argjson keep "$FLAKY_KEEP" '$add[0] as $add | ($now | fromdate) as $t
     | .entries = [(.entries | arrays | .[] | objects | select(((.time | fromdate?) // 0) > $t - $keep * 86400)),
         ($add[] | . + {source: $s, time: $now})]
-    | .filed = [.filed | arrays | .[] | objects]' <<<"$rec") && rec=$(flakyclosed "$rec" "$2") && flakyput "$rec" \
+    | .filed = [.filed | arrays | .[] | objects]' <<<"$rec") && flakyclosed "$rec" "$2" && rec=$FLAKYREC && flakyput "$rec" \
     || { exec {lock}>&-; echo "conveyor: the flaky-test record could not be written; nothing added" >&2; return 1; }
   [ "${3:-}" = nofile ] || while IFS= read -r c; do flakyfile "$c" "$now" || rc=1; done < <(jq -r '.[].case' <<<"$2" | sort -u)
   exec {lock}>&-; return $rc
@@ -41,16 +50,17 @@ flaky() { # <source> <entries, a JSON array of {case} and any of {card, issue, n
 # again then, and so does each card test step (flakyoff(), which keeps what it read), and the snapshot's GitHub step
 # (flakyreopened()): it takes the kept time off when it sees the issue open, and reads again a closing older than an
 # entry of its case.
-flakyclosed() { # <the record> <the added entries, a JSON array>; prints the record
+flakyclosed() { # <the record> <the added entries, a JSON array>; sets FLAKYREC to the record (it reads each issue
+  # with flakyghread(), so it is not called in a $(...))
   local rec=$1 c n s at
   while IFS=$'\t' read -r c n; do
-    s=$(timeout 20 gh issue view "$n" --json state,closedAt 2>/dev/null | jq -r '"\(.state // "")\t\(.closedAt // "")"' 2>/dev/null) || s=''
+    flakyghread "$n"; s=${FLAKYGH[$n]}
     at=${s#*$'\t'}
     case ${s%%$'\t'*} in CLOSED) ;; OPEN) at='' ;; *) continue ;; esac
     rec=$(flakysetat "$rec" "$(jq -cn --arg c "$c" --argjson n "$n" --arg at "$at" '[[$c, $n, $at]]')") || return 1
   done < <(jq -r --slurpfile add <(printf '%s' "$2") '. as $r | [$add[0][] | select(.card == null or .note == null) | .case | strings | select(test("^.+?: .+$"))] | unique[] as $c
     | ([$r.filed[] | select(.case == $c) | .issue][-1] // empty) as $n | [$c, $n] | @tsv' <<<"$rec")
-  printf '%s\n' "$rec"
+  FLAKYREC=$rec
 }
 # Each case's last filed item, while it is still for that issue, given that closing time ("": none kept).
 flakysetat() { # <the record> <a JSON array of [case, issue, closedAt or ""]>; prints the record
@@ -66,7 +76,7 @@ flakyreclosed() { # <issue>
   { exec {lock}>>"$FLAKY.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the flaky-test record could not be locked; its closing time is not kept" >&2; return 1; }
   if rec=$(jq -ce 'objects' "$FLAKY" 2>/dev/null) && e=$(jq -ce --argjson n "$1" '[.filed | arrays | .[] | objects] | group_by(.case)
       | map(select(.[-1].issue == $n) | {case: .[0].case}) | select(. != [])' <<<"$rec"); then
-    rec=$(flakyclosed "$rec" "$e") && flakyput "$rec" || { echo "conveyor: the flaky-test record could not be written; its closing time is not kept" >&2; rc=1; }
+    FLAKYGH=(); flakyclosed "$rec" "$e" && rec=$FLAKYREC && flakyput "$rec" || { echo "conveyor: the flaky-test record could not be written; its closing time is not kept" >&2; rc=1; }
   fi
   exec {lock}>&-; return $rc
 }
@@ -89,7 +99,8 @@ flakyreopened() { # <file of the open issues>
         | if .issue | IN($open[]) then [.case, .issue, ""]
           elif any($e[]; .case == $f.case and (.card == null or .note == null) and ((.time | strings) // "") > ($f.closedAt | tostring)) then {case}
           else empty end)' <<<"$rec") && e=$(jq -c 'map(objects)' <<<"$u") && u=$(jq -c 'map(arrays)' <<<"$u"); then
-    { [ "$u" = '[]' ] || rec=$(flakysetat "$rec" "$u"); } && { [ "$e" = '[]' ] || rec=$(flakyclosed "$rec" "$e"); } \
+    FLAKYGH=()
+    { [ "$u" = '[]' ] || rec=$(flakysetat "$rec" "$u"); } && { [ "$e" = '[]' ] || { flakyclosed "$rec" "$e" && rec=$FLAKYREC; }; } \
       && { [ "$u$e" = '[][]' ] || flakyput "$rec"; } \
       || { exec {lock}>&-; echo "conveyor: the flaky-test record could not be written; a reopened issue's closing time is kept" >&2; return 1; }
   fi
@@ -152,7 +163,7 @@ flakyfile() { # <case> <now>, under flaky()'s lock
   jq -e --arg c "$1" --arg now "$2" --arg at '' --argjson d "$FLAKY_DAYS" --argjson k "$FLAKY_SOURCES" "$counted"'[counted | .source] | unique | length >= $k' <<<"$rec" >/dev/null || return 0
   n=$(jq -r --arg c "$1" '[.filed[] | select(.case == $c) | .issue][-1] // empty' <<<"$rec")
   if [ -n "$n" ]; then
-    state=$(timeout 20 gh issue view "$n" --json state,closedAt 2>/dev/null | jq -r '"\(.state // "")\t\(.closedAt // "")"' 2>/dev/null) || state=''
+    flakyghread "$n"; state=${FLAKYGH[$n]} # as flakyclosed() read it in this write, when it did
     at=${state#*$'\t'} state=${state%%$'\t'*}
     [ "$state" = CLOSED ] || { [ "$state" = OPEN ] || echo "conveyor: flaky test $1: the state of #$n could not be read; nothing filed" >&2; return 0; }
     jq -e --arg c "$1" --arg now "$2" --arg at "$at" --argjson d "$FLAKY_DAYS" --argjson k "$FLAKY_SOURCES" "$counted"'[counted | .source] | unique | length >= $k' <<<"$rec" >/dev/null || return 0
@@ -347,8 +358,8 @@ flakycard() { # <card> <worktree> <verdicts: [{case, file, verdict}]> <the units
   chg=$(cardstaged "$2") || return 0
   # The run's result goes in by file, not as an argument: one argument over 128 KiB fails to start jq on Linux.
   cand=$(jq -c --slurpfile p <(printf '%s' "$4") --slurpfile l <(printf '%s' "${6:-null}") --argjson chg "$chg" "$NOTPASSED"'[$p[0][] | if .case == null then .file else "\(.file): \(.case)" end] as $ok
-    | ($l[0] | objects // {}) as $l | ([($l.stopped | arrays // [])[], ($l.timeout.file? | strings)] - ({failures: ({files: []} + $l)} | notpassed)) as $lt
-    | [.[] | select(.verdict == "card" and (.file | strings) and (.file | IN($chg[]) | not) and (.case | IN($ok[])) and ((.case == .file and (.file | IN($lt[]))) | not))]' <<<"$3" 2>/dev/null) || cand='[]'
+    | (($l[0] | objects | {failures: ({files: []} + .)} | notpassed) // null) as $np
+    | [.[] | select(.verdict == "card" and (.file | strings) and (.file | IN($chg[]) | not) and (.case | IN($ok[])) and (($np != null and .case == .file and (.file | IN($np[]) | not)) | not))]' <<<"$3" 2>/dev/null) || cand='[]'
   [ "$cand" != '[]' ] || return 0
   mapfile -t w < <(cardread "$2" "$chg" "$5" "${6:-null}" "$cand")
   [ ${#w[@]} != 0 ] || return 0
@@ -379,9 +390,8 @@ cardread() { # <worktree> <changed files: JSON list> <main's commit> <last run: 
     while IFS= read -r s; do [ -z "$s" ] || mk+=$f$'\t'$s$'\n'; done < <(maplinked "$f" "$3" "$1" 2>/dev/null || :)
   done < <(jq -r '[.[].file] | unique[]' <<<"$5")
   { sed 's/\x1b\[[0-9;]*m//g' "$1.test" 2>/dev/null || :; } | tr -d '\000\r' | jq -rRn --argjson c "$2" --arg mk "$mk" --arg ln "$ln" \
-    --slurpfile l <(printf '%s' "${4:-null}") --slurpfile v <(printf '%s' "$5") "$BUGSECJQ$CUTJQ$CASETEXTJQ"'
-    def rxq: gsub("(?<c>[\\\\^$.|?*+()\\[\\]{}])"; "\\\(.c)");
-    def names($p): test("(^|[^A-Za-z0-9_.-])" + ($p | rxq) + "($|[^A-Za-z0-9_/-])");
+    --slurpfile l <(printf '%s' "${4:-null}") --slurpfile v <(printf '%s' "$5") "$RX$BUGSECJQ$CUTJQ$CASETEXTJQ"'
+    def names($p): test("(^|[^A-Za-z0-9_.-])" + ($p | rx) + "($|[^A-Za-z0-9_/-])");
     [inputs] as $o | ($l[0] | objects // {}) as $l | [$ln | split("\n")[] | select(. != "")] as $ln
     | [$mk | split("\n")[] | select(. != "") | split("\t")] as $mk
     | $v[0][] | .file as $f | (if .case == $f then "" else .case | ltrimstr($f + ": ") end) as $k

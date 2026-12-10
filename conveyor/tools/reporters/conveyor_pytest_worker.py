@@ -10,7 +10,8 @@ conftest.py itself for each file, and finds those imports done). Then it reads t
     TESTRUN sec<TAB><file><TAB><clock seconds><TAB><CPU seconds>
     -- ok <file>            (or `-- FAIL <file>` when pytest's exit status is not 0)
 
-pytest gets the worker's own arguments, then the file's path. On Linux each file runs in a fork() of the worker: the
+pytest gets the worker's own arguments, then the file's path, and with CONVEYOR_TEST_RED set the plugin _Red, which
+makes that file at the file's first failed case. On Linux each file runs in a fork() of the worker: the
 child starts with the imports already made (copy on write), and the module globals a file sets end with its child, so
 no file sees another's. Elsewhere (macOS, where fork() after some system imports is not safe) the file runs in the
 worker itself, and the modules its run imported from files of the repository (not of an installed package) are taken
@@ -65,10 +66,29 @@ def _conftest():
         sys.stderr.write('conveyor_pytest_worker: conftest.py could not be imported once:\n' + traceback.format_exc())
 
 
+class _Red:
+    """A pytest plugin for CONVEYOR_TEST_RED, the path a pool worker gets under the rule Stop a card's tests at the
+    first failure: it makes that file at the file's first failed report (a case's call, setup or teardown; an xfail is
+    none), so the pool stops its other workers then, while this file runs to its end (conveyor/README.md, Control)."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def pytest_runtest_logreport(self, report):
+        if self.path and report.failed:
+            try:
+                with open(self.path, 'a'):
+                    pass
+            except OSError:
+                pass  # the run goes on, and the file's end line still stops the others
+            self.path = ''
+
+
 def _pytest(pytest, args):
-    """pytest's exit status on the args; 1 when pytest itself raises."""
+    """pytest's exit status on the args, with _Red when CONVEYOR_TEST_RED is set; 1 when pytest itself raises."""
+    red = os.environ.get('CONVEYOR_TEST_RED', '')
     try:
-        return int(pytest.main(args))
+        return int(pytest.main(args, plugins=[_Red(red)]) if red else pytest.main(args))
     except BaseException:  # noqa: BLE001 - a test can raise SystemExit or KeyboardInterrupt past pytest
         traceback.print_exc()
         return 1

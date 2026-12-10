@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // A node:test reporter that gives a card's test step its case progress (conveyor/README.md, The test step): it prints
-// `TESTRUN cases=<n>` once for each test file, as the file ends, and writes one empty file per ended case in
+// `TESTRUN cases=<n>` lines that add up to each test file's count, and writes one empty file per ended case in
 // $CONVEYOR_TEST_LOG/cases/ok/ or cases/failed/, named by the sha1 of "<test file>\t<case full name>". A skipped or
 // todo case, and a suite, writes no mark. With CONVEYOR_TEST_LOG unset it prints and writes nothing. `conveyor.sh
 // setup` copies it to .conveyor/reporters/ and names it in NODE_OPTIONS beside the spec reporter.
-// node --test learns a file's nested cases only as it runs them, so a file's count is the cases that ended in it
-// (test:complete, as the marks: no skipped or todo case, no suite), printed at the file's end (its test:summary, or
-// the stream's end for a run that sends none, as --test-isolation=none): while a file runs, its marks may be ahead of
-// the count.
+// node --test learns a file's nested cases only as it runs them (its test:plan comes as a level's cases end), so a
+// file's count is the cases that ended in it (test:complete, as the marks: no skipped or todo case, no suite),
+// printed as they end (at once for the file's first, then at most once each EVERY ms), and the rest at the file's end
+// (its test:summary, or the stream's end for a run that sends none, as --test-isolation=none).
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
 const log = process.env.CONVEYOR_TEST_LOG || '';
+// The least time between two count lines of one running file, in ms: a line for each case would fill the output.
+const EVERY = 1000;
 
 export function mark(dir, file, name, ok) {
   const id = createHash('sha1').update(`${file}\t${name}`).digest('hex');
@@ -30,18 +32,27 @@ const wrapper = (d) => Boolean(d.file) && resolve(String(d.name)) === d.file;
 
 export default async function* conveyorReporter(source) {
   const names = new Map(); // test file -> the names of the tests open at each nesting
-  const counts = new Map(); // test file -> its cases that ended, until its count is printed
+  const counts = new Map(); // test file -> {n, shown, at}: its cases that ended, their count printed, when last printed
   for await (const e of source) {
     if (!log) continue;
     const d = e.data || {};
     if (e.type === 'test:summary' && d.file) {
-      const f = fileOf(d);
-      if (counts.has(f)) yield `TESTRUN cases=${counts.get(f)}\n`;
-      counts.delete(f);
+      const c = counts.get(fileOf(d));
+      if (c && c.n > c.shown) yield `TESTRUN cases=${c.n - c.shown}\n`;
+      counts.delete(fileOf(d));
       continue;
     }
     if (e.type === 'test:complete') {
-      if (!wrapper(d) && !(d.details && d.details.type === 'suite') && !d.skip && !d.todo) counts.set(fileOf(d), (counts.get(fileOf(d)) || 0) + 1);
+      if (wrapper(d) || (d.details && d.details.type === 'suite') || d.skip || d.todo) continue;
+      const c = counts.get(fileOf(d)) || { n: 0, shown: 0, at: -Infinity };
+      counts.set(fileOf(d), c);
+      c.n += 1;
+      const now = Date.now();
+      if (now - c.at >= EVERY) {
+        yield `TESTRUN cases=${c.n - c.shown}\n`;
+        c.shown = c.n;
+        c.at = now;
+      }
       continue;
     }
     if (e.type !== 'test:start' && e.type !== 'test:pass' && e.type !== 'test:fail') continue;
@@ -54,5 +65,5 @@ export default async function* conveyorReporter(source) {
     if (e.type === 'test:start' || (d.details && d.details.type === 'suite') || d.skip || d.todo) continue;
     try { mark(log, f, open.join(' > '), e.type === 'test:pass'); } catch { /* the run goes on */ }
   }
-  for (const n of counts.values()) yield `TESTRUN cases=${n}\n`;
+  for (const c of counts.values()) if (c.n > c.shown) yield `TESTRUN cases=${c.n - c.shown}\n`;
 }

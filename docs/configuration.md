@@ -324,7 +324,7 @@ output shows each file as a run of one file shows it. A file that runs past its 
 stops its worker only, and the other workers go on. When a worker stops before the `-- ok` or `-- FAIL` line of its
 file, that file fails. The next file starts a new worker. With the rule Stop a card's tests at the first failure, the
 first file that fails stops every worker. With that rule, a worker can also mark its file as failed as soon as a test
-of that file fails. The other workers stop then, and its own file runs to its end (`conveyor/README.md`, Control). A run of failed files alone, and the check of a bug card, use
+of that file fails, as the two workers below do. The other workers stop then, and its own file runs to its end (`conveyor/README.md`, Control). A run of failed files alone, and the check of a bug card, use
 `test.fileCommand`.
 
 For pytest, Conveyor has a worker of this kind: `conveyor/tools/reporters/conveyor_pytest_worker.py` in the plugin.

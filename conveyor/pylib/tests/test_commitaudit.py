@@ -237,6 +237,19 @@ class Landed(unittest.TestCase):
         self.assertEqual([(x['before'], x['after'], x['outcome']) for x in got],
                          [(None, None, 'Rate not available: time limit')])
 
+    def test_a_scan_of_the_self_heals_alone_gives_no_commit_audit(self):
+        # Bug caught: --source selfheals wrote the whole commit audit (bugCommits, cascades, hotspots and the rest)
+        # beside selfHeals, so a scan of the self-heals alone read the commits too. It keeps the range it read and the
+        # defenses, which the scan's reader checks a card against (psparse(), lib/patternscan.sh).
+        d = tempfile.mkdtemp(dir=self.tmp.name)
+        out = os.path.join(d, 'out.json')
+        rc = ca.main(['--repo', self.repo, '--head', self.sha['M70'], '--diffs', 'none', '--source', 'selfheals',
+                      '--state', d, '--out', out])
+        self.assertEqual(rc, 0)
+        with open(out, encoding='utf-8') as fh:
+            got = json.load(fh)
+        self.assertEqual(sorted(got), ['defenses', 'headSha', 'mode', 'range', 'repo', 'scannedCommits', 'selfHeals'])
+
 
 # The rules of the fixture repository of Similar: each paragraph is over 100 characters, so a note cuts it.
 SRCRULE = ('Each shell script quotes every variable expansion before it passes the value to a command, so a path '
