@@ -6,22 +6,27 @@
 # (lintfoundread, lintreport): without them, that run, with no base run, lets a session end (lintstop.sh) with a
 # finding the gate fails again, such as a complexity finding on a line the change made or a finding on a line it did
 # not touch (issue 2813). Given lintrun's <output file>, it writes each reported finding to
-# <worktree>.briefs/lint.found, one line {n, file, code, text}; with none, it removes that file.
+# <worktree>.briefs/lint.found, one line {n, file, code, text, at}, at being base's line of a finding on a line no hunk
+# of the change holds (lintratchet), else null, and each finding that base has too on such a line (its old), in the
+# same form, to <worktree>.briefs/lint.old; with none, it removes those files.
 lintfound() { # <worktree> [<lintrun's output file>]
   local f=$1.briefs/lint.found
-  rm -f "$f" || return 1
+  rm -f "$f" "${f%.*}.old" || return 1
   [ -n "${2:-}" ] || return 0
-  mkdir -p "${f%/*}" && jq -c '. as $c | .reported[]? | {n: $c.n, file, code, text}' "$2" > "$f"
+  mkdir -p "${f%/*}" && jq -c '. as $c | .reported[]? | {n: $c.n, file, code, text, at: (.at // null)}' "$2" > "$f" \
+    && jq -c '. as $c | .old[]? | {n: $c.n, file, code, text, at}' "$2" > "${f%.*}.old"
 }
-# The findings in <worktree>.briefs/lint.found (lintfound), as one JSON array, [] with no file. The session can write
-# the file, so each line must be the one object lintfound writes: exactly n (a whole number from 1), file (a path),
-# code and text (strings). Any other line fails the read, its number and text on stdout.
-lintfoundread() { # <worktree>
-  local f=$1.briefs/lint.found
+# The findings in <worktree>.briefs/lint.found, or lint.old given old (lintfound), as one JSON array, [] with no file.
+# The session can write the file, so each line must be the one object lintfound writes: exactly n (a whole number from
+# 1), file (a path), code and text (strings), and at (null or a whole number from 1). Any other line fails the read,
+# its number and text on stdout.
+lintfoundread() { # <worktree> [found | old]
+  local f=$1.briefs/lint.${2:-found}
   [ -e "$f" ] || { echo '[]'; return 0; }
   jq -Rnr --arg f "$f" '[inputs] as $l
-    | def ok: type == "object" and (keys == ["code", "file", "n", "text"]) and (.n | type == "number" and . >= 1 and . == floor)
-        and (.file | type == "string" and . != "") and (.code | type == "string") and (.text | type == "string");
+    | def ok: type == "object" and (keys == ["at", "code", "file", "n", "text"]) and (.n | type == "number" and . >= 1 and . == floor)
+        and (.file | type == "string" and . != "") and (.code | type == "string") and (.text | type == "string")
+        and (.at == null or (.at | type == "number" and . >= 1 and . == floor));
     (first(range(0; $l | length) as $k | select(($l[$k] | try fromjson catch null) | ok | not) | $k) // null) as $b
     | if $b == null then $l | map(fromjson) | tojson
       else "conveyor lint: \($f) line \($b + 1) is not a finding the lint gate wrote: \($l[$b][0:200])\n" | halt_error(1) end' "$f" 2>&1
@@ -32,26 +37,33 @@ lintfoundread() { # <worktree>
 # and every finding of a `ratchet: false` command, which fail the check (exit 1); a finding whose code is in the
 # command's `complexity` on such a line, under "the gate decides these"; and a count of the findings on other lines,
 # which are not judged here. A finding that the card's lint gate reported (<worktree>.briefs/lint.found, lintfoundread)
-# fails too, wherever it is: the same command, file and code, and the same text, every number counting as equal in a
-# complexity finding as the gate counts it, one to one. Exit 0 with no finding that fails it; 2 when a command ends in
-# an execution error and none does, or the tree or lint.found cannot be read.
+# fails too: the same command, file and code, and the same text, every number counting as equal in a complexity
+# finding as the gate counts it (nt(), LINTJQ in lib/lint.sh), one to one. On a line the change did not touch, base's
+# line of it (baseat()) must be the entry's at or, for an entry the gate found on a line the change made (at null), the
+# at of no old finding of the same command, file, code and text (lint.old): so the stale entry of a fixed finding does
+# not fail an old, unchanged one of the same text elsewhere in the file, and a finding whose line the session restored
+# still fails. Exit 0 with no finding that fails it; 2 when a command ends in an execution error and none does, or the
+# tree, lint.found or lint.old cannot be read.
 lintreport() { # <worktree> <base>
   local out t o rc=0
   out=$(lintcheck "$1" "$2") || return 2
   [ -n "$out" ] || { echo "conveyor lint: the pack $PACK sets no lint commands"; return 0; }
   t=$(mktemp -d) || return 2
   lintfoundread "$1" > "$t/found" || { cat "$t/found" >&2; rm -rf "$t"; return 2; }
+  lintfoundread "$1" old > "$t/old" || { cat "$t/old" >&2; rm -rf "$t"; return 2; }
   { lintindex "$1" "$t/index" && linthunkmap "$1" "$t/index" "$2" "$out" "$t/st" > "$t/hunks"; } \
     || { rm -rf "$t"; echo "conveyor lint: the change in $1 could not be read" >&2; return 2; }
-  o=$(jq -rs --slurpfile h "$t/hunks" --slurpfile g "$t/found" '$h[0] as $h | $g[0] as $g
+  o=$(jq -rs --slurpfile h "$t/hunks" --slurpfile g "$t/found" --slurpfile od "$t/old" "$LINTJQ"'$h[0] as $h | $g[0] as $g | $od[0] as $od
     | def loc: "  \(.file):\(.line)\(if .column then ":\(.column)" else "" end): \(.text)";
       def made: . as $f | $h[.file].hunks as $x | $x == "all" or ($x | type == "array" and any(.[]; .[2] <= $f.line and $f.line < .[2] + .[3]));
-      def nt($cx): if .code | IN($cx[]) then .text | gsub("[0-9]+"; "0") else .text end;
-    map(. as $c | [$g[] | select(.n == $c.n)] as $mine
+    map(. as $c | [$g[] | select(.n == $c.n)] as $mine | [$od[] | select(.n == $c.n)] as $old
       | .findings |= (map(. + {made: made} | . + {rule: ($c.ratchet == false or (.made and (.code | IN($c.complexity[]) | not)))})
         | reduce .[] as $f ({used: {}, out: []}; . as $s
-          | (if $f.rule then null else first(range(0; $mine | length) as $i | $mine[$i] | select(($s.used["\($i)"] | not)
-              and .file == $f.file and .code == $f.code and nt($c.complexity) == ($f | nt($c.complexity))) | $i) // null end) as $k
+          | (if $f.rule then null else ($f.line | baseat($h[$f.file].hunks | arrays // [])) as $a
+            | first(range(0; $mine | length) as $i | $mine[$i] | select(($s.used["\($i)"] | not)
+              and .file == $f.file and .code == $f.code and nt($c.complexity) == ($f | nt($c.complexity))
+              and ($f.made or (if .at == null then any($old[]; .file == $f.file and .code == $f.code and .at == $a
+                and nt($c.complexity) == ($f | nt($c.complexity))) | not else .at == $a end))) | $i) // null end) as $k
           | if $k == null then .out += [$f + {left: false}] else .used["\($k)"] = true | .out += [$f + {left: true}] end) | .out)
       | . + {
       fail: [.findings[] | select(.rule)],

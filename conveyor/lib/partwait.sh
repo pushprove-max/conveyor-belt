@@ -133,6 +133,14 @@ tcparents() { # <the record's cards json> <the open issues json> <the card lines
   jq -c --argjson s "$s" "$PARENTDEPS"'. as $r | parentdeps($s; if type == "string" then {pdeps: .} else {punread: true} end)
     | if length == ($r | length) then . else error("the record of cards lost an entry") end' <<<"$1"
 }
+# Of the record tcparents() printed, the `Depends on:` lines of each parent read (pdeps), {"<parent>": <lines>}, in
+# PICKPARENTS (lib/paths.sh), for the idle turn's check (pickfar(), lib/turns.sh): a closed parent's lines are asked
+# of GitHub at the pick alone, so no pick input holds them. A parent whose lines were not read is left out. A file
+# that cannot be written is left as it was: pickfar() reads a parent it lacks as maybe waiting.
+tcparentskeep() { # <tcparents()'s record>
+  { jq -c '[.[] | select(.pdeps | strings) | {key: (.parent | tostring), value: .pdeps}] | from_entries' <<<"$1" > "$PICKPARENTS.new" \
+    && mv -f "$PICKPARENTS.new" "$PICKPARENTS"; } 2>/dev/null || rm -f "$PICKPARENTS.new"
+}
 # parentdeps($s; f): the record's cards with their parent's lines: each entry without pdeps and punread, and a review
 # follow-up whose parent issue $s has a value for (by its number as text) with the fields f makes of that value. The
 # one rule of which entries take their parent's lines, for tcparents() above and tcback() (lib/pickplan.sh).

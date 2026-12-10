@@ -246,8 +246,9 @@ t_checkfixshots() {
 
 # Bug it catches (review of #2932): checked() saved the reply the Done-when check read (dwsave()) with the tree from
 # before its DOCSFIX session, so after that session edited page.md, which the reply cites, and passed, a later gate fix
-# that wrote only the trailers still found page.md changed against the saved tree (dwcited()) and started a DWFIX.
-# The DOCSFIX session (docschecked()) is stubbed as its edit; checked(), checkedrest(), dwsave() and dwcited() are real.
+# that wrote only the trailers still found page.md changed against the saved tree and started a DWFIX. The reply must
+# be saved with the tree the DOCSFIX left. The DOCSFIX session (docschecked()) is stubbed as its edit; checked(),
+# checkedrest() and dwsave() are real.
 t_checkedsavedtree() {
   setup '[]'
   fx_wt 'echo old > page.md' b.txt b
@@ -255,11 +256,10 @@ t_checkedsavedtree() {
   fx_in 'dwchecked() { :; }; lastreply() { echo "D1 met: page.md names the step"; }; began() { :; }; warmon() { :; }; treecheck() { :; }
     docschecked() { echo new > "$FXWT/page.md"; }
     checked c7 7 "$FXWT" "{}" "Build it." build "{}" || exit 1
-    dwsaved "$FXWT" "{}" > "$FXWT.saved" || exit 1; t=$(sed -n 1p "$FXWT.saved"); r=$(sed 1d "$FXWT.saved")
-    [ "$t" = "$(treeof "$FXWT")" ] && echo "saved at the tree now"
-    dwcited "$FXWT" "$t" "$r" || echo "no cited file changed"'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'saved at the tree now\nno cited file changed' ] \
-    || fail "after a DOCSFIX edit of page.md passed (exit $RC), the saved reply was not at the tree now, or a gate fix would find page.md changed: $(cat "$T/$CASE/run.out")"
+    dwsaved "$FXWT" "{}" > "$FXWT.saved" || exit 1; t=$(sed -n 1p "$FXWT.saved")
+    [ "$t" = "$(treeof "$FXWT")" ] && echo "saved at the tree now"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'saved at the tree now' ] \
+    || fail "after a DOCSFIX edit of page.md passed (exit $RC), the saved reply was not at the tree now: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: when the project's checks failed at the start of the Test step (cardtest(), lib/cardland.sh), the

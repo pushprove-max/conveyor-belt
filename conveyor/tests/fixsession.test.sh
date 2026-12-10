@@ -12,16 +12,18 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
 
-# Card c7's worktree with a warm Claude session s-warm on record (<worktree>.claudelast as claudelast() writes it: the
+# A warm Claude session s-warm on record for the worktree $w (<worktree>.claudelast as claudelast() writes it: the
 # seat's model and account folder, ended now, a small context, and the tools cltools() gives a session now), so
-# fixresume() names it, for fx_in, @SEAT@ replaced by the seat: sets w.
-FSWARM='w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" || exit 3
+# fixresume() names it, for fx_in, @SEAT@ replaced by the seat. FSWARM: card c7's worktree with it, which sets w.
+FSREC='[ -e "$w.settings" ] || echo "{}" > "$w.settings" || exit 3
     s=$(seat @SEAT@) && jqget "$s" model model agent agent && r=$(seatroute "$agent" "$model") || exit 4
     { read -r model; read -r dir; read -r _; } <<<"$r"
     jq -cn --arg m "$model" --arg d "$dir" --argjson t "$(cltools "$w")" --argjson e "$EPOCHSECONDS" \
       "{id: \"s-warm\", agent: \"claude\", model: \$m, account: \$d, end: \$e, ctx: 1, step: \"build\"} + \$t" > "$w.claudelast" || exit 5
     [ -n "$(fixresume "$w" "$model" "$dir" claude "$(cltools "$w")")" ] || exit 7
     rm -f "$STUB/sessions"'
+FSWARM='w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" || exit 3
+    '"$FSREC"
 # FSWARM, then session1 runs on that worktree as <before> session1 <worktree> "the fix brief" <step> <seat>. Its
 # fields are in $T/$CASE/fix, and the claude stub's session arguments in $STUB/sessions. Fails unless it ends as
 # <want>: ok (the default, exit 0) or p2cold (it failed and marked <worktree>.p2cold).
@@ -83,6 +85,49 @@ t_fixsessiongate() {
   fswarm WARMRESUME=1 fix builder
   grep -q -- '--resume s-warm' "$STUB/sessions" || fail "a mechanical gate fix with fixSession fresh did not resume s-warm: $(cat "$STUB/sessions")"
   [ "$(jq -c .fixSession "$T/$CASE/fix")" = null ] || fail "the gate fix's line names a fixSession: $(cat "$T/$CASE/fix")"
+}
+# FSWARM for <seat>, its record saying the session never compacted and was told "the card prompt" then <told after>
+# in a turn of its own (claudelast()'s told), so fixwarm() finds the card prompt in it; the claude stub copies each
+# prompt it is sent to $STUB/told, and runs <build> after. Then <commands>.
+FSTOLD='p=$(printf "the card prompt\n\n%s" "@TOLD@"); jq -c --arg p "$p" ".compacted = false | .told = \$p" "$w.claudelast" > "$w.cl" && mv "$w.cl" "$w.claudelast" || exit 6'
+fstold() { # <seat> <told after, or none> <build> <commands>
+  printf '%s\n' 'cp "$STUB/brief" "$STUB/told"' "$3" > "$STUB/build"
+  fx_in "${FSWARM//@SEAT@/$1}; ${FSTOLD//@TOLD@/$2}; $4"
+  grep -q -- '--resume s-warm' "$STUB/sessions" 2>/dev/null || fail "the $1 fix did not resume the warm session s-warm (exit $RC): $(cat "$STUB/sessions" "$T/$CASE/run.out" 2>&1)"
+}
+# Bug it catches: a Mutation checks resume after a warm review fix (cardfix(), lib/card.sh; mutsession(),
+# lib/mutate.sh) asked fixwarm() for the whole fix prompt in the session's record, which holds the card prompt and the
+# fix's delta in turns of their own, so the warm resume was sent the whole prompt again. mutsession() must take the
+# fix round's card prompt (card()'s sprompt), and the resume is then sent MUTFIX and the reason alone. One review pass as card()
+# runs it (jpasses(): the real cardreview() and cardfix()), the build's warm session on record (FSREC, FSTOLD); the
+# fix session (its brief holds the findings' heading) names that session and a context, so claudelast() keeps its
+# record. The mutation check (mutin, mutgate) fails once, and warmon() starts no keep-warm worker that would outlive the case.
+t_fixsessionmutwarm() {
+  judging "[$(issue 7 2026-01-01)]" off
+  printf '%s\n' '[P1] a.txt:1 the line is wrong. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
+  printf '%s\n' 'echo two >> a.txt' \
+    '! grep -q "^# The mutation check of your changed test files failed" "$STUB/brief" 2> /dev/null || { cp "$STUB/brief" "$STUB/told"; return 0; }' \
+    'grep -q "^# Reviewer findings" "$STUB/brief" 2> /dev/null || return 0' \
+    "jq -cn '{type: \"system\", subtype: \"init\", session_id: \"s-warm\"}'" \
+    "jq -cn '{type: \"assistant\", session_id: \"s-warm\", message: {model: \"m\", usage: {input_tokens: 3, cache_read_input_tokens: 50, cache_creation_input_tokens: 7}}}'" > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  jpasses 1 'sprompt="the card prompt" w=$FXWT; '"${FSREC//@SEAT@/fix}; ${FSTOLD//@TOLD@/the lint fix of the build}"'; warmon() { :; }
+    mutin() { :; }; mutgate() { MUTLINE="[]"; MUTWHY="a mutant lived"; [ -e "$T/$CASE/mut1" ] && return 0; : > "$T/$CASE/mut1"; return 1; }'
+  grep -q -- '--resume s-warm' "$STUB/sessions" && [ -e "$T/$CASE/mut1" ] \
+    || fail "the review fix and its mutation resume did not resume s-warm, or no mutation check ran: $(cat "$STUB/sessions" "$T/$CASE/run.out" 2>&1)"
+  ! grep -qF 'the card prompt' "$STUB/told" && grep -qF 'make your tests catch these mutants' "$STUB/told" \
+    || fail "the warm mutation resume after a review fix was sent the whole prompt, not MUTFIX alone: $(cat "$STUB/told" 2>&1)"
+}
+# Bug it catches: the commit trailer fix (trailergate(), lib/cardtrail.sh) started a cold session with the whole
+# prompt, where the other gate fixes resume the warm build session (WARMRESUME) and tell it the fix's sections alone.
+t_fixsessiontrailer() {
+  setup '[]'
+  tune '.commit.trailers = [{"when": "^c\\.txt$", "token": "Checked-by", "ask": "Say who checked it."}]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fstold builder '' 'echo "Checked-by: the test" > ../c7.trailers' 'echo c > "$w/c.txt" && git -C "$w" add c.txt || exit 3
+    c=c7 n=7 wt=$w br="" issue="{}" sprompt="the card prompt"; checkedgate() { :; }; trailergate; echo "go=$go"; warmoff'
+  grep -qx 'go=next' "$T/$CASE/run.out" && ! grep -qF 'the card prompt' "$STUB/told" && grep -qF 'A commit trailer is missing' "$STUB/told" \
+    || fail "the warm trailer fix was sent the whole prompt, or did not end go=next: $(cat "$STUB/told" "$T/$CASE/run.out" 2>&1)"
 }
 # Bug it catches: with fixSession fresh, the fix round that a review's P2 findings get only while the warm session can
 # fix them (<worktree>.p2warm, afterreview() in lib/card.sh) ran in a fresh session, not failing as a cold one so that

@@ -347,8 +347,11 @@ next `run` or `serve` stops those processes, says so on one line and takes the l
   the inputs of the pick did not change since the last pick found nothing ready. The inputs are the open issues that
   GitHub gives, and the size and change time of the card records, the control record and the record of the cards with
   no GitHub issue. The loop keeps them as one line, `pickinputs`, in the state folder. A full pick still runs every
-  300 seconds, and at the first turn after one of the inputs changes. While a card with no GitHub issue waits on an
-  issue of another repository, each turn makes a full pick: the inputs do not show when that issue closes.
+  300 seconds, and at the first turn after one of the inputs changes. While a card with no GitHub issue that has not
+  started waits on an issue of another repository, each turn makes a full pick: the inputs do not show when that issue
+  closes. This includes a review follow-up whose parent issue names such an issue. The pick reads the `Depends on:`
+  lines of a closed parent from GitHub and keeps them in the state folder as `pickparents`; until a pick has read
+  them, a follow-up of a closed parent counts as one that waits.
 
 A pick has two steps. First it makes a plan without the card records' lock: it reads the card queue, it asks GitHub
 what the queue needs, and it keeps the list of candidates in their order. Then it takes the lock and goes down that
@@ -2278,9 +2281,13 @@ command line of the engine code that runs the card's hooks (a card's copy of an 
 `<worktree>.briefs/lint.cmd`. When the card takes newer engine code before a later step, the engine writes that line
 again for the new code. The file is removed when the brief has no `# Lint` section,
 and goes with the card's briefs folder. Each run of the review or landing gate writes the findings it reported to
-`<worktree>.briefs/lint.found` (`lintfound`), or removes that file when it reported none; `conveyor.sh lint` fails
-each of them still in the tree, so the `Stop` hook keeps a session going for a complexity finding or a finding on a
-line the change did not touch, which it would otherwise let through.
+`<worktree>.briefs/lint.found` (`lintfound`), and the findings that main has too to `<worktree>.briefs/lint.old`,
+or removes those files when it reported none; `conveyor.sh lint` fails each reported finding still in the tree, so
+the `Stop` hook keeps a session going for a complexity finding or a finding on a line the change did not touch, which
+it would otherwise let through. On a line the change did not touch, a finding that the gate found on such a line
+fails only at the line of main where the gate found it. A finding that the gate found on a changed line fails there
+too, but not at a line where `lint.old` has the same finding. Thus a finding that the session fixed does not fail an
+unchanged finding of the same text in the same file, and a finding whose line the session changed back still fails.
 
 The card's settings file runs each hook marked `onFailure: block` so that a hook that fails to run refuses the call
 and names itself. The blocking `PreToolUse` hooks of one matcher group run as one hook, `guard-dispatch.sh`: it reads
