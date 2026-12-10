@@ -410,8 +410,9 @@ PENDING_DROPPED=0
 fresh_alias() {
   local recs own folder=${CONVEYOR_MAIN##*/}
   recs=$(records 2>/dev/null) && own=$(mine own 2>/dev/null) || return 1
-  if awk -F'\t' -v f="$folder" '$1 == f { y = 1 } END { exit !y }' <<<"$recs"; then echo '{}'; return 0; fi
-  jq -cn --arg f "$folder" --arg r "${own%%$'\t'*}" 'if $r == $f then {} else {($f): $r} end'
+  # The names compare in jq: awk -v would read a backslash in the folder name as an escape (Alpha\056Work as Alpha.Work).
+  jq -cn --arg f "$folder" --arg r "${own%%$'\t'*}" --arg recs "$recs" \
+    'if $r == $f or any($recs | split("\n")[] | split("\t")[0]; . == $f) then {} else {($f): $r} end'
 }
 pending_fresh() {
   local f repos now wnow t known alias

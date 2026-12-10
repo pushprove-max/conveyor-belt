@@ -26,6 +26,15 @@ fresh() {
   (. "$SRC/lib.sh" && pending_fresh) || fail "pending_fresh failed"
   cat "$T/fd/pending/20261209T000000Z-1-a.wake" 2>/dev/null
 }
+# perrepo: health prints each record's own file, $T/health.<repo>.
+perrepo() { export CONVEYOR_FOREMAN_ASK="[ \"\$CONVEYOR_CMD\" = health ] || exit 3; cat \"$T/health.\$CONVEYOR_REPO\""; }
+# linked <folder> <other repo>: the checkout $T/<folder> (M), registered as the record Work through the link $T/work,
+# and a separate project <other repo> at $T/other; health is per record (perrepo).
+linked() {
+  M="$T/$1"; export CONVEYOR_MAIN=$M; perrepo
+  mkdir -p "$M/.conveyor" "$T/other" && echo '{}' > "$M/.conveyor/project.json" && ln -s "$M" "$T/work" || fail "the checkout was not made"
+  jq -n --arg o "$2" --arg a "$T/other" --arg w "$T/work" '{records: [{repo: $o, main: $a}, {repo: "Work", main: $w}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file was not made"
+}
 
 # Bug caught (self-heals list): c1, a follow-up of #7, was not yet reported when its follow-up c2 newly blocked, so the
 # watcher's wake names c2 alone in its first line and adds c1's "not yet reported" line. c1 was retried before the
@@ -81,10 +90,7 @@ local out; out=$(fresh "Conveyor: Alpha:: blocked: #7" "Alpha:: #7 is blocked si
 # file here ($T/health.<repo>), so Alpha holds no #7 while Work still does, then not.
 t_registeredname() {
 fixture registeredname nohost
-M="$T/Alpha: Work"; export CONVEYOR_MAIN=$M
-export CONVEYOR_FOREMAN_ASK="[ \"\$CONVEYOR_CMD\" = health ] || exit 3; cat \"$T/health.\$CONVEYOR_REPO\""
-mkdir -p "$M/.conveyor" "$T/alpha" && echo '{}' > "$M/.conveyor/project.json" && ln -s "$M" "$T/work" || fail "the checkout was not made"
-jq -n --arg a "$T/alpha" --arg w "$T/work" '{records: [{repo: "Alpha", main: $a}, {repo: "Work", main: $w}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file was not made"
+linked "Alpha: Work" Alpha
 echo '{"blocked": []}' > "$T/health.Alpha"
 echo '{"blocked": [{"issue": 7, "since": "2026-12-08T09:58:00Z", "reason": "tests failed"}]}' > "$T/health.Work"
 local w=("Conveyor: Alpha: Work: blocked: #7" "Alpha: Work: #7 is blocked since 2026-12-08T09:58:00Z: tests failed") out
@@ -95,7 +101,34 @@ out=$(fresh "${w[@]}")
 [ -z "$out" ] || fail "the wake of 'Alpha: Work' queued before it was registered as Work was kept after Work's health no longer holds #7 blocked: '$out'"
 }
 
-cases=(nyrsummary nohostfile spacename colonname registeredname)
+# Bug caught (review finding): the checkout "Alpha: Work" queued a wake of #7 blocked; then the host file got a record
+# shop whose main is on another host, which mine takes as this checkout's own by its origin's name (repo_name).
+# pending_fresh linked the folder name to a record by its path alone, so the line read no health and the wake was
+# relayed after #7 was retried under shop.
+t_remotename() {
+fixture remotename nohost
+M="$T/Alpha: Work"; export CONVEYOR_MAIN=$M; perrepo
+mkdir -p "$M/.conveyor" && echo '{}' > "$M/.conveyor/project.json" || fail "the checkout was not made"
+git -C "$M" init -q && git -C "$M" remote add origin git@example.com:owner/shop.git || fail "the checkout's origin was not set"
+jq -n --arg m "$T/elsewhere/shop" '{records: [{repo: "shop", main: $m}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file was not made"
+echo '{"blocked": []}' > "$T/health.shop"
+local out; out=$(fresh "Conveyor: Alpha: Work: blocked: #7" "Alpha: Work: #7 is blocked since 2026-12-08T09:58:00Z: tests failed")
+[ -z "$out" ] || fail "the wake of 'Alpha: Work' queued before its origin's name shop was registered was kept after shop's health no longer holds #7 blocked: '$out'"
+}
+
+# Bug caught (self-heals list): fresh_alias matched the folder name to the records with awk -v, which reads the
+# folder "Alpha\056Work" as "Alpha.Work", a different project's record; it then linked no alias, so the wake queued
+# under the folder name read no health and was relayed after #7 was retried under Work, the record linked to it.
+t_escapename() {
+fixture escapename nohost
+linked 'Alpha\056Work' Alpha.Work
+echo '{"blocked": [{"issue": 7, "since": "2026-12-08T09:58:00Z", "reason": "tests failed"}]}' > "$T/health.Alpha.Work"
+echo '{"blocked": []}' > "$T/health.Work"
+local out; out=$(fresh "Conveyor: Alpha\\056Work: blocked: #7" "Alpha\\056Work: #7 is blocked since 2026-12-08T09:58:00Z: tests failed")
+[ -z "$out" ] || fail "the wake of 'Alpha\\056Work' queued before it was registered as Work was kept after Work's health no longer holds #7 blocked: '$out'"
+}
+
+cases=(nyrsummary nohostfile spacename colonname registeredname remotename escapename)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
