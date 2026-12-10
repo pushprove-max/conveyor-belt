@@ -327,7 +327,8 @@ def restuck(last, rows, recs, seen, snaps, put, waited=False):
     made now, no longer lists stuck at the same step with the row's key (watch_jq.STUCKKEY): the reads of the records
     after it can take minutes, in which the card can land or move on, or be restarted for a stall (a new key, "ended and
     retried", whose row the next poll makes; the old row's text is the no-output reason), or its own process can end (a
-    row that names it alive is kept only while health gives the same pid alive: _stuckalive()). The record last is checked
+    row that names it alive is kept only while health gives the same pid alive: _stuckalive()); a row kept so takes the
+    text health gives its key now (_refresh()), as its reason can have changed since. The record last is checked
     so too once an earlier one was, or when waited is true (the caller makes a slow read after this one: reidle()'s
     snapshot reads): those reads take as long. Each such row health still lists wakes at once, put(<its rows>), as reidle() does: the next record's health
     read, or reidle()'s snapshot reads, come after its wake, not between its check and its wake; (rows, put's exit)
@@ -345,16 +346,21 @@ def restuck(last, rows, recs, seen, snaps, put, waited=False):
             continue
         waited = True
         err = f"{common.FD}/conveyor-watch-{repo}.err"
-        rc, keep = jq(watch_jq.STUCKKEY + " .health.stuck | arrays | .[] | objects | select(.card | strings)"
-                      r' | "\(stuckkey)\t\((.alive.pid? | numbers) // "")"', recheck(repo, main, snap, err), "-r")
+        rc, keep = jq(watch_jq.REF + watch_jq.ONE + watch_jq.STUCKKEY + watch_jq.STUCKROW
+                      + " .health.stuck | arrays | .[] | objects | select(.card | strings) | ([stuckrow] | first // null) as $r"
+                      r' | "\(stuckkey)\t\((.alive.pid? | numbers) // "")\t\($r // [] | .[1:] | join("\t"))"',
+                      recheck(repo, main, snap, err), "-r")
         k = {"\t".join(r.split("\t")[:2]) for r in rows}
         said = [f"{repo}\t{x}" for x in setasiderows(heard(_read(err))) if f"{repo}\t{x.split(chr(9))[0]}" not in k]
         rows, notes = rows + said, notes + said
         if rc != 0:
             continue
-        kept = set(keep.split("\n"))
-        keys = {x.split("\t")[0] for x in kept}
-        rows = [r for r in rows if not _unrep(r, repo, s) or _stuckalive(r, keys, kept)]
+        ents = [x.split("\t") for x in keep.split("\n") if x]
+        kept = {"\t".join(x[:2]) for x in ents}
+        keys = {x[0] for x in ents}
+        fresh = {x[0]: x[2:5] for x in ents if len(x) >= 5 and x[2] != ""}
+        rows = [_refresh(r, fresh) if _unrep(r, repo, s) else r for r in rows
+                if not _unrep(r, repo, s) or _stuckalive(r, keys, kept)]
         now = [r for r in rows if _unrep(r, repo, s)]
         r = put(now + notes) if now else 0
         if r:
@@ -375,6 +381,14 @@ def _stuckalive(r, keys, kept):
     f = r.split("\t")
     m = ALIVE_RE.search(fld(f, 4))
     return fld(f, 1) in keys and (m is None or f"{fld(f, 1)}\t{m.group(1)}" in kept)
+
+
+def _refresh(r, fresh):
+    """The row r that restuck() keeps, its kind, issues and text those health gives its key now (fresh: key to
+    [kind, issues, text], watch_jq.STUCKROW). Bug: the row kept by its key woke with the poll's old reason, such as
+    other overdue test cases than health lists now. A key health gives no row of keeps r as it is."""
+    f = r.split("\t")
+    return "\t".join(f[:2] + fresh[fld(f, 1)]) if fld(f, 1) in fresh else r
 
 
 def _unrep(r, repo, seen):

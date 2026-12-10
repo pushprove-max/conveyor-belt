@@ -98,7 +98,9 @@ class Restuck(unittest.TestCase):
             if repo in self.said and isinstance(err, str):
                 with open(err, "a", encoding="utf-8") as o:
                     o.write(self.said[repo] + "\n")
-            return 0, json.dumps({"blocked": [], "stuck": self.health.get(repo, [])})
+            # Health gives each stuck entry its issue and since, as snap() does: restuck() wakes with health's text.
+            stuck = [{"issue": 1, "since": "2026-12-08T09:00:00Z", **e} for e in self.health.get(repo, [])]
+            return 0, json.dumps({"blocked": [], "stuck": stuck})
 
         def put(text):
             self.events.append(("wake", text))
@@ -175,6 +177,16 @@ class Restuck(unittest.TestCase):
         self.assertEqual(self.poll(rows, snaps), 0)
         self.assertEqual(self.events, [("ask", "alpha"), ("ask", "beta"), ("wake", watch_conveyor.wake(rows[1:]))],
                          "the row of c1 naming its ended process alive woke")
+
+    def test_restuck_wakes_with_the_reason_fresh_health_gives(self):
+        # Bug caught (review): the key matched, so restuck kept the poll's row and woke with its old reason, the
+        # overdue case "old" the snapshot named, though fresh health lists case "new" overdue now.
+        old = "alpha\tstuck:c1\tstuck\t#1\t#1 is stuck: its test step has had old running since 2026-12-08T09:00:00Z"
+        self.health = {"alpha": [{"card": "c1", "issue": 1, "step": "test", "since": "2026-12-08T09:30:00Z", "cases": ["new"]}]}
+        self.assertEqual(self.poll([old], {"alpha": snap("c1", "test", cases=["old"])}), 0)
+        new = "alpha\tstuck:c1\tstuck\t#1\t#1 is stuck: its test step has had new running since 2026-12-08T09:30:00Z"
+        self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake([new]))],
+                         "the wake did not give the reason fresh health gives (case new, since 09:30)")
 
     def test_restuck_adds_the_note_its_health_read_said(self):
         # Bug caught (self-heals list, D1): no test held that a set-aside note restuck's own health read says is a
