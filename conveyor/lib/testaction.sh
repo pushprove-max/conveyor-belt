@@ -199,29 +199,40 @@ tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/nu
 }
 # `conveyor.sh card [--release <version>] <title> <body>`: a card the Foreman's owner ordered (the Foreman runs it as
 # `foreman.sh ask <project> card ...`), or with --release the fix card of a red test file of a release's suite, whose body
-# then has the line `Release fix: <version>` (relfixes(), lib/fulltest.sh). An order that files an issue (it has the pack's
-# type label, as a fix issue has) is refused with no `## Cause` section, as the Foreman's filing hook refuses a fix issue.
+# then has the line `Release fix: <version>` (relfixes(), lib/fulltest.sh). An order that files an issue is refused with
+# no `## Cause` section, as the Foreman's filing hook refuses a fix issue.
+# Its type label (labels.type) follows the body, read with its fenced blocks out: a `Labels:` line gives the type and
+# area labels it names, as a plan's issue reads it (planlabels(), lib/issueform.sh); with none, a fix's body (a
+# `## What happens now` section, fixbody()) gets the type label and any other none, so a cleanup or a feature is not
+# held to the bug-card check (bug #3197: every order had it). A release's fix card (--release) always has it.
 # With the control record's rules.foremanissues (rules.releaseissues for --release) false (the Rules tab's Cards with no
 # GitHub issue) it starts a card with no GitHub issue (tcadd()), held until the owner's yes, as an issue the Foreman files
-# is. Otherwise it files the issue, with the pack's type and last priority and the area label of the file its body, else its title, names (cardarea(), lib/areas.sh), and holds it; the issue is made with the
+# is. Otherwise it files the issue, with that type label, the last priority and the area label of the file its body, else its title, names (cardarea(), lib/areas.sh), and holds it; the issue is made with the
 # built label, which the pick skips, taken off once the hold is in the control record. Prints what it started or filed.
 cardnew() { # [--release <version>] <title> <body>
-  local rule=foremanissues label='Foreman order' body='' out n u nocard rc a
+  local rule=foremanissues label='Foreman order' body='' out n u nocard rc a h l ty=$TYPE
   [ "${1:-}" != --release ] || { [[ ${2:-} =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]] || { echo "usage: conveyor.sh card [--release <version>] <title> <body>" >&2; return 2; }
     rule=releaseissues label='Release fix'; body=$'\n\nRelease fix: '$2; shift 2; }
   [ $# = 2 ] && [[ -n ${1//[[:space:]]/} && $1 != *$'\n'* && -n ${2//[[:space:]]/} ]] || { echo "usage: conveyor.sh card [--release <version>] <title> <body>" >&2; return 2; }
   body=$2$body; a=$(cardarea "$1" "$body") || a=''
+  if [ "$rule" = foremanissues ]; then
+    # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
+    h=$(unfenced 0 "" "$body") || { printf -v h "$UNFENCED_WHY" "$h"; echo "conveyor: $h Nothing filed." >&2; return 2; }
+    l=$(planlabels "\"${1:0:200}\"" "$h") || return 2
+    if [ -n "$l" ]; then ty=${l%%$'\t'*} l=${l#*$'\t'}; a=${l:-$a}
+    else fixbody "$h"; rc=$?; [ "$rc" = 0 ] || ty=''; [ "$rc" = 0 ] || [ "$rc" = 3 ] || { echo "conveyor: whether the body is a fix's (a \"## What happens now\" section) could not be read (exit $rc); nothing filed" >&2; return 2; }; fi
+  fi
   nocard=$(ctl 2>/dev/null | jq -r --arg r "$rule" '.rules[$r] == false' 2>/dev/null)
   if [ "$nocard" != true ] && ! grep -qE '^[[:space:]]*##[[:space:]]+Cause[[:space:]]*$' <<<"$body"; then
-    echo 'conveyor: an order that files an issue files a fix issue (it has the pack'"'"'s type label), and a fix issue needs a "## Cause" section: the source of the problem, a place in the code that already solves the same problem (or that none was found), and what the reader sees when the data is stale or missing. Add it and run the command again.' >&2; return 2
+    echo 'conveyor: an order that files an issue needs a "## Cause" section: the source of the problem, a place in the code that already solves the same problem (or that none was found), and what the reader sees when the data is stale or missing. Add it and run the command again.' >&2; return 2
   fi
   if [ "$nocard" = true ]; then
-    n=$(tcadd "" "$1" "$body" held "$label" ${a:+"$(jq -cn --arg t "$TYPE" --argjson p "$PRIOS" --arg a "$a" '[$t, $p[-1], $a]')"}) || return 1
+    n=$(tcadd "" "$1" "$body" held "$label" "$(jq -cn --arg t "$ty" --argjson p "$PRIOS" --arg a "$a" '[$t, $p[-1], $a] | map(select(. != ""))')") || return 1
     echo "conveyor: card $n is held, as it was asked for a Foreman session: release it (conveyor.sh control release $n) once the owner says yes" >&2
     echo "Card queued with no GitHub issue: ${1:0:200}"; return 0
   fi
   # Made with the built label, which the pick skips, until the hold is in the control record (as testissue() does).
-  out=$(gh_write issue create --title "${1:0:200}" --label "$TYPE" --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?; u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
+  out=$(gh_write issue create --title "${1:0:200}" ${ty:+--label "$ty"} --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?; u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
   [ -n "$n" ] || { ghunfiled "the issue" "$rc" "$out"; return 1; }
   echo "$u" # at once: an ask stopped at its limit while the hold waits still has the link (askfiling(), foreman/lib.sh)
   tahold "$n" 'it was filed for a Foreman session'

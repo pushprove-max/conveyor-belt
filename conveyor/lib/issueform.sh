@@ -27,6 +27,41 @@ mockuplined() { local u; u=$(unfenced 0 "" "$1") && grep -q '^Mockup lines:' <<<
 # UNFENCED_WHY: the refusal of a body the fence reader does not read; %s is unfenced's refusal, which names the line.
 # Its Python twin, for the filing checks, is pylib/foreman/common.py UNFENCED_WHY.
 UNFENCED_WHY='Not run: the fence reader cannot read this body (%s), so its sections could not be checked. Change that line and file it again.'
+# planlabels <k> <body of issue k, fenced blocks out>: the labels its `Labels:` line (after any indent) asks for,
+# as `<type label or empty><TAB><area label or empty>`; nothing with no such line. The line is a comma-separated list
+# of the pack's type label (TYPE) and one area label (the pack's areaPrefix, AREA, and more text with no white space
+# or comma), each at most once. A second such line, an empty item or any other label refuses it, naming the line,
+# exit 2: a plan's issue is a feature unless its body asks for the type label (bug: every one was filed as a bug).
+# Read for a plan's issues (heldcheck(), commands/parts.sh) and a Foreman order (cardnew(), lib/testaction.sh).
+planlabels() { # <k> <body>
+  local l n x ty='' a='' xs=() ls=()
+  mapfile -t ls < <(grep '^[[:space:]]*Labels:' <<<"$2")
+  n=${#ls[@]}
+  if [ "$n" -gt 1 ]; then
+    printf -v l '"%.200s", ' "${ls[@]%$'\r'}"
+    echo "conveyor: issue $1 has $n lines that start with \"Labels:\", not one: ${l%, }; keep one; nothing filed" >&2; return 2
+  fi
+  [ "$n" = 1 ] || return 0
+  l=$(grep -m 1 '^[[:space:]]*Labels:' <<<"$2"); l=${l%$'\r'}
+  [[ $l =~ ,[[:space:]]*$ ]] || IFS=, read -ra xs <<<"${l#*:}"
+  [ ${#xs[@]} -gt 0 ] || xs=('')
+  for x in "${xs[@]}"; do
+    x=${x#"${x%%[![:space:]]*}"} x=${x%"${x##*[![:space:]]}"}
+    if [ -z "$ty" ] && [ "$x" = "$TYPE" ]; then ty=$x
+    elif [ -z "$a" ] && [ -n "$AREA" ] && [[ $x == "$AREA"?* && $x != *[[:space:][:cntrl:],]* ]]; then a=$x
+    else echo "conveyor: issue $1: the line \"${l:0:200}\" is not a comma-separated list of the type label $TYPE and one area label that starts with $AREA, each at most once: write it so; nothing filed" >&2; return 2; fi
+  done
+  printf '%s\t%s\n' "$ty" "$a"
+}
+# fixbody <body, fenced blocks out (unfenced() above)>: exit 0 when the body is a fix issue's, 3 when it is not, by the
+# reader of the Foreman's filing checks and `conveyor.sh foreman check-issue` (filing_cause.issue_no_cause): it has a
+# `## What happens now` section (common.has_heading). Any other exit is a failure. The text goes on stdin.
+fixbody() { # <body, fenced blocks out>
+  printf '%s' "$1" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c 'import sys
+if sys.path[:1] == [""]: del sys.path[0]
+from pylib.foreman import common
+sys.exit(0 if common.has_heading(sys.stdin.read(), "What happens now") else 3)'
+}
 # shellcheck disable=SC2034 # DWINLINE is read by SPLITSIZE (lib/slices.sh) and DONEWHEN (lib/donewhen.sh)
 DWINLINE='def dwinline: [splits("\r?\n")] as $l
     | ([range($l | length) | select($l[.] | test("^\\s*Done when:\\s*\\S"; "i"))] | first) as $i

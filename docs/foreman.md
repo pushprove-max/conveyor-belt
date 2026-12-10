@@ -560,8 +560,12 @@ files with `foreman.sh ask <project> suite-plan file <id>`.
 When the Rules tab's **Foreman orders** (under **Foreman acts without asking & Skip GitHub issues**) is On, the Foreman starts a change that
 you order with `foreman.sh ask <project> card <title> <body>`. The command files no issue: it starts a held card with
 no GitHub issue and says so, and `conveyor.sh control release <card id>` releases it after your yes. Off, the command
-files a fix issue and holds it, and it refuses a body with no `## Cause` section, as the filing check does for any fix
-issue. The filing check reads the command only for a plan that the session opened (see "Filing a plan"). For the fix
+files an issue and holds it, and it refuses a body with no `## Cause` section. A body with one `Labels:` line
+outside a fenced block gets the labels that line names and no other type label, as an issue of a plan does. With no
+such line, the issue or card gets the type label that `labels.type` in the pack sets (such as `bug`) only when its body
+has a `## What happens now` section outside a fenced block, as the filing check reads a fix issue. Then a cleanup or a
+feature gets no type label, so the check for a bug card does not hold it. The filing check reads the command only for a plan that the session opened (see
+[Filing a plan](#filing-a-plan) for both). For the fix
 card of a red release suite, the Foreman runs `foreman.sh ask <project> card --release <version> <title> <body>`.
 **Release fix cards** decides the same way for it: On, the card has no GitHub issue, and Conveyor reads its
 `Release fix: <version>` line and starts the suite again once each fix card has landed and its change is in the commit

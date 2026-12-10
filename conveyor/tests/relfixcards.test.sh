@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Engine cases: `conveyor.sh release-run fixcards <version>` (relfixcards(), lib/relfixcards.sh), the fix cards of a
-# failed release run's test files, bundled by the area of their file.
+# failed release run's test files, bundled by the area of their file; and the labels of the issue `conveyor.sh card`
+# (cardnew(), lib/testaction.sh), which files them and the Foreman's orders, gives.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -49,6 +50,20 @@ t_relfixcardsbundle() {
   [ "$(jq -sc '.[2:] | map([.title, [.body | scan("(?m)^File: (.*)$")[0]]])' "$STUB/filed")" = '[["Release fix: 1 failed test files in area:y (1.1.0)",["y/b2.test.sh"]]]' ] \
     && grep -qF 'x/a1.test.sh is named by an open fix card of 1.1.0: no card for it' "$T/$CASE/out2" \
     || fail "the second run, before GitHub's search finds the issues filed, filed a card for a file an open fix card names, or none for the new file: $(cat "$STUB/filed" "$T/$CASE/out2")"
+}
+# Bug it catches (#3197): `conveyor.sh card` (cardnew(), lib/testaction.sh), the Foreman's order, filed every issue with
+# the pack's type label, so a cleanup was held to the bug-card check, which it cannot pass. A body with no
+# `## What happens now` section (one in a fenced block does not count) gets no type label; one with the section gets it;
+# a `Labels: bug` line with no such section gets it too, as planissues reads that line.
+t_cardtypelabel() {
+  setup '[]'
+  local b='Rename x.\n\n## Cause\nNone.\n\n## Done when\n- x is renamed.\n' out
+  loop card 'Cleanup' "$(printf "$b"'\n```\n## What happens now\n```\n')" > "$T/$CASE/out" 2>&1 \
+    && loop card 'Fix' "$(printf '## What happens now\nIt fails.\n\n'"$b")" >> "$T/$CASE/out" 2>&1 \
+    && loop card 'Asked' "$(printf 'Labels: bug\n\n'"$b")" >> "$T/$CASE/out" 2>&1 || fail "card failed: $(cat "$T/$CASE/out")"
+  out=$(jq -sc 'map([.title, (.labels | map(.name) | index("bug") != null)])' "$STUB/filed")
+  [ "$out" = '[["Cleanup",false],["Fix",true],["Asked",true]]' ] \
+    || fail "the type label did not follow the body (a cleanup, a fix, a Labels: bug line): $out $(cat "$T/$CASE/out")"
 }
 # Bug it catches: the rest of the release-check rule, which the Foreman follows for a red release suite, told it to
 # file one fix card for each failure, so the Foreman never ran `release-run fixcards` and filed no bundle.

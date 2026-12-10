@@ -628,7 +628,9 @@ Tests:
   `suiteAtOnce` (`conveyor/README.md`, Test actions).
 - `card [--release <version>] <title> <body>` is the Foreman's order (`foreman.sh ask <project> card ...`). With the
   rule **Foreman orders** On (**Release fix cards**, with `--release`), it starts a held card with no GitHub issue.
-  Otherwise it files an issue and holds it.
+  Otherwise it files an issue and holds it. A body with a `Labels:` line gets the labels that line names and no
+  others. With no such line, the type label (`labels.type`) goes on only when the body has a `## What happens now`
+  section. A `--release` card always gets the type label.
 - `mockup <issue> <file>` stores an HTML file as the approved mockup of one issue, as `mockups/<issue>.html` in the
   state folder (`conveyor.sh state-dir`). The file stays on the build machine and does not go to GitHub. A second
   store for the same issue replaces the file. A file over 5 MB, or one that does not start with `<` after its blank
