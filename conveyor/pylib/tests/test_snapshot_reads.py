@@ -310,6 +310,18 @@ class PickList(unittest.TestCase):
               {"number": 2, "title": "b", "body": "Intro\nFollow-up to #9 (Conveyor card c1)", "labels": fu}]
         self.assertEqual([x["number"] for x in upnext.upnext(xs, [], [], O)], [2])
 
+    def test_filed_held(self):
+        # Bug it catches (#3196 F3): the snapshot's hold rule left out filedheld, so the Board showed a follow-up filed
+        # held (its body's HELDLINE line, lib/paths.sh) as free while the pick (upnext.jq) held it. Held until the
+        # owner's release (startSeen); the line without the follow-up label holds nothing. Both are the owner's, so
+        # heldnew (an outside author's issue) holds neither.
+        body = "Split it\n\nFiled held: it names the path conveyor/lib/. It starts once the owner releases it."
+        xs = [{"number": 1, "title": "a", "body": body, "labels": [{"name": "follow-up"}], "authorAssociation": "OWNER"},
+              {"number": 2, "title": "b", "body": body, "labels": [], "authorAssociation": "OWNER"}]
+        self.assertEqual([[x["number"], x["hold"]] for x in upnext.upnext(xs, [], [], O)], [[1, True], [2, False]])
+        got = upnext.upnext(xs, [], [], {**O, "ctl": {"startSeen": [1]}})
+        self.assertEqual([[x["number"], x["hold"]] for x in got], [[1, False], [2, False]])
+
     def test_card_wait(self):
         # Bug it catches (#2621), as upnext.jq: an issue whose `Depends on:` line names a card given back by retry (its
         # picked line among the retried ones) read as done or as a bad line; it waits on that card, with no rule, until a

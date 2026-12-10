@@ -366,8 +366,29 @@ t_askfilingheldpath() {
   done
   [ "$(grep -c "filedheld-$DKC-" "$CONVEYOR_LEDGER")" = 2 ] && grep -q 'filed held: it names the path conveyor/lib/' "$CONVEYOR_LEDGER" \
     || fail "the ledger has no Needs-you item for each held follow-up: $(cat "$CONVEYOR_LEDGER" 2>/dev/null)"
+  # #3196 F1, as filed. Bug it catches: askfiled() gave the item no options, so the Board offered its default, none,
+  # as the one answer.
+  [ "$(jq -sc 'map(select(.id | startswith("filedheld-")) | .options) | unique' "$CONVEYOR_LEDGER")" = '[["Release it","Leave it held"]]' ] \
+    || fail "a held follow-up's item as filed does not offer Release it and Leave it held: $(cat "$CONVEYOR_LEDGER")"
+  # #3196 F2: the pick's status too, as a pick that fails names neither card.
   fx_in 'locked pick "" "" "[]"'
+  [ "$RC" = 0 ] || fail "the pick with both follow-ups held failed ($RC): $(cat "$T/$CASE/run.out")"
   for id in $ids; do ! grep -q "$id" "$T/$CASE/run.out" || fail "the pick took the held follow-up $id: $(cat "$T/$CASE/run.out")"; done
+  # #3196 F1. Bug it catches: the item offered `none` as its answer, which closed it and left the card held with
+  # nothing in Needs you. Answered `none` (the old button), askheldgone() asks it again with its options and the card
+  # stays held; answered "Release it" by the owner, it releases the card and closes the item.
+  local a=${ids%%$'\n'*} b=${ids##*$'\n'} ia ib
+  ia=$(jq -sr --arg f "the follow-up $a " 'map(select(.question // "" | contains($f))) | first | .id' "$CONVEYOR_LEDGER")
+  ib=$(jq -sr --arg f "the follow-up $b " 'map(select(.question // "" | contains($f))) | first | .id' "$CONVEYOR_LEDGER")
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'd() { CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" "$@" > /dev/null; }
+    d answer '"$ia"' none --by owner && d answer '"$ib"' "$ASKHELDREL" --by owner && askheldgone'
+  [ "$RC" = 0 ] || fail "askheldgone failed ($RC): $(cat "$T/$CASE/run.out")"
+  out=$(jq -sc --arg a "$ia" --arg b "$ib" '[(map(select(.id == $a)) | last | [.answer, .options]), (map(select(.id == $b)) | last | .answer)]' "$CONVEYOR_LEDGER")
+  [ "$out" = '[[null,["Release it","Leave it held"]],"Closed: the follow-up is no longer held"]' ] \
+    || fail "the item answered none is not asked again with its options, or the one answered Release it is not closed: $out"
+  out=$(jq -c --arg a "$a" --arg b "$b" '[.cards[] | select(.id == $a or .id == $b) | [.id == $a, (.held // false)]] | sort' "$ST/testactions/cards.json")
+  [ "$out" = '[[false,false],[true,true]]' ] || fail "the card answered Release it is not released, or the one answered none is: $out"
 }
 
 # #3196 D2, a project that files issues. Bug it catches: a chosen FILE: option that holds the reserved word "security"

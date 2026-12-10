@@ -75,6 +75,9 @@ askoption() { # <card> <question json> <option number>
 }
 # ASKFILEDO: the options of the Needs-you item of askfiling().
 ASKFILEDO='["I filed it", "It is not needed"]'
+# ASKHELDREL, ASKHELDKEEP: the options of the Needs-you item of a follow-up filed held (askfiled()). Bug they stop: with
+# no options the Board showed the default, none, as the one answer, which closed the item and left the follow-up held.
+ASKHELDREL='Release it' ASKHELDKEEP='Leave it held'
 # Bug it fixes: an owner's chosen option that promised to file an issue or a card landed with nothing filed and
 # nothing said, as a card session has no step that files one. The engine reads no promise from an option's words (a
 # word list misses "open a ticket" and takes "do not file an issue"): the asking session marks such an option with
@@ -134,7 +137,9 @@ askholdwhy() { # <question> <option>
 # ends with the line HELDLINE (lib/paths.sh), which the pick holds it by (filedheld) before its hold is saved; a card
 # held as `control hold` holds one, or an issue held with control hold; and its log line and a Needs-you item of the
 # ledger, id filedheld-<card>-<its key>, say "filed held: it names <the path or word>; release it with control release
-# <id>". askheldgone() closes that item once the follow-up is no longer held.
+# <id>". Its options are ASKHELDREL and ASKHELDKEEP, with no default: askheldgone() (lib/needsask.sh) releases the
+# follow-up on the owner's ASKHELDREL, asks again on any other answer but ASKHELDKEEP (an ASKHELDREL not the owner's
+# too), and closes the item once the follow-up is no longer held or was released since it was asked.
 # Each one filed is noted, by the sha256 of card, question, option, title and body (two follow-ups can share a
 # title), in the file filed beside the card's kept question (askkept()), and one noted there is not filed again: the
 # same option chosen again (a retry, a
@@ -180,7 +185,7 @@ askfiled() { # <card> <option> <question> <follow-ups json>
     if [ -n "$held" ]; then
       e="filed held: it names $why; release it with control release ${id#\#}"
       out=$(CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" add "filedheld-$1-$k" "Card $1: the follow-up $id \"$t\" of the chosen option $o was $e" \
-        none "conveyor engine: card $1 answered" --reask "a held follow-up of its own, $id" 2>&1 >/dev/null) \
+        none "conveyor engine: card $1 answered" --options "[\"$ASKHELDREL\", \"$ASKHELDKEEP\"]" --reask "a held follow-up of its own, $id" 2>&1 >/dev/null) \
         || { e=${out##*$'\n'}; echo "ledger refused the Needs-you item of the held follow-up $id \"$t\": ${e//[[:cntrl:]]/ }; release it with control release ${id#\#} when it may start"; return 1; }
       echo "conveyor: card $1: the chosen option $o: follow-up $id $e: $t" >&2
       continue

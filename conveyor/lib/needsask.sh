@@ -611,24 +611,55 @@ needsnotify() {
        ((.reason // "") | split("\n")[0] | gsub("\t"; " ") | .[0:200])] | map(tostring) | join("\t")' <<<"$cs")
   rm -f "$tmp"
 }
-# askheldgone: each open Needs-you item of a follow-up filed held (id filedheld-<card>-<key>, askfiled() in
-# lib/decision.sh, its question names the follow-up as "the follow-up <#issue or card id> ") whose follow-up is no
-# longer held is answered ASKHELDGONE: an issue the control record's held does not have (released, or closed), a card
-# whose entry on the Tests page's record is not held. One whose hold cannot be read is left open. Bug it stops: the
-# owner ran the `control release` the item asked for, and Needs you kept asking.
+# askheldgone: each Needs-you item of a follow-up filed held (id filedheld-<card>-<key>, askfiled() in lib/decision.sh,
+# its question names the follow-up as "the follow-up <#issue or card id> ") but one the engine closed (ASKHELDGONE, not
+# marked the owner's). Held: an issue the control record's held has, a card whose entry on the Tests page's record is
+# held. Released since: an issue with a drop of its hold in HOLDLOG at or after the item's askedAt (read as splitmine(),
+# lib/grow.sh, reads it), so the hold the item asks about is gone though a later `control hold` holds it again; a
+# card's release leaves no such line. One whose hold or HOLDLOG cannot be read is left as it is.
+#   - Not held, or released since, the item open or answered ASKHELDREL: answered ASKHELDGONE. Bugs it stops: the owner
+#     ran the `control release` the item asked for, and Needs you kept asking; an old answer released a new hold.
+#   - Held, answered ASKHELDREL as decision.sh marked the owner's (askedby()): the owner's `control release` of the
+#     follow-up, then the answer is made ASKHELDGONE, so it is not read again.
+#   - Held, answered any other text but ASKHELDKEEP, or ASKHELDREL not marked the owner's (auto decide's, a Foreman's:
+#     only the owner releases a held follow-up): asked again with the options. The answer is matched as it is, control
+#     characters too. Bug it stops: that answer closed the item and the follow-up stayed held with nothing in Needs you.
 ASKHELDGONE='Closed: the follow-up is no longer held'
 askheldgone() {
-  local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl} rows c id asked f h
+  local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl} rows c id asked f kind ans q h e drops='[]'
   [ -e "$led" ] || return 0
-  rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) && c=$(ctl) \
-    || { echo "conveyor: the decision ledger $led or the control record could not be read; no held follow-up's Needs-you item is closed" >&2; return 1; }
-  while IFS=$'\t' read -r id asked f; do
-    if [[ $f == \#* ]]; then h=$(jq -r --argjson n "${f#\#}" '.held | index($n) != null' <<<"$c" 2>/dev/null) || continue
+  rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) && rows=$(askedby "$led" "$rows") && c=$(ctl) \
+    || { echo "conveyor: the decision ledger $led or the control record could not be read; no held follow-up's Needs-you item is read" >&2; return 1; }
+  [ ! -e "$HOLDLOG" ] || drops=$(jq -cn '[inputs | if type == "object" and (.issue | type) == "number" and (.at | type) == "string"
+    then {issue, at} else error("a line is not {at, issue}") end]' "$HOLDLOG" 2>/dev/null) || drops=''
+  while IFS=$'\x1f' read -r id asked f kind ans q; do
+    if [[ $f == \#* ]]; then
+      [ -n "$drops" ] || { echo "conveyor: $HOLDLOG could not be read; decision $id waits" >&2; continue; }
+      h=$(jq -r --argjson n "${f#\#}" --argjson d "$drops" --arg t "$asked" 'if any($d[]; .issue == $n and .at >= $t) then false
+        else .held | index($n) != null end' <<<"$c" 2>/dev/null) || continue
     else h=$(jq -r --arg c "$f" 'any(.cards[]; (.id == $c or .card == $c) and .held == true)' "$TACARDS" 2>/dev/null) || continue; fi
-    [ "$h" = false ] || continue
-    mainclose "$id" "$asked" "" "$ASKHELDGONE" && echo "conveyor: decision $id is closed: the follow-up $f is no longer held" >&2
-  done < <(jq -r '.[] | select((.id | type) == "string" and (.id | startswith("filedheld-")) and .answeredAt == null)
-    | [.id, .askedAt, ((.question // "") | capture("the follow-up (?<f>#[0-9]+|c[0-9]{8}T[0-9]{6}-[^ ]+-0) ").f)] | select(length == 3) | @tsv' <<<"$rows")
+    case $h:$kind in
+      false:open | false:release)
+        mainclose "$id" "$asked" "$ans" "$ASKHELDGONE" && echo "conveyor: decision $id is closed: the follow-up $f is no longer held, or was released since" >&2 ;;
+      true:release)
+        if e=$(CONVEYOR_RELEASEBY='' bash "$HERE/conveyor.sh" control release "${f#\#}" 2>&1 > /dev/null < /dev/null); then
+          echo "conveyor: decision $id is answered \"$ans\" by the owner: the follow-up $f is released" >&2
+          mainclose "$id" "$asked" "$ans" "$ASKHELDGONE" || echo "conveyor: decision $id could not be closed after the release of $f" >&2
+        else echo "conveyor: decision $id is answered \"$ans\", but the follow-up $f could not be released: ${e//$'\n'/ }; it is tried again in the next pass" >&2; fi ;;
+      true:other | true:notowner)
+        e="its answer \"${ans:0:200}\" released nothing"
+        [ "$kind" = other ] || e="its answer \"${ans:0:200}\" is not the owner's, and only the owner releases it"
+        e=$(CONVEYOR_MAIN=$MAIN bash "$dec" add "$id" "$q" none "conveyor engine: askheldgone" --options "[\"$ASKHELDREL\", \"$ASKHELDKEEP\"]" \
+           --reask "$e; the follow-up $f is still held" 2>&1 >/dev/null) \
+           && echo "conveyor: decision $id is asked again: its answer \"$ans\" released nothing, and the follow-up $f is still held" >&2 \
+           || echo "conveyor: decision $id could not be asked again: ${e//$'\n'/ }; the follow-up $f is still held" >&2 ;;
+    esac
+  done < <(jq -r --arg gone "$ASKHELDGONE" --arg rel "$ASKHELDREL" --arg keep "$ASKHELDKEEP" '.[]
+    | select((.id | type) == "string" and (.id | startswith("filedheld-")) and (.answer != $gone or ._by == "owner"))
+    | [.id, .askedAt, ((.question // "") | capture("the follow-up (?<f>#[0-9]+|c[0-9]{8}T[0-9]{6}-[^ ]+-0) ").f),
+       (if .answer == null then "open" elif .answer == $keep then "keep" elif ._by != "owner" then "notowner"
+        elif .answer == $rel then "release" else "other" end), (.answer // ""), .question]
+    | select(length == 6) | map(tostring | gsub("[[:cntrl:]]"; " ")) | join("\u001f")' <<<"$rows")
 }
 # needsjob: the loop's job beside the cards: the standing review-retry and the landing of a second review block, the
 # items put to the owner (and the Needs-you items of held follow-ups released since, askheldgone()), the auto pass,

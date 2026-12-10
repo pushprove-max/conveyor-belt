@@ -628,7 +628,11 @@ that `conveyor.sh auto reserved` prints (a whole word, in any case). Conveyor fi
 `control hold <id>` does, and the belt does not pick it. The body of a held issue ends with the line "Filed held: it
 names <the path or word>. It starts once the owner releases it." Its log line and an open decision
 `filedheld-<card id>-<key>` in Needs you say "filed held: it names <the path or word>; release it with control release
-<id>". Run that command to start it. Needs you closes the decision once the follow-up is no longer held. A follow-up with a `Release fix:` line is never held by this rule. A follow-up that names neither starts
+<id>". Run that command to start it, or answer the decision "Release it" yourself, on the Board or with `--by owner`:
+the loop then releases the follow-up. "Leave it held" keeps it held. Any other answer, or a "Release it" that auto or
+the Foreman gives, releases nothing, so Needs you asks again. Needs you closes the decision once the follow-up is no
+longer held. It closes it too when you release the follow-up issue yourself, even if you hold it again before the loop
+looks: that new hold is yours, and an older "Release it" does not release it. A follow-up with a `Release fix:` line is never held by this rule. A follow-up that names neither starts
 at once.
 
 Two answers get no follow-ups: a decision in your own words that starts with `FILE: `, and an option of a question
