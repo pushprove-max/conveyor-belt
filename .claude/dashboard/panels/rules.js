@@ -83,7 +83,7 @@
   const STANDING = [
     ['asked-fix', 'Requested fix','the Foreman files the fix you ask for and queues it at once'],
     ['review-followup', 'Review follow-up', 'a follow-up that only finishes or corrects a card you approved is queued'],
-    ['release-check', 'Release check', 'a failed check in a release you asked for gets one fix card, then the release goes on'],
+    ['release-check', 'Release check', 'a failed check in a release you asked for gets its fix cards, with the cards of failed test files bundled by area, then the release goes on'],
     ['fixed-block', 'Fixed block', 'a card blocked by a cause that a landed fix removed waits on that fix and is tried again'],
     ['review-retry', 'Auto-retry review findings', 'Land cards and turn review findings into follow-ups instead of blocking. Retry older review-blocked cards once without waking the Foreman.'],
   ];

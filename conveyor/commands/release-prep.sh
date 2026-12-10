@@ -85,6 +85,8 @@
 # processes left of it too, so none holds the release lock. Exit 2: refused (a run is already under way; none to stop).
 # `conveyor.sh release-run atonce` prints relatonce(), which the Foreman's release question names; with --machine
 # local, that of a run on this machine, as `release-run ... --machine local` runs it.
+# `conveyor.sh release-run fixcards <version>` files the fix cards of the failed run's test files, bundled by area
+# (relfixcards(), lib/relfixcards.sh).
 # Sourced by conveyor.sh.
 . "$HERE/lib/slots.sh" && . "$HERE/lib/prompts.sh" && . "$HERE/lib/control.sh" || exit 1
 . "$HERE/lib/issues.sh" && . "$HERE/lib/pick.sh" && . "$HERE/lib/session.sh" || exit 1
@@ -93,7 +95,7 @@
 . "$HERE/lib/followups.sh" || exit 1
 . "$HERE/lib/flaky.sh" && . "$HERE/lib/testfiles.sh" || exit 1 # testowners(): a flaky case's test file, for its issue's area label (casefile())
 . "$HERE/lib/fulltest.sh" || exit 1
-. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" && . "$HERE/lib/relstyle.sh" || exit 1
+. "$HERE/lib/suitehost.sh" && . "$HERE/lib/relcov.sh" && . "$HERE/lib/relsrc.sh" && . "$HERE/lib/reltests.sh" && . "$HERE/lib/relafter.sh" && . "$HERE/lib/relskip.sh" && . "$HERE/lib/relscan.sh" && . "$HERE/lib/relversion.sh" && . "$HERE/lib/relstyle.sh" && . "$HERE/lib/relfixcards.sh" || exit 1
 . "$HERE/lib/run.sh" && . "$HERE/lib/machine.sh" && . "$HERE/lib/install.sh" || exit 1
 names || exit 1
 RELHELP="Only the owner decides a release: the Foreman runs conveyor.sh release only after the owner says yes in chat."
@@ -842,6 +844,7 @@ elif [ "$CMD_ARG" = release-run ]; then
     # With --machine local: the number of a run here, as `release-run ... --machine local` runs it, whatever the rule says.
     if [ $# = 3 ]; then export CONVEYOR_RELEASE_MACHINE=local; else unset CONVEYOR_RELEASE_MACHINE; fi
     hostrule release-run && hostslots release-run && relatonce release-run
+  elif [ $# = 2 ] && [ "$1" = fixcards ] && [[ $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then relfixcards "$2"
   else
     how=; by=
     # For the forms that run release-prep's suite (not anyway, which runs none), last: the machine of this run alone (--machine local: here, whatever the rule says, lib/suitehost.sh), then the suite's mode.
@@ -849,7 +852,7 @@ elif [ "$CMD_ARG" = release-run ]; then
     if [ $# -ge 2 ] && [ "$1" != anyway ] && [[ ${!#} =~ ^--(parallel|serial)$ ]]; then RELMODE=${BASH_REMATCH[1]}; set -- "${@:1:$#-1}"; fi
     if [ $# = 2 ] && [ "$1" = prep ]; then how=prep; shift
     elif [ $# = 4 ] && [ "$1" = anyway ] && [ "$3" = --by ] && [[ $4 == *[![:space:]]* && $4 != *$'\n'* ]]; then how=anyway by=$4; set -- "$2"; fi
-    [ $# = 1 ] && [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "usage: conveyor.sh release-run [prep] <version: X.Y.Z> [--parallel | --serial] [--machine local] | release-run anyway <version: X.Y.Z> --by <who> | release-run skip <version: X.Y.Z> --by <who> [--allow-commit <sha>]... | release-run stop [<version: X.Y.Z> | <since>] | release-run atonce [--machine local]" >&2; exit 2; }
+    [ $# = 1 ] && [[ $1 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "usage: conveyor.sh release-run [prep] <version: X.Y.Z> [--parallel | --serial] [--machine local] | release-run anyway <version: X.Y.Z> --by <who> | release-run skip <version: X.Y.Z> --by <who> [--allow-commit <sha>]... | release-run stop [<version: X.Y.Z> | <since>] | release-run atonce [--machine local] | release-run fixcards <version: X.Y.Z>" >&2; exit 2; }
     mkdir -p "$CARDS/release" && releasego "$1" $how "$by"
   fi
 else

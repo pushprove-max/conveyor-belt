@@ -371,8 +371,13 @@ the run fails, when a check stops it, and when you stop it (`conveyor.sh release
 
 ## Fix cards of a failed suite
 
-When the suite of step 4 fails, file one fix card for each failure. Put the line `Release fix: <version>` in the body
-of each fix card. The Foreman does this for you when the `release-check` kind of standing yes is on.
+When the suite of step 4 fails, run `conveyor.sh release-run fixcards <version>`. It files the fix cards of the
+failed test files, bundled by area: one card holds at most 10 failed test files of one area. The card's title is
+"Release fix: <n> failed test files in <area> (<version>)". Its body names each file with its failure line, has one
+Done-when line for each file, and has the line `Release fix: <version>`. The command files no card for a file that
+an open fix card names, if that card was filed after that run ended. So you can run it again. A failed check that is not a test file, such as a
+privacy hit, gets a fix card of its own: put the line `Release fix: <version>` in its body. The Foreman does all
+this for you when the `release-check` kind of standing yes is on.
 With the Rules tab's **Release fix cards** On, a fix card has no GitHub issue (`conveyor.sh card --release <version> <title> <body>`). Conveyor reads its `Release fix: <version>` line, and the record of the run lists it by its card id.
 
 `conveyor.sh serve` reads these cards again after each wait of the `tunables.idle` setting in the pack. It reads only

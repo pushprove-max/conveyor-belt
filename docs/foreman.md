@@ -902,8 +902,9 @@ asking"). The pack keeps the list as `auto.standing`. A kind works whether `/con
   follow-up: it goes on the self-heals list as a real bug ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
   A finding of a release fix card, and the finding that review-land files, still get a follow-up.
 - `release-check`: a check fails in a release you asked for, such as a false privacy hit or a red test file. The
-  Foreman files one fix card for each failure, with the line `Release fix: <version>` in its body. When the fix
-  lands, the release goes on. After a failed suite, Conveyor runs the suite again itself when each fix card has landed
+  Foreman runs `conveyor.sh release-run fixcards <version>` for the failed test files: their fix cards are bundled
+  by area. It files one fix card for each other failure, with the line `Release fix: <version>` in its body. When the
+  fix lands, the release goes on. After a failed suite, Conveyor runs the suite again itself when each fix card has landed
   ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)).
 - `fixed-block`: a fix that landed removed the cause of a blocked card. The Foreman adds `Depends on: #<fix>` to the
   card's issue and runs `conveyor.sh retry <issue> --fresh`.
