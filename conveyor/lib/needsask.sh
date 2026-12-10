@@ -614,9 +614,12 @@ needsnotify() {
 # askheldgone: each Needs-you item of a follow-up filed held (id filedheld-<card>-<key>, askfiled() in lib/decision.sh,
 # its question names the follow-up as "the follow-up <#issue or card id> ") but one the engine closed (ASKHELDGONE, not
 # marked the owner's). Held: an issue the control record's held has, a card whose entry on the Tests page's record is
-# held. Released since: an issue with a drop of its hold in HOLDLOG at or after the item's askedAt (read as splitmine(),
-# lib/grow.sh, reads it), so the hold the item asks about is gone though a later `control hold` holds it again; a
-# card's release leaves no such line. One whose hold or HOLDLOG cannot be read is left as it is.
+# held. Released since: an issue with any drop of its hold in HOLDLOG (read as splitmine(), lib/grow.sh, reads it), so
+# the hold the item asks about is gone though a later `control hold` holds it again; a card whose entry is reheld (held
+# again by `control hold`, testcardact()): a card's release leaves no HOLDLOG line, and an entry filed held is not
+# reheld. No time is compared: the follow-up was filed held when the item was asked, so each drop or new hold came
+# after it, and a clock set back would date a new hold before the item. One whose hold or HOLDLOG cannot be read is
+# left as it is, and said.
 #   - Not held, or released since, the item open or answered ASKHELDREL: answered ASKHELDGONE. Bugs it stops: the owner
 #     ran the `control release` the item asked for, and Needs you kept asking; an old answer released a new hold.
 #   - Held, answered ASKHELDREL as decision.sh marked the owner's (askedby()): the owner's `control release` of the
@@ -635,9 +638,12 @@ askheldgone() {
   while IFS=$'\x1f' read -r id asked f kind ans q; do
     if [[ $f == \#* ]]; then
       [ -n "$drops" ] || { echo "conveyor: $HOLDLOG could not be read; decision $id waits" >&2; continue; }
-      h=$(jq -r --argjson n "${f#\#}" --argjson d "$drops" --arg t "$asked" 'if any($d[]; .issue == $n and .at >= $t) then false
-        else .held | index($n) != null end' <<<"$c" 2>/dev/null) || continue
-    else h=$(jq -r --arg c "$f" 'any(.cards[]; (.id == $c or .card == $c) and .held == true)' "$TACARDS" 2>/dev/null) || continue; fi
+      # The drops are read from a file: as one argument, a long HOLDLOG is over the system's argument limit.
+      h=$(jq -r --argjson n "${f#\#}" --slurpfile d <(printf '%s' "$drops") 'if any($d[0][]; .issue == $n) then false
+        else .held | index($n) != null end' <<<"$c" 2>/dev/null) \
+        || { echo "conveyor: the hold of $f could not be read; decision $id waits" >&2; continue; }
+    else h=$(jq -r --arg c "$f" 'any(.cards[]; (.id == $c or .card == $c) and .held == true and .reheld != true)' "$TACARDS" 2>/dev/null) \
+      || { echo "conveyor: the hold of $f could not be read; decision $id waits" >&2; continue; }; fi
     case $h:$kind in
       false:open | false:release)
         mainclose "$id" "$asked" "$ans" "$ASKHELDGONE" && echo "conveyor: decision $id is closed: the follow-up $f is no longer held, or was released since" >&2 ;;
