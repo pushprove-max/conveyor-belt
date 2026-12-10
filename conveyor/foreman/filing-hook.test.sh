@@ -234,7 +234,7 @@ passes "foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body a
 passes "foreman.sh ask alpha card Fix '$FIX'" "ask card of a fix body after the session read a plan"
 }
 
-# The mockup Controls check (pylib/foreman/filing_actions.py), last of the filing checks, through the plugin's hook line.
+# The mockup Controls check (pylib/foreman/filing_actions.py), before the Data check, through the plugin's hook line.
 # Bug caught: an issue that builds mockup lines passed every check with no word on what its buttons do and Done-when
 # lines that only test what the Board shows, so a card built buttons that called the wrong thing or nothing.
 # refuses <file> <text>: the filing of the body file in M is denied with exactly that reason.
@@ -251,7 +251,7 @@ local base=$'## Cause\nThe plan panel has no buttons.\nBenefit: the owner review
 act=$'## Controls\n- "Review plan": starts a review round; the panel shows its status.\n- "Plan": no action\n'
 printf '%sMockup lines: M3-M9\n## Done when\n- The panel shows.\n' "$base" > "$M/none.md" \
   && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review Plan" and sees the round.\n- The panel shows "Review plan".\n' "$base" "$act" > "$M/nowork.md" \
-  && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "$act" > "$M/good.md" \
+  && printf '%sMockup lines: M3-M9\n%s## Data\n- none: this part draws no data\n## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "$act" > "$M/good.md" \
   && printf '%sMockup lines: M3-M9\n%s## Done when\n- The panel shows.\n  - A test clicks "Review plan" and sees the review round start.\n' "$base" "$act" > "$M/nested.md" \
   && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "${act/- \"Review/* \"Review}" > "$M/star.md" \
   && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "${act/- \"Plan/1. \"Plan}" > "$M/numbered.md" \
@@ -269,10 +269,59 @@ refuses star.md "$none"
 refuses numbered.md "$none"
 passes "gh issue create -R example/alpha --title Panel --body-file good.md" "a mockup issue whose Done when operates each action ($(cat "$M/good.md"))"
 passes "gh issue create -R example/alpha --title Panel --body-file fenced.md" "an issue with Mockup lines only in a fence ($(cat "$M/fenced.md"))"
-passes "gh issue create -R example/alpha --title Panel --body-file plain.md" "an issue with no Mockup lines ($(cat "$M/plain.md"))"
+# No `Mockup lines:` line and no `## Controls` section: it draws no data, so it needs no `## Data` section either.
+passes "gh issue create -R example/alpha --title Panel --body-file plain.md" "an issue with no Mockup lines, no Controls and no Data section ($(cat "$M/plain.md"))"
 }
 
-cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset filedmoved plangateoff actions)
+# The Data check (pylib/foreman/filing_data.py), after the Controls check, through the plugin's hook line, read in the
+# main checkout of the record the command files in (alpha's, M). Bug caught: a part that draws data passed each check
+# with no word on what writes that data in a real run, so its tests wrote the data themselves and the user saw an
+# empty stage. CONVEYOR_MAIN names another checkout ($T/other, as the Foreman's launch checkout), which has lib/gone.sh and no
+# lib/store.sh: a hook that reads it in place of the target's refuses good.md and passes gone.md. The bodies are in
+# $T/other, as the hook reads a body file only in CONVEYOR_MAIN or the temp folder.
+# denies <file> <text>: the filing of the body file in $T/other is denied with a reason that holds the text.
+denies() {
+  local c="gh issue create -R example/alpha --title Panel --body-file $T/other/$1" out
+  out=$(gate "$c")
+  [ "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$out")" = deny ] \
+    && [[ $(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out") == *"$2"* ]] \
+    || fail "the filing was not refused with a reason that holds: $2; command: $c; body: $(cat "$T/other/$1"); output: $out"
+}
+t_data() {
+plancase data
+local body f o
+body=$'## Cause\nThe plan panel shows no decisions.\nBenefit: the owner decides.\nMockup lines: M3-M9\n## Controls\n- "Plan": no action\n## Done when\n- The panel shows the decisions.\n'
+mkdir -p "$M/lib" "$M/tests" && printf 'store_put() { :; }\n' > "$M/lib/store.sh" && printf 'store_put\n' > "$M/lib/store.test.sh" \
+  && printf 'store_put\n' > "$M/tests/fill.sh" && printf 'store_put\n' > "$T/outside.sh" && ln -s "$T/outside.sh" "$M/lib/link.sh" \
+  && git -C "$M" add lib tests || fail "the checkout files were not made"
+o=$T/other
+mkdir -p "$o/lib" && printf 'store_put\n' > "$o/lib/gone.sh" && export CONVEYOR_MAIN=$o || fail "the other checkout was not made"
+for f in nodata:'' test:'lib/store.test.sh:store_put' testdir:'tests/fill.sh:store_put' gone:'lib/gone.sh:store_put' \
+  nofunc:'lib/store.sh:store_get' out:'../alpha/lib/store.sh:store_put' link:'lib/link.sh:store_put' good:'lib/store.sh:store_put' issue:'#12' \
+  gitmeta:'.git/config:repositoryformatversion'; do
+  if [ -n "${f#*:}" ]; then printf '%s## Data\n- decisions: written by %s\n' "$body" "${f#*:}"; else printf '%s' "$body"; fi > "$o/${f%%:*}.md" \
+    || fail "the body ${f%%:*} was not made"
+done
+printf '%s## Data\n- none: this part draws no data\n' "${body/Mockup lines: M3-M9$'\n'/}" > "$o/none.md" || fail "the none body was not made"
+local gh="gh issue create -R example/alpha --title Panel --body-file $o"
+denies nodata.md 'the issue draws data and names no writer: add a `## Data` section with `- <data name>: written by <file>:<function>` for each piece'
+denies test.md 'a test is not a writer: `lib/store.test.sh`'
+denies testdir.md 'a test is not a writer: `tests/fill.sh`'
+denies gone.md 'names `lib/gone.sh`, which is not a file of the main checkout'
+# A path with a `..` part is no file of the checkout, even when it comes back in; nor is a link to a file outside it.
+denies out.md 'names `../alpha/lib/store.sh`, which is not a file of the main checkout'
+denies link.md 'names `lib/link.sh`, which is not a file of the main checkout'
+# Bug caught: git's own config, in the checkout's folder and holding the text, was taken as a writer; git tracks no file
+# of .git, so it is none.
+denies gitmeta.md 'names `.git/config`, which is not a file of the main checkout'
+denies nofunc.md 'names `store_get`, which is not in `lib/store.sh`'
+passes "$gh/good.md" "a writer that is a file and function of the checkout ($(cat "$o/good.md"))"
+passes "$gh/issue.md" "a writer that is an issue ($(cat "$o/issue.md"))"
+# none.md has a `## Controls` section and no Mockup lines: it draws data, and the none bullet passes it.
+passes "$gh/none.md" "the none bullet ($(cat "$o/none.md"))"
+}
+
+cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset filedmoved plangateoff actions data)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

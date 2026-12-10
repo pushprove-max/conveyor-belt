@@ -94,7 +94,7 @@ ISSUEFORM_TWICE='Not run: this issue has more than one "Done when" heading, at l
 # The text issueform() prints when a fenced line in the one Done-when section changes its items; <line> becomes the
 # line number of the first such line.
 ISSUEFORM_FENCED='Not run: line <line> of this issue'"'"'s body is in a fenced code block in its "## Done when" section and changes the items read from that section: a "#" or "##" line in a code block ends the section, and a bullet in a code block is read as an item. Move the code block out of the section and file it again.'
-# issueform <body>: 0 when the body has a line "## Done when" (any case, at the start of the line; an indented, bold
+# issueform <body> [<main> [<part> <parts>]]: 0 when the body has a line "## Done when" (any case, at the start of the line; an indented, bold
 # or "###" one does not pass) followed, before the next heading, by a line "- <text>", and DONEWHEN (lib/donewhen.sh)
 # reads at least one item there, before that heading. Text in a fenced code block is
 # not read, a list item's block too, as the Foreman's filing hook takes them out (unfenced() above, pylib/fences.py),
@@ -110,8 +110,9 @@ ISSUEFORM_FENCED='Not run: line <line> of this issue'"'"'s body is in a fenced c
 # body is read as LF. It prints ISSUEFORM_TWICE with the line numbers of each Done-when heading, fenced too, and
 # returns 1; with one heading, ISSUEFORM_FENCED with the line number of the first such fenced line, and returns 1. A
 # body the fence reader refuses prints UNFENCED_WHY (above), which names the line, and returns 1.
-# Otherwise prints ISSUEFORM_WHY and returns 1.
-issueform() {
+# Otherwise prints ISSUEFORM_WHY and returns 1. With <main> (gh_write() gives MAIN), a body that passes
+# must pass the Data check in that checkout too (issuedata() below, with <part> of <parts>, 0 and 0 when not given).
+issueform() { # <body> [<main> [<part> <parts>]]
   local b twice dw=$DWSECT'dwheads(.)' sect u own got mine at
   b=${1//$'\r\n'/$'\n'}; b=${b%$'\r'} # unfenced() refuses a CR
   # The Done-when headings, by DONEWHEN's own rule (DWSECT's dwhead): its whitespace is jq's. Bug: an awk copy read a
@@ -171,8 +172,19 @@ issueform() {
     tolower(l) ~ /^##[ \t]+done when[ \t]*$/ { s = 1; next }
     l ~ /^[ \t]*#+([ \t]|$)/ { s = 0; next }
     s && l ~ /^[ \t]*-[ \t]+[^ \t]/ { ok = 1 }
-    END { exit !ok }' && return 0
-  printf '%s\n' "$ISSUEFORM_WHY"; return 1
+    END { exit !ok }' || { printf '%s\n' "$ISSUEFORM_WHY"; return 1; }
+  [ $# -lt 2 ] || issuedata "$b" "$2" "${3:-0}" "${4:-0}"
+}
+# issuedata <body> <main> <part> <parts>: issueform()'s Data check (pylib/foreman/filing_data.py, the one the
+# Foreman's filing checks run): a body with a `Mockup lines:` line or a `## Controls` section names in a `## Data`
+# section what writes each piece of data in a real run, a file git tracks in the checkout <main> and a function in it, an issue, or in a
+# filing of <parts> bodies (<part> is this one's place, from 1) another part. 0 when it passes; else prints the refusal
+# (the check's own text, which names the bullet) on one line and returns 1. The body goes on stdin. heldcheck()
+# (commands/parts.sh) runs it on its own, after the mockup Controls check, as the Foreman's checks order the two.
+issuedata() {
+  local w
+  w=$(printf '%s' "$1" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c "$PYMOD" pylib.foreman.filing_data "$2" "$3" "$4" 2>&1) && return 0
+  printf '%s\n' "${w//$'\n'/; }"; return 1
 }
 # pluginissue <owner/name | -> <text file>: the path check of an issue gh_write() files (pylib/foreman/plugin_issue.py,
 # the one check the Foreman's filings run too). In a project that runs Conveyor and is not the plugin's repository, an

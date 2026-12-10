@@ -52,7 +52,8 @@ ATDEPS='{body: ($l | gsub("(?<![A-Za-z0-9_./#@-])@(?<k>[1-9][0-9]?)(?![0-9A-Za-z
   and all(deprefs[]; (.[2] | startswith("0000") | not) or (.[0] == null and .[1] == null))'
 # heldcheck <usage> <parent | -> <title> <body> [<title> <body>]...: the checks heldissues makes of each part before
 # it files the first, with no write, the mockup Controls check of the Foreman's filing hook among them (a body with a
-# `Mockup lines:` line needs a `## Controls` section, pylib/foreman/filing_actions.py issue_no_actions); for a plan's issue (<parent> `-`) it sets the caller's labs[k] (planlabels()), and
+# `Mockup lines:` line needs a `## Controls` section, pylib/foreman/filing_actions.py issue_no_actions) and the Data check
+# (issuedata(), lib/issueform.sh, in MAIN: a body that draws data names each writer; `written by part <k>` another body of this command); for a plan's issue (<parent> `-`) it sets the caller's labs[k] (planlabels()), and
 # makes the checks that would stop the filing part way: the Foreman's benefit line (benefit_line(),
 # pylib/foreman/common_filing.py: a line that starts `Benefit:` or `Guards:` and some text) and the two of gh_write
 # (lib/issues.sh): in a public repository (privmode()), the privacy check of the title and body (privwords()), and the
@@ -78,6 +79,9 @@ heldcheck() { # <usage> <parent | -> <title> <body> [<title> <body>]...
     # plan file) never reaches the Foreman's check of an ask's bodies. Its output goes in ca, not h: planlabels reads h.
     ca=$(printf '%s' "$body" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c "$PYMOD" pylib.foreman.filing_actions 2>&1) \
       || { echo "conveyor: $w $k: ${ca//$'\n'/; } Nothing filed." >&2; return 2; }
+    # Then issueform()'s Data check, as the Foreman's checks order them, in MAIN with this body's place of $# / 2, so
+    # `written by part <k>` names another body of this command.
+    r=$(issuedata "$body" "$MAIN" "$k" $(($# / 2))) || { echo "conveyor: $w $k: $r Nothing filed." >&2; return 2; }
     [ "$p" = - ] || continue
     labs[k]=$(planlabels "$k" "$h") || return 2
     # The Foreman's own benefit_line(): exit 3 when the body has no such line, any other failure when it cannot be read.
@@ -108,8 +112,9 @@ sys.exit(0 if benefit_line(sys.stdin.buffer.read().decode("utf-8", "surrogateesc
 # HELDDONE (a plan's issues alone, <parent> `-`): the numbers, comma-separated, of the first issues, filed before
 # (planissues --filed): they are checked with the rest, not filed again, and each `Depends on: @<k>` names them.
 heldissues() { # <usage> <parent | -> <tail> <title> <body> [<title> <body>]...
-  local use=$1 p=$2 tail=$3 t body out rc u n a l ty w=part nums=() labs=()
+  local use=$1 p=$2 tail=$3 t body out rc u n a l ty w=part nums=() labs=() all
   shift 3
+  all=$(($# / 2))
   [ "$p" != - ] || w=issue
   heldcheck "$use" "$p" "$@" || return
   [ "$p" != - ] || [ -z "${HELDDONE:-}" ] || { IFS=, read -ra nums <<<"$HELDDONE"; shift $((2 * ${#nums[@]})); }
@@ -121,7 +126,8 @@ heldissues() { # <usage> <parent | -> <tail> <title> <body> [<title> <body>]...
     [ "$p" != - ] || { l=${labs[${#nums[@]} + 1]:-}; ty=${l%%$'\t'*} a=${l#*$'\t'}; }
     [ -n "$a" ] || a=$(cardarea "$1" "$body") || a=''
     # Made with the built label, which the pick skips, until the hold is in the control record (as cardnew() does).
-    out=$(gh_write issue create --title "$t" ${ty:+--label "$ty"} --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?
+    # gh_write's Data check reads its place, so a `written by part <k>` bullet heldcheck passed is not refused there.
+    out=$(ISSUEPART=$((${#nums[@]} + 1)) ISSUEPARTS=$all gh_write issue create --title "$t" ${ty:+--label "$ty"} --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?
     u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
     [ -n "$n" ] || { echo "conveyor: $w $((${#nums[@]} + 1)) could not be filed (gh ended $rc; when it was stopped at its time limit, look for the issue in GitHub before you file it again): ${out:0:300}" >&2; [ ${#nums[@]} = 0 ] || echo "conveyor: the ${w}s filed before it: $(printf '#%s ' "${nums[@]}")" >&2; return 1; }
     echo "$u" # at once: an ask stopped at its limit still has the link (askfiling(), foreman/lib.sh)

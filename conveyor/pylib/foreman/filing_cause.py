@@ -21,6 +21,8 @@ reader of common.py (sections()), in this order, the first that fails giving the
 - filing_donewhen.issue_no_donewhen: the body does not pass its issueform, the Python twin of gh_write's (lib/issueform.sh).
 - filing_actions.issue_no_actions: a body with a `Mockup lines:` line and no `## Controls` section that says what each
   control does, or an action no `## Done when` bullet operates.
+- The Data check (filing_data.issue_no_data) is not in this chain: it needs the main checkout of the record the command
+  files in, so the hook runs it once it has read the records (filing.py _data).
 - It also reads `foreman.sh ask <project> card [--release <version>] <title> <body>` (card_words), and gives a card no
   check: the plan gate (filing_plan) is off (owner 2026-12-04).
 check_issue.py (`conveyor.sh foreman check-issue`) reads a body file with the same body_read and checks (all

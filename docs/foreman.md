@@ -451,8 +451,8 @@ section counts as a second `Done when` heading. A code block in the `## Done whe
 refused too, and the refusal names the line: a `#` or `##` line in it before a bullet, or a bullet in it at the indent of the section's own bullets. The command names each part that is missing: a `## Cause` section in
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
 `## What to build` section, a `Benefit:` or `Guards:` line, a `## Done when` section with a bullet, and, when the
-body has a `Mockup lines:` line, the `## Controls` section and the Done-when bullets that operate its controls (see
-below). It refuses a file outside the temporary folder (`$TMPDIR`) and the
+body has a `Mockup lines:` line, the `## Controls` section and the Done-when bullets that operate its controls, and,
+when the body has a `Mockup lines:` line or a `## Controls` section, the `## Data` section (see below). It refuses a file outside the temporary folder (`$TMPDIR`) and the
 repository, also when a symlink points out of them, and a file larger than 262,144 bytes. It also refuses a file in a
 folder below the temporary folder or the repository that is not yours, or that your group can write to, also when it
 is your own group (`id -g`): another user can be in it. It also refuses the file when its path names a different file
@@ -526,9 +526,35 @@ and what the user then sees. A control that only shows something has the text `n
 form is refused. For each bullet that is not `no action`, a top-level bullet of the `## Done when` section must hold
 the same `"<label>"`, in the same letter case, and one of the words `clicks`, `presses`, `types`, `selects` or `submits`. If
 the section is missing, the filing command does not run, and the Foreman is told to add it. If a label has no such
-Done-when bullet, the Foreman is told the label. This is the last check. It covers the same commands as the Done-when
-check and `conveyor.sh foreman check-issue`. A body with no `Mockup lines:` line, or with one only in a fenced code
-block, does not get this check.
+Done-when bullet, the Foreman is told the label. It covers the same commands as the Done-when check and
+`conveyor.sh foreman check-issue`. A body with no `Mockup lines:` line, or with one only in a fenced code block, does
+not get this check.
+
+An issue that draws data has a `Mockup lines:` line or a `## Controls` section, outside a fenced code block. Such an
+issue also needs one `## Data` section that says what writes each piece of data in a real run. Each bullet has one of
+these forms:
+
+- `- <data name>: written by <file>:<function>`. The file is a file that git tracks in the main checkout of the project
+  that the issue is filed in, named from its top folder. A file in `.git`, an ignored file or a new file is not one. The file must contain the function's name. A test file, or a file under a `tests` or `__tests__` folder, is not a
+  writer.
+- `- <data name>: written by #<issue number>`.
+- `- <data name>: written by part <k>`, only in `parts <parent> --new` and `planissues`. The number is that of another
+  part of the same command.
+- `- none: this part draws no data`, as the only bullet.
+
+If the section is missing, the filing command does not run, and the Foreman is told to add it. A bullet in another
+form, or a file or function that the checkout does not have, is refused, and the reason names the bullet. This is the
+last check. It covers the same commands as the Controls check. Conveyor itself also makes this check on each issue
+that it files: `conveyor.sh parts <parent> --new`, `conveyor.sh plan preflight`, `conveyor.sh plan file` and a card.
+A body with no `Mockup lines:` line and no `## Controls` section does not get this check.
+
+When the host file sets `ssh`, the checkout is on the build machine. Then `foreman.sh ask` checks the file and the
+function there, when the issue is filed. The filing check of a `gh issue create` that the Foreman runs itself, and
+`conveyor.sh foreman check-issue`, cannot read that checkout: they check only that the file is not a test. To have
+the file and the function checked, file the issue with `foreman.sh ask <project> card <title> <body>`.
+
+A refusal shows each issue link in a bullet with a `#` before the issue number, for example
+`/issues/#7`.
 
 In a project that is not the plugin's own repository, the Foreman does not file an issue about Conveyor itself there.
 This covers `gh issue create`, the issues that the research lane files, and `foreman.sh ask <project> card`,

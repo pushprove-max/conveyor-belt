@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 240
+# Engine cases: the Data check of an issue the engine files (issueform() with MAIN, lib/issueform.sh, the check of
+# pylib/foreman/filing_data.py): gh_write() of one issue, and `conveyor.sh parts <parent> --new` (heldcheck() before the
+# first part is filed, then gh_write() with each part's place). The Foreman's own runs of the check are in
+# conveyor/foreman/filing-hook.test.sh (t_data) and conveyor/pylib/tests/foreman/test_filing_data.py.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Bug it catches: the Data check ran only in the Foreman's filing checks, so an issue the engine filed itself
+# (gh_write(): `conveyor.sh parts <parent> --new`, plan preflight, plan file, a card) drew data that nothing writes, and
+# a part named a part the split does not have (part 3 of 2) and reached GitHub. A part that names a part of the same
+# split (part 1) is filed, as gh_write() is given its place: with none, it read the bullet as one of a lone issue.
+t_filingdata() {
+  setup '[]'
+  local one two out
+  one=$'## Cause\nNo plan is stored.\nBenefit: the owner decides.\n## Done when\n- The plan is stored.'
+  two=$'## Cause\nThe panel shows no plan.\nBenefit: the owner decides.\nMockup lines: M1-M2\n## Controls\n- "Plan": no action\n## Data\n- the plan: written by part <k>\n## Done when\n- The panel shows the plan.'
+  mkdir -p "$R/lib" && printf 'store_put() { :; }\n' > "$R/lib/store.sh" && git -C "$R" add lib/store.sh \
+    && printf '%s' "${two/$'## Data\n- the plan: written by part <k>\n'/}" > "$T/$CASE/nodata" \
+    && printf '%s' "${two/part <k>/lib/store.sh:store_put}" > "$T/$CASE/writer" || fail "the fixture could not be made"
+  out=$(loop gh-write issue create --title Panel --body-file "$T/$CASE/nodata" 2>&1) && fail "gh-write filed a body that draws data and names no writer: $out"
+  grep -qF 'the issue draws data and names no writer: add a `## Data` section' <<<"$out" && [ ! -e "$STUB/filed" ] \
+    || fail "gh-write of a body with no Data section did not refuse it before gh, naming the section: $out"
+  out=$(loop gh-write issue create --title Panel --body-file "$T/$CASE/writer" 2>&1) && [ -s "$STUB/filed" ] \
+    || fail "gh-write refused a writer that is a file and function of MAIN ($R/lib/store.sh store_put): $out"
+  rm -f "$STUB/filed" "$STUB/subs"
+  out=$(loop parts 41 --new Store "$one" Panel "${two/<k>/3}" 2>&1) && fail "parts --new filed a part that names part 3 of 2: $out"
+  grep -qF 'part 2: Not run: the `## Data` bullet "- the plan: written by part 3" names part 3' <<<"$out" && [ ! -e "$STUB/filed" ] \
+    || fail "parts --new with part 3 of 2 was not refused before any write, naming the bullet: $out"
+  out=$(loop parts 41 --new Store "$one" Panel "${two/<k>/1}" 2>&1) && [ "$(grep -c . "$STUB/filed" 2>/dev/null)" = 2 ] \
+    || fail "parts --new with part 2 written by part 1 did not file both parts: $out; filed: $(cat "$STUB/filed" 2>/dev/null)"
+}
+
+# Bug it catches: the refusal of a Data bullet showed the bullet as written, and cardnew() (`conveyor.sh card`) takes
+# the last `/issues/<n>` of gh_write's output as the issue it filed: a bullet with an existing issue's link made it say
+# that issue was filed, hold it and take its built label off. The card must fail as not filed, holding no issue.
+t_filingdatalink() {
+  setup '[]'
+  local body out
+  body=$'## Cause\nThe panel shows no plan.\nBenefit: the owner decides.\nMockup lines: M1-M2\n## Controls\n- "Plan": no action\n## Data\n- the plan: see https://github.com/example/repo/issues/7\n## Done when\n- The panel shows the plan.'
+  out=$(loop card Panel "$body" 2>&1) && fail "conveyor.sh card passed a malformed Data bullet with an issue link: $out"
+  # tahold() says "#7 is filed, but ..." or "#7 is held ..." when it acts on the issue.
+  grep -qF 'the issue could not be filed: ' <<<"$out" && grep -qF 'is not of the form' <<<"$out" && ! grep -qF '#7 is' <<<"$out" \
+    && [ ! -e "$STUB/filed" ] || fail "conveyor.sh card took issue 7 from the Data refusal, or did not refuse the bullet: $out"
+}
