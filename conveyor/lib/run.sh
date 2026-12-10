@@ -99,8 +99,15 @@ idle() { # <the loop's own cards in progress, "<pid> <card>" one a line>
 # A card that wakes from a wait at its claim (settle(), lib/claim.sh) to run its lint, checks or tests takes the mark
 # away until its next step begins: those run before the landing. So does a card in its landing turn while its checks
 # run on main (landturn(), lib/claim.sh), until they pass; they start once it has room (capask(), lib/cardland.sh).
+# A card whose mark becomes land frees its place under the cap, so the mark, once written, wakes the loop (wakeloop(),
+# lib/control.sh) to fill it: once, not again while the mark stays land. Bug: the loop slept on to its turn's timer.
 capmark() { # <card> <the step it begins>
-  case $2 in review|test|land) printf '%s\n' "$2" > "$CARDS/$1.nocap" ;; *) rm -f "$CARDS/$1.nocap" ;; esac
+  local o=''
+  case $2 in
+    land) read -r o 2> /dev/null < "$CARDS/$1.nocap" || :; printf '%s\n' land > "$CARDS/$1.nocap" && { [ "$o" = land ] || wakeloop; } ;;
+    review|test) printf '%s\n' "$2" > "$CARDS/$1.nocap" ;;
+    *) rm -f "$CARDS/$1.nocap" ;;
+  esac
 }
 # How many of the loop's cards in progress run no builder session: alive, with <worktree>.nocap standing (capmark()).
 # Prints "<those in their land step, not waiting> <those that wait (<worktree>.idle)> <in their review step, not

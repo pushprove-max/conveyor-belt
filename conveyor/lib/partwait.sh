@@ -165,9 +165,32 @@ SPLITWAIT=$CARDENDS'def splitflight($l): cardendsof([$l[] | select((.card | type
     else [] end; '
 # One GraphQL question of this repository's issues, `i<n>: issue(number: <n>) { <fields> }` each: GitHub's answer as
 # gh prints it, {"data": {"repository": {"i<n>": {...}}}}, an issue it cannot give null with an error beside; nothing
-# when the question failed. Its callers batch 100 issues a question.
-issuesask() { # <the issue fields of one question>
-  timeout 30 gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { repository(owner: \$owner, name: \$repo) {$1 } }" 2>/dev/null
+# when the question failed. Its callers batch 100 issues a question. The question may take <seconds> (30 when not given).
+issuesask() { # <the issue fields of one question> [seconds]
+  timeout "${2:-30}" gh api graphql -F owner='{owner}' -F repo='{repo}' -f query="query(\$owner: String!, \$repo: String!) { repository(owner: \$owner, name: \$repo) {$1 } }" 2>/dev/null
+}
+# The <fields> of each issue of <numbers> as GitHub gives them, {"<n>": {<fields>}}: asked with issuesask() in one
+# question for each 100 distinct issues, not one `gh issue view` each (#3202), each question and read under <seconds>.
+# An issue the answer gives no object for (a question that failed, or null with an error beside it) is read alone with
+# `gh issue view`, and so is one issue asked alone; an issue neither read gives is left out, for the caller to say.
+issuesread() { # <the fields, as `state closedAt`> <seconds> <the issue numbers, one a line>
+  local n i=0 q a r out='{}' j; local -a ns=() asks=()
+  mapfile -t ns < <(jq -Rrn '[inputs | tonumber? | select(. >= 1 and . == floor)] | unique[]' <<<"$3")
+  if [ "${#ns[@]}" -gt 1 ]; then
+    for n in "${ns[@]}"; do asks[i / 100]+=" i$n: issue(number: $n) { $1 }"; i=$((i + 1)); done
+    for q in "${asks[@]}"; do
+      a=$(issuesask "$q" "$2")
+      # The answers reach jq by file and on stdin: Linux refuses one argument over 128 KiB (issue bodies).
+      r=$(jq -c --slurpfile o <(printf '%s' "$out") '$o[0] + (.data.repository | objects
+        | with_entries(select((.key | test("^i[1-9][0-9]*$")) and (.value | type) == "object") | .key |= .[1:]))' <<<"${a:-null}" 2>/dev/null) \
+        && [ -n "$r" ] && out=$r
+    done
+  fi
+  for n in $(jq -r --slurpfile o <(printf '%s' "$out") '.[] | tostring | select($o[0][.] == null)' <<<"[$(IFS=,; printf '%s' "${ns[*]}")]"); do
+    j=$(timeout "$2" gh issue view "$n" --json "${1// /,}" < /dev/null 2>/dev/null | jq -ce 'objects' 2>/dev/null) \
+      && r=$(jq -c --arg n "$n" --slurpfile j <(printf '%s' "$j") '.[$n] = $j[0]' <<<"$out") && out=$r
+  done
+  printf '%s\n' "$out"
 }
 # The issues of the blocked cards that GitHub says are closed (turnask(), lib/run.sh), one a line. An issue in the open
 # list read this turn is open and is not asked again; the others are asked in one GraphQL question for each 100 of

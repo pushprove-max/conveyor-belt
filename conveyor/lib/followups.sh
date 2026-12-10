@@ -354,6 +354,17 @@ unfencedkind() { # <issue json>
   done
   jq -r --arg fu "${FOLLOWUP:-}" --arg b "$r" "$CARDKIND"'.body = $b | cardkind($fu)' <<<"$1"
 }
+# The parent's name in the label "Review follow-up of <parent>" of a follow-up card with no GitHub issue, for card
+# <card> whose issue (else the issue its card follows up, tcparent()) is <n>: #<n>, else the card's branch, else the
+# card id. followups() and healsharmone() (lib/healsharmagain.sh: a finding at the follow-up depth cap) use it.
+revparent() { # <card> <n>
+  local pn=''; [[ $2 =~ ^[1-9][0-9]*$ ]] && pn="#$2" || pn=$(stdb ask card "$1" 2>/dev/null | jq -rn 'first(inputs | objects | select(.step == "picked") | .branch | strings) // empty' 2>/dev/null); printf '%s\n' "${pn:-$1}"
+}
+# The label of a review follow-up card with no GitHub issue, of the parent named <parent> (revparent()). fufile()
+# (lib/fufile.sh) and healsharmone() (lib/healsharmagain.sh) file with it; partwait.sh, snapshot.sh and turns.sh read its prefix.
+revlabel() { # <parent>
+  printf 'Review follow-up of %s\n' "$1"
+}
 followups() { # <card> <issue json> <review file>
   local f mark where n pn p2 nums=() more=() found=() pipe cost own='' free rsv rl rel held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
   local why ofc=${3%.review}.outfiled cof=${3%.review}.commitonly ek pk healed=0 lw from lv k kept=() go=() tcrel=() fg=() ff=() ft=() fz=() fl=() fb=() fw=() fr=() fm=() fx=(); local -A gi=(); [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
@@ -367,7 +378,7 @@ followups() { # <card> <issue json> <review file>
   n=$(jq -r .number <<<"$2") && from=$(fromtext "$n") && mapfile -t more < <(jq -r '.milestone.title // empty | "--milestone", .' <<<"$2") || { echo "cannot read the parent issue's milestone"; return 1; } # its area label is each follow-up's fa (filearea(), below); from names the parent's author (fromtext(), lib/paths.sh)
   # Issue 0's parent is the issue its card follows up, if any (--only takes its follow-ups). pn names it in a follow-up card: #<issue>, else the branch,
   # else the card id (bug: "Review follow-up of #"); a follow-up issue keeps "Follow-up to #<n>" (#0 with no parent), the only form jq/upnext.jq and snapshot.sh read.
-  [ "$n" != 0 ] || n=$(tcparent "$1"); [[ $n =~ ^[1-9][0-9]*$ ]] && pn="#$n" || pn=$(stdb ask card "$1" 2>/dev/null | jq -rn 'first(inputs | objects | select(.step == "picked") | .branch | strings) // empty' 2>/dev/null); pn=${pn:-$1}
+  [ "$n" != 0 ] || n=$(tcparent "$1"); pn=$(revparent "$1" "$n")
   rm -f "${3%.review}.fulow"; f=$(commitout "$3") || { echo "a finding about the landed commit's message could not be written to $cof"; return 1; }; mapfile -t found < <(printf '%s' "$f")
   rm -f "$fc" "$ofc"; [ "$(ctl 2>/dev/null | jq -r '.rules.followupissues' 2>/dev/null)" != false ] || nocard=1; [ -n "$nocard" ] || pn="#$n"
   # A finding of the last review the judge sorted as a kind kept off the belt goes to its list (healsadd()), not to a

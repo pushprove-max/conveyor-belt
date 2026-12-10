@@ -38,7 +38,14 @@ healsharmone() { # <pipe>
       # is marked so, as recovery then asks no GitHub for it.
       [ -z "${FUPEND:-}" ] || fupend "$FUPEND" "$(futitle "$g")" "$f" "$([ "$noissue" != 1 ] || echo card)" || { echo "conveyor: entry $id was not filed: its pending line could not be written" >&2; exit 1; }
       if [ "$noissue" = 1 ]; then
-        num=$(tcput "" "$(futitle "$g")" "$body" "${cost:+held}" "Self-heals moved up to harm" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${t:+"$t"} ${mark:+"$mark"} ${a:+"$a"})") || exit 1
+        # Its label: a finding of a review at the follow-up depth cap (harmcap) was never on the list, so it is labelled
+        # as fufile() labels a review follow-up of the same parent (revparent() and revlabel(), lib/followups.sh).
+        lb="Self-heals moved up to harm"
+        if [ -n "${harmcap:-}" ]; then
+          c=$(jq -r .card <<<"$e") && pn=$n && { [ "$pn" != 0 ] || pn=$(tcparent "$c"); } && pn=$(revparent "$c" "$pn") && lb=$(revlabel "$pn") \
+            || { echo "conveyor: the parent of entry $id could not be read; it is not filed" >&2; exit 1; }
+        fi
+        num=$(tcput "" "$(futitle "$g")" "$body" "${cost:+held}" "$lb" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${t:+"$t"} ${mark:+"$mark"} ${a:+"$a"})") || exit 1
       else
         out=$(gh_write issue create --title "$(futitle "$g")" --label "$FOLLOWUP" ${t:+--label "$t"} ${mark:+--label "$mark"} ${a:+--label "$a"} ${cost:+--label "$BUILT"} --body "$body" 2>&1) \
           && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] || { echo "conveyor: entry $id was not filed: ${out:0:400}" >&2; exit 1; }

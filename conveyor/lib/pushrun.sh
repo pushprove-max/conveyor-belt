@@ -77,7 +77,7 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
   # The files whose last pass in the test results cache read the same inputs as the commit has (cachehits(),
   # lib/testcache.sh): a linked one does not run again, as that pass (a card's Test step, most often) holds on the
   # commit. With pushbatchtests all every file still runs, but such a file runs untraced: its list of inputs is fresh.
-  [ ${#fs[@]} = 0 ] || while IFS= read -r f; do [ -z "$f" ] || hit[$f]=1; done < <(cachehits "$wt" 2>/dev/null)
+  [ ${#fs[@]} = 0 ] || while IFS= read -r f; do [ -z "$f" ] || hit[$f]=1; done < <(cachehits "$wt" '' "$(printf '%s\n' "${fs[@]}")" 2>/dev/null)
   if [ -z "$all" ] && [ ${#hit[@]} != 0 ]; then
     l=${#fs[@]}; mapfile -t fs < <(for f in "${fs[@]}"; do [ -n "${hit[$f]:-}" ] || printf '%s\n' "$f"; done)
     echo "conveyor: before the push of ${sha:0:12}, $((l - ${#fs[@]})) test file(s) $what passed before with the same inputs and do not run again" >&2

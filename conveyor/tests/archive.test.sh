@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 60
+# Engine cases: how the archive run (archiverun(), archprep() and archwrite(), lib/archive.sh) writes the moved card
+# lines to the archive and what it does when the records change while it works.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# The records of this file's cases: c2-2 landed, pushed and checked 100 days ago (the run moves it), and c3-3 picked
+# now (the run keeps it). Prints the month of c2-2's lines.
+archcards() {
+  local t
+  t=$(jq -rn 'now - 100 * 86400 | todate') && jq -cn --arg t "$t" --arg now "$(jq -rn 'now | todate')" '
+    {issue: 2, time: $t, tokens: {claude: 0, codex: 0}, sha: "", reason: "", result: "ok"} as $b
+    | ($b + {card: "c2-2", step: "picked"}), ($b + {card: "c2-2", step: "landed", sha: "abc1234"}),
+      ($b + {card: "c2-2", step: "pushed"}), ($b + {card: "c2-2", step: "issue"}),
+      ($b + {card: "c3-3", issue: 3, time: $now, step: "picked"})' >> "$ST/cards.jsonl" && echo "${t:0:7}"
+}
+
+# Bug it catches: the archive run split the records it read, picked their ended lines and gzipped each month's moved
+# lines while it held the records' lock, so every writer of the records waited on that work. No gzip runs under the
+# lock (LOCKHELD, lockedfor()). The moved lines are a second gzip member of the month's archive file, after the one
+# there before, and gzip reads both; a line appended to the records after the run's read stays live.
+t_archgzprep() {
+  local m a live='{"card":"c4-4","issue":4,"step":"picked","result":"ok"}'
+  setup '[]'
+  m=$(archcards) || fail "the records were not written"; a=$ST/archive/cards-$m.jsonl.gz
+  mkdir -p "$ST/archive" && echo '{"card":"c1-1","issue":1,"step":"picked"}' | gzip -c > "$a" || fail "the archive file was not written"
+  fx_in "eval \"real_\$(declare -f archwrite)\"
+    archwrite() { printf '%s\n' $(printf %q "$live") >> \"\$STATE\" && real_archwrite \"\$@\"; }
+    gzip() { echo \"\${LOCKHELD:-0}\" >> \"\$T/\$CASE/gz\"; command gzip \"\$@\"; }
+    rm -f \"\$ARCHLAST\"; archiverun"
+  [ "$RC" = 0 ] && ! grep -qF '"card":"c2-2"' "$ST/cards.jsonl" || fail "the archive run did not move c2-2 (exit $RC): $(cat "$T/$CASE/run.out")"
+  ! grep -qx 1 "$T/$CASE/gz" && grep -qx 0 "$T/$CASE/gz" \
+    || fail "the archive run gzipped the moved lines under the records' lock (1: under it, 0: before it): $(cat "$T/$CASE/gz" 2>&1)"
+  [ "$(gzip -dc "$a" | jq -c '[.card, .step]' | tr '\n' ' ')" = '["c1-1","picked"] ["c2-2","picked"] ["c2-2","landed"] ["c2-2","pushed"] ["c2-2","issue"] ' ] \
+    || fail "the archive file does not read as its old line, then c2-2's moved lines: $(gzip -dc "$a" 2>&1)"
+  [ "$(jq -c '[.card, .step]' "$ST/cards.jsonl" | tr '\n' ' ')" = '["c3-3","picked"] ["c4-4","picked"] ' ] \
+    || fail "the live records are not c3-3's kept line, then the line appended after the read: $(cat "$ST/cards.jsonl")"
+}
+
+# Bug it catches: the archive run, which now splits and gzips before the records' lock, published a part of its move
+# when the records were rewritten since its read. The rewrite (a new file, one line more) comes after the read and
+# before archwrite()'s check: the run says so, moves nothing, writes no archive or ended byte, and runs again next turn.
+t_archrewrite() {
+  local m
+  setup '[]'
+  m=$(archcards) || fail "the records were not written"
+  fx_in "eval \"real_\$(declare -f archwrite)\"
+    archwrite() { { cat \"\$STATE\" && echo '{\"card\":\"c5-5\",\"issue\":5,\"step\":\"picked\"}'; } > \"\$T/\$CASE/new\" && cp \"\$T/\$CASE/new\" \"\$STATE.n\" && mv -f \"\$STATE.n\" \"\$STATE\" && real_archwrite \"\$@\"; }
+    rm -f \"\$ARCHLAST\"; archiverun; echo \"last \$(cat \"\$ARCHLAST\")\""
+  grep -qF 'the card records were rewritten while the archive run read them; nothing moved' "$T/$CASE/run.out" && grep -qx 'last 1' "$T/$CASE/run.out" \
+    || fail "the archive run did not stop on the rewrite and ask to run again (exit $RC): $(cat "$T/$CASE/run.out")"
+  cmp -s "$T/$CASE/new" "$ST/cards.jsonl" || fail "the records are not as the rewrite left them: $(cat "$ST/cards.jsonl")"
+  [ ! -e "$ST/archive/cards-$m.jsonl.gz" ] && [ ! -s "$ST/archive/ended.jsonl" ] \
+    || fail "the archive run wrote to the archive after the rewrite: $(ls -l "$ST/archive")"
+}

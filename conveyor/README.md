@@ -765,6 +765,9 @@ the card's settings file (`<worktree>.settings`: `card-settings.json` and the pa
 session loads the guard plugin (the plugin folder `opencode/v2/`, with OpenCode's `execute.before` tool hook), which
 before each tool call gives the call, in the shape Claude Code gives a hook, to `opencode/guard.sh`, and that runs the
 same hooks of the same file and refuses the call as Claude Code does, with the hook's message, as the table shows.
+A `read`, `grep` or `glob` call that no hook matcher and no `permissions.deny` rule of the settings file can match runs
+with no `guard.sh`, as `guard.sh` would allow it. When the plugin cannot read the settings file in full, the call goes
+to `guard.sh`.
 
 | Guard | Claude session | OpenCode session |
 | --- | --- | --- |
@@ -781,7 +784,7 @@ gives the line number. This includes a change line before the first `@@` line of
 indent, and a line after the closing `*** End Patch`. A context line ` *** End Patch` in a hunk does not close the
 patch. A hook marked `onFailure: block` that
 crashes or runs past its timeout refuses the call, as for Claude; guards that cannot run at all (no settings file, a
-runner that fails) refuse every call. No guard of a Claude session goes unenforced in an OpenCode one, so the card's
+runner that fails) refuse every call that goes to `guard.sh`. No guard of a Claude session goes unenforced in an OpenCode one, so the card's
 report names none. The seat refuses to start, and the card blocks saying why, when OpenCode is not 2.x (a 1.x is refused
 with the 2.x install command), when `opencode run --help` of a 2.x does not show `--standalone` and
 `--archived`, when the guard plugin or `guard.sh` is missing, or when the card's settings file is.
@@ -1894,8 +1897,8 @@ the commit that the run was on, in `testpasses.tsv` in the state folder (the las
 run, whether a path is a file, a folder or not there, and, for a symbolic link, the path that the link names. A later test run of any card, or the whole test on
 main, keeps off a file whose hash in its worktree matches a kept one: its list gets a `pass<TAB><file>` and an
 `off<TAB><file>` line (unless the list names failed cases of it). The run's log says so with
-`TESTRUN why<TAB><file><TAB>kept from the run at <commit>`, so the test line's `why` holds it too. A card's log names
-only the files on the card's own test list: a file kept off that the card did not select gets no such line. When a card's
+`TESTRUN why<TAB><file><TAB>kept from the run at <commit>`, so the test line's `why` holds it too. A card's run looks
+only at the files on the card's own test list: it does not keep off or name a file that the card did not select. When a card's
 tests run again after main moved, a test file that read a file that main changed runs again, and the cache keeps off
 each test file whose inputs did not change. A file with
 no `TESTRUN inputs` line is never kept off in this way. When the card's test list keeps a file that an earlier run of

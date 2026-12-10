@@ -27,6 +27,33 @@ t_h22stored() {
     || fail "cardstore() did not name the pass it kept in <worktree>.deps/.stored: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches (#3206): fullstore() pruned the cache (tc_prune(), an `ls -t` of up to TC_KEEP files) after each pass
+# it kept, not once after the batch. The third store of the batch fails (whichever file fullresults() gives third: its
+# order is awk's), after two passes were kept: the one prune comes after that failure, the events log gives the order,
+# and TC_KEEP=1 still holds after it. A prune before the failure, or none after it, gives other events. A tc_store()
+# on its own after that still prunes at once.
+t_h22prune() {
+  setup '[]'
+  tune '.test.cache = "manifest" | .test.fileCommand = "true"'
+  fx_wt ':' a.test.sh 't_a() { :; }' b.test.sh 't_b() { :; }' c.test.sh 't_c() { :; }'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cachedeps() { echo "$STUB/tracer.so"; }; eval "realprune() $(declare -f tc_prune | sed 1d)"
+    eval "realstore() $(declare -f tc_store | sed 1d)"; ev=$STUB/events; n=0
+    tc_prune() { echo prune >> "$ev"; realprune "$@"; }
+    tc_store() { n=$((n + 1)); [ "$n" != 3 ] || { TC_STORED=""; echo "store failed" >> "$ev"; return 1; }
+      realstore "$@" && echo "store ${TC_STORED:+kept}" >> "$ev"; }
+    TC_KEEP=1 wt=$FXWT; d=$ST/testcache/v1
+    mkdir -p "$wt.deps" "$wt.testlog" && printf -- "-- ok %s\n" a.test.sh b.test.sh c.test.sh > "$wt.testlog/a.log" \
+      && printf "F a.test.sh\n" > "$wt.deps/a.test.sh" && printf "F b.test.sh\n" > "$wt.deps/b.test.sh" \
+      && printf "F c.test.sh\n" > "$wt.deps/c.test.sh" || exit 8
+    cardstore "$wt" 1; echo "batch $(paste -sd, "$ev") stored $(wc -l < "$wt.deps/.stored") kept $(ls "$d" | wc -l)"
+    printf "F c.test.sh\n" > "$STUB/c.m" && tc_store "$wt" c.test.sh "$STUB/c.m" 0
+    echo "alone $(grep -c prune "$ev") kept $(ls "$d" | wc -l)"'
+  grep -qx 'batch store kept,store kept,store failed,prune stored 2 kept 1' "$T/$CASE/run.out" \
+    && grep -qx 'alone 2 kept 1' "$T/$CASE/run.out" \
+    || fail "fullstore() did not prune once after its batch's failed store, or tc_store() on its own did not prune: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: after a fast resolver merge of d.txt, sharedtests() read every kept manifest of b.test.sh, another
 # card's older pass that read d.txt too, so this card's pass, which read only b.txt (changed by main with no conflict),
 # was dropped and the test ran again. This card's last run kept its pass under the name in <worktree>.deps/.stored: only

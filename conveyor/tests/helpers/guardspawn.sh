@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers of the guard fast-path cases (t_codexfastpath in codex.test.sh, t_opencodefastread in opencode.test.sh):
+# Case helpers of the guard fast-path cases (t_codexfastpath in codex.test.sh, t_ocfastpath in ocfastpath.test.sh):
 # a hook that refuses each call and a `bash` that counts each start of guard.sh.
 
 # gsprep <dir>: <dir>/deny.sh, a hook that refuses each call it is given ("hooked"); <dir>/bin/bash, a bash that counts

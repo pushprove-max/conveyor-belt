@@ -321,6 +321,13 @@ relback() { # <issue>
   s=$(p_sha256 < "$RELBODIES/$1.md") && [ -n "$s" ] && read -r m _ < <(p_mtimes "$RELBODIES/$1.md") && [[ $m =~ ^[0-9]+$ ]] \
     && new=$(jq -c --arg k "$1" --arg s "$s" --argjson m "$m" '.released[$k] = {at: ($m | todate), sum: $s}' <<<"$c") && ctlput "$c" "$new"
 }
+# Whether <card id>, a card with no GitHub issue, is held in its entry of TACARDS (`control hold <card id>`,
+# testcardact()) once retryagain() gave it back: a retry leaves that hold, so the card cannot be picked. Fails for an
+# issue number, an entry not held, and a record not there or unread. Bug: its retry woke the loop with nothing to pick.
+retryheld() { # <issue | card id>
+  [[ ! $1 =~ ^[0-9]+$ ]] && [ -s "$TACARDS" ] \
+    && tcentry "$1" "$(jq -c '.cards | arrays' "$TACARDS" 2> /dev/null)" | jq -e '.held == true' > /dev/null 2>&1
+}
 # A held issue (setup holds every open one) would stay off the belt once its card is given back: the owner's retry
 # releases it too, under the same lock, once the retry is done. A refused retry leaves the hold as it was. Its name is
 # not again(): lib/donewhen.sh, which this command loads, has an again() that card.sh calls (tools/fnclash.sh).
@@ -404,7 +411,10 @@ retryagain() { # <issue | card id> [fresh]
       || echo "conveyor: decision $c could not be reopened; reopen it with \`decision.sh reopen $c\`" >&2; return 1; fi
   [ -z "$USDRAISE" ] || { usdraise "$1" "$USDRAISE" || return 1
     echo "conveyor: the dollar limit of issue #$1 is \$$USDRAISE (raised for this issue): each of its cards, and all of them together, may spend up to it"; }
-  [ "$held" = true ] || return 0
+  # A card given back of an issue not held can be picked now: the retry wakes the loop (wakeloop(), lib/control.sh),
+  # its lines written. A held one wakes it only when its hold is released below (control()). Bug: the loop slept on.
+  # A card with no GitHub issue held by its card id (retryheld()) wakes nothing either.
+  [ "$held" = true ] || { retryheld "$1" || wakeloop; return 0; }
   # An umbrella whose slices umbrellaback() gave back stays held: its split holds it until each slice lands, is done
   # on main or has its current card shut by the owner (not a slice cut from a grown slice: umbrellas()), and
   # umbrellas() then closes and releases it (splitrefuse(), lib/control.sh, refuses the release). Bug: the retry gave
