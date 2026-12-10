@@ -576,13 +576,15 @@ t_agyshellsay() {
   command -v node >/dev/null || fail "node is needed for agyready(), as agy would run the guard hook"
   setup '[]'; fx_wt 'echo three >> a.txt' a.txt two
   # stub: agy is not installed where the tests run, and a real one would call Google's API; it keeps each prompt,
-  # and the last call's staged.diff (the judge's, as the caller removes <worktree>.rv when agy ends)
+  # and each call's staged.diff in a file of that call's number (agy-staged1 the review's, agy-staged2 the judge's), as
+  # the caller removes <worktree>.rv when agy ends: one shared file would keep the review's copy if the judge had none.
   printf '%s\n' '#!/usr/bin/env bash' 'cat >> "$STUB/agy-asked"; echo "-- end --" >> "$STUB/agy-asked"' \
-    'p=; for a; do [ "$p" != --add-dir ] || cp "$a/staged.diff" "$STUB/agy-staged"; p=$a; done' > "$STUB/agy"
+    'n=$(grep -c -- "-- end --" "$STUB/agy-asked")' \
+    'p=; for a; do [ "$p" != --add-dir ] || cp "$a/staged.diff" "$STUB/agy-staged$n"; p=$a; done' > "$STUB/agy"
   mkdir -p "$d/on/conveyor/board-venv/bin" "$d/off" && chmod +x "$STUB/agy" || fail "the fixture was not made"
   printf '#!/bin/sh\necho 0.51.3\n' > "$d/on/conveyor/board-venv/bin/ast-grep"; chmod +x "$d/on/conveyor/board-venv/bin/ast-grep"
   for x in on off; do
-    rm -f "$STUB/agy-asked" "$STUB/agy-staged"
+    rm -f "$STUB/agy-asked" "$STUB/agy-staged1" "$STUB/agy-staged2"
     fx_in "export XDG_DATA_HOME='$d/$x'; antigravityreview \"\$FXWT\" brief instructions gem-1 '' > /dev/null; sec=\$SECONDS agyjudge \"\$FXWT\" i f gem-1 ''"
     [ "$(grep -c -- '-- end --' "$STUB/agy-asked" 2>/dev/null)" = 2 ] || fail "the agy review and judge (ast-grep $x) did not each run agy once: $(cat "$T/$CASE/run.out")"
     ! grep -q 'You have no shell' "$STUB/agy-asked" && [ "$(grep -c 'Your shell runs one read-only search a call, with no chain or pipe: rg, grep, find, ls, git diff' "$STUB/agy-asked")" = 2 ] \
@@ -591,7 +593,7 @@ t_agyshellsay() {
     # Bug: with JUDGEINLINE unset, the judge (its prompt follows the review's first "-- end --") lost or changed the
     # sentence that names its staged.diff, or that file did not hold the staged change, so it judged without the change.
     sed '1,/^-- end --$/d' "$STUB/agy-asked" | grep -F ": the staged change (\`git diff --cached\`) is the file $FXWT.rv/staged.diff. Read it there, in parts if it is large." > /dev/null \
-      && git -C "$FXWT" diff --cached | cmp -s - "$STUB/agy-staged" \
+      && git -C "$FXWT" diff --cached | cmp -s - "$STUB/agy-staged2" \
       || fail "with ast-grep $x and JUDGEINLINE unset, the agy judge's prompt does not name $FXWT.rv/staged.diff in the exact sentence, or that file is not the staged change: $(sed '1,/^-- end --$/d' "$STUB/agy-asked" | grep -i 'staged')"
     if [ $x = on ]; then [ "$(grep -c "cb-ast run -p '<pattern>' -l <language>" "$STUB/agy-asked")" = 2 ] \
       || fail "with ast-grep installed, the agy review's and judge's prompts do not each name cb-ast run: $(grep -i 'cb-ast' "$STUB/agy-asked")"
