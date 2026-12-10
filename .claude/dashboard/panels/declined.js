@@ -212,6 +212,12 @@
     isEmpty: (d) => d.lines.length === 0 && (d.rest || []).length === 0,
     empty(el, ctx) { el.append(ctx.state('empty', 'No declined finding', 'A review finding that Conveyor did not build shows here with who declined it and why.')); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the declined findings', message)); },
+    // The lines that leave the panel on the clock (tick), and when the first of them does: set by each draw, and by
+    // each part a collapsed panel is given and does not draw (app-feed.js defer), so the clock reads the part counted.
+    folded(d, ctx, el) {
+      el.leaving = shown(d, ctx.now());
+      el.nextLeave = nextLeave(el.leaving, ctx.now());
+    },
     render(el, d, ctx) {
       const h = ctx.h;
       // The list and its Show more box stay in the panel; what is around them, and each row kept, is drawn in place
@@ -303,9 +309,7 @@
       };
       const view = ctx.param('declined');
       const lines = view === 'all' ? every(d, ctx) : view ? every(d, ctx).filter((x) => x.card === view) : shown(d, ctx.now());
-      // The lines that leave the panel on the clock (tick), and when the first of them does.
-      el.leaving = shown(d, ctx.now());
-      el.nextLeave = nextLeave(el.leaving, ctx.now());
+      this.folded(d, ctx, el);
       // The rows drawn now ("Dismiss all shown" takes their open lines, no more; "Dismiss all" takes every line counted).
       let drawn = [];
       const bar = h('p', 'foot');

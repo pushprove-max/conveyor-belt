@@ -794,22 +794,22 @@
     const ul = h('ul', 'dep-picked'), by = new Map((Array.isArray(open) ? open : []).filter((x) => x && num(x.issue)).map((x) => [x.issue, x.title]));
     ul.setAttribute('aria-live', 'polite');
     ul.setAttribute('aria-label', 'The issues picked');
-    // paint(f): the numbers typed in the field f.
-    const paint = (f) => {
+    // list.paint(f): the numbers typed in the field f, in the list it is called on, with the titles of this draw. A
+    // list kept through a refresh takes the paint of the list drawn anew (renew), so it paints the titles as they are now.
+    ul.paint = function paint(f) {
       const ns = Array.from(new Set((f.value.match(/\d+/g) || []).map(Number))).filter((n) => n > 0);
-      ul.replaceChildren(...ns.map((n) => {
+      this.replaceChildren(...ns.map((n) => {
         const li = h('li', null, `#${n} `);
         li.append(n === self ? h('span', 'unknown', 'is this issue itself') : by.has(n) ? h('span', 'dep-picked-title', by.get(n) || 'untitled') : h('span', 'unknown', 'is not an open issue of this project'));
         return li;
       }));
-      ul.hidden = !ns.length;
+      this.hidden = !ns.length;
     };
-    ul.paint = paint;
     field.addEventListener('input', () => {
       const now = field.parentElement && Array.from(field.parentElement.children).find((x) => x.classList.contains('dep-picked') && x.paint);
-      (now ? now.paint : paint)(field);
+      (now || ul).paint(field);
     });
-    paint(field);
+    ul.paint(field);
     return ul;
   }
   // Last, so that every name above is set before app.js reads what this part gives back.

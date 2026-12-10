@@ -211,16 +211,20 @@ class BoardServer(unittest.TestCase):
 
         def send():
             statuses.append(dh.post('/plugin-file', ask, self.jar).status)
+        threads = []
         with mock.patch.object(dh.ds.Handler, 'note_file', note_file), mock.patch.object(dh.ds, 'take_hold', take_hold):
-            first = threading.Thread(target=send)
-            first.start()
-            self.assertTrue(filing.wait(30), 'the first POST /plugin-file never reached gh')
-            second = threading.Thread(target=send)
-            second.start()
-            self.assertTrue(arrived.wait(30), 'the second POST /plugin-file reached neither the lock nor gh')
-            go.set()
-            first.join(30)
-            second.join(30)
+            # A failed wait still lets the first File go and joins both requests: else they outlive the test in the pool.
+            try:
+                threads.append(threading.Thread(target=send))
+                threads[0].start()
+                self.assertTrue(filing.wait(30), 'the first POST /plugin-file never reached gh')
+                threads.append(threading.Thread(target=send))
+                threads[1].start()
+                self.assertTrue(arrived.wait(30), 'the second POST /plugin-file reached neither the lock nor gh')
+            finally:
+                go.set()
+                for t in threads:
+                    t.join(30)
         self.assertEqual((sorted(statuses), len(filed)), ([200, 409], 1),
                          f'two POST /plugin-file of {line!r}, the second sent while the first filed: statuses, gh filings')
 

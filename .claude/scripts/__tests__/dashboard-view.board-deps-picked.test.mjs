@@ -28,3 +28,22 @@ test('the picked list under an open Depends on… follows the field kept through
   f.value = '22'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
   assert.deepEqual(picked(), ['#22 Last'], 'the list follows what is typed after the refresh');
 });
+
+// Bug it catches: with the field empty, the list kept and the list drawn anew are both empty and drawn the same, so
+// the refresh kept the old list, whose paint still held the old titles: #21 typed after the rename showed its old title.
+test('the empty picked list under an open Depends on… paints the titles of the refresh', () => {
+  const w = v2({}), data = full(), iss = (issue, title) => ({ issue, title, url: `${P}/${issue}`, dependsOn: [] });
+  data.panels.board.data.open = { count: 2, split: { queued: 2, you: 0, labelOrRule: 0, landed: 0, belt: 0 }, held: [],
+    issues: [iss(20, 'Next up'), iss(21, 'Later')] };
+  expand(w, 'board');
+  deliver(w, data);
+  const card = () => panel(w, 'board').querySelector('.bcard[data-issue="20"]');
+  card().querySelector('[data-act="depends"]').click();
+  const renamed = clone(data);
+  renamed.panels.board.data.open.issues[1].title = 'Later, renamed';
+  next(w, renamed);
+  const f = card().querySelector('[data-act="dep-input"]');
+  f.value = '21'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.deepEqual(Array.from(card().querySelectorAll('.dep-picked li'), (li) => li.textContent), ['#21 Later, renamed'],
+    'field empty at the refresh, #21 renamed, then 21 typed: the picked list');
+});

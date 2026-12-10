@@ -225,6 +225,9 @@
         if (prev) prev.after(f); else box.prepend(f);
         o = f;
       }
+      // A kept node drawn the same as f takes f's paint (depPicked in parts/app-text.js): the data it paints from is
+      // not in made, and o's own paint still holds the data of its older draw.
+      if (o !== f && f.paint) o.paint = f.paint;
       used.add(o); prev = o;
     });
     old.forEach((n) => { if (!used.has(n)) n.remove(); });

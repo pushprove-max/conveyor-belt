@@ -235,7 +235,7 @@
   // Its head's actions are taken out: drawn from an older part, they act on lines it no longer names (Declined's
   // "Dismiss all (n)" armed at n); the expand draws them again. So is a project its title named (ctx.title): the
   // project may have changed. Its fault is p.fault (panelFaults reads it in place of the state and the note it was
-  // drawn with), so Health still says a collapsed panel cannot be read. Its folded(data, ctx) gets its render's data.
+  // drawn with), so Health still says a collapsed panel cannot be read. Its folded(data, ctx, body) gets its render's data.
   function defer(p, part) {
     const fault = partFault(part).state === 'error', was = p.dirty ? p.fault : (p.state === 'error' || !!p.note);
     p.dirty = true; p.later = part; p.fault = fault;
@@ -243,7 +243,7 @@
     if (!fault) {
       try { shown = shownOf(p.mod, part); if (shown.pick || shown.wait) shown = null; } catch { shown = null; }
       try { if (shown && !shown.empty && p.mod.count) n = p.mod.count(shown.data); } catch { n = null; }
-      try { if (shown && typeof p.mod.folded === 'function') p.mod.folded(shown.data, p.ctx); } catch { /* its expand draws it */ }
+      try { if (shown && typeof p.mod.folded === 'function') p.mod.folded(shown.data, p.ctx, p.body); } catch { /* its expand draws it */ }
     }
     putCount(p, n);
     p.ctx.headActs(); p.ctx.title(null);
