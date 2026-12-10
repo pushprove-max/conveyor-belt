@@ -407,16 +407,38 @@ rehold() { # <open issues json> [put: relrevs() keeps the places the pick's plan
 # the lock and gives its file (relrevnew()'s; none when it did not read), so no read of GitHub runs under the lock; when
 # the author changed the body after the release, its {was, now} are the kept text and that text with the decision, and
 # its place file is the kept place, with [the text at that place] (relrevput(), lib/relfix.sh), so relyes() still
-# counts the owner's lines from there.
-relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote> [the place's file, read before] [the text at that place]
+# counts the owner's lines from there. A place's file of - says it was not read, as the entry did not ask for it before
+# the lock: such an entry that now asks for it fails with 3 and changes nothing (relkeepout()).
+relkeep() { # <issue> <file: {was, now}, the bodies depends() read and wrote> [the place's file, read before, or -] [the text at that place]
   local c new s w f=$RELBODIES/$1
   jq -e '(.was | type) == "string" and (.now | type) == "string" and (keys == ["now", "was"])' "$2" >/dev/null 2>&1 \
     || { echo "conveyor: #$1: $2 is not the bodies the Depends on line was written over" >&2; return 1; }
   c=$(ctl) && w=$(jq -j .was "$2" | p_sha256) && s=$(jq -j .now "$2" | p_sha256) && [ -n "$w" ] && [ -n "$s" ] || return 1
-  jq -e --arg k "$1" --arg w "$w" '.released[$k] | objects | .sum == $w and .changed == null' <<<"$c" >/dev/null || return 0
+  relkeeps "$1" "$w" <<<"$c" || return 0
+  [ "${3:-}" != - ] || return 3
   { mkdir -p "$RELBODIES" && jq -j .now "$2" > "$f.md.new" && { [ -n "${3:-}" ] || relrevnew "$1" "$f.md.new"; } \
     && new=$(jq -c --arg k "$1" --arg s "$s" '.released[$k].sum = $s' <<<"$c") && ctlput "$c" "$new"; } || { rm -f "$f.md.new" "$f.rev.new"; return 1; }
   mv -f "$f.md.new" "$f.md" && relrevput "$1" "${3:-}" ${4:+"$4"} # after the record: a kept text not the new sum's only fails a build after a later edit (relbody())
+}
+# The control record on stdin has <issue>'s released entry {at, sum} of the text of <sum>, not changed since: the entry
+# relkeep() moves to the text written, and the one relkeepout() reads the place for before the lock.
+relkeeps() { jq -e --arg k "$1" --arg w "$2" '.released[$k] | objects | .sum == $w and .changed == null' >/dev/null; } # <issue> <sum>
+# relkeep() for the same-file check (overlap()) when it does not hold the records' lock: the place of the text written
+# (relrevnew(), lib/relfix.sh) is read of GitHub before the lock, only when the released entry asks for it, as relkeep()
+# reads the entry; an entry that asks for it only once under the lock (the owner released meanwhile) makes relkeep()
+# fail with 3, and the place is read once more here, before the lock. Bug: relkeep() read GitHub (gh api graphql, with
+# no time limit) under the records' lock, and every card on the belt waited for it.
+relkeepout() { # <issue> <file: {was, now}, the bodies depends() read and wrote>
+  local r=- w rc
+  w=$(jq -j .was "$2" 2>/dev/null | p_sha256) && [ -n "$w" ] \
+    && ctl 2>/dev/null | relkeeps "$1" "$w" && r=$2.rev
+  while :; do
+    if [ "$r" != - ]; then jq -j .now "$2" > "$2.now" && relrevnew "$1" "$2.now" "" "$r" || { rm -f "$2.now" "$r"; return 1; }; fi
+    locked relkeep "$1" "$2" "$r"; rc=$?
+    [ "$rc" = 3 ] && [ "$r" = - ] || break
+    r=$2.rev
+  done
+  rm -f "$2.now" "$2.rev"; return "$rc"
 }
 # The issue as a card is built from it (cardissueof(), lib/card.sh) and split (splitcheck(), lib/slices.sh). An issue not the owner's that the owner released
 # (its released entry {at, sum}) whose body is no longer that sum has its body as it was at the release (RELBODIES): the
@@ -836,7 +858,7 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
     # not read by this turn (nor with no file): the line is added to the issue the pick reads. Unless the owner released
     # that edit meanwhile: relkeep() moved its sum to the body written, so the pick reads it, and waits (ovlrel(), lib/relfix.sh).
     if [ -n "$b" ] && [ -s "$b" ]; then
-      if [ -n "${LOCKHELD:-}" ]; then relkeep "$n" "$b"; else locked relkeep "$n" "$b"; fi \
+      if [ -n "${LOCKHELD:-}" ]; then relkeep "$n" "$b"; else relkeepout "$n" "$b"; fi \
         || echo "conveyor: #$n now waits on #$d; the sum of its released text could not follow the change, so the pick holds it again" >&2
       m=''; jq -e --argjson n "$n" --slurpfile b "$b" 'any(.[]; .number == $n and (.body // "") != $b[0].was)' <<<"$OVL" >/dev/null && m=$(jq -j .now "$b" | p_sha256) && [ -n "$m" ] && ctl 2>/dev/null | jq -e --arg k "$n" --arg s "$m" '.released[$k] | objects | .sum == $s and .changed == null' >/dev/null && OVLN=0 waits=1 || m=''
       OVL=$(jq -c --argjson n "$n" --slurpfile b "$b" --arg l "Depends on: #$d" --arg m "$m" \
