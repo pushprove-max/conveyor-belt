@@ -4,10 +4,10 @@ import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
 import { actionsEl, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Load, Tab } from './units-actions'
-import { boardOf, boardOfFeed, foremanOf, noteLines, OLD_MAP_FETCH, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
+import { boardOf, boardOfFeed, foremanOf, noteLines, OLD_MAP_FETCH, ownMapLines, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
 import type { Line } from './elements'
-import type { Fetched, OwnAt, Research, Seen, State } from './sources'
+import type { Feed, Fetched, OwnAt, Research, Seen, State } from './sources'
 
 // Conveyor's board: what needs you, the cards on the belt, the queue, what landed today and the two lanes, as
 // `/units` and a side pane; with the pane on, a toast for a card that newly needs you or lands. One fetch a minute
@@ -82,13 +82,14 @@ const fetchPath = async ($: EngineInterface, main: string): Promise<string> => {
 // not the older fetch printed a testmap line: the record and the machine the map is read at (so a stream that comes
 // back between polls has its map taken), and the map itself when the feed is of another machine or its stream is
 // down. With no testmap line of its own (the feed it read, newer than the older fetch's read, carries the map), the
-// older fetch's map is dropped, so the feed's newer map is shown. When it does not answer, or answers with no
+// older fetch's map stays only when the feed read before the older fetch (at) is of the machine it names
+// (sources.ts ownMapLines). When it does not answer, or answers with no
 // record and no map (map mode prints its paths line alone when the build machine cannot be reached), the older
 // fetch's lines stay (sources.ts boardOfFeed then shows no feed map, with OLD_MAP_FETCH).
-const mapOfOwn = async ($: EngineInterface, cwd: string, f: Fetched) => {
+const mapOfOwn = async ($: EngineInterface, cwd: string, f: Fetched, at: Feed | null) => {
   const r = await $.process.run(['bash', `${$.plugin.root}/${FETCH}`, 'map', `${feedDir}/units-feed.json`], { cwd, timeoutMs: 45_000 }).catch(() => undefined)
   const m = r && r.exitCode === 0 ? parseFetch(r.stdout) : null
-  if (m && (m.mapRec || m.testMap)) Object.assign(f, { mapRec: m.mapRec, mapHost: m.mapHost, testMap: m.testMap })
+  if (m && (m.mapRec || m.testMap)) Object.assign(f, ownMapLines(f, m, at))
 }
 
 // The Board's folder, named as the plugin's dashboard.sh names its OUT, from the Board job installed on this
@@ -338,7 +339,7 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   ])
   if (taken) stamps ??= taken
   const f = r && r.exitCode === 0 ? parseFetch(r.stdout) : null
-  if (f && fed0 && f.mapRec && f.mapHost === null) await mapOfOwn($, cwd, f)
+  if (f && fed0 && f.mapRec && f.mapHost === null) await mapOfOwn($, cwd, f, parseStream(fed0.key))
   // The fetch read the feed file again for its testmap line (none when the feed it read carries the map): a feed
   // rewritten while it ran (a stream that came back with its map) is the one the board is built from, never the older
   // one read before it.

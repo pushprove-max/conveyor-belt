@@ -38,7 +38,8 @@
 # with no engine and no host line; the maprec and maphost lines only with the testmap line, or when the feed carries
 # the map, so a map read that fails (the build machine not reached) prints the paths line alone. /units runs the
 # plugin's own fetch in this mode when the project's engine is older and prints no maphost line (hooks/units.tsx
-# mapOfOwn): lines with no map there drop the older fetch's map.
+# mapOfOwn): lines with no map there keep the older fetch's map only when the feed read before that fetch is of the
+# machine the maphost line names (hooks/sources.ts ownMapLines), else drop it.
 # feed: the Board's live feed, the file named, is fresh, so the board is the
 # feed's, with the test map (the testMap of the record the maprec line names, while its stream is live, in a feed of
 # the machine the maphost line names): only the lanes, the Foreman, the engine and, when the feed does not carry it
@@ -384,8 +385,8 @@ elif [ -f .conveyor/project.json ]; then
 fi
 if [ "$mode" = map ]; then
   [ -z "$tmcmd" ] || tml=$(rssh 20 "$tmcmd" | awk '/^testmap\t/ && !n++')
-  # The record and its machine with no map would drop the older fetch's map (units.tsx mapOfOwn): only when the feed
-  # carries the map (skip), or with the map read here.
+  # The record and its machine, printed only when the feed carries the map (skip: sources.ts ownMapLines then keeps
+  # the older fetch's map under the feed's when both are of that machine), or with the map read here.
   [ -z "$mrl" ] || { [ "$skip" != 1 ] && [ -z "$tml" ]; } || printf '%s\n' "$mrl"
   [ -z "$tml" ] || printf '%s\n' "$tml"
   exit 0

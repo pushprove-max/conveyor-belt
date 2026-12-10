@@ -180,6 +180,21 @@ test("a stream that comes back before the plugin's map fetch shows its map, not 
   assert.deepEqual((await state())?.testMap, MAP2)
 })
 
+test("a stream that comes back for the plugin's map fetch and drops again keeps the older fetch's map", async () => {
+  // Bug: the older fetch read the down stream and printed its map; the plugin's map fetch found the stream live with
+  // the map and printed none, which cleared the older fetch's map; the stream dropped before the second feed read, so
+  // neither read gave a map and the board showed none until the next poll.
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, ssh: 'owner@lab', map: MAP1 }) } }
+  const { state } = await load({
+    files,
+    fetch: mode => {
+      if (mode.startsWith('map')) return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\n`
+      return mode.startsWith('feed') ? `${PATHS}testmap\t${JSON.stringify(MAP2)}\nmaprec\t${MAIN}\nhost\t\tfeed\t0\n` : null
+    },
+  })
+  assert.deepEqual((await state())?.testMap, MAP2)
+})
+
 test("a stream that comes back after the plugin's map fetch shows its newer map, not the fetches' older one", async () => {
   // Bug: both fetches read the down stream and printed its old map; the collector then published a newer map of the
   // same machine before the poll read the feed again, and the poll put the fetch's older map over the feed's.

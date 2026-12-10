@@ -663,6 +663,13 @@ const REBUILDING = /^units: the (.+) snapshot is rebuilding \(\d+m behind; count
 // changes machine or main, between fetches is drawn with no fetch, so it is checked here on each build, not by the
 // fetch. A fetch of an older engine names own with no ownat line: no project gets the keys then, with OLD_OWN_FETCH.
 const sameMachine = (f: Feed, ssh: string | null) => (ssh === null ? false : ssh ? f.ssh === ssh : f.local)
+// The map's lines the plugin's map fetch (m) gives in place of an older fetch's (f), units.tsx mapOfOwn. With no
+// testmap line of its own (the feed it read carries the map), the older fetch's map stays only when the feed read
+// before the older fetch (at) is of the machine m names: the older fetch names no machine, and its map can be another
+// machine's when the host file changed between the two fetches. collect() shows the feed's newer map over it while
+// the feed it reads again is live, and the older fetch's map when that stream has dropped again.
+export const ownMapLines = (f: Fetched, m: Fetched, at: Feed | null): Pick<Fetched, 'mapRec' | 'mapHost' | 'testMap'> =>
+  ({ mapRec: m.mapRec, mapHost: m.mapHost, testMap: m.testMap ?? (at && sameMachine(at, m.mapHost) ? f.testMap : null) })
 // Both notes say how the project gets a newer engine for each way its pack's plugin names one (docs/setup.md): a
 // project that follows releases or main has no plugin.commit, and adding one would pin it to that commit.
 const newerEngine = (to: string) => `a project that follows releases or main gets a newer engine when its loop, a hook or conveyor.sh take takes one; with plugin.commit in .conveyor/project.json, move it to ${to}`
@@ -1199,14 +1206,17 @@ const loopText = (snap: Snap): string => snap.loops
 // A project's cards that take a slot, for its head in ON THE BELT and BUILD MATRIX (slotsOf()). A card that lands or
 // has landed, in Push, is the one kind on the belt that takes no slot. While the snapshot is behind, the count is
 // loop.json's now (now): the kept belt can still hold a
-// card's old row beside the cards started since, which would count it twice. When now is unknown (a snapshot made where
-// the loop does not run has no loop.json to read), the count is health.building, then the belt's cards that take a slot:
+// card's old row beside the cards started since, which would count it twice. When now is unknown while a loop process
+// lives (loop true, health.loop: a loop that restarted has written loop.json with no counts, sayself() in lib/run.sh, until its
+// first turn), the count is null, drawn `?`: the kept health.building and the kept belt can still count a card that
+// has finished since. When now is unknown and no loop runs here (a snapshot made where the loop does not run has no
+// loop.json to read), the count is health.building, then the belt's cards that take a slot:
 // never 0 for a count nobody knows. The Board counts it so only while the snapshot is behind its card records
 // (recordsNewer), not when only loop.json is newer. When not behind, the count is the larger of health.building and the
 // belt's cards that take a slot: health.building is the loop's count at its last write of loop.json, which a turn that
 // fills many slots leaves below the belt (slotCount(), BUILD MATRIX's count too). With no health.building (no loop
 // runs), every card on the belt; with a cap, less the cards in Push, which the head names `landing not counted`.
-const slotCount = (l: Loop): number => (l.behind ? l.now ?? l.building ?? l.onBelt - l.landing
+const slotCount = (l: Loop): number | null => (l.behind ? l.now ?? (l.loop === true ? null : l.building ?? l.onBelt - l.landing)
   : l.building === null ? l.onBelt - (l.cap !== null ? l.landing : 0) : Math.max(l.building, l.onBelt - l.landing))
 // The head's follow-ups figures (followupsOf()), every follow-up counted once, the follow-up issues queued among them:
 // `follow-ups 6 (2 on the belt · 2 queued · 1 held)`, as parts to wrap whole; none without one.
@@ -1981,13 +1991,14 @@ const statesOf = (b: Belt): Step['state'][] => (b.track ? b.track.steps.map(st =
 // the step bar's max (stepBars).
 const stepShown = (testSkip: boolean) => (_: unknown, i: number) => !testSkip || STEP_NAMES[i] !== 'Test'
 // The count is the head of ON THE BELT's (slotCount()): while the snapshot is behind, loop.json's now; when that is
-// unknown, health.building, then the belt's cards that take a slot (not those in Push): never 0 for a count nobody
+// unknown, `?` while a loop process lives (it has not counted a turn yet), else health.building, then the belt's cards
+// that take a slot (not those in Push): never 0 for a count nobody
 // knows. When not behind, the larger of health.building and the belt's cards that take a slot. The
 // loop's count of cards that wait follows, `· 2 waiting`, when it is above 0 and `wait` is on; with no count, none is shown.
 // Then, with `wait` on, the count of its cards that wait for the landing pull request (prWait), `· 2 wait for PR #1962`,
 // when it is above 0: they are off the belt, so not counted as building.
 const slotsOf = (l: Loop, wait = true) => {
-  const n = slotCount(l)
+  const n = slotCount(l) ?? '?'
   return [l.cap !== null ? `${n}/${l.cap} slots` : `${n} building`, ...(wait ? waitPartsOf(l) : [])].join(' · ')
 }
 // slotsOf()'s waiting parts, each whole: `2 waiting`, `2 wait for PR #1962`, or none.

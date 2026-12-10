@@ -133,7 +133,8 @@ right-aligned and the title is what gives way.
   left, and on the right the project and its slots in use against the builder cap (`bookstore · 3/4 slots`, or
   `bookstore · 3 building` when the loop gives no cap), the same count as BUILD MATRIX. The count is never below the
   cards on the belt that the cap counts, even when the loop's last count is lower. When the snapshot is older than the
-  card records, the count is the one the loop gives now. When the loop gives no count, the heading gives the
+  card records, the count is the one the loop gives now. When the snapshot is older and a loop runs but has not given
+  a count yet (after it restarts), the count is `?` (`bookstore · ?/4 slots`). When no loop runs there, the heading gives the
   snapshot's count, or else the cards on the belt that the cap counts. The cap does not count a card that lands or
   has landed: with a cap, `1 landing not counted` follows the slots. When follow-up cards are on the belt, their count
   comes last: `bookstore · 6/8 slots · 1 follow-up`. A follow-up card that landed and waits for its push is not in that

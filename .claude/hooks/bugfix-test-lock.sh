@@ -96,14 +96,14 @@ while IFS= read -r TARGET; do
     if [ "$ABS" = "$SELF" ]; then
       cat >&2 <<EOF
 BLOCKED (bugfix-test-lock): .claude/bugfix-lock is Conveyor's lock of this card's proved tests. Do not change it.
-A test leaves the lock only when the judge accepts a review finding that names it, or the Lint check finds a finding in it: Conveyor then unlocks it before the fix session.
+A test leaves the lock only when the judge accepts a review finding that names it, when the Lint check finds a finding of the card's change in it, or when it conflicts with main as the card's change moves onto main: Conveyor then unlocks it.
 EOF
       exit 2
     fi
     if [ -n "$ENGINE" ]; then
       cat >&2 <<EOF
 BLOCKED (bugfix-test-lock): $REL is a proved failing test of this card, locked by Conveyor. Fix the code, not the test.
-If the test itself is wrong, say so in your reply: only a review finding that names it, once the judge accepts it, or a lint finding in it unlocks it.
+If the test itself is wrong, say so in your reply: only a review finding that names it, once the judge accepts it, a lint finding of the card's change in it, or a conflict in it with main as the card's change moves onto main unlocks it.
 EOF
       exit 2
     fi

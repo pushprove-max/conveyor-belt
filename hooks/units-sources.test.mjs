@@ -164,3 +164,13 @@ test('a parent whose other queued part waits for a release still counts as WAITI
   const top = text(paneParts(s, 100, 0, true).top)
   assert.match(top, /0 READY · 1 WAITING/, top)
 })
+
+test("a restarted loop that has not counted a turn shows its slots as unknown, not the kept belt's finished card", () => {
+  // Bug: while the snapshot rebuilt, the restarted loop's loop.json had no counts, and the head counted the kept
+  // snapshot's building of 1 (a card that has finished since) as one occupied slot: `1/4 slots`.
+  const belt = [{ card: 'c20261122T164516-bookstore-7', issue: 7, title: 'Done since', step: 'build', stepAt: ago(9) }]
+  const s = state({ belt, recordsNow: { building: null }, health: { loop: true, building: 1, builderCap: 4 } })
+  const all = tableText(s, 160)
+  assert.ok(all.includes('bookstore · ?/4 slots'), `no unknown slot count in:\n${all}`)
+  assert.ok(!all.includes('1/4 slots'), `the kept count is drawn:\n${all}`)
+})
