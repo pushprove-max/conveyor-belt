@@ -178,10 +178,10 @@ EOF
 # `@@`, or whose second header is indented, gives that file no call, so its edit (here, to .claude/rules/) runs
 # unscreened when the first file passes; a line the reader does not understand is skipped, not refused by its number;
 # a patch of the shapes it reads is refused or misread: a hunk's context line that starts with `***` or `@@` after its
-# space is refused as a marker, or a blank context line is dropped from the Edit; a hunk's context line
-# ` *** End Patch` ends the screened range, so a later file's edit gets no call (endctx); a file section after the
-# closing `*** End Patch` is ignored, not refused (after); a patch whose last line is the context line ` *** End Patch` is read (noend). One node run
-# calls the function directly, as no guard state is needed.
+# space is refused as a marker, or a blank context line is dropped from the Edit; a hunk's context line ` *** End Patch`
+# ends the screened range, so a later file's edit gets no call (endctx); a file section after the closing line is
+# ignored, not refused (after); a last line ` *** End Patch` after an update (OpenCode 2.x trims it: the close) is
+# context, the patch refused, and blank lines after `*** End of File` (skipped by OpenCode) give an Edit of "\n" (endsp).
 t_opencodepatchodd() {
   command -v node >/dev/null || fail "node is needed to call patchcalls()"
   out=$(node --input-type=module -e '
@@ -193,7 +193,7 @@ const cases = [["nohunk", ok + "*** Update File: .claude/rules/x.md\n-keep\n+dro
   ["stray", ok + "junk\n*** End Patch"],
   ["endctx", ok + " *** End Patch\n*** Update File: .claude/rules/x.md\n@@\n-keep\n+drop\n*** End Patch\n"],
   ["after", ok + "*** End Patch\n*** Update File: .claude/rules/x.md\n@@\n-keep\n+drop\n*** End Patch"],
-  ["noend", ok + " *** End Patch"],
+  ["endsp", ok + " *** End Patch\n*** Update File: .claude/scripts/requirements.txt\n@@\n+# x\n*** End of File\n\n\n *** End Patch"],
   ["good", ok + "*** Delete File: e.txt\n\n*** Update File: c.txt\n*** Move to: d.txt\n@@ top\n keep\n\n-old\n+new\n *** Add File: $1\n @@ x\n*** End of File\n*** Add File: f.txt\n+x\n*** End Patch"]]
 for (const [n, p] of cases) {
   try { console.log(n + " " + JSON.stringify(patchcalls(p, "/w"))) } catch (e) { console.log(n + " refused: " + e.message) }
@@ -210,8 +210,8 @@ for (const [n, p] of cases) {
     || fail "a patch whose a.txt hunk has the context line \" *** End Patch\" before an update of .claude/rules/x.md did not give x.md its Edit: $out"
   grep -qx 'after refused: conveyor: line 7 of this apply_patch call ("\*\*\* Update File: .claude/rules/x.md") comes after \*\*\* End Patch, so its files cannot be screened: refused' <<<"$out" \
     || fail "a patch with an update of .claude/rules/x.md after its closing *** End Patch was not refused by that line: $out"
-  grep -qx 'noend refused: conveyor: this apply_patch call has no \*\*\* Begin Patch ... \*\*\* End Patch around it, so its files cannot be screened: refused' <<<"$out" \
-    || fail "a patch of a.txt whose last line is the context line \" *** End Patch\", with no closing line, was not refused: $out"
+  grep -qxF 'endsp [["Edit",{"file_path":"/w/a.txt","old_string":"one\n*** End Patch","new_string":"two\n*** End Patch","replace_all":false}],["Edit",{"file_path":"/w/.claude/scripts/requirements.txt","old_string":"","new_string":"# x","replace_all":false}]]' <<<"$out" \
+    || fail "a patch closed by \" *** End Patch\" whose requirements.txt append has blank lines after *** End of File was refused or misread: $out"
   grep -qxF 'good [["Edit",{"file_path":"/w/a.txt","old_string":"one","new_string":"two","replace_all":false}],["Write",{"file_path":"/w/e.txt","content":""}],["Edit",{"file_path":"/w/c.txt","old_string":"keep\n\nold\n*** Add File: $1\n@@ x","new_string":"keep\n\nnew\n*** Add File: $1\n@@ x","replace_all":false}],["Write",{"file_path":"/w/d.txt","content":"new"}],["Write",{"file_path":"/w/f.txt","content":"x"}]]' <<<"$out" \
     || fail "a patch of an update, a move, a delete and an add was refused or misread: $out"
 }

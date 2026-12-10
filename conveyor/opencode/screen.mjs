@@ -20,21 +20,24 @@ export const abs = (dir, p) => (typeof p === "string" && p !== "" && !isAbsolute
 // reader does not know, a change line before its update's first `@@` line (OpenCode 2.x applies one), and a marker
 // with an indent outside an update's hunks (OpenCode 2.x trims it): each is refused by its line number, as its file
 // could go unscreened. In a hunk, a line that starts with a space is context, whatever follows it (` *** End Patch`
-// too: it does not close the patch), and a blank line is a context line of nothing, as OpenCode 2.x reads both. The
-// patch closes at the first `*** End Patch` outside a hunk's context; a line after it that is not blank is refused.
+// too, but on the last line), and a blank line is a context line of nothing, as OpenCode 2.x reads both; a blank line
+// between an update's header, its `*** End of File` and its next `@@` is no line of a chunk, as OpenCode 2.x skips it.
+// The patch closes at its last line that is not blank, which, its indent taken off as OpenCode 2.x does, is
+// `*** End Patch`; an `*** End Patch` before it outside a hunk's context is refused at the next line that is not blank.
 export function patchcalls(text, d) {
   const t = String(text ?? "").trim()
   const h = t.match(/^(?:cat\s+)?<<['"]?(\w+)['"]?\s*\n([\s\S]*?)\n\1\s*$/)
   const lines = (h ? h[2] : t).split("\n")
-  const b = lines.findIndex((l) => l.trim() === "*** Begin Patch"), e = lines.length
+  const b = lines.findIndex((l) => l.trim() === "*** Begin Patch"), e = lines.findLastIndex((l) => l.trim() !== "")
   const none = () => { throw new Error("conveyor: this apply_patch call has no *** Begin Patch ... *** End Patch around it, so its files cannot be screened: refused") }
-  if (b < 0) none()
+  if (b < 0 || e <= b || lines[e].trim() !== "*** End Patch") none()
   const calls = [], head = /^\*\*\* (Add|Delete|Update) File:(.*)$/, end = (i) => lines[i].trim() === "*** End Patch"
   const refuse = (i, why) => { throw new Error(`conveyor: line ${i + 1} of this apply_patch call (${JSON.stringify(lines[i].slice(0, 120))}) ${why}, so its files cannot be screened: refused`) }
   const marked = (i) => { if (/^\s/.test(lines[i]) && /^(?:\*\*\*|@@)/.test(lines[i].trim())) refuse(i, "is an indented patch marker") }
   let i = b + 1
-  for (; i < e && !end(i); ) {
+  for (; i < e; ) {
     if (lines[i].trim() === "") { i++; continue }
+    if (end(i)) refuse(lines.findIndex((l, j) => j > i && l.trim() !== ""), "comes after *** End Patch")
     marked(i)
     const m = lines[i].match(head), path = m && m[2].trim()
     if (!path) refuse(i, "is not a file header")
@@ -56,9 +59,10 @@ export function patchcalls(text, d) {
     let chunk = null
     const close = () => { if (chunk) calls.push(["Edit", { file_path: file, old_string: chunk.o.join("\n"), new_string: chunk.n.join("\n"), replace_all: false }]) }
     for (; i < e && !(lines[i].startsWith("***") && lines[i] !== "*** End of File"); i++) {
+      if (!chunk && lines[i].trim() === "") continue
       const l = lines[i] === "" ? " " : lines[i]
       if (l.startsWith("@@")) { close(); chunk = { o: [], n: [] }; continue }
-      if (l === "*** End of File") continue
+      if (l === "*** End of File") { close(); chunk = null; continue }
       if (!/^[ +-]/.test(l)) refuse(i, "is not a context, removed or added line")
       if (!chunk) refuse(i, "is a change line before any @@ line")
       if (l.startsWith(" ")) { chunk.o.push(l.slice(1)); chunk.n.push(l.slice(1)) }
@@ -68,8 +72,6 @@ export function patchcalls(text, d) {
     close()
     if (to) calls.push(["Write", { file_path: abs(d, to), content: added.join("\n") }])
   }
-  if (i >= e) none()
-  for (let j = i + 1; j < e; j++) if (lines[j].trim() !== "") refuse(j, "comes after *** End Patch")
   if (!calls.length) throw new Error("conveyor: this apply_patch call names no file, so it cannot be screened: refused")
   return calls
 }
@@ -84,12 +86,16 @@ const PLAIN = /^[^?[\]\\()|\n\r]+$/
 const plainobj = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
 const list = (v) => (v === undefined || v === null ? [] : Array.isArray(v) ? v : null)
 
-// Whether a call of a read, search or todo tool runs with no spawn of guard.sh, as guard.sh would allow it: true only
-// when the card's settings file reads whole in shapes this reader fully understands, no PreToolUse matcher can match
-// the tool and no deny rule of the tool matches the path it names, each as guard.sh reads them. Any other tool or
-// shape, or a match, is false: the call goes through guard.sh, which refuses it or runs its hooks.
-export function unguarded(settings, dir, tool, input) {
-  if (!QUIET.has(tool)) return false
+// Whether a call of a read, search or todo tool runs with no spawn of guard.sh, as guard.sh would allow it
+// (settingsclear()). Any other tool is false: the call goes through guard.sh, which refuses it or runs its hooks.
+export const unguarded = (settings, dir, tool, input) => QUIET.has(tool) && settingsclear(settings, dir, tool, input)
+
+// Whether no guard of the card's settings file can act on a call of Claude's tool `tool`, the one reader of that file
+// for every guard that skips guard.sh (unguarded() above, the Antigravity hook ../agy/guard.mjs): true only when the
+// file reads whole in shapes this reader fully understands, no PreToolUse matcher can match the tool and no deny rule
+// of the tool matches the path it names (as given, or relative to the worktree), each as guard.sh reads them. Any
+// other shape, or a match, is false: guard.sh decides on the call.
+export function settingsclear(settings, dir, tool, input) {
   let s
   try {
     if (!statSync(settings).isFile() || !statSync(dir).isDirectory()) return false

@@ -6,7 +6,7 @@
 // which runs the hooks of the card's settings file, the one a Claude session of the card runs with. It answers as agy
 // reads a PreToolUse hook: a refused call is {"decision": "deny", reason} on stdout (agy runs no such call, and tells
 // the model the reason); a call the card's guards allowed is nothing. A call that no guard could act on (its tool has
-// no PreToolUse hook in the settings file and its path hits none of the file's permissions.deny rules: guarded()) is
+// no PreToolUse hook in the settings file and its path hits none of its permissions.deny rules: screen.mjs settingsclear()) is
 // {"decision": "auto_approve"}, with no guard.sh started. A command a hook rewrote runs as rewritten:
 // {"decision": "auto_approve", "overwrite": {"CommandLine": <the rewrite>}}, which agy merges into the call's
 // arguments. Any other rewrite is
@@ -17,14 +17,14 @@
 // no card hook runs: a read (read_file, view_file), a listing (list_dir) or a search (find_by_name, grep_search) that
 // names its path, inside the worktree or the folder <worktree>.rv beside it (noshell(), lib/review.sh) once its
 // symbolic links are followed, is {"decision": "auto_approve"}, as is a command (run_command) that is one search the
-// read-only screen knows (readcmd()): rg, grep, find, ls, cb-ast run or git diff, show, status, log or grep, with only
+// read-only screen knows (readcmd()): rg, grep, find, ls, cb-ast run or git diff, show, log or grep, with only
 // the flags it lists and its paths and folder in the worktree or <worktree>.rv, as is an MCP call of a tool of the
 // Serena Conveyor gave the session (./mcp.mjs). Every other call is refused, and every MCP call without --readonly.
 // Usage: node guard.mjs <the card's settings file | --readonly> <worktree> < <the call>
 // The same answer in-process: decide() (its tests call it, one Node for many calls).
 import { lstatSync, readFileSync, readlinkSync, statSync, writeSync } from "node:fs"
 import { dirname, isAbsolute, resolve } from "node:path"
-import { abs, screen } from "../opencode/screen.mjs"
+import { abs, screen, settingsclear } from "../opencode/screen.mjs"
 import { ismcp, mcpwhy } from "./mcp.mjs"
 
 // An answer ends decide() at once: no() refuses the call, yes() approves it (with its overwrite).
@@ -138,21 +138,23 @@ const SEARCHES = {
   "git show": { s: "s", v: "", long: ["stat", "name-only", "name-status", "oneline", "no-color", "patch"], lv: ["format", "pretty"], rev: true },
   "git log": { s: "ps", v: "n", long: ["stat", "name-only", "name-status", "oneline", "no-color", "patch", "follow"],
     lv: ["format", "pretty", "max-count", "since", "until", "author", "grep"], rev: true },
-  "git status": { s: "s", v: "", long: ["short", "porcelain"], lv: [] },
   "git grep": { s: "nlcvwFE", v: "eABC", long: ["cached", "line-number"], lv: [], pat: true, rev: true },
 }
 // find's tests and their values (path: the value is a path); its paths come before the first test.
 const FIND = { "-name": 1, "-iname": 1, "-path": 1, "-ipath": 1, "-type": 1, "-maxdepth": 1, "-mindepth": 1, "-size": 1,
   "-mtime": 1, "-mmin": 1, "-newer": "path", "-print": 0, "-empty": 0, "-not": 0, "-a": 0, "-and": 0 }
-const RUNS = "rg, grep, find, ls, cb-ast run or git diff, show, status, log or grep, as one command with no chain, pipe, " +
-  "redirect or substitution and only the flags the guard knows"
+const RUNS = "rg, grep, find, ls, cb-ast run or git diff (with --cached or two revisions), show, log or grep, as one " +
+  "command with no chain, pipe, redirect or substitution and only the flags the guard knows"
 // A git revision as given before -- (HEAD~2, main..HEAD, a1b2c3, HEAD:a.txt).
 const REV = /^[A-Za-z0-9_@][A-Za-z0-9_./~^@:+-]*$/
 // Why the command c, run in the folder cwd, is refused for a read-only session, or "" when it is one search the session
 // may run: words() splits it, the command and its flags are among SEARCHES (or FIND), and each path it names, as given and
 // with its `..` taken off, leads into a folder of roots (through()). A path need not exist (a search of a gone file only
 // fails). git runs only in the worktree (root), and only when it is a git checkout: never in <worktree>.rv, where git
-// would look for a repository in the folders above it.
+// would look for a repository in the folders above it. Bug it fixes: git status, and a git diff with no --cached and
+// fewer than two revisions (a range a..b is two), read the work tree and write the index when its stat data is stale,
+// as it is in a test action's worktree made read-only: they are refused (git's optional-locks setting does not stop
+// git diff's write).
 const readcmd = (c, cwd, root, roots) => {
   const ws = words(c)
   if (typeof ws === "string") return ws
@@ -176,7 +178,7 @@ const readcmd = (c, cwd, root, roots) => {
   } else {
     const f = SEARCHES[name]
     if (!f) return `${name} is not a search command it knows`
-    let pat = !f.pat, ended = false
+    let pat = !f.pat, ended = false, index = false, revs = 0
     const pos = []
     for (let i = 0; i < args.length; i++) {
       const a = args[i]
@@ -184,6 +186,7 @@ const readcmd = (c, cwd, root, roots) => {
       if (a === "--") { ended = true; continue }
       if (a.startsWith("--")) {
         const [k, ...v] = a.slice(2).split("=")
+        if (k === "cached" || k === "staged") index = true
         if (f.long.includes(k) && !v.length) continue
         if (!f.lv.includes(k)) return `the flag ${a} is not one it knows for ${name}`
         if (!v.length && ++i >= args.length) return `the flag ${a} has no value`
@@ -205,46 +208,17 @@ const readcmd = (c, cwd, root, roots) => {
         if (w === null) return `the path ${a} cannot be walked (a link loop)`
         if (id(w) === null) {
           if (!REV.test(a)) return `${a} is neither a path in the folder nor a revision`
+          revs += a.includes("..") ? 2 : 1
           continue
         }
       }
       paths.push(a)
     }
+    if (name === "git diff" && !index && revs < 2)
+      return "git diff with no --cached and fewer than two revisions reads the work tree, and writes the index as it does"
   }
   const out = paths.find((p) => !inside(p))
   return out === undefined ? "" : `the path ${out} is not in ${root} or ${root}.rv`
-}
-// Whether ../opencode/guard.sh could act on a call of Claude's tool t with this input, read from the card's settings
-// file as guard.sh reads it: a PreToolUse hook whose matcher matches t, or a permissions.deny rule t(<pattern>) whose
-// pattern matches the path the call names (as given, or relative to the worktree). It reads only the shapes it fully
-// knows: a matcher of tool names joined by |, and a pattern whose only special characters are * and ?. Any other shape,
-// and a settings file it cannot read, counts as guarded, so guard.sh decides on the call.
-const guarded = (settings, dir, t, input) => {
-  let s
-  try { s = JSON.parse(readFileSync(settings, "utf8")) } catch { return true }
-  const obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v)
-  const or = (v, d) => (v === undefined || v === null || v === false ? d : v) // jq's //
-  if (!obj(s) || ![s.hooks, s.permissions].every((v) => v === undefined || obj(v))) return true
-  const pre = or(s.hooks?.PreToolUse, []), deny = or(s.permissions?.deny, [])
-  if (!Array.isArray(pre) || !Array.isArray(deny)) return true
-  for (const h of pre) {
-    if (!obj(h)) continue
-    const m = or(h.matcher, "")
-    if (typeof m !== "string" || !/^[A-Za-z0-9_]+(\|[A-Za-z0-9_]+)*$/.test(m) || m.split("|").includes(t)) return true
-  }
-  const p = or(input.file_path, input.path)
-  if (typeof p !== "string" || p === "") return false
-  const rel = p.startsWith(dir + "/") ? p.slice(dir.length + 1) : p
-  for (const d of deny) {
-    if (typeof d !== "string") continue
-    if (d.includes("\n")) return true
-    const r = /^([A-Za-z]+)\((.+)\)$/.exec(d)
-    if (!r || r[1] !== t) continue
-    if (/[[\]\\()]/.test(r[2])) return true
-    const re = new RegExp("^" + [...r[2]].map((c) => (c === "*" ? ".*" : c === "?" ? "." : c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"))).join("") + "$", "su")
-    if (re.test(p) || re.test(rel)) return true
-  }
-  return false
 }
 
 // The answer to the call read() gives, for the settings file (or --readonly) and worktree dir: a refusal
@@ -299,7 +273,7 @@ export const decide = (settings, dir, read) => { try {
   if (tool === "run_command" ? String(input.command ?? "").includes(".agents")
     : [input.file_path, input.path, given.file_path, given.path].some((p) => typeof p === "string" && p !== "" && inhooks(p)))
     no("conveyor: this call names .agents/, which holds the card's guard hook (.agents/hooks.json): refused")
-  if (!guarded(settings, dir, map[0], input)) yes()
+  if (settingsclear(settings, dir, map[0], input)) yes()
   const rewrite = screen(settings, dir, cwd, call.conversationId, map[0], input)
   if (!rewrite) return null
   // A command a guard rewrote (bounded, or wrapped, as a guard that counts its runs records it) runs as rewritten:

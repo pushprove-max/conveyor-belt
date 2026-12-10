@@ -2356,8 +2356,8 @@ To use Antigravity for a seat:
 
 With no effort, `agy` uses its default for the model. An Antigravity reviewer, judge or Tests seat is read-only: it
 can read, list and search the files of the folder it runs in ([Commands](commands.md)). It can also run one search
-command at a time in that folder, in the `agy` sandbox: `rg`, `grep`, `find`, `ls`, `cb-ast run`, or `git diff`,
-`show`, `status`, `log` or `grep`. Conveyor refuses a command with a chain, a pipe, a redirect, a substitution, a flag
+command at a time in that folder, in the `agy` sandbox: `rg`, `grep`, `find`, `ls`, `cb-ast run`, or `git diff`
+(with `--cached` or two revisions), `show`, `log` or `grep`. Conveyor refuses a command with a chain, a pipe, a redirect, a substitution, a flag
 that writes or a path outside the folder, and every other tool call. A path that is a symbolic link to a file outside that folder is refused.
 
 ## Privacy

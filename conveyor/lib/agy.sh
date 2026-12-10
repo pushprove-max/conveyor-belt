@@ -80,7 +80,7 @@ sgbindir() { local b=${HERE%/*}/bin; [ -n "${HERE:-}" ] && "$b/ast-grep" --versi
 # PATH), the searches its read-only guard lets through (readcmd(), agy/guard.mjs), cb-ast run among them; else no shell.
 agysay() {
   sgbindir >/dev/null || { echo 'You have no shell'; return; }
-  echo "Your shell runs one read-only search a call, with no chain or pipe: rg, grep, find, ls, git diff, show, status, log or grep, or cb-ast, a read-only ast-grep: cb-ast run -p '<pattern>' -l <language> [<path>...]. It refuses every other command"
+  echo "Your shell runs one read-only search a call, with no chain or pipe: rg, grep, find, ls, git diff (with --cached or two revisions), show, log or grep, or cb-ast, a read-only ast-grep: cb-ast run -p '<pattern>' -l <language> [<path>...]. It refuses every other command"
 }
 # An agy session starts only with every guard in place, else it prints why and fails: agy on PATH, node for the guard
 # hook, the guard hook and what it runs (AGY_GUARD, agy/mcp.mjs, ../opencode/screen.mjs and guard.sh) and, for a

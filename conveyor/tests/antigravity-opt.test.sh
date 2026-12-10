@@ -66,7 +66,6 @@ git diff --cached --stat
 git log --oneline -n 3 -- a.txt
 git show HEAD:a.txt
 git show HEAD~0
-git status --short
 git grep -n two HEAD -- a.txt
 EOF
   # A search run in <worktree>.rv, its Cwd.

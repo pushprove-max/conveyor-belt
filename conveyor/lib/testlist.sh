@@ -800,8 +800,9 @@ hostonly() { # <log>...
 }
 # Whether the logs of the run in <worktree> (testlogs()) name at least one file not started for a problem of the host
 # (hostonly()), and each such log has, for each such file, the line `TESTRUN wait<TAB><file>` that share_run
-# (.conveyor/test-share.sh) writes once it waits for room (share_waitlog: none with no wait, as testTmpWaitSec 0). Fails
-# for any other run. cardfailed() (lib/cardland.sh) leaves only such a run out of its count of runs with no result. Bug
+# (.conveyor/test-share.sh) writes once it waits for room, or once it fails for want of room after an earlier file of
+# its run waited for that room (share_waitlog: none with no wait in the run, as testTmpWaitSec 0). Fails for any other
+# run. cardfailed() (lib/cardland.sh) leaves only such a run out of its count of runs with no result. Bug
 # it fixes: a temp file or folder that could not be made (a /tmp out of inodes: test-changed.sh nostart(), or
 # share_run's own folder) logs the host line at once, with no wait, so the test step ran again with no wait and no cap.
 hostwaited() { # <worktree>
