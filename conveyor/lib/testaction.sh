@@ -615,8 +615,6 @@ tachanges() { # <file> <facts> <worktree> [<hours>]
     | [$s, ($t | tonumber | when), ($c.card // "-"), ($c.issue // "none")] | @tsv')
   printf '%s\n' "$out"
 }
-# The worktree a session read, gone: made writable again, then removed.
-tadrop() { chmod -R u+w "$1" 2>/dev/null; git -C "$MAIN" worktree remove --force "$1" 2>/dev/null; rm -rf "$1"; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
 # One action's session, in the background: its record written first (running, pid this process), its CLI run under
 # TESTACTION_TIMEOUT (a debugger's, lib/testdebug.sh: TADEBUGLIMIT, with tools that run commands and write in its worktree alone: tadebugbox()) with its text going to <id>.txt as it comes, and its record written last with how it ended.
 # A TERM (tastop()) ends the session: its CLI's process group is told to end, and killed 10 s later if it has not.

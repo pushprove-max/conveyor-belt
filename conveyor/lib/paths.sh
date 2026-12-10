@@ -108,6 +108,10 @@ CTAG=${REPO//[^A-Za-z0-9]/-}
 # folder than the one its loop writes to, and health and watch would not see its live cards.
 CARDS=${CONVEYOR_CARDS:-$(dirname "$MAIN")/conveyor-cards}
 CARDSNAME=$ST/cards-folder
+# A worktree of the main checkout gone (a session's read-only copy, the mutation check's copy): made writable again,
+# then removed, its folder too, and git's entry pruned, git run from MAIN. Here, as every command loads this file: the
+# Test actions (lib/testaction.sh) and the card's end (mutclear(), lib/push.sh) both call it.
+tadrop() { chmod -R u+w "$1" 2>/dev/null; git -C "$MAIN" worktree remove --force "$1" 2>/dev/null; rm -rf "$1"; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
 # The decision file a build session writes in its worktree to ask the owner (rules/card-core.md, lib/decision.sh). It is
 # never part of a change: session() and block() (lib/push.sh) remove it.
 # shellcheck disable=SC2034 # read by lib/decision.sh, lib/push.sh and lib/session.sh
@@ -395,12 +399,14 @@ subaccts() { # <control record>
 # login), uses (build, review: what a card started on the record runs on it), pct and readAt (its reading, as
 # lastread gives it; null for none), email (the login of its folder on this machine, null when that names none)}].
 # The email goes to the Board alone, in the snapshot: never into a record.
+# The metadata file (.claude.json) of the Claude login whose folder is <folder>: the default login's (~/.claude) is
+# ~/.claude.json, not ~/.claude/.claude.json (dashboard_limit.py config_folders()). Read by guardaccts() and
+# tn_claude() (lib/tuning.sh).
+claudejson() { if [ "$1/.claude.json" = "$HOME/.claude/.claude.json" ]; then printf '%s\n' "$HOME/.claude.json"; else printf '%s\n' "$1/.claude.json"; fi; } # <folder>
 guardaccts() { # <control record>
   local a s f e r
   subaccts "$1" | while read -r s a; do
-    # The default login's metadata is ~/.claude.json, not ~/.claude/.claude.json (dashboard_limit.py config_folders()).
-    if [ -n "$a" ]; then f=$(acctdir "$a")/.claude.json || f=''; else f=$HOME/.claude.json; fi
-    [ "$f" != "$HOME/.claude/.claude.json" ] || f=$HOME/.claude.json
+    if [ -n "$a" ]; then f=$(acctdir "$a") && f=$(claudejson "$f") || f=''; else f=$HOME/.claude.json; fi
     e=''; [ -z "$f" ] || e=$(jq -r '.oauthAccount.emailAddress | strings' "$f" 2>/dev/null) || e=''
     r=$(ACCT=$a lastread); [ -n "$r" ] || r=null
     jq -cn --arg a "$a" --arg s "$s" --arg e "$e" --argjson r "$r" \

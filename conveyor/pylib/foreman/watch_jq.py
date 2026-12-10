@@ -204,8 +204,8 @@ PROBLEMS_BODY = r'''
               "push ran out of time: the pre-push hook killed its checks\($how), so the check it stopped gave no result and no fix card is made\(if .loop == true then ", and nothing is asked of you" else "" end)"] end
         elif $pushheld or (.time | fromdate) - (.pushFailingSince | fromdate) > $push then ["push", "push failing", "", "the push has failed since \(.pushFailingSince): \(.pushError.reason // "" | one)"]
         else empty end),
-    # A push that went on over a pre-push hook that failed naming test files that each passed alone (health pushFlaky,
-    # conveyor/lib/push.sh pushone()): once a push. Not "will not pass on a retry": they passed alone. Only an issue
+    # A push that went on after a pre-push hook failed naming test files that each passed alone, and the same commit
+    # then passed the hook (health pushFlaky, conveyor/lib/push.sh pushone()): once a push. Not "will not pass on a retry": they passed alone. Only an issue
     # its held list names (the issues of the push that the control record holds now: health() in conveyor/lib/views.sh,
     # and, for a kept snapshot read after a `control release`, snapprint() in conveyor/commands/snapshot.sh) is
     # "held for the owner"; a snapshot without that list (of an older engine) holds none.

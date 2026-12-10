@@ -316,8 +316,8 @@ cards() {
 # else null, and needsYou: whether the owner must act (no loop runs to pick it or push it; or it is blocked, closed or
 # gone, or not picked yet while the loop is not running by its control record (state: paused, stopped; pick() picks
 # none), or it landed while the rule Push when a card lands is off, so no loop pushes it: owed(), lib/push.sh); the last failed push since the oldest of those landed, else null), pushFailingSince (the first such failure, else null) and pushFails (how many such failures); pushFlaky (time, card,
-# issue, files, issues, held: those of the issues the control record holds now, none when it cannot be read; the last pushed line whose push went on over a pre-push hook that failed naming test files that
-# each passed alone, pushone(), lib/push.sh, in the last 24 hours; else null); pushing (the push in progress,
+# issue, files, issues, held: those of the issues the control record holds now, none when it cannot be read; the last pushed line whose push went on after a pre-push hook failed naming test files that
+# each passed alone and the same commit then passed the hook, pushone(), lib/push.sh, in the last 24 hours; else null); pushing (the push in progress,
 # {pid, since, started, sha, stage: as pushing() in lib/push.sh writes it, log, sec: the seconds since its stage
 # began, line: the newest line of its log or its last "N/M passed", tail: the last 20 lines of its log that are not
 # blank, each cut at 300 characters, stale: its process is gone and it did not end, cards: the cards it carries, each {card, issue},

@@ -20,6 +20,8 @@ tnncc() { # [<value>]
   ( unset NODE_COMPILE_CACHE; [ -z "${1-}" ] || export NODE_COMPILE_CACHE=$1
     export CLAUDE_CONFIG_DIR=$T/$CASE/claude CODEX_HOME=$T/$CASE/codex CONVEYOR_TUNING_ROOT=$T/$CASE/root
     . "$SRC/lib/portable.sh" && . "$SRC/lib/tuning.sh" || exit 1
+    # tn_claude() reads claudejson() of lib/paths.sh, which conveyor.sh loads; that file sets the engine up as it loads, so its one line alone.
+    eval "$(grep '^claudejson() ' "$SRC/lib/paths.sh")"
     uname() { echo Other; }
     tn_has() { [ "$1" = node ]; }
     tn_connect() { echo none; }; tn_kb() { echo 0; }
@@ -28,7 +30,7 @@ tnncc() { # [<value>]
     # when the cache is set, so the marker could land after the checks. Reading the fd to its end here waits for the
     # stub probe to exit, after it wrote its marker; then the real check runs.
     eval "tn_nodecache0() $(declare -f tn_nodecache | tail -n +2)"
-    tn_nodecache() { [ -z "${1-}" ] || cat <&"$1" > /dev/null; tn_nodecache0 "$@"; }
+    tn_nodecache() { [ -z "${2-}" ] || cat <&"$2" > /dev/null; tn_nodecache0 "$@"; }
     tn_telemetry() { :; }; tn_proxy() { :; }; tn_pyhooks() { :; }; tn_shellhooks() { :; }; tn_mcp() { :; }
     tn_logs() { :; }; tn_disk() { :; }; tn_git() { :; }; tn_ipv() { :; }; tn_budgets() { :; }
     tuning | jq -c '{items: [.items[] | select(.id == "node-compile-cache") | .metric], fine: [.fine[] | select(.id == "node-compile-cache") | .metric]}'
@@ -44,4 +46,21 @@ t_tuningnccenv() {
   [ "$out" = '{"items":[],"fine":["set"]}' ] || fail "with NODE_COMPILE_CACHE exported, the scan did not report the cache as set: $out $(cat "$T/$CASE/tn.err")"
   out=$(tnncc) || fail "the scan with no NODE_COMPILE_CACHE failed: $(cat "$T/$CASE/tn.err")"
   [ "$(cat "$T/$CASE/ncc.log" 2>&1)" = started ] || fail "with no NODE_COMPILE_CACHE in the run or the settings, the scan did not start the shell probe once: $(cat "$T/$CASE/ncc.log" 2>&1): $out"
+}
+# Bug it catches: the default login's metadata is ~/.claude.json, not ~/.claude/.claude.json (claudejson(),
+# lib/paths.sh). When the shared rule breaks, tn_claude() reads the global MCP servers of the wrong file. A second
+# login's folder keeps its own .claude.json: the control, so a rule that maps every folder to ~/.claude.json fails too.
+t_tuningclaudejson() {
+  local h=$T/$CASE/home out d want
+  mkdir -p "$h/.claude" "$T/$CASE/other"
+  echo '{"mcpServers":{"home":{"command":"h"}}}' > "$h/.claude.json"
+  echo '{"mcpServers":{"inside":{"command":"i"}}}' > "$h/.claude/.claude.json"
+  echo '{"mcpServers":{"other":{"command":"o"}}}' > "$T/$CASE/other/.claude.json"
+  for d in "$h/.claude" "$T/$CASE/other"; do
+    out=$(export HOME=$h CLAUDE_CONFIG_DIR=$d TNC=$d; . "$SRC/lib/portable.sh" && . "$SRC/lib/tuning.sh" || exit 1
+      eval "$(grep '^claudejson() ' "$SRC/lib/paths.sh")"
+      tn_claude && printf '%s\n' "${TN_MCP[@]}") 2>&1 || fail "tn_claude with CLAUDE_CONFIG_DIR=$d failed: $out"
+    case $d in "$h/.claude") want=$'home\th' ;; *) want=$'other\to' ;; esac
+    [ "$out" = "$want" ] || fail "tn_claude with HOME=$h and CLAUDE_CONFIG_DIR=$d read the MCP servers '$out', want '$want'"
+  done
 }

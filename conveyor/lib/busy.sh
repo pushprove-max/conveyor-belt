@@ -17,9 +17,9 @@ BUSY_MIN=5
 # Every process now, one a line, tab-separated: pid, parent, CPU (percent of one core over the last <seconds>, - with
 # none), folder it works in, command, RAM (its resident memory in MB, - with none) and disk I/O (the MB a second it read
 # and wrote between its two I/O reads, which take in the <seconds>, - with none). Linux reads /proc twice, <seconds>
-# apart (a process's I/O only when /proc lets this user read it: its own, or all as root), and the folders all at once
-# (find); macOS asks ps (its %CPU,
-# a recent average, whatever <seconds>, and its RSS; it gives no disk I/O of a process) and lsof.
+# apart (a process's I/O only when /proc lets this user read it: its own, or all as root); macOS asks ps (its %CPU,
+# a recent average, whatever <seconds>, and its RSS; it gives no disk I/O of a process). Both read the folders all at
+# once (p_cwds, lib/portable.sh); Linux reads the commands with p_procs.
 busy_table() { # <seconds>
   local a b hz pg ia='' ib='' t0 t1 t2 t3 iolook=0
   if [ -r /proc/self/stat ]; then
@@ -37,8 +37,8 @@ busy_table() { # <seconds>
       echo @b; printf '%s\n' "$b"
       echo @ia; [ -z "$ia" ] || printf '%s\n' "$ia"
       echo @ib; [ -z "$ib" ] || printf '%s\n' "$ib"
-      echo @d; find /proc/[0-9]*/cwd -maxdepth 0 -printf '%h\t%l\n' 2>/dev/null
-      echo @p; ps -A -o pid= -o args= 2>/dev/null
+      echo @d; p_cwds
+      echo @p; p_procs
     } | awk -v look="$1" -v iolook="$iolook" -v hz="$hz" -v pg="$pg" '
       /^@/ { s = $0; next }
       s == "@a" || s == "@b" { p = $1; r = $0; i = index(r, " ("); j = length(r); while (j > 0 && substr(r, j, 1) != ")") j--
@@ -47,20 +47,19 @@ busy_table() { # <seconds>
         t2[p] = f[12] + f[13]; pp[p] = f[2]; cmd[p] = c; rss[p] = f[22]; next }
       s == "@ia" || s == "@ib" { split($0, q, ":"); p = q[1]; sub(/^\/proc\//, "", p); sub(/\/io$/, "", p)
         if (s == "@ia") io1[p] += q[3]; else io2[p] += q[3]; next }
-      s == "@d" { i = index($0, "\t"); p = substr($0, 7, i - 7); cwd[p] = substr($0, i + 1); next }
-      s == "@p" { p = $1; r = $0; sub(/^ *[0-9]+ /, "", r); if (r != "") cmd[p] = r }
+      s == "@d" { i = index($0, "\t"); cwd[substr($0, 1, i - 1)] = substr($0, i + 1); next }
+      s == "@p" { p = $1; r = $0; sub(/^ *[0-9]+ +[0-9]+ /, "", r); if (r != "") cmd[p] = r }
       END { for (p in t2) { u = "-"; if (look > 0 && (p in t1)) u = sprintf("%.1f", (t2[p] - t1[p]) * 100 / hz / look)
         m = (rss[p] ~ /^[0-9]+$/) ? sprintf("%.1f", rss[p] * pg / 1048576) : "-"
         o = (iolook > 0 && (p in io1) && (p in io2) && io2[p] >= io1[p]) ? sprintf("%.1f", (io2[p] - io1[p]) / 1048576 / (iolook / 1000000)) : "-"
         x = cmd[p]; gsub(/\t/, " ", x); y = cwd[p]; gsub(/\t/, " ", y); printf "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p, pp[p], u, y, x, m, o } }'
     return 0
   fi
-  { echo @d; lsof -nP -d cwd -Fpn 2>/dev/null
+  { echo @d; p_cwds
     echo @p; LC_ALL=C ps -A -o pid= -o ppid= -o pcpu= -o rss= -o args= 2>/dev/null
   } | awk '
     /^@/ { s = $0; next }
-    s == "@d" && /^p/ { p = substr($0, 2); next }
-    s == "@d" && /^n/ { cwd[p] = substr($0, 2); next }
+    s == "@d" { i = index($0, "\t"); cwd[substr($0, 1, i - 1)] = substr($0, i + 1); next }
     s == "@p" { r = $0; sub(/^ *[0-9]+ +[0-9]+ +[0-9.]+ +[0-9]+ ?/, "", r); gsub(/\t/, " ", r); y = cwd[$1]; gsub(/\t/, " ", y)
       printf "%s\t%s\t%s\t%s\t%s\t%.1f\t-\n", $1, $2, $3, y, r, $4 / 1024 }'
 }

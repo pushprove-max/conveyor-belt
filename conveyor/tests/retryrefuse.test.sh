@@ -42,6 +42,19 @@ t_retryusdspentpartial() {
     || fail "the refused raise still blocked the stuck card $c, whose .spent file holds a partial object: $out $(st 'select(.step == "blocked")')"
 }
 
+# Self-heals entry h649db35601ef. Bug it catches: the loop blocked card c7 (revive(), turnended()) before any retry,
+# while a power cut had left a partial JSON object in its <worktree>.spent; block() dropped the file as null, so the
+# blocked line held no spend and `retry 7 --usd 5` counted that session as free and kept the raise.
+t_retryusdblockedpartial() {
+  ckpt after_build
+  printf '{"step":"build","tokens":{"claude":300000,"codex":0},"model":"claude-op' > "$FXWT.spent" || fail "the .spent fixture could not be written"
+  fx_in 'block c7 7 "$FXWT" "conveyor: the loop stopped and this card was found running"'
+  [ "$RC" = 0 ] && [ -n "$(st 'select(.card == "c7" and .step == "blocked") | .spent.unread | strings')" ] \
+    || fail "block() of a card whose .spent holds a partial object (exit $RC) kept no unread spend on its blocked line: $(cat "$T/$CASE/run.out") $(st 'select(.step == "blocked")')"
+  loop retry 7 --usd 5 > "$T/$CASE/retry.out" 2>&1 && fail "retry 7 --usd 5 kept a raise over a spend nobody knew: $(cat "$T/$CASE/retry.out")"
+  grep -qF 'is not known' "$T/$CASE/retry.out" || fail "retry 7 --usd 5 was refused, but not for the spend not known: $(cat "$T/$CASE/retry.out")"
+}
+
 # Bug it catches: on the Foreman's `retry 7 --fresh` of a card an engine before ASKHELD gave back already (the owner
 # answered its question in a comment), saidback() wrote ownerSaid on the card's retried line, then retry() refused for
 # no card to give back and said nothing changed. The fixture is that engine's state, as for t_retryoldsaid.

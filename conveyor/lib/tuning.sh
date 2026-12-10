@@ -142,12 +142,11 @@ tn_cmds() { # <hook command>
 }
 # Claude Code's settings: the env block in TN_SENV, each simple command of each hook (tn_cmds) in TN_HOOK, each global
 # MCP server in TN_MCP (`<name><tab><command>`). A file that is missing or not JSON gives none. The default login's
-# MCP servers are in ~/.claude.json, not ~/.claude/.claude.json, as guardaccts() (lib/paths.sh) reads them.
+# MCP servers are in ~/.claude.json, not ~/.claude/.claude.json (claudejson(), lib/paths.sh, which conveyor.sh loads).
 tn_claude() {
   declare -gA TN_SENV=(); TN_HOOK=() TN_MCP=()
   local x k v
-  TN_SET=$TNC/settings.json TN_CJ=${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json
-  [ "$TN_CJ" != "$HOME/.claude/.claude.json" ] || TN_CJ=$HOME/.claude.json
+  TN_SET=$TNC/settings.json TN_CJ=$(claudejson "${CLAUDE_CONFIG_DIR:-$HOME}")
   while IFS=$'\t' read -r x k v; do
     case $x in E) TN_SENV[$k]=$v ;; H) tn_cmds "$k"; TN_HOOK+=("${TN_CMDS[@]}") ;; esac
   done < <(jq -r '(.env // {} | objects | to_entries[] | select(.value | scalars) | ["E", .key, (.value | tostring)]),
@@ -267,11 +266,15 @@ tn_mcp() {
     'The installed copy does not update itself. Update it yourself when you want a newer version.' false '' true \
     "For each of these servers in $(tn_tilde "$TN_CJ"), install its package once (\`npm install -g <package>\`, or \`uv tool install <package>\`), then set its command to the installed program and remove the npx or uvx arguments: $TN."
 }
-tn_nodecache() { # <fd of the value a new interactive $SHELL gets, empty when that probe was not started>
+# Where the compile cache check stands before the shell profile is read, in TNNCC: nonode (Node.js not found), set (the
+# run's environment or Claude Code's settings set NODE_COMPILE_CACHE), else profile: only then does the check need the
+# shell probe (tn_shellncc), which tuning() starts early. tuning() makes this one decision and passes it to tn_nodecache().
+tn_nccwhere() { if ! tn_has node; then TNNCC='nonode'; else tn_env NODE_COMPILE_CACHE; if [ -n "$TN" ]; then TNNCC='set'; else TNNCC='profile'; fi; fi; }
+tn_nodecache() { # <tn_nccwhere's decision> <fd of the value a new interactive $SHELL gets, empty when that probe was not started>
   local id=node-compile-cache t='Node.js compile cache off'
-  tn_has node || { tn_fine $id shared "$t" 'Node.js not found'; return; }
-  tn_env NODE_COMPILE_CACHE; [ -z "$TN" ] || { tn_fine $id shared "$t" 'set'; return; }
-  [ -z "$1" ] || tn_take "$1"
+  [ "$1" != nonode ] || { tn_fine $id shared "$t" 'Node.js not found'; return; }
+  [ "$1" != set ] || { tn_fine $id shared "$t" 'set'; return; }
+  TN=; [ -z "$2" ] || tn_take "$2"
   [ -z "$TN" ] || { tn_fine $id shared "$t" 'set in the shell profile'; return; }
   tn_item $id shared node "$t" low 'not set' \
     "NODE_COMPILE_CACHE is not set in this run's environment, in Claude Code's settings or in a new interactive ${SHELL:+${SHELL##*/} }shell, so Node.js compiles the same code again at each start." \
@@ -738,8 +741,8 @@ tuning() {
   [ "$os" != linux ] || exec {fb}< <(tn_bashicms)
   tn_claude
   # The shell profile is read only when Node.js is there and neither the environment nor the settings set the cache.
-  fn=''; if tn_has node; then tn_env NODE_COMPILE_CACHE; [ -n "$TN" ] || exec {fn}< <(tn_shellncc); fi
-  tn_telemetry; tn_proxy; tn_pyhooks; tn_shellhooks; tn_mcp; tn_nodecache "$fn"; tn_logs "$fc" "$fx"; tn_disk; tn_git
+  fn=''; tn_nccwhere; [ "$TNNCC" != profile ] || exec {fn}< <(tn_shellncc)
+  tn_telemetry; tn_proxy; tn_pyhooks; tn_shellhooks; tn_mcp; tn_nodecache "$TNNCC" "$fn"; tn_logs "$fc" "$fx"; tn_disk; tn_git
   tn_ipv "$api" "$f4" "$f6" "$os"; tn_budgets
   [ "$os" != linux ] || tn_linux "$fb"
   [ "$os" != macos ] || tn_macos
