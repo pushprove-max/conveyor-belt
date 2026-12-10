@@ -28,7 +28,6 @@ from ..snapshot.jqv import (
     fromdate_or,
     g,
     gsub,
-    jin,
     loads,
     opt,
     tostring,
@@ -768,9 +767,6 @@ def _kept(s, r):
     rn = g(s, "recordsNow")
     rn = rn if isinstance(rn, dict) else None
     hb = g(s, "health", "blocked")
-    if g(s, "recordsNewer") is True and isinstance(hb, list) and rn is not None and isinstance(rn.get("blocked"), list):
-        c = [g(x, "card") for x in rn["blocked"] if isinstance(x, dict)]
-        hb = [x for x in hb if jin(g(x, "card"), c)]
     if rn is not None and _fresh(s):
         hb = [x for x in rn["blocked"] if isinstance(x, dict) and isinstance(x.get("card"), str)]
     return {r: [_cardrow(x, _reason(x)) for x in (hb if isinstance(hb, list) else []) if isinstance(x, dict)]}
