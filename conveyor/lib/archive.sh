@@ -79,6 +79,18 @@ archsplit() { # <file> <map> <folder> [<tag filter>]
 archwhole() { # <file> <to>
   if [ -e "$1" ]; then head -n "$(wc -l < "$1")" "$1" > "$2"; else : > "$2"; fi
 }
+# The work of the archive run in <folder> that needs only its read and its pick, done before the records' lock: the
+# map of the cards it moves (<folder>/map), the read split by month (<folder>/c, `-` the lines kept), the moved lines
+# the ended list keeps (<folder>/ended), and each month's moved lines as one gzip member (<folder>/z/<month>), which
+# archwrite() appends to the archive file of that month.
+archprep() { # <folder>
+  local f
+  jq -c '.cards' "$1/pick" > "$1/map" && archsplit "$1/read" "$1/map" "$1/c" && mkdir -p "$1/z" && : > "$1/ended" || return 1
+  for f in "$1"/c/[0-9]*; do
+    [ -e "$f" ] || continue
+    jq -cR "(fromjson? | objects | select($ENDSEL)) // ($TESTLINE | $ENDTEST)" "$f" >> "$1/ended" && gzip -c < "$f" > "$1/z/${f##*/}" || return 1
+  done
+}
 # The loop's turn lines (TURNLOG, lib/turns.sh) whose time is over ARCHIVE_DAYS days old go, at each archive run, to
 # turns-YYYY-MM.jsonl.gz (the month of the line), the rest kept live, in their order. Only the loop writes TURNLOG, in
 # this same shell between turns, so no line is added during the move. A line with no time stays live; with none to
@@ -126,7 +138,7 @@ archiverun() {
     if [ "$(cat "$ARCHLAST" 2>/dev/null)" = 0 ]; then touch "$ARCHLAST"; else echo 0 > "$ARCHLAST"; fi
     rm -rf "$d"; return 0
   fi
-  lockedfor "the archive run" archwrite "$d" "$ino" "$off" "$sum"
+  archprep "$d" && lockedfor "the archive run" archwrite "$d" "$ino" "$off" "$sum"
   case $? in
     0) echo "$left" > "$ARCHLAST" ;;
     # Rewritten since the read (a retry, a line set aside): nothing moved, and the next turn runs again.
@@ -136,8 +148,8 @@ archiverun() {
   rm -rf "$d"; return 0
 }
 # Under the records' lock. 3 when the records were rewritten since the read: another inode, shorter than the part
-# read, or the last 4 KB before its end changed. The lines appended since stay live, after the kept ones. The archive
-# is written first: a run stopped before the rewrite leaves the lines in both, never in neither. The archive, the
+# read, or the last 4 KB before its end changed. The lines appended since stay live, after the kept ones. The moved card
+# lines are the gzip members archprep() made before the lock, appended as they are. The archive is written first: a run stopped before the rewrite leaves the lines in both, never in neither. The archive, the
 # landed and ended lists and both files change under the lock a snapshot's copy takes (snapcopy(), lib/snapshot.sh),
 # as moveout() changes them: the copy, and the archive files' sizes it notes, are of one time, before the move or
 # after it, so the snapshot never counts a card in both or in neither.
@@ -146,15 +158,10 @@ archwrite() { # <scratch folder> <inode read> <bytes read> <cksum of the last 4 
   k=$(p_filekey "$STATE") && read -r size _ _ ino _ <<<"$k" || return 1
   [ "$3" -le 4096 ] || { from=$(($3 - 4095)); n=4096; }
   [ "$ino" = "$2" ] && [ "$size" -ge "$3" ] && [ "$(tail -c +"$from" "$STATE" | head -c "$n" | cksum)" = "$4" ] || return 3
-  jq -c '.cards' "$d/pick" > "$d/map" && archsplit "$d/read" "$d/map" "$d/c" && tail -c +$(($3 + 1)) "$STATE" >> "$d/c/-" \
-    && archwhole "$RETRIED" "$d/old" && archsplit "$d/old" "$d/map" "$d/r" || return 1
-  : > "$d/ended" || return 1
-  for f in "$d"/c/[0-9]*; do [ ! -e "$f" ] || jq -cR "(fromjson? | objects | select($ENDSEL)) // ($TESTLINE | $ENDTEST)" "$f" >> "$d/ended" || return 1; done
+  tail -c +$(($3 + 1)) "$STATE" >> "$d/c/-" && archwhole "$RETRIED" "$d/old" && archsplit "$d/old" "$d/map" "$d/r" || return 1
   ( flock 5 || exit 1
-    for f in "$d"/c/[0-9]* "$d"/r/[0-9]*; do
-      [ -e "$f" ] || continue; m=${f##*/}
-      gzip -c < "$f" >> "$ARCHIVE/$([ "${f%/*}" = "$d/c" ] && echo cards || echo retried)-$m.jsonl.gz" || exit 1
-    done
+    for f in "$d"/z/[0-9]*; do [ ! -e "$f" ] || cat -- "$f" >> "$ARCHIVE/cards-${f##*/}.jsonl.gz" || exit 1; done
+    for f in "$d"/r/[0-9]*; do [ ! -e "$f" ] || gzip -c < "$f" >> "$ARCHIVE/retried-${f##*/}.jsonl.gz" || exit 1; done
     jq -r '.landed[]' "$d/pick" >> "$LANDEDTSV" && { [ ! -s "$d/ended" ] || cat -- "$d/ended" >> "$ENDED"; } || exit 1
     stdb rewrite retried < "$d/r/-" && stdb rewrite cards < "$d/c/-" || exit 1
     # The summaries kept of the records are made anew from them by their next reader, and the links of snapshots
