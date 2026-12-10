@@ -6,7 +6,8 @@
 // accounts: {error, list: [{machine (null: this machine), name, email, usedPct, fiveHourPct, resetsAt, readAt (when its figures were read), error,
 // usedFor: [what it is used for] | null, cards (a card runs on it; null: not known), others (the Rules tab can move its work to another account)}]} | null,
 // stream: {live, heardAt, since, error, rebuilding?} | null (Conveyor's live stream; its age is alive.js's), update: {checkedAt, head, error, ahead, moved: {from, to, at,
-// restart, restartFailed?} | null} | null (the main checkout brought forward to origin/main), pluginBugs: [{repo, projects, count, file, url}] (the plugin
+// restart, restartFailed?} | null, install?} | null (the main checkout brought forward to origin/main; install: the
+// plugin's install an installed Board runs from, which does not move the checkout), pluginBugs: [{repo, projects, count, file, url}] (the plugin
 // problems each Foreman noted, their file, and the Board's copy of it)}.
 // A row whose chip is a fault or a warning is failing: the failing rows come first, faults before warnings, each with
 // one line of what to do next ("Next: …"); the rows that are fine fold into one "N checks fine" that opens to them.
@@ -423,8 +424,12 @@ window.DASH_APP.panel({
     if (acc && acc.error) check(d.host.local === true ? 'Accounts' : 'Host accounts', ctx.chip('Not read', 'warn'), error(acc.error)).next = 'The Board reads them again in about a minute.';
     // A checkout that could not be brought forward says why; the last move says whether the dashboard restarted on it. main ahead of origin/main (ahead, a count) says so,
     // with Push landed and Push now (DASH_APP.pushPair) for the steered record on one machine (host.local) only while a card that landed there waits for a push (the engine refuses push-now with none). That record is read from the whole part (ctx.unfiltered): with Show at another project, d holds that project's record alone.
-    const u = d.update;
-    if (u && typeof u === 'object') {
+    // A Board the plugin installed (install, its version or "install") does not update the project's checkout: the row
+    // says which install it runs from, with no next step (installedCode, parts/health-snap.js).
+    const u = d.update, inst = window.DASH_APP.use('health-snap', {}).installedCode(u);
+    if (inst) {
+      check('Dashboard code', ctx.chip(inst.chip, inst.tone), inst.text);
+    } else if (u && typeof u === 'object') {
       const m = u.moved && typeof u.moved === 'object' ? u.moved : null, ahead = u.error && Number.isInteger(u.ahead) && u.ahead > 0 ? u.ahead : null;
       const recs = (ctx.unfiltered && ctx.unfiltered() || d).records, own = ahead && d.host.local === true && Array.isArray(recs) ? recs.find((r) => r && r.steered === true) : null, pair = own && Array.isArray(own.unpushed) && own.unpushed.length ? window.DASH_APP.pushPair?.(own, ctx, ctx.redraw) || null : null;
       const why = ahead ? [`main has ${ahead} ${ahead === 1 ? 'commit' : 'commits'} that origin/main does not. The Board updates itself after they are pushed.`, ...(pair || [])] : error(u.error);

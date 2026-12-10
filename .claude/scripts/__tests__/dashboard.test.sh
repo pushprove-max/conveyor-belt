@@ -6,7 +6,7 @@
 # reason (never a 0 or an empty list that reads as measured), a host that did not answer is said to be unreachable,
 # and a sum with an unpriced step in it is unknown, never the sum of the priced part.
 # This file has the data contract and the host's one-off reads (contract, history, historyserver, work, older,
-# donewhen, shot, excerpts, bench), and the host's price notes in a Foreman's folder (pricenotes); dashboard-cards.test.sh and dashboard-local.test.sh have the others.
+# donewhen, shot, excerpts, bench, update), and the host's price notes in a Foreman's folder (pricenotes); dashboard-cards.test.sh and dashboard-local.test.sh have the others.
 set -euo pipefail
 # CONVEYOR_SHELL_TEST_CASE=<part>[,<part>] runs only those parts (each part's `) & started <part>` line below), as the
 # coverage map selects them (.conveyor/test-changed.sh, issue 527); an unknown name exits 2. Unset, every part runs.
@@ -711,6 +711,34 @@ o=''; ! o=$(brun nosuch 2>/dev/null) && [ -z "$o" ] || fail "a record the host f
 : > "$T/ssh-out"
 o=''; ! o=$(brun widgetshop 2>/dev/null) && [ -z "$o" ] || fail "a host that gave no benchmarks was passed off as none: $o"
 ) & started bench
+
+# --- --update (#3227): it brings forward only the checkout the Board's code is in. Bug: a Board installed for a
+# project (its code outside the project, CONVEYOR_MAIN the project) fast-forwarded the project's main and said its
+# unpushed commits were the Board's "Not updated". This file's dashboard.sh is outside $MAIN until $MAIN gets its own
+# .claude/dashboard, which makes $MAIN the Board's checkout ---
+( fresh update
+urun() { env -u CONVEYOR_HOOK_FIRE_LOG HOME="$T/userhome" PATH="$BIN:$PATH" CONVEYOR_HOST_OS=Linux CONVEYOR_MAIN="$MAIN" \
+  CONVEYOR_DASHBOARD_DIR="$OUT" timeout "$(loadlimit 30)" bash "$DASH" --update || fail "--update exited non-zero (line ${BASH_LINENO[0]})"; rm -f "$OUT/cache/update-fetched"; }
+rec() { jq -e "$1" "$OUT/update.json" >/dev/null || fail "$2 (jq: $1; update.json: $(cat "$OUT/update.json" 2>/dev/null))"; }
+git clone -q --bare "$MAIN" "$T/origin.git" && g remote add origin "$T/origin.git" && g fetch -q origin
+git clone -q "$T/origin.git" "$T/other"
+push1() { git -C "$T/other" -c user.email=t@t -c user.name=t commit -q --allow-empty -m "feat: $1" && git -C "$T/other" push -q origin main; }
+g commit -q --allow-empty -m "feat: one" && g commit -q --allow-empty -m "feat: two"
+urun
+rec '.error == null and .ahead == null and .moved == null and .head == null and (.install | type == "string" and length > 0)' \
+  "an installed Board reported the project's 2 unpushed commits as its own code not updated"
+g reset -q --hard origin/main; at=$(g rev-parse HEAD); push1 three
+urun
+[ "$(g rev-parse HEAD)" = "$at" ] || fail "an installed Board's --update moved the project's main, which its code is not in"
+mkdir -p "$MAIN/.claude/dashboard"
+urun
+[ "$(g rev-parse HEAD)" = "$(git -C "$T/other" rev-parse HEAD)" ] || fail "a Board in its own checkout did not bring that checkout forward to origin/main"
+rec '.error == null and .install == null and (.moved | objects)' "a Board in its own checkout wrote no move, or an install"
+g commit -q --allow-empty -m "feat: four"
+urun
+rec '.error == "main has 1 commit(s) that origin/main does not; it is left as it is" and .ahead == 1' \
+  "a Board in its own checkout no longer reports that checkout's unpushed commits"
+) & started update
 
 # Every part ended and passed; a part that failed stopped at its FAIL line, above.
 bad=()

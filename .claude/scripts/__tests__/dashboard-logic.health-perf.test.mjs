@@ -21,7 +21,18 @@ test('anomalies: a /tmp at exactly its 40% limit is a bottleneck', () => {
 
 // The Health panel's Old limit of a kept snapshot (parts/health-snap.js), loaded as the page loads it.
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/health-snap.js', import.meta.url), 'utf8'), { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
-const { oldMs } = parts['health-snap']();
+const { oldMs, installedCode } = parts['health-snap']();
+
+// Bug it catches (#3227): a Board the plugin installed showed the project's unpushed commits as its own code "Not
+// updated", with a push by hand as the next step. An install record is Installed with the install's version and no
+// next step; a checkout's record (no install) is not drawn as one.
+test('installedCode: an install record is Installed; a checkout record is not', () => {
+  assert.deepEqual({ ...installedCode({ install: '0123456789ab', error: null, ahead: null }) },
+    { chip: 'Installed', tone: 'ok', text: "The Board runs from the plugin's install 0123456789ab." });
+  assert.equal(installedCode({ install: 'install' }).text, "The Board runs from the plugin's install.", 'a folder with no version');
+  assert.equal(installedCode({ error: 'main has 2 commit(s) that origin/main does not; it is left as it is', ahead: 2 }), null);
+  assert.equal(installedCode(null), null);
+});
 
 // Bug it catches: with no live feed the Board polls `conveyor.sh snapshot` (dashboard_panels.sh), which gives the
 // build p95 but no snapshotEvery, and the limit ignored the p95: a 4-minute-old snapshot of a host whose builds take

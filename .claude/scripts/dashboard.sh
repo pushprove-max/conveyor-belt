@@ -9,7 +9,8 @@
 # pause), serves the page (dashboard_server.py), runs the live Conveyor feed (dashboard_stream.py) and is what
 # --install runs as a user service; between cycles it also runs sync-install.sh when it is beside this script (a
 # release folder has none), which reinstalls the main checkout's packages when they no longer match its lockfiles, and
-# --update, which brings the main checkout forward to origin/main and restarts the service on new code.
+# --update, which brings the main checkout forward to origin/main and restarts the service on new code (only when the
+# Board's code is in that checkout: an installed Board leaves the project's checkout alone).
 # The live feed: Conveyor's part comes from one long-lived `conveyor.sh watch` per record, which
 # dashboard_stream.py keeps in stream.json and publishes with --publish: data.js built again at once from that and
 # the other parts as the last cycle read them (cache/part-*.json), so a card's step is on the page in seconds while

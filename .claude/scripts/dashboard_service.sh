@@ -147,8 +147,13 @@ RESTART_FILES=(.claude/scripts/dashboard.sh .claude/scripts/dashboard_panels.sh 
 # brought forward), ahead (the count of main's commits that origin/main does not have, beside that error; else null),
 # moved (the last move, kept across runs, so the page says the restart was on new code; with
 # restartFailed while its restart has not succeeded, which each run retries)}.
+# A Board whose code is not in that checkout (one the plugin installed for a project: $BOARD is the install's) leaves
+# the checkout alone: no fetch, no move, no restart. Its record has head, error, ahead and moved null and install
+# (board_install, dashboard_panels.sh).
 update() {
-  local m=$PP_MAIN br out err='' ahead=null moved from to n restart=false
+  local m=$PP_MAIN br out err='' ahead=null moved from to n restart=false inst
+  inst=$(board_install)
+  if [ -n "$inst" ]; then write_update '' null null "$inst"; return; fi
   moved=$(jq -ce '.moved | objects' "$OUT/update.json" 2>/dev/null) || moved=null
   # A restart that failed is still owed, through any later move too.
   if [ "$(jq -r '.restartFailed == true' <<<"$moved")" = true ]; then restart=true; moved=$(jq -c 'del(.restartFailed)' <<<"$moved"); fi
@@ -186,10 +191,11 @@ fetch_main() {
   timeout 120 git -C "$1" fetch -q origin main || return 1
   mkdir -p "$CACHE" && echo "$now" > "$CACHE/update-fetched"
 }
-# write_update <error> <moved> [<ahead>] -- update.json, written whole; ahead is a count, or null when not given.
+# write_update <error> <moved> [<ahead>] [<install>] -- update.json, written whole; ahead is a count, or null when not
+# given. With an install (an installed Board's), head is null and the record has install.
 write_update() {
-  jq -cn --arg at "$(iso "$(date +%s)")" --arg h "$(git -C "$PP_MAIN" rev-parse --short=12 HEAD 2>/dev/null)" --arg e "$1" --argjson mv "$2" --argjson a "${3:-null}" \
-    '{checkedAt: $at, head: (if $h == "" then null else $h end), error: (if $e == "" then null else $e end), ahead: $a, moved: $mv}' > "$OUT/.update.json.$$" \
+  jq -cn --arg at "$(iso "$(date +%s)")" --arg h "$([ -n "${4:-}" ] || git -C "$PP_MAIN" rev-parse --short=12 HEAD 2>/dev/null)" --arg e "$1" --argjson mv "$2" --argjson a "${3:-null}" --arg i "${4:-}" \
+    '{checkedAt: $at, head: (if $h == "" then null else $h end), error: (if $e == "" then null else $e end), ahead: $a, moved: $mv} + (if $i == "" then {} else {install: $i} end)' > "$OUT/.update.json.$$" \
     && mv -f "$OUT/.update.json.$$" "$OUT/update.json"
 }
 

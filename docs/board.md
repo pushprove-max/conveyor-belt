@@ -1182,7 +1182,10 @@ When the data does not come, they say why.
   and **Push now**, the same buttons as in Push and tests. They push the project of this checkout, whichever project
   the Board shows. They are greyed while a push of that project is under way. Click one, then click again. The
   Next step names only the buttons that can work now. The answer shows under the buttons. When no card that landed
-  waits for a push, push main to origin/main by hand.
+  waits for a push, push main to origin/main by hand. A Board that the plugin installed for a project runs from the
+  plugin's install and does not update the project's checkout. Its row shows **Installed** and the install it runs
+  from, for example "The Board runs from the plugin's install 0123456789ab.", with no Next step. The project's
+  cards that wait for a push show in its **Last push** row.
 - **Last push** in Health shows "N not pushed" when cards landed and are not pushed. The row has **Push landed** and
   **Push now** for the project of the row, the same buttons as in Push and tests. They are greyed while a push of that
   project is under way, as in Push and tests. When they are on, click one, then click again. A click

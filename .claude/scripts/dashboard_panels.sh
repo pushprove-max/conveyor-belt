@@ -90,7 +90,9 @@
 #           and on the host, each with its own usage and what it is used for: accountsOf), stream
 #           ({live, heardAt, since, error, rebuilding?}: whether Conveyor's part is the live feed's, and when the host was
 #           last heard from as of the last change; the page takes how long ago from alive.js), update (--update's last word: {checkedAt, head, error, ahead (main's commits origin/main lacks, else null), moved:
-#           {from, to, at, restart, restartFailed?} | null}; null before its first run).
+#           {from, to, at, restart, restartFailed?} | null, install? (the plugin's install an installed Board runs from:
+#           board_install; head, error, ahead and moved are then null)}; null before its first run, or when its install
+#           is not this Board's).
 #   lanes   records: for each record of the host file, its repo, fast (branch, commits ahead of main, landing: the
 #           card of that record that lands them) and research (branch, run); a lane the record does not name is null.
 #   cost    todayUsd, weekUsd, perLandedUsd (the priced steps' dollars), todayLeftOut, weekLeftOut, perLandedLeftOut (the
@@ -746,14 +748,25 @@ render() {
 # panels [limit] -- {updatedAt, panels}: every panel's part, from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json) and the kept note times (foreman_notes).
 # With `limit`, a line before it: limit.json's ({limit: the health part's usedPct and resetsAt, null with no limit; projection: the metrics part's limitProjection, each figure null when the cards were
 # not read}), from the same jq run. It fails when the build fails or gives nothing (-e). update.json (one object, else null) is read in this jq run too: a --publish runs jq 3 times at most.
+# A record whose install (none: "") is not the one this Board runs from (board_install) is null: the service publishes
+# before its first --update, so a record kept from the last release, or from a checkout's Board, would name the wrong code.
 panels() {
   local upd two='' fnt
   [ "${1-}" != limit ] || two=' | {limit: ((.panels.health.data.limit | objects | {usedPct, resetsAt}) // null),
     projection: (.panels.metrics.data.limitProjection // {ptsPerHour: null, projectedPct: null, hoursToReset: null})}, .'
   upd=$(cat -- "$OUT/update.json" 2>/dev/null) || upd=''; fnt=$(foreman_notes) || fnt='{}'
   jq -cne --slurpfile conv "$RUN/conveyor.json" --slurpfile lim "$RUN/limit.json" --slurpfile dec "$RUN/decisions.json" --slurpfile lanes "$RUN/lanes.json" \
-    --slurpfile fm "$RUN/foremen.json" --arg upd "$upd" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" \
-    --arg at "$(iso "$NOW")" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | (((try ($upd | fromjson) catch null) | objects) // null) as $upd | {updatedAt: $at, panels: ('"$PANELS_JQ"')}'"$two"
+    --slurpfile fm "$RUN/foremen.json" --arg upd "$upd" --argjson fnt "$fnt" --slurpfile kinds "$HERE/dashboard_needs.json" --arg inst "$(board_install)" \
+    --arg at "$(iso "$NOW")" '$conv[0] as $conv | $lim[0] as $lim | $dec[0] as $dec | $lanes[0] as $lanes | $fm[0] as $fm | $kinds[0] as $kinds | (((try ($upd | fromjson) catch null) | objects | select((.install // "") == $inst)) // null) as $upd | {updatedAt: $at, panels: ('"$PANELS_JQ"')}'"$two"
+}
+# board_install -- the install this Board runs from, as update.json's install names it: nothing when its code is the
+# checkout it reads ($BOARD is $PP_MAIN/.claude, or not set); else the first 12 characters of the name of $BOARD's
+# parent (the install's version folder) when that name is a commit, else "install".
+board_install() {
+  local n
+  [ -n "${BOARD-}" ] && [ "$BOARD" != "${PP_MAIN-}/.claude" ] || return 0
+  n=${BOARD%/*}; n=${n##*/}
+  if [[ $n =~ ^[0-9a-f]{40}$ ]]; then echo "${n:0:12}"; else echo install; fi
 }
 
 # publish -- data.js from the five parts in $RUN (conveyor, limit, decisions, lanes, foremen .json), with one rename, and limit.json beside it, with one rename of its own: the usage limit
