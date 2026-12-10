@@ -53,7 +53,8 @@ The keys, each <key>=<value>, as the shell has them:
                               privacy hit (privshut(), lib/cardland.sh): no blocked list of health or Needs you has it;
                               empty or left out: none is left out
   movedout                    MOVEDOUT (lib/paths.sh), the reason of the closed line of a split part the owner dropped
-                              as moved out (snapopen.slicecards() reads it as ended, not landed); empty or left out: none
+                              as moved out (snapopen.slicecards() reads it as ended, not landed; rowsio.withlive() marks
+                              its row movedOut, which metrics.landed() reads as not landed); empty or left out: none
   healsfixre                 HEALSFIXRE (lib/control.sh), what a finding `heals fix` takes holds one of, case
                               ignored; left out: selfheals' fixable gives no ids (heals.fixable())
   healsfixest                 HEALSFIXEST (lib/control.sh), the usd an entry of `heals fix` when the pack sets no

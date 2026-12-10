@@ -259,6 +259,24 @@ t_splitdepsmoved() {
   done
 }
 
+# Bug caught: a parent with GitHub parts (sub-issues) whose split part A grew and was cut into G1 and G2 (A's grown
+# line): the owner dropped G1 as moved out and G2 landed. The close check counts G1 (splitgrown()), but the close
+# comment looked for moved-out slices in the split line's cards alone, so it left G1 out.
+t_splitdepsmovedgrown() {
+  local a=c20261210T000100-ex-0 g1=c20261210T000300-ex-0 g2=c20261210T000400-ex-0 h got
+  setup '[]'; h=$(git -C "$R" rev-parse HEAD) || fail "main's head could not be read"
+  fx_in 'append "$(line c1-5 5 split split "{\"split\":{\"mode\":\"on\",\"hash\":\"h\",\"size\":{\"areas\":1,\"chars\":10,\"doneWhen\":2,\"files\":1},\"verdict\":\"split\",\"why\":\"w\",\"cards\":[\"'"$a"'\"],\"filed\":[]}}")"
+    append "$(line '"$a"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$a"' 0 grown split "{\"grown\":{\"files\":9,\"limit\":6,\"mode\":\"on\",\"verdict\":\"split\",\"why\":\"w\",\"filed\":[],\"cards\":[\"'"$g1"'\",\"'"$g2"'\"]}}")"
+    append "$(line '"$a"' 0 closed ok "{\"reason\":\"split into '"$g1"', '"$g2"'\"}")"
+    append "$(line '"$g1"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$g1"' 0 closed ok "{\"reason\":\"$MOVEDOUT\"}")"
+    append "$(line '"$g2"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$g2"' 0 landed ok "{\"sha\":\"'"$h"'\",\"product\":false}")"'
+  rm -f "$STUB/closed" "$STUB/close-comments"; fx_in "umbrellas '[{\"number\":5,\"parts\":[{\"number\":9,\"open\":false,\"ref\":\"#9\"}]}]'"
+  got=$(cat "$STUB/close-comments" 2>/dev/null)
+  [ "$(cat "$STUB/closed" 2>/dev/null)" = 5 ] && [[ $got == *"Conveyor: each part of this issue is closed or landed"* ]] \
+    && [[ $got == *"moved out of this issue by the owner and did not land, so their Done-when items are not built here: $g1."* ]] \
+    || fail "umbrellas did not close #5, a parent with parts, with a comment that names G1 (cut from grown part A) as moved out (exit $RC; comment: $got): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug caught: `retry 05 --fresh` (#5, a closed umbrella) keyed the labels it read of #5 before the lock "05"
 # (partlabels(), lib/partwait.sh), but partrestore() looks up "5", the split line's number, so it refused to give
 # back the part whose split line keeps no labels. The real command runs, so the case also fails when retry stops

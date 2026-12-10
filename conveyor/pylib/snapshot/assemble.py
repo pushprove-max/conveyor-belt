@@ -360,7 +360,7 @@ def inputs(f, err):
         arows, apushes, ajudged = rowsio.archrows(k.archat, cst, k.cards)
         allrows = rowsio.archjoin(arows, rows) if arows else rows
     al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], livefiles.aways(f.cards), livefiles.offcaps(f.cards),
-                         livefiles.redtitles(f.path("MAINRED")))
+                         livefiles.redtitles(f.path("MAINRED")), f.o.get("movedout") or "")
     with procs.stage("pricing"):
         pc, pr, pricedok = parts.priced(f, al)
     cf, cp = far(f)

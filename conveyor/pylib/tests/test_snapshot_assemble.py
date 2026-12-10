@@ -16,6 +16,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_assemble.py."""
 # unit: conveyor/pylib/rowsview.py
 # unit: conveyor/pylib/snapshot/jqv.py
 # unit: conveyor/pylib/snapshot/snapcost.py
+# unit: conveyor/pylib/snapshot/metrics.py
 import contextlib
 import fcntl
 import glob
@@ -156,6 +157,23 @@ class Assemble(unittest.TestCase):
         self.assertEqual(([r["cost"][k] for k in ("today", "week", "perLanded")], r["prices"]), ([None] * 3, None), out[:600])
         self.assertEqual(([[c["card"], c["usd"]] for c in r["belt"]], sorted([c["card"], c["usd"], c["pushed"]] for c in r["landed"])),
                          ([[OPEN, None]], [[LANDED, None, True], [UNPUSHED, None, False]]), out[:600])
+
+    def test_moved_out_part_not_landed(self):
+        """Bug caught: a blocked split part the owner dropped with `shut <card id> --moved` ends with a closed line
+        whose reason is MOVEDOUT; the row gave it no blockedAt (rows.jq reads the shut reasons alone), so landed()
+        (metrics.py) read it as landed: Landed today listed it and landedCount counted it, though its work never ran."""
+        path, part = os.path.join(self.st, "cards.jsonl"), "c20261110T060000-ex-0"
+        with open(path, encoding="utf-8") as f:
+            was = f.read()
+        self.addCleanup(write, path, was)
+        mv = snapfix.quoted("lib/paths.sh", "MOVEDOUT")
+        write(path, was + "".join(x + "\n" for x in (line(part, 0, "picked", "06:00:00", title="part", noIssue="Split part of #4"),
+                                                     line(part, 0, "blocked", "06:30:00", result="fail", reason="build: failed"),
+                                                     line(part, 0, "closed", "07:00:00", reason=mv))))
+        rc, out, err = self.run_(self.args + [f"movedout={mv}"])
+        self.assertEqual(rc, 0, err)
+        r = json.loads(out)
+        self.assertEqual(([c["card"] for c in r["landed"]], r["landedCount"]), ([LANDED], 1), out[:600])
 
     def test_build_p95_from_stage_times(self):
         """Bug caught (#2950): the Board's Old limit for the snapshot counted 30 s for a build that takes minutes, so

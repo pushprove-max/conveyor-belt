@@ -242,9 +242,11 @@ def livepart(v):
     return lv
 
 
-def withlive(allrows, old, models, live, proof, away, capoff, red):
+def withlive(allrows, old, models, live, proof, away, capoff, red, movedout=""):
     """The jq of $d/all: each row with its live record (live), its proof run (proof), the card it gave way to,
-    whether it is off the cap and its main-red title; then the retried rows (x.retried); each with models."""
+    whether it is off the cap and its main-red title; then the retried rows (x.retried); each with models, and
+    movedOut: true on a split part closed with the reason movedout (MOVEDOUT, lib/paths.sh: `shut <card id> --moved`),
+    which metrics.landed() reads as not landed. Bug: the Board listed it in Landed today and counted it as landed."""
     named = {}
     for r in old + allrows:
         if isinstance(r.get("card"), str):
@@ -274,4 +276,5 @@ def withlive(allrows, old, models, live, proof, away, capoff, red):
         x = dict(r.get("x") or {})
         x["retried"] = True
         out.append({**r, "x": x})
-    return [{**r, "models": models} for r in out]
+    return [{**r, "models": models, **({"movedOut": True} if movedout and r.get("step") == "closed" and r.get("reason") == movedout else {})}
+            for r in out]
