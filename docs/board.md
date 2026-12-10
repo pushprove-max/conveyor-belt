@@ -2586,8 +2586,9 @@ issue number, as a link, and the issue title.
 - After a review passes, the card gets ready to land. It checks that its change still fits main, runs lint, and can
   wait before its Test or Land step. In that time the Land step shows "Land: getting ready" as running, and Build
   shows as done. The Card Inspector shows a chip such as "Review 3 passed", then a chip that says what the card does:
-  "Checking that the change still fits main", "Lint", or "Waiting for" and what it waits for (the landing turn, room
-  under the card cap or the release). The Test step stays to come until its tests run.
+  "Checking that the change still fits main", "Lint", "Waiting for" and what it waits for (the landing turn, room
+  under the card cap or the release), or "Waiting on a card that changes the same files". The Test step stays to come
+  until its tests run.
 - When lint finds problems and the lint fix has not started yet, the row says "Lint: fix starts" on the step that
   the card is in.
 - When the card's records do not say what it does, as for a card from before these records, the row says "Between

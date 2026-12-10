@@ -111,6 +111,7 @@ def beltrow(s, c):
     tl = [y for y in log if y.get("step") == "test"]
     gp = gap(c)
     la = log[-1] if log else None
+    rv = reviews(c)
     return {"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "step": st, "waitsOn": None if w is None else waitson(s, w),
             "gaveWay": None if ld else c.get("gaveWay"), "gaveWayFixing": truth(c.get("gaveWayFixing")) and not ld,
             "review": alt(x.get("review"), jadd(c.get("reviews"), 1)) if st == "review" else None, "of": i["max"],
@@ -121,7 +122,7 @@ def beltrow(s, c):
             "notPriced": sf["notPriced"], "estimate": sf["estimate"], "reading": sf["reading"], "atEnd": sf["atEnd"], "live": liveof(c, w),
             "done": {"tokens": x.get("tokens"), "usd": c.get("usd"), **gp, "reading": any(y.get("step") != "test" for y in each(c.get("steps"))),
                      "step": begun(c, la)},
-            "parent": s.parent(c), "reviews": reviews(c), "track": s.track(c, s.perr), "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),
+            "parent": s.parent(c), "reviews": rv, "track": s.track(c, s.perr, rv), "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),
             "split": x.get("split"), "seats": seatsof(c), "stalls": jadd(x.get("stalls"), 1 if truth(g(c, "live", "stalled")) else 0),
             "beyond": None if ld else x.get("beyond"), "lane": None if ld else x.get("lane"), "cardKind": x.get("cardKind"), "followup": followup(s, c),
             "testSkipped": bool(tl) and tl[-1].get("result") == "skipped",

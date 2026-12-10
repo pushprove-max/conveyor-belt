@@ -46,6 +46,11 @@ class MutualWait(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         got = {c["card"]: (c["step"], (c["waitsOn"] or {}).get("card")) for c in json.loads(out)["belt"] if c["card"] in live}
         self.assertEqual(got, {OLD: ("landing", None), NEW: ("waiting", OLD)}, out[:800])
+        # Bug caught: the track read the raw live record, so OLD's track still said it waited on a card at its claim
+        # while its row waited on none. Its track names the wait only where the row does.
+        claim = "waiting on a card that changes the same files"
+        said = {c["card"]: claim in json.dumps(c["track"]) for c in json.loads(out)["belt"] if c["card"] in live}
+        self.assertEqual(said, {OLD: False, NEW: True}, out[:800])
 
 
 if __name__ == "__main__":

@@ -133,9 +133,13 @@ class Track(unittest.TestCase):
                 "between": [ln("fit", "01:40:04", result="ok"), ln("lint", "01:40:09", result="pass")],
                 "turn": [ln("test", "01:45:00", took=200, result="pass"), ln("start", "01:45:01", of="land", waitFor="turn")],
                 "cap": [ln("start", "01:40:01", of="test", waitFor="cap")]}
-        cards = [{"card": f"c-{k}", "issue": 7, "step": "brief", "result": "", "title": "t", "x": {"at": "brief", "log": head + v}} for k, v in tail.items()]
+        cards: list[dict] = [{"card": f"c-{k}", "issue": 7, "step": "brief", "result": "", "title": "t", "x": {"at": "brief", "log": head + v}} for k, v in tail.items()]
         cards.append({"card": "c-set", "issue": 7, "step": "brief", "result": "", "title": "t",
                       "x": {"at": "brief", "log": head[:3] + [ln("lint", "01:02:30", result="pass")]}})
+        # Bug caught: a wait at the claim (settle(), lib/claim.sh) has a plain start line of its step, the wait only in
+        # its live record (waits.on), and was drawn as Land running "landing", not getting ready, with no review chip.
+        cards.append({"card": "c-claim", "issue": 7, "step": "brief", "result": "", "title": "t", "x": {"at": "brief", "log": head + [ln("start", "01:40:01", of="land")]},
+                      "live": {"step": "land", "at": "2026-11-09T01:40:01Z", "waits": {"on": "c-other-9", "paths": ["a.sh"]}}})
         got = [track.track(c, 3, None) for c in cards]
         self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(track(3; null))", cards), "jq's track and its port")
         marks = {"done": "+", "now": ">", "skipped": "-", "failed": "!", "todo": "."}
@@ -147,9 +151,10 @@ class Track(unittest.TestCase):
             ["between steps", None, "+++...", None, go],
             ["waiting for the landing turn", 4, "++++>.", True, go],
             ["waiting for room under the card cap", 4, "+++.>.", True, go],
-            ["writing the brief", 0, ">.....", None, None]])
+            ["writing the brief", 0, ">.....", None, None],
+            ["waiting on a card that changes the same files", 4, "+++.>.", True, go]])
         self.assertFalse(any("writing the brief" in json.dumps(t) for t in got[:5]), "a card past its build named as writing the brief")
-        self.assertEqual([t["detailAt"] for t in got], [13, 13, None, 13, 13, 4], "the 17 steps' step in work")
+        self.assertEqual([t["detailAt"] for t in got], [13, 13, None, 13, 13, 4, 13], "the 17 steps' step in work")
 
     def test_lint_and_the_wait_for_its_fix(self):
         """Bug caught (#2990): a card whose last line was a lint line with findings, its fix not begun, read "between
@@ -178,6 +183,11 @@ class Track(unittest.TestCase):
             "c-build-found": ["Lint: fix starts", 0, ">....."], "c-start-found": ["Lint: fix starts", 4, "+++.>."],
             "c-pass": ["between steps", None, "+++..."], "c-decision": ["waiting for your decision", 1, "+-+..."],
             "c-blocked": ["", None, "+++..."]})
+        # Bug caught: the wait for the lint fix counted a Review or Fix round that had not started (Review 3 after the
+        # GO review 2, Fix 2 after fix 1), and dropped the last review (the Board's "Review 2 passed" chip).
+        rounds = {f"c-{k}": [t["steps"][1]["n"], t["steps"][2]["n"], t["lastReview"]] for k, t in zip(logs, got) if k.endswith("-found")}
+        self.assertEqual(rounds, {"c-fit-found": [2, 1, {"round": 2, "verdict": "GO"}], "c-fix-found": [1, 1, {"round": 1, "verdict": "NO-GO"}],
+                                  "c-build-found": [0, 0, None], "c-start-found": [2, 1, {"round": 2, "verdict": "GO"}]})
 
     def test_lint_before_the_first_review(self):
         """Bug caught: the review gate's lint before the card's first review (its start line marked before "review",

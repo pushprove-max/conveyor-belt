@@ -38,7 +38,7 @@ class S:
                   card("c2", reason=YES + "a visible change", x={"log": LOG, "visible": "yes: a visible change"}),
                   card("c3"), card("c4", result="ok", step="landed")]
         self.parent = lambda c: None
-        self.track = lambda c, p: None
+        self.track = lambda c, p, rv=None: None
         self.umbrella = self.byof = self.times = lambda c: {}
         self.partof = lambda c, n: {}
 

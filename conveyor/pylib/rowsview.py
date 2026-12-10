@@ -161,21 +161,19 @@ class Unkeyed(Exception):
 
 def jkey(v):
     """A key of v that Python orders as jcmp() orders v (< and == alike), its rank worked out once for the value and
-    not in each comparison; Unkeyed for a value it cannot order so."""
-    t = type(v)
-    if t is str:
-        return (4, v)
-    if t is int:
-        return (3, v)
-    if v is None or t is bool:
-        return (0,) if v is None else (2,) if v else (1,)
-    if isnum(v):
+    not in each comparison (rank(), once for each key); Unkeyed for a value it cannot order so."""
+    r = rank(v)
+    if r < 3:
+        return (r,)
+    if r == 3:
         if isinstance(v, float) and math.isnan(v):
             raise Unkeyed
         return (3, v)
-    if t is list:
+    if r == 4:
+        return (4, v)
+    if r == 5:
         return (5, tuple(map(jkey, v)))
-    if t is dict:
+    if isinstance(v, dict):
         ks = sorted(v)
         return (6, tuple(map(jkey, ks)), tuple(jkey(v[k]) for k in ks))
     raise Unkeyed
@@ -189,6 +187,36 @@ def keysorted(xs, f):
     except Unkeyed:
         return None
     return sorted(zip(ks, xs), key=lambda p: p[0])
+
+
+def sort_by(xs, f=lambda x: x):
+    """jq's sort_by(f): stable, in jq's order of f's value (its key worked out once for each x: keysorted())."""
+    xs = list(xs)
+    got = keysorted(xs, f)
+    if got is not None:
+        return [x for _, x in got]
+    return sorted(xs, key=lambda x: _order(f(x)))
+
+
+def group_by(xs, f=lambda x: x):
+    """jq's group_by(f): the groups in jq's order of f's value, each in its first order."""
+    xs = list(xs)
+    got = keysorted(xs, f)
+    if got is not None:
+        out = []
+        for i, (k, x) in enumerate(got):
+            if i and k == got[i - 1][0]:
+                out[-1].append(x)
+            else:
+                out.append([x])
+        return out
+    out = []
+    for x in sorted(xs, key=lambda x: _order(f(x))):
+        if out and jcmp(f(out[-1][0]), f(x)) == 0:
+            out[-1].append(x)
+        else:
+            out.append([x])
+    return out
 
 
 def unique(vs):
@@ -260,14 +288,8 @@ def _again(x):
         if not isinstance(n, str):
             raise JqError(f"cannot index object with {jtype(n)}")
         got.append({"file": n, "cases": rc.get(n) if isinstance(rc.get(n), list) else []})
-    out = []
-    for e in sorted(got, key=lambda e: _order(e["file"])):
-        if out and not jcmp(out[-1][0]["file"], e["file"]):
-            out[-1].append(e)
-        else:
-            out.append([e])
     return [{"file": grp[0]["file"], "cases": [] if any(e["cases"] == [] for e in grp) else unique([c for e in grp for c in e["cases"]])}
-            for grp in out]
+            for grp in group_by(got, lambda e: e["file"])]
 
 
 def _stop(x, s):
@@ -424,6 +446,11 @@ def _writes(j):
     return {"model": j.get("model"), "write": w, "write1h": w1} if jcmp(jadd(w, w1), 0) > 0 else None
 
 
+def _resumed(x):
+    """A fix step's resumedFix and resumeLost, true only, else None (rows.jq resumed): a step line's or a failed one's."""
+    return {k: True if _step(x) == "fix" and x.get(k) is True else None for k in ("resumedFix", "resumeLost")}
+
+
 def stepline(x, pt):
     x = firstused(x)
     sec = x.get("sec") if _step(x) in CALLS else fromdate(x.get("time")) - fromdate(pt)
@@ -433,9 +460,7 @@ def stepline(x, pt):
     more = {k: x.get(k) for k in ("result", "effort", "counts", "tests", "stats", "unread", "alsoUsed")}
     more.update(ran=x.get("sec"), route=x.get("route"), wait=alt(x.get("slotWait"), x.get("wait")) if _step(x) == "test" else None,
                 waitAt=x.get("slotWaitAt") if _step(x) == "test" else None, runEnd=x.get("runEnd") if _step(x) == "test" else None,
-                judgeWrites=_writes(x.get("judge")),
-                resumedFix=True if _step(x) == "fix" and x.get("resumedFix") is True else None,
-                resumeLost=True if _step(x) == "fix" and x.get("resumeLost") is True else None)
+                judgeWrites=_writes(x.get("judge")), **_resumed(x))
     return {**out, **nonull(more)}
 
 
@@ -447,8 +472,7 @@ def spentline(x, pt):
     if truth(sp.get("model")):
         out["model"] = sp["model"]
     more = {"result": "fail", **{k: sp.get(k) for k in ("effort", "stats", "unread", "alsoUsed")}, "ran": sp.get("sec"), "route": sp.get("route"),
-            "resumedFix": True if sp.get("step") == "fix" and sp.get("resumedFix") is True else None,
-            "resumeLost": True if sp.get("step") == "fix" and sp.get("resumeLost") is True else None}
+            **_resumed(sp)}
     return {**out, **nonull(more)}
 
 
@@ -605,21 +629,12 @@ def row(s, consts):
             "tail": alt(g(end, "tail"), ""), "kept": alt(g(end, "kept"), ""), "x": _x(s, at, end, consts)}
 
 
-def _cardkey(o):
-    return _order(o.get("card"))
-
-
 def rows(lines, consts, kept=None):
     """The rows of the card lines (each a Line of pylib/views.py, read through its CardRecord), each card's as rows.jq gives it; with kept (the states given), [row,
     state] of each card the lines name, its kept state folded on. consts: max, the reviews a card has; nodeps, yes,
     lintyes, the reasons' starts; shut, the reasons of a card shut."""
-    groups = []
-    for o in sorted((o for o in lines if o.get("step") != "push"), key=_cardkey):
-        if groups and not jcmp(groups[-1][0].get("card"), o.get("card")):
-            groups[-1].append(o)
-        else:
-            groups.append([o])
-    ks = {json.dumps(g(st, "k")): st for st in kept or []}
+    groups = group_by((o for o in lines if o.get("step") != "push"), lambda o: o.get("card"))
+    ks ={json.dumps(g(st, "k")): st for st in kept or []}
     out = []
     for grp in groups:
         k = grp[0].get("card")

@@ -17,6 +17,8 @@ KINDAT = {"build": "build", "review": "review", "fix": "fix", "tests": "test", "
 # What a card does between a passed review and its Test or Land step (the comment above $ready in jq/track.jq).
 READY = ("fit", "lint", "wait")
 WAITFOR = {"turn": "the landing turn", "cap": "room under the card cap", "release": "the release"}
+# A wait at the claim's label: "waiting on", never "waiting for", so the belt row names the card (waitWords(), belt-rules.js).
+CLAIMWAIT = "waiting on a card that changes the same files"
 CARDSWAIT = "cards"  # the name of a card's wait on another card at its claim (settle()'s waitlap, lib/claim.sh)
 
 
@@ -271,13 +273,28 @@ def again(a, ln):
         (a.get("cases") == [] or any(not jin(x, rc) for x in each(a.get("cases"))))
 
 
+def waitlabel(c, last):
+    """The label of a wait the card's last line, a start line of the Test or Land step (but a test run's before the
+    first review), opens: the one its waitFor names, or a wait on another card at the claim (settle(), lib/claim.sh:
+    a start line with no waitFor, the wait in the live record of that step, its waits.on). None for no such wait."""
+    if g(last, "step") != "start" or g(last, "of") not in ("test", "land") or g(last, "before") == "review":
+        return None
+    w = g(last, "waitFor")
+    if isinstance(w, str) and w in WAITFOR:
+        return "waiting for " + WAITFOR[w]
+    if w is not None:
+        return None
+    on = g(c, "live", "waits", "on")
+    return CLAIMWAIT if isinstance(on, str) and on != "" and g(c, "live", "step") == last["of"] else None
+
+
 def kindof(c, last, prev):
     if c.get("result") != "":
         return None
     # A fit or lint line right after its own start line: that step is still what the card does, until the next start.
     if g(last, "step") in ("fit", "lint") and g(prev, "step") == "start" and g(prev, "of") == g(last, "step"):
         return last["step"]
-    if g(last, "step") == "start" and g(last, "of") in ("test", "land") and isinstance(g(last, "waitFor"), str) and g(last, "waitFor") in WAITFOR and g(last, "before") != "review":
+    if waitlabel(c, last) is not None:
         return "wait"
     if g(last, "step") == "start" and g(last, "of") != "split":
         return last.get("of")
@@ -313,7 +330,7 @@ def atof(c, t, kind, after, dec, last, between):
     return 3 if ls == "worktree" else 4
 
 
-def labelof(t, kind, after, dec, at, of, last, between):
+def labelof(t, kind, after, dec, at, of, wl, between):
     if after == "wait":
         return "Landed, waiting for Push landed"
     if between:
@@ -327,7 +344,7 @@ def labelof(t, kind, after, dec, at, of, last, between):
     if kind is None:
         return ["making the worktree", "linking dependencies", "writing the brief"][at - 2]
     if kind == "wait":
-        return "waiting for " + WAITFOR[last["waitFor"]]
+        return wl
     fixed = {"file": "filing follow-ups", "rebase": "rebuilding after a conflict", "land": "landing", "build": "building", "proof": "proof run",
              "fit": "checking that the change still fits main", "lint": "lint"}
     return fixed[kind] if kind in fixed else roundof(t, kind, of)
@@ -409,7 +426,8 @@ def untested(log):
     return not any(y.get("step") == "test" and y.get("before") != "review" for y in log[(rv[-1] if rv else 0):])
 
 
-def steps6(c, u, s6, six, kind, top, pre, of, log):
+def steps6(c, u, s6, six, kind, top, pre, of, log, nx):
+    """The six steps; nx: the step whose round runs now (stepmore()), six but for the wait for a lint fix."""
     out = []
     ahead = kind in READY and six == 4 and untested(log)
     for i, s in enumerate(s6):
@@ -429,16 +447,17 @@ def steps6(c, u, s6, six, kind, top, pre, of, log):
             d["lintFix"] = s["lintFix"]
         if i in (2, 4) and six == i and kind == "fix" and u.lg is not None:
             d["lintFix"] = "now"
-        d.update(stepmore(c, u, s, i, six, kind, of))
+        d.update(stepmore(c, u, s, i, nx, kind, of))
         out.append(d)
     return out
 
 
-def stepmore(c, u, s, i, six, kind, of):
+def stepmore(c, u, s, i, nx, kind, of):
+    """Step i's counts: a step whose round runs now (nx) counts that round too."""
     if i == 1:
-        return {"n": u.rev + (1 if six == 1 else 0), "of": of}
+        return {"n": u.rev + (1 if nx == 1 else 0), "of": of}
     if i == 2:
-        return {"n": u.fix + (1 if six == 2 and not u.rc and u.lg != "review" else 0)}
+        return {"n": u.fix + (1 if nx == 2 and not u.rc and u.lg != "review" else 0)}
     if i == 5:
         return {"followups": u.filed} if u.filed is not None else {}
     if i != 3:
@@ -446,7 +465,7 @@ def stepmore(c, u, s, i, six, kind, of):
     d = {"wait": s.get("wait"), "run": s.get("run")} if s.get("wait") is not None else {}
     if s.get("rerun") is True and s["state"] == "done":
         d["rerun"] = True
-    if six == 3:
+    if nx == 3:
         b = g(c, "live", "before")
         b = b if kind == "test" and isnum(b) else None
         d["n"] = alt(u.runs, 0) + 1 + (0 if b is None else 1)
@@ -455,8 +474,9 @@ def stepmore(c, u, s, i, six, kind, of):
     return d
 
 
-def track(c, of, perr):
-    """track($of; $perr): the card's track."""
+def track(c, of, perr, rv=None):
+    """track($of; $perr): the card's track. rv: the card's reviews(), when its row has them already; None reads them.
+    The card's live record holds its wait as the snapshot reads it (Snap.track(), snapdefs.py): a stale one dropped."""
     log = each(g(c, "x", "log"))
     t = Seventeen()
     for ln in log:
@@ -468,9 +488,11 @@ def track(c, of, perr):
     dec = c.get("result") == "" and after is None and g(last, "step") == "decision"
     # lw: a lint with findings is the last line, its fix not begun: "Lint: fix starts", on the step the card had reached.
     lw = lintwait(c, after, dec, last)
-    between = betweenof(c, log, kind, after, dec) and not lw
+    # idle: no step in work after the build; between steps but for the wait for a lint fix, which keeps the last review.
+    idle = betweenof(c, log, kind, after, dec)
+    between = idle and not lw
     at = alt(t.cur, 4) if lw and kind is None else atof(c, t, kind, after, dec, last, between)
-    label = "Lint: fix starts" if lw else labelof(t, kind, after, dec, at, of, last, between)
+    label = "Lint: fix starts" if lw else labelof(t, kind, after, dec, at, of, waitlabel(c, last), between)
     detail = detailof(t, at, kind, label, after, dec, pre)
     u = Six()
     for ln in log:
@@ -479,9 +501,10 @@ def track(c, of, perr):
     s6 = states6(c, u, six, dec, after)
     lit = [k for k, s in enumerate(s6) if s["state"] != "todo"]
     top = max(alt(six, -1), max(lit) if lit else -1)
-    steps = steps6(c, u, s6, six, kind, top, pre, of, log)
-    rv = [y for y in log if y.get("step") == "review"]
-    lastrev = {"round": len(rv), "verdict": alt(rv[-1].get("result"), None)} if rv and (between or (kind in READY and six == 4)) else None
+    # The wait for a lint fix draws the step the card had reached, with no round of it begun.
+    steps = steps6(c, u, s6, six, kind, top, pre, of, log, None if lw and kind is None else six)
+    rv = (reviews(c) if rv is None else rv) if idle or (kind in READY and six == 4) else []
+    lastrev = {"round": rv[-1]["round"], "verdict": alt(rv[-1]["verdict"], None)} if rv else None
     why = whyof(s6, log, after, perr)
     if g(c, "x", "shut") is True and detail[15]["state"] == "failed":
         detail[15]["state"] = "done"

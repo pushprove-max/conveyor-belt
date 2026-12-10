@@ -198,6 +198,9 @@ def firstused: (.firstTry.spent // {}) as $f
         elif (.usage | type) != "object" then .usage = $f.usage | ($f.stats // {} | {byModel, models} | with_entries(select(.value != null))) as $s
           | if .stats == null and $s == {} then . else .stats = ((.stats // {}) | del(.byModel, .models)) + $s end
         else . end;
+# A fix step's resumedFix and resumeLost, true only, else null: a step line's (stepline) or a failed one's (spentline).
+def resumed: {resumedFix: (if .step == "fix" and .resumedFix == true then true else null end),
+              resumeLost: (if .step == "fix" and .resumeLost == true then true else null end)};
 # A step of a line that is no mark and not the card's first such line: $pt is the time of the one before it. A judge
 # (or warm) line moves no clock (see fold()): its seconds are its own call's sec (reviewlines(), lib/card.sh), not the time since
 # $pt, null when the judge call ran none.
@@ -215,17 +218,14 @@ def stepline($pt): firstused | {step, time, sec: (if .step | IN("judge", "warm")
       + ({result, effort, counts, tests, stats, unread, alsoUsed, ran: .sec, route, wait: (if .step == "test" then .slotWait // .wait else null end),
           waitAt: (if .step == "test" then .slotWaitAt else null end), runEnd: (if .step == "test" then .runEnd else null end),
           judgeWrites: (.judge | if type == "object" and (.usage | type) == "object" and ((.usage.write | numbers // 0) + (.usage.write1h | numbers // 0)) > 0
-            then {model, write: (.usage.write | numbers // 0), write1h: (.usage.write1h | numbers // 0)} else null end),
-          resumedFix: (if .step == "fix" and .resumedFix == true then true else null end), resumeLost: (if .step == "fix" and .resumeLost == true then true else null end)}
+            then {model, write: (.usage.write | numbers // 0), write1h: (.usage.write1h | numbers // 0)} else null end)} + resumed
         | with_entries(select(.value != null)));
 # The session or review a blocked line says failed (spent): a step like the others, result fail; a failed fix keeps
 # its resumedFix and resumeLost, as stepline's.
 def spentline($pt): (.spent | firstused) as $sp
       | {step: $sp.step, time, sec: ((.time | fromdate) - ($pt | fromdate)), tokens: {claude: ($sp.tokens.claude // 0), codex: ($sp.tokens.codex // 0)},
          usage: $sp.usage} + (if $sp.model then {model: $sp.model} else {} end)
-      + ({result: "fail", effort: $sp.effort, stats: $sp.stats, unread: $sp.unread, alsoUsed: $sp.alsoUsed, ran: $sp.sec, route: $sp.route,
-          resumedFix: (if $sp.step == "fix" and $sp.resumedFix == true then true else null end),
-          resumeLost: (if $sp.step == "fix" and $sp.resumeLost == true then true else null end)} | with_entries(select(.value != null)));
+      + ({result: "fail", effort: $sp.effort, stats: $sp.stats, unread: $sp.unread, alsoUsed: $sp.alsoUsed, ran: $sp.sec, route: $sp.route} + ($sp | resumed) | with_entries(select(.value != null)));
 # The state of card $k before its first line. k: the card; an, at: how many lines it has, the last one's time; log: the
 # log; le, lc, lb: the last closing line or push (endline), the last landed or closed line, the last blocked line's
 # time. Of the lines that are no mark: n, gt: how many, the last one's time; first: the first one; l: the last one that

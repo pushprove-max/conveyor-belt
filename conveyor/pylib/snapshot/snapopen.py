@@ -186,16 +186,17 @@ def openpart(s):
     mine = alt(g(alt(s.ctl, {}), "held"), [])
     u = {tostring(e.get("number")): e for e in up}
     hl = [heldrow(s, x, u, mine) for x in op if not jin(x.get("number"), ob) and not jin(x.get("number"), qd)]
-    # Landed and open for unmet items, which no label or rule holds (landedopen()): apart from labelOrRule, in landedOpen.
-    hc = {tostring(h["issue"]): ("landedOpen" if h["landedOpen"] is not None else heldcount(h)) for h in hl}
+    # Landed and open for unmet items, which no label or rule holds (landedopen()): apart from labelOrRule, in landedOpen (heldcount()).
+    hc = {tostring(h["issue"]): heldcount(h) for h in hl}
     # Each part's built state: done when its issue is closed or it is built (partbuilt()); notClosed counts the done
     # parts whose issue is still open, and built names them. /units and the Board draw these and do not count again.
     bt = {tostring(x.get("number")): [not truth(p.get("open")) or partbuilt(s, p.get("number"), hl, op) for p in x["parts"]]
           for x in op if alt(x.get("parts"), []) != []}
+    bl = {k: [p.get("ref") for p, d in zip(x["parts"], bt[k]) if d and truth(p.get("open"))]
+          for x in op if alt(x.get("parts"), []) != [] for k in [tostring(x.get("number"))]}
     ums = [{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "parts": [p.get("ref") for p in x["parts"]],
             "done": sum(bt[tostring(x.get("number"))]), "all": len(x["parts"]),
-            "notClosed": sum(1 for p, d in zip(x["parts"], bt[tostring(x.get("number"))]) if d and truth(p.get("open"))),
-            "built": [p.get("ref") for p, d in zip(x["parts"], bt[tostring(x.get("number"))]) if d and truth(p.get("open"))],
+            "notClosed": len(bl[tostring(x.get("number"))]), "built": bl[tostring(x.get("number"))],
             "inFlight": [p["number"] for p in x["parts"] if isinstance(p.get("number"), (int, float)) and jin(p["number"], ob)],
             "closed": [p.get("ref") for p in x["parts"] if not truth(p.get("open"))]} for x in op if alt(x.get("parts"), []) != []]
     iss = sorted([{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "lead": lead(x.get("body")), "priority": level(labels(x), i["prio"]), "labels": labels(x),

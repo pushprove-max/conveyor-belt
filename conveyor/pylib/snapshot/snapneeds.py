@@ -101,7 +101,8 @@ def isyes(s, c):
 
 def common(s, c):
     x = alt(c.get("x"), {})
-    return {"parent": s.parent(c), "reviews": reviews(c), "track": s.track(c, s.perr), "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),
+    rv = reviews(c)
+    return {"parent": s.parent(c), "reviews": rv, "track": s.track(c, s.perr, rv), "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),
             "split": x.get("split")}
 
 

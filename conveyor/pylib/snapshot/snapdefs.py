@@ -170,10 +170,18 @@ class Snap:
         # by design, and a failed issue line (dwkept(): GitHub refused the comment) is no failed close.
         return "issuefail" if il.get("result") != "ok" and unmet(c) is None else None
 
-    def track(self, c, perr):
+    def track(self, c, perr, rv=None):
+        """Card c's track; rv: its reviews() when the caller has them. The track reads c's wait as the belt row does:
+        a stale wait (waitof()) dropped. Bug: the track said "waiting on a card that changes the same files" on a card
+        whose row waits on none."""
+        # Imported here, not at the top: snapbelt imports this module.
+        from .snapbelt import waitof
+
         k = (id(c), perr)
         if k not in self.tracks:
-            self.tracks[k] = (c, track(c, self.mx, perr))
+            lv = c.get("live")
+            tc = {**c, "live": {**lv, "waits": None}} if truth(g(lv, "waits", "on")) and not truth(waitof(self, c)) else c
+            self.tracks[k] = (c, track(tc, self.mx, perr, rv))
         return self.tracks[k][1]
 
     def row(self, k, s, e):

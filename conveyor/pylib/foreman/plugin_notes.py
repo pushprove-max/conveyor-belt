@@ -99,7 +99,7 @@ def plug_cause(text):
     read as on any line, so an observation stays outside the cause and its evidence path is read from the base."""
     if "[likely]" not in text.lower() and "cause not checked:" not in text.lower():
         return text, text
-    clauses = text.replace("; ", ", ").split(", ")
+    clauses = split_clauses(text)
     first = clauses[0].lower()
     tagfirst = "[likely]" in first and not first.startswith("cause not checked:") \
         and not TAILRE.fullmatch(plug_join(clauses[0][:len(first.split("[likely]", 1)[0])]))
@@ -172,10 +172,15 @@ def same_problem(text, what):
 
 def clauses_of(text):
     """The clauses of a note or a filed line: its command (the text before the first comma, as command_of reads it),
-    then the rest split at ", " and "; ", as plug_cause splits it."""
+    then the rest split as plug_cause splits it (split_clauses)."""
     head, _, rest = text.partition(",")
     rest = rest.strip()
-    return [head] + (rest.replace("; ", ", ").split(", ") if rest else [])
+    return [head] + (split_clauses(rest) if rest else [])
+
+
+def split_clauses(text):
+    """The clauses of TEXT: it split at ", " and "; "."""
+    return text.replace("; ", ", ").split(", ")
 
 
 def cause_at(cs):
