@@ -1576,7 +1576,8 @@ far, or, while a wait goes on, `<seconds> <epoch second the wait began>`, for ex
 seconds since that epoch second. A runner adds to the seconds already in the file. With no such variable (a file run
 by hand), nothing is written. A file with no `# timeout:` line has no limit of its own: the `testTimeout`
 setting limits the whole run, shared by all its files. The `# timeout:` limit is multiplied by the run's load factor, the
-1-minute load average per core, never less than 1 and never more than 3, rounded up to whole seconds. Each run gets
+1-minute load average per core, never less than 1 and never more than 3, rounded up to whole seconds. When a file gets
+to its limit, Conveyor reads the factor again, and a higher factor gives the file a longer limit. Each run gets
 the factor in `CONVEYOR_LOAD_FACTOR`, and the line that says a file timed out gives the factor when it is over 1
 ([configuration.md](../docs/configuration.md#the-load-factor)). Each run also gets its own git config in
 `GIT_CONFIG_GLOBAL`, with no disk flush and no automatic gc

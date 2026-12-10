@@ -428,7 +428,7 @@ cleanrun() { # <worktree> <command> [<list>]
   printf '%s\n' "$lim" > "$1.limit" || return 1 # for the line that says the run timed out (testfails()), as testonce() keeps it
   # The run's git config, as testonce() gives it (testgit(), lib/testgit.sh; none with CONVEYOR_TEST_GIT_FSYNC=1): env -i drops GIT_CONFIG_GLOBAL.
   (cd "$1" && closefds && { [ "${CONVEYOR_TEST_GIT_FSYNC:-}" = 1 ] || { testgit "$1.gitconfig" && g=("GIT_CONFIG_GLOBAL=$1.gitconfig"); }; } \
-    && p_setsid env -i "${e[@]}" "${g[@]}" CONVEYOR_LOAD_FACTOR="$lf" CONVEYOR_TEST_SLOTS="$lib/slots.sh" CONVEYOR_TEST_LOG="$1.testlog" CONVEYOR_TEST_RERUN="${3:-}" \
+    && p_setsid env -i "${e[@]}" "${g[@]}" CONVEYOR_LOAD_LIVE="$(loadlive)" CONVEYOR_LOAD_FACTOR="$lf" CONVEYOR_TEST_SLOTS="$lib/slots.sh" CONVEYOR_TEST_LOG="$1.testlog" CONVEYOR_TEST_RERUN="${3:-}" \
     CONVEYOR_TEST_FILELIST="$l" CONVEYOR_TEST_CASES="${TEST_CASES:-}" timeout --kill-after=30 "$lim" bash -c "$2") > "$1.test" 2>&1 < /dev/null &
   pid=$!
   watch $pid "$1.test" "$1.live" test; v=$?; runnernote "$rs" >> "$1.test"; rm -f "$1.gitconfig"; return $v

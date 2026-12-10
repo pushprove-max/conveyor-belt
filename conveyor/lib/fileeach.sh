@@ -29,7 +29,8 @@
 # Each file runs in a process group of its own (timeout's), with the file's own time limit, its `# timeout: <seconds>`
 # line (FILELIMIT), times the run's load factor (CONVEYOR_LOAD_FACTOR: loadfactor(), LOADSCALE, rounded up), and the
 # file's command gets the epoch second that limit ends at in CONVEYOR_TEST_END (empty with no such line), so a wait of
-# its own can end before it. The limit counts only the time the file's
+# its own can end before it. At that limit, a load factor read again that is higher grows it (fe_grow: with
+# CONVEYOR_LOAD_LIVE=1 alone, never past the line's seconds times 3). The limit counts only the time the file's
 # cases run (the owner, 2026-12-01): the seconds its runner of cases waits for a test slot, which it writes to the
 # file CONVEYOR_TEST_SLOTWAIT names (conveyor/conveyor.test.sh), and the seconds its runner waits for room in the temp
 # space, which it writes there too (share_take, .conveyor/test-share.sh: the owner, 2026-12-07), move its end on (fe_clock; a pool worker's file,
@@ -75,7 +76,8 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
   local fc=$2 fl=$3 ls=$4 l=$5 o=$5.out f g n s i=0 nx=1 r=0 to='' sl='' ff='' fast='' red='' pc=''
   [ -z "${CONVEYOR_DEPS_DIR:-}" ] || [ -z "${CONVEYOR_DEPS_LIB:-}" ] || fc='export LD_PRELOAD="$CONVEYOR_DEPS_LIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$CONVEYOR_DEPS_DIR/${CONVEYOR_TEST_FILE//\//:}"; unset CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB; '$fc
   local -A job=() wp=() wi=() wt=() wl=() wd=() # wp to wd: fe_pool's workers, still read by fe_halt after it returns
-  local -a fs=("${@:6}") ex=() fn=() fsec=()
+  local -a fs=("${@:6}") ex=() fn=() fsec=() fgf=() # fgf: the load factor a file's limit grew by (fe_grow), when it grew
+  local gf=${TMPDIR:-/tmp}/conveyor-grown.$$ # gf.<n>: file <n>'s grown limit and factor, as its clock (fe_clock) wrote them
   echo "TESTRUN files=${#fs[@]}" >> "$l"
   [ "$1" != side ] || [ "${CONVEYOR_TEST_FAILFAST:-}" != 1 ] || fast=1
   [ "$1" != side ] || pc=${CONVEYOR_TEST_POOLCMD:-} # one (a run of a list's `fail` lines) runs each file alone
@@ -104,21 +106,6 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     for ((k = 1; k <= ${#fs[@]}; k++)); do
       [ -z "${fn[k]+x}" ] && [ -z "${ex[k]+x}" ] || continue
       ex[k]=S; echo "-- notrun ${fs[k - 1]}" >> "$l"
-    done
-  }
-  # Each file that ended and every file before it: printed, in order.
-  fe_shown() {
-    local f x w
-    while [ -n "${ex[nx]+x}" ]; do
-      f=${fs[nx - 1]}; x=${ex[nx]}
-      [ -z "$sl$pc" ] || [ "$x" = S ] || { echo "== $f"; cat "$o/$nx" 2>/dev/null; rm -f "$o/$nx" "$o/$nx.red"; }
-      if [ "$x" = K ]; then :; elif [ "$x" = 0 ]; then echo "-- ok $f"
-      elif [ "$x" = N ]; then echo "conveyor: $f did not finish, and is not run: the run stopped at its first failure"
-      elif [ "$x" = S ]; then echo "conveyor: $f is not run: the run stopped at its first failure"
-      elif [ "$x" = 124 ] && [ "${fn[nx]}" != 0 ]; then w=; [ "${fsec[nx]}" = "${fn[nx]}" ] || w="; the limit is its # timeout: line's ${fn[nx]} s times the load factor $CONVEYOR_LOAD_FACTOR"
-        echo "conveyor: $f timed out: it ran past its time limit, ${fsec[nx]} s, and it was stopped there$w"; to=124
-      else echo "-- FAIL $f"; r=1; fi
-      nx=$((nx + 1))
     done
   }
   # Each file that has ended, logged, then printed as fe_shown prints it. A file's failed mark is a failure (ff).
@@ -154,7 +141,7 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     ( p='' c='' st=${TMPDIR:-/tmp}/conveyor-stop.$BASHPID; wf=${TMPDIR:-/tmp}/conveyor-slotwait.$BASHPID; trap '[ -z "$c" ] || kill "$c" 2>/dev/null; [ -z "$p" ] || { : > "$st"; kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null; rm -f "$st"; }; [ ! -e "$wf" ] || rm -f "$wf"; exit 143' TERM
       [ ! -e "$st" ] || rm -f "$st"; [ ! -e "$wf" ] || rm -f "$wf"; [ -z "$sl" ] || { exec > "$o/$i" 2>&1; slot_mine; }
       CONVEYOR_TEST_SLOTWAIT=$wf CONVEYOR_TEST_STOP=$st CONVEYOR_TEST_FILE=$f CONVEYOR_TEST_N=$i CONVEYOR_TEST_RED=${red:+$red/$i.red} CONVEYOR_TEST_END=$([ "$s" = 0 ] || echo $((EPOCHSECONDS + s))) timeout --kill-after=10 0 bash -c "$fc"' "$CONVEYOR_TEST_FILE"' < /dev/null & p=$!
-      [ "$s" = 0 ] || { fe_clock "$p" "$s" "$wf" < /dev/null > /dev/null 2>&1 & c=$!; }; wait "$p"; x=$?; [ -z "$c" ] || kill "$c" 2>/dev/null; [ ! -e "$wf" ] || rm -f "$wf"
+      [ "$s" = 0 ] || { fe_clock "$p" "$s" "$wf" "$n" "$gf.$i" < /dev/null > /dev/null 2>&1 & c=$!; }; wait "$p"; x=$?; [ -z "$c" ] || kill "$c" 2>/dev/null; [ ! -e "$wf" ] || rm -f "$wf"
       if pgrep -g "$p" > /dev/null 2>&1; then
         ( for ((d = 3; d < 256; d++)); do [ "$d" = "${SLOT_FD:-}" ] || [ "$d" = "${SLOT_CAPFD:-}" ] || eval "exec $d>&-"; done
           while pgrep -g "$p" > /dev/null 2>&1; do sleep 0.5; done ) < /dev/null > /dev/null 2>&1 &
@@ -179,7 +166,25 @@ fe_begin() { # <n> <file>
   echo "== $2" >> "$l"; [ -n "$sl$pc" ] || echo "== $2"
   n=$(awk "$fl" "$2" 2>/dev/null); [ "${n:-0}" -gt 0 ] 2>/dev/null || n=0
   s=$n; [ "$n" = 0 ] || s=$(awk -v n="$n" -v f="${CONVEYOR_LOAD_FACTOR:-1}" "$ls")
-  fn[$1]=$n; fsec[$1]=$s
+  fn[$1]=$n; fsec[$1]=$s; fgf[$1]=''; rm -f "$gf.$1"
+}
+# Each file that ended and every file before it: printed, in order. A limit its clock grew (<gf>.<n>: fe_clock) is
+# the one the line of a file that timed out names.
+fe_shown() {
+  local f x w
+  while [ -n "${ex[nx]+x}" ]; do
+    f=${fs[nx - 1]}; x=${ex[nx]}
+    [ ! -s "$gf.$nx" ] || { read -r "fsec[nx]" "fgf[nx]" < "$gf.$nx"; } 2>/dev/null; rm -f "$gf.$nx"
+    [ -z "$sl$pc" ] || [ "$x" = S ] || { echo "== $f"; cat "$o/$nx" 2>/dev/null; rm -f "$o/$nx" "$o/$nx.red"; }
+    if [ "$x" = K ]; then :; elif [ "$x" = 0 ]; then echo "-- ok $f"
+    elif [ "$x" = N ]; then echo "conveyor: $f did not finish, and is not run: the run stopped at its first failure"
+    elif [ "$x" = S ]; then echo "conveyor: $f is not run: the run stopped at its first failure"
+    elif [ "$x" = 124 ] && [ "${fn[nx]}" != 0 ]; then w=; [ "${fsec[nx]}" = "${fn[nx]}" ] || w="; the limit is its # timeout: line's ${fn[nx]} s times the load factor ${fgf[nx]:-$CONVEYOR_LOAD_FACTOR}"
+        [ -z "${fgf[nx]}" ] || w+=", read as the file ran"
+      echo "conveyor: $f timed out: it ran past its time limit, ${fsec[nx]} s, and it was stopped there$w"; to=124
+    else echo "-- FAIL $f"; r=1; fi
+    nx=$((nx + 1))
+  done
 }
 # The run's end: a fast run's stop (fe_halt), every file printed, the run's folders gone, and its exit.
 fe_end() {
@@ -204,16 +209,33 @@ fe_waited() { # <wait file>
 # <timeout's pid> (timeout started with no limit of its own), its own timer's signal, so timeout ends the file as on
 # its own limit: TERM to its group, KILL 10 s later, exit 124. It sleeps to the limit, reads the waits again and sleeps
 # on for each second they grew; a wait file it cannot read it reads again a second later. It holds no descriptor of
-# the run's (a slot) while it waits, and told to end (TERM), it ends its sleep too.
-fe_clock() { # <timeout's pid> <seconds> <wait file>
-  local d b=$EPOCHSECONDS z=''
+# the run's (a slot) while it waits, and told to end (TERM), it ends its sleep too. At the limit, a limit the load
+# grew (fe_grow: <n>, the file's # timeout: seconds) moves the end on, and is written to <grown file> for the line
+# that says the file timed out (fe_shown).
+fe_clock() { # <timeout's pid> <seconds> <wait file> <n> <grown file>
+  local d b=$EPOCHSECONDS z='' s=$2 g
   for ((d = 3; d < 256; d++)); do eval "exec $d>&-"; done
   trap '[ -z "$z" ] || kill "$z" 2>/dev/null; exit 0' TERM
   while :; do
     if ! fe_waited "$3"; then sleep 1 & z=$!; wait "$z"; z=''; continue; fi
-    [ "$EPOCHSECONDS" -lt $((b + $2 + FE_W)) ] || { kill -ALRM "$1" 2>/dev/null; return 0; }
-    sleep $((b + $2 + FE_W - EPOCHSECONDS)) & z=$!; wait "$z"; z=''
+    if [ "$EPOCHSECONDS" -ge $((b + s + FE_W)) ]; then
+      g=$(fe_grow "$4" "$s") || { kill -ALRM "$1" 2>/dev/null; return 0; }
+      s=${g%% *}; printf '%s\n' "$g" > "$5" 2>/dev/null; continue
+    fi
+    sleep $((b + s + FE_W - EPOCHSECONDS)) & z=$!; wait "$z"; z=''
   done
+}
+# A file's time limit, grown by the load the machine has when the file reaches it: with CONVEYOR_LOAD_LIVE=1 (the
+# run's caller read its factor from the machine: loadlive(), lib/loadfactor.sh), <n> (the file's # timeout: seconds)
+# times the load factor read now (loadfactor(), at most 3: LOADSCALE), printed with that factor, when it is longer than
+# <seconds>, the limit so far. False when it is not longer, or in a run inside a test case, whose factor stays fixed:
+# the file is then stopped. Bug (#3145): the factor was read once, as the run began, so a file that a machine that got
+# busier as it ran slowed 4 times was stopped, and passed when run again.
+fe_grow() { # <n> <seconds>
+  local f g
+  [ "${CONVEYOR_LOAD_LIVE:-}" = 1 ] && f=$(CONVEYOR_LOAD_FACTOR='' loadfactor) && g=$(awk -v n="$1" -v f="$f" "$ls") \
+    && [ "$g" -gt "$2" ] 2>/dev/null || return 1
+  printf '%s %s\n' "$g" "$f"
 }
 
 # The run of fileeach()'s files through the pool command (pc: CONVEYOR_TEST_POOLCMD, the pack's test.poolCommand),
@@ -282,7 +304,7 @@ fe_pool() {
   # (<n>.red), which fe_halt keeps running as it keeps a file run alone, and fails a fast run (ff); its input is closed,
   # so it is sent no next file and ends after this one.
   fp_one() { # <k>
-    local w=$1 e up
+    local w=$1 e up g j
     [ -n "${wi[$w]}" ] || { kill -0 "${wp[$w]}" 2>/dev/null || fp_drop "$w"; return 0; }
     [ -z "$red" ] || [ ! -e "$red/w$w.red" ] || { mv -f "$red/w$w.red" "$red/${wi[$w]}.red"; eval "exec ${wd[$w]}>&-"; ff=1; }
     # Asked before the read: a worker gone by then wrote all it will, so the read sees its end line if it wrote one.
@@ -290,7 +312,11 @@ fe_pool() {
     e=$(fp_end "$w")
     if [ "${e#* }" != "$e" ]; then fp_done "$w" "${e#* }" "${e% *}"
     elif [ -z "$up" ]; then fp_done "$w" D "$e"; fp_drop "$w"
-    elif [ "${wt[$w]}" != 0 ] && fe_waited "$o/w$w.wait" && [ "$EPOCHSECONDS" -ge $((wt[$w] + FE_W)) ]; then fp_done "$w" 124 "$e"; fp_drop "$w" kill
+    elif [ "${wt[$w]}" != 0 ] && fe_waited "$o/w$w.wait" && [ "$EPOCHSECONDS" -ge $((wt[$w] + FE_W)) ]; then
+      # At its limit: a limit the load grew (fe_grow, as fe_clock grows a file's run alone) moves its end on.
+      j=${wi[$w]}
+      if g=$(fe_grow "${fn[j]}" "${fsec[j]}"); then wt[$w]=$((wt[$w] + ${g%% *} - fsec[j])); fsec[j]=${g%% *}; fgf[j]=${g#* }
+      else fp_done "$w" 124 "$e"; fp_drop "$w" kill; fi
     fi
   }
   # True once a worker is free, or a fast run has failed (fe_red's part for slot_take, SLOT_STOP).

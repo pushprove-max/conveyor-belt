@@ -451,6 +451,47 @@ t_packnobrowser() {
   grep -qF "conveyor/tests/x.test.sh:1:out=" <<<"$out" || fail "the guard's refusal did not name the line: $out"
 }
 
+# Bug it catches (#3145): a file's own time limit was its `# timeout:` line times the load factor read once, as the
+# run began, so a Spine file that a machine that got busier as it ran slowed was stopped, and passed when run again.
+# The command filecmd() makes, run by the Test step's own testonce() with no factor given (CONVEYOR_LOAD_FACTOR unset,
+# so loadlive() is 1), with loadfactor() reading $d/factor (1 at the start): each file raises it as it begins. A stub of
+# loadfactor(), not of p_load: the run's lib/slots.sh loads lib/portable.sh again, over a p_load of the case's.
+# a.test.sh (2 s line, factor 3: 6 s) runs 3 s and passes; b.test.sh (1 s line, factor 2: 2 s) runs on and is
+# stopped at 2 s, its line naming that limit and factor. Real seconds: the files must run past the limit their line gives.
+t_packfilegrowlimit() {
+  local d=$T/$CASE
+  setup '[]'
+  mkdir -p "$d/wt" "$d/wt.testlog" && echo 1 > "$d/factor" || fail "the run's folders could not be made"
+  printf '# timeout: 2\necho 3 > %q; sleep 3\n' "$d/factor" > "$d/wt/a.test.sh" || fail "a.test.sh could not be made" # sleep: it must run past its line's limit, as a slowed file does
+  printf '# timeout: 1\necho 2 > %q; sleep 30\n' "$d/factor" > "$d/wt/b.test.sh" || fail "b.test.sh could not be made" # sleep: it runs on until its grown limit stops it
+  fx_in "unset CONVEYOR_LOAD_FACTOR; loadfactor() { cat '$d/factor'; }; cmd=\$(filecmd bash files) && TEST_FILES=\$'a.test.sh\nb.test.sh' && testonce '$d/wt' \"\$cmd\""
+  grep -qxF -- '-- ok a.test.sh' "$d/wt.testlog/files" \
+    && grep -qxF 'conveyor: b.test.sh timed out: it ran past its time limit, 2 s, and it was stopped there; the limit is its # timeout: line'"'"'s 1 s times the load factor 2, read as the file ran' "$d/wt.test" \
+    || fail "with the load raised as each file ran, a.test.sh (3 s, line 2 s) was stopped, or b.test.sh was not stopped at 2 s: $(cat "$d/wt.test" "$d/wt.testlog/files" 2>&1)"
+}
+# Bug it catches (#3145), on a pool worker's file (CONVEYOR_TEST_POOLCMD, fp_one): its deadline, the line's 2 s times
+# the factor 1 of the run's start, ended its worker though the load rose to a factor of 3 as the file ran 3 s. Run by
+# testonce() as in t_packfilegrowlimit; real seconds, as there.
+t_packpoolgrowlimit() {
+  local d=$T/$CASE
+  setup '[]'
+  mkdir -p "$d/wt" "$d/wt.testlog" && echo 1 > "$d/factor" && printf '# timeout: 2\n' > "$d/wt/a.test.sh" || fail "a.test.sh could not be made"
+  printf '%s\n' 'while IFS= read -r f; do' "  echo \"== \$f\"; echo 3 > '$d/factor'; sleep 3" '  echo "-- ok $f"' 'done' > "$d/pool.sh" || fail "the stand-in pool worker could not be made" # sleep: the file must run past its line's limit
+  fx_in "unset CONVEYOR_LOAD_FACTOR; loadfactor() { cat '$d/factor'; }; cmd=\$(filecmd bash files '' 'bash $d/pool.sh') && TEST_FILES=a.test.sh && testonce '$d/wt' \"\$cmd\""
+  grep -qxF -- '-- ok a.test.sh' "$d/wt.testlog/files" || fail "a pool worker's file (2 s line, 3 s run, load factor 3 as it ran) was stopped: $(cat "$d/wt.test" "$d/wt.testlog/files" 2>&1)"
+}
+# Bug it catches (#3145): the repair lane's run (cleanrun()) kept a file's limit fixed as the load rose, as the Test
+# step did; and a run inside a test case (a factor given) or the push check (pushside(), whose limit is testTimeout and
+# whose held-push reason names it) must not grow it. Each prints the CONVEYOR_LOAD_LIVE its run gets.
+t_packloadlive() {
+  local d=$T/$CASE
+  setup '[]'; mkdir -p "$d/wt" "$d/c1" "$d/c2" || fail "the run's folders could not be made"
+  # shellcheck disable=SC2016 # expanded by the run's own shell
+  fx_in "(unset CONVEYOR_LOAD_FACTOR; cleanrun '$d/c1' 'echo \"live=\$CONVEYOR_LOAD_LIVE\"'); CONVEYOR_LOAD_FACTOR=1 cleanrun '$d/c2' 'echo \"live=\$CONVEYOR_LOAD_LIVE\"'
+    fileeach() { echo \"live=\${CONVEYOR_LOAD_LIVE-unset}\" > '$d/push'; }; pushprog() { :; }; declare -A hit=(); (unset CONVEYOR_LOAD_FACTOR; pushside '$d/wt' bash a.test.sh)"
+  [ "$(cat "$d/c1.test")" = live=1 ] && [ "$(cat "$d/c2.test")" = live= ] && [ "$(cat "$d/push")" = live= ] \
+    || fail "the clean run with no factor did not get CONVEYOR_LOAD_LIVE=1, or one with a factor or the push check got it: $(cat "$d/c1.test" "$d/c2.test" "$d/push" "$d/run.out" 2>&1)"
+}
 # The run of a.test.sh and b.test.sh through a stand-in pool worker (CONVEYOR_TEST_POOLCMD), by the engine's fileeach()
 # as a card's Test step runs it (side, no slots: one worker), its output in $T/$CASE/out; then timed() on the run, as
 # the step reads the run's times, its output in $T/$CASE/timed. The worker prints, for each file, `== <file>`, a line

@@ -759,18 +759,20 @@ suite starts, Conveyor reads the 1-minute load average and divides it by the num
 factor. The factor is never less than 1 and never more than 3, so a test that becomes more than 3 times slower still
 fails.
 
-Conveyor multiplies the time limit of a test file's `# timeout:` line by the factor. When a file runs past a
-multiplied limit, the output gives the limit of the `# timeout:` line and the factor. Conveyor also multiplies the
+Conveyor multiplies the time limit of a test file's `# timeout:` line by the factor. The machine can get busier
+while the file runs. So when the file gets to its limit, Conveyor reads the factor again. If the new factor is
+higher, the file gets the longer limit, and it is not stopped yet. When a file runs past a multiplied limit, the
+output gives the limit of the `# timeout:` line and the factor. Conveyor also multiplies the
 time limit of a card's whole test run (`testTimeout`) and the time limit of a push and its pre-push hook
 (`pushTimeout`) by the factor. When a card's test run goes past its multiplied limit, the reason of the card gives
 that multiplied limit. The push check runs each file alone with `testTimeout` as its limit, and
-multiplies that limit by the factor too. When a file runs past it, the reason of the held push gives the limit and the
+multiplies that limit by the factor too. This limit does not grow when the factor gets higher. When a file runs past it, the reason of the held push gives the limit and the
 factor. Conveyor gives the weekly Claude limit reading of the usage guard 30 seconds times the factor, so a busy machine
 does not stop that reading before it gets an answer.
 
 Each test run gets the factor in the environment variable `CONVEYOR_LOAD_FACTOR`, for example `1`, `1.5` or `3`. A
 test that checks a time budget of its own can multiply its budget by this value. A run that starts inside another
-test run keeps the factor of that run.
+test run keeps the factor of that run, and does not read it again.
 
 ## The test cache of the full test suite
 

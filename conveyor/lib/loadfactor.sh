@@ -14,3 +14,7 @@ loadfactor() {
   awk -v l="$load" -v c="$ncpu" 'BEGIN { f = (l ~ /^[0-9]+(\.[0-9]+)?$/) ? l / c : 1; if (f < 1) f = 1; if (f > 3) f = 3
     s = sprintf("%.2f", f); sub(/\.?0+$/, "", s); print s }'
 }
+# 1 when loadfactor() reads the machine's load (no factor of an outer test run kept), else nothing: a run of test files
+# gets it as CONVEYOR_LOAD_LIVE (testonce() and cleanrun()), so a file's own time limit grows as
+# the load does while the file runs (fe_grow(), lib/fileeach.sh). A run inside a test case keeps the case's fixed factor.
+loadlive() { [[ ${CONVEYOR_LOAD_FACTOR:-} =~ ^[0-9]+(\.[0-9]+)?$ ]] || echo 1; }
