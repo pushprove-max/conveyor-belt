@@ -60,7 +60,8 @@ ISSUEFORM_TWICE='Not run: this issue has more than one "Done when" heading, at l
 # line number of the first such line.
 ISSUEFORM_FENCED='Not run: line <line> of this issue'"'"'s body is in a fenced code block in its "## Done when" section and changes the items read from that section: a "#" or "##" line in a code block ends the section, and a bullet in a code block is read as an item. Move the code block out of the section and file it again.'
 # issueform <body>: 0 when the body has a line "## Done when" (any case, at the start of the line; an indented, bold
-# or "###" one does not pass) followed, before the next heading, by a line "- <text>". Text in a fenced code block is
+# or "###" one does not pass) followed, before the next heading, by a line "- <text>", and DONEWHEN (lib/donewhen.sh)
+# reads at least one item there, before that heading. Text in a fenced code block is
 # not read, a list item's block too, as the Foreman's filing hook takes them out (unfenced() above, pylib/fences.py),
 # so a quoted example of a section does not pass. A body with a second unfenced "# Done when" or "## Done when" line,
 # or with a fenced one before the first unfenced one or before one of its bullets, does not pass: the Done-when check
@@ -76,7 +77,7 @@ ISSUEFORM_FENCED='Not run: line <line> of this issue'"'"'s body is in a fenced c
 # body the fence reader refuses prints UNFENCED_WHY (above), which names the line, and returns 1.
 # Otherwise prints ISSUEFORM_WHY and returns 1.
 issueform() {
-  local b twice dw=$DWSECT'dwheads(.)' sect u own got at
+  local b twice dw=$DWSECT'dwheads(.)' sect u own got mine at
   b=${1//$'\r\n'/$'\n'}; b=${b%$'\r'} # unfenced() refuses a CR
   # The Done-when headings, by DONEWHEN's own rule (DWSECT's dwhead): its whitespace is jq's. Bug: an awk copy read a
   # no-break space as no space, so a second "## Done when<no-break space>" heading passed, and DONEWHEN read the first
@@ -105,7 +106,8 @@ issueform() {
   fi
   own=$DWSECT'bulletsof(sectto(.; false; "^[ \\t]*#+([ \\t]|$)") // [])'
   got=$(jq -Rsc "$sect" <<<"$b")
-  if [ "$got" != "$(printf '%s' "$u" | jq -Rsc "$sect")" ] && { [ -n "$twice" ] || [ "$got" != "$(printf '%s' "$u" | jq -Rsc "$own")" ]; }; then
+  mine=$(printf '%s' "$u" | jq -Rsc "$own")
+  if [ "$got" != "$(printf '%s' "$u" | jq -Rsc "$sect")" ] && { [ -n "$twice" ] || [ "$got" != "$mine" ]; }; then
     if [ -n "$twice" ]; then printf '%s\n' "${ISSUEFORM_TWICE//<lines>/$twice}"; return 1; fi
     # With one heading, the first line of DONEWHEN's section, its ending line too, that is fenced (marked by the fence
     # reader) and is a "#" or "##" line or a bullet at the section's least indent. Bug: the refusal named no line and
@@ -123,8 +125,12 @@ issueform() {
     return 1
   fi
   # The awk reads its input to the end: an exit at the first bullet closed the pipe, and with pipefail (the filing hook,
-  # gh_write) the writer's SIGPIPE on a long body made a good body fail at random.
-  printf '%s' "$u" | awk '
+  # gh_write) the writer's SIGPIPE on a long body made a good body fail at random. DONEWHEN's rule must read an item
+  # too, in its own section (got) and in the section as the awk ends it, at any heading (mine). Bugs: a
+  # `- <no-break space>` bullet, then "##<no-break space>Notes" and `- y`, passed: the awk read no heading there and
+  # counted `- y`, and DONEWHEN read no item. With "### Notes" in place of that heading, it passed too: the awk counted
+  # the no-break space as text, and DONEWHEN read no item of the section's own, only `- y` after the "###" line.
+  [ "$got" != "[]" ] && [ "$mine" != "[]" ] && printf '%s' "$u" | awk '
     ok { next }
     { l = $0; sub(/\r$/, "", l) }
     tolower(l) ~ /^##[ \t]+done when[ \t]*$/ { s = 1; next }

@@ -105,6 +105,25 @@ denied "gh issue create --title t --body-file $(body cr.md "${GOOD/'no board.'/$
 filed "gh issue create --title 'see --label bug' --label debug --body-file $(body f1.md "$feat")"
 }
 
+# Bug caught (review E1): a Done-when bullet `- <no-break space>` is text to both filing gates and no item to DONEWHEN,
+# and a `### Notes` line with `- y` after it (a fenced `## Example` before them too) gave DONEWHEN the item `y`, so the
+# hook and gh_write's issueform passed a section with no item of its own. Both bodies are refused by both gates; a
+# real bullet before `### Notes` still passes both.
+t_nbsp() {
+case_ nbsp
+local n nb=$'\xc2\xa0' i=0 out; local base=${GOOD%%- A test*}
+for n in "- $nb"$'\n### Notes\n- y' "- $nb"$'\n```\n## Example\n```\n### Notes\n- y' $'- x\n### Notes\n- y'; do
+  i=$((i + 1)); out=$(. "$SRC/../lib/issueform.sh" && issueform "$base$n")
+  if [ "$i" -lt 3 ]; then
+    denied "gh issue create --title t --body-file $(body nb$i.md "$base$n")" '"## Done when" section'
+    [ -n "$out" ] || fail "lib/issueform.sh passed the body: $base$n"
+  else
+    filed "gh issue create --title t --body-file $(body nb$i.md "$base$n")"
+    [ -z "$out" ] || fail "lib/issueform.sh refused the body: $base$n; output: $out"
+  fi
+done
+}
+
 # D1: a body file the hook cannot read is refused, naming why: no such file, a link out of the temp folder and the
 # repository, and a file over the size limit. Bug caught: a body the hook could not read let the issue through.
 t_unread() {
@@ -173,7 +192,7 @@ for how in home global; do
 done
 }
 
-cases=(canon body unread testissue compound tplhome)
+cases=(canon body nbsp unread testissue compound tplhome)
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
 read -ra cases <<<"$SEL"

@@ -115,7 +115,11 @@ def issueform(body):
             return False, twice, ISSUEFORM_WHY
         at = _fencedat(b)
         return False, ISSUEFORM_WHY if at is None else ISSUEFORM_FENCED.replace("<line>", str(at)), ISSUEFORM_WHY
-    if has:
+    # DONEWHEN's rule must read an item too, in its own section (got) and in the section up to its first `#` line of
+    # any level (mine in lib/issueform.sh). Bugs: a `- <no-break space>` bullet, then "##<no-break space>Notes" and
+    # `- y`, passed: `has` read no heading there and counted `- y`, and DONEWHEN read no item. With "### Notes" in place
+    # of that heading, it passed too: `has` counted the no-break space as text, and DONEWHEN read only `- y`.
+    if has and got and _dwbullets(u, _END):
         return True, "", ISSUEFORM_WHY
     return False, ISSUEFORM_WHY, ISSUEFORM_WHY
 
