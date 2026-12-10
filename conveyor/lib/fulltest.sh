@@ -763,7 +763,8 @@ relstopwaiting() { # [<version> | <since>]
 # a stop between the read and the lock (as the issues are read) is found again under the lock, and it does not restart;
 # the fixes already read are still written, so the Board shows a fix that lands after the stop as landed. The loop reads
 # it while a fix it lists can still land: open, or not landed with a card still on the belt (a fix issue closed, or
-# deleted on GitHub and kept as closed by relkept(), whose card goes on); once none can, it no longer reads it.
+# deleted on GitHub and kept as closed by relkept(), whose card goes on), or not landed in the record with a landed
+# card (the landing the record has not read yet); once none of these holds, it no longer reads it.
 # onbelt: the card records' cards still on the belt, each as its lines, from the lines as `stdb ask lines cards` gives them.
 RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\."; "\\.")) + "[ \\t]*\\r?(\\n|$)";
   def relfixlist($v; $e; $n; $c; $t): ($c | map(select(.step == "landed") | .issue)) as $landed | relfixre($v) as $re | ($t | map(.filed | numbers)) as $filed
@@ -781,9 +782,11 @@ relfixes() { # [record]
   # A record whose wait the owner stopped never starts again by itself: the loop's look reads it only before its first
   # read (no fixesRead) or while a fix it lists can still land (above); card records that cannot be read leave it to
   # the read, which says so. `relfixes record` reads it each time.
-  if [ -z "$rec" ] && jq -e '.waitStopped != null and (.fixesRead | type) == "number"' <<<"$r" > /dev/null && cs=$(stdb ask lines cards 2>/dev/null); then
-    printf '%s' "$cs" | jq -se --argjson r "$r" "$RELFIXJQ"'[onbelt[] | {issue: .[0].issue, card: .[0].card}] as $b
-      | any($r.fixes[]?; . as $x | .state == "open" or (.state != "landed" and any($b[]; ($x.issue != null and .issue == $x.issue) or (.card | IN(($x.ids // [])[])))))' > /dev/null
+  # A fix kept as not landed whose card has a landed line (the card records or the ended list, as relfixlist() reads
+  # them) is read once more: its card left the belt as it landed, and only that read writes it landed.
+  if [ -z "$rec" ] && jq -e '.waitStopped != null and (.fixesRead | type) == "number"' <<<"$r" > /dev/null && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs); then
+    printf '%s\n%s' "$ce" "$cs" | jq -se --argjson r "$r" "$RELFIXJQ"'[onbelt[] | {issue: .[0].issue, card: .[0].card}] as $b | [.[] | select(.step == "landed")] as $l
+      | any($r.fixes[]?; . as $x | .state == "open" or (.state != "landed" and any($b[], $l[]; ($x.issue != null and .issue == $x.issue) or (.card | IN(($x.ids // [])[])))))' > /dev/null
     [ $? != 1 ] || return 0
   fi
   v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") || return 1

@@ -90,6 +90,22 @@ t_relfixstopped() {
   done
 }
 
+# Bug it catches: once the owner stopped the wait of red release-prep 1.1.0, fix #20 stored closed, the card of #20
+# landed and so left the belt; the next look skipped the read before it wrote landed, and the record (and the Board)
+# kept #20 closed for good. The look reads it once more and writes #20 landed, and the stopped run does not restart.
+t_relfixstoppedland() {
+  setup "[$(issue 20 2026-11-19T11:00:00Z P1 | jq -c '.body = "Fix it.\n\nRelease fix: 1.1.0" | .state = "CLOSED"')]"
+  local run=$T/$CASE/cards/release/run.json
+  jq -cn '{card: "c20261119T113000-p-20", issue: 20, step: "landed", time: "2026-11-19T12:00:00Z", tokens: {claude: 0, codex: 0},
+      result: "ok", sha: "", reason: "", product: false}' >> "$ST/cards.jsonl" \
+    && mkdir -p "${run%/*}" && jq -n '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
+      state: "failed", restarted: null, sha: "abc", reasons: [], waitStopped: "2026-11-19T11:00:00Z", fixes: [{issue: 20, state: "closed"}], fixesRead: 1}' > "$run" \
+    || fail "the fixture could not be made"
+  fx_in 'IDLE=60; cd "$R" && relfixes'
+  [ "$RC" = 0 ] && jq -e '.fixes == [{issue: 20, state: "landed"}] and .restarted == null' "$run" > /dev/null \
+    || fail "a stopped record whose fix #20 landed after the stop still did not store #20 landed (exit $RC): $(cat "$run" "$T/$CASE/run.out" 2>/dev/null)"
+}
+
 # Issue 3169. Bug it catches: the record of a run did not say whether a full `release-run` or `release-run prep`
 # started it, so the restart after its fix cards could not tell an ordered release from the suite alone. A full run's
 # record has full: true; a prep run's has no full key.
