@@ -103,25 +103,27 @@ cachekeep() { # <worktree> [<log>]
 # The files of $TESTCACHE whose hash in the worktree is a kept one, one a line: each passed before with the inputs it
 # has there (cacheoff(); mainred.sh verdicts(): its inputs did not change since that pass). A reads line (`-` before
 # its hash, cachekeep()) matches no hash, so its files are not hashed. Given at, each as
-# `<file>\t<the commit of the run that passed it>`.
-cachehits() { # <worktree> [at]
+# `<file>\t<the commit of the run that passed it>`. Given files (one a line) that name one or more, only their rows are
+# hashed and named (cacheoff(): the card's TEST_FILES; pushtests(): the files it is to run); with none, every row.
+cachehits() { # <worktree> [at] [files]
   [ -s "$TESTCACHE" ] || return 0
-  awk -F'\t' '$1 !~ /^-/' "$TESTCACHE" | cut -f3- | sort -u | cachesums "$1" | awk -F'\t' -v a="${2:-}" 'NR == FNR { k[$1] = $2; next } $1 in k { print $2 (a == "" ? "" : "\t" k[$1]) }' "$TESTCACHE" - | sort -u
+  F=${3:-} awk -F'\t' 'BEGIN { n = split(ENVIRON["F"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") { s[a[i]] = 1; k++ } }
+    $1 !~ /^-/ && (!k || $3 in s)' "$TESTCACHE" | cut -f3- | sort -u | cachesums "$1" | awk -F'\t' -v a="${2:-}" 'NR == FNR { k[$1] = $2; next } $1 in k { print $2 (a == "" ? "" : "\t" k[$1]) }' "$TESTCACHE" - | sort -u
 }
 # A run (tests(): a card's, and the whole test on main) is told to keep off each file of $TESTCACHE whose hash in its
 # worktree is a kept one: a `pass` and an `off` line for it in its list (the off line keeps it off though
 # a `changed` or `main` line selects it, its inputs being the same), unless the list names failed cases of it. Prints
 # each such file's line for the run's log, `TESTRUN why<TAB><file><TAB>kept from the run at <commit>`, the commit of
 # the run whose pass of it with those inputs is kept, so the card's step line names the run each file it did not run
-# again passed in: of a card's
-# run, only for a file of its list (TEST_FILES), so its log names no test it never selected as reused. Each other
+# again passed in. A card's run looks up only the files of its list (TEST_FILES, cachehits()): it hashes, keeps off
+# and names as reused no test it never selected, so passlist() puts none in its units. Each other
 # file of the card's list (TEST_FILES, listcmd()) that its list does not keep as passed or keep off whole gets a line
 # that says why no pass of it is used (#1619): its inputs changed since the last pass on record, or it has no pass on
 # record with its inputs (no $TESTCACHE yet, or its runner names none). A file of the pack's noCache (tc_nocache()) is
 # never kept off: it runs, its why says so.
 cacheoff() { # <worktree>
   local f m at nc add=''
-  at=$(cachehits "$1" at) || return 0; nc=$(tc_nocache)
+  at=$(cachehits "$1" at "${TEST_FILES:-}") || return 0; nc=$(tc_nocache)
   m=$(N=$nc awk -F'\t' 'BEGIN { n = split(ENVIRON["N"], a, "\n"); for (i = 1; i <= n; i++) x[a[i]] = 1 } !($1 in x) { print $1 }' <<<"$at")
   while IFS= read -r f; do
     [ -n "$f" ] && ! grep -qxF -- "$f" <<<"$m" && ! grep -qxF -e "pass"$'\t'"$f" -e "off"$'\t'"$f" "$1.rerun" 2>/dev/null || continue
@@ -133,7 +135,6 @@ cacheoff() { # <worktree>
   while IFS= read -r f; do
     grep -qxF "pass"$'\t'"$f" "$1.rerun" 2>/dev/null || add+="pass"$'\t'"$f"$'\n'
     grep -qxF "off"$'\t'"$f" "$1.rerun" 2>/dev/null || add+="off"$'\t'"$f"$'\n'
-    [ -z "${TEST_FILES:-}" ] || grep -qxF -- "$f" <<<"$TEST_FILES" || continue
     printf 'TESTRUN why\t%s\tkept from the run at %s\n' "$f" "$(awk -F'\t' -v f="$f" '$1 == f { print $2; exit }' <<<"$at")"
   done < <(cat "$1.rerun" 2>/dev/null | M=$m awk -F'\t' 'BEGIN { n = split(ENVIRON["M"], a, "\n"); for (i = 1; i <= n; i++) w[a[i]] = 1 }
     $1 == "fail" { delete w[$2] } END { for (f in w) print f }' | sort)
@@ -143,8 +144,8 @@ cacheoff() { # <worktree>
 # cardlanding() in lib/cardland.sh): no run, so no cacheoff(). Its why names, as cacheoff() names a file it keeps
 # off, each test file that pass kept (<worktree>.ready kept, testlist.sh passlist() and keptadd(): each at the commit
 # of the run that passed it, a first run before its run again or a run before the review among them), never the ready head, which a rebuild
-# of only documentation sets with no run (tested() in settle() or cardlanding()), nor its units, which hold passes of files the card did not
-# select (<worktree>.rerun); no why when the pass names no file. Its slotWait is the step's wait for test slots
+# of only documentation sets with no run (tested() in settle() or cardlanding()), nor its units, which can hold passes of files this run did not
+# select (<worktree>.rerun: an earlier run's list); no why when the pass names no file. Its slotWait is the step's wait for test slots
 # (TEST_STEPWAIT, stepwait() below), its mutation check's among them (mutstep(), lib/mutate.sh), and its slotWaitAt
 # when they were (TEST_STEPWAITAT), and its runEnd when its runs ended (TEST_STEPEND), as testrec() writes them.
 reusedrec() { # <worktree> <sec>
