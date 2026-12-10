@@ -615,13 +615,21 @@ The session marks an option that asks for an issue or a card to be filed: the op
 `filings` holds the follow-ups of each marked option, by option number: 1 to 5 for each, each with a `title` of up
 to 120 characters and a `body` of up to 6,000. Conveyor refuses a question with a marked option that has no follow-ups,
 and the card is blocked with a reason that names `filings`. When you choose a marked option by its number, Conveyor
-files its follow-ups and releases them, in their order: as GitHub issues with the follow-up label, or, with the rule
-`followupissues` off, as cards with no GitHub issue. Your choice is the yes, so you do not file them and Needs you
-does not ask you to. The body of each one ends with the line "Follow-up of card <card id>: the owner chose
+files its follow-ups, in their order: as GitHub issues with the follow-up label, or, with the rule `followupissues`
+off, as cards with no GitHub issue. Your choice is the yes, so you do not file them and Needs you does not ask you to.
+Each one starts at once, but for a follow-up that starts held (below). The body of each one ends with the line "Follow-up of card <card id>: the owner chose
 `<option>`", and the log has a line for each one. The same option chosen again files no follow-up a second time.
 When a follow-up cannot be filed, the card is blocked: the reason gives the cause first, then the title. The
 follow-ups filed before it stay. For a card that was blocked already, `decide <card id> <option number>` files them in
 the same way, and exits with status 1 when one cannot be filed.
+
+A follow-up starts held when the question or the chosen option names a path of the pack's `pipelineFiles`, or a word
+that `conveyor.sh auto reserved` prints (a whole word, in any case). Conveyor files it and holds it, as
+`control hold <id>` does, and the belt does not pick it. The body of a held issue ends with the line "Filed held: it
+names <the path or word>. It starts once the owner releases it." Its log line and an open decision
+`filedheld-<card id>-<key>` in Needs you say "filed held: it names <the path or word>; release it with control release
+<id>". Run that command to start it. Needs you closes the decision once the follow-up is no longer held. A follow-up with a `Release fix:` line is never held by this rule. A follow-up that names neither starts
+at once.
 
 Two answers get no follow-ups: a decision in your own words that starts with `FILE: `, and an option of a question
 that an older Conveyor kept with no `filings`. For these, Needs you shows an open decision `file-<card id>-<number>`,

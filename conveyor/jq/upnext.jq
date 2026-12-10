@@ -124,10 +124,11 @@
              waits: (waitsof($fc; $open; $done; $now) +[carddeps[] | select(depdone | not)]), before: ($ctl.rules.visible != false and before($area; $np)), stuck: ($all != "" and (reach($g; .number) | any(IN($cyc[]))))})
     # forced: `control force` lets it past its open dependencies, only while the dependency guard is off.
     # hold: the control record holds it, or someone outside the project opened it (OPENEDBY), or a collaborator while
-    # startCollaborator is held, and the owner has not released it (startSeen): held here too, before adopted() saves
-    # the hold, or when it cannot know who opened it.
+    # startCollaborator is held, or it is a follow-up filed held (filedheld), and the owner has not released it
+    # (startSeen): held here too, before adopted() or askfiled() (lib/decision.sh) saves the hold, or when it cannot
+    # know who opened it.
     | map(. + {forced: (.waits != [] and $ctl.depGuard == false and (.number | IN($ctl.forced[]))),
-        hold: ((.number | IN($ctl.held[])) or (heldnew($ow; $ctl) and (.number | IN($ctl.startSeen[]) | not))), rule: (([.labels[].name | select(IN($ctl.rules.never[]))] | sort | .[0])
+        hold: ((.number | IN($ctl.held[])) or ((heldnew($ow; $ctl) or filedheld($fu)) and (.number | IN($ctl.startSeen[]) | not))), rule: (([.labels[].name | select(IN($ctl.rules.never[]))] | sort | .[0])
         // (if .later | not then (if $ctl.rules.followups then null else "follow-ups" end) elif $ctl.rules[.p] == false then .p else null end)
         // (if $loud and (.title // "" | startswith("Test-speed survey, ")) then "the survey hour" else null end)
         // (if .number | IN($guarded[]) then "the weekly limit guard" else null end)

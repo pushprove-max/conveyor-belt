@@ -611,10 +611,29 @@ needsnotify() {
        ((.reason // "") | split("\n")[0] | gsub("\t"; " ") | .[0:200])] | map(tostring) | join("\t")' <<<"$cs")
   rm -f "$tmp"
 }
+# askheldgone: each open Needs-you item of a follow-up filed held (id filedheld-<card>-<key>, askfiled() in
+# lib/decision.sh, its question names the follow-up as "the follow-up <#issue or card id> ") whose follow-up is no
+# longer held is answered ASKHELDGONE: an issue the control record's held does not have (released, or closed), a card
+# whose entry on the Tests page's record is not held. One whose hold cannot be read is left open. Bug it stops: the
+# owner ran the `control release` the item asked for, and Needs you kept asking.
+ASKHELDGONE='Closed: the follow-up is no longer held'
+askheldgone() {
+  local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl} rows c id asked f h
+  [ -e "$led" ] || return 0
+  rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) && c=$(ctl) \
+    || { echo "conveyor: the decision ledger $led or the control record could not be read; no held follow-up's Needs-you item is closed" >&2; return 1; }
+  while IFS=$'\t' read -r id asked f; do
+    if [[ $f == \#* ]]; then h=$(jq -r --argjson n "${f#\#}" '.held | index($n) != null' <<<"$c" 2>/dev/null) || continue
+    else h=$(jq -r --arg c "$f" 'any(.cards[]; (.id == $c or .card == $c) and .held == true)' "$TACARDS" 2>/dev/null) || continue; fi
+    [ "$h" = false ] || continue
+    mainclose "$id" "$asked" "" "$ASKHELDGONE" && echo "conveyor: decision $id is closed: the follow-up $f is no longer held" >&2
+  done < <(jq -r '.[] | select((.id | type) == "string" and (.id | startswith("filedheld-")) and .answeredAt == null)
+    | [.id, .askedAt, ((.question // "") | capture("the follow-up (?<f>#[0-9]+|c[0-9]{8}T[0-9]{6}-[^ ]+-0) ").f)] | select(length == 3) | @tsv' <<<"$rows")
+}
 # needsjob: the loop's job beside the cards: the standing review-retry and the landing of a second review block, the
-# items put to the owner, the auto pass, and, when it ran, the steps its answers name at once (a second needsask and
-# needsmain), not a turn later.
-needsjob() { needsretry; needsland; needsask; needsmain; needsnotify || :; ! needsauto || { needsask; needsmain; }; }
+# items put to the owner (and the Needs-you items of held follow-ups released since, askheldgone()), the auto pass,
+# and, when it ran, the steps its answers name at once (a second needsask and needsmain), not a turn later.
+needsjob() { needsretry; needsland; needsask; needsmain; askheldgone; needsnotify || :; ! needsauto || { needsask; needsmain; }; }
 # runasks <card ids, one a line>: a `run`'s needs job (askjob(), lib/run.sh): only the decisions of its own cards'
 # questions (askcards()), none of needsjob()'s other steps, which act on any issue (an approval's retry, a review-retry).
 runasks() {

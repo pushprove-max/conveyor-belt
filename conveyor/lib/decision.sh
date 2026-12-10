@@ -108,20 +108,47 @@ askfiling() { # <card> <option> [<question>] [<follow-ups json>]
       echo "ledger refused the Needs-you item: $e; so nothing filed the issue or card that the chosen option asks for, and the owner must file it by hand. The option: $o"; return 1; }
   echo "conveyor: card $1: the chosen option asks for an issue or a card to be filed; nothing filed it, so the owner is asked to, in decision $id" >&2
 }
+# Why the follow-ups of the FILE option <option> of <question> start held (askfiled()): "the path <entry>" when the
+# question or the option names an entry of the pack's pipelineFiles, or a file under one (onpipeline(),
+# lib/followups.sh), else "the word <word>" for the first word of what waits for the owner (heldlist(), the list
+# `conveyor.sh auto reserved` prints) that they hold, whole word, case ignored (HELDIN); nothing for neither. Fails, with
+# the cause on stdout, when a list cannot be read. Bug it stops: a follow-up that changes the engine or chooses a
+# security design started with no yes from the owner.
+askholdwhy() { # <question> <option>
+  local t="$1"$'\n'"$2" pipe res p w
+  packget pipelineFiles pipe && heldlist res \
+    || { echo "the pack's pipelineFiles or the list of auto reserved could not be read"; return 1; }
+  if [ -n "$(onpipeline "$t" <<<"$pipe")" ]; then
+    while IFS= read -r p; do [ -z "$(onpipeline "$t" <<<"$(jq -cn --arg p "$p" '[$p]')")" ] || { echo "the path $p"; return 0; }; done < <(jq -r '.[]' <<<"$pipe")
+  fi
+  w=$(jq -rRs --argjson l "$res" "$HELDIN"'heldnames($l) | .[0] // empty' <<<"$t") || { echo "the list of auto reserved could not be read"; return 1; }
+  [ -z "$w" ] || echo "the word $w"
+}
 # The follow-ups <follow-ups> ({title, body} a follow-up, askread()) of the FILE option <option> of <question> that
-# the answer to <card> chose, each filed and released, in the list's order, as a review follow-up is (fufile(),
-# lib/fufile.sh): with rules.followupissues false a card with no GitHub issue (tcadd(), lib/testaction.sh), not held;
-# else a GitHub issue with the follow-up label and its area's, released (control release). Each body ends with the line
-# "Follow-up of card <card>: the owner chose `<option>`". The owner's choice is the yes, so no Needs-you item is
-# added. Each one filed is noted, by the sha256 of card, question, option, title and body (two follow-ups can share a
+# the answer to <card> chose, each filed, in the list's order, as a review follow-up is (fufile(), lib/fufile.sh):
+# with rules.followupissues false a card with no GitHub issue (tcadd(), lib/testaction.sh); else a GitHub issue with
+# the follow-up label and its area's. Each body ends with the line "Follow-up of card <card>: the owner chose
+# `<option>`". Each is released (an issue with control release), as the owner's choice is the yes, and no Needs-you
+# item is added; but when the question or the option names a pipeline file or a reserved word (askholdwhy()), each one
+# that is not a release fix card (a `Release fix:` line, unfencedkind(), lib/followups.sh) is filed held: its body
+# ends with the line HELDLINE (lib/paths.sh), which the pick holds it by (filedheld) before its hold is saved; a card
+# held as `control hold` holds one, or an issue held with control hold; and its log line and a Needs-you item of the
+# ledger, id filedheld-<card>-<its key>, say "filed held: it names <the path or word>; release it with control release
+# <id>". askheldgone() closes that item once the follow-up is no longer held.
+# Each one filed is noted, by the sha256 of card, question, option, title and body (two follow-ups can share a
 # title), in the file filed beside the card's kept question (askkept()), and one noted there is not filed again: the
 # same option chosen again (a retry, a
 # second ask) files nothing more. A line on stderr (the log) for each one filed. Fails at the first that is not filed,
 # the cause first and then its title on stdout; those filed before it stay.
 askfiled() { # <card> <option> <question> <follow-ups json>
-  local f k t b i n e out id a o=${2//[[:cntrl:]]/ } nocard=''
+  local f k t b i n e out id a o=${2//[[:cntrl:]]/ } nocard='' why held
   f=$(askkept "$1"); f=${f%/*}/filed
   [ "$(ctl 2>/dev/null | jq -r '.rules.followupissues' 2>/dev/null)" != false ] || nocard=1
+  # onpipeline(), heldlist() and unfencedkind() (lib/followups.sh, which loads lib/standing.sh) and CARDKIND
+  # (lib/cardlanes.sh), loaded here, outside askholdwhy()'s subshell: a command such as decide may not have them.
+  { declare -F unfencedkind >/dev/null || . "$HERE/lib/followups.sh"; } && { [ -n "${CARDKIND:-}" ] || . "$HERE/lib/cardlanes.sh"; } \
+    || { echo "the engine's follow-up readers could not be loaded; so no follow-up of the chosen option was filed"; return 1; }
+  why=$(askholdwhy "$3" "$2") || { echo "$why; so no follow-up of the chosen option was filed"; return 1; }
   n=$(jq 'length' <<<"$4") || n=0
   for ((i = 0; i < n; i++)); do
     t=$(jq -r --argjson i "$i" '.[$i].title' <<<"$4") && b=$(jq -r --argjson i "$i" '.[$i].body' <<<"$4") \
@@ -130,19 +157,34 @@ askfiled() { # <card> <option> <question> <follow-ups json>
     [ ! -e "$f" ] || [ -r "$f" ] || { echo "the list of the follow-ups filed, $f, cannot be read; so the follow-up \"$t\" was not filed"; return 1; }
     ! grep -q "^$k"$'\t' "$f" 2>/dev/null || continue # k: hex digits alone
     b+=$'\n\n'"Follow-up of card $1: the owner chose \`$o\`"
+    held=''; [ -z "$why" ] || [ "$(unfencedkind "$(jq -cn --arg t "$t" --arg b "$b" '{title: $t, body: $b}')")" = release ] || held=held
+    [ -z "$held" ] || b+=$'\n'"${HELDLINE/\%s/$why}"
     if [ -n "$nocard" ]; then
-      out=$(tcadd "" "$t" "$b" "" "Follow-up of card $1" "$(jq -cn --arg l "$FOLLOWUP" '[$l]')" 2>&1); id=$(grep -xE 'c[0-9]{8}T[0-9]{6}-.+-0' <<<"$out" | tail -n 1)
+      out=$(tcadd "" "$t" "$b" "$held" "Follow-up of card $1" "$(jq -cn --arg l "$FOLLOWUP" '[$l]')" 2>&1); id=$(grep -xE 'c[0-9]{8}T[0-9]{6}-.+-0' <<<"$out" | tail -n 1)
       [ -n "$id" ] || { e=${out##*$'\n'}; echo "its card could not be started: ${e:0:200}; so the follow-up \"$t\" was not filed"; return 1; }
     else
       { declare -F cardarea >/dev/null || . "$HERE/lib/areas.sh"; } && a=$(cardarea "$t" "$b" 2>/dev/null) || a=''
       out=$(gh_write issue create --title "$t" --label "$FOLLOWUP" ${a:+--label "$a"} --body "$b" 2>&1) && id=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && id=${id##*/} && [ -n "$id" ] \
         || { e=${out//[[:cntrl:]]/ }; echo "GitHub did not file it: ${e:0:200}; so the follow-up \"$t\" was not filed"; return 1; }
-      out=$(CONVEYOR_RELEASEBY=follow-up locked control release "$id" 2>&1 >/dev/null) \
-        || { e=${out//[[:cntrl:]]/ }; echo "#$id could not be released: ${e:0:200}; it is the follow-up \"$t\", filed"; return 1; }
+      if [ -n "$held" ]; then
+        out=$(locked control hold "$id" 2>&1 >/dev/null) \
+          || { e=${out//[[:cntrl:]]/ }; echo "#$id could not be held: ${e:0:200}; it is the follow-up \"$t\", filed, and it names $why"; return 1; }
+      else
+        out=$(CONVEYOR_RELEASEBY=follow-up locked control release "$id" 2>&1 >/dev/null) \
+          || { e=${out//[[:cntrl:]]/ }; echo "#$id could not be released: ${e:0:200}; it is the follow-up \"$t\", filed"; return 1; }
+      fi
       id=#$id
     fi
     mkdir -p "${f%/*}" 2>/dev/null && printf '%s\t%s\n' "$k" "$id" 2>/dev/null >> "$f" \
       || { echo "$f could not be written, so a second answer would file it again: $id is the follow-up \"$t\", filed"; return 1; }
+    if [ -n "$held" ]; then
+      e="filed held: it names $why; release it with control release ${id#\#}"
+      out=$(CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" add "filedheld-$1-$k" "Card $1: the follow-up $id \"$t\" of the chosen option $o was $e" \
+        none "conveyor engine: card $1 answered" --reask "a held follow-up of its own, $id" 2>&1 >/dev/null) \
+        || { e=${out##*$'\n'}; echo "ledger refused the Needs-you item of the held follow-up $id \"$t\": ${e//[[:cntrl:]]/ }; release it with control release ${id#\#} when it may start"; return 1; }
+      echo "conveyor: card $1: the chosen option $o: follow-up $id $e: $t" >&2
+      continue
+    fi
     echo "conveyor: card $1: the chosen option $o: follow-up $id filed and released: $t" >&2
   done
 }

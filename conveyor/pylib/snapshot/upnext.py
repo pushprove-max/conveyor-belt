@@ -72,6 +72,11 @@ def heldnew(x, owners, ctl):
     return r == "outside" or (r == "collaborator" and ctl.get("startCollaborator") != "queue")
 
 
+def filedheld(x, fu):
+    """filedheld (OPENEDBY, lib/paths.sh): a follow-up filed held, its body with the line HELDLINE writes."""
+    return fu in [y.get("name") for y in x.get("labels") or []] and re.search(r"(?m)^Filed held: it names ", x.get("body") or "") is not None
+
+
 def rank(ls, prio):
     return next((i for i, p in enumerate(prio) if p in ls), len(prio))
 
@@ -245,7 +250,7 @@ def upnext(issues, cards, retried, o):
         out.append(entry(x, k, o))
     for x in out:
         x["forced"] = x["waits"] != [] and ctl.get("depGuard") is False and x.get("number") in (ctl.get("forced") or [])
-        x["hold"] = x.get("number") in (ctl.get("held") or []) or (heldnew(x, o["ow"], ctl) and x.get("number") not in (ctl.get("startSeen") or []))
+        x["hold"] = x.get("number") in (ctl.get("held") or []) or ((heldnew(x, o["ow"], ctl) or filedheld(x, o["fu"])) and x.get("number") not in (ctl.get("startSeen") or []))
         x["rule"] = rule(x, k, o)
     nm = {str(d) for x in out for d in x["waits"] if isnum(d) and d != x.get("number")}
     if o["all"] == "":

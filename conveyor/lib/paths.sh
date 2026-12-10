@@ -541,7 +541,9 @@ FIELDS=number,title,body,labels,milestone,createdAt,authorAssociation,stateReaso
 # its say on the issue: any but a collaborator's (startCollaborator has its say there), and one whose author is not
 # known. fromline is the login a follow-up or split part names as its parent's author (the line FROMLINE writes), else
 # null; fromof($owners) is the login a follow-up of the issue names: its author's, when the issue is not the owner's,
-# else the issue's own fromline (a follow-up of a follow-up keeps it).
+# else the issue's own fromline (a follow-up of a follow-up keeps it). filedheld($fu) is true for an issue with the
+# label <fu> (FOLLOWUP) whose body has the line HELDLINE writes: a follow-up of a FILE option filed held (askfiled(),
+# lib/decision.sh), held until the owner releases it (startSeen), also before its control hold is saved.
 # shellcheck disable=SC2034 # read by lib/pick.sh, lib/control.sh, lib/followups.sh and lib/snapshot.sh, sourced beside this file
 OPENEDBY='def openedby($owners): .authorAssociation as $a | ((.author.login? | strings) // null) as $l
     | (if $a == "OWNER" or (($a | type) == "string" and $l != null and ($l | IN($owners[]))) then "you"
@@ -550,10 +552,15 @@ OPENEDBY='def openedby($owners): .authorAssociation as $a | ((.author.login? | s
   def heldnew($owners; $ctl): openedby($owners).role | . == "outside" or (. == "collaborator" and $ctl.startCollaborator != "queue");
   def ownstart($owners): (.authorAssociation | type) != "string" or openedby($owners).role != "collaborator";
   def fromline: (.body // "" | capture("(?m)^From: (?<l>[A-Za-z0-9][A-Za-z0-9-]*(\\[bot\\])?), who opened the issue this follows up\\.$").l) // null;
-  def fromof($owners): openedby($owners) as $b | if $b.role != "you" then $b.login else fromline end;'
+  def fromof($owners): openedby($owners) as $b | if $b.role != "you" then $b.login else fromline end;
+  def filedheld($fu): ([.labels[]?.name] | index($fu)) != null and (.body // "" | test("(?m)^Filed held: it names "));'
 # The line a follow-up or a split part of an issue not the owner's holds (%s: the login fromof() gives for its
 # parent), so the snapshot names whose text it grew from (fromline) once the parent is closed too.
 FROMLINE='From: %s, who opened the issue this follows up.'
+# The line the body of a follow-up issue filed held holds (%s: what it names, askholdwhy(), lib/decision.sh), which
+# filedheld reads: GitHub has the issue before `control hold` saves its hold, and a pick between the two took it.
+# shellcheck disable=SC2034 # read by askfiled() in lib/decision.sh, sourced beside this file
+HELDLINE='Filed held: it names %s. It starts once the owner releases it.'
 # jq: the one line a finding or a reason is kept as on the self-heals list, which healsunput() (lib/review.sh) matches,
 # and as the snapshot's reviewerrates() (one() of pylib/snapshot/declined.py) matches a review's finding to its declined
 # line. Here, as every command loads this file first.
