@@ -335,6 +335,8 @@ seconds again:
   example, a machine that was asleep) starts the count again at one.
 - No loop runs: the wake is `no loop is running`. When the daily limit also pauses picks (the state is `paused by
   daily limit` or `paused by all-projects daily limit`), the wake says that a loop that you start now picks no card.
+  It says this only before midnight on the build host, in that host's time zone: after it, a pause of the day before
+  does not count.
   A loop that runs while the daily limit pauses it gives no such wake.
 - A release or full-test run that ends: the wake names the result and the failed cases.
 - Each fix card of a failed release suite has landed

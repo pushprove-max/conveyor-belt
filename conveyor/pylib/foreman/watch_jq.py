@@ -49,7 +49,8 @@ ONE = r'''def squeeze: tostring | gsub("\\s+"; " "); def onecap: 240; def one: s
 # kept and owed. OWED comes between ONE and this (problems()).
 PROBLEMS_BODY = r'''
   def cont: ([.pids | arrays | .[] | numbers] | if . == [] then null else . end) as $p | "`kill -CONT \($p // [.pid] | map(tostring) | join(" "))`";
-  # $idle: the idle test of the snapshot (idle.py), which reidle() makes again before the wake at the end of the poll.
+  # $idle: the idle test of the snapshot (idle.py), which reidle() makes again, a record at a time, and a record still
+  # idle wakes at once in a wake of its own (putnow()).
   pushed($hist[0]) as $pushed
   | . as $snap
   # The push the Board lists under blocked (snapshot.sh: a push that failed twice), which health holds only as pushFailingSince.
@@ -122,10 +123,10 @@ PROBLEMS_BODY = r'''
     # run that ends red is read for its own fixes as any red run is; one whose wait the owner stopped (waitStopped) not.
     ($snap.suites | arrays | .[] | objects | select(.kind == "release") | (.version | tostring) as $v
       # A fix is an issue's ({issue: <number>}) or a Tests page fix card's with no issue ({issue: null, card}): key is
-      # its number or card, name "#<number>" or the card. Any other shape is left out.
+      # its number or card, name its ref. Any other shape is left out.
       | [.fixes | arrays | .[] | objects
-          | if (.issue | type) == "number" then . + {key: .issue, name: "#\(.issue)"}
-            elif .issue == null and (.card | type) == "string" and .card != "" then . + {key: .card, name: .card} else empty end] as $fx
+          | if (.issue | type) == "number" then . + {key: .issue, name: ref}
+            elif .issue == null and (.card | type) == "string" and .card != "" then . + {key: .card, name: ref} else empty end] as $fx
       | ($fx | map(.name) | join(", ")) as $all
       # The run to start by hand is the kind of the failed one: a full release-run (full true) releases too, else prep.
       | (if .full == true then "release-run \($v)" else "release-run prep \($v)" end) as $run
@@ -145,9 +146,11 @@ PROBLEMS_BODY = r'''
           | ((($snap.control | objects | .landAs) // $snap.packLandAs) == "pr"
               and (($snap.control | objects | .prMerge) // $snap.packPrMerge) == "button") as $bymerge
           | ([$snap.health.landingPr | objects | select(.merged == null and .closed == null) | .number | numbers][0]) as $pr
-          # landingMerged: the last landing pull request merged (landingPr drops it), named only if each fix is in its issues
-          # (health's landingMerged.issues: the issues its pushes, or an earlier one's, close, and those of the cards it carried).
-          | ([$snap.health.landingMerged | objects | select(.issues | arrays | . as $in | all($fx[]; .issue | IN($in[]))) | .number | numbers][0]) as $merged
+          # landingMerged: the last landing pull request merged (landingPr drops it), named only if each fix is in it: an
+          # issue's in its issues, a fix card's with no issue by one of its card IDs (ids) in its cards (health's
+          # landingMerged.issues and .cards: those of its pushes, or an earlier one's, and of the cards it carried).
+          | ([$snap.health.landingMerged | objects | select((.issues | arrays) as $in | [.cards | arrays | .[]] as $cs
+              | all($fx[]; if .issue == null then any(.ids // [.card] | arrays | .[]; IN($cs[])) else .issue | IN($in[]) end)) | .number | numbers][0]) as $merged
           | (if .restarted != null then select($now - (.restarted | fromdate? // $now) >= 2 * $poll)
               | ["restart", "release-prep was started again at \(.restarted), but no run began: run `conveyor.sh \($run)`"]
             elif ($snap.belt | arrays | length) > 0 then empty
@@ -161,8 +164,10 @@ PROBLEMS_BODY = r'''
             # its first look the push may end before the next, which then starts the run: only the second wakes. held
             # null: no such hold at its last look, or none yet (`relfixes record`): the loop's next look decides, so
             # nothing wakes while a loop runs. A record with no held (an older engine's), one with no count of looks,
-            # or held null with no loop running, wakes as before.
-            elif has("held") and .held == null and $snap.health.loop == true then empty
+            # wakes as before. held null with no loop running wakes to start one: no look comes (`run` only records the
+            # fixes, `serve` looks), and main may hold each fix commit already.
+            elif has("held") and .held == null then if $snap.health.loop == true then empty
+              else ["wait", "no loop is running to look at the fix cards' commits and start it again: start the loop"] end
             elif (.held | type) != "object" or (.held.looks | type) != "number" then ["wait", "the commit the suite runs on does not hold each fix card's commit yet (a landing pull request not merged, or the remote not read)"]
             elif .held.looks < 2 then empty
             else .held | ["wait", "the commit the suite runs on (\((.head | strings | .[0:12]) // "not read")) does not hold \([.missing | arrays | .[] | strings | .[0:12]] | join(", "))",
@@ -173,8 +178,12 @@ PROBLEMS_BODY = r'''
              "fix card \(.name) of release \($v)'s failed suite was closed with no landed card: release-prep \($v) does not start again by itself; run `conveyor.sh \($run)` when its failure is fixed"]
         end),
     # The daily limit (health.state, statenow()) pauses picks whether a loop runs or not: a loop started now picks no card.
+    # Only before health's dayEnds (the build host's next local midnight, healthrun.py, as the limit's day ends there,
+    # not at the Foreman's midnight) says so: a kept snapshot of the day before still holds yesterday's pause. A record
+    # with no dayEnds (an older engine's) does not say so.
     (select(.loop | not) | ["noloop", "no loop", "", "no loop is running"
       + (if (.state | type) == "string" and (.state | startswith("paused by daily limit") or startswith("paused by all-projects daily limit"))
+            and $now < ((.dayEnds | strings | fromdate?) // 0)
          then ", and the daily limit pauses picks: a loop started now picks no card" else "" end)]),
     (select(.pushFailingSince != null) | .pushError as $e
       | if ($e | type) == "object" and $e.kind == "check" then ($e.fix | objects // null) as $f | ($f != null and $f.needsYou != true and .loop == true) as $calm | ($calm and ($f.card | type) == "string" and ($f.state | type) == "string" and $f.state != "" and ($f.state | IN("queued", "landed", "blocked", "closed", "gone") | not)) as $fly | select(($calm | not) or $fly) # $calm: the owner need not act, as health says, and only while a loop runs (the loop of a kept snapshot can be newer than its needsYou: snapprint()); $fly: then the fix card in flight, named with its step, once a card (its key leaves the step out), asking for nothing (issue 2061)

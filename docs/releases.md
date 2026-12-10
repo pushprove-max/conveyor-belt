@@ -406,7 +406,9 @@ conveyor: release-prep <version> does not start again yet: the commit the suite 
 The Foreman gets a wake for this only when the second look in a row still stops the run, or when `held` is `null` and no
 loop is running. The wake says that
 release-prep `did not start again after <looks> looks`, and it names the commit that step 4 would test and each fix
-commit that is missing.
+commit that is missing. When `held` is `null` and no loop is running, the wake says that no loop is running to look
+at the fix commits, and asks you to start the loop: `conveyor.sh serve` makes these looks, and `conveyor.sh run` does
+not.
 
 ### Which cards start while a release waits
 

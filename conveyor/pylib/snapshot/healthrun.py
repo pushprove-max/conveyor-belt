@@ -3,8 +3,10 @@
 health part is, made of the card lines (health.py, stuck.py), what the loop and the machine say (healthin.py), the
 open issues' dependency cycles and the issues waiting for the owner's yes before their build (DEPS's cycles and SEE's
 before, lib/prompts.sh), then the plan of Record test times (timesadd(), timesplan.py)."""
+import datetime
 import os
 import re
+import time
 
 from . import health, healthin, hostcli, procs, stuck
 from .facts import PackError, readjson, readtext, times_p95, writeatomic
@@ -270,6 +272,14 @@ def quarantined(f):
     return [{"line": v.get("line"), "field": v.get("field"), "time": v.get("time")} for v in vs if isinstance(v, dict)]
 
 
+def dayends(now):
+    """health's dayEnds: this host's next local midnight after now, as an ISO time. The daily limits count the spend of
+    the local day (dayfile(), healthin.py), so their pause in health.state holds only until then; a reader on another
+    host (the Foreman over SSH) compares its own clock with this, not its own local date."""
+    d = datetime.date.fromtimestamp(now) + datetime.timedelta(days=1)
+    return todate(int(time.mktime((d.year, d.month, d.day, 0, 0, 0, 0, 0, -1))))
+
+
 def unknown(k):
     u = getattr(k, "unknown", None)
     if not u or not u.get("count"):
@@ -343,7 +353,7 @@ def body(f, k, c, r, old, v):
         tr = None
     mh = jsonfile(os.path.join(f.st, "machinehold.json"), lambda y: {q: y.get(q) for q in ("since", "card", "sha", "controls", "cases")})
     red = k.redpush or []
-    out = {"time": todate(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
+    out = {"time": todate(now), "dayEnds": dayends(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
            "commit": m.commit, "state": m.state, "reason": m.why or None, "runState": m.runst, "nowMax": f.nowmax,
            "guard": {"at": g, "reading": (rd or {}).get("pct"), "readAt": (rd or {}).get("time"), "missing": g is not None and rd is None,
                      "said": m.gsaid or None},

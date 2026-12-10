@@ -188,6 +188,15 @@ class Assemble(unittest.TestCase):
         h = json.loads(out)["health"]
         self.assertEqual([h["state"], h["runState"], h["nowMax"]], ["stopped", "running", 3], out[:600])
 
+    def test_health_dayends_is_the_build_hosts_midnight(self):
+        """Bug caught: the Foreman, polling a build host over SSH, judged a daily-limit pause by its own local date, so
+        a host in another zone whose limit had reset still read as paused. health.dayEnds is the build host's next
+        local midnight: at NOW (12:00Z) in XST+5 (07:00 local), 05:00Z the next day, not UTC's 00:00Z. The zone is
+        the build's tz fact (lib/snapshot.sh passes its TZ), as the fixture's tz=UTC is."""
+        rc, out, err = self.run_([x for x in self.args if not x.startswith("tz=")] + ["tz=XST+5"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["health"]["dayEnds"], "2026-11-11T05:00:00Z", out[:600])
+
     def test_control_read_before_records(self):
         """Bug caught: the control record is read live after the card records are copied, so a hold a split puts
         between the two reads (splitcheck(), lib/slices.sh: the split line first, then the hold) shows its issue

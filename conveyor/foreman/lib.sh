@@ -314,14 +314,14 @@ askfiling() { # <repo> <command>
   [ -z "$out" ] || printf '%s\n' "$out"
   [ "$rc" != 0 ] || return 0
   case $rc in 124 | 137) how="was stopped at its $lim-second limit" ;; 255) how='lost its connection to the host' ;; *) how="ended $rc" ;; esac
+  # The issues a split or a plan filed, "#<n> " each.
+  [ -z "${ASKPARTS:-}" ] || u=$(grep -xE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | sed 's|.*/|#|' | tr '\n' ' ')
   if [ -n "${ASKPARTS:-}" ] && [ -n "${ASKPLAN:-}" ]; then # `planissues`: the issues filed before it stopped stay
-    u=$(grep -xE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | sed 's|.*/|#|' | tr '\n' ' ')
     [ -z "$u" ] || echo "foreman: the plan's filing $how after it filed ${u% }: do not file those again. Check each is held, and tell the owner which issues of the plan are not filed: a second planissues run checks the plan against its own bodies only" >&2
     [ -n "$u" ] || case $rc in 124 | 137 | 255) echo "foreman: the plan's filing $how before it printed an issue link: look for its issues in $1 before you file them again" >&2 ;; esac
     return "$rc"
   fi
   if [ -n "${ASKPARTS:-}" ]; then # `parts --new`: the parts filed before it stopped stay; only the rest are owed
-    u=$(grep -xE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | sed 's|.*/|#|' | tr '\n' ' ')
     [ -z "$u" ] || echo "foreman: the split $how after it filed ${u% }: do not file those again. Check each is attached to the parent and held, file only the parts after them (each with a Depends on: line on the one before it), and attach each one you file before you hold it, with foreman.sh ask $1 parts <parent> <issue>..." >&2
     [ -n "$u" ] || case $rc in 124 | 137 | 255) echo "foreman: the split $how before it printed an issue link: look for its parts in $1 before you file them again" >&2 ;; esac
     return "$rc"

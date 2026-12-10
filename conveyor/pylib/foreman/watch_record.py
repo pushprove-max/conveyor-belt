@@ -199,12 +199,17 @@ def keepkeys(rec, hist=True):
     belt is still empty, the idle keys (a card on the belt ends the idle period: a kept key would hold the next idle
     wake), or the next two polls of the rebuilt snapshot woke again for the same idle state; while the history was
     asked for and did not read (hist False: Record.history()), the owed-check keys, or the next good history read woke
-    again for the same check."""
+    again for the same check; while a follow-up is still in the queue (queue.cards), its file-change keys: a released
+    card has no fileChanged (parts.fufiles() reads held cards only), so a hold again on the same commit woke again."""
     v = _last(rec)
     keep = [] if hist else ["owed:"]
     if v is None:
         return "|".join(keep)
     h = v.get("health")
+    q = v.get("queue")
+    cs = q.get("cards") if isinstance(q, dict) else None
+    keep += [f"fuchanged:{re.escape(x['card'])}:" for x in cs if isinstance(x, dict) and isinstance(x.get("card"), str)
+             and x["card"] != ""] if isinstance(cs, list) else []
     return "|".join(keep + ([] if not isinstance(h, dict) or h.get("before") is not None else ["before:"])
                     + (["benefit:"] if v.get("open") is None else [])
                     + (["idle"] if v.get("controlNewer") is True and v.get("belt") == [] else []))

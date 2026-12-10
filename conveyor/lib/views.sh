@@ -352,10 +352,10 @@ cards() {
 # started again refuses to pick for it too, so it is given whether a loop runs or not), else null, for the Foreman's watcher; landingPr ({number, url, merge, cards, carried}): the open pull request of Land as pr as
 # GitHub last showed it ($LANDPR, prstate() and prsync(), lib/push.sh), with how many cards its pushed lines name or it carried from one closed unmerged (carried: the ids of those it carried), and its last merge (a merge
 # GitHub refused gives the reason), for the Board's Merge and the Foreman; null with none open; landingMerged ({number,
-# merged, issues}): the last landing pull request merged, by Conveyor or on GitHub ($LANDPR's merged, until a new one is opened), with
+# merged, issues, cards}): the last landing pull request merged, by Conveyor or on GitHub ($LANDPR's merged, until a new one is opened), with
 # the issues whose pushed lines name it or an earlier one (each went to LANDING before it, so is merged with it) or
-# whose cards it carried (a newer one closed unmerged, then it reopened: $LANDPR's carried), for
-# the Foreman's watcher, else null. Every object of it that names a main-red fix card
+# whose cards it carried (a newer one closed unmerged, then it reopened: $LANDPR's carried), and those lines' card ids
+# (cards: a Tests page fix card has no issue), for the Foreman's watcher, else null. Every object of it that names a main-red fix card
 # (card) also has name, "Main is red (<commit>)", as rows.jq names it, and so does a Tests page card ("Tests page:
 # <file>") and a land-branch card of a branch that names no issue ("Branch: <branch>"): the card has no issue (issue 0) to be shown by.
 # A bad line is set aside first (check()); records that still do not check give no record: the reason and exit 1.
@@ -843,8 +843,8 @@ health() {
        unchecked: ([$bycard[] | select(any(.step == "landed")) | map(select(.step == "lint")) | last | select(.skipped == true)] | length), report: $report, routes: $routes, quarantined: $qt, unknownRecords: $unk, serviceOld: $serviceold, machineHold: ($mh[0] // null), blockPause: (if $bpause == "" then null else $bpause end),
        landingPr: ([.[] | select(.step == "pushed" and (.pr | type) == "number") | {pr, card}] as $pp
          | $lp[0] // null | if . == null then null else . + {cards: ([($pp[] | select(.pr == $lp[0].number) | .card), $lp[0].carried[]] | unique | length)} end),
-       landingMerged: ([.[] | select(.step == "pushed" and (.pr | type) == "number" and (.pr <= $lm[0].number or (.card | IN($lm[0].carried[]?)))) | .issue | numbers] as $mi
-         | $lm[0] // null | if . == null then null else del(.carried) + {issues: ($mi | unique)} end)}
+       landingMerged: ([.[] | select(.step == "pushed" and (.pr | type) == "number" and (.pr <= $lm[0].number or (.card | IN($lm[0].carried[]?))))] as $mp
+         | $lm[0] // null | if . == null then null else del(.carried) + {issues: ([$mp[] | .issue | numbers] | unique), cards: ([$mp[] | .card | strings] | unique)} end)}
     | [.stuck[].card] as $sk | .longWait = [longwaits(true)[] | select(.card | IN($sk[]) | not) | . + ($own[.card] // null | if . then {alive: {pid: .}} else {} end)]
     | walk(if type == "object" and (.card | type) == "string" and $names[.card] then .name = $names[.card] else . end)' "$hd/rec" > "$hd/out" && aliveshut "$hd/out"
   rc=$?; rm -rf "$hd"; return $rc

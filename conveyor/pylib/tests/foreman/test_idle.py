@@ -228,11 +228,19 @@ class Idle(unittest.TestCase):
         old = watch_record.PROBLEMS
         watch_record.PROBLEMS = watch_jq.problems()
         paused = "no loop is running, and the daily limit pauses picks: a loop started now picks no card"
+        # dayEnds: the build host's next local midnight (healthrun.py), here after NOW (10:00Z), as UTC times, so the
+        # cases read the same in any zone the runner has.
+        ends = "2026-12-04T00:00:00Z"
         try:
-            for health, want in [({"loop": True, "state": "paused by daily limit"}, []),
-                                 ({"loop": False, "state": "paused by daily limit"}, [paused]),
-                                 ({"loop": False, "state": "paused by all-projects daily limit"}, [paused]),
-                                 ({"loop": False, "state": "running"}, ["no loop is running"])]:
+            for health, want in [({"loop": True, "state": "paused by daily limit", "dayEnds": ends}, []),
+                                 ({"loop": False, "state": "paused by daily limit", "dayEnds": ends}, [paused]),
+                                 ({"loop": False, "state": "paused by all-projects daily limit", "dayEnds": ends}, [paused]),
+                                 ({"loop": False, "state": "running", "dayEnds": ends}, ["no loop is running"]),
+                                 # Bug it catches: a kept snapshot of the day before still said the daily limit pauses
+                                 # picks after midnight, when today's spend starts again at none. The build host's
+                                 # midnight (dayEnds, 05:00Z for a host in UTC-5) has passed, though the record's time
+                                 # (health.time, 09:00Z) and NOW are on one date at the Foreman's own midnight.
+                                 ({"loop": False, "state": "paused by daily limit", "dayEnds": "2026-12-03T05:00:00Z"}, ["no loop is running"])]:
                 rc, got = watch_record.problems(snap(health), *ARGS)
                 with self.subTest(health=health):
                     self.assertEqual(rc, 0, f"health {health}: watch_record.problems() exit")
@@ -245,11 +253,13 @@ class Idle(unittest.TestCase):
         # engine's first look that held for a fix commit, which its next look ends by itself once the push is done; the
         # wake at the second look did not name the commits. held null (`relfixes record`, the release limit's read,
         # wrote all fixes landed before the loop's first look) woke with today's text while a loop ran, though the
-        # remote held the commit; with no loop running nothing looks again, so it wakes as before.
+        # remote held the commit; with no loop running nothing looks again, so it wakes. Bug it catches too: that wake
+        # said a fix commit was missing, though `run` may have landed it on main and ended: it says no loop looks.
         old = watch_record.PROBLEMS
         watch_record.PROBLEMS = watch_jq.problems()
         hd, fix = "1234567890abcdef1234", "fedcba0987654321fedc"
         today = "the commit the suite runs on does not hold each fix card's commit yet (a landing pull request not merged, or the remote not read)"
+        nolook = "no loop is running to look at the fix cards' commits and start it again: start the loop"
         start = "every fix card of release 1.0.0's failed suite has landed (#9), but release-prep 1.0.0 did not start again"
         none = object()  # no held field at all: an older engine's record
         try:
@@ -258,7 +268,7 @@ class Idle(unittest.TestCase):
                                       [f"{start} after 2 looks: the commit the suite runs on ({hd[:12]}) does not hold {fix[:12]}"]),
                                      (none, True, [f"{start}: {today}"]),
                                      (None, True, []),
-                                     (None, False, [f"{start}: {today}"])]:
+                                     (None, False, [f"{start}: {nolook}"])]:
                 rel = REL if held is none else dict(REL, held=held)
                 rc, got = watch_record.problems(snap({"loop": loop}, suites=[rel]), *ARGS)
                 with self.subTest(held=held, loop=loop):
@@ -286,6 +296,23 @@ class Idle(unittest.TestCase):
                     self.assertEqual(rc, 0, f"fixes {fixes}: watch_record.problems() exit")
                     self.assertEqual([r[0] for r in rows], want, f"fixes {fixes}: rows {got}")
                     self.assertTrue(all("c20261208T1-belt-1" in r[3] for r in rows), f"fixes {fixes}: a row names not the card: {rows}")
+        finally:
+            watch_record.PROBLEMS = old
+
+    def test_relfix_merged_names_a_fix_card_with_no_issue(self):
+        # Bug it catches: landingMerged held only issue numbers, so a merged landing pull request that carried a Tests
+        # page fix card (issue null) never matched it, and the wake said the suite's commit lacked the fix (wait), not
+        # that the pull request was merged. A pull request that did not carry the card still gives the wait.
+        old = watch_record.PROBLEMS
+        watch_record.PROBLEMS = watch_jq.problems()
+        fixes = [{"issue": 9, "state": "landed"}, {"issue": None, "card": "c20261208T1-belt-1", "ids": ["c20261208T1-belt-0", "c20261208T1-belt-1"], "state": "landed"}]
+        try:
+            for cards, want in [(["c20261208T1-belt-1"], "merged"), (["c20261208T1-belt-2"], "wait")]:
+                lm = {"number": 5, "issues": [9], "cards": cards}
+                rc, got = watch_record.problems(snap({"landingMerged": lm}, suites=[dict(REL, fixes=fixes)]), *ARGS)
+                with self.subTest(cards=cards):
+                    self.assertEqual(rc, 0, f"landingMerged {lm}: watch_record.problems() exit")
+                    self.assertEqual([x.split("\t")[0] for x in got if x.startswith("relfix")], [f"relfix:1.0.0:{T}:{want}"], f"landingMerged {lm}: rows {got}")
         finally:
             watch_record.PROBLEMS = old
 

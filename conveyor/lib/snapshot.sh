@@ -297,7 +297,8 @@
 # health: the health record, which names builderCap, models and efforts as in force (the control record's, else the seed's),
 #   and timesPlan, what Record test times would do while its untimed is above 0 (timesplan(), lib/setup.sh: {kind: report |
 #   wrap | card | any, ...}), else null. Its runState is the state the control record would give with mode run (null
-#   when the record does not read: Machine, pylib/snapshot/healthrun.py), its nowMax NOWMAX (lib/control.sh).
+#   when the record does not read: Machine, pylib/snapshot/healthrun.py), its nowMax NOWMAX (lib/control.sh), its dayEnds
+#   this host's next local midnight, when the daily limits' day ends (dayends(), healthrun.py).
 # testSlots: the machine's test-slot pool (lib/slots.sh), {used: the slots a test run holds now, of: the pool's size};
 #   null when the pool cannot be read.
 # testSkip: the rule Skip the Test step (rules.testskip of the control record, testskip(), lib/testrun.sh), true or

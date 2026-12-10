@@ -226,7 +226,7 @@ EXPECT = {
     "pusherror2": ('{"time":"2026-11-10T02:20:00Z","sha":"s1","reason":"r2","kind":"check","check":"lint","card":"cA","issue":1,'
         '"log":"/l","fix":{"card":null,"state":"queued","needsYou":true}}'),
     "landing": ('[{"number":41,"url":"u","merge":"m","carried":["cZ","cD"],"cards":2},{"number":40,"merged":"2026-11-10T10:30'
-        ':00Z","issues":[1,4,6]}]'),
+        ':00Z","issues":[1,4,6],"cards":["cA","cD","cX"]}]'),
     "names": '[{"card":"cE","x":[{"card":"cF0","name":"Card: tidy"}],"name":"Main is red (abcdef012345)"},{"card":"cA"}]',
     "stopped": ('{"engine":{"pid":100,"since":"2026-10-26T07:33:20Z","pids":[100,101]},"cards":{"cA":{"pid":100,"of":"engine"'
         ',"since":"2026-10-26T07:33:20Z","own":{"pid":200,"since":"2026-10-26T07:35:00Z","pids":[200,201]}},"cB":{"pi'
@@ -490,7 +490,7 @@ class Health(unittest.TestCase):
 
     def test_landing(self):
         """landingPr counts its cards once each, its pushes and those it carries; landingMerged closes the issues of the
-        pushes up to it and of the cards it carried."""
+        pushes up to it and of the cards it carried, and names those cards (a fix card with no issue has only its ID)."""
         self.assertEqual(enc([health.landingpr(REC, LP), health.landingmerged(REC, LM)]), EXPECT["landing"])
         self.assertEqual([health.landingpr(REC, None), health.landingmerged(REC, None)], [None, None])
 

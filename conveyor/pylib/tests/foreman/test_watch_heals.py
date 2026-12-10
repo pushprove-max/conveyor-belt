@@ -128,7 +128,7 @@ class KeptKeys(Watcher):
     def keys(self, snap, seen):
         with open(R.SEEN, "w", encoding="utf-8") as fh:
             fh.write(seen)
-        snap = dict(snap, recordsNewer=False, queue={"next": []}, open={"held": []},
+        snap = dict(snap, recordsNewer=False, queue=snap.get("queue", {"next": []}), open={"held": []},
                     health={"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "time": T})
 
         def ask(repo, main, what, *a, **k):
@@ -160,6 +160,15 @@ class KeptKeys(Watcher):
     # the history), so its key left conveyor-reported.txt and the next good history read woke the same check again.
     def test_history_timeout_keeps_the_owed_key(self):
         self.assertIn("owed:5:123", self.keys({"controlNewer": False, "belt": [{"issue": 9, "step": "build"}]}, "acme/owed:5:123\n"))
+
+    # Bug it catches: a held follow-up woken for a file change, then released (no fileChanged: only held cards get one)
+    # and held again on the same commit woke again, as the released card's poll dropped its key. A card that left the
+    # queue drops it, so a new hold of it later can wake.
+    def test_released_follow_up_keeps_its_file_change_key(self):
+        seen = "acme/fuchanged:f1:abcdef1\n"
+        q = {"next": [], "cards": [{"card": "f1", "held": False}]}
+        self.assertIn("fuchanged:f1:abcdef1", self.keys({"controlNewer": False, "belt": [], "queue": q}, seen))
+        self.assertNotIn("fuchanged:f1:abcdef1", self.keys({"controlNewer": False, "belt": [], "queue": {"next": [], "cards": []}}, seen))
 
 
 if __name__ == "__main__":
