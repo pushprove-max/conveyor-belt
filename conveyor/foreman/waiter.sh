@@ -100,7 +100,7 @@ SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/waiter.sh
 [ "$MODE" != --start ] || [ -z "$SID" ] || await_start "$SID"
 foreman "$SID" || exit 0
 # A mark an older engine's claim wrote has no file in marks.sh's MARKS, so shim.sh ends this session's --check hooks
-# after its first one on this engine (shim.sh, oldclaim): this run (its Stop hook's at the latest) writes it.
+# once a run on this engine exited 0 (shim.sh, checked): this run (its Stop hook's at the latest) writes it.
 [ -z "$SID" ] || [ "$(marked)" != "$SID" ] || { f=$(markfile "$SID") && [ ! -e "$f" ] && markindex "$SID"; } || :
 # KEY: the stop this Stop hook runs at (stop_key), kept by a waiter that moved to a new install. Other hooks read none.
 KEY=''

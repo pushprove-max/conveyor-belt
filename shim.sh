@@ -31,8 +31,8 @@ top=${CLAUDE_PROJECT_DIR:-$(git rev-parse --show-toplevel 2>/dev/null)}
 # else the one the session's file in the machine's index of marked sessions names (MARKS in conveyor/foreman/marks.sh;
 # the claim writes it before the mark): a session with no file is marked in no folder. The hook ends as waiter.sh
 # would end at once: the session has no file and is no launcher's (CONVEYOR_FOREMAN), once the engine the project runs
-# is found, has marks.sh and the session claimed on no older engine since its last hook (noindex, below: an
-# older engine writes no index, so its waiter.sh decides); the folder has no mark (session)
+# is found, has marks.sh and that engine's waiter.sh checked the session since its last claim on an older engine
+# (noindex, below: an older engine writes no index, so its waiter.sh decides); the folder has no mark (session)
 # while the session is no launcher's; its mark names no session or another; or a waiter holds waiter.lock and the
 # session's process waiter.pid names is alive. Anything else (an input that does not start with its session_id, a lock
 # flock cannot read) goes on to waiter.sh, with the input whole, which decides. Ending is safe outside a Conveyor
@@ -238,21 +238,21 @@ fi
 # writes that file at each claim, and its waiter.sh at each run for a session an older engine marked, so the hook
 # ends here; an older engine never writes it, so its waiter.sh decides. Bug: the shim ended every such hook, and a
 # Foreman of a project pinned to an older engine never had its dead waiter started again until the turn ended.
-# A claim (commands/foreman.md: foreman.sh claim <session id>) on an older engine leaves the session's file in
-# oldclaim, and the session's first hook on an engine with marks.sh takes it away and goes on, so that engine's
-# waiter.sh indexes the mark the older engine wrote. Bug: a Foreman claimed on an older engine and moved to a newer
-# one before its next waiter run had no index file, and its hooks ended here until the turn ended.
-# The older engine also claims in the hooks `foreman.sh start` (a /clear in the marked session) and `foreman.sh words`
-# (the role accepted in words): their session (the input's session_id) gets the file too, whether or not the hook
-# claimed, so a session that it did not claim costs one waiter.sh run on the newer engine, which ends at once. Bug: a
-# Foreman claimed by those hooks had no file, and its hooks ended here until the turn ended.
-# Each start, words or claim on an older engine writes the file again, and each start hook (on any engine) takes away
-# the files not written for 7 days: a session closed on an older engine, or never moved to a newer one, leaves no file
-# for good. A live Foreman's file taken away costs only the run at turn end (Stop runs waiter.sh with no --check).
-# Bug: every session opened on an older engine left a file that nothing took away.
-oldclaim=${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/foreman-oldclaim
-if [ -n "${CONVEYOR_HOOK:-}" ] && [ $# -ge 2 ] && [ "$1" = conveyor/foreman/foreman.sh ] && [ "$2" = start ] && [ -d "$oldclaim" ]; then
-  find "$oldclaim" -type f -mtime +7 -delete 2>/dev/null || :
+# The hook ends here only when the session has a file in checked: an engine with marks.sh ran its waiter.sh --check
+# for the session with no index file, and that run exited 0 (its waiter.sh indexes a mark an older engine wrote
+# before then, or the session is no Foreman). With no file, the shim runs waiter.sh and writes the file once it exits
+# 0 (tocheck, below). So a missing file costs one waiter.sh run, and never ends a hook that must go on. Bugs: the shim
+# ended the hook unless a file said the session was claimed on an older engine, so a Foreman claimed before the shim
+# kept such files, or whose file the sweep took away, had its hooks ended here until the turn ended.
+# A claim (commands/foreman.md: foreman.sh claim <session id>) on an older engine takes away the session's file, and
+# so do the older engine's hooks `foreman.sh start` (a /clear in the marked session) and `foreman.sh words` (the role
+# accepted in words), for their session (the input's session_id), whether or not the hook claimed.
+# Each start hook (on any engine) takes away the files of checked, and of foreman-oldclaim (the folder an older shim
+# kept), that find -mtime +7 matches: not written for 8 full days on Linux, or for over 7 days on macOS. Bug: every
+# session left a file that nothing took away.
+checked=${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/foreman-checked tocheck='' cleared=''
+if [ -n "${CONVEYOR_HOOK:-}" ] && [ $# -ge 2 ] && [ "$1" = conveyor/foreman/foreman.sh ] && [ "$2" = start ]; then
+  for f in "$checked" "${checked%/*}/foreman-oldclaim"; do [ ! -d "$f" ] || find "$f" -type f -mtime +7 -delete 2>/dev/null || :; done
 fi
 if [ ! -f "$dir/conveyor/foreman/marks.sh" ]; then
   claimer=''
@@ -260,10 +260,10 @@ if [ ! -f "$dir/conveyor/foreman/marks.sh" ]; then
   elif [ -n "${CONVEYOR_HOOK:-}" ] && [ $# -ge 2 ] && [ "$1" = conveyor/foreman/foreman.sh ] && { [ "$2" = start ] || [ "$2" = words ]; }; then
     headsid; exec < <(printf '%s' "$pre"; exec cat); claimer=$sid
   fi
-  [[ ! $claimer =~ ^[A-Za-z0-9_-]{1,128}$ ]] || { mkdir -p "$oldclaim" && : > "$oldclaim/$claimer"; } 2>/dev/null || :
+  [[ ! $claimer =~ ^[A-Za-z0-9_-]{1,128}$ ]] || { cleared=$claimer; rm -f "$checked/$claimer" 2>/dev/null; } || :
 elif [ -n "${noindex:-}" ]; then
-  [ -e "$oldclaim/$noindex" ] || exit 0
-  rm -f "$oldclaim/$noindex"
+  [ ! -e "$checked/$noindex" ] || exit 0
+  tocheck=$noindex
 fi
 # A following project's take of main, by its current engine (bgtake): its outcome is in the engine record (refused:
 # Needs you on the Board) and in the log.
@@ -276,4 +276,22 @@ real=$(realpath "$dir/$1") && root=$(realpath "$dir") && [[ $real == "$root"/* ]
   || { echo "conveyor: the path $1 leaves the plugin" >&2; exit 2; }
 # A main checkout the caller names is kept.
 [ -z "$main" ] || export CONVEYOR_MAIN=${CONVEYOR_MAIN:-$main}
+# tocheck: waiter.sh runs as a child, so the session's file in checked is written only after it exits 0. It is
+# written as a pending file (<id>.<pid>) made before waiter.sh starts, and renamed only if it is still there.
+# cleared: a claim on an older engine runs as a child, and takes away the session's pending files and then its file
+# once the claim wrote its mark. Bug: the prompt hooks `foreman.sh words` and `waiter.sh --check` run at once; when
+# the pin moved between them, the check could run waiter.sh before the older engine's mark was written and keep the
+# file after the claim took it away, so the session's next hooks ended here.
+if [ -n "$tocheck" ]; then
+  pend=$checked/$tocheck.$$
+  { mkdir -p "$checked" && : > "$pend"; } 2>/dev/null || pend=''
+  "$dir/$1" "${@:2}"; rc=$?
+  [ -z "$pend" ] || { [ "$rc" = 0 ] && mv "$pend" "$checked/$tocheck"; } 2>/dev/null || rm -f "$pend" 2>/dev/null || :
+  exit "$rc"
+fi
+if [ -n "$cleared" ]; then
+  "$dir/$1" "${@:2}"; rc=$?
+  rm -f "$checked/$cleared".* 2>/dev/null; rm -f "$checked/$cleared" 2>/dev/null || :
+  exit "$rc"
+fi
 exec "$dir/$1" "${@:2}"

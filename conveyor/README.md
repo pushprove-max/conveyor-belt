@@ -3634,8 +3634,11 @@ down. The shim ends this hook with no engine run in these cases:
 
 - No Foreman claim marked the session, and the session is not the launcher's (`CONVEYOR_FOREMAN=1`). The launcher's
   session is the Foreman before it has a mark, so its hook goes on. The shim first finds the commit, and ends the hook
-  only when that engine has `conveyor/foreman/marks.sh`. The hook goes on once after the session claimed the Foreman
-  on an engine without it.
+  only when that engine has `conveyor/foreman/marks.sh`, and only after that engine's `waiter.sh --check` ran once for
+  the session and exited 0. So the first prompt or tool hook of a session runs `waiter.sh --check`. The same is true
+  for the first hook after the session claimed the Foreman on an engine without `marks.sh`, and for the first hook
+  after a session start removed the session's file of that run. A session start removes such a file 8 full days
+  after it was written on Linux, and after more than 7 days on macOS.
 
 The shim ends the hook before it finds the commit, with no `jq`, in these cases:
 

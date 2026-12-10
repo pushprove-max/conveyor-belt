@@ -203,7 +203,8 @@ t_longps() {
 # engine older than marks.sh never writes that index, so in a project pinned to one, a Foreman claimed in an ordinary
 # session never reached its waiter.sh --check, and a dead waiter was not started again until the turn ended. The real
 # shim.sh runs as the hook runs it, on a pinned version folder whose stand-in waiter.sh notes each run: without
-# marks.sh (the older engine) it must run; with it (an engine that writes the index) the shim still ends the hook.
+# marks.sh (the older engine) it must run; with it (an engine that writes the index) it runs once, then the shim ends
+# the hook.
 t_oldindex() {
   CASE=oldindex T=$B/oldindex SP=
   local M=$T/main o=$T/data/conveyor/versions/$OLD
@@ -215,28 +216,43 @@ t_oldindex() {
       || fail "the fixture was not made"
     echo '{"session_id":"s1"}' | bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
     [ "$(cat "$T/runs" 2>/dev/null)" = --check ] || fail "the shim ended the --check hook of a session with no index file on an engine that writes no index"
+    # Bug (self-heals list): s1 was claimed on the older engine before the shim kept any file for such a claim, so the
+    # shim ended its first hook on an engine with marks.sh, and that engine's waiter.sh never indexed the mark.
     : > "$o/conveyor/foreman/marks.sh" && rm -f "$T/runs"
     echo '{"session_id":"s1"}' | bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
-    [ ! -e "$T/runs" ] || fail "the shim ran waiter.sh --check for a session with no index file on an engine that writes the index"
+    [ "$(cat "$T/runs" 2>/dev/null)" = --check ] || fail "the shim ended the first --check hook on an engine with marks.sh of a session with no index file and no checked file"
+    rm -f "$T/runs"
+    echo '{"session_id":"s1"}' | bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
+    [ ! -e "$T/runs" ] || fail "the shim ran waiter.sh --check again for a session that waiter.sh on an engine with marks.sh checked"
   ) || exit 1
 }
 
-# Bug: every session opened on an older engine left a file in the shim's foreman-oldclaim folder (its start and words
-# hooks write one, claimed or not) that nothing took away. The real shim.sh runs the start hook as the hook runs it, on
-# an engine with marks.sh (the pin moved on): a file not written for 8 days goes, one written 6 days ago stays.
+# Bug: every session left a file in the shim's foreman-checked folder (and, before it, foreman-oldclaim) that nothing
+# took away. The real shim.sh runs the start hook as the hook runs it, on an engine with marks.sh: a file not written
+# for 8 days goes, one written 6 days ago stays. Bug (self-heals list): the sweep took away the file the shim kept of
+# a Foreman (s-idle) claimed on an older engine and idle for 8 days, and once the pin moved to an engine with marks.sh
+# the shim ended its --check hooks; now the claim keeps no file, and a session with no file goes on to waiter.sh.
 t_oldclaimage() {
   CASE=oldclaimage T=$B/oldclaimage SP=
-  local M=$T/main o=$T/data/conveyor/versions/$OLD oc=$T/state/conveyor/foreman-oldclaim
+  local M=$T/main o=$T/data/conveyor/versions/$OLD oc=$T/state/conveyor/foreman-checked
   ( unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR
     export XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state HOME=$T/home CONVEYOR_TEST_SHM=$T/shm CLAUDE_PROJECT_DIR=$M CONVEYOR_HOOK=1
     mkdir -p "$HOME" "$T/shm" "$o/conveyor/foreman" "$M/.conveyor" "$oc" && git init -q "$M" \
       && jq -n --arg c "$OLD" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json" \
       && printf '#!/usr/bin/env bash\ncat > /dev/null\n' > "$o/conveyor/foreman/foreman.sh" && chmod +x "$o/conveyor/foreman/foreman.sh" \
-      && : > "$o/conveyor/foreman/marks.sh" && touch -d '8 days ago' "$oc/s-gone" && touch -d '6 days ago' "$oc/s-open" \
+      && printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$T/runs" > "$o/conveyor/foreman/waiter.sh" && chmod +x "$o/conveyor/foreman/waiter.sh" \
       || fail "the fixture was not made"
+    # s-idle claims on the pinned engine with no marks.sh; every file the shim keeps is then 8 days old.
+    bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh claim s-idle < /dev/null || fail "the claim through the shim failed"
+    find "$T/state/conveyor" -type f -exec touch -d '8 days ago' {} + && touch -d '8 days ago' "$oc/s-gone" \
+      && touch -d '6 days ago' "$oc/s-open" || fail "the fixture was not made"
     echo '{"session_id":"s1"}' | bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh start || fail "the start hook through the shim failed"
-    [ ! -e "$oc/s-gone" ] || fail "the start hook through the shim kept an oldclaim file not written for 8 days"
-    [ -e "$oc/s-open" ] || fail "the start hook through the shim took away an oldclaim file written 6 days ago"
+    : > "$o/conveyor/foreman/marks.sh"
+    echo '{"session_id":"s-idle"}' | bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
+    [ "$(cat "$T/runs" 2>/dev/null)" = --check ] \
+      || fail "the shim ended the --check hook of s-idle, claimed on an older engine before a start hook's sweep 8 days on"
+    [ ! -e "$oc/s-gone" ] || fail "the start hook through the shim kept a checked file not written for 8 days"
+    [ -e "$oc/s-open" ] || fail "the start hook through the shim took away a checked file written 6 days ago"
   ) || exit 1
 }
 
