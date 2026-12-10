@@ -99,9 +99,9 @@ EOF
     || fail "preset apply wrote a version saved while it checked another, or exited $rc: $out / $(jq -c .fix "$ST/control.json")"
   rm -f "$STUB/v2"
   # F2. Bug: the apply listed the devboxes before any check began, and again under the lock, so a slow list and the
-  # checks one after the other outlast the Board's deadline: here the list is met only while the max check runs. The
-  # preset changes Fix and Test fix both, as the issue's own did, and the list is met only when the high Test fix check
-  # writes barh too while it waits: a Test fix check run after the list or before it leaves devbox-met unset.
+  # checks one after the other outlast the Board's deadline. The preset changes Fix and Test fix both, as the issue's
+  # own did. The list writes devbox-met only after it reads bar, which the max Fix check writes, and then barh, which
+  # the high Test fix check writes, both while it waits: a check run after the list or before it leaves devbox-met unset.
   loop preset save "Oc box" --set "{\"suiteMachine\":{\"kind\":\"devbox\",\"size\":\"4x8\",\"box\":\"box1\"},\"fix\":{\"cli\":\"opencode\",\"model\":\"$m\",\"effort\":\"max\"},\"testFix\":{\"model\":\"opencode:$m\",\"effort\":\"high\"}}" > "$T/$CASE/save" 2>&1 \
     || fail "preset save of a named devbox and OpenCode fix and testFix seats failed: $(cat "$T/$CASE/save")"
   rm -f "$STUB/oc-checks" "$STUB/devbox-calls"; mkfifo "$STUB/barh"

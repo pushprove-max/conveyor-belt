@@ -488,15 +488,15 @@ t_pushrednochangeslot() {
   local sha land track p=$T/$CASE/slots hp gp
   pushnochangeset
   mkdir -p "$p" && : >> "$p/1" || fail "the test slot"
-  # The other test run: it holds the slot until the case's ev_signal slotfree (the shared event barrier, no poll).
-  ( exec 8>>"$p/1" && flock 8 && ev_wait slotfree ) & hp=$!
+  # The other test run: it holds the slot until ev_signal slotfree (no poll), past both waits below, so it reads that.
+  ( exec 8>>"$p/1" && flock 8 && ev_wait slotfree $((3 * ${WAIT_CEILING:-120})) ) & hp=$!
   # The path is put in here: wait_run() has a local p of its own, so "$p" in the condition would read that one.
   wait_until "! flock -n $(printf %q "$p/1") true" || { kill "$hp"; wait "$hp"; fail "the one test slot was not held"; }
   # shellcheck disable=SC2016 # expanded in eng's shell
   eng 'unset CONVEYOR_TEST_SLOT; export CONVEYOR_TEST_POOL=1:'"$p"'; nochange cfix 0 "$CONVEYOR_CARDS/cfix" brief' > "$T/$CASE/run.out" 2>&1 & gp=$!
   wait_until '[ "$(jq -r .action "$T/$CASE/cards/cfix.live" 2>/dev/null)" = "waiting for a test slot (1 of 1 in use)" ]' 'cat "$T/$CASE/cards/cfix.live"' \
-    || { ev_signal slotfree; wait "$hp" "$gp"; fail "nochange on cfix did not wait for the one test slot, held by another run, with its live record saying so: $(cat "$T/$CASE/cards/cfix.live" "$T/$CASE/run.out" 2>&1)"; }
-  [ ! -e "$STUB/hookin" ] || { ev_signal slotfree; wait "$hp" "$gp"; fail "main's hook ran while the one test slot was held by another run: $(cat "$STUB/hookin")"; }
+    || { wait_end "$hp"; wait "$hp" "$gp"; fail "nochange on cfix did not wait for the one test slot, held by another run, with its live record saying so: $(cat "$T/$CASE/cards/cfix.live" "$T/$CASE/run.out" 2>&1)"; }
+  [ ! -e "$STUB/hookin" ] || { wait_end "$hp"; wait "$hp" "$gp"; fail "main's hook ran while the one test slot was held by another run: $(cat "$STUB/hookin")"; }
   ev_signal slotfree; wait "$hp" "$gp"
   [ "$(st 'select(.card == "cfix" and .step == "closed") | .reason')" = "Not needed: the session made no change, and the push check typecheck-web passed on main at ${sha:0:12}." ] \
     && [ "$(grep -c '^live$' "$STUB/hookat" 2>&1)" = 2 ] && [ ! -e "$T/$CASE/cards/cfix.live" ] \

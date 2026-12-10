@@ -26,15 +26,13 @@ tnncc() { # [<value>]
     tn_has() { [ "$1" = node ]; }
     tn_connect() { echo none; }; tn_kb() { echo 0; }
     tn_shellncc() { echo started >> "$T/$CASE/ncc.log"; echo; }
-    # The barrier: tuning() starts the probe in a process substitution and the real tn_nodecache does not read its fd
-    # when the cache is set, so the marker could land after the checks. Reading the fd to its end here waits for the
-    # stub probe to exit, after it wrote its marker; then the real check runs.
-    eval "tn_nodecache0() $(declare -f tn_nodecache | tail -n +2)"
-    tn_nodecache() { [ -z "${2-}" ] || cat <&"$2" > /dev/null; tn_nodecache0 "$@"; }
     tn_telemetry() { :; }; tn_proxy() { :; }; tn_pyhooks() { :; }; tn_shellhooks() { :; }; tn_mcp() { :; }
     tn_logs() { :; }; tn_disk() { :; }; tn_git() { :; }; tn_ipv() { :; }; tn_budgets() { :; }
     tuning | jq -c '{items: [.items[] | select(.id == "node-compile-cache") | .metric], fine: [.fine[] | select(.id == "node-compile-cache") | .metric]}'
-  ) 2> "$T/$CASE/tn.err"
+  # The barrier: tuning() starts the probe in a process substitution and the real tn_nodecache does not read its fd
+  # when the cache is set, so the marker could land after the checks. The probe inherits fd 3, the caller's $( ) pipe,
+  # so that $( ) ends only once the probe has exited, after it wrote its marker; its output stays for tn_take to read.
+  ) 2> "$T/$CASE/tn.err" 3>&1
 }
 # Bug it catches: the scan read NODE_COMPILE_CACHE only from Claude Code's settings before it started the shell probe,
 # so a run with the value exported, and none in the settings, still waited up to 5 s on a new interactive shell. The

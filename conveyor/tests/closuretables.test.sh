@@ -177,7 +177,8 @@ t_closuremodules() {
     "a package run by name has no tracked __main__.py"
   git -C "$c" add conveyor/pylib/zzpkg/__main__.py || fail "cannot track the package's __main__.py again"
   # The same for the package the engine runs by -c "$PYMOD" (lib/testlist.sh), not by -m: a walk that refused only
-  # the -m form would ship a set whose every test selection fails.
+  # the -m form would ship a set where each call of it fails: the test list gets no Python readers, and a rerun runs
+  # the whole selection in place of the tests that had not passed and those of the files the fix changed.
   git -C "$c" rm -q --cached conveyor/pylib/testsel/__main__.py || fail "cannot untrack pylib/testsel/__main__.py"
   closurefails 'closure: conveyor/lib/testlist.sh: python3 -m pylib.testsel runs conveyor/pylib/testsel/__main__.py, but it is missing or untracked' \
     "the package lib/testlist.sh runs by -c \"\$PYMOD\" has no tracked __main__.py"
