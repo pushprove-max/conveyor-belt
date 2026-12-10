@@ -251,7 +251,8 @@ local base=$'## Cause\nThe plan panel has no buttons.\nBenefit: the owner review
 act=$'## Controls\n- "Review plan": starts a review round; the panel shows its status.\n- "Plan": no action\n'
 printf '%sMockup lines: M3-M9\n## Done when\n- The panel shows.\n' "$base" > "$M/none.md" \
   && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review Plan" and sees the round.\n- The panel shows "Review plan".\n' "$base" "$act" > "$M/nowork.md" \
-  && printf '%sMockup lines: M3-M9\n%s## Data\n- none: this part draws no data\n## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "$act" > "$M/good.md" \
+  && printf '%sMockup lines: M3-9\n%s## Data\n- none: this part draws no data\n## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "$act" > "$M/good.md" \
+  && sed 's/^Mockup lines: M3-9$/Mockup lines: M3-M9/' "$M/good.md" > "$M/nonemform.md" \
   && printf '%sMockup lines: M3-M9\n%s## Done when\n- The panel shows.\n  - A test clicks "Review plan" and sees the review round start.\n' "$base" "$act" > "$M/nested.md" \
   && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "${act/- \"Review/* \"Review}" > "$M/star.md" \
   && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "${act/- \"Plan/1. \"Plan}" > "$M/numbered.md" \
@@ -268,6 +269,8 @@ refuses nested.md "$nowork"
 refuses star.md "$none"
 refuses numbered.md "$none"
 passes "gh issue create -R example/alpha --title Panel --body-file good.md" "a mockup issue whose Done when operates each action ($(cat "$M/good.md"))"
+# Bug caught: the none bullet passed good.md with `Mockup lines: M3-M9`, a line planissues --mockup refuses.
+refuses nonemform.md 'Not run: the line "Mockup lines: M3-M9" is not a comma-separated list of `M<a>-<b>` or `M<a>`, each line 1 or later and the first line first: write it so. Then file it again.'
 passes "gh issue create -R example/alpha --title Panel --body-file fenced.md" "an issue with Mockup lines only in a fence ($(cat "$M/fenced.md"))"
 # No `Mockup lines:` line and no `## Controls` section: it draws no data, so it needs no `## Data` section either.
 passes "gh issue create -R example/alpha --title Panel --body-file plain.md" "an issue with no Mockup lines, no Controls and no Data section ($(cat "$M/plain.md"))"

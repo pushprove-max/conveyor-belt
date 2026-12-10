@@ -18,7 +18,7 @@ any other form is refused, not skipped (a `*`, `+` or numbered marker, or an ind
 A body with a `Mockup lines:` line also says, on each bullet but the none bullet, the mockup lines that show the data and
 what makes the live page read it again (_refresh): `- <data name> (M<a>-M<b>): written by <writer>; read again:
 <trigger>`, the range inside one range of the body's one `Mockup lines:` line (read as mockupranges() in
-commands/parts.sh reads it, _ranges), <trigger> one of `timer <n> s` (n from 1 to 60), `end of <event>`,
+commands/parts.sh reads it, _ranges, and read with the none bullet too), <trigger> one of `timer <n> s` (n from 1 to 60), `end of <event>`,
 `click "<label>"` (a label of the `## Controls` section) or `page load only`; and for each `timer` or `end of` bullet a
 top-level `## Done when` bullet holds the data name and the word "again" (_no_again). Each refusal of such a body gives
 the bullet forms in that shape (_form). It reads the sections by the filing checks' one reader, common.sections(), reads the checkout at the filing and keeps no data. Each text of the body
@@ -296,7 +296,9 @@ def issue_no_data(text, main, part=0, parts=0):
     if not items:
         return _form(NO_DATA, mock) + (", with <trigger> one of " + TRIGGERS if mock else "")
     if any(_NONE.fullmatch(b) for b in items):
-        return None if len(items) == 1 else NONE_ALONE
+        # Bug: a lone none bullet passed a body whose `Mockup lines: M3-M9` line planissues --mockup refuses, as only
+        # _refresh read the line. Every other bullet is refused, or reaches _refresh, which reads it.
+        return (_ranges(text)[1] if mock else None) if len(items) == 1 else NONE_ALONE
     for b in items:
         m = _BULLET.fullmatch(b)
         ref = m.group(2) if m else ""

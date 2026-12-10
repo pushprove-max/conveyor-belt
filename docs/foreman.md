@@ -552,7 +552,7 @@ An issue with a `Mockup lines:` line also says, on each bullet except the `none`
 data and what makes the live page read it again. The bullet has the form
 `- <data name> (M<a>-M<b>): written by <writer>; read again: <trigger>`, with one of the writers above. The range must
 be inside one range of the `Mockup lines:` line. The issue has one `Mockup lines:` line, with ranges in the form
-`M<a>-<b>` or `M<a>`, as `conveyor.sh plan file` reads it. The trigger is one of these:
+`M<a>-<b>` or `M<a>`, as `conveyor.sh plan file` reads it. This is also true with the `none` bullet. The trigger is one of these:
 
 - `timer <n> s`, with a whole number of seconds from 1 to 60.
 - `end of <event>`, with the event in the issue's words.
