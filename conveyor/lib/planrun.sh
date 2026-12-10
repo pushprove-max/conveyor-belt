@@ -32,11 +32,21 @@ PLANASK="You are the planner of this project. You and its owner make a plan of w
 PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
 plandie() { echo "conveyor: $1" >&2; return "${2:-2}"; } # <why> [exit]
 planok() { [[ ${1:-} =~ ^[0-9a-f]{12}$ ]] && [ -f "$PLANS/$1/plan.json" ]; } # <id>: a plan of this host
-# The plans folder made, open to its owner alone (an older one made with the umask too, at each plan command:
-# plancmd()): the talks are private, and only the planner may change a record or the ledger. Bug: with the umask 0002
-# another user of the host read the talks and one of the checkout's group could edit plan.json and spend.jsonl, and a
-# folder made before the fix stayed open until a plan started or changed.
-planhome() { mkdir -p "$PLANS" && chmod 700 "$PLANS"; }
+# The plans folder made, it and each folder under it open to its owner alone (an older one made with the umask too, at
+# each plan command: plancmd()): the talks are private, and only the planner may change a record or the ledger. Bug:
+# with the umask 0002 another user of the host read the talks and one of the checkout's group could edit plan.json and
+# spend.jsonl, and a folder made before the fix stayed open until a plan started or changed; with the plans folder
+# alone closed, a user who had opened a plan's folder before kept reading and editing it through that handle. Only
+# folders are closed: a file in a closed folder is reached through it alone, and a file is renamed into place while
+# this runs (prvput(), plansave()). A folder that goes while this runs (a filing's, commands/plan-file.sh) is no
+# fault. Bug: `chmod -R` that met a file renamed away failed the command, so a Board refresh failed during a save.
+planhome() {
+  local x
+  mkdir -p "$PLANS" || return 1
+  while IFS= read -r -d '' x; do
+    chmod go-rwx "$x" 2> /dev/null || [ ! -e "$x" ] || return 1
+  done < <(find "$PLANS" -type d -perm /077 -print0 2> /dev/null)
+}
 # <id> <command...>: the command run with the plans' index lock held, then the plan's own: always in that order.
 planlocked() {
   local id=$1; shift
@@ -71,8 +81,8 @@ planspent() {
 # Antigravity one an agy slug; the effort one that model takes (modeleffs(): an Antigravity model's are those the
 # host's report lists it with, else EFFORTS), as `control <seat>` checks a seat: agy's list asked afresh
 # (climodels()), as a report not yet read lists no Antigravity model and lets each effort through, and not written
-# to the report, which is the belt's. A Claude
-# plan needs an account free of the cards' guard (planacct()).
+# to the report, which is the belt's; a list that cannot be read refuses the plan (bug: each effort went through).
+# A Claude plan needs an account free of the cards' guard (planacct()).
 planseat() {
   local hc x es
   [[ -n $1 && " $CLINAMES " == *" $1 "* ]] || { plandie "a plan runs on ${CLINAMES// /, }, not ${1:-no CLI}; nothing started"; return; }
@@ -84,7 +94,10 @@ planseat() {
     antigravity) [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]] || { plandie "\"$2\" is no agy model; nothing started"; return; } ;;
   esac
   hc=$(hostclis) || return 1
-  [ "$1" != antigravity ] || ! x=$(climodels antigravity) || hc=$(jq -c --argjson l "$x" '.antigravity = $l' <<<"$hc") || return 1
+  if [ "$1" = antigravity ]; then
+    x=$(climodels antigravity) || { plandie "agy's list of models could not be read, so the efforts $2 takes are not known; nothing started"; return; }
+    hc=$(jq -c --argjson l "$x" '.antigravity = $l' <<<"$hc") || return 1
+  fi
   x=$(jq -rn --argjson h "$hc" --arg c "$1" --arg m "$2" "$MISSING"'{model: $m, agent: $c} | missing($h) // empty') || return 1
   [ -z "$x" ] || { plandie "$x; nothing started"; return; }
   es=$(jq -cn --arg a "$1" --arg m "$2" --argjson e "$EFFORTS" --argjson h "$hc" "$OKMODELS"'$m | modeleffs($a; $e; $h)') || return 1
@@ -105,20 +118,23 @@ planmsg() {
 planline() { printf '%s' "$3" | jq -Rsc --argjson n "$1" --arg r "$2" --arg now "$(clock)" '{run: $n, role: $r, text: ., time: $now}'; }
 # <id> <message, or "" to run the last one again>: the next run of the plan started, in the background. The caller
 # holds the plan's lock. Refused (exit 2) while a run lives, when the plan has spent its cap or a run's spend has no
-# price, when a Claude plan has no account free of the cards' guard (planacct()), when a new message follows a turn
-# with no answer, or when there is no such turn to run again. The run is given what is left of the cap (planwatch()).
+# price, when the host no longer offers the plan's seat (planseat(): a Claude plan with no account free of the cards'
+# guard, an Antigravity effort agy no longer lists its model with), when a new message follows a turn with no answer,
+# or when there is no such turn to run again. The run is given what is left of the cap (planwatch()).
 # [mockup]: the run is a mockup turn (`plan mockup`): the record's mockupRun names it, and its answer is saved as the
 # plan's mockup (planfinish()). A resume of a mockup turn that has no answer is a mockup turn too.
+# [<mockup or ""> seated]: the seat is not checked again, as plan start checked it before it saved the record
+# (planstart()). Bug: agy's list, asked a second time, could fail after the record was saved, and the plan stayed.
 plango() {
-  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli left x mk=${3:-}
-  r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps run n planusd cap cli cli || return 1
+  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli model effort left mk=${3:-}
+  r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps run n planusd cap cli cli model model effort effort || return 1
   [ -n "$2" ] || ! jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null || mk=mockup
   [ "$state" != running ] || ! p_alive "$pid" "$ps" || { plandie "plan $id has a live run, $n; nothing started"; return; }
   s=$(planspent "$id") || return 1
   [ "$s" != null ] || { plandie "the spend of a run of plan $id has no price, so its cap of \$$cap cannot be held; nothing started"; return; }
   left=$(jq -n --argjson s "$s" --argjson c "$cap" '$c - $s') || return 1
   jq -en --argjson l "$left" '$l > 0' > /dev/null || { plandie "plan $id has spent \$$s of its cap of \$$cap; nothing started"; return; }
-  [ "$cli" != claude ] || x=$(planacct) || { plandie "$x; nothing started"; return; }
+  [ "${4:-}" = seated ] || planseat "$cli" "$model" "$effort" || return
   last=$(tail -n 1 "$d/messages.jsonl" 2>/dev/null | jq -r '.role // empty' 2>/dev/null)
   if [ -n "$2" ]; then
     [ "$last" != user ] || { plandie "the last turn of plan $id has no answer: resume it (plan resume $id); nothing started"; return; }
@@ -151,18 +167,26 @@ planacct() {
   echo "each Claude account of this host spends the usage limit that holds the cards back: add an account to the host file's accounts ($HOST) for plans"
   return 1
 }
-# <id>: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (artifacts/decision/
-# <name>, by name, read when the run starts), so a decision saved after the last turn reaches it. The decision batch is
-# the filing's (commands/plan-file.sh), not one of the plan's: it is left out, as plandecisions() leaves it.
+# <folder of a plan, or of a review's packet>: the names of its decisions (artifacts/decision/<name>), by name, one a
+# line. The decision batch is the filing's (commands/plan-file.sh), not one of the plan's: it is left out. A decision
+# being saved is not yet one: its file has a name with a dot first until it is renamed (prvput(), lib/planreview.sh).
+plandecnames() {
+  local f
+  for f in "$1"/artifacts/decision/*; do
+    [ -f "$f" ] && [ "${f##*/}" != batch ] || continue
+    printf '%s\n' "${f##*/}"
+  done
+}
+# <id>: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (plandecnames(), read
+# when the run starts), so a decision saved after the last turn reaches it.
 planprompt() {
-  local f hd=''
+  local x hd=''
   printf '%s\n\n' "$PLANASK"
   jq -r '"## \(if .role == "user" then "The owner" else "You" end)\n\n\(.text)\n"' "$PLANS/$1/messages.jsonl"
-  for f in "$PLANS/$1"/artifacts/decision/*; do
-    [ -f "$f" ] && [ "${f##*/}" != batch ] || continue
+  while IFS= read -r x; do
     [ -n "$hd" ] || { hd=1; printf '## The decisions of the plan as they are now\n\n'; }
-    printf '### decision/%s\n\n%s\n\n' "${f##*/}" "$(<"$f")"
-  done
+    printf '### decision/%s\n\n%s\n\n' "$x" "$(<"$PLANS/$1/artifacts/decision/$x")"
+  done < <(plandecnames "$PLANS/$1")
 }
 # <cli> <model> <effort> <worktree>: the CLI run read-only in the worktree, its prompt on stdin and its events on
 # stdout, as a test action's session runs (tarun(), lib/testaction.sh), under PLANLIMIT. timeout is the process this
@@ -295,8 +319,9 @@ planrun() {
 # <id> [<run>] [<planRev>]: its live run ended with the whole tree it started (taend(), lib/testaction.sh), and the run
 # ended stopped (planfinish()); its talk, events and earlier runs' files are kept. No lock is held while the tree ends,
 # as the runner takes the plan's lock to write its own end. A plan with no live run is left as it is. What it prints is
-# the state the record holds at its end: a run whose CLI had ended before the stop reached it is recorded by its runner
-# as it ended (done, say), and the stop then says so. With a run, another live run is refused (exit 2); with a
+# the state the run's end event holds (planfinish()): a run whose CLI had ended before the stop reached it is recorded
+# by its runner as it ended (done, say), and the stop then says so. The event, not the record, as a resume can start the
+# next run once the lock is let go (bug: the stop printed that run's state as the end of the one it stopped). With a run, another live run is refused (exit 2); with a
 # planRev, a record at another one (a run started since the caller read it) is refused (exit 2): nothing is stopped,
 # and both are checked on the same read the stop acts on.
 planstop() {
@@ -308,7 +333,7 @@ planstop() {
   ! p_alive "$pid" "$ps" || taend "$pid"
   [ ! -e "$CARDS/plans/$id.$n" ] || tadrop "$CARDS/plans/$id.$n"
   planlocked "$id" planfinish "$id" "$n" stopped "stopped by plan stop" || return 1
-  state=$(jq -r .state "$PLANS/$id/plan.json") || return 1
+  state=$(jq -rn --argjson n "$n" '[inputs | select(.run == $n and .kind == "end") | .state] | last // "running"' "$PLANS/$id/events.jsonl") || return 1
   if [ "$state" = stopped ]; then echo "conveyor: plan $id: run $n stopped"
   else echo "conveyor: plan $id: run $n ended $state before the stop reached it; nothing stopped"; fi
 }
@@ -333,7 +358,7 @@ planstart() {
     && jq -cn --arg id "$id" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson u "$cap" --arg now "$(clock)" \
       '{id: $id, planRev: 0, cli: $c, model: $m, effort: $e, planusd: $u, state: "new", run: 0, pid: null, pstart: null, created: $now, updated: $now, reason: null}' > "$PLANS/$id/plan.json" ) \
     || { plandie "the plan's folder could not be made; nothing started" 1; return; }
-  planlocked "$id" plango "$id" "$m" || return
+  planlocked "$id" plango "$id" "$m" "" seated || return
   echo "$id"
 }
 # <id>: what the plan has saved after its record, as the Board's Plan stepper reads it (parts/ct-shell-rules.js
@@ -364,32 +389,30 @@ planmockups() {
   jq -cs 'sort_by(.t, .name) | map(del(.t))' <<<"$m"
 }
 # <id>: its decisions as the Board's Decisions stage reads them (parts/plan-decisions.js decisionsOf), a JSON object
-# {decisions, names}: decisions the text of each artifacts/decision/<name> by name, read as JSON, or null when it is
-# not JSON; names each one's <name>, in the same order (a review quotes a decision as decision/<name>). The decision
-# batch is the filing's (commands/plan-file.sh), not one to pick an option of: it is left out.
+# {decisions, names}: decisions the text of each decision (plandecnames()) by name, read as JSON, or null when it is
+# not JSON; names each one's <name>, in the same order (a review quotes a decision as decision/<name>).
 plandecisions() {
-  local f out=() names=()
-  for f in "$PLANS/$1"/artifacts/decision/*; do
-    [ -f "$f" ] && [ "${f##*/}" != batch ] || continue
-    out+=("$(jq -Rsc 'try fromjson catch null' "$f")") || return 1
-    names+=("${f##*/}")
-  done
+  local x out=() names=()
+  while IFS= read -r x; do
+    out+=("$(jq -Rsc 'try fromjson catch null' "$PLANS/$1/artifacts/decision/$x")") || return 1
+    names+=("$x")
+  done < <(plandecnames "$PLANS/$1")
   [ ${#out[@]} -gt 0 ] || { echo '{"decisions":[],"names":[]}'; return 0; }
   printf '%s\n' "${out[@]}" | jq -cs --args '{decisions: ., names: $ARGS.positional}' "${names[@]}"
 }
 # <id>: the plan's latest review round as the Board's Review plan reads it (parts/plan-review.js roundOf), its
-# round.json whole (lib/planreview.sh) with decisionIds: each name its packet saved a decision as, to the id that
-# decision had then (a decision of no text id, or not JSON, left out), so a quote of decision/<name> links the decision
-# the round reviewed, not one saved under that name since; null with no round, or one that is no JSON object.
+# round.json whole (lib/planreview.sh) with decisionIds: each name its packet saved a decision as (plandecnames()), to
+# the id that decision had then (a decision of no text id, or not JSON, left out), so a quote of decision/<name> links
+# the decision the round reviewed, not one saved under that name since; null with no round, or one that is no JSON
+# object.
 planround() {
-  local n d f r ids='{}'
+  local n d x r ids='{}'
   n=$(prvlast "$1") d=$PLANS/$1/reviews/$n
   [ "$n" -gt 0 ] && r=$(jq -ce 'objects' "$d/round.json" 2> /dev/null) || { echo null; return 0; }
-  for f in "$d"/packet/artifacts/decision/*; do
-    [ -f "$f" ] && [ "${f##*/}" != batch ] || continue
-    ids=$(jq -Rsc --argjson m "$ids" --arg n "${f##*/}" '(try fromjson catch null) as $x
-      | if ($x | type) == "object" and ($x.id | type) == "string" then $m + {($n): $x.id} else $m end' "$f") || return 1
-  done
+  while IFS= read -r x; do
+    ids=$(jq -Rsc --argjson m "$ids" --arg n "$x" '(try fromjson catch null) as $x
+      | if ($x | type) == "object" and ($x.id | type) == "string" then $m + {($n): $x.id} else $m end' "$d/packet/artifacts/decision/$x") || return 1
+  done < <(plandecnames "$d/packet")
   jq -c --argjson m "$ids" '. + {decisionIds: $m}' <<<"$r"
 }
 # The mean cost of one review seat on this host by its CLI, model and effort, as the Board's Review plan estimates the

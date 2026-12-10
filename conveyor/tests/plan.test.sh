@@ -17,7 +17,7 @@
 # answers "plan from <name>" (the text of $STUB/pl-answer when there) in its CLI's output form, with $STUB/pl-tokens
 # input tokens (100 when not there). With $STUB/pl-cxlive Codex first opens its thread, adds a running total of
 # $STUB/pl-tokens input tokens to its session file and prints an item, as its turn goes on, before any hold. agy
-# lists one model, gemini-4-neon at the effort high alone. The host file has one Claude account, plan-acct, which no
+# lists one model, gemini-4-neon at the effort high alone (with $STUB/pl-nolist its list fails). The host file has one Claude account, plan-acct, which no
 # card uses, as a Claude plan runs on no account whose usage limit holds the cards back.
 pl_setup() {
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg a "$T/$CASE/plan-acct" '{accounts: [{name: "plan-acct", configDir: $a}]}' \
@@ -32,7 +32,7 @@ case "$c:$*" in
   'codex:exec --help' | 'codex:features list' | 'codex:debug models') exit 0 ;;
   opencode:--version) echo 'opencode v2.4.4'; exit 0 ;;
   opencode:models) echo 'prov/mod-1'; exit 0 ;;
-  agy:models) echo 'gemini-4-neon-high  Gemini 4 Neon (high)'; exit 0 ;;
+  agy:models) [ ! -f "$STUB/pl-nolist" ] || exit 1; echo 'gemini-4-neon-high  Gemini 4 Neon (high)'; exit 0 ;;
   'opencode:run --help') printf '%s\n' '  --standalone  run without the shared service' '  --archived  archive the session when it ends'; exit 0 ;;
 esac
 printf '%s %s\n' "$c" "$*" >> "$STUB/pl-args"; echo "$PWD" >> "$STUB/pl-dirs"; cat > "$STUB/pl-prompt"
@@ -133,6 +133,22 @@ t_planseat() {
   out=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg" 2>&1); rc=$?
   [ "$rc" = 2 ] && [[ $out == *"holds the cards back"* ]] || fail "a Claude plan on the cards' only account was not refused (exit $rc): $out"
   [ ! -e "$STUB/pl-args" ] && ! compgen -G "$ST/plans/*/" > /dev/null || fail "a refused start ran a CLI or left a plan: $(ls "$ST/plans" 2>&1)"
+}
+# Self-heals entry h5a2dd241d791 (review E2). Bug it catches: when `agy models` failed on a host with no report yet,
+# an Antigravity plan started on an effort agy does not list its model with (max, here), as the empty list let each
+# effort through; and a step of a plan ran on its stored seat with no check that the host still offers it.
+t_planagynolist() {
+  local id out rc
+  pl_setup
+  id=$(loop plan start --cli antigravity --model gemini-4-neon --effort high "$STUB/pl-msg") || fail "plan start on agy failed"
+  pl_wait "$id" 'done'
+  touch "$STUB/pl-nolist"
+  out=$(loop plan step "$id" "$STUB/pl-msg" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
+    || fail "a step with agy's list unread was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
+  out=$(loop plan start --cli antigravity --model gemini-4-neon --effort max "$STUB/pl-msg" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
+    || fail "a start at max with agy's list unread was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
 }
 # Bug it catches: step ran no next turn or sent the model no talk so far; resume ran again a turn that has its answer;
 # planRev went back or stood still; a relative message file was read from main, where conveyor.sh runs, not from the

@@ -871,8 +871,10 @@ Plans:
 - `plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | ->` starts a new plan
   with one model and prints its id. You choose the CLI (`claude`, `codex`, `opencode` or `antigravity`), the model
   and the effort. No seat of the belt is used. A Claude or Codex model must be one of the engine's own list. An
-  OpenCode model is `opencode:<provider>/<model>`. The effort must be one that the model takes. The CLI must be
-  installed on this host. If one of these is wrong, nothing starts and the command exits 2. `--usd` sets the cap of
+  OpenCode model is `opencode:<provider>/<model>`. The effort must be one that the model takes. For `antigravity`,
+  `agy models` must give its list. The CLI must be installed on this host. If one of these is wrong, nothing starts
+  and the command exits 2. `plan step`, `plan mockup` and `plan resume` check the plan's CLI, model and effort again
+  in the same way before each turn. `--usd` sets the cap of
   the plan in dollars. Without it, the plan has a cap of 5 dollars. A relative message file is read from the folder
   that you run the command in.
 - `plan step <id> <message file | ->` sends your next message and starts the next turn.

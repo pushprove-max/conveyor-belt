@@ -86,11 +86,13 @@ prvartifact() {
   planlocked "$1" prvput "$1" "$2" "$3" "$m"
 }
 # <id> <kind> <name> <text>: the artifact written, then one more planRev and the latest round stale; nothing when its
-# text is as it was. The caller holds the plan's lock.
+# text is as it was. The caller holds the plan's lock. The text is written first to .<name>.<pid>, a name the readers
+# that take no lock (`plan list`, a run's prompt: lib/planrun.sh) never glob and no artifact has, then renamed. Bug:
+# written to <name>.<pid>, it was read as one more decision, or a half-written one.
 prvput() {
-  local id=$1 f=$PLANS/$1/artifacts/$2/$3 rev
+  local id=$1 f=$PLANS/$1/artifacts/$2/$3 t=$PLANS/$1/artifacts/$2/.$3.$BASHPID rev
   if [ -f "$f" ] && [ "$(<"$f")" = "$4" ]; then echo "conveyor: plan $id: the $2 $3 is as it was; nothing changed"; return 0; fi
-  mkdir -p "${f%/*}" && printf '%s\n' "$4" > "$f.$BASHPID" && mv -f "$f.$BASHPID" "$f" || { rm -f "$f.$BASHPID"; return 1; }
+  mkdir -p "${f%/*}" && printf '%s\n' "$4" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
   plansave "$id" '.' && rev=$(jq -r .planRev "$PLANS/$id/plan.json") || return 1
   prvstale "$id" "the $2 $3 changed: planRev $rev" || return 1
   echo "conveyor: plan $id: the $2 $3 stored; planRev $rev"
