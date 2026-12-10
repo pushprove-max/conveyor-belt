@@ -48,8 +48,10 @@ STOPS = {"go": "go", "new-p2": "newP2", "max-reviews": "maxReviews", "repeat": "
 def reviewstops(lines, n=50):
     """reviewStops: why the last <n> cards that ended their reviews ended them, from the stop of each card's last
     review line. lines: the review lines in record order (rowsio.judgedline(): the archive's, the set-aside ones,
-    then the live ones, as the Declined part reads them). Lines are ordered by time, and lines of one second by their
-    place in lines (the later written is the later). A loopend line counts as a review line: it is the stop of the
+    then the live ones, as the Declined part reads them). A card's last line is the one of the latest time, of one
+    second the later in lines (the later written). The cards are ordered by the time of that line, and cards of one
+    second by card id: no finer clock is kept, and the place of two cards' lines in lines changes when the archive or
+    `retry` moves one card's lines to another file, which would move the cutoff to the other card. A loopend line counts as a review line: it is the stop of the
     review line before it, written with no stop when a fix round that only a warm session may run followed, and that
     session went cold (cardfix(), lib/card.sh). A card whose last such line has no stop named in STOPS (a fix round
     follows) is left out."""
@@ -60,7 +62,7 @@ def reviewstops(lines, n=50):
             if k not in last or at >= last[k][0]:
                 last[k] = (at, x.get("stop"))
     out = dict.fromkeys(("go", "newP2", "maxReviews", "repeat", "other"), 0)
-    ended = sorted((at, STOPS[s]) for at, s in last.values() if isinstance(s, str) and s in STOPS)
+    ended = sorted(((at[0], k), STOPS[s]) for k, (at, s) in last.items() if isinstance(s, str) and s in STOPS)
     for _, k in ended[-n:]:
         out[k] += 1
     return out

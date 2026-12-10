@@ -344,7 +344,8 @@
 #   30 days ran: model, sessions, routes, as: the model it is priced as, or null, and lane: true for one only the
 #   research lane's sessions ran) and research (the pack's research lane model, or null); null when the
 #   table cannot be run.
-# checkRun: the check run the pack's checks.progress prints, as checkrun() below says; no such field without one.
+# checkRun: the check run the pack's checks.progress prints, as the ON THE BELT comment below says (checkrun() of
+#   pylib/snapshot/release.py); no such field without one.
 # cost: usd of the steps that ended today and in the 7 days to today, those of a blocked card that `retry` moved
 #   to the retried file among them (the money was spent; such a card is in no other part of the record); over the
 #   cards that landed in those 7 days, perLanded (their average usd, each the dollars of every run of its issue) and
@@ -531,7 +532,8 @@ snapfacts() {
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
     "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}"
-    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$HEALSDEFAULT" "privshut=$PRIVSHUT")
+    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$HEALSDEFAULT" "privshut=$PRIVSHUT"
+    "healsfixre=$HEALSFIXRE" "healsfixest=$HEALSFIXEST")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot
 # built first to write it (`conveyor.sh snapshot --fresh`, pylib.snapshot's build).

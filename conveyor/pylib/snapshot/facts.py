@@ -51,7 +51,11 @@ The keys, each <key>=<value>, as the shell has them:
                               stepModels is null (heals.stepmodels())
   privshut                    PRIVSHUT (lib/paths.sh), the start of the reason of a card blocked to be shut at once for a
                               privacy hit (privshut(), lib/cardland.sh): no blocked list of health or Needs you has it;
-                              empty or left out: none is left out"""
+                              empty or left out: none is left out
+  healsfixre                  HEALSFIXRE (lib/control.sh), what a finding `heals fix` takes holds one of, case
+                              ignored; left out: selfheals' fixable gives no ids (heals.fixable())
+  healsfixest                 HEALSFIXEST (lib/control.sh), the usd an entry of `heals fix` when the pack sets no
+                              heals.fix.estimate; left out: selfheals' fixable gives no estimate then"""
 import json
 import os
 import re
@@ -67,7 +71,8 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
           "lanekinds", "nowmax", "cardidre", "models0", "clinames", "clibin", "clittl", "limitcmd", "bwhy")
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
-        "suitetag", "snaphook", "path", "quiet", "times", "stages", "nightlyoff", "releasestale", "healsdefault", "privshut")
+        "suitetag", "snaphook", "path", "quiet", "times", "stages", "nightlyoff", "releasestale", "healsdefault", "privshut",
+        "healsfixre", "healsfixest")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
@@ -122,6 +127,24 @@ def value(k, v, a):
             raise Refused(f"pylib.snapshot: bwhy is not {{ownshut, gone, stall, asks}} of texts not empty (blockwhy(), lib/snapshot.sh): {a}")
         if k == "healsdefault" and not (isinstance(v, dict) and sorted(v) == sorted(HEALSSTEPS) and all(isinstance(x, str) and x for x in v.values())):
             raise Refused(f"pylib.snapshot: healsdefault is not {{{', '.join(HEALSSTEPS)}}} of model names (HEALSDEFAULT, lib/control.sh): {a}")
+    if k in ("healsfixest", "healsfixre"):
+        return healsfix(k, v, a)
+    return v
+
+
+def healsfix(k, v, a):
+    """The value v of healsfixest (a float of usd) or healsfixre (a pattern that compiles, not empty), from the arg a;
+    Refused for one not of that shape."""
+    if k == "healsfixest":
+        if not re.fullmatch(r"[0-9]{1,9}(\.[0-9]{1,9})?", v):
+            raise Refused(f"pylib.snapshot: healsfixest is not a number of usd (HEALSFIXEST, lib/control.sh): {a}")
+        return float(v)
+    try:
+        re.compile(v)
+    except re.error:
+        v = ""
+    if v == "":
+        raise Refused(f"pylib.snapshot: healsfixre is not a pattern that reads (HEALSFIXRE, lib/control.sh): {a}")
     return v
 
 
@@ -162,6 +185,7 @@ class Facts:
         self.engine = os.path.join(self.main, ".git", "conveyor-engine.json")
         self._pack = None
         self.healsdefault = o.get("healsdefault")
+        self.healsfixre, self.healsfixest = o.get("healsfixre"), o.get("healsfixest")
         for k in NEEDED[4:]:
             setattr(self, k, o[k])
 

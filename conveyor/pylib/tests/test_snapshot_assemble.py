@@ -367,8 +367,9 @@ class ReviewStops(unittest.TestCase):
         """Bug caught: the record's reviewStops counts more or other cards than the last 50 that ended their reviews
         (the oldest, c400's max-reviews, is the 52nd), counts a card by a review line other than its last (c410 ended
         on new-p2 and was reviewed again, c1's first review had no stop), counts landed cards alone (none of these
-        landed), or orders two lines of one second by card id, not by the order they were written: c501's repeat is
-        written before c500's go, both at 05:00:00, so c500's is the newer and c501's falls out of the 50."""
+        landed), or orders two cards of one second by the place of their lines, which the archive or `retry` changes,
+        not by card id: c501's repeat is written before c500's go, both at 05:00:00, and c501's id is the later, so
+        its repeat is the newer and c500's go falls out of the 50."""
         cards = [line("c20261110T040000-ex-400", 400, "picked", "04:00:00"), ended("c20261110T040000-ex-400", 400, "04:00:30", "max-reviews"),
                  ended("c20261110T090000-ex-501", 501, "05:00:00", "repeat"), ended("c20261110T080000-ex-500", 500, "05:00:00", "go", "GO")]
         for i in range(1, 50):
@@ -379,7 +380,7 @@ class ReviewStops(unittest.TestCase):
         write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in CARDS + cards))
         rc, out, err = run_in(self.st, self.args)
         self.assertEqual(rc, 0, err)
-        self.assertEqual(json.loads(out)["reviewStops"], {"go": 50, "newP2": 0, "maxReviews": 0, "repeat": 0, "other": 0})
+        self.assertEqual(json.loads(out)["reviewStops"], {"go": 49, "newP2": 0, "maxReviews": 0, "repeat": 1, "other": 0})
 
 
 class SameBytes(unittest.TestCase):

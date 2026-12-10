@@ -356,6 +356,11 @@ t_healsexpiresnap() {
   fx_in 'jq -c . <<<"$HEALSDEFAULT"'
   [ "$RC" = 0 ] && [ "$(jq -c '.selfheals.stepModels' <<<"$out")" = "$(cat "$T/$CASE/run.out")" ] \
     || fail "the snapshot's stepModels are not the engine's HEALSDEFAULT: $(jq -c '.selfheals.stepModels' <<<"$out") / $(cat "$T/$CASE/run.out")"
+  # Bug it catches: the snapshot priced and picked the entries `heals fix` takes from a copy of HEALSFIXRE and
+  # HEALSFIXEST; it is given them as facts (snapfacts()), and with none it gives null ids and a null estimate.
+  fx_in 'jq -cn --argjson e "$HEALSFIXEST" "{ids: [], estimate: (\$e + 0)}"' # + 0: jq prints a number it reads, such as 0.10, as it was written
+  [ "$RC" = 0 ] && [ "$(jq -c '.selfheals.fixable' <<<"$out")" = "$(cat "$T/$CASE/run.out")" ] \
+    || fail "the snapshot's fixable is not priced at the engine's HEALSFIXEST, with ids: $(jq -c '.selfheals.fixable' <<<"$out") / $(cat "$T/$CASE/run.out")"
 }
 
 # Issue 2619: each harm mark has ended, whether the card its move up to harm filed has landed or closed (in the card

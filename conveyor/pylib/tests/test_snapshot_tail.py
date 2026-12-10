@@ -36,6 +36,8 @@ class F:
     """The facts the tail reads: the state folder, the clock, the lists' cuts and the pack (pack: field -> value)."""
 
     healsdefault = None  # the fact healsdefault left out, unless a case gives it
+    # The facts healsfixre and healsfixest as snapfacts() (lib/snapshot.sh) gives them, unless a case leaves them out.
+    healsfixre, healsfixest = "comment|header says|doc says|docs say|describes", 0.10
 
     def __init__(self, st, pack=None, **kw):
         self.st, self.cards, self.snapkeep, self.pushkeep, self.pack_ = st, os.path.join(st, "cards"), 1, 1, pack or {}
@@ -386,8 +388,12 @@ class Heals(unittest.TestCase):
             got.append(heals.fixable(F(d, main=d, o={"branch": "gone"}), es, None))
             with mock.patch.object(heals, "git", lambda *a: self.fail(f"git asked {a}")):
                 got.append(heals.fixable(F(d, main=d, o={"branch": "main"}), es[3:], None))
+                # A snapshot not given the facts healsfixre and healsfixest (HEALSFIXRE, HEALSFIXEST: their one source,
+                # lib/control.sh) offers no entry and no price, in place of a copy of the shell's rule that can drift.
+                got.append(heals.fixable(F(d, main=d, o={"branch": "main"}, healsfixre=None, healsfixest=None), es, None))
         self.assertEqual(got, [{"ids": ["h-2", "h-1"], "estimate": 0.10}, {"ids": ["h-2", "h-1"], "estimate": 0.25},
-                               {"ids": ["h-2", "h-1"], "estimate": None}, {"ids": None, "estimate": 0.10}, {"ids": [], "estimate": 0.10}])
+                               {"ids": ["h-2", "h-1"], "estimate": None}, {"ids": None, "estimate": 0.10}, {"ids": [], "estimate": 0.10},
+                               {"ids": None, "estimate": None}])
 
     def test_stepmodels(self):
         """Bug caught: the Board names the default fixer, judge or larger model of Fix comments as claude-haiku-5-5 or

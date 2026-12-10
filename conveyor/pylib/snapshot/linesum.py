@@ -31,7 +31,7 @@ import sys
 from .. import schema, views
 from . import jqv, testhist
 from .jqv import enc
-from .rowsio import crc
+from .rowsio import byterange, crc
 
 
 class SummaryError(Exception):
@@ -178,13 +178,7 @@ def linesum(kept, lines, reader, lineage=None, link=None):
         cs, size, src = None, len(data), ""
     if size == 0:
         return []
-
-    def part(a, b):
-        if data is not None:
-            return data[a:b]
-        with open(src, "rb") as fh:
-            fh.seek(a)
-            return fh.read(b - a)
+    part = byterange(data, src)
     key = codekey(name, path)
     try:
         with open(kept, encoding="utf-8", errors="surrogateescape") as fh:

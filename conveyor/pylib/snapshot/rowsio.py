@@ -52,6 +52,18 @@ def summed(text, key, size, cs, data):
     return o if h[3] == (cs if cs is not None else crc(data[:o])) else -1
 
 
+def byterange(data, link):
+    """part(a, b): a summary's reader of a record's bytes a to b, from the bytes data, or with data None from the file
+    at link (the copy's, read up to its lineage's bytes)."""
+    def part(a, b):
+        if data is not None:
+            return data[a:b]
+        with open(link, "rb") as fh:
+            fh.seek(a)
+            return fh.read(b - a)
+    return part
+
+
 def keptrows(f, k, c, err):
     """snaprows() of the copy k: its rows, from the summary kept in <state>/cards.jsonl.rows (`<key> <offset> <sum>`,
     then `<card as JSON> TAB <row> TAB <state>` a card, in card order). Only the copy's bytes past the offset are
@@ -74,13 +86,7 @@ def summaryrows(f, k, c, err, text, had):
     else:
         data = "".join(x + "\n" for x in k.cards).encode("utf-8")
         cs, size = None, len(data)
-
-    def part(a, b):
-        if data is not None:
-            return data[a:b]
-        with open(k.link, "rb") as fh:
-            fh.seek(a)
-            return fh.read(b - a)
+    part = byterange(data, k.link)
     n = summed(text, key, size, cs, data)
     kept = [x for x in text.split("\n")[1:] if x]
     if n != size:

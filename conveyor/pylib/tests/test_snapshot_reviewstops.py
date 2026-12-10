@@ -54,14 +54,19 @@ class ReviewStops(unittest.TestCase):
         lines += [review(f"c{i}", 60, s) for i, s in enumerate(("rebased", "test-fix", "lint-fix", "land"), 3)]
         self.assertEqual(stops(lines), {**ZERO, "newP2": 1, "maxReviews": 1, "other": 4})
 
-    def test_lines_of_one_second_in_written_order(self):
-        """Bug caught: two lines of one second are ordered by card id, not by the order they were written. c9's
-        repeat is written before c1's go in the same second, then 49 newer cards end on go: c1's is the newer, so the
-        50 are all go. And of one card's two lines in one second, the later written counts (c8: repeat, then go).
-        The archive's lines come before the live ones."""
-        tie = [review("c9", 0, "repeat"), review("c1", 0, "go", "GO")]
+    def test_cards_of_one_second_same_whatever_file_holds_them(self):
+        """Bug caught: two cards that end their reviews in one second were ordered by their lines' place in the joined
+        list, so the archive or `retry` moving c1's go out of the live file, while c9's repeat stays live, flipped the
+        50-card cutoff from 50 go to 49 go and 1 repeat. Cards of one second are ordered by card id (c9 after c1)
+        wherever their lines are. Of one card's two lines in one second, the later written still counts (c8: repeat,
+        then go, across the archive and the live file)."""
+        go, rep = review("c1", 0, "go", "GO"), review("c9", 0, "repeat")
         newer = [review(f"c{i}", i * 60, "go", "GO") for i in range(100, 149)]
-        self.assertEqual(stops(tie, newer), {**ZERO, "go": 50})
+        want = {**ZERO, "go": 49, "repeat": 1}
+        for name, parts in (("both live", ([], [], [rep, go, *newer])), ("go archived", ([go], [], [rep, *newer])),
+                            ("go set aside", ([], [go], [rep, *newer])), ("repeat archived", ([rep], [], [go, *newer]))):
+            with self.subTest(name):
+                self.assertEqual(stops(*parts), want)
         self.assertEqual(stops([review("c8", 0, "repeat")], [review("c8", 0, "go", "GO")]), {**ZERO, "go": 1})
 
     def test_cards_that_did_not_end_their_reviews(self):

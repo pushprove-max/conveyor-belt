@@ -30,8 +30,7 @@
 # landing: [{step: judge | second, branch, landed, sha | nothing | reason}], counts: {judgeLanded, secondLanded, staleDropped,
 # open}}. The run's file, a line an entry: {id, file, fixer, proof, judge, second (each {model, verdict or grade, why,
 # usd} or null), result, why, nothing (true on an entry whose step had nothing to land, else absent), old, new (the changed lines of its file's change, before and after)}.
-HEALSFIXMAX=600 HEALSFIXAT=4 HEALSFIXLIMIT=1500 HEALSFIXGROUP=10 HEALSFIXRE='comment|header says|doc says|docs say|describes'
-HEALSFIXEST=0.10
+HEALSFIXMAX=600 HEALSFIXAT=4 HEALSFIXLIMIT=1500 HEALSFIXGROUP=10 # HEALSFIXRE and HEALSFIXEST: lib/control.sh
 # jq, with $e the entries a session was asked about and $w the verdict words it may give, on the lines of its answer:
 # {id, v (the word, upper case), why} for each entry of $e that one line `<id> <WORD>: <sentence>` answers; an entry
 # with no line, two, or one whose sentence has no letter has none. As HEALSCHECKJQ (lib/healscheck.sh) reads, every

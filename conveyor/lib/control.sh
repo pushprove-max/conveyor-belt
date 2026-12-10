@@ -275,6 +275,11 @@ jqget() { # <json> <key> <variable> [<key> <variable>]...
 # and given to the snapshot as its fact healsdefault (snapfacts(), lib/snapshot.sh; its selfheals.stepModels).
 # shellcheck disable=SC2034 # read by lib/healscheck.sh and lib/snapshot.sh, which are sourced beside this file
 HEALSDEFAULT='{"check.first": "claude-haiku-5-5", "check.second": "claude-sonnet-5-5", "fix.fixer": "claude-haiku-5-5", "fix.judge": "claude-haiku-5-5", "fix.second": "claude-opus-5-5"}'
+# What `heals fix` takes (healsfixentries(), lib/healsfix.sh): a finding that holds one of HEALSFIXRE, case ignored; and
+# its usd an entry when the pack sets no heals.fix.estimate. Given to the snapshot as its facts healsfixre and
+# healsfixest (snapfacts(), lib/snapshot.sh; its selfheals.fixable), so the Board's button offers what a run takes.
+# shellcheck disable=SC2034 # read by lib/healsfix.sh and lib/snapshot.sh, which are sourced beside this file
+HEALSFIXRE='comment|header says|doc says|docs say|describes' HEALSFIXEST=0.10
 # The seats in force, the builder's, the reviewer's and the judge's (judgeseat), worked out together in one call and
 # kept, keyed on the exact text of the control record and of models.allowed (SEAT_K), so a step that asks for a seat
 # again starts no program for it, nor does a subshell or card started after; any other text is worked out again.

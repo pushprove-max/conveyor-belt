@@ -18,6 +18,7 @@ import importlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -314,6 +315,17 @@ class Same(unittest.TestCase):
             with self.subTest(arg=arg), self.assertRaisesRegex(facts.Refused, "^pylib.snapshot: healsdefault is not .*: healsdefault="):
                 facts.parse([*base, arg])
         self.assertEqual(facts.parse([*base, f"healsdefault={json.dumps(ok)}"])["healsdefault"], ok)
+
+    def test_healsfix_facts_of_another_shape_refused(self):
+        """Bug caught: a healsfixre that is empty (it would take every finding) or no pattern, or a healsfixest that is
+        no number of usd, was taken, and the Board's Fix comments offered entries or a price that `heals fix` does not
+        take; the snapshot must refuse the call and name the arg."""
+        base = snapfix.snapargs("/nonexistent/main", "/nonexistent", {"fd": 7, "tam": 1, "tdx": 1, "tdl": 1})
+        for arg in ("healsfixre=", "healsfixre=comment|(", "healsfixest=", "healsfixest=x", "healsfixest=-1", "healsfixest=0.1 "):
+            with self.subTest(arg=arg), self.assertRaisesRegex(facts.Refused, f"^pylib.snapshot: {arg.split('=')[0]} is not .*: {re.escape(arg)}$"):
+                facts.parse([*base, arg])
+        got = facts.parse([*base, "healsfixre=comment|doc says", "healsfixest=0.10"])
+        self.assertEqual((got["healsfixre"], got["healsfixest"]), ("comment|doc says", 0.10))
 
     def test_quiet_of_another_value_refused(self):
         """Bug caught: a quiet fact (snapkeep's caller's stderr is /dev/null) of any value but 1 or empty was taken,

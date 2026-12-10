@@ -467,6 +467,9 @@ STEPS = get_args(Step)
 REFUSALS = ("stale", "passed", "release", "turn", "contract")
 Fit = Literal["clean", "threeway", "union", "judge", "session"]
 FITS = get_args(Fit)
+# A picked line's origin, the card's source (the snapshot's cost by origin, pylib/snapshot/timerates.py, in this order).
+Origin = Literal["github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"]
+ORIGINS = get_args(Origin)
 
 
 class CardRecord(Shape):
@@ -595,7 +598,7 @@ class CardRecord(Shape):
     beyond: Annotated[Literal["main is red", "control now"], ALT] = ABSENT
     lane: Annotated[float, ALT, lambda v: v >= 1 and whole(v)] = ABSENT
     cardKind: Annotated[Literal["issue", "followup", "test", "red", "release", "hand", "heal"], ALT] = ABSENT
-    origin: Annotated[Literal["github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"], ALT] = ABSENT
+    origin: Annotated[Origin, ALT] = ABSENT
     lockSec: Annotated[float, lambda v: v >= 0] = ABSENT
     dependsOn: list[float | str] = ABSENT  # the picked line's: what the issue's Depends on lines named at the pick (depsback(), lib/pick.sh)
     reloadSec: Annotated[float, lambda v: v >= 0] = ABSENT
