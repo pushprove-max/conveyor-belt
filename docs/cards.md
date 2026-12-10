@@ -44,6 +44,12 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   files the follow-up only after its parent card lands. While Conveyor files the follow-ups of a card, the Board
   shows each follow-up card as held. When all of them are filed, Conveyor releases each one that does not wait for your yes. A follow-up inherits the
   yes that the owner gave to its parent for a visible change.
+- **Parts of a parent issue**: the GitHub sub-issues of an issue. Each part is built as its own card. When the last
+  open part of a parent with 2 parts or more lands, Conveyor runs one review of the whole feature before it closes
+  the parent. That review reads the text of the parent and of each part, and the main tree. Each finding that the
+  judge keeps becomes a follow-up of the parent, and the parent stays open until each of these follow-ups has landed
+  or is shut. If the review does not run, the parent closes and Needs you shows "The whole-feature review of
+  #<parent> did not run: <reason>". [The whole-feature review](../conveyor/README.md#the-whole-feature-review) says more.
 - **Release fix cards**: the fix card for a red test file of a release suite. Its text has the line
   `Release fix: <version>`, which Conveyor reads as it reads the line of an issue. Once each fix card has landed
   and its change is in the commit the suite tests, the release suite starts again ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)). The Board

@@ -465,7 +465,7 @@ class Grown(Shape):
 
 Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed",
                "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge",
-               "amend", "decision", "warm", "land", "fit", "loopend"]
+               "amend", "decision", "warm", "land", "fit", "loopend", "whole"]
 STEPS = get_args(Step)
 # A land refused line's reason (landrefused(), lib/claim.sh) and a fit line's fitKind (fitrec(), lib/claim.sh).
 REFUSALS = ("stale", "passed", "release", "turn", "contract")

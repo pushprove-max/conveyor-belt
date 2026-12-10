@@ -19,7 +19,7 @@ from ..control import presets as presetmod
 from ..views import enc
 from . import healthin, testfiles
 from .cards import followup as isfollowup
-from .facts import PackError, readjson, readtext, writeatomic
+from .facts import PackError, jsonlines, readjson, readtext, writeatomic
 from .jqv import alt, fromdate_or, jcmp, loads, sort_by, todate
 from .testhist import fromstart, jsonl
 
@@ -299,6 +299,18 @@ def engrefused(f):
     v = readjson(f.engine)
     r = v.get("refused") if isinstance(v, dict) else None
     return {"commit": r.get("commit"), "reason": r.get("reason"), "since": r.get("since")} if isinstance(r, dict) else None
+
+
+def wholefailed(f):
+    """wh: each parent whose whole-feature review did not run (its last line in whole.jsonl, WHOLE of lib/paths.sh, has
+    result failed: wrlocked(), lib/whole.sh), as Needs you lists it: {issue, title, since, time}; [] for none. A line
+    that is not an object with a number issue is not read."""
+    last = {}
+    for x in jsonlines(os.path.join(f.st, "whole.jsonl")):
+        if isinstance(x, dict) and isinstance(x.get("issue"), int) and not isinstance(x.get("issue"), bool):
+            last[x["issue"]] = x
+    return [{"issue": n, "title": f"The whole-feature review of #{n} did not run: {alt(x.get('reason'), 'no reason was kept')}",
+             "since": x.get("time"), "time": x.get("time")} for n, x in last.items() if x.get("result") == "failed"]
 
 
 def flaky(f, ht, issues, defs, refs, ctl):

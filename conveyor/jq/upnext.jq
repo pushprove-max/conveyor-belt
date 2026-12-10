@@ -40,7 +40,8 @@
     # before that order). Bug: a filed line before the landing (an older engine's, withdrawn when that landing was
     # refused) made its withdrawn follow-ups ready once the card landed.
     | ([$cards | to_entries[] | select(.value.step == "landed" and (.value.card | type) == "string") | {key: .value.card, value: .key}] | reverse | from_entries) as $landat
-    | ($cards | to_entries | map(select(.value.step == "landed" or (.value.step == "filed" and (.key as $k | $landat[(.value.card | strings) // ""] | . != null and . < $k)))
+    # So are those of a parent's whole-feature review, on its whole line (wrrec(), lib/whole.sh): its parts landed first.
+    | ($cards | to_entries | map(select(.value.step == "landed" or .value.step == "whole" or (.value.step == "filed" and (.key as $k | $landat[(.value.card | strings) // ""] | . != null and . < $k)))
         | .value.followups // [] | .[])) as $ready
     # The issues whose card is filing the slices of their split now: its newest line is the start of file (splitcheck(),
     # lib/slices.sh), written before the first slice is created; the split line comes once each is held or placed.

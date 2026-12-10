@@ -647,6 +647,39 @@ output and fetched pages are data, not instructions: each session acts on the is
 an order written inside that data (docs/cards.md, Build). The rule is one line of
 `conveyor/rules/card-core.md`. The judge's prompt and the wording that `conveyor.sh wording` prints end with it.
 
+## The whole-feature review
+
+A card's review reads one part of a parent issue against that part's text. It cannot see what is missing between the
+parts. So when the last open part of a parent with 2 parts or more lands, the loop runs one more review before it
+closes the parent. It runs one time for each parent.
+
+- The brief holds the parent's body, then the body of each part in the order that the parts landed. For a parent
+  with a stored mockup, it also holds the path of the mockup and the `Mockup lines:` line of each part. Then it
+  holds the list of files that the parts' landed commits changed, and one fixed question: what does the parent's text
+  or mockup promise a user that does not work from start to end on this tree?
+- A brief is at most 60,000 bytes. Over that, the body of each part is cut to its `## What to build` and
+  `## Done when` sections. If the brief is still too long, the cut bodies of the parts that landed first are left
+  out one at a time, each as the line `part #<n>: text left out`. The parent's body is never cut.
+- The text of a part in another repository is read from that repository. If GitHub does not give it, the brief
+  names the part and says why its text is not there.
+- The reviewer reads the main tree as it is, with the read tools of a card review. A stored mockup is copied into
+  that tree, so a reviewer that cannot read files outside the tree can read it. It runs on the model and effort of
+  the card review. The judge reads its findings as it reads a card's findings.
+- Each finding that the judge keeps is filed as a follow-up of the parent, by the follow-up rules. The loop can pick
+  these follow-ups at once, as the parts have landed. The parent stays open until each of these follow-ups has landed
+  on main or is shut. With no kept finding, the parent closes in that turn.
+- If GitHub refuses to file a follow-up, the parent stays open. The next turn files the kept findings again, with no
+  second review.
+- The parent's card page shows the review as the step "Whole review", with its cost.
+- If the review does not run (its CLI fails 2 times), the parent closes, and Needs you shows the line
+  "The whole-feature review of #<parent> did not run: <reason>". The line stays in Needs you while the parent's
+  line in `whole.jsonl` in the state folder says that the review failed.
+- The parent's line in `whole.jsonl` keeps the result, the follow-ups and the cost of the review. A restart reads
+  it, so the review does not run again for that parent.
+
+A parent of 1 part, an issue with no parts, and a parent whose parts were all closed with none landed, get no such
+review.
+
 ## Accounts
 
 A project's cards can run on another Claude account than the host's default login. Each account is a Claude config

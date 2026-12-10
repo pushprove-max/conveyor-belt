@@ -157,12 +157,13 @@ class Ctx:
         """The follow-ups of the cards that landed: on the filed line of a card that has a landed line (cardland(),
         lib/cardland.sh, files them after the landing) after that line, or on the landed line itself (records written
         before that order). A filed line before the landing (an older engine's, withdrawn when that landing was
-        refused) makes none ready."""
+        refused) makes none ready. So are those of a parent's whole-feature review, on its whole line (wrrec(),
+        lib/whole.sh): its parts landed first."""
         landat: dict[str, int] = {}
         for i, x in enumerate(cards):
             if x.get("step") == "landed" and isinstance(x.get("card"), str):
                 landat.setdefault(x["card"], i)
-        return [y for i, x in enumerate(cards) if x.get("step") == "landed" or (
+        return [y for i, x in enumerate(cards) if x.get("step") in ("landed", "whole") or (
                     x.get("step") == "filed" and isinstance(x.get("card"), str) and landat.get(x["card"], i) < i)
                 for y in (x.get("followups") or [])]
 

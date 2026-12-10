@@ -313,6 +313,8 @@
                   # An issue a card landed with unmet Done-when items (open, lib/dwopen.sh dwkept()) stays open.
                   elif $l.step == "issue" then (if $l.result != "ok" then "issue not closed" elif ($l.open | type) == "array" and $l.open != [] then "issue kept open" else "issue closed" end)
                   elif $l.step == "filed" then "follow-ups filed" elif $l.step == "blocked" then "stopped"
+                  # The parent's one review of all its parts (wrrec(), lib/whole.sh).
+                  elif $l.step == "whole" then "Whole review"
                   elif $l.step == "grown" then (if $l.grown.after != null then "split for its size: \($l.grown.files) files, \($l.grown.after) after"
                     # On, a split with no filed slices on its line (growcheck(), lib/slices.sh): the change was kept whole. Its slices
                     # were not filed, or were filed and withdrawn (growclose()); why says which.
@@ -321,6 +323,7 @@
                   else $l.step end),
                  state: (if ($l.step == "test" and $l.result == "fail") or ($l.step == "issue" and $l.result != "ok") or ($l.step == "review" and ($l.result | IN("fail", "stopped")))
                    or ($l.step == "judge" and $l.result == "failed") or ($l.step == "blocked" and $l.stop != "yes") or ($l.step == "fit" and $l.result == "failed")
+                   or ($l.step == "whole" and $l.result == "failed")
                    # A lint line of result error (lintline(), lib/lint.sh: a command that could not run) is failed, never done.
                    or ($l.step == "lint" and $l.result == "error") then "failed"
                    # A test line of result skipped (cardlanding(), lib/cardland.sh: no test ran) is skipped, never done.

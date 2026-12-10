@@ -535,13 +535,13 @@ def lname(ln, nth):
     st, r = ln.get("step"), ln.get("result")
     fixed = {"picked": "picked", "worktree": "worktree ready", "deps": "dependencies linked", "brief": "brief written", "build": "building",
              "start": "landing (met a conflict)", "rebase": "rebuild", "landed": "landing", "closed": "landing (issue closed)",
-             "filed": "follow-ups filed", "blocked": "stopped"}
+             "filed": "follow-ups filed", "blocked": "stopped", "fit": "fits main",
+             # the parent's one review of all its parts (wrrec(), lib/whole.sh)
+             "whole": "Whole review"}
     if st == "start" and ln.get("of") != "rebase":
         return "between steps"
     if st in fixed:
         return fixed[st]
-    if st == "fit":
-        return "fits main"
     if st == "review":
         return f"review {nth}" + ("" if alt(r, "") == "" else f" ({tstr(r)})")
     if st == "fix":
@@ -564,7 +564,7 @@ def lstate(ln):
     st, r = ln.get("step"), ln.get("result")
     if (st == "test" and r == "fail") or (st == "issue" and r != "ok") or (st == "review" and r in ("fail", "stopped")) \
             or (st == "judge" and r == "failed") or (st == "blocked" and ln.get("stop") != "yes") or (st == "fit" and r == "failed") \
-            or (st == "lint" and r == "error"):
+            or (st == "lint" and r == "error") or (st == "whole" and r == "failed"):
         return "failed"
     return "skipped" if st == "test" and r == "skipped" else "done"
 

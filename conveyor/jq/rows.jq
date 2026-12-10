@@ -20,8 +20,9 @@
 def filingfail: .step == "blocked" and (.filing == true or (.filing == null and (.reason | type) == "string"
   and (.reason | startswith("the card landed, but ") and contains("The findings are in the kept review"))));
 # notstage: a line that leaves the card at its stage (fold's .l below; rowsview.py NOTL): a closing line, a call beside
-# the review, a refused landing, a fit or a loopend. health() in lib/views.sh reads this def and filingfail from here.
-def notstage: .step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend");
+# the review, a refused landing, a fit, a loopend or the parent's whole-feature review (wrrec(), lib/whole.sh), written
+# after its card ended. health() in lib/views.sh reads this def and filingfail from here.
+def notstage: .step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "whole");
 # Why the fix loop ended on a review or filed line: its stop, with this card's own reviews (the record's pass, given as
 # own) and rounds then (card.sh loopstop()), else null. One line: history reviews (revdetail(), lib/donewhen.sh) reads it.
 def loopend: if (.stop | type) == "string" then {stop, own: .pass, rounds} else null end;
@@ -248,7 +249,10 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
       | if $x.step == "filed" and .lc.step == "landed" and .lc.followups == null then .lc.followups = $x.followups else . end
       | if $x.step == "blocked" then .lb = $x.time else . end
       | if $mark then . else
-          (if .n == 0 then .first = ($x | {card, issue, mainRed, testFile, noIssue, title, time, branch, base, beyond, lane, cardKind, origin, entry})
+          # A whole line can be a card's first line (whole-<parent>, a parent with no card: wrrun(), lib/whole.sh): it is
+          # still a priced step, timed from its own time, as no line is before it.
+          (if .n == 0 then .first = ($x | {card, issue, mainRed, testFile, noIssue, title, time, branch, base, beyond, lane, cardKind, origin, entry}) else . end
+           | if .n == 0 and $x.step != "whole" then .
            # A judge line is a step of its own: its tokens and usage are the judge's, which the review line's do not hold. It is
            # priced at its model as the engine's spent() prices it (SPENTSTEPS, lib/records.sh). One with no sec ran no call
            # and costs nothing (spent(), lib/records.sh), so it is no step. So is a split line with no sec: its judge was
@@ -257,9 +261,9 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
            # A warm line is priced as a judge line is; one with no usage reached no model, so it is no step either (spent()).
            # So is a fit line (fitrec(), lib/claim.sh): one with a usage holds the fast resolver's judge call, and one with
            # unread a call whose usage could not be read, a step with no price.
-           elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase")) or (($x.step | IN("judge", "split", "grown")) and ($x | has("sec")))
+           elif ($x.step | IN("seats", "build", "review", "test", "fix", "rebase", "whole")) or (($x.step | IN("judge", "split", "grown")) and ($x | has("sec")))
              or (($x.step | IN("warm", "fit")) and ($x.usage | type) == "object") or ($x.step == "fit" and ($x.unread | type) == "string")
-             then .s1 += [$x | stepline($gt)]
+             then .s1 += [(if .n == 0 then $x.time else $gt end) as $p | $x | stepline($p)]
            elif $x.step == "blocked" and ($x.spent | type) == "object" then .s2 += [$x | spentline($gt)] else . end)
           | .n += 1 | .gt = (if $x.step | IN("judge", "warm") then $gt else $x.time end)
           # A refused landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), or a loopend line (the stop of

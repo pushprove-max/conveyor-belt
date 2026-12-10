@@ -659,5 +659,53 @@ class Daemon(unittest.TestCase):
         self.assertEqual(self.rpc("issue", "r", data=bad.encode())[0], 1)
 
 
+class WholeReview(unittest.TestCase):
+    def test_whole_line_is_a_priced_step_named_whole_review(self):
+        """Bug caught (issue 3214): a parent's whole-feature review (its whole line, wrrec(), lib/whole.sh) was on no
+        card page and in no cost. The engine's steps and the row's steps price it with its judge call, track.py and
+        track.jq draw it as the step Whole review with its model (failed when the review did not run), and the card
+        stays at the stage of its line before it."""
+        lines = [line("picked", time="2026-11-01T00:00:00Z", title="t"), line("build", time="2026-11-01T00:01:00Z"),
+                 line("whole", time="2026-11-02T00:00:00Z", result="kept", model="m", sec=30, usage={"output": 9}, followups=[20],
+                      judge={"model": "j", "sec": 4, "usage": {"output": 1}}),
+                 line("whole", time="2026-11-03T00:00:00Z", result="failed", reason="review failed", followups=[])]
+        data = "\n".join(lines) + "\n"
+        code, out, err = run("steps", data=data)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([s["step"] for s in json.loads(out)], ["build", "whole", "judge", "whole"])
+        records = os.path.join(CONVEYOR, "lib", "records.sh")
+        spent = subprocess.run(["bash", "-c", 'eval "$(sed -n "/^SPENTSTEPS=/,/]\'$/p" "$1")"; jq -cs "$SPENTSTEPS"', "_", records],
+                               input=data, capture_output=True, text=True, check=True)
+        self.assertEqual(spent.stdout, out, "SPENTSTEPS's steps of the whole lines")
+        code, out, err = run("rows", *ROWARGS, data=data)
+        self.assertEqual((code, err), (0, ""))
+        row = json.loads(out)[0]
+        self.assertIn("whole", [s["step"] for s in row["steps"]])
+        want = [["Whole review", "done", "m"], ["Whole review", "failed", None]]
+        got = [[r["name"], r["state"], r.get("model")] for r in track.track(row, None, None)["records"] if r["name"] == "Whole review"]
+        self.assertEqual(got, want, "track.py's whole records")
+        recs = jq(source("jq/track.jq") + " map(track(null; null))", [row])
+        got = [[r["name"], r["state"], r.get("model")] for r in json.loads(recs)[0]["records"] if r["name"] == "Whole review"]
+        self.assertEqual(got, want, "track.jq's whole records")
+        code, out, err = run("rows", *ROWARGS, data="\n".join(lines[:2]) + "\n")
+        self.assertEqual((code, err, row["step"]), (0, "", json.loads(out)[0]["step"]), "the whole line moved the card's stage")
+
+    def test_a_whole_line_alone_is_a_priced_step(self):
+        """Bug caught (issue 3214, review E13): the whole line of a parent with no card is the first and only line of
+        its card whole-<parent> (wrrun(), lib/whole.sh), and the first line was read as the card's opening alone, so
+        the row had no step and the Board no price for the review. It is a step with its model and usage, which the
+        Board prices; rows.jq gives the same."""
+        u = {"output": 9}
+        data = line("whole", time="2026-11-02T00:00:00Z", card="whole-7", issue=7, result="none", model="m", sec=30, usage=u, followups=[]) + "\n"
+        want = [["whole", "m", u, 30]]
+        code, out, err = run("rows", *ROWARGS, data=data)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([[s["step"], s.get("model"), s.get("usage"), s.get("ran")] for s in json.loads(out)[0]["steps"]], want)
+        jq = subprocess.run(["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
+                                                                          for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")],
+                            input=data, capture_output=True, text=True, check=True)
+        self.assertEqual([[s["step"], s.get("model"), s.get("usage"), s.get("ran")] for s in json.loads(jq.stdout)[0]["steps"]], want, "rows.jq's steps")
+
+
 if __name__ == "__main__":
     unittest.main()

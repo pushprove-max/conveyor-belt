@@ -145,6 +145,7 @@ PROBLEM = (
     ("pipeline:7\t", snap(needsYou={"pipeline": [{"issue": 7, "title": "t"}]})),
     ("farDeps:7:o/r#1\t", snap(needsYou={"farDeps": [{"issue": 7, "ref": "o/r#1", "reason": "r"}]})),
     ("shutDeps:7\t", snap(needsYou={"shutDeps": [{"issue": 7, "reason": "r"}]})),
+    ("whole:7\t", snap(needsYou={"whole": [{"issue": 7, "title": "The whole-feature review of #7 did not run: r"}]})),
     ("pick:7\t", snap(needsYou={"pick": [{"issue": 7, "title": "t"}]})),
     ("asks:7:c1\t", snap(needsYou={"asks": [{"issue": 7, "card": "c1", "question": "q"}]})),
 )

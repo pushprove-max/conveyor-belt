@@ -570,6 +570,7 @@ issues build them. Change nothing else.'
 # The earlier slices of an issue's grown change (growprior(), growgone()) and a split part's side of the check
 # (growpart(), growparts()).
 . "${BASH_SOURCE[0]%/*}/grow.sh" || return 1 # by its own path: a test sources this file alone, with no HERE
+. "${BASH_SOURCE[0]%/*}/whole.sh" || return 1 # wrgate(): the whole-feature review before a parent with parts closes (umbrellas())
 # The files of the staged change of <worktree>, documentation (*.md) left out, as a JSON list.
 growfiles() { git -C "$1" add -A && git -C "$1" diff --cached --no-renames --name-only HEAD -- . ':!*.md' | jq -Rsc 'split("\n") | map(select(. != ""))'; }
 growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0 when the card goes on as it was; 2 when it goes on split; 1 when it blocked
@@ -740,6 +741,8 @@ growstop() { # <card> <issue> <worktree> <grown json> <why>
 # parts: openissues()) whose parts are each closed, or landed (its newest card has a landed or pushed line: landed()
 # in DEPS, so a part built again after a landing waits for its new card; not one landed with items not met, $dwo), is closed, with a comment that names them and says which landed, and released from held, once the slice cards of its split line (below), if it has one, have each ended too (one plainly shut is named in the comment and read again, as for a split; one landed off main is named on stderr). Push on or off alike: with push off (rules.push), a landed part stays
 # open until the owner's push, and a split's slices are its parts, so its umbrella waited for that push.
+# A parent of 2 parts or more, one of them landed, is closed only once its whole-feature review has run (or failed) and
+# each follow-up it filed has landed on main or is shut (wrgate(), lib/whole.sh).
 # So is each open issue of the list with no parts (its slices were never attached as its sub-issues) that is the
 # umbrella of a split (a split line with filed slices) whose slices each have a landed line with no item not met, or a closed line (main
 # already does it: ALREADY-DONE) that is not a shut one (SHUT: the owner closed it by hand; OWNSHUT: the owner shut the card).
@@ -772,6 +775,9 @@ umbrellas() { # <open issues, a json list> [<done line>]
     # $mv: those the owner dropped as moved out (MOVEDOUT, `shut <card id> --moved`): named as not built. Bugs: the
     # comment said each Done-when item was built; a parent with parts left out a card cut from a grown slice.
     sl=$s; [ "$k" != parts ] || { sl=$w; w=$cur; cur=$more; }
+    # A parent of 2 parts or more gets one whole-feature review first, and stays open while a follow-up that review
+    # filed is open (wrgate(), lib/whole.sh). Its stdin is not this loop's list.
+    [ "$k" != parts ] || wrgate "$n" "$(jq -c --argjson n "$n" 'first(.[] | select(.number == $n)) // {}' <<<"$1")" "$1" "$cs" < /dev/null || continue
     g=''; mv=''; [ "$k" = parts ] || g=$(gonein "$s" "$cs") || g=''
     mv=$(gonein "$sl" "$cs" "$MOVEDOUT") || mv=''; if [ "$k" = parts ]; then m="Conveyor: each part of this issue is closed or landed ($s), so this issue is closed too."; [ -z "$w" ] || m+=" Slices of its split were shut without landing, so their Done-when items are not built: $w. \`conveyor.sh retry $n\` builds them again."; elif [ -n "$w" ]; then m="Conveyor: each follow-up of this issue ended ($s), so this issue is closed. These were shut without landing, so their Done-when items are not built: $w. \`conveyor.sh retry $n\` builds them again."
     elif [ -n "$g$mv" ]; then m="Conveyor: each follow-up of this issue ended ($s), so this issue is closed."; else m="Conveyor: the last follow-up of this issue is done ($s), so each of its Done-when items is built."; fi; [ -z "$g" ] || m+=" These were closed before their build because $GONECLOSE, so their Done-when items are not built: $g."

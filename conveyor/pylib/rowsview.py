@@ -16,12 +16,13 @@ import re
 from .cardruns import epoch, isnum
 
 MARKS = ("start", "filed", "pushed", "issue")
-SESSIONS = ("seats", "build", "review", "test", "fix", "rebase")
+SESSIONS = ("seats", "build", "review", "test", "fix", "rebase", "whole")
 ENDS = ("landed", "closed", "blocked", "pushed")
 # The lines that are not a card's last stage line (l): its closing lines, the calls beside the review, and a refused
 # landing or a fit (land, fit: landrefused() and fitrec(), lib/claim.sh), and a loopend line (the stop of the review
-# before it: cardfix(), lib/card.sh), which leave the card at its stage.
-NOTL = ("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend")
+# before it: cardfix(), lib/card.sh), and the parent's whole-feature review (wrrec(), lib/whole.sh), written after its
+# card ended, which leave the card at its stage.
+NOTL = ("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "whole")
 # The lines of a call that ran beside the review (a judge, a keep-warm ping): they move no clock, their seconds are their sec.
 CALLS = ("judge", "warm")
 FIRST = ("card", "issue", "mainRed", "testFile", "noIssue", "title", "time", "branch", "base", "beyond", "lane", "cardKind", "origin", "entry")
@@ -504,11 +505,16 @@ def _bystep(s, x):
 
 def _nomark(s, x, gt):
     step = _step(x)
-    if s.get("n") == 0 and isnum(s.get("n")):
+    first = s.get("n") == 0 and isnum(s.get("n"))
+    if first:
         s["first"] = {k: x.get(k) for k in FIRST}
+    # A whole line can be a card's first line (whole-<parent>, a parent with no card: wrrun(), lib/whole.sh): it is
+    # still a priced step, timed from its own time, as no line is before it.
+    if first and step != "whole":
+        pass
     elif _is(*SESSIONS)(x) or (step in ("judge", "split", "grown") and "sec" in x) or (step in ("warm", "fit") and isinstance(x.get("usage"), dict)) \
             or (step == "fit" and isinstance(x.get("unread"), str)):
-        s["s1"] = jadd(s.get("s1"), [stepline(x, gt)])
+        s["s1"] = jadd(s.get("s1"), [stepline(x, x.get("time") if first else gt)])
     elif step == "blocked" and isinstance(x.get("spent"), dict):
         s["s2"] = jadd(s.get("s2"), [spentline(x, gt)])
     s["n"], s["gt"] = jadd(s.get("n"), 1), gt if step in CALLS else x.get("time")
