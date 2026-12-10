@@ -74,11 +74,12 @@ testcardact() { # <hold | release | shut> <card id>...
   # An entry hold holds anew gets reheld, which a release takes away with held: askheldgone() (lib/needsask.sh) reads
   # it, so a Needs-you item's old Release it does not release a hold set after the card was filed held (a card's
   # release has no HOLDLOG line). It is a mark, not a time: a clock set back would date a new hold before the item.
-  # One held already keeps its reheld, or none.
+  # One held already keeps its reheld, or none. A release takes away filedheld too (tcput(), lib/testaction.sh): the
+  # hold the card was filed with is gone.
   jq -c --argjson ids "$ids" --arg a "$act" --argjson g "$given" 'def named: (.id | IN($ids[])) or (.card | IN($ids[]));
     def mark: if has("foreman") then . else .foreman = (.held == true and (.file | type) == "string") end;
     {cards: (if $a == "shut" then map(select((named and (.card == null or (.card | IN($g[])))) | not))
-      else map(if named then mark | (if $a != "hold" then del(.held, .reheld) elif .held == true then . else .held = true | .reheld = true end)
+      else map(if named then mark | (if $a != "hold" then del(.held, .reheld, .filedheld) elif .held == true then . else .held = true | .reheld = true end)
         else . end) end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
     || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the record of the Tests page's cards could not be written; nothing changed" >&2; return 1; }
   exec {lock}>&-

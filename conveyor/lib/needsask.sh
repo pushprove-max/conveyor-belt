@@ -616,10 +616,13 @@ needsnotify() {
 # marked the owner's). Held: an issue the control record's held has, a card whose entry on the Tests page's record is
 # held. Released since: an issue with any drop of its hold in HOLDLOG (read as splitmine(), lib/grow.sh, reads it), so
 # the hold the item asks about is gone though a later `control hold` holds it again; a card whose entry is reheld (held
-# again by `control hold`, testcardact()): a card's release leaves no HOLDLOG line, and an entry filed held is not
-# reheld. No time is compared: the follow-up was filed held when the item was asked, so each drop or new hold came
-# after it, and a clock set back would date a new hold before the item. One whose hold or HOLDLOG cannot be read is
-# left as it is, and said.
+# again by `control hold`, testcardact()): a card's release leaves no HOLDLOG line. A card's hold is the one the item
+# asks about only when its entry is filedheld (tcput() marks an entry filed held, a release takes the mark away). A held
+# card with neither mark (old) was saved by an engine before the filedheld mark, which may have released it and held
+# it again since the answer: it is never released by the answer, and is asked again as below; then askheldmark() marks
+# it, as the item asked again is about the hold it has now. No time is compared: the follow-up was filed held when the
+# item was asked, so each drop or new hold came after it, and a clock set back would date a new hold before the item.
+# One whose hold or HOLDLOG cannot be read is left as it is, and said.
 #   - Not held, or released since, the item open or answered ASKHELDREL: answered ASKHELDGONE. Bugs it stops: the owner
 #     ran the `control release` the item asked for, and Needs you kept asking; an old answer released a new hold.
 #   - Held, answered ASKHELDREL as decision.sh marked the owner's (askedby()): the owner's `control release` of the
@@ -627,7 +630,18 @@ needsnotify() {
 #   - Held, answered any other text but ASKHELDKEEP, or ASKHELDREL not marked the owner's (auto decide's, a Foreman's:
 #     only the owner releases a held follow-up): asked again with the options. The answer is matched as it is, control
 #     characters too. Bug it stops: that answer closed the item and the follow-up stayed held with nothing in Needs you.
+#   - Old, answered any text but ASKHELDKEEP: asked again with the options, then marked. Bug it stops: an old answer
+#     released a hold the owner set again before the upgrade.
 ASKHELDGONE='Closed: the follow-up is no longer held'
+# askheldmark <card id>: marks the card's entry filedheld under the record's lock, as testcardact() writes it, while it
+# is still held and not reheld (a release and hold since the read leaves it unmarked). Exit 1 when it could not.
+askheldmark() {
+  local lock rc=0
+  { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || return 1
+  jq -c --arg c "$1" '.cards |= map(if (.id == $c or .card == $c) and .held == true and .reheld != true then .filedheld = true else . end)' \
+    "$TACARDS" > "$TACARDS.new" 2>/dev/null && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; rc=1; }
+  exec {lock}>&-; return $rc
+}
 askheldgone() {
   local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl} rows c id asked f kind ans q h e drops='[]'
   [ -e "$led" ] || return 0
@@ -642,7 +656,8 @@ askheldgone() {
       h=$(jq -r --argjson n "${f#\#}" --slurpfile d <(printf '%s' "$drops") 'if any($d[0][]; .issue == $n) then false
         else .held | index($n) != null end' <<<"$c" 2>/dev/null) \
         || { echo "conveyor: the hold of $f could not be read; decision $id waits" >&2; continue; }
-    else h=$(jq -r --arg c "$f" 'any(.cards[]; (.id == $c or .card == $c) and .held == true and .reheld != true)' "$TACARDS" 2>/dev/null) \
+    else h=$(jq -r --arg c "$f" '[.cards[] | select((.id == $c or .card == $c) and .held == true and .reheld != true) | .filedheld == true]
+      | if any then true elif length > 0 then "old" else false end' "$TACARDS" 2>/dev/null) \
       || { echo "conveyor: the hold of $f could not be read; decision $id waits" >&2; continue; }; fi
     case $h:$kind in
       false:open | false:release)
@@ -652,13 +667,18 @@ askheldgone() {
           echo "conveyor: decision $id is answered \"$ans\" by the owner: the follow-up $f is released" >&2
           mainclose "$id" "$asked" "$ans" "$ASKHELDGONE" || echo "conveyor: decision $id could not be closed after the release of $f" >&2
         else echo "conveyor: decision $id is answered \"$ans\", but the follow-up $f could not be released: ${e//$'\n'/ }; it is tried again in the next pass" >&2; fi ;;
-      true:other | true:notowner)
-        e="its answer \"${ans:0:200}\" released nothing"
-        [ "$kind" = other ] || e="its answer \"${ans:0:200}\" is not the owner's, and only the owner releases it"
-        e=$(CONVEYOR_MAIN=$MAIN bash "$dec" add "$id" "$q" none "conveyor engine: askheldgone" --options "[\"$ASKHELDREL\", \"$ASKHELDKEEP\"]" \
-           --reask "$e; the follow-up $f is still held" 2>&1 >/dev/null) \
-           && echo "conveyor: decision $id is asked again: its answer \"$ans\" released nothing, and the follow-up $f is still held" >&2 \
-           || echo "conveyor: decision $id could not be asked again: ${e//$'\n'/ }; the follow-up $f is still held" >&2 ;;
+      true:other | true:notowner | old:release | old:other | old:notowner)
+        case $kind in
+          other) e="its answer \"${ans:0:200}\" released nothing" ;;
+          notowner) e="its answer \"${ans:0:200}\" is not the owner's, and only the owner releases it" ;;
+          *) e="its answer \"${ans:0:200}\" released nothing, as an older engine saved the hold, and it cannot be told from a hold set again after the answer" ;;
+        esac
+        if e=$(CONVEYOR_MAIN=$MAIN bash "$dec" add "$id" "$q" none "conveyor engine: askheldgone" --options "[\"$ASKHELDREL\", \"$ASKHELDKEEP\"]" \
+           --reask "$e; the follow-up $f is still held" 2>&1 >/dev/null); then
+          echo "conveyor: decision $id is asked again: its answer \"$ans\" released nothing, and the follow-up $f is still held" >&2
+          [ "$h" != old ] || askheldmark "$f" \
+            || echo "conveyor: the follow-up $f could not be marked as the hold decision $id asks about; its next answer is asked again too" >&2
+        else echo "conveyor: decision $id could not be asked again: ${e//$'\n'/ }; the follow-up $f is still held" >&2; fi ;;
     esac
   done < <(jq -r --arg gone "$ASKHELDGONE" --arg rel "$ASKHELDREL" --arg keep "$ASKHELDKEEP" '.[]
     | select((.id | type) == "string" and (.id | startswith("filedheld-")) and (.answer != $gone or ._by == "owner"))

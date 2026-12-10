@@ -185,10 +185,12 @@ tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/nu
     else [.[] | objects | select((.card | type) == "string")] | group_by(.card)
       | map(select(any(.[]; '"$TADONE"') and (any(.[]; .step == "bugproof" and (.speed.fix? | IN("deleted", "merged"))) | not)) | {key: .[0].card, value: true}) | from_entries end' 2>/dev/null) || drop='{}'
   # The record goes to jq on its input, and the body as a file: Linux refuses an argument over 128 KiB.
+  # A card filed held is filedheld too, until a release (testcardact()): askheldgone() (lib/needsask.sh) releases on its
+  # Needs-you item's answer only a hold so marked, the hold the item asks about.
   jq -c --arg f "$1" --arg t "${2:0:200}" --rawfile b <(printf '%s' "$3") --arg at "$(clock)" --arg id "$id" --arg held "${4:-}" --arg label "${5:-}" --arg labels "${6:-}" --arg parent "${7:-}" --slurpfile drop <(printf '%s' "$drop") \
     --arg area "$(filearea "" "${1:-$3}" 2>/dev/null)" --arg ap "${AREA:-}" --arg ty "${TYPE:-}" --argjson pr "${PRIOS:-[]}" \
     "$DEPS"'. + [{file: (if $f == "" then null else $f end), title: $t, body: $b, time: $at, id: $id, card: null}
-      + {foreman: ($held == "foreman")} + (if $held == "held" or $held == "foreman" then {held: true} else {} end) + (if $label == "" then {} else {label: $label} end)
+      + {foreman: ($held == "foreman")} + (if $held == "held" or $held == "foreman" then {held: true, filedheld: true} else {} end) + (if $label == "" then {} else {label: $label} end)
       + (($labels | if . == "" then null else fromjson end) as $l | if $area == "" or any(($l // [])[]; startswith($ap)) then (if $l == null then {} else {labels: $l} end)
          else {labels: (($l // [$ty, $pr[-1]]) + [$area])} end)
       + (if $parent == "" then {} else {parent: ($parent | tonumber)} end)]

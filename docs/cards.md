@@ -632,7 +632,9 @@ names <the path or word>. It starts once the owner releases it." Its log line an
 the loop then releases the follow-up. "Leave it held" keeps it held. Any other answer, or a "Release it" that auto or
 the Foreman gives, releases nothing, so Needs you asks again. Needs you closes the decision once the follow-up is no
 longer held. It closes it too when you release the follow-up issue yourself, even if you hold it again before the loop
-looks: that new hold is yours, and an older "Release it" does not release it. A follow-up with a `Release fix:` line is never held by this rule. A follow-up that names neither starts
+looks: that new hold is yours, and an older "Release it" does not release it. A follow-up card that an older version
+of the belt held does not get released by your "Release it". Needs you asks again, and your next "Release it" releases
+it. A follow-up with a `Release fix:` line is never held by this rule. A follow-up that names neither starts
 at once.
 
 Two answers get no follow-ups: a decision in your own words that starts with `FILE: `, and an option of a question

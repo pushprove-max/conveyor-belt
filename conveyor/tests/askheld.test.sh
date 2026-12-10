@@ -60,3 +60,32 @@ t_askheldanswers() {
   [ "$(jq -c '.held | map(select(IN(7, 8, 9, 10, 11)))' "$ST/control.json")" = '[7,8,9,10]' ] \
     || fail "the pass did not release 11 alone: $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"
 }
+
+# #3196 follow-up. Bug it catches: on an engine before the filedheld mark, the owner answered a held follow-up card
+# Release it, then ran `control release` and `control hold` of it; after the upgrade the entry is held with no mark,
+# and the first pass took the old answer for this hold and released it. The card stays held, the item is asked again
+# and the entry gets the mark, so the owner's next Release it releases it and closes the item.
+t_askheldold() {
+  setup '[]'
+  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
+  local id=filedheld-c20261101T000000-belt-3-kc fc=c20261101T000000-belt-5-0 out
+  d() { CONVEYOR_MAIN=$R bash "$SRC/../.claude/scripts/decision.sh" "$@" > /dev/null || fail "decision.sh $* failed"; }
+  mkdir -p "$ST/testactions" && jq -cn --arg c "$fc" '{cards: [{id: $c, title: "Fix it", body: "b", held: true}]}' > "$ST/testactions/cards.json" \
+    || fail "the held follow-up card could not be written"
+  d add "$id" "Card c20261101T000000-belt-3: the follow-up $fc \"Fix it\" of the chosen option 3 was filed held: it names the word security; release it with control release $fc" \
+    none "conveyor engine: card c20261101T000000-belt-3 answered" --options '["Release it", "Leave it held"]'
+  d answer "$id" 'Release it' --by owner
+  fx_in 'askheldgone'
+  [ "$RC" = 0 ] || fail "askheldgone failed ($RC): $(cat "$T/$CASE/run.out")"
+  out=$(jq -c --arg c "$fc" '.cards[] | select(.id == $c) | [.held, .filedheld]' "$ST/testactions/cards.json")
+  [ "$out" = '[true,true]' ] || fail "the old Release it released the hold an older engine saved, or the entry was not marked: $out $(cat "$T/$CASE/run.out")"
+  out=$(jq -sc --arg i "$id" 'map(select(.id == $i)) | last | [.answer, .options]' "$CONVEYOR_LEDGER")
+  [ "$out" = '[null,["Release it","Leave it held"]]' ] || fail "the item is not asked again with its options: $out $(cat "$T/$CASE/run.out")"
+  d answer "$id" 'Release it' --by owner
+  fx_in 'askheldgone'
+  [ "$RC" = 0 ] || fail "the second askheldgone failed ($RC): $(cat "$T/$CASE/run.out")"
+  [ "$(jq -c --arg c "$fc" '.cards[] | select(.id == $c) | .held // false' "$ST/testactions/cards.json")" = false ] \
+    || fail "the Release it given after the item was asked again did not release $fc: $(cat "$ST/testactions/cards.json") $(cat "$T/$CASE/run.out")"
+  [ "$(jq -sr --arg i "$id" 'map(select(.id == $i)) | last | .answer' "$CONVEYOR_LEDGER")" = 'Closed: the follow-up is no longer held' ] \
+    || fail "the item of the released card is not closed: $(cat "$CONVEYOR_LEDGER")"
+}
