@@ -6,9 +6,10 @@ it does not know with Refused, which names the file and the line."""
 import re
 from collections.abc import Iterable
 
+from ..schema import commit
+
 ENG = re.compile(r"^conveyor/tests/[^/]+\.test\.sh$")
 LIB = re.compile(r"^conveyor/lib/[^/]+\.sh$")
-TREE = re.compile(r"^([0-9a-f]{40}|[0-9a-f]{64})$")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@")
 Change = tuple[str, str]
 Hunks = dict[str, list[tuple[int, int, int]] | None]
@@ -52,7 +53,7 @@ def testlines(text: str, name: str) -> dict[tuple[str, str], tuple[str, str, str
     rows = _tsv(text, name, 5, shape, 6)
     for n, line in enumerate(text.split("\n"), 1):
         f = line.split("\t")
-        if len(f) > 5 and not TREE.match(f[5]):
+        if len(f) > 5 and not commit(f[5]):
             raise Refused(f"{name} line {n}: no {shape} line")
     return {(f[0], f[1]): (f[2], f[3], f[4]) for f in rows}
 

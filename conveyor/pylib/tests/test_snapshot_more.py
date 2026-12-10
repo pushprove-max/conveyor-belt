@@ -314,7 +314,7 @@ class LoopState(unittest.TestCase):
                 self.assertEqual((run.call_args.args[0][2:], run.call_args.kwargs["env"]["CONVEYOR_MAIN"]), (["state-dir"], d + "/main-b"))
                 self.assertEqual(healthin.machinedaywhy(f, lambda: None),
                                  "today's spend of every project, $0.90, is 90% or more of the $1 all-projects daily limit")
-                # The own limit's pause and the guard stand over it, as in state().
+                # A manual pause stands over it, as in state().
                 self.assertEqual(healthin.statenow(f, {"mode": "pause"}, None, None, lambda: None), "paused")
                 # A day file over 15 minutes old is read fresh: the own project's spend then comes from spent().
                 write(own, {"usd": 0.5}, n - 901)
@@ -615,6 +615,18 @@ class Drift(unittest.TestCase):
                 got = release.driftof(f, DRIFTCARDS, old)
                 with open(f.state + ".drift", encoding="utf-8") as kf:
                     self.assertEqual((kf.readline().strip(), enc(got)), want[name], name)
+
+    def test_driftof_reuses_the_shells_kept_drift(self):
+        """Bug caught: driftof() made the drift again though STATE.drift kept one under the key the bash driftof() wrote
+        for the same lines ("965270094 574": DRIFTCARDS, no retried line), so each side made it again at each build.
+        The kept value is served as it is, and drift() is not run."""
+        kept = {"before": {"engine": "aaaa1111", "waited": 7}, "after": {"engine": "bbbb2222", "waited": 7}, "small": []}
+        with tempfile.TemporaryDirectory() as t:
+            f = mock.Mock(state=os.path.join(t, "state"))
+            with open(f.state + ".drift", "w", encoding="utf-8") as kf:
+                kf.write(f"965270094 574\n{enc(kept)}\n")
+            with mock.patch.object(release, "drift", side_effect=AssertionError("the drift was made again")):
+                self.assertEqual(release.driftof(f, DRIFTCARDS, []), kept)
 
     def test_driftof_remakes_a_drift_kept_with_no_wait_count(self):
         """Bug caught: after an upgrade, STATE.drift kept under the same key a drift with no waited count, and driftof()

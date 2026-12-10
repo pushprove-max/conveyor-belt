@@ -2,8 +2,10 @@
 """The snapshot's builders (lib/snapshot.sh, snapshot()), in-process: each part of the snapshot record as the jq of
 lib/snapshot.sh and lib/views.sh makes it, field for field and key for key (views.enc() writes it as jq -c does).
 
-  cards.py   the card parts: queue (order, holding, skipped, waiting), next, built, a split part's place (part:
-             {n, of[, grown]}), inFlight (the accounts each open card started on) and accounts (the host file's names)
+  cards.py   the card parts: queue (order, holding, skipped, waiting, the waitsOn of each waiting issue, and cards:
+             the cards with no GitHub issue that wait to be picked), next, built, a split part's place (part:
+             {n, of[, grown]}), a card's seats, inFlight (the accounts each open card started on) and accounts (the
+             host file's names)
   health.py  the parts of health made of the card lines (names, blocked, waiting, unpushed, the push failure, refused,
              pushFlaky, untimed, split, unchecked, landingPr, landingMerged), its stopped processes and cores, and
              testSlots

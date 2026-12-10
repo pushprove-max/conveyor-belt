@@ -3,8 +3,8 @@
 test_snapshot_tail.py, test_snapshot_acts.py, test_snapshot_tests.py, test_snapshot_suite.py, test_snapshot_queued.py,
 test_snapshot_presets.py, test_snapshot_blockspend.py, partsfx.py): the run of a jq program or a shell function of the
 engine on a fixture, the text of one, the Python snapshot's args for a fixture, a fixture's file and git command, a
-zone that is not UTC (awayzone()), card rows, and the inputs of snapmain.out() (inputs()); no cases
-of its own. A test file
+zone that is not UTC (awayzone()), a golden record's placeholders put as their values (fill()), card rows, and the
+inputs of snapmain.out() (inputs()); no cases of its own. A test file
 imports it as pylib.tests.snapfix."""
 import calendar
 import contextlib
@@ -99,6 +99,15 @@ def awayzone():
         else:
             os.environ["TZ"] = old
         time.tzset()
+
+
+def fill(v, subs):
+    """v with each string that is a key of subs (a golden record's placeholder: "{d}", "{x1500}", ...) put as its value."""
+    if isinstance(v, dict):
+        return {k: fill(x, subs) for k, x in v.items()}
+    if isinstance(v, list):
+        return [fill(x, subs) for x in v]
+    return subs.get(v, v) if isinstance(v, str) else v
 
 
 def bash(script, *args, **env):

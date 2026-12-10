@@ -4,7 +4,8 @@ in the cards folder), the landing turn (land.turn) and the order of the cards th
 <file>.new and then over <file>, under the lock on the card records file (locked(), lib/records.sh): claim.sh holds
 it as it runs this module, and a Python caller names that file (lock=) for the call to take it (pylib/locks.py).
 Usage: state.py <command> <cards folder> <arg>...
-  live <card>                                claim()'s other live claims (live()), its files the JSON list on stdin  claim <card> <worktree> <pid> <kh> <kn> <away> <apart>   the end of claim(); on stdin its files' JSON list, its wait
+  live <card>                                claim()'s other live claims (live()), its files the JSON list on stdin
+  claim <card> <worktree> <pid> <kh> <kn> <away> <apart>   the end of claim(); on stdin its files' JSON list, its wait
   giveway <card> <worktree> <kind> <cap>     giveway(); kind fixing, fix, red or empty. Exit 1: it did not give way
   turnon                                     the card that has the landing turn; exit 1 when none has it
   turntake <card> <pid>                      turntake(); exit 1 when another card has the turn

@@ -209,14 +209,6 @@ FULL = {
               "expected": {"x": 1}}}
 
 
-def fill(v, subs):
-    """v with each string that is a key of subs ("{d}", "{s1}", ...) put as its value."""
-    if isinstance(v, dict):
-        return {k: fill(x, subs) for k, x in v.items()}
-    if isinstance(v, list):
-        return [fill(x, subs) for x in v]
-    return subs.get(v, v) if isinstance(v, str) else v
-
 
 def stale(st, src):
     """versions.json as the hour before NOW's left it for the source src: one hour old, so a snapshot that keeps the
@@ -260,7 +252,7 @@ class Same(unittest.TestCase):
             py = {"survey": r["tests"]["settings"]["survey"], "suitePlan": r["tests"]["suitePlan"], "suiteNow": r["tests"]["suiteNow"],
                   "patternScan": r["tests"]["patternScan"], "serena": r["serena"], "bench": r["bench"]}
             for k in FIELDS:
-                self.assertEqual(enc(py[k]), enc(fill(want[k], subs)), f"{k}: the Python snapshot's is the first, the bash snapshot's the second")
+                self.assertEqual(enc(py[k]), enc(snapfix.fill(want[k], subs)), f"{k}: the Python snapshot's is the first, the bash snapshot's the second")
             self.assertEqual(list(r).index("serena"), list(r).index("lintCommands") + 1, "serena is not where the bash snapshot put it")
             self.assertEqual(list(r)[list(r).index("testMap") + 1], "bench", "bench is not where the bash snapshot put it")
             vp = os.path.join(st, "bench", "swe", "versions.json")

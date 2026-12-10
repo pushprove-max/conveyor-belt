@@ -200,13 +200,8 @@ def fixture(d, full, kept=False):
 LIMITS = {"fd": 7, "tam": 3, "tdx": 3, "tdl": 2700}
 
 
-def fill(v):
-    """v with each placeholder of golden_snapshot_tests.py put as its value on this machine."""
-    if isinstance(v, dict):
-        return {k: fill(x) for k, x in v.items()}
-    if isinstance(v, list):
-        return [fill(x) for x in v]
-    return {"{x1500}": "x" * 1500, "{linux}": sys.platform.startswith("linux")}.get(v, v) if isinstance(v, str) else v
+# Each placeholder of golden_snapshot_tests.py and its value on this machine (snapfix.fill()).
+PLACES = {"{x1500}": "x" * 1500, "{linux}": sys.platform.startswith("linux")}
 
 
 class Same(unittest.TestCase):
@@ -222,7 +217,7 @@ class Same(unittest.TestCase):
             self.assertEqual(rc, 0, err.getvalue()[-2000:])
             # The record as printed: each number keeps its text, so enc() gives each field's text back as printed.
             py = jqv.loads(out.getvalue())
-            want = fill(golden.GOLDEN[case])
+            want = snapfix.fill(golden.GOLDEN[case], PLACES)
             for k, v in want.items():
                 self.assertEqual(enc(py[k]), enc(v), f"{k}: the Python snapshot's is the first, the golden record's the second")
             return py, want
@@ -236,7 +231,7 @@ class Same(unittest.TestCase):
         py, want = self.compare("fields", True)
         # Bug caught: the limit is the schema's default (or null), not the project's tunables.testActionTimeout; the
         # comparison above then holds the Python limit to the same override.
-        self.assertEqual((want["testActions"]["limit"], py["testActions"]["limit"]), (TALIMIT, TALIMIT))
+        self.assertEqual(want["testActions"]["limit"], TALIMIT)
         t = py["tests"]
         # The fixture reaches the branches it is built for: without them the comparison above proves little.
         a = next(x for x in t["files"] if x["file"] == "t/a.test.sh")
