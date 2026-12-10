@@ -10,6 +10,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # nicards: the record of the cards with no GitHub issue
 
 # sbentries <area> <effect> <first> <count>: that many entries of the self-heals list, ids h-<first>..., of that area
 # and effect, each from card c0-1 of issue 1, which has landed (so none waits for its card). Each is written now, so
@@ -52,6 +53,9 @@ t_healsbatchsize() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 3 ] || fail "heals batch --count with rules.batchsize 5 and 12 entries did not print 3 (rc $RC): $(cat "$T/$CASE/run.out")"
   fx_in 'healsbatch area:engine ""'
   [ "$(sbsizes)" = '[5,5,2]' ] || fail "heals batch with rules.batchsize 5 and 12 entries did not file cards of 5, 5 and 2: $(sbsizes) $(cat "$T/$CASE/run.out")"
+  # Self-heals list: no case read the area label of a batch card with no GitHub issue, so a filing that dropped it passed.
+  jq -e '[.cards[] | .labels | index("area:engine")] | length == 3 and all(. != null)' "$(nicards)" > /dev/null \
+    || fail "a batch card of area:engine with no GitHub issue lacks the area:engine label: $(jq -c '[.cards[] | .labels]' "$(nicards)")"
   # Bug it catches: ctlcheck() takes 5.0 (a whole number) and jq 1.8 prints it as 5.0, which healsbatchmax() read as
   # no number and gave 10. 12 ready entries then counted 2 cards, not 3.
   sbsize '.rules.batchsize = 5.0'; sbentries area:engine self-heals 12 12

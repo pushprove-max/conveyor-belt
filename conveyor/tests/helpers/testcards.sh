@@ -33,7 +33,8 @@ tcask() {
 # #1347: the other four kinds of card with no GitHub issue, each with its switch of the Rules tab's Cards with no GitHub
 # issue group (rules.foremanissues, followupissues, releaseissues, splitissues, each false = On). The helpers are named ni*.
 # nisetup <rule>: a case with the open issue #7 and the rule <rule> off. nipick: the pick, as the loop takes it, with
-# nothing else open; its output is "<card id> 0 false", or nothing.
+# nothing else open; its output is "<card id> 0 false", or nothing, after any line the pick logs (fx_in() keeps
+# stderr too: partshut()'s line, lib/partwait.sh, when it blocks a part whose sibling was shut without landing).
 nicards() { echo "$ST/testactions/cards.json"; } # the record of the cards with no GitHub issue
 nisetup() {
   setup "[$(issue 7 2026-01-01)]"

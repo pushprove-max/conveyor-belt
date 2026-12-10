@@ -200,8 +200,9 @@ t_repeatyes() {
 # `shut` ends an open card through endcard() (shutopen(), lib/run.sh), whose block() line has the reason OWNSHUT
 # (lib/issues.sh): the owner's own act, no failure of the engine. Bug it catches: each shut counted, so the owner's
 # shuts filed a repeat issue "Repeated block: shut by the owner" that no engine fix could close. Three blocks have the
-# bare reason, three the note block() adds when GitHub refuses the issue comment (gh exit 3) and three the note it
-# adds when the comment fails another way (lib/push.sh block()): a skip of fewer forms lets the three of another file.
+# bare reason, three the note block() adds when Conveyor's privacy check refuses the issue comment or cannot run (gh_write() exit 3,
+# lib/issues.sh) and three the note it adds when the comment fails another way, as GitHub refusing it (lib/push.sh
+# block()): a skip of fewer forms lets the three of another file.
 t_repeatownshut() {
   setup '[]'
   local r='shut by the owner' n='shut by the owner [this not posted on the issue: HTTP 403]'
