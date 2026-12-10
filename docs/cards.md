@@ -362,9 +362,15 @@ card.
 A build or fix session may not write a code file from the shell: a redirect, a heredoc, `sed -i`, `cp`, `mv`, or a
 script such as `python3 - <<EOF` that opens the file for write. The guard refuses the call. Its message tells the
 session to use the Edit tool, with `replace_all` for the same text many times in one file. Markdown files and files
-under /tmp are allowed. A `node --test` call with no heap flag runs with `--max-old-space-size=4096` added, when it
-is the only `node` call in the command and its `node` is not in quotes. The guard refuses an uncapped call in other
-cases: a second `node` call in the same command, or a quoted `"node"`. It also refuses a call with a heap larger than
+under /tmp are allowed. The Edit tool writes text only, so a session writes an image file (.png, .jpg, .jpeg, .gif or
+.webp) with a plain `cp <image>... <folder>/`. The `cp` must be the only command in the call, with no option but
+`-t`. Each source is an image file name with no space or quote, or a glob with no quote such as `out/*.png` or
+`out/page-*.png`. The target is a folder that exists, or one image file name. When the folder does not exist yet,
+make it first with `mkdir -p` in a call of its own. The guard refuses a `mv` of images, a copy joined to another
+command and a copy with another option, and its message names the form that passes. The copy replaces a link at the
+target and does not write through it. A `node --test` call with no heap flag runs with `--max-old-space-size=4096`
+added, when it is the only `node` call in the command and its `node` is not in quotes. The guard refuses an uncapped
+call in other cases: a second `node` call in the same command, or a quoted `"node"`. It also refuses a call with a heap larger than
 4096, and a call that names no test file.
 
 No Claude session of a card uses Claude Code's auto memory. A card does not read notes that an earlier card kept, and

@@ -388,8 +388,10 @@ src_form() { # $1 = a path word, quotes allowed; $2 = how to resolve it (p_realp
   is_root "${R%%/*}" && [ "$R" != "${R%%/*}" ] && ! guard_git -C "$ROOTS_TOP" check-ignore -q -- "$R"
 }
 # image_copy: a plain cp of image files (#3040) passes, as the Edit tool writes no image. An allowlist: the only
-# options are -t/--target-directory; each source is a plain word ending in .png, .jpg, .jpeg, .gif or .webp; the
-# target ends so too (one source) or is an existing folder. A plain cp would write through a symlink or a hard link
+# options are -t/--target-directory; each source is a plain word ending in .png, .jpg, .jpeg, .gif or .webp, or a glob
+# `[<plain folder>/][<plain name start>]*.<one of them>` (#3192), unquoted, that the hook expands in the command's folder, each match such a word and
+# at least one; the target ends so too (one source) or is an existing folder, and a missing folder sets IMG_WHY, which
+# the refusal shows. A plain cp would write through a symlink or a hard link
 # at the destination onto the code it shares, and a check here cannot bind the file cp opens later. So CMD becomes,
 # for each source S and its destination D, `test -f S && <S is not D> && rm -f -- D && ( set -C && cat -- S > D )`,
 # which every later rule reads and the end of the hook runs (updatedInput), as it does the heap cap's. rm unlinks a
@@ -400,10 +402,13 @@ src_form() { # $1 = a path word, quotes allowed; $2 = how to resolve it (p_realp
 # rewrite is built from these words, so the cp is the command's only segment and its first word is `cp` itself (no
 # wrapper, no NAME=value). Codex drops the rewrite, so for Codex the end of the hook copies each pair with img_put,
 # within the run's sandbox, and refuses the cp, saying the copy is done. Any other shape returns 1 and is judged as any
-# cp is. $@ = cp's words after `cp`; reads SH_SEGS, WORDS (the segment's words) and INPUT; sets CMD, IMG_COPY,
+# cp is. $@ = cp's words after `cp`; reads SH_SEGS, SEG (the raw segment), WORDS (its words) and INPUT; sets CMD, IMG_COPY,
 # IMG_PAIRS (source and destination words, in turn) and IMG_DIR (the command's folder).
+IMG_RE='^(~/)?[A-Za-z0-9._/+@,:=-]+\.(png|jpg|jpeg|gif|webp)$'
+IMG_GLOB_RE='^(~/)?([A-Za-z0-9._/+@,:=-]+/)?[A-Za-z0-9._+@,:=-]*\*\.(png|jpg|jpeg|gif|webp)$'
 image_copy() {
-  local IMG='^(~/)?[A-Za-z0-9._/+@,:=-]+\.(png|jpg|jpeg|gif|webp)$' W DIR='' HAS_T=0 SKIP=0 OPS=() P N=0
+  local IMG=$IMG_RE W DIR='' HAS_T=0 SKIP=0 OPS=() P N=0 SRC=() M=()
+  IMG_WHY=''
   [ "${WORDS[0]-}" = cp ] && [ ${#WORDS[@]} = $(($# + 1)) ] || return 1
   for W in "${SH_SEGS[@]}"; do [[ ${W:1} != *[![:space:]]* ]] || N=$((N + 1)); done
   [ "$N" = 1 ] || return 1
@@ -419,7 +424,7 @@ image_copy() {
   [ "$SKIP" = 0 ] || return 1
   if [ "$HAS_T" = 0 ]; then [ ${#OPS[@]} -ge 2 ] || return 1; DIR=${OPS[-1]}; unset 'OPS[-1]'; fi
   [ ${#OPS[@]} -ge 1 ] && [[ $DIR =~ ^(~/)?[A-Za-z0-9._/+@,:=-]+$ ]] || return 1
-  for W in "${OPS[@]}"; do [[ $W =~ $IMG ]] || return 1; done
+  for W in "${OPS[@]}"; do [[ $W =~ $IMG || $W =~ $IMG_GLOB_RE ]] || return 1; done
   # The command's own folder: the payload's cwd (else this hook's), and for Codex its tool_input.workdir from there.
   IMG_DIR=$(jq -r '.cwd // empty | strings' <<<"$INPUT" 2>/dev/null); [ -n "$IMG_DIR" ] || IMG_DIR=$PWD
   if [ "${AGENT_KIND-}" = codex ]; then
@@ -427,9 +432,27 @@ image_copy() {
     case "$W" in '') ;; /*) IMG_DIR=$W ;; *) IMG_DIR=$IMG_DIR/$W ;; esac
   fi
   [ -d "$IMG_DIR" ] || return 1
+  # A glob's matches take its place, as the shell would put them; a glob with no match, or a match that is no plain
+  # image word (a space, a quote), refuses the whole cp. The words are read with quotes removed, so a glob counts only
+  # when the segment's raw text has no quote or backslash: the shell copies `'out/*.png'` or `out/\*.png` as one name.
+  for W in "${OPS[@]}"; do
+    if [[ $W =~ $IMG_GLOB_RE ]]; then
+      case "${SEG:1}" in *[\'\"\\]*) return 1 ;; esac
+      mapfile -d '' -t M < <(img_glob "$W" "$IMG_DIR")
+      [ ${#M[@]} -ge 1 ] || return 1
+      SRC+=("${M[@]}")
+    else SRC+=("$W"); fi
+  done
+  for W in "${SRC[@]}"; do [[ $W =~ $IMG ]] || return 1; done
+  OPS=("${SRC[@]}")
   P=$DIR
   case "$P" in \~/*) P=$HOME/${P#\~/} ;; /*) ;; *) P=$IMG_DIR/$P ;; esac
-  [ -d "$P" ] || { [ "$HAS_T" = 0 ] && [ ${#OPS[@]} = 1 ] && [[ $DIR =~ $IMG ]]; } || return 1
+  if ! [ -d "$P" ] && ! { [ "$HAS_T" = 0 ] && [ ${#OPS[@]} = 1 ] && [[ $DIR =~ $IMG ]]; }; then
+    # Only a word that names a folder (a trailing slash, -t, or no image name): `cp a.png b.png x.png` is no folder.
+    [ -e "$P" ] || ! { [[ $DIR == */ ]] || [ "$HAS_T" = 1 ] || ! [[ $DIR =~ $IMG ]]; } \
+      || IMG_WHY="make the folder first: mkdir -p ${DIR%/}, in a call of its own, then run the cp again"
+    return 1
+  fi
   [ -d "$P" ] && DIR=${DIR%/}/ # each source then goes to <folder>/<its name>
   local NEW=''
   IMG_PAIRS=()
@@ -440,6 +463,18 @@ image_copy() {
     IMG_PAIRS+=("$W" "$P")
   done
   CMD=$NEW IMG_COPY=1
+}
+# img_glob: $1 = a source word of IMG_GLOB_RE's shape, $2 = the command's folder. Prints each match there, NUL-ended,
+# as the word names it (`~/` kept), in the shell's order; a dot file is no match, as for the shell.
+img_glob() {
+  ( B=$1 IFS=''
+    case "$B" in \~/*) B=$HOME/${B#\~/} ;; esac
+    cd -- "$2" || exit 1
+    shopt -s nullglob
+    for F in $B; do
+      case "$1" in \~/*) F=\~/${F#"$HOME"/} ;; esac
+      printf '%s\0' "$F"
+    done )
 }
 # img_put: Codex's image copy, made by the hook (see the end of the hook). $1 = the command's folder, $2 = the real
 # folders the write must stay in, one a line ('' = any), $3 = the source word, $4 = the destination word. The source is opened
@@ -766,13 +801,22 @@ for i in "${!SH_SEGS[@]}"; do
         *) OPS+=("$W") ;;
       esac
     done
+    IMG_WHY='' IMG_HINT=''
     [ "$HEAD" = cp ] && image_copy "$@" && continue
+    # #3192: a refused cp or mv of image files names the one shape that passes, so the session need not try others.
+    if [ "$HEAD" = cp ] || [ "$HEAD" = mv ]; then
+      IMG_SRC=() # the sources: each operand with -t, else all but the last
+      if [ -n "$DIR" ]; then IMG_SRC=("${OPS[@]}"); elif [ ${#OPS[@]} -ge 2 ]; then IMG_SRC=("${OPS[@]:0:${#OPS[@]}-1}"); fi
+      [ ${#IMG_SRC[@]} -ge 1 ] && IMG_HINT="Image files: a plain \`cp <image>... <folder>/\` passes, with cp alone in the command, no option but -t, each source an image name with no space or quote or a glob such as out/page-*.png, into a folder that exists${IMG_WHY:+: $IMG_WHY}"
+      # Any source whose name ends as an image's does (a space in it too) gets the hint; one other source clears it.
+      for W in "${IMG_SRC[@]}"; do [[ $W =~ \.(png|jpg|jpeg|gif|webp)$ ]] || IMG_HINT=''; done
+    fi
     if [ "$HEAD" != tee ]; then
       if [ -n "$DIR" ]; then OPS=("$DIR"); elif [ ${#OPS[@]} -ge 2 ]; then OPS=("${OPS[-1]}"); else OPS=(); fi
     fi
     for W in "${OPS[@]}"; do
       { src_path "$W" || src_path "${W%/}/x"; } \
-        && write_block "$W" "$(case "$HEAD" in cp|mv) echo 'And to rename or move a tracked file use git mv' ;; esac)"
+        && write_block "$W" "$(case "$HEAD" in cp|mv) echo "And to rename or move a tracked file use git mv${IMG_HINT:+. $IMG_HINT}" ;; esac)"
     done
     continue ;;
   esac
