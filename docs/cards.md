@@ -590,14 +590,25 @@ An option that starts with `WONT-FIX: ` ends the card with no change. The card's
 as `wontfix`. When you choose it and the session changes nothing, the card closes, and Conveyor closes its issue as not planned, with your answer as the comment. The card is
 not blocked, and the belt does not pick the issue again. When the answer is not yours (`auto decide` or the Foreman
 gave it in the ledger), the `wontfix` value, the closed line and the comment say so and do not name you.
-A card cannot file an issue or a card. The session marks an option that asks for one to be filed: the option starts
-with `FILE: `, or with `WONT-FIX: FILE: `. Conveyor reads only this mark, not the other words of the option. When you
-choose a marked option, nothing files the issue. Needs you then shows an open decision `file-<card id>-<number>`, one
-for each marked option you choose. It names the card, the question and the option, so that you can file the issue
-yourself. `auto decide` leaves it to you. When Conveyor cannot add
-that decision, the answer blocks the card, and the reason names the option. For a card that was blocked already,
-`decide` keeps your decision, names the option and exits with status 1. A decision in your own words that starts with
-`FILE: ` gets the same open decision.
+The session marks an option that asks for an issue or a card to be filed: the option starts with `FILE: `, or with
+`WONT-FIX: FILE: `. Conveyor reads only this mark, not the other words of the option. In `.conveyor/decision.json`,
+`filings` holds the follow-ups of each marked option, by option number: 1 to 5 for each, each with a `title` of up
+to 120 characters and a `body` of up to 6,000. Conveyor refuses a question with a marked option that has no follow-ups,
+and the card is blocked with a reason that names `filings`. When you choose a marked option by its number, Conveyor
+files its follow-ups and releases them, in their order: as GitHub issues with the follow-up label, or, with the rule
+`followupissues` off, as cards with no GitHub issue. Your choice is the yes, so you do not file them and Needs you
+does not ask you to. The body of each one ends with the line "Follow-up of card <card id>: the owner chose
+`<option>`", and the log has a line for each one. The same option chosen again files no follow-up a second time.
+When a follow-up cannot be filed, the card is blocked: the reason gives the cause first, then the title. The
+follow-ups filed before it stay. For a card that was blocked already, `decide <card id> <option number>` files them in
+the same way, and exits with status 1 when one cannot be filed.
+
+Two answers get no follow-ups: a decision in your own words that starts with `FILE: `, and an option of a question
+that an older Conveyor kept with no `filings`. For these, Needs you shows an open decision `file-<card id>-<number>`,
+one for each marked option you choose. It names the card, the question and the option, so that you can file the issue
+yourself. `auto decide` leaves it to you. When Conveyor cannot add that decision, the answer blocks the card, and the
+reason names the option. For a card that was blocked already, `decide` keeps your decision, names the option and exits
+with status 1.
 `conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
 session's Edit, Write or MultiEdit of a `<card id>.decided` file. These guards do not stop a session's shell command
 that writes that file, or that runs `conveyor.sh decide` with the card's mark removed from its environment.
