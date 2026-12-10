@@ -191,41 +191,67 @@ t_planstep() {
 }
 # Bug it catches: the Board's /mockup confirmed a planner turn whose answer was never saved, so the plan had no
 # mockup (Mockup lab never ticked); a plain turn saved one; or a mockup turn that failed saved one, or its resume saved
-# none; or the mockup turn was sent the talk alone, not the decisions saved with `plan artifact`.
+# none; or the mockup turn was sent the talk alone, not the decisions saved with `plan artifact`. And: each mockup
+# turn saved its whole answer, the sentences around the page too, as the one artifact `mockup`, so the plan had one
+# version and Compare no pair; an answer with no page was kept as a mockup; the next turn was not sent the newest
+# mockup; the talk held the page.
 t_planmockup() {
-  local id
+  local id doc
   pl_setup
   id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
   pl_wait "$id" 'done'
-  [ ! -e "$ST/plans/$id/artifacts/mockup/mockup" ] || fail "a plain planner turn saved a mockup"
+  [ -z "$(ls -A "$ST/plans/$id/artifacts/mockup" 2>/dev/null)" ] || fail "a plain planner turn saved a mockup"
   # A decision saved after the last turn: the mockup turn writes the mockup from the decisions as they are now, so
-  # its prompt must hold it. The filing's decision batch is no decision of the plan and is not sent.
-  echo 'Use a strict CSP: no inline script.' > "$T/$CASE/dec" && echo '{"issues": []}' > "$T/$CASE/batch"
+  # its prompt must hold it. The filing's decision batch is no decision of the plan and is not sent. A mockup saved
+  # by hand as `mockup` stays as it is through the next version's save.
+  echo 'Use a strict CSP: no inline script.' > "$T/$CASE/dec" && echo '{"issues": []}' > "$T/$CASE/batch" && echo old > "$T/$CASE/old"
   loop plan artifact "$id" decision csp "$T/$CASE/dec" > /dev/null && loop plan artifact "$id" decision batch "$T/$CASE/batch" > /dev/null \
     || fail "the decisions could not be stored"
+  doc=$'<!DOCTYPE html>\n<html><body><p>one</p></body></HTML>'
+  printf 'Here is the page.\n%s\nTell me what to change.' "$doc" > "$STUB/pl-answer"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
   pl_wait "$id" 'done'
   grep -qF 'Use a strict CSP: no inline script.' "$STUB/pl-prompt" && grep -qF '### decision/csp' "$STUB/pl-prompt" \
     || fail "the mockup turn was not sent the decision saved after the last turn: $(cat "$STUB/pl-prompt")"
   ! grep -qF '"issues"' "$STUB/pl-prompt" || fail "the mockup turn was sent the filing's decision batch: $(cat "$STUB/pl-prompt")"
-  [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup" 2>/dev/null)" = 'plan from claude' ] && [ "$(loop plan list | jq -c '.[0].saved.mockup')" = true ] \
-    || fail "a mockup turn that answered on its first try saved no mockup: $(ls -R "$ST/plans/$id/artifacts" 2>&1)"
-  # The next turn fails, then resumes: without the first turn's file, only that resume can save the mockup again.
-  rm -f "$ST/plans/$id/artifacts/mockup/mockup"
+  [ "$(cat "$ST/plans/$id/artifacts/mockup/v1" 2>/dev/null)" = "$doc" ] && [ "$(loop plan list | jq -c '.[0].saved.mockup')" = true ] \
+    || fail "the first mockup turn did not save v1 as its HTML document alone, from the doctype to </html>: $(cat "$ST/plans/$id/artifacts/mockup/v1" 2>&1)"
+  [ "$(tail -n 1 "$ST/plans/$id/messages.jsonl" | jq -r .text)" = $'Here is the page.\n\nTell me what to change.\n\n[mockup v1 saved]' ] \
+    || fail "the talk line of the mockup turn is not the text outside the page, then the saved version: $(tail -n 1 "$ST/plans/$id/messages.jsonl")"
+  # Bug it catches: v1 alone, with no older `mockup` beside it, did not tick Mockup lab (saved.mockup checked above).
+  loop plan artifact "$id" mockup mockup "$T/$CASE/old" > /dev/null || fail "the old mockup could not be stored"
+  printf 'A second page.\n<html><p>two</p></html>\nIs it better?' > "$STUB/pl-answer"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
+  pl_wait "$id" 'done'
+  [[ $(cat "$STUB/pl-prompt") == *$'## The newest mockup of the plan\n\n### mockup/v1\n\n'"$doc" ]] \
+    || fail "the second mockup turn was not sent the newest mockup, v1: $(cat "$STUB/pl-prompt")"
+  [ "$(loop plan list | jq -c '.[0].mockups | map(.name) | sort')" = '["mockup","v1","v2"]' ] && [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup")" = old ] \
+    && [ "$(cat "$ST/plans/$id/artifacts/mockup/v2")" = '<html><p>two</p></html>' ] \
+    || fail "two mockup turns did not give v1 and v2, each its page alone, beside the old mockup: $(loop plan list | jq -c '.[0].mockups')"
+  # A turn that fails, then a resume whose answer has no page: neither saves a version; the next resume does.
   touch "$STUB/pl-fail"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
   pl_wait "$id" failed
-  [ ! -e "$ST/plans/$id/artifacts/mockup/mockup" ] || fail "a mockup turn that failed saved a mockup"
-  rm -f "$STUB/pl-fail"
+  rm -f "$STUB/pl-fail" && echo 'No page this time.' > "$STUB/pl-answer"
+  loop plan resume "$id" || fail "the resume of the mockup turn failed"
+  pl_wait "$id" failed
+  [ "$(pl_rec "$id" .reason)" = 'the answer has no HTML document' ] && [ "$(loop plan list | jq -c '.[0].mockups | map(.name) | sort')" = '["mockup","v1","v2"]' ] \
+    || fail "a mockup answer with no HTML document did not end failed with its reason, or saved a version: $(pl_rec "$id" .reason) $(ls "$ST/plans/$id/artifacts/mockup")"
+  echo '<html>three</html>' > "$STUB/pl-answer"
   loop plan resume "$id" || fail "the resume of the mockup turn failed"
   pl_wait "$id" 'done'
-  [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup" 2>/dev/null)" = 'plan from claude' ] && [ "$(loop plan list | jq -c '.[0].saved.mockup')" = true ] \
-    || fail "the resumed mockup turn's answer is not the plan's mockup: $(ls -R "$ST/plans/$id/artifacts" 2>&1)"
+  [ "$(cat "$ST/plans/$id/artifacts/mockup/v3" 2>/dev/null)" = '<html>three</html>' ] || fail "the resumed mockup turn's page is not v3: $(ls "$ST/plans/$id/artifacts/mockup")"
   # Bug it catches: a mockup turn's answer, a page, was read for decision blocks too and saved one as a decision.
-  pl_dec mk 2 > "$STUB/pl-answer" || fail "the answer could not be written"
+  { pl_dec mk 2; echo '<html>four</html>'; } > "$STUB/pl-answer" || fail "the answer could not be written"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
   pl_wait "$id" 'done'
   [ ! -e "$ST/plans/$id/artifacts/decision/mk" ] || fail "a mockup turn saved the decision block of its answer"
+  # The plan keeps 10 versions: v5 to v10 stored by hand, the 11th turn's save removes v1, the lowest.
+  for doc in 5 6 7 8 9 10; do loop plan artifact "$id" mockup "v$doc" "$STUB/pl-answer" > /dev/null || fail "mockup v$doc could not be stored"; done
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
+  pl_wait "$id" 'done'
+  [ "$(loop plan list | jq -c '.[0].mockups | map(.name) | sort')" = '["mockup","v10","v11","v2","v3","v4","v5","v6","v7","v8","v9"]' ] \
+    || fail "an 11th mockup version did not leave v2 to v11: $(ls "$ST/plans/$id/artifacts/mockup")"
 }
 # <id> <options>: a decision block of that id with that many options (A, B, ...), as the planner gives one.
 pl_dec() {
@@ -367,12 +393,25 @@ t_planbig() {
   pl_setup
   id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
   pl_wait "$id" 'done'
-  head -c 140000 /dev/zero | tr '\0' a > "$STUB/pl-answer" && head -c 140000 /dev/zero | tr '\0' m > "$STUB/pl-big" || fail "the large texts could not be made"
+  { printf 'A page.<html>'; head -c 140000 /dev/zero | tr '\0' a; printf '</html>'; } > "$STUB/pl-answer" && head -c 140000 /dev/zero | tr '\0' m > "$STUB/pl-big" || fail "the large texts could not be made"
   BASH_ENV='' loop plan mockup "$id" "$STUB/pl-big" || fail "plan mockup with a message of 140000 bytes failed"
   pl_wait "$id" 'done'
-  [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup" 2>/dev/null)" = "$(cat "$STUB/pl-answer")" ] || fail "the 140000-byte answer was not kept as the mockup"
-  [ "$(jq -sc 'map(.text | length) | .[2:]' "$ST/plans/$id/messages.jsonl")" = '[140000,140000]' ] \
-    || fail "the large message and answer are not in the talk: $(jq -sc 'map(.text | length)' "$ST/plans/$id/messages.jsonl")"
+  [ "$(cat "$ST/plans/$id/artifacts/mockup/v1" 2>/dev/null)" = "$(cut -c8- "$STUB/pl-answer")" ] || fail "the 140000-byte page was not kept as the mockup v1"
+  [ "$(jq -sc 'map(.text) | .[2:] | [(.[0] | length), .[1]]' "$ST/plans/$id/messages.jsonl")" = '[140000,"A page.\n\n[mockup v1 saved]"]' ] \
+    || fail "the large message and the answer outside the page are not in the talk: $(jq -sc 'map(.text | length)' "$ST/plans/$id/messages.jsonl")"
+  # A newest mockup of exactly the 300,000 bytes a prompt gives whole goes in the next prompt whole: bug it catches,
+  # the newline the save adds after the page was counted, so this page was called too large.
+  head -c 300000 /dev/zero | tr '\0' b > "$T/$CASE/huge" && loop plan artifact "$id" mockup v2 "$T/$CASE/huge" > /dev/null || fail "mockup v2 could not be stored"
+  BASH_ENV='' loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" 'done'
+  [[ $(cat "$STUB/pl-prompt") == *$'### mockup/v2\n\n'"$(<"$T/$CASE/huge")" ]] \
+    || fail "the next prompt did not give the newest mockup of 300000 bytes whole: $(tail -c 300 "$STUB/pl-prompt")"
+  # One byte over is named in the next prompt by one line, not sent: bug it catches, a page of any size sent with each turn.
+  printf b >> "$T/$CASE/huge" && loop plan artifact "$id" mockup v3 "$T/$CASE/huge" > /dev/null || fail "mockup v3 could not be stored"
+  BASH_ENV='' loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" 'done'
+  [[ $(cat "$STUB/pl-prompt") == *$'### mockup/v3\n\nIt is 300001 bytes, over the 300000 a prompt gives: too large to give.' ]] && ! grep -q bbbb "$STUB/pl-prompt" \
+    || fail "the next prompt did not name the too large newest mockup in one line: $(tail -c 300 "$STUB/pl-prompt")"
 }
 # Bug it catches: plan stop left the run's CLI or a child of it running, or took away the plan's earlier files; a
 # stopped turn could not be run again.

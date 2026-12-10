@@ -897,8 +897,14 @@ Plans:
   role `note` that names the block and the reason. The turn still ends done. The blocks of a `plan mockup` turn are
   not read.
 - `plan mockup <id> <message file | ->` starts a turn as `plan step` does. When the turn ends with an answer, the
-  answer is kept as the plan's mockup `mockup`, as `plan artifact <id> mockup mockup` keeps it. A `plan resume` of
-  that turn keeps its answer as the mockup too.
+  plan keeps the HTML page of the answer as the next mockup version, `v<n>`: the text from the first
+  `<!doctype html` or `<html` (any case) to the last `</html>`, with `n` one more than the highest version of the
+  plan. The plan keeps 10 versions: when it keeps an 11th, the lowest goes. A mockup that has another name, such as
+  `mockup`, stays as it is. The talk gets the text outside the page, then `[mockup v<n> saved]`. An answer with no
+  HTML page ends the turn failed with the reason "the answer has no HTML document", and the plan keeps nothing of
+  it. A `plan resume` of that turn keeps its page as the next version too. Each next turn of the plan gets the
+  newest version after the decisions, under "The newest mockup of the plan": the whole page when it is 300,000
+  bytes or less, else a line that says it is too large to give.
 - `plan resume <id> [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
   failed or it timed out.
 - `plan stop <id> [--rev <planRev>] [<run>]` stops the turn that runs, with each process that it started. The

@@ -778,7 +778,7 @@ also keeps a pin or a box only if the frame you put it on showed that version, n
 the Board restarted after you put the pin. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
 **Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. Its
-answer becomes the plan's new mockup (`conveyor.sh plan mockup`). The pins stay in this browser tab only.
+answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). The pins stay in this browser tab only.
 
 **Compare** opens a window with two versions: pick the version before and the version after. **Side by side** shows
 the two. **Curtain slider** shows the version before on the left of the slider and the version after on the right.
@@ -862,7 +862,7 @@ see them. A command button below the chat keeps the text that you typed and did 
   starts the same review as **Review plan** (`conveyor.sh plan review`), with the reviewers, lenses and Judge of the
   **Review plan** stage. The review continues on the host after the bar shows that it started. If a seat is not
   complete or cannot start, the chat tells you why and nothing is sent. `/mockup` asks the planner for the mockup,
-  and its answer becomes the plan's mockup (`conveyor.sh plan mockup`). `/file` files the plan's held issues. When
+  and the HTML page of its answer becomes the plan's next mockup version (`conveyor.sh plan mockup`). `/file` files the plan's held issues. When
   **File** is off, `/file` tells you why and does nothing.
 - `/stop` asks you to confirm a stop of the run of the plan in view. It never stops a run of another plan. With no
   run of the plan in view, the chat says so.

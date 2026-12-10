@@ -38,6 +38,8 @@ PLANDECJQ=$(<"$CODE/jq/plandecision.jq")
 PLANDECTURN=12
 PLANDECMAX=20
 PLANDECBYTES=16384
+PLANMOCKUPS=10           # the mockup versions a plan keeps (planmocksave())
+PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole (planprompt())
 # The text events of a run, from its CLI's output lines (TATEXT, lib/testaction.sh): Claude's, Codex's, OpenCode's and agy's.
 PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
 plandie() { echo "conveyor: $1" >&2; return "${2:-2}"; } # <why> [exit]
@@ -135,8 +137,8 @@ planline() { printf '%s' "$3" | jq -Rsc --argjson n "$1" --arg r "$2" --arg now 
 # guard holds them back, an Antigravity effort agy no longer lists its model with), when a new message follows a turn
 # with no answer, or when there is no such turn to run again. The run is given what is left of the cap (planwatch()).
 # Its start event has sharedAccount: true when the run spends the cards' account (PLANSHARED, set by planseat()).
-# [mockup]: the run is a mockup turn (`plan mockup`): the record's mockupRun names it, and its answer is saved as the
-# plan's mockup (planfinish()). A resume of a mockup turn that has no answer is a mockup turn too.
+# [mockup]: the run is a mockup turn (`plan mockup`): the record's mockupRun names it, and the HTML document of its
+# answer is saved as the plan's next mockup version (planmocksave()). A resume of a mockup turn that has no answer is a mockup turn too.
 # [<mockup or ""> seated]: the seat is not checked again, as plan start checked it before it saved the record
 # (planstart()). Bug: agy's list, asked a second time, could fail after the record was saved, and the plan stayed.
 plango() {
@@ -202,15 +204,53 @@ plandecnames() {
   done
 }
 # <id>: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (plandecnames(), read
-# when the run starts), so a decision saved after the last turn reaches it.
+# when the run starts), so a decision saved after the last turn reaches it, then its newest mockup version
+# (planmockvs()), whole up to PLANMOCKUPBYTES, else a line that it is too large.
 planprompt() {
-  local x hd=''
+  local x hd='' f s
   printf '%s\n\n' "$PLANASK"
   jq -r '"## \(if .role == "user" then "The owner" elif .role == "note" then "A note of the engine" else "You" end)\n\n\(.text)\n"' "$PLANS/$1/messages.jsonl"
   while IFS= read -r x; do
     [ -n "$hd" ] || { hd=1; printf '## The decisions of the plan as they are now\n\n'; }
     printf '### decision/%s\n\n%s\n\n' "$x" "$(<"$PLANS/$1/artifacts/decision/$x")"
   done < <(plandecnames "$PLANS/$1")
+  x=$(planmockvs "$PLANS/$1" | tail -n 1) f=$PLANS/$1/artifacts/mockup/v$x
+  # $((s - 1)): the page's bytes, less the newline prvput() adds after it (and macOS pads the count with spaces).
+  # Bug: the newline was counted, so a page of exactly PLANMOCKUPBYTES was called too large.
+  [ -n "$x" ] && s=$(wc -c < "$f" 2> /dev/null) && s=$((s - 1)) || return 0
+  printf '## The newest mockup of the plan\n\n### mockup/v%s\n\n' "$x"
+  if [ "$s" -le "$PLANMOCKUPBYTES" ]; then printf '%s\n' "$(<"$f")"
+  else printf 'It is %s bytes, over the %s a prompt gives: too large to give.\n' "$s" "$PLANMOCKUPBYTES"; fi
+}
+# <plan folder>: the numbers of its mockup versions (artifacts/mockup/v<n>), lowest first, one a line.
+planmockvs() {
+  local f
+  for f in "$1"/artifacts/mockup/v*; do
+    [[ -f $f && ${f##*/} =~ ^v[1-9][0-9]*$ ]] && printf '%s\n' "${f##*/v}"
+  done | sort -n
+}
+# <id> <run> <answer>: the HTML document of a mockup turn's answer, from its first `<!doctype html` or `<html` (any
+# case) to its last `</html>`, saved (prvput(), lib/planreview.sh) as mockup/v<n>, n one more than the plan's highest
+# version, and the lowest versions removed past PLANMOCKUPS; then the talk line: the text outside the document and
+# "[mockup v<n> saved]". An artifact of another name (`mockup`, from before the versions) is left as it is. Exit 3,
+# with nothing saved, when the answer has no such document. The caller holds the plan's lock.
+planmocksave() {
+  local d=$PLANS/$1 h=() vs v t k
+  mapfile -d '' -t h < <(printf '%s' "$3" | python3 -I -S -c 'import re, sys
+t = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
+s = re.search(r"<!doctype html|<html", t, re.I)
+e = s and re.search(r".*</html>", t[s.start():], re.I | re.S)
+if e:
+    a, b = s.start(), s.start() + e.end()
+    o = "\n\n".join(x for x in (t[:a].rstrip(), t[b:].lstrip()) if x)
+    sys.stdout.buffer.write((t[a:b] + "\0" + o + "\0").encode("utf-8", "surrogateescape"))') && wait "$!" || return 1
+  [ "${#h[@]}" = 2 ] || return 3
+  mapfile -t vs < <(planmockvs "$d")
+  v=1; [ "${#vs[@]}" = 0 ] || v=$((vs[${#vs[@]} - 1] + 1))
+  prvput "$1" mockup "v$v" "${h[0]}" > /dev/null || return 1
+  for ((k = 0; k < ${#vs[@]} + 1 - PLANMOCKUPS; k++)); do rm -f "$d/artifacts/mockup/v${vs[k]}" || return 1; done
+  t=${h[1]}; [ -z "$t" ] || t+=$'\n\n'
+  planline "$2" assistant "${t}[mockup v$v saved]" >> "$d/messages.jsonl"
 }
 # <cli> <model> <effort> <worktree>: the CLI run read-only in the worktree, its prompt on stdin and its events on
 # stdout, as a test action's session runs (tarun(), lib/testaction.sh), under PLANLIMIT. timeout is the process this
@@ -322,23 +362,25 @@ sys.stdout.buffer.write(fences.unfenced(t, mark=True, loose=True).encode("utf-8"
   done < <(jq -Rsc "$PLANDECJQ"'decblocks[]' <<<"$m")
 }
 # <id> <run> <state> <reason, or "">: run n ended, once: its spend added to the ledger (planspend()), the answer of one that is done
-# added to the talk (and, for the run mockupRun names, saved as the plan's mockup `mockup`: prvput(), lib/planreview.sh;
-# for another run, its decision blocks saved as decisions: plandecsave()),
+# added to the talk and its decision blocks saved as decisions (plandecsave()); for the run mockupRun names, its HTML
+# document saved as the next mockup version and the text outside it added to the talk (planmocksave()), or, with no
+# document, the run failed with nothing saved and no talk line, so `plan resume` runs the mockup turn again,
 # the end event added and then the record's state set, so a reader that sees the state sees the end event too. Nothing when the plan's run is no longer n or
 # no longer running (its runner or `plan stop` ended it already). The caller holds the plan's lock.
 planfinish() {
-  local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out a
+  local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out a rc
   r=$(<"$d/plan.json") && jq -e --argjson n "$n" '.state == "running" and .run == $n' <<<"$r" > /dev/null || return 0
   jqget "$r" cli cli model model effort effort || return 1
   planspend "$(jq -cn --arg p "$id" --argjson n "$n" --arg now "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" \
     '{plan: $p, run: $n, time: $now, cli: $c, model: $m, effort: $e}')" "$cli" "$model" "$effort" "$o" || return 1
   if [ "$st" = 'done' ]; then
     a=$(jq -Rrj "$TATEXT" "$o" 2>/dev/null)
-    if [[ $a == *[![:space:]]* ]]; then
-      planline "$n" assistant "$a" >> "$d/messages.jsonl" || return 1
-      if jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null; then prvput "$id" mockup mockup "$a" > /dev/null || return 1
-      else plandecsave "$id" "$n" "$a" || return 1; fi
-    else st=failed why="the model gave no answer"; fi
+    if [[ $a != *[![:space:]]* ]]; then st=failed why="the model gave no answer"
+    elif jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null; then
+      rc=0; planmocksave "$id" "$n" "$a" || rc=$?
+      [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
+      [ "$rc" = 0 ] || st=failed why="the answer has no HTML document"
+    else planline "$n" assistant "$a" >> "$d/messages.jsonl" && plandecsave "$id" "$n" "$a" || return 1; fi
   fi
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg s "$st" --arg w "$why" '{run: $n, kind: "end", time: $now, state: $s, reason: (if $w == "" then null else $w end)}')" || return 1
   plansave "$id" '. + {state: $s, pid: null, pstart: null, reason: (if $w == "" then null else $w end)}' --arg s "$st" --arg w "$why"
