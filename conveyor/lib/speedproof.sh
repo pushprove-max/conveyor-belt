@@ -32,7 +32,8 @@ optverdict() { # <issue json> [<none>]
       // ([$l[] | capture("^VERDICT:[\\s*`_]*(?<v>" + $v + ")([^[:alpha:]].*)?$"; "i").v | ascii_downcase] | last) // $n' <<<"$1" 2>/dev/null \
     || echo "${2:-speed up}"
 }
-# The CPU seconds an Optimize or speed-up card's test file is held to (speedbrief(), speedproof()), printed as
+# The CPU seconds a split of an Optimize or speed-up card's test file is held to, and a file it keeps whole when the
+# file's run on main's code in the check's own step fails or gives none (speedbrief(), speedproof()), printed as
 # `<CPU s><TAB><what they are>`: the median of the recent runs its issue lists (the Board's line "- Last runs, newest
 # first: <n> CPU s (<by>), ...", draftIssue()), else the file's median on record (the Tests page's, testspart()). A
 # file whose cost grew is held to what it costs now, not to its old median. Prints nothing with neither.
@@ -86,7 +87,7 @@ rechecked() { # <worktree> <its tree at the last check> <pk: the Board fix issue
 # its runner names them in a run of the file alone on the commit the card is built on ($CARDS/mainrun/<card>.cases), with their count and their
 # average CPU seconds (no runner reports a case's own CPU seconds to the engine); and what the check passes (speedproof()), with test.splitAllowance
 # for each file's start-up. The CPU seconds are recentcpu()'s figure (its recent runs, else its median on record): a split is held to it, and a file
-# kept whole to its run on main's code in the check's own step, that figure only when that run gives none. What it passes follows the verdict (optverdict()).
+# kept whole to its run on main's code in the check's own step, that figure only when that run fails or gives none. What it passes follows the verdict (optverdict()).
 speedbrief() { # <card> <worktree> <test file> <issue json>
   local mwt=$CARDS/mainrun/$1.cases f=$3 sa before k='' sha rc bw v
   packget test.splitAllowance sa || return 1
@@ -101,7 +102,7 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
   fi
   git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null
   jq -rn --arg f "$f" --argjson a "$sa" --arg c "$before" --arg bw "$bw" --arg k "$k" --arg v "$v" --arg sl "$STABLINE" --arg ms "$MAINSLACK" '
-    def r: . * 100 | round / 100; "it costs on main'"'"'s code, run alone in the same step of the check (the CPU seconds above only when that run gives none)" as $m |
+    def r: . * 100 | round / 100; "it costs on main'"'"'s code, run alone in the same step of the check (the CPU seconds above only when that run fails or gives no CPU seconds)" as $m |
     ($c | tonumber? // null) as $c | ($k | tonumber? // null) as $k
     | "# The target of this card",
       "The test file \($f) " + (if $c == null then "has no CPU seconds on record."
@@ -115,7 +116,7 @@ speedbrief() { # <card> <worktree> <test file> <issue json>
       else "The verdict of this issue is \($v). " + {
         "speed up": "The change keeps the file, adds or removes no other test file, and must make it cost less than \($m).",
         keep: "The change keeps the file, adds or removes no other test file, and must make it cost less than \($m).",
-        stabilise: "The change keeps the file, adds or removes no other test file, removes the cause of each of its flaky or failing cases, and must not make it cost more than \($ms) times what \($m). End your reply with one line \($sl) for each case the issue names on a CAUSE line (at least one when it names none): a case with no such line blocks the card. The review checks each line against the code.",
+        stabilise: "The change keeps the file, adds or removes no other test file, removes the cause of each of its flaky or failing cases, and must not make it cost more than \($ms) times what it costs on main'"'"'s code, run alone in the same step of the check, or, when that run gives none, more than the CPU seconds above. A run on main'"'"'s code that fails counts as one that gives none, even when it gives CPU seconds. End your reply with one line \($sl) for each case the issue names on a CAUSE line (at least one when it names none): a case with no such line blocks the card. The review checks each line against the code.",
         split: "The change splits the file: it changes or removes the file and adds test files.",
         merge: "The change merges the file with another test file: it removes one of the two and changes the other, and adds no test file. When the file stays, it and the test files the change keeps must not cost more, run alone with the change, than they and the test files merged into it cost without it.",
         delete: "The change deletes the file and adds or changes no other test file.",
@@ -308,10 +309,11 @@ speedproof() { # <card> <worktree> <issue json> <test file> [<test file the chan
   else why="the file $f could not be run with the change: ${out:0:300}"; fi
   { if [ -n "$why" ]; then printf '%s\n' "$why"
     elif [ $# = 4 ]; then
-      printf 'This issue %s the test file %s (its verdict: %s), so no test must fail on main'"'"'s code. Run alone with the change, on a test slot, %s passed in %s CPU s, %s %s, %s CPU s%s.\n' \
+      # mw: why main's run in the same step was not used (it failed or gave no CPU seconds), as the block reasons say.
+      printf 'This issue %s the test file %s (its verdict: %s), so no test must fail on main'"'"'s code. Run alone with the change, on a test slot, %s passed in %s CPU s, %s %s, %s CPU s%s%s.\n' \
         "$(case $v in stabilise) echo stabilises ;; 'speed up') echo speeds up ;; *) echo optimizes ;; esac)" "$f" "$v" "$([ ${#run[@]} = 1 ] && echo it || echo "$l")" "$after" \
         "$(if [ -n "$sm" ] && [ "$sm" != 0 ]; then echo "at most $sm times"; elif [ "$v" = stabilise ] || [ "$v" = merge ]; then echo not more than; elif [ -n "$top" ]; then echo not lower than; else echo lower than; fi)" "$bw" "$before" \
-        "${top:+, but lower than the slowest of those runs, $top CPU s: inside their spread}"
+        "${mw:+ ($mw)}" "${top:+, but lower than the slowest of those runs, $top CPU s: inside their spread}"
     else printf 'This change splits the test file %s, so no test must fail on main'"'"'s code. Run alone with the change, on a test slot, %s passed in %s CPU s summed (%s of %s is %s CPU s): %s.\n' "$f" "$l" "$after" \
       "$([ "$bw" = 'its median on record' ] && echo the median on record || echo the median of the recent runs)" "$f" "$before" "$(jq -r 'map("\(.file) \(.cpu) CPU s") | join(", ")' <<<"$cpus")"; fi
     # The review checks each cause a stabilise card's reply names against the code.
