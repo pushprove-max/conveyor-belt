@@ -561,9 +561,11 @@ settle() { # <card> <issue> <worktree> <the sessions' prompt> <step it waits to 
     else rm -f "$3.rerun"; indoubt "$3" 'merge in doubt: the session that brought the change onto main edited it outside the conflicts'; checkedgate "$1" "$2" "$3" "$6" "$4" fix "$t" || { fitrec "$1" "$2" failed session "$fs"; return 1; }; fi
     # A main-red fix card whose session left no change (main may already hold its fix, from another card) closes when
     # its cases pass on main, or blocks naming those that fail (redfix.sh rednochange(), issue 2623); its patch is
-    # no change on main, so a newer fix card that holds its cases replaces it.
+    # no change on main, so a newer fix card that holds its cases replaces it. Any other card closes when its own test
+    # files and Done-when check show main already holds its change, or blocks saying the session lost it (mainholds(),
+    # lib/followups.sh, issue 3193); one with no test file of its own whose Done-when check does not fail blocks with the reason below.
     git -C "$3" add -A && ! git -C "$3" diff --cached --quiet || { t="fix: the session that brought the card's change onto main left no change"
-      fitrec "$1" "$2" failed session "$fs"; rednochange "$1" "$2" "$3" "$t" '' || block "$1" "$2" "$3" "$t"; return 1; }
+      fitrec "$1" "$2" failed session "$fs"; rednochange "$1" "$2" "$3" "$t" '' || mainholds "$1" "$2" "$3" "$6" "$old" || block "$1" "$2" "$3" "$t"; return 1; }
     parsecheck=1; rm -f "$3.base"; fitrec "$1" "$2" ok session "$fs"
     # A clash in documentation alone (a README), and a session that changed nothing outside it: the card's review and
     # its test pass stand (tested()), so only its landing gate and its product checks run before it lands. It claims again, as one that kept its claim.

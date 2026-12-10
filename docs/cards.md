@@ -1594,6 +1594,20 @@ Each time a card's change is put on a main that moved, the card's records get a 
 `>>>>>>> `) in a file that conflicts fails: the `fit` line says `failed`, and the card is blocked with a reason that
 names the file, before lint.
 
+A fitting session can end with no change against main. Main can already hold the card's change, for example when
+another card landed the same change. Conveyor then checks the card's own proof on main's code as the session left it.
+Each test file of its own that the card's change adds or changes must be on main, hold each line that the card adds
+to it, and pass there, each file alone through `test.fileCommand`. A shared helper or stub in a test folder is not
+such a file. When the card has Done-when items, the `D<n>` lines of the card's last reply that passed the Done-when
+check must pass that check again. When all of these pass, the card ends as `closed`, and its issue is closed. The
+reason starts with "Main already holds the card's change" and names the test files that passed. When one of them
+fails, the card is blocked with the reason "fix: the session that brought the card's change onto main lost the
+change", and the reason says what failed. A card with no test file of its own is blocked with the reason "fix: the
+session that brought the card's change onto main left no change", unless its Done-when check fails: a Done-when check
+alone does not show that main holds the change. A main-red fix card
+does not use these checks: its cases run again on main, as for a main-red fix card whose build session makes no
+change.
+
 Each fit starts with a `start` line with `of` `fit`, before its `fit` line. A lint run after the card's review
 starts with a `start` line with `of` `lint`, before its `lint` line: at the landing gate and in
 the landing turn. Each other lint run has such a line too. When the card has had no review yet, that line holds
