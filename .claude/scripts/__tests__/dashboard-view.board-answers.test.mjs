@@ -22,6 +22,23 @@ test('Board: a Hold answer gives way to a newer snapshot that says paused', asyn
   assert.equal(shown(w, 'board-loop').querySelector('.board-state').dataset.state, 'paused');
 });
 
+// Bug it catches: a Pause click the engine did not save (the host's run of `control pause` ran out of time while a
+// turn held the card records' lock) shows no reason on the Board, or loses it to the snapshots that came while it was
+// out, so the owner thinks the belt is paused while it goes on picking.
+test('Board: a Pause the host did not save shows the host\'s reason', async () => {
+  const w = v2({ query: '?tab=overview&view=board' }); next(w, full());
+  const why = 'main did not finish in time; the change may or may not have been made';
+  let answer;
+  w.reply = { ok: false, status: 504, text: () => new Promise((r) => { answer = () => r(why); }) };
+  act(shown(w, 'board-loop'), 'pause').click(); await settle();
+  // The host's run waits for the turn's lock: the snapshots of the running loop come in while the click is out.
+  next(w, full(T0 + 30000)); await settle();
+  answer(); await settle(); await settle();
+  next(w, full(T0 + 60000)); await settle();
+  assert.deepEqual(w.posts.map((p) => p.body.action), ['pause']);
+  assert.match(shown(w, 'board-loop').textContent, /Not done: main did not finish in time; the change may or may not have been made/);
+});
+
 // Bug it catches: a switch to another project and back kept the Hold's answer but dropped when the card was held, so
 // under Time in column the card held just now took its old queue time (two days) and went ahead of one held yesterday.
 test('Board: after a switch away and back, a card held just now keeps its hold time', async () => {
