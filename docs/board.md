@@ -2359,7 +2359,8 @@ Under the top row are three numbered steps. Each step has a mark: done, failed, 
    "Not run". A release made with `release-run skip` ran no suite, so the step shows "Not run". When the suite ended and the run makes the coverage map, the step shows passed or failed with the
    commit, and its failed test files, and says that the run makes the coverage map. This is also true when the
    suite's status could not be posted. **Stop** still shows, and stops
-   only the map: the suite's result stays. **Release** and **Release anyway** wait until the map is made. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A red
+   only the map: the suite's result stays. **Release** and **Release anyway** wait until the map is made. While the suite runs, the measure **Test files** shows the test files done of all the test files, with a bar. A **Release** that uses
+   the suite that passed or failed before shows this bar too, from that suite's log, and runs no test file. A red
    count tile shows the number of files that failed, and their names are under it. **Fixes of this run** is a measure
    of the fix cards that landed of all the fix cards. A test case that ran out of time shows as "<case>: timed out". When release-prep runs the failed
    cases again, the step says how many of the failed cases are done, and what runs now, with when it last moved. When

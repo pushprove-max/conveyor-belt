@@ -269,19 +269,21 @@ snapwrote() {
 }
 
 # Bug it catches: the writer saw no edit in place of the pack (its test.map turned off, say), of the map file the
-# project keeps itself (test.map names it, here in .conveyor as .conveyor/engine-areas.json is), or of the release
-# run's record (`release-run stop` writes it alone), so /units and the Board kept the old map or a stopped release's
-# wait until the kept snapshot was SNAPOLD old. Each file is written in place (no rename: no folder's time moves) after
-# the kept snapshot's build, dated 20 s back (under SNAPOLD: due on a changed input alone).
+# project keeps itself (test.map names it, here in .conveyor as .conveyor/engine-areas.json is), of the map Conveyor
+# makes (.conveyor/test-map.json, dropped from snapinputs), or of the release run's record (`release-run stop` writes
+# it alone), so /units and the Board kept the old map or a stopped release's wait until the kept snapshot was SNAPOLD
+# old. Each file is written in place (no rename: no folder's time moves) after the kept snapshot's build, dated 20 s
+# back (under SNAPOLD: due on a changed input alone).
 t_snapkeptinputs() {
   local f
   setup '[]'
   tune '.test.map = ".conveyor/own-map.json"'
-  echo '{}' > "$R/.conveyor/own-map.json" && mkdir -p "$T/$CASE/cards/release" && echo '{}' > "$T/$CASE/cards/release/run.json" \
-    || fail "the map or the release run's record could not be written"
+  echo '{}' > "$R/.conveyor/own-map.json" && echo '{}' > "$R/.conveyor/test-map.json" && mkdir -p "$T/$CASE/cards/release" \
+    && echo '{}' > "$T/$CASE/cards/release/run.json" || fail "the maps or the release run's record could not be written"
   loop snapshot --fresh > /dev/null || fail "no snapshot"
-  for f in "$R/.conveyor/project.json" "$R/.conveyor/own-map.json" "$T/$CASE/cards/release/run.json"; do
-    snapage 20
+  for f in "$R/.conveyor/project.json" "$R/.conveyor/own-map.json" "$R/.conveyor/test-map.json" "$T/$CASE/cards/release/run.json"; do
+    # snapage dates no file under cards/release: left newer than the kept snapshot, the release run made each pass due.
+    snapage 20; touch -t 200001010000 "$T/$CASE/cards/release/run.json" || fail "the release run's record could not be dated"
     cat "$f" > "$T/$CASE/was" && cat "$T/$CASE/was" > "$f" || fail "$f could not be written in place"
     snapwrote "$f was written in place"
   done

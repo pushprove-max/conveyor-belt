@@ -597,6 +597,27 @@ class CheckRun(unittest.TestCase):
         # The finding's input: the finished run's pid now belongs to another live process, one that started later.
         self.assertNotIn("closing", read(os.getpid(), "Thu Jan  1 00:00:00 1970"), "a run whose pid the host gave to another process reads as closing")
 
+    def test_a_retried_release_anyway_keeps_its_failed_files(self):
+        """Bug caught: a retry after a refused `release --anyway` reuses release-prep's failed suite, whose failed file
+        names relstart() (commands/release-prep.sh) keeps only in red.files, as it copies no files of a refused
+        release. The running record took files.failed from files alone, so the Release panel listed no failed file."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        rd = os.path.join(tmp.name, "release")
+        os.makedirs(os.path.join(rd, "wt.testlog"))
+        with open(os.path.join(rd, "wt.testlog", "suite.log"), "w") as log:
+            log.write("TESTRUN cases=2\nTESTRUN files=2\n-- ok a.test.sh\n-- FAIL b.test.sh\n")
+        f = type("F", (), {"main": tmp.name, "cards": tmp.name, "o": {"branch": "main"}, "get": lambda _, k: None})()
+        with open(os.path.join(rd, "run.json"), "w") as out:
+            json.dump({"kind": "release", "version": "1.2.0", "state": "running", "sha": "a" * 40, "suiteResult": "failed",
+                       "done": 2, "failed": 1, "cases": ["b.test.sh:t_two"],
+                       "red": {"sha": "a" * 40, "files": ["b.test.sh"], "cases": ["b.test.sh:t_two"]}}, out)
+        # The run is live: its lock is held, so release() reads the record as running (a free lock ends it as stopped).
+        with open(os.path.join(rd, "lock"), "a") as held:
+            release.fcntl.flock(held, release.fcntl.LOCK_EX)
+            got = release.release(f)
+        self.assertEqual(got.get("files"), {"done": 2, "of": 2, "failed": ["b.test.sh"]}, "a retried release --anyway lost its failed files")
+
 # Two engine commits; the later one's card landed after a 120 s wait (waitSec) and a retried one closed after 60 s;
 # a line with no card, an empty retried file and a quote in a title are the odd data.
 DRIFTCARDS = [json.dumps(o, separators=(",", ":")) for o in (

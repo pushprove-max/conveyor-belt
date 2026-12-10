@@ -176,7 +176,7 @@ notwhole() { echo "$CONTROL is not a whole control record; nothing is picked whi
 # otherwise end on that same reading and show no use of the limit. A snapshot of `watch` (GITHUB set) never asks.
 # The reading is the account's in use (ACCT): each account is asked for on its own, and its line names it.
 # The question has 30 s times the load factor (loadfactor(), LOADSCALE: lib/testrun.sh), as a push has its pushTimeout:
-# on a busy machine a fixed 30 s cut off a question that would have answered, and left no reading. A fresh caller waits
+# a busy machine answers more slowly, and a question cut off leaves no reading. A fresh caller waits
 # 10 s more than that for an asker already at it. Where testrun.sh is not loaded, the limit stays 30 s.
 reading() { # [fresh]
   local t0 asked=$LIMIT.asked${ACCT:+.$ACCT}; t0=$(date +%s)

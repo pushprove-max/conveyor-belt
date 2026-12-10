@@ -417,7 +417,10 @@ class InputAsks(Base):
                   ('a suite run', os.path.join(self.state, 'suiteruns.jsonl')), ('the host file', host),
                   ('an answered decision', os.path.join(self.cards, 'c1.answered')),
                   ('the pack', os.path.join(self.main, '.conveyor', 'project.json')),
-                  ('the release run', os.path.join(self.cards, 'release', 'run.json')), ("the project's own map", own)]
+                  ('the release run', os.path.join(self.cards, 'release', 'run.json')), ("the project's own map", own),
+                  # Bug caught (self-heals): dropped from MAP_FILES, a change to the map Conveyor makes asked for no
+                  # snapshot, and /units kept the old map until the next refresh.
+                  ('the generated map', os.path.join(self.main, '.conveyor', 'test-map.json'))]
         for _, path in inputs:
             os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(os.path.join(self.state, 'snapshot.json.map'), 'w', encoding='utf-8') as f:
