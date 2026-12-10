@@ -173,8 +173,11 @@ healsbatchmax() {
 # - Groups: the clusters of a source file the map maps to test files (the file of the cluster soonest to leave first)
 #   take the clusters of those test files that no group took yet, after them; before any other cluster is a group of
 #   its own, so a test file's cluster that leaves first still goes with its source. A group is cut between its
-#   clusters: each source cluster starts a part, and each test file's cluster in turn goes to the first part it fits in
-#   (else a part of its own), so it goes beside any source cluster of its file that has room, even a later one.
+#   clusters: each source cluster starts a part, and the test files' clusters are put in two ways; the way with fewer
+#   parts is kept, the first when both have as many. First: each in turn (soonest to leave first) goes to the first
+#   part it fits in. Second: the largest first (soonest to leave among equals) goes to the fullest part it fits in.
+#   In each, a cluster that fits in no part is a part of its own. So a cluster goes beside any source cluster of its
+#   file that has room, even a later one, and a small cluster does not take the only room a larger one fits.
 # - Cards: a card takes the group soonest to leave whole, then, while one fits, the group whose files share the most
 #   leading path segments with the files of its first group, the soonest to leave of those that share as many.
 # The Board's batch sheet gets its card count from this rule too: it asks `heals batch --count` (healsbatch(),
@@ -208,8 +211,11 @@ healsgroups() { # <entries json>
         | $u[$i] as {f: $f, ts: $ts} | [range(0; $u | length) | select($t["\(.)"] | not)] as $free
         | [$free[] | select($u[.].f == $f)] as $is | [$free[] | select($u[.].f != $f and ($u[.].f | IN($ts[])))] as $js
         | .t += ([$is[], $js[]] | map({key: "\(.)", value: true}) | from_entries) | .gs += [{s: [$is[] | $u[.]], k: [$js[] | $u[.]]}] end)
-    | [.gs[] | reduce .k[] as $k (.s | map([.]); (first(range(0; length) as $p | select((.[$p] | map(.es | length) | add) + ($k.es | length) <= $max) | $p) // null) as $p
-          | if $p == null then . + [[$k]] else .[$p] += [$k] end)
+    | def cut($ks; $full): reduce $ks[] as $k (map([.]); ([range(0; length) as $p | (.[$p] | map(.es | length) | add) as $n
+          | select($n + ($k.es | length) <= $max) | {p: $p, n: (if $full then -$n else 0 end)}] | sort_by(.n) | .[0].p) as $p
+          | if $p == null then . + [[$k]] else .[$p] += [$k] end);
+      [.gs[] | .k as $ks | (.s | cut($ks; false)) as $a | (.s | cut($ks | sort_by(-(.es | length)); true)) as $b
+        | (if ($b | length) < ($a | length) then $b else $a end)
         | .[] | {fs: map(.f), es: [.[].es[] | del(."(file)", ."(line)", ."(tests)")]}]
     | sort_by([.es[] | leave] | min) | pack' <<<"$1"
 }
@@ -275,8 +281,11 @@ healsbatchone() { # <said>
     # ({<area>: {time, batched}}), so the area of a sweep shut before it landed keeps its day's limit when the Board puts
     # the entry it gave back in another area's sweep, and that sweep's retry (healstake(), lib/followups.sh, which gives
     # the entry that card's number back) holds that area open again (healssweepopen()).
-    jq -c --argjson ids "$(jq -c 'map(.id)' <<<"$es")" --arg b "$num" --arg sw "$([ "$lf" != "$DOCSDRIFT" ] || clock)" --arg a "$a" \
-      'if type == "object" and (.id | IN($ids[])) then .batched = ($b | tonumber? // $b) | if $sw == "" then . else
+    # Each entry keeps the effect the card filed it as: a parked [cleanup] entry (cleanparked, healsbatch()) stays
+    # cleanup on the list, so healssweepopen() (harmentry) sees its card. Bug: it stayed self-heals there.
+    jq -c --argjson ids "$(jq -c 'map(.id)' <<<"$es")" --argjson ef "$(jq -c 'map(select(.effect != null) | {key: (.id | tostring), value: .effect}) | from_entries' <<<"$es")" \
+      --arg b "$num" --arg sw "$([ "$lf" != "$DOCSDRIFT" ] || clock)" --arg a "$a" \
+      'if type == "object" and (.id | IN($ids[])) then .batched = ($b | tonumber? // $b) | ($ef[.id | tostring]) as $e | (if $e == null then . else .effect = $e end) | if $sw == "" then . else
         (if (.swept | type) == "object" and (.swept.area // "") != $a then .sweptwas = ((.sweptwas | objects) // {}) + {(.swept.area // ""): (.swept | del(.area))} else . end)
         | .swept = {area: $a, time: $sw, batched} end else . end' "$lf" > "$lf.new" \
       && mv -f "$lf.new" "$lf" || { rm -f "$lf.new"; echo "conveyor: the $kind card $num is filed, but the list could not mark its entries" >&2; exit 1; }
@@ -413,7 +422,7 @@ healsholdnow() { # <n>...
 # The Board's sweep (`conveyor.sh heals docs`) calls healsbatch() itself, so neither this limit nor the rule holds it.
 HEALSSWEPT=-1000000
 HEALSSWEEPGAP=86400 # seconds: the loop files at most one docs sweep card per area in this time
-declare -gA HEALSENDED=() # the docs sweep and harm batch cards seen ended in the card records (landed or closed), not asked again
+declare -gA HEALSENDED=() # the docs sweep and harm batch cards with no GitHub issue (TACARDS ids) seen ended in the card records (landed or closed), not asked again
 healssweep() {
   [ -s "$DOCSDRIFT" ] && { [ $((SECONDS - HEALSSWEPT)) -ge 60 ] || { [ -z "${serve-x}" ] && runends; }; } || return 0
   [ "$(ctl 2>/dev/null | jq -r '.rules.docsweeps' 2>/dev/null)" = true ] || return 0 # the rule is off, or the record cannot be read: no card
@@ -475,7 +484,9 @@ healssweepopen() { # <area> [<list> [self]]
       [ "$c" != queued ] || return 0
       [ -z "$c" ] || { cardall "$c" | jq -e 'select(.step | IN("landed", "closed"))' >/dev/null 2>&1; } || return 0
     fi
-    HEALSENDED[$b]=1
+    # An issue is read again each time: it can get a new card after all its cards ended (reopened, or a `land-branch`
+    # card named for it). Bug: kept as ended, that open card did not hold the area, and a second card was filed.
+    [[ $b =~ ^[0-9]+$ ]] || HEALSENDED[$b]=1
   done < <(jq -r --arg a "$1" --arg h "$h" "${ha[@]}" "$HEALSHARMJQ"'objects | select(.batched != null and ((.area // "") == $a or ((.swept | objects | .area) // null) == $a
     or ((.sweptwas | objects | .[$a] | objects | .batched) // null | tostring) == (.batched | tostring)) and ($h == "" or ($h == "harm") == harmentry)) | .batched | tostring' "$lf" 2>/dev/null | sort -u)
   return 1

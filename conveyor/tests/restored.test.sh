@@ -308,3 +308,22 @@ t_resumesynthafter() {
   [ "$(cat "$T/$CASE/run.out")" = "$(printf 'after=0aa1-b2 rc=0\nalone= rc=1')" ] \
     || fail "resumeid of a stream with an answer then a <synthetic> note did not name 0aa1-b2 and succeed, or one with the note alone did not fail with no output: $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (setnamed(), lib/setgone.sh): with a change that takes the per-rule `on` (test.rules.list.on) out of
+# the schema and keeps the switch test.rules.on, precheck named the JSON example's line that sets the switch's "on"
+# (README.md:8) as naming the removed field. Only the line of the rule's own "on" (README.md:9) names it.
+t_setnamedparenton() {
+  local s='{"properties": {"test": {"properties": {"rules": {"properties": {"on": {"type": "boolean"},
+    "list": {"items": {"properties": {"name": {"type": "string"}, "on": {"type": "boolean"}}}}}}}}}}'
+  setup '[]'
+  # The case's main ignores conveyor/, so its schema is added by force.
+  mkdir -p "$R/conveyor/schema" && jq . <<<"$s" > "$R/conveyor/schema/pack.schema.json" && git -C "$R" add -f conveyor/schema/pack.schema.json \
+    || fail "the schema could not be added to main"
+  fx_wt 'jq "del(.properties.test.properties.rules.properties.list.items.properties.on)" conveyor/schema/pack.schema.json > s.new && mv s.new conveyor/schema/pack.schema.json' \
+    README.md "$(printf '%s\n' '# P' '' '### Test rules' '' 'One switch, `test.rules.on`, turns every rule on or off.' '' '```json' \
+      '"test": {"rules": {"on": true, "list": [' '  {"name": "slow", "on": true}]}}' '```')"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'docdrift "$FXWT"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'README.md:9: names test.rules.list.on, which this change removed' ] \
+    || fail "docdrift of a change that removes test.rules.list.on did not name README.md:9 alone (exit $RC): $(cat "$T/$CASE/run.out")"
+}

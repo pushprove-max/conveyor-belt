@@ -52,10 +52,11 @@ repeatown() {
   [[ $p =~ $x ]] && p=${BASH_REMATCH[3]} && [[ $o =~ $x ]] && [ "${p,,}" = "${BASH_REMATCH[3],,}" ]
 }
 # The signature's note is in <plugin-bugs.md>: a line "- ... · Repeated block: <sig> (<n> cards in ...", as repeatnote() writes it.
+# REPEATNOTEAT is then the first such line's first word after "- ": the time its project wrote it.
 repeatnoted() { # <plugin-bugs.md> <sig>
   local l
   while IFS= read -r l; do
-    [[ $l == "- "* && ${l#*" · Repeated block: $2 ("} =~ ^[0-9]+\ cards\ in\  ]] && return 0
+    [[ $l == "- "* && ${l#*" · Repeated block: $2 ("} =~ ^[0-9]+\ cards\ in\  ]] && { l=${l#- }; REPEATNOTEAT=${l%% *}; return 0; }
   done < <(grep -F -- " · Repeated block: $2 (" "$1" 2>/dev/null)
   return 1
 }
@@ -74,28 +75,32 @@ repeatnotesigs() { # <plugin-bugs.md>
 # note names no path of this machine: its reason has $HOME as ~, and its evidence is the state folder's repeats.json
 # by name, as the Board files the note's text unchanged and refuses a home path.
 repeatnote() { # <record file> <record> <sig> <cards> <now> <open repeat issues>
-  local notes l r out
+  local notes l r out at=$5
   r=$(jq -r '.[-1].reason | split("\n")[0] | .[0:300]' <<<"$4") || return 1
   [ -z "${HOME:-}" ] || [ "$HOME" = / ] || r=${r//"$HOME/"/\~/}
   l=$(jq -r --arg s "$3" --arg t "$5" --arg r "$r" --argjson d "$REPEAT_DAYS" \
     '"- \($t) · card \(.[-1].card) · Repeated block: \($s) (\(length) cards in \($d) days): \($r) · evidence: repeats.json in the state folder"' <<<"$4") || return 1
   if ! notes=$(foremandir 2>/dev/null)/plugin-bugs.md; then out="the Foreman's folder could not be found"
   else
-    # Says "there", or the count of open issues and notes when that is the cap, or writes the note and says nothing.
+    # Says "there <its time>" (the note is kept on the record, below), or the count of open issues and notes when that
+    # is the cap, or writes the note and says nothing.
     out=$( { mkdir -p "${notes%/*}" && { flock -w 30 9 || exit 1
-        ! repeatnoted "$notes" "$3" || { echo there; exit 0; }
+        ! repeatnoted "$notes" "$3" || { echo "there $REPEATNOTEAT"; exit 0; }
         n=$(( $6 + $(repeatnotesigs "$notes" | grep -cvxF -- "$3") ))
         [ "$n" -lt "$REPEAT_OPEN" ] || { echo "$n"; exit 0; }
         { [ -s "$notes" ] || printf '%s\n\n' "$PLUGINNOTESHEAD"; printf '%s\n' "$l"; } >> "$notes"; } 9>>"${notes%/*}/noprice.lock"; } 2>/dev/null) \
       || out="$notes could not be written"
   fi
+  # A note of the signature there already (another project's) is kept on the record with the time its project wrote it
+  # (now when that time is not a date), so once it is gone only the blocks after it count. Bugs: nothing was kept, and
+  # the blocks before it counted again; the time this project saw it was kept, and blocks after the note did not count.
   case $out in
     '') ;;
-    there) return 0 ;;
+    'there '*) at=$(jq -nr --arg w "${out#there }" --arg t "$5" 'if [$w | fromdate?] == [] then $t else $w end') || at=$5 ;;
     *[!0-9]*) echo "conveyor: repeated block \"$3\": no plugin-problem note could be written ($out); nothing filed" >&2; return 1 ;;
     *) echo "conveyor: repeated block \"$3\": $out repeat issues are open, the most at once; nothing filed until one is closed" >&2; return 0 ;;
   esac
-  repeatsput "$1" "$(jq -c --arg s "$3" --arg t "$5" '.noted += [{sig: $s, time: $t}]' <<<"$2")" \
+  repeatsput "$1" "$(jq -c --arg s "$3" --arg t "$at" '.noted += [{sig: $s, time: $t}]' <<<"$2")" \
     || { echo "conveyor: repeated block \"$3\": its note is in $notes, but the repeat record could not be written" >&2; return 1; }
 }
 repeatfile() { # <card> <issue> <the reason of its blocked line>
@@ -155,30 +160,29 @@ repeatcount() { # <record file> <card> <reason>
     | group_by(.card) | map(max_by(.time)) | sort_by(.time)' <<<"$ended"$'\n'"$lines"$'\n'"$tried") || return 1
   [ "$(jq length <<<"$cards")" -ge "$REPEAT_CARDS" ] || return 0
   # The open repeat issues: each issue filed for another signature, a reopened older one among them. One whose state is
-  # unread may be open, and counts. So does each other signature's note still in plugin-bugs.md (in a host project,
-  # repeatnote() counts every project's notes there in place of these).
+  # unread may be open, and counts. So does each note of another signature in the Foreman's plugin-bugs.md, which every
+  # project of its group writes (repeatnote() counts them so in a host project). Bug: the plugin's own project counted
+  # only the notes on its own record, so with three notes of a host project there it filed a fourth report.
   while IFS= read -r m; do
     s=$(repeatstate "$m"); [ "${s%%$'\t'*}" = CLOSED ] || open=$((open + 1))
   done < <(jq -r --arg s "$sig" '[.filed[] | select(.sig != $s) | .issue] | unique | .[]' <<<"$rec")
   repeatown || { repeatnote "$f" "$rec" "$sig" "$cards" "$now" "$open"; return; }
-  while IFS= read -r m; do
-    ! repeatnoted "$notes" "$m" || open=$((open + 1))
-  done < <(jq -r --arg s "$sig" '[.noted[] | select(.sig != $s) | .sig] | unique | .[]' <<<"$rec")
+  [ -n "$notes" ] || notes=$(foremandir 2>/dev/null)/plugin-bugs.md || notes=''
+  [ -z "$notes" ] || open=$((open + $(repeatnotesigs "$notes" | grep -cvxF -- "$sig")))
   [ "$open" -lt "$REPEAT_OPEN" ] || { echo "conveyor: repeated block \"$sig\": $open repeat issues are open, the most at once; nothing filed until one is closed" >&2; return 0; }
   # Each card's cost, as spent() sums it: its sessions, reviews and judge calls (SPENTSTEPS, lib/records.sh) at list price.
   # A card of the ended list or of the retried file may have its step lines in the archive (archrecs()): an archived
   # card's build stays there when retry() moves its end lines from the ended list to the retried file (moveout(),
-  # lib/issues.sh). Its archive lines are read, and a live or retried line that is a copy of one (the same step and
-  # time, as usdcheck(), commands/retry.sh, reads them) is not, which would count its blocked line twice; its cost is
+  # lib/issues.sh). Its archive lines are read, and a live or retried line that is a copy of one (archless, lib/records.sh,
+  # as usdcheck(), commands/retry.sh, reads them) is not, which would count its blocked line twice; its cost is
   # not known when the archive could not be read. A card with no such line has all its lines live.
   usd='{}'
   while IFS= read -r c; do
     u=null
     if ! grep -qF "\"card\":\"$c\"" <<<"$ended"$'\n'"$tried"; then u=$(jq -cs --arg c "$c" "[.[] | objects | select(.card == \$c)] | $SPENTSTEPS" <<<"$lines" 2>/dev/null | stepsusd)
     elif [ -n "$archok" ] || { arch=$(archrecs 2>/dev/null) && archok=1; }; then
-      u=$(jq -cn --arg c "$c" --slurpfile a <(grep -F "\"card\":\"$c\"" <<<"$arch") "(\$a | map(objects | select(.card == \$c))) as \$a
-        | (\$a | map(\"\(.step)\t\(.time)\") | INDEX(.)) as \$k
-        | [inputs | objects | select(.card == \$c and \$k[\"\(.step)\t\(.time)\"] == null)] + \$a | $SPENTSTEPS" <<<"$lines"$'\n'"$tried" 2>/dev/null | stepsusd)
+      u=$(jq -cn --arg c "$c" --slurpfile a <(grep -F "\"card\":\"$c\"" <<<"$arch") "$ARCHLESS (\$a | map(objects | select(.card == \$c))) as \$a
+        | [inputs | objects | select(.card == \$c)] | archless(\$a) + \$a | $SPENTSTEPS" <<<"$lines"$'\n'"$tried" 2>/dev/null | stepsusd)
     fi
     usd=$(jq -c --arg c "$c" --argjson u "${u:-null}" '.[$c] = $u' <<<"$usd")
   done < <(jq -r '.[].card' <<<"$cards")

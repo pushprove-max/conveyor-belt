@@ -545,6 +545,12 @@ stepsusd() {
 # own: no limit is checked on a null total (usdstop(), below). Both are rounded to the cent. SPENTMORE, when set, is
 # one step line of the card not yet in the records (a build session that asked the owner: askowner(), lib/decision.sh),
 # counted in both.
+# jq: archless($a), of a list of card lines, the lines that are no copy of a line of the archive lines $a (the same
+# card, step and time): the ended list, and the retried file once retry() moved a card's end lines there, copy an
+# archived card's lines. usdcheck() (commands/retry.sh) and repeatcount() (lib/repeats.sh) add $a after it, so each
+# line counts once.
+# shellcheck disable=SC2034 # read by usdcheck() in commands/retry.sh and repeatcount() in lib/repeats.sh
+ARCHLESS='def archless($a): ($a | map("\(.card)\t\(.step)\t\(.time)") | INDEX(.)) as $k | map(select($k["\(.card)\t\(.step)\t\(.time)"] == null));'
 # shellcheck disable=SC2034 # SPENTSTEPS is read by repeatcount() in lib/repeats.sh
 SPENTSTEPS='[foreach (.[] | objects) as $x ({j: {}}; .t = (if $x.step == "review" then .j[$x.card | tostring] else null end) | .j |= (del(.[$x.card | tostring]) | if $x.step == "judge" and $x.of == "review" then .[$x.card | tostring] = $x.time else . end); .t as $jt | $x | .time as $t
   | (if (.step | IN("seats", "build", "review", "fix", "rebase")) or ((.step | IN("warm", "grown", "fit")) and (.usage | type) == "object") or ((.step | IN("grown", "fit")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)

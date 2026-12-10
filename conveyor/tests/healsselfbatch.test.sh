@@ -168,6 +168,34 @@ t_healsselfbatchharmcard() {
   [ "$c" = '[["Harm batch: area:engine",["harm"]]]' ] || fail "healsharmbatch with 2 harm and 1 self-heals entry did not file one harm card of the harm entries: $c"
 }
 
+# Bug it catches (healsgroups(), lib/heals.sh): test clusters went to the first part with room, in leave order. With
+# source clusters of 10, 8 and 9 entries in src/a.sh, the test file's cluster of 1 (soonest to leave) took the 8's
+# room, and its cluster of 2 fit nowhere: four cards (10, 9, 9, 2) where three of 10 hold them all.
+t_healsgroupsbestfit() {
+  local es
+  setup '[]'
+  es=$(jq -cn '[[["src/a.sh", 1, 10, 0], ["src/a.sh", 200, 8, 100], ["src/a.sh", 400, 9, 200], ["tests/a.test.sh", 1, 1, -50], ["tests/a.test.sh", 300, 2, 300]][]
+    | . as [$f, $l, $n, $t] | range(0; $n) | {id: "h-\($f)-\($l + .)", finding: "[P2] \($f):\($l + .) fault. Proof: p", time: (1764547200 + $t + . | todate)}]')
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'healsmap() { echo "{\"sources\": {\"src/a.sh\": [\"tests/a.test.sh\"]}, \"shared\": []}"; }
+    HEALSBATCHN=10 healsgroups '"'$es'"' | jq -c "map(length) | sort"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[10,10,10]' ] \
+    || fail "healsgroups of source clusters of 10, 8 and 9 and test clusters of 1 and 2 did not make three cards of 10 (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (healsbatchone(), lib/heals.sh): a parked [cleanup] FULOW entry written as self-heals before
+# cleanmark(), batched by hand before healsparked() ran, was filed as cleanup but kept self-heals on the list. Its open
+# harm batch card then did not hold the area (healssweepopen(), harmentry), so the loop could file a second.
+t_healsbatchparkedclean() {
+  sbsetup harmbatch=on
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'jq -cn --arg w "$FULOW" "{id: \"h-1\", card: \"c0-1\", issue: 1, repo: \"r\", area: \"area:engine\", finding: \"[P2] [cleanup] src/f.sh:3 fault. Proof: p\", why: \$w, effect: \"self-heals\", from: \"review\", time: (now | todate)}" > "$SELFHEALS"
+    healsbatch area:engine "" > /dev/null || exit 1
+    jq -r .effect "$SELFHEALS"; healssweepopen area:engine "$SELFHEALS" && echo open || echo shut'
+  [ "$RC" = 0 ] && [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = 'cleanup open ' ] \
+    || fail "a parked [cleanup] entry stored as self-heals and batched by hand did not stay on the list as cleanup with its harm card open (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: one area's open card, or one area's filing, stopped the other area's card at the same turn.
 t_healsselfbatchareas() {
   sbsetup healbatch=on; sbentries area:engine self-heals 0 2; sbentries area:board self-heals 2 3

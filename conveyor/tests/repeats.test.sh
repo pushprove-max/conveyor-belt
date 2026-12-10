@@ -418,7 +418,8 @@ t_repeatnote() {
 # The projects of a Foreman group share one plugin-bugs.md, each with a repeat record of its own: a note of the
 # signature that another project wrote there adds none, and three notes of other signatures there are the cap. Bug it
 # catches: only the project's own record was read, so the group's file got a second note of one signature, and more
-# notes than the cap.
+# notes than the cap. Once the other project's note is taken out, only blocks after it count. Bug it catches: the
+# note found there was not kept on the record, so after it was dismissed the blocks before it counted at once.
 t_repeatnotegroup() {
   local RPORIGIN=https://github.com/example/host-project r="build: the process was gone (pid 4242)" i b
   setup '[]'
@@ -428,9 +429,13 @@ t_repeatnotegroup() {
     '# Plugin problems the Foreman noted (for the conveyor-belt repo)' > "$b"
   rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
   [ "$(rpnotes | wc -l)" = 1 ] || fail "a second note of a signature another project noted in $b was written: $(rpnotes)"
+  jq -e '.noted | length == 1' "$ST/repeats.json" >/dev/null 2>&1 || fail "the other project's note was not kept on the record: $(cat "$ST/repeats.json" 2>&1)"
+  rpage 3600 1800
   { head -n 2 "$b"; for i in 1 2 3; do echo "- 2026-12-01T00:00:00Z · card c20261201T000000-y-$i · Repeated block: review N: cause $i (3 cards in 30 days): review 1: cause $i · evidence: -"; done; } > "$b.new" && mv -f "$b.new" "$b" \
     || fail "the other project's notes could not be written"
-  rpblocks c20261101T000000-x-4 "$r"
+  rpblocks c20261101T000000-x-4 "$r" c20261101T000000-x-5 "$r"
+  ! grep -qF 'repeat issues are open' "$T/$CASE/block.out" || fail "two blocks after the other project's note was taken out reached the count: $(cat "$T/$CASE/block.out")"
+  rpblocks c20261101T000000-x-6 "$r"
   [ "$(rpnotes | wc -l)" = 3 ] && grep -qF 'repeated block "build: the process was gone (pid N)": 3 repeat issues are open' "$T/$CASE/block.out" \
     || fail "with 3 notes of other signatures in $b, a fourth was written, or the cap not said: $(rpnotes) $(cat "$T/$CASE/block.out")"
   [ "$(rpfiled)" = 0 ] || fail "a host project filed a repeat issue: $(cat "$STUB/filed")"
@@ -447,6 +452,18 @@ t_repeatown() {
   rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
   [ "$(rpfiled)" = 1 ] || fail "three blocks in the plugin's own repository ($RPORIGIN) did not file one issue: $(cat "$STUB/filed" 2>&1) $(cat "$T/$CASE/block.out")"
   [ -z "$(rpnotes)" ] || fail "the plugin's own repository ($RPORIGIN) got a note: $(rpnotes)"
+}
+
+# Bug it catches (repeatcount()): in the plugin's own repository the cap counted only the notes on its own record, so
+# with three notes of other signatures that a host project of its Foreman group wrote, three blocks filed an issue.
+t_repeatowncap() {
+  local r="build: the process was gone (pid 4242)" i
+  setup '[]'; mkdir -p "$ST/foreman"
+  { printf '%s\n\n' '# Plugin problems the Foreman noted (for the conveyor-belt repo)'; for i in 1 2 3; do
+    echo "- 2026-12-01T00:00:00Z · card c20261201T000000-y-$i · Repeated block: review N: cause $i (3 cards in 30 days): review 1: cause $i · evidence: -"; done; } > "$ST/foreman/plugin-bugs.md"
+  rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
+  [ "$(rpfiled)" = 0 ] && grep -qF 'repeated block "build: the process was gone (pid N)": 3 repeat issues are open' "$T/$CASE/block.out" \
+    || fail "with a host project's 3 notes in plugin-bugs.md, the plugin's own repository filed an issue, or the cap was not said: $(cat "$STUB/filed" "$T/$CASE/block.out" 2>&1)"
 }
 
 # In a host project whose note cannot be written (the Foreman's folder is a file), nothing is filed and stderr says

@@ -29,6 +29,20 @@ t_sweepreopen() {
     || fail "healssweepopen area:board, asked again in the same shell after #41 was reopened, did not say the area's sweep is open: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug: HEALSENDED kept an issue whose every card had landed as ended for the life of the loop, so a new card on that
+# issue (reopened, or a `land-branch` card named for it) no longer held its area open, and the loop filed a second sweep.
+t_sweepissuenewcard() {
+  local l
+  setup '[]'
+  swentry d00000000000c area:board '{batched: 41}' > "$ST/docsdrift.jsonl"
+  landed 41 >> "$ST/cards.jsonl"
+  l=$(landed 41 | jq -c '.card = "c41-2" | .step = "picked"')
+  fx_in 'healssweepopen area:board && echo "landed 0" || echo "landed 1"; printf "%s\n" '"'$l'"' >> "'"$ST"'/cards.jsonl"
+    healssweepopen area:board && echo "new card 0" || echo "new card 1"'
+  [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = 'landed 1 new card 0 ' ] \
+    || fail "healssweepopen area:board, asked again in the same shell after #41 got a new card c41-2, did not say the area's sweep is open: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug: the minute between sweep checks (HEALSSWEPT) held back the last turn of a foreground `conveyor.sh run`, so the
 # run ended with a docs entry ready and no sweep filed. Here the run's variables say this turn is its last (runends()).
 t_sweeplastturn() {
