@@ -155,8 +155,8 @@ testattempt() { # <key> <card> <worktree> <round> <exit> [<failures json>]
 }
 # The signature of a failed Test-step run of <worktree> (#2936), one JSON line: the worktree's commit (base), main's
 # commit, the staged tree (as tfixseen() reads it, lib/failat.sh) and its failures (<failures json> of testfails()): each
-# file's name, fail, output and cases (name, line, expected, actual), and notRun, with the worktree's path and a case's
-# time (`(12ms)`) taken out. No signature (fails) for a run whose failures it does not fully read: no failed file, a file
+# file's name, fail, output and cases (name, line, expected, actual), and notRun, with the worktree's path, a case's
+# time (`(12ms)`) and a Python unittest run's time (`Ran 3 tests in 0.003s` reads `Ran 3 tests`) taken out. No signature (fails) for a run whose failures it does not fully read: no failed file, a file
 # with no name, or a failure of the host or of time (host, timeout, stopped, ownLimit), which a run again may not repeat.
 testsig() { # <worktree> [<failures json>]
   local b m tr f
@@ -164,7 +164,7 @@ testsig() { # <worktree> [<failures json>]
     | {files: [.files | arrays | .[] | objects | {file: (.file // ""), fail: (.fail // ""), output: (.output // ""),
         cases: [(.cases | arrays // [])[] | objects | {name, line, expected, actual}]}], notRun: (.notRun // [])}
     | select(.files != [] and all(.files[]; .file | type == "string" and . != ""))
-    | walk(if type == "string" then split($w) | join("") | gsub("\\s*\\(\\s*[0-9]+(\\.[0-9]+)?\\s*m?s\\)"; "") else . end)' <<<"${2:-null}" 2>/dev/null) && [ -n "$f" ] || return 1
+    | walk(if type == "string" then split($w) | join("") | gsub("\\s*\\(\\s*[0-9]+(\\.[0-9]+)?\\s*m?s\\)"; "") | gsub("(?<r>\\bRan [0-9]+ tests?) in [0-9]+(\\.[0-9]+)?s\\b"; "\(.r)") else . end)' <<<"${2:-null}" 2>/dev/null) && [ -n "$f" ] || return 1
   b=$(git -C "$1" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null) && m=$(git rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) \
     && cardgit "$1" add -A && tr=$(cardgit "$1" write-tree) && [ -n "$tr" ] || return 1
   jq -cn --arg b "$b" --arg m "$m" --arg t "$tr" --argjson f "$f" '{base: $b, main: $m, tree: $t, fails: $f}'

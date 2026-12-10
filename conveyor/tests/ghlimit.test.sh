@@ -26,6 +26,31 @@ t_ghlimitsecondary() {
     || fail "after a secondary limit, with hourly calls left, the pick waits $u seconds, not about one minute: $(cat "$T/$CASE/run.out")"
 }
 
+t_ghlimitmockupslice() {
+  setup "[$(issue 5 2026-01-01)]"
+  # Bug it catches: a slice (#5) whose parent #4 has no mockup, with a mockup of another issue stored, read #4 from
+  # GitHub again though the card's start had read it (slicepre(): SLICEP, SLICEJ), so GitHub's limit sent the card back
+  # to the queue (3) in place of a build with no mockup. ghissue() refuses here as GitHub's limit does.
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'mkdir -p "$MOCKUPS" && echo "<p>m</p>" > "$MOCKUPS/2.html" || exit 9; ghissue() { echo "ghissue $1"; return 3; }
+    SLICEP=4 SLICEJ="{\"number\": 4, \"body\": \"The parent.\"}"
+    cardmockup "$T/$CASE/wt" 5 "{\"number\": 5, \"body\": \"Follow-up of #4: slice 1 of 2. Conveyor card c1-4\"}"; echo "cardmockup rc $?"'
+  grep -qx 'cardmockup rc 0' "$T/$CASE/run.out" && ! grep -q '^ghissue ' "$T/$CASE/run.out" && [ ! -e "$T/$CASE/wt.mockup.html" ] \
+    || fail "a slice whose parent has no mockup read the parent from GitHub again, or did not build with no mockup: $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a slice (#5) of #4, which follows up #2, the one with a stored mockup, lost that mockup when the card
+# start's read of #4 failed (SLICEP 4, SLICEJ ""): the search stopped at #4 in place of reading it as any issue up the
+# chain is (ghissue(), here #4's body from the open list the pick read).
+t_ghlimitmockupsliceunread() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'mkdir -p "$MOCKUPS" && echo "<p>m</p>" > "$MOCKUPS/2.html" || exit 9
+    ghissue() { [ "$1" = 4 ] || return 1; echo "{\"number\": 4, \"body\": \"Follow-up to #2 (Conveyor card c1-2)\"}"; }
+    SLICEP=4 SLICEJ=""
+    cardmockup "$T/$CASE/wt" 5 "{\"number\": 5, \"body\": \"Follow-up of #4: slice 1 of 2. Conveyor card c1-4\"}"; echo "cardmockup rc $?"'
+  grep -qx 'cardmockup rc 0' "$T/$CASE/run.out" && [ "$(cat "$T/$CASE/wt.mockup.html" 2>/dev/null)" = '<p>m</p>' ] \
+    || fail "a slice whose parent's first read failed did not get #2's mockup, up its chain: $(cat "$T/$CASE/run.out")"
+}
 # Self-heals entry hfc401965cb45. Bug it catches: card c1-5 of #5, a follow-up of #4, was given back when GitHub's
 # limit refused the read of #4 for its approved mockup (cardmockup(), lib/mockup.sh), but ghback() said #5 could not be
 # read: cardopen() gave it the card's own issue, not the one refused. cardopen() runs as card() calls it, its issue

@@ -169,14 +169,14 @@ t_cliexitlimitclaude() {
   # each wait is recorded with the marks and whether the queue is held, and apihold()'s wait for the reset ends it
   # (the marks moved into the past), as two days pass without a real wait.
   local clock='sleep() { case ${FUNCNAME[1]} in apitries) apimark 0 ;; apihold) ;; *) false ;; esac || { clocked "$@"; return; }
-    jq -cn --arg f "${FUNCNAME[1]}" --arg s "$1" --slurpfile u "$APIERR" --argjson q "$(apifresh && echo true || echo false)" "{f: \$f, s: (\$s | tonumber), u: \$u, q: \$q}" >> "$STUB/waits"
-    [ "${FUNCNAME[1]}" != apihold ] || printf "0\n0\n" > "$APIERR"; }; clocked() { command sleep "$@"; }; ' # sleep: the virtual clock above; any other wait is the engine's own, passed on
+    jq -cn --arg f "${FUNCNAME[1]}" --arg s "$1" --slurpfile u "$APIERR" --argjson r "$(cat "$APIRESET" 2>/dev/null || echo 0)" --argjson q "$(apifresh && echo true || echo false)" "{f: \$f, s: (\$s | tonumber), u: \$u, r: \$r, q: \$q}" >> "$STUB/waits"
+    [ "${FUNCNAME[1]}" != apihold ] || { echo 0 > "$APIERR"; echo 0 > "$APIRESET"; }; }; clocked() { command sleep "$@"; }; ' # sleep: the virtual clock above; any other wait is the engine's own, passed on
   fx_in "$clock"'session "$FXWT" "Fix the findings." fix fix; echo "rc=$?"'
   [ "$(wc -l < "$STUB/sessions")" = 2 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = rc=0 ] \
     || fail "a fix session that hit the usage limit was not run again: $(wc -l < "$STUB/sessions") sessions, $(cat "$T/$CASE/run.out")"
   # The waits: the backoff, then apihold() for the reset, over a day ahead, still the queue's mark after the other 429.
   jq -se 'length == 2 and .[0].f == "apitries" and .[1].f == "apihold" and .[1].s > 86400 and .[1].q
-    and (.[1].u[0] >= .[1].u[1]) and (.[1].u[1] - now > 86400)' "$STUB/waits" >/dev/null \
+    and (.[1].u[0] >= .[1].r) and (.[1].r - now > 86400)' "$STUB/waits" >/dev/null \
     || fail "a fix session that hit a weekly limit two days from its reset did not wait for it, or another card's 429 ended the queue's wait: $(cat "$STUB/waits" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 # Bug: two cards' refusals at the same time, one a usage limit, each read APIERR before the other wrote it, and the
@@ -186,19 +186,40 @@ t_cliexitlimitclaude() {
 # it), and lets it go once that one waits at the lock (flock: marks `blocked`, signals `at`, then waits) or, with no
 # lock, has read the old file (its own mv signals `at` and waits for the first's write, `firstdone`). Each wait is an
 # event barrier (ev_signal, ev_wait), not a poll. 7>&-: the other writer keeps no copy of the first's lock. Without the
-# lock the second write is last and its reset, 0, is the one kept.
+# lock the second write is last and its queue mark, five pauses ahead, is the one kept. The hook acts on the write of
+# APIERR alone (the reset's own file, APIRESET, which an ordinary 429 never writes, passes through).
 t_cliexitlimitlock() {
   local r
   setup '[]'; r=$(($(date +%s) + 2 * 86400))
   fx_in 'flock() { command flock -n "$@" || { : > "$STUB/blocked"; ev_signal at; command flock "$@"; }; }
-    mv() { case $who in
+    mv() { [ "${*: -1}" = "$APIERR" ] || { command mv "$@"; return; }; case $who in
       first) ( who=second; apimark 0 ) 7>&- & ev_wait at || return 1 ;;
       second) [ -e "$STUB/blocked" ] || { ev_signal at; ev_wait firstdone; } || return 1 ;;
     esac; command mv "$@" || return
     case $who in first) [ -e "$STUB/blocked" ] || ev_signal firstdone ;; second) ev_signal seconddone ;; esac; }
-    who=first apimark '"$r"'; ev_wait seconddone; jq -c . "$APIERR"'
-  [ -e "$STUB/blocked" ] && [ "$(jq -s '.[1]' "$T/$CASE/run.out" 2>/dev/null)" = "$r" ] \
+    who=first apimark '"$r"'; ev_wait seconddone; cat "$APIERR" "$APIRESET"'
+  [ -e "$STUB/blocked" ] && [ "$(jq -sc '[.[0] >= '"$r"', .[1]]' "$T/$CASE/run.out" 2>/dev/null)" = "[true,$r]" ] \
     || fail "an ordinary 429 written at the same time as a usage limit's reset ($r) dropped the reset, or did not wait at the lock: $(cat "$T/$CASE/run.out")"
+}
+# Bug: a card still on the engine before the reset was kept (turnrestart() adopts such cards) wrote its ordinary 429 as
+# one number over APIERR, its mv dropping the usage limit's reset another card had marked (apimark()): the queue and a
+# retry went on into the limit once that 429's short mark passed. The old write here is a mark already passed.
+t_cliexitlimitold() {
+  local r
+  setup '[]'; r=$(($(date +%s) + 2 * 86400))
+  fx_in 'apimark '"$r"'; echo "$(($(date +%s) - 1))" > "$APIERR.old" && mv -f "$APIERR.old" "$APIERR" || exit 3
+    apifresh && echo "queue held"; sleep() { echo "retry waits $1"; exit 0; }; apihold "$T/$CASE/wt" fix "" 1; echo "retry not held"'
+  grep -qx 'queue held' "$T/$CASE/run.out" && jq -Rne 'any(inputs | capture("^retry waits (?<s>[0-9.]+)$").s | tonumber; . > 86400)' "$T/$CASE/run.out" > /dev/null 2>&1 \
+    || fail "an old engine's one-number APIERR write ended the wait for a reset two days ahead: $(cat "$T/$CASE/run.out")"
+}
+# Bug: the wait for a reset (apihold()) wrote the live record with no model, effort or CLI over the one of the step's
+# refused try (apitries()), so the Card Inspector lost them (lmodelnow(), pylib/snapshot/track.py) until the next try.
+t_cliexitholdmodel() {
+  setup '[]'
+  fx_in 'w=$T/$CASE/wt; jq -cn "{step: \"fix\", model: \"m\", effort: \"high\", seatCli: \"claude\", treeCpuAt: \"5\", turns: 3}" > "$w.live" || exit 3
+    apimark "$(($(date +%s) + 600))"; sleep() { cp "$w.live" "$T/$CASE/live.wait"; exit 0; }; apihold "$w" fix "" 1'
+  jq -e '[.model, .effort, .seatCli, .treeCpuAt, .turns] == ["m", "high", "claude", "5", 0] and (.action | startswith("waiting: "))' "$T/$CASE/live.wait" > /dev/null 2>&1 \
+    || fail "the live record in the wait for a reset lost the step's model, effort or CLI: $(cat "$T/$CASE/live.wait" "$T/$CASE/run.out" 2>&1)"
 }
 # Bug: on Dec 31 a reset of "Jan 2" read as Jan 2 of the year that ends, a time long past, so the try did not wait for
 # it (limitreset()). date: a clock fixed at Dec 31, the real date command for each time it is asked to read.

@@ -50,10 +50,15 @@ unit conveyor/lib/pack.sh
   || no "unit.sh conveyor/lib/pack.sh: exit $(cat "$T/rc"): $(cat "$T/out")"
 
 # Bug: a change to a unit file alone runs none of its cases, so a broken case lands untested.
-unit conveyor/unit/portable.unit.sh
+# Bug 2: its cases kept their mktemp folder in a local, gone when the EXIT trap that removes it ran (after the case
+# returned, under set -u), so each passed case left its folder behind: TMPDIR, a folder of this test, stays empty.
+mkdir "$T/tmp"
+TMPDIR=$T/tmp unit conveyor/unit/portable.unit.sh
 grep -q "^unit: $cases cases of 1 unit files, 0 failed" "$T/out" && [ "$(cat "$T/rc")" = 0 ] \
   && echo "ok - a change to portable.unit.sh runs its unit cases" \
   || no "unit.sh conveyor/unit/portable.unit.sh: exit $(cat "$T/rc"): $(cat "$T/out")"
+[ -z "$(ls -A "$T/tmp")" ] && echo "ok - portable.unit.sh's cases leave no temporary folder" \
+  || no "unit.sh conveyor/unit/portable.unit.sh left in TMPDIR: $(ls -A "$T/tmp")"
 
 # Bug: the Python modules had no unit layer: a change to pylib/fastfit.py ran none of test_fastfit.py's cases.
 py=$(grep -c '^    def test_' "${HERE%/unit}/pylib/tests/test_fastfit.py")

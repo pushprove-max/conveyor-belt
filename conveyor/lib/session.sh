@@ -418,18 +418,33 @@ APISTATUS='def apistatus($codex): if test("API Error\\W{1,3}403\\b") then (if te
         elif test("(^|\\n)You.ve hit your\\b[^\\n]{0,40}\\blimit\\b") then "429" else empty end)) end;'
 APIERROR=$APISTATUS$APISAID' | apistatus($codex)' # apistatus: the API error one such text names (APIERROR's; each refusal's in perf_streamread, lib/perf.sh)
 APIERR=${STATE%/*}/apierror
-apifresh() { [ -e "$APIERR" ] && jq -en --slurpfile u "$APIERR" '($u[0] | numbers) > now' >/dev/null 2>&1; }
-# Mark an API error in APIERR, two numbers: the time until which the queue waits, then the time until which no try
-# starts (a usage limit's reset, limitreset(); 0 when none). Neither ever moves earlier: each is the max of the old one
-# and the new, under APIERR's lock, so an ordinary 429 of another card does not end a usage limit's wait before its
-# reset. Bug: such a 429 wrote its five-minute mark over a weekly limit's, and the queue went on into the limit.
+# A usage limit's reset (limitreset()), the time until which no try starts, is kept twice: as APIERR's second line,
+# which the engine before APIRESET reads and keeps (a card on it, turnrestart() adopts such cards, marks and reads its
+# reset there), and in APIRESET, which an engine older still, that wrote APIERR as one number with mv, never touches.
+# Bug: one such card's ordinary 429 erased a weekly limit's reset kept in APIERR alone, and the queue went on into it.
+APIRESET=${STATE%/*}/apireset
+# APIMARKS (jq, with $e: APIERR's first two lines, $rf: APIRESET's first): [the queue's mark, the reset (the larger of
+# APIERR's second line and APIRESET)]; a line that is no number counts as 0.
+APIMARKS='($e | split("\n") | map(tonumber? // 0)) as $u | [$u[0] // 0, ([$u[1] // 0, ($rf | tonumber? // 0)] | max)]'
+# The time, in seconds since the epoch, until which <mark> 0 (the queue: the larger of its mark and the reset) or 1 (a
+# retry: the reset alone) waits; fails, printing nothing, when that time is not ahead.
+apiuntil() { # <mark: 0 or 1>
+  jq -en --argjson i "$1" --arg e "$(head -n 2 "$APIERR" 2>/dev/null)" --arg rf "$(head -n 1 "$APIRESET" 2>/dev/null)" \
+    "$APIMARKS"' | if $i == 0 then max else .[1] end | select(. > now)' 2>/dev/null
+}
+apifresh() { apiuntil 0 > /dev/null; }
+# Mark an API error: APIERR, the time until which the queue waits, then the reset of a usage limit (0, none), and
+# APIRESET, that reset, when <reset> names one (an ordinary 429 leaves it as it is). Neither ever moves earlier: each
+# is the max of the old one and the new, under APIERR's lock, so an ordinary 429 of another card does not end a usage
+# limit's wait before its reset. Bug: such a 429 wrote its five-minute mark over a weekly limit's, and the queue went on
+# into the limit.
 apimark() { # <reset, seconds since the epoch, or 0>
   ( flock 7 || exit 1
-    jq -n --argjson p "$API_PAUSE" --argjson r "$1" --slurpfile u "$APIERR" \
-      '[now + 5 * $p, $r, ($u[0] | numbers) // 0] | max, ([$r, ($u[1] | numbers) // 0] | max)' \
-      > "$APIERR.$BASHPID" 2>/dev/null \
-      || jq -n --argjson p "$API_PAUSE" --argjson r "$1" '[now + 5 * $p, $r] | max, $r' > "$APIERR.$BASHPID" # no old mark, or one that is no JSON
-    mv -f "$APIERR.$BASHPID" "$APIERR" ) 7>>"$APIERR.lock" || rm -f "$APIERR.$BASHPID"
+    m=$(jq -n --argjson p "$API_PAUSE" --argjson r "$1" --arg e "$(head -n 2 "$APIERR" 2>/dev/null)" --arg rf "$(head -n 1 "$APIRESET" 2>/dev/null)" \
+      "$APIMARKS"' | ([now + 5 * $p, $r, .[0]] | max), ([$r, .[1]] | max)') || exit 1
+    printf '%s\n' "$m" > "$APIERR.$BASHPID" && mv -f "$APIERR.$BASHPID" "$APIERR" || exit 1
+    [ "$1" = 0 ] || { printf '%s\n' "${m#*$'\n'}" > "$APIRESET.$BASHPID" && mv -f "$APIRESET.$BASHPID" "$APIRESET"; } ) 7>>"$APIERR.lock" \
+    || rm -f "$APIERR.$BASHPID" "$APIRESET.$BASHPID"
 }
 # The time, in seconds since the epoch, at which the usage limit that <words> (a refused session's, APISAID) names
 # resets, from "You've hit your <kind> limit · resets <Mon D, >?<h[:mm]am|pm> (<zone>)"; nothing when they name no such
@@ -460,15 +475,18 @@ APIFOLD="$TRYFOLD"'
 # <output file>, what a failed one used in <worktree>.spent), run again while the API refuses it, as said above.
 # apihold: a card picked before the error starts no session, Claude's or Codex's, while it is fresh either: it waits
 # here, its live record saying so, with no output of an earlier step left for stopped() to read as this one's.
-# With <mark> 1 (a retry's, after its own wait) it waits only for APIERR's second number, a usage limit's reset
-# (apimark()), so a reset that another card marked meanwhile holds this try too, and its output is kept ("" as <output file>).
+# With <mark> 1 (a retry's, after its own wait) it waits only for a usage limit's reset (apiuntil(), apimark()), so a
+# reset that another card marked meanwhile holds this try too, and its output is kept ("" as <output file>). The live
+# record keeps the model, effort, CLI and treeCpuAt of the step's own record (the refused try's, apitries()). Bug: the
+# wait wrote a record with none, and the Card Inspector lost them (lmodelnow(), pylib/snapshot/track.py).
 apihold() { # <worktree> <step> <output file> [<mark>: 0, the queue's, or 1]
-  local at i=${4:-0}
-  while [ -e "$APIERR" ] && jq -en --slurpfile u "$APIERR" --argjson i "$i" '($u[$i] | numbers) > now' >/dev/null 2>&1; do
-    rm -f "$3"; at=$(jq -rs --argjson i "$i" '.[$i] | floor' "$APIERR" 2>/dev/null) || break
-    jq -cn --arg s "$2" --arg a "waiting: the model API refused a session; starting at $(p_date "@$at" +%H:%M)" \
-      '{step: $s, at: (now | todate), last: null, turns: 0, action: $a}' > "$1.live.tmp" && mv -f "$1.live.tmp" "$1.live"
-    sleep "$(jq -n --slurpfile u "$APIERR" --argjson i "$i" '[$u[$i] - now, 0.1] | max' 2>/dev/null || echo 1)"
+  local at
+  while at=$(apiuntil "${4:-0}"); do
+    rm -f "$3"
+    { cat "$1.live" 2>/dev/null || :; } | jq -cRs --arg s "$2" --arg a "waiting: the model API refused a session; starting at $(p_date "@${at%.*}" +%H:%M)" \
+      '((fromjson? | objects | select(.step == $s) | with_entries(select(.key | IN("model", "effort", "seatCli", "treeCpuAt")))) // {})
+        + {step: $s, at: (now | todate), last: null, turns: 0, action: $a}' > "$1.live.tmp" && mv -f "$1.live.tmp" "$1.live"
+    sleep "$(jq -n --argjson u "$at" '[$u - now, 0.1] | max' 2>/dev/null || echo 1)"
   done
 }
 apitries() { # <worktree> <step> <output file> <command ...>
@@ -487,6 +505,10 @@ apitries() { # <worktree> <step> <output file> <command ...>
       elif s=$(jq -ce --argjson p "$used" "$APIFOLD" "$wt.spent" 2>/dev/null); then printf '%s\n' "$s" > "$wt.spent"
       else jq -c --arg s "$st" '{step: $s} + .' <<<"$used" > "$wt.spent"; fi
     fi
+    # A try of a warm-only fix round that ran no session, as its session went cold in the wait (session1() marked
+    # <worktree>.p2cold, which cardfix() removes before the round), ends the round: no refusal of its own to read. Bug:
+    # the earlier try's refusal, still in <output file>, was read again, and the round waited to its fifth try.
+    [ "$1" != session1 ] || [ $rc = 0 ] || [ ! -e "$wt.p2cold" ] || { printf '%s\n' "$t"; return $rc; }
     # A Codex review or session whose stream names no API error may have said it on stderr alone.
     api=''; said=$o
     if [ $rc != 0 ] && [ -s "$wt.spent" ]; then
@@ -552,6 +574,9 @@ newtexts() { # <the name of a variable that holds a prompt>
 # write_stdin, which types into a command already running and is given no hook, can only wait for output, and Codex
 # refuses keys sent with it (a Codex without the feature fails to start). It runs on no Claude account.
 RESUMEBRIEF='Your session was cut off (it made no progress for a while, the model API refused it, or it ended with no reply and no change) and is now resumed. The worktree holds what you did so far: go on with the task from where you stopped, and end as the brief asks.' # what a resumed build session is told first, before its brief again (session1())
+# What the log says in place of "run once more" for a try of a warm-only fix round (session1()'s wo) that a stall or a
+# lost resume (fixlost(), lib/claudelast.sh) ended: no fresh session runs. Bug: the log promised a retry that never ran.
+P2COLDSAY="not run again: the fix round of the review's P2 findings runs no cold session, so they are filed"
 BUILDNOTOOLS=Agent,ScheduleWakeup,CronCreate,CronDelete,CronList,Monitor,RemoteTrigger,PushNotification,SendMessage,ListAgents,Workflow,NotebookEdit
 # shellcheck disable=SC2034 # what a call with no tools disallows (claudebare(), lib/control.sh): every built-in tool of Claude Code 2.1.337 but StructuredOutput (a --json-schema call's answer), the ones a build keeps, then BUILDNOTOOLS
 CLAUDENOTOOLS=Task,Bash,TaskOutput,TaskStop,KillShell,Edit,MultiEdit,Write,Read,Glob,Grep,LS,NotebookRead,WebFetch,WebSearch,TodoWrite,ExitPlanMode,EnterPlanMode,AskUserQuestion,Skill,SlashCommand,ToolSearch,LSP,EnterWorktree,ExitWorktree,TaskCreate,TaskGet,TaskList,TaskUpdate,ListMcpResourcesTool,ReadMcpResourceTool,ReadMcpResourceDirTool,WaitForMcpServers,EndConversation,DesignSync,ReportFindings,PowerShell,Config,$BUILDNOTOOLS
@@ -613,7 +638,7 @@ session1() {
     codex) read=$CODEXREAD; f=$(cxready "$1") || { echo "$f"; return 1; } ;;
   esac
   local BUILDLEAN='' LEANSYS='' LEANA=(); [ "$agent" != claude ] || ! buildlean || { leanargs "$@" || return 1; LEANSYS=$(leansystem) || { echo "$LEANSYS"; return 1; }; BUILDLEAN=1; set -- "${LEANA[@]}"; }; rm -f "$1.spent" "$1.stalled"; { [ -n "$BUILDLEAN" ] && echo lean || echo full; } > "$1.out.prompt"; serenaargs "$1" "$([ -n "$BUILDLEAN" ] || serenarole "${3:-build}" "$role")" "$agent"; local tls=''; [ "$agent" != claude ] || tls=$(cltools "$1") || tls=''; [ -z "$fxok" ] || fx=$(fixresume "$1" "$model" "$dir" "$fxa" "$tls") # tls: the tools and route this Claude session starts on (cltools()), read here, before it starts (and again before each retry, below): fixresume() compares them, and claudelast() records them, not a route the owner set while it ran. BUILDLEAN: the rule Build prompt lean (buildlean(), leanargs(), lib/buildprompt.sh): each Claude session of the card alike (so a fix that resumes the build keeps its tools and told card prompt, and a fresh one starts lean too) gets the short rules, LEANTOOLS and the system prompt LEANSYS (leansystem(); both builder()) and no Serena. serenaargs: Serena when the rule Serena names its role (lib/serena.sh): SERENA_A, SERENA_NO and SERENA_SAY, for builder(), set before fixresume() reads them: a Claude session is resumed only with the tools, MCP config and route it had (cltools(), lib/claudelast.sh), as other ones miss its whole prompt cache. fx: the warm session (Claude, OpenCode --session, Codex thread or agy --conversation) a review fix or a test fix resumes (lib/claudelast.sh)
-  [ -z "$fxok$fxs" ] || [ ! -e "$1.p2warm" ] || { [ -n "$fx" ] || { : > "$1.p2cold"; echo "the build session went cold before the fix round of the review's P2 findings could resume it"; return 1; }; rm -f "$1.p2warm"; }; [ "$agent" != codex ] || : > "$1.out.codex" # .p2warm: a fix round afterreview() (lib/card.sh) gave a review's P2 findings (once a card) only as the warm session could fix them; its first try with that session gone cold (a wait for the API, a seat or a slot since) runs no session, marks <worktree>.p2cold and fails, and cardfix() files the findings as new-p2 would (bug: a cold fix ran on findings that were to be filed); with Fix session fresh (fxs) too, as no fix then resumes. .out.codex: a try on Codex, so apitries() reads its words as Codex's (session() removes it)
+  local wo=''; [ -z "$fxok$fxs" ] || [ ! -e "$1.p2warm" ] || { [ -n "$fx" ] || { : > "$1.p2cold"; echo "the build session went cold before the fix round of the review's P2 findings could resume it"; return 1; }; wo=1; };[ "$agent" != codex ] || : > "$1.out.codex" # .p2warm: a fix round afterreview() (lib/card.sh) gave a review's P2 findings (once a card) only as the warm session could fix them; its first try with that session gone cold (a wait for the API, a seat or a slot since) runs no session, marks <worktree>.p2cold and fails, and cardfix() files the findings as new-p2 would (bug: a cold fix ran on findings that were to be filed); with Fix session fresh (fxs) too, as no fix then resumes. It stays for each try of the round (cardfix() removes it after the session): wo, the round is warm only, so a later try that would run fresh (a lost resume, fixlost(); a stall; apitries()'s next session1()) does the same (bug: those ran a cold fix, as the first try had removed .p2warm). .out.codex: a try on Codex, so apitries() reads its words as Codex's (session() removes it)
   # sy: the Serena line builder() adds to a try's prompt (SERENA_SAY); none on the Claude try told only the delta dw of the warm session it resumes, whose same Serena (fixresume()'s tools check) was told that line already.
   # The session runs on the cores left for card work (lib/slots.sh slot_keepwords).
   local KEEP bp p sy rid ri rd='' rt k wl ws pw rk='' mt rb rbt dw=${5:-} cw=${6:-} cz='' cs='' rz='' er='' ee='' es='' nout='' us='' ue='' tr=''; slot_keepwords; pw=$(waittext "$agent" "$2"); [ -n "$fx" ] && [ -n "$dw" ] && { newtexts dw; newtexts cw; dw=$(waittext "$agent" "$dw"); cw=$(waittext "$agent" "$cw"); fixwarm "$1" "$cw"; } || dw='' # pw: the prompt with the wait text of the seat's CLI (waittext(), lib/waittext.sh); dw: the prompt of the try that resumes the warm session fx: the delta (<5>, cardfix(), lib/card.sh: the fix's part of its prompt, without the card prompt <6> that session holds) when its record says it did not compact and was told card prompt <6> as it is now (fixwarm(), lib/claudelast.sh), else the whole prompt; a try after a lost resume (fixlost()) or a stall runs fresh, on the whole prompt
@@ -625,7 +650,7 @@ session1() {
   # What a try left running in the card's folders as it ends (a test it started under timeout, in a process group of its own) is ended then (leftin(), lib/run.sh), before the next try reads the worktree or block() takes it away.
   while :; do
     [ "$agent" != claude ] || [ -z "$tr" ] || tls=$(cltools "$1") || tls=''; tr=1 # tls: a retry's own tools and route, read as it starts (the owner may have changed the route in the pause before it), so claudelast() records the route of the step's last try
-    sec=$SECONDS; p=$pw sy=${SERENA_SAY-} rid=${ASKRESUME:-} rt='' rz=''; [ -z "$fx" ] || { rid=$fx rt=1 rf=1 fx='' rz=warm; [ -z "$dw" ] || { p=$dw; [ "$agent" != claude ] || sy=''; }; }; [ -z "$er" ] || { rid=$er p=$RESUMEBRIEF$'\n\n## The task (as first given)\n'"$pw" er=''; [ "$agent" = claude ] || rt=1; }; rm -f "$1.guardfail" "$1.refusals"; [ -z "$rd" ] && [ -z "${APIRESUMED:-}" ] && [ "${3:-build}" = build ] && [ -n "${APIRESUME:-}$x" ] && ri=$(resumeid "$1.out" "$agent") && rid=$ri p=$RESUMEBRIEF$'\n\n## The task (as first given)\n'"$pw" rd=1 && { [ "$agent" = claude ] || rt=1; } # resumeid(): the session of a Claude, OpenCode, Codex or agy build cut off after an answer (lib/claudelast.sh); rt: a resumed OpenCode, Codex or agy build that finds no session runs once more fresh (fixlost())
+    sec=$SECONDS; p=$pw sy=${SERENA_SAY-} rid=${ASKRESUME:-} rt='' rz=''; [ -z "$fx" ] || { rid=$fx rt=1 rf=1 fx='' rz=warm; [ -z "$dw" ] || { p=$dw; [ "$agent" != claude ] || sy=''; }; }; [ -z "$er" ] || { rid=$er p=$RESUMEBRIEF$'\n\n## The task (as first given)\n'"$pw" er=''; [ "$agent" = claude ] || rt=1; }; rm -f "$1.guardfail" "$1.refusals"; [ -z "$rd" ] && [ -z "${APIRESUMED:-}" ] && [ "${3:-build}" = build ] && [ -n "${APIRESUME:-}$x" ] && ri=$(resumeid "$1.out" "$agent") && rid=$ri p=$RESUMEBRIEF$'\n\n## The task (as first given)\n'"$pw" rd=1 && { [ "$agent" = claude ] || rt=1; }; [ -z "$wo" ] || [ -n "$rid" ] || { jq -c --arg st "${3:-build}" '{step: $st} + del(.ok, .cause)' <<<"$f" > "$1.spent"; : > "$1.p2cold"; echo "the build session went cold before the fix round of the review's P2 findings could resume it"; return 1; } # wo: a try of a warm-only round with no session to resume (.p2warm, above): the tries before it are its spent, as a failed session's (below); resumeid():the session of a Claude, OpenCode, Codex or agy build cut off after an answer (lib/claudelast.sh); rt: a resumed OpenCode, Codex or agy build that finds no session runs once more fresh (fixlost())
     # <worktree>.out.tried: the prompt-cache misses, requests and readBands of the step's tries before this one (apitries()'s refused tries, APIUSED, a stalled try of this call, x, and an empty end's, es), for stopped(), as the output names this try's answers alone (bug: a stopped retry kept the earlier tries' misses alone). <worktree>.out.resumed: this Claude try resumed a session (rid), whose transcript holds its earlier answers, for stopped(): warm (rz: a review or test fix resumed the card's last session, whose answers the line of its own step holds, so stopped() reads no transcript) or retry (this step's earlier try, or the session that asked the owner: a transcript read holds those tries' requests, so .out.tried's are not added again). Written after the output is emptied, so a stop never reads a try's misses both there and in the output. <worktree>.out.clbase: the totals the Claude session this try resumes had before it (clbase(), lib/claudelast.sh, read from the output before it is emptied), which its line's stats.byModel leaves out (sessionread.jq); none for a fresh try or another CLI.
     if [ "$agent" = claude ]; then clbase "$1" "$rid"; else clbase "$1"; fi; : > "$1.out"; mt=$(jq -cn --argjson a "${APIUSED:-null}" --argjson x "${x:-null}" --argjson e "${es:-null}" "$TRYFOLD"' {} | reduce ($a, $x.spent, $e | objects) as $p (.; addmisses($p) | addreqs($p)) | select(.misses or .stats.requests)' 2>/dev/null); if [ -n "$mt" ]; then printf '%s\n' "$mt" > "$1.out.tried"; else rm -f "$1.out.tried"; fi; if [ "$agent" = claude ] && [ -n "$rid" ]; then echo "${rz:-retry}" > "$1.out.resumed"; else rm -f "$1.out.resumed"; fi
     [ -z "${PLANREQ:-}" ] || [ -n "$rid" ] || rm -f -- "$1.briefs/plan" || { echo "the plan an earlier build session left, $1.briefs/plan, could not be removed"; return 1; }; rb='' rbt=''; [ "$agent" != codex ] || [ -z "$rid" ] || { rb=$(cxroll "$rid"); [ -z "$rb" ] || rbt=$(cxtotal "$rb"); } # PLANREQ: a build session of buildsession() (lib/decision.sh), whose fresh try (no rid) starts with no plan an earlier try or session left, and whose resumed one keeps it
@@ -652,7 +677,7 @@ session1() {
     [ -z "$x" ] && [ -e "$1.stalled" ] || break # rt: this try resumed; rf: the step did (its line has resumedFix true, after a stall too), unless the resume was lost
     x=$(jq -c --arg r "stalled at ${3:-build}: no progress since $(<"$1.stalled")" '{reason: $r, spent: del(.ok, .cause)}' <<<"$f"); usdleft "$(jq -cn --arg s "${3:-build}" --argjson a "${APIUSED:-null}" --argjson x "$x" --argjson e "${es:-null}" '[$a, $x.spent, $e | objects | {step: $s} + .]' 2>/dev/null | stepswork floor | jq -r '.usd // 0' 2>/dev/null)" \
       || { x='' us=1; break; } # the stall retry's cap, less what the tries before it spent, as the empty end's resume above (bug: it got the whole cap again); us: none left, so no retry (below)
-    echo "conveyor: card ${1##*/}: its ${3:-build} made no progress for ${STUCK}s: ended, and run once more after ${REVIEW_PAUSE}s" >&2
+    echo "conveyor: card ${1##*/}: its ${3:-build} made no progress for ${STUCK}s: ended, $([ -n "$wo" ] && echo "$P2COLDSAY" || echo "and run once more after ${REVIEW_PAUSE}s")" >&2
     sleep "$REVIEW_PAUSE"; [ ! -e "$1.out.unpriced" ] || outfirst "$1" # after the pause, as apitries() does: a stop in it keeps <worktree>.out once
   done
   [ -z "$es" ] || f=$(jq -c --argjson p "$es" "$APIFOLD"' | .resumedEmpty = true' <<<"$f"); [ -z "$x" ] || f=$(jq -c --argjson f "$x" --argjson n "$([ -e "$1.stalled" ] && echo 2 || echo 1)" "$BOTHTRIES"' | .stalls = $n' <<<"$f"); [ -z "$rd" ] || f=$(jq -c '.resumed = 1' <<<"$f"); [ -z "$rf" ] || f=$(jq -c '.resumedFix = true' <<<"$f"); [ -z "$lost" ] || f=$(jq -c '.resumeLost = true' <<<"$f"); [ -z "$fxs" ] || f=$(jq -c --arg s "$([ "$fxs" = fresh ] && echo fresh || { [ -n "$rf" ] && echo resume; } || echo lost)" '.fixSession = $s' <<<"$f"); [ "${3:-build}" != build ] || f=$(jq -c --arg b "$([ -n "$BUILDLEAN" ] && echo lean || echo full)" '.buildPrompt = $b' <<<"$f"); claudelast "$1" "$agent" "$model" "$dir" "${3:-build}" "$p" "$cz" "$tls"; [ -z "$rk" ] || { [ -e "$1.claudelast" ] && [ "$(cxroll "$(cxthread "$1.out")")" = "$rk" ]; } || rm -f "$rk" # claudelast: the session a fix after this one resumes (lib/claudelast.sh); rk: the last Codex session file this step kept, removed unless the record names it
@@ -834,8 +859,11 @@ startonce() { # <issue, or the card id of a main-red fix card>
 # What a check session runs on (startcheck()) for a session that never began its work (nostart()): the CLI and model
 # its seat is set to now, so one the owner changed after the block is the one checked, on the account it ran on (none
 # for a CLI that is not claude), with an OpenCode seat's effort (its variant: one OpenCode refused stays blocked). Fails when the seat is set to none.
-startnow() { # <{seat, cli, model, account}>
-  local r s m a e
+# The seat is <issue>'s own when it has one (SEATCARD, seat()), as the card's session ran on it. Bug: the project's seat
+# was read, so an issue set to an effort OpenCode refused was checked with none and put back to fail again.
+startnow() { # <{seat, cli, model, account}> [<issue, or the card id of a main-red fix card>]
+  local r s m a e SEATCARD=''
+  [[ ${2:-} =~ ^[1-9][0-9]*$ ]] && SEATCARD=$2
   r=$(jq -r '.seat // empty' <<<"$1" 2>/dev/null); [ -n "$r" ] || return 1
   s=$(seat "$r") && jqget "$s" model m agent a effort e || return 1
   # A fix or testFix seat takes the builder's route, as its session does.

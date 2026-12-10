@@ -3,6 +3,8 @@
 # unit: conveyor/lib/portable.sh
 # shellcheck source=conveyor/lib/portable.sh
 . "$SRC/lib/portable.sh"
+# A case's folder d is no local: its EXIT trap removes it after the case returns, in the case's own subshell (unit.sh),
+# where a local is gone. Bug: with d local, each case that passed left its mktemp folder behind.
 
 # Bug: p_bashok passes a bash older than the one asked for, so require_bash lets the engine start on macOS's bash 3.2
 # and fail later on syntax it does not have; or it refuses a newer major whose minor is lower.
@@ -41,7 +43,7 @@ u_ncpu() {
 # refused by it. p_fdis is true for a descriptor open on the file (written or read) and false for another file, the
 # file made again since, a closed descriptor, and no descriptor.
 u_fdis() {
-  local d w r c
+  local w r c
   d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
   : > "$d/a" && : > "$d/b" && exec {w}>>"$d/a" {r}<"$d/b" {c}<"$d/a" && exec {c}<&- || fail "the fixture could not be made"
   p_fdis "$w" "$d/a" || fail "a descriptor written to a is not read as a"
@@ -59,7 +61,7 @@ u_fdis() {
 # stdin (`stat -c '%d %i' -- -`, the GNU stat p_path puts first on PATH there), never from /dev/fd/<n>, which on macOS
 # is no link to the file.
 u_fdisdarwin() {
-  local d w real
+  local w real
   d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
   real=$(command -v stat) && mkdir "$d/bin" && : > "$d/a" && : > "$d/b" && exec {w}>>"$d/a" || fail "the fixture could not be made"
   # stub: uname says macOS; stat logs its arguments, then runs the real stat
@@ -78,7 +80,7 @@ u_fdisdarwin() {
 # /dev/null, and qsay (lib/views.sh) took a stderr written to a file for /dev/null. Stderr is read as the file it is
 # open on, and a closed descriptor is read as no file with no line said.
 u_fdisstderr() {
-  local d c
+  local c
   d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
   : > "$d/err" && exec {c}<"$d/err" && exec {c}<&- || fail "the fixture could not be made"
   (p_fdis 2 "$d/err") 2>>"$d/err" || fail "a stderr written to err is not read as err"
@@ -94,7 +96,7 @@ u_fdisstderr() {
 # always, adds the entry to other entries with a colon, keeps a hugetlb entry there already, and sets nothing for the
 # mode never, no mode file, a system that is not Linux, or CONVEYOR_TEST_HUGETLB=0.
 u_hugetlb() {
-  local d m got
+  local m got
   d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
   mkdir -p "$d/madvise" "$d/always" "$d/never" "$d/none" "$d/empty" || fail "the fixture could not be made"
   for m in madvise always never; do

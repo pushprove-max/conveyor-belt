@@ -8,7 +8,8 @@
 # a review follow-up (its body opens "Follow-up to #N (Conveyor card ", fuparent() in lib/paths.sh), filed either way,
 # gets that of issue N. Up that chain (a follow-up of a follow-up, of a slice), the first issue with a stored mockup
 # gives it, at most FUDEPTHMAX (lib/paths.sh) steps back; each step past the first reads that issue (ghissue(),
-# lib/ghlimit.sh), and none is read when no mockup is stored. An issue up the chain that cannot be read gives no mockup
+# lib/ghlimit.sh; a slice's parent is the read cardopen() made, SLICEJ, bug: a second read that GitHub's limit refused
+# sent the slice back to the queue), and none is read when no mockup is stored. An issue up the chain that cannot be read gives no mockup
 # (said on stderr), as before the chain was read; one GitHub's limit refused fails with 3, printing that issue's number,
 # so cardopen() (lib/card.sh) gives the card back and names it. Any other card of issue 0 gets none. A copy left from an earlier start is removed first.
 # Sourced by lib/card.sh.
@@ -31,7 +32,7 @@ cardmockup() { # <worktree> <issue number> <issue json>
     [ -n "$n" ] || return 0
     [ ! -f "$MOCKUPS/$n.html" ] || break
     i=$((i + 1)); [ "$i" -lt "$FUDEPTHMAX" ] || return 0
-    j=$(ghissue "$n"); rc=$?
+    if [ -n "${SLICEP:-}" ] && [ "$n" = "$SLICEP" ] && [ -n "${SLICEJ:-}" ]; then j=$SLICEJ rc=0; else j=$(ghissue "$n"); rc=$?; fi # SLICEP, SLICEJ: the slice's parent, read as the card started (slicepre(), lib/paths.sh), not read again; a parent that read did not get (SLICEJ "") is read as any issue up the chain is (bug: its mockup search stopped there)
     [ "$rc" != 3 ] || { echo "conveyor: GitHub's limit refused the read of issue #$n, which this card follows up, to find its approved mockup" >&2; printf '%s\n' "$n"; return 3; }
     [ "$rc" = 0 ] && [ -n "$j" ] || { echo "conveyor: issue #$n, which this card follows up, could not be read, so the card has no mockup from it" >&2; return 0; }
     n=''
@@ -108,7 +109,7 @@ mockupframes() { # <html file>
 # engine has no fact that tells a page change from another (the owner's ruling of 2026-12-05). cardbuild() and
 # cardfix() (lib/card.sh), and the test fix and check fix (cardfailed(), cardtest(), lib/cardland.sh), put it in their
 # own part of the prompt, after the card prompt that holds the mockup line, never in sprompt: the review reads no picture.
-MOCKUPSHOTS='If your change touches an HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For a change with no page (a terminal view, an engine change), skip it. The page'"'"'s pictures are taken with the Needs you list closed; add `?dock=open` to the page to picture the list.'
+MOCKUPSHOTS='If your change touches an HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For the Board'"'"'s page (a page that loads app.js) with no data.js beside it, run conveyor.sh shots <mockup> <page> --data <snapshot.json>: shots refuses that page without it. The snapshot is a JSON file of the Board'"'"'s data with a panels object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change), skip it. The page'"'"'s pictures are taken with the Needs you list closed; add `?dock=open` to the page to picture the list.'
 mockupshots() { # <worktree>
   [ -f "$1.mockup.html" ] || return 0
   printf '%s\n' "$MOCKUPSHOTS"

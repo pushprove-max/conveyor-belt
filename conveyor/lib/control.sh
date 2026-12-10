@@ -767,8 +767,8 @@ cacheenv() {
 # --no-chrome, --permission-prompts and --max-budget-usd: the array CLAUDE_HL holds each of the first two it takes (a
 # build, a Claude review, a Claude judge, a Claude test action and askmodel(), lib/pick.sh, run headless, with no slash
 # command and no Chrome), CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(), lib/review.sh),
-# and CLAUDE_MB is 1 when it takes --max-budget-usd, else 0 (a build capped at the card's dollars left: builder(),
-# lib/session.sh). Any one of the three answers not of its form reads the help again.
+# and CLAUDE_MB is 1 when it takes --max-budget-usd, else 0 (a build capped at the dollars its card and issue limits
+# leave, usdstop() in lib/records.sh: builder(), lib/session.sh). Any one of the three answers not of its form reads the help again.
 claudedyn() {
   local h='' d f hl=''
   if [[ ${CONVEYOR_CLAUDEDYN:-} != [01] || ${CONVEYOR_CLAUDESCHEMA:-} != [01] || ${CONVEYOR_CLAUDEHEADLESS:-} != [01][01][01][01] ]]; then

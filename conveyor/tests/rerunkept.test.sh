@@ -567,3 +567,14 @@ t_rerunbuglatetwo() {
   [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'the new tests pass without the fix, so they do not prove it' ] \
     || fail "a.test.sh and c.test.sh, which both sleep past their 2 s limit, did not give the reason of a run with no failing test (exit $RC, reason $(cat "$T/$CASE/why" 2>&1)): $(cat "$FXWT.unfixed" "$T/$CASE/run.out" 2>&1 | sed 's/^/  /')"
 }
+
+# Bug it catches: a Python unittest file's failed output keeps its summary, `Ran 3 tests in 0.003s`, and the run's
+# signature (testsig(), lib/attempts.sh) kept that time, so the same failure a run later, in 0.004s, was not read as a
+# repeat (testsigseen()) and went to another paid test-fix round.
+t_rerunsigunittest() {
+  setup '[]'; fx_wt "echo two >> a.txt" b.txt one
+  fx_in 'f() { jq -cn --arg t "$1" "{files: [{file: \"t.test.py\", fail: \"FAIL: test_a\", output: \"AssertionError: 1 != 2\nRan 3 tests in \(\$t)s\n\nFAILED (failures=1)\", cases: []}]}"; }
+    testsigkeep "$FXWT" "$(f 0.003)" || exit 3; testsigseen "$FXWT" "$(f 0.004)" && echo "a repeat"'
+  [ "$RC" = 0 ] && grep -qx 'a repeat' "$T/$CASE/run.out" \
+    || fail "the same unittest failure, run in 0.004s in place of 0.003s, was not read as a repeat (exit $RC): $(cat "$FXWT.testsigs" "$T/$CASE/run.out" 2>&1)"
+}

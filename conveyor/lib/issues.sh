@@ -203,7 +203,7 @@ approved() { # <open issues, a json list>
 # At a turn of the loop, outside the lock: an issue of the open list given whose newest card was blocked by a session
 # or review that never began its work (nostart(): its spent names the seat, CLI, model and account it ran on) is given
 # back with `retry` (under the lock) once a check session starts (startcheck()) on its seat's CLI and model as set now
-# (startnow(): a model changed since is the one checked), a login made since, say. Once
+# (startnow(): a model changed since is the one checked; the issue's own seat when it has one), a login made since, say. Once
 # only (startonce()). The checks start API_PAUSE after the block at the soonest, and at most once every API_PAUSE
 # ($ST/startcheck holds when the last ones ran), one for each CLI, model and account.
 startagain() { # <open issues, a json list>
@@ -214,7 +214,7 @@ startagain() { # <open issues, a json list>
   if [[ $API_PAUSE =~ ^[0-9]+$ ]]; then [ $((last + API_PAUSE)) -le "$EPOCHSECONDS" ] || return 0
   else jq -en --argjson l "$last" --argjson p "$API_PAUSE" '$l + $p <= now' >/dev/null 2>&1 || return 0; fi
   while IFS=$'\t' read -r n s; do
-    startonce "$n" && s=$(startnow "$s") || continue
+    startonce "$n" && s=$(startnow "$s" "$n") || continue
     [ -n "${tried[$s]+1}" ] || { echo "$EPOCHSECONDS" > "$ST/startcheck"; if startcheck "$s"; then tried[$s]=1; else tried[$s]=''; fi; }
     ok=${tried[$s]}; [ -n "$ok" ] || continue
     echo "conveyor: a check session on $(jq -r '"\(.cli) \(.model)"' <<<"$s") started: issue #$n, whose card was blocked before its session began its work, is put back"

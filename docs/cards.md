@@ -285,8 +285,11 @@ the card goes on without them.
 
 When a card has a mockup, its build and fix briefs have this line after the mockup line: `If your change touches an
 HTML page, run conveyor.sh shots <mockup> <page> once it is done, read the pictures, and name each difference in
-spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For a change
-with no page (a terminal view, an engine change), skip it.` The line then says that the page's pictures are taken
+spacing, colour and wrapping in your reply under "Look:". Fix each one that the issue does not explain. For the
+Board's page (a page that loads app.js) with no data.js beside it, run conveyor.sh shots <mockup> <page> --data
+<snapshot.json>: shots refuses that page without it. The snapshot is a JSON file of the Board's data with a panels
+object; the output of conveyor.sh snapshot has none. For a change with no page (a terminal view, an engine change),
+skip it.` The line then says that the page's pictures are taken
 with the Needs you list closed, and that `?dock=open` added to the page pictures the list. A card with no mockup does not get the line. The review
 brief never has the line, because the reviewer does not read pictures.
 

@@ -93,6 +93,22 @@ t_fixsessionp2warm() {
   fswarm ': > "$w.p2warm";' fix fix p2cold
   [ ! -e "$STUB/sessions" ] || fail "the P2 round with fixSession fresh ran a session: $(cat "$STUB/sessions")"
 }
+# Bug it catches: a warm P2 round whose resume Claude could not find ("No conversation found", an error of no turns:
+# fixlost()) ran once more fresh, a cold fix of findings that were to be filed, as session1() had removed .p2warm.
+t_fixsessionp2lost() {
+  setup '[]'
+  # stub: a resumed session ends as the CLI ends one it cannot find, any other ends well
+  echo 'case " $* " in *" --resume "*) echo "{\"type\":\"result\",\"is_error\":true,\"num_turns\":0,\"result\":\"No conversation found with session ID: s-warm\"}"; exit 1 ;; esac' > "$STUB/build"
+  fswarm ': > "$w.p2warm";' fix fix p2cold
+  [ "$(wc -l < "$STUB/sessions")" = 1 ] || fail "the warm P2 round ran a session after its lost resume: $(cat "$STUB/sessions")"
+}
+# Bug it catches: a try of a warm P2 round after the first (apitries() runs session1() again after a refused try) found
+# no .p2warm, which the first try removed, so with the session gone cold it ran a fresh fix in place of filing them.
+t_fixsessionp2retry() {
+  setup '[]'
+  fswarm ': > "$w.p2warm"; session1 "$w" "the fix brief" fix fix > /dev/null || exit 8; rm -f "$w.claudelast";' fix fix p2cold
+  [ "$(wc -l < "$STUB/sessions")" = 1 ] || fail "the second try of a warm P2 round ran a session with no warm one to resume: $(cat "$STUB/sessions")"
+}
 # Bug it catches: a preset could not hold Fix session (PRESETTOP, lib/preset.sh, left fixSession out): its save and
 # list refused it as a rule a preset never holds, so the Board's setup and a preset's apply set Resume.
 t_fixsessionpreset() {

@@ -29,6 +29,22 @@ t_shotscmdboarddata() {
     || fail "shots on the Board's page with no data.js and no --data was not refused (exit $rc, not 2): $out"
 }
 
+# Bug it catches: the brief's shots line (mockupshots(), lib/mockup.sh) told a Board card to run shots <mockup> <page>
+# alone, which shots refuses (exit 2) for the Board's page of a worktree (no data.js beside it), so the card had no
+# pictures. The line names --data <snapshot.json>, and shots run as the line says, on that page, passes its checks.
+t_shotscmdbriefdata() {
+  local out rc b=$T/$CASE/dashboard
+  setup '[]'
+  mkdir -p "$b" "$T/$CASE/none" && printf '<p>m</p>\n' > "$T/$CASE/w.mockup.html" \
+    && printf '<script src="data.js"></script><script src="app.js"></script>\n' > "$b/index.html" \
+    && echo '{"panels": {}}' > "$T/$CASE/snap.json" || fail "the Board's folder"
+  fx_in 'mockupshots "$T/$CASE/w"'
+  grep -qF 'conveyor.sh shots <mockup> <page> --data <snapshot.json>' "$T/$CASE/run.out" \
+    || fail "the brief's shots line gives the Board's page no --data <snapshot.json>: $(cat "$T/$CASE/run.out")"
+  out=$(cd "$R" && SHOTS_BROWSERS=$T/$CASE/none loop shots "$T/$CASE/w.mockup.html" "$b/index.html" --data "$T/$CASE/snap.json" 2>&1); rc=$?
+  [ "$rc" = 6 ] || fail "shots on the Board's page as the brief's line says was refused (exit $rc, not 6): $out"
+}
+
 # The browser step (shotsbrowse) run on a stub browser in <case folder>, with <stub's refused method or ''>: a mockup
 # with a script payload and an other.html beside it, and the Board's page (it loads app.js) with a snapshot. The stub
 # is a DevTools endpoint that logs each call to cdp.log, answers it, fetches each http page asked for (and /other.html
