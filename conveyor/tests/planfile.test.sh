@@ -25,6 +25,12 @@ t_planpreflight() {
   loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q "plan $PFID passes each check of its filing; nothing filed" "$T/$CASE/out" \
     || fail "a good batch did not pass the preflight: $(cat "$T/$CASE/out")"
   pf_nowrite "the preflight of a good batch"
+  # Bug it catches: issue 3 reads the plan batch issue 2 writes, and no part tested the two together: each passed its
+  # own tests and the whole showed an empty stage. With no Chain bullet in the last issue, the filing is refused.
+  pf_batch "$PFB2" "${PFB3%%$'\n\n## Chain'*}"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -qF "no test joins the plan batch from part 2 to part 3: add it to the last part's \`## Chain\`" "$T/$CASE/out" \
+    || fail "a part-written data name with no Chain bullet in the last issue did not refuse the preflight: $(cat "$T/$CASE/out")"
+  pf_nowrite "the preflight of a batch with no Chain bullet"
   pf_batch "${PFB2/'## Cause'/'## Why'}" "$PFB3"
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue 2 has no "## Cause" section' "$T/$CASE/out" \
     || fail "an issue with no Cause did not refuse the preflight: $(cat "$T/$CASE/out")"
@@ -330,6 +336,12 @@ t_planfiletimeout() {
     && grep -q 'takes the link of an issue of https://github.com/o/r' "$T/$CASE/out3" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["filed","ambiguous","unfiled"]' ] && ! jq -e '.held | index(100102)' "$ST/control.json" > /dev/null \
     || fail "a --found link of another repository was taken: $(cat "$T/$CASE/out3"; pf_journal .)"
+  # Bug it catches: a batch frozen before the Chain check, whose @3 reads the batch @2 writes and has no `## Chain`,
+  # could not go on: the resume's planissues --filed refused the frozen bodies, which no edit of the plan reaches.
+  jq '.issues[2].body |= sub("\n\n## Chain\n.*"; ""; "s")' "$ST/plans/$PFID/filing/batch.json" > "$T/$CASE/batch.json" \
+    && ! grep -q '## Chain' "$T/$CASE/batch.json" && chmod u+w "$ST/plans/$PFID/filing/batch.json" \
+    && cat "$T/$CASE/batch.json" > "$ST/plans/$PFID/filing/batch.json" && chmod a-w "$ST/plans/$PFID/filing/batch.json" \
+    || fail "the frozen batch could not be given an @3 with no Chain section"
   # The owner found @2 on GitHub: the filing goes on with @3 alone, and files neither @1 nor @2 again.
   loop plan file "$PFID" --found https://github.com/o/r/issues/100102 > "$T/$CASE/out3" 2>&1 || fail "the filing did not go on after --found: $(cat "$T/$CASE/out3")"
   [ "$(jq -r .title "$STUB/filed" | paste -sd,)" = 'Plan stepper,Plan batch store,Start button' ] && [ "$(sort "$STUB/subs" | paste -sd,)" = '100101 100102,100101 100103' ] \

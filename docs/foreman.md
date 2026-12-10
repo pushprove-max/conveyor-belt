@@ -544,9 +544,20 @@ these forms:
 
 If the section is missing, the filing command does not run, and the Foreman is told to add it. A bullet in another
 form, or a file or function that the checkout does not have, is refused, and the reason names the bullet. This is the
-last check. It covers the same commands as the Controls check. Conveyor itself also makes this check on each issue
+last check of each body. It covers the same commands as the Controls check. Conveyor itself also makes this check on each issue
 that it files: `conveyor.sh parts <parent> --new`, `conveyor.sh plan preflight`, `conveyor.sh plan file` and a card.
 A body with no `Mockup lines:` line and no `## Controls` section does not get this check.
+
+When a `## Data` bullet of any part says `- <data name>: written by part <k>`, the last part of the command needs one
+`## Chain` section. It has one bullet for each such data name, in this form:
+`- <data name>: <the engine command or the server route the test calls> -> <what the reader then holds or shows>`.
+Each bullet is a test in the last part that joins the part that writes the data to the part that reads it. If a data
+name has no Chain bullet, `parts <parent> --new` and `planissues` file nothing (`conveyor.sh plan preflight` and
+`conveyor.sh plan file` too). The reason is "no test joins <data name> from part <k> to part <j>". Add the bullet to the
+last part and run the command again. This check comes after the Data check of each body, so a filing that passes the
+Data check can still be refused here. A `plan file` that goes on after a stop does not make this check again. A
+`## Chain` heading in a fenced code block does not count. A command with no `written by part <k>` bullet needs no
+`## Chain` section.
 
 When the host file sets `ssh`, the checkout is on the build machine. Then `foreman.sh ask` checks the file and the
 function there, when the issue is filed. The filing check of a `gh issue create` that the Foreman runs itself, and

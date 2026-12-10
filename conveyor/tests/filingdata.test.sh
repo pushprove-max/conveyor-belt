@@ -31,8 +31,21 @@ t_filingdata() {
   out=$(loop parts 41 --new Store "$one" Panel "${two/<k>/3}" 2>&1) && fail "parts --new filed a part that names part 3 of 2: $out"
   grep -qF 'part 2: Not run: the `## Data` bullet "- the plan: written by part 3" names part 3' <<<"$out" && [ ! -e "$STUB/filed" ] \
     || fail "parts --new with part 3 of 2 was not refused before any write, naming the bullet: $out"
-  out=$(loop parts 41 --new Store "$one" Panel "${two/<k>/1}" 2>&1) && [ "$(grep -c . "$STUB/filed" 2>/dev/null)" = 2 ] \
-    || fail "parts --new with part 2 written by part 1 did not file both parts: $out; filed: $(cat "$STUB/filed" 2>/dev/null)"
+  out=$(loop parts 41 --new Store "$one" Panel "$(cat "$T/$CASE/writer")" 2>&1) && [ "$(grep -c . "$STUB/filed" 2>/dev/null)" = 2 ] \
+    || fail "parts --new with no written by part bullet and no Chain section did not file both parts: $out; filed: $(cat "$STUB/filed" 2>/dev/null)"
+  rm -f "$STUB/filed" "$STUB/subs"
+  # Bug it catches: part 2 reads the plan part 1 writes, and no part tested the two together, so each part passed its
+  # own tests and the whole drew nothing. The last part's `## Chain` must name the data; a fenced one is an example.
+  out=$(loop parts 41 --new Store "$one" Panel "${two/<k>/1}" 2>&1) && fail "parts --new filed a part-written data name with no Chain bullet: $out"
+  grep -qF "no test joins the plan from part 1 to part 2: add it to the last part's \`## Chain\`" <<<"$out" && grep -qF 'Nothing filed.' <<<"$out" && [ ! -e "$STUB/filed" ] \
+    || fail "parts --new with no Chain section was not refused before any write, naming the data: $out"
+  out=$(loop parts 41 --new Store "$one" Panel "${two/<k>/1}"$'\n```\n## Chain\n- the plan: conveyor.sh plan show -> the panel shows the plan\n```' 2>&1) \
+    && fail "parts --new counted a Chain section in a fenced block: $out"
+  grep -qF 'no test joins the plan from part 1 to part 2' <<<"$out" && [ ! -e "$STUB/filed" ] \
+    || fail "parts --new with a fenced Chain section was not refused before any write: $out"
+  out=$(loop parts 41 --new Store "$one" Panel "${two/<k>/1}"$'\n## Chain\n- the plan: conveyor.sh plan show -> the panel shows the plan' 2>&1) \
+    && [ "$(grep -c . "$STUB/filed" 2>/dev/null)" = 2 ] \
+    || fail "parts --new with part 2 written by part 1 and its Chain bullet did not file both parts: $out; filed: $(cat "$STUB/filed" 2>/dev/null)"
 }
 
 # Bug it catches: the refusal of a Data bullet showed the bullet as written, and cardnew() (`conveyor.sh card`) takes

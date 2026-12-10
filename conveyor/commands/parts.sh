@@ -53,7 +53,9 @@ ATDEPS='{body: ($l | gsub("(?<![A-Za-z0-9_./#@-])@(?<k>[1-9][0-9]?)(?![0-9A-Za-z
 # heldcheck <usage> <parent | -> <title> <body> [<title> <body>]...: the checks heldissues makes of each part before
 # it files the first, with no write, the mockup Controls check of the Foreman's filing hook among them (a body with a
 # `Mockup lines:` line needs a `## Controls` section, pylib/foreman/filing_actions.py issue_no_actions) and the Data check
-# (issuedata(), lib/issueform.sh, in MAIN: a body that draws data names each writer; `written by part <k>` another body of this command); for a plan's issue (<parent> `-`) it sets the caller's labs[k] (planlabels()), and
+# (issuedata(), lib/issueform.sh, in MAIN: a body that draws data names each writer; `written by part <k>` another body of this command),
+# then the Chain check of all the bodies (pylib/foreman/filing_chain.py: each `written by part <k>` data name has a
+# bullet in the last body's `## Chain` section); for a plan's issue (<parent> `-`) it sets the caller's labs[k] (planlabels()), and
 # makes the checks that would stop the filing part way: the Foreman's benefit line (benefit_line(),
 # pylib/foreman/common_filing.py: a line that starts `Benefit:` or `Guards:` and some text) and the two of gh_write
 # (lib/issues.sh): in a public repository (privmode()), the privacy check of the title and body (privwords()), and the
@@ -108,6 +110,14 @@ sys.exit(0 if benefit_line(sys.stdin.buffer.read().decode("utf-8", "surrogateesc
       done
     done <<<"$body"
   done
+  # The Chain check of the whole filing (pylib/foreman/filing_chain.py): each `written by part <k>` data name has a
+  # `## Chain` bullet in the last part, a test that joins the writer part to the reader part. The bodies go on stdin,
+  # each ended by a NUL, as one argument over 128 KiB is refused by Linux. A plan's filing that goes on (HELDDONE, the
+  # frozen bodies of `plan file`) skips it: a filing that began after this check passed it, and the frozen bodies of
+  # one that began before cannot be given a Chain bullet, so the refusal would leave the plan half filed.
+  [ -z "${HELDDONE:-}" ] || return 0
+  r=$(for ((i = 2; i <= $#; i += 2)); do printf '%s\0' "${!i}"; done | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c "$PYMOD" pylib.foreman.filing_chain 2>&1) \
+    || { echo "conveyor: ${r//$'\n'/; } Nothing filed." >&2; return 2; }
 }
 # HELDDONE (a plan's issues alone, <parent> `-`): the numbers, comma-separated, of the first issues, filed before
 # (planissues --filed): they are checked with the rest, not filed again, and each `Depends on: @<k>` names them.
@@ -285,8 +295,8 @@ mockuplabels() { # <mockup file> <ranges> <body>
 # With `--check` after the plan file (and the mockup) it makes each check above and each of heldissues (heldcheck()), files nothing and
 # writes nothing to GitHub, and prints one line when all pass (`conveyor.sh plan preflight`, commands/plan-file.sh).
 # With `--filed <n>[,<n>...]` there, fewer numbers than issues: the first issues were filed before as those numbers (a
-# filing that stopped, `conveyor.sh plan file`): each check is made of all, and only the issues after them are filed
-# (heldissues' HELDDONE).
+# filing that stopped, `conveyor.sh plan file`): each check is made of all but the Chain check (heldcheck()), and only
+# the issues after them are filed (heldissues' HELDDONE).
 planissues() { # <plan file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...
   local f=$1 use='conveyor.sh planissues <plan-file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title 1> <body 1> [<title 2> <body 2>]...' plan m bodies='' i j b s nm rp
   local kind ln t miss=0 shown=0 nf=() items=() lines=() mk='' nb='' raw=() chk='' labs=() fl=''
