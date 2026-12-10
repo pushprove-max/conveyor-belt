@@ -1587,8 +1587,9 @@ const NEXT = 5
 // machine holds back says why, with the figure that held it: wrapped at its words, as the figure is last. One the
 // release limit keeps off the belt says `waits for release <version>` under it.
 // The follow-up and retried flags sit beside the priority when the title keeps 6 columns of room; else they go under the row.
+// queue: the issues to draw, in the order drawn (QUEUE: the whole order; PICK ORDER: the ready ones first).
 const prioSeg = (p: string): Seg => ({ t: p || 'P3', c: p === 'P0' || p === 'P1' ? C.you : undefined, d: !(p === 'P0' || p === 'P1') })
-const readyRows = (snap: Snap, w: number): Line[] => (snap.queue ?? []).slice(0, NEXT).flatMap((q, i): Line[] => {
+const readyRows = (queue: Queued[], w: number): Line[] => queue.slice(0, NEXT).flatMap((q, i): Line[] => {
   const prio = prioSeg(q.priority)
   const flags = [...(q.followup ? ['follow-up'] : []), ...(q.retried ? ['retried'] : [])].join(' · ')
   const beside = !flags || cols(` ${i + 1} `) + cols(`${q.repo}#${q.issue} `) + (q.parent ? cols(` ↳ #${q.parent}`) : 0) + 6 + 2 + cols(`${prio.t} · ${flags}`) <= w
@@ -1608,7 +1609,7 @@ export const queueModel = (snap: Snap, w: number): Line[] => {
     ...(snap.queue === null ? [empty('not read: GitHub did not list the issues')] : next.length ? []
       : snap.waits.length ? wrapParts(['no issue can be picked: waiting for', ...waitedOn(snap.waits, snap.own ?? '')], w, '  ', ' ', { d: true })
       : [empty(snap.cards ? 'no issue is queued' : 'the queue is empty')]),
-    ...readyRows(snap, w),
+    ...readyRows(snap.queue ?? [], w),
     // The issues that wait on another: not in the pick order, each with what it waits for.
     // A label too long to sit beside the title (with room for 6 columns of it) goes under it, wrapped at its words:
     // beside it, spread would drop the label whole.
@@ -2114,7 +2115,9 @@ const BESIDE = 12
 export const pickModel = (snap: Snap, w: number): Line[] => {
   const all = snap.queue?.length ?? 0
   // An issue that waits for a release (its release) is in the order but not ready: pick takes none until the release ends.
-  const now = (snap.queue ?? []).filter(q => !q.release).length
+  // The rows: the ready issues first, as the heading counts them, then the held ones in the room left; each in pick order.
+  const rows = [...(snap.queue ?? []).filter(q => !q.release), ...(snap.queue ?? []).filter(q => q.release)]
+  const now = rows.filter(q => !q.release).length
   // `+`: a project's pick order has an issue pick may take that its listed ten do not count (readyMore).
   const more = snap.readyMore ? '+' : ''
   const ready = snap.queue === null ? 'queue not read' : now > NEXT ? `next ${NEXT} of ${now}${more}` : `${now}${more} ready`
@@ -2141,7 +2144,7 @@ export const pickModel = (snap: Snap, w: number): Line[] => {
   }
   return [
     section('PICK ORDER', ready, w),
-    ...readyRows(snap, w),
+    ...readyRows(rows, w),
     ...(snap.umbrellas.length ? [fitWidth([{ t: stack ? 'Parent' : `${padR('Parent', idW)}  Parts`, d: true }], w)] : []),
     // The title goes under Parts, on lines of its own, when the row's counts leave it no room on theirs.
     ...snap.umbrellas.flatMap((u): Line[] => {

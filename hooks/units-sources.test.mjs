@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import './units-load.helpers.mjs'
 import { fetchedOf } from './units-fetch-lines.mjs'
 
-const { activityModel, boardOf, boardOfFeed, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, pickModel, queueModel, tableText } = await import('./sources.ts')
+const { activityModel, boardOf, boardOfFeed, landedModel, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, pickModel, queueModel, tableText } = await import('./sources.ts')
 const { cols, plain } = await import('./elements.ts')
 
 const NOW = Date.UTC(2026, 11, 8, 18, 0, 0)
@@ -88,6 +88,33 @@ test('an issue that waits for a release is not counted ready in PICK ORDER or th
   assert.ok(!pick.includes('next 5 of'), pick)
   const top = text(paneParts(s, 100, 0, true).top)
   assert.match(top, /0 READY/, top)
+})
+
+test('PICK ORDER under `next 5 of 6` shows the ready issues, not the release-held ones before them', () => {
+  // Bug: five P1 issues held for a release came first in the order, so the rows under `next 5 of 6` were those five,
+  // none of which pick can take, and no ready P2 issue was shown.
+  const held = [70, 71, 72, 73, 74].map(issue => ({ issue, repo: 'oven', title: 'Held for the release', priority: 'P1', release: 'v1.41.0' }))
+  const ready = [80, 81, 82, 83, 84, 85].map(issue => ({ issue, repo: 'bakery', title: 'Ready to pick', priority: 'P2' }))
+  const pick = text(pickModel(state({ queue: { next: [...held, ...ready] } }).snap, 100))
+  assert.match(pick, /next 5 of 6/, pick)
+  assert.equal((pick.match(/Ready to pick/g) ?? []).length, 5, pick)
+  assert.ok(!pick.includes('waits for release'), pick)
+})
+
+test('an issue held for a bad Depends on line with no issue number has no Waiting row', () => {
+  // Bug this pins (sources.ts badDeps): a skipped entry with no number would draw a row with no issue to name.
+  const rule = 'the line "Depends on: soon", not a list of issues in the form #N'
+  const s = state({ queue: { next: [], skipped: [{ rule }, { issue: 9, rule }] } })
+  const rows = text(pickModel(s.snap, 100)).split('\n').filter(l => l.includes('a Depends on line not in the form'))
+  assert.equal(rows.length, 1, rows.join('\n'))
+  assert.match(rows[0], /#9\b/)
+})
+
+test('a landed card whose last review has no verdict says `no verdict`', () => {
+  // Bug this pins (sources.ts landedVerdict): an empty verdict would draw an empty run beside the round.
+  const landed = [{ card: 'c20261208T170000-bakery-5', issue: 5, title: 'Landed', step: 'landed', time: ago(5), rounds: [{ round: 1, verdict: '' }] }]
+  const s = state({ landed })
+  assert.match(text(landedModel(s, s.snap, 100, false)), /no verdict r1/)
 })
 
 // Eleven issues, each held for the release: the ten listed and one past them.

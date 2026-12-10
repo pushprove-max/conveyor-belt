@@ -373,7 +373,8 @@ A word wider than the pane breaks between whole characters.
   (`2 ready`). An issue that waits for a release is not in this count. A `+` after the count (`next 5 of 7+`, `2+ ready`)
   means a project has more ready issues than the ones it lists, which are at most ten. While a release holds every
   issue past them, the count has no `+`.
-  Under it, the next five issues in pick order, numbered,
+  Under it, the next five issues in pick order, numbered: first the ones the loop can pick, then the ones that wait for
+  a release,
   each with its issue (and project when the pane shows more than one), its title cut to fit and its priority
   right-aligned (`P0` and `P1` in the needs-you colour), then `follow-up` or `retried` when it is one. An issue the
   machine holds back says why on a line under it (`waiting for a machine slot: …`). An issue that waits for a

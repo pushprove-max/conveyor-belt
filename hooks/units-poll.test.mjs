@@ -128,6 +128,25 @@ test("the plugin's map fetch that reaches no machine keeps the older fetch's not
   assert.ok(st.notes.includes(OLD_MAP_FETCH), `no note on the hidden map: ${JSON.stringify(st.notes)}`)
 })
 
+test("a stream that comes back while the plugin's map fetch reaches no machine shows no map under the note that hides it", async () => {
+  // Bug: the older fetch read the down stream and printed its map; the map fetch lost ssh, and the stream came back
+  // before the second feed read. The board said OLD_MAP_FETCH with a null map, but the poll put the fetch's map under it.
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, ssh: 'owner@oven', map: MAP1 }) } }
+  const { state } = await load({
+    files,
+    fetch: mode => {
+      if (mode.startsWith('map')) {
+        files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, ssh: 'owner@oven', map: MAP2 }) }
+        return PATHS
+      }
+      return mode.startsWith('feed') ? `${PATHS}testmap\t${JSON.stringify(MAP1)}\nmaprec\t${MAIN}\nhost\t\tfeed\t0\n` : null
+    },
+  })
+  const st = await state()
+  assert.ok(st.notes.includes(OLD_MAP_FETCH), `no note on the hidden map: ${JSON.stringify(st.notes)}`)
+  assert.equal(st.testMap, null, `a map is shown under the note that hides it: ${JSON.stringify(st.testMap)}`)
+})
+
 test('after an older fetch printed its own map, a stream that comes back shows its newer map', async () => {
   // Bug: an older fetch's testmap line kept the plugin's map fetch from running, so no machine was known for the map
   // (mapHost null) and the feed's newer map was refused, with OLD_MAP_FETCH, until the next poll.

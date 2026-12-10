@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
 import { actionsEl, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Load, Tab } from './units-actions'
-import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
+import { boardOf, boardOfFeed, foremanOf, noteLines, OLD_MAP_FETCH, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
 import type { Line } from './elements'
 import type { Fetched, OwnAt, Research, Seen, State } from './sources'
@@ -381,8 +381,8 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
     // record of this checkout carrying the map and not rebuilding. That feed was read after the fetch, so its map is
     // newer than a testmap line the fetch read while the stream was down. A board with no map (the host's, or a feed's
     // of another machine, whose stream is down, whose record is rebuilding on a kept snapshot, or with no record of
-    // this checkout) leaves the fetch's.
-    testMap: f ? (board.testMap ?? f.testMap ?? firstMap ?? null) : null,
+    // this checkout) leaves the fetch's. A board with OLD_MAP_FETCH shows no map, as its note says, not the fetch's.
+    testMap: f && !board.notes.includes(OLD_MAP_FETCH) ? (board.testMap ?? f.testMap ?? firstMap ?? null) : null,
     engine: f ? f.engine : null,
     boardUrl: await nameBoardUrl($, cwd),
   }
