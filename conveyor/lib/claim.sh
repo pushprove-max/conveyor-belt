@@ -64,7 +64,9 @@ claim() { # <card> <worktree> <the card's pid>; under the lock
   raw=$others
   # Cards whose change applies together with this one are no overlap: left out here, as if they shared no file.
   git -C "$2" diff --cached --binary --no-renames > "$2.cpatch.new" || return 1
-  if [ "$others" != '[]' ]; then
+  # With no live claim that shares a file of this change, the wait below (its $aw and $s) leaves out each claim: no
+  # private-index fit (together(), ready()) and no ready read, as they change nothing it waits on (#3203).
+  if [ "$others" != '[]' ] && { s=$(jq -r 'any(.[]; .shared != [])' <<<"$others") || return 1; [ "$s" = true ]; }; then
     apart=$(together "$2.cpatch.new" "$others" "$(cardpatch "$2" ':(exclude)*.md')") || return 1
     ready "$2" || notready=1
     # One jq (#595) for the three steps, its first line: the cards whose change applies with this one left out; then,
