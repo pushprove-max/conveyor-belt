@@ -538,7 +538,7 @@ mapstop() { # <worktree> <why>
 # map is behind the worktree's HEAD (null for a map of the project's own). A source is shared when more than half the
 # mapped tests touch it (a setup, config or helper file most tests read): its change runs the whole suite. areas gives
 # each test file a map of lines of areas names the area of the first line that names it, and is {} for a map of
-# another kind (fullarea(), lib/fulltest.sh). A map of the
+# another kind (fullarea(), lib/areabatch.sh). A map of the
 # project's own is a JSON object {"<source>": ["<test file>", ...]}, or lines of areas as .conveyor/engine-areas.json
 # holds them: {"area": <name>, "file": <source>}, {"area": <name>, "test": <test file>} (a name with no / is the tracked
 # test file of that name), {"area": <name>, "tests": "all"} (every source of the area is shared), {"area": <name>,

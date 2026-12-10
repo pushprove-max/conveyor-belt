@@ -32,7 +32,7 @@
 #   with that reason.
 # - its rerun failed, its output does not match FULL_OUTSIDE, and a landed commit plausibly
 #   caused it (fullcause()): confirmed in the code, a fix card. The confirmed cases of a run are batched by the area of
-#   their test file (fullfix()): an issue of the pack's second priority (P1) for each FULL_BATCH cases of an area, that
+#   their test file (fullfix(), areabatch()): an issue of the pack's second priority (P1) for each AREA_BATCH cases of an area, that
 #   names each case, its failure line, its rerun and the cause. When the commit tested holds landed commits origin lacks,
 #   the case is run alone once more at the commit origin has ($CARDS/fulltest/base): failing there too, it was already
 #   failing before them; passing there, the landed commit that plausibly caused it is the newest of them that changed
@@ -58,9 +58,8 @@
 # times, also go to $SUITERUNS (suiterec(), lib/testlist.sh) for the Tests page.
 # A run whose process was killed leaves $FULLTEST.running with the lock free (fulldead()): the loop's next turn (fullreap()) removes
 # the marker and records it as an error line with the reason (as the next ask does), so the end is still on record.
-. "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" && . "${BASH_SOURCE[0]%/*}/fullstop.sh" && . "${BASH_SOURCE[0]%/*}/fullside.sh" && . "${BASH_SOURCE[0]%/*}/fulllimit.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield(); fullstop(); fulllimit(); fullonce() and fullside(), which fulljudge() calls
+. "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" && . "${BASH_SOURCE[0]%/*}/fullstop.sh" && . "${BASH_SOURCE[0]%/*}/fullside.sh" && . "${BASH_SOURCE[0]%/*}/fulllimit.sh" && . "${BASH_SOURCE[0]%/*}/areabatch.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield(); fullstop(); fulllimit(); fullonce() and fullside(), which fulljudge() calls; fullarea() and areabatch(), which fullfix() calls
 FULLTEST=${STATE%/*}/fulltest.jsonl
-FULL_BATCH=10
 # The line $FULLTEST keeps (fullline()) for a run that ended with no result: its $FULLTEST.running is left, and the
 # lock is free (a run removes that file before its lock goes, so its process was killed, or the machine stopped). Its
 # time is when the run last wrote that file, so the snapshot (suites()), which shows it before the next ask records
@@ -552,18 +551,8 @@ fullcause() { # <commit> <testfails() of the run> <unit>
   read -r a c n <<<"$t"
   echo "a landed commit plausibly caused it (it passes alone at origin's ${base:0:12}, before them): $(git log -1 --format='%h %s' "$a" 2>/dev/null) (card $c, #$n), $x"
 }
-# The area fullfix() batches <test file> (casefile(), lib/flaky.sh) under at <commit>: the area the pack's test.map
-# gives it there, when that map is lines of areas that can be read (mapread(), lib/testmap.sh: its areas); else the area
-# label of the pack's labels.areaPaths (filearea(), lib/areas.sh); else other.
-fullarea() { # <commit> <test file>
-  local m a=''
-  packget test.map m 2> /dev/null || m=''
-  [[ $m == '' || $m == off ]] || a=$(mapread . <(git show "$1:$m" 2> /dev/null) "$1" 2> /dev/null | jq -r --arg f "$2" '.areas[$f] // empty' 2> /dev/null) || a=''
-  [ -n "$a" ] || a=$(filearea "" "$2") || a=''
-  printf '%s\n' "${a:-other}"
-}
 # The fix issues of a run's confirmed cases at <commit> (fulljudge()), from <file> (a JSON object a line: {case, line,
-# runs, cause}). The cases are grouped by area (fullarea()), and each FULL_BATCH cases of an area go to one issue titled
+# runs, cause}). The cases are grouped by area (fullarea(), areabatch(): lib/areabatch.sh), and each AREA_BATCH cases of an area go to one issue titled
 # "Full test suite fails: <n> cases in <area> at <sha12>", whose body gives each case's failure line, runs alone and
 # cause, then a Done-when line for each. The issues $FULLTEST records for an area's cases (a case recorded with no area
 # takes its file's area now) are asked of GitHub, newest first, past closed ones and those GitHub gives no state of (a
@@ -607,7 +596,7 @@ fullfix() { # <commit> <file>
         || r=$(jq -cn --arg r "${out:0:300}" '{issue: null, reused: false, why: ("its issue could not be filed: " + $r)}')
     fi
     jq -c --argjson r "$r" '.cases[] | {case, area} + $r' <<<"$b"
-  done < <(jq -cs --argjson k "$FULL_BATCH" 'group_by(.area)[] | . as $g | range(0; length; $k) as $i | {area: $g[0].area, first: ($i == 0), cases: $g[$i:$i + $k]}' "$2.areas") | jq -cs .
+  done < <(areabatch "$2.areas") | jq -cs .
 }
 # The names of <commit>'s README.md sections ("## " headings), one a line: the only headings a notes draft may have. A
 # heading is no line the trace (reltrace(), commands/release-prep.sh) checks, so a heading of the model's own could carry
