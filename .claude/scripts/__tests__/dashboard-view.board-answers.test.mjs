@@ -54,3 +54,21 @@ test('Board: after a switch away and back, a card held just now keeps its hold t
   showAt(w, 'widgetshop'); showAt(w, 'sample');
   assert.deepEqual(inCol(w, 'held'), [76, 20, 23], 'after the switch back');
 });
+
+// Bug it catches: a Pause for one project that timed out after the owner switched to another showed a bare `Not done`
+// in the other project's Pause and stop panel, so nothing said the pause failed for the project it was sent to.
+test('Board: a Pause that times out after a project switch names its own project', async () => {
+  const d = two(), b = d.panels.board.data;
+  b.repos = ['sample', 'widgetshop'];
+  b.others = { widgetshop: { ...clone(b), repo: 'widgetshop', repos: undefined, others: undefined } };
+  const w = v2({ query: '?tab=overview&view=board&project=sample' }); next(w, d);
+  // The host's timeout answer (dashboard_server_handler.py: HTTP 504 with its reason) comes after the switch.
+  const why = 'main did not finish in time; the change may or may not have been made';
+  let answer;
+  w.reply = { ok: false, status: 504, text: () => new Promise((r) => { answer = () => r(why); }) };
+  act(shown(w, 'board-loop'), 'pause').click(); await settle();
+  showAt(w, 'widgetshop');
+  answer(); await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.repo]), [['pause', 'sample']]);
+  assert.match(shown(w, 'board-loop').textContent, new RegExp(`Not done for sample: ${why}`));
+});

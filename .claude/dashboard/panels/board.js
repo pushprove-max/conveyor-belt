@@ -234,18 +234,20 @@
     if (S.busy || ((action === 'order' || action === 'unpin') && window.DASH_APP.control.out(to))) return wait();
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
     const where = from || S.from, tell = (text, u) => say(text, u, where);
+    // A refusal that comes after another project was picked names the project it is for, as the line shows over that one.
+    const notDone = () => (S.d && to !== S.d.repo ? `Not done for ${to}: ` : 'Not done: ');
     S.busy = true; window.DASH_APP.control.sending(1, to); draw();
     tell('Sending…');
     const free = (ok) => { S.busy = false; window.DASH_APP.control.sending(-1, to); draw(); return ok; };
     return S.ctx.post('control', { action, args, repo: to }).then((r) => r.text().then((t) => {
       const said = String(t).trim();
-      if (!r.ok) { tell(`Not done: ${said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`}`, again || null); return false; }
+      if (!r.ok) { tell(`${notDone()}${said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`}`, again || null); return false; }
       const here = !!S.d && to === S.d.repo;  // no S.d: sent from Health before any Board panel was drawn
       const ms = answerRecord(action, to, said, r, here);
       tell(doneText(action, said, args, here), here && undo ? () => undo(to) : null);
       if (done && here) done(ms);
       return true;
-    })).then(free, () => { tell('Not done: the build machine did not answer. Make sure that it is on. Then try again.'); return free(false); });
+    })).then(free, () => { tell(`${notDone()}the build machine did not answer. Make sure that it is on. Then try again.`); return free(false); });
   }
   // An ok answer of send(): the control record it brought, if any, stands here (here: its project is on screen) or is
   // kept for its project. Returns when the page's host had the answer (X-Answered-At: its clock, in whole seconds
