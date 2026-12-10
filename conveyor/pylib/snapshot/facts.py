@@ -56,6 +56,7 @@ The keys, each <key>=<value>, as the shell has them:
                               ignored; left out: selfheals' fixable gives no ids (heals.fixable())
   healsfixest                 HEALSFIXEST (lib/control.sh), the usd an entry of `heals fix` when the pack sets no
                               heals.fix.estimate; left out: selfheals' fixable gives no estimate then"""
+import functools
 import json
 import os
 import re
@@ -284,8 +285,30 @@ KNOWN = {"$schema", "$id", "$comment", "title", "description", "default", "type"
          "additionalProperties", "items", "enum", "minimum", "maximum", "minLength", "minItems", "maxItems", "pattern"}
 MOVED = {".judge": "the pack holds the review judge no more: it is set in the control record, with conveyor.sh control "
          "judge <on|off> and conveyor.sh control judge always [<kind>...], or on the Board"}
-# lib/pack.sh's PACKGONE: the top-level fields a pack may still hold that no Conveyor reads now, taken and ignored.
-GONE = {"landBatch"}
+PACKSH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))), "lib", "pack.sh")
+
+
+@functools.cache
+def packgone(path=PACKSH):
+    """lib/pack.sh's PACKGONE: the top-level fields a pack may still hold that no Conveyor reads now, taken and ignored;
+    read from that file, so the Board's check keeps no copy of it. PackError, with the file and line, unless the file
+    sets it once (PACKGONE=, not a "$PACKGONE" read of it), to a JSON list of names in single quotes."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError as e:
+        raise PackError(f"conveyor pack: {path} does not read: {e}") from None
+    sets = [(i, m.group(1)) for i, x in enumerate(text.split("\n"), 1) for m in re.finditer(r"(?<![\w$])PACKGONE=('[^']*'|\S*)", x)]
+    if len(sets) != 1:
+        raise PackError(f"conveyor pack: {path}: PACKGONE= is set {len(sets)} times, not once (lines {[i for i, _ in sets]})")
+    i, v = sets[0]
+    try:
+        names = json.loads(v[1:-1]) if len(v) > 1 and v[0] == v[-1] == "'" else None
+    except ValueError:
+        names = None
+    if not isinstance(names, list) or not all(isinstance(x, str) for x in names):
+        raise PackError(f"conveyor pack: {path}:{i}: PACKGONE={v} is not a JSON list of field names in single quotes")
+    return frozenset(names)
 
 
 def _is(v, t):
@@ -335,7 +358,7 @@ def _fields(v, s, p, out):
     for k, x in v.items():
         if props.get(k) is not None:
             _errs(x, props[k], f"{p}.{k}", out)
-        elif p == "" and k in GONE:
+        elif p == "" and k in packgone():
             continue
         elif ap is False:
             out.append(f"{p}.{k}: {MOVED.get(f'{p}.{k}', 'not a field of the schema')}")
@@ -485,17 +508,20 @@ def writeatomic(path, text):
         return False
 
 
-# The stage times of the snapshot builds that ended, one JSON line a build, and the lines kept: commands/snapshot.sh's
-# SNAPTIMES (snapshot.json.times) and SNAPTIMESKEEP, which its snaptimesadd writes as times_add does.
-TIMESKEEP = 500
-
-
-def times_add(state, line):
-    """Appends line (one JSON object, no newline) to snapshot.json.times in <state>, as snaptimesadd does: the line that
-    would be TIMESKEEP + 1 cuts the file to its last TIMESKEEP lines, written whole (writeatomic). The caller holds the
-    build lock (snapshot.json.lock): the feed's timeout record (snapshot_timed_out, pylib/watch.py). False when the file
-    cannot be read or written."""
+def times_add(state, *add):
+    """Appends the lines add (each one JSON object, no newline; one or more) to snapshot.json.times in <state>
+    (commands/snapshot.sh's SNAPTIMES), the one writer of that file: a line that would be SNAPTIMESKEEP + 1 (read from
+    that file, snapint()) cuts the file to its last SNAPTIMESKEEP lines, written whole (writeatomic). The caller holds
+    the build lock (snapshot.json.lock): the feed's timeout record (snapshot_timed_out, pylib/watch.py) and a build's
+    own line (snaptimesadd, as __main__ by PYMOD). False when there is no line, the limit or the file cannot be read, or the
+    file cannot be written."""
+    if not add:
+        return False
     path = os.path.join(state, "snapshot.json.times")
+    try:
+        keep = snapint("SNAPTIMESKEEP", "a whole number of lines over 0")
+    except (OSError, ValueError):
+        return False
     try:
         with open(path, encoding="utf-8") as f:
             lines = f.read().splitlines()
@@ -503,11 +529,11 @@ def times_add(state, line):
         lines = []
     except (OSError, ValueError):
         return False
-    if len(lines) >= TIMESKEEP:
-        return writeatomic(path, "\n".join((lines + [line])[-TIMESKEEP:]) + "\n")
+    if len(lines) + len(add) > keep:
+        return writeatomic(path, "\n".join((lines + list(add))[-keep:]) + "\n")
     try:
         with open(path, "a", encoding="utf-8") as f:
-            f.write(line + "\n")
+            f.write("".join(x + "\n" for x in add))
     except OSError:
         return False
     return True
@@ -551,13 +577,20 @@ def snapold(path=SNAPSH):
     feed and so has no every of its own; read from the engine's own file, so the status keeps no copy of it. Raises
     ValueError, with the file and line, unless the file sets it once (SNAPOLD=, not a "$SNAPOLD" read of it), to a whole
     number of seconds over 0; OSError when the file does not read."""
+    return snapint("SNAPOLD", "a whole number of seconds over 0", path)
+
+
+def snapint(name, what, path=SNAPSH):
+    """The whole number over 0 that commands/snapshot.sh sets <name> to, read from the engine's own file so no reader
+    keeps a copy of it; what: the words for the value in the error. Raises ValueError, with the file and line, unless the
+    file sets it once (<name>=, not a "$<name>" read of it), to 1 to 6 digits; OSError when the file does not read."""
     with open(path, encoding="utf-8") as f:
-        sets = [(i, m.group(1)) for i, x in enumerate(f.read().split("\n"), 1) for m in re.finditer(r"(?<![\w$])SNAPOLD=(\S*)", x)]
+        sets = [(i, m.group(1)) for i, x in enumerate(f.read().split("\n"), 1) for m in re.finditer(rf"(?<![\w$]){name}=(\S*)", x)]
     if len(sets) != 1:
-        raise ValueError(f"{path}: SNAPOLD= is set {len(sets)} times, not once (lines {[i for i, _ in sets]})")
+        raise ValueError(f"{path}: {name}= is set {len(sets)} times, not once (lines {[i for i, _ in sets]})")
     i, v = sets[0]
     if not re.fullmatch(r"[1-9][0-9]{0,5}", v):
-        raise ValueError(f"{path}:{i}: SNAPOLD={v} is not a whole number of seconds over 0")
+        raise ValueError(f"{path}:{i}: {name}={v} is not {what}")
     return int(v)
 
 
@@ -619,3 +652,6 @@ def times_said(state, line):
 
 __all__ = ["CODE", "Facts", "JqError", "PackError", "Refused", "jsonlines", "killed_line", "lastline", "parse", "readjson",
            "readtext", "stages_done", "times_add", "times_said", "writeatomic"]
+
+if __name__ == "__main__":  # snaptimesadd (commands/snapshot.sh) runs it by PYMOD: times_add of <state> <line>...
+    sys.exit(0 if times_add(*sys.argv[1:]) else 1)

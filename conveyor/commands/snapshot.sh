@@ -33,8 +33,10 @@
 # the kept snapshot's build began (the writer): two calls for one rebuild ask GitHub once.
 KEPT=$ST/snapshot.json SNAPOLD=30 SNAPGAP=5 SNAPIDLE=300 SNAPGH=$ST/snapgh KEPTREAD=$ST/snapshot.json.records
 # The stage times of each build that ends (snaptimesadd): one JSON line a build in SNAPTIMES, its last SNAPTIMESKEEP kept.
-# A build the live feed kills at its limit gets its line from the feed (times_add and TIMESKEEP, pylib/snapshot/facts.py),
-# with the stages it finished (snaptime's CONVEYOR_SNAPSTAGES file).
+# A build the live feed kills at its limit gets its line from the feed, with the stages it finished (snaptime's
+# CONVEYOR_SNAPSTAGES file). Both write with times_add (pylib/snapshot/facts.py), which reads SNAPTIMESKEEP from this
+# file: keep it set once, to a number. snaptimesadd runs it as pylib.snapshot.facts by PYMOD (lib/records.sh) on argv:
+# the state folder, then the lines; it exits 1 when they are not written.
 # SNAPT holds this build's stages in microseconds, SNAPT0 when it began (EPOCHREALTIME, its decimal mark taken out).
 # SNAPSTAGES: the stages of a line, in the order snaptimesadd writes them and snaptimesprint prints them.
 SNAPTIMES=$KEPT.times SNAPTIMESKEEP=500 SNAPT0=''
@@ -288,11 +290,11 @@ snappytimes() {
 }
 # Appends this build's stage times to SNAPTIMES, under the build lock (snapkeep): {at (when it ended, UTC), pid, fresh,
 # ok, why (the failure's reason, as snapfailed recorded it; null when ok), s: {<stage>: seconds}}, each stage in its
-# order and only a stage that ran. total runs from SNAPT0 (the call's, or the writer's turn's, start) to now. The line
-# that would be SNAPTIMESKEEP + 1 cuts the file to its last SNAPTIMESKEEP lines (written whole and renamed into place).
-# Before it go the lines of builds the live feed killed while another build held the lock (snappending).
+# order and only a stage that ran. total runs from SNAPT0 (the call's, or the writer's turn's, start) to now. Before it
+# go the lines of builds the live feed killed while another build held the lock (snappending). times_add
+# (pylib/snapshot/facts.py, run by PYMOD) writes them, the one place that cuts the file to its last SNAPTIMESKEEP lines.
 snaptimesadd() { # <rc>
-  local s l a=() at pid=$BASHPID pend=() pl=(); local -A py=()
+  local s l at pid=$BASHPID pend=() pl=(); local -A py=()
   snappytimes
   snaptime total "${SNAPT0:-${EPOCHREALTIME/[.,]/}}"
   snapstages
@@ -301,10 +303,7 @@ snaptimesadd() { # <rc>
     --argjson ok "$([ "$1" = 0 ] && echo true || echo false)" --arg why "${SNAPWHY:-}" --argjson s "{$s}" \
     '{at: $at, pid: $pid, fresh: $fresh, ok: $ok, why: (if $ok then null else $why end), s: $s}') || return 0
   snappending; pl+=("$l")
-  { mapfile -t a < "$SNAPTIMES"; } 2>/dev/null
-  if [ $((${#a[@]} + ${#pl[@]})) -le "$SNAPTIMESKEEP" ]; then printf '%s\n' "${pl[@]}" >> "$SNAPTIMES" || return 0
-  else a+=("${pl[@]}"); printf '%s\n' "${a[@]: -$SNAPTIMESKEEP}" > "$SNAPTIMES.new" && mv -f "$SNAPTIMES.new" "$SNAPTIMES" \
-    || { rm -f "$SNAPTIMES.new"; return 0; }; fi
+  PYTHONPATH="$HERE" python3 -S -c "$PYMOD" pylib.snapshot.facts "$ST" "${pl[@]}" < /dev/null || return 0
   [ "${#pend[@]}" = 0 ] || rm -f -- "${pend[@]}"
 }
 # The lines the live feed left for builds it killed while another build held the lock (snapshot_timed_out,

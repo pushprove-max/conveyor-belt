@@ -7,10 +7,19 @@ import time
 
 from ..fences import Unparsed, unfenced
 from .benefitwait import benefitwait
-from .cards import badrule, carddeps, filingnow, landed, needs, readat, tadone, ups
+from .cards import (
+    SLICE,
+    badrule,
+    carddeps,
+    filingnow,
+    landed,
+    needs,
+    readat,
+    tadone,
+    unrecorded,
+    ups,
+)
 from .jqv import capture, isnum, jcmp, sort_by, unique
-
-SLICE = r"^\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\. Conveyor card (?<c>[^ ]+) split #)?"
 
 
 def waitsof(x, fc, opn, done, now):
@@ -125,10 +134,7 @@ class Ctx:
             if isnum(x.get("issue")):
                 self.filing[str(x["issue"])] = x.get("step") == "start" and x.get("of") == "file"
         sp = [x for x in both if x.get("step") == "split"]
-        rec = {y for x in sp for y in (x.get("card"), (x.get("split") or {}).get("resumed") if isinstance(x.get("split"), dict) else None)
-               if isinstance(y, str)}
-        self.unrec = {x["card"] for x in both if x.get("step") == "start" and x.get("plan") is not None
-                      and isinstance(x.get("card"), str) and x["card"] not in rec}
+        self.unrec = unrecorded(both)
         self.kept, self.resumed = {}, {}
         for x in sp:
             s = x.get("split") if isinstance(x.get("split"), dict) else {}

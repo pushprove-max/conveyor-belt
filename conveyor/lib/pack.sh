@@ -18,7 +18,7 @@ PACKLIB=.; [[ ${BASH_SOURCE[0]} != */* ]] || PACKLIB=${BASH_SOURCE[0]%/*}
 SCHEMA=$(cd "$PACKLIB/../schema" && pwd -P)/pack.schema.json; unset PACKLIB
 # The top-level fields a pack may still hold that no Conveyor reads now, as a JSON list: the check takes each with any
 # value and ignores it, and doctor names each one a pack holds as no longer used (doctor(), lib/setup.sh). The
-# Board's check (GONE, pylib/snapshot/facts.py) holds the same list.
+# Board's check (packgone(), pylib/snapshot/facts.py) reads this line: keep it set once, to a list in single quotes.
 PACKGONE='["landBatch"]'
 
 CHECK='

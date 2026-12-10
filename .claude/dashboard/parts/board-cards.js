@@ -262,8 +262,9 @@
   const WAIT_YES = 'waiting for a yes';
   // What a name in "waiting for <names>" is, given what issueRef (parts/app-facts.js) made of it: 'issue' when it read an
   // issue; else 'text' when the name ends in "#N" (an issue reference it cannot read, such as "tools #0": no card id has
-  // a "#"), drawn as its text; else 'card'.
-  const waitName = (r, ref) => (ref ? 'issue' : /#[0-9]+$/.test(String(r)) ? 'text' : 'card');
+  // a "#"), drawn as its text; else 'card' when it is one word, as a card id is; else null: no name. A state with a name
+  // that is no name ("waiting for a fresh issue list") is words, a chip of its own, never a card.
+  const waitName = (r, ref) => (ref ? 'issue' : /#[0-9]+$/.test(String(r)) ? 'text' : /^\S+$/.test(String(r)) ? 'card' : null);
   function waitingChip(ns, url, on) {
     const ctx = S.ctx, c = ctx.h('span', 'fact-row board-wait');
     const link = refOf(url);
@@ -272,10 +273,11 @@
       if (um.length) return [' (its slices ', ctx.text.names(um, null, link, `${url} waits: slices of ${n}`), ')'];
       const w = issues(on).find((x) => x && x.issue === n), st = w && typeof w.state === 'string' ? w.state : '';
       if (st === WAIT_YES) return [' ', ctx.chip(st, 'warn')];
-      const m = /^waiting for (.+)$/.exec(st);
-      if (m) {
-        const ref = (r) => { const k = waitName(r, ctx.text.issueRef(url, r)); return k === 'issue' ? link(r) : k === 'card' ? ctx.text.named('card', r) : r; };
-        return [' ', ctx.chip('waiting for', 'warn'), ' ', ctx.text.names(m[1].split(', '), null, ref, `${url} waits: ${n} waits for`)];
+      const m = /^waiting for (.+)$/.exec(st), rs = m ? m[1].split(', ') : [];
+      const ks = rs.map((r) => waitName(r, ctx.text.issueRef(url, r)));
+      if (m && !ks.includes(null)) {
+        const ref = (r) => { const k = ks[rs.indexOf(r)]; return k === 'issue' ? link(r) : k === 'card' ? ctx.text.named('card', r) : r; };
+        return [' ', ctx.chip('waiting for', 'warn'), ' ', ctx.text.names(rs, null, ref, `${url} waits: ${n} waits for`)];
       }
       return st ? [' ', partChip({ state: st })] : [];
     };

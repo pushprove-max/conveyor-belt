@@ -116,6 +116,20 @@ class Times(unittest.TestCase):
                                             '"why":"timed out after [0-9.]+ s","s":{"total":2.500}}$')
                 os.remove(os.path.join(d, "snapshot.json.failed"))
 
+    def test_build_lines_with_pending_ones_cut_once(self):
+        """A build's line with the pending lines before it (snaptimesadd, commands/snapshot.sh, by PYMOD), one call
+        of times_add. Bug caught: the lines past SNAPTIMESKEEP counted as one, so 499 lines and two more kept 501; or no
+        line given read as written."""
+        d = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(d, ignore_errors=True))
+        path = os.path.join(d, "snapshot.json.times")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join(f'{{"n":{n}}}\n' for n in range(1, 500)))
+        self.assertTrue(facts.times_add(d, '{"n":500}', '{"n":501}'))
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read().splitlines(), [f'{{"n":{n}}}' for n in range(2, 502)])
+        self.assertFalse(facts.times_add(d))
+
     def timeout_stages(self, text, py=None):
         """The s of the feed's times line for a build killed at 2.5 s whose shell wrote <text> to its stages file and
         whose Python build wrote <py> to stages.py (None: no file), and the feed's stderr."""

@@ -386,15 +386,17 @@ def inputs(f, err):
     procs.snaphook(f, "cardruns")
     cs, waits = runskept.cardruns(f, pc, ht, k.samples, every, yes)
     tt = tacards(f)
+    lines = records.loads(k.cards + k.retried)  # the live and the retried card lines
     i = ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
             "fuch": parts.fufiles(f, tt["queued"]),
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
             "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
             "privshut": f.o.get("privshut") or "",
             "prio": parts.pk(f, "labels.priorities", []), "next": nx, "ua": ua, "cf": cf, "cp": cp, "q": q,
-            # The issues still filing follow-ups as the open issues were read (filingnow(), DEPS), from the card lines
-            # health read (health_() read them above): the queue's cards with no GitHub issue wait on them.
-            "fn": cards.filingnow(healthrun.recs(f, k)[0], cards.readat(iss, f.path("ISSUESREAD"))),
+            # The issues still filing follow-ups as the open issues were read (filingnow(), DEPS), each with its state
+            # (filingstates()), from the card lines health read (health_() read them above): the queue's cards with no
+            # GitHub issue wait on them.
+            "fn": cards.filingstates(healthrun.recs(f, k)[0], cards.readat(iss, f.path("ISSUESREAD"))),
             "rb": release.relbodies(f, c), "rq": release.redqueued(f, k.cards, k.ended, pushedto(f, c)), "rw": rw,
             "mt": parts.maintest(f, iss), "ft": parts.fulltest(f), "su": alt(release.suites(f), []), "rl": release.releasemain(f),
             "dr": release.driftof(f, k.cards, k.retried), "fl": parts.flaky(f, ht, iss, defs, refs, c), "eng": parts.engrefused(f),
@@ -405,7 +407,7 @@ def inputs(f, err):
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "m0": f.models0, "rr": parts.reports(f), "psp": parts.splitset(f), "prv": parts.reviewset(f),
             "pst": parts.presetlist(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
-            "rp": growwaits.replaced(records.loads(k.cards + k.retried), iss, f.get("owners") or []),
+            "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
             "shots": parts.yesshots(f, k.yes), "onm": onm})
     with procs.stage("tests"):
         tp = tests.parts(f, ks, c, since, defs, refs)

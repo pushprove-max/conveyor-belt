@@ -192,11 +192,11 @@ def queue(s):
     the kinds whose lanes are all busy, and the release limit ({issues, cards, version} while it is on, as the pick
     reads it, not held by the pause; null while it is off), which idle.pausewaits() (foreman) reads."""
     i = s.i
-    q = alt(cards.waitson(i["q"], s.c, i["ua"], s.ctl, i["iss"], i["builtl"], i["shuts"], i["yes"], i["lintyes"]), {})
+    q = alt(cards.waitson(i["q"], s.c, i["ua"], s.ctl, i["iss"], i["builtl"], i["shuts"], i["yes"], i["lintyes"], i["fn"]), {})
     nx, ordr = i["next"], q.get("order")
     rules = alt(g(s.ctl, "rules"), {})
     cs = cards.queuecards(cards.tcqueue(i["tt"]["queued"], s.c, i["iss"], i["cf"], i["cp"], i["shuts"], i["fu"], rules, i["prio"], i["fn"],
-                                        alt(i.get("soff"), []), alt(i.get("rp"), [])), i["rw"],
+                                        alt(i.get("soff"), []), alt(i.get("rp"), []), alt(i.get("unrec"), ())), i["rw"],
                           s.places, alt(i.get("fuch"), {}))
     hd, sk, wt = alt(q.get("holding"), None), alt(q.get("skipped"), None), alt(q.get("waiting"), None)
     out = {"next": None if nx is None else [{**e, "parent": s.parent(e), **s.umbrella(e), **s.byof(e), **room(s, e)} for e in nx],

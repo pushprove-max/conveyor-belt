@@ -3,7 +3,8 @@
 cards ($pg). The comments in lib/snapshot.sh say what each item means."""
 import re
 
-from .cards import needs
+from . import cards
+from .cards import needs, waitson
 from .health import privshut
 from .jqv import (
     JqError,
@@ -257,12 +258,37 @@ def fardeps(s):
     return sort_by(out, lambda r: r["issue"])
 
 
+# The states of a dependency (cards.depstate()) that end by themselves: a released part that waits only on such ones
+# will be picked.
+MOVES = ("building", cards.FILING, cards.FILEDREAD, cards.FILEDWAIT, "queued")
+
+
+def moving(q):
+    """The issues of q's waiting (waitson()) that will be picked with no step of the owner: each issue it waits on is
+    in MOVES, or is a waiting issue ("waiting for #N": not held or blocked) that moves itself, through any chain of them. One that waits on a number waitsOn
+    does not give, or on a chain that loops, does not move. Bug: a part that waited on #84, waiting for #85 that
+    builds, was said not to move."""
+    ws = [w for w in alt(q.get("waiting"), []) if w["waitsOn"] and len(w["waitsOn"]) == len(each(w.get("waitsFor")))]
+    out, grew = set(), True
+    while grew:
+        grew = False
+        for w in ws:
+            if w.get("issue") not in out and all(o["state"] in MOVES or (o["state"].startswith("waiting for #") and o["issue"] in out)
+                                                 for o in w["waitsOn"]):
+                out.add(w.get("issue"))
+                grew = True
+    return out
+
+
 def partsgo(s):
     """The open issues whose open parts (GitHub sub-issues in this repository) include one the pick would take now (in
-    the queue's order: released, or never held) or one on the belt: the loop closes such a parent once each of its parts
-    lands, so a shut card of its own does not stop it. A part that only waits (it may wait on a held sibling) or is held
-    (a released entry kept with it included) does not count."""
-    go = {tostring(n) for n in [*onbelt(s), *queued(s)]}
+    the queue's order: released, or never held), one on the belt, or one released that waits only on issues that build,
+    file their follow-ups or are queued (MOVES), or that wait so themselves (moving()): the loop closes such a parent
+    once each of its parts lands, so a shut card of its own does not stop it. A part that waits on any other (it may
+    wait on a held sibling) or is held (a released entry kept with it included) does not count."""
+    i = s.i
+    q = alt(waitson(i["q"], s.c, i["ua"], s.ctl, i["iss"], i["builtl"], i["shuts"], i["yes"], i["lintyes"], i["fn"]), {})
+    go = {tostring(n) for n in [*onbelt(s), *queued(s), *moving(q)]}
     return {x.get("number") for x in alt(s.i["iss"], []) if any(truth(p.get("open")) and isnum(p.get("number")) and tostring(p["number"]) in go
                                                                  for p in alt(x.get("parts"), []))}
 

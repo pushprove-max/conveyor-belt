@@ -497,6 +497,36 @@ class EmptyRead(unittest.TestCase):
             self.assertEqual([c["waitsFor"] for c in json.loads(out)["queue"]["cards"]], [[]], out[:600])
 
 
+class QueueRecords(unittest.TestCase):
+    def setUp(self):
+        putback(self)
+
+    def test_queue_reads_the_card_records(self):
+        """The queue's waits come from the card records the build reads (inputs(), snapbelt.queue()). Bugs caught
+        (review): the split and filing checks passed their inputs to cards.py by hand, so a build that did not pass
+        them on still showed slice s1 of #5, whose split card cS was given back before a split line recorded its plan,
+        as ready (no wait on #5), and #8's wait on #7, whose landed card still files its follow-ups and whose issue a
+        push closed, as "open, no card"."""
+        with tempfile.TemporaryDirectory() as d:
+            st, args = fixture(d)
+            cs = "c20261110T040000-ex-5"
+            with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as f:
+                f.writelines(line(c, n, s, t, **kw) + "\n" for c, n, s, t, kw in (
+                    (cs, 5, "picked", "03:59:00", {"title": "five"}),
+                    (cs, 5, "start", "04:00:00", {"of": "file", "plan": {"cards": True, "split": {"verdict": "split", "slices": []}}}),
+                    ("c20261110T050000-ex-7", 7, "picked", "05:00:00", {"title": "seven"}),
+                    ("c20261110T050000-ex-7", 7, "landed", "05:00:01", {"sha": "b" * 40, "product": True, "filing": True})))
+            write(os.path.join(st, "testactions", "cards.json"), json.dumps({"cards": [
+                {"id": "s1", "card": None, "title": "S", "time": "2026-11-10T06:00:00Z", "label": "Split part of #5", "released": True,
+                 "body": f"Follow-up of #5: slice 1 of 2. Conveyor card {cs} split #5.\nDo it."}]}))
+            write(os.path.join(d, "github", "issues"), json.dumps(ISSUES + [{**ISSUES[0], "number": 8, "title": "eight", "body": "Depends on: #7"}]))
+            rc, out, err = run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            q = json.loads(out)["queue"]
+            self.assertEqual([c["waitsFor"] for c in q["cards"]], [[5]])
+            self.assertEqual([w["waitsOn"] for w in q["waiting"] if w["issue"] == 8], [[{"issue": 7, "state": "filing its follow-ups"}]])
+
+
 class Turn(unittest.TestCase):
     # A fixture for each case (each appends to its records), and the same patches as Assemble's cases.
     def setUp(self):

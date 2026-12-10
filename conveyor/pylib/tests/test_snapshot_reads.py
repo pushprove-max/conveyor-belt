@@ -463,6 +463,19 @@ class Pack(unittest.TestCase):
         self.assertEqual(facts.packcheck({"a": 1, "landBatch": 8}, SCHEMA), [])
         self.assertEqual(facts.packcheck({"a": 1, "m": {"landBatch": 8}}, SCHEMA), [".m.landBatch: number, not boolean"])
 
+    def test_packgone_refuses_what_it_does_not_know(self):
+        # The list is read from lib/pack.sh's PACKGONE line (packgone()). Bug it catches: a line of another shape read
+        # as some list, so the Board's check and the engine's take different fields.
+        with tempfile.TemporaryDirectory() as d:
+            for text, said in (("X=1\n", "set 0 times"), ("PACKGONE='[\"a\"]'\nPACKGONE='[]'\n", "set 2 times, not once (lines [1, 2])"),
+                               ("A=1\nPACKGONE=[\"a\"]\n", "pack.sh:2: PACKGONE=[\"a\"] is not"), ("PACKGONE='[1]'\n", "pack.sh:1:")):
+                p = os.path.join(d, "pack.sh")
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(text)
+                with self.subTest(text=text), self.assertRaises(facts.PackError) as e:
+                    facts.packgone.__wrapped__(p)
+                self.assertIn(said, str(e.exception))
+
     def test_packcheck_reviews(self):
         # A maximum, and review.minReviews over review.maxReviews (each its default when left out), as lib/pack.sh's
         # CHECK words them. Bugs: the schema's maximum is refused as a keyword pack.sh does not check, so no snapshot

@@ -73,17 +73,13 @@ def first(path, none=None):
     return vs[0] if vs else none
 
 
-def inglob(d, end):
-    """`<d>/*<end>`: the paths of such files of the folder d, in the glob's order; none when d cannot be listed."""
-    try:
-        return [os.path.join(d, n) for n in sorted(n for n in os.listdir(d) if n.endswith(end) and not n.startswith("."))]
-    except OSError:
-        return []
-
-
 def globbed(d, end):
     """`cat <d>/*<end>`: the text of each such file of the folder d, joined in the glob's order."""
-    return "".join(readtext(p) or "" for p in inglob(d, end))
+    try:
+        ns = sorted(n for n in os.listdir(d) if n.endswith(end) and not n.startswith("."))
+    except OSError:
+        return ""
+    return "".join(readtext(os.path.join(d, n)) or "" for n in ns)
 
 
 def stream(text):
@@ -182,7 +178,7 @@ def nums(xs):
 
 class Part:
     """testspart()'s program: its inputs read once, then each file's row (row()) and the part (make()). lines: the
-    record lines it reads (testlines(), read once and sorted by time by keys())."""
+    record lines it reads (testlines(), read once by keys(); the part sorts them by time)."""
 
     def __init__(self, f, lines, ctl, since, defs, refs):
         for x in PACKED:

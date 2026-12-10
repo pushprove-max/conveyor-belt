@@ -478,6 +478,24 @@ class Record(unittest.TestCase):
         self.assertEqual([x.get("landed") for x in r["pushedCards"]],
                          [{"card": "p7", "issue": 7, "title": "p7", "step": "landed", "time": "2026-11-10T04:00:00Z", "sha": "abc"}])
 
+    def test_shut_dep_parent_with_released_part_waiting(self):
+        """#81 waits for parent #80, whose card the owner shut; #82, the only open part of #80, is released and waits
+        for #84. Bug caught: while #84 builds, #82 will be picked once #84 lands and the loop closes #80 after it, but
+        shutDeps still said #80 cannot land, as #82 was neither in the queue's order nor on the belt. A part that waits
+        for a held issue does not move: the line stays."""
+        runs = [snapfix.card("s80", 80, "closed", "2026-11-10T01:00:00Z", "2026-11-10T02:00:00Z", reason="closed by you"),
+                snapfix.card("b84", 84, "build", "2026-11-10T05:00:00Z", None)]
+        cs, ws = metrics.cardruns(runs, snapfix.NOW, [], 60, "needs yes:")
+        i = inputs(cs, ws)
+        i["iss"] += [{"number": 80, "title": "eighty", "labels": [], "body": "", "parts": [{"number": 82, "open": True}]},
+                     {"number": 81, "title": "eighty-one", "labels": [], "body": "Depends on: #80"}]
+
+        def deps(w, ctl):
+            i["q"]["waiting"] = [{"issue": 81, "title": "eighty-one", "waitsFor": [80]}, {"issue": 82, "title": "eighty-two", "waitsFor": [w]}]
+            return [(x["issue"], x["dependency"]) for x in snapmain.out({**i, "control": ctl})["needsYou"]["shutDeps"]]
+        self.assertEqual(deps(84, {}), [], "a released part that waits for an issue that builds")
+        self.assertEqual(deps(83, {"held": [83]}), [(81, 80)], "a part that waits for a held issue")
+
 
 # Open issues that wait on each other (1 and 2; 3, 4 and 5 through 4's other repository line, open), one waiting on a
 # landed issue (6 on 9) and one on an issue that is not open (7 on 8).

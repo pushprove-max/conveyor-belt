@@ -1076,7 +1076,8 @@ When the data does not come, they say why.
   `conveyor.sh retry <issue>` to build it, or remove it from the `Depends on:` line. When the shut issue is an open
   follow-up of an issue on that line, close the follow-up. An issue that `conveyor.sh control force` lets past its
   wait does not show here. A parent issue whose card was shut does not show here while the loop can pick one of its
-  open parts now or builds one on the belt: the loop closes the parent when each of its parts lands.
+  open parts now, builds one on the belt, or will pick one when the issues it waits on are built: the loop closes the
+  parent when each of its parts lands.
 - **Models with no price.** One line for each project counts the models that the belt runs or offers with no price.
   **View in Model prices** shows only that project on the Board and opens its list on the Rules tab, where you add
   each price ([Models](configuration.md#models)).
@@ -2054,7 +2055,8 @@ repository's issue. Each issue that the snapshot
 gives a state for shows that state as a chip after it, for example **blocked** in red. A wait is a yellow chip:
 **waiting for a yes** is one chip, and a state that names what that issue waits for ("waiting for #5, owner/repo#2")
 shows a **waiting for** chip, then each issue as a link and each card by its name. An issue name that the Board
-cannot read, such as "tools #0", shows as plain text. A
+cannot read, such as "tools #0", shows as plain text. A wait that names no issue or card, such as "waiting for a
+fresh issue list" while that issue files its follow-ups, is one chip. A
 card that waits on more than 3 issues shows 3 and an **N more** button that shows the others in the line. A list
 that you opened stays open when the Board updates. Another list with the same issues stays closed. A rule that
 skips an issue shows its name as code. "Why an issue is held, and how to free it", under the Held (not built) heading, says where to change each. Its last line names the rules that skip issues: Build issues and Never build, on the Rules page.

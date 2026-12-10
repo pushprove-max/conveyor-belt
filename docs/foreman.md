@@ -260,7 +260,8 @@ see only that project. It shows:
   too ([Which cards start while a release waits](releases.md#which-cards-start-while-a-release-waits)).
 - each item that needs you, one a line: a blocked card with its reason, a change that waits for your yes, a push
   error, an issue that waits on a shut issue (`dependency cannot land`, with the reason; not for a parent issue while
-  the loop can pick one of its parts now or builds one) and a problem of the engine.
+  the loop can pick one of its parts now, builds one, or will pick one when the issues it waits on are built) and a
+  problem of the engine.
   A `dependency cannot land` line also wakes the Foreman. The models with no price are one line: first how to add
   them (on the Board, or with `conveyor.sh prices add` or `prices alias`), then as many names as fit, then
   `and <k> more (conveyor.sh prices missing lists them)` when some do not fit.

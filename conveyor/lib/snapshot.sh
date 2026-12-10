@@ -26,7 +26,8 @@
 #   name, title, question, options: 2 to 4 texts, in order from 1, since: when it asked),
 #   and shutDeps (each waiting issue's dependency whose newest card the owner or the engine shut, so no card builds it
 #   and the wait cannot end, one forced past its wait left out, and a parent left out while one of its open parts is
-#   in the queue's order or on the belt, as the loop closes it once they land: issue, title, dependency, card: the shut card, since: its end,
+#   in the queue's order, on the belt, or released and waiting only on issues that build, file their follow-ups or are
+#   queued (partsgo(), pylib/snapshot/snapneeds.py), as the loop closes it once they land: issue, title, dependency, card: the shut card, since: its end,
 #   reason: who shut it and the way out; null when gh cannot list the issues),
 #   and engine (for a pack that follows the plugin's main, the newest commit of it this machine did not take, until a
 #   later one is taken: commit, reason (its failed check, or the hooks it lacks), since; else null), and testRules
@@ -154,7 +155,9 @@
 #   an open issue it depends on and that pick would take once those land: none held, skipped or waiting for the
 #   owner's yes before its build, which open.held gives with their wait; in pick order: issue, title, priority, followup, retried,
 #   created, waitsFor: the open issues it waits on, open follow-ups of its dependencies included, waitsOn: each
-#   number of waitsFor with its state ({issue, state}; state is one of "building", "shut" (its newest card was shut: shutDeps), "blocked", "held", "waiting for a yes", "skipped by a rule", "waiting
+#   number of waitsFor with its state ({issue, state}; state is one of "building", "filing its follow-ups" (its card landed and still files them, open or closed), "waiting for a fresh issue list" (it
+#   filed them after the read of the open issues began, so the list may lack them), "waiting for its follow-ups to land"
+#   (it filed them, no read time is known, and one has not landed), "shut" (its newest card was shut: shutDeps), "blocked", "held", "waiting for a yes", "skipped by a rule", "waiting
 #   for #N" (it waits on another issue too), "queued" or "open, no card"), so a wait says why it does not end, forced: `control
 #   force` lets it be picked all the same, the dependency guard off; a forced one is in order too). All are null when gh cannot list the issues: the rest of the
 #   record is still given. holding and skipped list only issues pick would take but for the record.
@@ -166,7 +169,8 @@
 #   lib/paths.sh), and a follow-up or split part of an issue not the owner's from: the login of that issue's author.
 #   cards: every card with no GitHub issue that waits to be picked (TCQUEUE), in record order (pick takes a card pinned by `control order` first, testpick()): {card: its
 #   id, title, kind: the name the Board shows it by, cardKind: its kind for the lanes (cardkind(), lib/cardlanes.sh), priority, created: when it was filed, held, waitsFor: issue numbers,
-#   "owner/repo#N" and card ids (a review follow-up's include the split parts of its issue in flight or ready, splitwait(), lib/partwait.sh, and those its parent issue's `Depends on:` lines name, and
+#   "owner/repo#N" and card ids (a slice whose split note names a card with a plan no split line records waits on its
+#   parent, as testpick() holds it, SPLITUNREC in lib/grow.sh; a review follow-up's include the split parts of its issue in flight or ready, splitwait(), lib/partwait.sh, and those its parent issue's `Depends on:` lines name, and
 #   fromParent: {parent, waitsFor: those of them}; while those lines cannot be read or one is not a list of #N, the
 #   parent itself, and fromParent: {parent, waitsFor: [], unread: true}, as the pick holds it), rule: the area label never built or "follow-ups" that skips it, or its `Depends on:` line that is neither one card id nor a list of #N (cardbaddeps, badrule: DEPS, lib/prompts.sh), as the pick holds it, else null; release: as
 #   on an issue, while the release limit keeps the card off the belt; from: as on an issue, on a follow-up or split

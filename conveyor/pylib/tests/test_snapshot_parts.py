@@ -27,6 +27,8 @@ stuck = importlib.import_module("pylib.snapshot.stuck")
 views = importlib.import_module("pylib.views")
 control = importlib.import_module("pylib.control")
 snapfix = importlib.import_module("pylib.tests.snapfix")
+metrics = importlib.import_module("pylib.snapshot.metrics")
+snapmain = importlib.import_module("pylib.snapshot.snapmain")
 enc = views.enc
 
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
@@ -394,6 +396,19 @@ class Cards(unittest.TestCase):
         out = cards.tcqueue([fu, dep], [land], [], None, None, SHUTS, "follow-up", {}, PRIO)
         self.assertEqual([out[0]["waitsFor"], out[1]["waitsFor"]], [["s1"], []], "the same part once main holds the commit")
 
+    def test_queue_cards_unrecorded_split(self):
+        """The first slice card of #7, whose split card cX was given back before a split line recorded its plan
+        (SPLITUNREC, lib/grow.sh). Bug caught: testpick() holds it, but the Board listed it ready, as its row had no
+        wait; it waits on #7 until a card of #7 records the plan (a split line of cX)."""
+        sl = {"id": "s1", "card": None, "title": "S", "time": "t1", "label": "Split part of #7",
+              "body": "Follow-up of #7: slice 1 of 2. Conveyor card cX split #7.\nDo it."}
+        start = {"card": "cX", "issue": 7, "step": "start", "plan": {"parts": 2}}
+
+        def waits(lines):
+            return cards.tcqueue([sl], [], [], None, None, SHUTS, "follow-up", {}, PRIO, unrec=cards.unrecorded(lines))[0]["waitsFor"]
+        self.assertEqual(waits([start]), [7], "the plan no split line records")
+        self.assertEqual(waits([start, {"card": "cX", "issue": 7, "step": "split", "result": "split"}]), [], "the plan recorded")
+
     def test_waitson(self):
         """Each waiting issue says why each issue it waits on does not move (waitsOn), one of every state; with no pick
         list, control record, open issues or order only the card states remain (bug: the port left waitsOn out)."""
@@ -402,6 +417,38 @@ class Cards(unittest.TestCase):
         self.assertEqual(enc([x["state"] for x in bare["waiting"][0]["waitsOn"]]), EXPECT["waitsonnull"])
         self.assertIsNone(cards.waitson(None, WROWS, WUP, None, WOPEN, "built", SHUTS, YES, LINTYES))
         self.assertEqual(cards.waitson({**WQ, "waiting": None}, WROWS, WUP, None, WOPEN, "built", SHUTS, YES, LINTYES), {**WQ, "waiting": None})
+
+    def test_waitson_filing(self):
+        """#8 waits on #7, whose card landed with follow-ups to file (filingstates()), and whose issue a push closed: the
+        pick list has no entry for it. Bugs caught: the Board labelled #7 "open, no card"; and once #7's filed line came
+        after the open issues' read began, it still said #7 was filing, not that the list must be read again."""
+        q = {"order": [], "holding": [], "skipped": [], "waiting": [{"issue": 8, "waitsFor": [7]}]}
+        lines = [{"card": "c7", "issue": 7, "step": "landed", "time": "2026-11-10T05:00:00Z", "filing": True, "result": "ok", "reason": ""}]
+        filed = {"card": "c7", "issue": 7, "step": "filed", "time": "2026-11-10T05:00:02Z", "followups": [9], "result": "ok", "reason": ""}
+
+        def state(rows):
+            now = cards.filingstates(rows, "2026-11-10T05:00:01Z")
+            return cards.waitson(q, rows, [], None, [], "built", SHUTS, YES, LINTYES, now)["waiting"][0]["waitsOn"]
+        self.assertEqual(state(lines), [{"issue": 7, "state": "filing its follow-ups"}])
+        self.assertEqual(state(lines + [filed]), [{"issue": 7, "state": "waiting for a fresh issue list"}])
+
+    def test_shut_dep_parent_part_waits_on_a_chain(self):
+        """#81 waits for parent #80, whose card the owner shut; #82, the only open part of #80, is released and waits
+        for #86, which waits for #85. Bug caught (review): while #85 builds the chain moves with no step of the owner,
+        but shutDeps (snapmain.out()) said #80 cannot land, as #86's state is "waiting for #85". A chain that ends in a
+        held #83 does not move: the line stays."""
+        runs = [snapfix.card("s80", 80, "closed", "2026-11-10T01:00:00Z", "2026-11-10T02:00:00Z", reason="closed by you"),
+                snapfix.card("b85", 85, "build", "2026-11-10T05:00:00Z", None)]
+        i = snapfix.inputs(*metrics.cardruns(runs, snapfix.NOW, [], 60, YES))
+        i["iss"] += [{"number": 80, "title": "eighty", "labels": [], "body": "", "parts": [{"number": 82, "open": True}]},
+                     {"number": 81, "title": "eighty-one", "labels": [], "body": "Depends on: #80"}]
+
+        def deps(end, ctl):
+            i["q"]["waiting"] = [{"issue": n, "title": str(n), "waitsFor": [d]} for n, d in ((81, 80), (82, 86), (86, end))]
+            i["ua"] = [{"number": 86, "waits": [end]}]  # the pick list's entry, whose waits give #86's state
+            return [(x["issue"], x["dependency"]) for x in snapmain.out({**i, "control": ctl})["needsYou"]["shutDeps"]]
+        self.assertEqual(deps(85, {}), [], "a chain that ends in a build")
+        self.assertEqual(deps(83, {"held": [83]}), [(81, 80)], "a chain that ends in a held issue")
 
     def test_seats(self):
         """A card row's seats name each seat the rule set and who set it: card for the owner's builder, trial, promoted
