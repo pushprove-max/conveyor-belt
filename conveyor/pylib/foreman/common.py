@@ -784,15 +784,16 @@ def _fresh(s):
 def _read_at(s, saved):
     """When the host read the blocked cards of the kept value s, as an epoch second: for a value _fresh reads, its
     recordsReadAt (snapprint, commands/snapshot.sh, takes that time just before it reads recordsNow, so it is never
-    after the read), or for an older engine's print with none, snapshotAt + snapshotAge (up to 999 ms early, as
-    snapshotAt is cut to the second); else its health time, and the file's save time (saved) only for a value with
-    neither."""
+    after the read), or for an older engine's print with none, its snapshotAt: the kept file's time, which snapprint
+    reads before recordsNow. Not snapshotAt + snapshotAge: snapprint takes snapshotAge after recordsNow is read, so
+    that print time can fall after a wake that came after the read. Else its health time, and the file's save time
+    (saved) only for a value with neither."""
     if _fresh(s):
-        read, at, age = g(s, "recordsReadAt"), fromdate_or(g(s, "snapshotAt")), g(s, "snapshotAge")
+        read, at = g(s, "recordsReadAt"), fromdate_or(g(s, "snapshotAt"))
         if isnum(read) and read > 0:
             return read
-        if at is not None and isnum(age) and age >= 0:
-            return at + age
+        if at is not None:
+            return at
     return fromdate_or(g(s, "health", "time"), saved)
 
 

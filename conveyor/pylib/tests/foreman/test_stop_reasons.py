@@ -99,13 +99,15 @@ class SlowStatus(unittest.TestCase):
     def test_a_records_read_after_the_wake_is_judged_by_its_own_time(self):
         # Bug caught (self-heals list): a status printed after a retry holds the fresh recordsNow (the card no longer
         # blocked) but the build's older health.time, and the value was dated by that time, so "Idle" stayed refused.
-        # Printed at snapshotAt (23:55, 1796082900) + snapshotAge: 1796083100 (after the wake at 1796083000) lets it
-        # pass; 1796082950, a records read before the wake (the card may not have blocked yet), still holds the card.
+        # An older engine's print (no recordsReadAt) with snapshotAt 00:01:40 (1796083100, after the wake at 1796083000)
+        # lets it pass. Bug caught (E3): snapshotAt 23:55 (1796082900) + snapshotAge 200 is the print time, 1796083100,
+        # which snapprint samples after the records read: the read may predate the wake and the block, yet it let
+        # "Idle" pass; it still holds the card.
         os.utime(self.t + "/last-wake.txt", (1796083000, 1796083000))
-        for age, held in ((200, False), (50, True)):
-            with self.subTest(age=age):
+        for at, held in (("2026-12-01T00:01:40Z", False), ("2026-11-30T23:55:00Z", True)):
+            with self.subTest(at=at):
                 with open(self.t + "/conveyor-snapshot-acme.json", "w", encoding="utf-8") as f:
-                    f.write(json.dumps({"snapshotAt": "2026-11-30T23:55:00Z", "snapshotAge": age, "recordsNewer": True,
+                    f.write(json.dumps({"snapshotAt": at, "snapshotAge": 200, "recordsNewer": True,
                                         "recordsNow": {"blocked": [], "waiting": []},
                                         "health": {"time": "2026-11-30T23:55:00Z", "blocked": []}}) + "\n")
                 os.utime(self.t + "/conveyor-snapshot-acme.json", (1796083200, 1796083200))
