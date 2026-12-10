@@ -80,6 +80,23 @@ t_setupspinerunner() {
   [ "$RC" = 2 ] && grep -qF "setup proposes the 3 test files changed most often in git in the last 90 days: t02.test.sh, a.test.sh, t01.test.sh;" <<<"$OUT" \
     || fail "setup did not propose the test files less the runner t03.test.sh (exit $RC): $OUT"
 }
+# Bug caught: on a first run (no pack yet), setup proposed the file --test runs, as it did not pass --test to
+# spinepropose(); t_setupspinerunner writes the pack first, so it runs only the pack's runner list.
+t_setupspinerunfirst() {
+  spinesample 3 history
+  spinesetup --test 'bash t03.test.sh' --spine yes
+  [ "$RC" = 2 ] && grep -qF "setup proposes the 3 test files changed most often in git in the last 90 days: t02.test.sh, a.test.sh, t01.test.sh;" <<<"$OUT" \
+    || fail "setup's first run did not propose the test files less the runner t03.test.sh that --test runs (exit $RC): $OUT"
+}
+# Bug caught: on a first run whose --test runs the only test file, setup proposed no list, so it skipped setupspine()
+# and dropped --spine yes --spine-files <that runner> with no message; `tests spine add` must refuse it, and setup say so.
+t_setupspinerunonly() {
+  sample; X=$D/conveyor/conveyor.sh
+  spinesetup --test 'bash a.test.sh' --spine yes --spine-files a.test.sh
+  [ "$RC" != 0 ] && grep -qx 'conveyor: the Card Spine was not written' <<<"$OUT" \
+    && ! jq -e '.test | has("cardSpine")' "$S/.conveyor/project.json" >/dev/null 2>&1 \
+    || fail "setup with the runner a.test.sh as its Spine list did not refuse it (exit $RC): $OUT"
+}
 # Bugs caught: no or later wrote a Spine; after later doctor did not point to tests spine, or would say it again.
 t_setupspinenolater() {
   spinesample 2

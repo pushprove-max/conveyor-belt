@@ -309,8 +309,9 @@ setup() { # as SETUP_USAGE
       || { rm -f "$PACK.new"; echo "conveyor: the pack's test.fileCommand could not be written" >&2; return 1; }
     echo "conveyor: wrote the pack's test.fileCommand: $(jq -r '.test.command' "$PACK") (the test command runs ${tl#* }), which a card runs each of its test files alone with"
   fi
-  # After tests.patterns is written (above), by which `tests spine add` reads the test files.
-  [ -z "$spp" ] || setupspine "$sp" "${spf[@]}" || return 1
+  # After tests.patterns is written (above), by which `tests spine add` reads the test files. With no proposal (the only
+  # test file is the runner --test names), an explicit --spine yes list still goes to it, which refuses what it must.
+  { [ -z "$spp" ] && { [ "$sp" != yes ] || [ ${#spf[@]} = 0 ]; }; } || setupspine "$sp" "${spf[@]}" || return 1
   # Yes runs the whole suite under coverage now and writes the map, saying what it mapped and how long it took; a run
   # that fails says so, and the cards' tests are found by name. No writes test.map off, so it is not asked again.
   [ -z "$tmw" ] || echo "conveyor: no test map: $tmw; a card's tests are found by name"
