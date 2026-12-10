@@ -40,8 +40,8 @@ pickinputs() { # <open issues json>
   local f l m
   ! pickfar || return 1
   m=$(p_stat "$STATE") && [ -n "$m" ] && m=${m#* } || m=0
-  # An empty list has no readAt: the pick reads the time of the last full read that found none (ISSUESREAD,
-  # lib/paths.sh), weighed the same.
+  # An empty list has no readAt: the pick reads the time of a full read that found none (ISSUESREAD,
+  # lib/paths.sh: the last one, or an older one after the records' last write), weighed the same.
   l=$(ISSUESREADAT=$(issuesreadat) jq -ce --argjson m "$m" 'if type != "array" or any(.[]; type != "object") then error("not a list of issues")
       elif any(if length == 0 then $ENV.ISSUESREADAT // "" | select(. != "") else .[].readAt end; type == "string" and fromdateiso8601 <= $m) then error("read in the second of the card records last write")
       else map(del(.readAt)) end' <<<"$1" 2>/dev/null) || return 1

@@ -7,6 +7,7 @@ import fcntl
 import importlib
 import json
 import os
+import queue
 import select
 import shutil
 import signal
@@ -69,7 +70,7 @@ class Base(unittest.TestCase):
 class ChangeOnly(Base):
     # Bug it catches: the host sent the whole snapshot (16 MB on a long history) at every refresh, though only its
     # snapshotAt and snapshotAge were new; and a hash that took those in, or that dropped a real change, fails here.
-    def test_a_snapshot_new_only_in_its_date_and_age_sends_no_line_and_a_changed_card_does(self):
+    def test_a_snapshot_new_only_in_its_date_and_age_sends_no_snapshot_line_and_a_changed_card_does(self):
         s, began = self.stream(), time.monotonic()
         s.send_snapshot('start', began, snap('2026-12-01T00:00:00Z', 0.5, ('c1', 'build', False)))
         s.send_snapshot('refresh', began, snap('2026-12-01T00:05:00Z', 2.25, ('c1', 'build', False)))
@@ -347,6 +348,79 @@ class LiveStaleWait(Base):
                                     'action': f'waiting on card {on}'}))
         got = {c: v['live']['action'] for c, v in s.live_cards().items()}
         self.assertEqual(got, {'c7': None, 'c8': 'waiting on card c7'})
+
+
+class InputAsks(Base):
+    # Bug caught (self-heals): the feed watched only its state files, the live records and the test map, so a change to
+    # another input of the kept snapshot (snapinputs(), commands/snapshot.sh) asked for no snapshot: a suite plan, a
+    # suite run's times, the host file (the tmpfs chip), an answered decision, the pack, the release run or the map the
+    # project keeps showed only at the next refresh. The real run() loop runs here, in a thread: a direct call cannot
+    # show which files its poll watches.
+    def test_each_snapshot_input_asks_for_a_snapshot(self):
+        host, own = os.path.join(self.main, 'cfg', 'host.json'), os.path.join(self.main, 'own', 'map.json')
+        inputs = [('a suite plan', os.path.join(self.state, 'testactions', 'plan.json')),
+                  ('a suite run', os.path.join(self.state, 'suiteruns.jsonl')), ('the host file', host),
+                  ('an answered decision', os.path.join(self.cards, 'c1.answered')),
+                  ('the pack', os.path.join(self.main, '.conveyor', 'project.json')),
+                  ('the release run', os.path.join(self.cards, 'release', 'run.json')), ("the project's own map", own)]
+        for _, path in inputs:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(os.path.join(self.state, 'snapshot.json.map'), 'w', encoding='utf-8') as f:
+            f.write(own + '\n')  # the map the kept build read (commands/snapshot.sh KEPTMAP)
+        s = watch.Stream(self.state, self.cards, self.main, host)
+        self.addCleanup(shutil.rmtree, s.github, True)
+        s.snapshots = lambda: None  # no snapshot is built
+        s.githubs = s.first_github.set  # GitHub's first answer is in: the stream starts at once
+        s.belt, s.models = {}, {}
+        asked, done, check_loop = queue.Queue(), threading.Event(), s.check_loop
+
+        def check(ask_ps):
+            if done.is_set():
+                raise Stop
+            return check_loop(ask_ps)
+
+        def run():
+            try:
+                s.run()
+            except Stop:
+                pass
+        s.ask, s.check_loop = lambda why: asked.put(why), check
+        t = threading.Thread(target=run, daemon=True)
+        with mock.patch.object(watch, 'REFRESH', 600), mock.patch.object(watch, 'IDLE_REFRESH', 600):
+            t.start()
+            try:
+                self.assertEqual(asked.get(timeout=10), 'start', 'run() did not start its stream')
+                for what, path in inputs:
+                    with open(path, 'w', encoding='utf-8') as f:
+                        f.write('{}\n')
+                    try:
+                        got = asked.get(timeout=10)
+                    except queue.Empty:
+                        got = None
+                    self.assertEqual(got, 'record', f'{what} written ({path}): run() asked {got!r} in 10 s, not a snapshot')
+            finally:
+                done.set()
+                t.join(10)
+        self.assertFalse(t.is_alive(), 'run() did not end in 10 s once the case was done')
+
+
+class StopMidBuild(Base):
+    def test_a_stop_during_a_build_removes_its_stage_folder(self):
+        """Bug caught (self-heals): Out.end, the feed's SIGTERM handler, removed only the GitHub folder before
+        os._exit, which runs no cleanup: each stop of the feed during a build left its conveyor-snapstages folder in
+        the temp folder. Here the stop comes as the build starts; the folder must be gone when Out.end returns."""
+        seen = {}
+
+        def popen(args, *, env, **_):
+            seen['folder'] = os.path.dirname(env['CONVEYOR_SNAPSTAGES'])
+            with mock.patch.object(watch.os, '_exit'):  # the end of the process, which would end this test too
+                watch.Out.end()
+            seen['after'] = os.path.isdir(seen['folder'])
+            raise OSError('the feed was stopped')
+        with mock.patch.object(watch.subprocess, 'Popen', popen), self.assertRaises(OSError):
+            watch.run_snapshot(dict(os.environ), self.state)
+        self.assertEqual((bool(seen.get('folder')), seen.get('after')), (True, False),
+                         f'the stage folder {seen.get("folder")} after a stop during the build: still there')
 
 
 if __name__ == '__main__':

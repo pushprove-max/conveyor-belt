@@ -264,6 +264,22 @@ t_depfuread() {
   ! CONVEYOR_NOW=1764594000 pickfn openissues number,title,body > /dev/null || fail "openissues passed with gh failing"
   [ "$(cat "$ST/issuesread.json")" = '{"readAt":"2025-12-01T12:00:00Z"}' ] || fail "a failed read wrote its time: $(cat "$ST/issuesread.json")"
 }
+# Bug it would catch (self-heals): each empty full read wrote a new time to issuesread.json, so the Board's feed
+# (watch.py github_files) and the kept snapshot's inputs (snapinputs) saw a change at every poll of an idle belt and
+# built the snapshot again. A kept time after the card records' last write (11:00) frees no card that a newer time
+# would: the 13:00 read keeps 12:00. After a record line at 12:30, the 14:00 read writes its time again.
+t_depfuidle() {
+  setup '[]'
+  TZ=UTC touch -t 202512011100.00 "$ST/cards.jsonl" || fail "the card records could not be dated"
+  CONVEYOR_NOW=1764590400 pickfn openissues number,title,body > /dev/null || fail "the 12:00 read failed: $(cat "$T/$CASE/err")"
+  CONVEYOR_NOW=1764594000 pickfn openissues number,title,body > /dev/null || fail "the 13:00 read failed: $(cat "$T/$CASE/err")"
+  [ "$(cat "$ST/issuesread.json")" = '{"readAt":"2025-12-01T12:00:00Z"}' ] \
+    || fail "with records last written at 11:00, the 13:00 empty read did not keep the 12:00 time: $(cat "$ST/issuesread.json" 2>&1)"
+  TZ=UTC touch -t 202512011230.00 "$ST/cards.jsonl" || fail "the card records could not be dated"
+  CONVEYOR_NOW=1764597600 pickfn openissues number,title,body > /dev/null || fail "the 14:00 read failed: $(cat "$T/$CASE/err")"
+  [ "$(cat "$ST/issuesread.json")" = '{"readAt":"2025-12-01T14:00:00Z"}' ] \
+    || fail "with a record line at 12:30, the 14:00 empty read kept the older time: $(cat "$ST/issuesread.json")"
+}
 # Bug it would catch (#3050 review): an empty list paired with the time of another read. The loop's read finds none at
 # 00:00:01, before #7 files #9 (00:00:02); the Board's read at 00:00:05 finds #9 open. The loop's stale empty list
 # must still wait (no time later than the filing); once a read at 00:00:06 finds none (#9 closed), it is picked.

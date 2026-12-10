@@ -512,8 +512,9 @@ GITHUB=${CONVEYOR_GITHUB:-}
 # The loop asks GitHub for the open issues before each pick, never under the records' lock (every card's line waits
 # on that lock), and keeps the answer here; the minute's sample takes it while it is younger than SAMPLE.
 ISSUES=${STATE%/*}/issues.json
-# When the last full read of the open issues that found none began, {"readAt": "<UTC ISO 8601>"} (openissues(),
-# lib/issues.sh): readat (DEPS, lib/prompts.sh) reads it for an empty list, which has no readAt of its own. A read that
+# When a full read of the open issues that found none began, {"readAt": "<UTC ISO 8601>"} (openissues(),
+# lib/issues.sh): the last such read, or an older one while its time is after the second of the card records' last
+# write (issuesreadput(), lib/issues.sh: a newer time frees no more). readat (DEPS, lib/prompts.sh) reads it for an empty list, which has no readAt of its own. A read that
 # found an open issue does not write it, so an empty list is never given a time when an issue was open: GitHub had none
 # open at that time, as the list says. issuesreadat prints it, nothing when the file is missing or not of that shape (readat is then null: the card waits).
 ISSUESREAD=${STATE%/*}/issuesread.json

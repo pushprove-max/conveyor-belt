@@ -14,7 +14,7 @@ did not read yet), snap.snapshotEvery (the last snapshot or same line's every: w
 is rebuilding snap.health.loop and snap.recordsNow's building and waitingCount as its host's last lag or loop line's
 loopNow says (what loop.json says now: the kept snapshot's own are as old as it is) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked, or timed out with a kept one: rebuilding), heardAt (the oldest of
 the times each record's host was last heard from), since (when the stream went down; null while live), error (why it
-is down), rebuilding ([{repo, lag, keptAt}]: each live record whose host's last snapshot or same line was a rebuild that timed out, with
+is down), rebuilding ([{repo, lag, keptAt}]: each live record whose host's last snapshot line was a rebuild that timed out (a lag line; a same line never is), with
 lag the seconds its kept snapshot is behind, counted to when this file was written, and keptAt when that snapshot was
 made, by this clock, which names the kept snapshot whose lag the Board's Health counts on between two writes)}. It writes stream.json only
 after a line that changed something (a content line) or a stream that went down: a beat or a clock line leaves it as

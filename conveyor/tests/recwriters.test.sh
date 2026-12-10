@@ -60,6 +60,19 @@ t_recsetasidefail() {
     || fail "the failed build's error is not the feed's removal: $(cat "$ST/snapshot.json.failed" 2>&1)"
 }
 
+# Bug it catches (self-heals, review E1): on a belt with no open issue, each poll of the feed (`conveyor.sh github`)
+# wrote [] to its issues file again, newer than the kept snapshot (snapinputs, commands/snapshot.sh), so each poll
+# made a build due. The file of the first poll is dated back; a second poll of the same empty list leaves it so.
+t_recghsame() {
+  local f=$T/$CASE/feed
+  setup '[]'
+  mkdir -p "$f" && loop github "$f" || fail "the first poll failed"
+  [ "$(cat "$f/issues")" = '[]' ] || fail "the first poll did not write the empty list: $(cat "$f/issues" 2>&1)"
+  touch -t 202001010000.00 "$f/issues" && touch "$T/$CASE/kept" || fail "the poll's file could not be dated"
+  loop github "$f" || fail "the second poll failed"
+  [ ! "$f/issues" -nt "$T/$CASE/kept" ] || fail "a poll of the same empty list wrote the feed's issues file again"
+}
+
 # Bug (#1791): a writer and the check learn a new field in separate commits, and a valid line written between them
 # was set aside for good: nothing tested $QUARANTINE again, so health said "needs you" after the check caught up and
 # the history lost the step. Now the check puts back each set-aside record it accepts, at its time place, and keeps

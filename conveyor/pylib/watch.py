@@ -28,8 +28,8 @@ ends). Every line has `type` and `at` (when it was printed):
             keeps the last snapshot it got, with loopNow's counts over its own. With no kept snapshot it is an error line. Either way the killed build's
             files are removed and the timeout is recorded for the next read (snapshot_timed_out), with its line in snapshot.json.times; the lag line then has
             it too, as snapshotFailed {since, error}, and the next snapshot goes as a whole snapshot line, never a same line.
-  same      {why, took, snapshotAt, every}: a snapshot read whose content is the last snapshot line's: no snap, only the new
-            snapshotAt (and took, as a snapshot line has it). Its reader keeps the last snapshot and its live fields,
+  same      {why, took, snapshotAt, every}: a snapshot read whose content is the last snapshot line's: no snap: the new
+            snapshotAt, with why, took and every, as a snapshot line has them. Its reader keeps the last snapshot and its live fields,
             dated by this snapshotAt, so a current one does not show as old, nor as behind after a lag line.
             A snapshot line with snap, and each same line, has every: the seconds after this read's build began that
             the next refresh comes (REFRESH or IDLE_REFRESH, as refresh_every() says now): an unchanged snapshot is
@@ -79,6 +79,7 @@ import sys
 import tempfile
 import threading
 import time
+from typing import ClassVar
 
 from .watchloop import LoopLines
 
@@ -108,7 +109,9 @@ KILL_GRACE = 5  # after SIGTERM, the seconds a timed-out snapshot's process grou
 STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 'record', 'limit.jsonl': 'record', 'maintest.json': 'record', 'control.json': 'control',
                'issues.json': 'record', 'loop.json': 'record', 'snapshot.json': 'kept',
                # The Foreman's notes on blocked cards (commands/foreman-note.sh): a note goes before a retry takes its card out.
-               'foreman-notes': 'record'}
+               'foreman-notes': 'record',
+               # The suite's timings (SUITERUNS, lib/testlist.sh), an input of the kept snapshot (commands/snapshot.sh snapinputs).
+               'suiteruns.jsonl': 'record'}
 # In the main checkout's .conveyor folder (lib/testmap.sh mappath(), mapprogpath()): a run's progress, rewritten at each
 # test file, and the map it makes. Each change asks for a snapshot (record), so the snapshot's testMap, which /units
 # reads from the live feed, follows the run.
@@ -152,8 +155,11 @@ def run_snapshot(env, state):
     cmd = ['bash', SH, 'snapshot']
     before, began = kept_key(state), time.monotonic()
     # The build's stages so far: the shell's in stages (commands/snapshot.sh snaptime), the Python build's in
-    # stages.py (procs.stage()), for the times line of a build killed here.
-    with tempfile.TemporaryDirectory(prefix='conveyor-snapstages.') as tmp:
+    # stages.py (procs.stage()), for the times line of a build killed here. Out.end removes the folder too: a stop of
+    # the feed ends it with os._exit, which runs no finally. Bug: each stop during a build left the folder behind.
+    tmp = tempfile.mkdtemp(prefix='conveyor-snapstages.')
+    Out.temps.add(tmp)
+    try:
         stages = os.path.join(tmp, 'stages')
         r, w = os.pipe()  # both ends close on exec: only GUARD, through pass_fds, gets r
         try:
@@ -174,6 +180,9 @@ def run_snapshot(env, state):
             raise t from None
         finally:
             os.close(w)
+    finally:
+        Out.temps.discard(tmp)
+        shutil.rmtree(tmp, ignore_errors=True)
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
@@ -359,12 +368,12 @@ def iso(t=None):
 class Out:
     """One line at a time on stdout. A write that fails means the reader has gone: the stream ends."""
     lock = threading.Lock()
-    tmp = None  # the GitHub folder, removed however the stream ends
+    temps: ClassVar[set[str]] = set()  # the GitHub folder and a running build's stage folder (run_snapshot), removed however the stream ends
 
     @classmethod
     def end(cls, *_):
-        if cls.tmp:
-            shutil.rmtree(cls.tmp, ignore_errors=True)
+        for tmp in list(cls.temps):
+            shutil.rmtree(tmp, ignore_errors=True)
         os._exit(0)
 
     @classmethod
@@ -381,7 +390,7 @@ class Out:
 class Poll:
     """The watched files of each folder, looked at on demand: what changed since the last look."""
     def __init__(self):
-        self.dirs = []  # (folder, kind, which of its file names count)
+        self.dirs = []  # (folder, or a function that gives it at each look (None: none), kind, which of its file names count)
         self.seen = {}
 
     def add(self, path, kind, names):
@@ -389,9 +398,10 @@ class Poll:
 
     def look(self):
         now = {}
-        for path, kind, names in self.dirs:
+        for at, kind, names in self.dirs:
+            path = at() if callable(at) else at
             try:
-                listed = os.listdir(path)
+                listed = os.listdir(path) if path else []
             except OSError:
                 listed = []
             for name in listed:
@@ -421,8 +431,9 @@ def started(pid):
 
 
 class Stream:
-    def __init__(self, state, cards, main):
-        self.state, self.cards, self.main = state, cards, main
+    def __init__(self, state, cards, main, host=None):
+        self.state, self.cards, self.main, self.host = state, cards, main, host  # host: the host file (lib/paths.sh HOST)
+        self.own_map = (None, None)  # the map the project keeps itself, as the kept build read it (own_map_folder)
         self.github = tempfile.mkdtemp(prefix='conveyor-watch-')
         self.env = dict(os.environ, CONVEYOR_MAIN=main, CONVEYOR_CARDS=cards, CONVEYOR_GITHUB=self.github)
         self.cond = threading.Condition()
@@ -543,8 +554,8 @@ class Stream:
         return hashlib.sha256(json.dumps([body, extra], sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
     def send_snapshot(self, why, began, snap):
-        """The snapshot line of <snap>, whose build began at <began> (monotonic), asked for as <why>; none when its
-        content is the last line's: the reader already has it."""
+        """The snapshot line of <snap>, whose build began at <began> (monotonic), asked for as <why>; a same line (its why,
+        took, snapshotAt and every, no content) when its content is the last line's: the reader already has it."""
         extra = {'repoUrl': self.repo_url, 'lastPushAt': self.last_push()}
         # The snapshot holds the live records as they were when it began; a live line sent while it was built is
         # newer, and the reader drops its live fields with each snapshot. So the live fields as they are now
@@ -775,6 +786,18 @@ class Stream:
                 self.sent_live = cards
             Out.send('live', cards=cards)
 
+    def own_map_folder(self):
+        """The folder of the map file the project keeps itself, as the kept build read it (commands/snapshot.sh KEPTMAP,
+        snapshot.json.map: one path line), with its name in own_map; None with none. Read at each look of the poll:
+        a build that reads another map writes its path there."""
+        try:
+            with open(os.path.join(self.state, 'snapshot.json.map'), encoding='utf-8') as f:
+                path = f.readline().rstrip('\n')
+        except (OSError, ValueError):
+            path = ''
+        self.own_map = os.path.split(path) if path else (None, None)
+        return self.own_map[0]
+
     # ---- the stream ----
     def run(self):
         files = Poll()
@@ -783,6 +806,20 @@ class Stream:
         files.add(self.cards, 'cards', lambda n: n.endswith('.live'))
         files.add(os.path.join(self.cards, 'mainrun'), 'proof', lambda n: n.endswith(PROOF_LIVE))
         files.add(os.path.join(self.main, '.conveyor'), 'map', lambda n: n in MAP_FILES)
+        # The other inputs of the kept snapshot (commands/snapshot.sh snapinputs), each a change that asks for one (as a
+        # record): a reader's print alone does not see them. Bug: they showed only at the next refresh (IDLE_REFRESH on
+        # an idle belt). The test actions' records (TESTACTS, lib/testaction.sh: a suite plan's progress), but for
+        # neverloads, which the build itself writes; the host file (testTmpfs); a card's answered mark (decideanswer(),
+        # lib/decision.sh: snapprint takes its question out of Needs you); the pack; the release run; and the map the
+        # project keeps itself.
+        files.add(os.path.join(self.state, 'testactions'), 'tests', lambda n: not n.startswith('neverloads'))
+        if self.host:
+            hostdir, hostname = os.path.split(self.host)
+            files.add(hostdir, 'host', lambda n: n == hostname)
+        files.add(self.cards, 'answered', lambda n: n.endswith('.answered'))
+        files.add(os.path.join(self.main, '.conveyor'), 'pack', lambda n: n == 'project.json')
+        files.add(os.path.join(self.cards, 'release'), 'release', lambda n: n == 'run.json')
+        files.add(self.own_map_folder, 'ownmap', lambda n: n == self.own_map[1])
         files.read()  # what is there now is no change
         proofs = {n for k, n in files.seen if k == 'proof'}  # the proof runs' live records there now
         threading.Thread(target=self.snapshots, daemon=True).start()
@@ -817,7 +854,7 @@ class Stream:
                         self.ask(STATE_FILES[name])
                     else:
                         self.start()  # the change goes now, in the first snapshot
-                elif kind == 'map':
+                elif kind not in ('cards', 'proof'):  # the test map, its run, or another input (above)
                     if self.started:
                         self.ask('record')
                     else:
@@ -845,13 +882,13 @@ class Stream:
 
 
 def main(argv):
-    if len(argv) != 4:
-        sys.exit('usage: watch.py <state folder> <cards folder> <main checkout>')
-    state, cards, main = argv[1:]
+    if len(argv) != 5:
+        sys.exit('usage: watch.py <state folder> <cards folder> <main checkout> <host file>')
+    state, cards, main, host = argv[1:]
     if not os.path.isdir(state):
         sys.exit('conveyor: no state folder at %s' % state)
-    s = Stream(state, cards, main)
-    Out.tmp = s.github
+    s = Stream(state, cards, main, host)
+    Out.temps.add(s.github)
     for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(sig, Out.end)
     try:

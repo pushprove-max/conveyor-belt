@@ -1318,7 +1318,9 @@ card when no follow-up is left open.
 An issue with a `Depends on:` line that names the issue of the card waits while the card files its follow-ups, also
 when a push has closed that issue. It also waits until the next read of the open issues after the filing ends, as a
 read that began before then can show no new follow-up. A read that finds no open issues has no time of its own, so
-Conveyor keeps the time of the last read of all open issues that finds none in `issuesread.json` in the state folder.
+Conveyor keeps the time of a read of all open issues that finds none in `issuesread.json` in the state folder. A
+later read that finds none writes its time only when the kept time is not after the last change to the card records,
+because a newer time frees no card then.
 So a card with no GitHub issue that
 depends on the issue is picked once its last open follow-up closes, also when no open issue is left. Without that file,
 the card waits until each follow-up has landed or a later read finds open issues. When the filing fails, the issue waits

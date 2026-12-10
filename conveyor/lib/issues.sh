@@ -695,8 +695,11 @@ privmask() {
 # be), labelled, gh (signed in: true or false), ghwhy (why not signed in: ghok()'s GHWHY) and ghreach (GitHub reached: true or false). It also keeps the host's report of its CLIs and their models (hostclis()), and
 # the landing pull request's state (prsync(), lib/push.sh, which `conveyor.sh github` loads).
 github() {
-  local d=$1 i
-  if i=$(openissues "$FIELDS" 2>/dev/null); then printf '%s\n' "$i" > "$d/issues.new" && mv -f "$d/issues.new" "$d/issues"
+  local d=$1 i o=
+  # An answer the same as the kept one is not written again: its time is an input of the kept snapshot (snapinputs,
+  # commands/snapshot.sh). Bug: an idle belt with no open issue wrote [] at each poll, and each made a build due.
+  { o=$(<"$d/issues"); } 2>/dev/null
+  if i=$(openissues "$FIELDS" 2>/dev/null); then { [ -f "$d/issues" ] && [ "$o" = "$i" ]; } || { printf '%s\n' "$i" > "$d/issues.new" && mv -f "$d/issues.new" "$d/issues"; }
     flakyreopened "$d/issues" || : # a flaky issue open again: its kept closing time goes (lib/flaky.sh)
   else rm -f "$d/issues"; fi
   labelled > "$d/labelled.new" && mv -f "$d/labelled.new" "$d/labelled"
@@ -731,6 +734,16 @@ labelled() {
 # (lib/slices.sh) closes one whose parts are each closed or landed. With NOFAR set, the far states of other
 # repositories' issues are not asked (farstates()), and no issue has far (nowclosed(), lib/control.sh). The same issues with a benefit claim then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (jq/upnext.jq) tells a read begun after a split line from an older one. readAt is past the second of the last hold or release ($CONTROL.heldat, ctlstamp()), as readstart() (pylib/snapshot/issues.py) makes it: the Board's listsseen() (pylib/snapshot/records.py) takes a stamp of the list's own second as after the read, so a release stamped in that second before it kept a closed issue in startSeen. Such a read waits for the next second, and a list read while the stamp changed is read again (a release before GitHub's answer ties with readAt); a fixed clock (CONVEYOR_NOW) does neither.
 . "$HERE/lib/benefit.sh" || exit 1
+# issuesreadput <time>: the time of a full read that found no open issue, written to ISSUESREAD (lib/paths.sh), except
+# while the kept time is after the second of the card records' last write: a read time counts only against a filed
+# line at or after it (filingnow, lib/prompts.sh; pickinputs, lib/turns.sh), and no filed line is newer than that
+# write, so a newer time frees no more. Bug: each empty read wrote a new time, and the Board's feed (watch.py
+# github_files) and the kept snapshot's inputs (snapinputs, commands/snapshot.sh) built the snapshot again at each poll.
+issuesreadput() {
+  local k m
+  k=$(issuesreadat) && m=$(p_stat "$STATE") && m=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${m#* }") && [[ $k > $m ]] && return 0
+  { printf '{"readAt":"%s"}\n' "$1" > "$ISSUESREAD.new" && mv -f "$ISSUESREAD.new" "$ISSUESREAD"; } 2>/dev/null
+}
 openissues() { # <json fields> [gh issue list arguments]
   local out f=$1 a t h; shift
   [ -z "$GITHUB" ] || { [ -s "$GITHUB/issues" ] && cat "$GITHUB/issues"; return; }  # the snapshot's fields, as `github` kept them
@@ -752,7 +765,7 @@ openissues() { # <json fields> [gh issue list arguments]
     out=$(jq -c --argjson a "$a" 'map($a[.number | tostring] as $x | .authorAssociation = $x.authorAssociation | .author = $x.author
       | if $x.editor != null then .editor = $x.editor else . end | if $x.umbrella != null then .umbrella = $x.umbrella else . end | if ($x.parts // []) != [] then .parts = $x.parts else . end)' <<<"$out") && out=$(benefityes "$out") || return 1
   fi
-  { [ -n "${NOFAR:-}" ] || out=$(farstates "$out"); } && out=$(jq -c --arg t "$t" 'map(. + {readAt: $t})' <<<"$out") || return 1; [ $# -gt 0 ] || [ "$out" != '[]' ] || { printf '{"readAt":"%s"}\n' "$t" > "$ISSUESREAD.new" && mv -f "$ISSUESREAD.new" "$ISSUESREAD"; } 2>/dev/null; printf '%s\n' "$out" # ISSUESREAD (lib/paths.sh): the time of a full read (no gh arguments) that found none; bug: a filtered read's, or one that found #9 open, was given to an empty list read before #9 was filed
+  { [ -n "${NOFAR:-}" ] || out=$(farstates "$out"); } && out=$(jq -c --arg t "$t" 'map(. + {readAt: $t})' <<<"$out") || return 1; [ $# -gt 0 ] || [ "$out" != '[]' ] || issuesreadput "$t"; printf '%s\n' "$out" # ISSUESREAD (lib/paths.sh): the time of a full read (no gh arguments) that found none; bug: a filtered read's, or one that found #9 open, was given to an empty list read before #9 was filed
 }
 # The open issues given, each whose `Depends on:` lines name an issue of another repository (owner/repo#N, farneeds
 # in DEPS) with far: {"owner/repo#N": {open}}, its state asked with `gh issue view --repo`. One that cannot be read (no

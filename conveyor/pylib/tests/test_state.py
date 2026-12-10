@@ -114,11 +114,11 @@ GOOD = [
     line("loopend", stop="new-p2", rounds=0, **{"pass": 1}),
 ]
 ODD = {"x": [1]}
-# Two kinds of bad line share this list. First, a wontfix off a build ok line (on a fix line, or on a failed build):
-# bug caught, a schema took a WONT-FIX choice that only a build that ended ok records. Then willcheck()'s times as
-# willtimed() must never write them: below 0, not a number, or off a build or fix line.
-WILLBAD = [json.dumps(line("fix", wontfix="option 1: WONT-FIX: leave it")), json.dumps(line("build", "fail", wontfix="option 1: WONT-FIX: x")),
-           json.dumps(line("build", willcheckLockSec=-1)), json.dumps(line("fix", willcheckSec="1")),
+# A wontfix off a build ok line (on a fix line, or on a failed build): bug caught, a schema took a WONT-FIX choice that
+# only a build that ended ok records.
+WONTFIXBAD = [json.dumps(line("fix", wontfix="option 1: WONT-FIX: leave it")), json.dumps(line("build", "fail", wontfix="option 1: WONT-FIX: x"))]
+# willcheck()'s times as willtimed() must never write them: below 0, not a number, or off a build or fix line.
+WILLBAD = [json.dumps(line("build", willcheckLockSec=-1)), json.dumps(line("fix", willcheckSec="1")),
            json.dumps(line("review", willcheckSec=1)), json.dumps(line("picked", willcheckLockSec=1))]
 # The land refused and fit lines (landrefused(), fitrec(), lib/claim.sh) as they are never written: a reason or kind
 # that is none of theirs, a result other than refused (land) or ok and failed (fit), no or negative seconds, a fitKind
@@ -168,22 +168,6 @@ def fixtures():
     # Each of them again on a step only a newer engine knows: each field's type is all that tells such a line's kind,
     # so each field of a wrong type here must be bad.
     out += [{**o, "step": "future"} for o in out if isinstance(o.get("step"), str)]
-    texts = [json.dumps(o) for o in out]
-    return texts + ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future")), json.dumps(line("future", issue="1")),
-                    json.dumps(line("picked", newField=1)), json.dumps(line("review", scope="partial")), json.dumps(line("picked", scope="fix")), json.dumps(line("picked", pingedAt=T)),
-                    *PORTBAD, json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")),
-                    json.dumps(line("picked", time="2026-02-30T00:00:00Z")), json.dumps(line("picked", time="2026-03-01T00:00:00.5Z")),
-                    json.dumps(line("picked", lane=1.5)),
-                    # mutationResumes on a test line (0 is no false in jq), with no mutation, or not whole (mutsession()).
-                    json.dumps(line("test", mutation=[], mutationResumes=0)), json.dumps(line("build", mutationResumes=1)),
-                    json.dumps(line("fix", mutation=[], mutationResumes=1.5)), json.dumps(line("picked", tip="a" * 40 + "\n")), json.dumps({"": 1, **GOOD[0]}),
-                    json.dumps(line("build", hidden={"commit": "a", "patchId": "b", "files": [{"path": "p", "rc": 0, "seconds": 1}], "pass": True})),
-                    json.dumps(line("test", hidden={"commit": "a", "patchId": "b", "files": [], "pass": True})),
-                    json.dumps(line("test", hidden={"commit": "a", "patchId": "b", "files": [{"path": "p", "rc": 0, "seconds": 1}]})),
-                    *WILLBAD, *FITBAD, *DEPSBAD, *ANSBAD,
-                    json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
-                    json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
-                    json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
     return [json.dumps(o) for o in out] + EXTRA
 
 
@@ -211,7 +195,7 @@ EXTRA = ["", "not json", "[]", "1", '{"a":1}{"b":2}', json.dumps(line("future"))
          json.dumps(line("build", hidden={"commit": "a", "patchId": "b", "files": [{"path": "p", "rc": 0, "seconds": 1}], "pass": True})),
          json.dumps(line("test", hidden={"commit": "a", "patchId": "b", "files": [], "pass": True})),
          json.dumps(line("test", hidden={"commit": "a", "patchId": "b", "files": [{"path": "p", "rc": 0, "seconds": 1}]})),
-         *WILLBAD, *FITBAD, *LOOPBAD, *ANSBAD,
+         *WONTFIXBAD, *WILLBAD, *FITBAD, *DEPSBAD, *LOOPBAD, *ANSBAD,
          json.dumps(line("start", of="build", reloadSec=-1)), json.dumps(line("start", of="build", reloadSec="1")), json.dumps(line("picked", reloadSec=1)),
          json.dumps(line("review", bookSec=-1)), json.dumps(line("review", bookSec="1")), json.dumps(line("picked", bookSec=1)),
          json.dumps(line("picked", lockSec=-1)), json.dumps(line("picked", lockSec="1")), json.dumps(line("worktree", lockSec=1))]
@@ -345,7 +329,7 @@ class Check(Folder):
         # Bug caught: the check takes a generated() line it should refuse (a GOOD line with card left out, or a field
         # of the wrong type), or one on step future; or it refuses one it should take (TAKEN, ONECLI, NULLBAD,
         # FALSEBAD). These follow check.jq for the fields it knew, and schema.py and the line the engine writes for
-        # those added after check.jq was removed (buildPrompt); the failure message below says check.jq for both.
+        # those added after check.jq was removed (buildPrompt).
         gen = generated()
         fut = range(len(GOOD) + len(gen) + 1, len(texts) - len(EXTRA) + 1)
         want = {len(GOOD) + j + 1 for j, (tg, _) in enumerate(gen) if tg not in TAKEN and not tg.endswith(ONECLI) and not (
@@ -353,7 +337,8 @@ class Check(Folder):
         own = set(range(len(GOOD) + 1, len(GOOD) + len(gen) + 1)) | set(fut)
         tag = {len(GOOD) + j + 1: tg for j, (tg, _) in enumerate(gen)}
         self.assertEqual((sorted(tag.get(i, texts[i - 1]) for i in want - refused), sorted(tag[i] for i in own & refused - want)),
-                         ([], []), "the generated() fixture lines the check took though check.jq refused them, and those it refused though check.jq took them")
+                         ([], []), "the generated() fixture lines the check took though TAKEN, ONECLI, NULLBAD and FALSEBAD refuse them,"
+                                   " and those it refused though those lists take them")
         # A review line's scope other than whole, fix or reused (bug: a scope cardreview() never writes, taken by the check).
         scope = texts.index(json.dumps(line("review", scope="partial"))) + 1
         self.assertIn(scope, refused, f"the check tooka review line of scope partial: {texts[scope - 1]}")
@@ -367,12 +352,11 @@ class Check(Folder):
         port = {texts.index(t) + 1 for t in PORTBAD}
         self.assertEqual(port - refused, set(), f"the check tooka bad portDiff fixture line: {[texts[i - 1] for i in sorted(port - refused)]}")
         # A wontfix on a fix line and on a failed build line (bug: a WONT-FIX choice off the build ok line that records
-        # it, taken by the check), then willcheck()'s times of -1 and "1" on a build or fix line, and one on a review and
-        # a picked line (bug: a time that is no count of seconds, or one off the build or fix line willtimed() puts it
-        # on, taken by the check). The message below names only the willcheck times, but a wontfix line in it is the
-        # first bug.
-        will = {texts.index(t) + 1 for t in WILLBAD}
-        self.assertEqual(will - refused, set(), f"the check tooka bad willcheck time fixture line: {[texts[i - 1] for i in sorted(will - refused)]}")
+        # it, taken by the check).
+        self.assertEqual([t for t in WONTFIXBAD if texts.index(t) + 1 not in refused], [], "the check took a wontfix off a build ok line")
+        # willcheck()'s times of -1 and "1" on a build or fix line, and one on a review and a picked line (bug: a time
+        # that is no count of seconds, or one off the build or fix line willtimed() puts it on, taken by the check).
+        self.assertEqual([t for t in WILLBAD if texts.index(t) + 1 not in refused], [], "the check took a bad willcheck time fixture line")
         # A picked line's dependsOn of the wrong shape, or one off a picked line (bug: a dependsOn the pick never writes,
         # which depsback() would block the card on at its build, taken by the check).
         deps = {texts.index(t) + 1 for t in DEPSBAD}
