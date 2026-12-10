@@ -155,7 +155,8 @@ class Read(Base):
         self.assertEqual(self.rec("guard", "off")["guard"], None)
 
     def test_build_prompt_is_read_as_ctlcheck_reads_it(self):
-        """Bug caught: the reader refused a record that `control build-prompt lean` saved (buildPrompt lean, or null),
+        """Bug caught: the reader refused a record that `control build-prompt` saved (buildPrompt lean or full), or one
+        with buildPrompt null, which ctlcheck() takes,
         so the next control action failed; or took a buildPrompt ctlcheck() refuses (half) and wrote over it."""
         for v in ("lean", "full", None):
             with self.subTest(value=v):

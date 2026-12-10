@@ -1015,8 +1015,8 @@ Setup and the engine:
   `findings: <n>`, `missing: <tool>`, `error: <first line>`, or `empty` when no tracked file matches (the command is
   not called) ([Lint](configuration.md#lint)).
   When `test.cardSpine` lists a file, `doctor` shows a `missing` line for each file of the list that git does not
-  track, as each card's Test step stops at that file. It shows a `warning` line when the rule Skip the Test step is
-  on, as no card then runs the Spine. When the Spine's total time is over 120 seconds and that rule is off, it shows
+  track, as a card's Test step stops at that file when the step runs. It shows a `warning`
+  line when that rule is on, as no card then runs the Spine. When the Spine's total time is over 120 seconds and that rule is off, it shows
   the note "The Spine takes <n> s: each card's Test step runs it" ([The Card Spine](configuration.md#the-card-spine)).
 - `setup pack-commit` shows the pack's change that is not committed. `setup pack-commit yes` commits only the pack on
   the default branch, and `setup pack-commit no` commits nothing ([Setup](setup.md)). When the rule "Push when a card
@@ -1121,7 +1121,9 @@ Reading the belt:
 - `pick --dry --issues <file> --state <dir>` prints the issue a pick would take from those inputs, and writes nothing.
   It also reads the project's release run, as the loop does: while a release holds the queue
   ([Which cards start while a release waits](releases.md#which-cards-start-while-a-release-waits)), it prints only an
-  issue that the release lets start.
+  issue that the release lets start. It reads the count of cards blocked in a row, `blockrun.json`, from `<dir>`: while
+  that count holds new cards ([Blocked cards in a row](configuration.md#blocked-cards-in-a-row)), it prints nothing.
+  To show the pick of another belt, copy that file with the rest of its state folder.
 - `pick replay judge <model> [<effort>] [--last <n>] [--estimate]` gives the findings that the project's judge ruled
   on to another judge, and compares the rulings ([Judge replay](configuration.md#judge-replay)). `--estimate` prints
   the estimated cost, and calls no model.

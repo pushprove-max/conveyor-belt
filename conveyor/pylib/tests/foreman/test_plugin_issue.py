@@ -162,7 +162,9 @@ class Hook(Base):
         with open(common.HOSTF, "w") as f:
             json.dump({"records": []}, f)
         out, calls = self.filing(MINE)
-        self.assertIn(f"every record (the records of {common.HOSTF} are an empty list)", self.denied(out))
+        self.assertIn(f"every record (the records of {common.HOSTF} are an empty list)", self.denied(out),
+                      f"the hook let `gh issue create --title 'Fast lane' --body-file <MINE>` through with the host file "
+                      f"{common.HOSTF} holding {{\"records\": []}}: {out}")
         self.assertEqual(calls, [], "a record was marked, or the judge asked, for a filing with no record to hold")
 
     def test_files_what_the_judge_says_is_the_project(self):
@@ -185,10 +187,8 @@ class Hook(Base):
         self.assertIsNone(out)
         self.assertEqual(calls[:1], ["own control"])
 
-
-class Answer(Base):
-    """judge() through refusal(), the judge's output of several lines (its call's stderr is part of it) from the stub."""
-
+    # The three cases below: judge() through refusal(), the judge's output of several lines (its call's stderr is part
+    # of it) from the stub.
     def test_refuses_a_conveyor_line_after_a_warning(self):
         # Bug caught: a warning line before `conveyor: <reason>` made the whole answer unread, so an issue about
         # Conveyor itself was filed in the host project with the UNJUDGED note.

@@ -68,6 +68,18 @@ t_setupspinegit() {
   [ "$RC" = 2 ] && grep -qF "setup proposes the 8 test files changed most often in git in the last 90 days: t10.test.sh, t09.test.sh, t08.test.sh, t07.test.sh, t06.test.sh, t05.test.sh, t04.test.sh, t03.test.sh;" <<<"$OUT" \
     || fail "setup did not propose the 8 files git changed most often (exit $RC): $OUT"
 }
+# Bug caught: setup proposed a runner of the whole suite (test.wholeCommands) that a tests pattern matches, which
+# `tests spine add` then refuses as no test file: spinepropose() read the test files with no runner list.
+t_setupspinerunner() {
+  spinesample 3 history
+  # The first run writes the pack, with no Spine, so the second asks the question again.
+  spinesetup --spine later
+  [ "$RC" = 0 ] || fail "setup --spine later exited $RC: $OUT"
+  jq '.test.wholeCommands = ["t03.test.sh"]' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" || fail "test.wholeCommands was not set"
+  spinesetup --spine yes
+  [ "$RC" = 2 ] && grep -qF "setup proposes the 3 test files changed most often in git in the last 90 days: t02.test.sh, a.test.sh, t01.test.sh;" <<<"$OUT" \
+    || fail "setup did not propose the test files less the runner t03.test.sh (exit $RC): $OUT"
+}
 # Bugs caught: no or later wrote a Spine; after later doctor did not point to tests spine, or would say it again.
 t_setupspinenolater() {
   spinesample 2

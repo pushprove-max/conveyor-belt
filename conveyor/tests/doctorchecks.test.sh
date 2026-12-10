@@ -152,7 +152,7 @@ t_doctorspine() {
     && jq -cn '{time: "2026-11-01T00:00:00Z", how: "full", sha: "abc", files: {"a.test.sh": {result: "ok", sec: 130}}}' >> "$S/conveyor/state/suiteruns.jsonl" \
     && jq '.rules.testskip = true' "$S/conveyor/state/control.json" > "$T/$CASE/c" && mv "$T/$CASE/c" "$S/conveyor/state/control.json" || fail "the Spine, its run or the rule Skip the Test step was not set"
   out=$(cd "$S" && bash "$X" doctor 2>&1) && fail "doctor passed with a Spine file git does not track: $out"
-  [ "$(grep '^missing: ' <<<"$out")" = "missing: u.test.sh in git, which test.cardSpine in .conveyor/project.json names (each card's Test step stops at a Spine file git does not track); fix: commit u.test.sh, or take it out of test.cardSpine" ] \
+  [ "$(grep '^missing: ' <<<"$out")" = "missing: u.test.sh in git, which test.cardSpine in .conveyor/project.json names (while the rule Skip the Test step is off, each card's Test step stops at a Spine file git does not track); fix: commit u.test.sh, or take it out of test.cardSpine" ] \
     || fail "doctor did not name the Spine file git does not track, alone: $out"
   grep -qx "warning: The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the rules for fewer tests are off; fix: .*" <<<"$out" \
     || fail "doctor did not say the Spine is set with the Test step skipped: $out"

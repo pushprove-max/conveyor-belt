@@ -467,8 +467,8 @@ failfast() { [ "$(jq -r '.rules.failfast' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>
 # no Test step there is no pass for the run before a push to reuse, so that run runs each linked file (pushrun.sh).
 # TESTSKIPPED is set to the reason of the rule that skipped.
 testskip() { # <card>
-  local r c; r=$(jq -r '.rules.testskip' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null) || return 1
-  if [ "$r" = true ]; then TESTSKIPPED=$TESTSKIPON; return 0; fi
+  local c
+  if testskipon; then TESTSKIPPED=$TESTSKIPON; return 0; fi # the rule Skip the Test step (lib/spine.sh)
   [ -n "${1:-}" ] && c=$(ctl 2>/dev/null) && [ "$(jq -r '.rules.teststep' <<<"$c" 2>/dev/null)" = solo ] && [ "$(capnow "$c")" = 1 ] || return 1
   [ "$(jq -r '.rules.teststeponly' <<<"${CARDCTL:-$c}" 2>/dev/null)" = false ] || return 1
   ! jq -e --arg c "$1" 'any(.reds[]?; .card == $c)' "$MAINRED" >/dev/null 2>&1 || return 1

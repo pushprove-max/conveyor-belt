@@ -151,9 +151,12 @@ END {
     for (k = 1; k <= n; k++) words(m[k], t[k])
   }
 }'
+# With RUNNERTEST set, that command alone in place of the pack's (setup's --test before it writes the pack, which sets
+# test.command and test.full to it: spinepropose(), lib/spine.sh).
 runnerfiles() {
-  local c a b e mc w cs=() pj=$MAIN/package.json p=''
-  packget test.command c test.full a test.main mc test.fileCommand b test.wholeCommands e 2>/dev/null || return 0
+  local c='' a='' b='' e='' mc='' w cs=() pj=$MAIN/package.json p=''
+  if [ -n "${RUNNERTEST:-}" ]; then c=$RUNNERTEST
+  else packget test.command c test.full a test.main mc test.fileCommand b test.wholeCommands e 2>/dev/null || return 0; fi
   # The schema's default, [], names none: no jq for it.
   [ "${e:-[]}" = '[]' ] || while IFS= read -r w; do [ -z "$w" ] || cs+=("${w#./}"); done < <(jq -r '.[]? | strings' <<<"$e" 2>/dev/null)
   [ ! -f "$pj" ] || p=1
@@ -239,7 +242,7 @@ cardrules() { # <issue json>
   r=$(cat "$RULES" 2>/dev/null) && [ -n "${r//[[:space:]]/}" ] || { echo "the card rules file $RULES is missing or empty; a card never builds without it"; return 1; }
   [ ! -e "$MAIN/.conveyor/card-rules.md" ] || { t=$(cat "$MAIN/.conveyor/card-rules.md") && r+=$'\n\n'$t; } \
     || { echo "the pack's card rules $MAIN/.conveyor/card-rules.md could not be read"; return 1; }
-  packget areas a && c=$(spinetext) || { echo "the project pack $PACK could not be read"; return 1; }
+  a=$(spineareas) && c=$(spinetext) || { echo "the project pack $PACK could not be read"; return 1; }
   mapfile -t ps < <(jq -r '[.title, .body] | map(strings) | join("\n") | scan("[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/?")' <<<"$1")
   while IFS=$'\t' read -r g f; do
     [ -z "${seen_area[$f]+x}" ] || continue; for x in "${ps[@]}"; do
@@ -247,7 +250,7 @@ cardrules() { # <issue json>
       t=$(cat "$MAIN/$f" 2>/dev/null) || { echo "the area rule file $f the pack maps to $g could not be read"; return 1; }
       r+=$'\n\n'$t; seen_area[$f]=1; break
     done
-  done < <([ -z "$a" ] || jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$a"); [ -z "$c" ] || r+=$'\n\n'$c
+  done < <([ -z "$a" ] || printf '%s\n' "$a"); [ -z "$c" ] || r+=$'\n\n'$c
   cardrulesout "$r" # lib/buildprompt.sh
 }
 # shellcheck disable=SC2053 # <named path> <glob>: true when the glob, a pattern, matches the path as written; or, when the path names its folders from below the top (its first folder is none at the top of main's checkout, so hooks/sources.ts never matches .claude/hooks/*), the glob cut after one or more leading folders and still with a / matches it, and those folders (p) and the path name a file in main's checkout: panels/board.js matches .claude/dashboard/panels/board.js, a quoted log's tests/test_b.py never matches conveyor/tests/* with no conveyor/tests/test_b.py, and a bare file name never matches by its tail.

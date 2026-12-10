@@ -625,7 +625,9 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
 
 # `pick --dry` (plan section 13, A7: the shadow-comparison contract): the issue pick would take now, from frozen inputs:
 # an open-issues file as asked() gives it and a state folder (its card records, retried file, control record, landed
-# list, ended list and weekly limit readings; a file it lacks is read as the loop starts it, empty). The guard is applied to the folder's newest
+# list, ended list, weekly limit readings and count of the cards blocked in a row; a file it lacks is read as the loop
+# starts it, empty). While that count holds the picks (blocknow(), lib/blockrun.sh), as pickrun() reads it, no issue,
+# paused or running. The guard is applied to the folder's newest
 # reading as the loop applies it (lastpct): one older than LIMIT_OLD is no reading, else the dry pick would hold an
 # issue the loop then picks; no new reading is asked for. It writes nothing, there or anywhere: no lock, no check mark, no hold of adopt() or edited() saved (the
 # record is read with them) and no card. Prints the issue number, or nothing when pick would take none. The release
@@ -634,7 +636,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
 drypick() { # <open issues file> <state folder>
   # shellcheck disable=SC2034 # DRYPICK is read by recs(), olds() and lastread() in lib/records.sh
   # shellcheck disable=SC2034 # LANDEDTSV and ENDED are read by landedall() and endedrecs() in lib/records.sh: the folder's own lists
-  local issues c bad w DRYPICK=1 LANDEDTSV=$2/landed.tsv ENDED=$2/archive/ended.jsonl TACARDS=$2/testactions/cards.json RELONLY
+  local issues c bad w DRYPICK=1 LANDEDTSV=$2/landed.tsv ENDED=$2/archive/ended.jsonl TACARDS=$2/testactions/cards.json RELONLY BLOCKRUNF=$2/${BLOCKRUNF##*/}
   issues=$(jq -ce 'arrays' "$1") || { echo "conveyor: $1 is not a list of open issues" >&2; return 1; }
   READ=$2/$(basename "$STATE"); READ_OLD=$2/$(basename "$RETRIED"); CONTROL=$2/control.json; LIMIT=$2/$(basename "$LIMIT")
   [ -e "$READ" ] || READ=/dev/null; [ -e "$READ_OLD" ] || READ_OLD=/dev/null
@@ -643,6 +645,7 @@ drypick() { # <open issues file> <state folder>
   w=$(($(wc -l < "$READ"))) || return 1
   bad=$(head -n "$w" "$READ" | reccheck) || return 1
   c=$(ctl) && c=$(adopted "$c" "$issues") && c=$(edited "$c" "$issues") && [ -n "$c" ] || return 1
+  [ -z "$(blocknow "$c")" ] || return 0 # as pickrun() holds every pick, paused or running, while the count is at the rule blockrun
   c=$(pauselift "$c") && [ "$(state "$c" "$(guardread "$c" | jq -r '.pct // empty')")" = running ] || return 0 # as pickrun() lifts a pause for a red release's fix cards
   RELONLY=$(READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) rellimit "$issues") || return 1
   READ=<(head -n "$w" "$READ" | awk -F'\t' 'NR == FNR { b[$1]; next } !(FNR in b)' <(printf '%s\n' "$bad") -) upnext "$issues" '' '' "$c" | jq -r '.[0].number // empty'

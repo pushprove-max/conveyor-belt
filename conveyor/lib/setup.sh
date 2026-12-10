@@ -200,7 +200,9 @@ setup() { # as SETUP_USAGE
     x=$(jq -c '.tests.patterns // empty' "$PACK" 2>/dev/null) || x=''
     [ "$tpa" != yes ] || [ -z "$tp" ] || x=$(jq -c 'map(.p)' <<<"$tp") || return 1
     [ -n "$x" ] || x=$(jq -c '.properties.tests.properties.patterns.default' "$SCHEMA") || return 1
-    spp=$(spinepropose "$x") || return 1
+    # With no pack yet, the runners are those of --test, which the pack setup writes runs.
+    w=''; [ -e "$PACK" ] || w=$test
+    spp=$(spinepropose "$x" "$w") || return 1
     [ -z "$spp" ] || [ -n "$sp" ] || need+=("--spine <yes, no or later: Run a short list of core tests on each card (the Card Spine), and every test at a release?>")
     if [ -n "$spp" ] && [ "$sp" = yes ] && [ ${#spf[@]} = 0 ]; then
       case ${spp%%$'\n'*} in

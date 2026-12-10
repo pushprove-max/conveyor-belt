@@ -551,7 +551,11 @@ ppfixes() { # the fixture above: release 1.1.0 failed, the belt paused
 }
 t_pickplanpausefix() {
   ppfixes
-  local dry; dry=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1) && [ "$dry" = 21 ] || fail "paused, with release 1.1.0 failed, the dry pick printed '$dry', not 21"
+  # Bug caught: the dry pick named #21 while the rule blockrun held every pick (blocknow()), as pickrun() does not.
+  local dry; loop control rules blockrun=1 > /dev/null && jq -cn '[{card: "cB", show: 9}]' > "$ST/blockrun.json" || fail "rules blockrun=1 or the count was refused"
+  dry=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1) && [ -z "$dry" ] || fail "paused, a card blocked at the rule blockrun 1, the dry pick printed '$dry', not nothing"
+  loop control rules blockrun=0 > /dev/null || fail "rules blockrun=0 was refused"
+  dry=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1) && [ "$dry" = 21 ] || fail "paused, with release 1.1.0 failed, the dry pick printed '$dry', not 21"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
   loop control cap 2 > /dev/null && loop control lanes '[["red"],["red"]]' > /dev/null && loop control lanes lend on > /dev/null || fail "cap 2, two lanes of main-red fixes or lend on was refused"
   heldline cB 9 1
