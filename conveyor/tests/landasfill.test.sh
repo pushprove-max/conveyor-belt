@@ -73,3 +73,22 @@ t_prfilllookup() {
   [ "$(lf_pushed)" = 'c1:1:7 c2:1:8 c3:1:8' ] && jq -se '[.[] | select(.step == "pushed" and .card == "c4")] | length == 1 and .[0].pr == 9' "$ST/cards.jsonl" > /dev/null \
     || fail "after the lookup worked, cards 2 and 3 do not name 8 and card 4 does not name 9: $(lf_pushed) $(jq -sc '[.[] | select(.card == "c4" and .step == "pushed")]' "$ST/cards.jsonl")"
 }
+# Bug it catches: when the fetch of origin's main before a push failed, the push went on with origin's main as last
+# fetched (behind 8): no pushed line was owed, so GitHub was not asked, and the push of card 4 opened pull request 9 and
+# wrote the pushed lines of cards 2 and 3, which 8 merged, naming 9.
+t_prfillfetch() {
+  local out
+  lf_state
+  la_land 4
+  # shellcheck disable=SC2016 # run in the loop's shell: the first fetch (pushfirst()'s) fails, later ones work
+  ! la_eng eval 'eval "$(declare -f prfetch | sed "1s/prfetch/realfetch/")"; f=0
+    prfetch() { [ $((f++)) != 0 ] || { echo "the fetch of origin/main failed: HTTP 502"; return 1; }; realfetch; }; push c4 4' > /dev/null 2>&1 \
+    || fail "card 4's push worked while origin's main could not be fetched"
+  [ ! -e "$STUB/pr.9" ] && [ "$(lf_pushed)" = 'c1:1:7 c2:0:- c3:0:-' ] \
+    || fail "card 4's push opened pull request 9 or wrote pushed lines while the fetch failed: $(lf_pushed); pull request 9: $([ -e "$STUB/pr.9" ] && echo opened || echo none)"
+  # shellcheck disable=SC2016 # PUSHLAST is the engine's, read in its shell
+  out=$(la_eng eval 'jq -r .why "$PUSHLAST"' 2>&1); grep -q 'HTTP 502' <<<"$out" || fail "the last push does not say the fetch failed: $out"
+  la_eng push c4 4 > /dev/null 2>&1 || fail "card 4's push failed once the fetch worked: $(tail -n 1 "$ST/cards.jsonl")"
+  [ "$(lf_pushed)" = 'c1:1:7 c2:1:8 c3:1:8' ] && jq -se '[.[] | select(.step == "pushed" and .card == "c4")] | length == 1 and .[0].pr == 9' "$ST/cards.jsonl" > /dev/null \
+    || fail "after the fetch worked, cards 2 and 3 do not name 8 and card 4 does not name 9: $(lf_pushed)"
+}

@@ -367,14 +367,15 @@ pushfill() { # <Land as>
   done
   echo "$k"
 }
-# Before a push (pushone()): the remote's default branch fetched (prfetch(); as last fetched when that fails: a pull
-# request merged on GitHub puts landings there with no fetch here), then pushfill(). Succeeds, with pushone()'s pwhy
-# set, when that branch holds the commit to push (<commit>, else main's) already: nothing is left to push. Fails with
-# 2, pwhy set and nothing pushed, when pushfill() fails: a push then would write the pushed lines of the cards a pull
-# request merged on GitHub naming the push's own pull request (pushcards() lists them), and later fills skip them.
+# Before a push (pushone()): the remote's default branch fetched (prfetch(): a pull request merged on GitHub puts
+# landings there with no fetch here), then pushfill(). Succeeds, with pushone()'s pwhy set, when that branch holds the
+# commit to push (<commit>, else main's) already: nothing is left to push. Fails with 2, pwhy set and nothing pushed,
+# when pushfill() fails, or with Land as pr when the fetch fails (with main, the push goes on with that branch as last
+# fetched: its pushed lines name no pull request): a push then would write the pushed lines of the cards a pull request
+# merged on GitHub naming the push's own pull request (pushcards() lists them), and later fills skip them.
 pushfirst() { # <Land as> [<commit>]
   local a e
-  prfetch > /dev/null 2>&1 || :
+  e=$(prfetch 2>&1) || [ "$1" != pr ] || { pwhy="$REMOTE/$BRANCH could not be fetched, so the cards a merged pull request holds are not known: $e"; echo "conveyor: $pwhy; nothing pushed" >&2; return 2; }
   e=$(pushfill "$1" 2>&1 > /dev/null) || { pwhy="the pushed lines of the cards $REMOTE/$BRANCH holds could not be written: ${e:-pushfill failed}"; echo "conveyor: $pwhy; nothing pushed" >&2; return 2; }
   a=$(git rev-parse -q --verify "${2:-refs/heads/$BRANCH}^{commit}" 2>/dev/null) && git merge-base --is-ancestor "$a" "refs/remotes/$REMOTE/$BRANCH" 2>/dev/null || return 1
   pwhy="$REMOTE/$BRANCH holds ${a:0:12} already"; echo "conveyor: $pwhy; nothing pushed" >&2

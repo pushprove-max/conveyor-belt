@@ -2154,6 +2154,8 @@ order, and each next card builds on the last.
   default branch. The first push opens the pull request, and so does the first push after you merge it. Each later
   push updates it. Conveyor never pushes the default branch, except that a release pushes its commits and tag. The
   issues close when you merge the pull request, except the issue of a card that landed with Done-when items not met.
+  Before each push, Conveyor fetches the default branch of the remote. If that fetch fails, nothing is pushed, and
+  the push says why. Otherwise a new pull request could list cards that a pull request you merged already holds.
 
 At each push, Conveyor writes the pull request's body again. It lists every card in it, in the order they landed: the
 `Closes #N` line (`Refs #N` for a card that landed with Done-when items not met), the title, the card id, its
