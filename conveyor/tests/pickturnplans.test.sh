@@ -28,6 +28,25 @@ t_pickturnleft() {
     || fail "a pick and then a retried pick on one turn did not share the one plan made for \"\" (planned again): $out"
 }
 
+# Bug it catches: with the lanes on, the retried pick's commit on the plan made for "" read the lanes' kinds of that
+# plan (lanequeue()), which planget() refused for the other mode, so `run <n>` at its last card planned again with no
+# failed check and no wake. t_pickturnleft's queue with cap 3 and lanes issue, issue, test: the pick
+# takes #7, the retried pick #9 with no word of a plan made again, and the turn holds the one plan made for "".
+t_pickturnlanes() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"
+  jq -cn '{card: "c20261031T000000-main-9", issue: 9, time: "2026-10-31T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: ""}
+    | (. + {step: "picked", reason: ""}), (. + {step: "blocked", reason: "the build failed"})' > "$ST/retried.jsonl" || fail "#9's retried lines were not written"
+  fx_in 'locked control cap 3 > /dev/null && locked control lanes '"'"'[["issue"],["issue"],["test"]]'"'"' > /dev/null || echo "control refused"
+    PICKTURN=$(mktemp -d); i=$(cat "$STUB/issues.json"); export LANESHELD="[]"
+    echo "first: $(pick "" "" "$i" | cut -d " " -f 2)"; echo "retried: $(pick retried "" "$i" | cut -d " " -f 2-)"
+    for p in "$PICKTURN"/plan.*; do echo "plan mode: [$(cat "$p/mode" 2>&1)]"; done; rm -rf "$PICKTURN"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  ! grep -q 'control refused' <<<"$out" || fail "control cap 3 or control lanes was refused: $out"
+  grep -qx 'first: 7' <<<"$out" && grep -qx 'retried: 9 true' <<<"$out" || fail "with lanes, the pick did not take #7, then the retried pick #9: $out"
+  ! grep -q 'plans again' <<<"$out" && [ "$(grep -c '^plan mode: ' <<<"$out")" = 1 ] && grep -qx 'plan mode: \[\]' <<<"$out" \
+    || fail "with lanes, a pick and then a retried pick on one turn did not share the one plan made for \"\" (planned again): $out"
+}
+
 # Bug it catches: the commit compared a review follow-up's split parts' cards by their lines in the card records alone,
 # and `retry` of a part whose lines the archive moved to the ended list moves them to the retried file: none in the
 # card records before and after, so the part was ready again and the follow-up started beside it. Here part cP of #7

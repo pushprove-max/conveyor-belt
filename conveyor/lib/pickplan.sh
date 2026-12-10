@@ -95,9 +95,10 @@ ghmissed() { [ "${GHPLANMODE:-}" = replay ] && [ -e "$GHPLAN/missed" ]; }
 planput() { [ "${PICKPASS:-}" != plan ] || [ -z "${GHPLAN:-}" ] || printf '%s\n' "$2" > "$GHPLAN/reads/pick.$1"; } # <name> <text>
 # The commit's read of the plan's reading <name>. One the plan did not keep (the commit went another way than the plan)
 # fails as a gh call the plan did not make (ghmissed()): the pick plans again. So does any reading but the queue (up)
-# of a turn's plan made for "" (mode) that a `pick retried` commits on (PLANMODE): those it reads hang on the mode.
+# and its issues' kinds (upkinds, which planupretried() cuts to the retried issues) of a turn's plan made for ""
+# (mode) that a `pick retried` commits on (PLANMODE): those it reads hang on the mode.
 planget() { # <name>
-  [ "$1" = up ] || [ ! -e "$GHPLAN/mode" ] || [ "$(cat "$GHPLAN/mode" 2>/dev/null)" = "${PLANMODE-}" ] || { : > "$GHPLAN/missed"; echo "conveyor: the pick's plan was made for another mode, so its commit does not read its reading $1; the pick plans again" >&2; return 1; }
+  [ "$1" = up ] || [ "$1" = upkinds ] || [ ! -e "$GHPLAN/mode" ] || [ "$(cat "$GHPLAN/mode" 2>/dev/null)" = "${PLANMODE-}" ] || { : > "$GHPLAN/missed"; echo "conveyor: the pick's plan was made for another mode, so its commit does not read its reading $1; the pick plans again" >&2; return 1; }
   [ ! -e "$GHPLAN/reads/pick.$1" ] || { cat "$GHPLAN/reads/pick.$1"; return; }
   : > "$GHPLAN/missed"; echo "conveyor: the pick's plan did not keep its reading $1, so its commit under the card records' lock does not read it; the pick plans again" >&2; return 1
 }
@@ -110,6 +111,18 @@ pickq() { # <upnext()'s arguments>
   if [ "${PICKPASS:-}" != commit ]; then upnext "$@"; return; fi
   u=$(planget up) || return 1
   jq -c --arg t "$(cat "$(plantookf)" 2>/dev/null)" --arg m "${2:-}" '($t | split("\n")) as $t | map(select(.number | tostring | IN($t[]) | not) | select($m != "retried" or .again))' <<<"$u"
+}
+# The lanes' reading (lanequeue(), lib/cardlanes.sh) of a `pick retried` commit with no LANEMODE: the plan's
+# "<issue> <kind>" lines (upkinds) of its retried issues alone (the queue's again, as pickq() takes them), which are
+# also all the kinds that mode queues: no main-red fix card, no card with no GitHub issue. So a turn's plan made for ""
+# serves it too (pick()). Bug: the commit read the plan's kinds, refused for the other mode, and `run <n>` with the
+# lanes on planned again at its last card. The queue goes to jq on stdin, never as an argument: it keeps the issues'
+# bodies, and one argument over the system's limit stopped the pick (bug).
+planupretried() {
+  local u l a
+  u=$(planget up) && l=$(planget upkinds) || return 1
+  a=$(jq -c 'map(select(.again) | .number | tostring)' <<<"$u") || return 1
+  jq -Rr --argjson a "$a" 'select(split(" ")[0] | IN($a[]))' <<<"$l"
 }
 tcq() { if [ "${PICKPASS:-}" = commit ]; then tcplanned "$@"; else testpick "$@"; fi; } # <testpick()'s arguments>
 # A run limited by --only (ONLY) that picks nothing hears `wait` (pickrun()) when an issue of its list is held, waits or
@@ -324,9 +337,12 @@ tcback() { # <keep: tcfirst()'s, a json list or null> [the plan's record: testpi
 # In pickrun() (lib/pick.sh), for PICKEMPTY: true when no issue is ready (<the queue's lines>, its u) and, but in a pick
 # of retried, no card with no GitHub issue is either, whatever lane would take it (testpick() looking only, TCPROBE,
 # or in the commit the plan's reading of them, tcq()):
-# Tests page cards that no free lane takes are no empty queue. False when that look fails.
+# Tests page cards that no free lane takes are no empty queue. False when that look fails, and in the commit when a
+# rule changed since the plan (planctl(), read under the lock): the commit's check refused each candidate for it, so
+# none of them is known not ready. Bug: a turn with a card still ready after `control rules` ended empty, not none.
 pickempty() { # <the queue's lines> <the open issues json> [retried or ""]
-  local k
+  local k c
   [ -z "${1//[[:space:]]/}" ] || return 1
+  [ "${PICKPASS:-}" != commit ] || { c=$(ctl 2>/dev/null) || c=null; [ -z "$(RELONLY='' planctl "$c" 0)" ] || return 1; }
   [ -n "${3:-}" ] || [ ! -s "${TACARDS:-}" ] || { k=$(TCPROBE=1 tcq "$2") && [ -z "$k" ]; }
 }

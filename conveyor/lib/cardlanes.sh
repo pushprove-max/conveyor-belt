@@ -119,7 +119,8 @@ lanesame() { # <seen> <control record>
 # nocards those of the candidates that are not the cards with no GitHub issue (ovlqa(), lib/pick.sh).
 lanequeue() { # <control record> <held> <open issues json> <retried or "">
   local k u up m=$4 o=${ONLY:-} kf x r kn=''
-  if [ "${PICKPASS:-}" = commit ]; then k=$(planget kinds) && up=$(planget upkinds) || return 1; else
+  if [ "${PICKPASS:-}" = commit ] && [ -n "$m" ] && [ -z "${LANEMODE+x}" ]; then up=$(planupretried) || return 1; k=$up$'\n' # (lib/pickplan.sh)
+  elif [ "${PICKPASS:-}" = commit ]; then k=$(planget kinds) && up=$(planget upkinds) || return 1; else
   kf='INDEX(.number) as $i | $u[] | "\(.) \($i[tostring] | cardkind($fu))"'
   u=$(upnext "$3" "$4" | jq -c 'map(.number)') || return 1
   up=$(jq -r --arg fu "$FOLLOWUP" --argjson u "$u" "$CARDKIND$kf" <<<"$3") || return 1

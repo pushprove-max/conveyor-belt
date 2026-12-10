@@ -77,6 +77,22 @@ t_pickturnprobe() {
     || fail "with cA held during the plan and nothing else ready, the turn did not end empty: started $(cat "$T/$CASE/started" 2>&1): $out"
 }
 
+# Bug it catches: the commit's check refuses every candidate once a rule changed since the plan (planctl()), and the
+# empty-queue look counted each one so refused as not ready, so a turn whose card was still ready ended `empty`, not
+# `none`. t_pickturnprobe's cards, with `control rules P2=off` (no label of cA's) during the plan's GitHub read: the
+# turn does not end empty.
+t_pickturnrules() {
+  setup '[]'
+  printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' 'cA 2026-11-01T00:00:01Z' | ppcards
+  ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
+  ppturn 'locked control rules P2=off > /dev/null; echo "rules: $?"' \
+    'eval "$(declare -f turnpick | sed "1s/^turnpick /ptturnpick /")"; turnpick() { ptturnpick; local r=$?; echo "why: ${TURNWHY:-}"; return "$r"; }'
+  local out; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  grep -q '^rules: 0$' <<<"$out" || fail "control rules P2=off during the plan failed: $out"
+  grep -q '^why: ' <<<"$out" && ! grep -qx 'why: empty' <<<"$out" \
+    || fail "with cA still ready after control rules P2=off during the plan, the turn ended empty (or gave no why): $out"
+}
+
 # Bug it catches (#3119): the commit compared a review follow-up's split parts by their entries alone, and `retry` of
 # a part blocked twice moves its card's lines out and leaves its entry as it was, so the part was ready again and the
 # follow-up started beside it. Here part cP of #7 (card $a, blocked, given back once before) and follow-up cU of #7 are
