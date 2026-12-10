@@ -38,7 +38,8 @@ ONE = r'''def squeeze: tostring | gsub("\\s+"; " "); def onecap: 240; def one: s
 # The key of the row PROBLEMS makes of a health stuck entry (not one the stopped engine holds): its own stopped
 # process (its pid), what the engine did of it (did: "ended and retried"), else the card alone. restuck()
 # (common_wake.py) keeps a row only while health now gives its card that key: a card restarted since has a new
-# problem, not the row's old one.
+# problem, not the row's old one; and a row whose text names its process alive ($alive in PROBLEMS) only while health
+# gives that pid alive (common_wake._stuckalive(), which reads the end of that text).
 STUCKKEY = r'''def stuckkey: if ((.stopped | objects | .pid) // null | type) == "number" then "stopped:\(.card):\(.stopped.pid)"
   elif .did then "stuck:\(.card):\(.did)" else "stuck:\(.card)" end;'''
 
@@ -86,7 +87,9 @@ PROBLEMS_BODY = r'''
         "\(who): its process is stopped (state T) since \(.stopped.since // .since): \(.stopped | cont) resumes it" + (if .process == "busy" and (.cpuAt | type) == "string" then "; a program under it last used CPU at \(.cpuAt)" else "" end)] # busy: health gives it only to a card listed for a stopped process (not late)
       elif .did then [stuckkey, "stuck", ref, "\(who) is stuck: no progress since \(.since) at \(.step); the engine \(.did) it\($alive)"]
       else [stuckkey, "stuck", ref, "\(who) is stuck: " + (
+      # A case list kept from the snapshot with health not read (casesAsOf, common_wake RECHECK) says when it was read.
       if (.cases | type) == "array" then "its test step has had \(.cases | map(tostring) | join(", ") | one) running since \(.since)"
+        + ((.casesAsOf | strings | " (as of \(.[11:16])Z)") // "")
       # A wait on a card that is gone (health's late is not on it): the card it waits on, and how long it has waited in all.
       elif (.waitsOn | type) == "object" and .late != true then "it waits on \(.waitsOn | ref), which is gone, since \(.since)"
         + (if (.waitedOn | type) == "array" and (.waitedMin | type) == "number"

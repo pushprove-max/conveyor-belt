@@ -74,8 +74,18 @@ class Poll(unittest.TestCase):
     def test_the_pings_own_cold_turn_stops_the_pings(self):
         # The ping's line, a whole line after another wake's line, is no owner's: its own turn that wrote the cache and
         # read none stops the pings (10 at the last ping's time), and no ping is put. Catches a ping read as the owner.
+        # The waiter relayed both wakes together, so both lines are in last-wake.txt.
+        self.write(common.FD + "/last-wake.txt", "alpha: #4 is blocked\n" + PING)
         self.assertEqual(self.poll("alpha: #4 is blocked\n" + PING, None), f"{watch_idle.MAX_PINGS} {AT}\n")
         self.assertEqual(os.listdir(common.PENDING), [])
+
+    def test_owner_pasting_the_relayed_lines_in_another_order_is_the_owner(self):
+        # Bug caught (review E2): the waiter relayed a blocked wake and the ping together; the owner pasted the ping's
+        # line then the blocked line. Each line was in last-wake.txt, so the message was read as the relayed ping and
+        # the owner's cold reply stopped the pings ("10 <AT>"), where the count goes back to 0 and ping 1 goes out.
+        self.write(common.FD + "/last-wake.txt", "alpha: #4 is blocked\n" + PING)
+        self.assertEqual(self.poll("alpha: #4 is blocked\n" + PING, PING + "alpha: #4 is blocked\n"), f"1 {NOW}\n")
+        self.assertEqual(len(os.listdir(common.PENDING)), 1, "the ping put")
 
 
 if __name__ == "__main__":

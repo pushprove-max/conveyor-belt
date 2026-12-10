@@ -155,6 +155,24 @@ class Restuck(unittest.TestCase):
         self.assertEqual(self.events, [("ask", "alpha"), ("ask", "beta"), ("wake", watch_conveyor.wake(rows[1:]))],
                          "the no-output row of c1, restarted for a stall since, woke")
 
+    def test_restuck_drops_a_row_whose_alive_process_ended(self):
+        # Bug caught (self-heals list): c1's build process ended after the poll's row named it alive, before the health
+        # read; health lists c1 at the same step with no alive, but the row kept by its key alone woke with "process 41
+        # is alive" and the advice to shut it. A row whose process health still gives alive is kept and wakes.
+        alive = "; its own process 41 is alive: `conveyor.sh shut c1` ends it, then `conveyor.sh retry 1` takes the card"
+        rows = [stuckrow("alpha", "c1") + alive, stuckrow("beta", "c2")]
+        snaps = {"alpha": snap("c1", "build", alive={"pid": 41, "shut": True}), "beta": snap("c2", "build")}
+        self.health = {"alpha": [{"card": "c1", "step": "build", "alive": {"pid": 41, "shut": True}}],
+                       "beta": [{"card": "c2", "step": "build"}]}
+        self.assertEqual(self.poll(rows, snaps), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake(rows[:1])), ("ask", "beta"),
+                                       ("wake", watch_conveyor.wake(rows[1:]))], "a row whose process is alive still")
+        os.remove(self.seen)
+        self.events, self.health["alpha"] = [], [{"card": "c1", "step": "build"}]
+        self.assertEqual(self.poll(rows, snaps), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("ask", "beta"), ("wake", watch_conveyor.wake(rows[1:]))],
+                         "the row of c1 naming its ended process alive woke")
+
     def test_restuck_adds_the_note_its_health_read_said(self):
         # Bug caught (self-heals list, D1): no test held that a set-aside note restuck's own health read says is a
         # row of this wake; without it the note woke one poll later, read from the error file.

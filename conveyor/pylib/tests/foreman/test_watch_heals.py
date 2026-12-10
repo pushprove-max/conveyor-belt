@@ -1,20 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The Foreman's Conveyor watcher (pylib/foreman/watch_record.py, watch_jq.py PROBLEMS, common_wake.py recheck()),
-called directly at each point where a wake was made again or named a card falsely: a still-blocked reminder written
-twice to conveyor-reported.txt, a cancelled wait that still woke for a landing already held, a GitHub alert sent
-again in one outage, and a stuck line kept from an old snapshot. Run by conveyor/unit/unit.sh when one of those
+"""The Foreman's Conveyor watcher (pylib/foreman/watch_record.py, watch_jq.py PROBLEMS, common_wake.py recheck() and
+restuck()), called directly at each point where a wake was made again, named a card falsely or was dropped: a
+still-blocked reminder written twice to conveyor-reported.txt, a cancelled wait that still woke for a landing already
+held, a GitHub alert sent again in one outage, a stuck line kept from an old snapshot, and a stopped card's wake
+dropped at the health recheck. Run by conveyor/unit/unit.sh when one of those
 files changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone: python3
 conveyor/pylib/tests/foreman/test_watch_heals.py."""
 # unit: conveyor/pylib/foreman/watch_record.py
 # unit: conveyor/pylib/foreman/watch_jq.py
 # unit: conveyor/pylib/foreman/common_wake.py
-import calendar
 import importlib
 import json
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
@@ -24,26 +22,17 @@ if CODE not in sys.path:
     sys.path.insert(0, CODE)
 common = importlib.import_module("pylib.foreman.common")
 common_wake = importlib.import_module("pylib.foreman.common_wake")
-watch_jq = importlib.import_module("pylib.foreman.watch_jq")
 R = importlib.import_module("pylib.foreman.watch_record")
-KINDS = f"{CODE}/../.claude/scripts/dashboard_needs.json"
-T = "2026-12-03T08:00:00Z"
-NOW = calendar.timegm((2026, 12, 3, 10, 0, 0))
+fx = importlib.import_module("pylib.tests.foreman.watcherfx")
+KINDS, T, NOW = fx.KINDS, fx.T, fx.NOW
 
 
-class Watcher(unittest.TestCase):
-    """The watcher's globals for the record acme, in a folder of the test's own; each given back at its end."""
+class Watcher(fx.Watcher):
+    """The shared watcher fixture (watcherfx.py), with acme the one record the watcher reads (R.RECS)."""
 
     def setUp(self):
-        self.t = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.t, True)
-        for m, k in ((common, "FD"), (R, "SEEN"), (R, "KINDS"), (R, "PROBLEMS"), (R, "RECS"), (R, "GAP")):
-            self.addCleanup(setattr, m, k, getattr(m, k))
-        common.FD, R.SEEN, R.RECS, R.GAP = self.t, self.t + "/conveyor-reported.txt", [("acme", self.t)], R.POLL
-        R.KINDS, R.PROBLEMS = KINDS, watch_jq.problems()
-
-    def record(self, now=NOW):
-        return R.Record("acme", self.t, now, "[]")
+        super().setUp()
+        R.RECS = [("acme", self.t)]
 
 
 class StillBlockedOnHealth(Watcher):
@@ -119,6 +108,26 @@ class StuckRecheck(Watcher):
     # output came after the snapshot was still named stuck from it; one whose process is gone writes nothing, and stays.
     def test_health_unread_keeps_no_live_process(self):
         self.assertEqual(self.stuck([SILENT, GONE], (124, "")), [GONE])
+
+    # Bug it catches (review E1): health lists c1's own stopped process 5 with alive 5 too; the stopped row's text names
+    # no process alive, so restuck() matched it with health's alive pid, its key never matched, and in a Foreman of two
+    # projects the wake with the command that resumes the process was dropped.
+    def test_restuck_keeps_a_stopped_row_whose_entry_gives_alive_too(self):
+        entry = {"card": "c1", "issue": 7, "step": "build", "since": T, "late": True,
+                 "stopped": {"pid": 5, "since": T}, "alive": {"pid": 5, "shut": True}}
+        health = {"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [entry], "time": T, "pushFailingSince": None}
+        rec = json.dumps({"recordsNewer": False, "snapshotAt": T, "health": health})
+        rc, rows = R.problems(rec, "--argjson", "push", "-1", "--argjson", "now", str(NOW), "--argjson", "poll", "60",
+                              "--argjson", "await", "[]", "--argjson", "hist", "[null]", "--slurpfile", "kinds", KINDS)
+        self.assertEqual(rc, 0, rows)
+        row = "alpha\t" + rows[0]
+        self.assertTrue(row.startswith("alpha\tstopped:c1:5\tstopped\t"), row)
+        woke = []
+        with mock.patch.object(common_wake, "ask", return_value=(0, json.dumps(health))):
+            out = common_wake.restuck("beta", [row], [("alpha", self.t), ("beta", self.t)], self.t + "/seen",
+                                      {"alpha": rec}, lambda now: woke.append(now) or 0)
+        self.assertEqual(out, ([row], 0))
+        self.assertEqual(woke, [[row]], "the stopped row of c1, still listed by health, did not wake")
 
 
 class KeptKeys(Watcher):

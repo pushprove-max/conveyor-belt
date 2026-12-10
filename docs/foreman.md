@@ -160,7 +160,8 @@ While the Foreman is idle, the waiter sends it a short keepalive turn every 50 m
 at most 10 keepalive turns in one idle spell: the count starts again when you use the Foreman. Before
 the next one, it reads the usage of the last keepalive turn. When the turn wrote the cache again and read none of it,
 the cache did not stay warm, so the waiter sends no more keepalive turns until the Foreman is active again. When you
-used the Foreman after the last keepalive turn, the waiter does not read that usage, and the keepalive turns go on. Each
+used the Foreman after the last keepalive turn, the waiter does not read that usage, and the keepalive turns go on. A
+message from you counts as use, also when it holds a copy of the keepalive text. Each
 stop adds a line with the turn's usage to `keepalive.log` in the Foreman's folder. When the usage cannot be read, the
 keepalive turns go on, up to that limit.
 
@@ -366,7 +367,10 @@ seconds again:
 - A stuck card: the wake names the card and the reason. The watcher reads `conveyor.sh health` again, and the wake
   gives the reason that health gives now. When health does not read, a card that is stuck only for no output, and
   whose process still runs, is not reported as stuck, because the snapshot can be older than its output. A card
-  whose process is gone is still reported.
+  whose process is gone is still reported. A card with a test case past its time is still reported too, and the case
+  list has "(as of <time>)" after it: the time of the snapshot, as the case can have ended since. When a line says that the
+  card's own process is alive and health now gives no live process for it, the wake leaves out that line. The next wake
+  gives the card with what health says then.
 - A card that has waited on other cards for longer than the pack setting `tunables.waitLimitMin` in all, while the
   card it waits on now is still alive: health lists it in `longWait`, not in `stuck`. The wake and `foreman status`
   give it under needs you as a wait, not as a stuck card: "<card> has waited N minutes on <cards>". The cards include

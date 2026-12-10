@@ -243,6 +243,8 @@ RECHECK = r'''([$h | fromjson? | objects] | first) as $h | (.recordsNewer == tru
         elif $s then .health.stuck |= map(objects | {card, step} as $k | first($s[] | select({card, step} == $k)) // empty)
         else .health.stuck |= map(objects | select(.late == true and .process != "gone" and ((.process | type) == "string" or (.alive | type) == "object")
             and ([.stopped, .waitsOn, .cases, .did] | all(. == null)) | not))
+          | ([.snapshotAt | strings] | first) as $at
+          | if $at then .health.stuck |= map(if (.cases | type) == "array" then .casesAsOf = $at else . end) else . end
           | if $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end end
       | ([$h.longWait | arrays | map(objects)] | first) as $w
       | if (.health.longWait | type) != "array" or $w == null then . else .health.longWait |= map(objects | .card as $k | first($w[] | select(.card == $k)) // empty) end'''
@@ -261,7 +263,9 @@ def recheck(repo, main, rec, err):
     holds and, of the stuck ones, only those no new live output can
     clear: each but one late for silence alone (no stop, wait, overdue test case or stall retry named) whose own
     process is alive (a session's process not gone, or another step's alive): a live process is never named stuck
-    from an old snapshot, and a card whose process is gone, in any step, still is. And of a snapshot older than the
+    from an old snapshot, and a card whose process is gone, in any step, still is. An overdue test case kept so gets
+    casesAsOf, the snapshot's snapshotAt, as the step's .live file can have changed its cases since without a card
+    record: its line says when it was read (watch_jq PROBLEMS). And of a snapshot older than the
     records, only those with no line since (recordsNow's lines); rec itself when health is not needed or the snapshot
     does not read so. Health's stderr goes to err, as _limited takes it: a file its notes are added to, or a function given each line as it comes: its read marks a moved card's note said (qsay(),
     lib/views.sh; over ssh too), and only a file the next poll reads (heard()) keeps one a stop mid-read cuts."""
@@ -322,7 +326,8 @@ def restuck(last, rows, recs, seen, snaps, put):
     the one its rows came from, not the kept file, which `foreman status` can rewrite with the card at a newer step),
     made now, no longer lists stuck at the same step with the row's key (watch_jq.STUCKKEY): the reads of the records
     after it can take minutes, in which the card can land or move on, or be restarted for a stall (a new key, "ended and
-    retried", whose row the next poll makes; the old row's text is the no-output reason). The record last is checked
+    retried", whose row the next poll makes; the old row's text is the no-output reason), or its own process can end (a
+    row that names it alive is kept only while health gives the same pid alive: _stuckalive()). The record last is checked
     so too once an earlier one was: those health reads take as long. Each such row health still lists wakes at once, put(<its rows>), as reidle() does: the next record's health
     read, or reidle()'s snapshot reads, come after its wake, not between its check and its wake; (rows, put's exit)
     when put does not give 0. A record with no snapshot of this poll that reads keeps its rows. recheck()'s stderr goes
@@ -338,19 +343,34 @@ def restuck(last, rows, recs, seen, snaps, put):
             continue
         waited = True
         err = f"{common.FD}/conveyor-watch-{repo}.err"
-        rc, keep = jq(watch_jq.STUCKKEY + " .health.stuck | arrays | .[] | objects | select(.card | strings) | stuckkey",
-                      recheck(repo, main, snap, err), "-r")
+        rc, keep = jq(watch_jq.STUCKKEY + " .health.stuck | arrays | .[] | objects | select(.card | strings)"
+                      r' | "\(stuckkey)\t\((.alive.pid? | numbers) // "")"', recheck(repo, main, snap, err), "-r")
         k = {"\t".join(r.split("\t")[:2]) for r in rows}
         rows = rows + [f"{repo}\t{x}" for x in setasiderows(heard(_read(err))) if f"{repo}\t{x.split(chr(9))[0]}" not in k]
         if rc != 0:
             continue
         kept = set(keep.split("\n"))
-        rows = [r for r in rows if not _unrep(r, repo, s) or fld(r.split("\t"), 1) in kept]
+        keys = {x.split("\t")[0] for x in kept}
+        rows = [r for r in rows if not _unrep(r, repo, s) or _stuckalive(r, keys, kept)]
         now = [r for r in rows if _unrep(r, repo, s)]
         r = put(now) if now else 0
         if r:
             return rows, r
     return rows, 0
+
+
+# The end of a stuck row's text that names the card's own process alive (watch_jq PROBLEMS's $alive), its pid the group.
+ALIVE_RE = re.compile(r"; its own process ([0-9]+) is alive[,:][^;]*\Z")
+
+
+def _stuckalive(r, keys, kept):
+    """Whether restuck() keeps a stuck or stopped row: health now gives its key (keys), and, when its text names a
+    process alive, gives that key with that pid alive (kept: "<key> TAB <alive pid, or empty>" of each entry). Bug: a
+    process that ended before the read was still named alive, with the advice to shut it. A row whose text names no
+    process alive (a stopped row, whose entry can give alive too) is kept by its key alone."""
+    f = r.split("\t")
+    m = ALIVE_RE.search(fld(f, 4))
+    return fld(f, 1) in keys and (m is None or f"{fld(f, 1)}\t{m.group(1)}" in kept)
 
 
 def _unrep(r, repo, seen):

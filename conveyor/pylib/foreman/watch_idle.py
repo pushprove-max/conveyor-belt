@@ -28,7 +28,8 @@ from . import common
 
 IDLE_S, REAL_S, MAX_PINGS, TAIL, POLL_S = 3000, 300, 10, 500, 60
 # The ping's text, and PING_RE, which finds it as a whole line of a user line's text (each number any digits; a wake
-# can hold other wakes' lines too): a line that quotes it, or part of it, in other words of its own is the owner's.
+# can hold other wakes' lines too, relayed_ping()): a line that quotes it, or part of it, in other words of its own, or
+# that pastes it whole under words of its own or with the relayed wakes' lines in another order, is the owner's.
 PING = "Keepalive: idle {idle} min, refreshing the 1-hour cache (ping {count} of {max}). Nothing to do: reply Idle.\n"
 PING_RE = re.compile("^" + re.sub(r"\\\{\w+\\\}", r"[0-9]+", re.escape(PING.rstrip("\n"))) + "$", re.MULTILINE)
 
@@ -98,7 +99,7 @@ def turn_usage(path, at):
 
 def owner_since(path, at):
     """True when a user line at or after epoch at in the last TAIL lines of the transcript starts a turn the ping did
-    not (the owner's): not meta, not a tool result, and not the ping (no line of its text is a whole ping, PING_RE). A line
+    not (the owner's): not meta, not a tool result, and not the ping as the waiter relayed it (relayed_ping()). A line
     jq stops on (a message that is no object) before such a line makes it False, as the bash watcher's jq ended there.
     Bug: an owner turn soon after a ping, with a reply that wrote the cache and read none (a model switch), was read as
     the ping's reply and stopped the pings."""
@@ -112,9 +113,22 @@ def owner_since(path, at):
         if isinstance(c, list):
             c = None if any(isinstance(x, dict) and x.get("type") == "tool_result" for x in c) \
                 else "\n".join(x["text"] for x in c if isinstance(x, dict) and isinstance(x.get("text"), str))
-        if isinstance(c, str) and not PING_RE.search(c):
+        if isinstance(c, str) and not relayed_ping(c):
             return True
     return False
+
+
+def relayed_ping(c):
+    """Whether a user line's text c is a ping the waiter relayed: a line of it is a whole ping (PING_RE), and its lines
+    are all pings, or are the lines of the wakes relayed last (last-wake.txt, the text the waiter wrote to the hook's
+    stderr) in the same order, blank lines left out. Bugs: an owner line that pasted the whole ping on its own line
+    under words of its own was read as the ping; so was one that pasted the lines of the relayed wakes in another
+    order, as any line of them was taken in any order."""
+    lines = [x for x in c.split("\n") if x.strip()]
+    if not any(PING_RE.fullmatch(x) for x in lines):
+        return False
+    wake = [x for x in common._read(common.FD + "/last-wake.txt").split("\n") if x.strip()]
+    return lines == wake or all(PING_RE.fullmatch(x) for x in lines)
 
 
 def last_turn(path):
