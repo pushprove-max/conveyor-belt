@@ -125,10 +125,8 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
       # An entry "Branch: <branch>" (an older engine's Approve made it) whose kept patch stays: `retry` gives it the
       # body of the tip that patch was made from (branchback()), so Approve refuses a tip that cannot be read, as with
       # no entry; else the yes would stay on the entry through a `retry --fresh` of another tip. A decline is saved.
-      br=$(jq -rs 'map(select(.step == "picked")) | first | .branch | strings' <<<"$l")
-      k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$l")
-      if [ -n "$br" ] && [ -n "$k" ] && [ -s "$ST/$k/$1.patch" ] \
-        && jq -e --arg c "$1" --arg b "Branch: $br" 'any(.cards[]?; .card == $c and .label == $b)' "$TACARDS" >/dev/null 2>&1; then
+      br=$(pickedbranch "$l"); k=$(keptof "$l")
+      if [ -n "$br" ] && keptpatch "$1" "$k" && branchentry "$1" "$br"; then
         tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
         branchkepttip "$1" "$l" "$tip" >/dev/null || return 1
       fi
@@ -151,25 +149,26 @@ cardyeson() { # <card id> <line>, under the records' lock (cardyes())
 # entry takes the branch's tip now, so if the card is given back after all, `retry` makes its patch from the same tip
 # as its body. A decision on such a card (carddecide()) is not refused either: the entry takes the branch's tip now and
 # the kept patch stays, so a plain `retry` still refuses the card (branchback()), and `retry --fresh` lands that tip with
-# the decision kept. Bug: decide refused a blocked card picked by an older engine, which `retry --fresh` still takes.
+# the decision kept; with the branch gone, it says to put the branch back first, as branchback() refuses --fresh till then. Bug: decide refused a blocked card picked by an older engine, which `retry --fresh` still takes.
 # Sets its caller's k, moved (the patch moved, or '') and BACKID (branchjoin()). Exit 2 and a line for a
 # card with no branch; 1 when the entry could not be made, the patch moved back.
 cardjoin() { # <card id> <its lines> <"declined", "decided" or "" (Approve)>
   local br tip kt kp
-  br=$(jq -rs 'map(select(.step == "picked")) | first | .branch | strings' <<<"$2")
+  br=$(pickedbranch "$2")
   [ -n "$br" ] || { echo "conveyor: card $1 has no record that stands in for its issue; nothing changed" >&2; return 2; }
-  k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$2")
+  k=$(keptof "$2")
   tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
-  if [ -n "$k" ] && [ -s "$ST/$k/$1.patch" ]; then
+  if keptpatch "$1" "$k"; then
     if [ -z "$3" ]; then tip=$(branchkepttip "$1" "$2" "$tip") || return 1
     elif kt=$(branchkepttip "$1" "$2" "$tip" 2>/dev/null); then tip=$kt
     elif [ "$3" = decided ]; then
-      echo "conveyor: the tip the kept patch of card $1 was made from cannot be read, so its entry takes the tip of branch $br now$([ -n "$tip" ] || echo ' (none: the branch is gone)') and keeps the patch: a plain \`retry $1\` refuses it, and \`retry $1 --fresh\` lands the branch's tip with the decision" >&2
+      # With the branch gone, branchback() refuses `retry --fresh` too, until the branch is back.
+      echo "conveyor: the tip the kept patch of card $1 was made from cannot be read, so its entry takes the tip of branch $br now$([ -n "$tip" ] || echo ' (none: the branch is gone)') and keeps the patch: a plain \`retry $1\` refuses it$([ -n "$tip" ] && echo ", and \`retry $1 --fresh\` lands the branch's tip" || echo "; put the branch back, then \`retry $1 --fresh\` lands its tip") with the decision" >&2
     else
       moved=$ST/kept-dropped/$(date -u +%Y%m%dT%H%M%SZ)-$1
       mkdir -p "$moved" && mv "$ST/$k/$1.patch" "$moved/" \
         || { echo "conveyor: the kept patch of card $1 could not be moved to $moved; nothing changed" >&2; return 1; }
-      moved=$moved/$1.patch; echo "conveyor: card $1 was picked before its picked line named its branch's tip, so its kept patch is moved to $moved" >&2
+      moved=$moved/$1.patch; echo "conveyor: the tip the kept patch of card $1 was made from cannot be read, so its kept patch is moved to $moved" >&2
     fi
   fi
   kp=${k:+$ST/$k/$1.patch}; [ -z "$moved" ] || kp=''
@@ -321,8 +320,14 @@ carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
   if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
   ent=$(tcentry "$1" "$rec") || return 1
-  # An entry the engine trimmed (tcput(), lib/testaction.sh) after its card landed: its card lines name the state.
+  # An entry the engine trimmed (tcput(), lib/testaction.sh) after its card landed: its card lines name the state. An id
+  # with no entry and no card lines, live, ended (cardall()) or given back (retried), is no card id, as for a card of a
+  # GitHub issue (decideissueok()). Bug: such an id was said to be in no entry of the record. The live and ended lines
+  # are carddecideno()'s l when it read them (set: it found no entry either), under the records' lock it still holds.
   if [ "$ent" = null ]; then
+    why=$({ if [ -n "${l+x}" ]; then printf '%s' "$l"; else cardall "$1"; fi && stdb ask retriedcard "$1"; }) \
+      || { echo "conveyor: the card records could not be read; nothing changed" >&2; return 1; }
+    [ -n "$why" ] || { echo "conveyor: $1 is no card id; nothing changed" >&2; return 2; }
     why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
     [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
   fi

@@ -205,8 +205,8 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
   # A card given back already (the fourth argument, from retry(), which found its entry) never joins: that entry was read
   # once there, and a shut (testcardact(), not under this command's lock) can take it off before this read (#1863).
   if [ -n "${4:-}" ] || jq -e --arg c "$1" 'any(.cards[]?; .card == $c)' "$TACARDS" >/dev/null 2>&1; then held=1; fi
-  k=$(jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$2")
-  if [ -n "${3:-}" ] || [ -z "$k" ] || [ ! -s "$ST/$k/$1.patch" ]; then
+  k=$(keptof "$2")
+  if [ -n "${3:-}" ] || ! keptpatch "$1" "$k"; then
     [ -n "$tip" ] || { echo "conveyor: card $1 has no kept patch${3:+ left after --fresh}, and its branch $br is gone: nothing to land; nothing changed" >&2; return 1; }
     r=$(branchrange "$tip") || { echo "conveyor: branch $br shares no commit with $BRANCH; nothing changed" >&2; return 1; }
     from=${r% *}; to=${r#* }; k=kept/$1
@@ -244,7 +244,7 @@ branchback() { # <card> <its lines> [the dated folder that --fresh drops kept wo
   # cannot be read refuses the card, as with no entry; the entry and the patch stay. Another entry stays as it is.
   if [ -n "$held" ]; then
     if [ -z "$made" ]; then
-      jq -e --arg c "$1" --arg l "Branch: $br" 'any(.cards[]?; .card == $c and .label == $l)' "$TACARDS" >/dev/null 2>&1 || return 0
+      branchentry "$1" "$br" || return 0
       tip=$(branchkepttip "$1" "$2" "$tip") || return 1
       bi=$(branchissue "$br" "$tip") \
         || { echo "conveyor: the commit messages of branch $br could not be read for the entry of card $1; nothing changed" >&2; return 1; }
@@ -285,6 +285,16 @@ branchkepttip() { # <card> <its lines> <tip now>
   elif git cat-file -e "$t^{commit}" 2>/dev/null; then echo "$t"
   else echo "conveyor: the picked line of card $1 names tip $t, which git no longer has: the \`Depends on:\` lines of the patch it kept cannot be read; nothing changed. $fresh" >&2; return 1; fi
 }
+# The reads of a land-branch card's lines that branchback() and Approve and decide (cardyeson(), cardjoin(),
+# lib/testcardact.sh) share, so they judge a card by the same inputs: the branch its picked line names (pickedbranch),
+# the kept folder its last blocked line names (keptof), whether that folder holds a patch of the card that is not empty
+# (keptpatch), and whether its entry of TACARDS is named "Branch: <branch>", as an older engine's Approve or `retry`
+# made it (branchentry).
+pickedbranch() { jq -rs 'map(select(.step == "picked")) | first | .branch | strings' <<<"$1"; } # <its lines>
+keptof() { jq -rs 'map(select(.step == "blocked") | .kept // "" | select(. != "")) | last // ""' <<<"$1"; } # <its lines>
+keptpatch() { [ -n "$2" ] && [ -s "$ST/$2/$1.patch" ]; } # <card> <kept folder>
+branchentry() { jq -e --arg c "$1" --arg b "Branch: $2" 'any(.cards[]?; .card == $c and .label == $b)' "$TACARDS" >/dev/null 2>&1; } # <card> <branch>
+
 # The body of the entry of TACARDS that land-branch card <card> joined as "Branch: <branch>" set to the body of
 # <issue>, branchissue()'s json, the owner's `Visible change approved:` and `Visible change declined:` lines on it kept after it, as cardyes()
 # (lib/testcardact.sh) adds them. A line of the old body that the new body holds already (a yes in a commit message,

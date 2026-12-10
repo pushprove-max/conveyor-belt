@@ -510,17 +510,19 @@ t_pickplannoissue() {
 
 # Bug it catches: the paused pick (pausepick(), lib/relfix.sh) ran whole under the records' lock and gave the notes
 # card, blocked on its first build, back (retry()) before its new picked line. Here the release waits on notes card cN,
-# blocked once: the split pick takes cN's entry again, and cN's lines move out after the new picked line.
+# blocked once: the split pick takes cN's entry again, and cN's lines move out after the new picked line. cN is an id
+# of a card's shape (CARDIDRE, lib/control.sh), as pausenotes() reads only such an id.
 t_pickplanpause() {
+  local cN=c20261130T035131-r-0
   setup '[]'
-  printf '%s\n' 'cN 2026-11-30T03:51:31Z' | ppcards; ppback cN
-  mkdir -p "$T/$CASE/cards/release" && jq -cn '{kind: "release", step: "release-prep", version: "1.1.0", ended: "2026-11-30T03:51:31Z", state: "waiting", restarted: null, notes: {card: "cN", then: "prep", mode: null, machine: null}}' > "$T/$CASE/cards/release/run.json" \
+  printf '%s\n' "$cN 2026-11-30T03:51:31Z" | ppcards; ppback "$cN"
+  mkdir -p "$T/$CASE/cards/release" && jq -cn --arg n "$cN" '{kind: "release", step: "release-prep", version: "1.1.0", ended: "2026-11-30T03:51:31Z", state: "waiting", restarted: null, notes: {card: $n, then: "prep", mode: null, machine: null}}' > "$T/$CASE/cards/release/run.json" \
     && loop control pause > /dev/null || fail "the release record or control pause was refused"
   fx_in "$PPSPY"'; pick "" "" ""'
   local out; out=$(cat "$T/$CASE/run.out")
-  [ "$(jq -c '.cards[] | [(.card != "cN"), .was]' "$ST/testactions/cards.json")" = '[true,["cN"]]' ] \
+  [ "$(jq -c --arg n "$cN" '.cards[] | [(.card != $n), .was == [$n]]' "$ST/testactions/cards.json")" = '[true,true]' ] \
     || fail "paused, the notes card cN, blocked once, was not picked again under a new card: $(jq -c . "$ST/testactions/cards.json"): $out"
-  [ "$(cat "$T/$CASE/atretry" 2>&1)" = 2 ] && [ "$(jq -s '[.[] | select(.card == "cN")] | length' "$ST/cards.jsonl")" = 0 ] \
+  [ "$(cat "$T/$CASE/atretry" 2>&1)" = 2 ] && [ "$(jq -s --arg n "$cN" '[.[] | select(.card == $n)] | length' "$ST/cards.jsonl")" = 0 ] \
     || fail "cN's lines did not move out after the new card's picked line (picked lines at its retry: $(cat "$T/$CASE/atretry" 2>&1)): $out"
 }
 

@@ -179,7 +179,7 @@
   land-branch card of a branch that names no issue, or a card of another kind. On a land-branch card, `retry` and
   `retry --fresh` keep the decisions when they write the card's text again from the branch. If the engine cannot read
   the branch tip that a land-branch card's kept work was made from, `retry` refuses that card. Then only `retry --fresh`
-  gives it back with the decision.
+  gives it back with the decision. When the branch is gone too, put the branch back before `retry --fresh`.
   Use it, for example, when the card blocked on a choice that only the owner can make. The decision goes at the end of
   the card's text, under `## Owner decisions`, with each of its lines quoted (`> `), with a heading that gives its time and a line that says which part
   of the scope came from the finding (for a split part, from the part's text; for a release notes card or a card of another kind, from the card's text) and which came from the owner. The next card is built and
