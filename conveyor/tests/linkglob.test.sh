@@ -26,6 +26,23 @@ t_linkanydepth() {
   ! grep -qx t/flat.test.sh "$T/$CASE/card" "$T/$CASE/push" || fail "src/x/* matched src/x/a/b.ts: $(cat "$T/$CASE/card" "$T/$CASE/push")"
 }
 
+# Bug it catches: linkslive() dropped src/x/**'s link to t/deep.test.sh once t/deep.test.sh had a pass on record, so a
+# file added in a new subtree under src/x, which no pass read, got no linked test. A literal key's link to the same
+# test with the same pass is still dropped (#1829), so the glob key is the cause.
+t_linkglobpass() {
+  setup '[]'
+  linkset '{"src/x/**": ["t/deep.test.sh"], "src/y.ts": ["t/deep.test.sh"]}'
+  mkdir -p "$R/t"
+  fx_wt 'mkdir -p src/x/a/b/c/d/e/f/g && echo new > src/x/a/b/c/d/e/f/g/probe.ts && git add src/x' t/deep.test.sh '# deep'
+  # The program on disk, as jqran() (lib/paths.sh) reads linkslive.jq at this checkout's commit (RAN), not the change.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'JQRAN["$RAN:linkslive.jq"]=$(<"$CODE/jq/linkslive.jq") || exit 1
+    mkdir -p "${TESTCACHE%/*}" && printf "h1\tc0\tt/deep.test.sh\tt/deep.test.sh\n" > "$TESTCACHE" || exit 1
+    printf "%s\n" src/x/a/b/c/d/e/f/g/probe.ts | linksto "$FXWT" > "$T/$CASE/glob"; echo src/y.ts | linksto "$FXWT" > "$T/$CASE/lit"'
+  grep -qx t/deep.test.sh "$T/$CASE/glob" || fail "linksto() left out t/deep.test.sh for a new file under src/x/** after its pass: $(cat "$T/$CASE/glob" "$T/$CASE/run.out")"
+  [ ! -s "$T/$CASE/lit" ] || fail "the literal key src/y.ts kept its link to a test whose pass did not read it: $(cat "$T/$CASE/lit")"
+}
+
 # Bug it catches: a key with ** inside a path part (a/b**) passed the pack check, and the readers then took it as a
 # glob of one folder; the check names the key. The same pack with a whole ** part passes, so the key is the cause.
 t_linkbadkey() {

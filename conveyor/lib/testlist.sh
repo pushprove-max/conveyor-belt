@@ -679,11 +679,12 @@ mainlinks() { # <worktree> <the commit last tested on> [key]
 # #1829 ran 8 such test files). Kept: a link to a test file with no pass on record, a `main:` key (mainlinks()), and a
 # link of an engine case file or library file to an engine case file, whose pass names each of those files whatever it
 # runs (cachereaders()). Also kept, as cachereaders() reads no pass for them: a link of a test file (testpaths()) to another
-# test file, and one to a test file whose last pass names more inputs than cachewhole() allows. Prints nothing when the file or the pack cannot be read.
+# test file, one to a test file whose last pass names more inputs than cachewhole() allows, and one of a key with a *
+# (src/x/**), as a file added under it is one no pass read. Prints nothing when the file or the pack cannot be read.
 linkslive() { # <worktree>
   local s t p; t=$(awk -F'\t' -v w="$(cachewhole "$1")" '{ n[$3] = NF - 3 } END { for (f in n) if (n[f] <= w + 0) print f }' "$TESTCACHE" 2>/dev/null | LC_ALL=C sort -u)
   s=$({ jq -r 'objects | keys[]' "$1/.conveyor/test-links.json" 2>/dev/null; printf '%s\n' "$t"; } | awk NF | LC_ALL=C sort -u | testpaths) || return 0
-  jqran p linkslive.jq && jq -c --rawfile t <(printf '%s\n' "$t") --rawfile s <(printf '%s\n' "$s") "$p" "$1/.conveyor/test-links.json" 2>/dev/null
+  jqran p linkslive.jq && jq -c --rawfile t <(printf '%s\n' "$t") --rawfile s <(printf '%s\n' "$s") "$LINKBAD$p" "$1/.conveyor/test-links.json" 2>/dev/null
 }
 # The test files .conveyor/test-links.json in <worktree> links to each file named on stdin (one a line), those still
 # there, one a line, A to Z; a link of a file to itself is left out. A link is a test file, or one case of it,
