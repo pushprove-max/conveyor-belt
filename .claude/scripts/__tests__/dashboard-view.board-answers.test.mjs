@@ -72,3 +72,17 @@ test('Board: a Pause that times out after a project switch names its own project
   assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.repo]), [['pause', 'sample']]);
   assert.match(shown(w, 'board-loop').textContent, new RegExp(`Not done for sample: ${why}`));
 });
+
+// Bug it catches: one busy flag for the whole Board, whatever the project: while a Hold was out for sample, a Hold in
+// widgetshop was refused with Wait (its buttons off), though a change to one project does not touch the other's.
+test('Board: a change out for one project does not hold an action in another', async () => {
+  const d = two(), b = d.panels.board.data;
+  b.repos = ['sample', 'widgetshop'];
+  b.others = { widgetshop: { ...clone(b), repo: 'widgetshop', repos: undefined, others: undefined } };
+  const w = v2({ query: '?tab=overview&view=board&project=sample' }); next(w, d);
+  w.reply = new Promise(() => {});  // sample's Hold stays out for the whole case
+  act(bcard(w, 20), 'hold').click(); await settle();
+  showAt(w, 'widgetshop');
+  act(bcard(w, 20), 'hold').click(); await settle();
+  assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.repo]), [['hold', 'sample'], ['hold', 'widgetshop']]);
+});

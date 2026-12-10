@@ -56,6 +56,14 @@ test('findingCard: a finding with a file and no line draws its badge, its place 
   assert.ok(box.kids.some((k) => k.cls === 'declined-proof finding-sub proof'));
 });
 
+// Bug it catches: the claim of a finding card ended only at a stop mark right before a space, so a first sentence that
+// ends inside a closing quote ("stop.” Then") ran on, and both sentences were drawn bold as the claim.
+test('findingCard: a claim that ends inside a closing quote is the first sentence alone', () => {
+  const box = app.findingText.findingCard('[P2] lib/a.sh It said “stop.” Then it went on.', null, new Set(), 'declined');
+  const text = (k) => (typeof k === 'string' ? k : `${k.text ?? ''}${(k.kids || []).map(text).join('')}`);
+  assert.equal(text(box.kids.find((k) => k.cls === 'declined-claim finding-claim')), 'It said “stop.” ');
+});
+
 // Bug it catches: "tools #7" (a repository of the same owner) was not read as an issue, or its link kept the card's
 // own repository or took another owner; "#N" and "owner/repo#N" keep their links, and "tools #0" is no issue.
 test('issueRef: "repo #N" links to that repository under the card\'s own owner', () => {

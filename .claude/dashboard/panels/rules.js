@@ -131,11 +131,14 @@
   // The part, and the ids of the panels drawn from it (PANELS): Rules is the part's own id.
   const PART = 'rules';
   const S = { d: null, ctl: null, ctlAt: null, was: {}, guessed: false, floor: null, read: null, turned: false, refused: null,
-    kept: new Map(), at: new Map(), from: PART, heard: new WeakSet(), raw: null, ctx: null, busy: false, area: '', kind: '', keep: null,
+    kept: new Map(), at: new Map(), from: PART, heard: new WeakSet(), raw: null, ctx: null, out: new Set(), area: '', kind: '', keep: null,
     open: new Set(), armed: null, unarm: null, moved: new Map(), picked: new Set(), waitsOpen: false, dep: null, depText: '',
     drafts: null, priceEdit: null, priceAdd: null, priceFind: '', priceSaved: new Map(), priceThis: new Map(), priceOpen: new Set(),
     standingSaved: new Map(), pickSaved: new Map(), splitSaved: new Map(), presetsSaved: new Map(), pickDraft: new Map(), cores: null, bare: null, bareFor: null, idle: null, shown: new Map(),
-    ruleSet: 'models', ruleFind: '', ruleModified: false, choosing: null, probe: false, lintOpen: new Set() };
+    ruleSet: 'models', ruleFind: '', ruleModified: false, choosing: null, probe: false, lintOpen: new Set(),
+    // out: the projects a batch of run() is out for; busy: one is out for the project on screen (none drawn yet: for
+    // any), so its controls are off while another project's stay on.
+    get busy() { return this.d ? this.out.has(this.d.repo) : this.out.size > 0; } };
   // choosing: the overlay's ctx.picking, kept from its last draw: true while the tab in view shows the project choice.
   // S.ctx.picking() cannot say it: a panel's own ctx says so for that panel, whichever tab is in view. probe: true while the setup draws the rows only to read them (onbAsked, parts/rules-setup.js), or a machine not saved (onbDraw).
   // The setup of a repository not yet onboarded (drawOnboard()): its box and the line above the panels, once made; open;
@@ -286,25 +289,33 @@
     if (!Object.keys(one).length) delete all[repo];
     draftsKeep();
   };
-  // S.said: the text and the Undo the line shows and its panel, which a refused change keeps (wait).
-  function say(text, undo, where = S.from) {
-    S.said = { text, undo: undo || null, where };
+  // S.said: the text and the Undo the line shows, its panel and the project it is about (repo: by default the one on
+  // screen), which a refused change keeps (wait). A line about another project (an answer, a refusal or a failure that
+  // came after another project was picked) does not replace the line of the project on screen while that line has an
+  // Undo or a batch of that project is out (busy), as the Board's say().
+  function say(text, undo, where = S.from, repo = S.d && S.d.repo) {
+    if (S.d && repo !== S.d.repo && S.said && S.said.repo === S.d.repo && (S.said.undo || S.busy)) return;
+    S.said = { text, undo: undo || null, where, repo };
     [...S.at, [BAR, { el: document.getElementById('rules-undo-bar') }]].forEach(([id, { el }]) => { const n = el && el.querySelector('.rules-note'); if (n && id !== where) n.replaceChildren(); });
     const n = tabLine(where);
     if (n) n.replaceChildren(undo ? S.ctx.undoLine(text, undo) : text);
   }
-  const wait = () => { say('Wait: the build machine did not answer the last change yet.', S.said && S.said.where === S.from ? S.said.undo : null); return Promise.resolve(false); };
+  const wait = () => {
+    const u = S.said && S.said.where === S.from ? S.said.undo : null;
+    say('Wait: the build machine did not answer the last change yet.', u, S.from, u ? S.said.repo : undefined);
+    return Promise.resolve(false);
+  };
   // A record the Board was answered with stands as this panel's own answer (render), in its project's state, unless a
   // guess of this panel is out. One that moved a pin takes an Undo sending a whole order off the note and Last change here.
   const hear = (repo, rec, at) => {
-    if (window.DASH_APP.control.stale(S.said && S.said.undo, repo, rec)) say(S.said.text, null, S.said.where);
+    if (window.DASH_APP.control.stale(S.said && S.said.undo, repo, rec)) say(S.said.text, null, S.said.where, S.said.repo);
     const all = lastAll(); if (all[repo] && all[repo].undo && window.DASH_APP.control.stale(all[repo], repo, rec)) { all[repo] = Object.assign({}, all[repo], { undo: null }); lastPut(all); }
     if (!S.d || S.guessed) return;
     if (repo === S.d.repo) { Object.assign(S, { ctl: rec, ctlAt: at }); draw(); } else if (S.kept.has(repo)) Object.assign(S.kept.get(repo), { ctl: rec, ctlAt: at });
   };
   window.DASH_APP.control.hear(hear);
-  // Actions to the page's host, one after another and one batch at a time (as the Board's): while they are out the
-  // controls are off. The first one refused stops the rest. what: the change in words, for the head. Every one names
+  // Actions to the page's host, one after another and one batch at a time for each project (as the Board's): while
+  // they are out (S.out) that project's controls are off. The first one refused stops the rest. what: the change in words, for the head. Every one names
   // the project on screen when they were asked for; an answer that comes after another project was picked is not shown.
   // A step is [action, args], or [action, args, saved]: saved(res) is called with the host's answer (post()) once the
   // host saved that step, whatever the later steps' answers and whichever project is on screen then; the steps it returns, if any, are sent next (Order first: the releases its answer allows). undo: the steps that undo these, for Undo on the line that says they were done (null: none), kept with them as the
@@ -315,17 +326,17 @@
     const notes = [];  // an Undo of Order first: which issues its holds left queued (orderBack), the line when all are done
     if (!(steps = orderBack(steps, notes))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
     const repo = to || S.d.repo;
-    if (S.busy || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
+    if (S.out.has(repo) || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out; asked from the setup, each action goes with setup: true (post()).
-    const where = S.from, tell = (text, u) => say(text, u, where), post = (a, as, r, check) => postTo(a, as, r, where === ONB, check && check.of);
+    const where = S.from, tell = (text, u) => say(text, u, where, repo), post = (a, as, r, check) => postTo(a, as, r, where === ONB, check && check.of);
     // From the setup: the rule of the row acted on (OB.rule) is set once the host saved each of these changes; a choice
     // there is the rule confirmed, and it has no Undo (its row may show the default rather than the value in force).
     // A rule not yet set whose row shows the values copied from a project sends those first, less one the row's own
     // steps replace: a seat (model, reviewer), a seat's list of models or Lanes' lending (onbLead).
     const rule = where === ONB ? OB.rule : null;
     if (where === ONB) { undo = null; if (rule) steps = onbLead(rule, steps); }
-    OB.out = rule;
-    S.busy = true; S.refused = null; window.DASH_APP.control.sending(1, repo); draw();
+    if (rule) OB.out = rule;  // a batch for another project out meanwhile leaves it, and frees only its own (free)
+    S.out.add(repo); S.refused = null; window.DASH_APP.control.sending(1, repo); draw();
     tell('Sending…');
     // The project's snapshot the change was sent from, and when it was read: what a value saved here is laid over when
     // its answer comes after another project was picked.
@@ -409,7 +420,7 @@
         return next();
       }, (e) => { moves({ error: `${MOVES[action]}: the host did not answer.` }); back('the host did not answer', null); throw e; });
     };
-    const free = (ok) => { S.busy = false; OB.out = null; window.DASH_APP.control.sending(-1, repo); draw(); return ok; };
+    const free = (ok) => { S.out.delete(repo); if (OB.out === rule) OB.out = null; window.DASH_APP.control.sending(-1, repo); draw(); return ok; };
     return next().then((ok) => {
       if (ok) {
         if (rule && repo === OB.repo) onbSet(rule);
@@ -577,8 +588,8 @@
     };
     const ruled = check && answered ? u.filter((s) => s[0] === 'rules') : [];
     if (!ruled.length) return send(ctl());
-    if (S.busy) return wait();
-    const no = (text, keep) => { say(`Not undone: ${text}`, keep ? again || null : null, where); return false; };
+    if (S.out.has(to)) return wait();
+    const no = (text, keep) => { say(`Not undone: ${text}`, keep ? again || null : null, where, to); return false; };
     return postTo('record', [], to).then((res) => {
       if (!res.rec) return no(`the Board could not read the rules again: ${S.ctx.refusal(res.said)}`, true);
       const x = rulesMoved(res.rec, ruled, of);
@@ -758,8 +769,9 @@
       else if (S.busy && again) S.keep = keep;
     } else if (keep && !from) S.keep = keep;  // kept for a panel not drawn now
   }
-  // Each of the tab's panels works its length out again: rows came or went (a group opened, a search typed).
-  const relength = () => S.at.forEach((p) => p.ctx.relength());
+  // Each of the tab's panels (only: the one panel with that id, as draw) works its length out again: rows came or went
+  // (a group opened, a search typed). Each one measured has its cut worked out anew (clip(), parts/app-layout.js).
+  const relength = (only) => S.at.forEach((p, id) => { if (!only || only === id) p.ctx.relength(); });
   // What the parts of this file hold (parts/rules-*.js; boot.js loads them before the panels): each is given what
   // it uses from here and from the parts before it, and gives back what the others use. A kept lane's handlers use on.
   const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, SETS, partOf, ARM_MS,

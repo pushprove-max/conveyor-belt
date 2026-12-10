@@ -1700,6 +1700,9 @@ refuses the move and changes nothing: the line says "the pins changed since this
 again once the Board shows the new pins. **Undo** of one of these, or of **Order first** in **All open issues**, puts back only the issues that change moved,
 pinned or unpinned. A pin that you set in the other panel or in another tab of the Board after that change stays.
 **Order first** of an issue that is already first and that you do not hold changes nothing, so it has no **Undo**. Pick the project of the change before you click its **Undo**.
+While a change is sending, the Board and the Rules panels turn off their buttons for that project only: pick another
+project to change it at the same time. An answer, a refusal or a failure that comes after you picked another project
+does not replace the line of the project on screen while that line has an **Undo** or a change of its own is sending.
 
 **Order first** also queues each selected issue that only your hold keeps back, as **Queue** does. Conveyor does not
 build a held issue, pinned or not. These holds stay: the hold of a split issue, the hold on an issue that someone

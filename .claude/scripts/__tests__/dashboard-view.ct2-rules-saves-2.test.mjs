@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Rules destination (index.html), more of dashboard-view.ct2-rules-saves.test.mjs: the Undo on the
-// line that says a change was done (panels/rules.js undoRun, undoOf), its arming in a collapsed panel, the Card Spine
+// line that says a change was done (panels/rules.js undoRun, undoOf; kept from a late answer of another project, say),
+// its arming in a collapsed panel, the Card Spine
 // picker on Tests parts alone (take), and the View in Lanes link of Needs you (panels/needs.js rulesLink).
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, full, settle, act, rulesP, panel, advance, cases } from './dashboard-view.helpers.mjs';
-import { v2, live } from './dashboard-view.ct2-helpers.mjs';
+import { v2, live, two, showAt } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const note = (w) => w.document.querySelector('#panel-rules-body > .rules-note');
@@ -116,4 +117,26 @@ test('Needs you: View in Lanes puts ?rule= in the Rules entry alone, never in th
   assert.deepEqual([now.get('tab'), now.get('view')], ['rules', 'lanes'], `the jump did not open Lanes: ${w.location.href}`);
   assert.ok(left.length > 0, 'the jump pushed no entry');
   assert.deepEqual(left.map((u) => new URL(u).searchParams.get('rule')).filter((r) => r !== null), [], `an entry left holds ?rule=: ${left}`);
+});
+
+// Bug it catches: a refusal for sample that came after widgetshop was picked replaced widgetshop's Done line, and so
+// its Undo: the line on screen was kept from a late Done alone, not from a late refusal or failure.
+test('Rules: a late refusal for another project keeps the Undo of the project on screen', async () => {
+  const d = two(), r = d.panels.rules.data;
+  r.standing = []; r.repos = ['sample', 'widgetshop'];
+  r.others = { widgetshop: { ...JSON.parse(JSON.stringify(r)), repo: 'widgetshop', repos: undefined, others: undefined } };
+  const w = v2({ query: '?tab=rules&group=automation&repo=sample' });
+  let refuse;
+  w.reply = { ok: false, status: 409, text: () => new Promise((ok) => { refuse = () => ok('the rules changed since'); }) };
+  deliver(w, d);
+  const on = () => act(rulesP(w).querySelector('[data-rule="standing-asked-fix"]'), 'standing-asked-fix-on');
+  const undoAt = () => w.document.querySelector('.rules-note [data-act="undo"]');
+  on().click(); await settle();
+  showAt(w, 'widgetshop'); await settle();
+  w.reply = { ok: true, status: 200, text: () => Promise.resolve('sent to main') };
+  on().click(); await settle(); await settle();
+  assert.ok(undoAt(), 'widgetshop\'s Done has its Undo');
+  refuse(); await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => p.body.repo), ['sample', 'widgetshop']);
+  assert.ok(undoAt(), 'sample\'s late refusal left widgetshop\'s Undo');
 });

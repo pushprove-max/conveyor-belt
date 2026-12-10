@@ -482,7 +482,7 @@
       else if (!shown.length) cards.append(empty('No preset has these words. Clear Find, or pick All.'));
       count.textContent = `${shown.length} of ${all.length}`;
     };
-    find.addEventListener('input', () => { P.q = find.value; draw(ID); relength(); }); fill();
+    find.addEventListener('input', () => { P.q = find.value; draw(ID); relength(ID); }); fill();  // only Presets' rows change
     const scroll = h('div', 'pre-tscroll'); scroll.append(cards); return [tools, scroll];
   }
   // One preset of the list, as a card: its name (the button that picks it, as does a press anywhere on the card), its

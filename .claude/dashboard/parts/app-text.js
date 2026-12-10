@@ -146,27 +146,31 @@
   const unpad = (c) => (/^ [\s\S]* $/.test(c) && /\S/.test(c) ? c.slice(1, -1) : c);
   // A text split into sentences, each a list of parts: {code} (a code span, drawn without its backticks; pad: with its padding) or {text}.
   // A sentence ends at a . ! or ? (and any closing quotes after it) before a space, outside code spans; the space stays at its end. A backtick that opens
-  // no span is left as text.
-  function sentences(text, pad) {
+  // no span is left as text. ends: when given, the place in text where each sentence but the last ends is added to it (firstRaw).
+  function sentences(text, pad, ends) {
     const out = [[]];
     let at = 0;
-    const plain = (s) => {
+    const plain = (s, off) => {
       let from = 0;
       for (const m of s.matchAll(/[.!?][”’"']*\s+/g)) {
         out[out.length - 1].push({ text: s.slice(from, m.index + m[0].length) });
         out.push([]);
         from = m.index + m[0].length;
+        if (ends) ends.push(off + from);
       }
       if (from < s.length) out[out.length - 1].push({ text: s.slice(from) });
     };
     for (const m of text.matchAll(CODE)) {
-      plain(text.slice(at, m.index));
+      plain(text.slice(at, m.index), at);
       out[out.length - 1].push({ code: pad ? m[2] : unpad(m[2]) });
       at = m.index + m[0].length;
     }
-    plain(text.slice(at));
+    plain(text.slice(at), at);
     return out.filter((s) => s.length);
   }
+  // A text's first sentence as written (its backticks kept), its space kept: it ends where sentences() ends it, so a
+  // stop mark inside a code span ("`printf "%s." x`") does not end it (a finding card's claim, app-format.js).
+  const firstRaw = (text) => { const ends = []; sentences(text, false, ends); return ends.length ? text.slice(0, ends[0]) : text; };
   // The paths with a directory that a text names before a :line ("conveyor/lib/claim.sh:99").
   const PATH_AT = /(?:^|[^A-Za-z0-9_./-])((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+):[0-9]/g;
   const pathsIn = (s) => (typeof s === 'string' ? Array.from(s.matchAll(PATH_AT), (m) => m[1]) : []);
@@ -263,7 +267,7 @@
   const rerunSaid = (c) => (c && c.together === true ? 'passed when the failed cases ran again together'
     : c && Array.isArray(c.runs) && c.runs.length > 1 ? `passed alone ${c.runs.length} of ${c.runs.length} times` : 'passed its one rerun');
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
+  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, firstRaw, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).

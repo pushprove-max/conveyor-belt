@@ -43,6 +43,17 @@ test('Rules: a standing choice answered after a project switch shows on its own 
   assert.equal(row().querySelector('[aria-pressed="true"]').textContent, 'On', 'sample shows the standing kind as before the save');
 });
 
+// Bug it catches: one busy flag for the whole Rules panel file, whatever the project: while a change was out for
+// sample, the same choice in widgetshop was refused with Wait (its buttons off), though it is another project's rule.
+test('Rules: a change out for one project does not hold a change in another', async () => {
+  const [w] = waiting('automation', twoRules((r) => { r.standing = []; }));
+  const row = () => rulesP(w).querySelector('[data-rule="standing-asked-fix"]');
+  act(row(), 'standing-asked-fix-on').click(); await settle();
+  showAt(w, 'widgetshop'); await settle();
+  act(row(), 'standing-asked-fix-on').click(); await settle();
+  assert.deepEqual(w.posts.map((p) => p.body.repo), ['sample', 'widgetshop']);
+});
+
 // Bug it catches: a Pick settings save answered after another project was picked was not kept for its project, so
 // sample showed the list from before the save, and the draft stayed unsaved (Save on) though the host saved it.
 test('Rules: a Pick settings save answered after a project switch shows on its own project, with nothing to save', async () => {

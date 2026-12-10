@@ -89,3 +89,23 @@ test('Health: a Push landed armed in Push and tests ends the arming Health\'s Pu
   assert.equal(healthNow().dataset.armed, undefined, 'Health still shows its arming');
   assert.equal(healthNow().textContent, 'Push now');
 });
+
+// Bug it catches: a refusal for sample that came after widgetshop was picked replaced widgetshop's Done line, and so
+// its Undo: the line on screen was kept from a late Done alone, not from a late refusal or failure.
+test('Board: a late refusal for another project keeps the Undo of the project on screen', async () => {
+  const d = two(), b = d.panels.board.data;
+  b.repos = ['sample', 'widgetshop'];
+  b.others = { widgetshop: { ...clone(b), repo: 'widgetshop', repos: undefined, others: undefined } };
+  const w = v2({ query: '?tab=overview&view=board&project=sample' }); next(w, d);
+  let refuse;
+  w.reply = { ok: false, status: 409, text: () => new Promise((r) => { refuse = () => r('the pins changed since this order was worked out'); }) };
+  act(bcard(w, 20), 'hold').click(); await settle();
+  showAt(w, 'widgetshop');
+  w.reply = record({ held: [76, 20] });
+  act(bcard(w, 20), 'hold').click(); await settle(); await settle();
+  const undo = () => panel(w, 'board').querySelector('.board-note [data-act="undo"]');
+  assert.ok(undo(), `widgetshop's Done has its Undo: ${note(w)}`);
+  refuse(); await settle(); await settle();
+  assert.deepEqual(w.posts.map((p) => [p.body.action, p.body.repo]), [['hold', 'sample'], ['hold', 'widgetshop']]);
+  assert.ok(undo(), `sample's late refusal left widgetshop's Undo: ${note(w)}`);
+});

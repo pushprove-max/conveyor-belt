@@ -182,7 +182,7 @@
     mapSent: null,       // Build or Update the test map, answered yes, until a snapshot names a build begun since or a map made since: {was: the last build's start then, made: the map's made then}
     mapRefused: null,    // why the last Build or Update the test map was refused
     edit: new Set(),     // the editors opened from a More menu: `${dk(file)}|mark`
-    mutAsked: new Map(), // the files a Mutation check was asked for here, by dk(file): the time asked, until the snapshot names them
+    mutAsked: new Map(), // the files a Mutation check was asked for here, by dk(file): its check as it was then (mutSeen, parts/tests-mutation.js), until the snapshot names them or that check changes
     tabs: new Map(),     // the tab open on an opened row, by dk(file): overview (with none), timeline, judge or mutation
     tl: new Map(),       // the filter of an opened row's Timeline, by dk(file): all (with none), runs, optimize, edits or judge
     older: new Map(),    // a file's older runs and test edits, by dk(file), read when its Timeline is opened: {stamp, busy, data, error}
@@ -528,7 +528,7 @@
     };
     return [
       ['explain', ACTS.explain, null, () => start('explain', file)],  // with no Tests model, its box says so
-      ['mutate', 'Mutation check', null, () => mutAsk([file], false)],
+      ['mutate', 'Mutation check', null, () => mutAsk([f], false)],
       // Split it is a button of the row while it is the step suggested (stepButtons()).
       ...(nextStep(f) === 'split' ? [] : [['split', 'Split it', runner ? SPLIT_RUNNER_WHY : null, () => askSplit(f)]]),
       ['flaky-off', 'Keep a case off', null, () => { S.ask = { kind: 'keep', repo: S.d.repo, file, case: '', why: '' }; S.keep = { act: 'keep-case', file }; draw(); }],
