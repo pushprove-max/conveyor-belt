@@ -794,10 +794,11 @@ outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start,
   cs=$(outsidecomments "$1"); k=0
   while IFS=$'\t' read -r i c; do
     [ -n "$c" ] || continue; k=$((k + 1)); [ "$k" -le 10 ] || continue
-    j=$(timeout 20 gh api "repos/{owner}/{repo}/issues/comments/$c" 2>/dev/null </dev/null \
-      | jq -er --arg i "$i" 'objects | select(.id) | (.issue_url // "" | strings | capture("/issues/(?<n>[0-9]+)$").n // "") as $on
+    # The gh call ends its line at the ), the one REST read shape the privacy scan (t_ghwrite) accepts.
+    j=$(</dev/null timeout 20 gh api "repos/{owner}/{repo}/issues/comments/$c" 2>/dev/null) \
+      && j=$(jq -er --arg i "$i" 'objects | select(.id) | (.issue_url // "" | strings | capture("/issues/(?<n>[0-9]+)$").n // "") as $on
         | if $on != $i then "GitHub gives this comment on \(if $on == "" then "no issue it names" else "issue #\($on)" end), not on issue #\($i): its text is not shown."
-          else "By \(.user.login // "an unknown author") at \(.created_at // "an unknown time"):\n\(.body // "" | .[0:4000])" | [splits("\r\n|\r|\n") | "> " + .] | join("\n") end' 2>/dev/null) \
+          else "By \(.user.login // "an unknown author") at \(.created_at // "an unknown time"):\n\(.body // "" | .[0:4000])" | [splits("\r\n|\r|\n") | "> " + .] | join("\n") end' 2>/dev/null <<<"$j") \
       || j="GitHub did not give this comment."
     o+=$'\n\n## Comment '"$c on issue #$i"$'\n'"$j"
   done <<<"$cs"
