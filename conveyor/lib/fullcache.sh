@@ -106,7 +106,8 @@ fullresult() { fullresults "$1" | grep -xF -- "$2"$'\tok' > /dev/null; } # <work
 # common folder's worktrees/, which holds the other worktrees' folders. Both are git's absolute paths (rev-parse); when
 # git gives none, no line goes. An X line of any other path (a PATH lookup that finds nothing, a home file, a path
 # that only starts with one of these folders' names) still keeps the pass out. Sets FS_STORED: "<file>\t<the name
-# tc_store() kept its pass under>", a line for each pass kept.
+# tc_store() kept its pass under>", a line for each pass kept. The cache is pruned (tc_prune()) once, after the last
+# file, when any pass was kept, not after each one.
 fullstore() { # <worktree> [<file never kept>...]
   local f r m g='' c=''; local -A no=()
   FS_STORED=''
@@ -122,9 +123,10 @@ fullstore() { # <worktree> [<file never kept>...]
       substr($0, 1, 2) == "X " && (at(ENVIRON["P"]) || at(ENVIRON["G"]) || at(ENVIRON["C"]) && !at(ENVIRON["C"] "/worktrees")) { next }
       { print }' "$m" > "$m.own" \
       && mv -f "$m.own" "$m" || { rm -f "$m.own"; echo "conveyor: the pass of $f is not kept in the test cache"; continue; }
-    tc_store "$1" "$f" "$m" 0 2>&1 || echo "conveyor: the pass of $f is not kept in the test cache"
+    TC_NOPRUNE=1 tc_store "$1" "$f" "$m" 0 2>&1 || echo "conveyor: the pass of $f is not kept in the test cache"
     [ -z "$TC_STORED" ] || FS_STORED+=$f$'\t'$TC_STORED$'\n'
   done < <(fullresults "$1")
+  [ -z "$FS_STORED" ] || tc_prune "${ST:?}/testcache/v1"
 }
 # A card's run (tests(), lib/testrun.sh) under the read-manifest tracer: with the pack's test.cache "manifest" and
 # test.fileCommand set, and the tracer there (cachedeps()), prints the tracer and makes <worktree>.deps empty: tests()

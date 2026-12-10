@@ -277,8 +277,9 @@ tc_check() { # <worktree> <test file>
 }
 # Keeps the pass of a test file: only for exit status 0 and a manifest with no X line, and only with the tracer there
 # (cachedeps()). Written to a hidden file of its own and renamed, so a check side by side never reads half of one;
-# then tc_prune(). Exit 1 for a manifest tc_lines() refuses, or a pass that cannot be written. Sets TC_STORED to the
-# name the pass is kept under (<key>-<digest>), empty when it kept none.
+# then tc_prune(), but with TC_NOPRUNE=1 (a bulk store, fullstore(), prunes once at its end). Exit 1 for a manifest
+# tc_lines() refuses, or a pass that cannot be written. Sets TC_STORED to the name the pass is kept under
+# (<key>-<digest>), empty when it kept none.
 # shellcheck disable=SC2034 # TC_STORED is read by fullstore() (lib/fullcache.sh)
 tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
   local dir=${ST:?}/testcache/v1 l h k
@@ -289,7 +290,7 @@ tc_store() { # <worktree> <test file> <manifest> <exit status of the run>
   ! grep -q '^X ' <<<"$l" || return 0
   h=$(tc_digest "$1" "$2" "$3") && k=$(tc_key "$2") && mkdir -p "$dir" || return 1
   printf '%s\n' "$l" > "$dir/.$k-$h.$$" && mv -f "$dir/.$k-$h.$$" "$dir/$k-$h" || { rm -f "$dir/.$k-$h.$$"; return 1; }
-  TC_STORED=$k-$h; tc_prune "$dir"
+  TC_STORED=$k-$h; [ "${TC_NOPRUNE:-}" = 1 ] || tc_prune "$dir"
 }
 # Of the passes in the folder, the TC_KEEP stored or hit last (the file's time) stay; the others are removed. Hidden
 # files (a pass being written) are not counted. Two prunes side by side remove the same files.
