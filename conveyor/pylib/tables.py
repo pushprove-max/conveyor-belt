@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The tables of the state database (<state folder>/state.db) and their files, for pylib/state.py; foreman/archive.py uses syncerror() alone.
+"""The tables of the state database (<state folder>/state.db) and their files, for pylib/state.py; foreman/archive.py uses syncerror() alone, the daemon and the snapshot turn().
 
 The history files of the state folder (cards.jsonl, retried.jsonl, declined.jsonl, samples.jsonl, limit.jsonl) are
 tables of one SQLite database there: one row per line, in the file's order, with the fields the engine asks by as
@@ -15,6 +15,7 @@ or last bytes of that part changed (sync), was rewritten by hand and is imported
 and a database lost or broken (it is made anew from the files), lose nothing. Only whole lines are read: a line
 being written is read once it ends.
 """
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -58,6 +59,24 @@ def memory(folder, use=0):
             if old[0]:
                 old[0].close()
         return e
+
+
+@contextlib.contextmanager
+def turn(folder):
+    """The folder's turn at its state database, for the daemon's state module (staterun(), pylib/daemon.py) and the
+    snapshot's reads and writes (pylib/snapshot/records.py): in the daemon the database is one in memory that each call
+    of the folder shares, and a state call runs beside a snapshot; in a call of its own the lock never waits. A
+    transaction left open is rolled back. Never nested."""
+    e = memory(folder, 1)
+    try:
+        with e[1]:
+            try:
+                yield
+            finally:
+                if e[0] and e[0].in_transaction:
+                    e[0].rollback()
+    finally:
+        memory(folder, -1)
 
 
 def connect(folder):

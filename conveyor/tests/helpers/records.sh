@@ -24,6 +24,9 @@ usdsession() { # <issue> <card> <build|fix>: session() for the card (SEATCARD it
 heldline() { # <card> <issue> <lane> [<file>]
   jq -cn --arg c "$1" --argjson n "$2" --argjson l "$3" '{card: $c, issue: $n, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", title: "on the belt", lane: $l}' >> "${4:-$ST/cards.jsonl}"
 }
+# qrec <n> [<,"field":value ...>]: a picked line of card c0-<n>, issue <n>, at 2026-11-01T0<n>:00:00Z, with the fields
+# after the line's own.
+qrec() { echo "{\"card\":\"c0-$1\",\"issue\":$1,\"step\":\"picked\",\"time\":\"2026-11-01T0$1:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"\",\"reason\":\"\"${2:-}}"; }
 # cardrecline <card> <issue> <step> <time> [<json>]: a card line appended to the card records, its fields after the line's own.
 cardrecline() {
   jq -cn --arg c "$1" --argjson n "$2" --arg s "$3" --arg t "$4" --argjson x "${5:-{\}}" \

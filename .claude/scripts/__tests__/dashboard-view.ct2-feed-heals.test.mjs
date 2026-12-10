@@ -32,6 +32,20 @@ test('a password field of only spaces holds the reload to a newer copy of the pa
   assert.equal($(w, '#new-view').hidden, false, 'the head says a new version waits');
 });
 
+// Bug it catches: busy() counted each [data-armed], so an armed Undo left in a collapsed panel (the Rules note's, which
+// its fold keeps: panels/rules.js) held a newer copy of the page for a button that no click can reach.
+test('an armed button in a collapsed panel does not hold the reload to a newer copy of the page', async () => {
+  const { w } = fed();
+  await settle();  // the snapshot's GET part reads end: a request in flight holds the reload too (busy())
+  const p = panel(w, 'belt'), b = w.document.createElement('button');
+  b.dataset.armed = 'undo:[]';
+  p.querySelector('.panel-body').append(b);
+  p.querySelector('.tool.collapse').click();
+  assert.equal(p.dataset.collapsed, 'true', 'the panel is collapsed');
+  newCopy(w);
+  assert.equal(w.navigations, 1, 'an armed button only in a collapsed panel, then a new copy: the page reloads');
+});
+
 // Bug it catches: a panel kept through a read error returned before retitle(), so a new Time left its rows' tooltips
 // in the old clock form.
 test('a panel kept through a read error takes a new Time into its time tooltips', () => {
@@ -105,6 +119,22 @@ test('a reconnect to the same server run draws no panel again; another run does'
   es.emit('snapshot', snap('run-b'));
   frames(w);
   assert.equal(renders(w, 'belt'), b0 + 1, 'snapshot of run-b, revs 3: Belt is drawn again');
+});
+
+// Bug it catches: a feed that closed drew Health again from the same failed read (feedChanged), which put in a new
+// Restart button, so the one the keyboard was on lost its focus before the same server's snapshot came.
+test('a lost feed leaves Health\'s Restart in its read error, with its focus', () => {
+  const { w, es } = fed();
+  es.emit('panel', panelEvent('health', failedPart));
+  frames(w);
+  const restart = panel(w, 'health').querySelector('[data-act="restart"]');
+  assert.ok(restart, `Health with a failed read shows Restart: ${panel(w, 'health').textContent.slice(0, 300)}`);
+  restart.focus();
+  const h0 = renders(w, 'health');
+  es.readyState = 0; es.emit('error');
+  frames(w);
+  assert.equal(renders(w, 'health'), h0, 'feed error, Health part failed: Health is not drawn again');
+  assert.equal(w.document.activeElement, restart, 'feed error, Health part failed: the focused Restart keeps the focus');
 });
 
 // Bug it catches: a Rules part that renamed a model drew only the panels drawn from Rules, so Belt kept the old name.

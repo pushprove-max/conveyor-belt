@@ -696,7 +696,7 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
 # doneoutside() closes the issue with the session's report; a NO-GO's reason holds the reviewer's findings. A
 # DONE-OUTSIDE line whose evidence the review cannot read (outsidebad(), lib/outsidehold.sh) blocks the card before any
 # review.
-# An answer to the card's decision (the owner's, auto decide's or a Foreman's) that ends the card with no change closes it, before any line is read (wontfix(), lib/decision.sh). Anything else blocks the card with the reason; there is no fix round, but the first NO-GO of an ALREADY-DONE line sends the card back to its build once (alreadyfix(), lib/alreadyfix.sh).
+# An answer to the card's decision (the owner's, auto decide's or a Foreman's) that ends the card with no change closes it, before any line is read (wontfix(), lib/decision.sh). Anything else blocks the card with the reason; there is no fix round, but the first NO-GO of an ALREADY-DONE line that has a finding sends the card back to its build once (alreadyfix(), lib/alreadyfix.sh); one with no finding blocks it.
 # The untouched worktree is first moved to main as it stands, so the reviewer reads today's main, not the one the
 # session started from; closed() then refuses a main that has moved on from the commit the reviewer read, unless
 # every file the ALREADY-DONE line names is the same on the new main (issue 552: on a busy belt main moves during
@@ -742,7 +742,10 @@ nochange() { # <card> <issue> <worktree> <brief>
     NO-GO) t="main does not do what the issue asks"
       # The reviewer's findings, on the reason's first line: what the evidence of work outside the repository lacks.
       [ $k = fixed ] || t="the evidence does not show the issue's work done: $(grep -Ev "$NOTFINDING" "$wt.review" | tr '\n' ' ' | head -c 600)"
-      [ $k != fixed ] || [ -n "${adfix:-}" ] || { alreadyfix "$wt"; return; }
+      # A NO-GO with no finding gives the rebuild nothing to fix: blocked, as a change's review blocks it (lib/card.sh).
+      # Bug: the rebuild started with an empty list of findings.
+      [ $k != fixed ] || grep -Evq "$NOTFINDING" "$wt.review" || t+=", and names no finding to fix"
+      [ $k != fixed ] || [ -n "${adfix:-}" ] || ! grep -Evq "$NOTFINDING" "$wt.review" || { alreadyfix "$wt"; return; }
       ncblock "$c" "$n" "$wt" "${who:-the session} made no change and $claim. The reviewer says that ${t% }." "$kept $said"; return ;;
     *) ncblock "$c" "$n" "$wt" "${who:-the session} made no change and $claim. The review of that claim ended without one clear verdict." "$kept $said"; return ;;
   esac
@@ -785,16 +788,17 @@ outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start,
     done < <(find "$p" -type f 2>/dev/null | while IFS= read -r f; do s=$(p_stat "$f") && echo "$s $f"; done \
       | awk -v t="${3:-0}" '{ print ($2 >= t ? 0 : 1), $0 }' | LC_ALL=C sort -k1,1n -k2,2n -k4 | cut -d' ' -f2-)
     [ "$more" = 0 ] || o+=$'\n\n'"The limit of 40000 characters left out $more more files of $w."
-  done < <(grep -oE 'conveyor/state/[^[:space:]`"'"'"',;:)]*' <<<"$1" | awk '!s[$0]++' | head -n 20 \
+  done < <(grep -oE "$OUTSIDESTATEPATH" <<<"$1" | awk '!s[$0]++ && ++n <= 20' \
     | while IFS= read -r w; do p=$ST/${w#conveyor/state/}; s=1; [[ $w == *..* ]] || [ ! -f "${p%/}" ] || s=0; echo "$s $w"; done \
     | LC_ALL=C sort -s -k1,1n | cut -d' ' -f2-)
   cs=$(outsidecomments "$1"); k=0
   while IFS=$'\t' read -r i c; do
     [ -n "$c" ] || continue; k=$((k + 1)); [ "$k" -le 10 ] || continue
-    j=$(timeout 20 gh api "repos/{owner}/{repo}/issues/comments/$c" 2>/dev/null </dev/null \
-      | jq -er --arg i "$i" 'objects | select(.id) | (.issue_url // "" | strings | capture("/issues/(?<n>[0-9]+)$").n // "") as $on
+    # The gh call ends its line at the ), the one REST read shape the privacy scan (t_ghwrite) accepts.
+    j=$(</dev/null timeout 20 gh api "repos/{owner}/{repo}/issues/comments/$c" 2>/dev/null) \
+      && j=$(jq -er --arg i "$i" 'objects | select(.id) | (.issue_url // "" | strings | capture("/issues/(?<n>[0-9]+)$").n // "") as $on
         | if $on != $i then "GitHub gives this comment on \(if $on == "" then "no issue it names" else "issue #\($on)" end), not on issue #\($i): its text is not shown."
-          else "By \(.user.login // "an unknown author") at \(.created_at // "an unknown time"):\n\(.body // "" | .[0:4000])" | [splits("\r\n|\r|\n") | "> " + .] | join("\n") end' 2>/dev/null) \
+          else "By \(.user.login // "an unknown author") at \(.created_at // "an unknown time"):\n\(.body // "" | .[0:4000])" | [splits("\r\n|\r|\n") | "> " + .] | join("\n") end' 2>/dev/null <<<"$j") \
       || j="GitHub did not give this comment."
     o+=$'\n\n## Comment '"$c on issue #$i"$'\n'"$j"
   done <<<"$cs"
@@ -818,10 +822,14 @@ doneoutside() { # <card> <issue> <DONE-OUTSIDE line> <the session's report>
 # only if main is still the commit the reviewer read, or main moved but no file the ALREADY-DONE line names (a word
 # of it, its `:<line>` and quotes taken off, that is a file or folder in the commit read) changed since; a line that
 # names none is refused as before. Then the closed line is written. Prints the reason when it fails.
-closed() { # <card> <issue> <worktree> <ALREADY-DONE line>
-  local err l h m w p ps=() ws
+# With <how>, what showed it in place of a reviewer (mainholds(): the card's own test files and Done-when check), the
+# issue's comment and each reason say that, not that the reviewer confirmed it. That proof is a run of the whole tree
+# at the worktree's commit, so any move of main refuses the close: a change to a file the line does not name (the
+# product fix) can undo it.
+closed() { # <card> <issue> <worktree> <ALREADY-DONE line> [<how>]
+  local err l h m w p ps=() ws by=${5:-the reviewer confirmed it}
   h=$(git -C "$3" rev-parse HEAD) m=$(git rev-parse "refs/heads/$BRANCH")
-  if [ "$m" != "$h" ]; then
+  if [ "$m" != "$h" ] && [ -z "${5:-}" ]; then
     read -ra ws <<<"${4#ALREADY-DONE:}"
     for w in "${ws[@]}"; do
       [[ $w =~ ^[^[:alnum:]._/-]*([[:alnum:]._/-]+) ]] || continue
@@ -830,10 +838,57 @@ closed() { # <card> <issue> <worktree> <ALREADY-DONE line>
     done
   fi
   [ "$m" = "$h" ] || { [ ${#ps[@]} -gt 0 ] && git diff --quiet "$h" "$m" -- "${ps[@]}"; } \
-    || { echo "the reviewer confirmed that main already fixes the issue, but main changed during that review. The fix is possibly not on main now, so the engine did not close the issue"; return 1; }
+    || { echo "${5:+main already does what the issue asks, and $5, but main changed after that check}${5:-the reviewer confirmed that main already fixes the issue, but main changed during that review}. The fix is possibly not on main now, so the engine did not close the issue"; return 1; }
   l=$(line "$1" "$2" closed ok "$(jq -cn --arg r "$4" --argjson e "$(ending)" --argjson w "$(waited)" '{reason:$r} + $e + $w')") || { echo "the engine cannot make the closed line, so it did not close the issue"; return 1; }
   # A card of issue 0 (a main-red fix card) has no issue to close.
-  [ "$2" = 0 ] || err=$(gh_write issue close "$2" --comment "Conveyor card $1 changed nothing: main already does what this issue asks, and the reviewer confirmed it."$'\n\n'"$4" 2>&1 >/dev/null) \
-    || { echo "main already does what the issue asks, and the reviewer confirmed it. The engine could not close the issue:${err:0:400}"; return 1; }
+  [ "$2" = 0 ] || err=$(gh_write issue close "$2" --comment "Conveyor card $1 changed nothing: main already does what this issue asks, and $by."$'\n\n'"$4" 2>&1 >/dev/null) \
+    || { echo "main already does what the issue asks, and $by. The engine could not close the issue:${err:0:400}"; return 1; }
   append "$l" || { echo "the engine closed the issue, but it could not write the closed line"; return 1; }
+}
+
+# The session that brought a card's change onto main (claim.sh settle()) left no change, and the card is no main-red fix
+# card (redfix.sh rednochange() did not take it): main may already hold the change (another card landed it), or the
+# session lost it. The card's own proof decides, on main's code as the session left the worktree (issue 3193): each test
+# file of its own that its patch (<worktree>.patch, made against <commit>) adds or changes is on main, holds each line
+# the patch adds to it, and passes there, each alone through test.fileCommand (testlist.sh bugrun()); and the Done-when
+# check (donewhen(), with any) of the reply kept for <issue json> (dwsaved()), when it has an item, meets every item,
+# with no failure and no note. When both hold, the card closes as already done (closed()), its reason saying main
+# already holds its change and what showed it. Else it is blocked saying the session lost the change, and why. Returns
+# 1, doing nothing, for a card with no test file of its own whose Done-when check fails in no way: a Done-when check
+# alone does not show main holds the change (a cited file can be on main without the card's text), and the caller
+# blocks it as before.
+mainholds() { # <card> <issue> <worktree> <issue json> <commit>
+  local c=$1 n=$2 wt=$3 d='' fs=() f k r why='' sha t p='' err a miss
+  sha=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || sha=''
+  # The patch put on <commit> in an index of its own, so a test file the card deletes is not one to run. Its test files
+  # are its own ones, as cardlist.sh owntests() picks them (testonly(), nothelpers()): a shared helper or stub runs no
+  # case. Main's copy of each must hold every line the patch adds to it, so a case of the card that main's copy lacks
+  # is not taken as run.
+  if d=$(mktemp -d) && { GIT_INDEX_FILE=$d/index git -C "$wt" read-tree "$5" && GIT_INDEX_FILE=$d/index git -C "$wt" apply --cached "$wt.patch"; } 2>/dev/null; then
+    mapfile -t fs < <(GIT_INDEX_FILE=$d/index git -C "$wt" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM "$5" -- 2>/dev/null | testonly | nothelpers "$wt")
+    for f in "${fs[@]}"; do
+      if [ ! -f "$wt/$f" ]; then why+=" its test file $f is not on main;"
+      elif ! a=$(GIT_INDEX_FILE=$d/index git -C "$wt" diff --cached --text --no-ext-diff --no-color -U0 "$5" -- ":(literal)$f" 2>/dev/null); then why+=" the lines the card adds to its test file $f could not be read;"
+      elif miss=$(awk 'h && /^\+/ {print substr($0, 2)} /^@@/ {h = 1}' <<<"$a" | grep -vxF -f "$wt/$f"); [ -n "$miss" ]; then
+        miss=${miss%%$'\n'*}; why+=" main's copy of its test file $f lacks a line the card adds to it: ${miss:0:200};"; fi
+    done
+  else why+=" the card's test files could not be read from its patch;"; fi
+  [ -z "$d" ] || rm -rf -- "$d"
+  t=$(printf '%s, ' "${fs[@]}"); t=${t%, }
+  if [ ${#fs[@]} != 0 ] && [ -z "$why" ]; then
+    { scoped TEST_GIVEN "${#fs[@]}" bugrun "$wt" "${fs[@]}" && [ ! -s "$wt.stop" ] && [ ! -s "$wt.late" ]; } \
+      && p="its test files $t pass" || why+=" its test files $t do not all pass on main's code at ${sha:0:12};"
+    rm -f "$wt.rerun" "$wt.late" # a run with no change keeps no list for the card's next Test step
+  fi
+  r=$(dwsaved "$wt" "$4") && r=${r#*$'\n'} || r=''
+  if ! k=$(donewhen "$wt" "$4" "$r" any 2>/dev/null); then why+=" its Done-when check could not run;"
+  elif [ -n "$k" ]; then
+    if jq -e '.met == .items and .failed == [] and (.notes // []) == []' <<<"$k" >/dev/null 2>&1; then p+="${p:+ and }its Done-when check holds"
+    else why+=" its Done-when check does not hold there: $(jq -r '[.failed[], (.notes // [])[]] | join("; ") | .[0:400]' <<<"$k" 2>/dev/null);"; fi
+  fi
+  [ ${#fs[@]} != 0 ] || [ -n "$why" ] || return 1
+  [ -z "$why" ] || { block "$c" "$n" "$wt" "fix: the session that brought the card's change onto main lost the change:${why%;}"; return 0; }
+  err=$(locked closed "$c" "$n" "$wt" "Main already holds the card's change: the session that brought it onto main left no change, and on main's code at ${sha:0:12} $p." "on main's code $p") \
+    || { block "$c" "$n" "$wt" "fix: the session that brought the card's change onto main left no change, and $err"; return 0; }
+  clean "$wt"
 }

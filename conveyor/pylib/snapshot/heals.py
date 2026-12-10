@@ -29,7 +29,7 @@ from .jqv import (
     tostring,
     unique,
 )
-from .jqv import loads as jload
+from .records import loads
 from .release import branch, git
 from .testfiles import runnerfiles, testpaths, tracked
 
@@ -255,15 +255,9 @@ def healsended(f, es, cards, ended, snap=None):
     except JqError:
         tc = {}
     no = [i for i in ids if not test(i, "^[0-9]+$")]
-    ls = []
-    for t in (ended or "").split("\n") + list(cards or ()):
-        try:
-            o = jload(t)
-        except ValueError:
-            continue
-        if isinstance(o, dict) and ((isnum(o.get("issue")) and tostring(o["issue"]) in ids) or (no and isinstance(o.get("card"), str) and (
-                jin(o.get("step"), ("landed", "closed")) or (o.get("step") == "picked" and isinstance(o.get("entry"), str) and o["entry"] in no)))):
-            ls.append(o)
+    ls = [o for o in loads((ended or "").split("\n") + list(cards or ()))
+          if (isnum(o.get("issue")) and tostring(o["issue"]) in ids) or (no and isinstance(o.get("card"), str) and (
+              jin(o.get("step"), ("landed", "closed")) or (o.get("step") == "picked" and isinstance(o.get("entry"), str) and o["entry"] in no)))]
     over = {x["card"] for x in ls if isinstance(x.get("card"), str) and jin(x.get("step"), ("landed", "closed"))}
     landed = {x["card"] for x in ls if isinstance(x.get("card"), str) and x.get("step") == "landed"}
     fly = _rows(snap, "inFlight") + [x for x in _rows(snap, "belt") if x.get("landed") is not True]
@@ -302,7 +296,7 @@ def harmends(es, en):
 def healssnap(f, cards=(), ended=None, snap=None):
     """healssnap(): the selfheals part, with the card lines cards and the ended list's text ended (the snapshot's copy
     of each) for whether each move up to harm's card has ended, and the snapshot record snap ($d/out: its inFlight,
-    needsYou and queue) for where it is now; None where the shell's jq stops."""
+    belt, needsYou and queue) for where it is now; None where the shell's jq stops."""
     sh = os.path.join(f.st, "selfheals.jsonl")
     try:
         m = areamap(f)
@@ -342,24 +336,24 @@ def stepmodels(f):
     return out
 
 
-# HEALSFIXRE and HEALSFIXEST of lib/healsfix.sh.
-FIXRE = re.compile("comment|header says|doc says|docs say|describes", re.IGNORECASE)
-FIXEST = 0.10
-
-
 def fixable(f, es, m):
     """healssnap's fixable: what a start of `heals fix` takes now, for the Board's button: ids, the ids of the entries
     of es that healsfixentries() (lib/healsfix.sh) gives against the head of main (open, effect cleanup, a finding
-    that holds one of FIXRE and names a file, fileof($m; ""), that git lists there); estimate, the pack's
-    heals.fix.estimate (FIXEST when not set; None when it is no number, which the engine refuses). git reads main's
-    files only when an entry could be taken; ids is None when it cannot read them."""
+    that holds one of the fact healsfixre, HEALSFIXRE, case ignored, and names a file, fileof($m; ""), that git lists
+    there); estimate, the pack's heals.fix.estimate (the fact healsfixest, HEALSFIXEST, when not set; None when it is
+    no number, which the engine refuses). git reads main's files only when an entry could be taken; ids is None when
+    it cannot read them, or the snapshot is not given healsfixre; estimate None when the pack sets none and the
+    snapshot is not given healsfixest."""
     try:
         v = f.get("heals.fix.estimate")
     except PackError:
         v = None
-    est = FIXEST if v in (None, "") else v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+    est = f.healsfixest if v in (None, "") else v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+    if f.healsfixre is None:
+        return {"ids": None, "estimate": est}
+    fixre = re.compile(f.healsfixre, re.IGNORECASE)
     cands = [(x["id"], p) for x in _open(es) if isinstance(x.get("id"), str) and x.get("effect") == "cleanup"
-             and isinstance(x.get("finding"), str) and FIXRE.search(x["finding"])
+             and isinstance(x.get("finding"), str) and fixre.search(x["finding"])
              for p in [fileof(x["finding"], m, "")] if p is not None]
     if not cands:
         return {"ids": [], "estimate": est}

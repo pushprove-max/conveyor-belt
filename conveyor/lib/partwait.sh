@@ -50,11 +50,18 @@ partshut() { # <the record's cards json> <the card lines read, one a line>
 # can take it: no retry of the sibling comes to give it back. With [look] (testpick() asked to look only, outside the
 # lock), none is given back, but each is read as given back, as the pick under the lock would read it. Prints the card
 # lines read without the lines of the parts given back; when the records cannot be read, the lines as they are given.
-partfree() { # <the record's cards json> <the card lines read, one a line> [look]
-  local f c
+# A landed line whose commit main does not hold (offlanded(), lib/lane.sh) is no landing, as testpick() reads it. Bug:
+# with push off and defaultBranch set to a branch from before the sibling landed, the part was given back. <off>, those
+# commits as testpick() read them for this pick, so they are read once; not given (tcback()): read here. They go to jq
+# in a file: Linux refuses an argument over 128 KiB, and a long off-main history passes it.
+partfree() { # <the record's cards json> <the card lines read, one a line> [look] [<off>]
+  local f c off=''
   local -a b=()
-  f=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r | [inputs | fromjson? | objects] as $l
-    | ($l | map(select('"$TADONE"') | .card) | INDEX(.)) as $landed
+  # Read only when a line waits on a sibling: no process starts on a pick with none.
+  if [ $# -ge 4 ]; then off=$4
+  else [[ $2 != *'"waitsOn"'* ]] || ! declare -F offlanded >/dev/null || off=$(offlanded <<<"$2") || off=''; fi
+  f=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --rawfile off <(printf '%s' "$off") "$TALANDED"'input | fromjson as $r | [inputs | fromjson? | objects] as $l
+    | talanded($l; $off) as $landed
     | ($l | map(select((.card | type) == "string" and (.step | IN("landed", "closed", "blocked", "pushed")))) | group_by(.card) | map({key: .[0].card, value: last}) | from_entries) as $end
     | $r[] | .card | strings | . as $c | $end[$c] | select(. != null and .step == "blocked" and (.waitsOn | type) == "string")
     | .waitsOn as $d | select($landed[(first($r[] | . as $e | select($d | IN($e.id, $e.card, ($e.was // [])[]))) | .card) // $d] != null) | $c') \
@@ -74,11 +81,9 @@ CARDENDS='def cardendsof($l): [$l[] | select(.step | IN("landed", "closed", "blo
 # The cards testpick() gives back with no one asked (TCRETRY below, its reason), one a line: each card of an entry of
 # <the record's cards json> blocked the first time (its entry has no card given back, but those blocked waiting on a
 # shut sibling, depBlocks), not stopped for the owner's yes nor waiting on the owner (ASKSOWNER, NEEDSOWNER), nor on a
-# sibling (waitsOn), nor stopped at a dollar limit (USDSTOPAT: a retry would start a new card budget, #2935); with
-# <keep> a json list, only a card whose entry's id or card it names. Not one whose process is
-# still ending (cardsending(), below), which retry() refuses: the pick's commit reads each card named as given back.
-# The start of each reason usdstop() (lib/records.sh) blocks a card with when it spent its card or issue limit.
-USDSTOPAT='stopped at the dollar limit'
+# sibling (waitsOn), nor stopped at a dollar limit (USDSTOPAT, usdstop()'s reason, lib/records.sh: a retry would
+# start a new card budget, #2935); with <keep> a json list, only a card whose entry's id or card it names. Not one whose
+# process is still ending (cardsending(), below), which retry() refuses: the pick's commit reads each card named as given back.
 tcfirst() { # <the record's cards json> <the card lines read, one a line> <keep: a json list, or null>
   local f e c
   f=$(printf '%s\n%s\n' "$1" "$2" | jq -Rrn --arg yes "$YES" --arg lintyes "$LINTYES" --arg asks "$ASKSOWNER" --arg need "$NEEDSOWNER" --arg usd "$USDSTOPAT" --argjson keep "$3" "$CARDENDS"'input | fromjson as $r | cardends as $end
@@ -99,11 +104,12 @@ cardsending() {
 # one), for retry()'s refusal (lib/issues.sh): "card <card>: pid <pid>", the pid of its last worktree line, or before
 # that line, of the start line of its split judge (splitpid(), lib/slices.sh), then, while that process runs
 # (p_alive()), one line for each process under it (tree(), lib/run.sh): "  pid <pid>: <its command line, cut to 120
-# characters>". A process that ended between the two looks is left out.
+# characters>". A process that ended between the two looks is left out. The line read is the one stuckcard()
+# (lib/run.sh) reads: the last such line with a pid and a start time (PIDLINE, lib/records.sh).
 cardprocs() {
   local c p t k a
-  jq -Rrn '[inputs | fromjson? | objects] | group_by(.card)[] | select(all(.step | IN("landed", "pushed", "closed", "blocked") | not))
-    | (map(select(.step == "worktree" or (.step == "start" and .of == "split"))) | last) as $w | "\(.[0].card)\t\($w.pid // "")\t\($w.started // "")"' | while IFS=$'\t' read -r c p t; do
+  jq -Rrn "$PIDLINE"'[inputs | fromjson? | objects] | group_by(.card)[] | select(all(.step | IN("landed", "pushed", "closed", "blocked") | not))
+    | pidline as $w | "\(.[0].card)\t\($w.pid // "")\t\($w.started // "")"' | while IFS=$'\t' read -r c p t; do
     [[ $p =~ ^[1-9][0-9]*$ ]] || { printf 'card %s: no pid in its lines\n' "$c"; continue; }
     p_alive "$p" "$t" || { printf 'card %s: pid %s, not running\n' "$c" "$p"; continue; }
     printf 'card %s: pid %s\n' "$c" "$p"
@@ -121,10 +127,19 @@ tcretry() { TACARDSHELD=1 RETRYWHY=$TCRETRY retry "$1" > /dev/null 2>&1 && echo 
 # either. Each entry of the record comes out once, in its place: testpick() saves the record it prints and picks by
 # index, so a dropped entry would be lost for good. Fails when one would not.
 tcparents() { # <the record's cards json> <the open issues json> <the card lines read, one a line>
-  local s
-  s=$(parentlines "$@") || return 1
+  local s rc
+  s=$(parentlines "$@"); rc=$? # 3: a question of GitHub got no answer, its parents read as unread (parentbodies())
+  [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
   jq -c --argjson s "$s" "$PARENTDEPS"'. as $r | parentdeps($s; if type == "string" then {pdeps: .} else {punread: true} end)
     | if length == ($r | length) then . else error("the record of cards lost an entry") end' <<<"$1"
+}
+# Of the record tcparents() printed, the `Depends on:` lines of each parent read (pdeps), {"<parent>": <lines>}, in
+# PICKPARENTS (lib/paths.sh), for the idle turn's check (pickfar(), lib/turns.sh): a closed parent's lines are asked
+# of GitHub at the pick alone, so no pick input holds them. A parent whose lines were not read is left out. A file
+# that cannot be written is left as it was: pickfar() reads a parent it lacks as maybe waiting.
+tcparentskeep() { # <tcparents()'s record>
+  { jq -c '[.[] | select(.pdeps | strings) | {key: (.parent | tostring), value: .pdeps}] | from_entries' <<<"$1" > "$PICKPARENTS.new" \
+    && mv -f "$PICKPARENTS.new" "$PICKPARENTS"; } 2>/dev/null || rm -f "$PICKPARENTS.new"
 }
 # parentdeps($s; f): the record's cards with their parent's lines: each entry without pdeps and punread, and a review
 # follow-up whose parent issue $s has a value for (by its number as text) with the fields f makes of that value. The
@@ -176,34 +191,46 @@ closedissues() { # <the issue numbers, one a line> <the open issues read this tu
 # The bodies of the parents not in the open issues, asked in one GraphQL question for each 100 of them, not one
 # `gh issue view` each: about 60 parents read each minute in each project spent the account's hourly GraphQL limit
 # (2026-11-30). A parent the answer lacks (deleted, or the question failed) keeps no body, so it is said unread below.
+# parentbodies() fails, printing the bodies so far, when the question got no whole answer, and parentlines() then
+# prints its lines all the same and exits 3: the pick reads them as before (tcparents()), and a keeper of the last good
+# answer (queuedfarkeep(), lib/snapshot.sh) keeps it. A whole answer has a repository object, and each error in it, and
+# each issue it gives as null, is GitHub's NOT_FOUND of one issue (deleted, or a pull request): any other error (a
+# resource limit, a timeout) leaves an issue unresolved, so the answer is partial. Bug: a failed or partial question
+# gave {"9":null} with exit 0, which replaced the kept cardparents, and its changed sum built an idle belt again.
 parentbodies() { # <the bodies so far, {"<n>": "<body>"}> <the issue fields of one question>
   local a
   a=$(issuesask "$2")
-  jq -c --argjson s "$1" '$s + ((.data.repository // {}) | with_entries(select(.value.body | strings) | {key: (.key | ltrimstr("i")), value: .value.body}))' <<<"${a:-null}" 2>/dev/null || printf '%s\n' "$1"
+  jq -ce --argjson s "$1" '(.data.repository | objects) as $a
+    | (.errors // [] | arrays) as $er | [$er[] | select(.type == "NOT_FOUND") | .path | arrays | select(length == 2 and .[0] == "repository") | .[1]] as $nf
+    | if ($er | all(.type == "NOT_FOUND")) and ($a | to_entries | all(.value != null or (.key | IN($nf[])))) then $s + ($a | with_entries(select(.value.body | strings) | {key: (.key | ltrimstr("i")), value: .value.body}))
+      else error("partial") end' <<<"${a:-null}" 2>/dev/null \
+    || { printf '%s\n' "$1"; return 1; }
 }
 parentlines() { # <the record's cards json> <the open issues json> <the card lines read, one a line>
-  local ps p out r='{}' qs='' n=0
+  local ps p out r='{}' qs='' n=0 miss=''
   ps=$(printf '%s\n%s\n' "$1" "$3" | jq -Rrn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r
     | ([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed
     | $r[] | select((.held | not) and $landed[.card // ""] == null and ((.label | strings) // "" | startswith("Review follow-up of "))) | .parent | numbers | select(. >= 1)' | sort -un) || return 1
   ps="[${ps//$'\n'/,}]"
+  # No review follow-up to read a parent for: the answer, with no jq started (#2563 cut the jq starts of each pick).
+  [ "$ps" != '[]' ] || { echo '{}'; return 0; }
   # The parents not in the open issues, in one jq run, not one for each parent (#2563).
   for p in $(jq -r --argjson ps "$ps" '$ps - map(.number) | .[]' <<<"$2"); do
     qs+=" i$p: issue(number: $p) { body }"; n=$((n + 1))
-    [ "$n" -lt 100 ] || { r=$(parentbodies "$r" "$qs"); qs='' n=0; }
+    [ "$n" -lt 100 ] || { r=$(parentbodies "$r" "$qs") || miss=1; qs='' n=0; }
   done
-  [ -z "$qs" ] || r=$(parentbodies "$r" "$qs")
+  [ -z "$qs" ] || r=$(parentbodies "$r" "$qs") || miss=1
   # The whole answer in one jq run (#2563): each stderr line on a line of its own (a body's line has no newline), then
   # the answer, last. The open issues and the bodies go on its input, as Linux refuses an argument over 128 KiB.
   out=$(printf '%s\n%s\n' "$2" "$r" | jq -nr --argjson ps "$ps" "$DEPS"'input as $o | input as $r
     | [$ps[] | . as $p | (first($o[] | select(.number == $p) | {body: (.body // "")}) // ($r[$p | tostring] | strings | {body: .}) // null) as $j
       | if $j == null then {p: $p, say: "conveyor: the Depends on: lines of #\($p) could not be read; its review follow-ups wait"}
-        else ($j | cardbaddeps | first) as $b
-        | if $b != null then {p: $p, say: "conveyor: #\($p) has the line \"\($b[0:200])\", not a list of issues in the form #N; its review follow-ups wait"}
+        else ($j | cardbaddeps | badrule) as $b
+        | if $b != null then {p: $p, say: "conveyor: #\($p) has \($b); its review follow-ups wait"}
           else {p: $p, line: ([$j.body | splits("\r?\n") | select(test("^\\s*Depends on:"))] | join("\n"))} end end]
     | {lines: (map({key: (.p | tostring), value: .line}) | from_entries), say: [.[].say | strings]} | (.say[]), (.lines | tojson)') || return 1
   [ "${out%$'\n'*}" = "$out" ] || printf '%s\n' "${out%$'\n'*}" >&2
-  printf '%s\n' "${out##*$'\n'}"
+  printf '%s\n' "${out##*$'\n'}"; [ -z "$miss" ] || return 3
 }
 # The sibling card a part's lines (retry()'s) say it is blocked on (its last end line is a blocked one with waitsOn), or
 # nothing: Retry of the part retries that sibling. Nothing while partback() gives the part back.
@@ -222,6 +249,37 @@ partback() { # <card>
     else echo "conveyor: card $c waits on $1, but could not be given back; retry it with \`conveyor.sh retry $c\`" >&2; fi
   done
 }
+# The split line of split part <card> given back, for partrestore() and partlabels(): sets the caller's l (the retried
+# card lines), e (the part's entry id: its picked line's entry, else <card>, as a slice never picked is its own entry
+# id), k (the lines not given back: the ended list's, where the archive run moves a closed umbrella's lines, and the
+# live ones) and s (the newest split line whose cards name e). Fails when none names it or a record cannot be read.
+partsplitof() { # <card>
+  l=$(stdb ask lines retried | jq -Rc 'fromjson? | objects | select(.card | type == "string")') || return 1
+  e=$(jq -rs --arg c "$1" '(first(.[] | select(.card == $c and .step == "picked" and .issue == 0 and (.noIssue | strings | test("^Split part of #[1-9][0-9]*$")))) | .entry // $c) // $c | strings' <<<"$l") || return 1
+  [ -n "$e" ] || return 1
+  k=$({ endedrecs && echo && stdb ask lines cards; } | jq -Rc 'fromjson? | objects') || return 1
+  s=$(printf '%s\n%s\n' "$k" "$l" | jq -Rcn --arg e "$e" '[inputs | fromjson? | objects | select(.step == "split" and any(.split.cards[]?; . == $e))] | sort_by(.time) | last // empty') || return 1
+  [ -n "$s" ]
+}
+# Before the lock (commands/retry.sh): the labels of the parent issue that partrestore() reads of GitHub, as
+# {"<n>": {labels}} (PARTLABELS), so no GitHub call waits under the lock, which every card record write waits on. Bug:
+# partrestore() asked GitHub there, up to 20 s, and once for each part of an umbrella. Of <issue> (an umbrella, whose
+# parts its retry gives back): <the issue's json>, which `retry` read already, when it has labels. Of <card id>, a card
+# with no line in the live records and no entry in TACARDS (one partrestore() can put back): its parent's labels
+# when the split line keeps none for the part and the open-issue list lacks the parent. {} otherwise.
+partlabels() { # <issue | card id> [<the issue's json>]
+  local l e k s n j
+  # The key is the issue's number as partrestore() reads it of the split line (a json number). Bug: `retry 05` keyed
+  # #5's labels "05", which partrestore() never looks up.
+  if [[ $1 =~ ^[0-9]+$ ]]; then jq -ce --arg n "$1" '($n | tonumber | tostring) as $n | {($n): {labels}} | select(.[$n].labels | arrays)' <<<"${2:-null}" 2>/dev/null || echo '{}'; return 0; fi
+  [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] && [ -n "${TACARDS:-}" ] && [ -z "$(stdb ask card "$1" 2>/dev/null)" ] \
+    && { [ ! -e "$TACARDS" ] || [ "$(tcentry "$1" "$(jq -c '.cards | arrays' "$TACARDS" 2>/dev/null)" 2>/dev/null)" = null ]; } \
+    && partsplitof "$1" 2>/dev/null && ! jq -e --arg e "$e" '.split.labels[$e]? | arrays' <<<"$s" >/dev/null 2>&1 \
+    && n=$(jq -r '.issue | numbers' <<<"$s") && [ -n "$n" ] && { names 2>/dev/null || :; } \
+    && ! jq -e --argjson n "$n" 'any(.[]?; .number == $n)' "$ISSUES" >/dev/null 2>&1 \
+    && j=$(timeout 20 gh issue view "$n" --json labels 2>/dev/null) && jq -ce --arg n "$n" '{($n): {labels}} | select(.[$n].labels | arrays)' <<<"$j" 2>/dev/null \
+    || echo '{}'
+}
 # Under the lock (retry()): split part <card>, given back (its lines in the retried file) and with no entry in TACARDS
 # (a shut of the part once given back takes its entry off: testcardact(), lib/testcardact.sh), gets its entry back
 # (#1914). The entry is made from its slice of the last split line, of the ended list, the card records or the retried
@@ -235,18 +293,12 @@ partback() { # <card>
 # its own card. Exit 1 and no line when <card> is no split part given back or has an entry still; 2 and a line when a
 # card of the part landed or closed not shut (in the ended list or the card records), when the split line is not of the
 # shape splitcards() writes (the line names it), or when the record cannot be read or written. Takes TACARDS.lock
-# itself, but not with TACARDSHELD set (testpick() holds it).
+# itself, but not with TACARDSHELD set (testpick() holds it). Asks GitHub nothing: it runs under the lock, which every
+# card record write waits on; a closed parent's labels are those `retry` read before the lock (PARTLABELS, partlabels()).
 partrestore() { # <card>
   local l e k s d n am lock='' rec labels j rc=0
   [ -n "${TACARDS:-}" ] || return 1
-  l=$(stdb ask lines retried | jq -Rc 'fromjson? | objects | select(.card | type == "string")') || return 1
-  # A slice never picked (no picked line) is its own entry id: the split line below must name it.
-  e=$(jq -rs --arg c "$1" '(first(.[] | select(.card == $c and .step == "picked" and .issue == 0 and (.noIssue | strings | test("^Split part of #[1-9][0-9]*$")))) | .entry // $c) // $c | strings' <<<"$l") || return 1
-  [ -n "$e" ] || return 1
-  # The lines not given back: the ended list's (the archive run moves a closed umbrella's lines there) and the live ones.
-  k=$({ endedrecs && echo && stdb ask lines cards; } | jq -Rc 'fromjson? | objects') || return 1
-  s=$(printf '%s\n%s\n' "$k" "$l" | jq -Rcn --arg e "$e" '[inputs | fromjson? | objects | select(.step == "split" and any(.split.cards[]?; . == $e))] | sort_by(.time) | last // empty') || return 1
-  [ -n "$s" ] || return 1
+  partsplitof "$1" || return 1
   # The newest amend of the part (partamend()): its items, not the split's, go on the entry put back. Bug: a part amended
   # and then shut came back with the split's Done-when, which the owner had replaced.
   am=$(printf '%s\n%s\n' "$k" "$l" | jq -Rcn --arg e "$e" '[inputs | fromjson? | objects | select(.step == "amend" and (.amend | objects | .entry) == $e)] | sort_by(.time) | last // null') || return 1
@@ -273,13 +325,14 @@ partrestore() { # <card>
   # The labels splitcards() gave the part, which the split line keeps by entry id. Bug: they were read from the
   # open-issue list alone, and a shut part's parent is closed (testcardact()), so the entry came back with no area, type
   # or priority label, and the pick could not apply rules.never to it (testpick()). A split line that keeps none for the
-  # part (written before it kept them): the parent's own labels, from the open-issue list, else from GitHub, as a closed
-  # parent keeps them. Bug: a closed parent's were not read, and the entry came back with none. Unread: refused.
+  # part (written before it kept them): the parent's own labels, from the open-issue list, else those `retry` read of
+  # GitHub before the lock (PARTLABELS), as a closed parent keeps them. Bug: a closed parent's were not read, and the
+  # entry came back with none. Unread: refused.
   if labels=$(jq -ce --arg e "$e" '.split.labels[$e]? | arrays' <<<"$s" 2>/dev/null); then :
   else names 2>/dev/null || :
   j=$(jq -ce --argjson n "$n" 'first(.[]? | select(.number == $n)) | {labels: (.labels // [])}' "$ISSUES" 2>/dev/null) \
-    || j=$(timeout 20 gh issue view "$n" --json labels 2>/dev/null) && jq -e '(.labels | type) == "array" and all(.labels[]; (.name | type) == "string")' <<<"$j" >/dev/null 2>&1 \
-    || { echo "conveyor: card $1 has no entry to give back: the split line of #$n keeps no labels for it, and the labels of #$n could not be read, so its area would be lost; retry it when GitHub answers; nothing changed" >&2; return 2; }
+    || j=$(jq -ce --arg n "$n" '.[$n]? | objects' <<<"${PARTLABELS:-null}" 2>/dev/null) && jq -e '(.labels | type) == "array" and all(.labels[]; (.name | type) == "string")' <<<"$j" >/dev/null 2>&1 \
+    || { echo "conveyor: card $1 has no entry to give back: the split line of #$n keeps no labels for it, and the labels of #$n could not be read, so its area would be lost; retry it with \`conveyor.sh retry $1\` when GitHub answers; nothing changed" >&2; return 2; }
   labels=$(jq -c --arg a "${AREA:-}" --arg t "${TYPE:-}" --arg f "${FOLLOWUP:-}" --argjson p "${PRIOS:-[]}" '(.labels | map(.name) | map(select(($a != "" and startswith($a)) or . == $t or IN($p[]))) | unique) + [$f | select(. != "")]' <<<"$j") || return 2
   fi
   if [ -z "${TACARDSHELD:-}" ]; then
@@ -320,35 +373,44 @@ partrestore() { # <card>
 # lib/records.sh): a part shut long ago has its picked and closed lines there once the archive run moved them.
 # Refused, with why and exit 2, for a card of an issue (`shut <issue> --closed` is that), a card of no such entry, an
 # entry that is no split part, a card the part no longer has, a part with no card lines, an open card, a card that
-# landed already and one closed as already done (closed(), lib/followups.sh: TADONE reads it as landed); exit 1 when the record or the card's lines do not read (one line that is no json is enough), or
+# landed already, one closed as already done (closed(), lib/followups.sh: TADONE reads it as landed) and one dropped as moved out (below); exit 1 when the record or the card's lines do not read (one line that is no json is enough), or
 # the line is not written.
-partdone() { # <card id>
+# With moved (`shut <card id> --moved`, #3181): the part's work was moved out of its issue and never ran. It ends with
+# a closed line with the reason MOVEDOUT, no landed line, which TADONE reads as done, so the parts that depend on it are
+# picked as above; the umbrella's close comment names it as not built (umbrellas(), lib/slices.sh). Bug: a plain `shut`
+# left those parts blocked, and `--done` recorded the part as landed though its work did not run.
+partdone() { # <card id> [moved]
   local why l lock rc=0
   check || return 1
   [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] || { echo "conveyor: $1 is no card of a split part: a card of an issue is closed with \`conveyor.sh shut <issue> --closed\` once the issue is closed; nothing changed" >&2; return 2; }
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing changed" >&2; return 1; }
-  if [ -e "$TACARDS" ] && ! why=$(jq -er --arg c "$1" '.cards | arrays | first(.[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))) // null
+  # The flag given is the one the refusal names: --moved never sends the owner to --done, which writes a landed line.
+  if [ -e "$TACARDS" ] && ! why=$(jq -er --arg c "$1" --arg flag "--${2:-done}" '.cards | arrays | first(.[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))) // null
       | if . == null then "is in no entry of the record of the cards with no GitHub issue"
         elif (.label | strings | test("^Split part of #[1-9][0-9]*$")) | not then "is no split part: its entry is not labelled \"Split part of #<issue>\""
-        elif (.card | type) == "string" and .card != $c then "is no longer the part'"'"'s card: its card is \(.card); shut that card with `--done`"
+        elif (.card | type) == "string" and .card != $c then "is no longer the part'"'"'s card: its card is \(.card); shut that card with `\($flag)`"
         elif .card == null then "has no card lines (a part not picked yet is taken off the record with `conveyor.sh shut \($c)`)"
         else "" end' "$TACARDS" 2>/dev/null); then
     echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; rc=1
   elif [ ! -e "$TACARDS" ]; then why="is in no entry of the record of the cards with no GitHub issue"; fi
-  [ "$rc" = 0 ] && [ -z "$why" ] && { why=$(cardall "$1" | jq -rs --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'map(select(.card == $c)) as $l
+  [ "$rc" = 0 ] && [ -z "$why" ] && { why=$(cardall "$1" | jq -rs --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --arg mv "$MOVEDOUT" 'map(select(.card == $c)) as $l
     | if $l == [] then "has no card lines (a part not picked yet is taken off the record with `conveyor.sh shut \($c)`)"
       elif $l | any(.[]; .step | IN("landed", "pushed")) then "landed already"
+      elif $l | any(.[]; .step == "closed" and .reason == $mv) then "was dropped as moved out already, and each part that depends on it can be picked already"
       elif $l | any(.[]; .step == "closed" and (.reason // "" | IN($shut, $own, $eng) | not)) then "was closed as already done on main, and each part that depends on it can be picked already"
       elif $l | any(.[]; .step | IN("closed", "blocked")) | not then "has not ended: stop it with `conveyor.sh shut \($c)` first"
       else "" end') || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; rc=1; }; }
   if [ "$rc" = 0 ] && [ -n "$why" ]; then echo "conveyor: card $1 $why; nothing changed" >&2; rc=2
+  elif [ "$rc" = 0 ] && [ "${2:-}" = moved ]; then
+    l=$(line "$1" 0 closed ok "$(jq -cn --arg r "$MOVEDOUT" '{reason: $r}')") && append "$l" || { echo "conveyor: the closed line of card $1 could not be written" >&2; rc=1; }
   elif [ "$rc" = 0 ]; then
     l=$(line "$1" 0 landed ok '{"done":"main"}') && append "$l" || { echo "conveyor: the landed line of card $1 could not be written" >&2; rc=1; }
   fi
   exec {lock}>&-
-  [ "$rc" = 0 ] && echo "conveyor: card $1 was shut as done on main: it is landed with no commit, and each part that depends on it can be picked"
-  return $rc
+  [ "$rc" = 0 ] || return $rc
+  if [ "${2:-}" = moved ]; then echo "conveyor: card $1 was dropped as moved out of its issue: it is closed, not landed, and each part that depends on it can be picked"
+  else echo "conveyor: card $1 was shut as done on main: it is landed with no commit, and each part that depends on it can be picked"; fi
 }
 # `conveyor.sh part <card id> amend --done-when <file>` (#1960), under the lock: the Done-when items of split part
 # <card> (its entry in TACARDS, by its id or its card, labelled "Split part of #<n>", that a split line names) become
@@ -379,7 +441,8 @@ tcfixed() { # <card>
       else "" end'
 }
 # The first entry of <cards> (the cards array of TACARDS) that <card> names, by its id, its card or a card it was
-# (.was), or null. Its callers: partamendon(), carddecideon() and tcanswer() (lib/testcardact.sh).
+# (.was), or null. Its callers: partamendon() (below), carddecideno(), carddecideon() and tcanswer()
+# (lib/testcardact.sh), ownerblock() and ownerdecided() (commands/retry.sh) and partlabels() (above).
 tcentry() { # <card> <cards json>
   jq -c --arg c "$1" 'first(.[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))) // null' <<<"$2"
 }

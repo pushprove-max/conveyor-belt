@@ -41,7 +41,7 @@ skiprun() { # <card id>
     && pid=$(jq -er 'select(.step == "test") | .pid | numbers' "$CARDS/$1.live" 2>/dev/null) && kill -0 "$pid" 2>/dev/null && echo "$pid"
 }
 # The modes skiptests() takes for the card now, one a line: land while its Test step's run runs, and fix too once that
-# run has a failure to fix (ownfailed()); none otherwise. The Board shows a Skip tests button for each (skipsnap(),
+# run has a failure to fix (ownfailed()); none otherwise. The Board shows a Skip tests button for each (actsnap(),
 # lib/snapshot.sh).
 skipmodes() { # <card id>
   skiprun "$1" > /dev/null || return 0

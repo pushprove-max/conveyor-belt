@@ -237,7 +237,7 @@ EOF
     # The pack's auto.reserved and the owner's profile (owner-way.md): its "Never decide; ask" and "Hard lines" items.
     heldlist RES || die "the pack's auto.reserved or the owner's profile could not be read"
     L=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl}
-    open='[]' seen='' cnt='{}' kept=''
+    open='[]' seen='' cnt='{}' kept='' th='{}'
     # A blocked-card decision's key: its issue and the first 200 characters of its block reason, digits as N (the card id and the
     # timings in a reason differ on each block of one issue, and the engine cut the reason at 300 characters before the digits
     # changed its length, so its end differs). seen: the keys of the blocked-card decisions already answered with the recommended
@@ -245,14 +245,19 @@ EOF
     # keyed on its "this block:" reason, so the owner's retry of a second review block counts for a later block of that reason.
     # A plain block's reason is keyed whole. A reason that quotes "; the block review-retry gave back: " (the separator
     # needsask() puts between the two RRAGAIN reasons) makes the RRAGAIN text say no one place where "this block:" ends,
-    # so such a question gives a key for each place it can end: seen then holds the one a plain block of that reason has.
+    # so needsask() keeps that block's reason alone ($AD/asked/<id>.this.txt, askthis(); $th: each by its id), and the
+    # question is keyed on it when its "this block:" text starts with it and the separator; one put by an engine before
+    # that file is keyed on its card's block reason in the records ($th, below). One with neither gives a key for each
+    # place it can end: seen then holds the one a plain block of that reason has.
     # Bugs: the RRAGAIN reason was cut at the quote and the plain one was not, so auto retried a block of that reason the
-    # owner had retried; then both were cut there, so a plain block that differs only after the quote was held as retried.
+    # owner had retried; then both were cut there, so a plain block that differs only after the quote was held as retried;
+    # then a plain block whose reason was another of those places (the earlier reason quoting the separator) was too.
     # The RRAGAIN question itself is always held (below), so only seen reads its keys.
-    bkey='def bkey: "; the block review-retry gave back: " as $s | (.question // "")
+    bkey='def bkey: "; the block review-retry gave back: " as $s | ((.id | strings) // "") as $id | (.question // "")
       | (capture("^Card \\S+ \\(#(?<n>[0-9]+)\\) is blocked with its work kept: (?<r>.*)\\. What should the engine do with it\\?\\z")?
         // (capture("^Card \\S+ \\(#(?<n>[0-9]+)\\) " + $rr + ", its work kept in .+?\\.patch: this block: (?<b>.*)\\. What should the engine do with it\\?\\z")?
-          | .n as $n | (.b | split($s)) as $p | range(1; $p | length) | {n: $n, r: ($p[:.] | join($s))})
+          | .n as $n | $th[0][$id] as $t | (if ($t | type) == "string" and (.b | startswith($t + $s)) then [$t]
+            else (.b | split($s)) as $p | [range(1; $p | length) | $p[:.] | join($s)] end)[] | {n: $n, r: .})
         // empty)
       | "\(.n) \(.r | gsub("[0-9]+(\\.[0-9]+)?"; "N") | .[:200])";'
     if [ -e "$L" ]; then
@@ -261,7 +266,27 @@ EOF
       cnt=$(jq -cs 'group_by(.id) | map({key: .[0].id, value: length}) | from_entries' "$L") || die "the ledger $L could not be read"
       all=$(CONVEYOR_MAIN=$MAIN bash "$DECISION" list) || die "the ledger $L could not be read"
       open=$(jq -c '[.[] | select(.answeredAt == null)]' <<<"$all") || die "the ledger $L could not be read"
-      seen=$(jq -r --arg rr "$RRAGAIN" "$bkey"'.[] | select(.answeredAt != null and (.id | startswith("blocked-")) and .answer == .proposedDefault) | bkey' <<<"$all") || die "the ledger $L could not be read"
+      # $th: the "this block" reason of each answered decision asked as RRAGAIN says: its kept text (askthis(),
+      # lib/needsask.sh), else, when its question quotes the separator more than once (the text does not say where
+      # "this block:" ends), the reason of the card's last blocked line in the records, read from the card records and
+      # then the retried file, where the owner's retry moves its lines (that order finds a card the move takes between
+      # the two reads). Bug: a question put by an engine before askthis() and retried before the upgrade had no kept
+      # text, and a plain block whose reason was another place it could end was held as already retried. One line each,
+      # no tab (each run of white space as one space, as needsask() puts it). $th goes to jq as a file (thj): as an
+      # argument, many long reasons pass the length one may have, and auto decide stopped there (Argument list too long).
+      th=$(jq -r --arg rr "$RRAGAIN" '.[] | select(.answeredAt != null and (.id | strings | test("^blocked-[A-Za-z0-9._-]+$"))
+          and ((.question | strings) // "" | test("^Card \\S+ \\(#[0-9]+\\) " + $rr + ", its work kept in ")))
+          | [.id, (.question | split("; the block review-retry gave back: ") | length > 2)] | @tsv' <<<"$all" \
+        | while IFS=$'\t' read -r i amb; do
+            if [ -s "$AD/asked/$i.this.txt" ]; then printf '%s\t%s\n' "$i" "$(< "$AD/asked/$i.this.txt")"
+            elif [ "$amb" = true ]; then
+              r=$(a=$(stdb ask card "${i#blocked-}") && b=$(stdb ask retriedcard "${i#blocked-}") && printf '%s\n%s\n' "$a" "$b" \
+                | jq -rn '[inputs | objects | select(.step == "blocked")] | last | .reason | strings | gsub("\\s+"; " ")') || exit 1
+              [ -z "$r" ] || printf '%s\t%s\n' "$i" "$r"
+            fi
+          done \
+        | jq -cnR '[inputs | split("\t") | {key: .[0], value: (.[1:] | join("\t"))}] | from_entries') || die "the block reasons of the answered decisions could not be read"
+      seen=$(jq -r --arg rr "$RRAGAIN" --slurpfile th <(printf '%s' "$th") "$bkey"'.[] | select(.answeredAt != null and (.id | startswith("blocked-")) and .answer == .proposedDefault) | bkey' <<<"$all") || die "the ledger $L could not be read"
     fi
     w=$(way) d=0 k=0
     # put <text>: the text added to the log just before its "## Waiting for the owner" heading (the end of "## Decisions").
@@ -320,7 +345,7 @@ EOF
       if [ -n "$t" ]; then hold "$id" "$q" "reserved: $t"; continue; fi
       # A card blocked again for a reason its issue was already retried for goes to the owner (rules.md "Cards": a repeated
       # block is the owner's), not to a third try that meets the same check.
-      bk=$(jq -r --arg rr "$RRAGAIN" "$bkey"'bkey' <<<"$row")
+      bk=$(jq -r --arg rr "$RRAGAIN" --slurpfile th <(printf '%s' "$th") "$bkey"'bkey' <<<"$row")
       if [ -n "$bk" ] && grep -qxF -- "$bk" <<<"$seen"; then hold "$id" "$q" "this issue was already retried with its recommended step for the same block reason"; continue; fi
       # A picker ask with no "(Recommended)" option is in the ledger with the default "none" (ask-records-decision.sh).
       [ -n "${def//[[:space:]]/}" ] && [ "$def" != none ] || { hold "$id" "$q" "no recommended option"; continue; }

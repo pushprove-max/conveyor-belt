@@ -107,7 +107,9 @@ carriedrec() { # <worktree> [<partial file>]
 # give the tests that have no pass on record; cacheoff() keeps off a file whose inputs are the same as at a pass. One
 # already on the list with only some of its cases (TEST_CASES) runs whole: a case it does not name can read that file.
 # READADD: the files it added, at most test.cardFiles (lib/cardlist.sh readcap()); READLINKS: how many of them are
-# linked files (lk, listcmd()'s) the cap left out; READWHOLE: set when it made one run whole (listcmd() counts these).
+# linked files (lk, listcmd()'s) the cap left out; READWHOLE: set when it made one run whole (listcmd() counts these);
+# READFROM: `<file>\t<src>` of each file of READADD, src the first changed file whose readers hold it (pyreaders()'s
+# from), for listreasons()' reader:<src>.
 # sharedin <worktree> <changes>: of the files the change touches (name-status lines), those the test map marks as
 # shared (mapread()'s shared: a source of an area that runs all tests, or one that more than half the mapped tests
 # touch), one a line. The last pass of each test file read such a file (the engine's conveyor/tests/lib.sh, which
@@ -131,7 +133,7 @@ lessshared() {
 # shellcheck disable=SC2034,SC2154 # READWHOLE is read by listcmd() (lib/cardlist.sh), and lk is its own
 readersin() { # <worktree>
   local f c rs=()
-  READADD=(); READOUT=(); READCAP=''; READWHOLE=''; READLINKS=0; READSHARED=''
+  READADD=(); READOUT=(); READCAP=''; READWHOLE=''; READLINKS=0; READSHARED=''; READFROM=''
   [ -s "$TESTCACHE" ] && c=$(git -C "$1" -c core.quotePath=false diff --cached --name-status --no-renames HEAD -- 2>/dev/null) && [ -n "$c" ] || return 0
   pyreaders "$1" "$c" || return 0
   READSHARED=$(jq -r '.shared[]' <<<"$READERS")
@@ -141,6 +143,8 @@ readersin() { # <worktree>
   done < <(jq -r '.whole[]' <<<"$READERS")
   mapfile -t rs < <(jq -r '.add[]' <<<"$READERS")
   readcap "${rs[@]}"; runnersout
+  [ ${#READADD[@]} = 0 ] || READFROM=$(jq -r '.from // {} | to_entries[] | "\(.key)\t\(.value)"' <<<"$READERS" \
+    | awk -F'\t' 'NR == FNR { a[$0] = 1; next } ($1 in a)' <(printf '%s\n' "${READADD[@]}") -)
 }
 # The cases of the test file <file> that the staged change in <worktree> adds or changes (listcmd(), #414), A to Z, one
 # a line: by the case scan (CASESCAN, lib/testfiles.sh) of main's file (HEAD) and of the staged one, each case of the
@@ -154,8 +158,8 @@ owncases() { # <worktree> <file> [<tree a> <tree b>]
   local c a=${3:-HEAD} b=${4:-} d=(--cached "${3:-HEAD}")
   [ -z "$b" ] || d=("$a" "$b")
   git -C "$1" cat-file -e "$a:$2" 2>/dev/null || return 1
-  c=$({ git -C "$1" show "$a:$2" | awk -v q="'" "$CASESCAN" | sed 's/^/a\t/'
-    git -C "$1" show "$b:$2" | awk -v q="'" "$CASESCAN" | sed 's/^/b\t/'
+  c=$({ git -C "$1" show "$a:$2" | awk -f "$HERE/lib/shscan.awk" -f "$HERE/lib/casescan.awk" | sed 's/^/a\t/'
+    git -C "$1" show "$b:$2" | awk -f "$HERE/lib/shscan.awk" -f "$HERE/lib/casescan.awk" | sed 's/^/b\t/'
     git -C "$1" diff -U0 --no-renames --no-color --no-ext-diff --no-textconv "${d[@]}" -- "$2" | sed 's/^/d\t/'; } 2>/dev/null | awk -F'\t' '
     # The line x of side s (a: the file at HEAD, b: the staged one) that the change takes out or adds, l.
     function at(s, x, l,   i, k) {
@@ -679,11 +683,12 @@ mainlinks() { # <worktree> <the commit last tested on> [key]
 # #1829 ran 8 such test files). Kept: a link to a test file with no pass on record, a `main:` key (mainlinks()), and a
 # link of an engine case file or library file to an engine case file, whose pass names each of those files whatever it
 # runs (cachereaders()). Also kept, as cachereaders() reads no pass for them: a link of a test file (testpaths()) to another
-# test file, and one to a test file whose last pass names more inputs than cachewhole() allows. Prints nothing when the file or the pack cannot be read.
+# test file, one to a test file whose last pass names more inputs than cachewhole() allows, and one of a key with a *
+# (src/x/**), as a file added under it is one no pass read. Prints nothing when the file or the pack cannot be read.
 linkslive() { # <worktree>
   local s t p; t=$(awk -F'\t' -v w="$(cachewhole "$1")" '{ n[$3] = NF - 3 } END { for (f in n) if (n[f] <= w + 0) print f }' "$TESTCACHE" 2>/dev/null | LC_ALL=C sort -u)
   s=$({ jq -r 'objects | keys[]' "$1/.conveyor/test-links.json" 2>/dev/null; printf '%s\n' "$t"; } | awk NF | LC_ALL=C sort -u | testpaths) || return 0
-  jqran p linkslive.jq && jq -c --rawfile t <(printf '%s\n' "$t") --rawfile s <(printf '%s\n' "$s") "$p" "$1/.conveyor/test-links.json" 2>/dev/null
+  jqran p linkslive.jq && jq -c --rawfile t <(printf '%s\n' "$t") --rawfile s <(printf '%s\n' "$s") "$LINKBAD$p" "$1/.conveyor/test-links.json" 2>/dev/null
 }
 # The test files .conveyor/test-links.json in <worktree> links to each file named on stdin (one a line), those still
 # there, one a line, A to Z; a link of a file to itself is left out. A link is a test file, or one case of it,
@@ -795,8 +800,9 @@ hostonly() { # <log>...
 }
 # Whether the logs of the run in <worktree> (testlogs()) name at least one file not started for a problem of the host
 # (hostonly()), and each such log has, for each such file, the line `TESTRUN wait<TAB><file>` that share_run
-# (.conveyor/test-share.sh) writes once it waits for room (share_waitlog: none with no wait, as testTmpWaitSec 0). Fails
-# for any other run. cardfailed() (lib/cardland.sh) leaves only such a run out of its count of runs with no result. Bug
+# (.conveyor/test-share.sh) writes once it waits for room, or once it fails for want of room after an earlier file of
+# its run waited for that room (share_waitlog: none with no wait in the run, as testTmpWaitSec 0). Fails for any other
+# run. cardfailed() (lib/cardland.sh) leaves only such a run out of its count of runs with no result. Bug
 # it fixes: a temp file or folder that could not be made (a /tmp out of inodes: test-changed.sh nostart(), or
 # share_run's own folder) logs the host line at once, with no wait, so the test step ran again with no wait and no cap.
 hostwaited() { # <worktree>

@@ -8,6 +8,9 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$SRC/lib/portable.sh"; p_tools; P_HOSTROOT=${CONVEYOR_TEST_HOSTROOT:-} p_hugetlb
 # AGYUSE (lib/agy.sh): the jq agyuse that watch() splices in, for the cases that take watch() alone from lib/session.sh.
 eval "$(grep '^AGYUSE=' "$SRC/lib/agy.sh")"
+# CPDEFS (lib/claudelast.sh): the jq compaction tests that go before jq/sessionread.jq and jq/codexread.jq, for the
+# cases that run those files alone.
+eval "$(grep '^CPDEFS=' "$SRC/lib/claudelast.sh")"
 # wait_until: a case waits for a condition, never a set time (wait.sh).
 . "$SRC/tests/wait.sh"
 # The cases' folder: in TMPDIR, but under /tmp when TMPDIR is under $HOME. The cases write their folder into tracked
@@ -677,7 +680,7 @@ case_keep() {
   # The watch's, timer's and guard's clock below: `read -t` on a FIFO no one writes (tick), which waits as a sleep does
   # with no process of its own (#1700). Each once waited on a background sleep and, told to end, ended it in its trap
   # by `kill $(jobs -p); wait`: one, told TERM so, spun at full CPU with no child, and the keeper's wait for it held a
-  # case that passed past its file's time limit, until the guard's. Now the watch ends on TERM at once, and leaves
+  # case that passed past its file's time limit, until the guard's. Now the watch ends at once (KILL), and leaves
   # nothing for case_end. The keeper makes the FIFO, so neither starts a process a TERM could leave.
   { mkfifo "$T/$CASE.tick" && exec {tick}<> "$T/$CASE.tick" && rm -f "$T/$CASE.tick"; } \
     || { echo "FAIL [$CASE]: its keeper could not make its clock, the FIFO $T/$CASE.tick" >> "$T/$CASE.out"; echo 1 > "$T/$CASE.rc"; exit 0; }
@@ -701,7 +704,11 @@ case_keep() {
       : > "$T/$CASE.late"; kill -TERM -- "-$p" 2>/dev/null
       read -rt 3 -u "$tick"; kill -KILL -- "-$p" 2>/dev/null ) > /dev/null 2>&1 & timer=$!; } # the grace after TERM
   wait "$p"; rc=$?
-  [ -z "$timer" ] || { kill "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; }
+  # KILL, not TERM: the timer is a subshell of this keeper, which traps TERM, and a TERM that came before the timer had
+  # set its own trap was lost (the case ended at once, or the timer was slow to start on a busy core); the timer then
+  # ran to the case's limit, the same as its file's, and the file was stopped with this passed case unprinted. The
+  # timer has no child, and what it writes past the limit (late) means nothing once the case has ended.
+  [ -z "$timer" ] || { kill -KILL "$timer" 2>/dev/null; wait "$timer" 2>/dev/null; }
   local own="its file's # timeout: line"; [ "$CASE_LIMIT" = "$CASE_OWN" ] || own+=", $CASE_OWN s, times the load factor $CASE_LOAD"
   [ ! -e "$T/$CASE.late" ] || { rc=124; echo "FAIL [$CASE]: timed out after $CASE_LIMIT s ($own); the case and its process group were stopped" >> "$T/$CASE.out"; }
   echo "$rc" > "$T/$CASE.rc"
@@ -723,7 +730,7 @@ case_keep() {
       echo "note [$CASE]: the case's keeper had not ended $((CASE_LIMIT + 3)) s after the case ended (its time limit and 3 s); it and its subshells were killed" >> "$T/$CASE.out"
       kill -STOP $$; for k in $(case_kids "$g"); do wait_end "$k"; done
       kill -KILL -- "-$p" 2>/dev/null; kill -KILL $$ ) > /dev/null 2>&1 & guard=$!; }
-  kill "$watch" 2>/dev/null; wait "$watch" 2>/dev/null
+  kill -KILL "$watch" 2>/dev/null; wait "$watch" 2>/dev/null # KILL, as the timer's above: a TERM to it can be lost
   # What the case left in its slot's Zygote is ended first (zyg_end), as case_end ends the rest.
   zyg_end
   # Nothing left (case_none): no look for what the case left, and the slot's watcher is told so on its pipe (w,

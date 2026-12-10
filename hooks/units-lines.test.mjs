@@ -4,6 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import './units-load.helpers.mjs'
+import { fetchedOf } from './units-fetch-lines.mjs'
 
 const { boardOf, parseFetch, suitesModel } = await import('./sources.ts')
 const { plain } = await import('./elements.ts')
@@ -14,7 +15,6 @@ const SNAP = {
   time: ago(0), day: '2026-12-08', needsYou: { waiting: [], blocked: [] }, belt: [], queue: { next: [] }, landed: [], health: {},
   cost: { today: 0, week: 0, perLanded: null, landedAfter: {}, unpricedSteps: 0 },
 }
-const fetchedOf = snap => `paths\t/r/ws\t/r/home\tbookstore\nfast\tnone\nhost\tbuildbox\tssh\t0\nbookstore\t${JSON.stringify(snap)}\n`
 const linesOf = (suite, w) => {
   const s = { now: NOW, ...boardOf(parseFetch(fetchedOf({ ...SNAP, suites: [suite] }))), limit: null, fast: { state: 'unread' }, research: { state: 'none' } }
   return suitesModel(s, s.snap, w).map(plain)

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """health's parts of the open cards (health(), lib/views.sh): stuck (each card late, stopped, ended and retried,
 waiting on a card that is gone, or with a test case running too long), longWait (each card not stuck that has waited
-on other cards too long), waitingOnCard, asks and pushWaits. cs is health's $c: each card {card, issue, last, end,
-out}; t the tunables {stuck, sstuck, casestuck, waitlimit} in seconds (waitlimit in minutes) and now epoch seconds."""
+on other cards too long), waitingOnCard, asks and pushWaits. cs is health's $c: each card {card, issue, last, stage,
+end, out}; t the tunables {stuck, sstuck, casestuck, waitlimit} in seconds (waitlimit in minutes) and now epoch seconds."""
 from ..rowsview import fromdate
 from .health import bycard, ending, holder, jqmax, stage
 from .jqv import isnum, jmin

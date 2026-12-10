@@ -322,15 +322,29 @@
   }
   // The sheet's list of its project in a GET part?tab=heals answer (the Self-heals list as the Board holds it now, the
   // read askOne in parts/app-tabs.js does): ids, the ids on it, held, each id a batch card holds with that card (its
-  // batched), and readAt, when the project's snapshot the list is of began (null: not given); else null when the answer
-  // is not that shape or has no such list.
+  // batched; and each id the dropped record holds as fixed by a batch card's end, with that card: healsbatchgone(),
+  // lib/healsrejudge.sh, moves there the entries of a batch card that ended, so a card that landed before this read
+  // still counts; one healsfixed() dropped, with dropped.batch false (healsgone(), lib/heals.sh), is no filing), and readAt, when the project's snapshot the list is of began (null: not given); else null when the
+  // answer is not that shape or has no such list. Data only: no page.
   function listNow(x, sh) {
     const p = x && x.panels && x.panels.declined, ls = p && !p.error && p.data && p.data.heals;
     const mine = Array.isArray(ls) ? ls.find((l) => l && typeof l === 'object' && l.repo === sh.repo) : null;
     const one = mine ? (sh.list === 'docs' ? mine.docs : mine) : null, es = one && one.entries, b = one && one.batched;
     if (!Array.isArray(es) || !b || typeof b !== 'object' || Array.isArray(b)) return null;
-    return { ids: new Set(es.filter((e) => e && typeof e === 'object').map((e) => e.id)), held: new Map(Object.entries(b)),
+    const held = new Map(Object.entries(b));
+    (Array.isArray(mine.dropped) ? mine.dropped : []).forEach((e) => {
+      const d = e && typeof e === 'object' ? e.dropped : null, c = d && typeof d === 'object' ? d.filed : null;
+      if (d && d.why === 'fixed' && d.batch !== false && ((typeof c === 'string' && c !== '') || typeof c === 'number') && typeof e.id === 'string' && !held.has(e.id)) held.set(e.id, c);
+    });
+    return { ids: new Set(es.filter((e) => e && typeof e === 'object').map((e) => e.id)), held,
       readAt: typeof mine.readAt === 'string' ? mine.readAt : null };
+  }
+  // A filing with no answer judged from plain data: keptIds, the ids of the sheet's kept entries, and now, listNow()'s
+  // list read again. gone: the kept ids no longer on the list; filed: those of gone that a card holds (now.held);
+  // cards: how many cards hold them; still: how many kept ids are still on the list.
+  function judgeFiling(keptIds, now) {
+    const gone = keptIds.filter((id) => !now.ids.has(id)), filed = gone.filter((id) => now.held.has(id));
+    return { gone, filed, cards: new Set(filed.map((id) => String(now.held.get(id)))).size, still: keptIds.length - gone.length };
   }
   // How long the sheet waits for a snapshot begun after the filing got no answer: a read every NEW_WAIT ms, NEW_TRIES
   // times, then the result is not known.
@@ -367,15 +381,16 @@
     read();
   }
   // The list read again (x, from a snapshot begun after the filing got no answer), for the kept entries of v: one a
-  // batch card holds now was filed (in the card its batched names); one still on the list was not. All filed: as a
+  // batch card holds now, or that a batch card that ended took to the dropped record, was filed (in that card: now.held,
+  // listNow()); one still on the list was not. All filed: as a
   // filing that answered. Some: the sheet keeps the others. None left: nothing was filed. No such list: not known.
   function judgeList(v, x, say) {
     const { sh } = v, ctx = S.ctx, m = v.kept.length, now = listNow(x, sh);
     S.busy = false;
     if (now === null) { say(NOT_KNOWN); ctx.redraw(); return; }
-    const gone = v.kept.filter((r) => !now.ids.has(r.e.id)), filed = gone.filter((r) => now.held.has(r.e.id)), k = m - gone.length;
+    const j = judgeFiling(v.kept.map((r) => r.e.id), now), gone = v.kept.filter((r) => j.gone.includes(r.e.id)), filed = j.filed, k = j.still;
     if (!gone.length) { say(`Nothing was filed: the build machine did not answer, and the ${plural(m, 'kept entry is', 'kept entries are')} still on the list. Make sure that it is on. Then try again.`); ctx.redraw(); return; }
-    const cards = plural(new Set(filed.map((r) => String(now.held.get(r.e.id)))).size, 'card', 'cards'), other = gone.length - filed.length;
+    const cards = plural(j.cards, 'card', 'cards'), other = gone.length - filed.length;
     gone.forEach((r) => { S.gone.add(r.key); S.checked.delete(r.key); sh.keep.delete(r.key); });
     sh.keys = sh.keys.filter((key) => !gone.some((r) => r.key === key));
     if (filed.length < m) {
@@ -391,6 +406,7 @@
   window.DASH_APP.part('heals-sheet', (shared) => {
     ({ S, h, patch, areaOf, plural, said, pTag, kindPill, notesOf, daysLeft, fixOf, NOT_READ, areaRows, byLeft } = shared);
     // inPlace: the sheet takes the page's place (index.html); end: the sheet ends with the list (the empty state).
-    return { drawSheet, open, sync, inPlace: () => !OV(), end: () => { leave(); hide(); } };
+    // listNow and judgeFiling: data only, for dashboard-logic.heals-sheet.test.mjs.
+    return { drawSheet, open, sync, inPlace: () => !OV(), end: () => { leave(); hide(); }, listNow, judgeFiling };
   });
 })();

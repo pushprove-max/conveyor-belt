@@ -137,9 +137,19 @@ class BoardServer(unittest.TestCase):
         dh.ds.drop_reads()
         self.addCleanup(dh.ds.drop_reads)
 
-    def test_bench_reply_with_an_arm_checking_is_read_again(self):
-        # Bug it catches: GET /bench kept a reply that showed an arm `checking` for BENCH_KEEP; a check moves no run,
-        # so bench_tag() stayed the same and the Board's polls showed `checking` after the check had ended.
+    @staticmethod
+    def note_feed(line):
+        """Writes a plugin-bugs.md note file with the note line, and a Health feed that lists it; returns its path."""
+        notes = os.path.join(dh.TOP, 'plugin-bugs.md')
+        dh.write(notes, f'# Plugin problems\n{line}\n')
+        bugs = {'panels': {'health': {'data': {'pluginBugs': [{'file': notes, 'repo': 'sample'}]}}}}
+        dh.write(os.path.join(dh.OUT, 'data.js'), f'window.DATA = {json.dumps(bugs)};\n')
+        return notes
+
+    def test_bench_reply_with_arms_is_read_again(self):
+        # Bug it catches: GET /bench kept a reply with arms for BENCH_KEEP. A check moves no run, so bench_tag() stays
+        # the same: the polls showed `checking` after the check ended, and a reload hid the result of a check run with
+        # `conveyor.sh bench swe arms check` on the build machine (here `ready`, then `failed`).
         states, reads = ['checking', 'ready', 'failed'], []
 
         def read(_h, *_a, **_k):
@@ -147,8 +157,19 @@ class BoardServer(unittest.TestCase):
             return 200, json.dumps({'arms': [{'name': 'a', 'state': states[len(reads) - 1]}]}).encode()
         with mock.patch.object(dh.ds, 'FEED', [_BenchFeed({'panels': {}})]), mock.patch.object(dh.ds.Handler, 'dash_read', read):
             got = [dh.get('/bench?repo=sample', self.jar).json()['arms'][0]['state'] for _ in range(3)]
-        # The third ask gets the kept `ready` copy: a reply with no arm checking is still kept.
-        self.assertEqual((got, len(reads)), (['checking', 'ready', 'ready'], 2), 'GET /bench three times: arm states, host reads')
+        self.assertEqual((got, len(reads)), (['checking', 'ready', 'failed'], 3), 'GET /bench three times: arm states, host reads')
+
+    def test_bench_run_reply_is_kept(self):
+        # Bug it catches: a bench_keeps() that keeps nothing would read one run's tasks (no arms) on the host at each
+        # ask; the feed's bench part (bench_tag()) follows the run, so its copy is kept.
+        reads = []
+
+        def read(_h, *_a, **_k):
+            reads.append(1)
+            return 200, json.dumps({'tasks': [len(reads)]}).encode()
+        with mock.patch.object(dh.ds, 'FEED', [_BenchFeed({'panels': {}})]), mock.patch.object(dh.ds.Handler, 'dash_read', read):
+            got = [dh.get('/bench?repo=sample&run=r20261210T100000-1', self.jar).json()['tasks'] for _ in range(2)]
+        self.assertEqual((got, len(reads)), ([[1], [1]], 1), 'GET /bench of a run twice: tasks, host reads')
 
     def test_open_json_default_is_gzipped_for_a_gzip_browser(self):
         # Bug it catches: with no open.json yet, its default {openAtStart: true} went as plain JSON to a browser that
@@ -163,10 +184,7 @@ class BoardServer(unittest.TestCase):
     def test_stale_dismiss_keeps_no_note_lock(self):
         # Bug it catches: each File or Dismiss left a lock for its note line in the server's memory until a restart,
         # even for a note no longer in the file (409).
-        notes = os.path.join(dh.TOP, 'plugin-bugs.md')
-        dh.write(notes, '# Plugin problems\n- 2026-12-03 a note\n')
-        bugs = {'panels': {'health': {'data': {'pluginBugs': [{'file': notes, 'repo': 'sample'}]}}}}
-        dh.write(os.path.join(dh.OUT, 'data.js'), f'window.DATA = {json.dumps(bugs)};\n')
+        notes = self.note_feed('- 2026-12-03 a note')
         r = dh.post('/plugin-dismiss', {'file': notes, 'line': '- 2026-12-02 a note gone'}, self.jar)
         held = [k for k in dh.ds.READ_HOLDS if notes in k] + list(getattr(dh.ds, 'NOTE_HOLDS', {}))
         self.assertEqual((r.status, held), (409, []), f'POST /plugin-dismiss of a note not in the file answered {r!r}; holds left: {held}')
@@ -174,10 +192,8 @@ class BoardServer(unittest.TestCase):
     def test_second_file_of_a_note_waits_for_the_first(self):
         # Bug it catches: a second tab's File of a note, sent while the first is still filing it, found the note still
         # there and filed it again (two issues). The first File holds the note's lock; the second waits, then gets 409.
-        notes, line = os.path.join(dh.TOP, 'plugin-bugs.md'), '- 2026-12-03 a note'
-        dh.write(notes, f'# Plugin problems\n{line}\n')
-        bugs = {'panels': {'health': {'data': {'pluginBugs': [{'file': notes, 'repo': 'sample'}]}}}}
-        dh.write(os.path.join(dh.OUT, 'data.js'), f'window.DATA = {json.dumps(bugs)};\n')
+        line = '- 2026-12-03 a note'
+        notes = self.note_feed(line)
         filing, arrived, go, filed = threading.Event(), threading.Event(), threading.Event(), []
         real_take = dh.ds.take_hold
 
@@ -199,16 +215,20 @@ class BoardServer(unittest.TestCase):
 
         def send():
             statuses.append(dh.post('/plugin-file', ask, self.jar).status)
+        threads = []
         with mock.patch.object(dh.ds.Handler, 'note_file', note_file), mock.patch.object(dh.ds, 'take_hold', take_hold):
-            first = threading.Thread(target=send)
-            first.start()
-            self.assertTrue(filing.wait(30), 'the first POST /plugin-file never reached gh')
-            second = threading.Thread(target=send)
-            second.start()
-            self.assertTrue(arrived.wait(30), 'the second POST /plugin-file reached neither the lock nor gh')
-            go.set()
-            first.join(30)
-            second.join(30)
+            # A failed wait still lets the first File go and joins both requests: else they outlive the test in the pool.
+            try:
+                threads.append(threading.Thread(target=send))
+                threads[0].start()
+                self.assertTrue(filing.wait(30), 'the first POST /plugin-file never reached gh')
+                threads.append(threading.Thread(target=send))
+                threads[1].start()
+                self.assertTrue(arrived.wait(30), 'the second POST /plugin-file reached neither the lock nor gh')
+            finally:
+                go.set()
+                for t in threads:
+                    t.join(30)
         self.assertEqual((sorted(statuses), len(filed)), ([200, 409], 1),
                          f'two POST /plugin-file of {line!r}, the second sent while the first filed: statuses, gh filings')
 

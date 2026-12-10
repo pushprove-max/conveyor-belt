@@ -34,3 +34,21 @@ t_dwarchiveretry() {
   [ "$RC" = 0 ] && [[ $msg == *$'\nRefs #7'* && $msg != *'Closes #7'* ]] \
     || fail "land c7 7, which carries the kept patch of archived card $a (D2 not met), did not commit Refs #7 in place of Closes #7 (exit $RC): $msg $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entry h5315ebd106e1. Bug it catches: dwopen() read every row of the retried table (`stdb ask lines
+# retried`) on each landing and each hop of a kept-patch chain, under the landing lock, to keep one card's rows. It
+# asks for the card's own rows (retriedcard) now, and still finds the unmet D2 of the card whose kept patch c7 carries.
+t_dwopenretriedcard() {
+  ckpt ready_to_land
+  local a=c20261101T000000-main-7
+  {
+    dwline "$a" fix '{"doneWhen": {"items": 2, "met": 1, "failed": []}, "doneWhenItems": [{"n": 1, "text": "first", "said": "D1 met: done"}, {"n": 2, "text": "second", "said": "D2 not met: left for later"}]}'
+    dwline c8 picked
+  } >> "$ST/retried.jsonl"
+  dwline c7 worktree '{"reason": "resumed from the kept patch of card '"$a"': the owner approved it"}' >> "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'eval "$(declare -f stdb | sed "1s/^stdb/stdbreal/")"; stdb() { echo "$*" >> "$STUB/asked"; stdbreal "$@"; }
+    dwopen c7 > "$STUB/open"'
+  [ "$RC" = 0 ] && [ "$(cat "$STUB/open")" = '["D2: second"]' ] || fail "dwopen c7 did not name D2 of card $a from its retried rows (exit $RC): $(cat "$STUB/open" "$T/$CASE/run.out" 2>&1)"
+  ! grep -qx 'ask lines retried' "$STUB/asked" || fail "dwopen c7 read the whole retried table: $(cat "$STUB/asked")"
+}

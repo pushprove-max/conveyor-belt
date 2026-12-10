@@ -307,6 +307,13 @@ class Links(unittest.TestCase):
         self.assertEqual(sl.links_to({"README.md/**/**": ["t/a.test.sh"]}, ["README.md"], HAVE.__contains__, warned.append),
                          [("t/a.test.sh", "README.md/**/**")])
 
+    def test_links_live_keeps_a_glob_keys_link_after_a_pass(self):
+        # Catches links_live() dropping src/x/**'s link to a test with a pass on record: a file added under src/x, which
+        # no pass read, then got no test. A key whose ** is inside a part (a/b**) names one file, so its link still goes.
+        live = sl.links_live({"src/x/**": ["t/a.test.sh"], "src/x/*": ["t/a.test.sh"], "a/b**": ["t/a.test.sh"]},
+                             ["t/a.test.sh"], {"t/a.test.sh"})
+        self.assertEqual(live, {"src/x/**": ["t/a.test.sh"], "src/x/*": ["t/a.test.sh"], "a/b**": []})
+
     def test_links_live_drops_a_link_a_pass_rules_out(self):
         # Catches #1829: a link to a test file whose last pass did not read the linked file ran it anyway.
         live = sl.links_live({"src/x.sh": ["t/a.test.sh", "t/b.test.sh"], "conveyor/lib/l.sh": ["conveyor/tests/e.test.sh"],

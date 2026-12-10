@@ -4,7 +4,9 @@
 // preview's Last runs) and parts/tests-rows.js (Last run took on hover) read them; parts/tests-suite.js reads
 // releaseLine (the Release Tier's line at the page's head) and spineOff (the Card Spine's warning), which
 // parts/rules-spine.js reads too; parts/tests-rows.js reads mapOwn (the test map's state line and controls), and it and parts/tests-actions.js
-// read optKey (an Optimize filing's row key); parts/tests-actions.js reads runner (a file Optimize leaves out). Tested with no page in dashboard-logic.ct2-tests.test.mjs.
+// read optKey (an Optimize filing's row key); parts/tests-actions.js reads runner (a file Optimize leaves out); parts/tests-rows.js
+// reads sortFiles (the table's sort); panels/tests.js reads putBack (Put back's texts). Tested with no page in dashboard-logic.ct2-tests.test.mjs
+// (optKey in dashboard-logic.tests-optkey.test.mjs, sortFiles in dashboard-logic.tests-sort.test.mjs).
 (() => {
   'use strict';
   // The kind of a run: "whole suite", "run by hand" (a line of suiteruns.jsonl with how "hand": a run of chosen files),
@@ -43,11 +45,35 @@
     return m.state === 'made' && m.made == null && !m.tool && typeof m.toolWhy === 'string';
   }
   // What tells one Optimize filing (an entry of a file's optimize) from another in the row keys of the Timeline and
-  // Recent actions: its issue; for a card of no issue its entry's id, as two filed in one second share their time; the
-  // time alone for a snapshot from before id.
-  const optKey = (o) => o.issue ?? o.id ?? o.time;
+  // Recent actions: its issue; for a card of no issue its entry's id, as two filed in one second share their time; in a
+  // snapshot from before id, its card once picked; the time alone with neither.
+  const optKey = (o) => o.issue ?? o.id ?? o.card ?? o.time;
   // Whether a test file of the snapshot is a runner (wholeOnly): its time is its files' time, so Optimize leaves it out,
   // at the open of its preview and at File (parts/tests-actions.js).
   const runner = (f) => !!f && typeof f === 'object' && f.wholeOnly === true;
-  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner };
+  // The Tests table's files sorted by column key (parts/tests-rows.js shownOf()): up 1 for ascending, -1 for descending;
+  // timed(f) whether a run timed file f, value(f) its value in the column. A file not timed has no value but its name and
+  // its Mutants caught, which no run gives: a file with no value goes last either way. Equal values keep their order.
+  function sortFiles(files, key, up, timed, value) {
+    const by = (f) => (!['file', 'mutants'].includes(key) && !timed(f) ? null : value(f));
+    return files.slice().sort((a, b) => {
+      const x = by(a), y = by(b);
+      if (x === null || y === null) return (x === null) - (y === null);
+      return up * (typeof x === 'string' ? x.localeCompare(y) : x - y);
+    });
+  }
+  // The texts of Put back (panels/tests.js) for flaky case c (`<file>: <case>`) of the snapshot's flaky list (flaky):
+  // text, the button's own words; label, its aria-label; more, what the request and the result add. A flaky issue
+  // bundled by area (flakyfile(), lib/flaky.sh) holds several cases, and Put back closes it, which puts back each of
+  // them: so the button's own words, which a sighted reader sees before the click, name them all.
+  function putBack(flaky, c) {
+    const name = c.case.slice(c.case.indexOf(': ') + 2);
+    const also = typeof c.issue !== 'number' ? [] : (Array.isArray(flaky) ? flaky : [])
+      .filter((o) => !!o && typeof o === 'object' && o.issue === c.issue && typeof o.case === 'string' && o.case !== c.case)
+      .map((o) => o.case).filter((x, i, a) => a.indexOf(x) === i);
+    if (!also.length) return { text: `Put back a flaky case: ${name}`, label: `Put back the flaky case ${c.case}`, more: '' };
+    const more = `, with the other cases of #${c.issue}: ${also.join(', ')}`;
+    return { text: `Put back the ${also.length + 1} flaky cases of #${c.issue}: ${[name, ...also].join(', ')}`, label: `Put back the flaky case ${c.case}${more}`, more };
+  }
+  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, sortFiles, putBack };
 })();

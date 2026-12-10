@@ -48,6 +48,17 @@ split_search_segments() {
   printf "%s%s$END" "$PIPE" "$SEG"
 }
 
+# sw_ansi <text> <i>: the `$'...'` whose `$` is character <i> of <text>, read as bash reads it (seg_words(), and
+# live_mask() in machine-service-guard.sh): SW_RAW, its text up to its closing quote, each escaped character kept with
+# its backslash (`${SW_RAW@E}` decodes it and runs nothing), and SW_END, the index of that closing quote.
+sw_ansi() {
+  local t=$1 j c; SW_RAW=''
+  for ((j = $2 + 2; j < ${#t}; j++)); do
+    c=${t:j:1}
+    if [ "$c" = '\' ]; then SW_RAW+=${t:j:2}; j=$((j + 1)); elif [ "$c" = "'" ]; then break; else SW_RAW+=$c; fi
+  done
+  SW_END=$j
+}
 # Split one segment into words the way the shell would, expanding nothing:
 # quotes group and are removed, and a backslash escapes as it does in bash.
 # Deleting every quote and splitting on spaces turned `rg 'foo bar' src` into
@@ -85,12 +96,8 @@ seg_words() {
       '$') HAVE=1
            if [ "$NEXT" = '"' ]; then continue; fi
            if [ "$NEXT" != "'" ]; then W+=$CHAR; continue; fi
-           local RAW="" J
-           for ((J=I+2; J<${#TEXT}; J++)); do
-             CHAR=${TEXT:J:1}
-             if [ "$CHAR" = '\' ]; then RAW+=${TEXT:J:2}; J=$((J+1)); elif [ "$CHAR" = "'" ]; then break; else RAW+=$CHAR; fi
-           done
-           I=$J; LC_ALL=$SW_LC; W+=${RAW@E}; LC_ALL=C ;;
+           local SW_RAW SW_END; sw_ansi "$TEXT" "$I"
+           I=$SW_END; LC_ALL=$SW_LC; W+=${SW_RAW@E}; LC_ALL=C ;;
       ' '|$'\t'|$'\n') [ "$HAVE" = 1 ] && printf '%s\0' "$W"; W=""; HAVE=0 ;;
       '>') [[ $HAVE = 1 && ! $W =~ ^([0-9]*|&)$ && $W != *[\<\>] ]] && { printf '%s\0' "$W"; W=""; }; W+=$CHAR; HAVE=1 ;;
       *) W+=$CHAR; HAVE=1 ;;

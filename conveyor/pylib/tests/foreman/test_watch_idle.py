@@ -6,8 +6,9 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
-from pylib.foreman import watch_idle
+from pylib.foreman import common, watch_idle
 
 AT = 1796083200  # the ping's epoch, 2026-12-01T00:00:00Z
 
@@ -30,6 +31,17 @@ class OwnerSince(unittest.TestCase):
         self.assertTrue(watch_idle.owner_since(self.transcript('Why did I get "Keepalive: idle 50 min"?'), AT))
         ping = watch_idle.PING.format(idle=50, count=1, max=watch_idle.MAX_PINGS)
         self.assertFalse(watch_idle.owner_since(self.transcript(ping), AT), "the ping's own line")
+
+    def test_owner_pasting_the_whole_ping_on_its_own_line_is_the_owner(self):
+        # Bug caught: an owner line that pasted the whole ping on a line of its own, under a question, was read as the
+        # ping (a line of it matched PING_RE), so with a reply that wrote the cache and read none the pings stopped.
+        # The waiter relayed the ping alone (last-wake.txt): the question is in no wake, so the line is the owner's.
+        ping = watch_idle.PING.format(idle=50, count=1, max=watch_idle.MAX_PINGS)
+        with mock.patch.object(common, "FD", self.t):
+            with open(self.t + "/last-wake.txt", "w", encoding="utf-8") as f:
+                f.write(ping)
+            self.assertTrue(watch_idle.owner_since(self.transcript("Why did I get this?\n" + ping), AT))
+            self.assertFalse(watch_idle.owner_since(self.transcript(ping), AT), "the relayed ping's own line")
 
 
 if __name__ == "__main__":

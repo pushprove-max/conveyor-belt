@@ -1,19 +1,28 @@
 # SPDX-License-Identifier: Apache-2.0
 """The filing hook's verdict (pylib/foreman/filing_cause.py main and verdict) on a search that names a filing command
-and on a Done-when section with an indented heading (filing_exceptions.py), and its refusal when the checks stop on an
-error (filing.py _cause). Run by conveyor/unit/unit.sh when one changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+and on a Done-when section with an indented heading (filing_exceptions.py) or with no item (filing_donewhen.py), and its
+refusal when the checks stop on an error (filing.py _cause). Run by conveyor/unit/unit.sh when one changes: PYTHONPATH=conveyor python3 -S -m unittest."""
 # unit: conveyor/pylib/foreman/filing_cause.py
 # unit: conveyor/pylib/foreman/filing_exceptions.py
+# unit: conveyor/pylib/foreman/filing_donewhen.py
 # unit: conveyor/pylib/foreman/filing.py
 import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
 
-from pylib.foreman import common, filing, filing_cause, filing_exceptions, run
+from pylib.foreman import (
+    common,
+    filing,
+    filing_cause,
+    filing_donewhen,
+    filing_exceptions,
+    run,
+)
 
 GOOD = """## What happens now
 The pane shows no board.
@@ -63,6 +72,11 @@ class Verdict(unittest.TestCase):
         for cmd in ("rg -n 'conveyor.sh testissue' docs/foreman.md 2>/dev/null", "grep -rn 'ask alpha testissue' docs 2>&1"):
             self.assertEqual(self.run_main(hook(cmd)), (3, ""), cmd)
 
+    def test_search_of_a_file_glob_is_no_filing(self):
+        # Bug caught (self-heals list, E2): a glob (docs/*.md) in a search was refused by the word-for-word read, so
+        # the search's quoted pattern was read as a testissue filing and the search refused.
+        self.assertEqual(self.run_main(hook("rg -n 'conveyor.sh testissue' docs/*.md 2>/dev/null")), (3, ""))
+
     def test_redirection_hides_no_filing(self):
         # Catches a SEARCH_REDIR read that hid a real command: a testissue in a search's command substitution, and one
         # with a redirection that is no search, are still checked filings (refused here: no Cause in their body).
@@ -76,6 +90,18 @@ class Verdict(unittest.TestCase):
         # DONEWHEN's flat docs item after it went unchecked and the issue was filed with no Exceptions line.
         self.assertEqual(self.body(GOOD + "\n ## Done when\n- docs/x.md says no tests run\n"),
                          (0, filing_exceptions.NO_EXCEPTIONS % "- docs/x.md says no tests run" + "\n"))
+
+    def test_no_break_space_heading_leaves_no_item(self):
+        # Bug caught (review E1): with `- <no-break space>`, then `##<no-break space>Notes` and `- y`, both filing gates
+        # read no heading at the Notes line and counted `- y`, though DONEWHEN ends the section there and reads no item.
+        # The hook, then gh_write's issueform in bash: no direct Python call runs the bash function.
+        text = GOOD.replace("- A test shows the board in the pane.", "- \xa0\n##\xa0Notes\n- y\n")
+        rc, out = self.body(text)
+        self.assertTrue(rc == 0 and filing_donewhen.ISSUEFORM_WHY in out, f"the hook's verdict of {text!r}: {(rc, out)}")
+        r = subprocess.run(["bash", "-c", '. "$1" || exit 3; issueform "$2"', "_", f"{common.CODE}/lib/issueform.sh", text],
+                           check=False, capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout), (1, filing_donewhen.ISSUEFORM_WHY + "\n"),
+                         f"lib/issueform.sh on {text!r}: {r.stderr}")
 
     def test_indented_example_under_notes_is_no_section(self):
         # Bug caught: an indented `## Done when` example under `## Notes` was read as the Done-when section and its

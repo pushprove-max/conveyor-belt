@@ -336,3 +336,17 @@ t_switchlintcmd() {
   grep -qxF "lint line of new code" <<<"$out" \
     || fail "c-5's lint.cmd after the switch to $B is not the line its new code's Stop hook accepts, so no lint runs: $(cat "$T/$CASE/cards/c-5.briefs/lint.cmd" 2>&1) $out"
 }
+
+# Bug it catches: noengine() counted the Python tests (conveyor/pylib/tests/, *.test.py) as engine code, so a commit
+# that changed only them made the loop restart (samecode() false) and each card load a copy of the engine. Here
+# samecode(), its caller, must move RAN to C, which changes only those files, and not to E, which changes state.py.
+t_samecodepytests() {
+  local c e
+  setup '[]'; coderepo
+  mkdir -p "$D/conveyor/pylib/tests" && echo 'X = 1' > "$D/conveyor/pylib/tests/test_probe.py" && echo 'X = 1' > "$D/conveyor/probe.test.py" \
+    && git -C "$D" add conveyor && git -C "$D" commit -qm C && c=$(git -C "$D" rev-parse HEAD) \
+    && echo '# edited' >> "$D/conveyor/pylib/state.py" && git -C "$D" commit -qam E && e=$(git -C "$D" rev-parse HEAD) || fail "commits C and E were not made"
+  fx_in "RAN=$B; samecode '$D' $c && echo \"ran \$RAN\"; samecode '$D' $e || echo \"not $e\""
+  grep -qxF "ran $c" "$T/$CASE/run.out" || fail "a commit that changes only Python tests was read as engine code: $(cat "$T/$CASE/run.out")"
+  grep -qxF "not $e" "$T/$CASE/run.out" || fail "a commit that changes pylib/state.py was read as no engine code: $(cat "$T/$CASE/run.out")"
+}

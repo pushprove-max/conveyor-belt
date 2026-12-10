@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 from pylib import fences
+from pylib.snapshot import upnext
 
 # (the bug the case catches, inline, quote, mark, the text, what unfenced() keeps of it). The text is given as the shell
 # gives it (a here-string: the text and a \n). Each kept text is what the awk reader the module took the place of gave,
@@ -206,18 +207,39 @@ class Cli(unittest.TestCase):
         return rc, out.getvalue().decode("utf-8", "surrogateescape")
 
     def test_main(self):
-        # Bug it catches: unfenced() (lib/issueform.sh) reads the reader's exit and output; a refusal that exits 0, or
-        # names no line, lets issueform() (gh_write's check) and `conveyor.sh parts` pass a body the reader cannot read,
-        # and a byte that is not UTF-8 must come back as it went in.
+        # Bug it catches: unfenced() (lib/issueform.sh) reads the reader's exit and output; a refusal that exits 0 lets
+        # issueform() (gh_write's check) and `conveyor.sh parts` pass a body the reader cannot read, one that names no
+        # line leaves the writer without the line to fix, and a byte that is not UTF-8 must come back as it went in.
         self.assertEqual(self.run_main(["0", "", "1"], "a\n~~~\n\udcffx\n"), (0, "a\n\x02~~~\n\x01\udcffx\n"))
         self.assertEqual(self.run_main(["0", ""], "a\n<!--\n"), (2, "line 2: " + fences.TAG % "<!--" + "\n"))
         # Bug it catches: the benefit hold (lib/benefit.sh, mark 1) printed its own copy of the hold line; it now prints
         # the reader's, the one snapshot/benefitwait.py prints too.
         self.assertEqual(self.run_main(["0", "", "1"], "a\n<!--\n"),
                          (2, fences.HELD % ("line 2: " + fences.TAG % "<!--") + "\n"))
-        for argv in ([], ["2", ""], ["0", "", "x"], ["0", "", "1", "1"]):
+        # Bug it catches: the loose read (code 2) with mark would keep a text the benefit hold must refuse.
+        for argv in ([], ["2", ""], ["0", "", "x"], ["0", "", "1", "1"], ["0", "", "1", "2"], ["0", "", "2"]):
             with self.subTest(argv):
                 self.assertEqual(self.run_main(argv, "a\n")[0], 64, f"main({argv}) took a wrong argument")
+
+    def test_loose_html(self):
+        # Bugs it catches (the review of the loose read), in both readers of a slice note: the pick's (ownbodied(),
+        # lib/grow.sh, runs main with code 2) and the snapshot's (upnext.ownlines). The lines of a comment left open on
+        # its first line, which GitHub hides, were kept, so the note in it held the issue as a slice; and `- <span>`
+        # after `- Work` was read as that paragraph's text, not a new item's HTML block, so its `~~~` hid the note
+        # GitHub shows, and the slice lost its hold.
+        note = "Follow-up of #2: slice 1 of 2. Conveyor card c1 split #2."
+        for text, want in (("<!-- template\n\n    " + note + "\n-->", "<!-- template\n"),
+                           ("- Work\n- <span>\n  ~~~\n  " + note + "\n  ~~~", "- Work\n- <span>\n  ~~~\n  " + note + "\n  ~~~\n"),
+                           # Bugs it catches: an HTML block in a list item waited for a blank line, though an unindented
+                           # line ends the item, so the note in the `~~~` fence after it was kept (`- <details>`, and
+                           # `- <span>` after `- Work`); and `  2. <span>` in the item of `- Work` was read as a new
+                           # list, not that paragraph's text, so its HTML block kept the note GitHub shows as code.
+                           ("- <details>\n~~~\n" + note + "\n~~~", "- <details>\n"),
+                           ("- Work\n- <span>\n~~~\n" + note + "\n~~~", "- Work\n- <span>\n"),
+                           ("- Work\n  2. <span>\n  ~~~\n  " + note + "\n  ~~~", "- Work\n  2. <span>\n")):
+            with self.subTest(text):
+                self.assertEqual(self.run_main(["0", "", "0", "2"], text + "\n"), (0, want), f"main(code 2) on {text!r}")
+                self.assertEqual(upnext.ownlines(text), want.rstrip("\n").split("\n"), f"ownlines({text!r})")
 
 
 if __name__ == "__main__":

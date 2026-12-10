@@ -8,8 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-
-h19ctl() { jq -c "$1" "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"; }
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh" # ctlset()
 
 # Bug it catches: adopted() dropped the pin of #20 (`control order 20`) once #20's card landed, while the review
 # follow-up of #20 (an entry with parent 20, not picked yet) still waited for its place in the order from that pin, so
@@ -20,7 +19,7 @@ t_h19pinfollowup() {
   mkdir -p "$ST/testactions"
   jq -cn '{cards: [{id: "c20261201T000001-t-0", card: null, parent: 20, title: "follow-up", body: "Depends on: c0-20", time: "2026-12-01T00:00:01Z", labels: []}]}' \
     > "$ST/testactions/cards.json"
-  h19ctl '.order = [20]'
+  ctlset '.order = [20]'
   # shellcheck disable=SC2016 # expanded in the engine's shell
   fx_in 'i=$(cat "$STUB/issues.json"); adopted "$(ctl)" "$i" | jq -c "{wait: .order}"
     jq -c ".cards[0].card = \"c20261201T000009-t-0\"" "$TACARDS" > "$TACARDS.n" && mv "$TACARDS.n" "$TACARDS" && adopted "$(ctl)" "$i" | jq -c "{picked: .order}"'
@@ -34,7 +33,7 @@ t_h19pinfollowup() {
 # gh issue view of other/repo#3 is made ($STUB/far-viewed).
 t_h19nowclosedfar() {
   setup "$(jq -cs '.[0].body = "Depends on: other/repo#3" | .' <(issue 6 2026-01-01 P2))"
-  h19ctl '.now = [7]'
+  ctlset '.now = [7]'
   # shellcheck disable=SC2016 # expanded in the engine's shell
   fx_in 'nowclosed "$(ctl)"; echo "rc=$?"'
   [ "$RC" = 0 ] && [ "$(jq -c .now "$ST/control.json")" = '[]' ] || fail "nowclosed did not drop the closed #7 from now (exit $RC): $(cat "$ST/control.json" "$T/$CASE/run.out")"
@@ -49,7 +48,7 @@ t_h19nowshut() {
   mkdir -p "$ST/testactions"
   jq -cn '{cards: [{id: "c20261201T000001-t-0", card: null, held: true, title: "a", body: "", time: "2026-12-01T00:00:01Z", labels: []},
     {id: "c20261201T000002-t-0", card: null, held: true, title: "b", body: "", time: "2026-12-01T00:00:02Z", labels: []}]}' > "$ST/testactions/cards.json"
-  h19ctl '.now = ["c20261201T000001-t-0", "c20261201T000002-t-0", "c20261201T000003-t-0"]'
+  ctlset '.now = ["c20261201T000001-t-0", "c20261201T000002-t-0", "c20261201T000003-t-0"]'
   local out; out=$(loop control now 5 2>&1) || fail "control now 5, with one of now's three card ids shut, was refused: $out"
   [ "$(jq -c '.now | map(tostring) | sort' "$ST/control.json")" = '["5","c20261201T000001-t-0","c20261201T000002-t-0"]' ] \
     || fail "control now 5 did not put #5 in now in place of the shut card id: $(cat "$ST/control.json")"
@@ -59,7 +58,7 @@ t_h19nowshut() {
 # nowAt["5"] with no #5 in now. Here #5 is picked: it leaves now and nowAt, and #6 keeps both.
 t_h19pickednowat() {
   setup '[]'
-  h19ctl '.now = [5, 6] | .nowAsked = 2 | .nowAt = {"5": 1, "6": 2}'
+  ctlset '.now = [5, 6] | .nowAsked = 2 | .nowAt = {"5": 1, "6": 2}'
   # shellcheck disable=SC2016 # expanded in the engine's shell
   fx_in 'pickedput "{\"card\":\"c5-5\",\"issue\":5,\"step\":\"picked\"}" 5 c5-5; echo "rc=$?"'
   [ "$RC" = 0 ] && [ "$(jq -c '[.now, .nowAt]' "$ST/control.json")" = '[[6],{"6":2}]' ] \

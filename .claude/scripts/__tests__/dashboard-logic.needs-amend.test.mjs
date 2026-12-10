@@ -18,6 +18,14 @@ test('whyNot: a line with a no-break space is refused by its line; plain spaces 
   assert.equal(api.whyNot('- Keep the total.\n\n- Keep the count.'), '');
 });
 
+// Bug it catches: a pasted line of only U+FEFF was taken for a blank line (JavaScript's trim() drops it), but the
+// server's part_ok() keeps it (Python's strip() does not) and refused it with a bare 400 that named no line.
+test('whyNot: a line of only a byte order mark is refused by its line; a line of Python whitespace is still blank', () => {
+  const bom = String.fromCharCode(0xfeff), wide = String.fromCharCode(0x3000);
+  assert.equal(api.whyNot(`- Keep the total.\n${bom}`), 'line 2 is not one item: start it with a dash and a space, and use no tab and only plain spaces');
+  assert.equal(api.whyNot(`- Keep the total.\n ${wide}\r\n- Keep the count.`), '');
+});
+
 // Bug it catches: a part cut from a grown change had the box too, and the engine refused each change of it, as no
 // split line names that part (partamendon(), conveyor/lib/partwait.sh).
 test('amendable: a part cut from a grown change has no Change Done-when; a split part has it', () => {

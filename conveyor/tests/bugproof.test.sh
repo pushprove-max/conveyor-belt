@@ -103,3 +103,49 @@ t_bugprooflatenoresult() {
   [ "$RC" = 2 ] && grep -qF 'the proof run on main gave no result for b.test.sh' "$FXWT.unfixed" \
     || fail "b.test.sh, which gave no result beside a.test.sh that timed out, did not block the check on its missing result (exit $RC): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
 }
+
+# Bug it catches (#3150 review): the bug-card check's run (testlist.sh bugrun()) named only the first file a time limit
+# stopped in <worktree>.late, so with two such files the check took the second as a file with no result and blocked
+# the card (exit 2). a.test.sh and c.test.sh each sleep past their `# timeout: 2` line: the card gets the reason of a run
+# with no failing test (exit 1).
+t_bugprooflatetwo() {
+  setup '[]'; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
+  jq -cn '{number: 7, body: "body"}' > "$T/$CASE/issue.json" || fail "the issue"
+  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 2' 'sleep 60' > a.test.sh; cp a.test.sh c.test.sh" b.txt one # sleep: the files must outrun their limit, which only time passing does
+  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
+  [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'the new tests pass without the fix, so they do not prove it' ] \
+    || fail "a.test.sh and c.test.sh, which both sleep past their 2 s limit, did not give the reason of a run with no failing test (exit $RC, reason $(cat "$T/$CASE/why" 2>&1)): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3198): a bug card whose change has no test file was told to set tests.patterns, though the patterns
+# were right and the session had added no test. Its change is a.txt alone: the reason says the change adds no test and
+# names no tests.patterns.
+t_bugproofnotestnone() {
+  setup '[]'
+  fx_wt 'echo two >> a.txt' b.txt one
+  fx_in 'bugproof c7 "$FXWT" "{\"number\": 7, \"body\": \"body\"}"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
+  [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'no test file found in the change: the change adds or changes no test' ] \
+    || fail "a change of a.txt alone, with no file in a test folder, was not refused with the reason that it adds no test (exit $RC, reason $(cat "$T/$CASE/why" 2>&1)): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3198): a change to the suite's runner in a test folder, which the patterns match but which is no
+# test file (test.wholeCommands), was named as a file the patterns miss, and the owner was told to set tests.patterns.
+t_bugproofnotestrunner() {
+  setup '[]'; tune '.tests.patterns = ["*.test.sh", "tests/*.sh"] | .test.wholeCommands = ["tests/all.sh"]'
+  mkdir -p "$R/tests" || fail "main's tests folder"
+  fx_wt 'echo two >> a.txt; echo "# all" >> tests/all.sh' b.txt one tests/all.sh 'echo all'
+  fx_in 'bugproof c7 "$FXWT" "{\"number\": 7, \"body\": \"body\"}"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
+  [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'no test file found in the change: the change adds or changes no test' ] \
+    || fail "a change of a.txt and the runner tests/all.sh, which the pattern tests/*.sh matches, was not refused with the reason that it adds no test (exit $RC, reason $(cat "$T/$CASE/why" 2>&1)): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3198): a bug card whose change has a file in a test folder that tests.patterns miss got a reason
+# that did not name that file. The pack's patterns are *.test.sh alone and the change adds tests/check.py: the reason
+# names tests/check.py and tells the owner to set tests.patterns.
+t_bugproofnotestmiss() {
+  setup '[]'; tune '.tests.patterns = ["*.test.sh"]'
+  fx_wt 'echo two >> a.txt; mkdir -p tests; echo "assert True" > tests/check.py' b.txt one
+  fx_in 'bugproof c7 "$FXWT" "{\"number\": 7, \"body\": \"body\"}"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
+  [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'no test file found in the change (patterns: *.test.sh): the change has tests/check.py, which the patterns miss; set tests.patterns in .conveyor/project.json' ] \
+    || fail "a change that adds tests/check.py, which the patterns *.test.sh miss, was not refused with the reason that names it (exit $RC, reason $(cat "$T/$CASE/why" 2>&1)): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
+}

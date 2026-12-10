@@ -25,13 +25,12 @@ atsource() { # <worktree>
 # run of many such files keeps the card's test line small (20 of 1500 characters at most): every snapshot reads the
 # records. A file with no such line, or no line under it, gets none. Else such a failure keeps only its first `FAIL: `
 # line, and the step's tail (the end of the whole output) can hold only the files that ran after it.
-# failout()'s named() when its caller gives none (hookexcerpt(), lib/pushrun.sh): of a `== ` line's text, the longest
-# of <fs> that it is, or that it begins with and a space; null when none. testfails() (lib/testrun.sh) gives the same
-# def as its own named, inside the function: the case files load testfails() alone, with no global of this file.
+# named(), the one def of failout() and testfails() (lib/testrun.sh): of a `== ` line's text, the longest of <fs> that
+# it is, or that it begins with and a space; null when none.
 NAMEDJQ='def named($fs): . as $r | [$fs[] | select(. as $f | $r == $f or ($r | startswith($f + " ")))] | max_by(length);'
-failout() { # <test output file> <testfails() json> <testfails()'s read of the logs: {files}> [<the jq def of named()>, NAMEDJQ when not given]; prints the json
+failout() { # <test output file> <testfails() json> <testfails()'s read of the logs: {files}>; prints the json
   [[ $2 == *'"cases":[]'* ]] || { printf '%s\n' "$2"; return 0; }
-  sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null | tr -d '\000\r' | jq -cRn --slurpfile o <(printf '%s' "$2") --slurpfile log <(printf '%s' "$3") "${4:-$NAMEDJQ}"'
+  sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null | tr -d '\000\r' | jq -cRn --slurpfile o <(printf '%s' "$2") --slurpfile log <(printf '%s' "$3") "$NAMEDJQ"'
     $o[0] as $o | $log[0].files as $all | [$o.files[] | select(.cases == [] and .file != "") | .file][:20] as $want
     | if $want == [] then $o else
       def add($t): if .cur == null or ($t | startswith("TESTRUN ")) then . else .by[.cur] = ((.by[.cur] // []) + [$t[:300]])[-30:] end;
@@ -86,12 +85,15 @@ CUTJQ='def cut: if length <= 200 then . else (.[0:201] | sub("\\s+\\S*$"; "")) a
 # its last one (it ends with that frame), read at the end of the traceback: pyend(<line>), its exception line, the first
 # that starts with no space and is no `Traceback` header.
 FRAMEJQ='def frame: [(capture($rx) | . + {py: false}), (select($pyrx != "") | capture($pyrx) | . + {py: true})][0] | if . == null then null else . as $m | (first([$wdr, $wd][] | . as $x | select($x != "" and ($m.p | startswith($x + "/")))) // null) as $d | (if $d then $m.p[($d | length) + 1:] else null end) as $f | {f: (if $f and ($f | test("(^|/)(node_modules|\\.\\.)(/|$)") | not) then $f else null end), n: $m.n, py: $m.py} end; def pyend($l): ($l | test("^\\S")) and ($l | test("^Traceback ") | not);'
+# The jq def tapun: a TAP name with its escapes read back (TAP writes `\` as `\\` and `#` as `\#`), so it is the name
+# the case has. tapjq below and CASETEXTJQ (lib/bugcase.sh) read names with it.
+TAPUNJQ='def tapun: gsub("\\\\(?<c>[\\\\#])"; .c);'
 # tapjq prints the jq of TAP's result lines, for the lines of a test's output (testfails()). tapname: of {c: the name a result line
-# gives}, the name with TAP's escapes read back (it writes `\` as `\\` and `#` as `\#`), so it is the name the case has.
+# gives}, the name read back (tapun).
 # tapyaml: of the output's lines, the same lines, except that a line in the YAML block of a result (`---` to `...`, two
 # more spaces in than the result line; it holds the actual and expected values of an assertion, which may have lines in
 # the shape of a result: `ok 1 - x`, `not ok 1 - x`, node's `✔ x (1ms)` or `✖ x (1ms)`) that begins as one gets `# ` before it, as TAP marks a line a test printed: no case's.
-tapjq() { printf '%s' 'def tapname: .c |= gsub("\\\\(?<c>[\\\\#])"; .c); def tapyaml: reduce .[] as $l ({e: null, p: "", o: []}; (if .e != null then (if $l == .e then .e = null | .o += [$l] else .o += [$l | if test("^\\s*((not )?ok |[✔✖] )") then "# " + . else . end] end) else (if ($l | test("^ *---$")) and (.p | test("^ *(not )?ok ")) and (($l | length) == (.p | match("^ *").length) + 5) then .e = ($l | sub("---$"; "...")) else . end) | .o += [$l] end) | .p = $l) | .o;'; }
+tapjq() { printf '%s' "$TAPUNJQ"'def tapname: .c |= tapun; def tapyaml: reduce .[] as $l ({e: null, p: "", o: []}; (if .e != null then (if $l == .e then .e = null | .o += [$l] else .o += [$l | if test("^\\s*((not )?ok |[✔✖] )") then "# " + . else . end] end) else (if ($l | test("^ *---$")) and (.p | test("^ *(not )?ok ")) and (($l | length) == (.p | match("^ *").length) + 5) then .e = ($l | sub("---$"; "...")) else . end) | .o += [$l] end) | .p = $l) | .o;'; }
 # partjq prints the jq of the parts of a failure that are no case name or place, for the lines of a test's output
 # (testfails(), after its tapjq, named and cut). tapvals: of the lines, {<case>: {expected, actual}} of each failed TAP
 # case, the values its YAML block gives on a line of their own (testfails() keeps only those at the indent of the

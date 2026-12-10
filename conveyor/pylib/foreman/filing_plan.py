@@ -48,7 +48,6 @@ from . import common, filing_heredoc, filing_result
 # PLAN_MAX: the most of a plan file read, in bytes: the largest plan planissues files (commands/parts.sh).
 PLAN_MAX = 1048576
 DONE_WHEN = re.compile(r"^(?: {0,3}#{1,6}[ \t]+|[ \t]*(?:[-*+][ \t]+)?\*\*)done when\b", re.IGNORECASE | re.MULTILINE)
-OPENERS = {"cat", "sed", "head", "tail", "less", "awk", "cp", "grep", "egrep", "fgrep", "rg"}
 # SEARCH: the OPENERS whose first operand is a pattern, not a file (_searched): each (its short options that take a
 # value, its long options that take the next word as one). An option missed here only counts one more word as a file.
 _GREP = ("ABCDdefm", {"--regexp", "--file", "--after-context", "--before-context", "--context", "--max-count",
@@ -61,6 +60,7 @@ SEARCH = {"grep": _GREP, "egrep": _GREP, "fgrep": _GREP, "rg": ("ABCEMTdefgjmrt"
     "--ignore-file", "--context-separator", "--field-context-separator", "--field-match-separator",
     "--path-separator", "--dfa-size-limit", "--regex-size-limit", "--engine", "--hostname-bin",
     "--hyperlink-format"})}
+OPENERS = {"cat", "sed", "head", "tail", "less", "awk", "cp", *SEARCH}
 # SEARCH_FILES: the long options of a search word whose value is a file it reads (as -f is).
 SEARCH_FILES = {"--file", "--exclude-from", "--ignore-file"}
 # SEARCH_KIN: the starts of the error lines of each search word (egrep and fgrep run grep, which may write them).
@@ -116,11 +116,21 @@ NAME_AFTER = r"(?=[.,;:!?)\]]*(?:\s|\Z))"
 # quotes (QUOTE_PAIRS, nested ones too), is the file name: a quoted `plan.md draft.md` is one other name, so plan.md
 # in it is no name on its own. QUOTE_MARK: every quote mark; one left once the spans are out (an unpaired quote, or a
 # quote of a shape QUOTED does not read) refuses every name in the text, bare or quoted, as it may open a quoted name
-# the name is part of. An apostrophe between two letters or digits (let's, it’s) is none.
+# the name is part of. An apostrophe between two letters or digits (let's, it’s) is none, nor is one after an s with no
+# letter or digit after it (a plural possessive, the reviewers' draft): QUOTED opens no span at a mark after a letter.
+# POSSESSIVE: that plural-possessive mark. As it may open or close a shell quote (drafts' plan.md backups' is one other
+# name), a name counts beside one only where it stands before every APOSTROPHE in the text (plan.md, the reviewers').
+# ODD_BACKSLASH: a backslash with no letter or digit after it, an allowlist: one before a word character (\d+, C:\notes)
+# escapes nothing a name can be read through; one before a quote mark (\"), a space (old\ plan.md), a line break or
+# anything else may join or end a quoted name, a shape QUOTED does not read.
 QUOTED = re.compile(r"(?<!`)(`+)(?!`)(?s:.*?)(?<!`)\1(?!`)|\"[^\"]*\"|“[^“”]*”|(?<!\w)'[^']*'(?!\w)"
                     r"|(?<!\w)‘[^‘’]*’(?!\w)")
 QUOTE_PAIRS = {"`": "`", '"': '"', "'": "'", "“": "”", "‘": "’"}
-QUOTE_MARK = re.compile(r"(?!(?<=\w)['’](?=\w))[`\"'“”„‟‘’‚‛«»‹›「」『』〝〞〟＂＇｀´]")
+QUOTE_CHARS = "[`\"'“”„‟‘’‚‛«»‹›「」『』〝〞〟＂＇｀´]"
+QUOTE_MARK = re.compile(r"(?!(?<=\w)['’](?=\w)|(?<=[sS])['’](?!\w))" + QUOTE_CHARS)
+POSSESSIVE = re.compile(r"(?<=[sS])['’](?!\w)")
+APOSTROPHE = re.compile(r"['’]")
+ODD_BACKSLASH = re.compile(r"\\(?!\w)")
 NOYES = ('plan-drop: refused, nothing changed: %s holds no row of session %s logged after %s (when this session first '
          'opened %s) that is a picker answer ("source": "ask") whose question names %s and whose answer starts with '
          '"Drop", or a typed message ("source": "prompt") that holds %s and the word "drop". Ask the owner by the picker '
@@ -130,8 +140,9 @@ NOYES = ('plan-drop: refused, nothing changed: %s holds no row of session %s log
 HTML = re.compile(r"\.html?\Z", re.IGNORECASE)
 MOCKUP_MIN = 100 * 1024
 NO_MOCKUP = ('this session opened the HTML file %s, of over 100 KiB or not there now, so the plan was made from a '
-             'mockup, and this planissues run gives none. Give the mockup with --mockup <file> after the plan file, and put in each '
-             'body a line "Mockup lines: M<a>-<b>, M<c>" of the mockup lines it builds: ask <project> planissues '
+             'mockup, and this planissues run gives none. Give the mockup with --mockup <file> after the plan file, and put in '
+             'each body that builds part of the mockup a line "Mockup lines: M<a>-<b>, M<c>" of the mockup lines it '
+             'builds: ask <project> planissues '
              '<plan-file> --mockup <file> <title 1> <body 1> <title 2> <body 2>...')
 NO_MOCKUP_UNREAD = ('the Foreman cannot read this session\'s transcript (%s), so it cannot tell whether the session '
                     'opened a mockup, and a planissues run with no --mockup <file> is refused. Give the mockup with '
@@ -593,26 +604,32 @@ def unfiled(transcript):
 def _names(text, name):
     """Whether the text names the file name on its own (NAME_BEFORE, NAME_AFTER): not as part of another name
     (other-plan.md or old/plan.md for plan.md), quoted or not (QUOTED: `plan.md draft.md` for plan.md)."""
-    # A backslash may escape a quote mark (\" or \`), which QUOTED would read as a span's end: a shape it does not
-    # read, so the text names no file.
-    if "\\" in text:
+    # A backslash may escape a quote mark or a space (ODD_BACKSLASH), which QUOTED would read as a span's end or a
+    # name's edge: a shape it does not read, so the text names no file. One before a word character (\d+) is none.
+    if ODD_BACKSLASH.search(text):
         return False
-    bare, hit = [], False
+    out, pos, spots = [], 0, []
     for m in QUOTED.finditer(text):
         inner = m.group()
         while len(inner) >= 2 and QUOTE_PAIRS.get(inner[0]) == inner[-1]:
             inner = inner[1:-1]
-        hit = hit or (inner == name and re.search(NAME_BEFORE + r"\Z", text[:m.start()]) is not None
-                      and re.match(NAME_AFTER, text[m.end():]) is not None)
+        out.append(text[pos:m.start()])
         # A quoted span is a name of its own: a mark in its place that is no boundary keeps a name glued to the
-        # span (`draft`plan.md) from standing alone.
-        bare.append((m.start(), m.end()))
-    for s, e in reversed(bare):
-        text = text[:s] + "\x00" + text[e:]
+        # span (`draft`plan.md) from standing alone. spots: where each span that is the name stands in the text left.
+        if (inner == name and re.search(NAME_BEFORE + r"\Z", text[:m.start()]) is not None
+                and re.match(NAME_AFTER, text[m.end():]) is not None):
+            spots.append(sum(map(len, out)))
+        out.append("\x00")
+        pos = m.end()
+    text = "".join(out) + text[pos:]
     # A quote mark left (an unpaired «) may open a quoted name that a span which is the name is only part of.
     if QUOTE_MARK.search(text):
         return False
-    return hit or re.search(NAME_BEFORE + re.escape(name) + NAME_AFTER, text) is not None
+    spots += [m.start() for m in re.finditer(NAME_BEFORE + re.escape(name) + NAME_AFTER, text)]
+    # A plural possessive (POSSESSIVE) may open or close a shell quote round the name with another apostrophe:
+    # the name counts only before every apostrophe.
+    first = APOSTROPHE.search(text) if POSSESSIVE.search(text) else None
+    return any(first is None or p < first.start() for p in spots)
 
 
 def yes(row, sid, name, after):

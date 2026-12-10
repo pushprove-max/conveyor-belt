@@ -182,7 +182,7 @@
     mapSent: null,       // Build or Update the test map, answered yes, until a snapshot names a build begun since or a map made since: {was: the last build's start then, made: the map's made then}
     mapRefused: null,    // why the last Build or Update the test map was refused
     edit: new Set(),     // the editors opened from a More menu: `${dk(file)}|mark`
-    mutAsked: new Map(), // the files a Mutation check was asked for here, by dk(file): the time asked, until the snapshot names them
+    mutAsked: new Map(), // the files a Mutation check was asked for here, by dk(file): its check as it was then (mutSeen, parts/tests-mutation.js), until the snapshot names them or that check changes
     tabs: new Map(),     // the tab open on an opened row, by dk(file): overview (with none), timeline, judge or mutation
     tl: new Map(),       // the filter of an opened row's Timeline, by dk(file): all (with none), runs, optimize, edits or judge
     older: new Map(),    // a file's older runs and test edits, by dk(file), read when its Timeline is opened: {stamp, busy, data, error}
@@ -454,7 +454,7 @@
     return `${no} No action: ${why}`;
   }
   // What ran a run, in words (#130): parts/tests-runs.js.
-  const { runBy } = window.DASH_TESTS_RULES;
+  const { runBy, putBack } = window.DASH_TESTS_RULES;
   const asking = (kind, file) => S.ask && S.ask.repo === S.d.repo && S.ask.kind === kind && (file === undefined || S.ask.file === file);
   function field(act, label, value, set, o = {}) {
     const x = S.ctx.h(o.area ? 'textarea' : 'input', `field rules-field tests-field${o.area ? ' tests-body' : ''}`);
@@ -528,7 +528,7 @@
     };
     return [
       ['explain', ACTS.explain, null, () => start('explain', file)],  // with no Tests model, its box says so
-      ['mutate', 'Mutation check', null, () => mutAsk([file], false)],
+      ['mutate', 'Mutation check', null, () => mutAsk([f], false)],
       // Split it is a button of the row while it is the step suggested (stepButtons()).
       ...(nextStep(f) === 'split' ? [] : [['split', 'Split it', runner ? SPLIT_RUNNER_WHY : null, () => askSplit(f)]]),
       ['flaky-off', 'Keep a case off', null, () => { S.ask = { kind: 'keep', repo: S.d.repo, file, case: '', why: '' }; S.keep = { act: 'keep-case', file }; draw(); }],
@@ -654,11 +654,15 @@
     list(S.d.flaky).filter((c) => obj(c) && c.off === true && typeof c.case === 'string' && c.case.includes(': ') && list(c.files).includes(file)).forEach((c) => {
       const name = c.case.slice(c.case.indexOf(': ') + 2), line = h('p', 'tests-fact tests-flaky', `Kept off as flaky: ${name} `);
       line.dataset.item = c.case;  // its key (parts/tests-rows.js PLACE)
-      const b = button(`Put back a flaky case: ${name}`, 'btn-quiet', 'flaky-back', `Put back the flaky case ${c.case}`, () => send('test-close',
-        [String(c.issue), `Put back from the Board's Tests page: the case "${name}" runs on card test steps again.`.slice(0, SAID_MAX)], () => `Put back: ${c.case}. Its flaky issue #${c.issue} is closed.`));
+      // Its issue may hold other cases (a bundle of its area): closing it puts them back too, so each text names them.
+      const { text, label, more } = putBack(S.d.flaky, c);
+      const b = button(text, 'btn-quiet', 'flaky-back', label, () => send('test-close',
+        [String(c.issue), `Put back from the Board's Tests page: the case "${name}" runs on card test steps again${more}.`.slice(0, SAID_MAX)],
+        () => `Put back: ${c.case}${more}. Its flaky issue #${c.issue} is closed.`));
       // Its entries leave the record when a flaky entry is added once they are 30 days old (flaky(), lib/flaky.sh), or
-      // at any age when `conveyor.sh flaky` finds the case gone from main's test files (flakyprune()).
-      const ends = 'a flaky entry recorded after they are 30 days old removes them, and so does taking the case out of the tests on main';
+      // at any age when `conveyor.sh flaky` finds the case gone from main's test files (flakyprune()), unless it cannot
+      // read or close the case's flaky issue: then it keeps them for the next run.
+      const ends = 'a flaky entry recorded after they are 30 days old removes them. When the case is out of the tests on main, conveyor.sh flaky add or flaky off can also remove them, but it keeps them while it cannot read or close the case\'s flaky issue';
       if (num(c.issue) === null || c.closed === true) { b.disabled = true; b.title = num(c.issue) === null ? `It has no flaky issue to close. It stays off while its entries stay on record: ${ends}.` : `Its flaky issue #${c.issue} is closed, and it was kept off after that. It stays off while those entries stay on record: ${ends}.`; }
       line.append(b, ' ', debugBtn(file, name, 'flaky'));
       el.append(line);

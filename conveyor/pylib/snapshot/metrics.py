@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A card's measurements and a window's totals (jq/metrics.jq: cardm, totals, blockedspend, splitoutcome and their
 helpers), and each card with its metrics and the sums of its issue's runs, with the stretches waiting on the owner (CARDRUNS, lib/snapshot.sh,
-kept by issue between builds: linesum.runs()). Each function has the name of the jq it stands for."""
+kept by issue between builds: runskept.cardruns()). Each function has the name of the jq it stands for."""
 import bisect
 import math
 
@@ -74,12 +74,17 @@ def splitroot(c):
 
 
 def landed(c):
-    return c.get("step") in ("landed", "closed") and g(c, "x", "blockedAt") is None and not splitroot(c)
+    """A card that landed or ended closed as done: not one blocked or shut (blockedAt), a split's root, nor a split
+    part the owner dropped as moved out (movedOut, rowsio.withlive()): its work never ran."""
+    return c.get("step") in ("landed", "closed") and g(c, "x", "blockedAt") is None and not splitroot(c) and c.get("movedOut") is not True
 
 
 def origin(c):
-    """origin: where a card row came from, the origin its picked line names, else other."""
-    return alt(g(c, "x", "origin"), "other")
+    """origin: where a card row came from, the origin its picked line names, else (a line from before origin) main-red
+    or split-slice by its name, else other."""
+    n = g(c, "name")
+    n = n if isinstance(n, str) else ""
+    return alt(g(c, "x", "origin"), "main-red" if n.startswith("Main is red (") else "split-slice" if n.startswith("Split part of #") else "other")
 
 
 def blockclass(r, yes, tail, cls):
@@ -341,7 +346,7 @@ def runs(cs, now, smp, every, yes):
 def cardruns_each(cs, now, smp, every, yes):
     """cardruns() card by card: (the card, its waits to its issue's next pick, its waits to its issue's close). A
     card's figures read only the cards of its issue (and those of its name), the samples of its issue's time before its
-    pick (Samples), now, every and yes (linesum.runs() and runskept.py make them again by issue)."""
+    pick (Samples), now, every and yes (runskept.cardruns() makes them again by issue)."""
     blocks = []
     for c in cs:
         if g(c, "x", "blockedAt") is not None:

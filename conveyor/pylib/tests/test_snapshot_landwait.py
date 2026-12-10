@@ -62,6 +62,18 @@ class LandWait(unittest.TestCase):
         got = {c["card"]: (c["step"], (c["waitsOn"] or {}).get("card")) for c in json.loads(out)["belt"] if c["card"] in live}
         self.assertEqual(got, {LANDS: ("landing", None), SEAT: ("waiting", LANDS)}, out[:800])
 
+    def test_a_wait_at_the_claim_is_named_on_the_track(self):
+        """Bug caught: a card that waits on another card at its claim (settle(), lib/claim.sh: a plain land start line,
+        the wait in its live record) drew Land running as "landing", not getting ready with the wait named."""
+        asm.write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in asm.CARDS + LINES))
+        asm.write(os.path.join(self.cards, SEAT + ".live"), json.dumps({"step": "land", "at": "2026-11-10T03:40:00Z", "last": "2026-11-10T03:41:00Z",
+                                                                        "turns": 0, "waits": {"on": LANDS, "paths": ["a.txt"]}}) + "\n")
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        t = next(c["track"] for c in json.loads(out)["belt"] if c["card"] == SEAT)
+        self.assertEqual([t["label"], t["steps"][4]["state"], t["steps"][4].get("ready")],
+                         ["waiting on a card that changes the same files", "now", True], out[:800])
+
 
 if __name__ == "__main__":
     unittest.main()

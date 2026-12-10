@@ -160,7 +160,8 @@ While the Foreman is idle, the waiter sends it a short keepalive turn every 50 m
 at most 10 keepalive turns in one idle spell: the count starts again when you use the Foreman. Before
 the next one, it reads the usage of the last keepalive turn. When the turn wrote the cache again and read none of it,
 the cache did not stay warm, so the waiter sends no more keepalive turns until the Foreman is active again. When you
-used the Foreman after the last keepalive turn, the waiter does not read that usage, and the keepalive turns go on. Each
+used the Foreman after the last keepalive turn, the waiter does not read that usage, and the keepalive turns go on. A
+message from you counts as use, also when it holds a copy of the keepalive text. Each
 stop adds a line with the turn's usage to `keepalive.log` in the Foreman's folder. When the usage cannot be read, the
 keepalive turns go on, up to that limit.
 
@@ -260,19 +261,23 @@ see only that project. It shows:
   too ([Which cards start while a release waits](releases.md#which-cards-start-while-a-release-waits)).
 - each item that needs you, one a line: a blocked card with its reason, a change that waits for your yes, a push
   error, an issue that waits on a shut issue (`dependency cannot land`, with the reason; not for a parent issue while
-  the loop can pick one of its parts now or builds one) and a problem of the engine.
+  the loop can pick one of its parts now, builds one, or will pick one when the issues it waits on are built) and a
+  problem of the engine.
   A `dependency cannot land` line also wakes the Foreman. The models with no price are one line: first how to add
   them (on the Board, or with `conveyor.sh prices add` or `prices alias`), then as many names as fit, then
   `and <k> more (conveyor.sh prices missing lists them)` when some do not fit.
 - `<project> waits for a lane: <count> <kind> card(s); Card <n>, ... take <kind> and are busy; lending is off` for
   each kind in the queue that cannot start because each lane that takes it has a card. The cards wait, they are not
-  stuck. They start when one of those lanes is free (`configuration.md`, Lanes).
+  stuck. They start when one of those lanes is free (`configuration.md`, Lanes). When the control record changed
+  after the snapshot was made, the line ends with `lending was off when the snapshot was made; the control record
+  changed after it`, as lending can be on now.
 - `not yet reported: blocked #N (card <id>)` for each card blocked for two polls or more that the Foreman has not
-  got in a wake. The next wake names it too. A card with no issue shows its name and its card ID, for example
+  got in a wake. The next wake names it too, but not a wake that only says a project is idle. A card with no issue shows its name and its card ID, for example
   `not yet reported: blocked Review follow-up of #7 (card <id>)`.
 - the watcher's last poll: when it ended and how long it took, with what it read for each project. While the
   `conveyor` watcher does not run, the line starts with `watcher: down since <time>;`. With no waiter running,
-  `<time>` is when the first waiter of this stop ended, or stopped its watchers to move to a new install. Tries to start it again do not change that time. With a
+  `<time>` is when the first waiter of this stop ended, or stopped its watchers to move to a new install. Tries to start it again do not change that time, and a new waiter that stops before it starts
+  its watchers does not change it either. With a
   waiter that leaves the `conveyor` watcher out, `<time>` is when the waiter wrote it down
 - last, the Foreman's waiter: `waiter: listening`, `waiter: starting again` or `waiter: down: <why>`
 
@@ -334,6 +339,8 @@ seconds again:
   example, a machine that was asleep) starts the count again at one.
 - No loop runs: the wake is `no loop is running`. When the daily limit also pauses picks (the state is `paused by
   daily limit` or `paused by all-projects daily limit`), the wake says that a loop that you start now picks no card.
+  It says this only before midnight on the build host, in that host's time zone: after it, a pause of the day before
+  does not count.
   A loop that runs while the daily limit pauses it gives no such wake.
 - A release or full-test run that ends: the wake names the result and the failed cases.
 - Each fix card of a failed release suite has landed
@@ -360,7 +367,10 @@ seconds again:
 - A stuck card: the wake names the card and the reason. The watcher reads `conveyor.sh health` again, and the wake
   gives the reason that health gives now. When health does not read, a card that is stuck only for no output, and
   whose process still runs, is not reported as stuck, because the snapshot can be older than its output. A card
-  whose process is gone is still reported.
+  whose process is gone is still reported. A card with a test case past its time is still reported too, and the case
+  list has "(as of <time>)" after it: the time of the snapshot, as the case can have ended since. When a line says that the
+  card's own process is alive and health now gives no live process for it, the wake leaves out that line. The next wake
+  gives the card with what health says then.
 - A card that has waited on other cards for longer than the pack setting `tunables.waitLimitMin` in all, while the
   card it waits on now is still alive: health lists it in `longWait`, not in `stuck`. The wake and `foreman status`
   give it under needs you as a wait, not as a stuck card: "<card> has waited N minutes on <cards>". The cards include
@@ -437,7 +447,8 @@ file. A section in a fenced code block does not count as that section. Conveyor 
 body that has a carriage return (CR) not in a CRLF line end, or a line that starts an HTML block or comment (such as
 `<!--`, `<details>`, or a tag alone on its line), or a code fence in a quote (a `>` line that opens a fence). The command and the filing hook refuse such a
 body and name the line. Put that text in backticks or take it out. But a fenced `## Done when` heading before the
-section counts as a second `Done when` heading. The command names each part that is missing: a `## Cause` section in
+section counts as a second `Done when` heading. A code block in the `## Done when` section that changes its items is
+refused too, and the refusal names the line: a `#` or `##` line in it before a bullet, or a bullet in it at the indent of the section's own bullets. The command names each part that is missing: a `## Cause` section in
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
 `## What to build` section, a `Benefit:` or `Guards:` line, a `## Done when` section with a bullet, and, when the
 body has a `Mockup lines:` line, the `## Controls` section and the Done-when bullets that operate its controls (see
@@ -549,8 +560,12 @@ files with `foreman.sh ask <project> suite-plan file <id>`.
 When the Rules tab's **Foreman orders** (under **Foreman acts without asking & Skip GitHub issues**) is On, the Foreman starts a change that
 you order with `foreman.sh ask <project> card <title> <body>`. The command files no issue: it starts a held card with
 no GitHub issue and says so, and `conveyor.sh control release <card id>` releases it after your yes. Off, the command
-files a fix issue and holds it, and it refuses a body with no `## Cause` section, as the filing check does for any fix
-issue. The filing check reads the command only for a plan that the session opened (see "Filing a plan"). For the fix
+files an issue and holds it, and it refuses a body with no `## Cause` section. A body with one `Labels:` line
+outside a fenced block gets the labels that line names and no other type label, as an issue of a plan does. With no
+such line, the issue or card gets the type label that `labels.type` in the pack sets (such as `bug`) only when its body
+has a `## What happens now` section outside a fenced block, as the filing check reads a fix issue. Then a cleanup or a
+feature gets no type label, so the check for a bug card does not hold it. The filing check reads the command only for a plan that the session opened (see
+[Filing a plan](#filing-a-plan) for both). For the fix
 card of a red release suite, the Foreman runs `foreman.sh ask <project> card --release <version> <title> <body>`.
 **Release fix cards** decides the same way for it: On, the card has no GitHub issue, and Conveyor reads its
 `Release fix: <version>` line and starts the suite again once each fix card has landed and its change is in the commit
@@ -769,7 +784,8 @@ it lists the cards of the issue and shows the newest. It changes nothing. The ou
   - `waiter down: <why>`: no waiter has run for more than a minute. `<why>` is the reason the last one gave when it
     stopped. Your next message to the Foreman starts it again.
   - `watcher: down since <time> (<reason>)`: no waiter runs, so no watcher runs. `<time>` is when the first waiter of this
-    stop ended, or stopped its watchers to move to a new install, in UTC. `<reason>` is one of the two reasons above.
+    stop ended, or stopped its watchers to move to a new install, in UTC. A new waiter that stops before it starts its
+    watchers does not change it. `<reason>` is one of the two reasons above.
   - `no waiter running`: the waiter that runs is not this session's.
   - `waiter on an old install`: the waiter runs from a version that the project does not use now.
   - `watcher: down since <time> (<name>)`: one of the watchers (`conveyor`, `limit`, `alerts` or `idle`) stopped too
@@ -890,8 +906,9 @@ asking"). The pack keeps the list as `auto.standing`. A kind works whether `/con
   follow-up: it goes on the self-heals list as a real bug ([Declined findings and follow-ups](cards.md#declined-findings-and-follow-ups)).
   A finding of a release fix card, and the finding that review-land files, still get a follow-up.
 - `release-check`: a check fails in a release you asked for, such as a false privacy hit or a red test file. The
-  Foreman files one fix card for each failure, with the line `Release fix: <version>` in its body. When the fix
-  lands, the release goes on. After a failed suite, Conveyor runs the suite again itself when each fix card has landed
+  Foreman runs `conveyor.sh release-run fixcards <version>` for the failed test files: their fix cards are bundled
+  by area. It files one fix card for each other failure, with the line `Release fix: <version>` in its body. When the
+  fix lands, the release goes on. After a failed suite, Conveyor runs the suite again itself when each fix card has landed
   ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)).
 - `fixed-block`: a fix that landed removed the cause of a blocked card. The Foreman adds `Depends on: #<fix>` to the
   card's issue and runs `conveyor.sh retry <issue> --fresh`.

@@ -37,6 +37,9 @@ The keys, each a value the caller has (the daemon has not the caller's environme
                                                        JSON text
   host                                                 for an account named, and each preset action: the host
                                                        file (HOST, lib/paths.sh)
+  ctlheld                                              1 when the caller holds the control record's lock
+                                                       (CTLHELD, ctllocked(), lib/control.sh): the write does not
+                                                       take it again (core.write())
 
 Exit 0 with the record on stdout; 1 when the record does not read or cannot be written; 2 for a bad action, argument
 or key, or one refused, and nothing is written. Each refusal is one line on stderr.
@@ -79,7 +82,7 @@ PRESETACTIONS = ("list", "show", "diff", "apply", "putback", "undo")
 NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "serena", "holdlog", "by")
 PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop",
                 "presetrules", "efforts", "clinames", "missing", "host", "suitetag")
-KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "allowed", "host",
+KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "allowed", "host", "ctlheld",
         "presets0", "presets", "presettop", "presetrules", "missing", "top", "collab", "suitetag", "member", "boxes")
 USAGE = ("usage: python3 -S -m pylib.control <state folder> apply|preset <control file> <defaults file> <key>=<value>... "
          "-- <action> [<arg>...] | ask <question> <key>=<value>...")
@@ -210,7 +213,7 @@ def apply(path, dpath, o, a, args, err):
     why = rules.reviewsbad(c, a, args, o.get("reviews"))
     if why:
         raise Refused(f"conveyor: control {a}: {why}; nothing changed", 2 if o.get("reviews") else 1)
-    return core.write(path, old, c, held, (o["holdlog"], o["by"], core.clock(o.get("clock"))), err)
+    return core.write(path, old, c, held, (o["holdlog"], o["by"], core.clock(o.get("clock"))), err, o.get("ctlheld") == "1")
 
 
 def main(argv, mine=lambda p: p):

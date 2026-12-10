@@ -139,6 +139,32 @@ t_doneoutsidecommentlink() {
     || fail "a DONE-OUTSIDE line naming a comment by its link did not give the review its text and close the card: $(cat "$T/$CASE/run.out") $(st 'select(.card == "'"$DOC"'") | "\(.step) \(.reason)"' | tr '\n' ,) prompt: $(sed -n '/^# The evidence/,$p' "$STUB/prompt.1" 2>&1)"
 }
 
+# D1 and D2 of #3179. Bug it catches: a word with a slash in the description, before `evidence:`, was read as a path
+# outside conveyor/state/ and the card was blocked with no review; `counterevidence:` in the description is not the
+# evidence part, so `D/E/F` after it is description too. It goes to the review and the GO closes it; a path
+# outside conveyor/state/ after `evidence:` is still refused (outsidebad() on that line, run first in the same shell).
+t_doneoutsideslashword() {
+  local bad='DONE-OUTSIDE: replay of A/B/C; evidence: /tmp/shot.png https://github.com/o/r/issues/8#issuecomment-104'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  dosetup 7 'printf "%s\n" "{\"id\": 104, \"issue_url\": \"https://api.github.com/repos/o/r/issues/8\", \"body\": \"x\"}" > "$STUB/comment.104"; outsidebad "'"$bad"'"; echo end-bad' \
+    'DONE-OUTSIDE: replay of A/B/C observations, checked counterevidence: D/E/F, read-only; evidence: https://github.com/o/r/issues/8#issuecomment-104'
+  grep -qxF '## Comment 104 on issue #8' "$STUB/prompt.1" \
+    && [ -n "$(st 'select(.card == "'"$DOC"'" and .step == "closed")')" ] && [ -z "$(st 'select(.card == "'"$DOC"'" and .step == "blocked")')" ] \
+    || fail "a DONE-OUTSIDE line with A/B/C in its description and a comment link as evidence did not go to the review and close: $(cat "$T/$CASE/run.out") $(st 'select(.card == "'"$DOC"'") | "\(.step) \(.reason)"' | tr '\n' ,)"
+  [ "$(sed -n '/^end-bad$/q; p' "$T/$CASE/run.out" | grep -c 'names ')" = 1 ] && grep -qF 'names /tmp/shot.png, which is not in conveyor/state/' "$T/$CASE/run.out" \
+    || fail "outsidebad on '$bad' did not refuse /tmp/shot.png alone: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (self-heals batch): precheck's outsidebad() refused `conveyor/state/` itself as "not in
+# conveyor/state/", while outsidefacts() reads that path, the whole state folder, for the review.
+t_doneoutsidestatedir() {
+  local l='DONE-OUTSIDE: wrote records in conveyor/state/'
+  setup '[]'; mkdir -p "$ST/ev" && echo x > "$ST/ev/a" || fail "the state file could not be made"
+  fx_in "outsidebad '$l'; echo end-bad; outsidefacts '$l' 0 0"
+  [ "$(sed -n '1p' "$T/$CASE/run.out")" = end-bad ] && grep -qxF '## conveyor/state/ev/a' "$T/$CASE/run.out" \
+    || fail "precheck refused the state folder the review reads, or the review did not read it: $(cat "$T/$CASE/run.out")"
+}
+
 # D4 of #3160. Bug it catches: a line naming 12 comments by their links, over the 1000 characters nochange() keeps of
 # the line, was cut before outsidefacts() read it, so the evidence counted 1 more comment, not 2 (review of #3160).
 # Through nochange(): the review's prompt holds the first 10, says 2 more were named, and GitHub is asked for 10.

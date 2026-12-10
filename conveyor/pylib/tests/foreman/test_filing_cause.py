@@ -452,6 +452,34 @@ class FencedDoneWhen(Base):
         why = filing_cause.verdict(self.read(cmd))
         self.assertEqual(why, filing_donewhen.ISSUEFORM_TWICE.replace("<lines>", "4, 6"), f"the hook's refusal of {body!r}")
 
+    def test_fenced_line_in_one_section(self):
+        # Bug caught: a fenced `## Example` after the section's last bullet, then `### Notes` and a bullet, was refused,
+        # as with the fences out the section ran past `### Notes` to `- y`, though DONEWHEN reads `- x` alone, the
+        # section's one item. Bug caught too: with one Done-when heading, a fenced `## Example` before the bullet was
+        # refused with ISSUEFORM_WHY, which names no line and says to add the section the body has: it names line 3.
+        # Bug caught too (review E4): with a fenced Done-when section before the real one, the reading up to `### Notes`
+        # found `- x` in both, so the hook passed a body whose items DONEWHEN reads from the fenced section.
+        # The first two bodies go through the filing hook itself, the caller a filing meets.
+        head = "## Cause\nThe cache is stale.\nBenefit: the row shows.\n"
+        for body, want in ((head + "## Done when\n- x\n```\n## Example\n```\n### Notes\n- y\n", ""),
+                           (head + "~~~\n## Done when\n- x\n~~~\n## Done when\n- x\n### Notes\n- y\n",
+                            filing_donewhen.ISSUEFORM_TWICE.replace("<lines>", "5, 8"))):
+            self.write(self.tmp + "/b.md", body)
+            cmd = f"gh issue create --repo example/alpha --title t --label bug --body-file {self.tmp}/b.md"
+            self.assertEqual(filing_cause.verdict(self.read(cmd)), want, f"the hook's verdict of {body!r}")
+        ok, why, _ = filing_donewhen.issueform("## Done when\n~~~\n## Example\n~~~\n- x")
+        self.assertEqual((ok, why), (False, filing_donewhen.ISSUEFORM_FENCED.replace("<line>", "3")),
+                         "the refusal does not name the fenced line that ends the section")
+
+    def test_no_break_space_bullet_is_no_item(self):
+        # Bug caught: a bullet `- <no-break space>` counted as text, so the hook passed a Done-when section with no
+        # item DONEWHEN reads, a fenced `## Example`, `### Notes` and `- y` after it too. Through the filing hook;
+        # IssueformTwin holds gh_write's issueform to the same verdict on this body.
+        body = "## Cause\nThe cache is stale.\nBenefit: the row shows.\n## Done when\n- \xa0\n```\n## Example\n```\n### Notes\n- y\n"
+        self.write(self.tmp + "/b.md", body)
+        cmd = f"gh issue create --repo example/alpha --title t --label bug --body-file {self.tmp}/b.md"
+        self.assertEqual(filing_cause.verdict(self.read(cmd)), filing_donewhen.ISSUEFORM_WHY, f"the hook's verdict of {body!r}")
+
 
 class IssueformTwin(unittest.TestCase):
     def test_issueform_twin(self):
@@ -472,6 +500,9 @@ class IssueformTwin(unittest.TestCase):
             "- a\n-\t~~~\n  ```\n## Done when\n- x\n```", "1. a\n2.\t~~~\n   ```\n## Done when\n- x\n```",
             "## Done when\n```text\n## Example\n```\n- x", "## Done when\n- x\n```bash\n# run it\n```\n- y",
             "## Done when\n- x\n```\n- sample\n```", "Fix it.\n\n## Done when\n- x\n\n## Done when\n- y",
+            "## Done when\n- x\n```\n## Example\n```\n### Notes\n- y", "## Done when\n~~~\n## Example\n~~~\n- x",
+            "## Done when\n  - x\n```\n- s\n```", "## Done when\n- x\n```\n  # x\n## y\n```\n- z",
+            "~~~\n## Done when\n- x\n~~~\n## Done when\n- x\n### Notes\n- y",
             "```\n## Done when\n- an example\n```\n\n## Done when\n- x\n# done when",
             "## Done when\n```\n## Done when\n```\n- x", "## Done when\n- x\n```\n## Done when\n```\n- y",
             "## Done when\r\n- x\r\n~~~\r\nexample\r\n~~~\r\n## Done when\r\n- y\r\n",
@@ -486,6 +517,9 @@ class IssueformTwin(unittest.TestCase):
             "## Done when\n- x\n##\x1cDone when\n- y", "## Done when\n- x\ry", "<div>\n## Done when\n- x",
             '## Done when\n- "Save" shows the new row.', "## Done when\n* x", "# Done when\n- x",
             "# Done when\n- a\n  ## Done when\n- b", "## Done when\n* a\n  ## Done when\n- b",
+            # Bug caught: `- <no-break space>` was a bullet with text to both gates, and no item to DONEWHEN.
+            f"## Done when\n- {nb}", f"## Done when\n- {nb}\n```\n## Example\n```\n### Notes\n- y",
+            f"## Done when\n- {nb}x",
         ]
         # Bug caught (review E6): the hook read the section to its next `##` heading, so it passed a bullet after a
         # `### Notes` line that gh_write ends the section at. Each line that can end or start a section, between the

@@ -5,9 +5,11 @@
 service of its own. It reads:
   the engine (conveyor.sh beside this folder, run in <repo>): the state folder (`conveyor.sh state-dir`, when --state
       is not given), and from the Board's snapshot (`conveyor.sh snapshot`; `snapshot --fresh` when the kept one
-      says its control record changed since, controlNewer) the project's test files (tests.files, those
-      not removed), the cases of each (cases: as lib/testfiles.sh testspart() finds them, a shell file's by the case
-      scan CASESCAN; null for a file of a runner the engine reads no cases of) and the control record (control: suiteMode and suiteAtOnce, a release suite's files at once);
+      says its control record changed since, controlNewer) the control record (control: suiteMode and suiteAtOnce, a
+      release suite's files at once);
+  <repo> itself, as the snapshot reads main's checkout (copysuite()): its tracked test files, the suite (not the
+      snapshot's test files), and the cases of each (as lib/testfiles.sh testspart() finds them, a shell file's by the
+      case scan CASESCAN; none for a file of a runner the engine reads no cases of);
   the machine: its cores (less the host file's reserveCores, as lib/slots.sh slot_reserved() keeps them: only where
       taskset is there), its RAM and the free space of <folder> (--shm, default /dev/shm: the RAM disk of the host
       file's testTmpfs);
@@ -54,6 +56,13 @@ import shlex
 import shutil
 import subprocess
 import sys
+
+# The engine's Python library (../pylib), as `python3 -I` puts no PYTHONPATH on the path: the snapshot's readers of a
+# checkout's test files and their cases, run here on <repo>.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from pylib.snapshot.facts import NEEDED, Facts
+from pylib.snapshot.testfiles import git, testtracked
+from pylib.snapshot.testscan import cases
 
 ENGINE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'conveyor.sh')
 TOP = 20
@@ -488,8 +497,22 @@ def fromsnapshot(text):
     return files, snap['control']
 
 
+def copysuite(repo, state):
+    """The suite of checkout <repo> itself, as {file: its cases or None}: its tracked test files (testtracked(), the
+    snapshot's own reader, which reads main's checkout) with the cases each defines there (cases(), the snapshot's case
+    scan). A test file of the snapshot (main's checkout) that <repo> does not track is not in it. ValueError when git
+    cannot list <repo>'s files."""
+    f = Facts(state, {**dict.fromkeys(NEEDED), 'main': repo})
+    fs = git(f, 'ls-files', '-z')
+    if fs is None:
+        raise ValueError(f'git ls-files failed in {repo}')
+    tf = testtracked(f, list(dict.fromkeys(x for x in fs.split('\0') if x)))
+    cs = cases(f, tf)
+    return {p: cs.get(p) for p in tf}
+
+
 def audit(repo, state, hostfile, target, mach, suite, control):
-    """The facts of the test files <suite> (fromsnapshot()) with the control record <control>, from the state folder
+    """The facts of the test files <suite> (copysuite()) with the control record <control>, from the state folder
     <state>."""
     skipped = []
     host = jsonfile(hostfile, skipped)
@@ -509,7 +532,7 @@ def audit(repo, state, hostfile, target, mach, suite, control):
             gone.append(f)
             continue
         hits = scan(os.path.join(repo, f), run)
-        # The engine's case count (fromsnapshot()): a file with no case, or none the engine reads, has none, so no floor.
+        # The engine's case count (copysuite()): a file with no case, or none the engine reads, has none, so no floor.
         rows.append({'file': f, 'runner': run, 'folder': os.path.dirname(f) or '.', 'wall': t['wall'], 'cpu': t['cpu'],
                      'cases': len(suite[f] or []) or None, 'source': t['source']})
         for name, at in hits.items():
@@ -585,7 +608,8 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         state = a.state or statefolder(a.repo)
-        suite, control = fromsnapshot(snapshot(a.repo))
+        control = fromsnapshot(snapshot(a.repo))[1]
+        suite = copysuite(a.repo, state)
         facts = audit(a.repo, state, a.host, a.target, machine(a.shm), suite, control)
     except (ValueError, TypeError) as e:
         print(f'suiteaudit.py: {e}', file=sys.stderr)

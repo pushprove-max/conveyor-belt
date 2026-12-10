@@ -27,7 +27,7 @@ testtmpfs() {
     auto)
       if [ -z "$n" ] && [ "$(type -t slot_pool)" = function ]; then n=$(slot_pool > /dev/null 2>&1; echo "${SLOT_N:-}"); fi
       [[ $n =~ ^[1-9][0-9]*$ ]] || n=1
-      f=$(df -Pk "$shm" 2>/dev/null | awk 'NR == 2 { print $4 }')
+      f=$(p_dfk "$shm") && f=${f##* }
       if [[ $OSTYPE == linux* ]] && [ -d "$shm" ] && [ -w "$shm" ] && [[ $f =~ ^[0-9]+$ ]] && [ "$f" -ge $((2 * n * h[1] * 1024)) ]; then
         echo "$shm"
       else

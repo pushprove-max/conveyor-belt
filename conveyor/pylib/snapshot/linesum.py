@@ -9,9 +9,6 @@ bytes; key: the form and a hash of the code that makes it. Only the bytes past t
 made again from the start when it is missing, has another key or another first line, or the record is shorter than
 its offset or no longer begins with the bytes it read (`retry` rewrote it).
 
-The snapshot's summaries: health() (<state>/cards.jsonl.health.copy and retried.jsonl.health.copy), testlines()
-(cards.jsonl.tests.copy and retried.jsonl.tests.copy) and runs() (cards.jsonl.cardruns: the card runs, by issue).
-
 linesum() keeps a summary in the file format of linesum() of lib/records.sh: what a reader of the snapshot needs of
 each line of a records file (health's view of each card line, HEALTHLINE; the Tests part's, TESTLINE). Its sum is the
 crc of POSIX cksum of the bytes read, or the copy's lineage (records.Copy), so the copy is not read to check it; its
@@ -24,20 +21,17 @@ would make the other's summary anew from the whole file.
 Usage: python3 -S -m pylib.snapshot.linesum <record> <kept> <to> health|tests|jq [<jq filter>]
   what the form makes of each line of <record>, written to <to>, from the summary <kept>; exit 1 when a line does
   not read, 2 for a call of another shape."""
-import bisect
 import contextlib
 import functools
 import hashlib
-import json
 import os
 import subprocess
 import sys
 
 from .. import schema, views
-from ..cardruns import epoch, isnum
-from . import jqv, metrics, testhist
-from .jqv import enc, loads
-from .rowsio import crc
+from . import jqv, testhist
+from .jqv import enc
+from .rowsio import byterange, crc
 
 
 class SummaryError(Exception):
@@ -113,153 +107,6 @@ def kept(path, k, make, size, part, sig=None):
     return lines
 
 
-def values(path, k, make, size, part, sig=None):
-    """kept() as values; a summary line that does not read is a summary made again from the start."""
-    try:
-        return [loads(x) for x in kept(path, k, make, size, part, sig)]
-    except ValueError:
-        with contextlib.suppress(OSError):
-            os.unlink(path)
-        return [loads(x) for x in kept(path, k, make, size, part, sig)]
-
-
-def inmem(lines):
-    """(size, part) of record lines held in memory."""
-    data = "".join(x + "\n" for x in lines).encode("utf-8")
-    return len(data), lambda a, b: data[a:b]
-
-
-def copyof(k):
-    """(size, part, sig) of the snapshot's copy k: read from its link to the kept copy, up to the bytes its lineage
-    names; with no lineage (check() dropped a line), its lines in memory."""
-    if k.lineage is None:
-        return (*inmem(k.cards), None)
-
-    def part(a, b):
-        with open(k.link, "rb") as fh:
-            fh.seek(a)
-            return fh.read(b - a)
-    return k.lineage[1], part, k.lineage[0]
-
-
-def summary(f, k, form):
-    """(the copy's lines, the retried lines) as the form makes them, from their summaries."""
-    make, ky = FORMS[form][0], key(form)
-    try:
-        return (values(f"{f.state}.{form}.copy", ky, make, *copyof(k)),
-                values(f"{f.path('RETRIED')}.{form}", ky, make, *inmem(k.retried)))
-    except SummaryError as e:
-        raise views.Refused(str(e)) from e
-
-
-def health(f, k):
-    """(the card records, the retried lines) of the copy k as health reads them."""
-    return summary(f, k, "health")
-
-
-def testlines(f, k):
-    """The retried lines, the ended list's and the card records', each as the Tests part reads it."""
-    rec, old = summary(f, k, "tests")
-    return old + [loads(x) for x in testsof((k.ended or "").encode("utf-8"))] + rec
-
-
-def runs(f, cs, now, smp, every, yes):
-    """metrics.cardruns() of the priced cards cs, made again only for the issues whose figures can have changed: their
-    cards, now (only while a card of the issue is open, or blocked and not retried) or the samples in a card's queue
-    time; the rest from the summary in <state>/cards.jsonl.cardruns, a line `<key> <sha256 of the rest>`, then
-    `<the issue's key>\t<card>\t<waits>\t<waits>` a card. When two issues share a card name, every card is one issue."""
-    kp = f.state + ".cardruns"
-    ky = sha((_code(sys.modules[__name__], metrics, jqv).hexdigest() + json.dumps([every, yes])).encode())
-    rows, groups = _rows(cs, _samples(smp), smp)
-    gkey = {}
-    for g, ix in groups.items():
-        h = hashlib.sha256(ky.encode())
-        if any(rows[i][3] for i in ix):
-            h.update(f"now {now}".encode())
-        for i in ix:
-            h.update(("\n" + rows[i][1] + "\n" + json.dumps(rows[i][2])).encode("utf-8", "surrogateescape"))
-        gkey[g] = h.hexdigest()
-    was = _was(kp, ky)
-    todo = sorted(i for g, ix in groups.items() if gkey[g] not in was or len(was[gkey[g]]) != len(ix) for i in ix)
-    made = {}
-    for i, (c, w1, w2) in zip(todo, metrics.cardruns_each([cs[i] for i in todo], now, smp, every, yes) if todo else []):
-        made.setdefault(gkey[rows[i][0]], []).append((enc(c), enc(w1), enc(w2)))
-    now_ = {gkey[g]: made.get(gkey[g]) or was[gkey[g]] for g in groups}
-    left = {g: iter(v) for g, v in now_.items()}
-    got = [next(left[gkey[g]]) for g, _, _, _ in rows]
-    if made or set(was) != set(now_):
-        body = "".join(f"{g}\t{c}\t{w1}\t{w2}\n" for g, v in now_.items() for c, w1, w2 in v).encode("utf-8", "surrogateescape")
-        _put(kp, f"{ky} {sha(body)}\n".encode() + body)
-    return [loads(c) for c, _, _ in got], [w for _, w1, _ in got for w in loads(w1)] + [w for _, _, w2 in got for w in loads(w2)]
-
-
-def _samples(smp):
-    """(the sample times, those of the full samples, {issue: [[time, wait cause]]}) when each sample reads and they are
-    in order; else None: each card's figures then depend on every sample."""
-    st, sf, sw = [], [], {}
-    for s in smp:
-        t = epoch(s.get("time")) if isinstance(s, dict) else None
-        if t is None or (isnum(s.get("cap")) and not isnum(s.get("slots"))):
-            return None
-        st.append(t)
-        if isnum(s.get("cap")) and s["slots"] >= s["cap"]:
-            sf.append(t)
-        for i, v in (s["wait"].items() if isinstance(s.get("wait"), dict) else ()):
-            if isinstance(v, str):
-                sw.setdefault(i, []).append([t, v])
-    return (st, sf, sw) if st == sorted(st) else None
-
-
-def _slot(c, x, sm, smp):
-    """What the card's figures read of the samples (sm: _samples()): nothing with no queue time; else the counts and
-    its issue's wait causes in that time (every sample when its issue is not a whole number, or sm is None)."""
-    log = x.get("log") if isinstance(x.get("log"), list) else []
-    p = log[0] if log and isinstance(log[0], dict) else {}
-    if p.get("created") is None:
-        return None
-    cr, pk = epoch(p.get("created")), epoch(c.get("startedAt"))
-    if sm is None or cr is None or pk is None:
-        return sha(enc(smp).encode())
-    if cr > pk:
-        return None
-    st, sf, sw = sm
-    i = c.get("issue")
-    return [_count(st, cr, pk), _count(sf, cr, pk),
-            [w for w in sw.get(str(i), []) if cr <= w[0] <= pk] if isinstance(i, int) and not isinstance(i, bool) else sha(enc(smp).encode())]
-
-
-def _rows(cs, sm, smp):
-    """([(issue key, the card's line, its samples, open)], {issue key: [row]}): one issue of every card when two issues
-    share a card name."""
-    rows, groups, names = [], {}, {}
-    for c in cs:
-        g = ("n", float(c["issue"])) if isnum(c.get("issue")) else ("v", enc(c.get("issue")))
-        x = c.get("x") if isinstance(c.get("x"), dict) else {}
-        opened = not isinstance(c.get("x"), dict) or x.get("endAt") is None or (c.get("step") == "blocked" and x.get("retried") in (None, False))
-        rows.append((g, enc(c), _slot(c, x, sm, smp), opened))
-        groups.setdefault(g, []).append(len(rows) - 1)
-        names.setdefault(enc(c.get("card")), set()).add(g)
-    if any(len(v) > 1 for v in names.values()):
-        return [(("all",), ln, slot, o) for _, ln, slot, o in rows], {("all",): list(range(len(rows)))}
-    return rows, groups
-
-
-def _was(kp, ky):
-    """The kept card runs by issue key, when the summary kp has the key ky and the body its first line names; else {}."""
-    was = {}
-    try:
-        with open(kp, "rb") as fh:
-            head, body = fh.readline().split(), fh.read()
-        if head != [ky.encode(), sha(body).encode()]:
-            return {}
-        for ln in body.decode("utf-8", "surrogateescape").split("\n")[:-1]:
-            g, c, w1, w2 = ln.split("\t")
-            was.setdefault(g, []).append((c, w1, w2))
-    except (OSError, ValueError):
-        return {}
-    return was
-
-
 def _put(path, data):
     """data written to path through a file of its own and one rename: a reader beside this one never reads half."""
     tmp = f"{path}.{os.getpid()}"
@@ -270,11 +117,6 @@ def _put(path, data):
     except OSError:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
-
-
-def _count(ts, a, b):
-    """How many of the sorted times ts are from a to b."""
-    return bisect.bisect_left(ts, b + 0.5) - bisect.bisect_left(ts, a - 0.5)
 
 
 @functools.cache
@@ -336,13 +178,7 @@ def linesum(kept, lines, reader, lineage=None, link=None):
         cs, size, src = None, len(data), ""
     if size == 0:
         return []
-
-    def part(a, b):
-        if data is not None:
-            return data[a:b]
-        with open(src, "rb") as fh:
-            fh.seek(a)
-            return fh.read(b - a)
+    part = byterange(data, src)
     key = codekey(name, path)
     try:
         with open(kept, encoding="utf-8", errors="surrogateescape") as fh:

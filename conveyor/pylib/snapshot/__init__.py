@@ -1,18 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's builders (lib/snapshot.sh, snapshot()), in-process: each part of the snapshot record as the jq of
-lib/snapshot.sh and lib/views.sh makes it, field for field and key for key (views.enc() writes it as jq -c does).
+"""The snapshot's builders (`conveyor.sh snapshot`: snapbuild(), commands/snapshot.sh), in-process: each part of the
+snapshot record as the jq of lib/snapshot.sh and lib/views.sh made it, field for field and key for key (views.enc() writes it as jq -c does).
 
-  cards.py   the card parts: queue (order, holding, skipped, waiting), next, built, a split part's place (part:
-             {n, of[, grown]}), inFlight (the accounts each open card started on) and accounts (the host file's names)
+  cards.py   the card parts: queue (order, holding, skipped, waiting, the waitsOn of each waiting issue, and cards:
+             the cards with no GitHub issue that wait to be picked), next, built, a split part's place (part:
+             {n, of[, grown]}), a card's seats, inFlight (the accounts each open card started on) and accounts (the
+             host file's names)
   health.py  the parts of health made of the card lines (names, blocked, waiting, unpushed, the push failure, refused,
              pushFlaky, untimed, split, unchecked, landingPr, landingMerged), its stopped processes and cores, and
              testSlots
 
 This module reads their inputs with the engine's own readers, no jq and no other program: the card lines and the
 retried lines from the state database (pylib.state), as health reads them (the view health of pylib.views), and the
-control record as ctlread() reads it (pylib.control.core). snapshot() reads the rest (GitHub's issues, the slot pool,
-the processes) and gives them to the builders; assemble.py reads them in this process and makes the snapshot: the
-record of snapshot()'s main jq (snapmain.py) and what the shell adds to it (snaptail.py), which python3 -S -m
+control record as ctlread() reads it (pylib.control.core). assemble.py reads the rest (GitHub's issues, the slot pool,
+the processes) in this process, on the facts snapfacts() (lib/snapshot.sh) gives it, and makes the snapshot: the
+record (snapmain.py) and what the shell added to it (snaptail.py), which python3 -S -m
 pylib.snapshot (__main__.py) and stdb_rpc -m snapshot print.
 A value jq stops on stops the builder too (rowsview.JqError)."""
 import os

@@ -301,6 +301,18 @@ t_planlistsaved() {
   mkdir -p "$ST/plans/$PRID/filing" && echo '{"state":"done","issues":[]}' > "$ST/plans/$PRID/filing/journal.json" || fail "the journal could not be written"
   s=$(loop plan list | jq -c '.[0].saved')
   [ "$s" = '{"decision":true,"mockup":true,"review":false,"filed":true}' ] || fail "plan list kept a stale review as done, or missed the filing: $s"
+  # Issue 3194, review E1. Bug it catches: plan list gave no sharedAccount, so the Board's Plan page lost its line that
+  # the plan spends the cards' usage limit once reloaded; or it read an older run's start event, or failed on a start
+  # event still being written. The newest whole start event decides; a plan with no events is false.
+  [ "$(loop plan list | jq -c '.[0].sharedAccount')" = false ] || fail "a plan with no events listed sharedAccount: $(loop plan list | jq -c '.[0].sharedAccount')"
+  printf '%s\n' '{"run":1,"kind":"start","cli":"claude","sharedAccount":true}' '{"run":1,"kind":"end","state":"done"}' \
+    '{"run":2,"kind":"start","cli":"claude"}' '{"run":3,"kind":"start","cli":"claude","sharedAccount":true}' > "$ST/plans/$PRID/events.jsonl" \
+    && printf '{"run":4,"kind":"sta' >> "$ST/plans/$PRID/events.jsonl" || fail "the events could not be written"
+  s=$(loop plan list | jq -c '.[0].sharedAccount')
+  [ "$s" = true ] || fail "plan list did not give the newest whole start event's sharedAccount (true): $s"
+  printf 'rt","cli":"claude"}\n' >> "$ST/plans/$PRID/events.jsonl" || fail "the event could not be ended"
+  s=$(loop plan list | jq -c '.[0].sharedAccount')
+  [ "$s" = false ] || fail "plan list gave an older run's sharedAccount for run 4, which has none: $s"
 }
 # Bug it catches: the Board linked a stale round's quote of decision/d1 through the decision saved as d1 now, so it
 # showed Open D-02 for D-01's review (or, gated on the planRev, no link once a mockup was saved). plan list gives the

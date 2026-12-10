@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-. "$HERE/lib/packread.sh" && . "$HERE/lib/waittext.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget()); the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
+. "$HERE/lib/packread.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget())
 . "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" && . "$HERE/lib/spine.sh" && . "$HERE/lib/buildprompt.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview()); the Card Spine's test text (spinetext(), SPINE); the rule Build prompt and the card rules' end (buildlean(), leanargs(), cardrulesout())
+. "$HERE/lib/waittext.sh" || exit 1 # the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
 . "$HERE/lib/landprompts.sh" || exit 1 # what a card is told when its change no longer applies to main (REBASE, CAUGHT, PORTREVIEW, MERGEREVIEW)
 # The pack's names: the remote and branch a card lands on and the loop pushes to (REMOTE, BRANCH), the labels
 # (BUILT, FOLLOWUP, TYPE, PRIOS, AREA, NONPRODUCT, and AREAPATHS: the path-to-area map, lib/areas.sh), the owner whose yes a visible change needs (OWNER), the logins counted as the owner's (PACKOWNERS, openedby(),
@@ -88,7 +89,7 @@ names() {
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/testmap.sh
 RUNNERFIX='the test runner, not a test'
 # shellcheck disable=SC2034 # used in lib/cardlist.sh notTests: why a file testsel() selected is on no card's list (#3116)
-SELOFFFIX='a data file or a helper of a test folder, not a test: the tests that read it run'
+SELOFFFIX='a data file or a helper of a test folder, not a test: the tests that read it run, if any'
 # runnerfiles()'s words, in one awk pass (#1650: a bash loop over each word took about 5 s of every snapshot): each word
 # a line, once. Reads the commands from ENVIRON (RF_W1 to RF_W4), main's checkout (RF_MAIN), whether it has a package.json
 # (RF_PJ), and on stdin that file's scripts, "<name>\t<text>" a line, each line of a text joined by ";", and main's
@@ -150,9 +151,12 @@ END {
     for (k = 1; k <= n; k++) words(m[k], t[k])
   }
 }'
+# With RUNNERTEST set, that command alone in place of the pack's (setup's --test before it writes the pack, which sets
+# test.command and test.full to it: spinepropose(), lib/spine.sh).
 runnerfiles() {
-  local c a b e mc w cs=() pj=$MAIN/package.json p=''
-  packget test.command c test.full a test.main mc test.fileCommand b test.wholeCommands e 2>/dev/null || return 0
+  local c='' a='' b='' e='' mc='' w cs=() pj=$MAIN/package.json p=''
+  if [ -n "${RUNNERTEST:-}" ]; then c=$RUNNERTEST
+  else packget test.command c test.full a test.main mc test.fileCommand b test.wholeCommands e 2>/dev/null || return 0; fi
   # The schema's default, [], names none: no jq for it.
   [ "${e:-[]}" = '[]' ] || while IFS= read -r w; do [ -z "$w" ] || cs+=("${w#./}"); done < <(jq -r '.[]? | strings' <<<"$e" 2>/dev/null)
   [ ! -f "$pj" ] || p=1
@@ -238,7 +242,7 @@ cardrules() { # <issue json>
   r=$(cat "$RULES" 2>/dev/null) && [ -n "${r//[[:space:]]/}" ] || { echo "the card rules file $RULES is missing or empty; a card never builds without it"; return 1; }
   [ ! -e "$MAIN/.conveyor/card-rules.md" ] || { t=$(cat "$MAIN/.conveyor/card-rules.md") && r+=$'\n\n'$t; } \
     || { echo "the pack's card rules $MAIN/.conveyor/card-rules.md could not be read"; return 1; }
-  packget areas a && c=$(spinetext) || { echo "the project pack $PACK could not be read"; return 1; }
+  a=$(spineareas) && c=$(spinetext) || { echo "the project pack $PACK could not be read"; return 1; }
   mapfile -t ps < <(jq -r '[.title, .body] | map(strings) | join("\n") | scan("[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*/?")' <<<"$1")
   while IFS=$'\t' read -r g f; do
     [ -z "${seen_area[$f]+x}" ] || continue; for x in "${ps[@]}"; do
@@ -246,7 +250,7 @@ cardrules() { # <issue json>
       t=$(cat "$MAIN/$f" 2>/dev/null) || { echo "the area rule file $f the pack maps to $g could not be read"; return 1; }
       r+=$'\n\n'$t; seen_area[$f]=1; break
     done
-  done < <([ -z "$a" ] || jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$a"); [ -z "$c" ] || r+=$'\n\n'$c
+  done < <([ -z "$a" ] || printf '%s\n' "$a"); [ -z "$c" ] || r+=$'\n\n'$c
   cardrulesout "$r" # lib/buildprompt.sh
 }
 # shellcheck disable=SC2053 # <named path> <glob>: true when the glob, a pattern, matches the path as written; or, when the path names its folders from below the top (its first folder is none at the top of main's checkout, so hooks/sources.ts never matches .claude/hooks/*), the glob cut after one or more leading folders and still with a / matches it, and those folders (p) and the path name a file in main's checkout: panels/board.js matches .claude/dashboard/panels/board.js, a quoted log's tests/test_b.py never matches conveyor/tests/* with no conveyor/tests/test_b.py, and a bare file name never matches by its tail.
@@ -562,7 +566,8 @@ whether its evidence holds: write `DONE-WHEN: D<n> holds` when it does; a claim 
 there, or does not show the line holds) is a finding, written as any finding is. A `Note:` line names a file a D<n>
 line gives that is not in the worktree, or a met D<n> of a code change that cites no test file: judge whether it holds.'
 # The bug-card check (bugproof.sh bugproof(), card()): the reasons a bug card goes back to its build session or is blocked (UNFIXED
-# only when its test files ran without the fix; NOTEST when the change has none, <patterns> the pack's tests.patterns;
+# only when its test files ran without the fix; NOTEST when the change has none and no file in a test folder;
+# NOTESTMISS when it has none but a file in a test folder, <file>, that <patterns>, the pack's tests.patterns, miss (#3198);
 # SHARED when its only new tests are inline tests that share lines with the fix in <file>;
 # NOTBACK when main's code could not be put back for the run; NOTBUG when the run without the fix failed, but its test
 # command could not run or its output lacks the issue's `Bug error:` text), what
@@ -571,7 +576,9 @@ line gives that is not in the worktree, or a met D<n> of a code change that cite
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 UNFIXED='the new tests pass without the fix, so they do not prove it'
 # shellcheck disable=SC2034 # used in lib/testrun.sh
-NOTEST='no test file found in the change (patterns: <patterns>); set tests.patterns in .conveyor/project.json'
+NOTEST='no test file found in the change: the change adds or changes no test'
+# shellcheck disable=SC2034 # used in lib/bugproof.sh
+NOTESTMISS='no test file found in the change (patterns: <patterns>): the change has <file>, which the patterns miss; set tests.patterns in .conveyor/project.json'
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 NOTBUG='the new tests fail without the fix, but not with the bug'"'"'s own error'
 # shellcheck disable=SC2034 # used in lib/testrun.sh
@@ -754,7 +761,7 @@ write its ROLLOUT line again. A GO drops each one you do not write again.'
 # so with push off the issues that wait on it are not held until the push (landed($cards)); a landed line with filing (cardland(): its follow-ups are filed after it)
 # clears it only once a filed line of its card follows, as no card line names those follow-ups before (a blocked line there: its filing failed, so it does not).
 # filingnow($cards; $at) is the issues that hold the issues that depend on them, open or not: the newest card's landed line with filing has no filed or blocked line after it (a push can close the issue while it files; a card whose process was gone there gets its blocked line, revivefiling(), lib/gonewt.sh), or its filed line is not older than $at,
-# the readAt of the list of open issues (when its read began, openissues(), lib/issues.sh; readat is the oldest of a list; of an empty list, the time of the last full read that found none, ISSUESREAD, lib/paths.sh, never one that found an issue open, which the caller gives jq as $ENV.ISSUESREADAT), which can lack a follow-up filed after then; with no $at (no file, or one that does not read) a filed line holds while a follow-up it names (fu) has not landed. Bug: a pick in any of these gaps took a dependent issue before its prerequisite's follow-ups. Bug: with no open issue left, readat was null, so a card that depends on #7 waited for good on a follow-up of #7 closed without landing.
+# the readAt of the list of open issues (when its read began, openissues(), lib/issues.sh; readat is the oldest of a list; of an empty list, the time of a full read that found none, the last one or an older one after the records' last write, ISSUESREAD, lib/paths.sh, never one that found an issue open, which the caller gives jq as $ENV.ISSUESREADAT), which can lack a follow-up filed after then; with no $at (no file, or one that does not read) a filed line holds while a follow-up it names (fu) has not landed. Bug: a pick in any of these gaps took a dependent issue before its prerequisite's follow-ups. Bug: with no open issue left, readat was null, so a card that depends on #7 waited for good on a follow-up of #7 closed without landing.
 # These read one list of open issues (number and body): needs is an issue's dependencies in this repository; ups($cards; $o) is the issues $o with the follow-ups
 # filed from them and theirs, the whole chain, however deep, and never cut at the rule Follow-up depth: a chain filed under a higher rule stays that deep (the card lines name them; a run limited by --only reads its
 # set the same way); waits($cards; $open) an issue's open dependencies and their open follow-ups not landed, then the open ones of another repository (as "owner/repo#N" or "repo #N"; nothing reaches past them, so no cycle goes through one); graph each open issue's

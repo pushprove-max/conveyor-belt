@@ -99,9 +99,9 @@ EOF
     || fail "preset apply wrote a version saved while it checked another, or exited $rc: $out / $(jq -c .fix "$ST/control.json")"
   rm -f "$STUB/v2"
   # F2. Bug: the apply listed the devboxes before any check began, and again under the lock, so a slow list and the
-  # checks one after the other outlast the Board's deadline: here the list is met only while the max check runs. The
-  # preset changes Fix and Test fix both, as the issue's own did, and the list is met only when the high Test fix check
-  # writes barh too while it waits: a Test fix check run after the list or before it leaves devbox-met unset.
+  # checks one after the other outlast the Board's deadline. The preset changes Fix and Test fix both, as the issue's
+  # own did. The list writes devbox-met only after it reads bar, which the max Fix check writes, and then barh, which
+  # the high Test fix check writes, both while it waits: a check run after the list or before it leaves devbox-met unset.
   loop preset save "Oc box" --set "{\"suiteMachine\":{\"kind\":\"devbox\",\"size\":\"4x8\",\"box\":\"box1\"},\"fix\":{\"cli\":\"opencode\",\"model\":\"$m\",\"effort\":\"max\"},\"testFix\":{\"model\":\"opencode:$m\",\"effort\":\"high\"}}" > "$T/$CASE/save" 2>&1 \
     || fail "preset save of a named devbox and OpenCode fix and testFix seats failed: $(cat "$T/$CASE/save")"
   rm -f "$STUB/oc-checks" "$STUB/devbox-calls"; mkfifo "$STUB/barh"
@@ -120,6 +120,15 @@ EOF
   [ "$rc" = 2 ] && grep -qF "$m has no effort medium on OpenCode." <<<"$out" && [ "$(cat "$ST/control.json")" = "$before" ] \
     && [ "$(cat "$STUB/oc-checks")" = "run --standalone --archived --format json -m $m#medium" ] \
     || fail "preset putback restored an OpenCode fix seat at an effort OpenCode refuses, or exited $rc: $out / $(jq -c .fix "$ST/control.json") / $(cat "$STUB/oc-checks" 2>&1)"
+  # F4. Bug: under CONVEYOR_PY_VERIFY=1 the write under the lock (pyboth(), lib/pyverify.sh) kept the outside reads in
+  # a folder of its own, not the apply's, so it listed the devboxes again after the check before the lock had.
+  # stub: devbox list, each call counted, with no wait: this part counts the calls alone.
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$STUB/devbox-calls"' '[ "$1" = list ] || exit 1' "echo '[{\"name\":\"box1\"}]'" > "$STUB/devbox"
+  loop preset save "Box" --set '{"suiteMachine":{"kind":"devbox","size":"4x8","box":"box1"}}' > "$T/$CASE/save" 2>&1 || fail "preset save of a named devbox failed: $(cat "$T/$CASE/save")"
+  jq '.suiteMachine = {kind: "local"}' "$ST/control.json" > "$T/$CASE/c" && mv "$T/$CASE/c" "$ST/control.json"; rm -f "$STUB/devbox-calls"
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset apply box 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$(jq -r .suiteMachine.box "$ST/control.json")" = box1 ] && [ "$(cat "$STUB/devbox-calls")" = "list -o json" ] \
+    || fail "preset apply of a named devbox under CONVEYOR_PY_VERIFY=1 failed, or did not list the devboxes once, exit $rc: $out / $(cat "$STUB/devbox-calls" 2>&1)"
 }
 
 # Save and apply share one --version shape (PRESETVER, lib/preset.sh): 1 to 9 digits, no leading zero. Bug it
@@ -136,4 +145,26 @@ t_presetversion() {
   [ "$rc" = 2 ] && grep -qF "usage: conveyor.sh preset apply" <<<"$out" || fail "preset apply ver --version 01 was not refused as a usage error, exit $rc: $out"
   out=$(loop preset apply ver --version 1 2>&1); rc=$?
   [ "$rc" = 2 ] && grep -qF "is at version 2 now, not the version 1" <<<"$out" || fail "preset apply ver --version 1 (ver at version 2) was not refused as stale, exit $rc: $out"
+}
+
+# Bug it catches (self-heals batch): an apply of a stale preview checked the newer version's OpenCode seats first, so
+# its effort error (no medium on OpenCode) hid the error that says to preview the preset again.
+t_ocpresetstale() {
+  local m=openrouter/deepseek/deepseek-v4.1-flash-1017 out rc before
+  ocsetup
+  tune --arg m "opencode:$m" '.models.allowed.opencode += [$m]'
+  # stub: each check run is counted (oc-checks); medium is no variant of the model, as in t_ocpresetvariant.
+  cat > "$STUB/oc-cmd" <<'EOF'
+echo "$*" >> "$STUB/oc-checks"
+case " $* " in *'#medium '*) echo '{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable: medium"}}'; exit 1 ;; esac
+echo '{"type":"text","part":{"type":"text","text":"OK"}}'
+EOF
+  loop preset save "Stale" --set '{"start":"queue"}' > "$T/$CASE/save" 2>&1 \
+    && loop preset save "Stale" --id stale --version 1 --set "{\"fix\":{\"cli\":\"opencode\",\"model\":\"$m\",\"effort\":\"medium\"}}" >> "$T/$CASE/save" 2>&1 \
+    || fail "preset save of stale, versions 1 and 2, failed: $(cat "$T/$CASE/save")"
+  before=$(cat "$ST/control.json")
+  out=$(loop preset apply stale --version 1 2>&1); rc=$?
+  [ "$rc" = 2 ] && grep -qF "is at version 2 now, not the version 1 that was previewed: preview it again" <<<"$out" \
+    && ! grep -qF 'no effort medium' <<<"$out" && [ ! -e "$STUB/oc-checks" ] && [ "$(cat "$ST/control.json")" = "$before" ] \
+    || fail "preset apply stale --version 1 (stale at version 2, its fix seat at a refused effort) did not say only to preview again, or ran a check or wrote, exit $rc: $out / checks: $(cat "$STUB/oc-checks" 2>&1)"
 }

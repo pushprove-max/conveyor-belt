@@ -109,10 +109,21 @@ class Notes(unittest.TestCase):
         self.assertEqual(left, notes[1:], self.text())
 
     def test_filing_a_note_word_for_word_with_a_semicolon_after_the_command(self):
-        # Bug caught: the note's command was read as "setup fails" (split on "; ") but the filed line's as "setup fails;
-        # exits with status 1" (split on "," only), so the filed note stayed.
-        _, left = self.saved_then_filed(["setup fails; exits with status 1, it should pass, card -, evidence -"])
-        self.assertEqual(left, [], self.text())
+        # Bugs caught: the note's command was read as "setup fails" (split on "; ") but the filed line's as "setup fails;
+        # exits with status 1" (split on "," only), so the filed note stayed; and with both notes split on "; " before
+        # the command was read, the status-2 note had the command "setup fails" too and went with the filed one. The
+        # command is the text before the first comma.
+        notes, left = self.saved_then_filed([f"setup fails; exits with status {n}, it should pass, card -, evidence -"
+                                             for n in (1, 2)])
+        self.assertEqual(left, notes[1:], self.text())
+
+    def test_last_clause_before_a_tagged_expected_result_must_match(self):
+        # Bug caught: "it should pass [likely]" goes into the cause part, so "exits with status N" is the last clause
+        # before it; the matcher took the last of two clauses as the expected result in other words, and the status-2
+        # note went with the filed status-1 note.
+        notes, left = self.saved_then_filed([f"setup fails, prints an error, exits with status {n}, it should pass [likely], "
+                                             "cause not checked: make all runs twice, card -, evidence -" for n in (1, 2)])
+        self.assertEqual(left, notes[1:], self.text())
 
     def test_a_presumably_hedge_stays_in_the_cause_with_its_clause(self):
         # Bug caught: "presumably" was no hedge word, so the guess was cut at it and "the cache" was left outside

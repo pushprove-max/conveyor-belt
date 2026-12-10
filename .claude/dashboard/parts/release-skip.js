@@ -28,14 +28,16 @@
   // commands/release-prep.sh; the snapshot names only the newest tag), or it is the released record's own version, or
   // none is typed after a release (/units). Else {version, why}: why is '' when a press can send it, else why not,
   // after the words "Release without tests": it needs a version, or it waits for the end of the release step under way
-  // (a second skip would stop that release: releasestop(), lib/fulltest.sh).
+  // (a second skip would stop that release: releasestop(), lib/fulltest.sh), or for an ended run that still holds the
+  // release lock as it gives back its box (the snapshot's closing), which refuses the skip.
   function skipOf(run, typed, tag) {
     const rec = run && typeof run === 'object' ? run : null;
     const released = !!rec && rec.state === 'released';
     const version = rec && !released && RELEASED.test(String(rec.version)) ? String(rec.version) : String(typed == null ? '' : typed);
     if ((released && (version === '' || version === String(rec.version))) || notAbove(version, tag)) return null;
     const why = !VERSION.test(version) ? 'needs a version such as 1.2.0'
-      : rec && rec.ended === null && rec.step === 'release' ? `waits for the release of ${version} under way to end` : '';
+      : rec && rec.ended === null && rec.step === 'release' ? `waits for the release of ${version} under way to end`
+        : rec && rec.ended !== null && rec.closing === true ? `waits for the run of ${rec.version} to end` : '';
     return { version, why };
   }
   // notAbove: also /units' test of a release notes draft already released (hooks/actions.ts).

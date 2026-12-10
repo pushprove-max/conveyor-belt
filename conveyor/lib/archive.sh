@@ -25,9 +25,13 @@ ARCHEVERY=3600
 # too: the readers of the live records alone (the dependency checks of onlyreport(), lib/run.sh, of control's deps and
 # of the views) find a follow-up through its parent's lines, and its own follow-ups through its lines (ups(), DEPS in
 # lib/prompts.sh). A follow-up has ended once a card of it landed or was pushed, in the records or in $gone (the
-# issues of the landed list and of the ended list's landed and pushed lines, one a line), and none of its own
-# follow-ups holds ($hold: the follow-ups not ended, and the issues whose lines name one held, through the chain). One
-# with no such card (open, building, blocked, a card shut, or closed on GitHub with no card) holds its parent live.
+# issues of the landed list and of the ended list's landed and pushed lines, one a line), or GitHub says its issue is
+# closed (archiverun() adds those to $gone), and none of its own follow-ups holds ($hold: the follow-ups not ended,
+# and the issues whose lines name one held, through the chain). One with no such card that is still open (no card
+# yet, building, blocked, a card shut) holds its parent live. ask: the follow-ups not ended that a card past the cut
+# waits on ($reach: its follow-ups and theirs, through the chain), for archiverun() to ask GitHub about; never one only
+# a recent card waits on, as it cannot free a card this run (bug: such ones were asked too). Bug: one closed on GitHub with no card, one withdrawn
+# (unfile(), lib/followups.sh) or one closed as already done (closed()) held its parent live for ever.
 # A card blocked as its filing of follow-ups failed (filingfail, read from jq/rows.jq) stays live, pushed or not,
 # until a later landed or closed line of it: the Foreman's blocked list shows that failure (bug: it was moved out).
 # shellcheck disable=SC2016 # jq's own variables
@@ -36,9 +40,13 @@ ARCHPICK=$(sed -n '/^def filingfail:/,/;$/p' "$CODE/jq/rows.jq")'
   | [inputs | fromjson? | objects | select((.card | type) == "string" and (.time | type) == "string")]
   | ([.[] | select(.step | IN("landed", "pushed")) | .issue | numbers | tostring] + ($gone | split("\n")) | map(select(. != "")) | INDEX(.)) as $fin
   | [.[] | {i: (.issue | numbers | tostring), f: [.followups | arrays | .[] | numbers | tostring]} | select(.f != [])] as $fl
-  | ([$fl[].f[] | select($fin[.] == null)] | INDEX(.)
+  | ([$fl[].f[] | select($fin[.] == null)] | unique) as $base
+  | ($base | INDEX(.)
      | until(. as $h | [$fl[] | select($h[.i] == null and any(.f[]; $h[.] != null))] == [];
          . as $h | . + ([$fl[] | select($h[.i] == null and any(.f[]; $h[.] != null)) | .i] | INDEX(.)))) as $hold
+  | ([group_by(.card)[] | select((map(.time) | max) < $cut) | .[] | .followups | arrays | .[] | numbers | tostring] | INDEX(.)
+     | until(. as $r | [$fl[] | select($r[.i] != null) | .f[] | select($r[.] == null)] == [];
+         . as $r | . + ([$fl[] | select($r[.i] != null) | .f[] | select($r[.] == null)] | INDEX(.)))) as $reach
   | group_by(.card)
   | map((map(.time) | max) as $t | select($t < $cut and all(.[] | .followups | arrays | .[] | numbers; $hold[tostring] == null)
       and (. as $l | any(range(length); . as $i | $l[$i] | filingfail and ($l[$i + 1:] | all(.step | IN("landed", "closed") | not))) | not)
@@ -48,7 +56,11 @@ ARCHPICK=$(sed -n '/^def filingfail:/,/;$/p' "$CODE/jq/rows.jq")'
         else ([.[] | select(.step | IN("landed", "closed", "blocked"))] | last | .step) == "closed" end))
       | {card: .[0].card, t: $t, l: (map(select(.step == "landed")) | last)}) | sort_by(.t)
   | {left: ([length - $batch, 0] | max), cards: (.[:$batch] | map({key: .card, value: .t[:7]}) | from_entries),
-     landed: [.[:$batch][] | .l | objects | "\(.card)\t\(.issue)\t\(.sha)\t\(.time)"]}'
+     landed: [.[:$batch][] | .l | objects | "\(.card)\t\(.issue)\t\(.sha)\t\(.time)"], ask: [$base[] | select($reach[.] != null)]}'
+# The pick of the archive run in <folder> (archiverun()): ARCHPICK on its read, off and gone files, into <folder>/pick.
+archpick() { # <folder>
+  jq -cnR --argjson days "$ARCHIVE_DAYS" --argjson batch "$ARCHIVE_BATCH" --rawfile off "$1/off" --rawfile gone "$1/gone" "$ARCHPICK" < "$1/read" > "$1/pick"
+}
 # The lines of a moved card that the ended list keeps (ENDED, lib/records.sh): what its readers ask of an ended card,
 # whole, a split part's amend lines on its split card among them (partamend(), lib/partwait.sh: partrestore() reads
 # them); and its test, bugproof and review lines as the Tests page reads them (TESTLINE, lib/testfiles.sh), so its
@@ -92,7 +104,7 @@ archturns() {
 }
 archiverun() {
   [ ! -e "$ARCHLAST" ] || ! p_newer "$ARCHLAST" "$ARCHEVERY" || [ "$(cat "$ARCHLAST" 2>/dev/null)" != 0 ] || return 0
-  local d k size ino off sum left b=''
+  local d k size ino off sum left b='' ask shut
   archturns
   mkdir -p "$ARCHIVE" && d=$(mktemp -d) || return 0
   # The records' whole lines as they are now, read outside the lock: what the run moves is chosen from them. The landed
@@ -104,7 +116,11 @@ archiverun() {
     && { b=$(git rev-parse -q --verify "refs/remotes/${REMOTE-}/${BRANCH-}^{commit}") || b=''; } \
     && jq -rR 'fromjson? | objects | select(.step == "landed") | .sha | strings' "$d/read" | if [ -n "$b" ]; then offmain "$b"; else cat; fi > "$d/off" \
     && { landedall | cut -f2 && endedrecs | jq -r 'select(.step | IN("landed", "pushed")) | .issue | numbers'; } > "$d/gone" \
-    && jq -cnR --argjson days "$ARCHIVE_DAYS" --argjson batch "$ARCHIVE_BATCH" --rawfile off "$d/off" --rawfile gone "$d/gone" "$ARCHPICK" < "$d/read" > "$d/pick" \
+    && archpick "$d" \
+    && { # The follow-ups the pick waits on that GitHub says are closed have ended: the pick runs again with them in gone.
+      # A question that fails gives none, so they still hold (closedissues(), lib/partwait.sh).
+      ask=$(jq -r '.ask[]' "$d/pick") && shut=$(closedissues "$ask" '') && [ -n "$shut" ] || ask=''
+      [ -z "$ask" ] || { printf '%s\n' "$shut" >> "$d/gone" && archpick "$d"; }; } \
     && left=$(jq -r '.left' "$d/pick") || { echo "conveyor: the archive run could not read the card records; nothing moved" >&2; rm -rf "$d"; return 0; }
   if jq -e '.cards == {}' "$d/pick" > /dev/null; then
     if [ "$(cat "$ARCHLAST" 2>/dev/null)" = 0 ]; then touch "$ARCHLAST"; else echo 0 > "$ARCHLAST"; fi

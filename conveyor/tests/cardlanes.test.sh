@@ -10,6 +10,7 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # heldline()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh" # ctlset()
 
 # <command> [<arg>...] in a shell with the engine's functions, sourced as the loop's turn sources them
 # (commands/run.sh): a case of one function calls it, not the whole program. Its stderr goes to $T/$CASE/err.
@@ -17,8 +18,6 @@ lanefn() {
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names && "$@" ) 2> "$T/$CASE/err"
 }
-# The control record with <jq filter> applied (the lanes a case sets).
-ctlset() { jq -c "$1" "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"; }
 # The loop's pick below the cap, as turnpick() (lib/run.sh) calls it: with the lanes its cards hold, <held>.
 lanepick() { LANESHELD=$1 lanefn pick '' '' "$(cat "$STUB/issues.json")"; }
 # The newest picked line's <fields>, as one compact JSON object.
@@ -514,13 +513,18 @@ t_lanesunkept() {
     || fail "the kept snapshot with #6, card $c and the fix of $r started since: started $(jq -c '.recordsNow.started' <<<"$out") queue.unserved $(jq -c '.queue.unserved' <<<"$out")"
 }
 # Bug (issue 1906): the turn's one same-file check judged only the first issue a free lane starts, so the picks after
-# it started the next ones unjudged. lanefirst <count> gives the first <count> issues whose kind a free lane starts,
-# in queue order, passing over the kinds no free lane takes.
+# it started the next ones unjudged. And (self-heals list): each issue whose kind a free lane starts was counted, with
+# no lane left for it, so #5 and #6 (plain) filled a count of 2 with one issue lane free, and the turn's second pick
+# started #7 (`Flaky test:`) on the test lane, unjudged. The check, as overlap() calls it (laneovl()), gives the
+# issues the turn's picks take in queue order: #5 on the issue lane, then #7 on the test lane, passing over #8
+# (release) and #6, whose lane #5 holds.
 t_lanefirstcount() {
-  setup '[]'
+  setup "$(jq -cs . <(issue 5 2025-12-01) <(issue 8 2026-01-01 | jq -c '.body = "Fix it.\n\nRelease fix: 1.2.0"') <(issue 6 2026-01-02) \
+    <(issue 7 2026-02-01 | jq -c '.title = "Flaky test: a.test.sh fails at random"'))"; : > "$ST/cards.jsonl"
+  ctlset '.cap = 2 | .lanes = [["issue"], ["test"]]'
   local got
-  got=$(printf '%s\n' '{"take": ["issue", "test"]}' '5 release' '6 issue' '7 test' '8 issue' | lanefn lanefirst 2 | tr '\n' ' ')
-  [ "$got" = '6 7 ' ] || fail "lanefirst 2 on #5 (release), #6 (issue), #7 (test), #8 (issue) with issue and test lanes free gave '$got', not #6 and #7; $(cat "$T/$CASE/err")"
+  got=$(LANESHELD='[]' lanefn laneovl "$(cat "$ST/control.json")" '[]' "$(cat "$STUB/issues.json")" '' 2 | tail -n +2 | tr '\n' ' ')
+  [ "$got" = '5 7 ' ] || fail "laneovl ... 2 on #5 (issue), #8 (release), #6 (issue), #7 (test) with one issue and one test lane free gave '$got', not #5 and #7; $(cat "$T/$CASE/err")"
 }
 
 # <command> [<arg>...] with each reading of the queue of cards with no GitHub issue (testpick() reads it with one
@@ -558,14 +562,14 @@ t_lanesdepsonce() {
 }
 # Bug it catches (#2096): with the lanes narrow and no GitHub issue queued, the same-file check read the queue of cards
 # with no GitHub issue for the lanes (lanequeue(), testpick()) before it knew that it had no issue to judge. Since
-# #3113 it judges those cards itself: it reads that queue twice, once for the kinds the free lanes start and once for
-# the cards the pick starts, no more, and the pick still takes the ready card with no GitHub issue.
+# #3113 it judges those cards itself, and read that queue again for them (self-heals entry he86739e78e10): it reads it
+# once, for the kinds the free lanes start and the cards the pick starts, and the pick still takes the ready card.
 t_lanesnoissue() {
   setup '[]'; : > "$ST/cards.jsonl"
   ctlset '.cap = 2 | .lanes = [[], ["test"]]'; heldline cA 9 1
   mkdir -p "$ST/testactions" && jq -cn '{cards: [{file: "a.test.sh", title: "Split a.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z"}]}' > "$ST/testactions/cards.json"
   LANESHELD='[1]' lanefn tcount overlap '[]' '' "$(cat "$ST/control.json")" || fail "the same-file check with no issue queued failed: $(cat "$T/$CASE/err")"
-  [ "$(wc -l < "$T/$CASE/reads")" = 2 ] || fail "the same-file check with no issue queued read the queue of cards with no GitHub issue $(wc -l < "$T/$CASE/reads") times, not twice"
+  [ "$(wc -l < "$T/$CASE/reads")" = 1 ] || fail "the same-file check with no issue queued read the queue of cards with no GitHub issue $(wc -l < "$T/$CASE/reads") times, not once"
   LANESHELD='[1]' lanefn lockedfor pick pick '' '' '[]' > /dev/null || fail "the pick failed: $(cat "$T/$CASE/err")"
   [ "$(pickline 'lane, testFile')" = '{"lane":2,"testFile":"a.test.sh"}' ] || fail "the pick with no issue queued took $(pickline 'lane, testFile'), not a.test.sh on Card 2; $(cat "$T/$CASE/err")"
 }

@@ -174,8 +174,15 @@ def running(f, r, rd):
         r = {**r, "rerun": {**r["rerun"], "done": p["done"], "failed": p["failed"], "files": p["files"], "at": max(ts) if ts else None}}
     cn = r.get("counts")
     # A suite result release kept from the run it took over (suiteResult, relstart() in commands/release-prep.sh) keeps
-    # that run's counts, the cases judged flaky left out: the worktree's logs still count those as failed.
-    kept = {} if r.get("suiteResult") in ("passed", "failed") else p
+    # that run's counts, the cases judged flaky left out: the worktree's logs still count those as failed. The totals and
+    # the test files done still come from those logs, as relstart() copies no files of a passed run; the failed files
+    # are the record's (none for a passed run): its files of a failed prep, or the red run's files, all relstart() keeps
+    # through a refused `release --anyway`. Bug: all of p was dropped, and the panel lost its Test files measure.
+    kept = p
+    if r.get("suiteResult") in ("passed", "failed"):
+        rf, red = r.get("files"), r.get("red")
+        failed = rf.get("failed") if isinstance(rf, dict) else red.get("files") if isinstance(red, dict) else None
+        kept = {"of": p["of"], "files": {**p["files"], "failed": failed if isinstance(failed, list) else []}}
     r = {k: v for k, v in {**r, **(cn if isinstance(cn, dict) else kept)}.items() if k != "counts"}
     if r.get("main") is not None and h and r["main"] != h:
         r["moved"] = True

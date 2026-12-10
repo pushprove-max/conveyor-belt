@@ -108,6 +108,10 @@ CTAG=${REPO//[^A-Za-z0-9]/-}
 # folder than the one its loop writes to, and health and watch would not see its live cards.
 CARDS=${CONVEYOR_CARDS:-$(dirname "$MAIN")/conveyor-cards}
 CARDSNAME=$ST/cards-folder
+# A worktree of the main checkout gone (a session's read-only copy, the mutation check's copy): made writable again,
+# then removed, its folder too, and git's entry pruned, git run from MAIN. Here, as every command loads this file: the
+# Test actions (lib/testaction.sh) and the card's end (mutclear(), lib/push.sh) both call it.
+tadrop() { chmod -R u+w "$1" 2>/dev/null; git -C "$MAIN" worktree remove --force "$1" 2>/dev/null; rm -rf "$1"; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
 # The decision file a build session writes in its worktree to ask the owner (rules/card-core.md, lib/decision.sh). It is
 # never part of a change: session() and block() (lib/push.sh) remove it.
 # shellcheck disable=SC2034 # read by lib/decision.sh, lib/push.sh and lib/session.sh
@@ -147,6 +151,8 @@ RETRIED=${STATE%/*}/retried.jsonl # the lines of blocked cards that `retry` took
 MAINRED=${STATE%/*}/mainred.json # the fix card of each red main commit (mainred(), lib/mainred.sh)
 # shellcheck disable=SC2034 # read by lib/run.sh, which conveyor.sh sources beside this file
 SPEEDRETRIED=${STATE%/*}/speedretried.jsonl # the cards an older speed check blocked that the loop retried (speedretry())
+# shellcheck disable=SC2034 # read by lib/testaction.sh, lib/relscan.sh and the files they load, which conveyor.sh sources beside this file
+TESTACTS=${STATE%/*}/testactions # the Tests page's sessions, cards and patterns (lib/testaction.sh)
 # shellcheck disable=SC2034 # read by lib/replay.sh and lib/snapshot.sh, which conveyor.sh sources beside this file
 REPLAYS=${STATE%/*}/replays.jsonl # each judge replay study the owner ran: its result and its own usage (replay())
 # shellcheck disable=SC2034 # read by commands/mockup.sh and lib/mockup.sh, which conveyor.sh sources beside this file
@@ -245,7 +251,7 @@ HEALSCHECK1203=${STATE%/*}/healscheck-20261203-fixed.jsonl HEALSCHECK1203DONE=${
 # The entries that left the self-heals list because nobody fixed or saw them again for the rules.healsdays days
 # (healsexpire(), lib/heals.sh), or that the owner dropped or moved up to harm (healsdiscard(), healsharm()): each is its
 # list line with dropped: {time, why: expired, dropped or harm, and filed (the card a harm one was filed as)}. An entry of the self-heals
-# list or the docs list that main fixed leaves with why fixed and filed, the card that fixed it (healsfixed(), healsbatchgone(), lib/healsrejudge.sh). Kept, not erased: the same
+# list or the docs list that main fixed leaves with why fixed and filed, the card that fixed it (healsfixed(), healsbatchgone(), lib/healsrejudge.sh), and batch: the batched of the batch card whose end moved it, or false when no batch card did. Kept, not erased: the same
 # finding found again takes its line back to the list (healsadd(), lib/followups.sh). Written under the list's lock.
 # shellcheck disable=SC2034 # read by lib/followups.sh and lib/heals.sh, which conveyor.sh sources beside this file
 HEALSDROPPED=${STATE%/*}/healsdropped.jsonl
@@ -284,13 +290,16 @@ LIMIT_CMD=${CONVEYOR_LIMIT_CMD:-'python3 "$CODE/../.claude/scripts/dashboard_lim
 # (lib/card.sh) loads the card's files, so the paths set below name it; git -C "$HERE" and the loop's reads stay on HERE.
 # shellcheck disable=SC2034 # read by lib/records.sh, lib/claim.sh, lib/control.sh and the other files conveyor.sh sources beside this one
 CODE=${CONVEYOR_CODE:-$HERE}
+# Whether the plugin folder this engine is in is a clone of its own (not a copy inside a repository kept above it).
+# Here, as every command sources this file: jqran() below, which any command can run, calls it (a `pick replay`, which
+# sources no lib/install.sh, failed with `ownclone: command not found`); mainof() and releaseof() (lib/install.sh) too.
+ownclone() { [ "$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null)" = "${HERE%/*}" ]; }
 # jqran <variable> <file in jq/>: sets <variable> to that jq program file's text at RAN, the commit this process loaded,
 # read once per commit and kept in JQRAN (key <RAN>:<file>). A program run with shell defs the process loaded must be
 # the file of that same commit: a loop from its checkout, once a landing moves the checkout past RAN, reads the file
 # from git (git show RAN:conveyor/jq/<file>), as the new file may use a def the old shell does not give (#2645): a
 # landing writes the new files before it moves HEAD, so the checkout's own files are never read. An install, a card's
-# copy of its commit (CODE not HERE) and a folder in no clone of its own (ownclone(), lib/install.sh, which
-# each command that runs a pick or a review sources) read the file from disk: their
+# copy of its commit (CODE not HERE) and a folder in no clone of its own (ownclone(), above) read the file from disk: their
 # folder does not change under them. A read kept in a subshell is lost with it: the loop reads the files its picks and
 # cards run in its own shell as it starts (run(), lib/run.sh), and samecode() (lib/install.sh) moves them to the RAN
 # it moves to (jqranmove), so its subshells find them kept.
@@ -324,7 +333,7 @@ ACCT=''; RACCT=''
 acctdir() { # <name>: that account's folder (~/ or a relative path is under the user's home, as the Board reads it, so the
   # guard and a session in a card's worktree read the same folder); fails for a name the host file does not list.
   # pylib.control finds it (folder() of pylib/control/routes.py: ctlask, lib/control.sh); acctdirjq() is the shell's
-  # own, which CONVEYOR_PY_VERIFY checks it against (pysame(), lib/control.sh).
+  # own, which CONVEYOR_PY_VERIFY checks it against (pysame(), lib/pyverify.sh).
   pysame 'acctdir()' acctdirpy acctdirjq "$1"
 }
 acctdirpy() { ctlask acctdir host="$HOST" name="$1" home="$HOME"; } # <name>
@@ -395,12 +404,14 @@ subaccts() { # <control record>
 # login), uses (build, review: what a card started on the record runs on it), pct and readAt (its reading, as
 # lastread gives it; null for none), email (the login of its folder on this machine, null when that names none)}].
 # The email goes to the Board alone, in the snapshot: never into a record.
+# The metadata file (.claude.json) of the Claude login whose folder is <folder>: the default login's (~/.claude) is
+# ~/.claude.json, not ~/.claude/.claude.json (dashboard_limit.py config_folders()). Read by guardaccts() and
+# tn_claude() (lib/tuning.sh).
+claudejson() { if [ "$1/.claude.json" = "$HOME/.claude/.claude.json" ]; then printf '%s\n' "$HOME/.claude.json"; else printf '%s\n' "$1/.claude.json"; fi; } # <folder>
 guardaccts() { # <control record>
   local a s f e r
   subaccts "$1" | while read -r s a; do
-    # The default login's metadata is ~/.claude.json, not ~/.claude/.claude.json (dashboard_limit.py config_folders()).
-    if [ -n "$a" ]; then f=$(acctdir "$a")/.claude.json || f=''; else f=$HOME/.claude.json; fi
-    [ "$f" != "$HOME/.claude/.claude.json" ] || f=$HOME/.claude.json
+    if [ -n "$a" ]; then f=$(acctdir "$a") && f=$(claudejson "$f") || f=''; else f=$HOME/.claude.json; fi
     e=''; [ -z "$f" ] || e=$(jq -r '.oauthAccount.emailAddress | strings' "$f" 2>/dev/null) || e=''
     r=$(ACCT=$a lastread); [ -n "$r" ] || r=null
     jq -cn --arg a "$a" --arg s "$s" --arg e "$e" --argjson r "$r" \
@@ -459,7 +470,7 @@ declare -gA CLIBIN=([antigravity]=agy)
 # The host's report (hostclis()): {at: when it was read, clis: {<cli>: its models, or null}, seen: [<cli>...], px},
 # one key of clis for each CLI that was installed then; seen, each CLI a report of this host has listed (seatwait());
 # px, true when Codex's list was read with the Codex proxy on (pxon()), so it is read again once a role leaves the proxy. Read again once it is CLI_TTL seconds old by `watch`'s slower timer (github()), by a
-# snapshot with no `watch` feed (snapshot()) and before a seat starts (seatready()), by `conveyor.sh clis`, and for one CLI by `control` when a seat is set to it.
+# snapshot with no `watch` feed (hostclis(), pylib/snapshot/hostcli.py) and before a seat starts (seatready()), by `conveyor.sh clis`, and for one CLI by `control` when a seat is set to it.
 CLIS=${STATE%/*}/clis.json
 CLI_TTL=600
 # Why a seat {model, agent} cannot start on this host, from the host's report $h ({<cli>: models or null}, the CLIs
@@ -473,6 +484,8 @@ SAMPLES=${STATE%/*}/samples.jsonl # the loop's and the host's samples, one a min
 TURNLOG=${STATE%/*}/turns.jsonl   # the seconds of each part of each loop turn (lib/turns.sh), kept ARCHIVE_DAYS days
 # shellcheck disable=SC2034 # read by lib/turns.sh
 PICKINPUTS=${STATE%/*}/pickinputs PICKFULL=300 # the inputs of the last full pick of an empty turn, and the most seconds an empty turn goes with no full pick (pickidle(), lib/turns.sh)
+# shellcheck disable=SC2034 # read by lib/turns.sh and lib/partwait.sh
+PICKPARENTS=${STATE%/*}/pickparents # the review follow-ups' parents' lines the last pick read (tcparentskeep(), lib/partwait.sh; pickfar(), lib/turns.sh)
 # shellcheck disable=SC2034 # read by lib/turns.sh and lib/run.sh
 UPKEEPPARTS=${STATE%/*}/upkeepparts UPKEEPGAP=60 # the seconds of each step of the Self-heals upkeep job that ended (turnupkeep(), lib/run.sh; turnkept(), lib/turns.sh), and the fewest seconds from one start of that job to the next
 PUSHED=${STATE%/*}/pushed         # the last push that worked: "<commit> <remote> <branch>"
@@ -501,8 +514,9 @@ GITHUB=${CONVEYOR_GITHUB:-}
 # The loop asks GitHub for the open issues before each pick, never under the records' lock (every card's line waits
 # on that lock), and keeps the answer here; the minute's sample takes it while it is younger than SAMPLE.
 ISSUES=${STATE%/*}/issues.json
-# When the last full read of the open issues that found none began, {"readAt": "<UTC ISO 8601>"} (openissues(),
-# lib/issues.sh): readat (DEPS, lib/prompts.sh) reads it for an empty list, which has no readAt of its own. A read that
+# When a full read of the open issues that found none began, {"readAt": "<UTC ISO 8601>"} (openissues(),
+# lib/issues.sh): the last such read, or an older one while its time is after the second of the card records' last
+# write (issuesreadput(), lib/issues.sh: a newer time frees no more). readat (DEPS, lib/prompts.sh) reads it for an empty list, which has no readAt of its own. A read that
 # found an open issue does not write it, so an empty list is never given a time when an issue was open: GitHub had none
 # open at that time, as the list says. issuesreadat prints it, nothing when the file is missing or not of that shape (readat is then null: the card waits).
 ISSUESREAD=${STATE%/*}/issuesread.json
@@ -527,7 +541,9 @@ FIELDS=number,title,body,labels,milestone,createdAt,authorAssociation,stateReaso
 # its say on the issue: any but a collaborator's (startCollaborator has its say there), and one whose author is not
 # known. fromline is the login a follow-up or split part names as its parent's author (the line FROMLINE writes), else
 # null; fromof($owners) is the login a follow-up of the issue names: its author's, when the issue is not the owner's,
-# else the issue's own fromline (a follow-up of a follow-up keeps it).
+# else the issue's own fromline (a follow-up of a follow-up keeps it). filedheld($fu) is true for an issue with the
+# label <fu> (FOLLOWUP) whose body has the line HELDLINE writes: a follow-up of a FILE option filed held (askfiled(),
+# lib/decision.sh), held until the owner releases it (startSeen), also before its control hold is saved.
 # shellcheck disable=SC2034 # read by lib/pick.sh, lib/control.sh, lib/followups.sh and lib/snapshot.sh, sourced beside this file
 OPENEDBY='def openedby($owners): .authorAssociation as $a | ((.author.login? | strings) // null) as $l
     | (if $a == "OWNER" or (($a | type) == "string" and $l != null and ($l | IN($owners[]))) then "you"
@@ -536,10 +552,15 @@ OPENEDBY='def openedby($owners): .authorAssociation as $a | ((.author.login? | s
   def heldnew($owners; $ctl): openedby($owners).role | . == "outside" or (. == "collaborator" and $ctl.startCollaborator != "queue");
   def ownstart($owners): (.authorAssociation | type) != "string" or openedby($owners).role != "collaborator";
   def fromline: (.body // "" | capture("(?m)^From: (?<l>[A-Za-z0-9][A-Za-z0-9-]*(\\[bot\\])?), who opened the issue this follows up\\.$").l) // null;
-  def fromof($owners): openedby($owners) as $b | if $b.role != "you" then $b.login else fromline end;'
+  def fromof($owners): openedby($owners) as $b | if $b.role != "you" then $b.login else fromline end;
+  def filedheld($fu): ([.labels[]?.name] | index($fu)) != null and (.body // "" | test("(?m)^Filed held: it names "));'
 # The line a follow-up or a split part of an issue not the owner's holds (%s: the login fromof() gives for its
 # parent), so the snapshot names whose text it grew from (fromline) once the parent is closed too.
 FROMLINE='From: %s, who opened the issue this follows up.'
+# The line the body of a follow-up issue filed held holds (%s: what it names, askholdwhy(), lib/decision.sh), which
+# filedheld reads: GitHub has the issue before `control hold` saves its hold, and a pick between the two took it.
+# shellcheck disable=SC2034 # read by askfiled() in lib/decision.sh, sourced beside this file
+HELDLINE='Filed held: it names %s. It starts once the owner releases it.'
 # jq: the one line a finding or a reason is kept as on the self-heals list, which healsunput() (lib/review.sh) matches,
 # and as the snapshot's reviewerrates() (one() of pylib/snapshot/declined.py) matches a review's finding to its declined
 # line. Here, as every command loads this file first.
@@ -597,14 +618,13 @@ sliceget() { # <parent number> <part issue number, 0 for a card with no issue> [
 # entry in TACARDS names #<parent> as its parent with the label "Split part of #<parent>" (splitcards(), lib/slices.sh;
 # growparts(), lib/grow.sh, whose grown line of a part with no issue is under issue 0). 1 otherwise.
 slicepart() { # <parent number> <part issue number> [<part card>]
-  local r
   [[ $1 =~ ^[1-9][0-9]*$ && $2 =~ ^[0-9]+$ ]] || return 1
   if [ "$2" != 0 ]; then
-    # Read whole before jq, as wassplit() does: piped, jq stops at the match and the reader dies of SIGPIPE (pipefail).
-    r=$({ endedrecs && stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null) || return 1
-    jq -Rne --argjson n "$1" --argjson f "$2" \
-      'any(inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split");
-        any((if .step == "split" then .split else .grown end) | objects | .filed | arrays | .[]; . == $f))' <<<"$r" >/dev/null 2>&1
+    # reduce, not any: jq reads every line, so the reader is not killed by SIGPIPE after a match, and pipefail fails
+    # only a read error; nothing is held whole in the shell (bug: the list wassplit() read was read whole again).
+    { endedrecs && stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null | jq -Rne --argjson n "$1" --argjson f "$2" \
+      'reduce (inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split")
+        | select(any((if .step == "split" then .split else .grown end) | objects | .filed | arrays | .[]; . == $f))) as $_ (false; true)' >/dev/null 2>&1
   else
     [ -n "${3:-}" ] && jq -e --arg c "$3" --argjson p "$1" \
       'any(.cards[]? | objects | select(.card == $c); .parent == $p and .label == "Split part of #\($p)")' "$TACARDS" >/dev/null 2>&1
@@ -767,21 +787,31 @@ PRIVSHUT="a privacy hit in the card's own change is still there after its $PRIVF
 # OWNSHUT is (its issue still open, nothing landed), but it names no owner.
 # shellcheck disable=SC2034 # read by lib/issues.sh, lib/views.sh, lib/snapshot.sh, lib/slices.sh, lib/testaction.sh and commands/shut.sh
 ENGSHUT='shut by the engine'
+# The reason of the closed line of a split part the owner dropped as moved out of its issue (`shut <card id> --moved`,
+# partdone(), lib/partwait.sh): not built and not landed, but done for its umbrella (TADONE), so the parts that depend
+# on it are picked; the umbrella's close comment names it as not built (gonein(), lib/dwgone.sh; umbrellas()).
+# shellcheck disable=SC2034 # read by lib/partwait.sh, lib/slices.sh, lib/issues.sh and lib/snapshot.sh
+MOVEDOUT='moved out of its issue by the owner: not built'
 # How the reason of the closed line of a blocked main-red fix card starts when a push block gave its entry a new fix
 # card (redswapped(), lib/redfix.sh): retry() (lib/issues.sh) names such a card replaced, not fixed, as main stays red.
 # shellcheck disable=SC2034 # read by lib/redfix.sh and lib/issues.sh
 SWAPPED='Replaced: the push block of '
 # The end line of one card's lines (a jq def, cardend, on a json array), for retry() (lib/issues.sh) and healsharmstate()
-# (lib/healsharmagain.sh): its last landed, closed or blocked line, a blocked line a later end line supersedes left out; null if none.
+# (lib/healsharmagain.sh): its last landed, closed or blocked line, so a later end line supersedes a blocked line; null if none.
 # shellcheck disable=SC2034 # read by lib/issues.sh and lib/healsharmagain.sh
-CARDEND='def cardend: map(select(.step | IN("landed", "closed", "blocked"))) | . as $e
-  | [range(length) as $i | $e[$i] | select(.step != "blocked" or ($e[$i + 1:] | all(.step == "blocked")))] | last;'
+CARDEND='def cardend: map(select(.step | IN("landed", "closed", "blocked"))) | last;'
 # A card record line (a jq filter, with $shut, $own and $eng the SHUT, OWNSHUT and ENGSHUT reasons) that ends a card whose work is on main: it
 # landed, or it ended closed because main already did what it asks (closed(), lib/followups.sh: ALREADY-DONE), as umbrellas() reads
-# an issue's slice. A card shut by hand is not one. A card or an issue that depends on it by its id, or an umbrella it is a part of,
+# an issue's slice; a split part closed as moved out (MOVEDOUT) ends so too, with no work on main. A card shut by hand is not one. A card or an issue that depends on it by its id, or an umbrella it is a part of,
 # goes on from there (testpick(), upnext(), umbrellas()). Here, as every command loads this file: `pick --dry` loads no lib/testaction.sh.
 # shellcheck disable=SC2034 # read by lib/testaction.sh, lib/pick.sh, lib/partwait.sh, lib/slices.sh, lib/dwgone.sh and lib/lane.sh
 TADONE='(.step == "landed" or (.step == "closed" and ((.reason // "") | IN($shut, $own, $eng) | not)))'
+# talanded($l; $off): of the card lines $l, the cards a TADONE line ends, by card, as an object (INDEX); a landed line
+# whose commit is in $off (offlanded(), lib/lane.sh: a commit main does not hold, one a line) is no landing. The one
+# filter of testpick() (lib/testaction.sh) and partfree() (lib/partwait.sh), which read <off> once for a pick.
+# shellcheck disable=SC2034 # read by lib/testaction.sh and lib/partwait.sh
+TALANDED='def talanded($l; $off): ($off | split("\n") | map(select(. != "")) | INDEX(.)) as $offc
+  | $l | map(select('"$TADONE"' and ((.step == "landed" and $offc[(.sha | strings) // ""] != null) | not)) | .card) | INDEX(.);'
 # The follow-up depth cap (fudepth(), lib/fufile.sh), MAX_DEPTH, the depth past which no follow-up is filed: the
 # rule Follow-up depth, rules.followupdepth of the control record (a whole number from 1 to FUDEPTHMAX,
 # `conveyor.sh control rules followupdepth=<n>`), 3 when the record has none or cannot be read. fudepthcap() sets

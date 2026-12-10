@@ -29,6 +29,20 @@ t_sweepreopen() {
     || fail "healssweepopen area:board, asked again in the same shell after #41 was reopened, did not say the area's sweep is open: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug: HEALSENDED kept an issue whose every card had landed as ended for the life of the loop, so a new card on that
+# issue (reopened, or a `land-branch` card named for it) no longer held its area open, and the loop filed a second sweep.
+t_sweepissuenewcard() {
+  local l
+  setup '[]'
+  swentry d00000000000c area:board '{batched: 41}' > "$ST/docsdrift.jsonl"
+  landed 41 >> "$ST/cards.jsonl"
+  l=$(landed 41 | jq -c '.card = "c41-2" | .step = "picked"')
+  fx_in 'healssweepopen area:board && echo "landed 0" || echo "landed 1"; printf "%s\n" '"'$l'"' >> "'"$ST"'/cards.jsonl"
+    healssweepopen area:board && echo "new card 0" || echo "new card 1"'
+  [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = 'landed 1 new card 0 ' ] \
+    || fail "healssweepopen area:board, asked again in the same shell after #41 got a new card c41-2, did not say the area's sweep is open: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug: the minute between sweep checks (HEALSSWEPT) held back the last turn of a foreground `conveyor.sh run`, so the
 # run ended with a docs entry ready and no sweep filed. Here the run's variables say this turn is its last (runends()).
 t_sweeplastturn() {
@@ -110,7 +124,7 @@ t_sweeprunend() {
   setup '[]'
   loop control rules followupissues=off docsweeps=on >/dev/null || fail "control rules did not take followupissues=off docsweeps=on"
   swentry d00000000000e area:board > "$ST/docsdrift.jsonl"
-  fx_in 'declare -A shuts=() mine=(); cap=1 building=1 now=running inuse=1 running=0 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
+  fx_in 'declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=0 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
     serve= pusher= prober= keeper= new= ktried=$SECONDS; turnask >/dev/null; echo "keeper [$keeper]"'
   [ "$(swcards)" = '["Docs sweep: 1 finding of area:board"]' ] && grep -qxF 'keeper []' "$T/$CASE/run.out" \
     || fail "the last turn of a run, in the upkeep job's 60 s, did not file the ready area:board sweep in the turn, or started a job: $(swcards) $(cat "$T/$CASE/run.out")"

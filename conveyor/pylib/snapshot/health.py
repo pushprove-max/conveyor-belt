@@ -288,13 +288,15 @@ def landingpr(rec, lp):
 
 
 def landingmerged(rec, lm):
-    """landingMerged: the last merged landing pull request lm, with issues: those its pushes and carried cards close."""
+    """landingMerged: the last merged landing pull request lm, with issues: those its pushes and carried cards close,
+    and cards: the card IDs of those pushes (a card with no issue, a Tests page fix card, is named by these alone)."""
     if lm is None:
         return None
     carried = list(each(lm.get("carried"), optional=True))
-    mi = {x["issue"] for x in pushedpr(rec) if (x["pr"] <= lm["number"] or x.get("card") in carried)
-          and isinstance(x.get("issue"), (int, float)) and not isinstance(x.get("issue"), bool)}
-    return {**{k: v for k, v in lm.items() if k != "carried"}, "issues": sorted(mi)}
+    ps = [x for x in pushedpr(rec) if x["pr"] <= lm["number"] or x.get("card") in carried]
+    mi = {x["issue"] for x in ps if isinstance(x.get("issue"), (int, float)) and not isinstance(x.get("issue"), bool)}
+    mc = {x["card"] for x in ps if isinstance(x.get("card"), str)}
+    return {**{k: v for k, v in lm.items() if k != "carried"}, "issues": sorted(mi), "cards": sorted(mc)}
 
 
 def stopped(text, engine, trees):

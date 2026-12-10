@@ -26,6 +26,24 @@ test('Diff Scan view: the Release Tier line turns to a warning as the clock pass
   assert.ok(line() && line().classList.contains('chip-warn'), `the line kept the normal colour after the run passed 14 days: ${line() && line().outerHTML}`);
 });
 
+// Bug it catches: a collapsed Diff Scan deferred the redraw its tick asked once the Release Tier line turned to a
+// warning, so the words it drew last never changed and each second's tick asked a layout frame again.
+test('Diff Scan view: collapsed, its tick past the 14 days asks no layout each second, and its expand shows the warning', () => {
+  const d = snap();
+  d.panels.tests.data.tests.releaseTier = { files: 5, lastWhole: new Date(T0 - 13.99 * 86400000).toISOString(), staleDays: 14 };
+  const w = v2({ query: '?tab=tests&view=diffscan&project=sample', reducedMotion: true });
+  deliver(w, d);
+  panel(w, 'release-diffscan').querySelector('.tool.collapse').click();
+  tick(w, 3600000);
+  w.frames.splice(0).forEach((f) => f(T0));
+  tick(w, 1000);
+  tick(w, 1000);
+  assert.equal(w.frames.length, 0, 'a tick of the collapsed Diff Scan asked a layout frame');
+  panel(w, 'release-diffscan').querySelector('.tool.collapse').click();
+  const line = panel(w, 'release-diffscan').querySelector('.tests-release');
+  assert.ok(line && line.classList.contains('chip-warn'), `the expand drew the line in the normal colour: ${line && line.outerHTML}`);
+});
+
 // Bug it catches: Run scan kept one sent state for the page, so a scan started in a second project replaced the first
 // project's, and a switch back showed Run scan with no Started box before the data showed the scan.
 test('Commit patterns: a scan started in another project keeps the first project\'s Started box', async () => {
@@ -44,6 +62,26 @@ test('Commit patterns: a scan started in another project keeps the first project
   await start('widgetshop');
   showAt(w, 'sample');
   assert.match(box() ? box().textContent : '', /Started/, 'the first project\'s Started box is gone after a scan was started in the other');
+});
+
+// Bug it catches: send() ran Run scan's answer callback only while the project it was sent for showed, so a scan
+// whose yes came while another project showed never became Started, and a switch back found Sending with nothing
+// busy and dropped it: Run scan showed no box, as if nothing was sent.
+test('Commit patterns: a scan answered while another project shows keeps its Started box on the switch back', async () => {
+  const d = snap(), m = d.panels.machine.data, t = d.panels.tests.data;
+  m.repos = ['sample', 'widgetshop']; m.projects.push({ ...m.projects[0], repo: 'widgetshop' });
+  t.repos = ['sample', 'widgetshop']; t.others = { widgetshop: { ...JSON.parse(JSON.stringify(t)), repo: 'widgetshop' } };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  let answer;
+  w.replies = { control: new Promise((yes) => { answer = yes; }) };
+  tp(w).querySelector('[data-act="pattern-run"]').click();
+  await settle();
+  showAt(w, 'widgetshop');
+  answer({ ok: true, status: 200, text: () => Promise.resolve('conveyor: the scan started') });
+  await settle(); await settle(); await settle();
+  showAt(w, 'sample');
+  const box = tp(w).querySelector('.tests-patterns-live');
+  assert.match(box ? box.textContent : '', /Started/, 'the scan the build machine took while another project showed has no Started box after the switch back');
 });
 
 // Bug it catches: the drawer read its open state from the drawer on the page, which File Explorer removes, so a

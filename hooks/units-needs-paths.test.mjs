@@ -12,6 +12,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
 import './units-load.helpers.mjs'
+import { fetchedOf } from './units-fetch-lines.mjs'
 
 const { boardOf, needLinesOf, paneParts, parseFetch, pickModel, tableText } = await import('./sources.ts')
 const { plain } = await import('./elements.ts')
@@ -39,7 +40,6 @@ const SNAP = {
   time: ago(0), day: '2026-12-07', needsYou: { waiting: [WAITING], blocked: [BLOCKED, ASKED] }, belt: [], queue: { next: [] }, landed: [], health: {},
   cost: { today: 0, week: 0, perLanded: null, landedAfter: {}, unpricedSteps: 0 },
 }
-const fetchedOf = snap => `paths\t/r/ws\t/r/home\tbookstore\nfast\tnone\nhost\tbuildbox\tssh\t0\nbookstore\t${JSON.stringify(snap)}\n`
 const state = (snap = SNAP) => ({ now: NOW, ...boardOf(parseFetch(fetchedOf(snap))), limit: null, fast: { state: 'unread' }, research: { state: 'none' } })
 // The same snapshot on a project with no screenshots: the waiting card has no saved pictures.
 const { patch: _patch, shots: _shots, ...BARE } = WAITING

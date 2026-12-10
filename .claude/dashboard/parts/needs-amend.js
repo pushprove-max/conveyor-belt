@@ -12,9 +12,13 @@
   // A character the server refuses in an item, as Python's isprintable() does (part_ok()): a tab, a CR or another
   // control or format character, and each space but the plain one (a no-break space that a paste brings, say).
   const UNPRINTABLE = /(?! )[\p{C}\p{Z}]/u;
+  // A blank line, which the server skips: each character one that Python's isspace() takes (part_ok()'s strip()), but
+  // U+001C to U+001F, which this check refuses by the line's number. Not trim(): it drops U+FEFF too, which the server
+  // keeps and then refuses with no line named.
+  const BLANK = /^[\t\n\v\f\r\x85\p{Zs}\p{Zl}\p{Zp}]*$/u;
   // Why the items x are not sent, or '' when they can be: no item, a line that is not one item, or too long.
   function whyNot(x) {
-    const lines = x.split('\n').map((l, i) => [l, i + 1]).filter(([l]) => l.trim());
+    const lines = x.split('\n').map((l, i) => [l, i + 1]).filter(([l]) => !BLANK.test(l));
     if (!lines.length) return 'write at least one item: a line that starts with a dash and a space';
     const bad = lines.find(([l]) => !ITEM.test(l) || UNPRINTABLE.test(l));
     if (bad) return `line ${bad[1]} is not one item: start it with a dash and a space, and use no tab and only plain spaces`;

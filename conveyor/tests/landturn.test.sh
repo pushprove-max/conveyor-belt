@@ -173,13 +173,14 @@ docsclash() { # <B's step after its refusal> [<a step before B's Test step>]: ru
 
 # Bug it catches: settle() took the docs-only fit whose session moved the NOTES.md line as a merge in doubt
 # (<worktree>.whole), yet B's test pass stood (testedhere(): the same patch-id on a main that moved), so cardtest()
-# skipped the Test step.
+# skipped the Test step. Also: settle() ran the push hook (pushgaterun(), logged) on that docs-only fit, before the
+# parse check of the merge; the landing gate (pushgate(), stubbed after settle()) runs it.
 t_landturndocssettle() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  docsclash 'caught="" trc="" sec="" waitsec=0 behind="[]" ph="" vl=""; settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle $?"'
+  docsclash 'pushgaterun() { echo push >> "$STUB/ran"; }; caught="" trc="" sec="" waitsec=0 behind="[]" ph="" vl=""; settle c7 7 "$FXWT" "Build the issue." land "{}"; echo "settle $?"'
   [ "$(tail -n 3 "$T/$CASE/run.out" | tr '\n' ' ')" = "settle 0 whole yes test rc 0 " ] \
     || fail "settle() did not take B's fit as a merge in doubt, or B's Test step failed: $(cat "$T/$CASE/run.out")"
-  [ "$(turnruns)" = "tests," ] || fail "B's Test step kept the pass from before the fit and ran no test: $(turnruns)"
+  [ "$(turnruns)" = "tests," ] || fail "settle() ran the push hook, or B's Test step kept the pass from before the fit and ran no test: $(turnruns)"
 }
 
 # Bug it catches (E2): tests() takes <worktree>.whole away as its run starts. B's first Test step after the fit in doubt

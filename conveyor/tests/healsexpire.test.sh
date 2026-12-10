@@ -303,7 +303,7 @@ t_healsshutissue() {
 t_healsexpireturn() {
   judging '[]'
   hline h-old F-old '{"time": "2026-10-31T00:00:00Z"}' > "$ST/selfheals.jsonl"
-  hrun 'declare -A shuts=() mine=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
+  hrun 'declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
     export WAIT_CEILING=10; jqlinger "map(select(parked)) | length" "[ -s \"\$HEALSDROPPED\" ]"; turnask >/dev/null 2>&1; wait "$keeper"' # the expiry is the upkeep job's (turnupkeep()): read once it ended
   [ "$(hids "$ST/healsdropped.jsonl")" = h-old ] && [ ! -s "$ST/selfheals.jsonl" ] \
     || fail "a turn with every build slot full did not expire the 31-day-old entry (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
@@ -356,6 +356,11 @@ t_healsexpiresnap() {
   fx_in 'jq -c . <<<"$HEALSDEFAULT"'
   [ "$RC" = 0 ] && [ "$(jq -c '.selfheals.stepModels' <<<"$out")" = "$(cat "$T/$CASE/run.out")" ] \
     || fail "the snapshot's stepModels are not the engine's HEALSDEFAULT: $(jq -c '.selfheals.stepModels' <<<"$out") / $(cat "$T/$CASE/run.out")"
+  # Bug it catches: the snapshot priced and picked the entries `heals fix` takes from a copy of HEALSFIXRE and
+  # HEALSFIXEST; it is given them as facts (snapfacts()), and with none it gives null ids and a null estimate.
+  fx_in 'jq -cn --argjson e "$HEALSFIXEST" "{ids: [], estimate: (\$e + 0)}"' # + 0: jq prints a number it reads, such as 0.10, as it was written
+  [ "$RC" = 0 ] && [ "$(jq -c '.selfheals.fixable' <<<"$out")" = "$(cat "$T/$CASE/run.out")" ] \
+    || fail "the snapshot's fixable is not priced at the engine's HEALSFIXEST, with ids: $(jq -c '.selfheals.fixable' <<<"$out") / $(cat "$T/$CASE/run.out")"
 }
 
 # Issue 2619: each harm mark has ended, whether the card its move up to harm filed has landed or closed (in the card

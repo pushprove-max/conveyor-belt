@@ -34,19 +34,23 @@ t_h2redshut() {
     || fail "the fix card did not drop its ready mark and go round to test again: $(cat "$T/$CASE/run.out")"
 }
 
-# Bug it catches: back from a docs-only landing rebuild (docpass), cardlanding() ran the push hook (pushgatewait()) while
-# the parse check of the merge (parsecheck) was still due, and the landing gate (cardtest(): mergeparse(), then
-# pushgate()) ran it again. It must keep the test pass and leave the push checks to the landing gate, which runs them
-# once. settle(), the next step, stops the call here.
+# Bug it catches: back from a docs-only landing rebuild (docpass), cardlanding() ran the push hook while the parse
+# check of the merge (parsecheck) was still due, and the landing gate (cardtest(): mergeparse(), then pushgate()) ran it
+# again. It must keep the test pass and leave the push checks to the landing gate, which runs the hook (pushgaterun())
+# once, after the parse check (parses()); the log fails too if cardtest() stops calling pushgate(). settle() moves
+# nothing (0); the lint and contract gates pass; a product check that fails ends the pass (block() logs it).
 t_h2docspush() {
   setup '[]'
   fx_wt 'echo more >> doc.md; echo two >> a.txt' doc.md '# doc' a.txt one
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'pushgatewait() { echo ran >> "$T/$CASE/push"; return 0; }; redbrief() { :; }; settle() { return 1; }
+  fx_in 'pushgaterun() { echo push >> "$T/$CASE/push"; return 0; }; parses() { echo parse >> "$T/$CASE/push"; return 0; }
+    redbrief() { :; }; settle() { return 0; }; lintgate() { return 0; }; contractgate() { return 0; }; began() { :; }
+    checks() { return 1; }; block() { echo "block $4"; }; tmain=""
     echo "{\"issue\": 7}" > "$FXWT.ready"; parsecheck=1
     c=c7 n=7 br="" wt=$FXWT sprompt="" issue="" docpass=$(cardpatch "$FXWT" ":(exclude)*.md")
     cardlanding'
-  [ ! -e "$T/$CASE/push" ] || fail "cardlanding() ran the push checks of a docs-only rebuild before the landing gate: $(cat "$T/$CASE/run.out")"
+  [ "$(tr '\n' , < "$T/$CASE/push" 2>/dev/null)" = "parse,push," ] \
+    || fail "the push hook of a docs-only rebuild did not run once, after the parse check: $(cat "$T/$CASE/push" "$T/$CASE/run.out" 2>&1)"
   jq -e '.tested == true' "$FXWT.ready" > /dev/null 2>&1 || fail "cardlanding() did not keep the test pass of a docs-only rebuild: $(cat "$FXWT.ready" "$T/$CASE/run.out" 2>&1)"
 }
 

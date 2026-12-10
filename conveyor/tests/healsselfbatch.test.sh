@@ -10,6 +10,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # nicards: the record of the cards with no GitHub issue
 
 # sbentries <area> <effect> <first> <count>: that many entries of the self-heals list, ids h-<first>..., of that area
 # and effect, each from card c0-1 of issue 1, which has landed (so none waits for its card). Each is written now, so
@@ -52,6 +53,9 @@ t_healsbatchsize() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 3 ] || fail "heals batch --count with rules.batchsize 5 and 12 entries did not print 3 (rc $RC): $(cat "$T/$CASE/run.out")"
   fx_in 'healsbatch area:engine ""'
   [ "$(sbsizes)" = '[5,5,2]' ] || fail "heals batch with rules.batchsize 5 and 12 entries did not file cards of 5, 5 and 2: $(sbsizes) $(cat "$T/$CASE/run.out")"
+  # Self-heals list: no case read the area label of a batch card with no GitHub issue, so a filing that dropped it passed.
+  jq -e '[.cards[] | .labels | index("area:engine")] | length == 3 and all(. != null)' "$(nicards)" > /dev/null \
+    || fail "a batch card of area:engine with no GitHub issue lacks the area:engine label: $(jq -c '[.cards[] | .labels]' "$(nicards)")"
   # Bug it catches: ctlcheck() takes 5.0 (a whole number) and jq 1.8 prints it as 5.0, which healsbatchmax() read as
   # no number and gave 10. 12 ready entries then counted 2 cards, not 3.
   sbsize '.rules.batchsize = 5.0'; sbentries area:engine self-heals 12 12
@@ -166,6 +170,47 @@ t_healsselfbatchharmcard() {
   c=$(jq -cn --slurpfile h "$ST/selfheals.jsonl" --slurpfile c <(cat "$ST/testactions/cards.json" 2>/dev/null || echo '{}') \
     '[$c[0].cards[]? | .id as $id | [.title, ([$h[] | select(.batched == $id) | .effect] | unique)]]')
   [ "$c" = '[["Harm batch: area:engine",["harm"]]]' ] || fail "healsharmbatch with 2 harm and 1 self-heals entry did not file one harm card of the harm entries: $c"
+}
+
+# Bug it catches (healsgroups(), lib/heals.sh): test clusters went to the first part with room, in leave order. With
+# source clusters of 10, 8 and 9 entries in src/a.sh, the test file's cluster of 1 (soonest to leave) took the 8's
+# room, and its cluster of 2 fit nowhere: four cards (10, 9, 9, 2) where three of 10 hold them all.
+t_healsgroupsbestfit() {
+  local es
+  setup '[]'
+  es=$(jq -cn '[[["src/a.sh", 1, 10, 0], ["src/a.sh", 200, 8, 100], ["src/a.sh", 400, 9, 200], ["tests/a.test.sh", 1, 1, -50], ["tests/a.test.sh", 300, 2, 300]][]
+    | . as [$f, $l, $n, $t] | range(0; $n) | {id: "h-\($f)-\($l + .)", finding: "[P2] \($f):\($l + .) fault. Proof: p", time: (1764547200 + $t + . | todate)}]')
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'healsmap() { echo "{\"sources\": {\"src/a.sh\": [\"tests/a.test.sh\"]}, \"shared\": []}"; }
+    HEALSBATCHN=10 healsgroups '"'$es'"' | jq -c "map(length) | sort"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '[10,10,10]' ] \
+    || fail "healsgroups of source clusters of 10, 8 and 9 and test clusters of 1 and 2 did not make three cards of 10 (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (healsbatchone(), lib/heals.sh): a parked [cleanup] FULOW entry written as self-heals before
+# cleanmark(), batched by hand before healsparked() ran, was filed as cleanup but kept self-heals on the list. Its open
+# harm batch card then did not hold the area (healssweepopen(), harmentry), so the loop could file a second.
+t_healsbatchparkedclean() {
+  sbsetup harmbatch=on
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'jq -cn --arg w "$FULOW" "{id: \"h-1\", card: \"c0-1\", issue: 1, repo: \"r\", area: \"area:engine\", finding: \"[P2] [cleanup] src/f.sh:3 fault. Proof: p\", why: \$w, effect: \"self-heals\", from: \"review\", time: (now | todate)}" > "$SELFHEALS"
+    healsbatch area:engine "" > /dev/null || exit 1
+    jq -r .effect "$SELFHEALS"; healssweepopen area:engine "$SELFHEALS" && echo open || echo shut'
+  [ "$RC" = 0 ] && [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = 'cleanup open ' ] \
+    || fail "a parked [cleanup] entry stored as self-heals and batched by hand did not stay on the list as cleanup with its harm card open (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (healsbatch(), lib/heals.sh; #3188): a cleanup entry was packed on one card with self-heals entries,
+# so that card had the type label and its cleanup was held to a test that must fail on main, which no cleanup has: the
+# card blocked as having no test file. With 2 self-heals entries and 1 cleanup entry of one area, the filing makes two
+# cards: the cleanup one alone, with no type label, and the 2 self-heals ones, with it.
+t_healsbatchcleanapart() {
+  sbsetup; sbentries area:engine self-heals 0 2; sbentries area:engine cleanup 2 1
+  fx_in 'healsbatch area:engine "" > /dev/null && printf %s "$TYPE"'
+  local c; c=$(jq -cn --slurpfile h "$ST/selfheals.jsonl" --slurpfile c "$(nicards)" --arg t "$(cat "$T/$CASE/run.out")" \
+    '[$c[0].cards[] | .id as $id | [([$h[] | select(.batched == $id) | .effect] | sort), (.labels | index($t) != null)]] | sort')
+  [ "$RC" = 0 ] && [ "$c" = '[[["cleanup"],false],[["self-heals","self-heals"],true]]' ] \
+    || fail "heals batch with 2 self-heals and 1 cleanup entry did not put the cleanup on its own card with no type label (exit $RC): $c $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: one area's open card, or one area's filing, stopped the other area's card at the same turn.

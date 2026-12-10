@@ -314,7 +314,7 @@ class LoopState(unittest.TestCase):
                 self.assertEqual((run.call_args.args[0][2:], run.call_args.kwargs["env"]["CONVEYOR_MAIN"]), (["state-dir"], d + "/main-b"))
                 self.assertEqual(healthin.machinedaywhy(f, lambda: None),
                                  "today's spend of every project, $0.90, is 90% or more of the $1 all-projects daily limit")
-                # The own limit's pause and the guard stand over it, as in state().
+                # A manual pause stands over it, as in state().
                 self.assertEqual(healthin.statenow(f, {"mode": "pause"}, None, None, lambda: None), "paused")
                 # A day file over 15 minutes old is read fresh: the own project's spend then comes from spent().
                 write(own, {"usd": 0.5}, n - 901)
@@ -478,6 +478,24 @@ class Record(unittest.TestCase):
         self.assertEqual([x.get("landed") for x in r["pushedCards"]],
                          [{"card": "p7", "issue": 7, "title": "p7", "step": "landed", "time": "2026-11-10T04:00:00Z", "sha": "abc"}])
 
+    def test_shut_dep_parent_with_released_part_waiting(self):
+        """#81 waits for parent #80, whose card the owner shut; #82, the only open part of #80, is released and waits
+        for #84. Bug caught: while #84 builds, #82 will be picked once #84 lands and the loop closes #80 after it, but
+        shutDeps still said #80 cannot land, as #82 was neither in the queue's order nor on the belt. A part that waits
+        for a held issue does not move: the line stays."""
+        runs = [snapfix.card("s80", 80, "closed", "2026-11-10T01:00:00Z", "2026-11-10T02:00:00Z", reason="closed by you"),
+                snapfix.card("b84", 84, "build", "2026-11-10T05:00:00Z", None)]
+        cs, ws = metrics.cardruns(runs, snapfix.NOW, [], 60, "needs yes:")
+        i = inputs(cs, ws)
+        i["iss"] += [{"number": 80, "title": "eighty", "labels": [], "body": "", "parts": [{"number": 82, "open": True}]},
+                     {"number": 81, "title": "eighty-one", "labels": [], "body": "Depends on: #80"}]
+
+        def deps(w, ctl):
+            i["q"]["waiting"] = [{"issue": 81, "title": "eighty-one", "waitsFor": [80]}, {"issue": 82, "title": "eighty-two", "waitsFor": [w]}]
+            return [(x["issue"], x["dependency"]) for x in snapmain.out({**i, "control": ctl})["needsYou"]["shutDeps"]]
+        self.assertEqual(deps(84, {}), [], "a released part that waits for an issue that builds")
+        self.assertEqual(deps(83, {"held": [83]}), [(81, 80)], "a part that waits for a held issue")
+
 
 # Open issues that wait on each other (1 and 2; 3, 4 and 5 through 4's other repository line, open), one waiting on a
 # landed issue (6 on 9) and one on an issue that is not open (7 on 8).
@@ -579,6 +597,27 @@ class CheckRun(unittest.TestCase):
         # The finding's input: the finished run's pid now belongs to another live process, one that started later.
         self.assertNotIn("closing", read(os.getpid(), "Thu Jan  1 00:00:00 1970"), "a run whose pid the host gave to another process reads as closing")
 
+    def test_a_retried_release_anyway_keeps_its_failed_files(self):
+        """Bug caught: a retry after a refused `release --anyway` reuses release-prep's failed suite, whose failed file
+        names relstart() (commands/release-prep.sh) keeps only in red.files, as it copies no files of a refused
+        release. The running record took files.failed from files alone, so the Release panel listed no failed file."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        rd = os.path.join(tmp.name, "release")
+        os.makedirs(os.path.join(rd, "wt.testlog"))
+        with open(os.path.join(rd, "wt.testlog", "suite.log"), "w") as log:
+            log.write("TESTRUN cases=2\nTESTRUN files=2\n-- ok a.test.sh\n-- FAIL b.test.sh\n")
+        f = type("F", (), {"main": tmp.name, "cards": tmp.name, "o": {"branch": "main"}, "get": lambda _, k: None})()
+        with open(os.path.join(rd, "run.json"), "w") as out:
+            json.dump({"kind": "release", "version": "1.2.0", "state": "running", "sha": "a" * 40, "suiteResult": "failed",
+                       "done": 2, "failed": 1, "cases": ["b.test.sh:t_two"],
+                       "red": {"sha": "a" * 40, "files": ["b.test.sh"], "cases": ["b.test.sh:t_two"]}}, out)
+        # The run is live: its lock is held, so release() reads the record as running (a free lock ends it as stopped).
+        with open(os.path.join(rd, "lock"), "a") as held:
+            release.fcntl.flock(held, release.fcntl.LOCK_EX)
+            got = release.release(f)
+        self.assertEqual(got.get("files"), {"done": 2, "of": 2, "failed": ["b.test.sh"]}, "a retried release --anyway lost its failed files")
+
 # Two engine commits; the later one's card landed after a 120 s wait (waitSec) and a retried one closed after 60 s;
 # a line with no card, an empty retried file and a quote in a title are the odd data.
 DRIFTCARDS = [json.dumps(o, separators=(",", ":")) for o in (
@@ -615,6 +654,18 @@ class Drift(unittest.TestCase):
                 got = release.driftof(f, DRIFTCARDS, old)
                 with open(f.state + ".drift", encoding="utf-8") as kf:
                     self.assertEqual((kf.readline().strip(), enc(got)), want[name], name)
+
+    def test_driftof_reuses_the_shells_kept_drift(self):
+        """Bug caught: driftof() made the drift again though STATE.drift kept one under the key the bash driftof() wrote
+        for the same lines ("965270094 574": DRIFTCARDS, no retried line), so each side made it again at each build.
+        The kept value is served as it is, and drift() is not run."""
+        kept = {"before": {"engine": "aaaa1111", "waited": 7}, "after": {"engine": "bbbb2222", "waited": 7}, "small": []}
+        with tempfile.TemporaryDirectory() as t:
+            f = mock.Mock(state=os.path.join(t, "state"))
+            with open(f.state + ".drift", "w", encoding="utf-8") as kf:
+                kf.write(f"965270094 574\n{enc(kept)}\n")
+            with mock.patch.object(release, "drift", side_effect=AssertionError("the drift was made again")):
+                self.assertEqual(release.driftof(f, DRIFTCARDS, []), kept)
 
     def test_driftof_remakes_a_drift_kept_with_no_wait_count(self):
         """Bug caught: after an upgrade, STATE.drift kept under the same key a drift with no waited count, and driftof()
@@ -813,7 +864,7 @@ class OpenCards(unittest.TestCase):
                                                                                 rec("c5", "blocked", h="07"))))])
             with gzip.open(p10, "rt", encoding="utf-8") as g:
                 self.assertEqual(g.read().splitlines(), [rec("c6", h="04"), t6, rec("c6", "landed", h="08")])
-            self.assertEqual(rowsio.archived(noted), [rec("c6", h="04"), t6, rec("c6", "landed", h="08")])
+            self.assertEqual(rowsio.archived(noted, files["cards"]), [rec("c6", h="04"), t6, rec("c6", "landed", h="08")])
             with open(os.path.join(a, "ended.jsonl"), encoding="utf-8") as h:
                 self.assertEqual([(x["card"], x["step"], x.get("times")) for x in map(json.loads, h)],
                                  [("c7", "landed", None), ("c6", "test", {"a.test.sh": 3}), ("c6", "landed", None)])
@@ -824,6 +875,32 @@ class OpenCards(unittest.TestCase):
             self.assertIn("card c7 passes the record check now, but the card's lines have left", err.getvalue())
             self.assertIn(f"card c6 passes the record check now; it is back with the card's lines in {a}/cards-2026-10.jsonl.gz",
                           err.getvalue())
+
+    def test_rewritten_archive_drops_lines_the_copy_holds(self):
+        """Bug caught (self-heals list): after the copy, an archive run moved card c2's lines into a month file and a
+        check then wrote that file whole (a new inode); the snapshot read it whole, so c2's landing came from the
+        archive and from the copy's live records, and the Board counted it twice. A file of the inode the copy noted
+        is still read to its noted size."""
+        import gzip
+
+        rowsio = importlib.import_module("pylib.snapshot.rowsio")
+        c1 = '{"card":"c1","issue":1,"step":"landed"}'
+        c2 = '{"card":"c2","issue":2,"step":"landed"}'
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "cards-2026-11.jsonl.gz")
+            with open(p, "wb") as g:
+                g.write(gzip.compress((c1 + "\n").encode()))
+            st = os.stat(p)
+            noted = [(p, st.st_size, st.st_ino)]
+            with open(p, "ab") as g:
+                g.write(gzip.compress((c2 + "\n").encode()))
+            self.assertEqual(rowsio.archived(noted, [c2]), [c1], "an appended member was read past the noted size")
+            with open(p + ".qput", "wb") as g:
+                g.write(gzip.compress((c1 + "\n" + c2 + "\n").encode()))
+            os.replace(p + ".qput", p)
+            self.assertNotEqual(os.stat(p).st_ino, st.st_ino)
+            self.assertEqual(rowsio.archived(noted, [c2]), [c1], "a line of the copy's live records was read again from the archive")
+            self.assertEqual(rowsio.archived(noted, []), [c1, c2])
 
 
 class Machine(unittest.TestCase):

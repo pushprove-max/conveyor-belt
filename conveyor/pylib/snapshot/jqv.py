@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The jq meanings the snapshot's port reads its values with (pylib/snapshot/: the port of snapshot(), lib/snapshot.sh),
+"""The jq meanings the snapshot reads its values with (pylib/snapshot/, the port of the jq of lib/snapshot.sh),
 beside those of pylib/rowsview.py (g, alt, truth, each, jcmp, jadd, fromdate): sort_by, group_by, unique_by, min_by
 and max_by in jq's order; todate, strflocaltime and the day of a time; round as jq's (half away from zero); tostring
 as jq writes a number; and the regular expressions of jq's test, capture, sub and gsub (jq 1.8's Perl syntax: ^ at
@@ -21,12 +21,13 @@ from ..rowsview import (
     each,
     fromdate,
     g,
+    group_by,
     jadd,
     jcmp,
     jlen,
     jtype,
-    keysorted,
     opt,
+    sort_by,
     truth,
     unique,
 )
@@ -45,36 +46,6 @@ def num(v, what="value"):
     if not isnum(v):
         raise JqError(f"{jtype(v)} ({enc(v)[:40]}) is not a number: {what}")
     return v
-
-
-def sort_by(xs, f=lambda x: x):
-    """jq's sort_by(f): stable, in jq's order of f's value (its key worked out once for each x: keysorted())."""
-    xs = list(xs)
-    got = keysorted(xs, f)
-    if got is not None:
-        return [x for _, x in got]
-    return sorted(xs, key=lambda x: key(f(x)))
-
-
-def group_by(xs, f=lambda x: x):
-    """jq's group_by(f): the groups in jq's order of f's value, each in its first order."""
-    xs = list(xs)
-    got = keysorted(xs, f)
-    if got is not None:
-        out = []
-        for i, (k, x) in enumerate(got):
-            if i and k == got[i - 1][0]:
-                out[-1].append(x)
-            else:
-                out.append([x])
-        return out
-    out = []
-    for x in sorted(xs, key=lambda x: key(f(x))):
-        if out and jcmp(f(out[-1][0]), f(x)) == 0:
-            out[-1].append(x)
-        else:
-            out.append([x])
-    return out
 
 
 def unique_by(xs, f):

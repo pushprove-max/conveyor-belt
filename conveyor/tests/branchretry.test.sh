@@ -259,6 +259,11 @@ t_branchretryfreshbackgone() {
   brsetup keep
   out=$(loop retry "$BRC" 2>&1) || fail "retry $BRC of the blocked land-branch card failed: $out"
   git -C "$R" worktree remove --force "$T/$CASE/lane-lb" && git -C "$R" branch -D lb > /dev/null || fail "branch lb could not be removed"
+  # Self-heals entry h560006bc77a4. Bug it catches: the refusal of a second plain retry told the owner to run --fresh
+  # to start from the branch's tip, though branch lb is gone and branchback() refuses that command.
+  if out=$(loop retry "$BRC" 2>&1); then fail "retry $BRC of the land-branch card given back already was accepted: $out"; fi
+  [[ $out != *"--fresh"* && $out == *"its branch lb is gone"* ]] \
+    || fail "retry $BRC of a land-branch card given back already, its branch lb gone, still advised --fresh or did not say the branch is gone: $out"
   out=$(loop retry "$BRC" --fresh 2>&1); [ $? != 0 ] && grep -qF "its branch lb is gone" <<<"$out" \
     || fail "retry $BRC --fresh of a land-branch card given back, its branch lb gone, was not refused as having nothing to land: $out"
   [ -s "$ST/kept/$BRC/$BRC.patch" ] && [ -z "$(find "$ST/kept-dropped" -name "$BRC*" 2>/dev/null)" ] \

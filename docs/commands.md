@@ -31,7 +31,7 @@
   an issue you released stays released. Release a held issue again to build it.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
-  ready issue of `now` before the queue order, with no lane or same-file check. When all slots are full, its card takes
+  ready issue of `now` after a main-red fix card that a free lane starts, and before the queue order, with no lane or same-file check. When all slots are full, its card takes
   a slot beyond the cap, and the Board shows "beyond the cap: control now" on it. At most 3 issues are in `now`, and at
   most 3 of their cards run beyond the cap. An issue leaves `now` when a card of it is picked or when it closes. A
   paused loop or project, and the daily dollar limit, still stop the pick. `control now` refuses the umbrella of a
@@ -155,6 +155,12 @@
   already), and a card that is not a split part. It also refuses a card that the part no longer has, for
   example after `land-branch` gave the part a new card: the refusal names the part's card now, so use that card id.
   It then says why and exits 2.
+- `conveyor.sh shut <card id> --moved` drops a split part whose work you moved out of its issue, for example to a
+  later card. The part must be blocked or shut. It is closed as not built and does not count as landed. The next turn
+  picks each part whose `Depends on:` line names it, and a part that waits on it blocked is given back. The comment
+  that closes the umbrella names the part as moved out and not built. Use `--done` only when main already has the
+  part's work. `--moved` refuses the same cards as `--done`, and also a part that you already dropped.
+  `conveyor.sh retry` refuses a part that you dropped.
 - `conveyor.sh part <card id> amend --done-when <file>` replaces the Done-when items of a split part, for example
   when the owner picks a new way to check a part that is blocked. Put one item on each line of the file, as
   `- <text>`. Blank lines are skipped. The file can hold 1 to 30 items, and each item can be up to 1000 characters.
@@ -179,7 +185,7 @@
   land-branch card of a branch that names no issue, or a card of another kind. On a land-branch card, `retry` and
   `retry --fresh` keep the decisions when they write the card's text again from the branch. If the engine cannot read
   the branch tip that a land-branch card's kept work was made from, `retry` refuses that card. Then only `retry --fresh`
-  gives it back with the decision.
+  gives it back with the decision. When the branch is gone too, put the branch back before `retry --fresh`.
   Use it, for example, when the card blocked on a choice that only the owner can make. The decision goes at the end of
   the card's text, under `## Owner decisions`, with each of its lines quoted (`> `), with a heading that gives its time and a line that says which part
   of the scope came from the finding (for a split part, from the part's text; for a release notes card or a card of another kind, from the card's text) and which came from the owner. The next card is built and
@@ -254,7 +260,8 @@
   the list puts its split parts and their follow-ups there. Then the other cards with no GitHub issue start, then the
   other issues. `control unpin` takes an issue number or a card ID. Any other word is refused, and the order
   stays as it was. An order wakes the running loop, as a hold or a release does. A turn that is filling free slots
-  then starts only the cards it had already chosen, and the next turn starts at once with the issues read again. With
+  then starts none of the cards it chose in the old order. A pick that reads the new order chooses again, so the turn
+  can still start a card in the new order before it ends. The next turn starts at once, in the new order. With
   no wake, a turn fills every free slot.
   `control rules` takes three review rules. Each one you set wins over the pack's value: the pack's
   `review.maxReviews`, `review.minReviews` or `review.minorStop`. When neither sets it, the default holds.
@@ -304,7 +311,8 @@ The loop:
 - At each turn, the loop starts a card in each free slot, up to the number of cards at once (`conveyor.sh control
   cap`). It stops at the first pick that starts no card, and tries again at the next turn. A hold, a release, an
   order, the end of a card or a new card that is not held wakes it. The turn then starts the cards it had already
-  chosen, in free slots, and stops. Cards that `control now` added start first. The next turn then starts at once.
+  chosen, in free slots, and stops. After an order, it starts none of them, but it can still start a card in the new order. Cards that `control now` added start first. When `control now` names an
+  issue that the turn did not read, the turn stops at the wake. The next turn then starts at once, and reads that issue.
   With no wake, a turn fills every free slot.
 - `machine` runs the machine's one Conveyor, a loop for every record of the host file. `machine pause` and
   `machine resume` pause and resume every project. `machine daylimit <1-100000 | off>` sets the all-projects daily
@@ -455,8 +463,9 @@ Tests:
   session: the pack's `test.checkCommand`, the commit trailers that the pack's `commit.trailers` requires of the
   files the change adds, and, with an issue number and a file that holds the reply so far, the form of the reply's
   `## Done when` section. When that reply ends with a `DONE-OUTSIDE` line, it lists each path the line names that is not
-  under `conveyor/state/` (a file name with no folder too) and is not an issue comment's link, and says so when the line
-  names no state file, no issue as `#<number>` and no issue comment: the review of the line can read only those. It also lists the lines of the pages that the change does not change (the `.md` files under
+  under `conveyor/state/` (a file name with no folder too) and is not an issue comment's link (when the line has an
+  evidence part, `; evidence:`, only the paths after it), and says so when the line
+  names no path in `conveyor/state/` (a state file, or the state folder itself), no issue as `#<number>` and no issue comment: the review of the line can read only those. It also lists the lines of the pages that the change does not change (the `.md` files under
   `docs/` and each `README.md`) that name a function, command, pack setting or rule key that the change removes or renames, as
   `<page>:<line>: names <name>, which this change removed`. When another pack setting has the same key as the removed
   one (the `on` of each test rule), the name is the full name of the removed setting, such as `test.rules.on`. For a field of a list
@@ -619,7 +628,9 @@ Tests:
   `suiteAtOnce` (`conveyor/README.md`, Test actions).
 - `card [--release <version>] <title> <body>` is the Foreman's order (`foreman.sh ask <project> card ...`). With the
   rule **Foreman orders** On (**Release fix cards**, with `--release`), it starts a held card with no GitHub issue.
-  Otherwise it files an issue and holds it.
+  Otherwise it files an issue and holds it. A body with a `Labels:` line gets the labels that line names and no
+  others. With no such line, the type label (`labels.type`) goes on only when the body has a `## What happens now`
+  section. A `--release` card always gets the type label.
 - `mockup <issue> <file>` stores an HTML file as the approved mockup of one issue, as `mockups/<issue>.html` in the
   state folder (`conveyor.sh state-dir`). The file stays on the build machine and does not go to GitHub. A second
   store for the same issue replaces the file. A file over 5 MB, or one that does not start with `<` after its blank
@@ -727,7 +738,8 @@ Declined findings:
 The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-self-heals)):
 
 - `heals batch <area | ->` files cards with the area's open entries of the self-heals list as their scope. `-` takes
-  the entries with no area. A card holds at most `rules.batchsize` entries (10 at first). The entries of one file go in one card when they fit,
+  the entries with no area. A card holds at most `rules.batchsize` entries (10 at first). The `cleanup` entries go in cards of their own.
+  The entries of one file and of one kind go in one card when they fit,
   and the entries that leave the list first go in the first card. A file with more entries than that is cut into cards
   of that size. With more than one card, each title ends in "(<i> of <n>, <k> findings)", or your `--title` text ends in
   "(<i> of <n>)". The command prints a line for each card, then a line with the number of cards and entries. An
@@ -869,8 +881,10 @@ Plans:
 - `plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | ->` starts a new plan
   with one model and prints its id. You choose the CLI (`claude`, `codex`, `opencode` or `antigravity`), the model
   and the effort. No seat of the belt is used. A Claude or Codex model must be one of the engine's own list. An
-  OpenCode model is `opencode:<provider>/<model>`. The effort must be one that the model takes. The CLI must be
-  installed on this host. If one of these is wrong, nothing starts and the command exits 2. `--usd` sets the cap of
+  OpenCode model is `opencode:<provider>/<model>`. The effort must be one that the model takes. For `antigravity`,
+  `agy models` must give its list. The CLI must be installed on this host. If one of these is wrong, nothing starts
+  and the command exits 2. `plan step`, `plan mockup` and `plan resume` check the plan's CLI, model and effort again
+  in the same way before each turn. `--usd` sets the cap of
   the plan in dollars. Without it, the plan has a cap of 5 dollars. A relative message file is read from the folder
   that you run the command in.
 - `plan step <id> <message file | ->` sends your next message and starts the next turn.
@@ -889,7 +903,9 @@ Plans:
   if the plan has a decision, a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
   decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name
-  that each one was saved as, in the same order. The decision `batch` is not in either.
+  that each one was saved as, in the same order. The decision `batch` is not in either. Its `sharedAccount` is `true`
+  when the plan's last run started on the cards' Claude account as the host has no other, else `false`. A run through
+  a Claude proxy uses the builder's account and gives `false`.
   Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. Its
   `seatsMax` is the most reviewers that `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on
   this host for each CLI, model and effort, with `n`, the count of seats in the mean. A seat that reached no model is
@@ -976,8 +992,9 @@ Plans:
   runs Conveyor can open the folder `plans/`. A plan writes no card record and no control record, so its errors,
   costs and rate limits do not stop a card. A Claude plan uses the default login, or an account in the host file's
   `accounts`, whose usage limit does not hold back the cards. These are the cards on the project's seats and the
-  cards on their own seats (`control card`). If each account holds back the cards, `start`, `step` and `resume`
-  exit 2. Through a Claude proxy, a plan uses the builder's account.
+  cards on their own seats (`control card`). If each account can hold back the cards, the plan uses the default login,
+  and its start event in `events.jsonl` has `sharedAccount: true`. While the usage guard holds back the cards on that
+  login, `start`, `step` and `resume` exit 2. Through a Claude proxy, a plan uses the builder's account.
 
 Lanes and the Foreman:
 
@@ -1013,8 +1030,8 @@ Setup and the engine:
   `findings: <n>`, `missing: <tool>`, `error: <first line>`, or `empty` when no tracked file matches (the command is
   not called) ([Lint](configuration.md#lint)).
   When `test.cardSpine` lists a file, `doctor` shows a `missing` line for each file of the list that git does not
-  track, as each card's Test step stops at that file. It shows a `warning` line when the rule Skip the Test step is
-  on, as no card then runs the Spine. When the Spine's total time is over 120 seconds and that rule is off, it shows
+  track, as a card's Test step stops at that file when the step runs. It shows a `warning`
+  line when that rule is on, as no card then runs the Spine. When the Spine's total time is over 120 seconds and that rule is off, it shows
   the note "The Spine takes <n> s: each card's Test step runs it" ([The Card Spine](configuration.md#the-card-spine)).
 - `setup pack-commit` shows the pack's change that is not committed. `setup pack-commit yes` commits only the pack on
   the default branch, and `setup pack-commit no` commits nothing ([Setup](setup.md)). When the rule "Push when a card
@@ -1106,7 +1123,8 @@ Reading the belt:
   that cause is `null` too. `history turns --last <n>` prints the median and the p90 seconds of each part of the
   loop's last `<n>` turns (100 with no `--last`), from `turns.jsonl` in the state folder. Each line of that file has
   an `end` field that tells why the turn stopped picking: `full` (the belt got to the cap), `api` (a recent API-side
-  error), `wake` (a wake came after the turn read the issues, and no card the turn had chosen was left to start),
+  error), `wake` (a wake came after the turn read the issues, and no card the turn had chosen was left to start, or
+  an order changed the queue's order),
   `stale` (a pick found the loop's code stale), `judged`
   (the same-file check lets no more issues start in this turn: the issues it judged have started or got a dependency,
   or you released a new text of an issue while the check ran), `empty` (no card or issue is ready), `none` (no pick for
@@ -1118,7 +1136,9 @@ Reading the belt:
 - `pick --dry --issues <file> --state <dir>` prints the issue a pick would take from those inputs, and writes nothing.
   It also reads the project's release run, as the loop does: while a release holds the queue
   ([Which cards start while a release waits](releases.md#which-cards-start-while-a-release-waits)), it prints only an
-  issue that the release lets start.
+  issue that the release lets start. It reads the count of cards blocked in a row, `blockrun.json`, from `<dir>`: while
+  that count holds new cards ([Blocked cards in a row](configuration.md#blocked-cards-in-a-row)), it prints nothing.
+  To show the pick of another belt, copy that file with the rest of its state folder.
 - `pick replay judge <model> [<effort>] [--last <n>] [--estimate]` gives the findings that the project's judge ruled
   on to another judge, and compares the rulings ([Judge replay](configuration.md#judge-replay)). `--estimate` prints
   the estimated cost, and calls no model.
@@ -1161,6 +1181,9 @@ GitHub and releases:
   `release-run atonce` prints the most test files a parallel suite runs at once on the machine it runs on.
   `release-run atonce --machine local` prints that number for a run on this machine.
   Add `--machine local` at the end to run that one suite on this machine, whatever `control suite-machine` chose.
+  `release-run fixcards <version>` files the fix cards of the failed test files of that version's failed run,
+  bundled by area. It files no card for a file that an open fix card filed after that run ended names
+  ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)).
 - `release-scan dismiss <pattern id> <file> <line> --why <reason> [--sha <commit>] [--base <tag>]` marks one
   warning of the last diff scan of `release-prep` as a false hit. It keeps `{id, file, text, why, time}` in `release/scan-dismissed.json`
   in the cards folder, where `text` is that line at the commit the scan read (at the tag, for a pattern whose `side`
@@ -1176,15 +1199,16 @@ GitHub and releases:
   the warning is already dismissed: run `keep` first to give another reason. Each also moves the warning in the last
   scan's record in `release/run.json`: `dismiss` to `dismissedItems` with its reason, `keep` back to `items`. A
   dismissal covers each line of that file with the same pattern id and text, so these lines move with it. A scan
-  record that an older Conveyor saved keeps only the count of the warnings past its first 20 `items`. Neither
-  command changes that record, and each says so: the next diff scan shows the change.
+  record that an older Conveyor saved keeps only the count of the warnings past its first 20 `items`. On such a
+  record, each exits 2 and writes nothing: run the diff scan again, then try again.
 - `release-scan file <pattern id>:<file>:<line>...` files one fix card for those warnings of the last diff scan. The
   card's text names each warning's id, file:line, kind and summary. It has the type label, the last priority and the
   area label of the file that most of the warnings name. The card is queued. It is held when a warning names a file
   in `pipelineFiles`. With `rules.releaseissues` off it is a card with no GitHub issue. The command keeps
-  `{id, file, text, nth, card, time}` for each warning in `release/scan-filed.json` in the cards folder. The key is a
-  dismissal's, with the line read at the tag for a pattern whose `side` is `del`, and `nth`: which of the warnings
-  with the same id, file and text it is, in line order. While that card has not landed or closed, and was not shut
+  `{id, file, text, line, at, card, time}` for each warning in `release/scan-filed.json` in the cards folder. The key
+  is a dismissal's, with the line read at the tag for a pattern whose `side` is `del`, and the line number in commit
+  `at`. A scan of that commit holds only the warning at that line. A scan of another commit, or an entry with no
+  `at`, holds each warning of that id, file and text, as it cannot tell which line was filed. While that card has not landed or closed, and was not shut
   or closed before its first pick, the scan gives the warning with `filed: <card>`, and the command does not file it
   in a second card. Past 500 entries, the command drops those of cards that have ended. It exits 2 and files nothing when the last scan holds no such warning,
   or when each warning is in such a card already. `release-prep` and `release` do not wait for the card.

@@ -235,8 +235,10 @@ with every part it asks for. The check runs again on your change.'
 # that changed nothing changes no test file, so mutgate() checks nothing. While
 # a file scores under rules.mutmin, the session is resumed on <step> and <seat> (WARMRESUME: session1(), lib/session.sh,
 # resumes the card's warm session through fixresume(), else starts a fresh one), told the sessions' prompt, MUTFIX
-# (above) and the check's reason (a warm session that still holds the sessions' prompt is told MUTFIX and the reason
-# alone, its delta), and the check runs again: MUTRESUMES times at most. The dollar limits read
+# (above) and the check's reason (a warm session that still holds the card prompt is told MUTFIX and the reason alone,
+# its delta: fixwarm(), lib/claudelast.sh). At build the card prompt is the sessions' prompt; at fix it is card()'s
+# sprompt, whose fix rounds (cardfix(), cardfailed(), hiddenfailed()) call this, as their warm session was told it
+# and the fix's delta in turns of their own. The check runs again: MUTRESUMES times at most. The dollar limits read
 # the sessions before a resume as one more <step> line (SPENTMORE, made by line(), lib/records.sh). A score still under the
 # minimum, or a check that could not run (why goes to stderr, the log), does not fail the step. A build's resume may
 # ask the owner a decision (ASKOK; askall(), lib/decision.sh, as buildsession() does), given every session of the step
@@ -247,7 +249,10 @@ with every part it asks for. The check runs again on your change.'
 # fields of the step's sessions are folded into <worktree>.spent (askspent(), lib/decision.sh), so the blocked line
 # prices them.
 mutsession() { # <card> <issue> <worktree> <the sessions' prompt> <step: build or fix> <seat: builder, fix or testFix> <the session's fields>
-  local f=$7 t b x r=0 ask='' why='its changed test files scored under the mutation check'"'"'s minimum (rule Mutation checks)'
+  local f=$7 cardp=$4 t b x r=0 ask='' why='its changed test files scored under the mutation check'"'"'s minimum (rule Mutation checks)'
+  # shellcheck disable=SC2154 # sprompt: the card prompt of card() (lib/card.sh), whose fix rounds call this
+  [ "$5" != fix ] || cardp=${sprompt:-$4}
+  rm -f "$3.mutreply" # the last reply before each resume, as the resume empties <worktree>.out (session1()): cardfix() records it when a resume ends with none
   mutin build || { printf '%s\n' "$f"; return 0; }
   [ "$5" = build ] || ! b=$(cat "$3.before" 2>/dev/null) || [ "$(treeof "$3" 2>/dev/null)" != "$b" ] || { printf '%s\n' "$f"; return 0; }
   [ "$5" != build ] || ask=1 # a build's resume may ask the owner, as buildsession() lets (lib/decision.sh)
@@ -255,8 +260,8 @@ mutsession() { # <card> <issue> <worktree> <the sessions' prompt> <step: build o
     git -C "$3" add -A 2>/dev/null; mutgate "$3" build; x=$?
     [ $x != 2 ] || echo "conveyor: card $1: its mutation check (rule Mutation checks) could not run, and the $5 step goes on: $MUTWHY" >&2
     [ $x = 1 ] && [ $r -lt $MUTRESUMES ] || break
-    r=$((r + 1))
-    t=$(WARMRESUME=1 ASKOK=$ask SPENTMORE=$(line "$1" "$2" "$5" ok "$(jq -c 'del(.ok)' <<<"$f")") session "$3" "$4"$'\n\n'"$MUTFIX"$'\n'"$MUTWHY" "$5" "$6" "$MUTFIX"$'\n'"$MUTWHY" "$4") || { askspent "$3" "$f" "$why" "$5"; printf '%s\n' "$t"; return 1; }
+    r=$((r + 1)); t=$(lastreply "$3.out"); [ -z "$t" ] || printf '%s\n' "$t" > "$3.mutreply"
+    t=$(WARMRESUME=1 ASKOK=$ask SPENTMORE=$(line "$1" "$2" "$5" ok "$(jq -c 'del(.ok)' <<<"$f")") session "$3" "$4"$'\n\n'"$MUTFIX"$'\n'"$MUTWHY" "$5" "$6" "$MUTFIX"$'\n'"$MUTWHY" "$cardp") || { askspent "$3" "$f" "$why" "$5"; printf '%s\n' "$t"; return 1; }
     # fixSession: the round's own (session1()), as the resume is a WARMRESUME session that names none.
     f=$(jq -c --argjson f "$(jq -c --arg r "$why" '{reason: $r, spent: del(.ok)}' <<<"$f")" "$BOTHTRIES"' | if $f.spent.fixSession == null then . else .fixSession = $f.spent.fixSession end' <<<"$t")
     f=$(askall "$1" "$2" "$3" "$f") || { printf '%s\n' "$f"; return 1; } # f folds every session of the step, so the dollar limits and a blocked line read them all

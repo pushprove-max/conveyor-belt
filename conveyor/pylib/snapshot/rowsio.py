@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The card rows the snapshot reads (snapshot(), lib/snapshot.sh): the rows of the copy, from the row summary kept
+"""The card rows the snapshot reads (assemble.py): the rows of the copy, from the row summary kept
 beside the card records (keptrows(): snaprows(), in its file and format), and of the retried lines (made here from
 the lines whole by pylib.rowsview, with no summary kept), those of the archived cards (archrows(): the archive files
 to the sizes the copy noted), their join (ARCHJOIN), and each row with its live record, its proof run and the other
@@ -52,6 +52,18 @@ def summed(text, key, size, cs, data):
     return o if h[3] == (cs if cs is not None else crc(data[:o])) else -1
 
 
+def byterange(data, link):
+    """part(a, b): a summary's reader of a record's bytes a to b, from the bytes data, or with data None from the file
+    at link (the copy's, read up to its lineage's bytes)."""
+    def part(a, b):
+        if data is not None:
+            return data[a:b]
+        with open(link, "rb") as fh:
+            fh.seek(a)
+            return fh.read(b - a)
+    return part
+
+
 def keptrows(f, k, c, err):
     """snaprows() of the copy k: its rows, from the summary kept in <state>/cards.jsonl.rows (`<key> <offset> <sum>`,
     then `<card as JSON> TAB <row> TAB <state>` a card, in card order). Only the copy's bytes past the offset are
@@ -74,13 +86,7 @@ def summaryrows(f, k, c, err, text, had):
     else:
         data = "".join(x + "\n" for x in k.cards).encode("utf-8")
         cs, size = None, len(data)
-
-    def part(a, b):
-        if data is not None:
-            return data[a:b]
-        with open(k.link, "rb") as fh:
-            fh.seek(a)
-            return fh.read(b - a)
+    part = byterange(data, k.link)
     n = summed(text, key, size, cs, data)
     kept = [x for x in text.split("\n")[1:] if x]
     if n != size:
@@ -108,15 +114,39 @@ def summaryrows(f, k, c, err, text, had):
     return [views.parse(x.split("\t")[1], f"line {i} of {sf}") for i, x in enumerate(kept, 2)]
 
 
-def archived(archat):
+def archived(archat, live):
     """The lines of the archive files, each read to the size the copy noted (archrecs()); one with another inode than
-    the copy noted was written whole since (a set-aside record put back in it: records.qhome()), and is read whole."""
-    out = []
+    the copy noted was written whole since (a set-aside record put back in it: qarchput(), lib/qsplit.sh), and is read
+    whole, less each card's lines from its first line the copy's live records (live: its lines) hold: an archive run
+    after the copy moved that card's lines there, and a record of it put back goes among them (timeplace()); read,
+    they would give the card a second row. Its lines before that one were archived before the copy, and stay."""
+    out, held = [], None
     for p, s, i in archat:
         with open(p, "rb") as fh:
-            data = fh.read(s) if os.fstat(fh.fileno()).st_ino == i else fh.read()
-        out += gzip.decompress(data).decode("utf-8", "replace").split("\n")
+            same = os.fstat(fh.fileno()).st_ino == i
+            data = fh.read(s) if same else fh.read()
+        ys = gzip.decompress(data).decode("utf-8", "replace").split("\n")
+        if not same:
+            held = set(live) if held is None else held
+            ys = movedout(ys, held)
+        out += ys
     return [x for x in out if x != ""]
+
+
+def movedout(ys, held):
+    """ys less each card's lines from its first line in held on (archived())."""
+    gone, out = set(), []
+    for y in ys:
+        try:
+            o = loads(y)
+        except ValueError:
+            o = None
+        c = o.get("card") if isinstance(o, dict) and isinstance(o.get("card"), str) else None
+        if y in held and c is not None:
+            gone.add(c)
+        if y not in held and (c is None or c not in gone):
+            out.append(y)
+    return out
 
 
 def archpush(lines):
@@ -163,11 +193,12 @@ def judgedline(lines):
     return out
 
 
-def archrows(archat, c):
-    """(the archived rows, their pushes, their judged lines); ([], [], []) with no archive."""
+def archrows(archat, c, live):
+    """(the archived rows, their pushes, their judged lines); ([], [], []) with no archive. live: the copy's lines
+    (archived())."""
     if not archat:
         return [], [], []
-    lines = archived(archat)
+    lines = archived(archat, live)
     return rows(lines, c), archpush(lines), judgedline(lines)
 
 
@@ -211,9 +242,11 @@ def livepart(v):
     return lv
 
 
-def withlive(allrows, old, models, live, proof, away, capoff, red):
+def withlive(allrows, old, models, live, proof, away, capoff, red, movedout=""):
     """The jq of $d/all: each row with its live record (live), its proof run (proof), the card it gave way to,
-    whether it is off the cap and its main-red title; then the retried rows (x.retried); each with models."""
+    whether it is off the cap and its main-red title; then the retried rows (x.retried); each with models, and
+    movedOut: true on a split part closed with the reason movedout (MOVEDOUT, lib/paths.sh: `shut <card id> --moved`),
+    which metrics.landed() reads as not landed. Bug: the Board listed it in Landed today and counted it as landed."""
     named = {}
     for r in old + allrows:
         if isinstance(r.get("card"), str):
@@ -243,4 +276,5 @@ def withlive(allrows, old, models, live, proof, away, capoff, red):
         x = dict(r.get("x") or {})
         x["retried"] = True
         out.append({**r, "x": x})
-    return [{**r, "models": models} for r in out]
+    return [{**r, "models": models, **({"movedOut": True} if movedout and r.get("step") == "closed" and r.get("reason") == movedout else {})}
+            for r in out]

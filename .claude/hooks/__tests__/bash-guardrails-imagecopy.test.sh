@@ -18,6 +18,7 @@ ln "$T/p/conveyor/conveyor.sh" "$T/p/$EV/h.png" # a hard link named as an image,
 [ "$T/p/conveyor/x.png" -ef "$T/p/conveyor/conveyor.sh" ] || { echo 'FAIL fixture: conveyor/x.png does not lead to conveyor/conveyor.sh'; exit 1; }
 git init -q "$T/p" && git -C "$T/p" add -A # tracked top-level folders: .claude, .conveyor and conveyor
 for F in a.png b.jpg h.png n.png; do echo "new $F" > "$T/p/$F"; done # the sources
+mkdir "$T/p/out"; echo 'new out/x.png' > "$T/p/out/x.png"; echo text > "$T/p/out/x.sh" # a glob's sources (#3192)
 FAIL=0
 N=0
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the hook's last input
@@ -45,8 +46,31 @@ check 0 "cp -t $EV a.webp" 'the -t folder is judged as the last operand is'
 check 2 'cp a.png conveyor/conveyor.sh' 'an image source onto a code file is still a write of code'
 check 2 "cp a.sh $EV/" 'a text file copied into a tracked folder stays refused'
 check 2 "cp a.png a.sh $EV/" 'one text source among images stays refused'
+# <words> : the last check's refusal holds them. #3192: the refusal named only Edit, so the session tried shell forms.
+told() { if grep -qF -- "$1" "$T/err"; then echo "ok   the refusal says: $1"; else echo "FAIL the refusal lacks '$1'$(said)"; FAIL=1; fi; }
 check 2 "mv a.png $EV/" 'the pass is for cp alone: mv stays refused'
-check 2 "cp *.png $EV/" 'a glob can match any file, so it is no image name'
+told 'cp <image>... <folder>/'
+check 2 "cp out/* $EV/" 'a glob of no one image extension can match any file, so it is no image name'
+# #3192: a glob of one image extension used to be refused, so a session could not place rebuilt screenshots. Its
+# matches are copied as plain image names are: a symlink at the destination is replaced, not written through.
+check 0 'cp out/*.png conveyor/' 'a glob of one image extension passes as its matches would'
+ran_safe conveyor/x.png 'new out/x.png'
+rm -f "$T/p/conveyor/x.png"; ln -s conveyor.sh "$T/p/conveyor/x.png"
+# #3192 review: a glob with a name start, as `shots/page-*.png`, was refused; it passes with the same protection.
+check 0 'cp out/x*.png conveyor/' 'a glob with a name start before the star passes as its matches would'
+ran_safe conveyor/x.png 'new out/x.png'
+rm -f "$T/p/conveyor/x.png"; ln -s conveyor.sh "$T/p/conveyor/x.png"
+# #3192 review: the guard read words with quotes removed and expanded a quoted or escaped star, which the shell gives
+# cp as one literal name, so the rewrite copied files the command never named.
+check 2 "cp 'out/*.png' conveyor/" 'a quoted star is a literal name, not a glob'
+check 2 'cp out/\*.png conveyor/' 'an escaped star is a literal name, not a glob'
+# #3192 review: a name with a space is no plain image word, and its refusal dropped the hint all the same.
+check 2 "mv 'out/Board preview.png' $EV/" 'a move of an image whose name has a space is refused'
+told 'cp <image>... <folder>/'
+check 2 "cp -f out/*.png $EV/" 'a cp with an option other than -t is refused'
+told 'cp <image>... <folder>/'
+check 2 "cp a.png $EV-new/" 'a folder that does not exist yet is refused'
+told "make the folder first: mkdir -p $EV-new"
 check 2 "ln -s ../../../conveyor/conveyor.sh $EV/n.png; cp n.png $EV/" \
   'an earlier segment of the same command makes the link after the check, so the cp is not the only segment'
 check 2 "timeout 9 cp a.png $EV/" 'the run form is built from the cp words, so a wrapper keeps the refusal'

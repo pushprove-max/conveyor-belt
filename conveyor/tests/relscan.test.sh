@@ -186,6 +186,51 @@ t_relscanfilesame() {
   [ $rc = 2 ] && jq -e '.cards | length == 2' "$tc" > /dev/null || fail "line 2 was filed again ($rc): $out"
 }
 
+# Self-heals entry he38dd94ef8ac. Bug caught: the store keyed a filed warning by its rank among the lines of its text
+# alone, so fixing line 2 made filed line 3 rank 0, the next scan dropped its filed mark, and file filed it again.
+t_relscanfilefixed() {
+  local w out rc c tc; rssetup; tc=$ST/testactions/cards.json
+  rsedit "$(printf 'echo one\n%s 1\n%s 1\n' "$RSW" "$RSW")"
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1) || fail "release-scan file of line 3 failed: $out"
+  c=$(jq -r '.cards[0].id' "$tc")
+  rsedit "$(printf 'echo one\necho fixed\n%s 1\n' "$RSW")"
+  w=$(rsscan); jq -e --arg c "$c" '[.items[] | [.line, .filed]] == [[3, $c]]' <<<"$w" > /dev/null || fail "line 3 lost its filed mark once line 2 was fixed: $w"
+  out=$(loop release-scan file test-sleep:a.test.sh:3 2>&1); rc=$?
+  [ $rc = 2 ] && jq -e '.cards | length == 1' "$tc" > /dev/null || fail "line 3 was filed again once line 2 was fixed ($rc): $out $(cat "$tc")"
+}
+
+# Self-heals entry h2943291f26c7. Bug caught: file read a warning's side from the patterns file as it is now, so once
+# the "del" pattern was taken out after the scan, it read the deleted file's line at the commit scanned and exited 1.
+t_relscanfiledelgone() {
+  local out tc; rssetup 'keep me'; tc=$ST/testactions/cards.json
+  git -C "$R" rm -q old.txt && git -C "$R" commit -qm 'old.txt gone' || fail "the fixture could not be made"
+  mkdir -p "$ST/testactions" && echo '[{"id": "gone-keep", "regex": "keep me", "side": "del", "reason": "a kept line taken out"}]' > "$ST/testactions/patterns.json" \
+    || fail "the patterns file could not be made"
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  echo '[]' > "$ST/testactions/patterns.json" || fail "the pattern could not be taken out"
+  out=$(loop release-scan file gone-keep:old.txt:1 2>&1) || fail "a deleted line's warning could not be filed once its pattern was taken out: $out"
+  jq -e '.cards | length == 1 and (.[0].body | contains("gone-keep at old.txt:1"))' "$tc" > /dev/null || fail "the deleted line's card does not name it: $(cat "$tc")"
+}
+
+# Bug caught (review of the side fix): a scan saved before its warnings kept side gave a "del" pattern's warning side
+# "add", so file and dismiss read the deleted file's line at the commit scanned and exited 1; such a warning takes its
+# pattern's side in the patterns file as it is now.
+t_relscanfiledelold() {
+  local out tc; rssetup 'keep me'; tc=$ST/testactions/cards.json
+  git -C "$R" rm -q old.txt && git -C "$R" commit -qm 'old.txt gone' || fail "the fixture could not be made"
+  mkdir -p "$ST/testactions" && echo '[{"id": "gone-keep", "regex": "keep me", "side": "del", "reason": "a kept line taken out"}]' > "$ST/testactions/patterns.json" \
+    || fail "the patterns file could not be made"
+  loop control rules releaseissues=off > /dev/null || fail "control rules did not take releaseissues=off"
+  rsscan > /dev/null
+  jq -c '.patternWarnings.items |= map(del(.side))' "$RUN" > "$RUN.new" && mv "$RUN.new" "$RUN" || fail "the scan saved before side could not be made"
+  out=$(loop release-scan file gone-keep:old.txt:1 2>&1) || fail "a deleted line's warning of a scan saved before side could not be filed: $out"
+  jq -e '.cards | length == 1 and (.[0].body | contains("gone-keep at old.txt:1"))' "$tc" > /dev/null || fail "the deleted line's card does not name it: $(cat "$tc")"
+  out=$(loop release-scan dismiss gone-keep old.txt 1 --why 'on purpose' 2>&1) || fail "a deleted line's warning of a scan saved before side could not be dismissed: $out"
+}
+
 # Bug caught: a warning whose card was shut, or whose issue was closed, before its first pick, kept as filed for good.
 t_relscanfileshut() {
   local w out c tc; rssetup; tc=$ST/testactions/cards.json
@@ -351,19 +396,21 @@ t_relscanbig() {
 # Self-heals list. Bug it catches: a scan saved before the record kept more (the warnings past the first 20 were in its
 # count alone) was changed by a dismiss as though its items were all its warnings: of the 25 warnings of b.test.sh
 # that one entry covers, the 18 among the items moved, and the record said 9 found and 18 dismissed, not 2 and 25.
-# Such a record is left as it
-# is, and the command says why and that the next diff scan shows the dismissal.
+# Such a record is left as it is. And (self-heals list) the dismissal was still saved, so the Board showed 27 found
+# and 0 dismissed until the next diff scan: the command now writes nothing, exits 2 and says to run the scan again.
 t_relscanoldrec() {
-  local out i; rssetup
+  local out i rc st=$T/$CASE/cards/release/scan-dismissed.json; rssetup
   for i in $(seq 25); do printf '%s %s\n' "$RSW" 1; done > "$R/b.test.sh" && git -C "$R" add b.test.sh \
     && git -C "$R" commit -qm 'test: b' || fail "the fixture could not be made"
   rsscan > /dev/null
   jq -c '.patternWarnings |= del(.more)' "$RUN" > "$RUN.new" && mv "$RUN.new" "$RUN" \
     && jq -e '.patternWarnings | .count == 27 and (.items | length) == 20' "$RUN" > /dev/null || fail "the scan saved before more could not be made: $(jq -c '.patternWarnings | del(.items)' "$RUN")"
-  out=$(loop release-scan dismiss test-sleep b.test.sh 1 --why 'on purpose' 2>&1) || fail "dismiss in a scan saved before more failed: $out"
+  out=$(loop release-scan dismiss test-sleep b.test.sh 1 --why 'on purpose' 2>&1); rc=$?
+  [ "$rc" = 2 ] || fail "dismiss in a scan saved before more exited $rc, not 2: $out"
+  [ ! -s "$st" ] || jq -e 'length == 0' "$st" > /dev/null || fail "dismiss in a scan saved before more saved the dismissal, which the record cannot show: $(cat "$st")"
   jq -e '.patternWarnings | .count == 27 and (.dismissed // 0) == 0 and (.items | length) == 20 and ([.dismissedItems[]?] | length) == 0' "$RUN" > /dev/null \
     || fail "dismiss changed the counts of a scan saved before more, whose warnings past the first 20 it cannot see: $(jq -c '.patternWarnings | {count, dismissed, items: (.items | length), dismissedItems: ([.dismissedItems[]?] | length)}' "$RUN")"
-  [[ $out == *"in its count alone"*"the next diff scan does"* ]] || fail "dismiss did not say why the scan saved before more was left: $out"
+  [[ $out == *"in its count alone"*"run the diff scan again"*"nothing changed"* ]] || fail "dismiss did not say why the scan saved before more was refused: $out"
 }
 
 # Bug caught (review E1): a Board form drawn on a scan from v1.0.0 that, once v1.0.1 is tagged and the same head is

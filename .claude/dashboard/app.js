@@ -581,8 +581,8 @@
   // rowsOnly (true: with none of its rows it has no rows, and is not measured by the blocks of its body: rowsOf()),
   // render, empty, error, isEmpty, and optionally count, tick, away() (called while the layout leaves it out of view:
   // another tab's, hidden or collapsed; applyLayout), same and attention(data) (how many things on it need
-  // the owner: the count on its tab), and folded(data, ctx) (called in place of render while it is collapsed: defer()
-  // in parts/app-feed.js; it draws nothing in its own body), and projects (true: it lists rows of every project, each naming its repo, so
+  // the owner: the count on its tab), and folded(data, ctx, body) (called in place of render while it is collapsed: defer()
+  // in parts/app-feed.js; it draws nothing in its body, but may keep state on it for tick, as Declined does), and projects (true: it lists rows of every project, each naming its repo, so
   // the machine head's filter and sort apply to its part: shownData; 'each': it lists a row of each project itself,
   // which no filter cuts; with neither, it holds one project at a time: holdsOne), and declinedOf (the address parameter that cuts
   // it to the declined findings of one card: a review's declined count opens it there, judged()), and phoneFolded

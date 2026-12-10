@@ -11,7 +11,8 @@
 #   foremandir <the Foreman's folder>, then foreman <its role, waiter and watchers> (below), only where a Foreman is expected
 #   pluginbugs <how many> <file>: the plugin problems the Foreman noted (below), only when it noted one
 #   testmap <the test map's state, JSON>: as it is made, or its state, where Conveyor runs for this checkout (below), only
-#   with .conveyor/project.json here, and with the feed only when the feed's snapshot does not carry it
+#   with .conveyor/project.json here, and in feed mode only when the feed's snapshot does not carry it or /units
+#   cannot date that snapshot (below)
 #   maprec <main>: the main checkout of the record whose feed snapshot's testMap is this checkout's map (below), only
 #   with .conveyor/project.json here and when one is; then maphost <ssh target>: the machine whose feed carries it,
 #   empty for this machine
@@ -35,8 +36,10 @@
 # | act [--from <ssh target> <main>] <repo> <action> [<arg>...] | file <repo> <card> shot <name>]. act: one of the Board's actions, run on the
 # host (below). file: a picture of a card waiting for a yes, found or copied to read (below). foreman:
 # the Foreman's lines alone, nothing else read. map: as feed, but it ends after the testmap, maprec and maphost lines,
-# with no engine and no host line. /units runs the plugin's own fetch in this mode when the project's engine is older
-# and prints no maphost line (hooks/units.tsx mapOfOwn).
+# with no engine and no host line; it reads the map even when the feed carries it, and prints the maprec and maphost
+# lines only with the testmap line, so a map read that fails (the build machine not reached) prints the paths line
+# alone. /units runs the plugin's own fetch in this mode when the project's engine is older and prints no maphost line
+# (hooks/units.tsx mapOfOwn), and its three lines replace the older fetch's.
 # feed: the Board's live feed, the file named, is fresh, so the board is the
 # feed's, with the test map (the testMap of the record the maprec line names, while its stream is live, in a feed of
 # the machine the maphost line names): only the lanes, the Foreman, the engine and, when the feed does not carry it
@@ -289,14 +292,15 @@ if [ "$mode" = stamp ]; then
   # the key stays, the next stamp reads the folders there in place of asking the engine once a record; a key that
   # cannot be read keeps none, as with a host file that is there and is not a file, or one that a link above it which
   # leads nowhere hides (the engine reads and refuses both). With no host file there (p_absent, as the engine's
-  # nohost() reads it; the session reads the checkout's conveyor/host.json), the engine
+  # nohost() reads it, from the engine's portable.sh; an engine older than this script has none, and the key then
+  # takes this script's own, which it sends; the session reads the checkout's conveyor/host.json), the engine
   # reads none and names each checkout's conveyor/state: the key is then the checkouts' folders alone, and a host file
   # made later gives another key. The key is read before the engine is asked, so a change while
   # it names the folders gives the next stamp another key. A host file changed in the second the folders are named
   # keeps none (a later change in that second would keep its time), nor does a folder not named. The file's name is a
   # checksum of the records and the engine asked.
   uk=$(cksum <<<"$got") uk=${uk%% *}
-  kc='set -o pipefail; . "$1" && p_path || exit 1; h=$2; shift 2; { if [ -f "$h" ]; then jq -r "(.main, .stateDir, (.records | arrays | .[] | objects | .main)) | strings" "$h" || exit 1; elif ! p_absent "$h"; then exit 1; fi; printf "%s\n" "$@"; } | while IFS= read -r p; do p_realpath "$p" && p_realpath "$p/conveyor/state" || exit 1; printf "%s\n" "$(cd "$p" 2>/dev/null && pwd -P)"; done | tr "\n" "\t"'
+  kc='set -o pipefail; '"$(declare -f p_absent)"'; . "$1" && p_path || exit 1; h=$2; shift 2; { if [ -f "$h" ]; then jq -r "(.main, .stateDir, (.records | arrays | .[] | objects | .main)) | strings" "$h" || exit 1; elif ! p_absent "$h"; then exit 1; fi; printf "%s\n" "$@"; } | while IFS= read -r p; do p_realpath "$p" && p_realpath "$p/conveyor/state" || exit 1; printf "%s\n" "$(cd "$p" 2>/dev/null && pwd -P)"; done | tr "\n" "\t"'
   kc=$(jq -r --arg s "$kc" --arg l "$engine/conveyor/lib/portable.sh" '"bash -c \($s | @sh) _ \($l | @sh) \"$h\" \([.records[].main | @sh] | join(" "))"' <<<"$got")
   sp='nl=$(printf "\n_"); nl=${nl%_}; h=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json; sf=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/units-dirs-'"$uk"'; hi=$(stat -L -c "%Y %d:%i" "$h" 2>/dev/null || stat -L -f "%m %d:%i" "$h" 2>/dev/null); sk=${hi%% *} sw=1 sn=; ks=$hi/$('"$kc"' 2>/dev/null) || sw=0; sc=$(cat "$sf" 2>/dev/null)$nl; kk=${sc%%"$nl"*} sc=${sc#*"$nl"} su=0; [ "$sw" = 0 ] || [ "$kk" != "$ks" ] || su=1; '
   ss='[ "$su" = 1 ] || [ "$sw" = 0 ] || [ "${sk:-0}" -ge "$(date +%s)" ] || { mkdir -p "${sf%/*}" && printf "%s\n%s" "$ks" "$sn" > "$sf.$$" && mv -f "$sf.$$" "$sf"; } 2>/dev/null; :'
@@ -325,8 +329,9 @@ fi
 foreman_line
 # The plugin problems the Foreman noted (conveyor/foreman/stop.sh, one "- " line each in plugin-bugs.md), printed only
 # when there is one: pluginbugs <how many> <the file>. A note that already names its issue ("filed as #<n>") is not
-# counted, as the Foreman's start-up text does not list it to file (context.py context_notes, the same test).
-n=0; [ -z "$fd" ] || n=$(grep '^- ' "$fd/plugin-bugs.md" 2>/dev/null | grep -vciE '[ ,;]filed as #[1-9][0-9]*[[:space:]]*\.? · evidence: ') || n=0
+# counted, as the Foreman's start-up text does not list it to file (context.py context_notes reads the same test,
+# conveyor/foreman/filed-note.ere).
+n=0; [ -z "$fd" ] || n=$(grep '^- ' "$fd/plugin-bugs.md" 2>/dev/null | grep -vciEf "${BASH_SOURCE[0]%/*}/../conveyor/foreman/filed-note.ere") || n=0
 [ "$n" -eq 0 ] || printf 'pluginbugs\t%s\t%s\n' "$n" "$fd/plugin-bugs.md"
 # The test map of this checkout's project (`conveyor.sh testmap`, lib/testmap.sh mapstate()): testmap <its state, one
 # JSON object>, printed only in a checkout with Conveyor's project settings, and read where Conveyor runs for it. Here,
@@ -346,9 +351,11 @@ n=0; [ -z "$fd" ] || n=$(grep '^- ' "$fd/plugin-bugs.md" 2>/dev/null | grep -vci
 # names no ssh target, is one when the map comes over ssh), no maprec line is printed and the map is asked as with no
 # feed. Else a record there whose main is that one
 # (here, or one that is this same folder) is named by its main as the feed gives it, and when the feed's stream is live
-# (a stream that is down keeps an old snapshot) and that record's snapshot has a testMap, the map is not asked: /units
-# reads it in that snapshot. Else it is asked as with no feed.
-tmcmd='' mmain='' skip=0
+# (a stream that is down keeps an old snapshot), the record is not in its stream.rebuilding (a rebuild that timed out
+# keeps an old snapshot too), the feed is of one machine or the record is clocked (its readAt is on the Board's clock:
+# /units dates the feed's map by it, hooks/sources.ts boardOfFeed) and that record's snapshot has a testMap, the map is
+# not asked in feed mode: /units reads it in that snapshot. Else it is asked as with no feed.
+tmcmd='' mmain='' skip=0 mrl='' tml=''
 if [ -f .conveyor/project.json ] && [ "$ok" = 0 ]; then
   if [ "$remote" = 0 ]; then mmain=$here
   else mmain=$(jq -r --arg n "$name" 'first(.records[]? | select(.repo == $n) | .main) // empty' <<<"$got" 2>/dev/null); fi
@@ -361,22 +368,29 @@ if [ -f .conveyor/project.json ] && [ "$ok" = 0 ]; then
       [ "$m" = "$mmain" ] || { [ "$remote" = 0 ] && [ "$m" -ef "$here" ]; } || continue
       mmain=$m skip=$s; break
     done
-  } < <(jq -j '(.stream.live == true) as $l
-    | (if .local == true then 1 else 0 end), "\u0000", ([.ssh] | map(strings | select(test("^[^[:cntrl:]]+$"))) | first // ""), "\u0000",
+  } < <(jq -j '(.stream.live == true) as $l | (.local == true) as $o | [.stream.rebuilding[]? | objects | .repo] as $k
+    | (if $o then 1 else 0 end), "\u0000", ([.ssh] | map(strings | select(test("^[^[:cntrl:]]+$"))) | first // ""), "\u0000",
       (.records[]? | select(.main | type == "string" and test("^/[^[:cntrl:]]*$"))
-      | .main, "\u0000", (if $l and (.snap.testMap | type) == "object" then 1 else 0 end), "\u0000")' "$feedf" 2>/dev/null)
-  [[ ! $mmain =~ ^/[^[:cntrl:]]*$ ]] || printf 'maprec\t%s\nmaphost\t%s\n' "$mmain" "$mssh"
+      | .main, "\u0000", (if $l and ($o or .clocked == true) and (.repo as $r | $k | index([$r]) | not) and (.snap.testMap | type) == "object" then 1 else 0 end), "\u0000")' "$feedf" 2>/dev/null)
+  [[ ! $mmain =~ ^/[^[:cntrl:]]*$ ]] || mrl=$(printf 'maprec\t%s\nmaphost\t%s' "$mmain" "$mssh")
+  # Map mode prints them below, once it knows whether it has the map.
+  [ -z "$mrl" ] || [ "$mode" = map ] || printf '%s\n' "$mrl"
 fi
-if [ "$skip" = 1 ]; then :
+if [ "$skip" = 1 ] && [ "$mode" != map ]; then :
 elif [ -f .conveyor/project.json ] && [ "$remote" = 0 ]; then
   tm=$(CONVEYOR_MAIN=$here timeout -k 2 20 bash "${BASH_SOURCE[0]%/*}/../conveyor/conveyor.sh" testmap 2>/dev/null) \
-    && [[ $tm == '{'* ]] && printf 'testmap\t%s\n' "$tm"
+    && [[ $tm == '{'* ]] && tml=$(printf 'testmap\t%s' "$tm")
+  [ -z "$tml" ] || [ "$mode" = map ] || printf '%s\n' "$tml"
 elif [ -f .conveyor/project.json ]; then
   tmcmd=$(jq -j --arg e "$engine/conveyor/conveyor.sh" --arg n "$name" 'first(.records[] | select(.repo == $n))
     | "tm=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) testmap 2>/dev/null) && case $tm in \"{\"*) printf \"testmap\\t%s\\n\" \"$tm\" ;; esac; "' <<<"$got" 2>/dev/null)
 fi
 if [ "$mode" = map ]; then
-  [ -z "$tmcmd" ] || rssh 20 "$tmcmd" | grep -m1 '^testmap'$'\t'
+  [ -z "$tmcmd" ] || tml=$(rssh 20 "$tmcmd" | awk '/^testmap\t/ && !n++')
+  # The record and its machine, printed only with the map read here: map mode reads it even when the feed carries it,
+  # as the older fetch whose lines these replace names no machine its own map was read on.
+  [ -z "$mrl" ] || [ -z "$tml" ] || printf '%s\n' "$mrl"
+  [ -z "$tml" ] || printf '%s\n' "$tml"
   exit 0
 fi
 # The project runs an old engine on this machine, where its hooks run (`conveyor.sh take stale`, lib/install.sh

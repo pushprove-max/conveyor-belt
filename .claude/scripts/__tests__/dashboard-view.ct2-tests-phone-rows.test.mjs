@@ -172,6 +172,29 @@ test('Tests: two Optimize cards of no issue filed in one second have their own T
   assert.deepEqual(keys, ['optimize|c2', 'optimize|c1'], `the Timeline keys of the two Optimize cards of ${MERGE}`);
 });
 
+// Bug it catches: Recent actions keyed an Optimize row by its issue, else its filing time (o.issue ?? o.time), so two
+// cards of no issue filed in one second shared a row key and the newer took the older's row.
+test('Tests: two Optimize cards of no issue filed in one second have their own Recent actions rows', () => {
+  const d = snap(), at = '2026-11-20T10:00:00Z';
+  const opt = (id) => ({ issue: null, time: at, state: 'open', reason: null, sha: null, landed: null, fix: null, into: [], before: null, after: null,
+    since: null, sinceRuns: 0, mutantsBefore: null, mutantsAfter: null, card: null, name: 'No issue', id });
+  d.panels.tests.data.tests.files.find((x) => x.file === MERGE).optimize = [opt('c2'), opt('c1')];
+  const w = v2({ query: '?tab=tests&view=history' });
+  deliver(w, d);
+  const keys = Array.from(tp(w).querySelectorAll('.tests-results .tests-result-row[data-item^="optimize|"]'), (li) => li.dataset.item);
+  assert.deepEqual(keys, [`optimize|c2|${MERGE}`, `optimize|c1|${MERGE}`], `the Recent actions keys of the two Optimize cards of ${MERGE}`);
+});
+
+// Bug it catches: Recent actions drew a running suite plan (file null) with the text "null" in its row and named its
+// Stop button "Stop: Suite speed plan, null".
+test('Tests: a running suite plan in Recent actions names no file', () => {
+  const w = v2({ query: '?tab=tests&view=history' });
+  deliver(w, snap({ acts: [TA.rec({ action: 'suite-plan', file: null })] }));
+  const li = tp(w).querySelector(`.tests-results .tests-result-row[data-id="${TA.ID1}"]`);
+  assert.equal(li.querySelector('[data-act="stop"]').getAttribute('aria-label'), 'Stop: Suite speed plan', 'its Stop button names the plan alone');
+  assert.doesNotMatch(li.textContent, /null/, 'its row shows no "null"');
+});
+
 // Bug it catches: a snapshot that drops the last selected file clears Bulk Optimize's preview, and the redraw closed the
 // modal with the focus back on Optimize with no preventScroll, so the page behind the backdrop jumped to the button.
 test('Tests: a snapshot that drops the last selected file closes Bulk Optimize with no scroll of the page', () => {

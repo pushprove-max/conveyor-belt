@@ -126,10 +126,9 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     return askfiling(repo, cmd, lim, k, infile, args[0] == "planissues"), ""
 
 
-def _planfailed(repo, how, rc, links):
-    """askfiling of a `planissues` that failed (rc): the issues filed before it stopped (links) stay, and only the
-    rest are owed. Says which were filed, or, stopped or cut off before a link, to look for them; rc."""
-    u = " ".join("#" + x.rsplit("/", 1)[1] for x in links)
+def _planfailed(repo, how, rc, u):
+    """askfiling of a `planissues` that failed (rc): the issues filed before it stopped (u, "#<n>" by spaces) stay,
+    and only the rest are owed. Says which were filed, or, stopped or cut off before a link, to look for them; rc."""
     if u:
         print(f"foreman: the plan's filing {how} after it filed {u}: do not file those again. Check each is held, "
               "and tell the owner which issues of the plan are not filed: a second planissues run checks the plan "
@@ -155,10 +154,10 @@ def askfiling(repo, cmd, limit, parts, infile, plan=False):
     how = {124: f"was stopped at its {lim}-second limit", 137: f"was stopped at its {lim}-second limit",
            255: "lost its connection to the host"}.get(rc, f"ended {rc}")
     links = [x for x in out.split("\n") if LINK.fullmatch(x)] if out else []
+    u = " ".join("#" + x.rsplit("/", 1)[1] for x in links)  # the issues a split or a plan filed, "#<n>" each
     if parts and plan:
-        return _planfailed(repo, how, rc, links)
+        return _planfailed(repo, how, rc, u)
     if parts:  # `parts --new`: the parts filed before it stopped stay; only the rest are owed
-        u = " ".join("#" + x.rsplit("/", 1)[1] for x in links)
         if u:
             print(f"foreman: the split {how} after it filed {u}: do not file those again. Check each is attached to the "
                   "parent and held, file only the parts after them (each with a Depends on: line on the one before it), "

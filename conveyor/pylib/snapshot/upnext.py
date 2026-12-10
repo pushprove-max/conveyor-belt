@@ -7,10 +7,19 @@ import time
 
 from ..fences import Unparsed, unfenced
 from .benefitwait import benefitwait
-from .cards import badrule, carddeps, filingnow, landed, needs, readat, tadone, ups
+from .cards import (
+    SLICE,
+    badrule,
+    carddeps,
+    filingnow,
+    landed,
+    needs,
+    readat,
+    tadone,
+    unrecorded,
+    ups,
+)
 from .jqv import capture, isnum, jcmp, sort_by, unique
-
-SLICE = r"^\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\. Conveyor card (?<c>[^ ]+) split #)?"
 
 
 def waitsof(x, fc, opn, done, now):
@@ -63,6 +72,11 @@ def heldnew(x, owners, ctl):
     return r == "outside" or (r == "collaborator" and ctl.get("startCollaborator") != "queue")
 
 
+def filedheld(x, fu):
+    """filedheld (OPENEDBY, lib/paths.sh): a follow-up filed held, its body with the line HELDLINE writes."""
+    return fu in [y.get("name") for y in x.get("labels") or []] and re.search(r"(?m)^Filed held: it names ", x.get("body") or "") is not None
+
+
 def rank(ls, prio):
     return next((i for i, p in enumerate(prio) if p in ls), len(prio))
 
@@ -74,18 +88,21 @@ def level(ls, prio):
 
 def ownlines(body):
     """bodylines (BODYLINES, lib/grow.sh) of an issue as ownbodied() reads it, which upnext.jq reads: a body with a
-    slice note has its fenced code blocks taken out by the one fence reader (pylib/fences.py; read whole when it refuses
-    the body), and its quoted lines; a body with none has no lines read. Bug: a reader of its own took a fence it did
-    not know (a ~~~ line in a ``` block, a fence after a list marker) as text, and a slice note in it as the issue's."""
+    slice note has its fenced code blocks and its indented code taken out by the one fence reader (pylib/fences.py, which
+    knows list items and headings; its loose read when it refuses the body), and its quoted lines; a
+    body with none has no lines read. Bug: a reader of its own took a fence it did not know (a ~~~ line in a ``` block, a
+    fence after a list marker) as text, and a slice note in it as the issue's; another dropped a note indented in a list
+    item and kept one pasted as code right after a heading."""
     if not isinstance(body, str) or "Follow-up of #" not in body:
         return []
     t = body.replace("\r\n", "\n").removesuffix("\r")
     try:
-        t = unfenced(t + "\n")
+        t = unfenced(t + "\n", code=True)
     except Unparsed:
-        pass
+        t = unfenced(t + "\n", code=True, loose=True)
     t = t.rstrip("\n")
-    return [y for y in (re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")) if t and not re.match(r"^\s*>", y)]
+    ys = (re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")) if t else ()
+    return [y for y in ys if not re.match(r"^\s*>", y)]
 
 
 class Ctx:
@@ -122,10 +139,7 @@ class Ctx:
             if isnum(x.get("issue")):
                 self.filing[str(x["issue"])] = x.get("step") == "start" and x.get("of") == "file"
         sp = [x for x in both if x.get("step") == "split"]
-        rec = {y for x in sp for y in (x.get("card"), (x.get("split") or {}).get("resumed") if isinstance(x.get("split"), dict) else None)
-               if isinstance(y, str)}
-        self.unrec = {x["card"] for x in both if x.get("step") == "start" and x.get("plan") is not None
-                      and isinstance(x.get("card"), str) and x["card"] not in rec}
+        self.unrec = unrecorded(both)
         self.kept, self.resumed = {}, {}
         for x in sp:
             s = x.get("split") if isinstance(x.get("split"), dict) else {}
@@ -236,7 +250,7 @@ def upnext(issues, cards, retried, o):
         out.append(entry(x, k, o))
     for x in out:
         x["forced"] = x["waits"] != [] and ctl.get("depGuard") is False and x.get("number") in (ctl.get("forced") or [])
-        x["hold"] = x.get("number") in (ctl.get("held") or []) or (heldnew(x, o["ow"], ctl) and x.get("number") not in (ctl.get("startSeen") or []))
+        x["hold"] = x.get("number") in (ctl.get("held") or []) or ((heldnew(x, o["ow"], ctl) or filedheld(x, o["fu"])) and x.get("number") not in (ctl.get("startSeen") or []))
         x["rule"] = rule(x, k, o)
     nm = {str(d) for x in out for d in x["waits"] if isnum(d) and d != x.get("number")}
     if o["all"] == "":

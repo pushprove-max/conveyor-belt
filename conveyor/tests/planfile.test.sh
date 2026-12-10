@@ -142,6 +142,28 @@ t_plandepslabels() {
     || fail "two Labels lines were not refused naming each line: $(cat "$T/$CASE/out")"
 }
 
+# Bug it catches: planissues refused a body whose one Done-when section has a fenced "## Example" before its bullet
+# with ISSUEFORM_WHY, which names no line and says to add the section the body has; it names line 8. Bug it catches
+# too: heldform() replaced `@1` inside `@10` when only @1 had a number, so the Board's preview of a batch whose filing
+# stopped after @1 (planbatch(), read by plan list) named #<n>0 as @11's dependency.
+t_planfencedline() {
+  setup '[]'
+  printf '%s\n' '# Plan' '' '- Store the batch.' > "$T/$CASE/plan.md"
+  local b=$'## Cause\nStore the batch.\n\nBenefit: no batch is lost.\n\n## Done when\n~~~\n## Example\n~~~\n- The batch is kept.' h d=$ST/plans/0123456789ab
+  ! loop planissues "$T/$CASE/plan.md" --check A "$b" > "$T/$CASE/out" 2>&1 \
+    && grep -qF "conveyor: issue 1: Not run: line 8 of this issue's body is in a fenced code block" "$T/$CASE/out" \
+    || fail "a fenced ## Example before the bullet was not refused naming line 8: $(cat "$T/$CASE/out")"
+  # A batch of 11 frozen by a filing that stopped once @1 was filed as #100101: its journal and batch written here, as
+  # the preview reads only them.
+  mkdir -p "$d/filing" && jq -cn '{id: "0123456789ab", state: "done", created: "2026-12-01T00:00:00Z"}' > "$d/plan.json" \
+    && jq -cn '{plan: {name: "plan.md", sha256: "0123456789abcdef"},
+      issues: [range(1; 12) as $k | {at: $k, title: "Part \($k)", body: (if $k == 11 then "Depends on: @10, @1\nSee @1." else "Part." end)}]}' > "$d/filing/batch.json" \
+    && jq -cn '{state: "stopped", reason: null, pid: null, pstart: null, issues: [{at: 1, title: "Part 1", state: "filed", number: 100101}]}' > "$d/filing/journal.json" \
+    || fail "the frozen batch could not be written"
+  h=$(loop plan list | jq -r '.[0].batch[10].body')
+  [ "$h" = $'Depends on: @10, #100101\nSee @1.\n\nPlan: plan.md 0123456789ab' ] || fail "the preview of @11 changed @10, or not @1: $h"
+}
+
 # Bug it catches: the preflight passed a batch that a check made only later, or by the Foreman, refuses: a body with no
 # Benefit line (the Foreman's filing check), a home path in a public repository (gh_write's privacy check, which refused
 # @2 after @1 was on GitHub), a child at the pack's split threshold (default split.doneWhen 4: its card is split again),

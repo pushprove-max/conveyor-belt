@@ -200,13 +200,8 @@ def fixture(d, full, kept=False):
 LIMITS = {"fd": 7, "tam": 3, "tdx": 3, "tdl": 2700}
 
 
-def fill(v):
-    """v with each placeholder of golden_snapshot_tests.py put as its value on this machine."""
-    if isinstance(v, dict):
-        return {k: fill(x) for k, x in v.items()}
-    if isinstance(v, list):
-        return [fill(x) for x in v]
-    return {"{x1500}": "x" * 1500, "{linux}": sys.platform.startswith("linux")}.get(v, v) if isinstance(v, str) else v
+# Each placeholder of golden_snapshot_tests.py and its value on this machine (snapfix.fill()).
+PLACES = {"{x1500}": "x" * 1500, "{linux}": sys.platform.startswith("linux")}
 
 
 class Same(unittest.TestCase):
@@ -222,7 +217,7 @@ class Same(unittest.TestCase):
             self.assertEqual(rc, 0, err.getvalue()[-2000:])
             # The record as printed: each number keeps its text, so enc() gives each field's text back as printed.
             py = jqv.loads(out.getvalue())
-            want = fill(golden.GOLDEN[case])
+            want = snapfix.fill(golden.GOLDEN[case], PLACES)
             for k, v in want.items():
                 self.assertEqual(enc(py[k]), enc(v), f"{k}: the Python snapshot's is the first, the golden record's the second")
             return py, want
@@ -236,7 +231,7 @@ class Same(unittest.TestCase):
         py, want = self.compare("fields", True)
         # Bug caught: the limit is the schema's default (or null), not the project's tunables.testActionTimeout; the
         # comparison above then holds the Python limit to the same override.
-        self.assertEqual((want["testActions"]["limit"], py["testActions"]["limit"]), (TALIMIT, TALIMIT))
+        self.assertEqual(want["testActions"]["limit"], TALIMIT)
         t = py["tests"]
         # The fixture reaches the branches it is built for: without them the comparison above proves little.
         a = next(x for x in t["files"] if x["file"] == "t/a.test.sh")
@@ -326,12 +321,18 @@ class HandRuns(unittest.TestCase):
             with mock.patch.object(procs, "ncpu", lambda: 16), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 rc = assemble.run(st, [*snapfix.snapargs(main, d, LIMITS), "releasestale=14"])
             assert rc == 0, err.getvalue()[-2000:]
-            cls.t = jqv.loads(out.getvalue())["tests"]
+            cls.t, cls.m = (jqv.loads(out.getvalue())[k] for k in ("tests", "testMap"))
 
     def test_suite_is_the_newest_line_with_a_wall(self):
         """Bug caught: the Tests part's suite (the last whole-suite run) was the newest line of suiteruns.jsonl, also a
         line with wall null (a run of chosen files, a line written by hand), in place of the whole-suite run."""
         self.assertEqual(enc(self.t["suite"]), enc({"time": "2026-11-09T00:00:00Z", "cpu": 2}))
+
+    def test_map_cost_is_the_whole_suite_run(self):
+        """Bug caught: the Test map's suiteSec (suitesec(), the cost the Board names for a map's run) read the newest
+        line with files, here the run by hand of t/b.test.mjs with no times, and said no whole-suite run is recorded,
+        in place of the whole-suite run's 3 + 1 s."""
+        self.assertEqual(self.m["suiteSec"], 4)
 
     def test_release_tier_counts_files_outside_the_spine(self):
         """Bug caught: with a Card Spine, the Tests part has no releaseTier, counts the Spine's file among the
@@ -405,6 +406,22 @@ class Kept(unittest.TestCase):
             self.assertEqual((made, len(read)), ({"tests": 0, "testMap": 0, "owners": 0}, 0),
                              "a second build with no input changed made a Tests part again, or parsed record lines again")
             self.assertEqual(enc({k: b[k] for k in ("tests", "testMap")}), enc({k: a[k] for k in ("tests", "testMap")}))
+
+    def test_map_miss_runs_the_tool_probe_once(self):
+        """Bug caught: a build that makes the testMap part again ran maptool() (Ruby's or cargo's probe, up to 120 s)
+        twice, once for the part's key (testkeys.mapkey()) and once for the part (mapboard())."""
+        testmap = importlib.import_module("pylib.snapshot.testmap")
+        probes, real = [], testmap.maptool
+
+        def probe(*a):
+            probes.append(a[1])
+            return real(*a)
+        with tempfile.TemporaryDirectory() as d:
+            main, st = fixture(d, True)
+            os.unlink(os.path.join(main, ".conveyor", "test-map.build.json"))
+            with mock.patch.object(testmap, "maptool", probe), mock.patch.object(testkeys, "maptool", probe):
+                a, made, _ = self.build(main, st, d)
+        self.assertEqual((made["testMap"], probes, a["testMap"]["tool"]), (1, ["node"], "V8 coverage"))
 
 
 class Spine(unittest.TestCase):

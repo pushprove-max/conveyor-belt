@@ -115,3 +115,24 @@ t_refitclash() {
   [ "$(st 'select(.step == "landed") | .issue')" = 7 ] && [ "$(sed -n 20p "$R/a.txt")" = seven ] \
     || fail "#7 did not land its fitted change: $(sed -n 20p "$R/a.txt"); $(st '"\(.issue) \(.step) \(.result)"' | tr '\n' ,)"
 }
+
+# Bug it catches (self-heals): a card not ready (the main-red fix card) whose files a card away to be fitted (#7) and a
+# card away red, waiting for main (#8), both hold waited on #8 too: claim() held every claim away, not only those not
+# red. Each card changes line 1 of a.txt, so no two apply together, and main then changes it too, so #9's change no
+# longer fits main. #8 is picked first, so a claim that held it waits on #8 (the first pick of one rank), and the right
+# claim waits on #7 alone.
+t_claimawayred() {
+  local n c=$T/$CASE/cards
+  setup '[]'; seq 20 > "$R/a.txt"; git -C "$R" commit -qam "a longer a.txt"; mkdir -p "$c"
+  for n in 8 7 9; do
+    git -C "$R" worktree add -q "$c/c$n-$n" -b "card-$n" main && sed -i "1s/.*/card$n/" "$c/c$n-$n/a.txt" && git -C "$c/c$n-$n" add -A \
+      || fail "card $n's change could not be staged"
+    echo "{\"card\":\"c$n-$n\",\"issue\":$n,\"step\":\"picked\"}" >> "$ST/cards.jsonl"
+  done
+  sed -i 1s/.*/main/ "$R/a.txt" && git -C "$R" commit -qam "main changes line 1" || fail "main did not move" # #9 is not ready (ready())
+  echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":false,\"away\":true,\"red\":true,\"gave\":1,\"for\":[]}" > "$c/c8-8.claim"
+  echo "{\"pid\":$$,\"paths\":[\"a.txt\"],\"held\":false,\"away\":true,\"gave\":1,\"for\":[]}" > "$c/c7-7.claim"
+  fx_in "cd \"\$R\" && claim c9-9 '$c/c9-9' $$"
+  [ "$RC" = 0 ] && [ "$(jq -r .on "$T/$CASE/run.out")" = c7-7 ] \
+    || fail "#9, not ready, did not wait on #7 alone, away to be fitted, while #8 waits for main: exit $RC, $(cat "$T/$CASE/run.out")"
+}

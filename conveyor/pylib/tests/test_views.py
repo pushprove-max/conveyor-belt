@@ -218,7 +218,7 @@ class Rows(unittest.TestCase):
         """Bug caught (#2942): the Board billed a split line's judge call (sec) but not a grown line's (growcheck(),
         lib/slices.sh), nor the fast resolver's on a fit line (fitrec(), lib/claim.sh). A grown line with sec and a fit
         line with a usage are steps of the row, with their model and usage; a grown line with no sec (no judge asked)
-        and a fit line with no usage (no judge call) are not; rows.jq gives the same steps.
+        and a fit line with no usage and no unread (no judge call) are not; rows.jq gives the same steps.
         Bug caught (review E2): a fit line whose judge call's usage could not be read (unread, a judge that timed out
         before it gave token counts) was no step, so the Board showed no call where it ran one it could not price."""
         u, gr = {"output": 50000}, {"mode": "shadow", "files": 5, "limit": 3, "verdict": "keep", "why": "w"}
@@ -331,7 +331,9 @@ class Rows(unittest.TestCase):
         want = [["claude-haiku-5-5", None, None, "claude"], ["claude-haiku-5-4", "low", 0.25, "codex"]]
 
         def priced(row):
-            """The row with its one priced step (the ping with usage) priced, as the snapshot's pricing does."""
+            """The row with its one priced step (the ping with usage) given a priced model and dollars, as the
+            snapshot's pricing gives them, and an effort the pricing never gives a ping (lib/claudelast.sh drops it):
+            it shows that the track takes a priced ping's effort from its step, not from its line."""
             self.assertEqual([s["step"] for s in row["steps"]], ["warm"], "only the ping with usage is a priced step")
             row["steps"][0].update(pricedAs="claude-haiku-5-4", effort="low", usd=0.25)
             return row

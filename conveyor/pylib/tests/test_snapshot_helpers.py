@@ -76,6 +76,29 @@ class Parity(unittest.TestCase):
             self.assertEqual(rowsview.unique(xs), old.unique(xs))
             self.assertEqual(jqv.sort_by(xs, lambda x: [jqv.jtype(x)]), old.sort_by(xs, lambda x: [jqv.jtype(x)]))
 
+    def test_rows_again_and_versions_sort_by_the_key(self):
+        """Bug caught: rows() (the card lines by card), _again() (a rerun's files) and benefit.versions() (an issue's
+        edits by time) sorted through jcmp() as a key, so rank() and isnum() ran in each comparison; the comparison
+        key is made to fail here, and each must still give jq's order from the key worked out once for each value."""
+        def boom(*_):
+            raise AssertionError("sorted through jcmp() in each comparison")
+        c = {"max": 3, "nodeps": "worktree: none", "yes": "yes", "lintyes": "lintyes", "shut": ("a", "b", "c")}
+        lines = [{"card": k, "issue": 1, "step": "picked", "time": f"2026-12-0{d}T00:00:00Z", "result": "ok"}
+                 for d, k in ((1, "c3"), (2, "c1"), (3, "c2"), (4, "c1"))]
+        test = {"step": "test", "result": "pass", "before": "review", "ranCases": {"b.sh": ["x"]},
+                "rerun": {"failures": {"files": [{"file": "c.sh", "cases": [{"name": "y"}]}, {"file": "a.sh", "cases": []}],
+                                       "ownLimit": ["b.sh", "a.sh"]}}}
+        ed = {"author": {"login": "o"}, "userContentEdits": {"totalCount": 2, "nodes": [
+            {"editor": {"login": "late"}, "diff": "2", "deletedAt": None, "editedAt": "2026-12-02T00:00:00Z"},
+            {"editor": {"login": "early"}, "diff": "1", "deletedAt": None, "editedAt": "2026-12-01T00:00:00Z"}]}}
+        benefit = importlib.import_module("pylib.snapshot.benefit")
+        with mock.patch.object(rowsview, "_order", boom), mock.patch.object(jqv, "key", boom), \
+                mock.patch.object(benefit, "key", boom, create=True):
+            self.assertEqual([r["card"] for r in rowsview.rows(lines, c)], ["c1", "c2", "c3"])
+            self.assertEqual(rowsview._again(test), [{"file": "a.sh", "cases": []}, {"file": "b.sh", "cases": ["x"]},
+                                                     {"file": "c.sh", "cases": ["y"]}])
+            self.assertEqual([v["by"] for v in benefit.versions(ed)], ["early", "late"])
+
 
 class MemoLimit(unittest.TestCase):
     def test_emptied_at_its_limit(self):

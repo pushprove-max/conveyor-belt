@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Whether the privacy check runs: the repository's visibility on GitHub (privmode()), the one reader of it. The pack's
 # privacy.mode is not read: a pack that still has it is no error. Sourced by lib/issues.sh.
+. "${BASH_SOURCE[0]%/*}/ghremote.sh" || return 1 # ghslug(), which privrepo() reads the remote's URL with
 PRIVVIS_MAX=3600 # seconds a kept visibility is used before GitHub is asked again
+PRIVVIS_WAIT=30 # seconds privmode() waits for another caller's ask (its lock) before it asks GitHub itself
 
 # The repository of the pack's remote: GitHub's <owner>/<name> when its URL names one there, else the URL as git gives
 # it, else the remote's name. The remote is REMOTE (names()), read from the pack when a command has not set it (doctor).
@@ -9,9 +11,7 @@ privrepo() {
   local u m=${REMOTE:-}
   [ -n "$m" ] || packget remote m || m=''
   u=$(git -C "$MAIN" remote get-url "$m" 2>/dev/null) || u=$m
-  u=${u%/}; u=${u%.git}
-  [[ ! $u =~ ^(https://([^/@]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$ ]] || u=${BASH_REMATCH[3]}
-  printf '%s\n' "$u"
+  ghslug "$u" || { u=${u%/}; printf '%s\n' "${u%.git}"; }
 }
 # The gh switches (options with no value) that leave a write's host and repository as they are: privhere() reads a
 # write with any option not in GHVALUE, ghvalue() (lib/issues.sh), the file options or this list as one that may go
@@ -61,7 +61,18 @@ privhere() { # <repo> <command> <gh arguments>
 # logs one line on the engine's own stderr (LOGFD) that says so. A kept file that is not one such object counts as no
 # row. Never fails. With fresh, GitHub's answer alone: no kept row is used, of any age, and when gh fails it prints
 # public (release's read before its push: a private answer that GitHub did not give then would publish unchecked text).
+# The read, the ask and the write hold the lock <PRIVVIS>.lock, so a second caller (gh-write in another process) waits
+# and reads the row the first one wrote, with no second gh call; a lock that cannot be taken is no error. Bug: both
+# callers read an old row before either wrote, and both asked GitHub. A caller waits at most PRIVVIS_WAIT seconds for
+# the lock, then reads and asks with no lock. Bug: callers waited in a line, each for the one before's failed ask, so
+# the last of three waited for two gh timeouts before its own.
 privmode() { # [fresh]
+  local lock=''
+  { exec {lock}>>"$PRIVVIS.lock"; } 2>/dev/null && flock -w "$PRIVVIS_WAIT" "$lock" 2>/dev/null || :
+  privmodeheld "$@"
+  [ -z "$lock" ] || exec {lock}>&-
+}
+privmodeheld() { # [fresh]: privmode(), under its lock
   local r k v
   r=$(privrepo)
   if [ "${1:-}" = fresh ]; then k=fresh-only; else k=$(jq -rs --arg r "$r" --argjson m "$PRIVVIS_MAX" '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) as $n

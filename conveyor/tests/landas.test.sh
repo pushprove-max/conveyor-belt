@@ -133,8 +133,9 @@ t_prbutton() {
   [ "$(cat "$STUB/closed" 2>/dev/null)" = 1 ] || fail "issue 1, still open after the merge, was not closed: $(cat "$STUB/closed" 2>&1)"
   [ "$(loop health | jq -c .landingPr)" = null ] || fail "the merged pull request is still shown open: $(loop health | jq -c .landingPr)"
   # R214: the Foreman's watcher tells a merged landing pull request by landingMerged, as landingPr drops it, and cites
-  # it only for the issues merged by it (#1, whose pushed line names it, or an earlier one).
-  [ "$(loop health | jq -c '[.landingMerged.number, .landingMerged.issues]')" = '[7,[1]]' ] || fail "health does not name the merged pull request and the issue it carried: $(loop health | jq -c .landingMerged)"
+  # it only for the issues merged by it (#1, whose pushed line names it, or an earlier one). Bug it catches too: with no
+  # cards, a fix card of no issue (a Tests page card) was never seen as merged, so the wake said its commit was missing.
+  [ "$(loop health | jq -c '[.landingMerged.number, .landingMerged.issues, .landingMerged.cards]')" = '[7,[1],["c1"]]' ] || fail "health does not name the merged pull request and the issue and card it carried: $(loop health | jq -c .landingMerged)"
   la_land 2; la_eng push c2 2 || fail "the push after the merge failed"
   [ "$(la_prst 8)" = OPEN ] && [ "$(la_prst 7)" = MERGED ] || fail "the push after the merge opened no new pull request: $(cat "$STUB/pr-calls")"
   [ "$(jq -r .body "$STUB/pr.8" | grep -o '^Closes #[0-9]*' | paste -sd ' ')" = 'Closes #2' ] || fail "the new pull request does not hold only the card landed since: $(jq -r .body "$STUB/pr.8")"
@@ -344,9 +345,6 @@ la_mergednopush() {
   "$STUB/gh" pr merge 7 --merge > /dev/null && git -C "$R" fetch -q origin '+refs/heads/main:refs/remotes/origin/main' \
     || fail "pull request 7 could not be merged on the stub's GitHub, or origin's main fetched"
 }
-# The pushed lines of each of cards 1 to 3, as "<card>:<count>:<pr>" (the pr of its last one).
-la_pushedof() { jq -rs '[.[] | select(.step == "pushed")] as $p | ["c1", "c2", "c3"] | map(. as $c | [$p[] | select(.card == $c)]
-  | "\($c):\(length):\(last.pr // "-")") | join(" ")' "$ST/cards.jsonl"; }
 # Issue 3153. Bug it catches: cards whose commits reached origin's main by a merge of the pull request, after their push
 # failed at the pull request's update, never got a pushed line: no push was owed (atorigin), so the loop's push turn
 # wrote none, and the Board showed them at "push" with no end. A second turn checks that no card gets a second line.
@@ -371,17 +369,6 @@ t_prmergednow() {
     || fail "after push-now, cards 2 and 3 do not have one pushed line each naming pull request 7 (with card 1's one line): $(la_pushedof)"
 }
 
-# For `release` with Land as pr and Merge PR release: cutsetup's main (O) here and on conveyor/landing, origin's main one
-# commit behind it, and pull request #7 open from conveyor/landing. The stub's merge of #7 keeps the merge in $STUB/m
-# and puts origin's main back at the commit before it, as a fetch made before GitHub shows the merge reads it.
-la_relpr() {
-  cutsetup true; la_prstub; tune '.push.landAs = "pr" | .push.prMerge = "release"'
-  git -C "$R" push -q origin "$O:refs/heads/conveyor/landing" && git -C "$T/$CASE/origin" update-ref refs/heads/main "$O^" \
-    && jq -n '{number: 7, head: "conveyor/landing", base: "main", title: "T", body: "", state: "OPEN"}' > "$STUB/pr.7" \
-    || fail "the fixture could not be made"
-  # shellcheck disable=SC2016 # sourced by the stub's merge, which sets o (origin) and m (the merge)
-  printf '%s\n' 'echo "$m" > "$STUB/m"; git -C "$o" update-ref refs/heads/main "$m^1"' > "$STUB/merge-then"
-}
 # The stub's GitHub shows the merge of #7 on origin's main again from the next view of #7 on.
 la_relshow() {
   # shellcheck disable=SC2016 # sourced by the stub's view
@@ -394,7 +381,7 @@ la_relshow() {
 # the push goes through.
 t_relmergelag() {
   local out m
-  la_relpr; la_relshow
+  la_relpr; la_relstale; la_relshow
   out=$(loop release 1.1.0 2>&1) || fail "release 1.1.0 failed: $out"
   m=$(cat "$STUB/m") && [ "$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}^')" = "$m" ] \
     || fail "the release commit's parent is not GitHub's merge of #7 ($m): $(git -C "$T/$CASE/origin" log --oneline -4 v1.1.0 2>&1); $out"
@@ -405,7 +392,7 @@ t_relmergelag() {
 # commit before the merge. It is refused before any commit or tag, naming the merge and saying main here is behind it.
 t_relmergebehind() {
   local out m
-  la_relpr
+  la_relpr; la_relstale
   out=$(loop release 1.1.0 2>&1); [ $? = 1 ] || fail "release 1.1.0 was not refused with main here behind the merge: $out"
   m=$(cat "$STUB/m")
   grep -qF "refused, nothing tagged or released: pull request #7 is merged as ${m:0:12}, but main here is behind it, at ${O:0:12}" <<<"$out" \
@@ -417,7 +404,7 @@ t_relmergebehind() {
 # no merge, though the merge had moved it. The refusal names the merge of #7 the release made.
 t_relmergepush() {
   local out m
-  la_relpr; la_relshow
+  la_relpr; la_relstale; la_relshow
   printf '#!/bin/sh\nexit 1\n' > "$T/$CASE/origin/hooks/pre-receive" && chmod +x "$T/$CASE/origin/hooks/pre-receive" || fail "the hook could not be made"
   out=$(loop release 1.1.0 2>&1); [ $? = 1 ] || fail "release 1.1.0 did not fail at the refused push: $out"
   m=$(cat "$STUB/m")

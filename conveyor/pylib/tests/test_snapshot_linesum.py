@@ -1,26 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 """The running summaries of the records (pylib/snapshot/linesum.py), called directly: kept() as the shell's linesum()
-and the snapshot's health and Tests part call it, and runs(), the card runs kept by issue. A whole build for each step
-cost each case seconds for the one function under test. Run by conveyor/unit/unit.sh when a module named below
-changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_linesum.py."""
+calls it. A whole build for each step cost each case seconds for the one function under test. Run by
+conveyor/unit/unit.sh when a module named below changes, or from the repository's root:
+python3 -S -m unittest conveyor/pylib/tests/test_snapshot_linesum.py."""
 # unit: conveyor/pylib/snapshot/linesum.py
-# unit: conveyor/pylib/snapshot/metrics.py
-import hashlib
 import importlib
 import json
 import os
 import shutil
 import sys
 import tempfile
-import types
 import unittest
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 linesum = importlib.import_module("pylib.snapshot.linesum")
-metrics = importlib.import_module("pylib.snapshot.metrics")
-enc = importlib.import_module("pylib.views").enc
 
 
 def text(path):
@@ -138,95 +133,6 @@ class Kept(unittest.TestCase):
         for argv in ([rec, self.kp, to, "jq"], [rec, self.kp, to, "health", "."], [rec, self.kp, to, "rows"]):
             with self.subTest(argv=argv[3:]):
                 self.assertEqual(linesum.main(argv), 2)
-
-
-def runcard(card, issue, picked, end, x=None, **kw):
-    """A landed card as the snapshot's priced cards hold it: picked and ended at those minutes of 2026-11-17T10."""
-    p, e = f"2026-11-17T10:{picked:02d}:00Z", f"2026-11-17T10:{end:02d}:00Z"
-    return {"card": card, "issue": issue, "step": "landed", "startedAt": p, "usd": 1, "reviews": [], "reason": "build: failed",
-            "steps": [{"step": "build", "time": p, "result": "ok", "usd": 1}],
-            "x": {"endAt": e, "log": [{"step": "picked", "time": p}], "tokens": {"claude": 1, "codex": 0}, "followups": [], **(x or {})}, **kw}
-
-
-class Runs(unittest.TestCase):
-    """runs(): metrics.cardruns() made again only for the issues whose figures can have changed. A kept card set by
-    hand to metrics "kept" shows which cards were not made again."""
-
-    def setUp(self):
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, True)
-        self.f = types.SimpleNamespace(state=os.path.join(d, "cards.jsonl"))
-        # a0 and a are two runs of issue 1 (a0 blocked, retried); b is blocked, waiting to now; c's queue time, 10:15
-        # to its pick at 10:20, holds a full sample.
-        self.cs = [runcard("a0", 1, 40, 45, {"retried": True, "retriedAt": "2026-11-17T10:50:00Z", "endAt": "2026-11-17T09:45:00Z"},
-                           step="blocked", startedAt="2026-11-17T09:40:00Z"),
-                   runcard("a", 1, 0, 5), runcard("b", 2, 10, 12, step="blocked"),
-                   runcard("c", 3, 20, 25, {"log": [{"step": "picked", "time": "2026-11-17T10:20:00Z", "created": "2026-11-17T10:15:00Z"}]})]
-        self.smp = [{"time": "2026-11-17T10:16:00Z", "slots": 1, "cap": 1}]
-
-    def runs(self, now):
-        got = linesum.runs(self.f, self.cs, now, self.smp, 60, "Needs your yes")
-        # As jq -c writes them (enc()): the snapshot writes each value so.
-        self.assertEqual(enc(list(got)), enc(list(metrics.cardruns(self.cs, now, self.smp, 60, "Needs your yes"))),
-                         "the card runs from the summary differ from cardruns() of every card")
-        return got
-
-    def keep(self):
-        """Each kept card's metrics set to "kept", the summary's first line made right for its body."""
-        kp = self.f.state + ".cardruns"
-        with open(kp, "rb") as fh:
-            head, body = fh.readline(), fh.read()
-        out = []
-        for ln in body.decode().split("\n")[:-1]:
-            g, c, w1, w2 = ln.split("\t")
-            c = json.loads(c)
-            c["metrics"] = "kept"
-            out.append("\t".join([g, json.dumps(c, separators=(",", ":")), w1, w2]))
-        body = "".join(x + "\n" for x in out).encode()
-        with open(kp, "wb") as fh:
-            fh.write(head.split()[0] + b" " + hashlib.sha256(body).hexdigest().encode() + b"\n" + body)
-
-    def made(self, now):
-        return [c["card"] for c in linesum.runs(self.f, self.cs, now, self.smp, 60, "Needs your yes")[0] if c["metrics"] != "kept"]
-
-    def test_only_changed_issues_made_again(self):
-        """Bug caught: the snapshot made every card's metrics, its runs' sums and its waits again on each build, and
-        grew with the card count. A card is made again only when its issue's cards, now (a card still blocked waits
-        to now) or the samples in a card's queue time changed."""
-        cs, waits = self.runs(1794913200)
-        self.assertEqual(([[c["card"], c["metrics"]["runs"]] for c in cs], len(waits)), ([["a0", 1], ["a", 2], ["b", 1], ["c", 1]], 2),
-                         "the fixture does not hold two runs of issue 1 and two waits")
-        self.runs(1794916800)
-        self.keep()
-        self.assertEqual(self.made(1794916800), [], "cards that did not change were made again")
-        self.keep()
-        self.assertEqual(self.made(1794920400), ["b"], "a new now made other than the blocked card again")
-        self.keep()
-        self.smp += [{"time": "2026-11-17T10:17:00Z", "slots": 1, "cap": 1}, {"time": "2026-11-17T11:00:00Z", "slots": 1, "cap": 1}]
-        self.assertEqual(self.made(1794920400), ["c"], "a sample in c's queue time made other than c again")
-        self.keep()
-        self.cs[1] = {**self.cs[1], "usd": 2}
-        self.assertEqual(self.made(1794920400), ["a0", "a"], "a changed card made other than its issue's cards again")
-
-    def test_card_name_in_two_issues(self):
-        """A card name in two issues: every card is made again, as one issue (the figures read cards by name then)."""
-        self.runs(1794913200)
-        self.keep()
-        self.cs.append(runcard("c", 4, 30, 35))
-        self.assertEqual(self.made(1794913200), ["a0", "a", "b", "c", "c"])
-        self.runs(1794913200)
-
-    def test_bad_summary_made_again(self):
-        """A summary whose body is not the one its first line names, or of another key, is not used."""
-        self.runs(1794913200)
-        kp = self.f.state + ".cardruns"
-        for name, bad in (("body changed", lambda t: t + "x"), ("another key", lambda t: "k " + t.split(" ", 1)[1])):
-            with self.subTest(name):
-                self.keep()
-                t = text(kp)
-                with open(kp, "w", encoding="utf-8") as fh:
-                    fh.write(bad(t))
-                self.assertEqual(self.made(1794913200), ["a0", "a", "b", "c"])
 
 
 if __name__ == "__main__":

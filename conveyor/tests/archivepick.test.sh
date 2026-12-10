@@ -27,3 +27,20 @@ t_archfilingfail() {
   [ "$(jq -sr 'map(select(.card == "c1-1")) | length' "$ST/cards.jsonl")" = 5 ] \
     || fail "the archive run moved card c1-1, whose failed filing nobody resolved, out of the live records: $(cat "$ST/cards.jsonl" "$T/$CASE/run.out")"
 }
+
+# Bug it catches: one old card waiting on a follow-up made the archive run ask GitHub about every open follow-up, also
+# those only recent cards wait on, which cannot free a card this run. Old c5-5 waits on #50, recent c8-8 on #80, both
+# open: the run asks about #50 alone.
+t_archaskold() {
+  setup '[]'
+  local c t
+  for c in 5:100 8:1; do
+    t=$(jq -rn --argjson d "${c#*:}" 'now - $d * 86400 | todate')
+    jq -cn --arg c "c${c%:*}-${c%:*}" --argjson n "${c%:*}" --arg t "$t" '{card: $c, issue: $n, time: $t, tokens: {claude: 0, codex: 0}, sha: "", reason: ""} as $b
+      | ($b + {step: "picked", result: "ok"}), ($b + {step: "landed", result: "ok", sha: "abc1234"}), ($b + {step: "filed", result: "ok", followups: [$n * 10]}),
+        ($b + {step: "pushed", result: "ok"}), ($b + {step: "issue", result: "ok"})' >> "$ST/cards.jsonl"
+  done
+  fx_in 'rm -f "$ARCHLAST"; archiverun'
+  [ "$RC" = 0 ] && grep -qw 50 "$STUB/closed-batch" && ! grep -qw 80 "$STUB/closed-batch" \
+    || fail "the archive run did not ask GitHub about #50 alone, the follow-up the old card c5-5 waits on (exit $RC): $(cat "$STUB/closed-batch" "$T/$CASE/run.out" 2>&1)"
+}

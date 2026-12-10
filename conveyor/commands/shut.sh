@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh shut <issue [--closed] | card id [--done]>`: the Board's Close (with --closed), once it has closed the issue: its
+# `conveyor.sh shut <issue [--closed] | card id [--done | --moved]>`: the Board's Close (with --closed), once it has closed the issue: its
 # blocked card is shut now (shut(), lib/issues.sh), not at the loop's next turn, which a stopped loop never takes, so it
 # leaves Needs you at once. Also the owner's stop of an open card or a blocked one. It prints what it did; when an issue
 # has no card for it to shut, it says why and exits 4, a code of its own: a failure (the records not locked, not read or not written) exits 1 or another
@@ -27,12 +27,15 @@
 # any other card. The cards it ended are passed to shut() by id, so each is closed as the owner's stop even when the
 # loop blocked it first, with its own reason, once its process was killed. A card it could not end (shutopen() fails:
 # left open, as its words say) makes it exit 1, once the others are shut.
-[[ ${2:-} =~ ^(c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+|[0-9]+)$ ]] && { [ $# = 2 ] || { [ $# = 3 ] && { { [ "$3" = --closed ] && [[ $2 =~ ^[0-9]+$ ]]; } || [ "$3" = --done ]; }; }; } \
-  || { echo "usage: conveyor.sh shut <issue [--closed] | card id [--done]>" >&2; exit 2; }
+[[ ${2:-} =~ ^(c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-[0-9]+|[0-9]+)$ ]] && { [ $# = 2 ] || { [ $# = 3 ] && { { [ "$3" = --closed ] && [[ $2 =~ ^[0-9]+$ ]]; } || [ "$3" = --done ] || [ "$3" = --moved ]; }; }; } \
+  || { echo "usage: conveyor.sh shut <issue [--closed] | card id [--done | --moved]>" >&2; exit 2; }
 # --done (#1909): a split part whose work main already has, ended blocked or shut, lands with no commit, so the parts
 # that depend on it are picked (partdone(), lib/partwait.sh); it refuses any other card, an issue among them, and exits 2.
+# --moved (#3181): a split part whose work the owner moved out of its issue is closed as not built, with no landed
+# line, and the parts that depend on it are picked too; it refuses as --done does.
 # The part is read in the record of the cards with no GitHub issue (TACARDS, lib/testaction.sh).
 if [ "${3:-}" = --done ]; then . "$HERE/lib/testaction.sh" || exit 1; locked partdone "$2"; exit; fi
+if [ "${3:-}" = --moved ]; then . "$HERE/lib/testaction.sh" || exit 1; locked partdone "$2" moved; exit; fi
 # A card with no GitHub issue that is not picked yet has no card lines to shut: it is taken off the record, so the loop never picks it (testcardact(), lib/testcardact.sh).
 if [[ $2 =~ -0$ ]]; then
   . "$HERE/lib/testaction.sh" || exit 1

@@ -49,7 +49,7 @@ PROOF: <the SHAs of the commits of the range that show the pattern, comma-separa
 RULE: <what the card makes sessions do or not do, as one sentence>
 <the text of the issue: what to change and why, and a ## Done when section>
 END CARD
-Give at most 15 cards. Cite in PROOF only commits of the scanned range. Name no person, email address, link or home path in a card. Do not add to conveyor/rules/card-core.md when the dossier gives defenses.cardCoreWords of 1600 or more."
+Give at most 15 cards. Name no person, email address, link or home path in a card. Do not add to conveyor/rules/card-core.md when the dossier gives defenses.cardCoreWords of 1600 or more."
 # The id of a self-heal (h or d, then 12 hexadecimal digits); the most ids of one CLUSTER-BATCH line.
 PSHEALID='^[hd][0-9a-f]{12}$' PSMAXBATCH=25
 # What a scan of the self-heals (--source selfheals or both) is asked too, after PSASK. The triage lines are read
@@ -162,6 +162,9 @@ psfacts() { # <id>
     || { tafail "$1" "the dossier of the commits could not be made: ${out:0:300}"; return 1; }
   rng=$(jq -r '.range | strings' "$f.facts" 2>/dev/null)
   p=$PSASK$'\n\n'"Commits scanned: $rng. A card cites $(psmin "$r") commit$([ "$(psmin "$r")" = 1 ] || echo s) of them or more in PROOF."
+  # A scan of the commits alone is told PROOF cites only them; a scan of the self-heals is told (PSASKHEALS, below) it
+  # may cite self-heal ids too. Bug: both were told, two rules that conflict.
+  [ "$src" != commits ] || p+=" Cite in PROOF only commits of the scanned range."
   [ -z "$dis" ] || p+=" The owner dismissed these patterns as accepted limits: do not propose them, or a card for them, again: ${dis//,/, }."
   [ "$src" = commits ] || p+=$'\n\n'"$PSASKHEALS"$'\n'"The escalation radar (selfHeals.escalationRadar): $(jq -c '.selfHeals.escalationRadar // null' "$f.facts" 2>/dev/null || echo null)"
   p+=$'\n\n'"The dossier:"$'\n'"$(cat "$f.facts")"
@@ -201,14 +204,15 @@ psland() {
     && off=$({ jq -r '.[].sha' <<<"$lines" && jq -r '.patterns[] | select(.status == "landed") | .landedSha | strings' <<<"$cur"; } | (cd "$MAIN" && offmain "$b")) \
     && new=$(jq -c --slurpfile l <(printf '%s\n' "$lines") --slurpfile tc <(printf '%s\n' "$tc") --rawfile off <(printf '%s' "$off") \
       '($off | split("\n") - [""]) as $off | $tc[0] as $tc | [$l[0][] | select(.sha | IN($off[]) | not)] as $l
-      | .patterns |= map(if .status != "filed" and (.status != "landed" or (.landedSha | IN($off[]) | not)) then . else
+      | def tcids($v): first($tc[] | select(.id == $v) | .ids) // [$v];
+      .patterns |= map(if .status != "filed" and (.status != "landed" or (.landedSha | IN($off[]) | not)) then . else
       [((.filedIssues | arrays) // [])[], .filedIssue] as $vs
       | [$vs[] | numbers] as $nums
-      | [$vs[] | strings | . as $v | (first($tc[] | select(.id == $v) | .ids) // [$v])[]] as $ids
+      | [$vs[] | strings | tcids(.)[]] as $ids
       | [$l[] | select((.issue | IN($nums[])) or (.card | IN($ids[])))] as $m
       | if $m == [] then . else ($m | sort_by((.time | strings) // "", (.card | strings) // "") | .[-1]) as $x
         | ([.filedEvidence | arrays | .[] | objects | select(((.ref | type) == "number" and .ref == $x.issue)
-            or ((.ref | type) == "string" and (.ref as $v | (first($tc[] | select(.id == $v) | .ids) // [$v]) | any(.[]; . == $x.card))))] | .[-1]) as $e
+            or ((.ref | type) == "string" and (tcids(.ref) | any(.[]; . == $x.card))))] | .[-1]) as $e
         | .status = "landed" | .landedSha = $x.sha
         | if $e == null then . else .signature = $e.signature | .baselinePerWeek = $e.baselinePerWeek | .healIds = $e.healIds
           | if $e | has("area") then .area = $e.area else . end
@@ -500,7 +504,7 @@ psstore() { # <the record> <its proposals>
   fi
   { exec {lock}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$lock" || return 1
   # The hits and exposed commits before and after landedSha, and their outcome, of each landed pattern that the dossier
-  # has (psfacts()): one a count the time limit ended keeps its outcome and no numbers; none when it has none.
+  # has (psfacts()): a pattern whose count the time limit ended keeps its outcome and no numbers; none when it has none.
   eff=$(jq -c '.landed // [] | arrays' "$TESTACTS/$id.facts" 2>/dev/null) && [ -n "$eff" ] || eff='[]'
   if [ ! -e "$f" ]; then cur=$PSEMPTY
   else cur=$(jq -cse "$PSSTOREOK" "$f" 2>/dev/null) || cur=''; fi
@@ -544,11 +548,12 @@ psmark() { # <id> <pattern id> filed|dismissed <ref | reason>
   { exec {lock}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$lock" || return 1
   if [ ! -e "$f" ]; then cur=$PSEMPTY; else cur=$(jq -cse "$PSSTOREOK" "$f" 2>/dev/null) || cur=''; fi
   if [ -n "$cur" ] && new=$(jq -ce --arg id "$2" --arg s "$3" --arg v "$4" --argjson p "$p" "$PSENTRY"'
-    if any(.patterns[]; .id == $id) then . elif $p == null then null else .patterns += [$p.p | psentry($p.a)] end
-    | objects | .patterns |= map(if .id == $id and .status == "proposed" and $s != "dismissed" and $p != null then $p.p | psentry($p.a) else . end)
-    | .patterns |= map(if .id != $id then .
+    any(.patterns[]; .id == $id) as $had
+    | if $had then . elif $p == null then null else .patterns += [$p.p | psentry($p.a)] end
+    | objects | .patterns |= map(if .id != $id then .
       elif $s == "dismissed" then .status = "dismissed" | .dismissReason = $v
-      else (if $v | test("^#[0-9]+$") then $v[1:] | tonumber else $v end) as $r
+      else (if $had and .status == "proposed" and $p != null then $p.p | psentry($p.a) else . end)
+        | (if $v | test("^#[0-9]+$") then $v[1:] | tonumber else $v end) as $r
         | (if .status == "landed" or .status == "dismissed" then . else .status = "filed" end)
         | .filedIssues = reduce (((.filedIssues | arrays) // [])[], (.filedIssue | values), $r) as $x ([]; if any(.[]; . == $x) then . else . + [$x] end)
         | .filedEvidence = ((.filedEvidence | arrays) // [])

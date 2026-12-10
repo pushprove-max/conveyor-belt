@@ -241,11 +241,13 @@ def line_units(rows: Rows, path: str, q: dict, guards: dict[str, list[int]]) -> 
 
 def links_live(links: dict, passed: Iterable[str], tests: Iterable[str]) -> dict:
     """jq/linkslive.jq: the links less each to a test file with a pass on record (<passed>), but a `main:` key's, an
-    engine case or library file's to an engine case file, and a test file's (one of <tests>: the project's,
-    testpaths()) to another test file."""
+    engine case or library file's to an engine case file, a test file's (one of <tests>: the project's,
+    testpaths()) to another test file, and a key's with a * that link_rx() reads (src/x/**), as a file added under it
+    is one no pass read."""
     p, t = set(passed), set(tests)
     return {k: v if k.startswith("main:") or not isinstance(v, list) else [
-        x for x in v if isinstance(x, str) and (x not in p or (eng(x) and src(k)) or (x in t and k in t and x != k))]
+        x for x in v if isinstance(x, str) and (x not in p or ("*" in k and link_rx(k) is not None)
+                                                or (eng(x) and src(k)) or (x in t and k in t and x != k))]
         for k, v in links.items()}
 
 

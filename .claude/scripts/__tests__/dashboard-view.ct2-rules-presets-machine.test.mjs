@@ -38,3 +38,23 @@ test('Presets on this machine: a snapshot read after the answer shows the record
   next(w, clone(d)); await settle();
   assert.equal(cur(), 'Solo', 'a snapshot read after the answer, with the record the undo put back, still shows the undone preset');
 });
+
+// Bug it catches: each key typed in Find a preset worked out the length of every Rules panel again (relength() of all),
+// and each one's clip() cleared its cached cut, though only the Presets panel's rows changed. A panel's clip() toggles
+// its body's `scrolls` class each time it runs, so each body that toggles it is a panel clipped again.
+test('Find a preset: a key typed clips the Presets panel alone', () => {
+  const d = full();
+  d.panels.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [
+    { id: 'solo', name: 'Solo', from: null, version: 1, what: 'One card.', builtin: false, set: { cap: 1 } }] };
+  const w = v2({ query: '?tab=rules&repo=sample' });
+  deliver(w, d);
+  const clipped = new Set();
+  w.document.querySelectorAll('.panel-body').forEach((body) => {
+    const list = body.classList, toggle = list.toggle.bind(list);
+    list.toggle = (name, on) => { if (name === 'scrolls') clipped.add(body.id); return toggle(name, on); };
+  });
+  const find = act(panel(w, 'rules-presets'), 'preset-find');
+  find.value = 'so';
+  find.dispatchEvent(new w.Event('input'));
+  assert.deepEqual([...clipped], ['panel-rules-presets-body']);
+});

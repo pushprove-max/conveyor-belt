@@ -207,8 +207,9 @@ def _may_name(word, path, under=False):
     with under a file under it: each shell expansion in it (EXPANDS: `$PWD`, `${x}`, a glob, a brace, `~`) can stand
     for any text, as the shell, not the word, gives the path. A word with a `}`, `)` or backquote outside them holds
     an expansion that EXPANDS did not read whole (a nested one: `${x:-${y:-a}}`), so it can stand for any text too.
-    So can a word with a bare `$` (no name after it): shlex reads `$'\\047a\\047'` and `$"a"` as `$` and the text, but
-    Bash decodes the escapes of one (`'a'`) and may translate the other."""
+    So can a word with a bare `$` (no name after it): the gate's reader (filing_plan._tokens(), through _commands())
+    gives `$"a"`, and a `$'...'` whose escapes it does not read, as `$` and the text, but Bash may translate the one
+    and decodes the escapes of the other."""
     w = word.rstrip("/") if under else word
     parts = plan.EXPANDS.split(w)
     if len(parts) > 1 and any(c in s for s in parts for c in "})`") or "$" in plan.EXPANDS.findall(w):

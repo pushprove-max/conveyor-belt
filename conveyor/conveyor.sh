@@ -36,7 +36,8 @@ HERE=.; [[ ${BASH_SOURCE[0]} != */* ]] || HERE=${BASH_SOURCE[0]%/*}; HERE=$(cd "
 # tools and Homebrew's copies first on PATH (lib/portable.sh, plan section 4). The service and the Board are started
 # with this PATH and this bash.
 . "$HERE/lib/portable.sh" && p_path && p_bash 5.1 "$HERE/conveyor.sh" "$@" && p_tools || exit 1
-exec {LOGFD}>&2 # the engine's own stderr: gh_write's privacy warnings, whatever a caller does with its stderr
+# shellcheck disable=SC2034 # the engine's own stderr, whatever a caller does with its stderr: read by lib/issueform.sh and lib/privmode.sh for their lines
+exec {LOGFD}>&2
 # Every git the engine and its card sessions run reads core.fsmonitor=false, whatever the checkout's config says
 # (lib/nofsmonitor.sh); a GIT_CONFIG_COUNT that is not a number is refused, as git would refuse every call.
 . "$HERE/lib/nofsmonitor.sh" || exit 1
@@ -110,7 +111,7 @@ cmd run run.sh 'run [--only <issue>[,<issue>...]] [max-cards]'
 cmd serve serve.sh 'serve'
 cmd land-branch land-branch.sh 'land-branch <branch> [--lint-policy yes]'
 cmd retry retry.sh 'retry <issue | card id> [--fresh] [--no-decision] | retry <issue> --usd <dollars>'
-cmd shut shut.sh 'shut <issue [--closed] | card id [--done]>'
+cmd shut shut.sh 'shut <issue [--closed] | card id [--done | --moved]>'
 cmd unblock unblock.sh 'unblock <issue> --hold'
 cmd parts parts.sh 'parts <parent> <issue>... | parts <parent> --new <title> <body> <title> <body>...'
 cmd planissues parts.sh 'planissues <plan-file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...'
@@ -153,10 +154,10 @@ cmd lane lane.sh 'lane research create | lane fast create | review | land | rese
 cmd flaky flaky.sh 'flaky add <case> <source> <note> | flaky off <case> <source> <note>'
 cmd full-test full-test.sh 'full-test [--no-cache] [push] | anyway <run id> [--by <who>] | stop'
 cmd push-now full-test.sh 'push-now'
-cmd pr pr.sh 'pr merge [<pull request number>]'
+cmd pr pr.sh 'pr merge [<pull request number> [--time <time zone>]]'
 cmd release-prep release-prep.sh 'release-prep <version> [--parallel | --serial]'
 cmd release release-prep.sh 'release <version> [--anyway] [--allow-commit <sha>]... [--by <who>]'
-cmd release-run release-prep.sh 'release-run [prep] <version> [--parallel | --serial] [--machine local] | release-run anyway <version> --by <who> | release-run skip <version> --by <who> [--allow-commit <sha>]... | release-run stop [<version> | <since>] | release-run atonce [--machine local]'
+cmd release-run release-prep.sh 'release-run [prep] <version> [--parallel | --serial] [--machine local] | release-run anyway <version> --by <who> | release-run skip <version> --by <who> [--allow-commit <sha>]... | release-run stop [<version> | <since>] | release-run atonce [--machine local] | release-run fixcards <version>'
 cmd release-scan release-scan.sh 'release-scan dismiss <pattern id> <file> <line> --why <reason> [--sha <commit>] [--base <tag>] | release-scan keep <pattern id> <file> <line> [--sha <commit>] [--base <tag>] | release-scan file <pattern id>:<file>:<line>...'
 cmd suite-machine suite-machine.sh 'suite-machine check [--json]'
 cmd testaction testaction.sh 'testaction <judge | explain [--time <zone> <12-hour | 24-hour>] | run> <test file> | testaction suite-plan [--target <min>] | testaction suite-plan stop <id> | testaction pattern-scan [--since <sha|tag|Nd|all>] [--area <path>] [--diff <spec>] [--diffs <none|hotspots|all>] [--model <cli>:<model>:<effort>] | testaction pattern-scan stop <id> | testaction stop <id>'

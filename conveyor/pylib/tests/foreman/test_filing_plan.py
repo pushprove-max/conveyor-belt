@@ -2,9 +2,17 @@
 """pylib/foreman/filing_plan.py's yes: which row of the Foreman's rulings is the owner's yes to drop the plan file name.
 The plan-drop command's own runs are in conveyor/foreman/filing-hook.test.sh (t_plandrop). Run by conveyor/unit/unit.sh
 when pylib/foreman/filing_plan.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
+# unit: conveyor/pylib/foreman/common_filing.py
+import io
+import json
+import os
+import shutil
+import tempfile
 import unittest
+from contextlib import redirect_stderr
+from unittest import mock
 
-from pylib.foreman import filing_plan
+from pylib.foreman import common_filing, filing_plan
 
 AFTER = 0  # the plan was opened before every row below
 
@@ -67,24 +75,23 @@ class Yes(unittest.TestCase):
         for row in (ask("Drop ``plan.md``?"), typed("Please drop “plan.md”."), typed("drop ‘plan.md’"),
                     typed("Let’s drop plan.md")):
             self.assertTrue(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
-"""pylib/foreman/filing_plan.py mockup_left and its caller common_filing.ask (issue 2771): the Foreman's
-`ask <project> planissues` is refused with no `--mockup <file>` while the session's transcript shows it opened an HTML
-file over 100 KiB, and its bodies are counted after the two words of `--mockup <file>`. The session is given by a
-stand-in for filing_plan._session (the transcript's path), so no Claude Code process or folder of the host is read; the
-hook's own transcript runs are in conveyor/foreman/filing-hook.test.sh. Each case runs in a folder of its own. Run by
-conveyor/unit/unit.sh when pylib/foreman/filing_plan.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
-# unit: conveyor/pylib/foreman/common_filing.py
-import io
-import json
-import os
-import shutil
-import tempfile
-import unittest
-from contextlib import redirect_stderr
-from unittest import mock
 
-from pylib.foreman import common_filing
+    def test_a_plural_possessive_or_a_backslash_beside_no_quote_is_still_a_yes(self):
+        # Bugs caught (self-heals list): the apostrophe of a plural possessive (reviewers') was read as an unpaired
+        # quote, and any backslash (\d+) as one that may escape a quote, so plan-drop refused a plain yes.
+        for row in (typed("Please drop plan.md. It was the reviewers' draft."), ask("Drop plan.md, the leads’ draft?"),
+                    typed("Please drop plan.md. Keep the \\d+ example."), ask("Drop plan.md (see C:\\notes)?")):
+            self.assertTrue(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
+        # A backslash before a quote mark, and an s' that closes a quote round a longer name, still refuse.
+        for row in (typed("Please drop plan.md, not \\'x"), typed("drop 'old plan.md drafts'")):
+            self.assertFalse(filing_plan.yes(row, "s1", "plan.md", AFTER), row)
 
+
+# pylib/foreman/filing_plan.py mockup_left and its caller common_filing.ask (issue 2771): the Foreman's
+# `ask <project> planissues` is refused with no `--mockup <file>` while the session's transcript shows it opened an HTML
+# file over 100 KiB, and its bodies are counted after the two words of `--mockup <file>`. The session is given by a
+# stand-in for filing_plan._session (the transcript's path), so no Claude Code process or folder of the host is read; the
+# hook's own transcript runs are in conveyor/foreman/filing-hook.test.sh. Each case runs in a folder of its own.
 BODY = "Benefit: the plan lands.\n## Cause\nThe item.\n## Done when\n- It lands."
 
 
@@ -124,6 +131,12 @@ class MockupLeft(unittest.TestCase):
         self.assertIn("--mockup <file>", why, "planissues with no --mockup after a 100 KiB + 1 HTML file was opened")
         self.assertIn(os.path.realpath(self.big), why)
         self.assertNotIn("edge.html", why, "an HTML file of 100 KiB exactly is no mockup by the size rule")
+
+    def test_line_continuation_inside_double_quotes_opens_the_file(self):
+        # Bug this would catch: Bash takes a backslash and line break out inside double quotes too, so
+        # `cat "big.\<newline>html"` reads big.html; read as the text `big.\<newline>html`, it opened no mockup.
+        self.transcript(("Bash", {"command": 'cat "big.\\\nhtml"'}))
+        self.assertIn(os.path.realpath(self.big), self.left(("planissues", "plan.md", "One", BODY)))
 
     def test_option_or_small_file_passes(self):
         # Bug caught: the refusal also hit a run that gives the mockup, or a session that opened only a small HTML file.
@@ -237,6 +250,8 @@ class MockupLeft(unittest.TestCase):
         # Bug caught: an exit 2 whose error lines named no HTML path was read as a bad pattern that opened no file, so
         # `grep -n 'Done when' big.html missing.txt` (grep read big.html, then failed on missing.txt) let a plan that
         # omits the mockup file without --mockup. Same for an error on a file rg found under a folder it searched.
+        with open(self.big, "a") as fh:  # the mockup quotes a grep error, which the `grep -F 'grep:'` cases print
+            fh.write("\ngrep: Unmatched [\n")
         for cmd, out in (("grep -n 'Done when' big.html missing.txt",
                           "Exit code 2\ngrep: missing.txt: No such file or directory"),
                          ("rg -n 'Done when' big.html dir/",
@@ -259,26 +274,28 @@ class MockupLeft(unittest.TestCase):
                          # call's last command (the exit 2 is rg's), and one whose own errors are hidden (-s, 2>).
                          ("grep -F 'grep:' big.html; rg -n 'Done when' missing.txt",
                           "Exit code 2\ngrep: Unmatched [\nrg: missing.txt: No such file or directory (os error 2)"),
-                         ("grep -s -F 'grep:' big.html missing.txt", "Exit code 2\ngrep: Unmatched ["),
-                         ("grep -F 'grep:' big.html missing.txt 2>/dev/null", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -s -h -F 'grep:' big.html missing.txt", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -h -F 'grep:' big.html missing.txt 2>/dev/null", "Exit code 2\ngrep: Unmatched ["),
                          # Bug this would catch: `<&` was not read as a redirection that hides errors, so with
                          # stderr closed by `2<&-` the printed mockup line made the search count as stopped.
                          ("grep -h -F 'grep:' big.html missing.txt 2<&-", "Exit code 2\ngrep: Unmatched ["),
-                         # Bugs caught by the next eight: with standard output no longer read as hiding errors, a
+                         # Bugs caught by the next seven: with standard output no longer read as hiding errors, a
                          # redirection that sends standard error away too must still hide them (`>f 2>&1`, `&>`, `>&f`,
-                         # `2>&-`, `2<&-`, a group's `2>`), and a digit word that is no fd number (`"2">`, `2 >`) is
-                         # no `2>&1` that shows them again.
-                         ("grep -F 'grep:' big.html missing.txt >/dev/null 2>&1", "Exit code 2\ngrep: Unmatched ["),
-                         ("grep -F 'grep:' big.html missing.txt &>/dev/null", "Exit code 2\ngrep: Unmatched ["),
-                         ("grep -F 'grep:' big.html missing.txt >&/dev/null", "Exit code 2\ngrep: Unmatched ["),
-                         ("grep -F 'grep:' big.html missing.txt 2>&-", "Exit code 2\ngrep: Unmatched ["),
-                         ("grep -F 'grep:' big.html missing.txt 2<&-", "Exit code 2\ngrep: Unmatched ["),
-                         ("{ grep -F 'grep:' big.html missing.txt; } 2>/dev/null", "Exit code 2\ngrep: Unmatched ["),
-                         ("grep -F 'grep:' big.html missing.txt 2>/dev/null \"2\">&1", "Exit code 2\ngrep: Unmatched ["),
-                         ("grep -F 'grep:' big.html missing.txt 2>/dev/null 2 >&1", "Exit code 2\ngrep: Unmatched ["),
+                         # `2>&-`, a group's `2>`; `2<&-` is above), and a digit word that is no fd number (`"2">`,
+                         # `2 >`) is no `2>&1` that shows them again. Where grep prints nothing, a printf prints the line.
+                         ("printf '%s\\n' 'grep: Unmatched ['; grep -F 'grep:' big.html missing.txt >/dev/null 2>&1",
+                          "Exit code 2\ngrep: Unmatched ["),
+                         ("printf '%s\\n' 'grep: Unmatched ['; grep -F 'grep:' big.html missing.txt &>/dev/null",
+                          "Exit code 2\ngrep: Unmatched ["),
+                         ("printf '%s\\n' 'grep: Unmatched ['; grep -F 'grep:' big.html missing.txt >&/dev/null",
+                          "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -h -F 'grep:' big.html missing.txt 2>&-", "Exit code 2\ngrep: Unmatched ["),
+                         ("{ grep -h -F 'grep:' big.html missing.txt; } 2>/dev/null", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -h -F 'grep:' big.html missing.txt 2>/dev/null \"2\">&1", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -h -F 'grep:' big.html missing.txt 2>/dev/null 2 >&1", "Exit code 2\ngrep: Unmatched ["),
                          # Bug this would catch: a backslash and line break, which Bash takes out, kept `2` apart from
                          # `>`, so `2\<newline>>/dev/null` read as a stdout redirect and showed the errors again.
-                         ("grep -F 'grep:' big.html missing.txt 2\\\n>/dev/null", "Exit code 2\ngrep: Unmatched ["),
+                         ("grep -h -F 'grep:' big.html missing.txt 2\\\n>/dev/null","Exit code 2\ngrep: Unmatched ["),
                          # Bug this would catch: a line break after a backslash inside an operator split `&\<newline>>`
                          # into `&` and `>`, so the `&>` that hides both of grep's streams went unread and the printed
                          # line counted as grep's error.
@@ -506,8 +523,9 @@ class MockupLeft(unittest.TestCase):
     def test_comment_and_quoted_here_document_open_no_file(self):
         # Bug caught: a comment and the body of a quoted here-document, which Bash never runs, were read as commands,
         # so `pwd # head < big.html` and a here-document holding the line `head < big.html` asked for --mockup.
-        # Bug caught by the last two: one here-document whose delimiter had no quote made every body of the command,
-        # and its own plain text, read as commands, though Bash runs only a command substitution in such a body.
+        # Bug caught by the two with an unquoted `<<B` (`cat <<'A' <<B` and `cat <<B`): one here-document whose
+        # delimiter had no quote made every body of the command, and its own plain text, read as commands, though Bash
+        # runs only a command substitution in such a body.
         for cmd in ("pwd # head < big.html", "pwd;# cat big.html", "cat > notes.txt <<'EOF'\nhead < big.html\nEOF",
                     "cat > n.txt <<-\"EOF\"\n\t(head < big.html)\n\tEOF\npwd", "cat <<'A' <<\\B # x\ncat big.html\nA\n< big.html\nB",
                     "cat <<'A' <<B\nhead < big.html\nA\nplain\nB", "cat <<B\nhead < big.html\nB",
@@ -534,11 +552,11 @@ class MockupLeft(unittest.TestCase):
             self.assertEqual(self.left(("planissues", "plan.md", "One", BODY)), "", cmd)
         # Bash runs a `$(...)` or backquoted command in the body of one whose delimiter has no quote, also next to a
         # quoted one, and the commands after a body, and reads a `#` inside a word as text: each still opens big.html.
-        # Bug caught by the last: an ANSI-C quoted delimiter (`$'EOF'`, read as `$EOF`) never found its end line, so
-        # the commands after its body were skipped; a delimiter whose text the reader cannot know now ends the skip.
         for cmd in ("cat <<EOF\n$(head < big.html)\nEOF", "cat > n.txt <<'EOF'\nx\nEOF\nhead < big.html",
                     "cat > n.txt <<'EOF'; head < big.html\nx\nEOF", "echo a#b; head < big.html",
                     "cat <<B\n`head < big.html`\nB", "cat <<'A' <<B\nx\nA\nit's $(head < big.html)\nB",
+                    # Bug caught: an ANSI-C quoted delimiter (`$'EOF'`) never found its end line, so the commands
+                    # after its body were skipped.
                     "cat <<$'EOF'\nx\nEOF\nhead < big.html",
                     # Bug caught (review F2): with a `$'EOF'` delimiter the body was read as words, so the apostrophe
                     # of `it's` opened a quote that hid the `head < big.html` Bash runs after the body.

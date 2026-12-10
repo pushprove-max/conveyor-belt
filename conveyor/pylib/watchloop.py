@@ -8,20 +8,32 @@ next snapshot, so a card that ends or starts while the next build runs shows at 
 import json
 import os
 
+# UNREAD: no read of loop.json was given: loop_now reads it.
+UNREAD = object()
 
-def loop_now(state, runs):
-    """loopNow for the state folder <state> and whether the loop runs (<runs>); None when either cannot be read."""
+
+def read_loop(state):
+    """loop.json of the state folder <state>, parsed: {} when there is none, None when it cannot be read."""
+    try:
+        with open(os.path.join(state, 'loop.json')) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        return None
+
+
+def loop_now(state, runs, said=UNREAD):
+    """loopNow for the state folder <state> and whether the loop runs (<runs>); None when either cannot be read.
+    said: loop.json as the caller just read it (read_loop), so one look reads it once; UNREAD reads it here."""
     if runs is None:
         return None
-    said = {}
-    if runs:
-        try:
-            with open(os.path.join(state, 'loop.json')) as f:
-                said = json.load(f)
-        except FileNotFoundError:
-            said = {}
-        except (OSError, ValueError):
-            return None
+    if not runs:
+        said = {}
+    elif said is UNREAD:
+        said = read_loop(state)
+    if said is None:
+        return None
     said = said if isinstance(said, dict) else {}
 
     def count(k):
@@ -43,9 +55,10 @@ class LoopLines:
         self.sent = loop_now(self.state, runs)
         return {} if self.sent is None else {'loopNow': self.sent}
 
-    def changed(self, runs):
-        """loopNow when it changed since the last loop or lag line, else None (also when it cannot be read)."""
-        now = loop_now(self.state, runs)
+    def changed(self, runs, said=UNREAD):
+        """loopNow when it changed since the last loop or lag line, else None (also when it cannot be read); said as
+        loop_now takes it."""
+        now = loop_now(self.state, runs, said)
         if now is None or now == self.sent:
             return None
         self.sent = now

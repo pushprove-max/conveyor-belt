@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's per-card figures (metrics.cardruns()), made again only for the issues whose cards changed, from a
-summary kept beside the card records (<state>.cardruns), as pylib/cardruns.py keeps it for the shell's build: each
-build measured every card of the history again, and grew with the card count.
+summary kept beside the card records (<state>.cardruns), which this module alone reads and writes: each build
+measured every card of the history again, and grew with the card count.
 
 What metrics.runs() makes of a card reads only the cards of its issue, and of the rest only: the samples (slot(): each
 card's count of samples, and of full samples, and the wait causes they name for its issue, from its issue's creation

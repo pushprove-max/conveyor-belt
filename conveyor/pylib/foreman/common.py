@@ -21,13 +21,13 @@ import threading
 import time
 
 from .. import fences
+from ..cardruns import isnum
 from ..snapshot.acts import values
 from ..snapshot.jqv import (
     JqError,
     fromdate_or,
     g,
     gsub,
-    jin,
     loads,
     opt,
     tostring,
@@ -244,9 +244,10 @@ def _real(p):
     return os.path.realpath(p) if p and os.path.isdir(p) and os.access(p, os.X_OK) else p
 
 
-def mine(quiet=False):
-    """The records this checkout's Foreman watches, [(repo, main)], as lib.sh mine says; None, with the reason on
-    stderr, when the records or foreman.groups are not understood."""
+def mine(quiet=False, own_only=False):
+    """The records this checkout's Foreman watches, [(repo, main)], as lib.sh mine says; with own_only, this
+    checkout's own record alone, never its group (lib.sh mine own). None, with the reason on stderr, when the records
+    or foreman.groups are not understood."""
     recs = records(quiet)
     if recs is None:
         return None
@@ -272,6 +273,8 @@ def mine(quiet=False):
         or next((r for r in rs if n and r["repo"] == n), None)
     if own is None:
         return [(CONVEYOR_MAIN.split("/")[-1], CONVEYOR_MAIN)]
+    if own_only:
+        return [(own["repo"], own["main"])]
     g = next((g for g in gs if own["repo"] in g), [own["repo"]])
     return [(r["repo"], r["main"]) for x in g for r in rs if r["repo"] == x]
 
@@ -764,20 +767,41 @@ def _kept(s, r):
     rn = g(s, "recordsNow")
     rn = rn if isinstance(rn, dict) else None
     hb = g(s, "health", "blocked")
-    if g(s, "recordsNewer") is True and isinstance(hb, list) and rn is not None and isinstance(rn.get("blocked"), list):
-        c = [g(x, "card") for x in rn["blocked"] if isinstance(x, dict)]
-        hb = [x for x in hb if jin(g(x, "card"), c)]
-    if rn is not None and all(isinstance(rn.get(k), list) for k in ("blocked", "waiting")) \
-            and isinstance(g(s, "health"), dict):
+    if rn is not None and _fresh(s):
         hb = [x for x in rn["blocked"] if isinstance(x, dict) and isinstance(x.get("card"), str)]
     return {r: [_cardrow(x, _reason(x)) for x in (hb if isinstance(hb, list) else []) if isinstance(x, dict)]}
+
+
+def _fresh(s):
+    """Whether _kept reads the blocked cards of the kept value s from its recordsNow alone (it has both lists, and a
+    health object), read when the status printed it, not when the snapshot was built."""
+    rn = g(s, "recordsNow")
+    return isinstance(rn, dict) and all(isinstance(rn.get(k), list) for k in ("blocked", "waiting")) \
+        and isinstance(g(s, "health"), dict)
+
+
+def _read_at(s, saved):
+    """When the host read the blocked cards of the kept value s, as an epoch second: for a value _fresh reads, its
+    recordsReadAt (snapprint, commands/snapshot.sh, takes that time just before it reads recordsNow, so it is never
+    after the read), or for an older engine's print with none, its snapshotAt: the kept file's time, which snapprint
+    reads before recordsNow. Not snapshotAt + snapshotAge: snapprint takes snapshotAge after recordsNow is read, so
+    that print time can fall after a wake that came after the read. Else its health time, and the file's save time
+    (saved) only for a value with neither."""
+    if _fresh(s):
+        read, at = g(s, "recordsReadAt"), fromdate_or(g(s, "snapshotAt"))
+        if isnum(read) and read > 0:
+            return read
+        if at is not None:
+            return at
+    return fromdate_or(g(s, "health", "time"), saved)
 
 
 def keptblocked(live, repos, after=None):
     """The blocked cards of the watcher's kept snapshot ($FD/conveyor-snapshot-<repo>.json) of each record named that
     live (blocked_now's object) does not hold, in blocked_now's form; a record with no snapshot kept gives nothing, nor,
-    when after (an epoch second) is given, a value the host did not read after it: by its health time, which a slow
-    status can save long after, and by the file's time only for a value with no health time."""
+    when after (an epoch second) is given, a value the host did not read after it (_read_at): by the time its blocked
+    cards were read, which a slow status can save long after: a records read of the status's own (recordsNow) is dated
+    by its recordsReadAt, not by the older health time of the build."""
     out = {}
     for r in repos:
         if not r or r in live:
@@ -789,7 +813,7 @@ def keptblocked(live, repos, after=None):
             continue
         for v in vs:
             try:
-                if after is not None and not (fromdate_or(g(v, "health", "time"), saved) > after):
+                if after is not None and not (_read_at(v, saved) > after):
                     continue
                 out.update(_kept(v, r))
             except JqError:

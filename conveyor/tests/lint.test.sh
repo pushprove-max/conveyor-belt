@@ -191,7 +191,7 @@ t_lintgatefound() {
     lintgate c7 7 "$FXWT" "{}" prompt br; echo "rc=$?"'
   [ "$(cat "$T/$CASE/hookrc" 2>&1)" = hook=2 ] && grep -qxF '  a.c:2:1: C901 too big' "$T/$CASE/hook" \
     || fail "in the gate's fix session, the Stop hook on input {stop_hook_active: false} let the session end with the gate's complexity finding a.c:2: $(cat "$T/$CASE/hookrc" "$T/$CASE/hook" 2>&1)"
-  [ "$(cat "$T/$CASE/found")" = '{"n":1,"file":"a.c","code":"C901","text":"C901 too big"}' ] \
+  [ "$(cat "$T/$CASE/found")" = '{"n":1,"file":"a.c","code":"C901","text":"C901 too big","at":null}' ] \
     || fail "the gate did not write its one finding to lint.found: $(cat "$T/$CASE/found" 2>&1)"
   grep -qx 'rc=2' "$T/$CASE/run.out" && [ ! -e "$W.briefs/lint.found" ] \
     || fail "the gate's pass after the fix did not send the fixed change to the review (2), or left lint.found: $(cat "$T/$CASE/run.out")"
@@ -206,7 +206,7 @@ t_lintfound() {
   lintcmds '[{"files": ["*.c"], "complexity": ["C901"], "run": "$L {files}"}]'
   lintwt a.c one
   printf '@size\n@size\n' >> "$W/a.c"; f=$W.briefs/lint.found; mkdir -p "${f%/*}"
-  printf '%s\n' '{"n":1,"file":"a.c","code":"C901","text":"C901 size 9"}' '{"n":1,"file":"gone.c","code":"E1","text":"E1 a bad word"}' > "$f"
+  printf '%s\n' '{"n":1,"file":"a.c","code":"C901","text":"C901 size 9","at":null}' '{"n":1,"file":"gone.c","code":"E1","text":"E1 a bad word","at":null}' > "$f"
   out=$(cd "$W" && CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" lint 2>&1); RC=$?
   [ "$RC" = 1 ] && [ "$(sed -n '/reported them on this change/,/^[^ ]/p' <<<"$out" | grep -c '^  ')" = 1 ] \
     && grep -qxF '  a.c:2: C901 size 3' <<<"$out" && [ "$(sed -n '/gate decides these/,$p' <<<"$out" | grep -x '  a\.c:3: C901 size 3')" ] \
@@ -214,7 +214,7 @@ t_lintfound() {
   : > "$f"
   out=$(cd "$W" && CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" lint 2>&1); RC=$?
   [ "$RC" = 0 ] || fail "an empty lint.found failed the lint (exit $RC): $out"
-  printf '%s\n' '{"n":1,"file":"a.c","code":"C901","text":"C901 size 3"}' '{"n":1,"file":"a.c","code":"C901"}' > "$f"
+  printf '%s\n' '{"n":1,"file":"a.c","code":"C901","text":"C901 size 3","at":null}' '{"n":1,"file":"a.c","code":"C901"}' > "$f"
   out=$(cd "$W" && CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" lint 2>&1); RC=$?
   [ "$RC" = 2 ] && grep -qF "lint.found line 2 is not a finding the lint gate wrote: {\"n\":1" <<<"$out" \
     || fail "a lint.found line with no text was taken, or its line not named (exit $RC): $out"
@@ -558,7 +558,8 @@ t_linttestpipe() {
 # Bug: with no file named, the pipe check skipped hooks/*.test.sh and a helper under a tests folder: name both.
 t_linttestpipedefault() {
   local p='|' r="$T/$CASE/r" out
-  mkdir -p "$r/.conveyor" "$r/hooks" "$r/a/tests" && cp "$SRC/../.conveyor/test-lint.sh" "$r/.conveyor/" && git -C "$r" init -q
+  mkdir -p "$r/.conveyor" "$r/hooks" "$r/a/tests" "$r/conveyor/lib" && cp "$SRC/../.conveyor/test-lint.sh" "$r/.conveyor/" \
+    && cp "$SRC/lib/shscan.awk" "$r/conveyor/lib/" && git -C "$r" init -q # the lint loads shscan.awk from the checkout
   printf '%s\n' "x $p grep -q y" | tee "$r/hooks/h.test.sh" > "$r/a/tests/b-helper.sh"
   out=$(bash "$r/.conveyor/test-lint.sh")
   [ "$(grep -o '^[a-z/.-]*:1:' <<<"$out" | sort | paste -sd' ')" = 'a/tests/b-helper.sh:1: hooks/h.test.sh:1:' ] \

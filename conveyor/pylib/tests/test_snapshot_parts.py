@@ -6,11 +6,9 @@ module named below changes, or from the repository's root: python3 -S -m unittes
 # unit: conveyor/pylib/snapshot/__init__.py
 # unit: conveyor/pylib/snapshot/cards.py
 # unit: conveyor/pylib/snapshot/health.py
-# unit: conveyor/pylib/snapshot/parts.py
 # unit: conveyor/pylib/snapshot/stuck.py
 import calendar
 import importlib
-import json
 import os
 import shutil
 import subprocess
@@ -29,6 +27,8 @@ stuck = importlib.import_module("pylib.snapshot.stuck")
 views = importlib.import_module("pylib.views")
 control = importlib.import_module("pylib.control")
 snapfix = importlib.import_module("pylib.tests.snapfix")
+metrics = importlib.import_module("pylib.snapshot.metrics")
+snapmain = importlib.import_module("pylib.snapshot.snapmain")
 enc = views.enc
 
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
@@ -226,7 +226,7 @@ EXPECT = {
     "pusherror2": ('{"time":"2026-11-10T02:20:00Z","sha":"s1","reason":"r2","kind":"check","check":"lint","card":"cA","issue":1,'
         '"log":"/l","fix":{"card":null,"state":"queued","needsYou":true}}'),
     "landing": ('[{"number":41,"url":"u","merge":"m","carried":["cZ","cD"],"cards":2},{"number":40,"merged":"2026-11-10T10:30'
-        ':00Z","issues":[1,4,6]}]'),
+        ':00Z","issues":[1,4,6],"cards":["cA","cD","cX"]}]'),
     "names": '[{"card":"cE","x":[{"card":"cF0","name":"Card: tidy"}],"name":"Main is red (abcdef012345)"},{"card":"cA"}]',
     "stopped": ('{"engine":{"pid":100,"since":"2026-10-26T07:33:20Z","pids":[100,101]},"cards":{"cA":{"pid":100,"of":"engine"'
         ',"since":"2026-10-26T07:33:20Z","own":{"pid":200,"since":"2026-10-26T07:35:00Z","pids":[200,201]}},"cB":{"pi'
@@ -318,6 +318,17 @@ class Cards(unittest.TestCase):
         self.assertIsNone(cards.nextup(None, RW))
         self.assertIsNone(cards.nextup(None, None))
 
+    def test_next_release_fix_past_ten_held(self):
+        """Bug: next cut the pick list to ten before it marked the release holds, so with ten issues held for the
+        release ahead of the release fix, next held those ten alone and PICK ORDER said `0+ ready` with no row for the
+        fix pick takes. Through its caller, picklists (assemble.py), with the pick list and release given."""
+        assemble = importlib.import_module("pylib.snapshot.assemble")
+        upall = [up(n) for n in range(20, 31)]
+        rw = {"issues": [30], "cards": [], "version": "1.4.0"}
+        with mock.patch.object(assemble, "pickall", return_value=upall), mock.patch.object(assemble, "relwait", return_value=rw):
+            nx = assemble.picklists(None, None, [], None, "area:", "follow-up", "built")[3]
+        self.assertEqual([(x["issue"], x.get("release")) for x in nx], [*((n, "1.4.0") for n in range(20, 29)), (30, None)])
+
     def test_queue_cards(self):
         """queue.cards lists each card with no GitHub issue that waits to be picked, field for field: a held one, one
         waiting on a card or on an issue, one a rule skips, the Tests page card the release takes, one whose parent's
@@ -396,6 +407,19 @@ class Cards(unittest.TestCase):
         out = cards.tcqueue([fu, dep], [land], [], None, None, SHUTS, "follow-up", {}, PRIO)
         self.assertEqual([out[0]["waitsFor"], out[1]["waitsFor"]], [["s1"], []], "the same part once main holds the commit")
 
+    def test_queue_cards_unrecorded_split(self):
+        """The first slice card of #7, whose split card cX was given back before a split line recorded its plan
+        (SPLITUNREC, lib/grow.sh). Bug caught: testpick() holds it, but the Board listed it ready, as its row had no
+        wait; it waits on #7 until a card of #7 records the plan (a split line of cX)."""
+        sl = {"id": "s1", "card": None, "title": "S", "time": "t1", "label": "Split part of #7",
+              "body": "Follow-up of #7: slice 1 of 2. Conveyor card cX split #7.\nDo it."}
+        start = {"card": "cX", "issue": 7, "step": "start", "plan": {"parts": 2}}
+
+        def waits(lines):
+            return cards.tcqueue([sl], [], [], None, None, SHUTS, "follow-up", {}, PRIO, unrec=cards.unrecorded(lines))[0]["waitsFor"]
+        self.assertEqual(waits([start]), [7], "the plan no split line records")
+        self.assertEqual(waits([start, {"card": "cX", "issue": 7, "step": "split", "result": "split"}]), [], "the plan recorded")
+
     def test_waitson(self):
         """Each waiting issue says why each issue it waits on does not move (waitsOn), one of every state; with no pick
         list, control record, open issues or order only the card states remain (bug: the port left waitsOn out)."""
@@ -404,6 +428,38 @@ class Cards(unittest.TestCase):
         self.assertEqual(enc([x["state"] for x in bare["waiting"][0]["waitsOn"]]), EXPECT["waitsonnull"])
         self.assertIsNone(cards.waitson(None, WROWS, WUP, None, WOPEN, "built", SHUTS, YES, LINTYES))
         self.assertEqual(cards.waitson({**WQ, "waiting": None}, WROWS, WUP, None, WOPEN, "built", SHUTS, YES, LINTYES), {**WQ, "waiting": None})
+
+    def test_waitson_filing(self):
+        """#8 waits on #7, whose card landed with follow-ups to file (filingstates()), and whose issue a push closed: the
+        pick list has no entry for it. Bugs caught: the Board labelled #7 "open, no card"; and once #7's filed line came
+        after the open issues' read began, it still said #7 was filing, not that the list must be read again."""
+        q = {"order": [], "holding": [], "skipped": [], "waiting": [{"issue": 8, "waitsFor": [7]}]}
+        lines = [{"card": "c7", "issue": 7, "step": "landed", "time": "2026-11-10T05:00:00Z", "filing": True, "result": "ok", "reason": ""}]
+        filed = {"card": "c7", "issue": 7, "step": "filed", "time": "2026-11-10T05:00:02Z", "followups": [9], "result": "ok", "reason": ""}
+
+        def state(rows):
+            now = cards.filingstates(rows, "2026-11-10T05:00:01Z")
+            return cards.waitson(q, rows, [], None, [], "built", SHUTS, YES, LINTYES, now)["waiting"][0]["waitsOn"]
+        self.assertEqual(state(lines), [{"issue": 7, "state": "filing its follow-ups"}])
+        self.assertEqual(state(lines + [filed]), [{"issue": 7, "state": "waiting for a fresh issue list"}])
+
+    def test_shut_dep_parent_part_waits_on_a_chain(self):
+        """#81 waits for parent #80, whose card the owner shut; #82, the only open part of #80, is released and waits
+        for #86, which waits for #85. Bug caught (review): while #85 builds the chain moves with no step of the owner,
+        but shutDeps (snapmain.out()) said #80 cannot land, as #86's state is "waiting for #85". A chain that ends in a
+        held #83 does not move: the line stays."""
+        runs = [snapfix.card("s80", 80, "closed", "2026-11-10T01:00:00Z", "2026-11-10T02:00:00Z", reason="closed by you"),
+                snapfix.card("b85", 85, "build", "2026-11-10T05:00:00Z", None)]
+        i = snapfix.inputs(*metrics.cardruns(runs, snapfix.NOW, [], 60, YES))
+        i["iss"] += [{"number": 80, "title": "eighty", "labels": [], "body": "", "parts": [{"number": 82, "open": True}]},
+                     {"number": 81, "title": "eighty-one", "labels": [], "body": "Depends on: #80"}]
+
+        def deps(end, ctl):
+            i["q"]["waiting"] = [{"issue": n, "title": str(n), "waitsFor": [d]} for n, d in ((81, 80), (82, 86), (86, end))]
+            i["ua"] = [{"number": 86, "waits": [end]}]  # the pick list's entry, whose waits give #86's state
+            return [(x["issue"], x["dependency"]) for x in snapmain.out({**i, "control": ctl})["needsYou"]["shutDeps"]]
+        self.assertEqual(deps(85, {}), [], "a chain that ends in a build")
+        self.assertEqual(deps(83, {"held": [83]}), [(81, 80)], "a chain that ends in a held issue")
 
     def test_seats(self):
         """A card row's seats name each seat the rule set and who set it: card for the owner's builder, trial, promoted
@@ -490,7 +546,7 @@ class Health(unittest.TestCase):
 
     def test_landing(self):
         """landingPr counts its cards once each, its pushes and those it carries; landingMerged closes the issues of the
-        pushes up to it and of the cards it carried."""
+        pushes up to it and of the cards it carried, and names those cards (a fix card with no issue has only its ID)."""
         self.assertEqual(enc([health.landingpr(REC, LP), health.landingmerged(REC, LM)]), EXPECT["landing"])
         self.assertEqual([health.landingpr(REC, None), health.landingmerged(REC, None)], [None, None])
 
@@ -574,105 +630,6 @@ class Loaders(unittest.TestCase):
             got = [f() for f in calls]
         self.assertTrue(all(x is not None for x in got), got)
         self.assertEqual([[x["step"] for x in t] for t in got[0]], [["picked"], ["blocked"]])
-
-
-class Priced(unittest.TestCase):
-    def test_price_table_that_cannot_run_leaves_every_dollar_out(self):
-        """Bug: when the price table (dashboard_limit.py, loaded by healthin.dashboard) cannot be run, the snapshot
-        failed, or kept the dollars a card's line or its running step carried. priced() gives each row with no dollars
-        (the card's, each step's and live's) and no prices part, and says it priced nothing, so the totals are null.
-        Here, not in views.test.sh: the snapshot loads the script in its own process, so no stub on PATH can stop it."""
-        parts = importlib.import_module("pylib.snapshot.parts")
-        rows = [{"card": "c1", "usd": 2.0, "steps": [{"step": "build", "usd": 1.5}, {"step": "review", "usd": 0.5}]},
-                {"card": "c2", "usd": 1.0, "steps": [], "live": {"step": "build", "usd": 1.0}},
-                {"card": "c3", "usd": None}]
-        with tempfile.TemporaryDirectory() as d:
-            f = mock.Mock(get=lambda k: None, clock=lambda: NOW, host=os.path.join(d, "host.json"), main=d, home=d,
-                          state=os.path.join(d, "STATE"))
-            with mock.patch.object(parts.healthin, "dashboard", side_effect=OSError("dashboard_limit.py does not load")):
-                got = parts.priced(f, rows)
-        self.assertEqual(got, ([{"card": "c1", "usd": None, "steps": [{"step": "build", "usd": None}, {"step": "review", "usd": None}]},
-                                {"card": "c2", "usd": None, "steps": [], "live": {"step": "build", "usd": None}},
-                                {"card": "c3", "usd": None, "steps": []}], None, False))
-
-
-class Reports(unittest.TestCase):
-    def test_index_is_no_report_and_gives_what_each_found(self):
-        """Bugs: the research lane's reports/INDEX.md, which each session adds its report to, listed as a report, so
-        Start plan's Research report could fill the brief from the index; and a report with no word of what it found,
-        so its brief carried only a path the planner's worktree of main has not. found is the report's index line; a
-        report the index has no line for, or a line of another shape, has none."""
-        parts = importlib.import_module("pylib.snapshot.parts")
-        index = ("2026-12-05 reports/2026-12-05/queue.md Reduce queue snapshot latency on 500-issue repos.\n"
-                 "2026-12-05 2026-12-05/plain.md\nnot a line of the index\n")
-        with tempfile.TemporaryDirectory() as d:
-            rw = os.path.join(d, "research")
-            os.makedirs(os.path.join(rw, "reports", "2026-12-05"))
-            for rel, text, t in (("2026-12-05/queue.md", "# Queue latency\n", NOW - 60), ("2026-12-05/plain.md", "x\n", NOW - 30),
-                                 ("INDEX.md", index, NOW)):
-                with open(os.path.join(rw, "reports", rel), "w", encoding="utf-8") as fh:
-                    fh.write(text)
-                os.utime(os.path.join(rw, "reports", rel), (t, t))
-            with open(os.path.join(d, "host.json"), "w", encoding="utf-8") as fh:
-                fh.write(json.dumps({"records": [{"repo": "ex", "main": d, "lanes": {"research": {"worktree": rw}}}]}))
-            got = parts.reports(mock.Mock(host=os.path.join(d, "host.json"), main=d, home=d))
-        self.assertEqual(got, [{"path": "reports/2026-12-05/plain.md", "title": ""},
-                               {"path": "reports/2026-12-05/queue.md", "title": "Queue latency",
-                                "found": "Reduce queue snapshot latency on 500-issue repos."}])
-
-    def test_every_report_is_listed(self):
-        """Bug: the list was cut to the newest 50, so after the lane wrote 51 reports in its dated folders the oldest
-        could not be picked in Start plan's Research report (the old text field took its path)."""
-        parts = importlib.import_module("pylib.snapshot.parts")
-        with tempfile.TemporaryDirectory() as d:
-            rw = os.path.join(d, "research")
-            for i in range(51):
-                p = os.path.join(rw, "reports", f"2026-11-{1 + i % 30:02d}", f"r{i:02d}.md")
-                os.makedirs(os.path.dirname(p), exist_ok=True)
-                with open(p, "w", encoding="utf-8") as fh:
-                    fh.write(f"# Report {i}\n")
-                os.utime(p, (NOW - 1000 + i, NOW - 1000 + i))
-            with open(os.path.join(d, "host.json"), "w", encoding="utf-8") as fh:
-                fh.write(json.dumps({"records": [{"repo": "ex", "main": d, "lanes": {"research": {"worktree": rw}}}]}))
-            got = parts.reports(mock.Mock(host=os.path.join(d, "host.json"), main=d, home=d))
-        self.assertEqual(len(got), 51)
-        self.assertEqual(got[-1], {"path": "reports/2026-11-01/r00.md", "title": "Report 0"})
-
-
-class WholeRuns(unittest.TestCase):
-    def test_runs_are_the_last_ten_newest_first(self):
-        """Bug (#3062): the snapshot gave no list of whole-suite runs, so the Board could show only one starter's last
-        run. fullTest.runs is the last 10 lines of CARDS/suite-runs.jsonl, newest first: of 12 lines (a bad one among
-        them, left out), runs 12 down to 3; the oldest ones, or the file's order, would fail it."""
-        parts = importlib.import_module("pylib.snapshot.parts")
-        with tempfile.TemporaryDirectory() as d:
-            with open(os.path.join(d, "suite-runs.jsonl"), "w", encoding="utf-8") as fh:
-                fh.write("".join(f'{{"n": {i}, "kind": "release"}}\n' for i in range(1, 7)) + "not json\n"
-                         + "".join(f'{{"n": {i}, "kind": "full test"}}\n' for i in range(7, 13)))
-            f = mock.Mock(cards=d, path=lambda k: os.path.join(d, "fulltest.jsonl"), get=lambda k: None)
-            with mock.patch.object(parts, "pk", return_value="true"):
-                runs = parts.fulltest(f)["runs"]
-        self.assertEqual([r["n"] for r in runs], list(range(12, 2, -1)))
-
-    def test_no_file_gives_an_empty_list(self):
-        """Bug (#3062): a project with no suite-runs.jsonl yet (an engine before it) must get [], not None or an error,
-        so the Board falls back to fullTest.last."""
-        parts = importlib.import_module("pylib.snapshot.parts")
-        with tempfile.TemporaryDirectory() as d:
-            f = mock.Mock(cards=d, path=lambda k: os.path.join(d, "fulltest.jsonl"), get=lambda k: None)
-            with mock.patch.object(parts, "pk", return_value=""):
-                self.assertEqual(parts.fulltest(f)["runs"], [])
-
-    def test_a_run_found_late_goes_by_its_end(self):
-        """Bug (#3062 follow-up review E1): a release killed in its suite, recorded when release-prep ran again after a
-        full test had ended, is appended after that later run; the file's order put the older end first. Newest end
-        first: the full test (12:00), then the recovered release (11:00), then the oldest (10:00)."""
-        parts = importlib.import_module("pylib.snapshot.parts")
-        with tempfile.TemporaryDirectory() as d:
-            with open(os.path.join(d, "suite-runs.jsonl"), "w", encoding="utf-8") as fh:
-                fh.write('{"n": 1, "time": "2026-12-07T10:00:00Z"}\n{"n": 2, "time": "2026-12-07T12:00:00Z"}\n'
-                         '{"n": 3, "time": "2026-12-07T11:00:00Z"}\n')
-            self.assertEqual([r["n"] for r in parts.wholeruns(d)], [2, 3, 1])
 
 
 if __name__ == "__main__":

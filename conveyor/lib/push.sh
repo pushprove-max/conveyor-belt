@@ -367,14 +367,15 @@ pushfill() { # <Land as>
   done
   echo "$k"
 }
-# Before a push (pushone()): the remote's default branch fetched (prfetch(); as last fetched when that fails: a pull
-# request merged on GitHub puts landings there with no fetch here), then pushfill(). Succeeds, with pushone()'s pwhy
-# set, when that branch holds the commit to push (<commit>, else main's) already: nothing is left to push. Fails with
-# 2, pwhy set and nothing pushed, when pushfill() fails: a push then would write the pushed lines of the cards a pull
-# request merged on GitHub naming the push's own pull request (pushcards() lists them), and later fills skip them.
+# Before a push (pushone()): the remote's default branch fetched (prfetch(): a pull request merged on GitHub puts
+# landings there with no fetch here), then pushfill(). Succeeds, with pushone()'s pwhy set, when that branch holds the
+# commit to push (<commit>, else main's) already: nothing is left to push. Fails with 2, pwhy set and nothing pushed,
+# when pushfill() fails, or with Land as pr when the fetch fails (with main, the push goes on with that branch as last
+# fetched: its pushed lines name no pull request): a push then would write the pushed lines of the cards a pull request
+# merged on GitHub naming the push's own pull request (pushcards() lists them), and later fills skip them.
 pushfirst() { # <Land as> [<commit>]
   local a e
-  prfetch > /dev/null 2>&1 || :
+  e=$(prfetch 2>&1) || [ "$1" != pr ] || { pwhy="$REMOTE/$BRANCH could not be fetched, so the cards a merged pull request holds are not known: $e"; echo "conveyor: $pwhy; nothing pushed" >&2; return 2; }
   e=$(pushfill "$1" 2>&1 > /dev/null) || { pwhy="the pushed lines of the cards $REMOTE/$BRANCH holds could not be written: ${e:-pushfill failed}"; echo "conveyor: $pwhy; nothing pushed" >&2; return 2; }
   a=$(git rev-parse -q --verify "${2:-refs/heads/$BRANCH}^{commit}" 2>/dev/null) && git merge-base --is-ancestor "$a" "refs/remotes/$REMOTE/$BRANCH" 2>/dev/null || return 1
   pwhy="$REMOTE/$BRANCH holds ${a:0:12} already"; echo "conveyor: $pwhy; nothing pushed" >&2
@@ -1016,11 +1017,12 @@ pushended() {
 # (agypurge(): the ids in <worktree>.agyids, cleaned best-effort).
 # Its Test step's mutation check's copy (<worktree>.mut, mutgate(), lib/mutate.sh) and the files beside it, which the
 # check removes as it ends: a card shut during the check (`conveyor.sh shut`) is killed before that. block() removes it
-# too where it keeps the worktree.
+# too where it keeps the worktree. And the reply a session gave before its mutation resume (<worktree>.mutreply, mutsession()),
+# which only a review fix round reads and removes (cardfix(), lib/card.sh): a build's or test fix's resume leaves it.
 # It also removes the temporary checkout of the Before screenshots (<worktree>.shotbase, beforeshots()) and its mark,
 # and the pictures of `conveyor.sh shots` with its run count and the files of a run that was killed (<worktree>.shots,
 # .shots.count, .shots.new, .shots.profile: commands/shots.sh).
-mutclear() { git worktree remove --force "$1.mut" 2>/dev/null; git -C "$MAIN" worktree remove --force --force "$1.shotbase" 2>/dev/null; rm -rf "$1.mut" "$1".mut.* "$1.shotbase" "$1.shotbase.by" "$1.shots" "$1".shots.*; git worktree prune 2>/dev/null; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
+mutclear() { tadrop "$1.mut"; git -C "$MAIN" worktree remove --force --force "$1.shotbase" 2>/dev/null; rm -rf "$1".mut.* "$1.mutreply" "$1.shotbase" "$1.shotbase.by" "$1.shots" "$1".shots.*; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
 # The temporary checkouts of the Before screenshots (beforeshots()) whose capture no longer runs, at the loop's start
 # and at each look (revive(), lib/run.sh): a block killed during the capture (the service stopped) leaves one, and no
 # step of its card, already blocked, takes it away. Each names its capture's process (pid, start) in <checkout>.by,
@@ -1039,7 +1041,7 @@ shotbasesweep() {
 # tidy() would remove (.covered, .stabilised, .rerun, .keptat, .assumed, .bugproved) stays beside the worktree, as the reason says.
 tidy() { # <worktree> [keep]
   [ -z "${kwp:-}" ] || warmoff "${1##*/}" # the card's keep-warm ping (kwp, lib/claudelast.sh) ends and its warm line is written before its <worktree>.warm goes below
-  local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; mutclear "$1"; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".warm "$1".warm.out "$1".carried "$1".base "$1".live "$1".live.tmp "$1".live.act "$1".live.act.tmp "$1".live.act.r "$1".live.judge "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".dwreply "$1".assumed.new "$1".unfixed "$1".out.tried "$1".out.resumed "$1".out.prompt "$1".out.codex "$1".out.cxbase "$1".out.clbase "$1".out.noout "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".batchzerocase "$1".first "$1".rerun.new "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".tfixbase "$1".tfixafter "$1".tfixcases "$1".tfixpart "$1".tfixseen "$1".fitseen "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".zerocase "$1".zerotests "$1".ownland "$1".mockup.html "$1".mockup.frames.txt "$1".gitconfig "$1".turnwait; [ "${2:-}" = keep ] || rm -f "$1".covered "$1".stabilised "$1".rerun "$1".keptat "$1".assumed "$1".bugproved; rm -rf "$1".rv "$1".ochome "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps "$1".excerpts; }
+  local a; a=$(cardacctdir "${1##*/}") && claudepurge "$1" "$a"; ocpurge "$1"; agypurge "$1"; git worktree remove --force "$1" 2>/dev/null; mutclear "$1"; rm -f "$1".events "$1".firsttry "$1".firsttry.new "$1".reviewed "$1".patch "$1".index "$1".msg "$1".review.new "$1".trust "$1".warm "$1".warm.out "$1".warm.live "$1".warm.again "$1".carried "$1".base "$1".live "$1".live.tmp "$1".live.act "$1".live.act.tmp "$1".live.act.r "$1".live.judge "$1".idle "$1".nocap "$1".waitlap "$1".capheld "$1".claim "$1".claim.new "$1".cpatch "$1".cpatch.new "$1".stack "$1".settings "$1".opencode.json "$1".mcp.json "$1".donewhen "$1".dwreply "$1".assumed.new "$1".unfixed "$1".out.tried "$1".out.resumed "$1".out.prompt "$1".out.codex "$1".out.cxbase "$1".out.clbase "$1".out.noout "$1".stalled "$1".claudelast "$1".claudelast.new "$1".ready "$1".ready.new "$1".ready.new.[0-9]* "$1".ready.lock "$1".batch "$1".batch.new "$1".bpatch "$1".lent "$1".batchtest "$1".batchfirst "$1".batchuncovered "$1".batchnoresult "$1".batchzerocase "$1".first "$1".rerun.new "$1".keptat.new "$1".linted "$1".whole "$1".fastfit "$1".passed "$1".bpass "$1".oldtimes "$1".timesrec "$1".pretest "$1".times "$1".reported "$1".report "$1".report.[0-9]* "$1".testlist "$1".testfiles "$1".limit "$1".uncovered "$1".tfixbase "$1".tfixafter "$1".tfixcases "$1".tfixpart "$1".tfixseen "$1".fitseen "$1".slow "$1".timed "$1".cpus "$1".clocks "$1".partial "$1".oldfiles "$1".before "$1".skiptests "$1".zerocase "$1".zerotests "$1".ownland "$1".mockup.html "$1".mockup.frames.txt "$1".gitconfig "$1".turnwait "$1".lintstop; [ "${2:-}" = keep ] || rm -f "$1".covered "$1".stabilised "$1".rerun "$1".keptat "$1".assumed "$1".bugproved; rm -rf "$1".rv "$1".ochome "$1".batchtestlog "$1".covfirst "$1".checks "$1".briefs "$1".deps "$1".excerpts; }
 # The project's own screenshots of a change that waits for the owner's yes, kept local for the Board: the images
 # (PNG, JPEG, GIF, WebP) in the worktree folder the pack's review.screenshots names, which the project's own run
 # writes (Conveyor takes none of these; beforeshots() takes the Before ones). Each is copied to <kept>/shots named by
@@ -1230,7 +1232,7 @@ trialflag() {
   while IFS= read -r f; do [ -z "$(onpipeline "$f" <<<"$pipe")" ] || files+=("$f"); done < <(git -C "$1" diff --cached --no-renames --name-only 2>/dev/null)
   PICK=$(jq -c 'if $ARGS.positional == [] then del(.pipeline) else .pipeline = $ARGS.positional end' --args "${files[@]}" <<<"$PICK") || :
 }
-clean() { tidy "$1"; leftkeep "$1"; rm -f "$1".out "$1".out.first "$1".out.first-* "$1".outerr.first "$1".outerr.first-* "$1".out.unpriced "$1".reply.kept "$1".reply.kept-* "$1".err "$1".review "$1".test "$1".withdrawn "$1".fucards "$1".fulow "$1".outside "$1".effects "$1".outfiled "$1".commitonly "$1".approvals "$1".spent "$1".trailers "$1".waits "$1".waits.cap "$1".waits.cap.* "$1".hiddenseen; rm -rf "$1".testlog "$1".rounds; }
+clean() { tidy "$1"; leftkeep "$1"; rm -f "$1".out "$1".out.first "$1".out.first-* "$1".outerr.first "$1".outerr.first-* "$1".out.unpriced "$1".reply.kept "$1".reply.kept-* "$1".err "$1".review "$1".test "$1".withdrawn "$1".fucards "$1".fulow "$1".outside "$1".effects "$1".outfiled "$1".commitonly "$1".approvals "$1".spent "$1".trailers "$1".waits "$1".waits.cap "$1".waits.cap.* "$1".hiddenseen "$1".refusals; rm -rf "$1".testlog "$1".rounds; }
 # The class of a failed build session (session()'s reason), for its blocked line (block()'s BLOCKCLASS) and the
 # metrics: api error (refused, or no output, at each try, apitries()), stall (stalled twice, session1()), timeout (the time limit's
 # exit 124, exitsaid()), else nothing: the metrics then read the class from the reason (blockclass, jq/metrics.jq:
@@ -1413,6 +1415,16 @@ keptsync() { stdb sync "$1/$2.patch" && stdb sync "$1/$2.base" && stdb sync "$1"
 # lands on the owner's yes lets its review gate take that pass (resumeplan(), lib/card.sh): a pass a session wrote
 # after the last lint run, or with Lint check off, is not kept.
 lintedown() { [ -n "${LINTEDAS:-}" ] && [ "$LINTEDAS" = "$1"$'\t'"$(cat "$1.linted" 2>/dev/null)" ]; } # <worktree>
+# What the failed session spent, for block()'s line: <worktree>.spent's object, null with no file. A file that holds no
+# single JSON object (a write cut short by a power cut) is a spend not known (unread), so its cost is unpriced and
+# `retry --usd` refuses a raise (usdcheck(), commands/retry.sh). Its step is the one the cut text starts with (each
+# writer puts step first), else build. Bug: it was dropped as null, and the raise counted that session as free.
+blockspent() { # <worktree>
+  [ -e "$1.spent" ] || { echo null; return; }
+  jq -ces 'if length == 1 and (.[0] | type) == "object" then .[0] else error end' "$1.spent" 2>/dev/null \
+    || jq -cn --arg f "${1##*/}.spent" --arg s "$(sed -nE '1s/^\{"step":"(build|fix|rebase|review)".*/\1/p' "$1.spent" 2>/dev/null)" \
+      '{step: (if $s == "" then "build" else $s end), unread: "what the session spent is not known: its \($f) held no JSON object (a write cut short?)"}'
+}
 block() { # <card> <issue> <worktree> <reason> [post the reason on the issue whatever the review holds]
   local k=$ST/kept/$1 f kept='' left='' stay='' hold='' patch='' pfiles='' pnote='' reason=${4%%$'\n'*} tail='' shown body d size=null sp named=null err ws=null bl hb
   # One block of a card at a time: `retry` or `shut` (endcard(), lib/run.sh) and the loop (turnended(), revive()) can
@@ -1498,7 +1510,7 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   done
   [ -z "$left" ] || { [ -n "$patch" ] || kept=''; reason="${reason:0:1200} [evidence not moved to $k: it is still at $3.out, .out.first, .out.first-2 and on, .outerr.first and on, .err, .dwerr, .events.first, .err.first and on, .review, .test, .testlog, .withdrawn, .body, .trailers, .rounds, .rerun, .keptat, .bugproved, .covered, .outside, .effects, .stabilised, .assumed]"; }
   # The session or review that failed: what it spent is on this line (spent, and its tokens), so it is priced; its .out.unpriced goes here, once for each branch below.
-  sp=$(jq -ce 'objects' "$3.spent" 2>/dev/null) || sp=null; rm -f "$3.spent" "$3.out.unpriced"; hb=null; ! declare -F hiddenblocked >/dev/null || hb=$(hiddenblocked "$1" "$3") # hb: the hidden record with seen true, when a session named the store after the card's last Test step (lib/hidden.sh)
+  sp=$(blockspent "$3") || sp=null; rm -f "$3.spent" "$3.out.unpriced"; hb=null; ! declare -F hiddenblocked >/dev/null || hb=$(hiddenblocked "$1" "$3") # hb: the hidden record with seen true, when a session named the store after the card's last Test step (lib/hidden.sh)
   reading fresh >/dev/null 2>&1
   # The tail comes on stdin: it can be more than one argument can hold. The line is on disk (RECSYNC: a failed sync ends this process in record(), the worktree kept) before the worktree goes, as the kept patch and base are (stdb sync, above): bug, a power cut kept the removal and lost the line or the kept work.
   RECSYNC=1 record "$1" "$2" blocked blocked "$(printf '%s' "$tail" | jq -cRs --arg r "$reason" --arg k "${kept:+kept/$1}" --argjson d "$size" --argjson e "$(ending)" --argjson sp "$sp" --argjson p "${named:-null}" --arg sc "${SPEEDCHECKED:-}" --argjson ws "$ws" --arg bc "${BLOCKCLASS:-}" --arg bf "${BLOCKFILING:-}" --argjson hb "$hb" '. as $t | {reason:$r,kept:$k} + (if $t == "" then {} else {tail: $t} end)
@@ -1506,7 +1518,7 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
     + (if $sp == null then {} else {spent: $sp, tokens: {claude: ($sp.tokens.claude // 0), codex: ($sp.tokens.codex // 0)}} end)
     + (if ($sp.stalls // 0) > 0 then {stalls: $sp.stalls} else {} end) + (if ($sp.resumed // 0) > 0 then {resumed: $sp.resumed} else {} end)')"
   [ -z "$stay$hold" ] || { cxlastpurge "$3"; mutclear "$3"; }; if [ -n "$hold" ]; then git worktree remove --force "$3" 2>/dev/null; rm -rf "$3".briefs "$3".deps "$3".excerpts "$3".ochome; rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait # cxlastpurge: the Codex session file the record names, before the record goes (tidy() does it for its own)
-  elif [ -z "$stay" ]; then tidy "$3" ${left:+keep}; else rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".gitconfig "$3".turnwait; rm -rf "$3".ochome; fi
+  elif [ -z "$stay" ]; then tidy "$3" ${left:+keep}; else rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait; rm -rf "$3".ochome; fi
   [ -z "$bl" ] || { rm -f "$CARDS/$1.block"; exec {bl}>&-; }; [[ $reason != "$YES"* ]] || [ "$d" != 1 ] || [ -z "$patch" ] || [ ! -e "$k/shots/shots.json" ] || beforeshots "$3" "$k" "$1"
   # Its reason counted toward a repeat issue (repeatfile(), lib/repeats.sh), in the background: the block does not wait
   # on GitHub. Not with the records' lock (9) or the loop's run lock (8), which it would hold after this process ends.

@@ -101,6 +101,12 @@ class ReleaseKeepsPrepCounts(unittest.TestCase):
 
         got = read(r)
         self.assertEqual((got["done"], got["failed"], got["cases"]), (2, 0, []), "the reused result's counts were replaced by the worktree's raw counts")
+        # Bug caught: the reused result dropped all of suiteprog()'s fields, so the Release panel lost its totals and its
+        # Test files measure (relstart() copies no files of a passed prep). The flaky file's FAIL stays out of them.
+        with open(os.path.join(rd, "wt.testlog", "suite.log"), "w") as log:
+            log.write("TESTRUN cases=2\nTESTRUN files=2\n-- ok a.test.sh\n-- FAIL b.test.sh\n")
+        got = read(r)
+        self.assertEqual((got.get("of"), got.get("files")), (2, {"done": 2, "of": 2, "failed": []}), "the reused result lost the worktree's totals or test files")
         # A release running its own suite (no suiteResult: hoststart() deletes it) still counts from the worktree.
         own = read({k: v for k, v in r.items() if k != "suiteResult"})
         self.assertEqual((own["done"], own["failed"]), (2, 1), "a release's own suite is no longer counted from its worktree")

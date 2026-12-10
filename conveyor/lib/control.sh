@@ -176,7 +176,7 @@ notwhole() { echo "$CONTROL is not a whole control record; nothing is picked whi
 # otherwise end on that same reading and show no use of the limit. A snapshot of `watch` (GITHUB set) never asks.
 # The reading is the account's in use (ACCT): each account is asked for on its own, and its line names it.
 # The question has 30 s times the load factor (loadfactor(), LOADSCALE: lib/testrun.sh), as a push has its pushTimeout:
-# on a busy machine a fixed 30 s cut off a question that would have answered, and left no reading. A fresh caller waits
+# a busy machine answers more slowly, and a question cut off leaves no reading. A fresh caller waits
 # 10 s more than that for an asker already at it. Where testrun.sh is not loaded, the limit stays 30 s.
 reading() { # [fresh]
   local t0 asked=$LIMIT.asked${ACCT:+.$ACCT}; t0=$(date +%s)
@@ -275,6 +275,11 @@ jqget() { # <json> <key> <variable> [<key> <variable>]...
 # and given to the snapshot as its fact healsdefault (snapfacts(), lib/snapshot.sh; its selfheals.stepModels).
 # shellcheck disable=SC2034 # read by lib/healscheck.sh and lib/snapshot.sh, which are sourced beside this file
 HEALSDEFAULT='{"check.first": "claude-haiku-5-5", "check.second": "claude-sonnet-5-5", "fix.fixer": "claude-haiku-5-5", "fix.judge": "claude-haiku-5-5", "fix.second": "claude-opus-5-5"}'
+# What `heals fix` takes (healsfixentries(), lib/healsfix.sh): a finding that holds one of HEALSFIXRE, case ignored; and
+# its usd an entry when the pack sets no heals.fix.estimate. Given to the snapshot as its facts healsfixre and
+# healsfixest (snapfacts(), lib/snapshot.sh; its selfheals.fixable), so the Board's button offers what a run takes.
+# shellcheck disable=SC2034 # read by lib/healsfix.sh and lib/snapshot.sh, which are sourced beside this file
+HEALSFIXRE='comment|header says|doc says|docs say|describes' HEALSFIXEST=0.10
 # The seats in force, the builder's, the reviewer's and the judge's (judgeseat), worked out together in one call and
 # kept, keyed on the exact text of the control record and of models.allowed (SEAT_K), so a step that asks for a seat
 # again starts no program for it, nor does a subshell or card started after; any other text is worked out again.
@@ -324,23 +329,25 @@ seatpy() { # <models.allowed> <control record> <issue or "">
 # effort (an Antigravity judge, the record's with no effort or that first model: "", agy's default for the model, as
 # seatnow() gives an Antigravity seat). Nothing when there is none.
 # judgenow($c; $r) is that answer in jq, from models.allowed (its input), the control record $c and the reviewer's
-# seat $r, so the Board's settings (SETTINGS) name the same model.
-JUDGENOW='def judgenow($c; $r): okmodels("reviewer") as $all | ($all | del(.[$r.agent])) as $ok
-    | def of($x; $m): [$x | to_entries[] | select(.value | index($m)) | .key] | first;
-    ($c // {} | .judge // {}) as $o
-    | (if $o.model == null then null else $o.cli // of($all; $o.model) end) as $a
-    | if $a != null then {model: $o.model, effort: ($o.effort // (if $a == "antigravity" then "" else "medium" end)), agent: $a} | ocmark
-      else ([$ok[][]] | first) as $m | select($m != null) | of($ok; $m) as $g | {model: $m, effort: (if $g == "antigravity" then "" else "medium" end), agent: $g} end;'
+# seat $r, so the Board's settings (SETTINGS) name the same model. judgeat($all; $o) is its answer for a seat $o that
+# names a model ({model, effort, cli}): on its cli, else the CLI $all lists the model under; nothing when none does.
+JUDGENOW='def judgeof($x; $m): [$x | to_entries[] | select(.value | index($m)) | .key] | first;
+  def judgeat($all; $o): ($o.cli // judgeof($all; $o.model)) as $a | select($a != null)
+    | {model: $o.model, effort: ($o.effort // (if $a == "antigravity" then "" else "medium" end)), agent: $a} | ocmark;
+  def judgenow($c; $r): okmodels("reviewer") as $all | ($all | del(.[$r.agent])) as $ok
+    | ($c // {} | .judge // {}) as $o
+    | first(if $o.model == null then empty else judgeat($all; $o) end)
+      // (([$ok[][]] | first) as $m | select($m != null) | judgeof($ok; $m) as $g | {model: $m, effort: (if $g == "antigravity" then "" else "medium" end), agent: $g});'
 judgeseat() { seat judge; }
 # The light judge (the control record's judgeLight, `control judge light`) as {model, effort, agent}: its model on
 # the CLI the pack's models.allowed lists it under for the review, at its effort, else medium (an Antigravity one at
-# "", agy's default for the model), as judgenow() gives the record's judge. Nothing, and a failure, when the record
-# sets none, does not read, or names a model the pack no longer allows the review: the judge (judgeseat()) stands.
+# "", agy's default for the model), as judgenow() gives the record's judge (judgeat()). Nothing, and a failure, when
+# the record sets none, does not read, or names a model the pack no longer allows the review: the judge (judgeseat())
+# stands.
 judgelight() {
   local c a; c=$(ctl 2>/dev/null) && modelsallowed a 2>/dev/null || return 1
-  jq -ce --argjson c "$c" "$SEATNOW"'okmodels("reviewer") as $ok | $c.judgeLight // null | select(type == "object" and (.model | type == "string")) | .model as $m
-    | ([$ok | to_entries[] | select(.value | index($m)) | .key] | first) as $g | select($g != null)
-    | {model: $m, effort: (.effort // (if $g == "antigravity" then "" else "medium" end)), agent: $g} | ocmark' <<<"$a" 2>/dev/null
+  jq -ce --argjson c "$c" "$SEATNOW$JUDGENOW"'okmodels("reviewer") as $ok | $c.judgeLight // null | select(type == "object" and (.model | type == "string"))
+    | judgeat($ok; {model, effort})' <<<"$a" 2>/dev/null
 }
 # The finding kinds always accepted (a JSON array), when the control record's judge is on (`control judge on`).
 # Nothing, and a failure, when it is off or the record does not read.
@@ -760,8 +767,8 @@ cacheenv() {
 # --no-chrome, --permission-prompts and --max-budget-usd: the array CLAUDE_HL holds each of the first two it takes (a
 # build, a Claude review, a Claude judge, a Claude test action and askmodel(), lib/pick.sh, run headless, with no slash
 # command and no Chrome), CLAUDE_PP holds --permission-prompts none when it takes that one (reviewtools(), lib/review.sh),
-# and CLAUDE_MB is 1 when it takes --max-budget-usd, else 0 (a build capped at the card's dollars left: builder(),
-# lib/session.sh). Any one of the three answers not of its form reads the help again.
+# and CLAUDE_MB is 1 when it takes --max-budget-usd, else 0 (a build capped at the dollars its card and issue limits
+# leave, usdstop() in lib/records.sh: builder(), lib/session.sh). Any one of the three answers not of its form reads the help again.
 claudedyn() {
   local h='' d f hl=''
   if [[ ${CONVEYOR_CLAUDEDYN:-} != [01] || ${CONVEYOR_CLAUDESCHEMA:-} != [01] || ${CONVEYOR_CLAUDEHEADLESS:-} != [01][01][01][01] ]]; then
@@ -1434,7 +1441,7 @@ cardpick() { # <issue>
 askuse() { # <agent> <folder> <model> <effort> <seconds>
   local s run u=''
   case $1 in
-    codex) run=''; s=$(rollout "$2/err"); [ -z "$s" ] || run=$(grep '"token_count"' "$s" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null)
+    codex) run=''; s=$(rollout "$2/err"); [ -z "$s" ] || run=$(cxtotal "$s")
       u=$(jq -Rcn --arg m "$3" --arg e "${4:-medium}" --argjson s "$5" --argjson run "${run:-null}" "$CODEXREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/err" 2>/dev/null) ;;
     opencode) u=$(jq -Rcn --arg m "$3" --argjson s "$5" "$OPENCODEREAD"' | {model, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/events" 2>/dev/null) ;;
     antigravity) u=$(jq -Rcn --arg m "$3" --arg e "$4" --argjson s "$5" "$AGYREAD"' | {model, effort, sec} + (({tokens, usage} | select(.tokens != null)) // {unread})' "$2/events" 2>/dev/null) ;;
@@ -2168,7 +2175,7 @@ control() { # [action [arguments]]
   # The rule Skip the Test step turned on with a Spine set (test.cardSpine lists a file) is saved, not refused, with a
   # warning: no card runs the Spine then, and spinetext() (lib/spine.sh) gives the cards no Spine text.
   if [ "$a" = rules ] && [[ " $* " == *' testskip=on '* ]] && packget test.cardSpine x 2>/dev/null \
-    && jq -e 'arrays | length > 0' <<<"${x:-null}" >/dev/null 2>&1; then echo "warning: $SPINESKIPOFF" >&2; fi
+    && jq -e 'arrays | length > 0' <<<"${x:-null}" >/dev/null 2>&1; then echo "warning: $SPINESKIPPED" >&2; fi
   # With no action, the record as it now stands; an action prints its one line: a caller that needs the record reads
   # it with `control` after the action (a whole record of hundreds of held issues filled the Foreman's context).
   # A release --plain that released issues at pw holds the lock (the caller's) until that second ends: a write in the
@@ -2219,23 +2226,9 @@ ctlrun() { # <apply | preset | ask> [args]
 # pylib.control's answer to <question> (part 2 of its port: the seats, routes and accounts a session runs on, which the
 # helpers below and acctdir() and acctenv() of lib/paths.sh ask it), given what the shell has to work it out.
 ctlask() { ctlrun ask "$@"; } # <question> [<key>=<value>]...
-# The answer of a helper ported to pylib.control: <py>'s, run on the args. With CONVEYOR_PY_VERIFY set, <sh> (the
-# shell's own, kept as the reference until the port's cleanup) runs on them too: their exit codes and the bytes they
-# print must be the same. Else stderr names <what> and how they differ, never what they printed (it may be a key), and
-# it prints nothing and exits 1.
-pysame() { # <what> <py> <sh> [args]
-  [ -n "${CONVEYOR_PY_VERIFY:-}" ] || { "$2" "${@:4}"; return; }
-  local d rc jrc w=''
-  d=$(mktemp -d) || return 1
-  ( "$2" "${@:4}" ) > "$d/py" 2>/dev/null; rc=$?
-  ( "$3" "${@:4}" ) > "$d/sh"; jrc=$?
-  [ "$rc" = "$jrc" ] || w="exit $rc, not $jrc"
-  cmp -s "$d/py" "$d/sh" || w+="${w:+; }it printed $(wc -c < "$d/py") bytes that are not the shell's $(wc -c < "$d/sh")"
-  [ -n "$w" ] || cat "$d/sh"
-  rm -rf "$d"
-  [ -z "$w" ] || { echo "conveyor: CONVEYOR_PY_VERIFY: pylib.control's $1 is not the shell's: $w" >&2; return 1; }
-  return "$jrc"
-}
+# The answer of a helper ported to pylib.control (pysame()), and pylib.control's write beside the shell's (pyboth(),
+# pyonce()), as CONVEYOR_PY_VERIFY checks them.
+. "$HERE/lib/pyverify.sh" || return 1
 # pylib.control's write of control()'s action to <file> (CONTROL, or a copy of it), each hold it drops logged to
 # <hold log> as <by>'s. Prints the record as it now stands. It reads control()'s locals: a, p (relsums()'s sums for a
 # release or now, the area prefix for rules), o (now's open issues and the card ids of now that count, nowrefuse()),
@@ -2249,45 +2242,11 @@ ctlpy() { # <file> <hold log> <by> [args]
     hold) [[ ! ${CONVEYOR_HOLDBY:-} =~ ^(split|ask)$ ]] || k=("holdby=$CONVEYOR_HOLDBY") ;;
     model | reviewer | judge | tests | fix | test-fix) k=("clinames=$CLINAMES" "efforts=$EFFORTS"); [ -z "$hc" ] || k+=("clis=$hc"); [ -z "$ma" ] || k+=("allowed=$ma") ;;
     card | heals) k=("efforts=$EFFORTS"); [ -z "$ma" ] || k+=("allowed=$ma") ;; account | review-account) k=("host=$HOST") ;; esac
+  [ -z "${CTLHELD:-}" ] || k+=("ctlheld=1") # the daemon that may run it has not this shell's environment
   ctlrun apply "$1" "$CODE/lib/control-defaults.json" \
     cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" cardidre="$CARDIDRE" serena="$SERENAROLES" \
     holdlog="$2" by="$3" clock="${CONVEYOR_NOW:-}" releaseby="${CONVEYOR_RELEASEBY:-}" unlabeled="${CONVEYOR_UNLABELED:-}" "${k[@]}" \
     -- "$a" "${@:4}"
-}
-# A write of the control record that pylib.control makes (<py>: <file> <hold log> [args]), and the shell's own
-# (<sh>: [args], on CONTROL), both made with CONVEYOR_PY_VERIFY set, on one clock (CONVEYOR_NOW, else this second)
-# and on one read of each outside fact (pyonce()): <py> on a copy of the record (its holds logged in the copy's
-# folder), then <sh> on the record. Their exit codes, the bytes they print and the files they leave must be the same;
-# else stderr says how they differ, naming <what> and the shell's <file>. Prints <sh>'s answer and exits with its
-# code; 3 when they differ and <sh> exited 0 (its write stands, and the caller ends its action, then exits 1), 1 when
-# they differ and it did not.
-pyboth() { # <what> <file> <py> <sh> [args]
-  local d n rc j jrc w=''
-  local -x CONVEYOR_NOW=${CONVEYOR_NOW:-$EPOCHSECONDS} PYBOTH_ONCE
-  d=$(mktemp -d) || return 1
-  PYBOTH_ONCE=$d/once; mkdir "$PYBOTH_ONCE" || { rm -rf "$d"; return 1; }
-  [ ! -e "$CONTROL" ] || cp -p "$CONTROL" "$d/control.json" || { rm -rf "$d"; return 1; }
-  # Each with a last "." that the substitution keeps, so a last newline is compared too.
-  n=$("$3" "$d/control.json" "$d/holds" "${@:5}" 2>/dev/null; r=$?; echo .; exit "$r"); rc=$?
-  j=$("$4" "${@:5}"; r=$?; echo .; exit "$r"); jrc=$?
-  [ "$rc" = "$jrc" ] || w="exit $rc, not $jrc"
-  [ "$n" = "$j" ] || w+="${w:+; }it printed ${n:0:300}, not ${j:0:300}"
-  { [ ! -e "$CONTROL" ] && [ ! -e "$d/control.json" ]; } || cmp -s "$CONTROL" "$d/control.json" \
-    || w+="${w:+; }its control.json is $(head -c 300 "$d/control.json" 2>&1), not $(head -c 300 "$CONTROL" 2>&1)"
-  rm -rf "$d"
-  printf '%s' "${j%.}"
-  [ -z "$w" ] || { echo "conveyor: CONVEYOR_PY_VERIFY: pylib.control's $1 is not $2's: $w" >&2; [ "$jrc" = 0 ] && return 3; return 1; }
-  return "$jrc"
-}
-# A read of a fact from outside the record (GitHub: presetnewest(), lib/preset.sh) by <command>: inside pyboth(), made
-# once, and its output, stderr and exit given back to each later read of the same <name>, so its two sides see one
-# answer, as they see one clock; outside it, <command> runs as it is.
-pyonce() { # <name> <command> [args]
-  local f=${PYBOTH_ONCE:+$PYBOTH_ONCE/$1}
-  [ -n "$f" ] || { "${@:2}"; return; }
-  [ -e "$f.rc" ] || { "${@:2}" > "$f.out" 2> "$f.err"; echo "$?" > "$f.rc"; }
-  cat "$f.out"; cat "$f.err" >&2
-  return "$(< "$f.rc")"
 }
 # The wake of the running loop: the process loop.json (SAYS) names, while it is that process, is sent URG, which ends
 # its turn's wait at once (run() and turnwait(), lib/run.sh). A loop on an engine before this one ignores URG, as its
@@ -2418,9 +2377,28 @@ depends() ( # <issue> <add|remove> <issue>...
 # from before stamps) is stamped at the record file's own time, which its lists are no newer than. Bug: `control cap`
 # after an upgrade left no stamp and made the file newer than a list read before it, so the snapshot kept a closed
 # issue in startSeen.
+# The write is made under the control record's own lock (ctllocked(), below), and keeps the mode on disk when it
+# differs from <the record as read>'s and <the new record> keeps the one read: a `control pause` saved after this
+# writer's read (it takes no card records' lock) is not undone by it. A writer that sets the mode itself wins.
 ctlput() { # <the record as read> <the new record> [<who or what drops a hold>]: written only when it changed
-  local d ch t f='[($o.held // []) - ($n.held // []) | .[] | numbers] | tojson, ([$d * $o | .held, .startSeen, .released] != [$d * $n | .held, .startSeen, .released])'
   [ "$2" != "$1" ] || { [ -z "${CTLSYNC:-}" ] || ctlsync; return; }
+  set -- "$1" "$2" "${3:-${FUNCNAME[1]:-the engine}}"
+  if [ -n "${CTLHELD:-}" ]; then ctlwrite "$@"; else ctllocked ctlwrite "$@"; fi
+}
+# <command> [args], run under the control record's lock (CONTROL.lock), which each write of the record takes (ctlput()
+# and pylib/control/core.py write(), told by CTLHELD that the caller holds it). `control pause` takes this lock alone
+# (commands/control.sh), not the card records' one, which a turn's pick holds while it commits: a pause given in a
+# turn's pick part is saved at once. Never take the card records' lock under it: their writers take this one under theirs.
+ctllocked() {
+  ( { exec {CTLFD}>>"$CONTROL.lock"; } 2>/dev/null && flock "$CTLFD" || { echo "conveyor: the control record's lock $CONTROL.lock could not be taken; nothing changed" >&2; exit 1; }
+    export CTLHELD=1; "$@" )
+}
+ctlwrite() { # ctlput()'s write, under the control record's lock: <the record as read> <the new record> <who or what drops a hold>
+  local d ch t new=$2 m f='[($o.held // []) - ($n.held // []) | .[] | numbers] | tojson, ([$d * $o | .held, .startSeen, .released] != [$d * $n | .held, .startSeen, .released])'
+  m=$(jq -rn --slurpfile o "$CONTROL" --argjson a "$1" --argjson n "$2" \
+    '$o[0].mode | strings | select(. != $a.mode and $n.mode == $a.mode)' 2>/dev/null) || m=''
+  [ -z "$m" ] || new=$(jq -c --arg m "$m" '.mode = $m' <<<"$2") || return 1
+  set -- "$1" "$new" "${@:3}"
   d=$(jq -rn --slurpfile o "$CONTROL" --argjson n "$2" --argjson d "$CTL0" "\$o[0] as \$o | $f" 2>/dev/null) \
     || d=$(jq -rn --argjson o "$1" --argjson n "$2" --argjson d "$CTL0" "$f" 2>/dev/null) || d=$'[]\ntrue'
   ch=${d#*$'\n'} d=${d%%$'\n'*}
@@ -2431,7 +2409,7 @@ ctlput() { # <the record as read> <the new record> [<who or what drops a hold>]:
   fi
   { printf '%s\n' "$2" > "$CONTROL.new" && mv -f "$CONTROL.new" "$CONTROL"; } \
     || { echo "conveyor: cannot write $CONTROL; the control record is unchanged" >&2; return 1; }
-  [ "$d" = '[]' ] || holdlog "$d" "${3:-${FUNCNAME[1]:-the engine}}"
+  [ "$d" = '[]' ] || holdlog "$d" "$3"
   [ -z "${CTLSYNC:-}" ] || ctlsync
 }
 # The time (clock()) of a write that changes held, startSeen or released (or, with none yet, of the record's last

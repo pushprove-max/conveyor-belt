@@ -69,7 +69,7 @@ EOF
 
 # Bugs: a replay whose staged change differs only in whitespace passes, as a patch id reads it; a part production had
 # and the replay lacks (the trailers, a context file) passes unseen; a review read beside another writing method
-# (rules/ste80.md, which the prompt names by path) compares exact; a folder with no prompt compares equal to another
+# (rules/ste80.md, a context file the snap keeps) compares exact; a folder with no prompt compares equal to another
 # with none; the snap writes into the worktree it reads.
 t_benchpromptcheck() {
   local d=$T/$CASE wt=$T/$CASE/wt p=$SRC/bench/promptcheck.sh e1=$T/$CASE/e1 e2=$T/$CASE/e2 out

@@ -4,7 +4,7 @@
 # Engine cases: the rule Fix session (`control fix-session resume|fresh`, the control record's fixSession): whether a
 # review fix or a test fix resumes the card's warm session (session1(), lib/session.sh), the fixSession its line
 # keeps, a preset that sets it (PRESETTOP, lib/preset.sh), and the fix rounds by session of `perf --range`
-# (perf_fixrounds(), lib/perf.sh).
+# (perf_fixrounds(), lib/perf.sh); the keep-warm pings of that session and the record a fix resumes (lib/claudelast.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -12,16 +12,18 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judge.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/judgeminor.sh"
 
-# Card c7's worktree with a warm Claude session s-warm on record (<worktree>.claudelast as claudelast() writes it: the
+# A warm Claude session s-warm on record for the worktree $w (<worktree>.claudelast as claudelast() writes it: the
 # seat's model and account folder, ended now, a small context, and the tools cltools() gives a session now), so
-# fixresume() names it, for fx_in, @SEAT@ replaced by the seat: sets w.
-FSWARM='w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" || exit 3
+# fixresume() names it, for fx_in, @SEAT@ replaced by the seat. FSWARM: card c7's worktree with it, which sets w.
+FSREC='[ -e "$w.settings" ] || echo "{}" > "$w.settings" || exit 3
     s=$(seat @SEAT@) && jqget "$s" model model agent agent && r=$(seatroute "$agent" "$model") || exit 4
     { read -r model; read -r dir; read -r _; } <<<"$r"
     jq -cn --arg m "$model" --arg d "$dir" --argjson t "$(cltools "$w")" --argjson e "$EPOCHSECONDS" \
       "{id: \"s-warm\", agent: \"claude\", model: \$m, account: \$d, end: \$e, ctx: 1, step: \"build\"} + \$t" > "$w.claudelast" || exit 5
     [ -n "$(fixresume "$w" "$model" "$dir" claude "$(cltools "$w")")" ] || exit 7
     rm -f "$STUB/sessions"'
+FSWARM='w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" || exit 3
+    '"$FSREC"
 # FSWARM, then session1 runs on that worktree as <before> session1 <worktree> "the fix brief" <step> <seat>. Its
 # fields are in $T/$CASE/fix, and the claude stub's session arguments in $STUB/sessions. Fails unless it ends as
 # <want>: ok (the default, exit 0) or p2cold (it failed and marked <worktree>.p2cold).
@@ -84,6 +86,49 @@ t_fixsessiongate() {
   grep -q -- '--resume s-warm' "$STUB/sessions" || fail "a mechanical gate fix with fixSession fresh did not resume s-warm: $(cat "$STUB/sessions")"
   [ "$(jq -c .fixSession "$T/$CASE/fix")" = null ] || fail "the gate fix's line names a fixSession: $(cat "$T/$CASE/fix")"
 }
+# FSWARM for <seat>, its record saying the session never compacted and was told "the card prompt" then <told after>
+# in a turn of its own (claudelast()'s told), so fixwarm() finds the card prompt in it; the claude stub copies each
+# prompt it is sent to $STUB/told, and runs <build> after. Then <commands>.
+FSTOLD='p=$(printf "the card prompt\n\n%s" "@TOLD@"); jq -c --arg p "$p" ".compacted = false | .told = \$p" "$w.claudelast" > "$w.cl" && mv "$w.cl" "$w.claudelast" || exit 6'
+fstold() { # <seat> <told after, or none> <build> <commands>
+  printf '%s\n' 'cp "$STUB/brief" "$STUB/told"' "$3" > "$STUB/build"
+  fx_in "${FSWARM//@SEAT@/$1}; ${FSTOLD//@TOLD@/$2}; $4"
+  grep -q -- '--resume s-warm' "$STUB/sessions" 2>/dev/null || fail "the $1 fix did not resume the warm session s-warm (exit $RC): $(cat "$STUB/sessions" "$T/$CASE/run.out" 2>&1)"
+}
+# Bug it catches: a Mutation checks resume after a warm review fix (cardfix(), lib/card.sh; mutsession(),
+# lib/mutate.sh) asked fixwarm() for the whole fix prompt in the session's record, which holds the card prompt and the
+# fix's delta in turns of their own, so the warm resume was sent the whole prompt again. mutsession() must take the
+# fix round's card prompt (card()'s sprompt), and the resume is then sent MUTFIX and the reason alone. One review pass as card()
+# runs it (jpasses(): the real cardreview() and cardfix()), the build's warm session on record (FSREC, FSTOLD); the
+# fix session (its brief holds the findings' heading) names that session and a context, so claudelast() keeps its
+# record. The mutation check (mutin, mutgate) fails once, and warmon() starts no keep-warm worker that would outlive the case.
+t_fixsessionmutwarm() {
+  judging "[$(issue 7 2026-01-01)]" off
+  printf '%s\n' '[P1] a.txt:1 the line is wrong. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
+  printf '%s\n' 'echo two >> a.txt' \
+    '! grep -q "^# The mutation check of your changed test files failed" "$STUB/brief" 2> /dev/null || { cp "$STUB/brief" "$STUB/told"; return 0; }' \
+    'grep -q "^# Reviewer findings" "$STUB/brief" 2> /dev/null || return 0' \
+    "jq -cn '{type: \"system\", subtype: \"init\", session_id: \"s-warm\"}'" \
+    "jq -cn '{type: \"assistant\", session_id: \"s-warm\", message: {model: \"m\", usage: {input_tokens: 3, cache_read_input_tokens: 50, cache_creation_input_tokens: 7}}}'" > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  jpasses 1 'sprompt="the card prompt" w=$FXWT; '"${FSREC//@SEAT@/fix}; ${FSTOLD//@TOLD@/the lint fix of the build}"'; warmon() { :; }
+    mutin() { :; }; mutgate() { MUTLINE="[]"; MUTWHY="a mutant lived"; [ -e "$T/$CASE/mut1" ] && return 0; : > "$T/$CASE/mut1"; return 1; }'
+  grep -q -- '--resume s-warm' "$STUB/sessions" && [ -e "$T/$CASE/mut1" ] \
+    || fail "the review fix and its mutation resume did not resume s-warm, or no mutation check ran: $(cat "$STUB/sessions" "$T/$CASE/run.out" 2>&1)"
+  ! grep -qF 'the card prompt' "$STUB/told" && grep -qF 'make your tests catch these mutants' "$STUB/told" \
+    || fail "the warm mutation resume after a review fix was sent the whole prompt, not MUTFIX alone: $(cat "$STUB/told" 2>&1)"
+}
+# Bug it catches: the commit trailer fix (trailergate(), lib/cardtrail.sh) started a cold session with the whole
+# prompt, where the other gate fixes resume the warm build session (WARMRESUME) and tell it the fix's sections alone.
+t_fixsessiontrailer() {
+  setup '[]'
+  tune '.commit.trailers = [{"when": "^c\\.txt$", "token": "Checked-by", "ask": "Say who checked it."}]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fstold builder '' 'echo "Checked-by: the test" > ../c7.trailers' 'echo c > "$w/c.txt" && git -C "$w" add c.txt || exit 3
+    c=c7 n=7 wt=$w br="" issue="{}" sprompt="the card prompt"; checkedgate() { :; }; trailergate; echo "go=$go"; warmoff'
+  grep -qx 'go=next' "$T/$CASE/run.out" && ! grep -qF 'the card prompt' "$STUB/told" && grep -qF 'A commit trailer is missing' "$STUB/told" \
+    || fail "the warm trailer fix was sent the whole prompt, or did not end go=next: $(cat "$STUB/told" "$T/$CASE/run.out" 2>&1)"
+}
 # Bug it catches: with fixSession fresh, the fix round that a review's P2 findings get only while the warm session can
 # fix them (<worktree>.p2warm, afterreview() in lib/card.sh) ran in a fresh session, not failing as a cold one so that
 # cardfix() files them.
@@ -92,6 +137,22 @@ t_fixsessionp2warm() {
   loop control fix-session fresh > /dev/null || fail "control fix-session fresh was refused"
   fswarm ': > "$w.p2warm";' fix fix p2cold
   [ ! -e "$STUB/sessions" ] || fail "the P2 round with fixSession fresh ran a session: $(cat "$STUB/sessions")"
+}
+# Bug it catches: a warm P2 round whose resume Claude could not find ("No conversation found", an error of no turns:
+# fixlost()) ran once more fresh, a cold fix of findings that were to be filed, as session1() had removed .p2warm.
+t_fixsessionp2lost() {
+  setup '[]'
+  # stub: a resumed session ends as the CLI ends one it cannot find, any other ends well
+  echo 'case " $* " in *" --resume "*) echo "{\"type\":\"result\",\"is_error\":true,\"num_turns\":0,\"result\":\"No conversation found with session ID: s-warm\"}"; exit 1 ;; esac' > "$STUB/build"
+  fswarm ': > "$w.p2warm";' fix fix p2cold
+  [ "$(wc -l < "$STUB/sessions")" = 1 ] || fail "the warm P2 round ran a session after its lost resume: $(cat "$STUB/sessions")"
+}
+# Bug it catches: a try of a warm P2 round after the first (apitries() runs session1() again after a refused try) found
+# no .p2warm, which the first try removed, so with the session gone cold it ran a fresh fix in place of filing them.
+t_fixsessionp2retry() {
+  setup '[]'
+  fswarm ': > "$w.p2warm"; session1 "$w" "the fix brief" fix fix > /dev/null || exit 8; rm -f "$w.claudelast";' fix fix p2cold
+  [ "$(wc -l < "$STUB/sessions")" = 1 ] || fail "the second try of a warm P2 round ran a session with no warm one to resume: $(cat "$STUB/sessions")"
 }
 # Bug it catches: a preset could not hold Fix session (PRESETTOP, lib/preset.sh, left fixSession out): its save and
 # list refused it as a rule a preset never holds, so the Board's setup and a preset's apply set Resume.
@@ -141,6 +202,84 @@ t_fixsessionperf() {
     || fail "perf's fix rounds by session of 3 resume and 1 fresh rounds in range: $(jq -c .fixRoundsBySession "$T/$CASE/got")"
 }
 
+# Self-heals list. Bug it catches: warmdue() asked only the fix seat (fixcanresume()), so with a fix seat on another
+# model and the testFix seat on the builder's, the session a test fix resumes (session1()) got no keep-warm ping. The
+# record is one the testFix seat resumes (FSWARM exits 7 when not), and the fix seat's model is another.
+t_fixsessionwarmtestfix() {
+  setup '[]'
+  jq -c '.fix = {cli: "claude", model: "claude-sonnet-5-5", effort: "high"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" \
+    || fail "the control record could not be set"
+  fx_in "${FSWARM//@SEAT@/testFix}"'; [ "$(seat fix | jq -r .model)" != "$model" ] || exit 8; ! fixcanresume "$w" || exit 6
+    FIXWARMPING=240 warmdue "$w"'
+  [ "$RC" = 0 ] && [[ $(tail -n 1 "$T/$CASE/run.out") =~ ^2[0-9]{2}$ ]] \
+    || fail "warmdue() gave no ping time for a session only the testFix seat resumes (exit $RC; 8: both seats on one model, 6: the fix seat resumes it too): $(cat "$T/$CASE/run.out")"
+}
+# Self-heals list. Bug it catches: warmon() kept a keepwarm() still running from the checks before the review, which
+# could have spent both its pings, so a long review ended past FIXRESUMEAGE and the fix started cold. The running one
+# is a background `tail -f /dev/null` as kwp's process; keepwarm() is stubbed to mark that a new one started.
+t_fixsessionwarmreview() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'w=$CONVEYOR_CARDS/c7; tail -f /dev/null & old=$!; kwp="$old $BASHPID c7 7 $w"
+    keepwarm() { echo started > "'"$T/$CASE/new"'"; }
+    warmon c7 7 "$w"; p=${kwp%% *}; [ "$p" != "$old" ] || { kill "$old"; exit 6; }; wait "$p"
+    ! kill -0 "$old" 2>/dev/null || { kill "$old"; exit 5; }'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/new" 2>/dev/null)" = started ] \
+    || fail "warmon() for a review kept the keep-warm worker it found running, not a new one with its own two pings (exit $RC; 6: it kept the old one, 5: the old one still ran): $(cat "$T/$CASE/run.out")"
+}
+# Self-heals list. Bug it catches: claudelast() read the session's tools and route (cltools()) when it ended, so a
+# claudeProxy the owner set while the build ran went on record as its route, and the next warm fix on that new route
+# resumed it across routes. The build starts with no proxy; the claude stub sets one whose builder role is
+# subscription, then names session s-route. Its record's route must be "", the route it started on.
+t_fixsessionroutelaunch() {
+  setup '[]'
+  jq -n '{claudeProxy: {kind: "api", baseUrl: "https://proxy.example.com", roles: {builder: "subscription"}}}' > "$T/$CASE/proxy.json" \
+    && jq -cn '{type: "system", subtype: "init", session_id: "s-route"}' > "$T/$CASE/init" || fail "the case's files could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" || exit 3
+    [ "$(proxyroute)" = "" ] || exit 4
+    printf "mkdir -p %q && { cat %q 2>/dev/null || echo {}; } | jq --slurpfile p %q \". + \\\$p[0]\" > %q.new && mv %q.new %q && cat %q\n" \
+      "${HOST%/*}" "$HOST" "'"$T/$CASE/proxy.json"'" "$HOST" "$HOST" "$HOST" "'"$T/$CASE/init"'" > "$STUB/build"
+    session1 "$w" "the brief" build builder > /dev/null || exit 5
+    [ "$(proxyroute)" = subscription ] || exit 6
+    jq -c "[.id, .route]" "$w.claudelast"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '["s-route",""]' ] \
+    || fail "the record of a build whose proxy changed while it ran does not hold the route it started on (exit $RC; 6: the stub set no proxy): $(cat "$T/$CASE/run.out")"
+}
+# Self-heals list (cleanup): warmping() read its answer's usage and the session's totals by its own copies of CLCTX and
+# CLMU; it shares them now (CLUSE, CLCTXOF, CLMUDEF). Check through the real ping: its stream's last answer that gives a
+# usage (a later one gives none) sets the record's ctx (3 + 50 + 7), and mu is the pinged session's last result's, not
+# a later result of another session. Build prompt lean sends the ping down the stub's stream path ($STUB/claude-usage).
+t_fixsessionwarmping() {
+  setup '[]'
+  { jq -cn '{type: "system", subtype: "init", session_id: "s-warm"}'
+    jq -cn '{type: "assistant", session_id: "s-warm", message: {model: "m", usage: {input_tokens: 3, cache_read_input_tokens: 50, cache_creation_input_tokens: 7}}}'
+    jq -cn '{type: "assistant", session_id: "s-warm", message: {model: "m"}}'
+    jq -cn '{type: "result", is_error: false, session_id: "s-warm", modelUsage: {m: {inputTokens: 1}}}'
+    jq -cn '{type: "result", is_error: false, session_id: "s-other", modelUsage: {m: {inputTokens: 9}}}'; } > "$STUB/claude-usage"
+  : > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "${FSWARM//@SEAT@/builder}"'; CARDCTL=$(ctl | jq -c ".buildPrompt = \"lean\"") || exit 8
+    warmping "$w" || exit 6; jq -c "[.ctx, .mu]" "$w.claudelast"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '[60,{"m":{"inputTokens":1}}]' ] \
+    || fail "a ping's record did not take the context of its last answer with a usage and its own session's totals (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# Self-heals list (cleanup): jq/misses.jq parsed times on its own; its secs is ISOTS's ts now. Check through
+# cachemisses(): a transcript time with a fraction still reads (a two-day gap: a wait miss of 150 tokens), and one that
+# is no time is no gap.
+t_fixsessionmisses() {
+  setup '[]'
+  local w=$T/$CASE/wt a=$T/$CASE/acct d
+  mkdir -p "$w" && d=$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g') && mkdir -p "$a/projects/$d" || fail "the case's folders"
+  { jq -cn '{type: "assistant", timestamp: "2026-12-01T09:00:00.900Z", message: {id: "m1", usage: {cache_read_input_tokens: 100, cache_creation_input_tokens: 50}}}'
+    jq -cn '{type: "assistant", timestamp: "2026-12-03T09:00:01.100Z", message: {id: "m2", usage: {cache_read_input_tokens: 0, cache_creation_input_tokens: 150}}}'
+    jq -cn '{type: "assistant", timestamp: "not a time", message: {id: "m3", usage: {cache_read_input_tokens: 0, cache_creation_input_tokens: 70}}}'; } > "$a/projects/$d/s-miss.jsonl"
+  { jq -cn '{type: "system", subtype: "init", session_id: "s-miss"}'; jq -cn '{type: "assistant", message: {id: "m2"}}'; jq -cn '{type: "assistant", message: {id: "m3"}}'; } > "$T/$CASE/out"
+  fx_in 'CLAUDE_CODE_PROMPT_CACHE_TTL=5m cachemisses "{}" "'"$T/$CASE/out"'" "'"$w"'" "'"$a"'" claude'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '{"misses":{"tool":{"n":0,"tokens":0},"wait":{"n":1,"tokens":150},"prefix":{"n":0,"tokens":0}}}' ] \
+    || fail "cachemisses() did not count one wait miss from times with a fraction, or counted a time that does not read (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (review of card 0): FIX tells a review fix to repeat each Assumed: line that still holds, but a fix that withdrew
 # the card's only rejected reading wrote none, and that empty set kept the rejected line in <worktree>.assumed, which
 # the next review is told to check. One review pass as card() runs it (jpasses(): the real cardreview() and cardfix(),
@@ -154,4 +293,22 @@ t_fixassumedgone() {
   jpasses 1
   grep -qF 'no reading is assumed now' "$T/$CASE/cards/c7.out" 2>/dev/null || fail "no review fix session gave its reply: $(cat "$T/$CASE/run.out")"
   [ ! -e "$T/$CASE/cards/c7.assumed" ] || fail "the review fix's reply with no Assumed: line left the withdrawn line for the next review: $(cat "$T/$CASE/cards/c7.assumed")"
+}
+
+# Self-heals entry hce6fdb0816a2. Bug it catches: cardfix() read the fix's reply for its attempts entry from
+# <worktree>.out after mutsession(), and a mutation check's resume that failed before it replied had emptied that file
+# (session1()), so the entry, which the next fix prompt and a retry's brief show, had no approach. One review pass as
+# card() runs it (jpasses()); the mutation check is stubbed to fail, and the resume (its brief holds MUTFIX's heading) exits 1.
+t_fixattemptmutfail() {
+  judging "[$(issue 7 2026-01-01)]" off
+  printf '%s\n' '[P1] a.txt:1 the line is wrong. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
+  printf '%s\n' 'echo two >> a.txt' 'grep -q "^# Reviewer findings" "$STUB/brief" 2> /dev/null || return 0' \
+    '! grep -q "^# The mutation check of your changed test files failed" "$STUB/brief" || exit 1' \
+    "jq -cn '{type: \"result\", is_error: false, result: \"Moved the check to line 1.\", usage: {input_tokens: 10, output_tokens: 5}}'; exit 0" > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  jpasses 1 'mutin() { return 0; }; mutgate() { MUTWHY="a mutant of a.txt lived"; MUTLINE="[]"; return 1; }'
+  grep -q '^# The mutation check of your changed test files failed' "$STUB/brief" 2>/dev/null \
+    || fail "no mutation resume ran after the fix: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -r 'select(.kind == "fix") | .approach' "$ST/attempts/7.jsonl" 2>/dev/null)" = 'Moved the check to line 1.' ] \
+    || fail "the fix round's attempts entry lost the fix's reply after its mutation resume failed: $(cat "$ST/attempts/7.jsonl" "$T/$CASE/run.out" 2>&1)"
 }

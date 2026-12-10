@@ -38,27 +38,35 @@ pickidle() {
 # issue waits on an issue of another repository (pickfar()), whose state no input holds.
 pickinputs() { # <open issues json>
   local f l m
-  ! pickfar || return 1
+  ! pickfar "$1" || return 1
   m=$(p_stat "$STATE") && [ -n "$m" ] && m=${m#* } || m=0
-  # An empty list has no readAt: the pick reads the time of the last full read that found none (ISSUESREAD,
-  # lib/paths.sh), weighed the same.
+  # An empty list has no readAt: the pick reads the time of a full read that found none (ISSUESREAD,
+  # lib/paths.sh: the last one, or an older one after the records' last write), weighed the same.
   l=$(ISSUESREADAT=$(issuesreadat) jq -ce --argjson m "$m" 'if type != "array" or any(.[]; type != "object") then error("not a list of issues")
       elif any(if length == 0 then $ENV.ISSUESREADAT // "" | select(. != "") else .[].readAt end; type == "string" and fromdateiso8601 <= $m) then error("read in the second of the card records last write")
       else map(del(.readAt)) end' <<<"$1" 2>/dev/null) || return 1
   { printf '%s\n' "$l"; for f in "$STATE" "$CONTROL" "$TACARDS"; do p_filekey "$f" || echo "none $f"; done; } | p_sha256
 }
-# 0 when a card of TACARDS that is not held and has not landed (TADONE, in the card records or the ended list) names an
-# issue of another repository on its `Depends on:` lines (farneeds): the full pick asks GitHub for that issue's state
-# (farstates() in testpick(), lib/testaction.sh), so its closing changes no pick input. 0 too when the records do not
-# read; 1 with no such card, or no TACARDS that reads (testpick() reads no card then).
-pickfar() {
+# 0 when an entry of TACARDS that testpick() (lib/testaction.sh) can take may wait on an issue of another repository:
+# one not held whose card is none yet or has no line (in the card records or the ended list; a card started, blocked
+# or landed is not taken again but by a retry, which writes the card records), which names such an issue on its
+# `Depends on:` lines (farneeds), or is a review follow-up whose parent issue names one: an open parent in <open
+# issues>, a closed one in the lines the last pick read (PICKPARENTS: they are asked of GitHub at the pick,
+# tcparentskeep(), lib/partwait.sh), a closed parent with no lines there counting as one that names one. The full
+# pick asks GitHub for that issue's state (farstates() in testpick()), so its closing changes no pick input. 0 too
+# when the records do not read; 1 with no such entry, or no TACARDS that reads (testpick() reads no card then).
+pickfar() { # <open issues json>
   local ids l
   [ -s "${TACARDS:-}" ] || return 1
-  ids=$(jq -c "$DEPS"'[.cards | arrays | .[] | objects | select((.held | not) and farneeds != []) | .card // ""]' "$TACARDS" 2>/dev/null) || return 1
+  ids=$(jq -c --slurpfile o <(printf '%s' "${1:-[]}") --rawfile k <(cat "$PICKPARENTS" 2>/dev/null) "$DEPS"'($o[0] | if type == "array" then . else [] end
+      | map(objects | {key: (.number | tostring), value: .}) | from_entries) as $open | (($k | try fromjson catch null | objects) // {}) as $kept
+    | [.cards | arrays | .[] | objects | select((.held | not) and (farneeds != [] or (((.label | strings) // "" | startswith("Review follow-up of "))
+        and (.parent | type == "number") and ((.parent | tostring) as $p | $open[$p] // ($kept[$p] | strings | {body: .}) // null
+          | . == null or farneeds != [])))) | .card]' "$TACARDS" 2>/dev/null) || return 1
   [ "$ids" != '[]' ] || return 1
   l=$({ stdb ask issue cards 0 && echo && endedrecs; } 2>/dev/null) || return 0
-  l=$(jq -Rn --argjson ids "$ids" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" \
-    '([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed | any($ids[]; $landed[.] == null)' <<<"$l") || return 0
+  l=$(jq -Rn --argjson ids "$ids" '([inputs | fromjson? | objects | .card | strings] | INDEX(.)) as $have
+    | any($ids[]; (type == "string" | not) or $have[.] == null)' <<<"$l") || return 0
   [ "$l" != false ]
 }
 # 0 when the kept line is `<epoch seconds> <sha256>` with these inputs, written under PICKFULL seconds ago. Any other

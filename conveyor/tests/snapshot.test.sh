@@ -9,6 +9,8 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh" # utcat(), keptsnap(), keptline(), keptread()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/snapwriter.sh"
 
 # Board 3D's deck shows the machine's free test slots (issue 393): the snapshot's testSlots must be the pool's own
 # count, read as a test run reads it (the host file's testSlots and testSlotsDir), and change as a slot is taken and
@@ -75,7 +77,8 @@ snapstopcase() {
   wait_until "[ -e '$T/$CASE/stop.rc' ] && [ -z \"\$(ls -A '$T/$CASE/tmp1')\" ] && [ -z \"\$(ls -A '$T/$CASE/tmp2')\" ]" \
     || fail "the stopped snapshot did not end, or left its scratch folder: $(ls -AR "$T/$CASE/tmp1" "$T/$CASE/tmp2")"
   # Bug (self-heals list): the Python build, stopped by TERM, ended with no cleanup run and left its own link to the
-  # kept copy of the card records (cards.jsonl.copy.r<pid>, made before cardruns) in the state folder for good. Both
+  # kept copy of the card records (cards.jsonl.copy.r<pid>, made before cardruns) in the state folder until the next
+  # copy's records.dropended() found its process gone. Both
   # builds have ended here (the case waited for the one made, and the stopped one emptied its scratch folder).
   [ -z "$(find "$ST" -maxdepth 1 -name 'cards.jsonl.copy.r*')" ] \
     || fail "a snapshot left its link to the kept copy of the card records in the state folder: $(find "$ST" -maxdepth 1 -name 'cards.jsonl.copy.r*')"
@@ -266,19 +269,21 @@ snapwrote() {
 }
 
 # Bug it catches: the writer saw no edit in place of the pack (its test.map turned off, say), of the map file the
-# project keeps itself (test.map names it, here in .conveyor as .conveyor/engine-areas.json is), or of the release
-# run's record (`release-run stop` writes it alone), so /units and the Board kept the old map or a stopped release's
-# wait until the kept snapshot was SNAPOLD old. Each file is written in place (no rename: no folder's time moves) after
-# the kept snapshot's build, dated 20 s back (under SNAPOLD: due on a changed input alone).
+# project keeps itself (test.map names it, here in .conveyor as .conveyor/engine-areas.json is), of the map Conveyor
+# makes (.conveyor/test-map.json, dropped from snapinputs), or of the release run's record (`release-run stop` writes
+# it alone), so /units and the Board kept the old map or a stopped release's wait until the kept snapshot was SNAPOLD
+# old. Each file is written in place (no rename: no folder's time moves) after the kept snapshot's build, dated 20 s
+# back (under SNAPOLD: due on a changed input alone).
 t_snapkeptinputs() {
   local f
   setup '[]'
   tune '.test.map = ".conveyor/own-map.json"'
-  echo '{}' > "$R/.conveyor/own-map.json" && mkdir -p "$T/$CASE/cards/release" && echo '{}' > "$T/$CASE/cards/release/run.json" \
-    || fail "the map or the release run's record could not be written"
+  echo '{}' > "$R/.conveyor/own-map.json" && echo '{}' > "$R/.conveyor/test-map.json" && mkdir -p "$T/$CASE/cards/release" \
+    && echo '{}' > "$T/$CASE/cards/release/run.json" || fail "the maps or the release run's record could not be written"
   loop snapshot --fresh > /dev/null || fail "no snapshot"
-  for f in "$R/.conveyor/project.json" "$R/.conveyor/own-map.json" "$T/$CASE/cards/release/run.json"; do
-    snapage 20
+  for f in "$R/.conveyor/project.json" "$R/.conveyor/own-map.json" "$R/.conveyor/test-map.json" "$T/$CASE/cards/release/run.json"; do
+    # snapage dates no file under cards/release: left newer than the kept snapshot, the release run made each pass due.
+    snapage 20; touch -t 200001010000 "$T/$CASE/cards/release/run.json" || fail "the release run's record could not be dated"
     cat "$f" > "$T/$CASE/was" && cat "$T/$CASE/was" > "$f" || fail "$f could not be written in place"
     snapwrote "$f was written in place"
   done
@@ -338,29 +343,7 @@ t_snapkeptcommit() {
   [ "$out" = "[true,\"$c\"]" ] || fail "health's loop and commit, read after loop.json named a loop on commit $c: $out"
 }
 
-# The kept-snapshot cases below write the kept snapshot by hand and read it as a reader does (snapprint), with no build.
-utcat() { (export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "$1"); } # <epoch seconds>: that time as a record line has it
-# keptsnap <json>: the kept snapshot <json>, one line as a build writes it, dated 20 s ago; KEPTAT is its snapshotAt.
-keptsnap() {
-  local e=$((EPOCHSECONDS - 20)) t
-  printf -v t '%(%Y%m%d%H%M.%S)T' "$e"; KEPTAT=$(utcat "$e")
-  jq -c . <<<"$1" > "$ST/snapshot.json" && touch -t "$t" "$ST/snapshot.json" || fail "the kept snapshot $1 could not be written"
-}
-# keptline <card> <issue> <step> <time> [<json>]: a card line appended to the records, its fields after the line's own.
-keptline() {
-  jq -cn --arg c "$1" --argjson n "$2" --arg s "$3" --arg t "$4" --argjson x "${5:-{\}}" \
-    '{card: $c, issue: $n, step: $s, time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", repo: "r"} * $x' >> "$ST/cards.jsonl" \
-    || fail "the line $3 of $1 could not be written"
-}
-# keptread: `loop snapshot` while the build lock and the GitHub lock are held: the writer the read starts ends at its
-# GitHub ask (snapask nowait) and never replaces the kept snapshot written by hand.
-keptread() {
-  local a b rc
-  exec {a}>>"$ST/snapshot.json.lock" {b}>>"$ST/snapgh.lock" && flock "$a" && flock "$b" || fail "the snapshot locks could not be held"
-  loop snapshot; rc=$?
-  exec {a}>&- {b}>&-
-  return "$rc"
-}
+# The kept-snapshot cases below write the kept snapshot by hand and read it as a reader does (helpers/keptsnap.sh).
 
 # Bug it catches: a follow-up issue that the Follow-ups rule skipped sits in queue.skipped, with no followup flag, and
 # the kept snapshot read followup only from queue.next, order, holding and waiting: picked once the rule was turned on,
@@ -450,37 +433,29 @@ t_snapkeptpushfiling() {
   [ "$s" = "[[\"$c\",\"2026-11-17T10:03:00Z\"]]" ] || fail "recordsNow.blocked after the push of a card blocked on its failed filing: $s"
 }
 
-# The writer cases below build a snapshot, then run a reader, whose background writer (snapwriter) finds the kept
-# snapshot due on the clock. writerkept <seconds>: marks the kept snapshot (a field kept, which no build writes), dates
-# every file of the case and the state folder <seconds> ago and the GitHub answers' sum (KEPT.gh) now, as a build that
-# ended now leaves them. writerend: runs the reader, waits for its writer to end (it dated KEPT.checked under the build
-# lock and let go of the lock), and prints true when the kept snapshot is still the one marked: the writer built none.
-# writersetup: the case's setup with one open issue: an empty issues list dates ISSUESREAD at each ask of GitHub, an
-# input, so the writer would build every time.
-writersetup() { setup "$(jq -cs . <(issue 1 2026-11-01 P2))"; }
-writerkept() {
-  local t
-  jq -c '. + {kept: true}' "$ST/snapshot.json" > "$ST/snapshot.json.new" && mv -f "$ST/snapshot.json.new" "$ST/snapshot.json" \
-    || fail "the kept snapshot could not be marked"
-  printf -v t '%(%Y%m%d%H%M.%S)T' $((EPOCHSECONDS - $1))
-  find "$T/$CASE" "$ST" -exec touch -h -t "$t" {} + && touch "$ST/snapshot.json.gh" || fail "the case's files could not be dated $1 s ago"
-  # The last writer's look: writerend waits for the next writer's.
-  rm -f "$ST/snapshot.json.checked" || fail "the last writer's look could not be removed"
-}
-# hourmid: a TZ whose local time now is mid-hour (minute 30), so a time minutes ago and the writer's look share one
-# local hour: snapsame() builds an idle snapshot of an earlier hour again for that alone (with the survey on), so a
-# case of another input that crossed the hour would pass with no check of that input.
-hourmid() { local m=$(((90 - 10#$(export TZ=UTC; printf '%(%M)T' -1)) % 60)); printf '<+00%02d>-00:%02d' "$m" "$m"; }
-writerend() {
-  loop snapshot > /dev/null || fail "the reader failed"
-  # wait: the writer runs in the background of the reader; its end is seen only from outside, as its lock let go.
-  wait_until "[ -e '$ST/snapshot.json.checked' ] && flock -n '$ST/snapshot.json.lock' true" || fail "the writer did not end"
-  jq -r '.kept // false' "$ST/snapshot.json"
+# Self-heals entry hd305d1846df3. Bug it catches: a read between two picks of one turn has the card the first started
+# (its picked line, after loop.json's last write) but loop.json's count from before it, and recordsNow.building stayed
+# 0, so ON THE BELT showed 0/4 slots beside it. Once loop.json names the card, it counts once.
+t_snapkeptbuildsince() {
+  local c=c20261117T100000-r-9 t s
+  setup '[]'; keptsnap '{"health": {"blocked": []}, "needsYou": {"blocked": []}}'
+  printf -v t '%(%Y%m%d%H%M.%S)T' "$((EPOCHSECONDS - 10))"
+  jq -cn --argjson p "$$" '{pid: $p, state: "running", building: 0, waiting: 0, running: 0, cards: []}' > "$ST/loop.json" && touch -t "$t" "$ST/loop.json" \
+    || fail "loop.json could not be written"
+  keptline "$c" 9 picked "$(utcat "$EPOCHSECONDS")" '{"title": "t"}'
+  s=$(keptread | jq -c '.recordsNow | [.building, .running]')
+  [ "$s" = '[1,1]' ] || fail "with loop.json (building 0, cards []) and $c picked since: recordsNow [building, running] are $s, not [1,1]"
+  jq -cn --argjson p "$$" --arg c "$c" '{pid: $p, state: "running", building: 1, waiting: 0, running: 1, cards: [$c]}' > "$ST/loop.json" && touch -t "$t" "$ST/loop.json" \
+    || fail "loop.json could not be written"
+  s=$(keptread | jq -c '.recordsNow | [.building, .running]')
+  [ "$s" = '[1,1]' ] || fail "with loop.json (building 1, cards [$c]) and $c picked since: recordsNow [building, running] are $s, not [1,1]"
 }
 
-# Bug it catches: snapsame() kept an idle snapshot built in an earlier hour only when the test-speed survey, whose
-# next date moves at the hour, was on; with the survey off (the setup's pack), the snapshot was built again each hour.
-# With a weekly survey at 03:00 it still builds again: kept at 03:30 on a Monday (CONVEYOR_NOW, read in UTC), the
+# The writer cases below use the helpers of helpers/snapwriter.sh: writersetup, writerkept, hourmid and writerend.
+
+# Bug it catches: snapsame() never kept an idle snapshot built in an earlier hour, so with the test-speed survey off
+# (the setup's pack), the snapshot was built again each hour. Now it keeps it while the survey, whose next date moves
+# at the hour, is off. With a weekly survey at 03:00 it still builds again: kept at 03:30 on a Monday (CONVEYOR_NOW, read in UTC), the
 # snapshot names that Monday, and at 04:30 the next Monday; a writer that kept it would name a date already gone.
 t_snapwritehour() {
   local -x TZ=UTC
@@ -559,8 +534,6 @@ t_snapsamesums() {
       '{main: $o, stateDir: $sd, dayUsd: 1, records: [{repo: "belt", main: $m}, {repo: "other", main: $l}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
     || fail "the host file could not be made"
   loop snapshot --fresh > /dev/null || fail "no snapshot"
-  snapsamenow() { ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; trap 'if snapsame; then echo same >&3; else echo due >&3; fi' EXIT
-    . "$SRC/conveyor.sh" snapshot --times > /dev/null 2>&1 ) 3>&1; }
   [ "$(snapsamenow)" = same ] || fail "snapsame() did not keep the snapshot it had just built"
   echo '{"x":1}' > "$ST/snapgh/cardparents.new" || fail "the half-written answer could not be made"
   [ "$(snapsamenow)" = same ] || fail "snapsame() counted a cardparents.new that github() had not moved into place"

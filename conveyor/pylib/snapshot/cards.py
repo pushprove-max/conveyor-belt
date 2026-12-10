@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The card parts of the snapshot (lib/snapshot.sh, snapshot()), each as its jq there makes it:
+"""The card parts of the snapshot, each as the jq of lib/snapshot.sh made it:
 
   queue(upall, rw, area, fu)    queue's order, holding, skipped and waiting, of the whole pick list (upnext ... all)
   waitson(q, ...)               q with waitsOn on each waiting issue: the state of each issue it waits on (depstate)
   tcqueue(e, ...), queuecards   queue's cards: each card with no GitHub issue waiting to be picked (TCQUEUE), then
                                 its release and its part
-  nextup(upall, rw)             next: the first 10 issues pick would take
+  nextup(upall, rw)             next: the first 10 issues pick would take, the release's held ones in the room left
   built(issues, label, since)   built: the open issues with the built label
   places(rows, every, tid)      where each split part is in its split; partof() gives a row its part: {n, of[, grown]}
   inflight(rows)                inFlight: each open card with the accounts it started on
@@ -14,7 +14,7 @@
 
 rw is the release limit ({issues, cards, version}, or None while it is off); area the pack's labels.areaPrefix; fu the
 follow-up label (FOLLOWUP); rows the snapshot's rows ($c), every the rows and the retried ones ($all[0]), tid the
-cards' record by entry id ({<id>: {card, all}}: snapshot()'s $tid); e the record of the cards with no GitHub issue
+cards' record by entry id ({<id>: {card, all}}: assemble.tacards()'s tid); e the record of the cards with no GitHub issue
 ($tt[0].queued), iss and issues the open issues (None while not listed), cf and cp queuedfar()'s and queuedparents()'s
 answers, shuts [SHUT, OWNSHUT, ENGSHUT], rules the control record's rules, prio the pack's priority labels."""
 import re
@@ -23,6 +23,7 @@ from ..control.jq import Fails
 from ..control.routes import readjson
 from ..rowsview import JqError, alt, each, g, isnum, jadd, jtype, text, truth, unique
 from ..views import enc
+from .jqv import capture
 
 RELEASE = re.compile(r"(^|\n)[ \t]*Release fix:[ \t]*\S")
 PART = re.compile(r"^Split part of #([1-9][0-9]*)$")
@@ -37,6 +38,9 @@ CARDID = re.compile(r"c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]*-[0-9]+(?![A-Za-z0-9_])"
 CARDNUM = re.compile(r"-([1-9][0-9]*)$")
 FROMLINE = re.compile(r"^From: ([A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?), who opened the issue this follows up\.$", re.MULTILINE)
 HEAL = "Conveyor's self-heals list holds the findings"
+# splitnote (SPLITUNREC, lib/grow.sh), on a line of a body: p the parent, c the card its split note names (None for a
+# grown slice's note).
+SLICE = r"^\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\. Conveyor card (?<c>[^ ]+) split #)?"
 
 
 def tostring(v):
@@ -58,6 +62,16 @@ def labels(x):
     return [y.get("name") if isinstance(y, dict) else y for y in each(alt(x.get("labels"), []))]
 
 
+def unrecorded(lines):
+    """unrecorded (SPLITUNREC, lib/grow.sh) of the card lines (the live and the retried records): each card whose plan
+    of a split (a start line with plan) no split line records, neither its own nor that of a card that finished it
+    (split.resumed)."""
+    rec = {y for x in lines if x.get("step") == "split"
+           for y in (x.get("card"), x["split"].get("resumed") if isinstance(x.get("split"), dict) else None) if isinstance(y, str)}
+    return {x["card"] for x in lines if x.get("step") == "start" and x.get("plan") is not None
+            and isinstance(x.get("card"), str) and x["card"] not in rec}
+
+
 def cardkind(x, fu):
     """CARDKIND (lib/cardlanes.sh): the lane kind of an issue, a queued card or a picked line x."""
     k = tostring(x.get("label") if truth(x.get("label")) else "")
@@ -71,7 +85,7 @@ def cardkind(x, fu):
     if isinstance(x.get("mainRed"), str):
         return "red"
     if isinstance(x.get("file"), str) or isinstance(x.get("testFile"), str) \
-            or tostring(x.get("title") if truth(x.get("title")) else "").startswith("Flaky test: "):
+            or tostring(x.get("title") if truth(x.get("title")) else "").startswith(("Flaky test: ", "Flaky tests: ")):
         return "test"
     if x.get("number") is None and fu in labels(x) and not k.startswith("Split part of"):
         return "followup"
@@ -112,7 +126,7 @@ def drop(o, *ks):
 
 
 def queue(upall, rw, area, fu):
-    """queue's order, holding, skipped and waiting (snapshot()), of the pick list upall; None for none."""
+    """queue's order, holding, skipped and waiting, of the pick list upall; None for none."""
     if upall is None:
         return None
     es = [entry(x, area, fu) for x in upall]
@@ -131,6 +145,8 @@ def depstate(n, k, e, d):
     the pick list, d: the facts waitson() reads once."""
     if k is not None and k.get("result") == "":
         return "building"
+    if n in d["now"]:
+        return d["now"][n]
     if k is not None and k.get("step") == "closed" and k.get("reason") in d["shuts"][1:]:
         return "shut"
     if n in d["held"]:
@@ -149,11 +165,13 @@ def depstate(n, k, e, d):
     return "queued" if n in d["order"] else "open, no card"
 
 
-def waitson(q, rows, upall, ctl, issues, builtl, shuts, yes, lintyes):
-    """q (queue()) with waitsOn on each waiting issue: {issue, state: depstate} of each issue number it waits on."""
+def waitson(q, rows, upall, ctl, issues, builtl, shuts, yes, lintyes, now=None):
+    """q (queue()) with waitsOn on each waiting issue: {issue, state: depstate} of each issue number it waits on. now:
+    filingstates() of the card lines, the issues that hold their dependents open or closed while they file their
+    follow-ups, each with its state."""
     if q is None or q.get("waiting") is None:
         return q
-    d = {"shuts": shuts, "held": each(alt(g(alt(ctl, {}), "held"), [])), "yes": yes, "lintyes": lintyes, "builtl": builtl,
+    d = {"shuts": shuts, "now": dict(now or {}), "held": each(alt(g(alt(ctl, {}), "held"), [])), "yes": yes, "lintyes": lintyes, "builtl": builtl,
          "open": each(alt(issues, [])), "order": [g(x, "issue") for x in each(alt(q.get("order"), []))]}
 
     def state(n):
@@ -247,11 +265,31 @@ def filingnow(rows, at):
     """filingnow($cards; $at) (DEPS): the issues that hold their dependents, open or not: the newest card's landed line
     with filing has no filed or blocked line after it, or its filed line is not older than at, the open issues'
     readat; with no at (a list with no readAt, as an empty one), while a follow-up its filed line names has not landed."""
+    return list(filingstates(rows, at))
+
+
+# The states of filingstates(): an issue whose card files its follow-ups now, one whose filed line is not older than
+# the open issues' read (the list may lack a follow-up it filed), and one whose follow-ups have not landed (no read time).
+FILING, FILEDREAD, FILEDWAIT = "filing its follow-ups", "waiting for a fresh issue list", "waiting for its follow-ups to land"
+
+
+def filingstates(rows, at):
+    """filingnow()'s issues, in its order, each with why it holds its dependents (depstate()): FILING, FILEDREAD or
+    FILEDWAIT. Bug: an issue whose filed line came after the read began was said to be filing still."""
     s = list(landstate(rows))
     d = landedof(s)
-    return [o["n"] for o in s if (f := o.get("filing")) == "now"
-            or (isinstance(f, str) and f not in ("now", "failed")
-                and (f >= at if isinstance(at, str) else any(x not in d for x in each(alt(o.get("fu"), [])))))]
+    out = {}
+    for o in s:
+        f = o.get("filing")
+        if f == "now":
+            out[o["n"]] = FILING
+        elif isinstance(f, str) and f != "failed":
+            if isinstance(at, str):
+                if f >= at:
+                    out[o["n"]] = FILEDREAD
+            elif any(x not in d for x in each(alt(o.get("fu"), []))):
+                out[o["n"]] = FILEDWAIT
+    return out
 
 
 ISSUESREADAT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z")
@@ -286,10 +324,13 @@ def depwaits(body, d):
 
 def cardwaits(body, d):
     """The card ids body's `Depends on:` lines name that have not ended, an issue's card as its issue number.
-    ended($d): the card of the entry a line names (by its id, card or a card given back), else that id, landed or closed."""
-    own = [y for y in carddeps(body) if alt(next((
-        e.get("card") for e in d["e"] if y in (e.get("id"), e.get("card"), *each(alt(e.get("was"), [])))), None), y) not in d["ended"]]
-    return [int(m.group(1)) if (m := CARDNUM.search(y)) else y for y in own]
+    ended($d): the card of the entry a line names (by its id, card or a card given back), else that id, landed or closed;
+    an id no entry names (a trimmed entry) has ended too when a card picked with it as its entry landed, as testpick()'s
+    cardlanded() reads it ($entrylanded, lib/testaction.sh). Bug: that card was shown waiting on it for good."""
+    def ended(y):
+        e = next((e for e in d["e"] if y in (e.get("id"), e.get("card"), *each(alt(e.get("was"), [])))), None)
+        return alt(e.get("card"), y) in d["ended"] if e is not None else y in d["ended"] or y in d["entrylanded"]
+    return [int(m.group(1)) if (m := CARDNUM.search(y)) else y for y in carddeps(body) if not ended(y)]
 
 
 def pins(x, iss):
@@ -322,6 +363,10 @@ def tcentry(x, d):
     # The parent's lines hold a follow-up on a card they name too, as testpick() does (lib/testaction.sh).
     pw = depwaits(cp[pk] if has and not pu else None, d) + cardwaits(cp[pk] if has and not pu else None, d)
     own = cardwaits(x.get("body"), d)
+    # A slice whose split note names a card with a plan no split line records waits on its parent, as testpick() holds
+    # it ($unrec, lib/testaction.sh).
+    own += [int(c["p"]) for c in (capture(y, SLICE) for y in text(alt(x.get("body"), "")).split("\n"))
+            if c is not None and (c["c"] or "") in d["unrec"]]
     lv = next((i for i, p in enumerate(d["prio"]) if p in each(lb)), len(d["prio"]))  # level($l; $prio), LEVEL in lib/prompts.sh
     o = {"card": x.get("id"), "title": title(x), "kind": alt(x.get("label"), "Tests page" if x.get("file") is not None else "Card"),
          "cardKind": cardkind(x, d["fu"]), "priority": "P3" if lv == len(d["prio"]) else f"P{min(lv, 3)}", "created": x.get("time"), "held": x.get("held") is True,
@@ -337,19 +382,24 @@ def tcentry(x, d):
     return o
 
 
-def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio, now=(), off=()):
+def tcqueue(e, rows, iss, cf, cp, shuts, fu, rules, prio, now=(), off=(), rp=(), unrec=()):
     """tcqueue (TCQUEUE): each card of e with no GitHub issue that waits to be picked, in record order; None for no
-    record. now: filingnow() of the card lines (the rows do not keep a landed line's filing). off: the landed commits
-    main does not hold (offmain(), parts.onmain()): a card landed so has not ended, as testpick() reads it."""
+    record. now: filingnow() of the card lines, or filingstates() (its keys) (the rows do not keep a landed line's filing). off: the landed commits
+    main does not hold (offmain(), parts.onmain()): a card landed so has not ended, as testpick() reads it. rp: the
+    slices a grown change's filing closed, with those filed in their place (growwaits.replaced()), which testpick()'s
+    follow-up chains hold beside the filed follow-ups ($fw). Bug: a card that depends on such a slice showed no wait.
+    unrec: unrecorded() of the card lines; a slice card whose split note names one of them waits on its parent."""
     if e is None:
         return None
     far, off = {}, set(off)
     for f in [alt(x.get("far"), {}) for x in each(alt(iss, []))] + [alt(cf, {})]:
         far = jadd(far, f)
+    ended = {r.get("card") for r in rows if tadone(r, shuts) and not (r.get("step") == "landed" and isinstance(r.get("sha"), str) and r["sha"] in off)}
     d = {"e": each(e), "iss": iss, "cp": cp, "fu": fu, "rules": rules, "prio": prio, "far": far, "done": landed(rows), "now": list(now),
          "open": None if iss is None else [x.get("number") for x in each(iss)],
-         "fc": [{"issue": r.get("issue"), "followups": g(r, "x", "followups")} for r in rows if truth(g(r, "x", "followups"))],
-         "ended": {r.get("card") for r in rows if tadone(r, shuts) and not (r.get("step") == "landed" and isinstance(r.get("sha"), str) and r["sha"] in off)}}
+         "fc": [{"issue": r.get("issue"), "followups": g(r, "x", "followups")} for r in rows if truth(g(r, "x", "followups"))] + list(rp),
+         "ended": ended, "entrylanded": {g(r, "x", "entry") for r in rows if isinstance(g(r, "x", "entry"), str) and r.get("card") in ended},
+         "unrec": set(unrec)}
     have = {r.get("card") for r in rows}
     xs = [x for x in d["e"] if x.get("card") is None or x.get("card") not in have]
     return splitwaits(xs, [tcentry(x, d) for x in xs], rows)
@@ -389,17 +439,21 @@ def queuecards(tc, rw, place, fuch=None):
 
 
 def nextup(upall, rw):
-    """next: the first 10 issues of upall that pick would take, in its order; None while the pick list is not read."""
+    """next: 10 issues of upall that pick would take, in its order; None while the pick list is not read. The ten are
+    the first 10 the release limit lets through, then the first ones it holds (release) in the room left, all kept in
+    upall's order: held ones ahead of them in the order never push a ready one (a release fix) out of the ten."""
     if upall is None:
         return None
     out = []
-    for x in [x for x in upall if pickable(x)][:10]:
+    for x in [x for x in upall if pickable(x)]:
         o = {"issue": x.get("number"), "title": title(x), "priority": x.get("p"), "followup": not truth(x.get("later")),
              "retried": x.get("again")}
         if truth(x.get("forced")):
             o.update(forced=True, waitsFor=x.get("waits"))
         out.append(relwait(o, rw))
-    return out
+    ready = [i for i, o in enumerate(out) if "release" not in o][:10]
+    keep = set(ready + [i for i, o in enumerate(out) if "release" in o][:10 - len(ready)])
+    return [o for i, o in enumerate(out) if i in keep]
 
 
 def built(issues, label, since):

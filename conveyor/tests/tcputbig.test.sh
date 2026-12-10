@@ -31,6 +31,25 @@ t_tcputbig() {
     || fail "testissue f.test.sh with 3,200 landed cards of no issue and 202 picked entries gave (want 202 entries, the oldest landed one dropped, the open one kept, the new card last: [202,false,true,[\"Speed up f\",null]]): $got"
 }
 
+# Bug it catches (self-heals): the trim kept every landed entry a `Depends on:` line names, also one whose id is the
+# card it landed as (a review follow-up's line names its parent card so: fufile.sh), which the pick finds landed with no
+# entry; so such entries were never dropped. Past the newest 200 picked entries, entry A (id = its landed card, named by
+# a queued card) goes; entry B (id B, landed as a later card) stays: it alone maps B to that card.
+t_tcputownid() {
+  tcsetup
+  local pre=c20261101T000000-conveyor-belt-
+  jq -cn --arg p "$pre" '"1", "2", "3" | {card: "\($p)\(.)", issue: 0, step: "landed", time: "2026-11-01T00:00:00Z",
+    tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl" || fail "the landed lines could not be written"
+  mkdir -p "$ST/testactions" && jq -n --arg p "$pre" '{cards: ([{id: "\($p)1", card: "\($p)1"}, {id: "\($p)9", card: "\($p)2"},
+    {id: "dep", card: null, body: "Fix it.\n\nDepends on: \($p)1\nDepends on: \($p)9"}]
+    + [range(200) | {id: "e\(.)", card: "\($p)\(100 + .)"}] | map({title: "old", body: "old"} + .))}' > "$(nicards)" \
+    || fail "the record of the Tests page's cards could not be written"
+  tcask f.test.sh "Speed up f" "f.test.sh is slow"
+  local got; got=$(jq -c --arg p "$pre" '[any(.cards[]; .id == "\($p)1"), any(.cards[]; .id == "\($p)9"), any(.cards[]; .id == "dep")]' "$(nicards)")
+  [ "$got" = '[false,true,true]' ] \
+    || fail "the trim past 200 newer picked entries gave [entry A kept, entry B kept, the dependent kept] $got; want A dropped (its id is its landed card), B and the dependent kept: [false,true,true]"
+}
+
 # Bug it catches (#1859): tcfree() slept until the clock's next second for each card id of a second already taken, under
 # the record's lock (tcadd()), so Optimize of 20 files with Cards with no GitHub issue on took 20 s or more. Three cards
 # added in one second take that second and the next two, with no sleep. The clock is held at one second and sleep

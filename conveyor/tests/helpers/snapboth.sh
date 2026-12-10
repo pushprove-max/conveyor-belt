@@ -31,3 +31,8 @@ snapkept() {
   local lk rc; exec {lk}>>"$ST/snapshot.json.lock" && flock "$lk" || fail "the kept lock could not be held"
   loop snapshot; rc=$?; exec {lk}>&-; return $rc
 }
+# snapsamenow: same or due, as snapsame() (commands/snapshot.sh) says of the kept snapshot. It is called as
+# `conveyor.sh snapshot` loads it (its EXIT trap, after `snapshot --times` exits): the writer that calls it runs in the
+# background, and its one outcome a read could see is a build that did not happen.
+snapsamenow() { ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; trap 'if snapsame; then echo same >&3; else echo due >&3; fi' EXIT
+  . "$SRC/conveyor.sh" snapshot --times > /dev/null 2>&1 ) 3>&1; }

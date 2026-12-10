@@ -58,12 +58,17 @@ def clean(text):
     return ANSI.sub("", text).replace("\0", "").replace("\r", "")
 
 
+def testbegun(ls):
+    """skiprun()'s records part: the card's last start or end line is its Test step's start."""
+    m = [x for x in ls if x.get("step") == "start" or x.get("step") in ENDED]
+    z = m[-1] if m else {}
+    return z.get("step") == "start" and z.get("of") == "test" and (z.get("before") if z.get("before") not in (None, False) else "") == ""
+
+
 def skiprun(c, ls, cards):
     """skiprun(): the card's Test step's run runs now (its last start or end line is the Test step's start, and the
     test entry of its live record names a pid that kill -0 reaches)."""
-    m = [x for x in ls if x.get("step") == "start" or x.get("step") in ENDED]
-    z = m[-1] if m else {}
-    if not (z.get("step") == "start" and z.get("of") == "test" and (z.get("before") if z.get("before") not in (None, False) else "") == ""):
+    if not testbegun(ls):
         return False
     try:
         vs = values(readtext(os.path.join(cards, c + ".live")) or "")
@@ -390,3 +395,36 @@ def acts(f, cs):
             a.append("shut")
         out[c] = a
     return out
+
+
+def keptacts(cs):
+    """snapacts() (commands/snapshot.sh) of the card lines cs (objects): of each card, {shut, test, begun}, by the
+    build's own rules. shut: stuckstep() gives a step and shutends() lets shut end it there. test: testbegun().
+    begun: begun() (snapbelt.py) of its lines; a wait for its seat's CLI, which only its live record names, shows
+    from the next build."""
+    from .snapbelt import begun
+    by = {}
+    for x in cs:
+        if isinstance(x.get("card"), str):
+            by.setdefault(x["card"], []).append(x)
+    out = {}
+    for c, ls in by.items():
+        s = stuckstep(c, ls)
+        out[c] = {"shut": s is not None and shutends(c, s, ls), "test": testbegun(ls), "begun": begun({}, ls)}
+    return out
+
+
+if __name__ == "__main__":  # snapacts() (commands/snapshot.sh) runs it by PYMOD: the card lines on stdin, one a line
+    import sys
+
+    from ..views import enc
+    from .jqv import loads
+    got = []
+    for t in sys.stdin:
+        try:
+            v = loads(t)
+        except ValueError:
+            continue
+        if isinstance(v, dict):
+            got.append(v)
+    print(enc(keptacts(got)))

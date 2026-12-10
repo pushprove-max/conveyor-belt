@@ -14,7 +14,7 @@
 # OpenCode one the review's read-only agent (ocrun()) and an agy one the read-only guard hook (agyready(), lib/agy.sh). The ask returns once the session has started, or is queued
 # behind TAMAX running actions (taqueue()).
 # Each action keeps, in $TESTACTS: <id>.json, its record: {id, action, file, project, commit (main's commit at the
-# ask, the one it reads), start (the ask while it is queued, then its start), end (null while it runs), state (queued,
+# ask, the one it reads; a suite plan's, main's commit at its start: spcommit(), lib/suiteplan.sh), start (the ask while it is queued, then its start), end (null while it runs), state (queued,
 # running, done, stopped, failed or timed out), cli, model, effort, limit (TESTACTION_TIMEOUT, the seconds it may run;
 # a debugger's TADEBUGLIMIT, lib/testdebug.sh, with its case and round), zone and hours (explain: its --time, the zone, or null for this machine's, and the clock of its facts' times), verdict (judge: the word its text's last line names, VERDICT: <keep | speed up | split | merge | delete |
 # stabilise | indirect> (taverdict()), else "no verdict"; explain: null), hollow and hollowSkipped (judge: the hollow cases its HOLLOW lines name, and the
@@ -24,7 +24,7 @@
 # it stays after the session ends. `conveyor.sh testaction stop <id>` ends that one session and no other, or takes a
 # queued one off, unstarted. `testaction debug <test file> <case> <debugger>...`: lib/testdebug.sh (tadebug()); `testaction suite-plan [--target <min>]`, a session about the whole suite: lib/suiteplan.sh (suiteplan()); `testaction pattern-scan [<flag> <value>]...`, a session about the bug classes of the git history: lib/patternscan.sh (patternscan()).
 # `conveyor.sh testaction run <test file>` is no session: it runs the file alone, now, on a test slot (tafile()).
-TESTACTS=${STATE%/*}/testactions; . "${BASH_SOURCE[0]%/*}/grow.sh" || return 1 # grow.sh: testpick() reads the slices a recovered filing handed on (GROWTO), as lib/slices.sh does not load with every command
+. "${BASH_SOURCE[0]%/*}/grow.sh" || return 1 # grow.sh: testpick() reads the slices a recovered filing handed on (GROWTO), as lib/slices.sh does not load with every command
 # shellcheck disable=SC2034 # used in lib/mutate.sh and lib/testfiles.sh
 MUTS=$TESTACTS/mutations # the mutation checks' records (lib/mutate.sh)
 TAVERDICTS='keep|speed up|split|merge|delete|stabilise|indirect'
@@ -180,48 +180,61 @@ tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/nu
   id=$(tcfree "$rec")
   # The picked cards the trim may drop (none with the records unread): those whose work is on main (TADONE), but one whose proof deleted or merged its test file (bugproof speed.fix), the only source of its removed mark (testspart()), and a split part
   # (label "Split part of #<n>"), which the next card of a stopped split finds here by its body (splitmade(), lib/slices.sh; bug: a landed part was dropped, and made again; one an older engine dropped, splitgone() finds by its picked line).
-  # A card blocked, open or given back (`retry`) keeps its entry, which the loop picks it again by (testpick()). So does one a `Depends on:` line in the record names: it alone names the card it landed as, when that is a later card of the entry (a shut card landed by hand: `land-branch`), so the dependent waited with no end (cardlanded(), partfree()).
+  # A card blocked, open or given back (`retry`) keeps its entry, which the loop picks it again by (testpick()). So does one whose id or a card given back (was), not the card it landed as, a `Depends on:` line in the record names: it alone names the card it landed as, when that is a later card of the entry (a shut card landed by hand: `land-branch`), so the dependent waited with no end (cardlanded(), partfree()). A line that names the landed card itself (a review follow-up's, fufile.sh) finds it with no entry.
   drop=$({ stdb ask issue cards 0 && endedrecs || echo '"unread"'; } | jq -cn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '[inputs] | if any(.[]; . == "unread") then {}
     else [.[] | objects | select((.card | type) == "string")] | group_by(.card)
       | map(select(any(.[]; '"$TADONE"') and (any(.[]; .step == "bugproof" and (.speed.fix? | IN("deleted", "merged"))) | not)) | {key: .[0].card, value: true}) | from_entries end' 2>/dev/null) || drop='{}'
   # The record goes to jq on its input, and the body as a file: Linux refuses an argument over 128 KiB.
+  # A card filed held is filedheld too, until a release (testcardact()): askheldgone() (lib/needsask.sh) releases on its
+  # Needs-you item's answer only a hold so marked, the hold the item asks about.
   jq -c --arg f "$1" --arg t "${2:0:200}" --rawfile b <(printf '%s' "$3") --arg at "$(clock)" --arg id "$id" --arg held "${4:-}" --arg label "${5:-}" --arg labels "${6:-}" --arg parent "${7:-}" --slurpfile drop <(printf '%s' "$drop") \
     --arg area "$(filearea "" "${1:-$3}" 2>/dev/null)" --arg ap "${AREA:-}" --arg ty "${TYPE:-}" --argjson pr "${PRIOS:-[]}" \
     "$DEPS"'. + [{file: (if $f == "" then null else $f end), title: $t, body: $b, time: $at, id: $id, card: null}
-      + {foreman: ($held == "foreman")} + (if $held == "held" or $held == "foreman" then {held: true} else {} end) + (if $label == "" then {} else {label: $label} end)
+      + {foreman: ($held == "foreman")} + (if $held == "held" or $held == "foreman" then {held: true, filedheld: true} else {} end) + (if $label == "" then {} else {label: $label} end)
       + (($labels | if . == "" then null else fromjson end) as $l | if $area == "" or any(($l // [])[]; startswith($ap)) then (if $l == null then {} else {labels: $l} end)
          else {labels: (($l // [$ty, $pr[-1]]) + [$area])} end)
       + (if $parent == "" then {} else {parent: ($parent | tonumber)} end)]
     | ([to_entries[] | select(.value.card != null) | .key] | .[:-200]) as $old | ([.[] | select(.body // "" | type == "string") | carddeps[]] | INDEX(.)) as $need
-    | {cards: [to_entries[] | select((.key | IN($old[])) and $drop[0][.value.card] == true and ((.value.label | strings) // "" | test("^Split part of #[1-9][0-9]*$") | not) and (any(.value.id, .value.card, (.value.was // [])[] | strings; $need[.] != null) | not) | not) | .value]}' <<<"$rec" > "$TACARDS.new" \
+    | {cards: [to_entries[] | select((.key | IN($old[])) and $drop[0][.value.card] == true and ((.value.label | strings) // "" | test("^Split part of #[1-9][0-9]*$") | not) and (.value.card as $c | any(.value.id, (.value.was // [])[] | strings | select(. != $c); $need[.] != null) | not) | not) | .value]}' <<<"$rec" > "$TACARDS.new" \
     && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; echo "conveyor: the record of the Tests page's cards could not be written; no card started" >&2; return 1; }
   echo "$id"
 }
 # `conveyor.sh card [--release <version>] <title> <body>`: a card the Foreman's owner ordered (the Foreman runs it as
 # `foreman.sh ask <project> card ...`), or with --release the fix card of a red test file of a release's suite, whose body
-# then has the line `Release fix: <version>` (relfixes(), lib/fulltest.sh). An order that files an issue (it has the pack's
-# type label, as a fix issue has) is refused with no `## Cause` section, as the Foreman's filing hook refuses a fix issue.
+# then has the line `Release fix: <version>` (relfixes(), lib/fulltest.sh). An order that files an issue is refused with
+# no `## Cause` section, as the Foreman's filing hook refuses a fix issue.
+# Its type label (labels.type) follows the body, read with its fenced blocks out: a `Labels:` line gives the type and
+# area labels it names, as a plan's issue reads it (planlabels(), lib/issueform.sh); with none, a fix's body (a
+# `## What happens now` section, fixbody()) gets the type label and any other none, so a cleanup or a feature is not
+# held to the bug-card check (bug #3197: every order had it). A release's fix card (--release) always has it.
 # With the control record's rules.foremanissues (rules.releaseissues for --release) false (the Rules tab's Cards with no
 # GitHub issue) it starts a card with no GitHub issue (tcadd()), held until the owner's yes, as an issue the Foreman files
-# is. Otherwise it files the issue, with the pack's type and last priority and the area label of the file its body, else its title, names (cardarea(), lib/areas.sh), and holds it; the issue is made with the
+# is. Otherwise it files the issue, with that type label, the last priority and the area label of the file its body, else its title, names (cardarea(), lib/areas.sh), and holds it; the issue is made with the
 # built label, which the pick skips, taken off once the hold is in the control record. Prints what it started or filed.
 cardnew() { # [--release <version>] <title> <body>
-  local rule=foremanissues label='Foreman order' body='' out n u nocard rc a
+  local rule=foremanissues label='Foreman order' body='' out n u nocard rc a h l ty=$TYPE
   [ "${1:-}" != --release ] || { [[ ${2:-} =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]] || { echo "usage: conveyor.sh card [--release <version>] <title> <body>" >&2; return 2; }
     rule=releaseissues label='Release fix'; body=$'\n\nRelease fix: '$2; shift 2; }
   [ $# = 2 ] && [[ -n ${1//[[:space:]]/} && $1 != *$'\n'* && -n ${2//[[:space:]]/} ]] || { echo "usage: conveyor.sh card [--release <version>] <title> <body>" >&2; return 2; }
   body=$2$body; a=$(cardarea "$1" "$body") || a=''
+  if [ "$rule" = foremanissues ]; then
+    # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
+    h=$(unfenced 0 "" "$body") || { printf -v h "$UNFENCED_WHY" "$h"; echo "conveyor: $h Nothing filed." >&2; return 2; }
+    l=$(planlabels "\"${1:0:200}\"" "$h") || return 2
+    if [ -n "$l" ]; then ty=${l%%$'\t'*} l=${l#*$'\t'}; a=${l:-$a}
+    else fixbody "$h"; rc=$?; [ "$rc" = 0 ] || ty=''; [ "$rc" = 0 ] || [ "$rc" = 3 ] || { echo "conveyor: whether the body is a fix's (a \"## What happens now\" section) could not be read (exit $rc); nothing filed" >&2; return 2; }; fi
+  fi
   nocard=$(ctl 2>/dev/null | jq -r --arg r "$rule" '.rules[$r] == false' 2>/dev/null)
   if [ "$nocard" != true ] && ! grep -qE '^[[:space:]]*##[[:space:]]+Cause[[:space:]]*$' <<<"$body"; then
-    echo 'conveyor: an order that files an issue files a fix issue (it has the pack'"'"'s type label), and a fix issue needs a "## Cause" section: the source of the problem, a place in the code that already solves the same problem (or that none was found), and what the reader sees when the data is stale or missing. Add it and run the command again.' >&2; return 2
+    echo 'conveyor: an order that files an issue needs a "## Cause" section: the source of the problem, a place in the code that already solves the same problem (or that none was found), and what the reader sees when the data is stale or missing. Add it and run the command again.' >&2; return 2
   fi
   if [ "$nocard" = true ]; then
-    n=$(tcadd "" "$1" "$body" held "$label" ${a:+"$(jq -cn --arg t "$TYPE" --argjson p "$PRIOS" --arg a "$a" '[$t, $p[-1], $a]')"}) || return 1
+    n=$(tcadd "" "$1" "$body" held "$label" "$(jq -cn --arg t "$ty" --argjson p "$PRIOS" --arg a "$a" '[$t, $p[-1], $a] | map(select(. != ""))')") || return 1
     echo "conveyor: card $n is held, as it was asked for a Foreman session: release it (conveyor.sh control release $n) once the owner says yes" >&2
     echo "Card queued with no GitHub issue: ${1:0:200}"; return 0
   fi
   # Made with the built label, which the pick skips, until the hold is in the control record (as testissue() does).
-  out=$(gh_write issue create --title "${1:0:200}" --label "$TYPE" --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?; u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
+  out=$(gh_write issue create --title "${1:0:200}" ${ty:+--label "$ty"} --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?; u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
   [ -n "$n" ] || { ghunfiled "the issue" "$rc" "$out"; return 1; }
   echo "$u" # at once: an ask stopped at its limit while the hold waits still has the link (askfiling(), foreman/lib.sh)
   tahold "$n" 'it was filed for a Foreman session'
@@ -247,8 +260,8 @@ tcfree() { # <the record's cards json>
     || jq -e --arg c "$card" 'any(.[]; . as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))' <<<"$1" >/dev/null; do t=$((t + 1)); done
   printf '%s' "$card"
 }
-# Under the lock (pick()), after the main-red fix cards and ahead of the queue: the oldest card with no GitHub issue
-# that is not picked yet, not held (testcardact()), and whose `Depends on:` lines name no card id (c<date>T<time>-<project>-<issue>,
+# Under the lock (pick()), after the main-red fix cards and ahead of the queue: the first card with no GitHub issue,
+# in the order below (placed in `control order` first, then the oldest), that is not picked yet, not held (testcardact()), and whose `Depends on:` lines name no card id (c<date>T<time>-<project>-<issue>,
 # 0 for a card of no issue) that has not landed or ended as already done (TADONE): the card of that id, or the card now of the entry
 # that id is or was, and no issue (#N) that is open and has not landed, or still files its follow-ups (waitsof() and filingnow(), as upnext() reads it), and that has none of
 # its labels set to never build (rules.never). A review follow-up's body names its parent card so, so it waits for its parent to land; it also waits on each open issue its parent issue's `Depends on:` lines name, read at each pick (tcparents(), lib/partwait.sh). Any size: no split
@@ -263,7 +276,7 @@ tcfree() { # <the record's cards json>
 # A run limited by --only (ONLY, a json list of issues) takes only the cards that follow up one of them (parent: a review follow-up
 # or a split part), as it takes their issues': an issue it names grows to its GitHub parts (an open parent's, and each open issue whose umbrella it is) and the follow-ups of its cards, as
 # upnext() grows it (jq/upnext.jq), so a follow-up of a part of a named umbrella is taken; with the Follow-ups rule off (rules.followups false) no follow-up card or split part
-# is taken, as no follow-up issue is (jq/upnext.jq): a card is one by its follow-up label. While the release limit is on (RELONLY: rellimit(), lib/pick.sh), only its cards. Under a pause (PAUSEONLY: pausepick(), lib/relfix.sh; pickrun(), lib/pick.sh, for a red release's fix cards) it gives back only the cards of its release limit (the notes card or a fix card, blocked on its first build) and blocks no part: the other cards wait. A slice that the filing of a grown change closes (replaces, on its start line in the card records or the retried lines: growcheck(), lib/slices.sh) counts as filed from its parent, as upnext() reads it (jq/upnext.jq), and from each slice a grown line of that parent filed that takes one of its files, or that a recovered filing's start line handed it on to (to, growresume(); a line written before to was recorded names none, so the open slices filed in its place count: growto(), lib/grow.sh) ($nw): a card whose `Depends on:` names it waits on that parent and on those slices until each lands or closes ($fw), as growwait() and growafter() move the waits of GitHub issues only. Bugs: the closed slice was no wait, and the card started before its replacement landed; then it started once the parent landed, with the replacement still open. The queue is read once a pick (pick(), lib/pick.sh): with TCKEEP set, this prints its reading (a key, the order, the record and the cards it can take, before the order's first ready issue and the lanes are applied), which pick() keeps in TCKEPT; a later call with the same key (upkey() of the issues, PAUSEONLY, the record and the control record as read then) reads TCKEPT, not the queue. TCKEPT ends with the pick.
+# is taken, as no follow-up issue is (jq/upnext.jq): a card is one by its follow-up label. While the release limit is on (RELONLY: rellimit(), lib/pick.sh), only its cards. Under a pause (PAUSEONLY: pausepick(), lib/relfix.sh; pickrun(), lib/pick.sh, for a red release's fix cards) it gives back only the cards of its release limit (the notes card or a fix card, blocked on its first build) and blocks no part: the other cards wait. A slice that the filing of a grown change closes (replaces, on its start line in the card records or the retried lines: growcheck(), lib/slices.sh) counts as filed from its parent, as upnext() reads it (jq/upnext.jq), and from each slice that takes one of its files (those of the last start line that saw it open, else of each: growgone()) and that the filing that closed it filed (the grown line of that line's card or of a later card whose start line names it as closed: a recovered filing; not a later grown change of the parent), or that a recovered filing's start line handed this closed slice (n) on to (to, growresume(); a line written before to was recorded names none, so the open slices filed in its place count: growto(), lib/grow.sh) ($gl, $nh): a card whose `Depends on:` names it waits on that parent and on those slices until each lands or closes ($fw), as growwait() and growafter() move the waits of GitHub issues only. Bugs: the closed slice was no wait, and the card started before its replacement landed; then it started once the parent landed, with the replacement still open. The queue is read once a pick (pick(), lib/pick.sh): with TCKEEP set, this prints its reading (a key, the order, the record and the cards it can take, before the order's first ready issue and the lanes are applied), which pick() keeps in TCKEPT; a later call with the same key (upkey() of the issues, PAUSEONLY, the record and the control record as read then) reads TCKEPT, not the queue. TCKEPT ends with the pick.
 testpick() { # <the open issues json> [the first ready issue]
   local lock rec i k card have h=1 old fuoff never open at iss cards gone c far parts ord rl keep key='' rows dl look='' off
   [ -s "$TACARDS" ] || return 0
@@ -279,6 +292,7 @@ testpick() { # <the open issues json> [the first ready issue]
     parts=$(jq -c '[(.[] | select((.parts // []) != []) | {k: .number, v: [.parts[] | .number | numbers]}), (.[] | select(.umbrella | numbers) | {k: .umbrella, v: [.number]})] | group_by(.k) | map({key: (.[0].k | tostring), value: (map(.v[]) | unique)}) | from_entries' <<<"${1:-[]}" 2>/dev/null) || parts='{}'
     # The unheld cards not picked yet are read as an issue is: the state of each issue of another repository their `Depends on:` lines name is asked now (farstates()), a review follow-up's parent issue's lines with its own (pdeps, punread: tcparents(), lib/partwait.sh); a card with a `Depends on:` line that is neither a list of #N nor one card id (baddeps, DEPS in lib/prompts.sh: `repo #12oops`, `#2 3`) is not picked, as such an issue is not; the record and its far states go to jq on its input, as Linux refuses an argument over 128 KiB. A card given back (card set, its lines gone) is picked again, so it is asked as one not picked yet is; one that landed is not picked again, so it is not asked. The ended list's lines (endedrecs(), lib/records.sh) count as the records': a card whose lines went to the archive ended, and is not given back; a parent card that landed so is landed.
     have=$(stdb ask issue cards 0 && echo && endedrecs) || h=0; rec=$(tcparents "$rec" "${1:-[]}" "$have") || { exec {lock}>&-; echo "conveyor: the review follow-ups' parent issues could not be read; the Tests page's cards wait" >&2; return 1; }
+    tcparentskeep "$rec" # the parents' lines for the idle turn's check (pickfar(), lib/turns.sh)
     far=$(farstates "$(printf '%s\n%s\n' "$rec" "$have" | jq -Rcn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'input | fromjson as $r
       | ([inputs | fromjson? | objects | select('"$TADONE"') | .card | strings] | INDEX(.)) as $landed
       | $r | map(if (.held | not) and $landed[.card // ""] == null then {body: ((.body // "") + "\n" + (.pdeps // ""))} else {} end)')") \
@@ -292,22 +306,27 @@ testpick() { # <the open issues json> [the first ready issue]
     fi
     # The cards of an issue that a `Depends on:` line of an unheld card not picked yet (or given back) names (a review follow-up's parent card), or its parent issue's line names (pdeps): their lines are read too, in one ask of the state store (`card <id> -- card <id> ...`); a held or picked card's lines are not read, as it is not picked.
     mapfile -t dl < <(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --argjson h "$h" "$DEPS"'input | fromjson as $r | ([inputs | fromjson? | objects | .card | strings] | INDEX(.)) as $have | [$r[] | select((.held | not) and (.card == null or ($h == 1 and $have[.card] == null))) | .body = (.body // "") + "\n" + (.pdeps // "") | carddeps[] | select(test("-[1-9][0-9]*$"))] | unique | map("card", ., "--") | .[:-1][]'); [ ${#dl[@]} = 0 ] || have+=$'\n'$(stdb ask "${dl[@]}" 2>/dev/null)
-    [ "$h" = 0 ] || [ -n "${PAUSEONLY:-}" ] || [ -z "${LOCKHELD:-}$look" ] || { have=$(partfree "$rec" "$have" "$look"); [ -n "$look" ]; } || rec=$(partshut "$rec" "$have"); declare -F offlanded >/dev/null || { exec {lock}>&-; echo "conveyor: the pick of the Tests page's cards needs offlanded() (lib/lane.sh), which this command did not load" >&2; return 1; }; off=$(offlanded <<<"$have") || off='' # off: below; a card blocked on a shut sibling that has landed since is given back; one waiting on a sibling shut without landing is blocked once, not picked (lib/partwait.sh); a look and the pick's passes read the first as given back, and block none (tcback())
+    declare -F offlanded >/dev/null || { exec {lock}>&-; echo "conveyor: the pick of the Tests page's cards needs offlanded() (lib/lane.sh), which this command did not load" >&2; return 1; }; off=$(offlanded <<<"$have") || off='' # off: read once, for partfree() and below
+    [ "$h" = 0 ] || [ -n "${PAUSEONLY:-}" ] || [ -z "${LOCKHELD:-}$look" ] || { have=$(partfree "$rec" "$have" "$look" "$off"); [ -n "$look" ]; } || rec=$(partshut "$rec" "$have") # a card blocked on a shut sibling that has landed since is given back; one waiting on a sibling shut without landing is blocked once, not picked (lib/partwait.sh); a look and the pick's passes read the first as given back, and block none (tcback())
     # The cards it can take, as "<index> <place in the order, or null> <kind>" lines, in order; a review follow-up of an issue waits while a split part of that issue is in flight or can be taken now (splitwait(), lib/partwait.sh).The record and the lines go to jq on its input: Linux refuses an argument over 128 KiB. A landed commit of a card with no GitHub issue that main does not hold (off: offmain(), lib/lane.sh) is not done, as upnext() (lib/pick.sh), slicetake() and umbrellas() read it, so a card whose `Depends on:` names it waits (bug: with push off and defaultBranch set to a branch from before a split part landed, its sibling started). Main unread, or a read that fails: none. A command that did not load lib/lane.sh is refused, as upread() refuses it.
     rows=$(printf '%s\n%s\n' "$rec" "$have" | jq -Rrn --argjson h "$h" --argjson only "${ONLY:-null}" --argjson rf "${REDFILES:-null}" --argjson rel "${RELONLY:-null}" --argjson fuoff "${fuoff:-false}" --argjson never "${never:-[]}" --argjson open "${open:-[]}" --argjson at "${at:-null}" --argjson parts "$parts" \
     --slurpfile cards <(printf '%s' "$cards") --slurpfile retried <(printf '%s' "$gone") --arg fu "$FOLLOWUP" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --argjson ord "${ord:-[]}" --rawfile off <(printf '%s' "$off") \
-    --slurpfile iss <(printf '%s' "$iss") --argjson ow "${PACKOWNERS:-[]}" "$DEPS$CARDKIND$BODYLINES$OPENEDBY$GROWSLICE$GROWTO$SPLITUNREC$SPLITWAIT"'input | fromjson as $r | [inputs | fromjson? | objects] as $l
-    | ($off | split("\n") | map(select(. != "")) | INDEX(.)) as $offc | ($l | map(.card | strings) | INDEX(.)) as $have | ($l | map(select('"$TADONE"' and ((.step == "landed" and $offc[(.sha | strings) // ""] != null) | not)) | .card) | INDEX(.)) as $landed
-    | landed($cards) as $idone | filingnow($cards; $at) as $inow | ($cards | map(select(.followups))) as $fc | ($cards + $retried) as $al | ($al | unrecorded) as $unrec | [$al[] | select(.step == "grown") | .issue as $p | .grown.filed as $f | .grown.slices // [] | arrays | to_entries[] | {p: $p, n: ($f[.key]? // null), f: (.value.files? // [] | arrays)} | select(.n | numbers)] as $nw0 | ($nw0 + [$al[] | select(.step == "start") | .issue as $p | .handed // empty | arrays | .[] | objects | (.files // [] | arrays) as $hf | .to // empty | arrays | .[] | numbers | {p: $p, n: ., f: $hf}] + growto($al; $iss[0]; $ow)) as $nw | ($fc + [$al[] | .issue as $p | .replaces // empty | arrays | .[] | objects | (.files // [] | arrays) as $o | {issue: .n, followups: ([$p] + [$nw[] | select(.p == $p and any(.f[]; IN($o[]))) | .n])}]) as $fw
+    --slurpfile iss <(printf '%s' "$iss") --argjson ow "${PACKOWNERS:-[]}" "$DEPS$CARDKIND$BODYLINES$OPENEDBY$GROWSLICE$GROWTO$SPLITUNREC$SPLITWAIT$TALANDED"'input | fromjson as $r | [inputs | fromjson? | objects] as $l
+    | ($l | map(.card | strings) | INDEX(.)) as $have | talanded($l; $off) as $landed
+    | landed($cards) as $idone | filingnow($cards; $at) as $inow | ($cards | map(select(.followups))) as $fc | ($cards + $retried) as $al | ($al | unrecorded) as $unrec | ([$al[] | select(.step == "grown") | .issue as $p | .grown.filed as $f | {p: $p, c: .card, s: [.grown.slices // [] | arrays | to_entries[] | {p: $p, n: ($f[.key]? // null), f: (.value.files? // [] | arrays)} | select(.n | numbers)]} | select(.s != [])]) as $gl
+    | ([$al[] | select(.step == "start") | .issue as $p | .handed // empty | arrays | .[] | objects | (.files // [] | arrays) as $hf | .n as $w | .to // empty | arrays | .[] | numbers | {p: $p, w: $w, n: ., f: $hf}] + growto($al; $iss[0]; $ow)) as $nh
+    | ([$al[] | .issue as $p | .card as $c | (.time // "") as $t | .replaces // empty | arrays | .[] | objects | {p: $p, n, c: $c, t: $t, open, o: (.files // [] | arrays)}] | sort_by(.t) | group_by([.p, .n])
+      | map(([to_entries[] | select(.value.open == true) | .key] | last // 0) as $i | .[$i] as $by | ([.[$i:][].o[]] | unique) as $o
+        | [.[$i:][].c] as $cs | [$gl[] | select(.p == $by.p and (.c | IN($cs[]))) | .s[]] as $gs
+        | {issue: $by.n, followups: ([$by.p] + [$gs[], ($nh[] | select(.p == $by.p and .w == $by.n)) | select(any(.f[]; IN($o[]))) | .n])})) as $rp | ($fc + $rp) as $fw
     | def withparts: . as $o | . + [$o[] | $parts[tostring] // [] | .[]] | unique;
       def grow: . as $o | (ups($fc; $o) | withparts) as $n | if $n == ($o | unique) then $n else $n | grow end;
       (if $only == null then null else $only | grow end) as $only
     | ([$l[] | select(.step == "picked" and (.entry | type) == "string" and $landed[.card // ""] != null) | .entry] | INDEX(.)) as $entrylanded | def cardlanded($d): ((first($r[] | . as $e | select($d | IN($e.id, $e.card, ($e.was // [])[]))) | [.card // $d]) // null) as $k | if $k != null then $landed[$k[0]] != null else $landed[$d] != null or $entrylanded[$d] != null end; # an id no entry names (an older engine trimmed a landed split part) is landed when a card picked with it as its entry landed (a retry). Bug: its dependent waited with no end
     [$r | to_entries[] | select((.value.held | not) and (.value.card == null or ($h == 1 and $have[.value.card] == null))
       and ($only == null or (.value.parent | IN($only[]))) and ($rf == null or (.value.foreman == true and (.value.file | IN($rf[])))) and ($rel == null or ([.value.id, .value.card, (.value.was // [])[]] | any(IN($rel.cards[])))) and (($fuoff | not) or ((.value.labels // []) | index($fu) == null))
-      and ((.value.labels // []) | any(IN($never[])) | not) and ([.value.body // "" | split("\n")[] | capture("^\\s*Follow-up of #[0-9]+: slice [0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) split #")?.c | select($unrec[.] == true)] == [])
-      and (.value.punread | not) and (.value | .body = (.body // "") + "\n" + (.pdeps // "") | [ups($fw; needs)[] | select(IN($inow[]) or (IN($open[]) and (IN($idone[]) | not)))] == [])
-      and (.value | .body = (.body // "") + "\n" + (.pdeps // "") | [farneeds[] as $x | select(.far[$x].open != false) | $x] == []) and (.value | cardbaddeps == [])
+      and ((.value.labels // []) | any(IN($never[])) | not) and ([.value.body // "" | split("\n")[] | splitnote | .c | strings | select($unrec[.] == true)] == [])
+      and (.value.punread | not) and (.value | .body = (.body // "") + "\n" + (.pdeps // "") | waitsof($fw; $open; $idone; $inow) == []) and (.value | cardbaddeps == [])
       and all(.value | .body = (.body // "") + "\n" + (.pdeps // "") | carddeps[]; cardlanded(.)))] | splitflight($l) as $sf | . as $ok | map(select(.value | splitwait($sf; $ok) == [])) | map(.place = (.value as $e | [($e.id, $e.card, ($e.was // [])[] | strings), ($e.parent | numbers | . as $p | ., ($parts | to_entries[] | select(.value | index([$p])) | .key | tonumber)) | . as $x | $ord | index($x) | numbers] | min)) | sort_by([.place == null, .place]) | .[] | "\(.key) \(.place) \(.value | cardkind($fu))"')
   fi; [ -z "${TCKEEP:-}" ] || { [ -z "$key" ] || printf '%s\n' "$key" "$ord" "$rec" "$rows"; exec {lock}>&-; return 0; }
   rows=$(tcready "$rows" "$rec" "$ord" "${2:-}") || { exec {lock}>&-; return 0; }
@@ -448,7 +467,7 @@ tastart() { # <id>
   elif ! tagh; then tafail "$1" "the test actions' gh could not be made"; return
   elif [ "$how" = debug ]; then tadebugstart "$1" "$r" "$wt" # lib/testdebug.sh
   else
-    if [ "$how" = suite-plan ]; then facts=''; spfacts "$1" || return; elif [ "$how" = pattern-scan ]; then facts=''; psfacts "$1" || return; else facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }; fi # spfacts(), lib/suiteplan.sh: its r and p
+    if [ "$how" = suite-plan ]; then facts=''; spcommit "$1" || return; elif [ "$how" = pattern-scan ]; then facts=''; psfacts "$1" || return; else facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }; fi # spcommit(), lib/suiteplan.sh: its sha and r
     # The facts as the session reads them: an explain's with each time as the Board that asked shows it (tawhen(), in
     # its zone: TZ, read by jq's strflocaltime).
     shown=$facts
@@ -456,6 +475,8 @@ tastart() { # <id>
       || { tafail "$1" "the records of $t could not be read"; return; }
     out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$tc" != antigravity ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1) \
       || { tadrop "$wt"; tafail "$1" "the copy of $BRANCH the session reads could not be made: ${out:0:300}"; return; }
+    # A suite plan's facts are of that copy, the files its session reads (spfacts(), lib/suiteplan.sh: its r and p).
+    [ "$how" != suite-plan ] || spfacts "$1" "$wt" || { tadrop "$wt"; return; }
     if [ "$how" = judge ]; then p=$TAJUDGE; elif [ "$how" = explain ]; then p=$TAEXPLAIN; fi
     [ "$how" = suite-plan ] || [ "$how" = pattern-scan ] || p+=$'\n\n'"$(jq -r --arg f "$t" '"Test file: \($f)\n\nIts newest run, from the card test steps, the whole-suite runs (the release suite'"'"'s too) and its runs on its own: "
       + (if .newest == null then "none recorded" else "\(.newest.run), \(.newest.time): \(.newest.result). When you say how its newest run ended, say it of this run and name it" end)
@@ -611,8 +632,6 @@ tachanges() { # <file> <facts> <worktree> [<hours>]
     | [$s, ($t | tonumber | when), ($c.card // "-"), ($c.issue // "none")] | @tsv')
   printf '%s\n' "$out"
 }
-# The worktree a session read, gone: made writable again, then removed.
-tadrop() { chmod -R u+w "$1" 2>/dev/null; git -C "$MAIN" worktree remove --force "$1" 2>/dev/null; rm -rf "$1"; git -C "$MAIN" worktree prune 2>/dev/null; } # <worktree>
 # One action's session, in the background: its record written first (running, pid this process), its CLI run under
 # TESTACTION_TIMEOUT (a debugger's, lib/testdebug.sh: TADEBUGLIMIT, with tools that run commands and write in its worktree alone: tadebugbox()) with its text going to <id>.txt as it comes, and its record written last with how it ended.
 # A TERM (tastop()) ends the session: its CLI's process group is told to end, and killed 10 s later if it has not.

@@ -157,6 +157,16 @@
     else if (!Array.isArray(r.list)) row.append(h('span', 'board-from', 'Reading the plans'));
     return row;
   }
+  // The line under the planner of a plan whose newest run's start event has sharedAccount: that run spends the cards'
+  // Claude account, as the host has no other. Of a live run's start event read (readLog(), kept with its run) and the
+  // plan list's sharedAccount (lib/planrun.sh planshared(), of the list's run), the newer run says it: the line stays
+  // after a reload, and the event of a run that ended says nothing of a run started since.
+  const sharedEl = (h, dr, plan) => {
+    if (!plan) return [];
+    const ev = dr.shared && Object.prototype.hasOwnProperty.call(dr.shared, plan.id) ? dr.shared[plan.id] : null;
+    const on = ev && ev.run >= (Number.isInteger(plan.run) ? plan.run : 0) ? ev.on : plan.sharedAccount === true;
+    return on ? [h('p', 'board-from plan-shared', 'This plan spends the same Claude usage limit as the cards.')] : [];
+  };
   // ---- the one bar of the page: the armed action's confirmation, Stop run of each running plan, and the last answer ----
   const plansIn = (r) => (Array.isArray(r.list) ? r.list.filter((p) => p && typeof p === 'object' && typeof p.id === 'string') : []);
   // The plan an action is armed on, in words: a resume's or a stop's own plan, a start's newest plan.
@@ -372,10 +382,16 @@
         const said = mine.filter((e) => e.kind === 'text' && typeof e.text === 'string').map((e) => e.text).join('\n');
         if (said) live.m.text = live.m.text ? `${live.m.text}\n${said}` : said;
         live.cursor = j.cursor; dr.cursor[live.id] = j.cursor;
+        // The newest start event read says whether the plan spends the cards' Claude account (sharedAccount, lib/planrun.sh
+        // plango()), kept with its run: sharedEl() says so under the planner.
+        const start = mine.filter((e) => e.kind === 'start').pop();
+        if (!dr.shared) dr.shared = {};
+        const was = (dr.shared[live.id] || {}).on === true;
+        if (start) dr.shared[live.id] = { run: Number.isInteger(start.run) ? start.run : 0, on: start.sharedAccount === true };
         const end = mine.find((e) => e.kind === 'end');
         if (end) return stop(end.state === 'done' ? null : `The run ended ${typeof end.state === 'string' ? end.state : 'with no answer'}${typeof end.reason === 'string' && end.reason ? `: ${end.reason}` : ''}.`);
         window.setTimeout(() => readLog(repo, live), j.more ? 0 : LOG_MS);
-        relog(repo);
+        if (was !== ((dr.shared[live.id] || {}).on === true)) redraw(repo); else relog(repo);
       })
       .catch((e) => { if (dr.live === live) stop(`The Board could not read the planner's answer: ${(e && e.message) || e}`); });
   }
@@ -716,7 +732,7 @@
       body = [window.PLAN_FILE.el(h, ctx, { plan, dr, busy: dr.busy, preflight, file: () => run('file', false), approve: approveVisible, decision: toDecision }, tail)];
       tail = [];
     }
-    right.append(head(h, ctx, plan, r), bar(h, ctx, dr, r), ...body, ...tail);
+    right.append(head(h, ctx, plan, r), ...sharedEl(h, dr, plan), bar(h, ctx, dr, r), ...body, ...tail);
     return right;
   }
   // The chat console of every stage, on the plan's planner seat (with no plan yet, the Planner seat of Start plan). The

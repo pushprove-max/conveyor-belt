@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's Declined part and reviewerRates (lib/snapshot.sh snapshot(), after its record; reviewerrates()),
+"""The snapshot's Declined part and reviewerRates (after its record; reviewerrates()),
 from the declined list of the snapshot's copy and the review and picked lines of the card records, the retried ones
 and the archive's, as JUDGEDLINE keeps them (rowsio.judgedline()). The comments there say what each field means.
 
@@ -8,6 +8,7 @@ reviewerrates() gives None then."""
 from .acts import Bad, interp, values
 from .jqv import (
     JqError,
+    alt,
     each,
     enc,
     fromdate,
@@ -34,10 +35,6 @@ def _key(k):
     return k if isinstance(k, str) else enc(k)
 
 
-def _alt(v, d):
-    return d if v is None or v is False else v
-
-
 def numbered(r):
     """numbered: every finding of the review with its number, by number; None when one has no number."""
     a, d = g(r, "judge", "accepted"), g(r, "judge", "declined")
@@ -52,7 +49,7 @@ def reviews(judged):
     rs = [x for x in judged if isinstance(x, dict) and x.get("step") == "review"]
     out = {}
     for grp in group_by(rs, lambda x: x.get("card")):
-        if any(jlen(_alt(g(x, "judge", "declined"), [])) > 0 for x in grp):
+        if any(jlen(alt(g(x, "judge", "declined"), [])) > 0 for x in grp):
             out[_key(grp[0].get("card"))] = [(i, x, seen(x)) for i, x in enumerate(grp)]
     return out
 
@@ -76,7 +73,7 @@ def declined(f, dl, rec, old, arch):
         for x in xs:
             if not isinstance(x, dict):
                 continue
-            if isinstance(x.get("card"), str) and _alt(mr.get(x["card"]), None) is not None:
+            if isinstance(x.get("card"), str) and alt(mr.get(x["card"]), None) is not None:
                 x = {**x, "name": mr[x["card"]]}
             if x.get("by") == "judge":
                 fd = one(x.get("finding"))
@@ -107,7 +104,7 @@ def kinds(dl):
         if not isinstance(x.get("finding"), str):
             continue
         ys = [y for y in (x.get("was") if isinstance(x.get("was"), list) else []) if isinstance(y, dict)]
-        ys.append({"time": _alt(x.get("ruled"), x.get("time")), "by": x.get("by"), "kind": x.get("kind")})
+        ys.append({"time": alt(x.get("ruled"), x.get("time")), "by": x.get("by"), "kind": x.get("kind")})
         k = f"{interp(x.get('card'))}\t{one(x['finding'])}"
         out[k] = out.get(k, []) + [{"t": fromdate_or(y.get("time"), None) if isinstance(y.get("time"), str) else None, "kind": y.get("kind")}
                                    for y in ys if y.get("by") == "judge"]
@@ -136,7 +133,7 @@ def reviewerrates(f, dl, lines):
                 own = g(d, "kind")
                 fd = g(d, "finding")
                 got = [y for y in kd.get(f"{interp(x.get('card'))}\t{one(fd if isinstance(fd, str) else '')}", []) if y["t"] is not None and y["t"] <= rt]
-                k = _alt(got[-1]["kind"] if got else None, own)
+                k = alt(got[-1]["kind"] if got else None, own)
                 ks.append(k if isinstance(k, str) else "none")
             rows.append({"key": f"{x['model']}/{ef or ''}", "model": x["model"], "effort": ef,
                          "accepted": len(j["accepted"]) + sum(1 for y in sh if y.get("outside") is not True),

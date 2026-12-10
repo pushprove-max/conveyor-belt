@@ -265,11 +265,12 @@ while that pull request is open, the checkout must be on your local `main` branc
 and the checks read that commit. A checkout of the `conveyor/landing` branch itself is refused. When no pull request from it is open, step 5 uses `main` on GitHub, as step 4 did: the checkout must be at the
 head of `main` on GitHub, as without the rule, and the release merges nothing. When a check stops the release, the
 pull request stays open. When all checks pass and the pull request is open, step 5 merges the pull request and moves
-your local `main` to the merged `main` on GitHub. Step 6 then works on top of the merge: the release commit follows
-it, and the tag is on that commit. When your local `main` does not reach the merge commit that GitHub shows for the
+your local `main` to the merged `main` on GitHub. Step 6 then works on top of that `main`: the release commit follows
+it, and the tag is on that commit. This is the merge, or a later commit on `main` on GitHub that has the same files as
+the merge. When your local `main` does not reach the merge commit that GitHub shows for the
 pull request, the release tries one more time to move it there. When `main` is still behind the merge, the release
 stops before any commit or tag, and names the merge. The pull request stays merged: move your local `main` to the merge
-and run the release again. When the push fails after the merge, the message names the merge. With no open pull request, step 6 works on the head of `main`. When `main` on GitHub has a commit that
+and run the release again. When the push fails after the merge, the message names the merge, and the later commit when the release commit follows one. With no open pull request, step 6 works on the head of `main`. When `main` on GitHub has a commit that
 `conveyor/landing` does not have, the release stops before the merge. The release merges only the pull request that
 the checks read. When a different pull request is open by then, the release stops and merges nothing. When GitHub refuses the merge, the release
 stops with GitHub's reason, and the pull request stays open.
@@ -370,8 +371,13 @@ the run fails, when a check stops it, and when you stop it (`conveyor.sh release
 
 ## Fix cards of a failed suite
 
-When the suite of step 4 fails, file one fix card for each failure. Put the line `Release fix: <version>` in the body
-of each fix card. The Foreman does this for you when the `release-check` kind of standing yes is on.
+When the suite of step 4 fails, run `conveyor.sh release-run fixcards <version>`. It files the fix cards of the
+failed test files, bundled by area: one card holds at most 10 failed test files of one area. The card's title is
+"Release fix: <n> failed test files in <area> (<version>)". Its body names each file with its failure line, has one
+Done-when line for each file, and has the line `Release fix: <version>`. The command files no card for a file that
+an open fix card names, if that card was filed after that run ended. So you can run it again. A failed check that is not a test file, such as a
+privacy hit, gets a fix card of its own: put the line `Release fix: <version>` in its body. The Foreman does all
+this for you when the `release-check` kind of standing yes is on.
 With the Rules tab's **Release fix cards** On, a fix card has no GitHub issue (`conveyor.sh card --release <version> <title> <body>`). Conveyor reads its `Release fix: <version>` line, and the record of the run lists it by its card id.
 
 `conveyor.sh serve` reads these cards again after each wait of the `tunables.idle` setting in the pack. It reads only
@@ -406,7 +412,9 @@ conveyor: release-prep <version> does not start again yet: the commit the suite 
 The Foreman gets a wake for this only when the second look in a row still stops the run, or when `held` is `null` and no
 loop is running. The wake says that
 release-prep `did not start again after <looks> looks`, and it names the commit that step 4 would test and each fix
-commit that is missing.
+commit that is missing. When `held` is `null` and no loop is running, the wake says that no loop is running to look
+at the fix commits, and asks you to start the loop: `conveyor.sh serve` makes these looks, and `conveyor.sh run` does
+not.
 
 ### Which cards start while a release waits
 
@@ -446,7 +454,9 @@ run's `fixes` list shows it. When you remove the line `Release fix: <version>` f
 loop turn does not start it as a fix. A card that is already on the belt continues. When the release goes out,
 when the next run starts and ends, or when you stop the run with `conveyor.sh release-run stop`, the next loop turn
 picks from the full queue again. The Board has no **Stop** for a run that waits on its fix cards. A stop of such a
-run leaves the cards open, and the run does not start again by itself. The failed suite stays in the record, so you
+run leaves the cards open, and the run does not start again by itself. The run's `fixes` list still shows each listed
+fix when it lands. When no listed fix can still land (each one landed, or its issue is closed or deleted and no card
+of it is on the belt), the loop stops reading that list. The failed suite stays in the record, so you
 can still release over it ([A release over a failed suite](#a-release-over-a-failed-suite)). When the record of the
 run cannot be read, the loop picks from the full queue. The loop log tells when the limit starts and stops, and why.
 
@@ -499,7 +509,7 @@ and the time. `foreman status` and the Board's Release panel show the release as
 
 On the Board, the Release panel shows **Release without tests**. It acts on the version of the last release run while
 that run is not released. Otherwise it acts on the version in the box. It does not show when that version is not
-higher than the newest tag, or when it is the version of the last release run and that run is released. It is off while its request is sent, and while the release step of that version runs. The first click reads
+higher than the newest tag, or when it is the version of the last release run and that run is released. It is off while its request is sent, while the release step of that version runs, and while the last run still gives back its box. The first click reads
 "Release <version> without tests: click again". A second click within 5 seconds runs `conveyor.sh release-run skip
 <version>`, with you, the Board user, as `<who>`, so the release body names you in its section "Released without the
 test suite". The head of the panel then says "released without the test suite". The `/units` pane's actions tab
@@ -572,7 +582,9 @@ that it releases. Then:
 
 - The notes draft follows the file in place of the first three rules above and the rule on changes that a user does
   not see. Each heading of the draft is a README section name or a heading that your file names, for example
-  `### Behind the scenes`. Its lines still name no file, path, issue or commit.
+  `### Behind the scenes`. Where your file gives a word in capitals, or a word in `<>` or `{}`, in place of the
+  version, for example `# Release VERSION`, the heading `# Release 1.1.0` also passes. A version or a word in small
+  letters in that place is fixed text, and the heading must match it. Its lines still name no file, path, issue or commit.
 - The check lets a `###` heading pass. It still stops on an issue number, a commit hash, a path or file name, and
   "Closes", also in notes that you write yourself.
 - When the commit does not have the file, or the file has more than 4,000 characters, `release-prep` and `release`

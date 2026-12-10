@@ -83,7 +83,7 @@
       # recorded, its split was recorded without it, or its recorded dependencies are not yet in the issue
       # read. A rule, so a list of all issues, the Board and a run limited by --only show it and name why. Its note is
       # read on any line of its own text, as splitmade() finds it there: an owner may write above it.
-      def splitwait: .number as $no | [bodylines[] | capture("^\\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) split #)?")] as $s
+      def splitwait: .number as $no | [bodylines[] | splitnote] as $s
         | (first($s[] | select($filing[.p] == true) | "the split of #\(.p), whose slices are being filed now")
           // first($s[] | select($unrecorded[.c // ""] == true) | "the split of #\(.p) that card \(.c) stopped filing, until a card of #\(.p) records it or withdraws this slice")
           // first($s[] | select(.c != null and ($kept[.c] | arrays | any(.[]; . == $no) | not)) | "the split of #\(.p) by card \(.c), whose records do not keep this slice")
@@ -124,10 +124,11 @@
              waits: (waitsof($fc; $open; $done; $now) +[carddeps[] | select(depdone | not)]), before: ($ctl.rules.visible != false and before($area; $np)), stuck: ($all != "" and (reach($g; .number) | any(IN($cyc[]))))})
     # forced: `control force` lets it past its open dependencies, only while the dependency guard is off.
     # hold: the control record holds it, or someone outside the project opened it (OPENEDBY), or a collaborator while
-    # startCollaborator is held, and the owner has not released it (startSeen): held here too, before adopted() saves
-    # the hold, or when it cannot know who opened it.
+    # startCollaborator is held, or it is a follow-up filed held (filedheld), and the owner has not released it
+    # (startSeen): held here too, before adopted() or askfiled() (lib/decision.sh) saves the hold, or when it cannot
+    # know who opened it.
     | map(. + {forced: (.waits != [] and $ctl.depGuard == false and (.number | IN($ctl.forced[]))),
-        hold: ((.number | IN($ctl.held[])) or (heldnew($ow; $ctl) and (.number | IN($ctl.startSeen[]) | not))), rule: (([.labels[].name | select(IN($ctl.rules.never[]))] | sort | .[0])
+        hold: ((.number | IN($ctl.held[])) or ((heldnew($ow; $ctl) or filedheld($fu)) and (.number | IN($ctl.startSeen[]) | not))), rule: (([.labels[].name | select(IN($ctl.rules.never[]))] | sort | .[0])
         // (if .later | not then (if $ctl.rules.followups then null else "follow-ups" end) elif $ctl.rules[.p] == false then .p else null end)
         // (if $loud and (.title // "" | startswith("Test-speed survey, ")) then "the survey hour" else null end)
         // (if .number | IN($guarded[]) then "the weekly limit guard" else null end)

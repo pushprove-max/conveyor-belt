@@ -228,16 +228,8 @@ def staterun(folder, args):
     """The exit of state.main() on args, in folder's turn (one call of a folder at a time): its database's transaction
     is never left open."""
     st = statemod()
-    e = st.memory(folder, 1)
-    try:
-        with e[1]:
-            try:
-                return st.main(["state.py", folder] + args)
-            finally:
-                if e[0] and e[0].in_transaction:
-                    e[0].rollback()
-    finally:
-        st.memory(folder, -1)
+    with st.tables.turn(folder):
+        return st.main(["state.py", folder] + args)
 
 
 # Only append and rewrite read stdin: another call answers without waiting for its end.

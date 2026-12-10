@@ -10,11 +10,11 @@ export CONVEYOR_HOOK_FIRE_LOG=/dev/null XDG_DATA_HOME=$T/data TMPDIR=$T/tmp
 # The prefix approval is the owner's: a card session gets none, so the cases are run as the owner's session.
 unset CONVEYOR_CARD
 mkdir -p "$T/tmp" "$T/hooks" "$T/scripts"
-# The hook as installed, beside a picker log that approves the one package "requests" (approval.sh is the
-# hook's only reader of the owner's picker answers).
+# The hook as installed, beside a picker log that approves the packages "requests" and "@types/node" (approval.sh is
+# the hook's only reader of the owner's picker answers).
 ln -s "$SRC/.claude/hooks/dependency-addition-guard.sh" "$T/hooks/dependency-addition-guard.sh"
 ln -s "$SRC/.claude/hooks/lib" "$T/hooks/lib"
-printf '%s\n' '[ "$1" = "Dep requests" ]' > "$T/scripts/approval.sh"
+printf '%s\n' '[ "$1" = "Dep requests" ] || [ "$1" = "Dep @types/node" ]' > "$T/scripts/approval.sh"
 HOOK=$T/hooks/dependency-addition-guard.sh
 PASS=0 FAIL=0
 . "$(dirname "${BASH_SOURCE[0]}")/lib/said.sh" # a FAIL line names the command the hook was given
@@ -60,6 +60,12 @@ check "a note beside an install the owner approved passes" rc=0 "$(run "mkdir -p
 $NOTE
 EOF
 pip install requests")"
+# Bug: the `/` of a scoped package made the whole call read, so the note's "into" was read as a package and the
+# owner's yes to "Dep @types/node" did not clear it.
+check "a note beside an approved scoped package install passes" rc=0 "$(run "mkdir -p d && cat > d/n.md <<${Q}EOF${Q}
+$NOTE
+EOF
+npm install @types/node")"
 check "a note beside an install the owner did not approve is refused" rc=2 "$(run "cat > d/n.md <<${Q}EOF${Q}
 $NOTE
 EOF

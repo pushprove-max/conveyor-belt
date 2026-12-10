@@ -48,7 +48,9 @@ BOXSUITE='pwd > "$STUB/full-pwd"; echo "$CONVEYOR_SUITE_AT_ONCE" > "$STUB/full-a
 # an exec by what its script does (facts, dir, setup, checkout, upload, run, poll or kill: the box's steps), and runs the script in
 # the box's folder as boxsetup's ssh does, with no standard input and its exit 1 for any exit of the script but 0, as the real `devbox exec` gives; a lease it handed out (acquire) is held until release, and an exec or a
 # release of any other lease, or of one given back, fails. `devbox upload <box> <file> <path>` copies the file to the
-# path when the box is hand-made or the box acquire named while its lease is held, else fails. A file $STUB/devbox-nologin is a login that has expired.
+# path when the box is hand-made or the box acquire named while its lease is held, else fails. A FIFO $STUB/devbox-uphold
+# holds each upload before it copies: the upload writes there the path of the file it was given, then waits to read a
+# line from it. A file $STUB/devbox-nologin is a login that has expired.
 # A file $STUB/devbox-full is an account at its devbox limit: acquire refuses. $STUB/devbox-list is what `devbox list -o json`
 # prints (no file: no boxes). A box named hand-made is the account's own, with no tag: exec reaches it by name, with no lease.
 # A file $STUB/devbox-tagged is a box already tagged (tagged-box): acquire reuses it; with none, acquire makes a box
@@ -69,6 +71,7 @@ case $1 in
     if [ -e "$STUB/devbox-relline" ]; then printf "To give it back, run:\n  devbox release conveyor-made --lease_id=%s\n" "$L"; else echo "$L"; fi; : > "$STUB/devbox-leased" ;;
   release) note "$@"; [ "$2 $3" = "--lease_id $L" ] && [ -e "$STUB/devbox-leased" ] || { echo "no such lease" >&2; exit 1; }; rm -f "$STUB/devbox-leased"; echo "$L" >> "$STUB/devbox-released" ;;
   upload) note "upload $2 ${4##*/}"; [ "$2" = hand-made ] || { [ -e "$STUB/devbox-leased" ] && case $2 in conveyor-made|tagged-box) ;; *) false ;; esac; } || { echo "no such devbox: $2" >&2; exit 1; }
+    [ ! -p "$STUB/devbox-uphold" ] || { echo "$3" > "$STUB/devbox-uphold" && read -r _ < "$STUB/devbox-uphold"; }
     mkdir -p "$(dirname "$4")" && cp "$3" "$4" ;;
   exec) shift; d=; [ "${1:-}" != -d ] || { d=-d; shift; }
     if [ "$1 $2" = "hand-made --" ]; then shift 2

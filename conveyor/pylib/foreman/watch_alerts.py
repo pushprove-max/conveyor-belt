@@ -59,13 +59,32 @@ def rules(limit, decisions, steps=()):
     return out
 
 
+def _choices(opts):
+    """The options of a decision as a set of choices, as jq's unique: in jq's order, each once. Two asks of one question
+    with the same choices in another order are the same question; a value that is not an array is kept as it is."""
+    if not isinstance(opts, list):
+        return opts
+    out = []
+    for o in sorted(opts, key=functools.cmp_to_key(jcmp)):
+        if not out or jcmp(out[-1], o) != 0:
+            out.append(o)
+    return out
+
+
 def ledger_open(repo, path):
     """The open decisions of the ledger at path, {id, askedAt, question} each named for repo, the last line of each id,
-    in jq's order of the ids; None when it does not read."""
+    in jq's order of the ids; None when it does not read. A decision is not open when it was asked again: another id,
+    asked after it with the same question and the same choices (the options in any order), has an answer on its last
+    line. A picker answer that came back blank leaves its decision open, and the owner answers the question asked again
+    under another id. An id asked before this one (an older answer, its --correct, or an answer to it given after a
+    --reask) or with other choices, or one reopened since, closes nothing."""
     try:
         with open(path, encoding="utf-8") as f:
             items = values(f.read())
         ids = [g(x, "id") for x in items]
+        asks = [g(x, "askedAt") for x in items]
+        dones = [g(x, "answeredAt") for x in items]
+        same = [[g(x, "question"), _choices(g(x, "options"))] for x in items]
     except (OSError, ValueError, JqError):
         return None
     order = sorted(range(len(items)), key=functools.cmp_to_key(lambda a, b: jcmp(ids[a], ids[b])))
@@ -73,7 +92,9 @@ def ledger_open(repo, path):
     out = []
     for i in last:
         x = items[i]
-        if g(x, "answeredAt") is None:
+        if dones[i] is None and not any(
+                dones[j] is not None and isinstance(asks[j], str) and isinstance(asks[i], str) and asks[j] > asks[i]
+                and jcmp(same[j], same[i]) == 0 for j in last if j != i):
             out.append({"id": f"{repo}-{interp(ids[i])}", "askedAt": g(x, "askedAt"), "question": f"{repo}: {interp(g(x, 'question'))}"})
     return out
 

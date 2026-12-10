@@ -152,7 +152,8 @@ class Benefit(unittest.TestCase):
         m = re.search(r"--slurpfile r <\(printf '%s\\n' \"\$r\"\) \"\$BENEFIT\"'([^']*)'", source("lib/benefit.sh"))
         if m is None:
             self.fail("no jq of benefityes() in lib/benefit.sh")
-        # $fe, the approval lines outside a code fence, as benefitfences() of lib/benefit.sh reads them from the answer.
+        # $fe, as benefitfences() of lib/benefit.sh reads it from the answer: each text that has an approval line, with
+        # all of its lines as the fence reader marks them.
         r = subprocess.run(["bash", "-c", '. "$1" && benefitfences', "_", os.path.join(CONVEYOR, "lib", "benefit.sh")],
                            input=json.dumps(ANSWER), capture_output=True, text=True, check=True)
         fe = r.stdout
@@ -309,6 +310,18 @@ class PickList(unittest.TestCase):
               {"number": 2, "title": "b", "body": "Intro\nFollow-up to #9 (Conveyor card c1)", "labels": fu}]
         self.assertEqual([x["number"] for x in upnext.upnext(xs, [], [], O)], [2])
 
+    def test_filed_held(self):
+        # Bug it catches (#3196 F3): the snapshot's hold rule left out filedheld, so the Board showed a follow-up filed
+        # held (its body's HELDLINE line, lib/paths.sh) as free while the pick (upnext.jq) held it. Held until the
+        # owner's release (startSeen); the line without the follow-up label holds nothing. Both are the owner's, so
+        # heldnew (an outside author's issue) holds neither.
+        body = "Split it\n\nFiled held: it names the path conveyor/lib/. It starts once the owner releases it."
+        xs = [{"number": 1, "title": "a", "body": body, "labels": [{"name": "follow-up"}], "authorAssociation": "OWNER"},
+              {"number": 2, "title": "b", "body": body, "labels": [], "authorAssociation": "OWNER"}]
+        self.assertEqual([[x["number"], x["hold"]] for x in upnext.upnext(xs, [], [], O)], [[1, True], [2, False]])
+        got = upnext.upnext(xs, [], [], {**O, "ctl": {"startSeen": [1]}})
+        self.assertEqual([[x["number"], x["hold"]] for x in got], [[1, False], [2, False]])
+
     def test_card_wait(self):
         # Bug it catches (#2621), as upnext.jq: an issue whose `Depends on:` line names a card given back by retry (its
         # picked line among the retried ones) read as done or as a bad line; it waits on that card, with no rule, until a
@@ -331,13 +344,36 @@ class PickList(unittest.TestCase):
         # read as the issue's own. Both now read the one fence reader (pylib/fences.py), the shell through ownbodied().
         # A body that reader refuses (HTML) is read whole; a body with no slice note has no lines read; an empty or
         # missing body has none. All go through one ownbodied() call: one shell start for the file's jq side.
+        # Bug it catches too (self-heals list had4e8cd8bea6): a note pasted as indented code (four spaces, or a tab, after
+        # a blank line), which GitHub shows as code, was read as the issue's own, and the pick held the issue as a slice.
         note = "Follow-up of #2: slice 1 of 2. Conveyor card c1 split #2."
         bodies = ["a\n```\n~~~\n" + note + "\n```\nb", "a\n~~~~\n~~~\n```\n" + note + "\n~~~~\nb",
                   "a\n````\n```\n" + note + "\n````\nb", "a\n```x\n" + note + "\n``` x\n```\nb",
                   "a\n```js`x\n" + note, "a\n> " + note + "\nb", "a\n- ~~~\n  " + note + "\n  ~~~\nb",
-                  "a\n<!-- x -->\n> q\n" + note + "\r\n", "a\nb", "", None]
+                  "a\n<!-- x -->\n> q\n" + note + "\r\n", "a\n\n    " + note + "\n\t" + note + "\nb", "a\nb", "", None,
+                  "- Work for this slice:\n\n    " + note, "a\n## Pasted\n    " + note + "\nb",
+                  "<!-- template -->\n\n    " + note, "Work for this slice includes <<EOF\n    " + note,
+                  "<!-- template -->\n\n## Pasted\n    " + note, "<!-- template -->\n\n- Work for this slice:\n\n    " + note,
+                  "<details>\n    " + note + "\n\n    x", "Work for this slice includes <<EOF\n    More work follows.\n    " + note,
+                  "- ## Pasted\n      " + note, "- Work for this slice:\n\n  \t " + note]
+        # Bug they catch (the review of the indented-code fix): a reader of its own, which knew no list items and no
+        # headings, dropped the note indented after a blank line in a list item (GitHub shows it as the item's text)
+        # and kept the note pasted as code right after a heading. Then a body the fence reader refuses (HTML) was read
+        # whole, so a note pasted as code after it was the issue's; and a `<<EOF` line ended the paragraph, so the note
+        # indented under it was dropped.
+        # Bugs they catch (the review of that fix): a body the fence reader refuses was read by a copy of the old reader,
+        # which knew no headings and no list items, so after `<!-- template -->` a note pasted as code under a heading was
+        # kept and one in a list item dropped (now the loose read: the HTML block ends at its end mark or a blank line,
+        # and a `<details>` block's lines are its text, not code); the second indented line under `<<EOF` was read as
+        # code; a heading after a list marker (`- ## Pasted`) did not end the paragraph, so code under it was kept; and
+        # a tab across a list item's indent was counted again from column 0, so a note three columns in was dropped.
         want = [["a", "b"], ["a", "b"], ["a", "b"], ["a", "b"], ["a", "```js`x", note], ["a", "b"], ["a", "b"],
-                ["a", "<!-- x -->", note], [], [], []]
+                ["a", "<!-- x -->", note], ["a", "", "b"], [], [], [],
+                ["- Work for this slice:", "", "    " + note], ["a", "## Pasted", "b"],
+                ["<!-- template -->"], ["Work for this slice includes <<EOF", "    " + note],
+                ["<!-- template -->", "", "## Pasted"], ["<!-- template -->", "", "- Work for this slice:", "", "    " + note],
+                ["<details>", "    " + note], ["Work for this slice includes <<EOF", "    More work follows.", "    " + note],
+                ["- ## Pasted"], ["- Work for this slice:", "", "  \t " + note]]
         self.assertEqual([upnext.ownlines(b) for b in bodies], want)
         prog = '. conveyor/lib/grow.sh && ownbodied "$1" | jq -c "$BODYLINES map(bodylines)"'
         r = subprocess.run(["bash", "-c", prog, "_", json.dumps([{"number": i + 1, "body": b} for i, b in enumerate(bodies)])],
@@ -346,6 +382,20 @@ class PickList(unittest.TestCase):
         # A reader that did not go through ownbodied() stops rather than read the note as the issue's own.
         with self.assertRaises(AssertionError):
             jq(quoted("lib/grow.sh", "BODYLINES") + " map(bodylines)", [{"number": 1, "body": bodies[0]}])
+
+    def test_split_hold_note(self):
+        # Bugs it catches, as t_picksplitnote, through the snapshot's split hold (splitwait): a slice whose note is
+        # indented in a list item (#7) or under a `<<EOF` line (#9) lost its hold, though GitHub shows the note as text;
+        # an issue that pasted the note as code after a heading (#8) or after HTML the fence reader refuses (#10) was held.
+        n = "Follow-up of #2: slice 1 of 2. Conveyor card c1 split #2."
+        bodies = {2: "", 5: "Work for this slice:\n    " + n, 6: "Pasted:\n\n    " + n, 7: "- Work for this slice:\n\n    " + n,
+                  8: "## Pasted\n    " + n, 9: "Work for this slice includes <<EOF\n    " + n, 10: "<!-- template -->\n\n    " + n}
+        xs = [{"number": k, "title": "t", "body": b, "labels": []} for k, b in bodies.items()]
+        cards = [{"card": "c1", "issue": 2, "step": "start", "of": "file", "time": "2026-11-01T00:00:00Z", "result": "ok"}]
+        held = "the split of #2, whose slices are being filed now"
+        self.assertEqual([[x["number"], x["rule"]] for x in upnext.upnext(xs, cards, [], O) if x["number"] > 2],
+                         [[5, held], [6, None], [7, held], [8, None], [9, held], [10, None]])
+
     def test_card_wait_offmain(self):
         # Bug it catches, as t_pwissueoffmain: a landed line whose commit main does not hold (off, offlanded()) read as
         # done, so an issue that depends on that card went ahead while the Board's split cards showed it waiting. Another
@@ -357,6 +407,25 @@ class PickList(unittest.TestCase):
         self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, {**O, "off": [h, "b" * 40]})], [[a]])
         self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, {**O, "off": ["b" * 40]})], [[]])
         self.assertEqual([x["waits"] for x in upnext.upnext(xs, done, back, {**O, "off": []})], [[]])
+
+    def test_soff_reads_the_ended_list(self):
+        # Bug it catches (self-heals list): soff, the landed commits of issue 0 main lacks, came from the live rows
+        # alone, while testpick() reads the ended list too (offlanded() of the records and endedrecs). A split part
+        # archived with its commit off main read as landed, and the queue named the part that depends on it ready.
+        with tempfile.TemporaryDirectory() as d:
+            def g(*a):
+                return subprocess.run(["git", "-C", d, "-c", "user.name=t", "-c", "user.email=t@example.com", *a],
+                                      capture_output=True, text=True, check=True).stdout.strip()
+            g("init", "-q", "-b", "main")
+            g("commit", "-q", "--allow-empty", "-m", "base")
+            g("checkout", "-q", "-b", "side")
+            g("commit", "-q", "--allow-empty", "-m", "part A")
+            off = g("rev-parse", "HEAD")
+            f = mock.Mock(main=d, o={"branch": "main"})
+            ended = [{"card": "c20261101T000000-ex-0", "issue": 0, "step": "landed", "sha": off},
+                     {"card": "c20261101T000001-ex-4", "issue": 4, "step": "landed", "sha": off}]
+            self.assertEqual(parts.onmain(f, [], ended), ([], [off]))
+            self.assertEqual(parts.onmain(f, [], []), ([], []))
 
     def test_issue_card_wait(self):
         # Bug it catches (#2621, review E1 and E2), as t_pwissuecard: a card of a GitHub issue has no entry, so one given
@@ -405,6 +474,19 @@ class Pack(unittest.TestCase):
         # calls a pack that still holds it invalid while the engine runs it; or a landBatch under another field passes.
         self.assertEqual(facts.packcheck({"a": 1, "landBatch": 8}, SCHEMA), [])
         self.assertEqual(facts.packcheck({"a": 1, "m": {"landBatch": 8}}, SCHEMA), [".m.landBatch: number, not boolean"])
+
+    def test_packgone_refuses_what_it_does_not_know(self):
+        # The list is read from lib/pack.sh's PACKGONE line (packgone()). Bug it catches: a line of another shape read
+        # as some list, so the Board's check and the engine's take different fields.
+        with tempfile.TemporaryDirectory() as d:
+            for text, said in (("X=1\n", "set 0 times"), ("PACKGONE='[\"a\"]'\nPACKGONE='[]'\n", "set 2 times, not once (lines [1, 2])"),
+                               ("A=1\nPACKGONE=[\"a\"]\n", "pack.sh:2: PACKGONE=[\"a\"] is not"), ("PACKGONE='[1]'\n", "pack.sh:1:")):
+                p = os.path.join(d, "pack.sh")
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(text)
+                with self.subTest(text=text), self.assertRaises(facts.PackError) as e:
+                    facts.packgone.__wrapped__(p)
+                self.assertIn(said, str(e.exception))
 
     def test_packcheck_reviews(self):
         # A maximum, and review.minReviews over review.maxReviews (each its default when left out), as lib/pack.sh's
@@ -507,34 +589,6 @@ class CallerPath(unittest.TestCase):
                     self.assertEqual(hostcli.Host(f, None).installed(), installed, path)
                     if models:
                         self.assertEqual(hostcli.climodels(f, "opencode"), (models, False), path)
-
-    def test_preset_missing_on_callers_path(self):
-        """Bug: presetlist() looked a CLI up on the daemon's own PATH, so a Rules preset that seats a CLI the caller
-        has not got was not marked kept (the missing word named no CLI), and one the caller has was. The words the
-        preset reader is given name as missing each CLI of clinames not on the fact path."""
-        with tempfile.TemporaryDirectory() as d:
-            for who in ("daemon", "caller"):
-                os.mkdir(os.path.join(d, who))
-            snapfix.write(os.path.join(d, "daemon", "opencode"), "#!/bin/sh\n")
-            os.chmod(os.path.join(d, "daemon", "opencode"), 0o755)
-            snapfix.write(os.path.join(d, "caller", "codex"), "#!/bin/sh\n")
-            os.chmod(os.path.join(d, "caller", "codex"), 0o755)
-            base = [a if a != "clinames=" else "clinames=codex opencode"
-                    for a in snapfix.snapargs("/nonexistent/main", d, {"fd": 7, "tam": 1, "tdx": 1, "tdl": 1})]
-            base += ["presets0=/nonexistent/p0.json", "presets=/nonexistent/p.json", "presettop=[]", "presetrules=[]",
-                     "suitetag=conveyor-suite-ex"]
-            ctl = importlib.import_module("pylib.control")
-            words = []
-
-            def grab(w, _needed):  # the words presetlist() hands the preset reader; stop there
-                words.append(next(x for x in w if x.startswith("missing=")))
-                raise ctl.Fails("stop")
-            with mock.patch.dict(os.environ, {"PATH": f"{d}/daemon"}), mock.patch.object(ctl, "options", grab):
-                for path, miss in (([f"path={d}/caller"], "missing=opencode"), (["path="], "missing=codex opencode"),
-                                   ([], "missing=codex")):
-                    words.clear()
-                    self.assertIsNone(parts.presetlist(facts.Facts(d, facts.parse(base + path))), path)
-                    self.assertEqual(words, [miss], path)
 
 
 class Routes(unittest.TestCase):

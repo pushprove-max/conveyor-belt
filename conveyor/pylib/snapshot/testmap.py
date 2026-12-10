@@ -11,6 +11,7 @@ from .facts import PackError, readtext
 from .heals import mapsources
 from .jqv import JqError, each, g, group_by, isnum, jlen, jround, sort_by, unique
 from .parts import git
+from .testhist import suitewhole
 
 STOPPED = "its run stopped before it ended"
 # testacts(): the newest records listed whole (TATEXT_SHOWN, with each older one queued or running), the end of each
@@ -143,20 +144,21 @@ def mapheld(f):
 
 
 def suitesec(f):
-    """mapsuitesec(): the seconds of the last whole-suite run recorded, None with none."""
+    """mapsuitesec(): the seconds of the last whole-suite run recorded (suitewhole(): a newer line with no wall, a run of
+    chosen files or one written by hand, is not one), None with none."""
     try:
-        vs = values(readtext(os.path.join(f.st, "suiteruns.jsonl")) or "")
-        w = [v for v in vs if isinstance(v, dict) and isinstance(v.get("files"), dict)]
-        if not w:
+        w = suitewhole(values(readtext(os.path.join(f.st, "suiteruns.jsonl")) or ""))
+        if w is None or not isinstance(w.get("files"), dict):
             return None
-        s = [x for x in (g(v, "sec") for v in each(w[-1]["files"])) if isnum(x)]
+        s = [x for x in (g(v, "sec") for v in each(w["files"])) if isnum(x)]
         return int(jround(sum(s))) if s else None
     except (Bad, JqError):
         return None
 
 
-def mapboard(f):
-    """mapboard(): the Test map part; None when the pack cannot be read (or the map's sources do not count)."""
+def mapboard(f, tool=None):
+    """mapboard(): the Test map part; None when the pack cannot be read (or the map's sources do not count). tool: the
+    (tool, why) maptool() gave the part's key (testkeys.mapkey()), so a build runs its probe once; None runs it here."""
     try:
         m = f.get("test.map")
     except PackError:
@@ -171,7 +173,7 @@ def mapboard(f):
                 own = True
                 tw =f"the pack's test.map names a map the project keeps itself ({m}): Conveyor does not make it"
             else:
-                t, tw = maptool(f, maplang(f.main))
+                t, tw = tool if tool is not None else maptool(f, maplang(f.main))
         if s["state"] == "failed" and m == "":
             out, _ = mapread(f, m)
             if out is not None and isnum(out["age"]):
@@ -192,22 +194,36 @@ def mapboard(f):
         return None
 
 
-def testacts(st):
-    """testacts(): the test actions' records, newest first, each with the end of its text."""
-    d = os.path.join(st, "testactions")
+def actrecords(d, skip=None):
+    """The objects of the test actions' records in the folder d, in the order of the files' names: each .json file not
+    hidden, as `jq -s` reads them; [] when the folder or a file does not read. With skip (a file's name, as pssnap()
+    leaves out the store), that file and each link to nothing (the shell's [ -e ]) are left out."""
     try:
-        names = sorted(n for n in os.listdir(d) if n.endswith(".json") and not n.startswith("."))
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json") and not n.startswith(".") and n != skip)
     except OSError:
         return []
     a = []
     for n in names:
+        if skip is not None and not os.path.exists(os.path.join(d, n)):
+            continue
         try:
             with open(os.path.join(d, n), encoding="utf-8", errors="replace") as fh:
                 a += [v for v in values(fh.read()) if isinstance(v, dict)]
         except (OSError, Bad):
             return []
-    a = sort_by(a, lambda x: x.get("start"))[::-1]
-    dead = [x["pid"] for x in a if x.get("state") == "running" and isnum(x.get("pid")) and not kill0(x["pid"])]
+    return a
+
+
+def deadpids(a):
+    """The pids of the records of a that say running whose runner is gone (kill0())."""
+    return [x["pid"] for x in a if x.get("state") == "running" and isnum(x.get("pid")) and not kill0(x["pid"])]
+
+
+def testacts(st):
+    """testacts(): the test actions' records, newest first, each with the end of its text."""
+    d = os.path.join(st, "testactions")
+    a = sort_by(actrecords(d), lambda x: x.get("start"))[::-1]
+    dead = deadpids(a)
     a = [{**x, "state": "failed", "reason": "its session ended with no record of how: the engine running it was ended"}
          if x.get("state") == "running" and x.get("pid") in dead and isnum(x.get("pid")) else x for x in a]
     top, old = a[:SHOWN], a[SHOWN:]

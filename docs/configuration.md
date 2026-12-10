@@ -82,8 +82,8 @@ Some pack settings that this site names:
 - `auto.reserved`: what `/conveyor-belt:auto` never decides ([Foreman](foreman.md)).
 - `auto.standing`: the kinds of routine step that the Foreman takes without asking you. The kinds are `asked-fix` (a
   fix you asked for is filed and queued at once), `review-followup` (a follow-up that only finishes or corrects the
-  change of a card you approved is queued), `release-check` (a failed check in a release you asked for gets one fix
-  card, then the release goes on), `fixed-block` (a card blocked by a cause that a landed fix removed waits on that
+  change of a card you approved is queued), `release-check` (a failed check in a release you asked for gets its fix
+  cards, with the cards of failed test files bundled by area, then the release goes on), `fixed-block` (a card blocked by a cause that a landed fix removed waits on that
   fix and is tried again) and `review-retry` (a card blocked by its review is tried again, one time for each issue, with no wake
   of the Foreman). Setup writes the list empty, so each kind is off until you turn it on in the Rules tab
   ([Foreman](foreman.md#standing-yes)).
@@ -233,8 +233,11 @@ When Conveyor has no runner for a file, the check stops with exit 2 and runs no 
 sets no `test.fileCommand` and that Conveyor cannot run the file itself, and it names `test.fileCommand`: set it to a
 command that runs one test file.
 
-When a bug card has no file that the patterns match, the card goes back to its build. If it still has none, the card
-is blocked with the reason `no test file found in the change (patterns: <list>)`. When a test file runs other test
+When a bug card has no file that the patterns match, and no test file that its issue's Done when names fails without
+the fix and passes with it, the card goes back to its build. If it still has none, the card is blocked. When the change has a file in a folder named `tests`, `test`, `__tests__` or `spec` that the patterns
+miss, the reason is `no test file found in the change (patterns: <list>): the change has <file>, which the patterns
+miss`. When it has no such file, the reason is `no test file found in the change: the change adds or changes no test`,
+and the patterns are not the cause. When a test file runs other test
 files, the check stops it, and the reason tells you to set `test.fileCommand`. A result line that names no test file of
 the card's worktree does not count as another test file. An example is a line about a fixture file that a test of
 your own test runner prints. Correct `tests.patterns` or
@@ -324,7 +327,7 @@ output shows each file as a run of one file shows it. A file that runs past its 
 stops its worker only, and the other workers go on. When a worker stops before the `-- ok` or `-- FAIL` line of its
 file, that file fails. The next file starts a new worker. With the rule Stop a card's tests at the first failure, the
 first file that fails stops every worker. With that rule, a worker can also mark its file as failed as soon as a test
-of that file fails. The other workers stop then, and its own file runs to its end (`conveyor/README.md`, Control). A run of failed files alone, and the check of a bug card, use
+of that file fails, as the two workers below do. The other workers stop then, and its own file runs to its end (`conveyor/README.md`, Control). A run of failed files alone, and the check of a bug card, use
 `test.fileCommand`.
 
 For pytest, Conveyor has a worker of this kind: `conveyor/tools/reporters/conveyor_pytest_worker.py` in the plugin.
@@ -759,18 +762,20 @@ suite starts, Conveyor reads the 1-minute load average and divides it by the num
 factor. The factor is never less than 1 and never more than 3, so a test that becomes more than 3 times slower still
 fails.
 
-Conveyor multiplies the time limit of a test file's `# timeout:` line by the factor. When a file runs past a
-multiplied limit, the output gives the limit of the `# timeout:` line and the factor. Conveyor also multiplies the
+Conveyor multiplies the time limit of a test file's `# timeout:` line by the factor. The machine can get busier
+while the file runs. So when the file gets to its limit, Conveyor reads the factor again. If the new factor is
+higher, the file gets the longer limit, and it is not stopped yet. When a file runs past a multiplied limit, the
+output gives the limit of the `# timeout:` line and the factor. Conveyor also multiplies the
 time limit of a card's whole test run (`testTimeout`) and the time limit of a push and its pre-push hook
 (`pushTimeout`) by the factor. When a card's test run goes past its multiplied limit, the reason of the card gives
 that multiplied limit. The push check runs each file alone with `testTimeout` as its limit, and
-multiplies that limit by the factor too. When a file runs past it, the reason of the held push gives the limit and the
+multiplies that limit by the factor too. This limit does not grow when the factor gets higher. When a file runs past it, the reason of the held push gives the limit and the
 factor. Conveyor gives the weekly Claude limit reading of the usage guard 30 seconds times the factor, so a busy machine
 does not stop that reading before it gets an answer.
 
 Each test run gets the factor in the environment variable `CONVEYOR_LOAD_FACTOR`, for example `1`, `1.5` or `3`. A
 test that checks a time budget of its own can multiply its budget by this value. A run that starts inside another
-test run keeps the factor of that run.
+test run keeps the factor of that run, and does not read it again.
 
 ## The test cache of the full test suite
 
@@ -950,7 +955,9 @@ the raised limit of its issue), and Claude Code stops the session at that amount
 limit, Conveyor does not start the session and blocks the card, as at the limit. The reason says what is left, for
 example `stopped at the dollar limit of the card: it has $0.20 of $10 left, less than the $1 a session needs`. When
 the model API refuses a try and Conveyor tries again, the next try gets that amount less what the refused tries spent,
-never more. A build that ends with no reply and no change is resumed with that same amount. When the earlier tries left
+never more. A build that ends with no reply and no change is resumed one time only, with that same amount. If the
+resumed build also ends with no reply and no change, the card is blocked. A main-red fix card is the exception: its
+cases run again on main, and when they all pass, the card closes as not needed. When the earlier tries left
 less than one cent of that amount, Conveyor does not try again: the card is blocked, and the reason says
 `its tries spent all that its dollar limit left`. To let the card go on,
 raise the limit or set it to `off`, and give the card back with `conveyor.sh retry <issue>`. When a step has no price, the total is
@@ -1860,7 +1867,9 @@ waits even when other lanes are free. It can start only when one of those lanes 
 kinds go in their order, so a card of an earlier kind can start first. The snapshot names each such
 kind in `queue.laneBusy`: the kind, the number of its queued cards, those cards, and the lanes that take it (Card 1 is
 1). `conveyor.sh foreman status` and the Foreman's live summary show each such kind on one line, as `<repo> waits for a lane: <count> <kind> card(s);
-Card <n>, ... take <kind> and are busy; lending is off`.
+Card <n>, ... take <kind> and are busy; lending is off`. When the control record changed after the snapshot was made,
+the line ends with `lending was off when the snapshot was made; the control record changed after it` in place of
+`lending is off`.
 
 A card keeps its lane until it ends. A change of the lanes applies to the next card that a lane starts. A card that
 lands keeps its lane too, although it does not count against the cards at once: when its landing fails, it works again
@@ -1998,8 +2007,9 @@ Before each pick, Conveyor compares the text of each such issue with the kept su
 your release and before the issue was picked, Conveyor holds the issue again, with the reason "Changed by @<login>
 after your yes: read it again to build it". `<login>` is the person who last edited the text. `released[<issue>]` then
 also has `changed: <login>`. Read the new text, then release the issue again: the new release keeps the sum of the
-new text. If you release it while the same-file check runs, Conveyor does not hold it again: it starts no card in
-that turn. When the issue is ready to start on a later turn, the same-file check judges the new text first, unless
+new text. If you release it while the same-file check runs, Conveyor does not hold it again: it starts no card from
+the queue in that turn. A card that a card on the belt waits on can still start. A `run --only` that does not name
+the issue starts its cards as usual. When the issue is ready to start on a later turn, the same-file check judges the new text first, unless
 the check that ran during your release made the issue wait on another issue: the issue then keeps that `Depends on:
 #N` line, and the check does not judge it again. Conveyor does not hold your own issue again after you edit it. A `Depends on: #N` line that the same-file
 check adds is not a change by someone else: if no one else changed the text, Conveyor keeps the text with that line
@@ -2154,6 +2164,8 @@ order, and each next card builds on the last.
   default branch. The first push opens the pull request, and so does the first push after you merge it. Each later
   push updates it. Conveyor never pushes the default branch, except that a release pushes its commits and tag. The
   issues close when you merge the pull request, except the issue of a card that landed with Done-when items not met.
+  Before each push, Conveyor fetches the default branch of the remote. If that fetch fails, nothing is pushed, and
+  the push says why. Otherwise a new pull request could list cards that a pull request you merged already holds.
 
 At each push, Conveyor writes the pull request's body again. It lists every card in it, in the order they landed: the
 `Closes #N` line (`Refs #N` for a card that landed with Done-when items not met), the title, the card id, its
@@ -2353,8 +2365,8 @@ To use Antigravity for a seat:
 
 With no effort, `agy` uses its default for the model. An Antigravity reviewer, judge or Tests seat is read-only: it
 can read, list and search the files of the folder it runs in ([Commands](commands.md)). It can also run one search
-command at a time in that folder, in the `agy` sandbox: `rg`, `grep`, `find`, `ls`, `cb-ast run`, or `git diff`,
-`show`, `status`, `log` or `grep`. Conveyor refuses a command with a chain, a pipe, a redirect, a substitution, a flag
+command at a time in that folder, in the `agy` sandbox: `rg`, `grep`, `find`, `ls`, `cb-ast run`, or `git diff`
+(with `--cached` or two revisions), `show`, `log` or `grep`. Conveyor refuses a command with a chain, a pipe, a redirect, a substitution, a flag
 that writes or a path outside the folder, and every other tool call. A path that is a symbolic link to a file outside that folder is refused.
 
 ## Privacy

@@ -35,6 +35,36 @@ REF = r'''def ref: (.name | strings) // (.issue | numbers | select(. > 0) | "#\(
 # A line's text on one line (squeeze), cut at onecap characters (one): a check of whether a text fits uses the same two.
 ONE = r'''def squeeze: tostring | gsub("\\s+"; " "); def onecap: 240; def one: squeeze | .[0:onecap];'''
 
+# The key of the row PROBLEMS makes of a health stuck entry (not one the stopped engine holds): its own stopped
+# process (its pid), what the engine did of it (did: "ended and retried"), else the card alone. restuck()
+# (common_wake.py) keeps a row only while health now gives its card that key: a card restarted since has a new
+# problem, not the row's old one; and a row whose text names its process alive ($alive in PROBLEMS) only while health
+# gives that pid alive (common_wake._stuckalive(), which reads the end of that text).
+STUCKKEY = r'''def stuckkey: if ((.stopped | objects | .pid) // null | type) == "number" then "stopped:\(.card):\(.stopped.pid)"
+  elif .did then "stuck:\(.card):\(.did)" else "stuck:\(.card)" end;'''
+
+# The row PROBLEMS makes of a health stuck entry ([<key>, <kind>, <issues>, <text>]; none of one the stopped engine
+# holds), and cont, the command that resumes a stopped process. restuck() (common_wake.py) makes a kept row's text
+# again with it from health read now, so its wake gives the reason health gives now, not the poll's. Needs REF, ONE
+# and STUCKKEY before it.
+STUCKROW = r'''def cont: ([.pids | arrays | .[] | numbers] | if . == [] then null else . end) as $p | "`kill -CONT \($p // [.pid] | map(tostring) | join(" "))`";
+  def stuckrow: (if (.alive.pid? | type) != "number" then "" elif .alive.shut != true then "; its own process \(.alive.pid) is alive, in a step `conveyor.sh shut` leaves to finish" else "; its own process \(.alive.pid) is alive: `conveyor.sh shut \(.card)` ends it, then `conveyor.sh retry \(if (.issue | type) == "number" and .issue > 0 then .issue else .card end)` takes the card" end) as $alive | if .stopped.of? == "engine" then empty
+      elif ((.stopped | objects | .pid) // null | type) == "number" then [stuckkey, "stopped", ref,
+        "\(who): its process is stopped (state T) since \(.stopped.since // .since): \(.stopped | cont) resumes it" + (if .process == "busy" and (.cpuAt | type) == "string" then "; a program under it last used CPU at \(.cpuAt)" else "" end)] # busy: health gives it only to a card listed for a stopped process (not late)
+      elif .did then [stuckkey, "stuck", ref, "\(who) is stuck: no progress since \(.since) at \(.step); the engine \(.did) it\($alive)"]
+      else [stuckkey, "stuck", ref, "\(who) is stuck: " + (
+      # A case list kept from the snapshot with health not read (casesAsOf, common_wake RECHECK) says when it was read.
+      if (.cases | type) == "array" then "its test step has had \(.cases | map(tostring) | join(", ") | one) running since \(.since)"
+        + ((.casesAsOf | strings | " (as of \(.[11:16])Z)") // "")
+      # A wait on a card that is gone (health's late is not on it): the card it waits on, and how long it has waited in all.
+      elif (.waitsOn | type) == "object" and .late != true then "it waits on \(.waitsOn | ref), which is gone, since \(.since)"
+        + (if (.waitedOn | type) == "array" and (.waitedMin | type) == "number"
+           then "; it has waited \(.waitedMin) minutes in all on \([.waitedOn[] | objects | ref] | join(", "))" else "" end)
+      # A session says which signs of life it lacks: live output (none recorded in the step) and a working process.
+      else "no new step and \(if has("outputAt") and .outputAt == null then "no live output recorded" else "no output" end) since \(.since) (last step: \(.step))"
+        + (if .process == "gone" then "; its process is gone" elif .process == "idle" then "; its process has used no CPU"
+          + (if (.cpuAt | type) == "string" then " since \(.cpuAt)" else "" end) elif .process == "none" then "; it runs no session now" else "" end) end) + $alive] end;'''
+
 # A snapshot's problems, one per line: <key> TAB <kind> TAB <issue numbers, "#n" by spaces> TAB <text>. Fails for
 # anything but a snapshot holding a health record. idle is a candidate here: record() reports it on its second poll.
 # An awaited issue that landed names its commit (the snapshot's or the history's landed, pushedCards or metrics.cards
@@ -48,8 +78,8 @@ ONE = r'''def squeeze: tostring | gsub("\\s+"; " "); def onecap: 240; def one: s
 # and IDLETEXT, or while the belt is paused and released cards wait on it, "idle:paused:<n>" and PAUSED), and, named,
 # kept and owed. OWED comes between ONE and this (problems()).
 PROBLEMS_BODY = r'''
-  def cont: ([.pids | arrays | .[] | numbers] | if . == [] then null else . end) as $p | "`kill -CONT \($p // [.pid] | map(tostring) | join(" "))`";
-  # $idle: the idle test of the snapshot (idle.py), which reidle() makes again before the wake at the end of the poll.
+  # $idle: the idle test of the snapshot (idle.py), which reidle() makes again, a record at a time, and a record still
+  # idle wakes at once in a wake of its own (putnow()).
   pushed($hist[0]) as $pushed
   | . as $snap
   # The push the Board lists under blocked (snapshot.sh: a push that failed twice), which health holds only as pushFailingSince.
@@ -73,20 +103,7 @@ PROBLEMS_BODY = r'''
       | .engineStopped | objects | select(.pid | numbers)
       | ["stopped:engine:\(.pid)", "stopped", ($held | join(" ")), "the engine is stopped (state T) since \(.since): \(cont) resumes it"
         + (if $held == [] then "" else " (it holds \($held | join(", ")))" end) + ($own | join(""))]),
-    (.stuck[] | (if (.alive.pid? | type) != "number" then "" elif .alive.shut != true then "; its own process \(.alive.pid) is alive, in a step `conveyor.sh shut` leaves to finish" else "; its own process \(.alive.pid) is alive: `conveyor.sh shut \(.card)` ends it, then `conveyor.sh retry \(if (.issue | type) == "number" and .issue > 0 then .issue else .card end)` takes the card" end) as $alive | if .stopped.of? == "engine" then empty
-      elif ((.stopped | objects | .pid) // null | type) == "number" then ["stopped:\(.card):\(.stopped.pid)", "stopped", ref,
-        "\(who): its process is stopped (state T) since \(.stopped.since // .since): \(.stopped | cont) resumes it" + (if .process == "busy" and (.cpuAt | type) == "string" then "; a program under it last used CPU at \(.cpuAt)" else "" end)] # busy: health gives it only to a card listed for a stopped process (not late)
-      elif .did then ["stuck:\(.card):\(.did)", "stuck", ref, "\(who) is stuck: no progress since \(.since) at \(.step); the engine \(.did) it\($alive)"]
-      else ["stuck:\(.card)", "stuck", ref, "\(who) is stuck: " + (
-      if (.cases | type) == "array" then "its test step has had \(.cases | map(tostring) | join(", ") | one) running since \(.since)"
-      # A wait on a card that is gone (health's late is not on it): the card it waits on, and how long it has waited in all.
-      elif (.waitsOn | type) == "object" and .late != true then "it waits on \(.waitsOn | ref), which is gone, since \(.since)"
-        + (if (.waitedOn | type) == "array" and (.waitedMin | type) == "number"
-           then "; it has waited \(.waitedMin) minutes in all on \([.waitedOn[] | objects | ref] | join(", "))" else "" end)
-      # A session says which signs of life it lacks: live output (none recorded in the step) and a working process.
-      else "no new step and \(if has("outputAt") and .outputAt == null then "no live output recorded" else "no output" end) since \(.since) (last step: \(.step))"
-        + (if .process == "gone" then "; its process is gone" elif .process == "idle" then "; its process has used no CPU"
-          + (if (.cpuAt | type) == "string" then " since \(.cpuAt)" else "" end) elif .process == "none" then "; it runs no session now" else "" end) end) + $alive] end),
+    (.stuck[] | stuckrow),
     # A card that has waited on other cards, the one it waits on now alive, for more than waitLimitMin minutes in all (health's longWait): a wait, worded
     # as one, never as a stuck card (issue 3152). An entry with no minutes or no cards is no such wait.
     (.longWait | arrays | .[] | objects | select((.card | type) == "string" and (.waitedMin | type) == "number" and (.waitedOn | type) == "array")
@@ -122,10 +139,10 @@ PROBLEMS_BODY = r'''
     # run that ends red is read for its own fixes as any red run is; one whose wait the owner stopped (waitStopped) not.
     ($snap.suites | arrays | .[] | objects | select(.kind == "release") | (.version | tostring) as $v
       # A fix is an issue's ({issue: <number>}) or a Tests page fix card's with no issue ({issue: null, card}): key is
-      # its number or card, name "#<number>" or the card. Any other shape is left out.
+      # its number or card, name its ref. Any other shape is left out.
       | [.fixes | arrays | .[] | objects
-          | if (.issue | type) == "number" then . + {key: .issue, name: "#\(.issue)"}
-            elif .issue == null and (.card | type) == "string" and .card != "" then . + {key: .card, name: .card} else empty end] as $fx
+          | if (.issue | type) == "number" then . + {key: .issue, name: ref}
+            elif .issue == null and (.card | type) == "string" and .card != "" then . + {key: .card, name: ref} else empty end] as $fx
       | ($fx | map(.name) | join(", ")) as $all
       # The run to start by hand is the kind of the failed one: a full release-run (full true) releases too, else prep.
       | (if .full == true then "release-run \($v)" else "release-run prep \($v)" end) as $run
@@ -145,9 +162,11 @@ PROBLEMS_BODY = r'''
           | ((($snap.control | objects | .landAs) // $snap.packLandAs) == "pr"
               and (($snap.control | objects | .prMerge) // $snap.packPrMerge) == "button") as $bymerge
           | ([$snap.health.landingPr | objects | select(.merged == null and .closed == null) | .number | numbers][0]) as $pr
-          # landingMerged: the last landing pull request merged (landingPr drops it), named only if each fix is in its issues
-          # (health's landingMerged.issues: the issues its pushes, or an earlier one's, close, and those of the cards it carried).
-          | ([$snap.health.landingMerged | objects | select(.issues | arrays | . as $in | all($fx[]; .issue | IN($in[]))) | .number | numbers][0]) as $merged
+          # landingMerged: the last landing pull request merged (landingPr drops it), named only if each fix is in it: an
+          # issue's in its issues, a fix card's with no issue by one of its card IDs (ids) in its cards (health's
+          # landingMerged.issues and .cards: those of its pushes, or an earlier one's, and of the cards it carried).
+          | ([$snap.health.landingMerged | objects | select((.issues | arrays) as $in | [.cards | arrays | .[]] as $cs
+              | all($fx[]; if .issue == null then any(.ids // [.card] | arrays | .[]; IN($cs[])) else .issue | IN($in[]) end)) | .number | numbers][0]) as $merged
           | (if .restarted != null then select($now - (.restarted | fromdate? // $now) >= 2 * $poll)
               | ["restart", "release-prep was started again at \(.restarted), but no run began: run `conveyor.sh \($run)`"]
             elif ($snap.belt | arrays | length) > 0 then empty
@@ -161,8 +180,10 @@ PROBLEMS_BODY = r'''
             # its first look the push may end before the next, which then starts the run: only the second wakes. held
             # null: no such hold at its last look, or none yet (`relfixes record`): the loop's next look decides, so
             # nothing wakes while a loop runs. A record with no held (an older engine's), one with no count of looks,
-            # or held null with no loop running, wakes as before.
-            elif has("held") and .held == null and $snap.health.loop == true then empty
+            # wakes as before. held null with no loop running wakes to start one: no look comes (`run` only records the
+            # fixes, `serve` looks), and main may hold each fix commit already.
+            elif has("held") and .held == null then if $snap.health.loop == true then empty
+              else ["wait", "no loop is running to look at the fix cards' commits and start it again: start the loop"] end
             elif (.held | type) != "object" or (.held.looks | type) != "number" then ["wait", "the commit the suite runs on does not hold each fix card's commit yet (a landing pull request not merged, or the remote not read)"]
             elif .held.looks < 2 then empty
             else .held | ["wait", "the commit the suite runs on (\((.head | strings | .[0:12]) // "not read")) does not hold \([.missing | arrays | .[] | strings | .[0:12]] | join(", "))",
@@ -173,8 +194,12 @@ PROBLEMS_BODY = r'''
              "fix card \(.name) of release \($v)'s failed suite was closed with no landed card: release-prep \($v) does not start again by itself; run `conveyor.sh \($run)` when its failure is fixed"]
         end),
     # The daily limit (health.state, statenow()) pauses picks whether a loop runs or not: a loop started now picks no card.
+    # Only before health's dayEnds (the build host's next local midnight, healthrun.py, as the limit's day ends there,
+    # not at the Foreman's midnight) says so: a kept snapshot of the day before still holds yesterday's pause. A record
+    # with no dayEnds (an older engine's) does not say so.
     (select(.loop | not) | ["noloop", "no loop", "", "no loop is running"
       + (if (.state | type) == "string" and (.state | startswith("paused by daily limit") or startswith("paused by all-projects daily limit"))
+            and $now < ((.dayEnds | strings | fromdate?) // 0)
          then ", and the daily limit pauses picks: a loop started now picks no card" else "" end)]),
     (select(.pushFailingSince != null) | .pushError as $e
       | if ($e | type) == "object" and $e.kind == "check" then ($e.fix | objects // null) as $f | ($f != null and $f.needsYou != true and .loop == true) as $calm | ($calm and ($f.card | type) == "string" and ($f.state | type) == "string" and $f.state != "" and ($f.state | IN("queued", "landed", "blocked", "closed", "gone") | not)) as $fly | select(($calm | not) or $fly) # $calm: the owner need not act, as health says, and only while a loop runs (the loop of a kept snapshot can be newer than its needsYou: snapprint()); $fly: then the fix card in flight, named with its step, once a card (its key leaves the step out), asking for nothing (issue 2061)
@@ -182,7 +207,7 @@ PROBLEMS_BODY = r'''
            "push blocked: \($e.check // "a check" | one) failed after \(($e.name | strings) // ($e.issue | numbers | select(. > 0) | "#\(.)") // ($e.card // "the last landing" | one))"
            # Not "will not pass on a retry" once its fix card landed: the next push holds the fix.
            + (if $f.state == "landed" then "" else "; it will not pass on a retry" end)
-           + if $fly then "; its fix card \($f.card | one) is in flight, in its \($f.state | one) step: the push waits until it lands on main, and nothing is asked of you" elif $f == null then "" else (if $f.card == null then "; its fix card is not picked yet" elif $f.state == "landed" then "; its fix card \($f.card | one) landed" else "; its fix card \($f.card | one) is \($f.state)" end) + if $f.state == "landed" and ([$snap.control | objects | .rules | objects | .push] == [false]) then ", and the rule Push when a card lands is off: push main (Push now)" elif .loop != true then ", and no loop is running to pick it or push main: start the loop" elif $f.only == true then ", and the loop runs only the issues given to --only, so it picks no fix card: stop it and start the loop without --only" elif $f.state == "queued" and .state != "running" then ", and the loop is \(.state), so it picks no card\(if .state | IN("paused", "stopped") then ": resume the loop" else "" end)" else ": the push waits until a fix lands on main" end end
+           + if $fly then "; its fix card \($f.card | one) is in flight, in its \($f.state | one) step: the push waits until it lands on main, and nothing is asked of you" elif $f == null then "" else (if $f.card == null then "; its fix card is not picked yet" elif $f.state == "landed" then "; its fix card \($f.card | one) landed" else "; its fix card \($f.card | one) is \($f.state)" end) + if $f.state == "landed" and ([$snap.control | objects | .rules | objects | .push] == [false]) then ", and the rule Push when a card lands is off: push main (Push now)" elif .loop != true then (if $f.state == "landed" then ", and no loop is running to push main: start the loop" else ", and no loop is running to pick it or push main: start the loop" end) elif $f.only == true then ", and the loop runs only the issues given to --only, so it picks no fix card: stop it and start the loop without --only" elif $f.state == "queued" and .state != "running" then ", and the loop is \(.state), so it picks no card\(if .state | IN("paused", "stopped") then ": resume the loop" else "" end)" else ": the push waits until a fix lands on main" end end
            # The end of the failed test files' output in the check's (pushError.excerpt, conveyor/lib/pushrun.sh
            # hookexcerpt()), whole, on one line: so the
            # Foreman can judge the failure with no run again (issue 2707).
@@ -204,8 +229,8 @@ PROBLEMS_BODY = r'''
               "push ran out of time: the pre-push hook killed its checks\($how), so the check it stopped gave no result and no fix card is made\(if .loop == true then ", and nothing is asked of you" else "" end)"] end
         elif $pushheld or (.time | fromdate) - (.pushFailingSince | fromdate) > $push then ["push", "push failing", "", "the push has failed since \(.pushFailingSince): \(.pushError.reason // "" | one)"]
         else empty end),
-    # A push that went on over a pre-push hook that failed naming test files that each passed alone (health pushFlaky,
-    # conveyor/lib/push.sh pushone()): once a push. Not "will not pass on a retry": they passed alone. Only an issue
+    # A push that went on after a pre-push hook failed naming test files that each passed alone, and the same commit
+    # then passed the hook (health pushFlaky, conveyor/lib/push.sh pushone()): once a push. Not "will not pass on a retry": they passed alone. Only an issue
     # its held list names (the issues of the push that the control record holds now: health() in conveyor/lib/views.sh,
     # and, for a kept snapshot read after a `control release`, snapprint() in conveyor/commands/snapshot.sh) is
     # "held for the owner"; a snapshot without that list (of an older engine) holds none.
@@ -288,7 +313,7 @@ OWED = r'''def owed($pushed): $ARGS.named.owed // [] | .[] | select(.[0] | IN($p
 
 def problems():
     """PROBLEMS, with the owed-check rows' def (OWED) in its place."""
-    return SUITE + PUSHED + REF + ONE + OWED + PROBLEMS_BODY
+    return SUITE + PUSHED + REF + ONE + STUCKKEY + STUCKROW + OWED + PROBLEMS_BODY
 
 
 # Whether the history must be asked for: an awaited issue, or an issue of an owed-check line, not pushed by the

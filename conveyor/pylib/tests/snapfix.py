@@ -2,9 +2,9 @@
 """What the snapshot's port tests share (test_snapshot_ports.py, test_snapshot_reads.py, test_snapshot_more.py,
 test_snapshot_tail.py, test_snapshot_acts.py, test_snapshot_tests.py, test_snapshot_suite.py, test_snapshot_queued.py,
 test_snapshot_presets.py, test_snapshot_blockspend.py, partsfx.py): the run of a jq program or a shell function of the
-engine on a fixture, the text of one, the Python snapshot's args for a fixture, a fixture's file and git command, a
-zone that is not UTC (awayzone()), card rows, and the inputs of snapmain.out() (inputs()); no cases
-of its own. A test file
+engine on a fixture, the text of one, the Python snapshot's args for a fixture, a fixture's pack (PACK), file and git
+command, a zone that is not UTC (awayzone()), a golden record's placeholders put as their values (fill()), card rows, and the
+inputs of snapmain.out() (inputs()); no cases of its own. A test file
 imports it as pylib.tests.snapfix."""
 import calendar
 import contextlib
@@ -16,6 +16,11 @@ import time
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
+# A fixture's .conveyor/project.json (test_snapshot_suite.py, test_snapshot_presets.py).
+PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],
+        "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",
+                   "nonProductAreas": []},
+        "test": {"command": "bash run-tests.sh"}, "push": {"env": {}}, "models": {}}
 
 
 def jq(program, data, *args):
@@ -79,8 +84,9 @@ def write(path, text):
 
 
 def gitdo(repo, *a):
-    """git -C repo a, as a fixed committer; an exit not 0 fails the test."""
-    subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+    """git -C repo a, as a fixed committer, not the host's git identity: its stdout, stripped; an exit not 0 fails the test."""
+    return subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True,
+                          capture_output=True, text=True).stdout.strip()
 
 
 @contextlib.contextmanager
@@ -99,6 +105,15 @@ def awayzone():
         else:
             os.environ["TZ"] = old
         time.tzset()
+
+
+def fill(v, subs):
+    """v with each string that is a key of subs (a golden record's placeholder: "{d}", "{x1500}", ...) put as its value."""
+    if isinstance(v, dict):
+        return {k: fill(x, subs) for k, x in v.items()}
+    if isinstance(v, list):
+        return [fill(x, subs) for x in v]
+    return subs.get(v, v) if isinstance(v, str) else v
 
 
 def bash(script, *args, **env):
@@ -143,7 +158,7 @@ def inputs(cards, waits):
                     ((4, "four", "## Why\n\nThe snapshot is slow\non 500-issue repos.\n\nMore."), (5, "five", ""), (11, "eleven", None))],
             "tt": {"tac": {}, "tid": {}, "queued": None}, "pn": {"notes": [], "filed": []}, "day": "2026-11-10", "since": "2026-11-04",
             "prev": "2026-10-28", "cap0": 2, "lmax": 1, "shuts": ["shut by the owner", "closed by you", "shut by the engine"], "bwhy": BWHY, "fu": "follow-up",
-            "builtl": "built", "yes": "needs yes:", "lintyes": "lint yes:", "prio": ["P0", "P1", "P2"], "next": [], "ua": [], "cf": [], "cp": [], "fn": [],
+            "builtl": "built", "yes": "needs yes:", "lintyes": "lint yes:", "prio": ["P0", "P1", "P2"], "next": [], "ua": [], "cf": [], "cp": [], "fn": {},
             "q": {"order": [], "holding": [], "skipped": [], "waiting": []}, "rb": [], "rq": [], "rw": None, "mt": None, "ft": None, "su": [],
             "rl": None, "dr": None, "fl": [], "eng": None, "tr": None, "np": None, "built": None, "smp": SAMPLES, "pu": [], "every": 60,
             "t0d": 1794268800, "t0w": 1793750400, "t0p": 1793145600, "priced": True, "m": {}, "ow": [], "wait": 600, "nobenefit": "benefit",

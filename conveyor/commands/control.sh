@@ -21,7 +21,7 @@
 . "$HERE/lib/slices.sh" || exit 1
 # `pick <group> next` reads the challengers (PICKTRIAL, PICKLADDER).
 . "$HERE/lib/modelpick.sh" || exit 1
-# A card's reviewer and judge seats and Pick for me check models against the host's report (modelsallowed()), whose
+# A card's reviewer and judge seats, the light judge and Pick for me check models against the host's report (modelsallowed()), whose
 # only list a CLI gives is Codex's: Codex is read afresh first, so a model it took on since the last report is not refused.
 cardclis() { ! command -v codex >/dev/null || hostclis codex >/dev/null; }
 shift; if [ "${1:-}" = depends ]; then shift; depends "$@"
@@ -47,6 +47,7 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
   fi
   # A builder seat is not refreshed: its Codex list is codex-builder's (lib/paths.sh), which this refresh does not read.
   case ${1:-}:${3:-}:${4:-} in card:reviewer:?* | card:judge:?*) [ "$4" = clear ] || cardclis ;; esac
+  case ${1:-}:${2:-}:${3:-} in judge:light:?*) [ "$3" = default ] || cardclis ;; esac # `judge light <model>` (judgeLight), checked as a card's judge is
   # `hold` and `release` of card ids of cards with no GitHub issue, alone or with issue numbers (testcardact(),
   # lib/testcardact.sh). A list with an argument that is neither is refused before any card is changed, naming it, as is
   # a card id that is no waiting card (a main-red fix card's, a picked card's, a card not held, to release).
@@ -89,4 +90,6 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
   # With no action it only reads the record (ctlread(), lib/control.sh), which ctlput() writes whole (a new file moved
   # in place): no lock, so a reader such as the Foreman's (foreman/flaky-fresh.sh, a 10 s limit) is not held up by a
   # command that holds the lock while GitHub answers (control start).
-  if [ $# = 0 ]; then control; else locked control "$@"; fi; fi
+  # A pause takes the control record's own lock alone (ctllocked(), lib/control.sh), not the card records' one that a
+  # turn's pick holds while it commits: it is saved at once, in the middle of a turn's picks too.
+  if [ $# = 0 ]; then control; elif [ "$*" = pause ]; then ctllocked control pause; else locked control "$@"; fi; fi

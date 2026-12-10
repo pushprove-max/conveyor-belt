@@ -23,10 +23,11 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import util from 'node:util';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker, isMainThread, parentPort } from 'node:worker_threads';
+import { runNodeFile } from '../../../conveyor/tools/reporters/nodefile.mjs';
 
 // poolSize(cores, mem, given) -- the pool's thread count: the machine's cores, and one thread for each 2 GB of its
 // memory (a thread's heap is capped at 1 GB, and jsdom's pages need about as much again), 16 at most:
@@ -163,15 +164,11 @@ if (!isMainThread) {
     return ok;
   };
 
-  // Any other file, alone, timed by the project's testtime.sh: its output passed on, and the CPU seconds of its
-  // process and all it started taken from testtime's `TESTRUN sec` line (its last one), which is not passed on. Not
-  // given the NODE_TEST_CONTEXT of a node:test run the pool is in: with it, node runs no file and passes.
-  const TESTTIME = fileURLToPath(new URL('../../../conveyor/tools/testtime.sh', import.meta.url));
-  const env = { ...process.env };
-  delete env.NODE_TEST_CONTEXT;
+  // Any other file, alone, timed by the project's testtime.sh (runNodeFile(), conveyor/tools/reporters/nodefile.mjs):
+  // its output passed on, and the CPU seconds of its process and all it started taken from testtime's `TESTRUN sec`
+  // line (its last one), which is not passed on.
   const runAlone = (file) => new Promise((done) => {
-    const c = spawn('bash', [TESTTIME, file, '--', 'bash', '-c', 'exec node --max-old-space-size=4096 --test "$1" 2>&1', 'run-board-pool', file],
-      { env, stdio: ['ignore', 'pipe', 'inherit'] });
+    const c = runNodeFile(file, 'run-board-pool', ['ignore', 'pipe', 'inherit']);
     let rest = '', cpu = 0;
     const pass = (line) => { const m = /^TESTRUN sec\t[^\t]*\t[\d.]+\t([\d.]+)$/.exec(line); if (m) cpu = Number(m[1]); else out(line); };
     c.stdout.on('data', (d) => { const l = (rest + d).split('\n'); rest = l.pop(); l.forEach(pass); });

@@ -4,7 +4,7 @@ import type { EngineInterface, Register } from 'claude-code'
 import { refresh as refreshAutoBand } from './auto'
 import { actionsEl, menuEl, namedChords, namedErrors, namedKey, needsEl, noTabs, tabKeys, tabsRow } from './units-actions'
 import type { Load, Tab } from './units-actions'
-import { boardOf, boardOfFeed, foremanOf, noteLines, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts } from './sources'
+import { boardOf, boardOfFeed, foremanOf, noteLines, OLD_MAP_FETCH, paneParts, parseFetch, parseLimit, parseStream, rowAt, seatFromGit, seenOf, tableText, toasts, undatedMap } from './sources'
 import { clockOf, onDesktop, setClock } from './elements'
 import type { Line } from './elements'
 import type { Fetched, OwnAt, Research, Seen, State } from './sources'
@@ -80,11 +80,13 @@ const fetchPath = async ($: EngineInterface, main: string): Promise<string> => {
 // (a maprec line and no maphost line), and reads no map when that record's snapshot has one, of whichever machine the
 // feed is. The plugin's own fetch, in its map mode, gives the map's lines in place of the older fetch's, whether or
 // not the older fetch printed a testmap line: the record and the machine the map is read at (so a stream that comes
-// back between polls has its map taken), and the map itself when the feed is of another machine or its stream is
-// down. With no testmap line of its own (the feed it read, newer than the older fetch's read, carries the map), the
-// older fetch's map is dropped, so the feed's newer map is shown. When it does not answer, or answers with no
-// record and no map (map mode prints its paths line alone when the build machine cannot be reached), the older
-// fetch's lines stay (sources.ts boardOfFeed then shows no feed map, with OLD_MAP_FETCH).
+// back between polls has its map taken), and the map itself, which it reads even when the feed carries it, as the
+// older fetch names no machine its own map was read on (the host file can change between the two fetches). When it
+// does not answer, or answers with no map (map mode prints its paths line alone when the build machine cannot be
+// reached), the older fetch's lines stay (sources.ts boardOfFeed then shows no feed map, with OLD_MAP_FETCH).
+// A fetch that names the machine but is older than the clocked test also skips its read for a build machine's feed
+// whose map boardOfFeed does not date after an earlier read (sources.ts undatedMap): map mode reads that map too, else
+// the earlier read's map would stay on every poll.
 const mapOfOwn = async ($: EngineInterface, cwd: string, f: Fetched) => {
   const r = await $.process.run(['bash', `${$.plugin.root}/${FETCH}`, 'map', `${feedDir}/units-feed.json`], { cwd, timeoutMs: 45_000 }).catch(() => undefined)
   const m = r && r.exitCode === 0 ? parseFetch(r.stdout) : null
@@ -97,7 +99,10 @@ const mapOfOwn = async ($: EngineInterface, cwd: string, f: Fetched) => {
 // that the engine beside the Board's files (`conveyor.sh state-dir`) gives for the Board's primary checkout: the job's
 // CONVEYOR_MAIN, else the git common dir of the Board's scripts folder. Not this session's checkout: a Board run from
 // the plugin's checkout keeps its feed in that checkout's state folder. Prints the folder; exits 4 when it cannot be named.
-// Keep in step with dashboard.sh's PP_MAIN, OUT and install, and with board_dir_ in .claude/hooks/lib/board-open.sh.
+// Keep in step with dashboard.sh's PP_MAIN, OUT and install. board_dir_ in .claude/hooks/lib/board-open.sh and
+// feed_dir in desktop/units-mcp/server.py run this script, taken from this file: keep its first and last lines.
+// With the argument service it prints the job's script (its dashboard.sh) in place of the folder, exit 4 with none:
+// board_service_ in .claude/hooks/lib/board-open.sh, for shotsboards in conveyor/commands/shots.sh.
 const FEED_DIR = String.raw`
 unset CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME
 keys='CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME'
@@ -110,6 +115,7 @@ else
   s=$(sed -n 's/^ExecStart="[^"]*" "\(.*\)" --loop$/\1/p' "$j" 2>/dev/null)
   for k in $keys; do v=$(sed -n "s/^Environment=\"$k=\(.*\)\"\$/\1/p" "$j" 2>/dev/null) && [ -n "$v" ] && export "$k=$v"; done
 fi
+[ "$1" != service ] || { [ -n "$s" ] || exit 4; printf '%s\n' "$s"; exit 0; }
 [ -z "$CONVEYOR_DASHBOARD_DIR" ] || { printf '%s\n' "$CONVEYOR_DASHBOARD_DIR"; exit 0; }
 case $s in /*/scripts/dashboard.sh) h=$(dirname "$s") ;; *) exit 4 ;; esac
 m=$CONVEYOR_MAIN
@@ -208,7 +214,7 @@ const readTime = async ($: EngineInterface) => {
 let dataOver: string | null = null
 // testMap: the feed's board carries the test map when the fetch named its record (mapRec, boardOfFeed) and the feed is
 // of the machine the fetch's maphost line names; a host's board, and a feed's with no mapRec, of another machine or
-// with its stream down, has none: the fetch's testmap line gives it then, and a feed's
+// with its stream down, the record rebuilding or its snapshot older than the fetch's map (mapAt), has none: the fetch's testmap line gives it then, and a feed's
 // board laid over the state keeps it. A feed's board with OLD_MAP_FETCH has a null one: laid over the state, it clears
 // the map, as the note says it is not shown.
 type Board = Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>>
@@ -255,16 +261,22 @@ let ownAt: OwnAt | null = null
 // empty for this machine), whose feed alone carries the map; null with no such line.
 let mapRec = ''
 let mapHost: string | null = null
-// The last board built from the feed, with its text, the own, ownAt, mapRec and mapHost it was built for and the Time it wrote its notes' times
+// When the last fetch that printed its own testmap line began, and that map (null: none did): a feed record's snapshot
+// that began before it has an older map (sources.ts boardOfFeed). A later fetch on the feed that prints none (it read
+// the map in that same older snapshot, its skip test) keeps both, for the same record (mapRec, mapHost): the map
+// shown stays the fetched one until the feed has a snapshot begun after it.
+let mapAt: number | null = null
+let mapGot: Fetched['testMap'] = null
+// The last board built from the feed, with its text, the own, ownAt, mapRec, mapHost and mapAt it was built for and the Time it wrote its notes' times
 // in (clockOf(0), "12:00 AM" or "00:00"): the same text is not parsed into cards again under the same Time. null: the
 // text is not a feed.
-let feedBuilt: { key: string; own: string; ownAt: OwnAt | null; mapRec: string; mapHost: string | null; clock: string; board: Board } | null = null
+let feedBuilt: { key: string; own: string; ownAt: OwnAt | null; mapRec: string; mapHost: string | null; mapAt: number | null; clock: string; board: Board } | null = null
 const feedBoardOf = (key: string): Board | null => {
   const clock = clockOf(0)
-  if (feedBuilt?.key !== key || feedBuilt.own !== own || feedBuilt.ownAt !== ownAt || feedBuilt.mapRec !== mapRec || feedBuilt.mapHost !== mapHost || feedBuilt.clock !== clock) {
+  if (feedBuilt?.key !== key || feedBuilt.own !== own || feedBuilt.ownAt !== ownAt || feedBuilt.mapRec !== mapRec || feedBuilt.mapHost !== mapHost || feedBuilt.mapAt !== mapAt || feedBuilt.clock !== clock) {
     const f = parseStream(key)
     if (!f) return null
-    feedBuilt = { key, own, ownAt, mapRec, mapHost, clock, board: boardOfFeed(f, own, mapRec, mapHost, ownAt) }
+    feedBuilt = { key, own, ownAt, mapRec, mapHost, mapAt, clock, board: boardOfFeed(f, own, mapRec, mapHost, ownAt, mapAt) }
   }
   return feedBuilt.board
 }
@@ -313,8 +325,10 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   const fresh = [...freshFor]
   freshFor.clear()
   // A feed whose stream is down keeps the Board's last snapshot, from before such a change: the host is then asked for
-  // the records fresh, as with no feed.
-  const fed0 = got && 'board' in got && !(fresh.length && !parseStream(got.key)?.live) ? got : null
+  // the records fresh, as with no feed. So is a live one when no view is wanted (the pane off): its fresh records are
+  // the ones a named key or the menu asked for (askedTick), and its snapshot can still be from before the last action
+  // (a pause the feed has not published yet). No feed draw (feedTick) runs then to lay that older board over them.
+  const fed0 = got && 'board' in got && !(fresh.length && (!anyWanted() || !parseStream(got.key)?.live)) ? got : null
   const mode = fed0 ? ['feed', `${feedDir}/units-feed.json`] : fresh.length ? ['fresh', ...fresh] : []
   // The Foreman's files as they were before the fetch reads them: a change while it runs is read again next second.
   const dir0 = foremanDir
@@ -328,6 +342,8 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
     if (knows === false) noStamp = true
     else if (knows) taking = readStamps($, cwd)
   }
+  // When the fetch begins: a testmap line it prints is read after this (mapAt).
+  const fetchAt = await $.clock.now()
   // The script gives the host 50 s; the engine's own 30 s default would cut a slow answer short.
   const [r, taken] = await Promise.all([
     $.process.run(['bash', await fetchPath($, cwd), ...mode], { cwd, timeoutMs: 75_000 }).catch(() => undefined),
@@ -335,7 +351,7 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   ])
   if (taken) stamps ??= taken
   const f = r && r.exitCode === 0 ? parseFetch(r.stdout) : null
-  if (f && fed0 && f.mapRec && f.mapHost === null) await mapOfOwn($, cwd, f)
+  if (f && fed0 && f.mapRec && (f.mapHost === null || (!f.testMap && mapAt !== null && undatedMap(parseStream(fed0.key), f.mapRec, f.mapHost)))) await mapOfOwn($, cwd, f)
   // The fetch read the feed file again for its testmap line (none when the feed it read carries the map): a feed
   // rewritten while it ran (a stream that came back with its map) is the one the board is built from, never the older
   // one read before it.
@@ -350,6 +366,8 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
     own = f.own
     // A new object only when the line changed: feedBoardOf compares it by reference.
     if (f.ownAt?.ssh !== ownAt?.ssh || f.ownAt?.main !== ownAt?.main) ownAt = f.ownAt
+    if (f.testMap) [mapAt, mapGot] = [fetchAt, f.testMap]
+    else if (!fed0 || f.mapRec !== mapRec || f.mapHost !== mapHost) [mapAt, mapGot] = [null, null]
     mapRec = f.mapRec
     mapHost = f.mapHost
     foremanDir = f.foremanDir
@@ -376,11 +394,13 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
     // The fetch reads the Foreman's folder; whether this session is the one it names is the session's own id.
     foreman: f ? foremanOf(f.foreman, await $.session.id().catch(() => '')) : null,
     pluginBugs: f ? f.pluginBugs : null,
-    // The fetch's testmap line, when it read the map; with the feed live, of the machine the fetch reads the map at, and
-    // its record of this checkout carrying the map, the fetch reads none and the feed's board gives it. A board with no
-    // map (the host's, or a feed's of another machine, whose stream is down or with no record of this checkout) leaves
-    // the fetch's.
-    testMap: f ? (f.testMap ?? board.testMap ?? firstMap ?? null) : null,
+    // The feed's board's map, when it gives one: the feed live, of the machine the fetch reads the map at, and its
+    // record of this checkout carrying the map and not rebuilding. That feed was read after the fetch, so its map is
+    // newer than a testmap line the fetch read while the stream was down. A board with no map (the host's, or a feed's
+    // of another machine, whose stream is down, whose record is rebuilding on a kept snapshot or has a snapshot that
+    // began before a fetch read its map (mapAt), or with no record of this checkout) leaves the fetch's: this one's, else
+    // the one an earlier fetch read (mapGot). A board with OLD_MAP_FETCH shows no map, as its note says, not the fetch's.
+    testMap: f && !board.notes.includes(OLD_MAP_FETCH) ? (board.testMap ?? f.testMap ?? firstMap ?? mapGot ?? null) : null,
     engine: f ? f.engine : null,
     boardUrl: await nameBoardUrl($, cwd),
   }
@@ -676,12 +696,18 @@ const ensureBegun = ($: EngineInterface) => (begun ??= (async () => {
 // The fetch a named action or the right-click menu asks for. With the pane off no short check runs (checkTick), so no
 // record is marked fresh and a plain fetch can print the kept snapshot, older than the record (a resume not yet built
 // into it), and refuse an action now on the Actions tab: the own project's snapshot is then built fresh, after one
-// plain fetch that names own when no fetch has yet.
+// plain fetch that names own when no fetch has yet. own is the name the last fetch gave: when this fetch names it anew
+// (the host file renamed the record), the snapshot it built fresh was the old name's, so the new name is asked fresh.
 const askedTick = async ($: EngineInterface) => {
   if (anyWanted()) return tick($)
   if (!own) await tick($)
-  if (own) freshFor.add(own)
-  return tick($)
+  const asked = own
+  if (asked) freshFor.add(asked)
+  await tick($)
+  if (asked && own && own !== asked) {
+    freshFor.add(own)
+    await tick($)
+  }
 }
 // What the named actions and the right-click menu need of this load (units-actions.tsx Load); board: the one the pane draws, null before the first.
 const loadOf = ($: EngineInterface): Load => ({ begin: async () => (await ensureBegun($), !!main), polled: anyWanted, fetch: () => askedTick($), open: () => paneOn($, true), board: () => read($, state).then(s => s && drawnAt($, s as State).then(d => (d.snap ? { snap: d.snap, now: d.now, ctx: ctxOf($) } : null))), readAt: async () => ((await read($, state)) as State | null)?.now ?? null })

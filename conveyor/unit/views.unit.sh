@@ -13,7 +13,7 @@ HERE=$SRC CODE=$SRC
 # said, and never said again. To /dev/null no line is noted; to a file, or to stderr when SNAPSAY is unset, it is. The
 # check is p_fdis's (logged to $d/fdis), as Linux's -ef gives the same answer as p_fdis.
 u_qsayfdis() {
-  local d line n o
+  local line n o # d is no local: its EXIT trap runs after the case returns, in its own subshell (unit.sh)
   d=$(mktemp -d) || fail "no folder"; trap 'rm -rf "$d"' EXIT
   # shellcheck disable=SC2034 # read by qsay
   QUARANTINE=$d/q STATE=$d/cards.jsonl RETRIED=$d/retried ARCHIVE=$d/archive

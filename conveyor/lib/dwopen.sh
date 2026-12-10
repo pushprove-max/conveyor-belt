@@ -14,7 +14,10 @@
 # doneWhenItems ({n, text, said: the reply's D<n> line or null}) gives which: an item with no line, a `not met` line,
 # or a failed one (a failed text that starts `D<n>:`). Any other shape, or a count the items do not add up to, is an
 # error that names the line: the engine never guesses which items are met.
-DWOPEN='[.[] | objects | select(.doneWhen != null)] | last
+# The jq def item: of a doneWhenItems entry ({n, text}), its `D<n>: <text>` as DWOPEN and DWRULED give it; dwopen()
+# takes the second from the first, so both are this one def.
+DWITEM='def item: "D\(.n): " + (.text | gsub("\\s+"; " ") | .[0:200]);'
+DWOPEN=$DWITEM'[.[] | objects | select(.doneWhen != null)] | last
   | if . == null then [] else . as $l | $l.doneWhen as $k | ($l.doneWhenItems // null) as $d
     | "the \($l.step) line of \($l.time) of the card" as $at
     | if ($k | type) != "object" or ($k.items | type) != "number" or ($k.met | type) != "number" or ($k.failed | type) != "array"
@@ -26,23 +29,27 @@ DWOPEN='[.[] | objects | select(.doneWhen != null)] | last
       then error("\($at) counts \($k.items - $k.met) Done-when items not met, but its item list (doneWhenItems) cannot be read: \($d | tojson | .[0:200])")
       else [$d[] | . as $i
           | select(.said == null or (.said | test("^(?:[-*+]\\s+)?`?D[0-9]+`?\\s+not met\\b"; "i")) or any($k.failed[]; startswith("D\($i.n):")))
-          | "D\(.n): " + (.text | gsub("\\s+"; " ") | .[0:200])]
+          | item]
         | if length != $k.items - $k.met
           then error("\($at) counts \($k.items - $k.met) Done-when items not met, but its item lines show \(length)") else . end
       end end'
 # A line of a commit message that GitHub reads as the close of an issue: one of its closing words (close, closes,
 # closed, fix, fixes, fixed, resolve, resolves, resolved, in any case, a colon after it or not) before an issue's
 # reference (#N, <owner>/<repo>#N, or a link to an issue). landone() refuses to land a card with unmet items whose
-# message, once its own Closes line says Refs, still has one.
+# message, once its own Closes line says Refs, still has one. The closing word (DWCLOSEWORD) and the # reference
+# (DWCLOSEREF) are the ones noclose below rewrites; a link to a pull request closes no issue, so it is not refused.
+DWCLOSEWORD='\b(?<k>close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b'
+DWCLOSEREF='(?<r>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#'
 # shellcheck disable=SC2034 # read by landone(), lib/claim.sh
-DWCLOSES='\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b\s*:?\s+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+|\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\b\s*:?\s+https?://\S+/issues/[0-9]+'
+DWCLOSES=$DWCLOSEWORD'\s*:?\s+(?:https?://\S+/issues/|'$DWCLOSEREF')[0-9]+'
 # The jq def noclose: the string with each closing word's issue (#N, <owner>/<repo>#N, or a link to an issue or pull
-# request) named without its # or address ("Fixes #7" is "Fixes issue 7"), so GitHub closes none on a push or a merge.
+# request: DWCLOSEWORD and DWCLOSEREF, their backslashes doubled in the jq string) named without its # or address
+# ("Fixes #7" is "Fixes issue 7"), so GitHub closes none on a push or a merge.
 # A text Conveyor copies from a card into a commit message (cardsubject(), lib/card.sh) or a pull request's body
 # (landpr(), lib/push.sh) goes through it. Bug: a builder's `D2 not met: Fixes #7` in a landing pull request's body
 # closed #7 on the merge.
 # shellcheck disable=SC2034 # read by cardsubject() and landpr()
-DWNOCLOSE='def noclose: gsub("(?i)\\b(?<k>close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?<s>:?\\s+)(?:https?://\\S+/(?:issues|pull)/|(?<r>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#)(?<n>[0-9]+)"; "\(.k)\(.s)issue \(if .r then .r + " " else "" end)\(.n)");'
+DWNOCLOSE='def noclose: gsub("(?i)'"${DWCLOSEWORD//\\/\\\\}"'(?<s>:?\\s+)(?:https?://\\S+/(?:issues|pull)/|'"${DWCLOSEREF//\\/\\\\}"')(?<n>[0-9]+)";"\(.k)\(.s)issue \(if .r then .r + " " else "" end)\(.n)");'
 # The card whose kept patch a card with no Done-when check of its own carries, from its worktree line's note
 # (resumeplan(), lib/card.sh: "... the kept patch of card <id>: ...", not one built from nothing); empty when it has a
 # check, or carries no kept patch.
@@ -57,13 +64,13 @@ DWFROM='if any(.[] | objects; .doneWhen != null) then "" else
 # in code marks, then passes, pass or passes cleanly (a full stop after it or not), and nothing else. An item with one
 # more clause, or one that names a test file of its own, is judged by the session's D<n> line, as with the rule off.
 # An item list (doneWhenItems) of any other shape is an error that names the line.
-DWRULED='([$l[] | objects | select(.step == "test")] | last) as $t
+DWRULED=$DWITEM'([$l[] | objects | select(.step == "test")] | last) as $t
   | if ($t | type) != "object" or $t.result != "skipped" or (($t.reason | type) != "string") or ($t.reason | startswith($on) | not) then []
     else [.[] | objects | select(.doneWhen != null)] | last
     | if . == null then [] else . as $w | ($w.doneWhenItems // []) as $d
       | if ($d | type) != "array" or any($d[]; type != "object" or (.n | type) != "number" or (.text | type) != "string")
         then error("the \($w.step) line of \($w.time) of the card holds a Done-when item list (doneWhenItems) the engine does not read: \($d | tojson | .[0:200])")
-        else [$d[] | "D\(.n): " + (.text | gsub("\\s+"; " ") | .[0:200])] end end
+        else [$d[] | item] end end
     | [.[] | select(sub("^D[0-9]+: "; "") | sub("^\\*{0,2}[A-Za-z][A-Za-z0-9 -]{0,40}:\\*{0,2}\\s+"; "") as $x
         | any($c[]; . as $k | $x | startswith("`" + $k + "`")
             and (.[($k | length) + 2:] | gsub("^\\s+|[\\s.]+$"; "") | ascii_downcase | IN("passes", "pass", "passes cleanly"))))] end'
@@ -98,7 +105,7 @@ cardrecords() { # <card>
 dwopen() { # <card> [ruled]
   local l o c=$1 f seen=" $1 " i own='' r tc tm tk
   for ((i = 0; i < 20; i++)); do
-    l=$({ cardarch "$c" && cardall "$c" && stdb ask lines retried; } | jq -Rc --arg c "$c" 'fromjson? | objects | select(.card == $c)') || { echo "the lines of card $c could not be read, so the Done-when check of card $1 is not known"; return 1; }
+    l=$({ cardarch "$c" && cardall "$c" && stdb ask retriedcard "$c"; } | jq -Rc --arg c "$c" 'fromjson? | objects | select(.card == $c)') || { echo "the lines of card $c could not be read, so the Done-when check of card $1 is not known"; return 1; }
     [ "$i" != 0 ] || own=$l # the test line is the landing card's own, not that of the card whose patch it carries
     f=$(jq -rs "$DWFROM" <<<"$l" 2>&1) || { echo "the worktree line of card $c could not be read, so the Done-when check of card $1 is not known: ${f:0:400}"; return 1; }
     if [ -z "$f" ]; then

@@ -166,12 +166,14 @@ def machinedaywhy(f, spent):
     return None
 
 
-def statenow(f, c, pct, free, spent):
+def statenow(f, c, pct, free, spent, mday=None):
     """state(): the loop's state of the control record c, the guard's reading pct and the free KB; spent() gives
     today's spend when the daily limit asks for it. A loop that would run is "paused by all-projects daily limit"
-    when machinedaywhy() says so."""
+    when machinedaywhy() says so, or mday(), its result read once for a caller that also needs the reason."""
     s = statefirst(f, c, pct, free, spent)
-    return "paused by all-projects daily limit" if s == "running" and machinedaywhy(f, spent) else s
+    if s != "running":
+        return s
+    return "paused by all-projects daily limit" if (mday() if mday else machinedaywhy(f, spent)) else s
 
 
 def statefirst(f, c, pct, free, spent):

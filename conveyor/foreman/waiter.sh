@@ -47,8 +47,9 @@
 # takes over the waiter that runs, held or not, and relays the sent wakes again when stop.sh refused the stop they were
 # relayed at (refused-stops, lib.sh stop_key). Any other stop of the same session in the same process drops them: the
 # stop the waiter itself refused to relay them reached the session with them (issue 605). A stop of another session
-# (after a claim), or of the same session in another process (it quit before the hook's exit 2 and was resumed),
-# relays them again.
+# (after a claim) relays them again. A stop of the same session in another process (it was resumed) drops them when its
+# transcript shows a turn the wake opened (lib.sh wake_opened), and relays them again when it shows none (the process
+# quit before the hook's exit 2).
 # The waiter and its watchers run from the install the shim started it from (versions/<commit>). Once a minute it
 # reads the commit the project runs now (its pack's plugin.commit, else for a pack that follows the plugin its
 # conveyor-engine.json commit, as shim.sh reads them); when that is another installed commit, it stops its watchers
@@ -99,11 +100,14 @@ SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/waiter.sh
 [ "$MODE" != --start ] || [ -z "$SID" ] || await_start "$SID"
 foreman "$SID" || exit 0
 # A mark an older engine's claim wrote has no file in marks.sh's MARKS, so shim.sh ends this session's --check hooks
-# after its first one on this engine (shim.sh, oldclaim): this run (its Stop hook's at the latest) writes it.
+# once a run on this engine exited 0 (shim.sh, checked): this run (its Stop hook's at the latest) writes it.
 [ -z "$SID" ] || [ "$(marked)" != "$SID" ] || { f=$(markfile "$SID") && [ ! -e "$f" ] && markindex "$SID"; } || :
-# KEY: the stop this Stop hook runs at (stop_key), kept by a waiter that moved to a new install. Other hooks read none.
+# TPATH: the session's transcript, as the hook's input names it (a waiter that moved to a new install passes it on).
+# KEY: the stop this Stop hook runs at (stop_key), kept by a waiter that moved to a new install. Other hooks read none:
+# their deliver notes the transcript's last reply at the relay instead.
+TPATH=$(jq -r '.transcript_path // empty | strings' <<<"$IN" 2>/dev/null)
 KEY=''
-[ -n "$MODE" ] || KEY=${CONVEYOR_FOREMAN_STOP-$(stop_key "$(jq -r '.transcript_path // empty | strings' <<<"$IN" 2>/dev/null)")}
+[ -n "$MODE" ] || KEY=${CONVEYOR_FOREMAN_STOP-$(stop_key "$TPATH")}
 # FROM: the commit of the install this copy runs from, by the path it was started by (the shim's, links not
 # followed); empty when it runs from a checkout, which never moves.
 VERSIONS=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions
@@ -286,7 +290,6 @@ if [ "$MODE" = --start ]; then trap - EXIT; lockfree; else exec 9>&-; fi
 foreman "$SID" || exit 0
 [ ! -f "$LOG" ] || [ "$(wc -l < "$LOG")" -le 400 ] ||{ tail -n 200 "$LOG" > "$LOG.new" && mv "$LOG.new" "$LOG"; } 2>/dev/null
 why='' sp=''
-log "started from ${FROM:-a checkout}$(case $MODE in --held) echo ', listening until the next stop' ;; --start) echo ", at the session's start" ;; esac)"
 trap 'log "ended: ${why:-it stopped for no known reason}"' EXIT
 ACK=$(mktemp) || { why='no temporary file could be made'; exit 0; }
 # deliver: 0 when anything pending went to stderr while the session's process was alive. What it relays leaves
@@ -314,12 +317,15 @@ deliver() {
   t=$(bash "$FHERE/idle-fresh.sh" 2>/dev/null)
   [[ ${t##*$'\n'} =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + ${t##*$'\n'}))
   local text; text=$(pending_run "$ACK" "$(sed '$d' <<<"$t")") || return 1
+  # k: the stop sent-stop names, the turn the wake opens follows it: this stop's KEY, or for another hook (the
+  # session's start) the transcript's last reply now, empty before the session's first one.
+  local k=$KEY; [ -n "$k" ] || k=$(stop_key "$TPATH")
   trap '' TERM HUP INT PIPE
-  printf '%s\n' "$text" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending for the next hook's waiter"; stop_all; reviver; exit 0; }
+  printf '%s\n' "$text" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending, and the waiter its restarter starts relays it at the next stop"; stop_all; reviver; exit 0; }
   trap - PIPE
   live
   printf '%s\n' "$text" > "$FD/last-wake.txt"
-  printf '%s\n' "$KEY" > "$FD/sent-stop"
+  printf '%s\n' "$k" > "$FD/sent-stop"
   while IFS= read -r f; do mv -f "$f" "$f.sent-$SID.$CONVEYOR_FOREMAN_SESSION_PID"; done < "$ACK"
   why='it delivered a wake'
 }
@@ -342,20 +348,27 @@ onterm() {
 }
 trap onterm TERM HUP INT
 # The wakes relayed before (<wake>.sent-<session>.<session's process>, deliver, at the stop sent-stop names): a stop of
-# another session, or of the same session in another process (the process they were relayed to ended before it read
-# them, between deliver and exit 2, and the session was resumed), or one that follows a refused stop when stop.sh
-# refused the stop they were relayed at, puts them back in pending, so it relays them again; any other stop of their
-# session's process drops them, as they reached it.
+# another session, or of the same session in another process whose transcript shows no turn the wake opened (the
+# process they were relayed to ended before it read them, between deliver and exit 2, and the session was resumed:
+# lib.sh wake_opened), or one that follows a refused stop when stop.sh refused the stop they were relayed at, puts them
+# back in pending, so it relays them again; any other stop of their session drops them, as they reached it (a turn the
+# wake opened in a process that was then closed, and resumed, too).
 if [ -z "$MODE" ] && [ -n "$AFTER" ]; then
-  lost=false
+  lost=false opened=''
+  { read -r sent < "$FD/sent-stop"; } 2>/dev/null || sent=''
   if [ "$AFTER" = true ]; then
-    { read -r sent < "$FD/sent-stop"; } 2>/dev/null || sent=''
     # refused-stops: the stops a hook refused (stop.sh: pylib/foreman/common.py refused_put), one stop_key a line.
     [ -z "$sent" ] || ! grep -qxF -- "$sent" "$FD/refused-stops" 2>/dev/null || lost=true
   fi
   for f in "$PENDING"/*.wake.sent-*; do
     [ -f "$f" ] || continue
-    if [ "$lost" = false ] && [ "${f##*.sent-}" = "$SID.$CONVEYOR_FOREMAN_SESSION_PID" ]; then rm -f "$f"; else mv -f "$f" "${f%.sent-*}"; fi
+    to=${f##*.sent-} keep=true
+    if [ "$lost" = false ] && [ "$to" = "$SID.$CONVEYOR_FOREMAN_SESSION_PID" ]; then keep=false
+    elif [ "$lost" = false ] && [ -n "$SID" ] && [[ $to == "$SID".* ]]; then
+      [ -n "$opened" ] || { opened=false; wake_opened "$TPATH" "$sent" "$(head -n 1 "$FD/last-wake.txt" 2>/dev/null)" && opened=true; }
+      [ "$opened" = false ] || keep=false
+    fi
+    if [ "$keep" = true ]; then mv -f "$f" "${f%.sent-*}"; else rm -f "$f"; fi
   done
 fi
 [ "$MODE" = --held ] || ! deliver || { rm -f "$ACK"; handoff; exit 2; }
@@ -377,6 +390,9 @@ start() { # <name>: in its own process group, so stopping it stops its sleep too
   for w in "${!PID[@]}"; do printf '%s %s\n' "${PID[$w]}" "$(started "${PID[$w]}")"; done > "$FD/watchers.pid"
 }
 for w in "${!CMD[@]}"; do start "$w"; done
+# Written once its watchers run, as it is the one line that ends an outage in the Foreman's status (down_since): a
+# waiter that ends before this point started no watcher.
+log "started from ${FROM:-a checkout}$(case $MODE in --held) echo ', listening until the next stop' ;; --start) echo ", at the session's start" ;; esac)"
 renew=${CONVEYOR_FOREMAN_RENEW:-82800} look=${CONVEYOR_FOREMAN_LOOK:-60} pause=${CONVEYOR_FOREMAN_PAUSE:-5}
 # The renew time, an epoch: a waiter that took a moved one's place (below) keeps that one's, as the hook it runs in
 # is the same, ended at the same timeout. A held waiter runs in no hook, so it has none.
@@ -397,7 +413,7 @@ while :; do
   # closes this waiter.lock, so its flock takes it; a held one keeps its fd 7), with this one's renew time.
   if new=$(moved); then
     stop_all; log "moves to the install $new"; trap - EXIT; reviver
-    CONVEYOR_FOREMAN_END=$end CONVEYOR_FOREMAN_STOP=$KEY exec bash "$VERSIONS/$new/conveyor/foreman/waiter.sh" $MODE <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')"
+    CONVEYOR_FOREMAN_END=$end CONVEYOR_FOREMAN_STOP=$KEY exec bash "$VERSIONS/$new/conveyor/foreman/waiter.sh" $MODE <<<"$(jq -cn --arg s "$SID" --arg t "$TPATH" '{session_id: $s} + if $t == "" then {} else {transcript_path: $t} end')"
   fi
   # The install it runs from is gone, with no other to move to: its watchers cannot be started again from it, so it
   # never runs on with one missing. One wake, then it ends; no handoff, as its own waiter.sh is gone too.

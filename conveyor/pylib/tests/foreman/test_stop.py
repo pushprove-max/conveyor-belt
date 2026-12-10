@@ -21,6 +21,8 @@ if CODE not in sys.path:
 common = importlib.import_module("pylib.foreman.common")
 stop = importlib.import_module("pylib.foreman.stop")
 unreported = importlib.import_module("pylib.foreman.unreported")
+watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
+MINE = common.mine  # the real reader, for a case whose setUp mocks it
 
 
 class Undone(unittest.TestCase):
@@ -46,6 +48,13 @@ class Undone(unittest.TestCase):
                   "The hook matches 'Yes, but want me to file it?' in this reply."):
             with self.subTest(reply=r):
                 self.assertEqual(stop.undone_hit(r), "")
+
+    def test_a_single_quote_with_a_comma_and_no_sentence_end_is_quoted_text(self):
+        # Bug caught (self-heals list): a single quote with ", " inside that closes with no sentence end before its mark
+        # stayed in, so the stop refused a reply that only names the phrase. One whose mark may be a possessive's
+        # (after "s") still stays in: it may close nothing, and the offer after it is the reply's own.
+        self.assertEqual(stop.undone_hit("The hook matches 'Yes, but want me to file it' in this reply."), "")
+        self.assertNotEqual(stop.undone_hit("I read 'the docs, want me to update the owners' notes?"), "")
 
     def test_a_reason_for_another_card_or_after_a_quote_is_still_refused(self):
         # Bug caught: a fix above that let any reason in the sentence, any "which" or any "since", or any "when" with a
@@ -173,6 +182,99 @@ class HostDown(unittest.TestCase):
     def test_a_snapshot_saved_before_the_wake_still_holds_the_card(self):
         # Bug caught: a fix that read any kept snapshot would drop a card that blocked after the snapshot was saved.
         self.assertIn(LINE, self.run_at(False))
+
+    def stop_reason(self, r, item, waked=True, rec=None):
+        """The reason the reply Stop hook gives for "Idle" to the wake watch_conveyor.wake() makes of one blocked item
+        of record r, with #7 still blocked and its block already in conveyor-reported.txt; "" when the stop passes.
+        With waked False no wake was put: the owner's prompt opens the turn, and only `foreman status` names #7, blocked
+        10 minutes before now (it names a card blocked 2 minutes or more). With rec, #7 is blocked in the health of
+        record rec, and mine is read from the host file, not given."""
+        card = "c20261201T000000-acme-7"
+        for name, value in ((("mine", [(r, "")]),) if rec is None else ()) + (
+                            ("blocked_now", {rec or r: [{"ref": "#7", "card": card, "since": "2026-12-01T00:00:00Z",
+                                                         "why": "tests failed"}]}),
+                            ("filing_now", 1796083200 + (0 if waked else 600))):
+            p = mock.patch.object(common, name, mock.Mock(return_value=value))
+            p.start()
+            self.addCleanup(p.stop)
+        wake = watch_conveyor.wake([f"{r}\tblocked:{card}\tblocked\t#7\t{item}"]) if waked else ""
+        for name, text in (("last-wake.txt", wake), ("conveyor-reported.txt", f"{r}/blocked:{card}\n" if waked else ""),
+                           ("t.jsonl", json.dumps({"type": "user", "isMeta": waked, "uuid": "u1",
+                                                   "message": {"content": wake or "status?"}}) + "\n"
+                            + json.dumps({"type": "assistant", "message": {"content": [{"type": "text",
+                                                                                         "text": "Idle"}]}}) + "\n")):
+            with open(f"{self.t}/{name}", "w", encoding="utf-8") as f:
+                f.write(text)
+        hook = stop.Hook(json.dumps({"transcript_path": self.t + "/t.jsonl"}))
+        hook.block = mock.Mock(side_effect=SystemExit)
+        try:
+            stop.reply(hook)
+        except SystemExit:
+            return hook.block.call_args[0][0]
+        return ""
+
+    def test_a_blocked_wake_from_a_checkout_with_a_space_is_held(self):
+        # Bug caught: NYR, wake_lines() and Cards.cleared() read only [A-Za-z0-9._-] project names, so the line of a
+        # checkout named "Alpha Work" was dropped and Stop let "Idle" pass while #7 was still blocked.
+        self.assertIn("Alpha Work: not yet reported: blocked #7",
+                      self.stop_reason("Alpha Work", "#7 is blocked since 2026-12-01T00:00:00Z: tests failed"))
+
+    def test_a_not_yet_reported_line_from_a_checkout_with_a_space_is_held(self):
+        # Bug caught: NYR read only [A-Za-z0-9._-] project names, so the explicit form was dropped for "Alpha Work".
+        self.assertIn("Alpha Work: not yet reported: blocked #7",
+                      self.stop_reason("Alpha Work", "not yet reported: blocked #7"))
+
+    def test_a_checkout_name_holding_the_blocked_phrase_is_held(self):
+        # Bug caught: wake_lines() looked for " is blocked since " from the line's start, found it in the checkout's
+        # own name, before its ": ", and dropped the line, so Stop let "Idle" pass.
+        r = "Work is blocked since archive"
+        self.assertIn(f"{r}: not yet reported: blocked #7",
+                      self.stop_reason(r, "#7 is blocked since 2026-12-01T00:00:00Z: tests failed"))
+
+    def test_a_status_line_from_a_checkout_with_a_colon_is_held(self):
+        # Bug caught (review finding): with no host file, `foreman status` named "Alpha: Work: not yet reported:
+        # blocked #7 (card ...)", but Cards.cleared() read the project only up to its first ": ", did not match the
+        # line, counted it cleared, and Stop let "Idle" pass while #7 was still blocked.
+        self.assertIn("Alpha: Work: not yet reported: blocked #7 (card c20261201T000000-acme-7)",
+                      self.stop_reason("Alpha: Work", "", waked=False))
+
+    def test_a_blocked_wake_from_a_checkout_with_a_colon_is_held(self):
+        # Bug caught (review finding): wake_lines() and wake_left() read the project only up to its first ": ", so the
+        # wake's line of the checkout "Alpha: Work" was read as Alpha's, left out, and Stop let "Idle" pass.
+        self.assertIn("Alpha: Work: not yet reported: blocked #7",
+                      self.stop_reason("Alpha: Work", "#7 is blocked since 2026-12-01T00:00:00Z: tests failed"))
+
+    def test_a_wake_queued_under_the_folder_name_before_registration_is_held(self):
+        # Bug caught (F1, F2): the checkout "Alpha: Work" queued the wake of #7, then a record Work, its main a link to
+        # the checkout, was added. Stop read only mine's name Work, dropped the "Alpha: Work" line, and `foreman status`
+        # names #7 only 2 minutes after it blocked, so "Idle" passed while #7 was blocked in Work's health.
+        m = self.t + "/Alpha: Work"
+        os.makedirs(m)
+        os.makedirs(self.t + "/alpha")
+        os.symlink(m, self.t + "/work")
+        with open(self.t + "/host.json", "w", encoding="utf-8") as f:
+            f.write(json.dumps({"records": [{"repo": "Alpha", "main": self.t + "/alpha"},
+                                            {"repo": "Work", "main": self.t + "/work"}]}))
+        for name, value in (("mine", MINE), ("HOSTF", self.t + "/host.json"), ("CONVEYOR_MAIN", m)):
+            p = mock.patch.object(common, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.assertIn("Work: not yet reported: blocked #7",
+                      self.stop_reason("Alpha: Work", "#7 is blocked since 2026-12-01T00:00:00Z: tests failed",
+                                       rec="Work"))
+
+    def test_a_records_read_is_dated_by_its_recordsreadat_to_the_millisecond(self):
+        # Bug caught (E1): the status's records read was dated by snapshotAt + snapshotAge, up to 999 ms early, as
+        # snapshotAt is cut to the second: a kept file of 23:55:00.800 read at 1796083000.400 printed 23:55:00
+        # (1796082900) and 99.600, 1796082999.600, not after the wake at 1796083000, so "Idle" stayed refused. Its recordsReadAt, 1796083000.4, lets it pass; 1796082999.9, a read before the wake
+        # (the card may not have blocked yet), still holds the card.
+        for read, held in ((1796083000.4, False), (1796082999.9, True)):
+            with self.subTest(read=read):
+                with open(self.t + "/conveyor-snapshot-acme.json", "w", encoding="utf-8") as f:
+                    f.write(json.dumps({"snapshotAt": "2026-11-30T23:55:00Z", "snapshotAge": 99.6, "recordsNewer": True,
+                                        "recordsNow": {"blocked": [], "waiting": []}, "recordsReadAt": read,
+                                        "health": {"time": "2026-11-30T23:55:00Z", "blocked": []}}) + "\n")
+                self.assertEqual(LINE in self.run_at(True), held, read)
 
 
 if __name__ == "__main__":

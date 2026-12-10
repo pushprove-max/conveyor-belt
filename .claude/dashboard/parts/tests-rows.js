@@ -415,15 +415,8 @@
     let shownFiles = files.map((f, i) => [f, i]).filter(([f]) => (S.filter === 'all' || marks(f).some((m) => m[0] === S.filter)) && shows(f, q))
       .sort((a, b) => (timed(b[0]) - timed(a[0])) || (look(b[0]) - look(a[0])) || (a[1] - b[1])).map(([f]) => f);
     const col = S.sort && COLS.find((c) => c[0] === S.sort.key);
-    if (col) {
-      // A file not timed has no value but its name and its Mutants caught, which no run gives.
-      const by = (f) => (!['file', 'mutants'].includes(col[0]) && !timed(f) ? null : col[2](f)), up = S.sort.dir === 'asc' ? 1 : -1;
-      shownFiles = shownFiles.slice().sort((a, b) => {
-        const x = by(a), y = by(b);
-        if (x === null || y === null) return (x === null) - (y === null);
-        return up * (typeof x === 'string' ? x.localeCompare(y) : x - y);
-      });
-    }
+    // A file not timed has no value but its name and its Mutants caught: sortFiles() (parts/tests-runs.js).
+    if (col) shownFiles = window.DASH_TESTS_RULES.sortFiles(shownFiles, col[0], S.sort.dir === 'asc' ? 1 : -1, timed, col[2]);
     return { shownFiles, col };
   }
   // The table's head row and the phone's Sort select: parts/tests-sort.js.

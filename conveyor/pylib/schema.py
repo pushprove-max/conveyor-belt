@@ -68,7 +68,7 @@ Mode = Literal["shadow", "on"]
 
 
 class Tokens(Shape):
-    # A session runs on one CLI, so its line has that CLI's count alone, or none (lib/agy.sh, lib/session.sh); the readers take a missing count as 0.
+    # A step line has both counts, as line() (lib/records.sh) sets each to 0 before it adds the session's fields; a nested count (a session's spent, a review's judge) has its CLI's alone, or none (lib/agy.sh, lib/session.sh); the readers take a missing count as 0.
     claude: float = ABSENT
     codex: float = ABSENT
 
@@ -120,6 +120,10 @@ class AlsoUsed(Shape):
 class CacheFirst(Shape):
     read: float
     write: float
+
+class CodexFirst(Shape):
+    input: float
+    cached: float
 
 class Diag(Shape):
     toolsExposed: float = ABSENT
@@ -467,6 +471,9 @@ STEPS = get_args(Step)
 REFUSALS = ("stale", "passed", "release", "turn", "contract")
 Fit = Literal["clean", "threeway", "union", "judge", "session"]
 FITS = get_args(Fit)
+# A picked line's origin, the card's source (the snapshot's cost by origin, pylib/snapshot/timerates.py, in this order).
+Origin = Literal["github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"]
+ORIGINS = get_args(Origin)
 
 
 class CardRecord(Shape):
@@ -595,7 +602,7 @@ class CardRecord(Shape):
     beyond: Annotated[Literal["main is red", "control now"], ALT] = ABSENT
     lane: Annotated[float, ALT, lambda v: v >= 1 and whole(v)] = ABSENT
     cardKind: Annotated[Literal["issue", "followup", "test", "red", "release", "hand", "heal"], ALT] = ABSENT
-    origin: Annotated[Literal["github-issue", "split-slice", "review-followup", "main-red", "release-fix", "other"], ALT] = ABSENT
+    origin: Annotated[Origin, ALT] = ABSENT
     lockSec: Annotated[float, lambda v: v >= 0] = ABSENT
     dependsOn: list[float | str] = ABSENT  # the picked line's: what the issue's Depends on lines named at the pick (depsback(), lib/pick.sh)
     reloadSec: Annotated[float, lambda v: v >= 0] = ABSENT
@@ -637,7 +644,7 @@ class CardRecord(Shape):
     buildPrompt: Literal["full", "lean"] = ABSENT  # the rule Build prompt a build session started with (session1())
     port: Literal[True] | None = ABSENT
     alsoUsed: Annotated[list[AlsoUsed], ALT] = ABSENT
-    cacheFirst: Annotated[CacheFirst | dict[str, float], ALT, lambda v: sorted(v) in (["read", "write"], ["cached", "input"])] = ABSENT  # a Claude session's first request {read, write}; a Codex review's first turn {input, cached} (REVIEWREAD)
+    cacheFirst: Annotated[CacheFirst | CodexFirst, ALT] = ABSENT  # a Claude session's first request {read, write}; a Codex review's first turn {input, cached} (REVIEWREAD)
     diag: Annotated[Diag, ALT] = ABSENT
     misses: Misses | None = ABSENT
     missModels: AStrs = ABSENT

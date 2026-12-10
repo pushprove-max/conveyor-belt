@@ -33,7 +33,7 @@ import subprocess
 import sys
 
 from .. import fences
-from . import common, filing_actions, filing_donewhen, filing_exceptions
+from . import common, filing_actions, filing_donewhen, filing_exceptions, filing_plan
 
 NO_CAUSE = ('Not run: a fix issue needs a "## Cause" section, and this one has none. Name the source of the problem, not '
             'only what the reader sees. The section holds three things. First, where the bad data or behaviour comes from '
@@ -69,14 +69,16 @@ FILING_TI = re.compile(rf"(?:^|[{SP};&|])(?:ask[{SP}]+[^{SP}]+|[^{SP};&|]*convey
 # FILING_CARD: a `card` word after `ask <project>`, in a command with its quote marks taken out.
 FILING_CARD = re.compile(rf"(?:^|[{SP};&|])ask[{SP}]+[^{SP}]+[{SP}]+card(?:[{SP}]|\Z)")
 # SEARCH_TOOLS: the first words of a search command, whose words are text it looks for (card_text). git grep is left
-# out: its -O option runs a shell command.
-SEARCH_TOOLS = ("rg", "grep", "egrep", "fgrep")
+# out: its -O option runs a shell command. The plan gate's search words (filing_plan.SEARCH) are the one list.
+SEARCH_TOOLS = tuple(filing_plan.SEARCH)
 PLAN = re.compile(r"^[ \t]*Plan:", re.MULTILINE)
 BENEFIT = re.compile(r"^[ \t]*(?:Benefit|Guards):[ \t]*[^" + SP + "]", re.MULTILINE)
 REPO = re.compile(r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+")
 PROJECT = re.compile(r"[A-Za-z0-9._-]+")
 # The characters that start a shell construct strict_words does not read, outside a quote.
 BAD = set("\n|;&<>$`(){}*?[]~")
+# The glob characters of BAD.
+GLOB = set("*?[]")
 
 
 class Refused(Exception):
@@ -111,11 +113,13 @@ def sw_bad(c, nxt, after):
             "#": "a comment (#)"}.get(c, f"a glob ({c})")
 
 
-def strict_words(s):
+def strict_words(s, glob=False):
     """The words of the command s as Bash gives them to its program, when it is one plain command: words of plain
     characters, '...' quotes (their text as written, line breaks too) and "..." quotes with no `$`, backquote or
     backslash in them, apart by blanks; a backslash before a line break (a line continuation) is dropped, as Bash drops
-    it. Raises Refused naming the first construct of any other kind, in the order written (sw_bad)."""
+    it. Raises Refused naming the first construct of any other kind, in the order written (sw_bad). With glob, a glob
+    character (GLOB) is a plain one, the word kept as written: for a search's words alone (_part_words), whose file
+    names a glob gives run nothing."""
     words, w, on, i, n = [], "", False, 0, len(s)
     while i < n:
         c = s[i]
@@ -132,7 +136,7 @@ def strict_words(s):
             i += 2
         elif c == "#" and not on:
             raise Refused(sw_bad("#", "", ""))
-        elif c in BAD:
+        elif c in BAD and not (glob and c in GLOB):
             raise Refused(sw_bad(c, s[i + 1:i + 2], s[i + 2:i + 3]))
         else:
             w, on, i = w + c, True, i + 1
@@ -505,15 +509,13 @@ SEARCH_REDIR = re.compile(r"(?:[ \t]+[0-9]?>>?(?:&[0-9]|[ \t]*/dev/null))+[ \t]*
 
 
 def _part_words(p):
-    """strict_words of the command p; a search command that ends with SEARCH_REDIR is read without it. Raises Refused
-    for any other shape strict_words refuses."""
+    """strict_words of the command p; a search command (SEARCH_TOOLS) is read without the SEARCH_REDIR it ends with,
+    and with its globs (a file glob, `docs/*.md`) as plain characters. Raises Refused for any other shape strict_words
+    refuses."""
     try:
         return strict_words(p)
     except Refused:
-        q = SEARCH_REDIR.sub("", p)
-        if q == p:
-            raise
-        ws = strict_words(q)
+        ws = strict_words(SEARCH_REDIR.sub("", p), glob=True)
         if ws[:1] and ws[0] in SEARCH_TOOLS:
             return ws
         raise
@@ -521,7 +523,8 @@ def _part_words(p):
 
 def card_text(cmd):
     """The text of cmd that FILING_CARD and FILING_TI search: the words of its commands with each search command (SEARCH_TOOLS)
-    left out, when each command reads word for word (strict_words; a search may end with SEARCH_REDIR), as a search's
+    left out, when each command reads word for word (strict_words; a search may end with SEARCH_REDIR and name a file
+    glob: _part_words), as a search's
     words are text it looks for, never a command. In any other shape (a comment, an expansion, a heredoc, a backslash), cmd with its quote marks taken out,
     so every word is still searched. files.jq's searches is not used: it finds a search by a pattern over the text, so
     it takes a `grep` in a comment or in a quote for a command and hides the words after it."""

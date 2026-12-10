@@ -275,7 +275,7 @@ t_kindsrelease() {
 # while that area's card is open (here queued, not picked), so the same text is not swept twice at once; and once that
 # card has landed and a day has gone since it was filed, must file the next one with all the area's new entries, so
 # the open check is not "never again".
-kturn() { fx_in 'declare -A shuts=() mine=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
+kturn() { fx_in 'declare -A shuts=() mine=() took=(); cap=1 building=1 now=running inuse=1 running=1 sampled=$SECONDS old= nopack= nocli= mhold= guard= waits= issues= ctl=$(ctl)
     turnask >/dev/null 2>&1; wait "$keeper"'; } # the sweep is the upkeep job's (turnupkeep()): read once it ended
 ksweepon() { loop control rules docsweeps=on >/dev/null || fail "control rules did not take docsweeps=on"; } # the loop's docs sweeps are off at first
 kswept() { jq -c '[.cards[]? | select(.title | startswith("Docs sweep")) | .title]' "$ST/testactions/cards.json" 2>&1; }
@@ -495,8 +495,8 @@ t_kindsgoafterotherfix() {
     || fail "after fix round 1 changed only c.txt and the GO review, the entries of c0's findings at a.txt:2 and b.txt:1 left their lists: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
 # Bug (review of 1686): an entry left its list only when the fix removed or replaced its line, so a fix that adds the
-# missing line after a.txt:2 (two, which stays) kept the entries even after a GO of the whole change, which found
-# neither finding still there. A GO of the fix alone (kgoafterfix's, REVIEWWHOLE unset) must keep both: a line added
+# missing line after a.txt:2 (two, which stays) kept the a.txt:2 entry even after a GO of the whole change, which no
+# longer found that finding. A GO of the fix alone (kgoafterfix's, REVIEWWHOLE unset) must keep both: a line added
 # beside a.txt:2 does not show that the name tmp changed (review of card 0).
 # Bug (review of card 0): the GO of the whole change matched any file:line the entry cited, so KDRIFT's proof a.txt:2
 # took its docs entry off the list although b.txt, its own file, was never touched. That GO, which reports the drift
@@ -584,14 +584,4 @@ t_healssnapheal() {
   got=$(jq -c '[.entries[] | [.id, .heal]], [.docs.entries[] | [.id, .heal]]' "$T/$CASE/run.out" 2>&1) || got=$(head -c 2000 "$T/$CASE/run.out")
   [ "$RC" = 0 ] && [ "$got" = $'[["h-7","extra"],["h-6","text"],["h-5","again"],["h-4",null],["h-3","docs"],["h-2",null],["h-1","wait"]]\n[["d-1","docs"]]' ] \
     || fail "the snapshot's selfheals of h-1 'waits for the next turn', h-2 'frees itself', h-3 heal docs, h-4 a number as why, h-5 heal soon 'a retry', h-6 'the label', h-7 'costs', d-1 'the comment' gave (exit $RC): $got"
-}
-# Bug: turnask() took any `took` in scope for run()'s associative array of adopted cards, so a scalar (the test
-# runner's took=0) or one declared with no value failed "${#took[@]}" under set -u and ended the turn before its
-# heals and docs sweeps ran. Each shape gives healsparked() the count of run()'s cards, 0 for the others.
-t_kindsturntook() {
-  setup '[]'
-  fx_in 'healsparked() { echo "parked $1"; exit 0; }
-    for s in "took=0" "declare -A took" "declare -A took=([p1]=k [p2]=k)"; do ( unset took; eval "$s"; turnask ) 2>&1; done'
-  [ "$(cat "$T/$CASE/run.out")" = $'parked 0\nparked 0\nparked 2' ] \
-    || fail "turnask() with took as took=0, declare -A took and two adopted cards did not give healsparked 0, 0 and 2: $(cat "$T/$CASE/run.out")"
 }

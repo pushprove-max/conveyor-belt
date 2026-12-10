@@ -33,7 +33,7 @@ t_pushloopwhynow() {
     echo "last: $(jq -r .by "$PUSHLAST")"
     pushended
     bash "$SRC/conveyor.sh" control rules push=on > /dev/null
-    '"$STUBPUSH"'pushturn; jq -r .held "$PUSHWAIT"'
+    '"$STUBPUSH"'pushturn; [ -z "$pusher" ] || wait "$pusher"; jq -r .held "$PUSHWAIT"' # wait: the stub push runs in the background and writes pushcalls, read below
   [ "$(head -n 1 "$T/$CASE/push.out")" = "last: now" ] \
     || fail "the refused Push now did not write the last push before the loop's turn: $(cat "$T/$CASE/push.out")"
   [ "$(cat "$STUB/pushcalls" 2>&1)" = "c2 2" ] && [ "$(tail -n 1 "$T/$CASE/push.out")" = null ] \

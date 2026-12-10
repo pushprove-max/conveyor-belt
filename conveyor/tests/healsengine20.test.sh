@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases of one self-heals batch of area:engine, each by a direct call of the function that had the fault: the
-# release fix exception of the follow-up filing (followups()), the Test step's start line before the push checks
+# release fix exception of the follow-up filing (followups()) and the labels of a follow-up filed as a card with no
+# GitHub issue, the Test step's start line before the push checks
 # (cardtest()) and the Serena line of a Claude session's prompt (serenaargs()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -10,6 +11,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 # shellcheck source=conveyor/tests/helpers/serena.sh
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serena.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # nicards: the record of the cards with no GitHub issue
 
 # Bug it catches: followups() read an issue as a release fix card from a `Release fix: <version>` line inside a fenced
 # example of its body, so a finding on a pipeline file became a held follow-up, not a self-heals entry (PIPEHEAL); the
@@ -23,6 +25,20 @@ t_h20relfence() {
   local w; w=$(sed -n 's/^pipeheal=//p' "$T/$CASE/run.out")
   [ "$RC" = 0 ] && [ -n "$w" ] && grep -qF "$w" "$ST/selfheals.jsonl" 2> /dev/null && [ ! -s "$STUB/filed" ] \
     || fail "followups() on an issue that quotes 'Release fix: 1.2.0' in a fence did not put its pipeline-file finding on the self-heals list (exit $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$STUB/filed" 2>&1)"
+}
+
+# Self-heals list. Bug it would catch: with rules.followupissues off, the follow-up of #7 is a card with no GitHub issue
+# (fufile(), lib/fufile.sh), and no case read its labels, so a filing that dropped the parent's area label (filearea(),
+# lib/areas.sh) passed: the card then sorted under no area. t_leftover (review.test.sh) reads only a GitHub issue's.
+t_h20fulocalarea() {
+  setup "[$(issue 7 2026-01-01 area:billing P3)]"
+  loop control rules followupissues=off > /dev/null || fail "control rules did not take followupissues=off"
+  echo "$NOGO3" > "$STUB/r.review"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'followups c1-7 "$(jq -c ".[0]" "$STUB/issues.json")" "$STUB/r.review"'
+  [ "$RC" = 0 ] && [ ! -s "$STUB/filed" ] \
+    && [ "$(jq -c '[.cards[] | .labels]' "$(nicards)" 2>&1)" = '[["conveyor-followup","bug","P0","area:billing"]]' ] \
+    || fail "the follow-up card of #7 (area:billing) with followupissues off lacks its labels (exit $RC): $(cat "$(nicards)" "$T/$CASE/run.out" 2>&1)"
 }
 
 # Bug it catches: cardtest() ran the push checks (pushgate()) before the Test step's start line, so the push check's

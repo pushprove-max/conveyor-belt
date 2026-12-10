@@ -5,7 +5,7 @@
 # does for claudepurge(), ocpurge() and agypurge()). <worktree>.claudelast is one JSON object: id (the session id its output names,
 # SESSID for Claude, OCSESSID for OpenCode; a Codex session's thread_id, cxthread(); an agy session's conversation id,
 # AGYCONVID), agent (claude, opencode, codex or antigravity),
-# end (epoch seconds: for Claude its last answer's time, CLEND, else when the session ended), ctx (the context of its last answer: input, cache read and cache write tokens, null when its
+# end (epoch seconds: for Claude its last answer's time, CLEND, else when the session ended), ctx (the context of its last answer that gives a usage: input, cache read and cache write tokens, null when its
 # output shows none; for OpenCode its
 # last step_finish's; for agy the input and cache reads of its last step that ended with a usage, agyuse (AGYUSE,
 # lib/agy.sh) splitting either shape; a Codex session's input tokens of its last request, from the last token_count event of the session
@@ -33,31 +33,38 @@ OCSESSID='first(inputs | fromjson? | objects | .sessionID | strings | select(tes
 # OCANSWERED: whether an OpenCode output holds an answer of the model: a text, a tool call or a finished step.
 OCANSWERED='any(inputs | fromjson? | objects; .type | IN("text", "tool_use", "step_finish"))'
 # CPDEFS: the jq tests of a line that shows a session compacting its context: cpclaude, a Claude output's
-# compact_boundary event; cpcodex, a Codex session file's compacted line. claudelast() and perf_streamread()
-# (lib/perf.sh, which adds Claude's trigger auto) both read them.
+# compact_boundary event; cpcodex, a Codex session file's compacted line. claudelast(), perf_streamread()
+# (lib/perf.sh, which adds Claude's trigger auto), SESSIONREAD and CODEXREAD (lib/session.sh) read them.
 CPDEFS='def cpclaude: .type == "system" and .subtype == "compact_boundary"; def cpcodex: .type == "compacted"; '
 # CPBOUND: whether a Claude output shows its session compacting its context.
 CPBOUND=$CPDEFS'any(inputs | fromjson? | objects; cpclaude)'
-# CLCTX: the context of a Claude output's last answer (input, cache read and cache write tokens); nothing when none.
-CLCTX='[inputs | fromjson? | objects | select(.type == "assistant") | .message.usage? | objects] | last
-  | select(. != null) | [.input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens] | select(all(type == "number")) | add'
+# CLUSE: the usage of a Claude output's last answer that gives one (one JSON object); nothing when none. CLCTXOF: the
+# context of such a usage (input, cache read and cache write tokens); nothing when one is not a number. CLCTX: both,
+# the context of that answer. warmping() reads CLUSE once for its cache check and its context.
+CLUSE='[inputs | fromjson? | objects | select(.type == "assistant") | .message.usage? | objects] | last | objects'
+CLCTXOF='[.input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens] | select(all(type == "number")) | add'
+CLCTX="$CLUSE | $CLCTXOF"
 # CLMU: the session's totals by model so far a Claude output gives: its last result's modelUsage (one JSON object), as
-# a resumed session's result counts each call before it too; nothing when none.
-CLMU='[inputs | fromjson? | objects | select(.type == "result") | .modelUsage | objects] | last | objects'
+# a resumed session's result counts each call before it too; nothing when none. CLMUDEF: its jq def clmu(f), of the
+# results that f holds for (warmping(): the pinged session's alone).
+CLMUDEF='def clmu(f): [inputs | fromjson? | objects | select(.type == "result" and f) | .modelUsage | objects] | last | objects; '
+CLMU=$CLMUDEF'clmu(true)'
 # ISOTS: the jq def ts, the seconds since 1970 (with their fraction) of an ISO-8601 UTC time a Claude or Codex event
-# gives (2026-12-01T09:00:03.500Z, or with no fraction); nothing for any other value. claudelast() and
-# perf_streamread() (lib/perf.sh) both read it.
+# gives (2026-12-01T09:00:03.500Z, or with no fraction); nothing for any other value. claudelast(), cachemisses()
+# (jq/misses.jq's secs) and perf_streamread() (lib/perf.sh) read it.
 ISOTS='def ts: strings | capture("^(?<s>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?<f>\\.[0-9]+)?Z$")
     | (.s + "Z" | fromdate) + ("0" + (.f // "") | tonumber); '
 # CLEND: the second (its fraction dropped) of a Claude output's last answer of the model (the timestamp of its last
 # assistant event whose model is not <synthetic>, the note of an API error no model answered); nothing when none reads.
 # The session's prompt cache was last written then, not when the CLI exited: its Stop hook may run long after.
 CLEND=$ISOTS'[inputs | fromjson? | objects | select(.type == "assistant" and .message.model? != "<synthetic>") | .timestamp | ts] | last | numbers | floor'
-claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt its last try was told>] [<the session ids of the step's earlier tries whose output showed a compaction (session1())>]
+claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt its last try was told>] [<the session ids of the step's earlier tries whose output showed a compaction (session1())>] [<tools: cltools() as the session started>]
   local id='' ctx='' roll='' cp='' old oc told='' tl='{}' mu='' end=$EPOCHSECONDS e
   case $2 in
-    # A Claude session's tools and route (cltools()), for warmping() and fixresume(); none when they cannot be read.
-    claude) tl=$(cltools "$1") || tl='{}'
+    # A Claude session's tools and route as it started (<tools>, which session1() read before it started), for
+    # warmping() and fixresume(): not cltools() now, as the owner may have changed the route while it ran; none when
+    # they were not read.
+    claude) tl=$(jq -ce 'objects' <<<"${8:-}" 2>/dev/null) || tl='{}'
       id=$(jq -rRn "$SESSID" "$1.out" 2>/dev/null)
       ctx=$(jq -rRn "$CLCTX" "$1.out" 2>/dev/null); mu=$(jq -cRn "$CLMU" "$1.out" 2>/dev/null)
       cp=$(jq -Rn "$CPBOUND" "$1.out" 2>/dev/null); [ -z "$id" ] || [[ " ${7:-} " != *" $id "* ]] || cp=true
@@ -72,7 +79,7 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
         | select(. != null) | [.input, .cache.read?, .cache.write?] | select(all(type == "number")) | add' "$1.out" 2>/dev/null)
       [[ $ctx =~ ^[0-9]+$ ]] || id='' ;;
     antigravity) id=$(jq -rRn "$AGYCONVID" "$1.out" 2>/dev/null)
-      ctx=$(jq -rRn "$AGYUSE"'[inputs | fromjson? | objects | select(.event == "step_update") | .step_update | objects | select(.state == "DONE") | .usage | objects] | last
+      ctx=$(jq -rRn "$AGYUSE"'[inputs | fromjson? | objects | agydone] | last
         | select(. != null) | agyuse | .input + .read' "$1.out" 2>/dev/null)
       [[ $ctx =~ ^[0-9]+$ ]] || id='' ;;
     # A Codex thread with no context read (a try the API refused before a request ended) is on record too, ctx null,
@@ -182,7 +189,8 @@ fixresume() { # <worktree> <model> <account folder> [agent: claude (the default)
 # <worktree>.mcp.json; null for none), proxyNow (whether it runs through the fallback proxy, PROXY_NOW, lib/control.sh)
 # and route (the route proxyenv() gives it now: proxyroute()'s word, "" when no proxy is set, and for "proxy" the
 # claudeProxy it goes through, claudeproxy(), with no roles: its kind, baseUrl, key names and toolSearch).
-# claudelast() records it, and fixresume() compares it. Fails when SERENA_A is set and that config cannot be read, or
+# session1() (lib/session.sh) reads it before the session starts: claudelast() records that, and fixresume() compares
+# it. Fails when SERENA_A is set and that config cannot be read, or
 # the route is "proxy" and its claudeProxy cannot be read.
 cltools() { # <worktree>
   local mc=null r p=''
@@ -204,13 +212,13 @@ seatroute() { # <agent> <model>
   esac
   printf '%s\n%s\n%s\n' "$m" "$d" "$a"
 }
-# Whether a review fix of <worktree> now would resume its warm session: the fix seat (seat()) read as session1() reads it
-# (seatroute()), and fixresume() names a session for it. Fails when the seat cannot be read, or no session is warm.
-# afterreview() (lib/card.sh) asks it before a review's new-p2 stop: a warm session fixes the P2s in one round, once a card;
-# warmdue() asks it before each keep-warm ping.
-fixcanresume() { # <worktree>
+# Whether a review fix (or with <seat> testFix, a test fix) of <worktree> now would resume its warm session: that seat
+# (seat()) read as session1() reads it (seatroute()), and fixresume() names a session for it. Fails when the seat cannot
+# be read, or no session is warm. afterreview() (lib/card.sh) asks it of the fix seat before a review's new-p2 stop: a
+# warm session fixes the P2s in one round, once a card; warmdue() asks it of either seat before each keep-warm ping.
+fixcanresume() { # <worktree> [<seat: fix (the default) or testFix>]
   local s model agent r
-  s=$(seat fix 2>/dev/null) && jqget "$s" model model agent agent && r=$(seatroute "$agent" "$model") || return 1
+  s=$(seat "${2:-fix}" 2>/dev/null) && jqget "$s" model model agent agent && r=$(seatroute "$agent" "$model") || return 1
   { read -r model; read -r s; read -r agent; } <<<"$r"
   [ -n "$(fixresume "$1" "$model" "$s" "$agent")" ]
 }
@@ -240,10 +248,11 @@ WARMPROMPT='Reply with the one word OK.' WARMWAIT=120
 # FIXWARMPING seconds after it ended. Fails for any other record (an OpenCode, Codex or agy one, a context at or over
 # FIXRESUMECTX, a cold one, one with no tools or route on record: a ping with other tools misses the session's cache),
 # a missing file or one that is not one JSON object, a
-# FIXWARMPING of 0 or not a whole number, and a session the review fix would not resume (fixcanresume(): the fix seat
-# runs another agent, model or account, or cannot be read), as a ping of it buys nothing.
+# FIXWARMPING of 0 or not a whole number, and a session neither a review fix nor a test fix would resume
+# (fixcanresume() of the fix and the testFix seat: each runs another agent, model or account, or cannot be read), as a
+# ping of it buys nothing.
 warmdue() { # <worktree>
-  [[ ${FIXWARMPING:-} =~ ^[0-9]+$ ]] && [ "$FIXWARMPING" -gt 0 ] && fixcanresume "$1" || return 1
+  [[ ${FIXWARMPING:-} =~ ^[0-9]+$ ]] && [ "$FIXWARMPING" -gt 0 ] && { fixcanresume "$1" || fixcanresume "$1" testFix; } || return 1
   jq -es --argjson now "$EPOCHSECONDS" --argjson p "$FIXWARMPING" --argjson age "$FIXRESUMEAGE" --argjson cx "$FIXRESUMECTX" \
     'select(length == 1) | .[0] | objects
       | select((.agent // "claude") == "claude" and (.id | type) == "string" and (.id | test("^[0-9A-Za-z-]+$")) and (.model | type) == "string"
@@ -256,7 +265,7 @@ warmdue() { # <worktree>
 # null, as --mcp-config; with the rule Build prompt lean, its --tools and --system-prompt too): the tools and the system
 # prompt are part of the prompt cache's key, so a ping with other ones would not keep the
 # session's cache warm. It runs on the builder's route (PROXY_ROLE builder, and the fallback proxy, PROXY_NOW, when its
-# record's proxyNow is true) and the card's settings with every hook off (disableAllHooks: the Stop hook would run the
+# record's proxyNow is true), only while that route is still the record's route (else it sends nothing and fails), and the card's settings with every hook off (disableAllHooks: the Stop hook would run the
 # card's lint again), in --permission-mode default, with the card's restrictions (permissions deny and ask) and none of
 # its grants (allow, defaultMode, additionalDirectories): the ping may grant nothing the card's settings do not, and
 # lose no rule they refuse with. With the card's guards off, no tool that asks for a permission (Bash, Edit, Write, an
@@ -271,22 +280,25 @@ warmdue() { # <worktree>
 # and ctx, and takes only that mu (when a result of the session gives it); an answer that read no cache found the
 # cache cold, so keepwarm() sends no more pings.
 warmping() { # <worktree>
-  local id m a b pe f ok=false ctx o=$1.warm.out d mc pn rd why cb mu
+  local id m a b pe f ok=false ctx o=$1.warm.out d mc pn rd why cb mu u='' rt
   id=$(jq -r .id "$1.claudelast" 2>/dev/null) && m=$(jq -r .model "$1.claudelast" 2>/dev/null) && a=$(jq -r '.account // ""' "$1.claudelast" 2>/dev/null) \
     && d=$(jq -er '.disallowed | strings | select(. != "")' "$1.claudelast" 2>/dev/null) && mc=$(jq -re '.mcp | if . == null then "" else objects | tojson end' "$1.claudelast" 2>/dev/null) \
     && pn=$(jq -re '.proxyNow | booleans | if . then "1" else "" end' "$1.claudelast" 2>/dev/null) || return 1
-  b=$EPOCHSECONDS
-  ( cd "$1" && PROXY_ROLE=builder PROXY_NOW=$pn proxyenv && acctrun "$a" || exit 1; claudedyn; s=(); ! j=$(jq -ce 'objects | .disableAllHooks = true | .permissions = ((.permissions // {}) | objects | {deny: (.deny // []), ask: (.ask // [])})' "$1.settings" 2>/dev/null) || s=(--settings "$j")
+  b=$EPOCHSECONDS; why="the ping got no answer of the session it resumed"; : > "$o"
+  # rt: the route the session ran on (its record's); the ping runs only when cltools() gives that route now, as a ping on
+  # another one would resume the session across routes and miss its cache.
+  if ! rt=$(jq -ce '.route | select(. != null)' "$1.claudelast" 2>/dev/null) || [ "$(SERENA_A=(); PROXY_ROLE=builder PROXY_NOW=$pn cltools "$1" | jq -c .route 2>/dev/null)" != "$rt" ]; then
+    why="the route has changed since the session ran: a ping on the new one would not keep its cache"
+  else ( cd "$1" && PROXY_ROLE=builder PROXY_NOW=$pn proxyenv && acctrun "$a" || exit 1; claudedyn; s=(); ! j=$(jq -ce 'objects | .disableAllHooks = true | .permissions = ((.permissions // {}) | objects | {deny: (.deny // []), ask: (.ask // [])})' "$1.settings" 2>/dev/null) || s=(--settings "$j")
     sa=(); [ -z "$mc" ] || sa=(--mcp-config "$mc") # the Serena the session had (serenaargs(), lib/serena.sh: SERENA_A), from its record
     ! buildlean || { l=$(leansystem) || exit 1; sa+=(--tools "$LEANTOOLS" --system-prompt "$l"); } # the tools and system prompt of a card's Claude session with the rule Build prompt lean (lib/buildprompt.sh), as session1() starts each
     exec timeout --kill-after=5 "$WARMWAIT" claude -p --resume "$id" --max-turns 1 --model "$m" --permission-mode default --disallowedTools "$d" --setting-sources "" --strict-mcp-config "${sa[@]}" "${s[@]}" \
-      --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" <<<"$WARMPROMPT" > "$o" 2>/dev/null 8>&- )
+      --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" <<<"$WARMPROMPT" > "$o" 2>/dev/null 8>&- ); fi
   pe=$EPOCHSECONDS # the ping's end, before its output is read: that read may cross a second
   ! jq -Rne --arg id "$id" 'any(inputs | fromjson? | objects; .type == "result" and .is_error == false and .session_id == $id)' "$o" >/dev/null 2>&1 || ok=true
-  why="the ping got no answer of the session it resumed"
   if [ "$ok" = true ]; then # an answer that read none of the session's cache wrote it again at full price: the cache had gone cold
-    rd=$(jq -rRn '[inputs | fromjson? | objects | select(.type == "assistant") | .message.usage? | objects] | last | objects
-      | [(.cache_read_input_tokens | numbers), (.cache_creation_input_tokens | numbers)] | select(length == 2) | "\(.[0]) \(.[1])"' "$o" 2>/dev/null)
+    u=$(jq -cRn "$CLUSE" "$o" 2>/dev/null) # its last answer's usage (CLUSE), for this check and the context below
+    rd=$(jq -r '[(.cache_read_input_tokens | numbers), (.cache_creation_input_tokens | numbers)] | select(length == 2) | "\(.[0]) \(.[1])"' <<<"$u" 2>/dev/null)
     [[ $rd =~ ^[0-9]+\ [0-9]+$ ]] || { ok=false; why="the ping's answer has no cache read and cache write tokens"; }
     [ "$ok" = false ] || [ "${rd%% *}" -gt 0 ] || { ok=false; why="the ping read none of the session's cache (cache write ${rd##* } tokens): the cache had gone cold"; }
   fi
@@ -298,24 +310,33 @@ warmping() { # <worktree>
   # mu: the session's totals with the ping's (the last result of that session's modelUsage), for the next resume
   # (clbase()), recorded when the ping failed too: a fix may still resume the session (fixresume()), and its totals then
   # count the ping's tokens.
-  mu=$(jq -cRn --arg id "$id" '[inputs | fromjson? | objects | select(.type == "result" and .session_id == $id) | .modelUsage | objects] | last | objects' "$o" 2>/dev/null)
+  mu=$(jq -cRn --arg id "$id" "$CLMUDEF"'clmu(.session_id == $id)' "$o" 2>/dev/null)
   if [ "$ok" != true ]; then
     [ -z "$mu" ] || { jq -c --argjson mu "$mu" '.mu = $mu' "$1.claudelast" > "$1.claudelast.new" 2>/dev/null && mv -f "$1.claudelast.new" "$1.claudelast"; } || rm -f "$1.claudelast.new"
     return 1
   fi
-  ctx=$(jq -rRn "$CLCTX" "$o" 2>/dev/null)
+  ctx=$(jq -r "$CLCTXOF" <<<"$u" 2>/dev/null)
   jq -c --argjson e "$EPOCHSECONDS" --arg c "$ctx" --argjson mu "${mu:-null}" '.end = $e | if $c | test("^[0-9]+$") then .ctx = ($c | tonumber) else . end | if $mu == null then . else .mu = $mu end' "$1.claudelast" > "$1.claudelast.new" 2>/dev/null \
     && mv -f "$1.claudelast.new" "$1.claudelast" || { rm -f "$1.claudelast.new"; return 1; }
 }
 # Pings the session <worktree>.claudelast names each time it is due (warmdue()), at most twice, then ends: run in the
 # background (warmon()) after a session or for one review pass. A TERM (warmstop()) ends it at once in a wait, and after
-# the end of a ping it is in, so that ping's line and record are whole.
+# the end of a ping it is in, so that ping's line and record are whole. It runs while <worktree>.warm.live is there
+# (warmon() writes it): a warmon() for a review renames it <worktree>.warm.again, and on its next turn (after a ping it
+# is in) this worker takes it back and has two pings again, counted from then. It ends only by removing
+# <worktree>.warm.live: when warmon() renamed it first, that removal fails, and the worker goes on with its two new pings.
 keepwarm() { # <worktree>
   local n=0 d sp='' stop=''
   trap 'stop=1; [ -z "$sp" ] || kill "$sp" 2>/dev/null' TERM
-  while [ "$n" -lt 2 ] && [ -z "$stop" ] && d=$(warmdue "$1") && [[ $d =~ ^[0-9]+$ ]]; do
-    if [ "$d" -gt 0 ]; then sleep "$d" & sp=$!; [ -n "$stop" ] || wait "$sp"; kill "$sp" 2>/dev/null; sp=''; continue; fi
-    [ -z "$stop" ] || return 0; warmping "$1" || return 0; n=$((n + 1)) # stop: a TERM that came while warmdue() ran
+  while [ -z "$stop" ]; do
+    ! mv -f "$1.warm.again" "$1.warm.live" 2>/dev/null || n=0 # a review began (warmon()): two pings of its own
+    if [ "$n" -lt 2 ] && d=$(warmdue "$1") && [[ $d =~ ^[0-9]+$ ]]; then
+      if [ "$d" -gt 0 ]; then sleep "$d" & sp=$!; [ -n "$stop" ] || wait "$sp"; kill "$sp" 2>/dev/null; sp=''; continue; fi
+      [ -z "$stop" ] || return 0 # stop: a TERM that came while warmdue() ran
+      if warmping "$1"; then n=$((n + 1)); else n=2; fi; continue # a ping that failed sends no more, unless a review begins
+    fi
+    rm "$1.warm.live" 2>/dev/null && return 0
+    [ -e "$1.warm.again" ] || return 0 # neither file: none to take back
   done
 }
 # Ends the keepwarm() <pid> of <worktree> (a ping it is in ends first, under WARMWAIT), records each ping's line as a
@@ -326,19 +347,30 @@ warmstop() { # <card> <issue> <worktree> <pid>
   while IFS= read -r f; do
     record "$1" "$2" warm "$(jq -r 'if .ok then "ok" else "failed" end' <<<"$f")" "$(jq -c 'del(.ok)' <<<"$f")"
   done < <(jq -c 'objects' "$3.warm" 2>/dev/null)
-  rm -f "$3.warm" "$3.warm.out"; return 0
+  rm -f "$3.warm" "$3.warm.out" "$3.warm.live" "$3.warm.again"; return 0
 }
 # A card's one keep-warm handle, kwp (card()'s local, lib/card.sh): "<pid> <the shell that started it (BASHPID)> <card>
 # <issue> <worktree>". warmon() starts keepwarm() of <worktree> once a build, fix or rebase session's checks hold
-# (checked(), lib/donewhen.sh), so the pings run through the checks before the review too, and again for a review (cardreview()); a keepwarm() of this shell still running is
-# kept. warmoff() ends and joins it (warmstop()) before each build, fix or rebase session (began(), lib/card.sh), the
+# (checked(), lib/donewhen.sh), so the pings run through the checks before the review too, and again for a review (cardreview()). A keepwarm() of this shell
+# still running for <worktree> is kept, and given two new pings (it takes <worktree>.warm.again, keepwarm()): one kept
+# from the checks could have spent its two before the review began, and a long review then ended past FIXRESUMEAGE. It
+# is not stopped, so the review waits for no ping in flight, and its warm lines stay in <worktree>.warm, so none is
+# recorded after the review's start (stopped(), lib/session.sh, reads the review's usage only while its start is the
+# card's last line). One that has ended is joined, and a new one starts; its lines too stay for the next warmoff().
+# warmoff() ends and joins it (warmstop()) before each build, fix or rebase session (began(), lib/card.sh), the
 # removal of its files (tidy(), lib/push.sh), a card's end line (record(), lib/records.sh) and card()'s return, so no ping writes <worktree>.claudelast beside a
 # session and none outlives the card. Only the shell that started it ends it: a subshell cannot wait for it, and
 # would leave the ping running beside the session. With <card>, only that card's.
 warmon() { # <card> <issue> <worktree>
-  local p o; read -r p o _ <<<"${kwp:-}"
-  [ -z "${kwp:-}" ] || [ "$o" != "$BASHPID" ] || ! kill -0 "$p" 2>/dev/null || return 0
-  warmoff; keepwarm "$3" >/dev/null 2>&1 8>&- & kwp="$! $BASHPID $1 $2 $3"
+  local p o w; read -r p o _ _ w <<<"${kwp:-}"
+  if [ -n "${kwp:-}" ] && [ "$o" = "$BASHPID" ] && [ "$w" = "$3" ]; then
+    while :; do # its worker runs while it has either file (keepwarm()); with neither, it has ended or is ending
+      mv -f "$3.warm.live" "$3.warm.again" 2>/dev/null && return 0
+      [ ! -e "$3.warm.again" ] || return 0; [ -e "$3.warm.live" ] || break
+    done
+    kill -TERM "$p" 2>/dev/null; wait "$p" 2>/dev/null # with no file it is in no ping: a TERM ends at once one that is not ending
+  else warmoff; fi
+  rm -f "$3.warm.again"; : > "$3.warm.live"; keepwarm "$3" >/dev/null 2>&1 8>&- & kwp="$! $BASHPID $1 $2 $3"
 }
 warmoff() { # [<card>]
   local p o c i w; [ -n "${kwp:-}" ] || return 0; read -r p o c i w <<<"$kwp"
@@ -468,7 +500,7 @@ ocpurge() { # <worktree>
 # the model (OCANSWERED); a Codex one (<agent> codex) that ended with no turn completed or failed in its stream
 # (`codex exec resume` with a thread Codex no longer keeps starts none); an agy one (<agent> antigravity, --conversation)
 # that ended with no result event, or with only results that are not SUCCESS and of no turns. Then it runs once more
-# fresh, and lost (session1()'s) is set so the step's line says so. Not an OpenCode or agy one whose output names an API
+# fresh (a warm-only fix round, session1()'s wo, runs none: P2COLDSAY), and lost (session1()'s) is set so the step's line says so. Not an OpenCode or agy one whose output names an API
 # error (APIERROR, lib/session.sh: a 429, a 5xx, an overload or a lost connection): the session was found, and
 # apitries() waits and tries it again. Nor an OpenCode one whose output holds the "Variant unavailable" error: OpenCode
 # refused the seat's effort, which a fresh try would meet again (nostart() blocks the card).
@@ -478,11 +510,12 @@ ocpurge() { # <worktree>
 # usage recorded, as a fresh fix's does). A Codex turn that failed is the model API's answer (apitries() runs it again).
 fixlost() { # <worktree> <resumed: 1 or ""> <exit> [agent: claude (the default), opencode, codex or antigravity]
   [ -n "$2" ] && [ ! -e "$1.stalled" ] && [ ! -s "$1.guardfail" ] && [[ $3 =~ ^[0-9]+$ ]] && [ "$3" -lt 124 ] || return 1
+  local again='run once more fresh'; [ -z "${wo:-}" ] || again=$P2COLDSAY # wo: session1()'s warm-only fix round, which runs no fresh session
   if [ "${4:-claude}" = antigravity ]; then
     ! jq -enR 'any(inputs | fromjson? | objects; .event == "result" and (.result | objects | .status == "SUCCESS" or ((.num_turns | numbers) // 0) > 0))' "$1.out" >/dev/null 2>&1 || return 1
     [ -z "$(jq -rRn --argjson codex false --arg e '' "$APIERROR" "$1.out" 2>/dev/null)" ] || return 1
     # shellcheck disable=SC2034 # lost is session1()'s, read there
-    lost=1; echo "conveyor: card ${1##*/}: its try resumed an agy conversation (--conversation) and gave no result, or an error of no turns (agy found no such conversation): run once more fresh" >&2; return 0
+    lost=1; echo "conveyor: card ${1##*/}: its try resumed an agy conversation (--conversation) and gave no result, or an error of no turns (agy found no such conversation): $again" >&2; return 0
   fi
   if [ "${4:-claude}" = opencode ]; then
     ! jq -enR "$OCANSWERED" "$1.out" >/dev/null 2>&1 || return 1
@@ -490,16 +523,16 @@ fixlost() { # <worktree> <resumed: 1 or ""> <exit> [agent: claude (the default),
     # OpenCode found the session and refused the seat's effort (its model has no such variant): a session that did not start (nostart()), not run again.
     ! jq -enR 'any(inputs | fromjson? | objects; .type == "error" and ((.error | objects | .message | strings | contains("Variant unavailable")) // false))' "$1.out" >/dev/null 2>&1 || return 1
     # shellcheck disable=SC2034 # lost is session1()'s, read there
-    lost=1; echo "conveyor: card ${1##*/}: its try resumed an OpenCode session (--session) and gave no answer (OpenCode found no such session): run once more fresh" >&2; return 0
+    lost=1; echo "conveyor: card ${1##*/}: its try resumed an OpenCode session (--session) and gave no answer (OpenCode found no such session): $again" >&2; return 0
   fi
   if [ "${4:-claude}" = codex ]; then
     ! jq -enR 'any(inputs | fromjson? | objects; .type == "turn.completed" or .type == "turn.failed")' "$1.out" >/dev/null 2>&1 || return 1
     # shellcheck disable=SC2034 # lost is session1()'s, read there
-    lost=1; echo "conveyor: card ${1##*/}: it resumed the card's last Codex session and completed no turn (Codex found no such session): run once more fresh" >&2; return 0
+    lost=1; echo "conveyor: card ${1##*/}: it resumed the card's last Codex session and completed no turn (Codex found no such session): $again" >&2; return 0
   fi
   ! jq -enR 'any(inputs | fromjson? | objects; .type == "result" and (.is_error != true or (.num_turns // 0) > 0))' "$1.out" >/dev/null 2>&1 || return 1
   # shellcheck disable=SC2034 # lost is session1()'s, read there
-  lost=1; echo "conveyor: card ${1##*/}: its fix resumed the card's last Claude session and gave no result, or an error of no turns (the CLI found no such session): run once more fresh" >&2
+  lost=1; echo "conveyor: card ${1##*/}: its fix resumed the card's last Claude session and gave no result, or an error of no turns (the CLI found no such session): $again" >&2
 }
 # The folder where Claude Code keeps the transcripts of the sessions run in a worktree: <account folder, ~/.claude for
 # the default login>/projects/<the worktree's real path, each character but a letter or digit made ->. A worktree
@@ -522,7 +555,7 @@ cachemisses() { # <the step's fields> <output file> <worktree> <account folder, 
     && ttl=$(cacheenv && printf '%s' "${CLAUDE_CODE_PROMPT_CACHE_TTL:-}") && [[ $ttl =~ ^([1-9][0-9]{0,3})([mh])$ ]] || { printf '%s\n' "$1"; return 0; }
   ttl=$((BASH_REMATCH[1] * 60)); [ "${BASH_REMATCH[2]}" = m ] || ttl=$((ttl * 60))
   ids=$(jq -cRn '[inputs | fromjson? | objects | select(.type == "assistant") | .message.id? | strings] | unique' "$2" 2>/dev/null) \
-    && jqran p misses.jq && m=$(jq -cRn --argjson ttl "$ttl" --argjson ids "$ids" "$p" "$t" 2>/dev/null) && [ -n "$m" ] \
+    && jqran p misses.jq && m=$(jq -cRn --argjson ttl "$ttl" --argjson ids "$ids" "$ISOTS$p" "$t" 2>/dev/null) && [ -n "$m" ] \
     && jq -ce --argjson m "$m" '. + {misses: $m}' <<<"$1" 2>/dev/null || printf '%s\n' "$1"
 }
 # `conveyor.sh history misses [<card>]` (commands/history.sh): the misses fields (cachemisses() above) of the card

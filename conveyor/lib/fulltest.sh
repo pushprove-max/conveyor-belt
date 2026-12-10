@@ -32,7 +32,7 @@
 #   with that reason.
 # - its rerun failed, its output does not match FULL_OUTSIDE, and a landed commit plausibly
 #   caused it (fullcause()): confirmed in the code, a fix card. The confirmed cases of a run are batched by the area of
-#   their test file (fullfix()): an issue of the pack's second priority (P1) for each FULL_BATCH cases of an area, that
+#   their test file (fullfix(), areabatch()): an issue of the pack's second priority (P1) for each AREA_BATCH cases of an area, that
 #   names each case, its failure line, its rerun and the cause. When the commit tested holds landed commits origin lacks,
 #   the case is run alone once more at the commit origin has ($CARDS/fulltest/base): failing there too, it was already
 #   failing before them; passing there, the landed commit that plausibly caused it is the newest of them that changed
@@ -58,9 +58,8 @@
 # times, also go to $SUITERUNS (suiterec(), lib/testlist.sh) for the Tests page.
 # A run whose process was killed leaves $FULLTEST.running with the lock free (fulldead()): the loop's next turn (fullreap()) removes
 # the marker and records it as an error line with the reason (as the next ask does), so the end is still on record.
-. "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" && . "${BASH_SOURCE[0]%/*}/fullstop.sh" && . "${BASH_SOURCE[0]%/*}/fullside.sh" && . "${BASH_SOURCE[0]%/*}/fulllimit.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield(); fullstop(); fulllimit(); fullonce() and fullside(), which fulljudge() calls
+. "${BASH_SOURCE[0]%/*}/gitkeep.sh" && . "${BASH_SOURCE[0]%/*}/fullcache.sh" && . "${BASH_SOURCE[0]%/*}/fullyield.sh" && . "${BASH_SOURCE[0]%/*}/fullstop.sh" && . "${BASH_SOURCE[0]%/*}/fullside.sh" && . "${BASH_SOURCE[0]%/*}/fulllimit.sh" && . "${BASH_SOURCE[0]%/*}/areabatch.sh" || return 1 # fullgitkeep(), which fullalone() calls; fullcached(); fullyield(); fullstop(); fulllimit(); fullonce() and fullside(), which fulljudge() calls; fullarea() and areabatch(), which fullfix() calls
 FULLTEST=${STATE%/*}/fulltest.jsonl
-FULL_BATCH=10
 # The line $FULLTEST keeps (fullline()) for a run that ended with no result: its $FULLTEST.running is left, and the
 # lock is free (a run removes that file before its lock goes, so its process was killed, or the machine stopped). Its
 # time is when the run last wrote that file, so the snapshot (suites()), which shows it before the next ask records
@@ -481,6 +480,8 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
   [ -z "${5:-}" ] || run="the suite run of $5"
   us=$(fullunits "$3" "$4")
   n=$(grep -c . <<<"$us")
+  # On a suite machine the reruns stay one at a time (the owner's choice, conveyor/README.md): hosttests()
+  # (lib/suitehost.sh) runs each in the one checkout there, so two at once would overwrite each other's results.
   [ "${CONVEYOR_SUITE_MODE:-}" != parallel ] || [ "${SH_KIND:-local}" != local ] || { side=$wt.alone; fullside "$wt" "$sha" "$4" "$us" "$n" "${5:-}"; }
   while IFS= read -r u; do
     [ -n "$u" ] || continue
@@ -550,18 +551,8 @@ fullcause() { # <commit> <testfails() of the run> <unit>
   read -r a c n <<<"$t"
   echo "a landed commit plausibly caused it (it passes alone at origin's ${base:0:12}, before them): $(git log -1 --format='%h %s' "$a" 2>/dev/null) (card $c, #$n), $x"
 }
-# The area fullfix() batches <test file> (casefile(), lib/flaky.sh) under at <commit>: the area the pack's test.map
-# gives it there, when that map is lines of areas that can be read (mapread(), lib/testmap.sh: its areas); else the area
-# label of the pack's labels.areaPaths (filearea(), lib/areas.sh); else other.
-fullarea() { # <commit> <test file>
-  local m a=''
-  packget test.map m 2> /dev/null || m=''
-  [[ $m == '' || $m == off ]] || a=$(mapread . <(git show "$1:$m" 2> /dev/null) "$1" 2> /dev/null | jq -r --arg f "$2" '.areas[$f] // empty' 2> /dev/null) || a=''
-  [ -n "$a" ] || a=$(filearea "" "$2") || a=''
-  printf '%s\n' "${a:-other}"
-}
 # The fix issues of a run's confirmed cases at <commit> (fulljudge()), from <file> (a JSON object a line: {case, line,
-# runs, cause}). The cases are grouped by area (fullarea()), and each FULL_BATCH cases of an area go to one issue titled
+# runs, cause}). The cases are grouped by area (fullarea(), areabatch(): lib/areabatch.sh), and each AREA_BATCH cases of an area go to one issue titled
 # "Full test suite fails: <n> cases in <area> at <sha12>", whose body gives each case's failure line, runs alone and
 # cause, then a Done-when line for each. The issues $FULLTEST records for an area's cases (a case recorded with no area
 # takes its file's area now) are asked of GitHub, newest first, past closed ones and those GitHub gives no state of (a
@@ -605,7 +596,7 @@ fullfix() { # <commit> <file>
         || r=$(jq -cn --arg r "${out:0:300}" '{issue: null, reused: false, why: ("its issue could not be filed: " + $r)}')
     fi
     jq -c --argjson r "$r" '.cases[] | {case, area} + $r' <<<"$b"
-  done < <(jq -cs --argjson k "$FULL_BATCH" 'group_by(.area)[] | . as $g | range(0; length; $k) as $i | {area: $g[0].area, first: ($i == 0), cases: $g[$i:$i + $k]}' "$2.areas") | jq -cs .
+  done < <(areabatch "$2.areas") | jq -cs .
 }
 # The names of <commit>'s README.md sections ("## " headings), one a line: the only headings a notes draft may have. A
 # heading is no line the trace (reltrace(), commands/release-prep.sh) checks, so a heading of the model's own could carry
@@ -616,13 +607,25 @@ relsections() { # <commit>
 # 0 when every heading of the draft <file> (a line that starts with "#", whatever its level, but the title "# <version>")
 # names a README section of <commit>, or, with the pack's release.notesStyle (relstyle(), lib/relstyle.sh), is text
 # the style file holds: a heading of the project's own layout, which the model did not make up; else 1, with why on stdout.
+# The style file can name the version with a word of its own ("# Release VERSION" for the draft's "# Release 1.1.0"):
+# a heading that holds <version> passes too when the file holds it with a placeholder in each place of the version:
+# a word in capitals (VERSION, X.Y.Z) or a word in <> or {} (<version>, {version}). A word in small letters or a
+# number (another version) is the file's own text, not a placeholder; every other word of the heading must still be
+# the file's.
 relheadsrefuse() { # <commit> <file> <version>
-  local h s l k=''
+  local h s l k='' v e p='([A-Z][A-Z._-]*|<[A-Za-z._-]+>|\{[A-Za-z._-]+\})'
   h=$(grep -E '^#' "$2" | grep -vxE "#[[:space:]]+${3//./\\.}[[:space:]]*" | sed -E 's/^#+[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/' \
     | grep -vxFf <(relsections "$1") || [ $? = 1 ]) || { echo "the draft's headings could not be read"; return 1; }
   s=$(relstyle "$1") || { echo "$s"; return 1; }
   if [ -n "$s" ]; then
-    while IFS= read -r l; do [ -z "$l" ] || grep -qF -- "$l" <<<"$s" || k+=$l$'\n'; done <<<"$h"
+    # The heading and the version with each character special in an extended regular expression escaped, so the
+    # version's place in the heading can be found in its pattern.
+    v=$(sed 's/[].[\*^$+?(){}|]/\\&/g' <<<"$3")
+    while IFS= read -r l; do
+      [ -z "$l" ] || grep -qF -- "$l" <<<"$s" \
+        || { [ -n "$3" ] && [[ $l == *"$3"* ]] && e=$(sed 's/[].[\*^$+?(){}|]/\\&/g' <<<"$l") && grep -qE -- "${e//"$v"/"$p"}" <<<"$s"; } \
+        || k+=$l$'\n'
+    done <<<"$h"
     h=${k%$'\n'}
   fi
   [ -z "$h" ] || { echo "the draft has headings that name no section of the README${s:+ and are not in the file of release.notesStyle}:$(paste -sd ';' - <<<"$h")"; return 1; }
@@ -745,28 +748,43 @@ relstopwaiting() { # [<version> | <since>]
 # The list itself, relfixlist(): its input the issues as gh gives them (number, body, createdAt, state), $n a notes card
 # (rellimit()'s, of a run that waits on one; "" here), $c the card records' lines, $t the Tests page's cards; rellimit() reads it the same way.
 # fixesOwn (relfixown(), lib/relfix.sh): the closed fix issues the owner let start, so rellimit() can tell them from an outsider's.
-# A red run whose wait the owner stopped (waitStopped: relstopwaiting()) is not read, and never starts again by itself:
+# A red run whose wait the owner stopped (waitStopped: relstopwaiting()) never starts again by itself:
 # a stop between the read and the lock (as the issues are read) is found again under the lock, and it does not restart;
-# the fixes already read are still written, so the Board shows a fix that lands after the stop as landed.
+# the fixes already read are still written, so the Board shows a fix that lands after the stop as landed. The loop reads
+# it while a fix it lists can still land: open, or not landed with a card still on the belt (a fix issue closed, or
+# deleted on GitHub and kept as closed by relkept(), whose card goes on), or not landed in the record with a landed
+# card (the landing the record has not read yet); once none of these holds, it no longer reads it.
+# onbelt: the card records' cards still on the belt, each as its lines, from the lines as `stdb ask lines cards` gives them.
 RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\."; "\\.")) + "[ \\t]*\\r?(\\n|$)";
   def relfixlist($v; $e; $n; $c; $t): ($c | map(select(.step == "landed") | .issue)) as $landed | relfixre($v) as $re | ($t | map(.filed | numbers)) as $filed
   | ([.[] | select(.createdAt > $e and ((.body // "") | test($re)) and (.number | IN($filed[]) | not))
     | {issue: .number, state: (if .number | IN($landed[]) then "landed" elif .state == "OPEN" then "open" else "closed" end)}] | sort_by(.issue))
   + ([$t[] | select(if $n != "" then .id == $n else .time > $e and ((.body // "") | test($re)) end) | ([.id, .card, (.was // [])[]] | map(select(. != null))) as $ids | (.card // .id) as $now
     | {issue: null, card: .id, ids: $ids, state: (if any($c[]; .step == "landed" and (.card | IN($ids[]))) then "landed"
-        elif any($c[]; .step == "closed" and .card == $now) then "closed" else "open" end)}] | sort_by(.card));'
+        elif any($c[]; .step == "closed" and .card == $now) then "closed" else "open" end)}] | sort_by(.card));
+  def onbelt: map(select(.step | IN("push", "pushed", "issue", "bugproof") | not)) | group_by(.card)
+    | map(select(any(.[]; .step | IN("filed", "landed", "closed", "blocked")) | not));'
 relfixes() { # [record]
   local f=$CARDS/release/run.json r v e s is='[]' cs ce fx own ct busy sha lab hd miss='' why='' held=null rec=${1:-}
   r=$(jq -ce 'select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
     and (.ended | type) == "string" and .restarted == null)' "$f" 2>/dev/null) || return 0
+  # A record whose wait the owner stopped never starts again by itself: the loop's look reads it only before its first
+  # read (no fixesRead) or while a fix it lists can still land (above); card records that cannot be read leave it to
+  # the read, which says so. `relfixes record` reads it each time.
+  # A fix kept as not landed whose card has a landed line (the card records or the ended list, as relfixlist() reads
+  # them) is read once more: its card left the belt as it landed, and only that read writes it landed.
+  if [ -z "$rec" ] && jq -e '.waitStopped != null and (.fixesRead | type) == "number"' <<<"$r" > /dev/null && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs); then
+    printf '%s\n%s' "$ce" "$cs" | jq -se --argjson r "$r" "$RELFIXJQ"'[onbelt[] | {issue: .[0].issue, card: .[0].card}] as $b | [.[] | select(.step == "landed")] as $l
+      | any($r.fixes[]?; . as $x | .state == "open" or (.state != "landed" and any($b[], $l[]; ($x.issue != null and .issue == $x.issue) or (.card | IN(($x.ids // [])[])))))' > /dev/null
+    [ $? != 1 ] || return 0
+  fi
   v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") || return 1
   is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null) && is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$r")") \
     && is=$(relfixtexts "$is") && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs) && ce=$ce$'\n'$cs \
     && fx=$(jq -c --arg v "$v" --arg e "$e" --arg n "" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null) \
       "$RELFIXJQ"'relfixlist($v; $e; $n; $c; $t[0] // [])' <<<"$is") \
     && names && ct=$(ctl) && own=$(relfixown "$fx" "$ct") \
-    && busy=$(printf '%s' "$cs" | jq -s 'map(select(.step | IN("push", "pushed", "issue", "bugproof") | not)) | group_by(.card)
-      | any(.[]; any(.[]; .step | IN("filed", "landed", "closed", "blocked")) | not)') \
+    && busy=$(printf '%s' "$cs" | jq -s "$RELFIXJQ"'onbelt | length > 0') \
     || { echo "conveyor: the fix cards of release $v's failed suite could not be read (gh issue list, the control record, or the card records)" >&2; return 1; }
   # A landed fix whose commit the suite would not run on yet holds the run: busy. Asked only when nothing else holds
   # it, as relhead() fetches; a remote that cannot be read holds it too. That hold is the record's held (relfixgo()):

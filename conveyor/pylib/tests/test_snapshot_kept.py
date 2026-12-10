@@ -115,7 +115,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(self.runs(1794913200), ([], []), "a build with no cards gave cards or waits")
 
     def test_summary_not_its_body(self):
-        # A summary whose body is not the one its first line names, or of another key, is not used.
+        # A summary whose body is not the one its first line names (its checksum) is not used.
         self.runs(1794913200)
         self.keep()
         with open(self.kept, "ab") as fh:

@@ -3,15 +3,18 @@
 health part is, made of the card lines (health.py, stuck.py), what the loop and the machine say (healthin.py), the
 open issues' dependency cycles and the issues waiting for the owner's yes before their build (DEPS's cycles and SEE's
 before, lib/prompts.sh), then the plan of Record test times (timesadd(), timesplan.py)."""
+import datetime
+import functools
 import os
 import re
+import time
 
 from . import health, healthin, hostcli, procs, stuck
-from .cards import filingnow, landed, needs, readat, ups
 from .facts import PackError, readjson, readtext, times_p95, writeatomic
 from .jqv import fromdate_or, isnum, todate
 from .linesum import HEALTH, linesum
 from .timesplan import timesadd
+from .upnext import graph
 
 SECTION = re.compile(r"^##[ \t\r\n\f\v]+What customers or staff will see[ \t\r\n\f\v]*:?[ \t\r\n\f\v]*$", re.IGNORECASE)
 ENDS = re.compile(r"^#{1,2}[ \t\r\n\f\v]")
@@ -37,7 +40,7 @@ def section(body):
     e = next((k for k, y in enumerate(ls) if ENDS.search(y)), None)
     if e is None:
         z = next((k for k in range(len(ls) - 1, -1, -1) if re.search(r"\S", ls[k])), None)
-        ls = ls[:z] if z is not None and PLANLINE.search(ls[z]) else ls  # only the filing's own line, the body's last
+        ls = ls[:z] if z is not None and PLANLINE.search(ls[z]) else ls  # only the filing's own line, the last nonblank line left once the approval lines are out
     else:
         ls = ls[:e]
     t = "\n".join(ls)
@@ -84,14 +87,7 @@ def lab(f, k):
 
 def cycles(r, issues):
     """cycles($cards): every set of open issues that wait on each other, lowest first in each."""
-    opn = [x.get("number") for x in issues]
-    done, now = landed(r), filingnow(r, readat(issues))
-    fc = [x for x in r if x.get("followups")]
-    g = {}
-    for x in issues:
-        here, far = needs(x.get("body"))
-        w = [n for n in ups(fc, here) if n in now or (n in opn and n not in done)]
-        g[str(x.get("number"))] = w + [y for y in far if ((x.get("far") or {}).get(y) or {}).get("open") is not False]
+    g = graph(r, issues)
     reach = {}
     for k in sorted(g):
         seen, todo = [], list(g.get(k) or [])
@@ -189,14 +185,16 @@ class Machine:
         procs.snaphook(f, "health")
         self.free = procs.dfk(f.cards)
         pct = guard.get("pct") if guard else None
-        st = healthin.statenow(f, c, pct, self.free, spent)
+        # The all-projects limit, read at most once: it runs `conveyor.sh state-dir` for each other project.
+        mday = functools.cache(lambda: healthin.machinedaywhy(f, spent))
+        st = healthin.statenow(f, c, pct, self.free, spent, mday)
         why = "" if isinstance(c, dict) else f"{f.path('CONTROL')} is not a whole control record; nothing is picked while it stands"
         if st == "paused":
             why = c.get("signin") or ""
         elif st == "paused by daily limit":
             why = healthin.daywhy(c, spent()) or ""
         elif st == "paused by all-projects daily limit":
-            why = healthin.machinedaywhy(f, spent) or ""
+            why = mday() or ""
         elif st == "running":
             why = healthin.ghwait(f) or ""
         sy = self.says or {}
@@ -205,7 +203,7 @@ class Machine:
         self.state, self.why = st, why
         # The state a record of mode run gives, by the same checks (the Board's line for a Run the host took before
         # the next snapshot); None with no whole record.
-        self.runst = healthin.statenow(f, {**c, "mode": "run"}, pct, self.free, spent) if isinstance(c, dict) else None
+        self.runst = healthin.statenow(f, {**c, "mode": "run"}, pct, self.free, spent, mday) if isinstance(c, dict) else None
         self.gsaid = healthin.guardhold(st, (c or {}).get("guard") if isinstance(c, dict) else None, pct)
         self.commit = sy.get("commit") if self.loop and isinstance(sy.get("commit"), str) else None
         # The running loop is limited by --only (turnsay()'s only, lib/run.sh): it picks no fix card.
@@ -275,6 +273,14 @@ def quarantined(f):
     except ValueError:
         return []
     return [{"line": v.get("line"), "field": v.get("field"), "time": v.get("time")} for v in vs if isinstance(v, dict)]
+
+
+def dayends(now):
+    """health's dayEnds: this host's next local midnight after now, as an ISO time. The daily limits count the spend of
+    the local day (dayfile(), healthin.py), so their pause in health.state holds only until then; a reader on another
+    host (the Foreman over SSH) compares its own clock with this, not its own local date."""
+    d = datetime.date.fromtimestamp(now) + datetime.timedelta(days=1)
+    return todate(int(time.mktime((d.year, d.month, d.day, 0, 0, 0, 0, 0, -1))))
 
 
 def unknown(k):
@@ -350,7 +356,7 @@ def body(f, k, c, r, old, v):
         tr = None
     mh = jsonfile(os.path.join(f.st, "machinehold.json"), lambda y: {q: y.get(q) for q in ("since", "card", "sha", "controls", "cases")})
     red = k.redpush or []
-    out = {"time": todate(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
+    out = {"time": todate(now), "dayEnds": dayends(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
            "commit": m.commit, "state": m.state, "reason": m.why or None, "runState": m.runst, "nowMax": f.nowmax,
            "guard": {"at": g, "reading": (rd or {}).get("pct"), "readAt": (rd or {}).get("time"), "missing": g is not None and rd is None,
                      "said": m.gsaid or None},

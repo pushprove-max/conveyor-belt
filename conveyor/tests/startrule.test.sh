@@ -224,7 +224,8 @@ t_startoutrel() {
   loop snapshot >/dev/null; [ "$(jq -c .held "$C")" = '[5]' ] || fail "an issue from outside the project was not held: $(cat "$C")"
   ctl release 5 >/dev/null; s=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c '[.control.held, (.queue.order | map(.issue))]' <<<"$s")" = '[[],[5]]' ] || fail "released, it is not in the queue: $(jq -c '[.control, .queue]' <<<"$s")"
-  drypicks; [ "$p" = "5 " ] || fail "released, it was not picked: $p"
+  # Bug too: the dry picks loaded the engine again for each pick (drypicksonce(), helpers/deps.sh, counts the loads).
+  drypicksonce; [ "$p" = "5 " ] || fail "released, it was not picked: $p"
 }
 # The hold after an edit (issue 1807): the owner releases #5 and #6 (opened outside, by n5 and n6) and their own #4;
 # then n9 changes #5's text, n8 #6's and the owner #4's, before any is picked. pick() (the loop's own, through asked(),

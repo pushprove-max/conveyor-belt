@@ -30,21 +30,21 @@
 # landing: [{step: judge | second, branch, landed, sha | nothing | reason}], counts: {judgeLanded, secondLanded, staleDropped,
 # open}}. The run's file, a line an entry: {id, file, fixer, proof, judge, second (each {model, verdict or grade, why,
 # usd} or null), result, why, nothing (true on an entry whose step had nothing to land, else absent), old, new (the changed lines of its file's change, before and after)}.
-HEALSFIXMAX=600 HEALSFIXAT=4 HEALSFIXLIMIT=1500 HEALSFIXGROUP=10 HEALSFIXRE='comment|header says|doc says|docs say|describes'
-HEALSFIXEST=0.10
+HEALSFIXMAX=600 HEALSFIXAT=4 HEALSFIXLIMIT=1500 HEALSFIXGROUP=10 # HEALSFIXRE and HEALSFIXEST: lib/control.sh
 # jq, with $e the entries a session was asked about and $w the verdict words it may give, on the lines of its answer:
 # {id, v (the word, upper case), why} for each entry of $e that one line `<id> <WORD>: <sentence>` answers; an entry
-# with no line, two, or one whose sentence has no letter has none. As HEALSCHECKJQ (lib/healscheck.sh) reads, every
+# with no line has none; one with two, or one whose sentence has no letter, has no verdict. As HEALSCHECKJQ (lib/healscheck.sh) reads, every
 # line that names an entry and a word of $w counts toward "two", malformed or not. Unlike it, the word (after any
 # closing `**`, `_` or backtick) ends at the colon the prompts ask for (`STALE probably gone` is no verdict), and a
 # question mark or a colon before the sentence's first letter or digit, behind any spaces or marks (`STALE ? ...`,
-# `STALE: **? ...**`, `STALE: ~~? ...~~`, an uncertain answer), is no verdict.
-HEALSFIXJQ='[$e[].id] as $ids | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+"; "")
+# `STALE: **? ...**`, `STALE: ~~? ...~~`, an uncertain answer), is no verdict. An entry whose lines give no verdict
+# gets {id, v: null, why}, the why naming its lines (healsverdicts() of jq/healsverdict.jq, whose line and group rules
+# HEALSCHECKJQ shares).
+HEALSFIXJQ=$(<"$CODE/jq/healsverdict.jq")'
+  [$e[].id] as $ids | [inputs as $l | $l | healsline
     | capture("^(?<id>h[0-9A-Za-z-]{1,40})`?:?[[:space:]]+(?<v>[A-Za-z]+)\\b(?<rest>.*)$")
-    | .v |= ascii_upcase | select((.id | IN($ids[])) and (.v | IN($w[])))]
-  | group_by(.id) | .[] | select(length == 1) | .[0] | . as {id: $id, v: $v}
-  | .rest | capture("^[*_`]*:[[:space:]]*(?![^[:alnum:]]*[?:])(?<why>[^[:space:]].*)$")
-  | {id: $id, v: $v, why: (.why | sub("[[:space:]]+$"; ""))} | select(.why | test("[[:alpha:]]"))'
+    | .v |= ascii_upcase | select((.id | IN($ids[])) and (.v | IN($w[]))) | .line = $l]
+  | healsverdicts("^[*_`]*:[[:space:]]*(?![^[:alnum:]]*[?:])(?<why>[^[:space:]].*)$"; true)'
 
 healsfix() { # [stop [<run id>]]
   case ${1:-}:$# in
@@ -420,7 +420,7 @@ healsfixresult() {
        elif $st != null then {result: "open", why: "the landing failed: \($l.reason // "it did not run")"}
        elif $b.v == "STALE" then {result: "stale", why: $b.why} elif $b.v == "NOTCOMMENT" then {result: "open", why: $b.why}
        elif $b.v == "FIXED" then {result: "open", why: ($r.why // "its change failed the checks")}
-       elif $r != null then {result: "open", why: "the second model gave no verdict"}
+       elif $r != null then {result: "open", why: ("the second model gave no verdict" + (if $b != null and $b.v == null then ": \($b.why)" else "" end))}
        else {result: "open", why: "the run was stopped before the second model took it"} end) as $r0
     | (first($x.landing[] | select(.landed != true)) // null) as $F
     | (if $F != null and ($r0.result | IN("fixed", "stale"))

@@ -33,7 +33,7 @@ function board(d, order) {
       on.sent.push([what, ids, repo]);
       if (on.switchTo) S.d = on.switchTo;
       const ok = !on.refuse.includes(ids[0]);
-      if (!ok) S.said = { text: 'Not done: refused' };
+      if (!ok) S.said = on.kept || { text: 'Not done: refused', repo };  // on.kept: the line say() kept over the refusal
       return Promise.resolve(ok);
     },
   };
@@ -83,4 +83,16 @@ test('run: a batch that ends on another project names the project it went to, an
   const line = t.on.said.at(-1);
   assert.match(textOf(line), /^sample✓ Held 2 issues: #20, #21\. Not done for #22: refused$/);
   assert.equal(line.kids.find((k) => k.className === 'board-selwhy').dataset.url, sample.repoUrl, 'the reason linked to the project on screen');
+});
+
+// Bug it catches: a refusal for sample that say() did not show, as widgetshop's line with its Undo stayed on screen,
+// took widgetshop's line ("Done. ...") as the reason sample's issue was not done.
+test('run: a refusal whose line another project kept is not given that line as its reason', async () => {
+  const sample = { repo: 'sample', repoUrl: 'https://github.com/example/sample', queue: [{ issue: 20 }] };
+  const t = board(sample, []);
+  t.press('sample:20');
+  t.on.refuse = ['20'];
+  t.on.kept = { text: 'Done. The Board shows it in about a minute.', repo: 'widgetshop' };
+  await t.act('sel-hold')();
+  assert.match(textOf(t.on.said.at(-1)), /Not done for #20: not done$/);
 });

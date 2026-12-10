@@ -268,7 +268,8 @@ t_pickplanday() {
 }
 
 # Bug it catches: the commit took an issue the owner held between the plan and the commit. Here `control hold 7` runs
-# during the plan's GitHub read: #7 is not picked, and #8 is.
+# during the plan's GitHub read: #7 is not picked, and #8 is. It also catches the same-file check, which made no call
+# (the belt empty, one free slot), naming #7 judged: the pick then refused #8 as unjudged and started nothing.
 t_pickplanheld() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
   printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards
@@ -344,10 +345,8 @@ t_pickplanback() {
 t_pickplanending() {
   setup '[]'
   printf '%s\n' 'cA 2026-11-01T00:00:01Z' 'cB 2026-11-01T00:00:02Z' | ppcards
-  jq -c '.cards[0].card = "cA" | .cards[1].card = "cB"' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "cA's and cB's cards were not set"
   fx_in 'mkfifo "$STUB/hold"; { read -r _ < "$STUB/hold"; } & p=$!; s=$(p_started "$p") || exit 4
-    for c in cA cB; do [ "$c" = cA ] || s="Mon Jan  1 00:00:00 2001"; locked append "$(line "$c" 0 picked ok "{\"title\":\"card $c\",\"noIssue\":\"Card\",\"entry\":\"$c\"}")" \
-      && locked append "$(line "$c" 0 worktree ok "{\"pid\":$p,\"started\":\"$s\"}")" && locked append "$(line "$c" 0 blocked ok "{\"reason\":\"the build failed\"}")" || exit 4; done
+    ppback cA "{\"pid\":$p,\"started\":\"$s\"}" cB "{\"pid\":$p,\"started\":\"Mon Jan  1 00:00:00 2001\"}"
     cardrun() { echo "$2" >> "$T/$CASE/started"; }
     asking=1 urgent="" red="" building=0 cap=1 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=()
@@ -358,13 +357,17 @@ t_pickplanending() {
   grep -q '^cA lines left: 3$' <<<"$out" && grep -q '^cB lines left: 0$' <<<"$out" || fail "with cA's process still ending, cA's lines did not stay in the card records, or cB's were not given back: $out"
 }
 
-# <id>...: each entry's card set to its id, with its picked line and a blocked one: a card blocked on its first build,
-# due to be given back (tcfirst(), lib/partwait.sh).
+# <id> [<worktree fields>]...: each entry's card set to its id, with its picked line and a blocked one: a card blocked
+# on its first build, due to be given back (tcfirst(), lib/partwait.sh). An id's worktree fields (a JSON object, its
+# process: {"pid": ..., "started": ...}), when given, add its worktree line between the two.
 ppback() {
-  local c
-  for c in "$@"; do
+  local c w
+  while [ $# -gt 0 ]; do
+    c=$1 w=null; shift; [[ ${1:-} != '{'* ]] || { w=$1; shift; }
     jq -c --arg c "$c" '.cards |= map(if .id == $c then .card = $c else . end)' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" \
-      && jq -cn --arg c "$c" '{card: $c, issue: 0, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: ""} | (. + {step: "picked", reason: "", title: "card \($c)", noIssue: "Card", entry: $c}), (. + {step: "blocked", reason: "the build failed"})' >> "$ST/cards.jsonl" \
+      && jq -cn --arg c "$c" --argjson w "$w" '{card: $c, issue: 0, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: ""}
+        | (. + {step: "picked", reason: "", title: "card \($c)", noIssue: "Card", entry: $c}), (if $w then . + {step: "worktree", reason: ""} + $w else empty end),
+          (. + {step: "blocked", reason: "the build failed"})' >> "$ST/cards.jsonl" \
       || fail "card $c was not blocked"
   done
 }
@@ -439,11 +442,12 @@ t_pickplanshutback() {
 # Bugs it catches: the pick for the slot beyond the cap (BEYOND: a Tests page card of a red file) ran whole under the
 # records' lock, its GitHub reads (farstates()) too, and gave a card blocked the first time back (retry()) before its
 # own picked line, under that lock. Here cF's read of other/repo#5 waits: the lock must be free meanwhile; then cA,
-# blocked once, is picked again under a new card, and its lines move out after that picked line.
+# blocked once, is picked again under a new card, and its lines move out after that picked line. Both cards are a
+# Foreman session's (foreman), as the slot beyond the cap takes no other (testpick(), lib/testaction.sh).
 t_pickplanred() {
   setup '[]'
   printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' 'cA 2026-11-01T00:00:01Z' | ppcards
-  jq -c '.cards |= map(.file = "a.test.sh")' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "the cards' file was not set"
+  jq -c '.cards |= map(.file = "a.test.sh" | .foreman = true)' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "the cards' file and Foreman mark were not set"
   ppback cA
   ppgh 'read -r -t '"$(loadlimit 20)"' -u 3 _'
   ppturn "$(ppfree)" 'building=1 redtc="[\"a.test.sh\"]"; '"$PPSPY"
@@ -472,6 +476,25 @@ t_pickplannow() {
     || fail "the now pick of #7 alone gave back cA, blocked once, which it never asked for: $out"
 }
 
+# Bug it catches: `control pause` waited for the card records' lock, which a turn's pick holds while it commits (up to
+# LOCKLIMIT s), so a pause given in a turn's pick part was saved only after it, or never. Here the turn's now pick of
+# #7 holds that lock, its control record read and its write of the record (pickedput()'s now list) not yet made: the
+# pause must be saved in under 5 s (scaled with the load) while the pick holds the lock, and the pick's write after it
+# must keep the pause (a write on the record it read before the pause would undo it).
+t_pickplanpausesaved() {
+  setup "[$(issue 7 2026-01-01)]"
+  loop control now 7 > /dev/null || fail "control now 7 was refused"
+  local five; five=$(loadlimit 5)
+  ppturn 's=${EPOCHREALTIME/./}; loop control pause > /dev/null; echo "pause: $? $(( (${EPOCHREALTIME/./} - s) / 1000 )) ms $(jq -r .mode "$CONTROL")"' \
+    'eval "$(declare -f ctlput | sed "1s/^ctlput/ppctlput/")"
+    ctlput() { [ "${PICKPASS:-}:${LOCKHELD:-}" != commit:1 ] || [ -e "$STUB/held" ] || { : > "$STUB/held"; exec {g}<> "$STUB/go"; printf "in\n" 1<> "$STUB/ingh"; read -r -t '"$(loadlimit 20)"' -u "$g" _; }; ppctlput "$@"; }'
+  local out ms; out=$(cat "$T/$CASE/run.out" "$T/$CASE/turn.out" 2>&1)
+  [ "$(cat "$T/$CASE/started" 2>&1)" = 7 ] && [ -e "$STUB/held" ] || fail "the turn's now pick did not start #7 with the records' lock held at its control record write: $out"
+  ms=$(sed -n 's/^pause: 0 \([0-9]*\) ms pause$/\1/p' <<<"$out")
+  [ -n "$ms" ] && [ "$ms" -lt "$((five * 1000))" ] || fail "control pause was not saved in under $five s while the turn's pick held the records' lock: $out"
+  [ "$(jq -c '[.mode, .now]' "$ST/control.json")" = '["pause",[]]' ] || fail "the pick's write of the control record undid the pause saved after its read, or kept #7 in now: $(jq -c '[.mode, .now]' "$ST/control.json"): $out"
+}
+
 # Bug it catches: the turn's pick for a card with no GitHub issue (NOISSUE, turnpick(), lib/run.sh) said `issue` for
 # an issue whose body changed since the turn's plan (the same-file check's `Depends on` line), which the commit passes
 # over, so the turn ran the same-file check again for it. Here the second pick commits on the turn's kept plan with
@@ -489,17 +512,19 @@ t_pickplannoissue() {
 
 # Bug it catches: the paused pick (pausepick(), lib/relfix.sh) ran whole under the records' lock and gave the notes
 # card, blocked on its first build, back (retry()) before its new picked line. Here the release waits on notes card cN,
-# blocked once: the split pick takes cN's entry again, and cN's lines move out after the new picked line.
+# blocked once: the split pick takes cN's entry again, and cN's lines move out after the new picked line. cN is an id
+# of a card's shape (CARDIDRE, lib/control.sh), as pausenotes() reads only such an id.
 t_pickplanpause() {
+  local cN=c20261130T035131-r-0
   setup '[]'
-  printf '%s\n' 'cN 2026-11-30T03:51:31Z' | ppcards; ppback cN
-  mkdir -p "$T/$CASE/cards/release" && jq -cn '{kind: "release", step: "release-prep", version: "1.1.0", ended: "2026-11-30T03:51:31Z", state: "waiting", restarted: null, notes: {card: "cN", then: "prep", mode: null, machine: null}}' > "$T/$CASE/cards/release/run.json" \
+  printf '%s\n' "$cN 2026-11-30T03:51:31Z" | ppcards; ppback "$cN"
+  mkdir -p "$T/$CASE/cards/release" && jq -cn --arg n "$cN" '{kind: "release", step: "release-prep", version: "1.1.0", ended: "2026-11-30T03:51:31Z", state: "waiting", restarted: null, notes: {card: $n, then: "prep", mode: null, machine: null}}' > "$T/$CASE/cards/release/run.json" \
     && loop control pause > /dev/null || fail "the release record or control pause was refused"
   fx_in "$PPSPY"'; pick "" "" ""'
   local out; out=$(cat "$T/$CASE/run.out")
-  [ "$(jq -c '.cards[] | [(.card != "cN"), .was]' "$ST/testactions/cards.json")" = '[true,["cN"]]' ] \
+  [ "$(jq -c --arg n "$cN" '.cards[] | [(.card != $n), .was == [$n]]' "$ST/testactions/cards.json")" = '[true,true]' ] \
     || fail "paused, the notes card cN, blocked once, was not picked again under a new card: $(jq -c . "$ST/testactions/cards.json"): $out"
-  [ "$(cat "$T/$CASE/atretry" 2>&1)" = 2 ] && [ "$(jq -s '[.[] | select(.card == "cN")] | length' "$ST/cards.jsonl")" = 0 ] \
+  [ "$(cat "$T/$CASE/atretry" 2>&1)" = 2 ] && [ "$(jq -s --arg n "$cN" '[.[] | select(.card == $n)] | length' "$ST/cards.jsonl")" = 0 ] \
     || fail "cN's lines did not move out after the new card's picked line (picked lines at its retry: $(cat "$T/$CASE/atretry" 2>&1)): $out"
 }
 
@@ -528,7 +553,11 @@ ppfixes() { # the fixture above: release 1.1.0 failed, the belt paused
 }
 t_pickplanpausefix() {
   ppfixes
-  local dry; dry=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1) && [ "$dry" = 21 ] || fail "paused, with release 1.1.0 failed, the dry pick printed '$dry', not 21"
+  # Bug caught: the dry pick named #21 while the rule blockrun held every pick (blocknow()), as pickrun() does not.
+  local dry; loop control rules blockrun=1 > /dev/null && jq -cn '[{card: "cB", show: 9}]' > "$ST/blockrun.json" || fail "rules blockrun=1 or the count was refused"
+  dry=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1) && [ -z "$dry" ] || fail "paused, a card blocked at the rule blockrun 1, the dry pick printed '$dry', not nothing"
+  loop control rules blockrun=0 > /dev/null || fail "rules blockrun=0 was refused"
+  dry=$(loop pick --dry --issues "$STUB/issues.json" --state "$ST" 2>&1) && [ "$dry" = 21 ] || fail "paused, with release 1.1.0 failed, the dry pick printed '$dry', not 21"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "x.test.sh: t_x", file: "x.test.sh"}]}]}' > "$ST/mainred.json"
   loop control cap 2 > /dev/null && loop control lanes '[["red"],["red"]]' > /dev/null && loop control lanes lend on > /dev/null || fail "cap 2, two lanes of main-red fixes or lend on was refused"
   heldline cB 9 1

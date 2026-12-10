@@ -11,9 +11,10 @@
 # its output in the file, then this.
 [ $# = 2 ] && [ -f "$1" ] && [[ $2 =~ ^[0-9]+$ ]] || { echo "usage: outbrief.sh <output file> <exit code>" >&2; exit 2; }
 out=$1 rc=$2
-# The limits, in characters (issue #1899). A line's newline counts in the head and tail budgets.
+# The limits, in characters (issue #1899). A line's newline counts in the head and tail budgets. A character is a byte
+# that is not a UTF-8 continuation byte (\200-\277): wc -m reads the locale, which may count bytes.
 OB_WHOLE=3500 OB_HEAD=2000 OB_TAIL=1200 OB_LINE=300
-chars=$(wc -c < "$out" | tr -d ' ')
+chars=$(LC_ALL=C tr -d '\200-\277' < "$out" | wc -c | tr -d ' ')
 if [ "$chars" -le "$OB_WHOLE" ]; then
   cat "$out"; rm -f "$out"; exit "$rc"
 fi
@@ -25,7 +26,7 @@ lines=$(awk 'END { print NR }' "$out")
 # Lines 1 to h whole while they fit OB_HEAD (at least line 1), lines b to the end while they fit OB_TAIL; each line
 # needs at least one character, so the last OB_TAIL lines held in the ring are enough for the tail.
 LC_ALL=C awk -v W="$OB_LINE" -v HB="$OB_HEAD" -v TB="$OB_TAIL" '
-  { s = substr($0, 1, W); len[NR] = length(s) + 1; if (NR <= HB) head[NR] = s; ring[NR % TB] = s }
+  { s = substr($0, 1, W); c = s; gsub(/[\200-\277]/, "", c); len[NR] = length(c) + 1; if (NR <= HB) head[NR] = s; ring[NR % TB] = s }
   END {
     h = 0; used = 0
     while (h < NR && (h == 0 || used + len[h + 1] <= HB)) { h++; used += len[h] }

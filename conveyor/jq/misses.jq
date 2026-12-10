@@ -9,7 +9,9 @@
 # background run). Only the requests whose id $ids names (the step's own output) are counted; one before them, of an
 # earlier step of the same session, is the request before the first of them. A request with no readable time is no
 # gap. Prints nothing when no request of $ids is in the transcript.
-def secs: try (sub("\\.[0-9]+Z$"; "Z") | fromdate) catch null;
+# secs: the whole seconds of a request's time, through ts (ISOTS, lib/claudelast.sh, which cachemisses() puts before
+# this program); null when it does not read.
+def secs: first(ts | floor) // null;
 def num: if type == "number" then . else 0 end;
 [inputs | fromjson? | objects | select(.isSidechain != true)]
 | reduce .[] as $x ({reqs: [], tool: false};

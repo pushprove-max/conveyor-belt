@@ -27,9 +27,15 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/tests-mutation.js
 const textOf = (parts) => parts.map((p) => p.text).join(' ');
 
 // Bug it catches: a check asked here that resumed a stopped one (its at older than the ask) stayed Queued after it
-// ended done, as the ask was cleared only by the record's at.
-test('mutState: a resumed check that ended after the ask is Done, not Queued', () => {
-  S.mutAsked.set('a.test.sh', Date.parse('2026-01-01T00:00:05Z'));
+// ended done: the ask, timed by the browser's clock (00:00:10 here), was cleared only by an at or end of the build
+// machine's clock after it, so a browser clock ahead of the build machine's (end 00:00:08) kept it Queued for good.
+test('mutState: a resumed check that ended after the ask is Done, not Queued, whatever the two clocks say', async () => {
+  S.ctx.post = () => Promise.resolve({ ok: true, status: 200, headers: null, text: () => Promise.resolve('queued') });
+  const stopped = { state: 'stopped', at: '2026-01-01T00:00:01Z', tried: 1, of: 3, reason: 'a card needs a test slot' };
+  const out = said();
+  api.mutAsk([{ file: 'a.test.sh', mutation: stopped }], true);
+  await out;
+  assert.match(api.mutState({ file: 'a.test.sh', mutation: stopped }), /^Queued/, 'the snapshot from before the check went on');
   const f = { file: 'a.test.sh', mutation: { state: 'done', at: '2026-01-01T00:00:01Z', end: '2026-01-01T00:00:08Z', killed: 2, of: 3 } };
   assert.match(api.mutState(f), /^Done /);
   assert.equal(S.mutAsked.has('a.test.sh'), false);

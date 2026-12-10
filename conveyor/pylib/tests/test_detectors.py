@@ -143,6 +143,22 @@ class Detectors(unittest.TestCase):
         self.assertEqual([(x['id'], x['before'], x['after']) for x in got],
                          [('p1', one, one), ('p2', one, one), ('p3', one, one), ('p4', one, one), ('p5', one, one)])
 
+    def test_a_scan_of_the_self_heals_alone_keeps_the_landed_measurements(self):
+        # Bug caught: --source selfheals kept only its own keys and dropped landed, so psstore() (lib/patternscan.sh)
+        # read no measurement and kept a landed pattern's old counts. p5 is measured as in the case above.
+        with tempfile.TemporaryDirectory(dir=self.tmp.name) as d:
+            out, lf = os.path.join(d, 'out.json'), os.path.join(d, 'landed.json')
+            with open(lf, 'w', encoding='utf-8') as fh:
+                json.dump([{'id': 'p5', 'landedSha': self.sha['L'], 'signature': 'gnu-only-call', 'area': None}], fh)
+            rc = ca.main(['--repo', self.repo, '--head', self.head, '--diffs', 'none', '--source', 'selfheals',
+                          '--state', d, '--landed', lf, '--tests', TESTRX, '--out', out])
+            with open(out, encoding='utf-8') as fh:
+                got = json.load(fh)
+        self.assertEqual(rc, 0)
+        self.assertNotIn('bugCommits', got)
+        one = {'hits': 1, 'exposed': 1}
+        self.assertEqual([(x['id'], x['before'], x['after']) for x in got.get('landed', [])], [('p5', one, one)])
+
     def test_a_glob_with_a_set_of_characters_is_tested(self):
         # Bug caught: the glob check refused a file glob with a [...] set, which fnmatch reads, so the match of
         # src/[ab].sh (2 `date -d` lines of the 105 of a.sh and b.sh) was never tested on its proof commits.

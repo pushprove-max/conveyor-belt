@@ -89,17 +89,36 @@ esac
 # The file runs with its share of the temp space and a TMPDIR of its own, removed when it ends, as the full suite runs
 # each file (share_run, .conveyor/test-share.sh): it waits for room for its share, or does not start, with the reason;
 # one that writes past its share fails alone.
-# nostart <why>: the file is not started for a problem of the host (no temp folder, or host file settings the share
-# refuses): it is logged `TESTRUN host<TAB><file><TAB><why>` in the run's log folder (CONVEYOR_TEST_LOG), which the
-# engine's voidrun() (hostonly(), lib/testlist.sh) reads as no result, and the runner exits 2. Bug: with no such line
-# the run's `-- FAIL` line was taken for a failed test, and `tests run` recorded the file as failed.
-nostart() {
-  [ ! -d "${CONVEYOR_TEST_LOG:-}" ] || printf 'TESTRUN host\t%s\t%s\n' "$f" "$1" >> "$CONVEYOR_TEST_LOG/test-file.log"
-  echo "test-file: $1; $f not run" >&2; exit 2
+# nostart <why>: the file is not started for a problem of the host (no temp folder, host file settings the share
+# refuses, or no room for its share: atexit): it is logged `TESTRUN host<TAB><file><TAB><why>` in the run's log folder
+# (CONVEYOR_TEST_LOG), which the engine's voidrun() (hostonly(), lib/testlist.sh) reads as no result, and the runner
+# exits 2. Bug: with no such line the run's `-- FAIL` line was taken for a failed test, and `tests run` recorded the
+# file as failed.
+# hostline <why>: that host line alone, for a reason share_run has printed already.
+hostline() { [ ! -d "${CONVEYOR_TEST_LOG:-}" ] || printf 'TESTRUN host\t%s\t%s\n' "$f" "$1" >> "$CONVEYOR_TEST_LOG/test-file.log"; }
+nostart() { hostline "$1"; echo "test-file: $1; $f not run" >&2; exit 2; }
+# atexit, the runner's EXIT trap: removes its temp folder; and when share_run did not start the file (st, its exit,
+# is SHARE_NOSTART: its folder, or the note below, could not be made, a space out of room or inodes; or its
+# <folder>.noroom note, the `<label> did not start: <why>` line, is there: no room for the share), logs the host line
+# and exits 2 as nostart does, with no second print of the reason share_run printed. It is the one place each way of running the file ends, so no way of them can leave the host line out.
+# Bug #3187: share_run returned 1 with no host line, so a card's test step took the file for a failed test and, as it
+# passed when run again, recorded it as flaky.
+atexit() {
+  local w=''
+  if [ "${st:-}" = "$SHARE_NOSTART" ]; then w="its temp folder $tmp/f, or the note beside it that it had no room, could not be made"
+  elif [ -s "$tmp/f.noroom" ]; then read -r w < "$tmp/f.noroom"; w=${w#"test-file: $f did not start: "}; fi
+  chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"
+  [ -z "$w" ] || { hostline "$w"; exit 2; }
 }
 tmp=$(mktemp -d "$(share_tmpbase)/test-file.XXXXXXXXXX") || nostart "its temp folder could not be made"
-trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+trap atexit EXIT
 share_init "$tmp" > "$tmp/why" || nostart "$(cat "$tmp/why")"
+# In a run of the engine's Test step, share_run logs the file's wait for room (`TESTRUN wait<TAB><file>`) and its start
+# to the log of its host line: the engine's hostwaited() (lib/testlist.sh) reads that wait line, so a run whose file
+# waited for room and did not start is not counted toward the card's block. Bug: with no such line, it was counted.
+# Not exported: a test the file starts is no run of this log.
+# shellcheck disable=SC2034 # read by share_run (.conveyor/test-share.sh)
+if [ -d "${CONVEYOR_TEST_LOG:-}" ]; then SHARE_LOG=$CONVEYOR_TEST_LOG/test-file.log SHARE_FILE=$f; fi
 # In a run of the engine's Test step (CONVEYOR_TEST_LOG, a folder), the file's time goes to the run's log as
 # `TESTRUN sec<TAB><file><TAB><seconds><TAB><CPU seconds>`, for the times its test line records (conveyor/README.md,
 # Test file times). An engine case file's is its runner's (CONVEYOR_TEST_TIMES, case_times() of conveyor/tests/lib.sh),
@@ -108,7 +127,7 @@ share_init "$tmp" > "$tmp/why" || nostart "$(cat "$tmp/why")"
 # the output; with no such file (a checkout that has this runner alone), it is not timed. Bug: with no such line, no
 # card test line had times, and Health warned that the test command prints none.
 [ -d "${CONVEYOR_TEST_LOG:-}" ] && { share_casefile "$f" || [ -f conveyor/tools/testtime.sh ]; } \
-  || { share_run "test-file: $f" "$tmp/f" "${cmd[@]}"; exit; }
+  || { share_run "test-file: $f" "$tmp/f" "${cmd[@]}"; st=$?; exit "$st"; }
 if share_casefile "$f"; then
   export CONVEYOR_TEST_TIMES=$tmp/ctimes
   share_run "test-file: $f" "$tmp/f" "${cmd[@]}"; st=$?
@@ -122,4 +141,5 @@ share_run "test-file: $f" "$tmp/f" bash conveyor/tools/testtime.sh "$f" -- "${cm
   | awk -v k="TESTRUN sec\t$f\t" -v l="$CONVEYOR_TEST_LOG/test-file.log" 'NR > 1 { print p; fflush() } { p = $0 }
     END { if (NR == 0) exit; i = index(p, k)
       if (i && substr(p, i + length(k)) ~ /^[0-9]+\.[0-9]\t[0-9]+\.[0-9]$/) { if (i > 1) print substr(p, 1, i - 1); print substr(p, i) >> l } else print p }'
-exit "${PIPESTATUS[0]}"
+st=${PIPESTATUS[0]}
+exit "$st"

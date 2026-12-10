@@ -309,15 +309,16 @@ replyout() { # <worktree>
 # The check of the last session's reply (its stream in <worktree>.out) against the staged change: prints
 # {items, met, failed} (and notes, the files named that are not there, when there is one), and detail (DONEWHEN's),
 # nothing when it is skipped
-# (no Done-when item in either form, or no change: an ALREADY-DONE goes its own way), and keeps the reply's D<n> lines and those notes
+# (no Done-when item in either form, or no change: an ALREADY-DONE goes its own way; with any, a tree with no change is
+# checked too: followups.sh mainholds()), and keeps the reply's D<n> lines and those notes
 # in <worktree>.donewhen for the review, with a note for each met item that cites no test file (below). On a failure its
 # last line on stderr is `<step>: exit <code>`, after what that step printed, which dwwhy() (lib/dwwhy.sh) reads.
-donewhen() { # <worktree> <issue json> [<the reply, in place of the last session's: dwagain(), lib/dwwhy.sh>]
+donewhen() { # <worktree> <issue json> [<the reply, in place of the last session's: dwagain(), lib/dwwhy.sh> [any]]
   local m k n p miss='[]' cf=() tl=() hl=() tc=() code='' tp untested='[]'
   local -A tt=() rn=()
   local -a DWGONE
   rm -f "$1.donewhen"
-  git -C "$1" add -A 2>/dev/null && ! git -C "$1" diff --cached --quiet 2>/dev/null || return 0
+  git -C "$1" add -A 2>/dev/null && { [ "${4:-}" = any ] || ! git -C "$1" diff --cached --quiet 2>/dev/null; } || return 0
   m=$(addedmarks "$1") || { echo "addedmarks: exit $?" >&2; return 1; }
   dwgoneargs
   # The issue and the reply come on stdin and in a file: either can be more than one argument can hold.

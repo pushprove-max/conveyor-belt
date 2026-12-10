@@ -5,7 +5,7 @@ follows each outcome): the move of the staged change onto main, the check that a
 process, and the give-way of a card a session fits onto main. Each merge reads the merge drivers of the repository's
 own .gitattributes alone: no file, a test file either, is given a merge driver of the engine's (a union merge of two
 cases added at one place left a test file with both, which git calls clean: issue 2994).
-Programs of their own: git, and bash for a change's id (cardpatch() of lib/claim.sh, its one source);
+Programs of their own: git alone (a change's id is made as cardpatch() of lib/claim.sh makes it, with git);
 the judge call stays in claim.sh, between fastprep and fastapply. A merge that leaves a change whose tests did not
 pass takes its test pass off <worktree>.ready under <worktree>.ready.lock (pylib/locks.py), as tested() writes it;
 giveway takes the lock on the card records file it is given, as claim() writes each claim under it. settle() runs
@@ -40,7 +40,6 @@ from .. import fastfit, locks
 from . import state as cs
 from .args import DIGITS, Refused, word
 
-ENGINE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # conveyor/: pylib's parent
 MOVED, MERGED, CONFLICTS, NOMOVE, NOCLEAR = 0, 3, 5, 6, 7
 DIFF3 = ("merge.conflictStyle=diff3",)
 # A conflict marker that a merge left on an added line.
@@ -71,17 +70,21 @@ def gone(path):
         os.remove(path)
 
 
-def engine(fn, *args):
-    """What lib/claim.sh's fn (cardpatch()) prints for args, run there: a change's id has that one source
-    (diffid(), lib/portable.sh), as the ids the engine keeps (testedhere()) are its. "" when it fails."""
-    r = subprocess.run(["bash", "-c", '. "$0/lib/portable.sh" && . "$0/lib/claim.sh" && "$@"', ENGINE, fn, *args],
-                       stdin=subprocess.DEVNULL, capture_output=True, check=False)
-    return r.stdout.decode().strip() if r.returncode == 0 else ""
-
-
 def cardpatch(wt):
-    """cardpatch() (lib/claim.sh): the id of the change staged at wt."""
-    return engine("cardpatch", wt)
+    """cardpatch() of lib/claim.sh, with git alone: the id of the change staged at wt, as diffid() (lib/portable.sh)
+    makes it of its `git diff -U0`: the hash of its lines but the @@ and index ones, so the ids the engine keeps
+    (testedhere()) are the same. "" when git fails or the change is empty."""
+    d = git(wt, "diff", "--cached", "--binary", "--no-renames", "-U0", "HEAD")
+    if d.returncode:
+        return ""
+    ls = d.stdout.split(b"\n")
+    if ls[-1] == b"":
+        ls.pop()
+    kept = b"".join(x + b"\n" for x in ls if not x.startswith((b"@@", b"index ")))
+    if not kept:
+        return ""
+    r = subprocess.run(["git", "-C", wt, "hash-object", "--stdin"], input=kept, capture_output=True, check=False)
+    return r.stdout.decode().strip() if r.returncode == 0 else ""
 
 
 def untested(wt):

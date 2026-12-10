@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The belt and the queue as the snapshot's last jq gives them (lib/snapshot.sh snapshot(), the comments there; unserved,
+"""The belt and the queue as the snapshot gives them (the comments in lib/snapshot.sh; unserved,
 LANEUNSERVED in lib/cardlanes.sh)."""
 from . import cards
 from .jqv import (
@@ -83,11 +83,19 @@ def liveof(c, w):
     return None
 
 
-def begun(c, la):
-    """The step the card's last line began (a start line's of), which Stop now lets it finish (halt(), lib/run.sh,
-    which the Board's and /units's stays read through done.step); None when that line opens a wait halt() ends the card
-    in (waitFor release, turn or cap) or the card waits for its seat's CLI (its live record names one): halt() stops
-    such a card and puts its issue back in the queue."""
+def begun(c, ls):
+    """The step the card's last line of ls (its lines, oldest first) began (a start line's of), which Stop now lets it
+    finish (halt(), lib/run.sh, which the Board's and /units's stays read through done.step); None when that line opens
+    a wait halt() ends the card in (waitFor release, turn or cap) or the card waits for its seat's CLI (its live record
+    names one): halt() stops such a card and puts its issue back in the queue. "file" whatever its last line once a
+    split or grown line of the card filed its slices (filed or cards not empty), which halt() keeps running too. Bug: a
+    split card between that line and its closing line counted as put back. A row's log (rowsview.logline()) keeps no
+    split line's split, so the row's own x.split (its last split line's filed and cards) counts as one. Bug: a fresh
+    build gave such a card no done.step."""
+    if any(isinstance(o, dict) and any(isinstance(o.get(n), list) and o.get(n) for n in ("filed", "cards"))
+           for o in [g(c, "x", "split")] + [o for x in ls if isinstance(x, dict) for o in (x.get("split"), x.get("grown"))]):
+        return "file"
+    la = ls[-1] if ls else None
     if g(la, "step") != "start" or g(la, "waitFor") in ("release", "turn", "cap") or isinstance(g(c, "live", "cli"), str):
         return None
     return g(la, "of")
@@ -110,7 +118,7 @@ def beltrow(s, c):
     log = each(x.get("log"), True)
     tl = [y for y in log if y.get("step") == "test"]
     gp = gap(c)
-    la = log[-1] if log else None
+    rv = reviews(c)
     return {"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "step": st, "waitsOn": None if w is None else waitson(s, w),
             "gaveWay": None if ld else c.get("gaveWay"), "gaveWayFixing": truth(c.get("gaveWayFixing")) and not ld,
             "review": alt(x.get("review"), jadd(c.get("reviews"), 1)) if st == "review" else None, "of": i["max"],
@@ -120,8 +128,8 @@ def beltrow(s, c):
             "effort": alt(g(c, "live", "effort"), None) if truth(lm) else None, "tokens": sf["tokens"], "usd": sf["usd"], "usdKnown": sf["usdKnown"],
             "notPriced": sf["notPriced"], "estimate": sf["estimate"], "reading": sf["reading"], "atEnd": sf["atEnd"], "live": liveof(c, w),
             "done": {"tokens": x.get("tokens"), "usd": c.get("usd"), **gp, "reading": any(y.get("step") != "test" for y in each(c.get("steps"))),
-                     "step": begun(c, la)},
-            "parent": s.parent(c), "reviews": reviews(c), "track": s.track(c, s.perr), "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),
+                     "step": begun(c, log)},
+            "parent": s.parent(c), "reviews": rv, "track": s.track(c, s.perr, rv), "metrics": c.get("metrics"), "doneWhen": x.get("doneWhen"),
             "split": x.get("split"), "seats": seatsof(c), "stalls": jadd(x.get("stalls"), 1 if truth(g(c, "live", "stalled")) else 0),
             "beyond": None if ld else x.get("beyond"), "lane": None if ld else x.get("lane"), "cardKind": x.get("cardKind"), "followup": followup(s, c),
             "testSkipped": bool(tl) and tl[-1].get("result") == "skipped",
@@ -191,11 +199,11 @@ def queue(s):
     the kinds whose lanes are all busy, and the release limit ({issues, cards, version} while it is on, as the pick
     reads it, not held by the pause; null while it is off), which idle.pausewaits() (foreman) reads."""
     i = s.i
-    q = alt(cards.waitson(i["q"], s.c, i["ua"], s.ctl, i["iss"], i["builtl"], i["shuts"], i["yes"], i["lintyes"]), {})
+    q = alt(cards.waitson(i["q"], s.c, i["ua"], s.ctl, i["iss"], i["builtl"], i["shuts"], i["yes"], i["lintyes"], i["fn"]), {})
     nx, ordr = i["next"], q.get("order")
     rules = alt(g(s.ctl, "rules"), {})
     cs = cards.queuecards(cards.tcqueue(i["tt"]["queued"], s.c, i["iss"], i["cf"], i["cp"], i["shuts"], i["fu"], rules, i["prio"], i["fn"],
-                                        alt(i.get("soff"), [])), i["rw"],
+                                        alt(i.get("soff"), []), alt(i.get("rp"), []), alt(i.get("unrec"), ())), i["rw"],
                           s.places, alt(i.get("fuch"), {}))
     hd, sk, wt = alt(q.get("holding"), None), alt(q.get("skipped"), None), alt(q.get("waiting"), None)
     out = {"next": None if nx is None else [{**e, "parent": s.parent(e), **s.umbrella(e), **s.byof(e), **room(s, e)} for e in nx],

@@ -17,7 +17,7 @@
 # answers "plan from <name>" (the text of $STUB/pl-answer when there) in its CLI's output form, with $STUB/pl-tokens
 # input tokens (100 when not there). With $STUB/pl-cxlive Codex first opens its thread, adds a running total of
 # $STUB/pl-tokens input tokens to its session file and prints an item, as its turn goes on, before any hold. agy
-# lists one model, gemini-4-neon at the effort high alone. The host file has one Claude account, plan-acct, which no
+# lists one model, gemini-4-neon at the effort high alone (with $STUB/pl-nolist its list fails). The host file has one Claude account, plan-acct, which no
 # card uses, as a Claude plan runs on no account whose usage limit holds the cards back.
 pl_setup() {
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg a "$T/$CASE/plan-acct" '{accounts: [{name: "plan-acct", configDir: $a}]}' \
@@ -32,7 +32,7 @@ case "$c:$*" in
   'codex:exec --help' | 'codex:features list' | 'codex:debug models') exit 0 ;;
   opencode:--version) echo 'opencode v2.4.4'; exit 0 ;;
   opencode:models) echo 'prov/mod-1'; exit 0 ;;
-  agy:models) echo 'gemini-4-neon-high  Gemini 4 Neon (high)'; exit 0 ;;
+  agy:models) [ ! -f "$STUB/pl-nolist" ] || exit 1; echo 'gemini-4-neon-high  Gemini 4 Neon (high)'; exit 0 ;;
   'opencode:run --help') printf '%s\n' '  --standalone  run without the shared service' '  --archived  archive the session when it ends'; exit 0 ;;
 esac
 printf '%s %s\n' "$c" "$*" >> "$STUB/pl-args"; echo "$PWD" >> "$STUB/pl-dirs"; cat > "$STUB/pl-prompt"
@@ -105,10 +105,13 @@ t_planfresh() {
   [ ! -e "$ST/plans" ] || fail "plan list made the plans folder"
 }
 # Bug it catches: a Claude plan ran on a belt seat or with tools that write, or with no streamed text; or it ran on
-# the default login, whose usage limit the cards' guard reads, when the host has an account no card uses.
+# the default login, whose usage limit the cards' guard reads, when the host has an account no card uses; or its
+# start event said it shares the cards' account (issue 3194), so the Plan page warned of a spend it does not make.
 t_planclaude() {
   pl_launch claude claude-sonnet-5-5 high '--model claude-sonnet-5-5 --effort high --permission-mode default --tools Read,Grep,Glob'
   [ "$(cat "$STUB/pl-env")" = "$T/$CASE/plan-acct" ] || fail "the Claude plan did not run on the account no card uses: $(cat "$STUB/pl-env")"
+  jq -se 'map(select(.kind == "start")) | length == 1 and all(has("sharedAccount") | not)' "$ST"/plans/*/events.jsonl > /dev/null \
+    || fail "the start event of a plan on an account no card uses has sharedAccount: $(cat "$ST"/plans/*/events.jsonl)"
 }
 # Bug it catches: a Codex plan ran outside the read-only sandbox, or on another effort.
 t_plancodex() { pl_launch codex gpt-6.1-sol low ' -s read-only ' '-m gpt-6.1-sol -c model_reasoning_effort="low"'; }
@@ -119,20 +122,55 @@ t_planopencode() { pl_launch opencode opencode:prov/mod-1 high '--agent conveyor
 t_planagy() { pl_launch antigravity gemini-4-neon high '--model gemini-4-neon --effort high --sandbox'; }
 # Bug it catches: a seat the CLI cannot take (an effort not in EFFORTS, a Claude model not in MODELS0, an OpenCode
 # model with no provider, an Antigravity effort agy does not list the model with, on a host whose report agy had not
-# made yet) started a run, or left a plan behind; or a Claude plan started when each account of the host is one whose
-# usage limit holds the cards back.
+# made yet) started a run, or left a plan behind.
 t_planseat() {
-  local out rc a c m e h=$XDG_CONFIG_HOME/conveyor/host.json
+  local out rc a c m e
   pl_setup
   for a in 'claude claude-sonnet-5-5 huge' 'claude gpt-6.1-sol high' 'opencode mod-1 high' 'gemini x high' 'antigravity gemini-4-neon max'; do
     read -r c m e <<<"$a"
     out=$(loop plan start --cli "$c" --model "$m" --effort "$e" "$STUB/pl-msg" 2>&1); rc=$?
     [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] || fail "plan start --cli $c --model $m --effort $e was not refused (exit $rc): $out"
   done
-  jq '.accounts = []' "$h" > "$h.new" && mv "$h.new" "$h" || fail "the host file's accounts could not be taken out"
-  out=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg" 2>&1); rc=$?
-  [ "$rc" = 2 ] && [[ $out == *"holds the cards back"* ]] || fail "a Claude plan on the cards' only account was not refused (exit $rc): $out"
   [ ! -e "$STUB/pl-args" ] && ! compgen -G "$ST/plans/*/" > /dev/null || fail "a refused start ran a CLI or left a plan: $(ls "$ST/plans" 2>&1)"
+}
+# Issue 3194. Bug it catches: on a host whose one Claude login is the cards' (no account in the host file), each Claude
+# plan was refused, though the usage guard (50%) did not hold the cards back (a reading of 26%); or the plan ran with
+# no word that it spends the cards' usage limit (its start event's sharedAccount, which the Plan page reads). While the
+# guard holds the cards back on that login (a reading of 62%), the start is refused with the text that says so, and
+# leaves no second plan.
+t_planshared() {
+  local id out rc h=$XDG_CONFIG_HOME/conveyor/host.json
+  pl_setup
+  jq '.accounts = []' "$h" > "$h.new" && mv "$h.new" "$h" || fail "the host file's accounts could not be taken out"
+  loop control guard 50 > /dev/null || fail "control guard 50 was refused"
+  jq -cn '{time: (now | todate), pct: 26}' > "$ST/limit.jsonl" || fail "the reading could not be written"
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg" 2> "$T/$CASE/err") \
+    || fail "a Claude plan on the cards' only login, under the guard, was refused: $(cat "$T/$CASE/err")"
+  pl_wait "$id" 'done'
+  [ "$(cat "$STUB/pl-env")" = default ] || fail "the plan did not run on the default login: $(cat "$STUB/pl-env")"
+  [ "$(jq -sc 'map(select(.kind == "start") | .sharedAccount)' "$ST/plans/$id/events.jsonl")" = '[true]' ] \
+    || fail "the start event does not say the plan shares the cards' account: $(cat "$ST/plans/$id/events.jsonl")"
+  jq -cn '{time: (now | todate), pct: 62}' >> "$ST/limit.jsonl" || fail "the reading could not be written"
+  out=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"the usage limit holds the cards back now: the plan can start when it lets them go on, or with an account for plans in the host file ($h); nothing started"* ]] \
+    || fail "a Claude plan on the cards' only login was not refused while the guard holds the cards back (exit $rc): $out"
+  [ "$(compgen -G "$ST/plans/*/" | wc -l)" = 1 ] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] || fail "the refused start ran a CLI or left a plan: $(ls "$ST/plans")"
+}
+# Self-heals entry h5a2dd241d791 (review E2). Bug it catches: when `agy models` failed on a host with no report yet,
+# an Antigravity plan started on an effort agy does not list its model with (max, here), as the empty list let each
+# effort through; and a step of a plan ran on its stored seat with no check that the host still offers it.
+t_planagynolist() {
+  local id out rc
+  pl_setup
+  id=$(loop plan start --cli antigravity --model gemini-4-neon --effort high "$STUB/pl-msg") || fail "plan start on agy failed"
+  pl_wait "$id" 'done'
+  touch "$STUB/pl-nolist"
+  out=$(loop plan step "$id" "$STUB/pl-msg" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
+    || fail "a step with agy's list unread was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
+  out=$(loop plan start --cli antigravity --model gemini-4-neon --effort max "$STUB/pl-msg" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(wc -l < "$STUB/pl-args")" = 1 ] \
+    || fail "a start at max with agy's list unread was not refused (exit $rc): $out; $(cat "$STUB/pl-args")"
 }
 # Bug it catches: step ran no next turn or sent the model no talk so far; resume ran again a turn that has its answer;
 # planRev went back or stood still; a relative message file was read from main, where conveyor.sh runs, not from the

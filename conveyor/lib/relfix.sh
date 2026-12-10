@@ -27,8 +27,7 @@ relfixown() {
   for n in $(jq -r '.[] | select(.state == "closed") | .issue | numbers' <<<"$1"); do
     a=$(relissue "$n" 2>/dev/null) || { [ $? = 2 ] && continue; false; } \
       && out=$(jq -ce --argjson n "$n" --argjson ow "${PACKOWNERS:-[]}" --argjson c "$2" --argjson o "$out" "$OPENEDBY"'
-        select(.number == $n and (.authorAssociation | type) == "string")
-        | if heldnew($ow; $c) then $o else $o + [$n] end' <<<"$a") \
+        if heldnew($ow; $c) then $o else $o + [$n] end' <<<"$a") \
       || { echo "conveyor: who opened fix issue #$n could not be read (gh api graphql, issue $n)" >&2; return 1; }
   done
   printf '%s\n' "$out"
@@ -132,10 +131,12 @@ relyes() { # <issue> <the issue json>
   p=$(cat "$RELBODIES/$1.rev" 2>/dev/null) && [[ $p =~ ^[0-9]+$ ]] \
     || { if [ -z "$p" ] && [ -e "$RELBODIES/$1.rev" ]; then echo "$long" >&2
       else echo "conveyor: #$1: the place of the text you said yes to in its edit history is not kept, so no line added since counts; release it again" >&2; fi; p=''; }
-  if q=$(relhist "$1"); then
+  # No kept place: no line can count, so GitHub is not asked (bug: each check of the changed body asked it for nothing).
+  if [ -z "$p" ]; then q='{}'
+  elif q=$(relhist "$1"); then
     # A kept place with a history that grew past relhist()'s read since, or that is not whole now: say why no line counts.
-    [ -z "$p" ] || case $(jq -r --arg k "i$1" "$RELVJQ"'(.data.repository[$k]? // null) as $i | ($i.userContentEdits.totalCount? // 0) as $t
-        | if ($t | type) == "number" and $t > 100 then "long" elif relv($i) == null then "part" else "" end' <<<"$q") in
+    case $(jq -r --arg k "i$1" "$RELVJQ"'(.data.repository[$k]? // null) as $i
+        | if rellong($i) then "long" elif relv($i) == null then "part" else "" end' <<<"$q") in
       long) echo "$long" >&2 ;;
       part) echo "conveyor: #$1: its edit history could not be read whole, so no line added since your yes counts" >&2 ;;
     esac
@@ -169,8 +170,10 @@ relhist() { # <issue>
     && jq -e '.data.viewer.login | strings' >/dev/null 2>&1 <<<"$q" && printf '%s\n' "$q"
 }
 # relv(<the issue of relhist()>): its versions oldest first, [{by, at, gone, text}] (with no edit, the text as opened;
-# a deleted version has no text), or null when the history cannot be read whole (relyes()).
-RELVJQ='def relv($i): ($i.body? // "") as $now | ($i.userContentEdits.totalCount? // -1) as $n
+# a deleted version has no text), or null when the history cannot be read whole (relyes()). rellong(<the issue>): true
+# when GitHub gives more versions than relhist() reads (100), as relyes() and relrev() both read it.
+RELVJQ='def rellong($i): ($i.userContentEdits.totalCount? // 0) as $t | ($t | type) == "number" and $t > 100;
+  def relv($i): ($i.body? // "") as $now | ($i.userContentEdits.totalCount? // -1) as $n
   | (if $i == null then [] elif $n == 0 then [{by: $i.author.login?, at: "", text: $now}]
     else $i.userContentEdits.nodes // [] | sort_by(.editedAt) | map({by: .editor.login?, at: .editedAt, gone: (.deletedAt != null), text: (if .deletedAt == null then .diff else null end)}) end)
   | if . != [] and $n == (if $n == 0 then 0 else length end) and all(.[]; .at | type == "string")
@@ -193,7 +196,7 @@ RELVJQ='def relv($i): ($i.body? // "") as $now | ($i.userContentEdits.totalCount
 relrev() { # <issue> <the text file> [later]
   local q p
   q=$(relhist "$1") && p=$(jq -ern --rawfile b "$2" --slurpfile r <(printf '%s\n' "$q") --arg k "i$1" --arg later "${3:-}" "$RELVJQ"'($r[0].data.repository[$k]? // null) as $i
-      | ($i.userContentEdits.totalCount? // 0) as $t | if ($t | type) == "number" and $t > 100 then "long" else relv($i) | arrays | . as $v
+      | if rellong($i) then "long" else relv($i) | arrays | . as $v
         | ([range(length) | select($v[.].text == $b)] | last) as $j
         | select($j != null and ($j == ($v | length) - 1 or ($later == "later" and all($v[$j + 1:][]; .gone != true)))) | $j end') \
     || { echo "conveyor: #$1: its edit history could not be read whole (gh api graphql), or its text changed since it was read, so the place of the text you said yes to is not known yet; the next pick reads it again" >&2; return 1; }
@@ -246,8 +249,9 @@ relrevs() { # <open issues json> <the control record> [read | put]
 # After the same-file check's call (overlap(), lib/pick.sh): an issue the owner released again while it ran (its entry,
 # not held, has a sum or a time (at: a release of the old text) the record overlap() was given did not have) has in OVL
 # its old text, which the pick holds (edited()), or a text the check did not judge. It gets the text kept at that
-# release (RELBODIES); unless the check judged that text, the turn starts no
-# card (OVLN 0) and waits (run()'s waits: else a `run` ends here, runends()), and the next one judges it (OVL_SEEN),
+# release (RELBODIES); unless the check judged that text, or the check's record released it unheld with that text (a
+# new time alone), or a run's --only (ONLY) leaves the issue out, the turn's pick
+# from the queue starts no card (OVLN 0; the urgent pick, turnpick(), still can) and waits (run()'s waits: else a `run` ends here, runends()), and the next one judges it (OVL_SEEN),
 # unless this check's answer made it wait (overlap(): OVL_SEEN[<issue>]).
 # shellcheck disable=SC2034 # waits is run()'s (lib/run.sh)
 ovlrel() { # <the control record overlap() was given> <the cards on the belt json> <the issues judged json>
@@ -258,16 +262,22 @@ ovlrel() { # <the control record overlap() was given> <the cards on the belt jso
       | select(($r | type) == "object" and $r.changed == null and ($r.sum | type) == "string"
         and ($n | IN(($c.held // [])[]) | not)
         and (($p | type) != "object" or $p.changed != null or $p.sum != $r.sum or $p.at != $r.at or ($n | IN(($o.held? // [])[]))))
-      | "\($n)\t\($r.sum)"' <<<"$OVL" 2>/dev/null) || return 0
-  while IFS=$'\t' read -r n s; do
+      | "\($n)\t\($r.sum)\t\(($p | type) == "object" and $p.changed == null and $p.sum == $r.sum and ($n | IN(($o.held? // [])[]) | not))"' <<<"$OVL" 2>/dev/null) || return 0
+  while IFS=$'\t' read -r n s same; do
     f=$RELBODIES/$n.md; [ -n "$n" ] && [ "$(p_sha256 < "$f" 2>/dev/null)" = "$s" ] || continue
-    # OVL has that text already: the check judged it when it queued the issue (<the issues judged>); else (held in the
-    # check's record, so not queued) the pick would start it unjudged.
+    # OVL has that text already: the check judged it when it queued the issue (<the issues judged>), or the check's
+    # record released it with that text and did not hold it (same: only the release's time is new), so the check left it
+    # out by the queue's order alone, as the pick does; else (held in the check's record, so not queued) the pick would
+    # start it unjudged. Bug: an issue released again with the same text past the free slots stopped the turn's picks.
     if [ "$(jq -j --argjson n "$n" '.[] | select(.number == $n) | .body // ""' <<<"$OVL" | p_sha256)" = "$s" ]; then
+      [ "$same" != true ] || continue
       ! jq -e --argjson n "$n" 'index($n) != null' <<<"${3:-[]}" >/dev/null 2>&1 || continue
     else OVL=$(jq -c --argjson n "$n" --rawfile b "$f" 'map(if .number == $n then .body = $b else . end)' <<<"$OVL") || return 0; fi
-    OVLN=0 waits=1; unset 'OVL_SEEN[$n $2]'
-    echo "conveyor: you released a new text of #$n while the same-file check ran; no card starts in this turn, and the next turn picks from that text" >&2
+    unset 'OVL_SEEN[$n $2]'
+    # An issue outside a run's --only (ONLY) gets its text for rehold() alone: the run cannot pick it, so its picks go on.
+    [ -z "${ONLY:-}" ] || jq -e --argjson n "$n" 'index($n) != null' <<<"$ONLY" >/dev/null 2>&1 || continue
+    OVLN=0 waits=1
+    echo "conveyor: you released a new text of #$n while the same-file check ran; the queue starts no card in this turn (a card that a card on the belt waits on still can), and the next turn picks from that text" >&2
   done <<<"$x"
 }
 # The notes card a pause lets through: the card release-prep started that the project's release record waits on (state
@@ -277,9 +287,9 @@ ovlrel() { # <the control record overlap() was given> <the cards on the belt jso
 pausenotes() {
   local f=$CARDS/release/run.json r
   [ -e "$f" ] || return 0
-  r=$(jq -r 'if type != "object" then error("not an object") else . end
+  r=$(jq -r --arg re "$CARDIDRE" 'if type != "object" then error("not an object") else . end
     | select(.step == "release-prep" and .state == "waiting" and (.ended | type) == "string" and .restarted == null and .waitStopped == null and .notes != null)
-    | .notes.card | if type == "string" and test("^[!-~]+$") then . else error("no card id") end' "$f" 2>/dev/null) \
+    | .notes.card | if type == "string" and test($re) then . else error("no card id") end' "$f" 2>/dev/null) \
     || { echo "conveyor: the release record $f could not be read as a release that waits on its notes card; the pause holds every card" >&2; return 1; }
   printf '%s' "$r"
 }

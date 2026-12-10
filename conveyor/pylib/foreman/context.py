@@ -31,6 +31,13 @@ from .live import live
 FIT = "did not fit in this start (Claude Code cuts a start over 10,000 characters)"
 
 
+def filed_note():
+    """The test of a plugin-problem note that names its issue, as hooks/units-fetch.sh's pluginbugs count reads it
+    (foreman/filed-note.ere, a POSIX ERE): its one class [[:space:]] is Python's \\s."""
+    with open(os.path.join(common.CODE, "foreman", "filed-note.ere"), encoding="utf-8") as f:
+        return re.compile(f.read().rstrip("\n").replace("[[:space:]]", r"\s"), re.IGNORECASE)
+
+
 def _sh(argv, merge=False):
     """(exit, stdout) of argv, run with no stdin; its stderr dropped, or with stdout with merge."""
     try:
@@ -227,8 +234,8 @@ def context_notes(room):
     if not common.plugin_home():
         return ""
     f = common.FD + "/plugin-bugs.md"
-    notes = [x for x in run.sub(run.cat(f)).split("\n") if x.startswith("- ")
-             and not re.search(r"[ ,;]filed as #[1-9][0-9]*\s*\.? · evidence: ", x, re.IGNORECASE)]
+    filed = filed_note()
+    notes = [x for x in run.sub(run.cat(f)).split("\n") if x.startswith("- ") and not filed.search(x)]
     if not notes:
         return ""
     n = len(notes)

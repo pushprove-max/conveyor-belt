@@ -53,6 +53,14 @@ class OtherReason(unittest.TestCase):
             with self.subTest(reply=r):
                 self.assertEqual(stop.undone_hit(r), "")
 
+    def test_an_offer_with_a_comma_and_no_end_in_an_earlier_list_item_is_quoted_text(self):
+        # Bug caught (self-heals list): an item before the last of a compact list that held ", " but no final ".", "!"
+        # or "?" fit neither the one-clause nor the sentence form, so its offer stayed in and the stop refused the reply.
+        self.assertEqual(stop.undone_hit("The hook checks ['Yes, but want me to file it','x']."), "")
+        # The work the reply leaves after the list is still caught.
+        self.assertEqual(stop.undone_hit("The hook checks ['Yes, but want me to file it','x']. I haven't filed the issue."),
+                         "haven't filed")
+
     def test_a_reason_for_another_particle_or_a_thing_after_a_participle_does_not_excuse_the_task(self):
         # Bug caught, each: a particle after the object ("the report in") was read as a word of the work, so approval to
         # send the report out excused not sending it in; a participle with no article after it ("mentioning notices")
@@ -95,6 +103,24 @@ class SlowStatus(unittest.TestCase):
         os.utime(self.t + "/last-wake.txt", (1796083000, 1796083000))
         os.utime(self.t + "/conveyor-snapshot-acme.json", (1796083100, 1796083100))
         self.assertIn(LINE, unreported.unreported({"meta": True, "opening": WAKE, "asks": []}, WAKE))
+
+    def test_a_records_read_after_the_wake_is_judged_by_its_own_time(self):
+        # Bug caught (self-heals list): a status printed after a retry holds the fresh recordsNow (the card no longer
+        # blocked) but the build's older health.time, and the value was dated by that time, so "Idle" stayed refused.
+        # An older engine's print (no recordsReadAt) with snapshotAt 00:01:40 (1796083100, after the wake at 1796083000)
+        # lets it pass. Bug caught (E3): snapshotAt 23:55 (1796082900) + snapshotAge 200 is the print time, 1796083100,
+        # which snapprint samples after the records read: the read may predate the wake and the block, yet it let
+        # "Idle" pass; it still holds the card.
+        os.utime(self.t + "/last-wake.txt", (1796083000, 1796083000))
+        for at, held in (("2026-12-01T00:01:40Z", False), ("2026-11-30T23:55:00Z", True)):
+            with self.subTest(at=at):
+                with open(self.t + "/conveyor-snapshot-acme.json", "w", encoding="utf-8") as f:
+                    f.write(json.dumps({"snapshotAt": at, "snapshotAge": 200, "recordsNewer": True,
+                                        "recordsNow": {"blocked": [], "waiting": []},
+                                        "health": {"time": "2026-11-30T23:55:00Z", "blocked": []}}) + "\n")
+                os.utime(self.t + "/conveyor-snapshot-acme.json", (1796083200, 1796083200))
+                got = unreported.unreported({"meta": True, "opening": WAKE, "asks": []}, WAKE)
+                self.assertEqual(LINE in got, held, got)
 
 
 if __name__ == "__main__":

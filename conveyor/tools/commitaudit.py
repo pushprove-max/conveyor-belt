@@ -50,7 +50,9 @@ depthCounts {<depth>: <bug commits>}, cascades, diffSignatures, patternHits, def
 With --state <dir> and --source selfheals or both (both is the default with --state; commits, with none), it reads the
 self-heals list, its dropped entries and the docs list of the state folder <dir> (a missing file as empty) and writes
 selfHeals too (selfheals(), pylib/healaudit.py), whose hotspots count the bug commits of the range above; --source
-selfheals with no --since or --diff reads the whole history (--since all). --source selfheals or both with no --state
+selfheals with no --since or --diff reads the whole history (--since all), and its JSON holds only repo, headSha,
+mode, range, scannedCommits, defenses, selfHeals and, each when not empty, diffSignatures, dismissed and landed: no
+commit audit. --source selfheals or both with no --state
 is a bad argument.
 sampleShas are newest first, at most MAXSAMPLES. When the JSON is over MAXBYTES, fit() cuts the sample lists, then
 the longest list, until it fits. With --shas <file>, the SHAs of the commits it read (the range's, as above: at most
@@ -558,7 +560,7 @@ def fit(doc):
     for n in (4, 2, 1):
         if len(t.encode()) <= MAXBYTES:
             return t
-        for x in doc['cascades'] + doc['diffSignatures']:
+        for x in doc.get('cascades', []) + doc.get('diffSignatures', []):
             x['sampleShas'] = x['sampleShas'][:n]
         for x in doc['selfHeals']['clusters'] if 'selfHeals' in doc else []:
             x['sampleIds'] = x['sampleIds'][:n]
@@ -570,7 +572,7 @@ def fit(doc):
         lists += [(sh, 'hotspots'), (sh, 'promoteHarm'), (sh, 'dropStale'), (sh, 'clusters'), (radar, 'areas'),
                   (radar, 'files'), (radar, 'families')]
     while len(t.encode()) > MAXBYTES:
-        full = [(d, k) for d, k in lists if d[k]]
+        full = [(d, k) for d, k in lists if d.get(k)]
         if not full:
             raise ValueError(f'the dossier is over {MAXBYTES} bytes with every list empty')
         d, k = max(full, key=lambda x: len(json.dumps(x[0][x[1]])))
@@ -699,6 +701,12 @@ def run(a):
     keys = ('repo', 'headSha', 'mode', 'range', 'scannedCommits', 'nonMergeCommits', 'bugCommits', 'unpackedFindings',
             'severityCounts', 'fixOnFixRate', 'depthCounts', 'cascades', 'diffSignatures', 'patternHits', 'defenses',
             'hotspots', 'dismissed', 'landed')
+    if a.source == 'selfheals':
+        # The self-heals alone: no commit audit, but each key the scan's reader reads (lib/patternscan.sh): the
+        # defenses, and, when not empty (a missing one reads as empty there), the diff signatures a PATTERN names
+        # (psparse()), the dismissed patterns and the landed measurements (psstore()).
+        keys = ('repo', 'headSha', 'mode', 'range', 'scannedCommits', 'defenses') + tuple(
+            k for k in ('diffSignatures', 'dismissed', 'landed') if doc[k])
     if a.source != 'commits':
         doc['selfHeals'], keys = healsof(repo, a.state, commits), keys + ('selfHeals',)
     return fit({k: doc[k] for k in keys})

@@ -161,7 +161,6 @@ cardlanding() {
     # A Make it run card (#189) holds only when its test step ran its file and the file passed. Not asked of a step
     # that ran no test (the rule Skip the Test step, as cardtest() read it: tskip).
     [ -z "$mk" ] || [ -n "$tskip" ] || t=$(ranproof "$wt" "$mk") || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "test: $t"; return; }
-    ! cardhung "$c" "$n" "$wt" test || return 0 # cardhung(): ranproof()'s git that did not end (cardchange())
     # A card that gave way claims its files now; a card whose change is not on main as it is now (main moved while it
     # was away or during its tests) is fitted onto it, and its checks run again there, holding its files (its tests
     # too when the fitted change is not the one that passed: testedhere()).
@@ -178,7 +177,7 @@ cardlanding() {
     case $go in again) go=end; continue ;; end) return $sx ;; *) return ;; esac
   done
 }
-# After a merge onto main (settle(), the rebuild, the port), before a review or any check or test (prereview(), cardtest(), pretest()): every
+# After a merge onto main (settle(), the rebuild, the port), before a review or any check or test (cardreview() in lib/card.sh, cardtest(), pretest()): every
 # file it changed still parses (parses()). One that does not goes to one fix session, given each such file and its
 # error; still failing after it, the card blocks. Nothing lands meanwhile. Its tests then run whole, a merge in
 # doubt (<worktree>.whole, tests()): no pass of the change before the merge is kept (rerunsince()). parsecheck is
@@ -197,12 +196,12 @@ mergeparse() {
   go=next
 }
 # Just before each review session (cardreview(), lib/card.sh, beside pretest(), after the review gate's fixes), the checks with no model call, each with its own fix
-# session: one found after the review voids that review and its judge. A pending parse check (mergeparse()): pretest() reaches it only when tests run (bug: a fast
-# resolver's or a landing conflict's merge went to a review unparsed); the trailer gate (trailergate pre) and the persisted-contract check (contractgate()). cardready()
+# session: one found after the review voids that review and its judge. A pending parse check (mergeparse()): cardreview() runs it before the review gate, and sets
+# it pending again when that gate's lint fix changed the change, so it runs here on what the fix left; the trailer gate (trailergate pre) and the persisted-contract check (contractgate()). cardready()
 # and cardtest() still run them on the change that lands. go: '' (on to the review), next (a fix round with no review, so pass is not counted) or end.
 prereview() {
   go=end; mergeparse; sx=$?; [ -z "${parsecheck:-}" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; }; return $sx; }
-  trailergate pre; sx=$?; [ -z "$go" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; }; return $sx; }
+  go=end; trailergate pre; sx=$?; [ -z "$go" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; }; return $sx; }
   go=end; contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 0) go='' ;; 2) pass=$((pass - 1)); docpass=''; go=next ;; esac
 }
 # Before any check or test: the parse check after a merge onto main, the landing gate, the product checks and the
@@ -342,7 +341,7 @@ passrec() { jq -cn --slurpfile x <(testrec "$1" 0 "$2") --slurpfile r <(firstrun
 # or a port's one review: fin), nor while main is red (redmain()), with no test.fileCommand in the pack or when the
 # project's checks fail (treecheck(): the Test step gives them their own fix): such a card goes to its review with no test line. A card that carries an earlier card's review only for its findings
 # (resumeplan()) runs it: a block in it is never taken up at the tests with that review (issues.sh testkept()). A run
-# again after main moved (cardfailed(): again) onto a main that is red now runs no test: the card goes to its review, as
+# again after main moved (cardfailed(): again) runs the checks before a review (prereview()) on the fitted tree first; onto a main that is red now it runs no test: the card goes to its review, as
 # does a card whose main went red while it waited for its test slot (pretestok(), asked once tests() holds the slot).
 # A fit onto a main that moved in these tests (cardfailed(): tmain) is not the Test step's: tmain is cleared on the way
 # to the review, so a failure in the Test step after a later move of main is fitted onto main again (testroute(): moved).
@@ -371,7 +370,12 @@ pretest() {
     if [ $rc != 0 ]; then
       tbefore=review; go=end; cardfailed; sx=$?; tbefore=''
       case $go in
-        again) ! redmain || { tmain=''; go=''; return 0; }; continue ;; # the main it was fitted onto (main moved, or its wait for main or the machine ended) is red: on to the review
+        # Fitted onto main (main moved, or its wait for main or the machine ended): the checks before a review
+        # (prereview(): the merge's parse check, the trailers, the persisted-contract check) run again on the fitted
+        # tree, as the review reads it, a fix of theirs a round with no review; then on a red main, on to the review.
+        # go=end again before the tests run again: a block in them (tests(): .stop) ends the card, never a review.
+        again) prereview; sx=$?; [ -z "$go" ] || { [ "$go" != next ] || pretested=''; return $sx; }
+          ! redmain || { tmain=''; go=''; return 0; }; go=end; continue ;;
         next) pretested=''; pretfix=${tfix:-}; pass=$((pass - 1)); return 0 ;;
         '') ;; # the repair lane passed it, or its failures are other entries' (redelse()): it goes on as a pass
         *) return $sx ;;
@@ -633,7 +637,8 @@ cardland() {
     { [ -z "$fileup" ] && ! capfiles <<<"$dec"; } || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(zeroextra "$wt" "$(landextra "$left" "$yesfrom" "$ro")"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
     t5=("$c" "$n" "$wt" "$cmsg" "$extra")
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()). A card that finds main moved lands in one landing turn when it can (landturn(), lib/claim.sh).
-    landturn "${me:-}" "${t5[@]}"; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile && landgone "$n" "$c" || return; go=landed; return; }
+    # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.
+    landturn "${me:-}" "${t5[@]}"; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return; go=landed; return; }
     # Not landed (main moved, a release run or a landing turn, a conflict): it lands no more now, so the loop counts it against
     # the cap again (capmark(), lib/run.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
     # Cards the loop started while it landed stay; before it works again (its lint, checks, tests or a session) it
@@ -777,11 +782,11 @@ landconflict() {
   # The port `retry` would start, with no owner action: a card whose review loop finished (its one rebuild done, or a
   # last review's follow-ups to file) and whose landing still conflicts. It filed no follow-up yet; one session
   # brings the reviewed change (the patch land() wrote) onto main, a rebase step; one review of that port alone
-  # follows, its own loop as on a retried card, then the tests and the landing, after which the loop's last NO-GO is
+  # follows, told PORTREVIEW (prv) on a card that began as a merge too (bug: it was told MERGEREVIEW), its own loop as on a retried card, then the tests and the landing, after which the loop's last NO-GO is
   # filed, after a GO too. Once a card, and never on a card that is itself the port of an earlier card's conflict: a
   # conflict after the port blocks for the owner.
   if [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]] && [[ $was != "rebase onto main conflicts: "* ]] && [ -s "$wt.patch" ]; then
-    ported=1; caught=1; pass=0; rounds=0; rm -rf "$wt.rounds"; rebased=''; tfix=''; pretfix=''; locked giveway "$c" "$wt"; why=$t; fin=$res; kp=$wt.patch; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
+    ported=1; caught=1; pass=0; rounds=0; rm -rf "$wt.rounds"; rebased=''; tfix=''; pretfix=''; locked giveway "$c" "$wt"; why=$t; fin=$res; kp=$wt.patch; prv=$PORTREVIEW; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     finend=$ended
     left=''; dec=''; fileup=''
     cf=$(conflictof "$wt" "$old" "$why") || cf='{}'; caphold "$c" "$n" "$wt" rebase '' "$cf" # before the reset, as for the rebuild above

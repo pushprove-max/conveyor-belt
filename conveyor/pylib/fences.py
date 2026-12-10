@@ -18,8 +18,19 @@ item, indented at least as far as its text, is in the item in the same way, and 
 less than a nested one. A thematic break (`***`, also `* * *`, which is no list item) ends the list and the paragraph
 before it. A tab indents to the next multiple of four columns,
 after a list marker too. An ordered marker that does not start at 1 is no list marker on a line that goes on a
-paragraph (outside a list), as such a list cannot interrupt the paragraph. With mark each line is kept: a line in a
-block gets \\x01 before it and its opening fence \\x02, and its closing fence stays as it is.
+paragraph (outside a list, or in each open list item), as such a list cannot interrupt the paragraph. With mark each
+line is kept: a line in a block gets \\x01 before it and its opening fence \\x02, and its closing fence stays as it
+is. With code a line of indented code outside a block is left out too: a line indented four columns past the text of
+the list items it is in, where no paragraph goes on (after a blank line, a heading or other indented code, or at the
+start of a list item); a line so indented just after paragraph text goes on that paragraph and is kept. The readers of
+a slice's note use it, so a note an issue pastes as code is not the issue's own. Only they use code 2, the loose read
+of a text the reader refuses: it refuses none of the shapes below. A line that starts an HTML block is kept, with the
+lines of its block (up to its end mark, or for a block tag or a whole tag alone the next blank line, or a line indented
+less than its list item, which ends the item; of a comment, `<?`, `<!X` or `<![CDATA[`, which a browser hides, only
+its first line), none read as a fence or as indented code, and no paragraph goes on after it; a whole tag alone after
+paragraph text is that paragraph's text, but not after a list marker; a code fence in a quote is text; a carriage
+return is a line end. Bug: a reader of their own, which knew no headings and no list items, read such a text, so a
+note pasted as code under a heading was kept, and one in a list item lost.
 
 The reader reads only the shapes above, and refuses a text with any other shape it would have to read to find the
 fences (Unparsed, which names the line): a carriage return (GitHub reads it as a line end, this reader does not), and,
@@ -29,10 +40,10 @@ on its line, also after paragraph text), inside which GitHub reads no fence and 
 a code fence in a quote (`> ````, after its indent and list markers), which GitHub shows as code. A `<` that starts no
 HTML block (`<5 s`, `<home path>/x`, a tag inside a line of text) is read as text, as GitHub reads it.
 
-Usage: python3 fences.py <inline 0|1> <quote> [<mark 0|1>]: the text on stdin (never in the arguments, which any local
+Usage: python3 fences.py <inline 0|1> <quote> [<mark 0|1> [<code 0|1|2>]]: the text on stdin (never in the arguments, which any local
 account can read: an issue body can be private), each line it keeps on stdout with a \\n after it; exit 2 with the
 refusal (`line <n>: ...`; with mark, the benefit hold's line HELD that holds it) on stdout when it refuses the text,
-and exit 64 for a wrong argument."""
+and exit 64 for a wrong argument (code 1 or 2 goes with mark 0 only)."""
 import re
 import sys
 
@@ -52,6 +63,11 @@ HTML = re.compile(r"<(?:(?:script|pre|style|textarea)(?:[ \t>]|$)|!--|\?|![A-Za-
                   + r")(?:[ \t]|/?>|$))", re.IGNORECASE)
 ATTR = r"""[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?"""
 TAG7 = re.compile(r"(?:<[A-Za-z][A-Za-z0-9-]*(?:" + ATTR + r")*[ \t]*/?>|</[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*$")
+# The loose read's HTML blocks of types 1 to 5, each as its start, its end mark (CommonMark 0.31, 4.6) and whether a
+# browser hides its text (types 2 to 5: a comment, `<?`, `<![CDATA[`, `<!X`); a block of type 6 or 7 ends at a blank line.
+HEND = tuple((re.compile(a, re.IGNORECASE), re.compile(b, re.IGNORECASE), h) for a, b, h in (
+    (r"<(?:script|pre|style|textarea)(?:[ \t>]|$)", r"</(?:script|pre|style|textarea)>", False), (r"<!--", r"-->", True),
+    (r"<\?", r"\?>", True), (r"<!\[CDATA\[", r"\]\]>", True), (r"<![A-Za-z]", r">", True)))
 # A code fence in a quote (`> ````, nested quotes and list markers too), which GitHub shows as code: the reader reads no
 # quote's fences, so it refuses the text. Bug: such a line was read as text, so a path in the quoted block counted as
 # named outside a fence (the lint gate's waiver of the owner's yes).
@@ -92,12 +108,14 @@ def col(x):
 
 
 def cut(x, w):
-    """x without w columns of its indent (a tab that goes past them leaves its rest as spaces)."""
+    """x without w columns of its indent; the rest of the indent is spaces, a tab counted to its column in x. Bug: a tab
+    past the cut was kept as a tab, which col() counted again from column 0, so a line three columns into a list item
+    (two spaces, a tab, a space, after `- `) read as five, as indented code."""
     i = v = 0
-    while v < w and i < len(x) and x[i] in " \t":
+    while i < len(x) and x[i] in " \t":
         v = tab(v, x[i])
         i += 1
-    return " " * min(max(v - w, 0), 3) + x[i:]
+    return " " * max(v - w, 0) + x[i:]
 
 
 def strip(x):
@@ -116,11 +134,16 @@ class Reader:
     outermost item is at LI; open, n and oq: the fence character, length and quote of the open block; fq: the quote
     the fence read last follows."""
 
-    def __init__(self, inline, quote, mark):
-        self.inline, self.bq, self.mark = inline, quote, mark
+    def __init__(self, inline, quote, mark, code=False, loose=False):
+        self.inline, self.bq, self.mark, self.code, self.loose = inline, quote, mark, code, loose
+        self.icode = False  # the line read last is indented code (para())
+        self.inhtml = False  # loose: an HTML block is open (html())
+        self.hend = None  # its end mark, None when a blank line ends it
+        self.hide = False  # a browser hides its text: its later lines are left out
+        self.hw = 0  # the text column of the list item it is in: a line indented less ends it
         self.W = self.W1 = self.I1 = self.LI = 0
         self.M, self.S = [], []
-        self.P = self.L = False
+        self.P = self.L = self.Q = False  # Q: P as Markdown reads it (para())
         self.open, self.n, self.oq, self.fq, self.c, self.base = "", 0, "", "", "", ""
 
     def isq(self, c):
@@ -172,7 +195,7 @@ class Reader:
         line is in each open list item it is indented at least as far as, so it is read after the indent of the last
         of them. A line indented less than an item that is no paragraph text going on ends that item."""
         self.fq = ""
-        k = len(self.S)
+        n = k = len(self.S)
         if not blank(line):
             while k > 0 and self.S[k - 1] > col(line):
                 k -= 1
@@ -180,7 +203,12 @@ class Reader:
                 del self.S[k:]
         w = self.S[k - 1] if k else 0
         x = cut(line, w) if w else line
-        c = self.item(x, self.P and not self.L, w)
+        # The line goes on the paragraph (so `2.` starts no list) outside a list, or in each open item, which holds the
+        # paragraph; a line out of an item can start a new list. n is the count of items open before this line ended
+        # any. Bugs: a line in the item was read as out of it, so `  2. <span>` after `- Work` opened an HTML block that
+        # hid the fence of a note GitHub shows as code; and `  2. ~~~` after `  1. Inner` was read as in the item of
+        # `- Work`, which holds no paragraph, so its fence was refused and the note in it kept.
+        c = self.item(x, self.P and (not self.L or 0 < k == n), w)
         # base is the line in its item, before the up to three spaces item() strips: a break or an underline is read
         # from it, so a line indented four columns (`    ***`) goes on the paragraph.
         self.c, self.base = c, c if self.M else x
@@ -215,8 +243,16 @@ class Reader:
         Setext heading), end the paragraph, so an ordered list that does not start at 1 can start on the next line. A
         line indented four columns in its item with no paragraph open, or at the start of a new list item (which no
         paragraph of the item before goes on), is indented code: it ends any paragraph and opens none, so a `=` line
-        after it is text, not an underline."""
-        if blank(rec) or HEADING.match(rec) or BREAK.match(self.base) or (
+        after it is text, not an underline. A heading is read after the list markers too (`- ## x`). Bug: it was read
+        from the raw line, so code under `- ## x` went on as that paragraph's text."""
+        end = blank(rec) or HEADING.match(self.base) or BREAK.match(self.base)
+        self.icode = not blank(rec) and (not self.Q or bool(self.M)) and col(self.base) >= 4
+        # Q is P as Markdown reads it: a here-document line does not end a paragraph there, so an indented line after
+        # it is that paragraph's text, not indented code. Q goes on from Q, never from P. Bugs: a `<<EOF` line ended
+        # the paragraph, and the code read dropped the slice note indented under it; then Q was copied from P, which
+        # the first indented line under `<<EOF` left false, so the second was read as code.
+        self.Q = not (end or self.icode or (self.Q and not self.M and SETEXT.match(self.base)))
+        if end or (
                 self.P and not self.M and SETEXT.match(self.base)) or (
                 (not self.P or self.M) and col(self.base) >= 4):
             self.P = False
@@ -232,6 +268,20 @@ class Reader:
         if not self.inline and HEREDOC.match(rec):
             self.P = False
 
+    def html(self, line, out):
+        """loose: line starts an HTML block (c, after its indent and list markers), which GitHub shows as HTML up to its
+        end: the line with its end mark (HEND), or else the next blank line, or before a line indented less than its list
+        item (record()). Its lines are kept, but the later lines of a
+        block a browser hides (a comment), none is read as a fence or as indented code, and no paragraph is open after
+        it. Bug: the lines of a comment left open on its first line were kept, so a note in it held the issue."""
+        self.P = self.Q = self.icode = False
+        out.append(line)
+        self.inhtml, self.hend, self.hide, self.hw = True, None, False, self.W
+        for start, end, hide in HEND:
+            if g := start.match(self.c):
+                self.inhtml, self.hend, self.hide = not end.search(self.c, g.end()), end, hide
+                return
+
     def outside(self, no, rec, line, out):
         """Read line (rec, line no of the text, or the rest of it after a block's closing quote) outside a block: put
         what is kept of it in out. Returns the rest of the line to read again, or None when it is read."""
@@ -240,15 +290,21 @@ class Reader:
         k = len(c) - len(c.lstrip(ch)) if ch else 0
         if not (k >= 3 and not (ch == "`" and "`" in c[k:])):
             # A tag alone on its line is refused also after paragraph text: whether it starts a block hangs on how
-            # the lines before end a paragraph, so a wrong read of them can never hide a block.
-            if HTML.match(self.c) or TAG7.match(self.c):
+            # the lines before end a paragraph, so a wrong read of them can never hide a block. The loose read starts
+            # one also at a list marker, as a new item goes on no paragraph. Bug: `- <span>` after `- Work` was read as
+            # paragraph text, so a fence in its HTML block hid the note in it.
+            if self.loose and (HTML.match(self.c) or (TAG7.match(self.c) and not (self.Q and not self.M))):
+                self.html(line, out)
+                return None
+            if (HTML.match(self.c) or TAG7.match(self.c)) and not self.loose:
                 raise Unparsed(no, TAG % self.c[:40])
-            if QFENCE.match(self.c):
+            if QFENCE.match(self.c) and not self.loose:
                 raise Unparsed(no, QUOTE % self.c[:40])
             self.para(rec)
-            out.append(line)
+            if not (self.code and self.icode):
+                out.append(line)
             return None
-        self.open, self.n, self.oq, self.P = ch, k, self.fq, False
+        self.open, self.n, self.oq, self.P, self.Q = ch, k, self.fq, False, False
         if self.W:
             if not self.L or self.I1 < self.LI:
                 self.LI = self.W1
@@ -289,6 +345,15 @@ class Reader:
 
     def record(self, no, rec, out):
         """Read the line rec (line no of the text) and put what is kept of it in out."""
+        # A line indented less than the list item of an open HTML block ends the item, and the block in it: it has no
+        # lazy line. Bug: such a block waited for a blank line, so it kept a note in the `~~~` fence after `- <details>`.
+        if self.inhtml and not blank(rec) and col(rec) < self.hw:
+            self.inhtml = False
+        if self.inhtml:  # loose: a line of an open HTML block (html())
+            self.inhtml = not (blank(rec) if self.hend is None else self.hend.search(rec))
+            if not self.hide:
+                out.append(rec)
+            return
         # A line indented less than the list item of an open fence ends the item, and its block with it.
         if self.open and self.W > 0 and not blank(rec) and col(rec) < self.W:
             self.open = ""
@@ -297,28 +362,33 @@ class Reader:
             line = self.inside(line, out) if self.open else self.outside(no, rec, line, out)
 
 
-def unfenced(text, inline=False, quote="", mark=False):
+def unfenced(text, inline=False, quote="", mark=False, code=False, loose=False):
     """The lines of text kept (see the module's text), each with a \\n after it: text is read as a line a \\n, and a
-    last \\n ends its last line. Raises Unparsed on a shape the reader does not read."""
+    last \\n ends its last line. With code, indented code is left out too. Raises Unparsed on a shape the reader does
+    not read; with loose (code only) it refuses none."""
     if "\r" in text:
-        raise Unparsed(text[:text.index("\r")].count("\n") + 1, CR)
+        if not loose:
+            raise Unparsed(text[:text.index("\r")].count("\n") + 1, CR)
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
     recs = text.split("\n")
     if recs[-1] == "":
         recs.pop()
-    r, out = Reader(inline, quote, mark), []
+    r, out = Reader(inline, quote, mark, code, loose and code), []
     for no, rec in enumerate(recs, 1):
         r.record(no, rec, out)
     return "".join(y + "\n" for y in out)
 
 
 def main(argv):
-    if len(argv) not in (2, 3) or argv[0] not in ("0", "1") or (len(argv) == 3 and argv[2] not in ("0", "1")):
-        sys.stdout.write("usage: fences.py <inline 0|1> <quote> [<mark 0|1>]\n")
+    # code goes with mark 0 only: a marked text keeps each line. code 2 is code 1 with the loose read.
+    if (len(argv) not in (2, 3, 4) or argv[0] not in ("0", "1") or argv[2:3] not in ([], ["0"], ["1"])
+            or argv[3:] not in ([], ["0"], ["1"], ["2"]) or (argv[2:3] == ["1"] and argv[3:] not in ([], ["0"]))):
+        sys.stdout.write("usage: fences.py <inline 0|1> <quote> [<mark 0|1> [<code 0|1|2>]]\n")
         return 64
     text = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
-    mark = len(argv) == 3 and argv[2] == "1"
+    mark, code = len(argv) >= 3 and argv[2] == "1", argv[3] if len(argv) == 4 else "0"
     try:
-        got = unfenced(text, argv[0] == "1", argv[1], mark)
+        got = unfenced(text, argv[0] == "1", argv[1], mark, code != "0", code == "2")
     except Unparsed as e:
         got, rc = (HELD % e if mark else str(e)) + "\n", 2
     else:

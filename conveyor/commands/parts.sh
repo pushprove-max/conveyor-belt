@@ -29,8 +29,9 @@
 # <tail>, when not empty, is added to each body as its last line. <usage> is the usage message of a title or body that
 # is empty. The callers check the number of arguments.
 # Files each part, in the order given, as a GitHub issue whatever rules.foremanissues says (a card with no issue cannot
-# be named in a `Depends on: #N` line nor made a sub-issue), with the labels, hold and Cause check of a Foreman order
-# (cardnew(), lib/testaction.sh), but a plan's issue (<parent> `-`) gets the pack's type label only when its body's
+# be named in a `Depends on: #N` line nor made a sub-issue), with the hold and Cause check of a Foreman order
+# (cardnew(), lib/testaction.sh) and the pack's type label, last priority and cardarea's area label, but a plan's
+# issue (<parent> `-`) gets the pack's type label only when its body's
 # `Labels:` line names it, and the area label that line names in place of cardarea's (planlabels()); and the Design
 # check of the Foreman's filing hook (a part with a `## What to build` section needs a `## Design` section, pylib/foreman/filing_cause.py issue_no_design), and the Done-when check gh_write
 # makes of each issue it files (issueform(), lib/issueform.sh). Fenced blocks are taken out as that hook takes
@@ -49,31 +50,6 @@ ATDEPS='{body: ($l | gsub("(?<![A-Za-z0-9_./#@-])@(?<k>[1-9][0-9]?)(?![0-9A-Za-z
   | (.body | test("@") | not) and baddeps == []
   and (.body | test("^\\s*Depends on:\\s*(?:\(depref))(?:(?:\\s*,\\s*|\\s+)(?:\(depref)))*\\s*$"))
   and all(deprefs[]; (.[2] | startswith("0000") | not) or (.[0] == null and .[1] == null))'
-# planlabels <k> <body of plan issue k, fenced blocks out>: the labels its `Labels:` line (after any indent) asks for,
-# as `<type label or empty><TAB><area label or empty>`; nothing with no such line. The line is a comma-separated list
-# of the pack's type label (TYPE) and one area label (the pack's areaPrefix, AREA, and more text with no white space
-# or comma), each at most once. A second such line, an empty item or any other label refuses it, naming the line,
-# exit 2: a plan's issue is a feature unless its body asks for the type label (bug: every one was filed as a bug).
-planlabels() { # <k> <body>
-  local l n x ty='' a='' xs=() ls=()
-  mapfile -t ls < <(grep '^[[:space:]]*Labels:' <<<"$2")
-  n=${#ls[@]}
-  if [ "$n" -gt 1 ]; then
-    printf -v l '"%.200s", ' "${ls[@]%$'\r'}"
-    echo "conveyor: issue $1 has $n lines that start with \"Labels:\", not one: ${l%, }; keep one; nothing filed" >&2; return 2
-  fi
-  [ "$n" = 1 ] || return 0
-  l=$(grep -m 1 '^[[:space:]]*Labels:' <<<"$2"); l=${l%$'\r'}
-  [[ $l =~ ,[[:space:]]*$ ]] || IFS=, read -ra xs <<<"${l#*:}"
-  [ ${#xs[@]} -gt 0 ] || xs=('')
-  for x in "${xs[@]}"; do
-    x=${x#"${x%%[![:space:]]*}"} x=${x%"${x##*[![:space:]]}"}
-    if [ -z "$ty" ] && [ "$x" = "$TYPE" ]; then ty=$x
-    elif [ -z "$a" ] && [ -n "$AREA" ] && [[ $x == "$AREA"?* && $x != *[[:space:][:cntrl:],]* ]]; then a=$x
-    else echo "conveyor: issue $1: the line \"${l:0:200}\" is not a comma-separated list of the type label $TYPE and one area label that starts with $AREA, each at most once: write it so; nothing filed" >&2; return 2; fi
-  done
-  printf '%s\t%s\n' "$ty" "$a"
-}
 # heldcheck <usage> <parent | -> <title> <body> [<title> <body>]...: the checks heldissues makes of each part before
 # it files the first, with no write, the mockup Controls check of the Foreman's filing hook among them (a body with a
 # `Mockup lines:` line needs a `## Controls` section, pylib/foreman/filing_actions.py issue_no_actions); for a plan's issue (<parent> `-`) it sets the caller's labs[k] (planlabels()), and
@@ -91,11 +67,13 @@ heldcheck() { # <usage> <parent | -> <title> <body> [<title> <body>]...
     [[ -n ${t//[[:space:]]/} && $t != *$'\n'* && -n ${body//[[:space:]]/} ]] || { echo "usage: $use ($w $k: a title of one line and a body)" >&2; return 2; }
     # shellcheck disable=SC2059 # UNFENCED_WHY is the format, with one %s
     h=$(unfenced 0 "" "$body") || { printf -v h "$UNFENCED_WHY" "$h"; echo "conveyor: $w $k: $h Nothing filed." >&2; return 2; }
-    grep -qE '^[[:space:]]*##[[:space:]]+Cause[[:space:]]*$' <<<"$h" || { [ "$p" = - ] && ty='which each issue of a plan needs' || ty="which its fix issue needs (it has the pack's type label, as a Foreman order's has)"
+    grep -qE '^[[:space:]]*##[[:space:]]+Cause[[:space:]]*$' <<<"$h" || { [ "$p" = - ] && ty='which each issue of a plan needs' || ty="which its fix issue needs (it has the pack's type label)"
       echo "conveyor: $w $k has no \"## Cause\" section, $ty: add it and run the command again; nothing filed" >&2; return 2; }
     ! grep -qE '^[[:space:]]*##[[:space:]]+What to build[[:space:]]*$' <<<"$h" || grep -qE '^[[:space:]]*##[[:space:]]+Design[[:space:]]*$' <<<"$h" \
       || { echo "conveyor: $w $k has a \"## What to build\" section and no \"## Design\" section, which decides what it leaves open (where new data is kept and its key, each limit with its unit, the one place that reads it): add it and run the command again; nothing filed" >&2; return 2; }
-    issueform "$body" > /dev/null || { echo "conveyor: $w $k: $ISSUEFORM_WHY Nothing filed." >&2; return 2; }
+    # issueform()'s own reason, which names the lines it can (ISSUEFORM_TWICE, ISSUEFORM_FENCED). Bug: this printed
+    # ISSUEFORM_WHY for each refusal, which tells the filer to add a section the body has.
+    r=$(issueform "$body") || { echo "conveyor: $w $k: $r Nothing filed." >&2; return 2; }
     # The Foreman's mockup Controls check (filing_actions.issue_no_actions): planissues run directly (plan preflight,
     # plan file) never reaches the Foreman's check of an ask's bodies. Its output goes in ca, not h: planlabels reads h.
     ca=$(printf '%s' "$body" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c "$PYMOD" pylib.foreman.filing_actions 2>&1) \

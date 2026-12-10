@@ -235,7 +235,7 @@
   // Its head's actions are taken out: drawn from an older part, they act on lines it no longer names (Declined's
   // "Dismiss all (n)" armed at n); the expand draws them again. So is a project its title named (ctx.title): the
   // project may have changed. Its fault is p.fault (panelFaults reads it in place of the state and the note it was
-  // drawn with), so Health still says a collapsed panel cannot be read. Its folded(data, ctx) gets its render's data.
+  // drawn with), so Health still says a collapsed panel cannot be read. Its folded(data, ctx, body) gets its render's data.
   function defer(p, part) {
     const fault = partFault(part).state === 'error', was = p.dirty ? p.fault : (p.state === 'error' || !!p.note);
     p.dirty = true; p.later = part; p.fault = fault;
@@ -243,7 +243,7 @@
     if (!fault) {
       try { shown = shownOf(p.mod, part); if (shown.pick || shown.wait) shown = null; } catch { shown = null; }
       try { if (shown && !shown.empty && p.mod.count) n = p.mod.count(shown.data); } catch { n = null; }
-      try { if (shown && typeof p.mod.folded === 'function') p.mod.folded(shown.data, p.ctx); } catch { /* its expand draws it */ }
+      try { if (shown && typeof p.mod.folded === 'function') p.mod.folded(shown.data, p.ctx, p.body); } catch { /* its expand draws it */ }
     }
     putCount(p, n);
     p.ctx.headActs(); p.ctx.title(null);
@@ -646,16 +646,18 @@
     if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run); else run();
   }
   // The feed opened or closed: the panel that says how live it is (Health, the one panel that reads ctx.feed()) is
-  // drawn again from the part it has; the others are left as they are.
+  // drawn again from the part it has; the others are left as they are. A part Health could not read (partFault) shows
+  // its error and Restart, above the rows of its last good read when it had one (drawBody, keptThrough): drawn again,
+  // the focused Restart was put in anew and lost the focus, so Health is left as it is then, kept rows and all.
   function feedChanged(open) {
     if (app.feedOpen === open) return;
     app.feedOpen = open;
-    const hp = panels.get('health');
+    const hp = panels.get('health'), kept = !!hp && !!app.last && partFault(app.last.panels[partOf('health')]).state === 'error';
     // Drawn anew when it is next drawn: now, when its tab opens, or when the page is shown again (shownAgain()).
-    if (hp) hp.drawn = undefined;
+    if (hp && !kept) hp.drawn = undefined;
     if (doc.hidden) return;
     status();  // Live or Polling
-    if (!app.loaded || !hp) return;
+    if (!app.loaded || !hp || kept) return;
     if (tabOf('health') !== app.tab) return;
     // While the page scrolls, drawn when the scroll ends (app-hold.js), with the part Health has then.
     hold('feed:health', () => { draw(hp, app.last.panels[partOf('health')]); arrangeSoon(); });
@@ -781,7 +783,8 @@
     if (a && a.matches('input, textarea, select')) return true;
     if (everywhere('input, textarea').some((f) => kept(f) && typed.has(fieldKey(f)))) return true;
     // Each two-click button while it waits for its second click, and each question open for a confirm, has data-armed.
-    if (everywhere('[data-armed]').length) return true;
+    // One in a collapsed panel (the Rules note's Undo: panels/rules.js keeps its mark there) holds nothing: no click reaches it.
+    if (everywhere('[data-armed]').some((b) => !b.closest('[data-collapsed="true"]'))) return true;
     return inFlight();
   }
   function reload() { reloading = true; window.location.reload(); }

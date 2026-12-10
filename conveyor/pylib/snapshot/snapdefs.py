@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The definitions the snapshot's last jq (lib/snapshot.sh snapshot()) builds its record with: the dollars of a list of
+"""The definitions the snapshot (snapmain.out()) builds its record with: the dollars of a list of
 steps (priced, leftout, estimated, usd, gap), a card's seats (seatsof) and cost so far (sofar), and Snap, the inputs
 with what that jq works out of them once ($c, $runsOf, $laterk, the times of a card, its parent, umbrella, split part,
 who opened its issue, a landed card's row and the forecast). The comments in lib/snapshot.sh say what each means."""
@@ -170,10 +170,18 @@ class Snap:
         # by design, and a failed issue line (dwkept(): GitHub refused the comment) is no failed close.
         return "issuefail" if il.get("result") != "ok" and unmet(c) is None else None
 
-    def track(self, c, perr):
+    def track(self, c, perr, rv=None):
+        """Card c's track; rv: its reviews() when the caller has them. The track reads c's wait as the belt row does:
+        a stale wait (waitof()) dropped. Bug: the track said "waiting on a card that changes the same files" on a card
+        whose row waits on none."""
+        # Imported here, not at the top: snapbelt imports this module.
+        from .snapbelt import waitof
+
         k = (id(c), perr)
         if k not in self.tracks:
-            self.tracks[k] = (c, track(c, self.mx, perr))
+            lv = c.get("live")
+            tc = {**c, "live": {**lv, "waits": None}} if truth(g(lv, "waits", "on")) and not truth(waitof(self, c)) else c
+            self.tracks[k] = (c, track(tc, self.mx, perr, rv))
         return self.tracks[k][1]
 
     def row(self, k, s, e):

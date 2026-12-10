@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 30
-# shim.sh (waitercheck, oldclaim) and a Foreman claimed on an engine that writes no index of marked sessions.
+# shim.sh (waitercheck, checked) and a Foreman claimed on an engine that writes no index of marked sessions.
 # Bug: once the project's pin moved to an engine with marks.sh, the shim ended each `waiter.sh --check` hook of that
 # session, as it had no index file, so its dead waiter was not started again until the turn ended. Also (newhook)
 # shim.sh and a plugin hook that the pinned commit, installed, does not have.
@@ -26,14 +26,17 @@ t_oldclaim() {
       && printf '#!/usr/bin/env bash\n' > "$o/conveyor/foreman/foreman.sh" \
       && chmod +x "$o/conveyor/foreman/waiter.sh" "$o/conveyor/foreman/foreman.sh" \
       || fail "the fixture was not made"
-    # The claim, as commands/foreman.md runs it, on the pinned engine with no marks.sh.
+    # s1 was checked by an engine with marks.sh before (its file in foreman-checked), then the pin moved back.
+    mkdir -p "$T/state/conveyor/foreman-checked" && : > "$T/state/conveyor/foreman-checked/s1" || fail "the fixture was not made"
+    # The claim, as commands/foreman.md runs it, on the pinned engine with no marks.sh: it must take that file away.
     bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh claim s1 || fail "the claim through the shim failed"
     # The pin's engine now has marks.sh, and s1 still has no index file.
     : > "$o/conveyor/foreman/marks.sh"
     echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
     [ "$(cat "$T/runs" 2>/dev/null)" = --check ] \
       || fail "the shim ended the first --check hook on an engine with marks.sh of a session claimed on an engine without it"
-    # That run is the one waiter.sh needs to index the mark: the stand-in writes none, so the next hook ends.
+    # That run is the one waiter.sh needs to index the mark: the stand-in writes none and exits 0, so the shim keeps
+    # s1's checked file and the next hook ends.
     rm -f "$T/runs"
     echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
     [ ! -e "$T/runs" ] || fail "the shim ran waiter.sh --check again for a session with no index file after its first run"
@@ -41,8 +44,8 @@ t_oldclaim() {
 }
 
 # The older engine also claims from the hooks `foreman.sh start` (a /clear in the marked session) and `foreman.sh
-# words` (the role accepted in words), never through `foreman.sh claim`. Bug it catches: the shim kept no oldclaim file
-# for those, so after the pin moved to an engine with marks.sh the session's --check hooks ended in the shim.
+# words` (the role accepted in words), never through `foreman.sh claim`. Bug it catches: the shim kept no file of an
+# older-engine claim for those, so after the pin moved to an engine with marks.sh the session's --check hooks ended in the shim.
 t_hookclaim() {
   CASE=hookclaim T=$B/hookclaim
   local M=$T/main o=$T/data/conveyor/versions/$OLD in s
@@ -69,6 +72,44 @@ t_hookclaim() {
   ) || exit 1
 }
 
+# The prompt hooks `foreman.sh words` and `waiter.sh --check` run at once. Bug it catches: when the pin moved to an
+# engine with marks.sh while the older engine's words hook ran, the --check hook ran waiter.sh before that hook wrote
+# its mark and the shim kept the session's checked file, so the next --check hook ended with no waiter.sh run. The
+# older engine's foreman.sh stand-in holds at its mark (two FIFOs) while the real shim runs the --check hook.
+# Round ended: the --check ends before the claim does, so the claim must take away its checked file. Round held: the
+# waiter.sh stand-in holds (two more FIFOs) until the claim has ended, so the claim must take away its pending file;
+# a claim that leaves pending files lets that check write the checked file after it.
+t_claimrace() {
+  CASE=claimrace T=$B/claimrace
+  local M=$T/main o=$T/data/conveyor/versions/$OLD bg ck round
+  ( export XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state HOME=$T/home CONVEYOR_TEST_SHM=$T/shm CLAUDE_PROJECT_DIR=$M
+    mkdir -p "$HOME" "$T/shm" "$o/conveyor/foreman" "$M/.conveyor" && git init -q "$M" \
+      && mkfifo "$T/at" "$T/go" "$T/wat" "$T/wgo" \
+      && jq -n --arg c "$OLD" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json" \
+      && printf '#!/usr/bin/env bash\necho "$*" >> %q\n[ ! -e %q ] || { echo at > %q; read -r -t 10 _ < %q; }\n' \
+        "$T/runs" "$T/hold" "$T/wat" "$T/wgo" > "$o/conveyor/foreman/waiter.sh" \
+      && printf '#!/usr/bin/env bash\ncat > /dev/null; echo at > %q; read -r -t 10 _ < %q\n' "$T/at" "$T/go" > "$o/conveyor/foreman/foreman.sh" \
+      && chmod +x "$o/conveyor/foreman/waiter.sh" "$o/conveyor/foreman/foreman.sh" \
+      || fail "the fixture was not made"
+    for round in ended held; do
+      rm -f "$o/conveyor/foreman/marks.sh"
+      echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh words & bg=$!
+      read -r -t 10 _ < "$T/at" || fail "round $round: the older engine's words hook did not start"
+      : > "$o/conveyor/foreman/marks.sh"
+      [ "$round" = ended ] || : > "$T/hold"
+      echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check & ck=$!
+      [ "$round" = ended ] || read -r -t 10 _ < "$T/wat" || fail "round $round: the first --check did not run waiter.sh"
+      [ "$round" = held ] || wait "$ck" || fail "round $round: the first --check through the shim failed"
+      echo go > "$T/go"; wait "$bg" || fail "round $round: the words hook through the shim failed"
+      [ "$round" = ended ] || { echo go > "$T/wgo"; wait "$ck"; } || fail "round $round: the first --check through the shim failed"
+      rm -f "$T/runs" "$T/hold"
+      echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
+      [ "$(cat "$T/runs" 2>/dev/null)" = --check ] \
+        || fail "round $round: the shim ended the --check hook after an older engine's words hook marked the session during an earlier check"
+    done
+  ) || exit 1
+}
+
 # A plugin hook that the project's pinned commit, installed, does not have (the plugin is newer than the pin). Bug it
 # catches: the shim said "Conveyor's guards are off" for it, while every guard that commit has still ran.
 t_newhook() {
@@ -84,7 +125,7 @@ t_newhook() {
   ) || exit 1
 }
 
-cases=(oldclaim hookclaim newhook)
+cases=(oldclaim hookclaim claimrace newhook)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

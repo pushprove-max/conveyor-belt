@@ -77,7 +77,8 @@ fi
 # After the diff: the loop and stub checks do not read the helpers of extra, and the sleep check skips them (more).
 files+=("${extra[@]}"); more+=("${extra[@]}")
 # The keys go to awk by a file, not as an argument: one argument holds at most 128 KiB on Linux, and a big diff has more.
-bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") -v named="$named" '
+# The program goes by a file too, after the shell line scan's (conveyor/lib/shscan.awk), whose shshift() here() calls.
+bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") -v named="$named" -f conveyor/lib/shscan.awk -f <(printf '%s' '
   BEGIN { while ((getline x < kf) > 0) if (x != "") keep[x] = 1; close(kf)
     while ((getline x < mf) > 0) if (x != "") nosleep[x] = 1; close(mf)
     # A pipe (| or |&, not ||) into a reader that ends early: grep with -q (in a group of flags too), --quiet or
@@ -157,13 +158,13 @@ bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") -v n
   # $-quoted one, k a backquoted command, b a ${...}, p a $(...), whose text is code again, with quotes of its own).
   # A here-document (<<WORD, <<-WORD, the word quoted or not) is text too, up to the line that is its word: a quote
   # in it opens nothing in the code after it. Each line of it is read on its own, as a line of a script it may write.
-  # here(l, k): the length of the << at k of l and its word, the word kept in hd (tabs: <<-); 0 when it begins no
-  # here-document (a shift in a ((...)), or no word after it).
-  function here(l, k,   r, a, b, w) {
-    a = b = substr(l, 1, k - 1); if (gsub(/[(][(]/, "", a) > gsub(/[)][)]/, "", b)) return 0
+  # here(l, k): the length of the << at k of l and its word, the word kept in hw (tabs: <<-); 0 when it begins no
+  # here-document (a shift in a ((...)): shshift(), conveyor/lib/shscan.awk), or no word after it).
+  function here(l, k,   r, w) {
+    if (shshift(l, k)) return 0
     r = substr(l, k + 2)
     if (!match(r, /^-?[ \t]*(\047[^\047]*\047|"[^"]*"|\\?[A-Za-z_][A-Za-z0-9_.-]*)/)) return 0
-    w = substr(r, 1, RLENGTH); tabs[++nh] = (w ~ /^-/); sub(/^-?[ \t]*\\?/, "", w); gsub(/["\047]/, "", w); hd[nh] = w
+    w = substr(r, 1, RLENGTH); tabs[++nh] = (w ~ /^-/); sub(/^-?[ \t]*\\?/, "", w); gsub(/["\047]/, "", w); hw[nh] = w
     return RLENGTH + 2
   }
   function reason(l,   k, k0, c, d, x, p, h, w, cmt) {
@@ -200,7 +201,7 @@ bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") -v n
     for (i = 1; i <= n; i++) {
       if (hi == nh) { cm[i] = reason(line[i]); cl[i] = cs; continue }
       l = line[i]; if (tabs[hi + 1]) sub(/^\t+/, "", l)
-      if (l == hd[hi + 1]) { hi++; cm[i] = cl[i] = ""; continue }
+      if (l == hw[hi + 1]) { hi++; cm[i] = cl[i] = ""; continue }
       j = sp; ctx[++sp] = ""; body = 1; cm[i] = reason(line[i]); cl[i] = cs; body = 0; sp = j
     }
     for (i = 1; i <= n; i++) why[i] = says(cm[i], "sleep")
@@ -250,7 +251,7 @@ bad=$(awk -v kf=<(printf '%s\n' "$chg") -v mf=<(printf '%s\n' "${more[@]}") -v n
   }
   FNR == 1 && NR != 1 { flush() }
   { name = FILENAME; line[++n] = $0 }
-  END { flush() }' "${files[@]}") || { echo "test lint: the files could not be read"; exit 1; }
+  END { flush() }') "${files[@]}") || { echo "test lint: the files could not be read"; exit 1; }
 [ -z "$bad" ] && exit 0
 loops=$(grep $'^loop\t' <<<"$bad" | cut -f2-); stubs=$(grep $'^stub\t' <<<"$bad" | cut -f2-); limits=$(grep $'^limit\t' <<<"$bad" | cut -f2-)
 pipes=$(grep $'^pipe\t' <<<"$bad" | cut -f2-)

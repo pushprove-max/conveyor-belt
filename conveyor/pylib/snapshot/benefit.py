@@ -8,7 +8,7 @@ import re
 
 from ..fences import Unparsed
 from .benefitwait import benefitclaims, held, marked
-from .jqv import key, test
+from .jqv import sort_by, test
 
 LABEL = "benefit-approved"
 
@@ -104,7 +104,7 @@ def versions(i):
     if ed.get("totalCount") == 0:
         return [{"by": login(i.get("author")), "text": i.get("body")}]
     return [{"by": login(e.get("editor")), "text": e.get("diff") if e.get("deletedAt") is None else None}
-            for e in sorted(ed.get("nodes") or [], key=lambda e: key(e.get("editedAt")))]
+            for e in sort_by(ed.get("nodes") or [], lambda e: e.get("editedAt"))]
 
 
 def bytext(i, who):

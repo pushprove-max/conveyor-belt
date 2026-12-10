@@ -160,7 +160,8 @@
   const late = (s) => s.state === 'started' && S.ctx.now() - s.took >= LATE_MS;
   function sent(a) {
     const repo = S.d.repo, s = S.psSent.get(repo), l = latest(), t = l && typeof l.start === 'string' ? Date.parse(l.start) : NaN;
-    // A send whose answer was for another project (send() calls no then on it) leaves sending with nothing busy.
+    // A send that went out with nothing (send() refuses one while another is busy) leaves sending with nothing busy.
+    // An answer for another project still sets started or refused here (Run scan's send() runs its callbacks for any).
     if (s && (a || (s.state === 'started' && t >= Math.floor(s.at / 1000) * 1000) || (s.state === 'sending' && !S.busy))) S.psSent.delete(repo);
     return S.psSent.get(repo) || null;
   }
@@ -174,7 +175,7 @@
       const wait = () => { const s = S.psSent.get(repo); setTimeout(() => { if (S.psSent.get(repo) === s) draw(); }, LATE_MS); };
       // The refusal shows under Run scan alone: no gives send() an empty note in place of its "Not done:".
       send('pattern-scan', args, (t) => `Started: ${NAME}. ${t.replace(/^conveyor: /, '')}`.trim(), (t) => { back('started', t.replace(/^conveyor: /, '')); wait(); },
-        (no, lost, came) => { back(came ? 'started' : 'refused', came ? CAME : no); if (came) wait(); return ''; });
+        (no, lost, came) => { back(came ? 'started' : 'refused', came ? CAME : no); if (came) wait(); return ''; }, true);
     });
     b.disabled = !can;
     row.append(b, h('span', 'board-from', can ? 'A session reads the commits, finds the bugs that come back and proposes cards to stop them. It changes nothing.'

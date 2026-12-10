@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot's smaller parts (snapshot(), lib/snapshot.sh), each as its shell and jq there make it: the prices
+"""The snapshot's smaller parts (assemble.py), each as the shell and jq of lib/snapshot.sh made it: the prices
 (dashboard_limit.py cardlines), the files and screenshots of each card waiting for the owner's yes, the cards whose
 branch is on main (branchon()) and the landed commits main lacks (offmain(), lib/lane.sh), the three days, the whole
 test's failure, the engine's refused commit, the flaky cases, the test rules' burst, the models with no price and their
@@ -197,9 +197,10 @@ def fufiles(f, es):
     return out
 
 
-def onmain(f, rows):
+def onmain(f, rows, ended):
     """(onmain, the landed commits of the cards of issue 0 main lacks): the blocked land-branch cards whose branch's
-    change main holds, and soff (offmain())."""
+    change main holds, and soff (offmain()) of the landed lines of rows and of the ended list's records (ended), as
+    testpick() gives offlanded() both (lib/testaction.sh)."""
     mc = (git(f, "rev-parse", "-q", "--verify", f"refs/heads/{branch(f)}^{{commit}}") or "").strip()
     mt = (git(f, "rev-parse", "-q", "--verify", f"{mc}^{{tree}}") or "").strip() if mc else ""
     if not mt:
@@ -213,6 +214,8 @@ def onmain(f, rows):
             landed0.append(r["sha"])
         elif r.get("step") == "blocked" and isinstance(x.get("branch"), str) and _on(f, r, mc, mt):
             on.append(r["card"])
+    landed0 += [r["sha"] for r in ended if isinstance(r, dict) and r.get("issue") == 0 and r.get("step") == "landed"
+                and isinstance(r.get("sha"), str)]
     return on, offmain(f, mc, landed0) if landed0 else []
 
 
@@ -299,7 +302,7 @@ def engrefused(f):
 
 
 def flaky(f, ht, issues, defs, refs, ctl):
-    """fl: each flaky case of the FLAKY_DAYS to the health time, its card count, issue and the files it counts for.
+    """fl: each flaky case of the FLAKY_DAYS to the health time or kept off, its card count, issue and the files it counts for.
     cards counts only the entries a card's test step added that the Tests page can fix (fixable(), panels/tests.js):
     not flakycard()'s (a note: the case's verdict is card), and none before the Test history start (ctl's testsFrom,
     as the Tests page counts its failures from it, fromstart())."""
@@ -310,7 +313,9 @@ def flaky(f, ht, issues, defs, refs, ctl):
     fd = [x for x in (v.get("filed") if isinstance(v.get("filed"), list) else []) if isinstance(x, dict)]
     es = [x for x in (v.get("entries") if isinstance(v.get("entries"), list) else []) if isinstance(x, dict) and isinstance(x.get("case"), str)]
     out = []
-    for c in sorted({x["case"] for x in es}):
+    # A filed case with no entry left counts too: flakyoff() (lib/flaky.sh) keeps it off while its issue is open, and
+    # Put back (putBack(), parts/tests-runs.js) must name each case its issue holds.
+    for c in sorted({x["case"] for x in es} | {x["case"] for x in fd if isinstance(x.get("case"), str)}):
         grp = [x for x in es if x["case"] == c]
         last = ([x for x in fd if x.get("case") == c] or [{}])[-1]
         n, at = last.get("issue"), last.get("closedAt") if isinstance(last.get("closedAt"), str) else None
@@ -423,8 +428,8 @@ def fulltest(f):
 
 def wholeruns(cards, n=10):
     """The last n whole-suite runs of either starter (CARDS/suite-runs.jsonl, wholerun(), lib/fulltest.sh), newest
-    first by their end (time): a run found dead is added when found, after runs that ended later than it. Lines of one
-    time keep the file's order; a line that is not an object is left out, and a project with no file gets []."""
+    first by their end (time): a run found dead is added when found, after runs that ended later than it. Of lines of
+    one time, the last in the file comes first; a line that is not an object is left out, and a project with no file gets []."""
     rs = jsonl(readtext(os.path.join(cards, "suite-runs.jsonl")))
     return sorted(rs, key=lambda r: r.get("time") if isinstance(r.get("time"), str) else "")[-n:][::-1]
 
@@ -434,10 +439,10 @@ def presetlist(f):
     from .. import control as ctlpkg
     if not f.o.get("presets0"):
         return None
-    miss = " ".join(c for c in f.clinames.split() if not f.which(f.clibin.get(c, c)))
+    # missing is empty: the list (listing(), control/presets.py) reads no CLI that is not installed.
     words = [f"{k}={f.o.get(k, '')}" for k in ("presets0", "presets", "presettop", "presetrules", "suitetag")] + [
         f"nowmax={f.nowmax}", f"lanesmax={f.lanesmax}", f"lanekinds={enc(f.lanekinds)}", f"cardidre={f.cardidre}",
-        f"efforts={enc(f.efforts)}", f"clinames={f.clinames}", f"missing={miss}", f"clock={f.now}",
+        f"efforts={enc(f.efforts)}", f"clinames={f.clinames}", "missing=", f"clock={f.now}",
         f"holdlog={os.path.join(f.st, 'holds-dropped.jsonl')}", f"cap0={f.cap0}", f"host={f.host}"]
     # A refusal with code 3 asks for the top of the presets: read once more with the newest one.
     for again in (False, True):

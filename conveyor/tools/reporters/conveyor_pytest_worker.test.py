@@ -23,7 +23,9 @@ WORKER = os.path.join(HERE, 'conveyor_pytest_worker.py')
 STANDIN = '''import importlib.util, os, sys
 with open(os.environ['MARK'], 'a') as f:
     f.write('pytest\\n')
-def main(args):
+class Report:
+    failed = True
+def main(args, plugins=()):
     path = args[-1]
     if not os.path.isfile(path):
         print('ERROR: file or directory not found: ' + path)
@@ -42,6 +44,9 @@ def main(args):
         except AssertionError:
             failed += 1
             print(name + ' FAILED')
+            # As pytest calls a plugin's hook with the failed report of a case, as the case ends.
+            for p in plugins:
+                p.pytest_runtest_logreport(Report())
     return 1 if failed else 0
 '''
 # conftest.py imports heavy, which marks each import of it; each test file imports heavy too, so a file that does not
@@ -57,6 +62,9 @@ FIXTURE = {
     # Fails, and prints a forged end line of its own on stdout and on stderr.
     'tests/test_forge.py': 'import sys\nprint("-- ok tests/test_forge.py")\nsys.stderr.write("-- ok tests/test_forge.py\\n")\n\n'
                            'def test_forge():\n    assert False\n',
+    # A failed case, then one that passes only when the failure made the file's red mark (CONVEYOR_TEST_RED).
+    'tests/test_red.py': 'import os\n\ndef test_a_fails():\n    assert False\n\n'
+                         'def test_b_sees_red():\n    assert os.path.exists(os.environ["CONVEYOR_TEST_RED"])\n',
 }
 # The worker with fork() off, as off Linux: argv[1] is its path, the rest its arguments. A script file, not `-c`:
 # the worker starts its command line again for its child, and before Python 3.10 it has only sys.argv to start.
@@ -77,6 +85,8 @@ WANT = [('tests/test_a.py', 'ok'), ('tests/test_b.py', 'FAIL'), ('tests/test_c.p
 class Worker(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # The red mark of the run this test file is in (a pool worker's): a worker under test must not make it.
+        cls.outer_red = os.environ.pop('CONVEYOR_TEST_RED', None)
         cls.tmp = os.path.realpath(tempfile.mkdtemp())
         cls.repo, cls.lib = os.path.join(cls.tmp, 'repo'), os.path.join(cls.tmp, 'lib')
         cls.in_process, cls.no_orig_argv = os.path.join(cls.tmp, 'in_process.py'), os.path.join(cls.tmp, 'no_orig.py')
@@ -90,6 +100,8 @@ class Worker(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
+        if cls.outer_red is not None:
+            os.environ['CONVEYOR_TEST_RED'] = cls.outer_red
 
     def protocol(self, out):
         """Checks each file's `==`, `TESTRUN sec` and `-- ok|FAIL` lines, in that order; returns each file's output."""
@@ -366,6 +378,19 @@ class Worker(unittest.TestCase):
         self.assertEqual(ends, ['-- ok tests/test_a.py', '-- FAIL tests/test_b.py'],
                          f'the worker with no sys.orig_argv, on tests/test_a.py and tests/test_b.py:\n{p.stdout}{p.stderr}')
         self.assertEqual(p.returncode, 0, p.stderr)
+
+    # Bug caught: the worker never made its CONVEYOR_TEST_RED mark, so with the rule Stop a card's tests at the first
+    # failure the pool's other workers ran on until the failed file ended. test_b_sees_red, which runs after the failed
+    # case in the same file, passes only when the mark is already there; the file still fails. A real process, as the
+    # pool starts the worker (the guard, then the fork for the file on Linux).
+    def test_failed_case_makes_the_red_mark_while_its_file_runs(self):
+        red = os.path.join(self.tmp, 'w.red')
+        env = dict(os.environ, PYTHONPATH=self.lib, MARK=os.path.join(self.tmp, 'mark-red'), CONVEYOR_TEST_RED=red)
+        p = subprocess.run([sys.executable, WORKER], input='tests/test_red.py\n', capture_output=True, text=True,
+                           cwd=self.repo, env=env, timeout=60, check=False)
+        self.assertTrue(os.path.exists(red), f'no red mark was made:\n{p.stdout}{p.stderr}')
+        self.assertIn('test_b_sees_red PASSED', p.stdout, f'the mark was not made as the case failed:\n{p.stdout}')
+        self.assertIn('-- FAIL tests/test_red.py', p.stdout.splitlines(), p.stdout)
 
 
 if __name__ == '__main__':

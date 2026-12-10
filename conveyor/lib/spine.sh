@@ -15,7 +15,7 @@
 # shellcheck disable=SC2034 # set in lib/prompts.sh, read there and in lib/willcheck.sh
 SPINE=''
 # True when the rule Skip the Test step is on in the record the card started on (CARDCTL, which its sessions read), else
-# in the live one; a record that cannot be read is off.
+# in the live one; a record that cannot be read is off. testskip() (lib/testrun.sh) reads the rule through it.
 testskipon() { [ "$(jq -r '.rules.testskip' <<<"${CARDCTL:-$(ctl 2>/dev/null)}" 2>/dev/null)" = true ]; }
 # What the build brief's copy of the review's tests-and-words bullet says in place of SPINE (reviewrule()).
 # shellcheck disable=SC2034 # read in lib/willcheck.sh
@@ -90,9 +90,6 @@ SPINETEXT='In this project `test.cardSpine` in `.conveyor/project.json` is set: 
 # `conveyor.sh tests spine` (spineshow()) and doctor (spinedoctor()) print them.
 SPINESKIPPED='The Spine is set, but the rule Skip the Test step is on: cards do not run it, and the rules for fewer tests are off'
 SPINENOCORE='The Spine is set, but pipelineFiles names no core path: the rules for fewer tests are off'
-# The warning `control rules testskip=on` prints on stderr with a Spine set (control(), lib/control.sh): the rule is
-# saved, and spinetext() then gives the cards no Spine text.
-SPINESKIPOFF="$SPINESKIPPED"
 SPINESLOW="The Spine takes <n> s: each card's Test step runs it"
 # `conveyor.sh tests spine` (commands/tests.sh): each file of <spine json> (test.cardSpine, empty or null for none)
 # with its median run time in the record of suite runs ($SUITERUNS, lib/suiterecord.sh), the total, the state line
@@ -104,14 +101,13 @@ SPINESLOW="The Spine takes <n> s: each card's Test step runs it"
 # reads it.
 spineshow() { # <spine json> <testskip> <pipelineFiles json>
   local d
-  # med(): the median of jq/metrics.jq, null for no time.
-  d=$(<"$HERE/jq/metrics.jq") || { echo "conveyor: $HERE/jq/metrics.jq could not be read" >&2; return 1; }
+  d=$(spinerunsjq) || return 1
   { cat "$SUITERUNS" 2>/dev/null || :; } | jq -rRn --argjson s "${1:-null}" --arg skip "$2" --argjson p "${3:-null}" \
     --arg off "$SPINESKIPPED" --arg nocore "$SPINENOCORE" --arg slow "$SPINESLOW" "$d"'
     def r: . * 10 | round / 10;
-    [inputs | fromjson? | objects | .files | objects] as $runs
+    spineruns as $runs
     | (if ($s | type) == "array" then reduce $s[] as $f ([]; if any(.[]; . == $f) then . else . + [$f] end) else [] end) as $l
-    | [$l[] as $f | {f: $f, m: ([$runs[] | .[$f] | objects | .sec | numbers] | med)}] as $rows
+    | [$l[] as $f | {f: $f, m: filemed($runs; $f)}] as $rows
     | ([$rows[].m | numbers] | add // 0) as $t
     | ($rows[] | "\(.f)  " + (if .m == null then "no run on record" else "\(.m | r) s" end)),
       (if ($l | length) > 0 then "Total: \($t | r) s" else empty end),
@@ -121,9 +117,18 @@ spineshow() { # <spine json> <testskip> <pipelineFiles json>
       (if ($l | length) > 0 and ($p // []) == [] then $nocore else empty end),
       (if $t > 120 and $skip != "true" then $slow | sub("<n>"; "\($t | r)") else empty end)'
 }
+# The jq definitions spineshow() and spinepropose() read the record of suite runs with: med() of jq/metrics.jq (the
+# median, null for no time), spineruns (the `files` object of each line that is JSON, in order) and filemed($runs; $f)
+# (the median of $f's numeric `sec` in those runs). Fails, saying so, when metrics.jq cannot be read.
+spinerunsjq() {
+  local d
+  d=$(<"$HERE/jq/metrics.jq") || { echo "conveyor: $HERE/jq/metrics.jq could not be read" >&2; return 1; }
+  printf '%s\n%s' "$d" 'def spineruns: [inputs | fromjson? | objects | .files | objects];
+    def filemed($runs; $f): [$runs[] | .[$f] | objects | .sec | numbers] | med;'
+}
 # doctor's lines for a project with a Spine (test.cardSpine not unset or []), none for one with none: a `missing:` line
-# for each file of the list that git does not track in main's checkout, as each card's Test step stops at it
-# (spinelist(), lib/cardlist.sh); a `warning:` line when the rule Skip the Test step is on, as no card runs the Spine
+# for each file of the list that git does not track in main's checkout, as a card's Test step stops at it when the step
+# runs (spinelist(), lib/cardlist.sh; with the rule on, or teststep solo alone, cardtest() runs no Spine); a `warning:` line when the rule Skip the Test step is on, as no card runs the Spine
 # then; a `warning:` line when pipelineFiles is unset or [], as the rules for fewer tests are then off (spinetext());
 # a `note:` line of SPINESLOW when its total is over 120 s and the rule is off; one `note:` line when the pack's
 # areas map a glob and no area rule file is marked core (spinemarks()); and the Release-Tier line when the last whole-suite run is old or
@@ -139,7 +144,7 @@ spinedoctor() {
   fi
   while IFS= read -r f; do
     [ "$(git -C "$MAIN" -c core.quotePath=false ls-files -- ":(literal)$f" 2>/dev/null)" != "$f" ] || continue
-    echo "missing: $f in git, which test.cardSpine in .conveyor/project.json names (each card's Test step stops at a Spine file git does not track); fix: commit $f, or take it out of test.cardSpine"
+    echo "missing: $f in git, which test.cardSpine in .conveyor/project.json names (while the rule Skip the Test step is off, each card's Test step stops at a Spine file git does not track); fix: commit $f, or take it out of test.cardSpine"
     rc=1
   done < <(jq -r '.[]' <<<"$sj" | awk '!s[$0]++')
   s=$(ctl 2>/dev/null | jq -r '.rules.testskip' 2>/dev/null) || s=''
@@ -183,22 +188,25 @@ SPINELATER=spine-later
 # The most files setup's first Spine (spinepropose()) names.
 SPINEPROPOSE=8
 # Setup's first Card Spine (setup(), lib/setup.sh), from the tracked test files of main's checkout by <patterns> (a
-# JSON list of globs, as tests.patterns; testonly(), lib/cardlist.sh, with the TESTRX names() makes of them): of those
+# JSON list of globs, as tests.patterns; testonly(), lib/cardlist.sh, with the TESTRX names() makes of them, and with
+# no runner of the pack's test commands (TESTRUNNERS, as names() makes it: `tests spine add` refuses one): of those
 # with a failure in the record of suite runs ($SUITERUNS), the SPINEPROPOSE fastest by their median `sec` (as
 # spineshow() reads it; a file with no time after those with one); with none, the SPINEPROPOSE that the most commits
 # of the last 90 days on HEAD change. Prints `runs` or `git` on its first line, then the files, one a line; `none`
-# alone when neither gives a file; nothing when no tracked file is a test file. Fails when a read fails.
-spinepropose() { # <patterns>
+# alone when neither gives a file; nothing when no tracked file is a test file. Fails when a read fails. With <test
+# command> (setup's --test while there is no pack), the runners are those of that command, not the pack's.
+spinepropose() { # <patterns> [<test command>]
   # The file list goes to jq as a file: as an argument, a large tree passes Linux's 128 KiB limit of one.
-  local TESTRX TESTRUNNERS='' fs d p
+  local TESTRX TESTRUNNERS='' RUNNERTEST=${2:-} fs d p
   TESTRX=$(jq -r "$GLOBRX"'globsrx' <<<"$1") && [ -n "$TESTRX" ] || return 1
+  TESTRUNNERS=$(runnerfiles | testpaths) || return 1
   fs=$(git -C "$MAIN" -c core.quotePath=false ls-files | testonly) || return 1
   [ -n "$fs" ] || return 0
-  d=$(<"$HERE/jq/metrics.jq") || { echo "conveyor: $HERE/jq/metrics.jq could not be read" >&2; return 1; }
+  d=$(spinerunsjq) || return 1
   p=$({ cat "$SUITERUNS" 2>/dev/null || :; } | jq -rRn --rawfile f <(printf '%s\n' "$fs") --argjson n "$SPINEPROPOSE" "$d"'
-    [inputs | fromjson? | objects | .files | objects] as $runs
+    spineruns as $runs
     | [$f | split("\n")[] | select(. != "") as $x | select(any($runs[]; .[$x] | objects | .result == "fail"))
-        | {f: $x, m: ([$runs[] | .[$x] | objects | .sec | numbers] | med)}]
+        | {f: $x, m: filemed($runs; $x)}]
     | sort_by(.m == null, .m, .f) | .[:$n][].f') || return 1
   [ -z "$p" ] || { printf 'runs\n%s\n' "$p"; return 0; }
   p=$(git -C "$MAIN" -c core.quotePath=false log --since=90.days.ago --format= --name-only HEAD 2>/dev/null \

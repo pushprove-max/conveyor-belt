@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The snapshot in one process (lib/snapshot.sh snapshot()): each input of snapmain.out() read from its source with
-this package's readers, in the order snapshot() reads them, then the record ("> $d/out") and what the shell adds to
+"""The snapshot in one process (snapbuild(), commands/snapshot.sh, runs it after snapfacts()): each input of
+snapmain.out() read from its source with this package's readers, then the record ("> $d/out") and what the shell adds to
 it before it prints it (snaptail.py).
 
 Usage: python3 -S -m pylib.snapshot <state folder> <key>=<value>...    (from conveyor/; stdb_rpc -m snapshot runs it
@@ -26,6 +26,7 @@ from . import (
     acts,
     bench,
     cards,
+    growwaits,
     healthin,
     healthrun,
     hostcli,
@@ -177,17 +178,6 @@ def build(f, err):
             os.unlink(records.link(f))
 
 
-def landedtsv(f):
-    """landedall() as upread() reads it: each card of the landed list as its landed line."""
-    out = []
-    for y in (readtext(os.path.join(f.st, "landed.tsv")) or "").split("\n"):
-        p = y.split("\t")
-        if len(p) >= 2 and re.fullmatch("[0-9]+", p[1]):
-            out.append({"card": p[0], "issue": int(p[1]), "step": "landed", "sha": p[2] if len(p) > 2 else "",
-                        "time": p[3] if len(p) > 3 else ""})
-    return out
-
-
 def guarded(f, c, iss, lines):
     """upread()'s guarded: each open issue with seats of its own whose accounts are at the guard (cardheld())."""
     if c.get("guard") is None or not isinstance(c.get("cards"), dict):
@@ -215,7 +205,7 @@ def pickall(f, c, iss, k):
              "np": f.get("labels.nonProductAreas"), "nobenefit": f.nobenefit, "built": f.text("labels.built"),
              "now": f.clock(), "guarded": guarded(f, c, iss, k.cards + k.retried), "shuts": [f.shut, f.ownshut, f.engshut]}
         r, old = healthrun.recs(f, k)
-        cs = records.loads((k.ended or "").split("\n")) + landedtsv(f) + r
+        cs = records.loads((k.ended or "").split("\n")) + records.landedtsv(f) + r
         o["off"] = parts.offlanded(f, [x["sha"] for x in cs if isinstance(x, dict) and x.get("issue") == 0
                                        and x.get("step") == "landed" and isinstance(x.get("sha"), str)])
         return upnext(iss, cs, old, o)
@@ -367,16 +357,16 @@ def inputs(f, err):
     models = h.get("models")
     acct = c.get("account") if isinstance(c, dict) and isinstance(c.get("account"), str) else ""
     with procs.stage("archive"):
-        arows, apushes, ajudged = rowsio.archrows(k.archat, cst)
+        arows, apushes, ajudged = rowsio.archrows(k.archat, cst, k.cards)
         allrows = rowsio.archjoin(arows, rows) if arows else rows
     al = rowsio.withlive(allrows, old, models, lv["live"], lv["proof"], livefiles.aways(f.cards), livefiles.offcaps(f.cards),
-                         livefiles.redtitles(f.path("MAINRED")))
+                         livefiles.redtitles(f.path("MAINRED")), f.o.get("movedout") or "")
     with procs.stage("pricing"):
         pc, pr, pricedok = parts.priced(f, al)
     cf, cp = far(f)
     area, fu, builtl = f.text("labels.areaPrefix"), f.text("labels.followup"), f.text("labels.built")
     ua, rw, q, nx, bl = picklists(f, c, iss, k, area, fu, builtl)
-    onm, soff = parts.onmain(f, rows)
+    onm, soff = parts.onmain(f, rows, records.loads((k.ended or "").split("\n")))
     ht = int(fromdate(h["time"]))
     day, since, prev, t0d, t0w, t0p = parts.days(ht)
     # The keys of the kept Tests parts, read before any of them reads its inputs (testkeys.py); the test owners, kept
@@ -396,15 +386,17 @@ def inputs(f, err):
     procs.snaphook(f, "cardruns")
     cs, waits = runskept.cardruns(f, pc, ht, k.samples, every, yes)
     tt = tacards(f)
+    lines = records.loads(k.cards + k.retried)  # the live and the retried card lines
     i = ({"hs": h, "control": c, "all": [cs, waits], "max": f.maxreviews, "lim": limits(f, acct), "iss": iss, "tt": tt,
             "fuch": parts.fufiles(f, tt["queued"]),
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
             "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
-            "privshut": f.o.get("privshut") or "",
+            "privshut": f.o.get("privshut") or "", "movedout": f.o.get("movedout") or "",
             "prio": parts.pk(f, "labels.priorities", []), "next": nx, "ua": ua, "cf": cf, "cp": cp, "q": q,
-            # The issues still filing follow-ups as the open issues were read (filingnow(), DEPS), from the card lines
-            # health read (health_() read them above): the queue's cards with no GitHub issue wait on them.
-            "fn": cards.filingnow(healthrun.recs(f, k)[0], cards.readat(iss, f.path("ISSUESREAD"))),
+            # The issues still filing follow-ups as the open issues were read (filingnow(), DEPS), each with its state
+            # (filingstates()), from the card lines health read (health_() read them above): the queue's cards with no
+            # GitHub issue wait on them.
+            "fn": cards.filingstates(healthrun.recs(f, k)[0], cards.readat(iss, f.path("ISSUESREAD"))),
             "rb": release.relbodies(f, c), "rq": release.redqueued(f, k.cards, k.ended, pushedto(f, c)), "rw": rw,
             "mt": parts.maintest(f, iss), "ft": parts.fulltest(f), "su": alt(release.suites(f), []), "rl": release.releasemain(f),
             "dr": release.driftof(f, k.cards, k.retried), "fl": parts.flaky(f, ht, iss, defs, refs, c), "eng": parts.engrefused(f),
@@ -415,6 +407,7 @@ def inputs(f, err):
             "ppm": f.text("push.prMerge"), "pef": f.text("pick", "{}"), "efforts": f.efforts, "m0": f.models0, "rr": parts.reports(f), "psp": parts.splitset(f), "prv": parts.reviewset(f),
             "pst": parts.presetlist(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
+            "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
             "shots": parts.yesshots(f, k.yes), "onm": onm})
     with procs.stage("tests"):
         tp = tests.parts(f, ks, c, since, defs, refs)

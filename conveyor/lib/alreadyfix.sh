@@ -16,7 +16,8 @@ ADWHO="the second session, told the reviewer's findings,"
 # Bug (issue 2727): a build session said ALREADY-DONE, the reviewer said main does not do what the issue asks, and the
 # card blocked at once, with no fix round, though a session told the findings could make the change. What must stay
 # true: a change reaches review only through the build step's checks (cardbuild(), lib/card.sh: a bug card's proof,
-# the speed and run proofs, the mutation session, checked()). So the first such NO-GO of a card runs that build step
+# the speed and run proofs, the mutation session, checked()). So the first such NO-GO of a card, when it has a finding
+# (one with none blocks the card in nochange(), as a change's review blocks it), runs that build step
 # again, its brief told the findings (adfix, card()'s, which cardbuild() adds to the brief and nochange() reads so no
 # second NO-GO comes here), on main, from no kept work (mode). A change it makes goes to the card's review loop
 # (go=next, card()); one that changes nothing goes there too, to nochange() again, which reads the new reply and keeps

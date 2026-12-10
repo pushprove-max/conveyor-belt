@@ -43,7 +43,7 @@ healslocks() {
 # lib/testaction.sh, under the cards lock, taken before the list's), as a review follow-up is; else an issue. Either way
 # it has the pack's last priority and the area's label, and no follow-up depth: it is a first card, whose own review
 # fixes its findings. A batch card with a self-heals or harm entry has the pack's type label (a bug card: its fix has a test
-# that fails on main); one of cleanup and already guarded entries alone, and a docs sweep card, has none, as a cleanup
+# that fails on main), and never holds a cleanup entry: those go to cards of their own (healsparts()); one of cleanup and already guarded entries alone, and a docs sweep card, has none, as a cleanup
 # follow-up has none (followups()): no test can fail on main for them. The card's text tells it to check that the guard
 # each already-guarded entry names still holds, and to fix one whose guard no longer does with a test; only a card of
 # cleanup entries alone has the Cleanup: line, under which a change to what the code does is a finding. Each entry it
@@ -139,8 +139,8 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     k=$(jq length <<<"$es")
     [ "$k" -gt 0 ] || [ -z "$count" ] || { echo 0; exit 0; }
     [ "$k" -gt 0 ] || { echo "conveyor: the $what holds no open entry in ${a:-no area}$([ "$w" = 0 ] || echo " whose card has ended ($w wait for theirs to land or close)"); nothing filed" >&2; exit 2; }
-    # The self-heals list's entries go to cards of at most healsbatchmax() entries (healsgroups()); a docs sweep is one card.
-    if [ "$lf" = "$DOCSDRIFT" ]; then cards=$(jq -c '[.]' <<<"$es"); else cards=$(healsgroups "$es") || { echo "conveyor: the entries could not be grouped by file; nothing filed" >&2; exit 1; }; fi
+    # The self-heals list's entries go to cards of at most healsbatchmax() entries (healsparts()); a docs sweep is one card.
+    if [ "$lf" = "$DOCSDRIFT" ]; then cards=$(jq -c '[.]' <<<"$es"); else cards=$(healsparts "$es") || { echo "conveyor: the entries could not be grouped by file; nothing filed" >&2; exit 1; }; fi
     m=$k n=$(jq length <<<"$cards") said="$([ "$w" = 0 ] || echo "; $w wait for their card to land or close and stay on the list")"
     [ -z "$count" ] || { echo "$n"; exit 0; }
     for ((i = 1; i <= n; i++)); do
@@ -152,7 +152,7 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
 # The rule Batch card size: the most entries one batch card of the self-heals list holds, the control record's
 # rules.batchsize (a whole number from 1 to 20, which ctlcheck(), lib/control.sh, tests; control-defaults.json's 10 in
 # a record with no such key), or 10 when the record cannot be read. A whole number written with a point (5.0, which
-# ctlcheck() takes) reads as that number. Each filing reads it once: healsgroups(), or healsbatchareas()
+# ctlcheck() takes) reads as that number. Each filing reads it once: healsparts(), healsgroups(), or healsbatchareas()
 # (lib/healsharmbatch.sh), which hands its read to healsgroups() through HEALSBATCHN, so a card already filed keeps
 # its entries.
 healsbatchmax() {
@@ -173,21 +173,26 @@ healsbatchmax() {
 # - Groups: the clusters of a source file the map maps to test files (the file of the cluster soonest to leave first)
 #   take the clusters of those test files that no group took yet, after them; before any other cluster is a group of
 #   its own, so a test file's cluster that leaves first still goes with its source. A group is cut between its
-#   clusters: each source cluster starts a part, and each test file's cluster in turn goes to the first part it fits in
-#   (else a part of its own), so it goes beside any source cluster of its file that has room, even a later one.
+#   clusters: each source cluster starts a part, and the test files' clusters are put in two ways; the way with fewer
+#   parts is kept, the first when both have as many. First: each in turn (soonest to leave first) goes to the first
+#   part it fits in. Second: the largest first (soonest to leave among equals) goes to the fullest part it fits in.
+#   In each, a cluster that fits in no part is a part of its own. So a cluster goes beside any source cluster of its
+#   file that has room, even a later one, and a small cluster does not take the only room a larger one fits.
 # - Cards: a card takes the group soonest to leave whole, then, while one fits, the group whose files share the most
 #   leading path segments with the files of its first group, the soonest to leave of those that share as many.
 # The Board's batch sheet gets its card count from this rule too: it asks `heals batch --count` (healsbatch(),
 # .claude/dashboard/parts/heals-cards.js), which packs the same entries and files nothing.
 # A test map that is off, not made or cannot be read pairs no file and clusters no line. Fails when the area map
 # cannot be read.
+# jq: leave, of an entry, its "soonest to leave" key (above): healsgroups(), healsparts() and healsbatchareas()
+# (lib/healsharmbatch.sh) order by it.
+HEALSLEAVEJQ='def leave: try ((.seen // .time) | fromdateiso8601) catch 1e18;'
 healsgroups() { # <entries json>
   local m max=${HEALSBATCHN:-}
   m=$(areamap) || return 1
   [[ $max =~ ^[1-9][0-9]?$ ]] || max=$(healsbatchmax)
   # The map goes to jq as a file, not an argument: a project's map can be over the 128 KiB Linux takes in one.
-  jq -c --argjson m "$m" --slurpfile tm <(healsmap) --arg c "${CARDS:-}" --argjson max "$max" "$AREAJQ$HEALSPOSJQ"'
-    def leave: try ((.seen // .time) | fromdateiso8601) catch 1e18;
+  jq -c --argjson m "$m" --slurpfile tm <(healsmap) --arg c "${CARDS:-}" --argjson max "$max" "$AREAJQ$HEALSPOSJQ$HEALSLEAVEJQ"'
     def segs($a; $b): if $a == null or $b == null then 0 else ($a | split("/")) as $x | ($b | split("/")) as $y
       | ([$x, $y] | map(length) | min) as $n | first((range(0; $n) | select($x[.] != $y[.])), $n) end;
     def near($f; $g): [$f[] as $a | $g[] as $b | segs($a; $b)] | max // 0;
@@ -208,10 +213,28 @@ healsgroups() { # <entries json>
         | $u[$i] as {f: $f, ts: $ts} | [range(0; $u | length) | select($t["\(.)"] | not)] as $free
         | [$free[] | select($u[.].f == $f)] as $is | [$free[] | select($u[.].f != $f and ($u[.].f | IN($ts[])))] as $js
         | .t += ([$is[], $js[]] | map({key: "\(.)", value: true}) | from_entries) | .gs += [{s: [$is[] | $u[.]], k: [$js[] | $u[.]]}] end)
-    | [.gs[] | reduce .k[] as $k (.s | map([.]); (first(range(0; length) as $p | select((.[$p] | map(.es | length) | add) + ($k.es | length) <= $max) | $p) // null) as $p
-          | if $p == null then . + [[$k]] else .[$p] += [$k] end)
+    | def cut($ks; $full): reduce $ks[] as $k (map([.]); ([range(0; length) as $p | (.[$p] | map(.es | length) | add) as $n
+          | select($n + ($k.es | length) <= $max) | {p: $p, n: (if $full then -$n else 0 end)}] | sort_by(.n) | .[0].p) as $p
+          | if $p == null then . + [[$k]] else .[$p] += [$k] end);
+      [.gs[] | .k as $ks | (.s | cut($ks; false)) as $a | (.s | cut($ks | sort_by(-(.es | length)); true)) as $b
+        | (if ($b | length) < ($a | length) then $b else $a end)
         | .[] | {fs: map(.f), es: [.[].es[] | del(."(file)", ."(line)", ."(tests)")]}]
     | sort_by([.es[] | leave] | min) | pack' <<<"$1"
+}
+# The cards of a batch of the self-heals list (healsbatch()), as healsgroups() makes them, with the cleanup entries of
+# <entries json> packed apart from the rest: a card holds cleanup entries alone (no type label, its Cleanup: line:
+# healsbatchone()) or none. A part with no entry makes no card. Bug: a cleanup entry packed beside a self-heals one got
+# the type label, so its card was held to a test that must fail on main, which a cleanup has none of, and blocked
+# (#3188). Both parts are packed by one read of healsbatchmax() (or HEALSBATCHN), and the cards of both are then put
+# in leave order (the card whose entry leaves first is first; the self-heals one among equals). The parts go to jq on
+# its input, not as an argument (Linux refuses one over 128 KiB). Fails when a part cannot be grouped.
+healsparts() { # <entries json>
+  local max=${HEALSBATCHN:-} s c
+  [[ $max =~ ^[1-9][0-9]?$ ]] || max=$(healsbatchmax)
+  s=$(jq -c 'map(select(.effect != "cleanup"))' <<<"$1") && c=$(jq -c 'map(select(.effect == "cleanup"))' <<<"$1") || return 1
+  [ "$s" = '[]' ] || s=$(HEALSBATCHN=$max healsgroups "$s") || return 1
+  [ "$c" = '[]' ] || c=$(HEALSBATCHN=$max healsgroups "$c") || return 1
+  printf '%s\n' "$s" "$c" | jq -cs "$HEALSLEAVEJQ"'add | sort_by([.[] | leave] | min)'
 }
 # One card of a batch (healsbatch(), in its subshell, which holds the list's lock): the entries es, card i
 # of n, filed and its entries marked with it; then its line, with <said> after it. Exits the subshell on a failure.
@@ -275,8 +298,11 @@ healsbatchone() { # <said>
     # ({<area>: {time, batched}}), so the area of a sweep shut before it landed keeps its day's limit when the Board puts
     # the entry it gave back in another area's sweep, and that sweep's retry (healstake(), lib/followups.sh, which gives
     # the entry that card's number back) holds that area open again (healssweepopen()).
-    jq -c --argjson ids "$(jq -c 'map(.id)' <<<"$es")" --arg b "$num" --arg sw "$([ "$lf" != "$DOCSDRIFT" ] || clock)" --arg a "$a" \
-      'if type == "object" and (.id | IN($ids[])) then .batched = ($b | tonumber? // $b) | if $sw == "" then . else
+    # Each entry keeps the effect the card filed it as: a parked [cleanup] entry (cleanparked, healsbatch()) stays
+    # cleanup on the list, so healssweepopen() (harmentry) sees its card. Bug: it stayed self-heals there.
+    jq -c --argjson ids "$(jq -c 'map(.id)' <<<"$es")" --argjson ef "$(jq -c 'map(select(.effect != null) | {key: (.id | tostring), value: .effect}) | from_entries' <<<"$es")" \
+      --arg b "$num" --arg sw "$([ "$lf" != "$DOCSDRIFT" ] || clock)" --arg a "$a" \
+      'if type == "object" and (.id | IN($ids[])) then .batched = ($b | tonumber? // $b) | ($ef[.id | tostring]) as $e | (if $e == null then . else .effect = $e end) | if $sw == "" then . else
         (if (.swept | type) == "object" and (.swept.area // "") != $a then .sweptwas = ((.sweptwas | objects) // {}) + {(.swept.area // ""): (.swept | del(.area))} else . end)
         | .swept = {area: $a, time: $sw, batched} end else . end' "$lf" > "$lf.new" \
       && mv -f "$lf.new" "$lf" || { rm -f "$lf.new"; echo "conveyor: the $kind card $num is filed, but the list could not mark its entries" >&2; exit 1; }
@@ -288,7 +314,7 @@ healsmissing() { # <id>...
   { cat "$SELFHEALS" 2>/dev/null || :; } | jq -rn '[inputs | objects | select(.batched == null) | .id] as $have | $ARGS.positional - $have | join(" ")' --args "$@"
 }
 # Entries <ids> (a JSON list) of the self-heals list leave it for the dropped record (HEALSDROPPED), each with dropped {time, why: <why>} and, when given, filed: for a move up to harm its card's issue number or id, for why fixed (healsfixed()) the landed card's id or the ended batch card's (healsbatchgone(), lib/healsrejudge.sh).
-# Only open entries (no batch card holds them) leave, but with <batched> (healsbatchgone() alone) those the batch card known by it holds too; with <list> (the docs list) they leave that list. Its freed goes, so a retry of
+# Only open entries (no batch card holds them) leave, but with <batched> (healsbatchgone() alone) those the batch card known by it holds too, each with dropped.batch: <batched> (with no <batched>, why fixed has batch: false, a fix main has), so a reader (the Board's batch sheet) tells a batch card's end from healsfixed()'s; with <list> (the docs list) they leave that list. Its freed goes, so a retry of
 # the batch card that gave it back (healstake(), lib/followups.sh) does not take it back to the list. Its expired mark stays only when it is a move up to harm (a review listed the entry again after that move), so the Board's harm tile
 # still counts the move. The dropped lines are written before the list is, as healsexpiry() writes them: a failure between the two leaves an entry in both, never in neither. The caller holds the list's lock (and the self-heals list's, for the dropped record).
 healsgone() { # <ids json> <why> [<filed>] [<batched>] [<list>]
@@ -296,7 +322,8 @@ healsgone() { # <ids json> <why> [<filed>] [<batched>] [<list>]
   t=$(clock) || return 1
   q='def gone: type == "object" and (.id | IN($ids[])) and (.batched == null or ($b != "" and (.batched | tostring) == $b));'
   jq -c --argjson ids "$1" --arg t "$t" --arg why "$2" --arg n "${3:-}" --arg b "${4:-}" "$q"'select(gone) | del(.batched)
-    | del(.freed) | if .expired.why == "harm" then . else del(.expired) end | . + {dropped: ({time: $t, why: $why} + if $n == "" then {} else {filed: ($n | tonumber? // $n)} end)}' "$f" >> "$HEALSDROPPED" \
+    | del(.freed) | if .expired.why == "harm" then . else del(.expired) end | . + {dropped: ({time: $t, why: $why} + if $n == "" then {} else {filed: ($n | tonumber? // $n)} end
+      + if $b != "" then {batch: ($b | tonumber? // $b)} elif $why == "fixed" then {batch: false} else {} end)}' "$f" >> "$HEALSDROPPED" \
     && jq -c --argjson ids "$1" --arg b "${4:-}" "$q"'select(gone | not)' "$f" > "$f.new" && mv -f "$f.new" "$f" \
     || { rm -f "$f.new"; return 1; }
 }
@@ -413,7 +440,7 @@ healsholdnow() { # <n>...
 # The Board's sweep (`conveyor.sh heals docs`) calls healsbatch() itself, so neither this limit nor the rule holds it.
 HEALSSWEPT=-1000000
 HEALSSWEEPGAP=86400 # seconds: the loop files at most one docs sweep card per area in this time
-declare -gA HEALSENDED=() # the docs sweep and harm batch cards seen ended in the card records (landed or closed), not asked again
+declare -gA HEALSENDED=() # the docs sweep and harm batch cards with no GitHub issue (TACARDS ids) seen ended in the card records (landed or closed), not asked again
 healssweep() {
   [ -s "$DOCSDRIFT" ] && { [ $((SECONDS - HEALSSWEPT)) -ge 60 ] || { [ -z "${serve-x}" ] && runends; }; } || return 0
   [ "$(ctl 2>/dev/null | jq -r '.rules.docsweeps' 2>/dev/null)" = true ] || return 0 # the rule is off, or the record cannot be read: no card
@@ -475,7 +502,9 @@ healssweepopen() { # <area> [<list> [self]]
       [ "$c" != queued ] || return 0
       [ -z "$c" ] || { cardall "$c" | jq -e 'select(.step | IN("landed", "closed"))' >/dev/null 2>&1; } || return 0
     fi
-    HEALSENDED[$b]=1
+    # An issue is read again each time: it can get a new card after all its cards ended (reopened, or a `land-branch`
+    # card named for it). Bug: kept as ended, that open card did not hold the area, and a second card was filed.
+    [[ $b =~ ^[0-9]+$ ]] || HEALSENDED[$b]=1
   done < <(jq -r --arg a "$1" --arg h "$h" "${ha[@]}" "$HEALSHARMJQ"'objects | select(.batched != null and ((.area // "") == $a or ((.swept | objects | .area) // null) == $a
     or ((.sweptwas | objects | .[$a] | objects | .batched) // null | tostring) == (.batched | tostring)) and ($h == "" or ($h == "harm") == harmentry)) | .batched | tostring' "$lf" 2>/dev/null | sort -u)
   return 1

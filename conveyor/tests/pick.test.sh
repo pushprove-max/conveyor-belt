@@ -264,6 +264,22 @@ t_depfuread() {
   ! CONVEYOR_NOW=1764594000 pickfn openissues number,title,body > /dev/null || fail "openissues passed with gh failing"
   [ "$(cat "$ST/issuesread.json")" = '{"readAt":"2025-12-01T12:00:00Z"}' ] || fail "a failed read wrote its time: $(cat "$ST/issuesread.json")"
 }
+# Bug it would catch (self-heals): each empty full read wrote a new time to issuesread.json, so the Board's feed
+# (watch.py github_files) and the kept snapshot's inputs (snapinputs) saw a change at every poll of an idle belt and
+# built the snapshot again. A kept time after the card records' last write (11:00) frees no card that a newer time
+# would: the 13:00 read keeps 12:00. After a record line at 12:30, the 14:00 read writes its time again.
+t_depfuidle() {
+  setup '[]'
+  TZ=UTC touch -t 202512011100.00 "$ST/cards.jsonl" || fail "the card records could not be dated"
+  CONVEYOR_NOW=1764590400 pickfn openissues number,title,body > /dev/null || fail "the 12:00 read failed: $(cat "$T/$CASE/err")"
+  CONVEYOR_NOW=1764594000 pickfn openissues number,title,body > /dev/null || fail "the 13:00 read failed: $(cat "$T/$CASE/err")"
+  [ "$(cat "$ST/issuesread.json")" = '{"readAt":"2025-12-01T12:00:00Z"}' ] \
+    || fail "with records last written at 11:00, the 13:00 empty read did not keep the 12:00 time: $(cat "$ST/issuesread.json" 2>&1)"
+  TZ=UTC touch -t 202512011230.00 "$ST/cards.jsonl" || fail "the card records could not be dated"
+  CONVEYOR_NOW=1764597600 pickfn openissues number,title,body > /dev/null || fail "the 14:00 read failed: $(cat "$T/$CASE/err")"
+  [ "$(cat "$ST/issuesread.json")" = '{"readAt":"2025-12-01T14:00:00Z"}' ] \
+    || fail "with a record line at 12:30, the 14:00 empty read kept the older time: $(cat "$ST/issuesread.json")"
+}
 # Bug it would catch (#3050 review): an empty list paired with the time of another read. The loop's read finds none at
 # 00:00:01, before #7 files #9 (00:00:02); the Board's read at 00:00:05 finds #9 open. The loop's stale empty list
 # must still wait (no time later than the filing); once a read at 00:00:06 finds none (#9 closed), it is picked.
@@ -385,7 +401,7 @@ t_pickjson() {
   out=$(pickfn pick '' '' "$(cat "$STUB/issues.json")") || fail "the pick failed: $(cat "$T/$CASE/err")"
   err=$(cat "$T/$CASE/err")
   [ "${out#* }" = '6 false' ] && [ "$(st 'select(.step == "picked") | .issue')" = 6 ] || fail "the other ready issue was not picked by the same pick: out=$out $(st .)"
-  grep -qF 'conveyor: the pick step could not read the title and created time of #5x as JSON; #5x is skipped, and the next ready issue is picked' <<<"$err" \
+  grep -qF 'conveyor: the pick step read #5x, which is no issue number; #5x is skipped, and the next ready issue is picked' <<<"$err" \
     || fail "the issue skipped is not named with the step in the log: $err"
   # Catches a commit that skips #5x with the line above but still checks it against its plan (planissue()), so #5x
   # counts as one of the 3 plan failures: planfail() names each failure in the log.
@@ -403,6 +419,28 @@ t_pickkept() {
   local out
   out=$(UPREC=$T/$CASE/hrec UPOLD=$T/$CASE/hold pickfn upnext "$(cat "$STUB/issues.json")" '' all) || fail "upnext failed: $(cat "$T/$CASE/err")"
   [ "$(jq -c 'map(.number)' <<<"$out")" = '[6]' ] || fail "the order did not come from the kept summary's lines: $(head -c 400 <<<"$out")"
+}
+
+# Bugs it catches (self-heals list had4e8cd8bea6, and its review): the split hold (splitwait, jq/upnext.jq) read a slice
+# note that an issue pasted as indented code after a blank line (#6), which GitHub shows as code, and held that issue
+# while the split of #2 filed its slices; then a fix that dropped every indented line lost the note of a real slice whose
+# owner indented it just under a line of text (#5), which GitHub shows as that paragraph's text, and its hold. Then
+# the reader of its own, which knew no list items and no headings, lost the note indented after a blank line inside a
+# list item (#7, the item's text on GitHub) and its hold, and held #8, which pasted the note as code right after a
+# heading. Then the reader read `  2. ~~~` after a nested `  1. Inner` as paragraph text of the item it ended, so it
+# refused the fence and held #9, whose note is in that fence, which GitHub shows as code.
+t_picksplitnote() {
+  local n='Follow-up of #2: slice 1 of 2. Conveyor card c1 split #2.' out
+  setup "$(jq -cs --arg n "$n" '.[1].body = "Work for this slice:\n    \($n)" | .[2].body = "Pasted:\n\n    \($n)"
+    | .[3].body = "- Work for this slice:\n\n    \($n)" | .[4].body = "## Pasted\n    \($n)"
+    | .[5].body = "- Work\n  1. Inner\n  2. ~~~\n     \($n)\n     ~~~"' \
+    <(issue 2 2026-01-01) <(issue 5 2026-01-02) <(issue 6 2026-01-03) <(issue 7 2026-01-04) <(issue 8 2026-01-05) \
+    <(issue 9 2026-01-06))"
+  mkdir -p "$ST" && jq -cn '{card:"c1",issue:2,step:"start",of:"file",time:"2026-11-01T00:00:00Z",result:"ok"}' > "$ST/cards.jsonl" \
+    || fail "the fixture could not be written"
+  out=$(pickfn upnext "$(cat "$STUB/issues.json")" '' all) || fail "upnext failed: $(cat "$T/$CASE/err")"
+  [ "$(jq -c '[.[] | select(.number > 2) | [.number, .rule]]' <<<"$out")" = '[[5,"the split of #2, whose slices are being filed now"],[6,null],[7,"the split of #2, whose slices are being filed now"],[8,null],[9,null]]' ] \
+    || fail "the pick did not hold #5 (its note under a line of text) and #7 (its note in a list item) alone for the split of #2: $(jq -c 'map([.number, .rule])' <<<"$out")"
 }
 
 # `pick models` saves the models the rule Pick settings may give one seat, each with its effort range, in main's pack
@@ -456,4 +494,28 @@ t_pickmodelsagy() {
   loop pick models builder gemini-4-neon-high=low-xhigh gemini-9-x=-max > /dev/null \
     && [ "$(jq -c .pick "$p")" = '{"builder":{"gemini-4-neon-high":{"min":"low","max":"xhigh"},"gemini-9-x":{"max":"max"}}}' ] \
     || fail "Neon's own efforts, or max for a model agy lists no effort for, were not saved: $(jq -c .pick "$p")"
+}
+
+# Bugs caught (self-heals): cX of #7 closed #101 (a.sh) and stopped before its grown line; cY handed #101 on to #102
+# and landed with no filing; cZ grew again and filed #104 for a.sh, replacing nothing; cW closed #104 and stopped; cV
+# handed #104 on to #105. testpick() took #7's first grown line after cX as filed in #101's place, so the card with no
+# GitHub issue D (`Depends on: #101`) waited on #104; and it read each handoff of #7 for a.sh, whatever slice it
+# handed on, so D waited on #105. D waits on #102 alone. Each probe gives testpick() one open issue.
+t_pickhandoff() {
+  local got n
+  setup '[]'
+  jq -cn '{card: "cX", step: "start", time: "2026-11-01T00:00:01Z", replaces: [{n: 101, files: ["a.sh"], open: true}]},
+    {card: "cY", step: "start", time: "2026-11-02T00:00:01Z", handed: [{n: 101, files: ["a.sh"], to: [102]}]},
+    {card: "cZ", step: "start", time: "2026-11-03T00:00:01Z", replaces: []},
+    {card: "cZ", step: "grown", time: "2026-11-03T00:00:02Z", grown: {filed: [104], slices: [{files: ["a.sh"]}]}},
+    {card: "cW", step: "start", time: "2026-11-04T00:00:01Z", replaces: [{n: 104, files: ["a.sh"], open: true}]},
+    {card: "cV", step: "start", time: "2026-11-05T00:00:01Z", handed: [{n: 104, files: ["a.sh"], to: [105]}]}
+    | {issue: 7, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .' >> "$ST/cards.jsonl" || fail "the lines of #7 could not be written"
+  mkdir -p "$ST/testactions" && jq -cn '{cards: [{id: "D", title: "d", body: "Do d.\n\nDepends on: #101"}]}' > "$ST/testactions/cards.json" \
+    || fail "the record of the cards with no GitHub issue could not be written"
+  for n in 104:D 105:D 102:; do
+    printf '[%s]' "$(issue "${n%:*}" 2026-01-01)" > "$T/$CASE/iss"
+    got=$(fx_in 'LOCKHELD="" TCPROBE=id testpick "$(cat "$T/$CASE/iss")" | sed -n "s/^c:\([^ ]*\) .*/\1/p"'; cat "$T/$CASE/run.out")
+    [ "$got" = "${n#*:}" ] || fail "with #${n%:*} open, testpick took '$got' (want '${n#*:}': D waits on #102, which #101 was handed on to, not on #104, a later grown change, nor #105, handed on from #104)"
+  done
 }

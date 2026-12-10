@@ -18,8 +18,11 @@ const SNAP = {
 }
 const MAP1 = { state: 'running', done: 1, of: 4, started: null }
 const MAP2 = { state: 'running', done: 3, of: 4, started: null }
-const feedOf = ({ live, ssh = '', map }) => JSON.stringify({ host: 'box', local: !ssh, ssh, stream: { live, heardAt: null },
-  records: [{ repo: 'bakery', main: MAIN, snap: { ...SNAP, ...(map ? { testMap: map } : {}) } }] })
+// at: the record's snapshotAt, when its build began (none: a snapshot that does not say). readAt: when the Board dates
+// its begin (ms), clocked: the Board says that date is on its own clock (a current Board's ssh feed).
+const feedOf = ({ live, ssh = '', map, at, readAt, clocked }) => JSON.stringify({ host: 'box', local: !ssh, ssh, stream: { live, heardAt: null },
+  records: [{ repo: 'bakery', main: MAIN, snap: { ...SNAP, ...(map ? { testMap: map } : {}), ...(at ? { snapshotAt: at } : {}) },
+    ...(readAt ? { readAt: new Date(readAt).toISOString() } : {}), ...(clocked ? { clocked: true } : {}) }] })
 const flush = () => new Promise(r => setImmediate(r))
 const PATHS = 'paths\t\t/home/u\tbakery\n'
 
@@ -128,6 +131,25 @@ test("the plugin's map fetch that reaches no machine keeps the older fetch's not
   assert.ok(st.notes.includes(OLD_MAP_FETCH), `no note on the hidden map: ${JSON.stringify(st.notes)}`)
 })
 
+test("a stream that comes back while the plugin's map fetch reaches no machine shows no map under the note that hides it", async () => {
+  // Bug: the older fetch read the down stream and printed its map; the map fetch lost ssh, and the stream came back
+  // before the second feed read. The board said OLD_MAP_FETCH with a null map, but the poll put the fetch's map under it.
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, ssh: 'owner@oven', map: MAP1 }) } }
+  const { state } = await load({
+    files,
+    fetch: mode => {
+      if (mode.startsWith('map')) {
+        files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, ssh: 'owner@oven', map: MAP2 }) }
+        return PATHS
+      }
+      return mode.startsWith('feed') ? `${PATHS}testmap\t${JSON.stringify(MAP1)}\nmaprec\t${MAIN}\nhost\t\tfeed\t0\n` : null
+    },
+  })
+  const st = await state()
+  assert.ok(st.notes.includes(OLD_MAP_FETCH), `no note on the hidden map: ${JSON.stringify(st.notes)}`)
+  assert.equal(st.testMap, null, `a map is shown under the note that hides it: ${JSON.stringify(st.testMap)}`)
+})
+
 test('after an older fetch printed its own map, a stream that comes back shows its newer map', async () => {
   // Bug: an older fetch's testmap line kept the plugin's map fetch from running, so no machine was known for the map
   // (mapHost null) and the feed's newer map was refused, with OLD_MAP_FETCH, until the next poll.
@@ -138,24 +160,73 @@ test('after an older fetch printed its own map, a stream that comes back shows i
       : mode.startsWith('feed') ? `${PATHS}testmap\t${JSON.stringify(MAP1)}\nmaprec\t${MAIN}\nhost\t\tfeed\t0\n` : null,
   })
   assert.deepEqual((await state()).testMap, MAP1)
-  files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, ssh: 'owner@lab', map: MAP2 }), at: T + 1 }
+  files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, ssh: 'owner@lab', map: MAP2, readAt: T + 1, clocked: true }), at: T + 1 }
   await fire(1000)
   const st = await state()
   assert.deepEqual(st.testMap, MAP2, `the stream's map was refused: ${JSON.stringify(st.notes)}`)
   assert.ok(!st.notes.includes(OLD_MAP_FETCH))
 })
 
-test("a stream that comes back before the plugin's map fetch shows its map, not the older fetch's", async () => {
-  // Bug: the older fetch read the down stream and printed its old map; the plugin's map fetch then found the stream
-  // live with the map and printed none, and the older fetch's map was kept over the feed's newer one.
+test("a stream that comes back before the plugin's map fetch shows the map that fetch read, not the older fetch's", async () => {
+  // Bug: the older fetch read the down stream and printed its old map, which was kept over the newer map the plugin's
+  // map fetch gives for the machine it names.
   const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, ssh: 'owner@lab', map: MAP1 }) } }
   const { state } = await load({
     files,
     fetch: mode => {
-      if (mode.startsWith('map')) return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\n`
+      if (mode.startsWith('map')) return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\ntestmap\t${JSON.stringify(MAP2)}\n`
       if (!mode.startsWith('feed')) return null
       files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, ssh: 'owner@lab', map: MAP2 }) }
       return `${PATHS}testmap\t${JSON.stringify(MAP1)}\nmaprec\t${MAIN}\nhost\t\tfeed\t0\n`
+    },
+  })
+  assert.deepEqual((await state())?.testMap, MAP2)
+})
+
+test("an older Board's ssh feed whose kept snapshot it dates after the fetch leaves the fetch's newer map", async () => {
+  // Bug (E1): an older Board dates readAt by the host's clock with no correction; with that host's clock ahead, a kept
+  // 1-of-4 snapshot the stream printed on reconnect was dated after the fetch that read 3 of 4, and /units put the
+  // older map over the fetch's. Only a Board that says its readAt is on its own clock (clocked) is believed.
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, ssh: 'owner@lab', map: MAP1 }) } }
+  const { state } = await load({
+    files,
+    fetch: mode => {
+      if (!mode.startsWith('feed')) return null
+      files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, ssh: 'owner@lab', map: MAP1, readAt: T + 10_000 }) }
+      return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\ntestmap\t${JSON.stringify(MAP2)}\nhost\t\tfeed\t0\n`
+    },
+  })
+  assert.deepEqual((await state())?.testMap, MAP2)
+})
+
+test("a stream that comes back after the plugin's map fetch shows its newer map, not the fetches' older one", async () => {
+  // Bug: both fetches read the down stream and printed its old map; the collector then published a newer map of the
+  // same machine before the poll read the feed again, and the poll put the fetch's older map over the feed's.
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, ssh: 'owner@lab', map: MAP1 }) } }
+  const { state } = await load({
+    files,
+    fetch: mode => {
+      if (mode.startsWith('map')) {
+        files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, ssh: 'owner@lab', map: MAP2, readAt: T + 1, clocked: true }) }
+        return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\ntestmap\t${JSON.stringify(MAP1)}\n`
+      }
+      return mode.startsWith('feed') ? `${PATHS}testmap\t${JSON.stringify(MAP1)}\nmaprec\t${MAIN}\nhost\t\tfeed\t0\n` : null
+    },
+  })
+  assert.deepEqual((await state())?.testMap, MAP2)
+})
+
+test("a stream that comes back on its kept snapshot during the fetch leaves the fetch's newer map", async () => {
+  // Bug (E1): the fetch read 3 of 4 from `conveyor.sh testmap` while the stream was down; on reconnect the stream
+  // published the kept snapshot (1 of 4, built a minute before the fetch) as live and not rebuilding, and the poll put
+  // its older map over the fetch's.
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, map: MAP1 }) } }
+  const { state } = await load({
+    files,
+    fetch: mode => {
+      if (!mode.startsWith('feed')) return null
+      files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, map: MAP1, at: new Date(T - 60_000).toISOString().replace(/\.\d+Z$/, 'Z') }) }
+      return `${PATHS}maprec\t${MAIN}\nmaphost\t\ntestmap\t${JSON.stringify(MAP2)}\nhost\t\tfeed\t0\n`
     },
   })
   assert.deepEqual((await state())?.testMap, MAP2)
@@ -195,5 +266,45 @@ test('with the pane off a named key fetches its own project fresh, not the kept 
   await hook('ui.key', { key: 'ctrl+x p' })($, {}, () => undefined)
   for (let i = 0; i < 5 && !toasts.length; i++) await flush()
   assert.ok(asked.includes('act bakery pause'), `Pause after current was not sent: fetches ${JSON.stringify(asked)}, toasts ${JSON.stringify(toasts)}`)
+  assert.deepEqual(toasts.filter(t => t.includes('not on the Actions tab')), [], 'the key refused Pause after current')
+})
+
+test('with the pane off a named key fetches its own project fresh even while the live feed is up', async () => {
+  // Bug: the key's fresh ask kept a live feed's board, which can still hold the snapshot from before the last action
+  // (the feed had not published it yet): the key read the loop paused and refused Pause after current. With the pane
+  // off no feed draw follows, so the fresh fetch's board is the one the key reads.
+  const kept = { ...SNAP, control: { mode: 'pause' } }, resumed = { ...SNAP, control: { mode: 'run' } }
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: true }).replace('"snap":{', '"snap":{"control":{"mode":"pause"},') },
+    [`${ROOT}/.claude/dashboard/actions.json`]: { text: readFileSync(new URL('../.claude/dashboard/actions.json', import.meta.url), 'utf8') },
+    [FETCH]: { text: 'if [ "$mode" = stamp ]; then\nif [ "$mode" = act ]; then' } }
+  const snapOf = mode => { const [m, ...repos] = mode.split(' '); return m === 'fresh' && repos.includes('bakery') ? resumed : kept }
+  const { asked, toasts, hook, $ } = await load({ files, options: { pane: 'off', unitsPauseAfterCurrent: 'ctrl+x p' },
+    fetch: mode => mode === 'stamp' ? 'stamps\tlocal\nbakery\t1\n' : mode.startsWith('act') ? 'paused after current\n'
+      : `${PATHS}host\tbox\tlocal\t0\nbakery\t${JSON.stringify(snapOf(mode))}\n` })
+  await hook('ui.key', { key: 'ctrl+x p' })($, {}, () => undefined)
+  for (let i = 0; i < 5 && !toasts.length; i++) await flush()
+  assert.ok(asked.includes('fresh bakery'), `the key did not fetch its project fresh: ${JSON.stringify(asked)}`)
+  assert.ok(asked.includes('act bakery pause'), `Pause after current was not sent: fetches ${JSON.stringify(asked)}, toasts ${JSON.stringify(toasts)}`)
+})
+
+test('with the pane off a named key after the host file renames the record fetches the new name fresh', async () => {
+  // Bug: the key asked fresh for the name the last fetch gave (bakery); the host file had renamed the record to oven,
+  // so the fetch built no fresh snapshot, printed oven's kept one (paused), and the key refused Pause after current.
+  const kept = { ...SNAP, control: { mode: 'pause' } }, resumed = { ...SNAP, control: { mode: 'run' } }
+  const files = { [`${ROOT}/.claude/dashboard/actions.json`]: { text: readFileSync(new URL('../.claude/dashboard/actions.json', import.meta.url), 'utf8') },
+    [FETCH]: { text: 'if [ "$mode" = stamp ]; then\nif [ "$mode" = act ]; then' } }
+  let name = 'bakery'
+  // As units-fetch.sh does: the paths line names the record by the host file's name now, and only a record `fresh`
+  // names is built fresh.
+  const snapOf = mode => { const [m, ...repos] = mode.split(' '); return m === 'fresh' && repos.includes(name) ? resumed : kept }
+  const { asked, toasts, hook, $ } = await load({ files, options: { pane: 'off', unitsPauseAfterCurrent: 'ctrl+x p' },
+    fetch: mode => mode === 'stamp' ? `stamps\tlocal\n${name}\t1\n` : mode.startsWith('act') ? 'paused after current\n'
+      : `paths\t\t/home/u\t${name}\nhost\tbox\tlocal\t0\n${name}\t${JSON.stringify(snapOf(mode))}\n` })
+  const press = async () => { toasts.length = 0; await hook('ui.key', { key: 'ctrl+x p' })($, {}, () => undefined); for (let i = 0; i < 5 && !toasts.length; i++) await flush() }
+  await press()
+  assert.ok(asked.includes('act bakery pause'), `the first press sent no Pause after current: ${JSON.stringify(asked)}`)
+  name = 'oven'
+  await press()
+  assert.ok(asked.includes('act oven pause'), `Pause after current was not sent: fetches ${JSON.stringify(asked)}, toasts ${JSON.stringify(toasts)}`)
   assert.deepEqual(toasts.filter(t => t.includes('not on the Actions tab')), [], 'the key refused Pause after current')
 })

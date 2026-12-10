@@ -4,7 +4,8 @@
 # Engine cases (#3001): this repository's pack runners, each run by the engine function that calls it: the checks,
 # .conveyor/checks.sh (test.checkCommand: donewhen.sh treecheck()); the one-file runner, .conveyor/test-file.sh
 # (test.fileCommand: testrun.sh tests()); and the suite runner's list mode, .conveyor/test-full.sh (test.command:
-# fulltest.sh suitereuse()), its runs of the engine's case files, its stop and its parallel mode's reap(); and the browser guard the checks run,
+# fulltest.sh suitereuse()), its runs of the engine's case files, its stop and its parallel mode's reap(), and the engine's case keeper's end
+# (tests/lib.sh case_keep); and the browser guard the checks run,
 # .conveyor/no-browser-tests.sh. Each case copies the runner from this checkout into the case's main. A pool worker
 # (test.poolCommand: fileeach.sh fe_pool) is a stand-in that prints what docs/configuration.md tells a worker to print.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -74,14 +75,27 @@ t_packfiletimes() {
 # t_packfiletimes runs a Python file alone. The runner is called directly in a copy of its checkout. The case file is a
 # stand-in that writes its time to CONVEYOR_TEST_TIMES as the case runner's case_times() (conveyor/tests/lib.sh) does:
 # the real runner, run from inside a case, would time this case's own runner, not the file.
+# Follow-up of #3187, bug it catches: the case read the host's real temp space, so on a host with less free space than
+# the default share needs the runner waited, logged `TESTRUN wait` and `TESTRUN start` before the time line, and the
+# case failed at random. A df stub sets the room (python3 fails, so no host quota is read: share_quota): first ample,
+# where the time line must be the only line (no start line with no wait before it); then none until the log has the
+# wait line, with the default share and wait settings, where the three lines must come in that order.
 t_packfilecasetime() {
-  local k=$T/$CASE/pk out
-  mkdir -p "$k/.conveyor" "$k/conveyor/tests" "$k/log" && cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$k/.conveyor/" \
+  local k=$T/$CASE/pk b=$T/$CASE/bin out w=$'TESTRUN wait\tconveyor/tests/zz.test.sh' s=$'TESTRUN sec\tconveyor/tests/zz.test.sh\t2.5\t1.5'
+  mkdir -p "$k/.conveyor" "$k/conveyor/tests" "$k/log" "$b" && cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$k/.conveyor/" \
     && printf '%s\n' 'printf "zz.test.sh\t2.5\t1.5\n" > "$CONVEYOR_TEST_TIMES"; echo "ok zcase"' > "$k/conveyor/tests/zz.test.sh" \
-    || fail "the runner's checkout could not be made"
-  out=$(cd "$k" && CONVEYOR_TEST_LOG=$k/log bash .conveyor/test-file.sh conveyor/tests/zz.test.sh 2>&1) || fail "the one-file runner failed on the case file: $out"
-  [ "$(cat "$k/log/test-file.log" 2>&1)" = $'TESTRUN sec\tconveyor/tests/zz.test.sh\t2.5\t1.5' ] \
-    || fail "the one-file runner did not log the case file's time from its runner: $(cat "$k/log/test-file.log" 2>&1); output: $out"
+    && printf '%s\n' '#!/usr/bin/env bash' \
+      "a=0; { [ -e '$T/$CASE/room' ] || grep -qs \$'^$w\$' '$k/log/test-file.log'; } && a=99999999" \
+      "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nstub 99999999 0 %s 0%% /stub\\n' \"\$a\"" > "$b/df" \
+    && printf '#!/usr/bin/env bash\nexit 1\n' > "$b/python3" && chmod +x "$b/df" "$b/python3" && touch "$T/$CASE/room" \
+    || fail "the runner's checkout or its stubs could not be made"
+  out=$(cd "$k" && PATH="$b:$PATH" CONVEYOR_TEST_LOG=$k/log bash .conveyor/test-file.sh conveyor/tests/zz.test.sh 2>&1) || fail "the one-file runner failed on the case file: $out"
+  [ "$(cat "$k/log/test-file.log" 2>&1)" = "$s" ] \
+    || fail "the one-file runner, with room, did not log the case file's time from its runner as its one line: $(cat "$k/log/test-file.log" 2>&1); output: $out"
+  rm -f "$T/$CASE/room" "$k/log/test-file.log"
+  out=$(cd "$k" && PATH="$b:$PATH" CONVEYOR_TEST_LOG=$k/log bash .conveyor/test-file.sh conveyor/tests/zz.test.sh 2>&1) || fail "the one-file runner failed on the case file after a wait for room: $out"
+  [ "$(cat "$k/log/test-file.log" 2>&1)" = "$w"$'\nTESTRUN start\tconveyor/tests/zz.test.sh\n'"$s" ] \
+    || fail "the one-file runner, after a wait for room, did not log its wait, its start and the case file's time in order: $(cat "$k/log/test-file.log" 2>&1); output: $out"
 }
 # Bug it catches: a Python test file run alone had no path to the engine code, so its `from pylib import ...` failed
 # (as conveyor/pylib/tests/test_watchloop.py did); the suite's unit runner gives that path, the one-file runner did not.
@@ -141,6 +155,8 @@ t_packfilestub() {
 # Bug it catches: the one-file runner started a card's test file with no share of the temp space, so a file started
 # when the space could not hold its share (the host file's testTmpMB), and wrote into what the belt needs. Here the
 # share is larger than any space and the host file's testTmpWaitSec is 0: the file does not start.
+# Bug it catches too (#3187): the runner logged no host line for a file it refused for want of room, so voidrun() took
+# it for a failed test, and a card's test step that ran it again and saw it pass recorded it as flaky.
 t_packfileshare() {
   setup '[]'
   packcopy .conveyor/test-file.sh .conveyor/test-share.sh
@@ -148,8 +164,11 @@ t_packfileshare() {
   pyfx
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && printf '{"testTmpMB": 9999999, "testTmpWaitSec": 0}\n' > "$XDG_CONFIG_HOME/conveyor/host.json" \
     || fail "the host file could not be written"
-  fx_in "tests \"$FXWT\" test.fileCommand alone"
-  [ "$RC" != 0 ] && [ ! -e "$T/$CASE/ran" ] || fail "the file started with no room for its temp-space share: exit $RC, $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+  fx_in "tests \"$FXWT\" test.fileCommand alone; r=\$?; echo \"\$r\" > \"$T/$CASE/rc\"; voidrun \"$FXWT\" \"\$r\" > \"$T/$CASE/void\""
+  RC=$(cat "$T/$CASE/rc" 2>/dev/null)
+  [ "${RC:-0}" != 0 ] && [ ! -e "$T/$CASE/ran" ] || fail "the file started with no room for its temp-space share: exit $RC, $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+  grep -q "^exit [0-9]*: a problem of the host, not of a test: .*MB is free to this user under" "$T/$CASE/void" \
+    || fail "a file not started for want of room in the temp space was read as a test result: $(cat "$T/$CASE/void" "$FXWT.test" "$T/$CASE/run.out" 2>&1)"
 }
 # Main ($R) with the one-file runner and a stand-in file t/s.sh, its `# timeout: 5` line, then <body>; the host file's
 # testTmpMB 1 and testTmpWaitSec <wait>; and stubs on $T/$CASE/bin: df shows no free room until <room> seconds from
@@ -191,10 +210,18 @@ t_packsharewaitclock() {
 # run t/s.sh through plain bash, so no case ran the engine's runner with a wait file: here it runs one short case of
 # this file (packnobrowser) as a file's run of its own, nested, since that runner is what is under test. The wait file
 # is a FIFO this case holds open, so each write the runner makes stays in it, in order: it holds 7 s before, and
-# each write, the first (as the slot wait begins) too, must hold 7 s or more.
+# each write, the first (as the slot wait begins) too, must hold 7 s or more. The 7 s come from the real writer,
+# share_take, with its wait (share_room) stubbed to one that began 7 s ago: a share_take that wrote its wait to another
+# file (self-heals entry h7c846a8624c7: a `.room` file was tried) leaves the runner 0 s to keep, and fails here too.
 t_packslotwaitkeep() {
   local d=$T/$CASE w fd ws=()
-  mkdir -p "$d" && mkfifo "$d/wait" && exec {fd}<>"$d/wait" && echo 7 >&"$fd" || fail "the wait file could not be made"
+  mkdir -p "$d" && mkfifo "$d/wait" && exec {fd}<>"$d/wait" && echo 0 >&"$fd" \
+    && (. "$SRC/../.conveyor/test-share.sh" && share_room() { : "${SHARE_WAITAT:=$((EPOCHSECONDS - 7))}"; } \
+      && CONVEYOR_TEST_SLOTWAIT=$d/wait share_take "$d/tmp") || fail "the wait file could not be made"
+  # Put back for the runner; a timed read, since a share_take that wrote nothing leaves the FIFO empty, and an untimed
+  # read in the runner would block until the case limit ends it.
+  { read -r -t 2 w _ <&"$fd" && [[ $w =~ ^[0-9]+$ ]] && [ "$w" -ge 7 ] && echo "$w" >&"$fd"; } \
+    || { exec {fd}>&-; fail "share_take did not write its 7 s wait for room to the wait file: ${w:-nothing}"; }
   CONVEYOR_SHELL_TEST_FILE=$SRC/tests/packrunners.test.sh CONVEYOR_SHELL_TEST_CASE=packnobrowser CONVEYOR_TEST_SLOTWAIT=$d/wait \
     bash "$SRC/conveyor.test.sh" > "$d/out" 2>&1 || { exec {fd}>&-; fail "the engine's runner of packnobrowser failed: $(cat "$d/out")"; }
   echo end >&"$fd"
@@ -202,6 +229,32 @@ t_packslotwaitkeep() {
   exec {fd}>&-
   [ ${#ws[@]} -ge 2 ] || fail "the runner wrote the wait file ${#ws[@]} times, not at the slot wait's start and end: ${ws[*]}"
   for w in "${ws[@]}"; do [[ $w =~ ^[0-9]+$ ]] && [ "$w" -ge 7 ] || fail "the wait file held 7 s before the engine's runner, and its writes held ${ws[*]} s"; done
+}
+# Bug it catches: a case's keeper (case_keep, tests/lib.sh) ended its timer and its watch with TERM and then waited for
+# them. Each is a subshell of the keeper, which traps TERM itself: a TERM that came before the subshell had set its own
+# trap was lost, and that subshell then ran on, the timer to the case's limit and the watch until the worker ended, which
+# waits for the keeper. A case that had passed never printed, and its file was stopped at its own limit (the same
+# number) with one case short (snapshot.test.sh: snapstop, snapcliwait, snapbeltfollowup). The keeper now ends both with
+# KILL, which no trap can lose. The lost TERM is a race; here the inner case stands in for it deterministically: it
+# stops its keeper's timer and watch (STOP), so a TERM to them does nothing. Its run must still end, and pass.
+t_packkeepkill() {
+  local d=$T/$CASE rc=0 lim
+  mkdir -p "$d"; lim=$(loadlimit 40) # under this file's limit; the unfixed keeper hangs past any
+  PACK_KEEPSTOP=1 CONVEYOR_SHELL_TEST_FILE=$SRC/tests/packrunners.test.sh CONVEYOR_SHELL_TEST_CASE=packkeepstop \
+    timeout "$lim" bash "$SRC/conveyor.test.sh" > "$d/out" 2>&1 || rc=$?
+  [ "$rc" = 0 ] && grep -q 'ok.*packkeepstop\|packkeepstop.*ok' "$d/out" \
+    || fail "the runner of a case whose keeper's timer and watch do not end on TERM did not end in $lim s with the case passed (exit $rc): $(cat "$d/out")"
+}
+# The inner case of t_packkeepkill: with PACK_KEEPSTOP set, it stops every other child of its keeper (its timer and its
+# watch) and passes. Without it, as in a run of this file's cases, it does nothing.
+t_packkeepstop() {
+  [ -n "${PACK_KEEPSTOP:-}" ] || return 0
+  local me=$BASHPID c n=0 kids=()
+  # This case is a subshell of its keeper, so $$ is the keeper, and case_kids lists the keeper's other children, by ps
+  # (macOS has no /proc). The keeper starts its timer just after this case: then they are the watch and the timer.
+  until mapfile -t kids < <(case_kids "$me"); [ ${#kids[@]} -ge 2 ] || [ $((n += 1)) -gt 100 ]; do sleep 0.05; done # sleep: the keeper tells no one when its timer starts
+  [ "$n" -le 100 ] || fail "the keeper $$ had not 2 other children (its watch and its timer) in 5 s: ${kids[*]}"
+  for c in "${kids[@]}"; do kill -STOP "$c"; done
 }
 # Bug it would catch: a wait for room that moved the limit's end on for the cases' own time too, so a file whose cases
 # run past the limit after the wait never timed out. Here they sleep 30 s after an 8 s wait: exit 124, timed out.
@@ -416,6 +469,47 @@ t_packnobrowser() {
   grep -qF "conveyor/tests/x.test.sh:1:out=" <<<"$out" || fail "the guard's refusal did not name the line: $out"
 }
 
+# Bug it catches (#3145): a file's own time limit was its `# timeout:` line times the load factor read once, as the
+# run began, so a Spine file that a machine that got busier as it ran slowed was stopped, and passed when run again.
+# The command filecmd() makes, run by the Test step's own testonce() with no factor given (CONVEYOR_LOAD_FACTOR unset,
+# so loadlive() is 1), with loadfactor() reading $d/factor (1 at the start): each file raises it as it begins. A stub of
+# loadfactor(), not of p_load: the run's lib/slots.sh loads lib/portable.sh again, over a p_load of the case's.
+# a.test.sh (2 s line, factor 3: 6 s) runs 3 s and passes; b.test.sh (1 s line, factor 2: 2 s) runs on and is
+# stopped at 2 s, its line naming that limit and factor. Real seconds: the files must run past the limit their line gives.
+t_packfilegrowlimit() {
+  local d=$T/$CASE
+  setup '[]'
+  mkdir -p "$d/wt" "$d/wt.testlog" && echo 1 > "$d/factor" || fail "the run's folders could not be made"
+  printf '# timeout: 2\necho 3 > %q; sleep 3\n' "$d/factor" > "$d/wt/a.test.sh" || fail "a.test.sh could not be made" # sleep: it must run past its line's limit, as a slowed file does
+  printf '# timeout: 1\necho 2 > %q; sleep 30\n' "$d/factor" > "$d/wt/b.test.sh" || fail "b.test.sh could not be made" # sleep: it runs on until its grown limit stops it
+  fx_in "unset CONVEYOR_LOAD_FACTOR; loadfactor() { cat '$d/factor'; }; cmd=\$(filecmd bash files) && TEST_FILES=\$'a.test.sh\nb.test.sh' && testonce '$d/wt' \"\$cmd\""
+  grep -qxF -- '-- ok a.test.sh' "$d/wt.testlog/files" \
+    && grep -qxF 'conveyor: b.test.sh timed out: it ran past its time limit, 2 s, and it was stopped there; the limit is its # timeout: line'"'"'s 1 s times the load factor 2, read as the file ran' "$d/wt.test" \
+    || fail "with the load raised as each file ran, a.test.sh (3 s, line 2 s) was stopped, or b.test.sh was not stopped at 2 s: $(cat "$d/wt.test" "$d/wt.testlog/files" 2>&1)"
+}
+# Bug it catches (#3145), on a pool worker's file (CONVEYOR_TEST_POOLCMD, fp_one): its deadline, the line's 2 s times
+# the factor 1 of the run's start, ended its worker though the load rose to a factor of 3 as the file ran 3 s. Run by
+# testonce() as in t_packfilegrowlimit; real seconds, as there.
+t_packpoolgrowlimit() {
+  local d=$T/$CASE
+  setup '[]'
+  mkdir -p "$d/wt" "$d/wt.testlog" && echo 1 > "$d/factor" && printf '# timeout: 2\n' > "$d/wt/a.test.sh" || fail "a.test.sh could not be made"
+  printf '%s\n' 'while IFS= read -r f; do' "  echo \"== \$f\"; echo 3 > '$d/factor'; sleep 3" '  echo "-- ok $f"' 'done' > "$d/pool.sh" || fail "the stand-in pool worker could not be made" # sleep: the file must run past its line's limit
+  fx_in "unset CONVEYOR_LOAD_FACTOR; loadfactor() { cat '$d/factor'; }; cmd=\$(filecmd bash files '' 'bash $d/pool.sh') && TEST_FILES=a.test.sh && testonce '$d/wt' \"\$cmd\""
+  grep -qxF -- '-- ok a.test.sh' "$d/wt.testlog/files" || fail "a pool worker's file (2 s line, 3 s run, load factor 3 as it ran) was stopped: $(cat "$d/wt.test" "$d/wt.testlog/files" 2>&1)"
+}
+# Bug it catches (#3145): the repair lane's run (cleanrun()) kept a file's limit fixed as the load rose, as the Test
+# step did; and a run inside a test case (a factor given) or the push check (pushside(), whose limit is testTimeout and
+# whose held-push reason names it) must not grow it. Each prints the CONVEYOR_LOAD_LIVE its run gets.
+t_packloadlive() {
+  local d=$T/$CASE
+  setup '[]'; mkdir -p "$d/wt" "$d/c1" "$d/c2" || fail "the run's folders could not be made"
+  # shellcheck disable=SC2016 # expanded by the run's own shell
+  fx_in "(unset CONVEYOR_LOAD_FACTOR; cleanrun '$d/c1' 'echo \"live=\$CONVEYOR_LOAD_LIVE\"'); CONVEYOR_LOAD_FACTOR=1 cleanrun '$d/c2' 'echo \"live=\$CONVEYOR_LOAD_LIVE\"'
+    fileeach() { echo \"live=\${CONVEYOR_LOAD_LIVE-unset}\" > '$d/push'; }; pushprog() { :; }; declare -A hit=(); (unset CONVEYOR_LOAD_FACTOR; pushside '$d/wt' bash a.test.sh)"
+  [ "$(cat "$d/c1.test")" = live=1 ] && [ "$(cat "$d/c2.test")" = live= ] && [ "$(cat "$d/push")" = live= ] \
+    || fail "the clean run with no factor did not get CONVEYOR_LOAD_LIVE=1, or one with a factor or the push check got it: $(cat "$d/c1.test" "$d/c2.test" "$d/push" "$d/run.out" 2>&1)"
+}
 # The run of a.test.sh and b.test.sh through a stand-in pool worker (CONVEYOR_TEST_POOLCMD), by the engine's fileeach()
 # as a card's Test step runs it (side, no slots: one worker), its output in $T/$CASE/out; then timed() on the run, as
 # the step reads the run's times, its output in $T/$CASE/timed. The worker prints, for each file, `== <file>`, a line

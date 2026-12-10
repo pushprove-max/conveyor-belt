@@ -29,8 +29,8 @@ from .jqv import (
 )
 from .parts import branch, git
 from .testhist import fromstart, jsonl, suitetimed
-from .testmap import kill0
-from .tests import globbed
+from .testmap import actrecords, deadpids
+from .tests import globbed, stream
 
 SHA = r"^[0-9a-f]{7,64}$"
 
@@ -76,10 +76,7 @@ def surveystate(f):
     if on is None or not re.fullmatch("1?[0-9]|2[0-3]", hour):
         return None
     hour = int(hour)
-    try:
-        ss = [v for v in values(readtext(os.path.join(f.st, "survey.json")) or "", whole=False) if isinstance(v, dict)]
-    except Bad:
-        ss = []
+    ss = stream(readtext(os.path.join(f.st, "survey.json")) or "")
     s = ss[0] if ss else None
     last = None
     if s is not None:
@@ -263,23 +260,8 @@ PSNONE = {"watermarkSha": None, "lastScanId": None, "lastScanAt": None, "pattern
 def psrecords(acts):
     """The pattern scans' records of the test actions' folder acts, each file's objects in the order of the files'
     names (each .json file but the store, patterns.json), as pssnap() reads them with jq -s: none when a file does not
-    read."""
-    try:
-        names = sorted(n for n in os.listdir(acts) if n.endswith(".json") and not n.startswith(".") and n != "patterns.json")
-    except OSError:
-        return []
-    a = []
-    for n in names:
-        if not os.path.exists(os.path.join(acts, n)):
-            continue  # a link to nothing, which the shell's [ -e ] leaves out
-        t = readtext(os.path.join(acts, n))
-        if t is None:
-            return []
-        try:
-            a += [v for v in values(t) if isinstance(v, dict)]
-        except Bad:
-            return []
-    return [x for x in a if x.get("action") == "pattern-scan"]
+    read (actrecords())."""
+    return [x for x in actrecords(acts, "patterns.json") if x.get("action") == "pattern-scan"]
 
 
 def psheals(acts, i):
@@ -306,7 +288,7 @@ def psnap(f):
     patterns are objects with an id), each of them None."""
     acts = os.path.join(f.st, "testactions")
     ps = psrecords(acts)
-    dead = [x["pid"] for x in ps if x.get("state") == "running" and isnum(x.get("pid")) and not kill0(x["pid"])]
+    dead = deadpids(ps)
     r = [x for x in ps if x.get("state") == "running" and not (isnum(x.get("pid")) and x["pid"] in dead)] \
         + sort_by([x for x in ps if x.get("state") == "queued"], lambda x: x.get("asked"))
     x = max_by([x for x in ps if x.get("state") == "done"], lambda x: x.get("end"))

@@ -24,7 +24,7 @@ from ..snapshot.jqv import (
     tostring,
 )
 from ..snapshot.release import cksum
-from . import common
+from . import common, watch_jq
 from .common import (
     CODE,
     _env,
@@ -40,16 +40,16 @@ from .common import (
     marked,
 )
 
-# FRESH (lib.sh): the forms of a wake's card line, each with its kind.
+# FRESHFORMS (lib.sh): the forms of a wake's card line after its "<repo>: ", each with its kind.
 FRESH_YES = "needs the owner's yes"
 FRESH_LINES = (
-    ((r"^(?<r>[A-Za-z0-9._-]+): (?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner's yes "
+    ((r"^(?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner's yes "
       r"since (?<t>[0-9T:-]+Z): (?<why>.*)$"), FRESH_YES),
-    ((r"^(?<r>[A-Za-z0-9._-]+): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? is blocked since (?<t>[0-9T:-]+Z): "
+    ((r"^(?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? is blocked since (?<t>[0-9T:-]+Z): "
       r"(?<why>.*)$"), "blocked"),
-    ((r"^(?<r>[A-Za-z0-9._-]+): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? has been blocked for [0-9hm]+ "
+    ((r"^(?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? has been blocked for [0-9hm]+ "
       r"\(since (?<t>[0-9T:-]+Z)\): (?<why>.*)$"), "still blocked"),
-    (r"^(?<r>[A-Za-z0-9._-]+): not yet reported: blocked (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))?$", None))
+    (r"^not yet reported: blocked (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))?$", None))
 
 
 def _fresh_same(c, i):
@@ -65,15 +65,28 @@ def _fresh_same(c, i):
     return w is None or jcmp(w, g(i, "why")) == 0
 
 
-def fresh_gone(line, now, wnow=None):
+def fresh_gone(line, now, wnow=None, known=None):
     """FRESH's card test (lib.sh): whether a wake line names a card its record no longer holds as the line says,
     by health read now (now: blocked_now's object; wnow: its waiting one, for a needs-the-yes line). A line of no card
-    form, a record not read, or a review-retry line that was not logged is kept. JqError where jq stops."""
-    c = next((dict(d, k=k) for p, k in FRESH_LINES if (d := capture(line, p)) is not None), None)
+    form, a record not read, or a review-retry line that was not logged is kept. Its repo is the split at a ": ", the
+    longest repo first, whose rest has a card form and whose repo is in known (the records' repos, whether or not
+    their health read; with none given, the repos of now and wnow): a checkout no record names is named for its folder,
+    which can hold ": " (FRESHFORMS splits), and a read record "Alpha" must not take the line of a checkout
+    "Alpha: Work" whose read failed. JqError where jq stops."""
+    if known is None:
+        known = {*(now or {}), *(wnow or {})}
+    p = line.split(": ")
+    c = r = None
+    for n in range(len(p) - 1, 0, -1):
+        r, rest = ": ".join(p[:n]), ": ".join(p[n:])
+        c = next((dict(d, k=k) for f, k in FRESH_LINES if (d := capture(rest, f)) is not None), None)
+        if c is not None and r in known:
+            break
+        c = None
     if c is None or c.get("why") is not None and test(c["why"], r"; #[0-9]+ was retried \(review-retry\), but the act "
                                                                r"was not logged: "):
         return False
-    cur = opt(wnow if c["k"] == FRESH_YES else now, c["r"])
+    cur = opt(wnow if c["k"] == FRESH_YES else now, r)
     return cur is not None and not any(_fresh_same(c, i) for i in each(cur))
 
 
@@ -227,9 +240,11 @@ RECHECK_NEED = r'''(.recordsNewer == true and (.health.blocked | arrays | length
 RECHECK = r'''([$h | fromjson? | objects] | first) as $h | (.recordsNewer == true) as $n | ([$h.blocked, .recordsNow.blocked? | arrays] | first) as $b | ([.recordsNow.lines? | arrays] | first) as $l
       | ([$h.stuck | arrays | map(objects)] | first) as $s | if $n and $b and (.health.blocked | type) == "array" then .health.blocked |= map(select(.card | IN($b[] | objects | .card))) else . end
       | if (.health.stuck | type) != "array" then .
-        elif $s then .health.stuck |= map(objects | {card, step} as $k | first($s[] | select({card, step} == $k)) // empty)
+        elif $s then [.health.stuck[] | objects | {card, step}] as $k | .health.stuck = [$s[] | select({card, step} | IN($k[]))]
         else .health.stuck |= map(objects | select(.late == true and .process != "gone" and ((.process | type) == "string" or (.alive | type) == "object")
             and ([.stopped, .waitsOn, .cases, .did] | all(. == null)) | not))
+          | ([.snapshotAt | strings] | first) as $at
+          | if $at then .health.stuck |= map(if (.cases | type) == "array" then .casesAsOf = $at else . end) else . end
           | if $n and $l then .health.stuck |= map(select(.card | IN($l[]) | not)) else . end end
       | ([$h.longWait | arrays | map(objects)] | first) as $w
       | if (.health.longWait | type) != "array" or $w == null then . else .health.longWait |= map(objects | .card as $k | first($w[] | select(.card == $k)) // empty) end'''
@@ -248,7 +263,9 @@ def recheck(repo, main, rec, err):
     holds and, of the stuck ones, only those no new live output can
     clear: each but one late for silence alone (no stop, wait, overdue test case or stall retry named) whose own
     process is alive (a session's process not gone, or another step's alive): a live process is never named stuck
-    from an old snapshot, and a card whose process is gone, in any step, still is. And of a snapshot older than the
+    from an old snapshot, and a card whose process is gone, in any step, still is. An overdue test case kept so gets
+    casesAsOf, the snapshot's snapshotAt, as the step's .live file can have changed its cases since without a card
+    record: its line says when it was read (watch_jq PROBLEMS). And of a snapshot older than the
     records, only those with no line since (recordsNow's lines); rec itself when health is not needed or the snapshot
     does not read so. Health's stderr goes to err, as _limited takes it: a file its notes are added to, or a function given each line as it comes: its read marks a moved card's note said (qsay(),
     lib/views.sh; over ssh too), and only a file the next poll reads (heard()) keeps one a stop mid-read cuts."""
@@ -303,39 +320,87 @@ def setasidekeep(path, repo, notes, seen):
     return True
 
 
-def restuck(last, rows, recs, seen, snaps, put):
+def restuck(last, rows, recs, seen, snaps, put, waited=False):
     """(rows, 0): rows (the poll's, "<repo> TAB <key> TAB <kind> TAB <issues> TAB <text>") less each stuck or stopped
     card, not reported yet, of a record read before last that recheck() of its snapshot of this poll (snaps, by repo:
     the one its rows came from, not the kept file, which `foreman status` can rewrite with the card at a newer step),
-    made now, no longer lists stuck at the same step: the reads of the records after it can take minutes, in which the
-    card can land or move on. The record last is checked so too once an earlier one was: those health reads take as
-    long. Each such row health still lists wakes at once, put(<its rows>), as reidle() does: the next record's health
+    made now, no longer lists stuck at the same step with the row's key (watch_jq.STUCKKEY): the reads of the records
+    after it can take minutes, in which the card can land or move on, or be restarted for a stall (a new key, "ended and
+    retried", whose row the next poll makes; the old row's text is the no-output reason), or its own process can end (a
+    row that names it alive is kept only while health gives the same pid alive: _stuckalive()); a row kept so takes the
+    text health gives its key now (_refresh()), as its reason can have changed since. The record last is checked
+    so too once an earlier one was, or when waited is true (the caller makes a slow read after this one: reidle()'s
+    snapshot reads): those reads take as long. Each such row health still lists wakes at once, put(<its rows>), as reidle() does: the next record's health
     read, or reidle()'s snapshot reads, come after its wake, not between its check and its wake; (rows, put's exit)
     when put does not give 0. A record with no snapshot of this poll that reads keeps its rows. recheck()'s stderr goes
     to the record's error file, which the next poll keeps the notes of (setasidekeep()); each set-aside note that
-    recheck's health read said adds its row once."""
-    waited = False
+    recheck's health read said adds its row once, and goes in the next such wake of rows it puts, as a live waiter can
+    relay that wake and stop the watcher before the poll's last wake (else the note waited for the next poll)."""
+    notes = []
     for repo, main in [x for x in recs if x[0] != last] + [x for x in recs if x[0] == last]:
         if repo == last and not waited:
             continue
         s = lines_of(seen)
         snap = snaps.get(repo, "")
-        if not any(_unrep(r, repo, s) for r in rows) or not has_object(snap):
+        if not _reads(repo, rows, s, snap):
             continue
         waited = True
         err = f"{common.FD}/conveyor-watch-{repo}.err"
-        rc, keep = jq(".health.stuck | arrays | .[] | objects | .card | strings", recheck(repo, main, snap, err), "-r")
+        rc, keep = jq(watch_jq.REF + watch_jq.ONE + watch_jq.STUCKKEY + watch_jq.STUCKROW
+                      + " .health.stuck | arrays | .[] | objects | select(.card | strings) | ([stuckrow] | first // null) as $r"
+                      r' | "\(stuckkey)\t\((.alive.pid? | numbers) // "")\t\($r // [] | .[1:] | join("\t"))"',
+                      recheck(repo, main, snap, err), "-r")
         k = {"\t".join(r.split("\t")[:2]) for r in rows}
-        rows = rows + [f"{repo}\t{x}" for x in setasiderows(heard(_read(err))) if f"{repo}\t{x.split(chr(9))[0]}" not in k]
+        said = [f"{repo}\t{x}" for x in setasiderows(heard(_read(err))) if f"{repo}\t{x.split(chr(9))[0]}" not in k]
+        rows, notes = rows + said, notes + said
         if rc != 0:
             continue
-        kept = set(keep.split("\n"))
-        rows = [r for r in rows if not _unrep(r, repo, s) or (fld(fld(r.split("\t"), 1).split(":"), 1) in kept)]
+        ents = [x.split("\t") for x in keep.split("\n") if x]
+        kept = {"\t".join(x[:2]) for x in ents}
+        keys = {x[0] for x in ents}
+        fresh = {x[0]: x[2:5] for x in ents if len(x) >= 5 and x[2] != ""}
+        rows = [_refresh(r, fresh) if _unrep(r, repo, s) else r for r in rows
+                if not _unrep(r, repo, s) or _stuckalive(r, keys, kept)]
         now = [r for r in rows if _unrep(r, repo, s)]
-        r = put(now) if now else 0
+        r = put(now + notes) if now else 0
         if r:
             return rows, r
+        notes = [] if now else notes
     return rows, 0
+
+
+def _reads(repo, rows, s, snap):
+    """Whether restuck() asks health of the record repo (snap: its snapshot of this poll): a stuck or stopped row of
+    it is not reported yet (s: the reported keys), and the snapshot reads."""
+    return any(_unrep(r, repo, s) for r in rows) and has_object(snap)
+
+
+def rereads(last, rows, recs, seen, snaps):
+    """Whether restuck() (its arguments) asks health of a record read before last: a read that can take minutes."""
+    s = lines_of(seen)
+    return any(_reads(repo, rows, s, snaps.get(repo, "")) for repo, _ in recs if repo != last)
+
+
+# The end of a stuck row's text that names the card's own process alive (watch_jq PROBLEMS's $alive), its pid the group.
+ALIVE_RE = re.compile(r"; its own process ([0-9]+) is alive[,:][^;]*\Z")
+
+
+def _stuckalive(r, keys, kept):
+    """Whether restuck() keeps a stuck or stopped row: health now gives its key (keys), and, when its text names a
+    process alive, gives that key with that pid alive (kept: "<key> TAB <alive pid, or empty>" of each entry). Bug: a
+    process that ended before the read was still named alive, with the advice to shut it. A row whose text names no
+    process alive (a stopped row, whose entry can give alive too) is kept by its key alone."""
+    f = r.split("\t")
+    m = ALIVE_RE.search(fld(f, 4))
+    return fld(f, 1) in keys and (m is None or f"{fld(f, 1)}\t{m.group(1)}" in kept)
+
+
+def _refresh(r, fresh):
+    """The row r that restuck() keeps, its kind, issues and text those health gives its key now (fresh: key to
+    [kind, issues, text], watch_jq.STUCKROW). Bug: the row kept by its key woke with the poll's old reason, such as
+    other overdue test cases than health lists now. A key health gives no row of keeps r as it is."""
+    f = r.split("\t")
+    return "\t".join(f[:2] + fresh[fld(f, 1)]) if fld(f, 1) in fresh else r
 
 
 def _unrep(r, repo, seen):
@@ -444,6 +509,9 @@ REVIVE_TRY = "the watchers ended while the session lives: starts them again from
 # The start of the line a waiter writes to waiter.log when it has stopped its watchers to run a newer install's copy
 # (waiter.sh moved): that copy may end before it writes an end line, so the outage starts at this line.
 MOVES = "moves to the install "
+# The start of the line a waiter writes once its watchers run (waiter.sh): the one line that ends an outage, as a
+# waiter may end before it starts them.
+STARTED = "started from "
 
 
 def _ended(line):
@@ -548,10 +616,10 @@ def down_since(state):
     """Since when the watcher that writes the poll log (watch-conveyor.sh) is down, UTC; "" while it runs or when the
     time is unknown (lib.sh down_since). state is waiter_state()'s, read first, as it writes the end line of a waiter
     killed with no time to say why. With the waiter listening: the time watchers.down was written, when it names
-    watch-conveyor.sh (the waiter gave up on it, or a held waiter leaves it out). With none: the time of the first line
-    of the last run of waiter.log lines that are end lines, move lines (MOVES: the watchers stopped, and the new copy
-    may end with no end line) or the tries of `waiter.sh --revive` (REVIVE_TRY), so a try, or an end line written at a
-    later read, does not move the start of one outage."""
+    watch-conveyor.sh (the waiter gave up on it, or a held waiter leaves it out). With none: the time of the first end
+    line or move line (MOVES: the watchers stopped, and the new copy may end with no end line) after the last start
+    line (STARTED, written once the watchers run). Each other line (a try of `waiter.sh --revive`, a hook's note, a
+    waiter that ends before it starts its watchers) leaves it as it is, so it does not move the start of one outage."""
     if state == "listening":
         p = common.FD + "/watchers.down"
         if "watch-conveyor.sh" not in _read(p).split("\n"):
@@ -564,7 +632,7 @@ def down_since(state):
     for line in _read(common.FD + "/waiter.log").split("\n")[-100:]:
         if _ended(line) or _cut(line, ".*? .*? ").startswith(MOVES):
             since = since or line.split(" ", 1)[0]
-        elif not _cut(line, ".*? .*? ").startswith(REVIVE_TRY):
+        elif _cut(line, ".*? .*? ").startswith(STARTED):
             since = ""
     return since
 

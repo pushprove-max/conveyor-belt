@@ -3,7 +3,7 @@
 # timeout: 300
 # Engine cases (#3009): setup's Card Spine question, --spine yes|no|later, and the first list it proposes on yes
 # (setup(), setupspine(), lib/setup.sh; spinepropose(), lib/spine.sh), written by `tests spine add`; and doctor's line
-# after later (spinedoctor()). The helpers are doctor.test.sh's and setup.test.sh's (sample). A case that checks only
+# after later (spinedoctor()); and the cost setup names with its test map question (mapcost()). The helpers are doctor.test.sh's and setup.test.sh's (sample). A case that checks only
 # what setup asks stops at its exit 2, before it installs anything.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -68,6 +68,35 @@ t_setupspinegit() {
   [ "$RC" = 2 ] && grep -qF "setup proposes the 8 test files changed most often in git in the last 90 days: t10.test.sh, t09.test.sh, t08.test.sh, t07.test.sh, t06.test.sh, t05.test.sh, t04.test.sh, t03.test.sh;" <<<"$OUT" \
     || fail "setup did not propose the 8 files git changed most often (exit $RC): $OUT"
 }
+# Bug caught: setup proposed a runner of the whole suite (test.wholeCommands) that a tests pattern matches, which
+# `tests spine add` then refuses as no test file: spinepropose() read the test files with no runner list.
+t_setupspinerunner() {
+  spinesample 3 history
+  # The first run writes the pack, with no Spine, so the second asks the question again.
+  spinesetup --spine later
+  [ "$RC" = 0 ] || fail "setup --spine later exited $RC: $OUT"
+  jq '.test.wholeCommands = ["t03.test.sh"]' "$S/.conveyor/project.json" > "$T/$CASE/p" && mv "$T/$CASE/p" "$S/.conveyor/project.json" || fail "test.wholeCommands was not set"
+  spinesetup --spine yes
+  [ "$RC" = 2 ] && grep -qF "setup proposes the 3 test files changed most often in git in the last 90 days: t02.test.sh, a.test.sh, t01.test.sh;" <<<"$OUT" \
+    || fail "setup did not propose the test files less the runner t03.test.sh (exit $RC): $OUT"
+}
+# Bug caught: on a first run (no pack yet), setup proposed the file --test runs, as it did not pass --test to
+# spinepropose(); t_setupspinerunner writes the pack first, so it runs only the pack's runner list.
+t_setupspinerunfirst() {
+  spinesample 3 history
+  spinesetup --test 'bash t03.test.sh' --spine yes
+  [ "$RC" = 2 ] && grep -qF "setup proposes the 3 test files changed most often in git in the last 90 days: t02.test.sh, a.test.sh, t01.test.sh;" <<<"$OUT" \
+    || fail "setup's first run did not propose the test files less the runner t03.test.sh that --test runs (exit $RC): $OUT"
+}
+# Bug caught: on a first run whose --test runs the only test file, setup proposed no list, so it skipped setupspine()
+# and dropped --spine yes --spine-files <that runner> with no message; `tests spine add` must refuse it, and setup say so.
+t_setupspinerunonly() {
+  sample; X=$D/conveyor/conveyor.sh
+  spinesetup --test 'bash a.test.sh' --spine yes --spine-files a.test.sh
+  [ "$RC" != 0 ] && grep -qx 'conveyor: the Card Spine was not written' <<<"$OUT" \
+    && ! jq -e '.test | has("cardSpine")' "$S/.conveyor/project.json" >/dev/null 2>&1 \
+    || fail "setup with the runner a.test.sh as its Spine list did not refuse it (exit $RC): $OUT"
+}
 # Bugs caught: no or later wrote a Spine; after later doctor did not point to tests spine, or would say it again.
 t_setupspinenolater() {
   spinesample 2
@@ -108,4 +137,16 @@ t_setupspinedesc() {
   [ -n "$d" ] || fail "commands/setup.md has no description line"
   ! grep -q 'survey if wanted' <<<"$d" || fail "the description still offers a survey if wanted: $d"
   grep -q 'Card Spine' <<<"$d" || fail "the description does not name the Card Spine question: $d"
+}
+# Bug caught: the cost setup names with its test map question (mapcost(), mapsuitesec(), lib/testmap.sh) read the
+# newest line of suiteruns.jsonl with files, also one with wall null: after a whole-suite run of 3 + 1 s, a run by hand
+# of one file with no times made it say no whole-suite run is recorded.
+t_setupmapcost() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'printf "%s\n" "{\"time\": \"2026-11-09T00:00:00Z\", \"wall\": 40, \"files\": {\"t/a.test.sh\": {\"sec\": 3}, \"t/b.test.sh\": {\"sec\": 1}}}" \
+      "{\"time\": \"2026-11-10T00:00:00Z\", \"how\": \"hand\", \"wall\": null, \"files\": {\"t/b.test.sh\": {\"result\": \"ok\", \"sec\": null}}}" \
+      > "${STATE%/*}/suiteruns.jsonl" && mapcost'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'It takes about 4s or more: the last whole-suite run took 4s.' ] \
+    || fail "mapcost did not name the whole-suite run's 4 s (rc $RC): $(cat "$T/$CASE/run.out")"
 }

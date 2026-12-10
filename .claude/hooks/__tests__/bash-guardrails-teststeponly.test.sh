@@ -32,9 +32,11 @@ check 1 c1 2 'bash .conveyor/test-changed.sh --file conveyor/tests/control.test.
 check 1 c1 2 'cd conveyor && bash ../.conveyor/test-changed.sh' 'the hand-over with no argument runs the whole suite'
 check 1 c1 0 'bash .conveyor/test-changed.sh --checks' 'the hand-over with --checks runs the checks, no test file'
 check 1 c1 0 'git status && ls conveyor' 'a command that runs no test is not this rule'
-# Test commands the rule let run: a package test script, a Python test file, and the pack's test.full.
+# Test commands the rule let run: a package test script, a Python test file, the unittest runner (as a pylib test
+# file's header gives it: the guard read `unittest` after -S -m as no test), and the pack's test.full.
 check 1 c1 2 'npm run test:files -- tests/one.test.mjs' 'a package test script is still a test run'
 check 1 c1 2 'python3 tests/stream.test.py' 'a Python test file is still a test run'
+check 1 c1 2 'python3 -S -m unittest conveyor/pylib/tests/test_testsel.py' 'python3 -m unittest is still a test run'
 check 1 c1 2 'bash .conveyor/full-run.sh' "the pack's test.full is still a test run"
 check 1 c1 0 'npm run build' 'a package script that is no test is not this rule'
 # A line of node -e text is no option: the rule read its `--test` line as node's test runner.

@@ -176,13 +176,14 @@ fxids() { heals '.id' | paste -sd' ' -; } # the ids left on the list, in order
 # is not asked; one that names only b.sh (not changed) and one a batch card holds stay and are not asked. The mark
 # moves to the landed line. Bug: a fixed entry stayed on the list until it expired (for good when harm), so a batch
 # card was sent to fix code already fixed; or an entry main still has, or of a file the card did not change, was asked.
+# Its drop has batch false: the Board's batch sheet (listNow(), parts/heals-sheet.js) counted it as a batch filing.
 t_healsfixed() {
   fxstart 'h-a|[P2] a.sh:1 the count is off. Proof: At a.sh:1: `old_x=1`' 'h-k|a.sh:2 the y is odd. Proof: At a.sh:2: `keep_y=2`' \
     'h-b|b.sh:1 the b is off. Proof: At b.sh:1: `old_x=1`' 'h-d|a.sh:1 held. Proof: At a.sh:1: `old_x=1`|100101'
   echo 'h-a FIXED c9-9' > "$STUB/judge.1"
   fx_in 'healsfixed'
   [ "$RC" = 0 ] && [ "$(rjcalls)" = 1 ] && [ "$(fxids)" = 'h-k h-b h-d' ] \
-    && [ "$(jq -r 'select(.id == "h-a") | "\(.dropped.why) \(.dropped.filed)"' "$ST/healsdropped.jsonl")" = 'fixed c9-9' ] \
+    && [ "$(jq -r 'select(.id == "h-a") | "\(.dropped.why) \(.dropped.filed) \(.dropped.batch)"' "$ST/healsdropped.jsonl")" = 'fixed c9-9 false' ] \
     && [ "$(cat "$ST/selfheals.fixedmark")" = '2026-12-02T10:00:00Z c9-9' ] \
     || fail "healsfixed after c9-9 changed a.sh (judge: h-a FIXED) did not close h-a alone as fixed by c9-9 in one call and move the mark (rc $RC, calls $(rjcalls)): list $(fxids); dropped $(cat "$ST/healsdropped.jsonl" 2>&1); mark $(cat "$ST/selfheals.fixedmark") $(cat "$T/$CASE/run.out")"
   grep -q '^h-a: ' "$STUB/judge-asked" && grep -q 'Landed card: c9-9: Fix the count' "$STUB/judge-asked" && ! grep -q '^h-[kbd]: ' "$STUB/judge-asked" \

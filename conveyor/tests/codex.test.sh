@@ -139,11 +139,11 @@ EOF
 # matcher names, is allowed unscreened; a Serena search tool is refused, or runs without the hooks that match it; a
 # Serena tool that writes, or another server's tool, is let through; SERENAREAD that is missing, empty or on two lines
 # in lib/serena.sh lets an MCP tool through. The hook is run directly, as Codex runs it, from a copy of the engine's
-# codex/, opencode/ and lib/serena.sh, so the case can change that line; a `bash` first on PATH counts each spawn of guard.sh.
+# codex/, opencode/, lib/serena.sh and lib/guardfail.sh (guard.sh's guardname()), so the case can change that line; a `bash` first on PATH counts each spawn of guard.sh.
 t_codexfastpath() {
   command -v node >/dev/null || fail "node is needed to run the guard hook as Codex would"
   d=$T/$CASE; w=$d/wt; e=$d/eng; mkdir -p "$w/sub" "$d/bin" "$e/lib"
-  cp -R "$SRC/codex" "$SRC/opencode" "$e/" && cp "$SRC/lib/serena.sh" "$e/lib/" || fail "the engine copy could not be made"
+  cp -R "$SRC/codex" "$SRC/opencode" "$e/" && cp "$SRC/lib/serena.sh" "$SRC/lib/guardfail.sh" "$e/lib/" || fail "the engine copy could not be made"
   eval "$(grep '^SERENAREAD=' "$SRC/lib/serena.sh")" && [ "${#SERENAREAD[@]}" -gt 1 ] || fail "lib/serena.sh has no SERENAREAD of more than one tool"
   gsprep "$d" || fail "the refusing hook and the bash that counts guard.sh's runs could not be made in $d"
   jq -n --argjson b "$(gshook "$d" Bash)" '{permissions: {deny: ["Read(**/secret.txt)"]}, hooks: {PreToolUse: [$b]}}' > "$d/s.json"
@@ -542,12 +542,12 @@ cxhitfiles() { # <dir>
 t_codexcachehit() {
   local d=$T/$CASE/out f got=''; cxhitfiles "$d"
   for f in two nocache zero none; do
-    got+="$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run null -f "$SRC/jq/codexread.jq" "$d/$f" | jq -c "$CXHIT") "
+    got+="$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run null "$CPDEFS$(<"$SRC/jq/codexread.jq")" "$d/$f" | jq -c "$CXHIT") "
   done
-  got+=$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run "$CXRUN" -f "$SRC/jq/codexread.jq" "$d/none" | jq -c "$CXHIT")
+  got+=$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run "$CXRUN" "$CPDEFS$(<"$SRC/jq/codexread.jq")" "$d/none" | jq -c "$CXHIT")
   [ "$got" = '0.667 0 null null 0.25' ] \
     || fail "codexread.jq on two, nocache, zero and none (\$run null), then none with \$run $CXRUN: stats.cacheHit $got, not 0.667 0 null null 0.25"
-  got=$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run null -f "$SRC/jq/codexread.jq" "$d/two" | jq -c '[.tokens, .usage]')
+  got=$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run null "$CPDEFS$(<"$SRC/jq/codexread.jq")" "$d/two" | jq -c '[.tokens, .usage]')
   [ "$got" = '[{"codex":1010},{"input":1000,"write":0,"write1h":0,"read":2000,"output":10}]' ] \
     || fail "codexread.jq on two: its tokens and usage changed: $got"
 }

@@ -248,13 +248,14 @@ rows() { # [records file: the retried file's lines are card records too] [file o
   [ -z "$states" ] || [[ $states == /* ]] || states=$PWD/$states
   pyview rows "${rv%% *}" "$NODEPS" "$YES" "$LINTYES" "$SHUT" "$OWNSHUT" "$ENGSHUT" ${states:+"$states"} < "${1:-$READ}"
 }
+. "${BASH_SOURCE[0]%/*}/ghremote.sh" || return 1 # ghslug(): cards()' repoUrl
 cards() {
   local out models url n t titles='{}' mj
   # metrics.jq at this engine's commit (jqran(), lib/paths.sh), not the checkout's, which a landing moves on.
   jqran mj metrics.jq && check && out=$(rows | jq -c "$mj"$'\n''{landed: (map(select(landed)) | length), blocked: (map(select(.step == "blocked")) | length),
        open: (map(select(.result == "")) | length), cards: map(select(.result == "" or (.stepAt | fromdate) > now - 86400) | del(.x))}') || return 1
   models=$(inforce)
-  url=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null | sed -nE 's#^(https://([^/@]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#https://github.com/\3#p' | sed 's/\.git$//')
+  url=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null) && url=$(ghslug "$url") && url=https://github.com/$url || url=''
   for n in $(jq -r '.cards[] | select(.result == "" and .title == "") | .issue' <<<"$out"); do
     t=$(timeout 5 gh issue view "$n" --json title 2>/dev/null | jq -r '.title // "" | .[0:200]' 2>/dev/null) && [ -n "$t" ] || continue
     titles=$(jq -c --arg n "$n" --arg t "$t" '.[$n] = $t' <<<"$titles")
@@ -316,8 +317,8 @@ cards() {
 # else null, and needsYou: whether the owner must act (no loop runs to pick it or push it; or it is blocked, closed or
 # gone, or not picked yet while the loop is not running by its control record (state: paused, stopped; pick() picks
 # none), or it landed while the rule Push when a card lands is off, so no loop pushes it: owed(), lib/push.sh); the last failed push since the oldest of those landed, else null), pushFailingSince (the first such failure, else null) and pushFails (how many such failures); pushFlaky (time, card,
-# issue, files, issues, held: those of the issues the control record holds now, none when it cannot be read; the last pushed line whose push went on over a pre-push hook that failed naming test files that
-# each passed alone, pushone(), lib/push.sh, in the last 24 hours; else null); pushing (the push in progress,
+# issue, files, issues, held: those of the issues the control record holds now, none when it cannot be read; the last pushed line whose push went on after a pre-push hook failed naming test files that
+# each passed alone and the same commit then passed the hook, pushone(), lib/push.sh, in the last 24 hours; else null); pushing (the push in progress,
 # {pid, since, started, sha, stage: as pushing() in lib/push.sh writes it, log, sec: the seconds since its stage
 # began, line: the newest line of its log or its last "N/M passed", tail: the last 20 lines of its log that are not
 # blank, each cut at 300 characters, stale: its process is gone and it did not end, cards: the cards it carries, each {card, issue},
@@ -351,10 +352,10 @@ cards() {
 # started again refuses to pick for it too, so it is given whether a loop runs or not), else null, for the Foreman's watcher; landingPr ({number, url, merge, cards, carried}): the open pull request of Land as pr as
 # GitHub last showed it ($LANDPR, prstate() and prsync(), lib/push.sh), with how many cards its pushed lines name or it carried from one closed unmerged (carried: the ids of those it carried), and its last merge (a merge
 # GitHub refused gives the reason), for the Board's Merge and the Foreman; null with none open; landingMerged ({number,
-# merged, issues}): the last landing pull request merged, by Conveyor or on GitHub ($LANDPR's merged, until a new one is opened), with
+# merged, issues, cards}): the last landing pull request merged, by Conveyor or on GitHub ($LANDPR's merged, until a new one is opened), with
 # the issues whose pushed lines name it or an earlier one (each went to LANDING before it, so is merged with it) or
-# whose cards it carried (a newer one closed unmerged, then it reopened: $LANDPR's carried), for
-# the Foreman's watcher, else null. Every object of it that names a main-red fix card
+# whose cards it carried (a newer one closed unmerged, then it reopened: $LANDPR's carried), and those lines' card ids
+# (cards: a Tests page fix card has no issue), for the Foreman's watcher, else null. Every object of it that names a main-red fix card
 # (card) also has name, "Main is red (<commit>)", as rows.jq names it, and so does a Tests page card ("Tests page:
 # <file>") and a land-branch card of a branch that names no issue ("Branch: <branch>"): the card has no issue (issue 0) to be shown by.
 # A bad line is set aside first (check()); records that still do not check give no record: the reason and exit 1.
@@ -842,8 +843,8 @@ health() {
        unchecked: ([$bycard[] | select(any(.step == "landed")) | map(select(.step == "lint")) | last | select(.skipped == true)] | length), report: $report, routes: $routes, quarantined: $qt, unknownRecords: $unk, serviceOld: $serviceold, machineHold: ($mh[0] // null), blockPause: (if $bpause == "" then null else $bpause end),
        landingPr: ([.[] | select(.step == "pushed" and (.pr | type) == "number") | {pr, card}] as $pp
          | $lp[0] // null | if . == null then null else . + {cards: ([($pp[] | select(.pr == $lp[0].number) | .card), $lp[0].carried[]] | unique | length)} end),
-       landingMerged: ([.[] | select(.step == "pushed" and (.pr | type) == "number" and (.pr <= $lm[0].number or (.card | IN($lm[0].carried[]?)))) | .issue | numbers] as $mi
-         | $lm[0] // null | if . == null then null else del(.carried) + {issues: ($mi | unique)} end)}
+       landingMerged: ([.[] | select(.step == "pushed" and (.pr | type) == "number" and (.pr <= $lm[0].number or (.card | IN($lm[0].carried[]?))))] as $mp
+         | $lm[0] // null | if . == null then null else del(.carried) + {issues: ([$mp[] | .issue | numbers] | unique), cards: ([$mp[] | .card | strings] | unique)} end)}
     | [.stuck[].card] as $sk | .longWait = [longwaits(true)[] | select(.card | IN($sk[]) | not) | . + ($own[.card] // null | if . then {alive: {pid: .}} else {} end)]
     | walk(if type == "object" and (.card | type) == "string" and $names[.card] then .name = $names[.card] else . end)' "$hd/rec" > "$hd/out" && aliveshut "$hd/out"
   rc=$?; rm -rf "$hd"; return $rc

@@ -43,14 +43,14 @@ const keep = async fn => {
   try { await fn() } finally { await update(null, presses, () => before) }
 }
 
-test('a blocked card with its Retry pressed once keeps Retry, Hold and Close together on the line under it at 48 columns', () => keep(async () => {
-  // Bug: the armed Retry read `Click again: retry #3850`, which made the indented button line 49 columns at 48, so
-  // Close went to a third line (docs/units.md: a blocked card's buttons go together on the next line).
-  const { actionsEl } = await import('./units-actions.tsx?case=row')
+// A blocked card's row at W columns after one press of its Retry: the button line under the card holds Retry, Hold and
+// Close (docs/units.md: a blocked card's buttons go together on the next line), and what the second press does is said
+// under the row. ask: the text the armed Retry starts with at W.
+const retryPressedFits = (W, tag, ask) => keep(async () => {
+  const { actionsEl } = await import(`./units-actions.tsx?case=${tag}`)
   const snap = snapOf({ needsYou: { waiting: [], blocked: [{ card: 'c2-3850', issue: 3850, title: 'Logo upload', reason: 'review 3 was NO-GO.', since: SNAP.time }] } })
   const { $ } = fakeEngine([])
   const ui = { Box: 'Box', Text: 'Text', Button: 'Button' }
-  const W = 48
   const rowOf = async () => nodes(await actionsEl($, ui, snap, NOW, W, ctx)).find(n => n.type === 'Box' && n.props.key === 'need:bookstore/c2-3850')
   const retry = buttonsOf(await rowOf()).find(b => b.props.label === 'Retry')
   assert.ok(retry, 'the blocked card has no Retry button')
@@ -61,13 +61,20 @@ test('a blocked card with its Retry pressed once keeps Retry, Hold and Close tog
   const labels = lines.map(l => buttonsOf(l).map(b => b.props.label))
   assert.equal(labels.length, 2, `at ${W} columns the row drew ${labels.length} lines: ${JSON.stringify(labels)}`)
   assert.deepEqual(labels[1].length, 3, `the buttons under the card are not together: ${JSON.stringify(labels)}`)
-  assert.ok(labels[1][0].startsWith('Click again'), `Retry does not ask for its second press: ${labels[1][0]}`)
+  assert.ok(labels[1][0].startsWith(ask), `Retry does not ask for its second press: ${labels[1][0]}`)
   // The indent, each `[ label ]` and a space between them.
   const width = 2 + labels[1].reduce((x, l) => x + cols(l) + 4, 0) + labels[1].length - 1
   assert.ok(width <= W, `the button line is ${width} columns at ${W}`)
   // What the second press does is still said, under the row.
   assert.ok(row.children.some(n => n?.type === 'Text' && n.props.key === 'again' && n.children.join('') === 'retry #3850'), 'the row does not say what the second press does')
-}))
+})
+
+// Bug: the armed Retry read `Click again: retry #3850`, which made the indented button line 49 columns at 48, so
+// Close went to a third line.
+test('a blocked card with its Retry pressed once keeps Retry, Hold and Close together on the line under it at 48 columns', () => retryPressedFits(48, 'row', 'Click again'))
+// Bug: the armed Retry was cut only to `Click again`, and from 31 to 35 columns the indent, `[ Click again ]`,
+// `[ Hold ]` and `[ Close ]` with their gaps are 36 columns, so Close still went to a third line.
+test('a blocked card with its Retry pressed once keeps Retry, Hold and Close together on the line under it at 31 columns', () => retryPressedFits(31, 'row31', 'Click'))
 
 test('with the pane off the Desktop menu reopened after Pause after current does not offer Pause after current again', () => keep(async () => {
   // Bug: the press's board, read before the pause was sent, was kept as the board the menu waits for; the click
@@ -100,3 +107,14 @@ test('with the pane off the Desktop menu reopened after Pause after current does
   // The paused loop still has Stop now: the draw after the read has its rows.
   assert.ok(drawn.some(t => t.startsWith(`${MENU_CAP}Stop now`)), `the menu drew no row of the paused board: ${JSON.stringify(drawn)}`)
 }))
+
+// Bug: the suite parser dropped the snapshot's closing, so an ended release prep that still held the release lock
+// (closing: true) was offered Release without tests, which the held lock then refused.
+test('an ended release prep that still holds the release lock offers no Release without tests', async () => {
+  const { actionsOf } = await import('./actions.ts')
+  const run = closing => snapOf({ release: { tag: 'v1.1.0' }, suites: [{ kind: 'release', version: '1.2.0', step: 'release-prep', state: 'passed',
+    since: new Date(NOW - 600_000).toISOString(), ended: new Date(NOW - 60_000).toISOString(), ...(closing ? { closing: true } : {}) }] })
+  const releaseRows = snap => actionsOf(snap, NOW).flatMap(s => s.rows).filter(r => r.addr === 'release')
+  assert.equal(releaseRows(run(false)).length, 1, 'an ended run that holds no lock is not offered Release without tests')
+  assert.deepEqual(releaseRows(run(true)), [], 'Release without tests is offered while the ended run still holds the lock')
+})

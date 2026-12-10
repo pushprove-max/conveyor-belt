@@ -10,6 +10,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/rerun.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # qrec()
 
 # recok (lib.sh) fails on each line the check refuses. The writers the cases here do not reach are checked by recok in
 # the cases that already make their lines: the rebase line (port.test.sh t_rebase), the filed line and a landed line
@@ -60,6 +61,19 @@ t_recsetasidefail() {
     || fail "the failed build's error is not the feed's removal: $(cat "$ST/snapshot.json.failed" 2>&1)"
 }
 
+# Bug it catches (self-heals, review E1): on a belt with no open issue, each poll of the feed (`conveyor.sh github`)
+# wrote [] to its issues file again, newer than the kept snapshot (snapinputs, commands/snapshot.sh), so each poll
+# made a build due. The file of the first poll is dated back; a second poll of the same empty list leaves it so.
+t_recghsame() {
+  local f=$T/$CASE/feed
+  setup '[]'
+  mkdir -p "$f" && loop github "$f" || fail "the first poll failed"
+  [ "$(cat "$f/issues")" = '[]' ] || fail "the first poll did not write the empty list: $(cat "$f/issues" 2>&1)"
+  touch -t 202001010000.00 "$f/issues" && touch "$T/$CASE/kept" || fail "the poll's file could not be dated"
+  loop github "$f" || fail "the second poll failed"
+  [ ! "$f/issues" -nt "$T/$CASE/kept" ] || fail "a poll of the same empty list wrote the feed's issues file again"
+}
+
 # Bug (#1791): a writer and the check learn a new field in separate commits, and a valid line written between them
 # was set aside for good: nothing tested $QUARANTINE again, so health said "needs you" after the check caught up and
 # the history lost the step. Now the check puts back each set-aside record it accepts, at its time place, and keeps
@@ -76,7 +90,6 @@ t_recsetasidefail() {
 # before a later line of another card that comes before its card's earlier one (c0-6 here).
 # The record put back to the card records is a review line with proofLines: the check before #1749 refused that form,
 # as it did not know the field (its check, run on this line, named proofLines), and this check accepts it.
-qrec() { echo "{\"card\":\"c0-$1\",\"issue\":$1,\"step\":\"picked\",\"time\":\"2026-11-01T0$1:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"\",\"reason\":\"\"${2:-}}"; }
 t_recputback() {
   local out err r2 r5
   setup '[]'

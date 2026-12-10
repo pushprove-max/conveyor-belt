@@ -25,6 +25,7 @@ common = importlib.import_module("pylib.foreman.common")
 common_wake = importlib.import_module("pylib.foreman.common_wake")
 watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
 R = importlib.import_module("pylib.foreman.watch_record")
+idle = importlib.import_module("pylib.foreman.idle")
 ROOT = os.path.dirname(CODE)
 
 # foremanOf(<the fields of a units-fetch.sh foreman row>, <session>) of hooks/sources.ts, printed as JSON: node -e
@@ -78,7 +79,7 @@ def stuckrow(repo, card):
 
 
 class Restuck(unittest.TestCase):
-    """restuck() through the watcher's poll (Poll.run()) of the records alpha and beta, whose reads (Poll.records(),
+    """restuck() through the watcher's poll (Poll.run()) of the records alpha and beta, whose reads (Record.rows(),
     stubbed) gave the rows and snapshots a case names, with `conveyor.sh health` stubbed (ask): health[repo] is the
     stuck list its read gives now, and said[repo] a note its read says on stderr. events holds, in order, ("ask", repo)
     for each health read and ("wake", text) for each wake put in pending."""
@@ -97,7 +98,9 @@ class Restuck(unittest.TestCase):
             if repo in self.said and isinstance(err, str):
                 with open(err, "a", encoding="utf-8") as o:
                     o.write(self.said[repo] + "\n")
-            return 0, json.dumps({"blocked": [], "stuck": self.health.get(repo, [])})
+            # Health gives each stuck entry its issue and since, as snap() does: restuck() wakes with health's text.
+            stuck = [{"issue": 1, "since": "2026-12-08T09:00:00Z", **e} for e in self.health.get(repo, [])]
+            return 0, json.dumps({"blocked": [], "stuck": stuck})
 
         def put(text):
             self.events.append(("wake", text))
@@ -108,11 +111,13 @@ class Restuck(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def poll(self, rows, snaps):
-        """Poll.run() of a poll whose reads gave rows, each from its record's snapshot in snaps; its exit."""
-        def records(p):
-            p.cur, p.snaps = list(rows), dict(snaps)
-            return 0
-        with mock.patch.object(watch_conveyor.Poll, "records", records):
+        """Poll.run() of a poll whose reads gave rows, each from its record's snapshot in snaps; its exit. Only the
+        record's read (Record.rows()) is stubbed: the real Poll.records() must save the snapshot restuck() checks (bug:
+        a stub of records() that set snaps itself passed with that save removed)."""
+        def read(r):
+            r.rec = snaps.get(r.repo, "")
+            return [x for x in rows if x.split("\t")[0] == r.repo]
+        with mock.patch.object(R.Record, "rows", read):
             return watch_conveyor.Poll(1000).run()
 
     def test_restuck_checks_the_last_record_once_an_earlier_one_waited(self):
@@ -144,13 +149,86 @@ class Restuck(unittest.TestCase):
         self.assertEqual(self.poll([stuckrow("alpha", "c1")], {"alpha": snap("c1", "build")}), 1)
         self.assertEqual(self.events, [("ask", "alpha")], "the row of c1 stuck at build woke, though c1 is now stuck at test")
 
+    def test_restuck_drops_a_row_whose_card_was_restarted_for_a_stall(self):
+        # Bug caught (self-heals list): the engine restarted c1 for a stall at the same step while beta was read; health
+        # now lists it "ended and retried" (did: a new row key), but the row kept by card id woke with the old
+        # no-output reason.
+        self.health = {"alpha": [{"card": "c1", "step": "build", "did": "ended and retried"}],
+                       "beta": [{"card": "c2", "step": "build"}]}
+        rows = [stuckrow("alpha", "c1"), stuckrow("beta", "c2")]
+        self.assertEqual(self.poll(rows, {"alpha": snap("c1", "build"), "beta": snap("c2", "build")}), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("ask", "beta"), ("wake", watch_conveyor.wake(rows[1:]))],
+                         "the no-output row of c1, restarted for a stall since, woke")
+
+    def test_restuck_drops_a_row_whose_alive_process_ended(self):
+        # Bug caught (self-heals list): c1's build process ended after the poll's row named it alive, before the health
+        # read; health lists c1 at the same step with no alive, but the row kept by its key alone woke with "process 41
+        # is alive" and the advice to shut it. A row whose process health still gives alive is kept and wakes.
+        alive = "; its own process 41 is alive: `conveyor.sh shut c1` ends it, then `conveyor.sh retry 1` takes the card"
+        rows = [stuckrow("alpha", "c1") + alive, stuckrow("beta", "c2")]
+        snaps = {"alpha": snap("c1", "build", alive={"pid": 41, "shut": True}), "beta": snap("c2", "build")}
+        self.health = {"alpha": [{"card": "c1", "step": "build", "alive": {"pid": 41, "shut": True}}],
+                       "beta": [{"card": "c2", "step": "build"}]}
+        self.assertEqual(self.poll(rows, snaps), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake(rows[:1])), ("ask", "beta"),
+                                       ("wake", watch_conveyor.wake(rows[1:]))], "a row whose process is alive still")
+        os.remove(self.seen)
+        self.events, self.health["alpha"] = [], [{"card": "c1", "step": "build"}]
+        self.assertEqual(self.poll(rows, snaps), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("ask", "beta"), ("wake", watch_conveyor.wake(rows[1:]))],
+                         "the row of c1 naming its ended process alive woke")
+
+    def test_restuck_wakes_with_the_reason_fresh_health_gives(self):
+        # Bug caught (review): the key matched, so restuck kept the poll's row and woke with its old reason, the
+        # overdue case "old" the snapshot named, though fresh health lists case "new" overdue now.
+        old = "alpha\tstuck:c1\tstuck\t#1\t#1 is stuck: its test step has had old running since 2026-12-08T09:00:00Z"
+        self.health = {"alpha": [{"card": "c1", "issue": 1, "step": "test", "since": "2026-12-08T09:30:00Z", "cases": ["new"]}]}
+        self.assertEqual(self.poll([old], {"alpha": snap("c1", "test", cases=["old"])}), 0)
+        new = "alpha\tstuck:c1\tstuck\t#1\t#1 is stuck: its test step has had new running since 2026-12-08T09:30:00Z"
+        self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake([new]))],
+                         "the wake did not give the reason fresh health gives (case new, since 09:30)")
+
     def test_restuck_adds_the_note_its_health_read_said(self):
         # Bug caught (self-heals list, D1): no test held that a set-aside note restuck's own health read says is a
         # row of this wake; without it the note woke one poll later, read from the error file.
+        # And (self-heals list): the note went in the poll's last wake, not in the early stuck wake that follows the
+        # read, so a waiter that relayed the stuck wake stopped the watcher before the note was put.
         self.health, self.said = {"alpha": [{"card": "c1", "step": "build"}]}, {"alpha": N1}
-        self.assertEqual(self.poll([stuckrow("alpha", "c1")], {"alpha": snap("c1", "build")}), 0)
-        self.assertEqual(self.events[-1], ("wake", watch_conveyor.wake(["alpha\t" + x for x in common_wake.setasiderows(N1)])),
-                         "the note health said while restuck read it is not in this poll's wake")
+        row = stuckrow("alpha", "c1")
+        self.assertEqual(self.poll([row], {"alpha": snap("c1", "build")}), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake([row] + ["alpha\t" + x for x in common_wake.setasiderows(N1)]))],
+                         "the note health said while restuck read it is not in the stuck wake that read put")
+
+    def test_restuck_checks_the_last_record_before_the_idle_reread(self):
+        # Bug caught (self-heals list): with alpha idle and beta's stuck row the only one to check, restuck skipped
+        # beta (no earlier record waited), and reidle()'s snapshot ask of alpha, which can take minutes, came before
+        # beta's wake: a landing of beta's card in that ask still woke as stuck. Beta must be checked and woken first.
+        def ask(repo, main, *args, **_):
+            self.events.append(("snapshot", repo))
+            return 0, json.dumps({"belt": [], "queue": {"next": []}})
+        self.health = {"beta": [{"card": "c2", "step": "build"}]}
+        rows = [f"alpha\tidle\tidle\t\t{idle.IDLETEXT}", stuckrow("beta", "c2")]
+        with mock.patch.object(R, "ask", ask):
+            self.assertEqual(self.poll(rows, {"beta": snap("c2", "build")}), 0)
+        self.assertEqual(self.events, [("ask", "beta"), ("wake", watch_conveyor.wake(rows[1:])), ("snapshot", "alpha"),
+                                       ("wake", watch_conveyor.wake(rows[:1]))],
+                         "beta's stuck row was not checked and woken before alpha's idle snapshot was asked again")
+
+    def test_restuck_early_wake_names_a_blocked_card_not_yet_reported(self):
+        # Bug caught (self-heals list): alpha's checked stuck row, the poll's only new row, woke early with no `not yet
+        # reported` line for beta's older blocked card, whose wake is still pending; the poll's last wake then had no new
+        # row, so no wake of the poll named beta's card, as docs/foreman.md says the next wake does.
+        os.makedirs(self.t + "/pending")
+        blocked = "beta\tblocked:c7\tblocked\t#7\t#7 is blocked since 1970-01-01T00:00:00Z: tests failed"
+        with open(self.t + "/pending/1.wake", "w", encoding="utf-8") as o:
+            o.write("Conveyor: beta: blocked: #7\nbeta: #7 is blocked since 1970-01-01T00:00:00Z: tests failed\n")
+        with open(self.seen, "w", encoding="utf-8") as o:
+            o.write("beta/blocked:c7\n")
+        self.health = {"alpha": [{"card": "c1", "step": "build"}]}
+        rows = [stuckrow("alpha", "c1"), blocked]
+        self.assertEqual(self.poll(rows, {"alpha": snap("c1", "build")}), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake(rows[:1]) + "beta: not yet reported: blocked #7 (card c7)\n")],
+                         "the early stuck wake left out beta's blocked card no session has got, or a later wake repeated it")
 
 
 class Recheck(unittest.TestCase):
@@ -165,6 +243,16 @@ class Recheck(unittest.TestCase):
             self.assertEqual(out["health"]["stuck"][0].get("alive"), new.get("alive"),
                              f"the snapshot's stuck entry {old} was kept over health's {new}")
 
+    def test_recheck_keeps_healths_order_of_stuck_cards(self):
+        # Bug caught (self-heals list): recheck mapped over the snapshot's stuck list, so `foreman status` named the
+        # cards in the snapshot's order (c2, c1) in place of fresh health's (c1, c2).
+        one = {"issue": 1, "step": "build", "since": "2026-12-08T09:00:00Z"}
+        rec = json.dumps({"health": {"blocked": [], "stuck": [{"card": "c2", **one}, {"card": "c1", **one}]}})
+        h = json.dumps({"blocked": [], "stuck": [{"card": "c1", **one}, {"card": "c2", **one}]})
+        with mock.patch.object(common_wake, "ask", return_value=(0, h)):
+            out = json.loads(common_wake.recheck("alpha", "/x", rec, os.devnull))
+        self.assertEqual([x["card"] for x in out["health"]["stuck"]], ["c1", "c2"], "the snapshot's order was kept over health's")
+
     def test_recheck_drops_a_long_wait_health_no_longer_lists(self):
         # Bug caught (issue 3152): a kept snapshot with a longWait entry and no blocked or stuck card skipped the health
         # read, so the watcher and `foreman status` reported a wait that had ended since (its holder landed).
@@ -173,6 +261,23 @@ class Recheck(unittest.TestCase):
         with mock.patch.object(common_wake, "ask", return_value=(0, json.dumps({"blocked": [], "stuck": [], "longWait": []}))):
             out = json.loads(common_wake.recheck("alpha", "/x", rec, os.devnull))
         self.assertEqual(out["health"]["longWait"], [], "the snapshot's long wait was kept, though health lists none now")
+
+
+class FreshGone(unittest.TestCase):
+    def test_fresh_gone_reads_a_repo_name_with_a_colon(self):
+        # Bug caught (self-heals list): with no host file the checkout's folder name is the repo's name, but FRESH_LINES
+        # read a repo name with no colon, so a line of the checkout "Alpha:Work" matched no form and a wake of #7,
+        # retried since, was kept as if still blocked.
+        line = "Alpha:Work: #7 is blocked since 2026-12-08T09:58:00Z: tests failed"
+        self.assertTrue(common_wake.fresh_gone(line, {"Alpha:Work": []}),
+                        f"the line {line!r} was kept, though health of Alpha:Work holds no blocked card")
+
+    def test_fresh_gone_reads_a_repo_name_with_colon_space(self):
+        # Bug caught (self-heals list): FRESH_LINES read the repo up to the first ": ", so a line of the checkout
+        # "Alpha: Work" was read as the repo "Alpha", whose health was not read, and the stale line was kept.
+        line = "Alpha: Work: #7 is blocked since 2026-12-08T09:58:00Z: tests failed"
+        self.assertTrue(common_wake.fresh_gone(line, {"Alpha: Work": []}),
+                        f"the line {line!r} was kept, though health of 'Alpha: Work' holds no blocked card")
 
 
 class OwedLines(unittest.TestCase):
@@ -242,12 +347,26 @@ class StatusTail(unittest.TestCase):
         # the one the status read writes, dated now. The move line cleared the outage start, so both views showed the
         # time of that read in place of the move's. The Python view (`foreman status`) and the bash one (lib.sh
         # down_since, read by `hooks/units-fetch.sh foreman` for /units) must both date it from the move.
-        self.log("2026-12-06T14:37:00Z 41 started from /v/a", "2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "b",
+        # The move line is written out as waiter.sh writes it, so the case reads the real text, not the view's own word.
+        self.log("2026-12-06T14:37:00Z 41 started from /v/a", "2026-12-06T14:37:11Z 41 moves to the install b",
                  "2026-12-06T14:37:41Z 42 " + common_wake.REVIVE_TRY + "/v/b (try 1 of 10)")
         self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T14:37:11Z; last poll ended "
                          "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")
-        # One CLI run: lib.sh down_since is bash, and its one reader is units-fetch.sh's foreman line.
-        self.log("2026-12-06T14:37:00Z 41 started from /v/a", "2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "b")
+        # Bugs caught (self-heals list): a new copy that ends before it starts its watchers (mktemp fails, waiter.sh)
+        # started none, but a line written on its way (the --check hook's note, or "started from" when it came first)
+        # cleared the outage, so both views dated it from that copy's end (14:37:13) in place of the move. And an
+        # install between two moves (b) that ran its watchers ends the outage of the first move (14:30:05): the start
+        # is the last move, not the first.
+        # A retry line last, as `waiter.sh --revive` writes when it starts the watchers again: the time shown stays the
+        # move's.
+        self.log("2026-12-06T14:30:00Z 40 started from /v/a", "2026-12-06T14:30:05Z 40 moves to the install b",
+                 "2026-12-06T14:30:06Z 41 started from /v/b", "2026-12-06T14:37:11Z 41 moves to the install c",
+                 "2026-12-06T14:37:12Z 43 a hook of the session found no waiter running: it starts one",
+                 "2026-12-06T14:37:13Z 44 ended: no temporary file could be made",
+                 "2026-12-06T14:37:41Z 45 " + common_wake.REVIVE_TRY + "/v/c (try 1 of 10)")
+        self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T14:37:11Z; last poll ended "
+                         "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")
+        # One CLI run, of the log above: lib.sh down_since is bash, and its one reader is units-fetch.sh's foreman line.
         os.makedirs(self.t + "/p/.conveyor")
         for name, text in (("p/.conveyor/project.json", "{}\n"), ("session", "s1 0\n")):
             with open(f"{self.t}/{name}", "w", encoding="utf-8") as f:
@@ -264,8 +383,9 @@ class StatusTail(unittest.TestCase):
                                 os.path.join(ROOT, "hooks/sources.ts"), json.dumps(rows[0][1:]), rows[0][1]],
                                capture_output=True, text=True, timeout=60, check=False)
         self.assertIn("watcher: down since 2026-12-06T14:37:11Z (", shown.stdout, f"foremanOf of {rows[0][1:]}: {shown.stderr}")
-        # A new copy that did start (its "started from" line) ends that outage: the move no longer dates one.
-        self.log("2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "b", "2026-12-06T14:37:12Z 43 started from /v/b",
+        # A new copy that did start its watchers (its "started from" line, written once they run) ends that outage:
+        # the move no longer dates one.
+        self.log("2026-12-06T14:37:11Z 41 moves to the install b", "2026-12-06T14:37:12Z 43 started from /v/b",
                  "2026-12-06T15:00:00Z 43 ended: the session ended")
         self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T15:00:00Z; last poll ended "
                          "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")

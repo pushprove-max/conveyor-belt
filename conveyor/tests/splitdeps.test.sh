@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases: the split before the build (splitcheck(), lib/slices.sh) of an issue that gets a `Depends on:` line
 # after its pick (depsback(), lib/pick.sh), and the close of a split's umbrella or a parent once its parts are done
-# (umbrellas(), lib/slices.sh), and a review follow-up's wait on its issue's split parts (testpick()). What must stay true: no slice is freed to build while its parent waits on an open
+# (umbrellas(), lib/slices.sh), a review follow-up's wait on its issue's split parts (testpick()), the give-back of a
+# part whose sibling landed (partfree(), lib/partwait.sh) and the labels a part's retry reads (partlabels()). What must stay true: no slice is freed to build while its parent waits on an open
 # dependency, the split judge's usage stays on a line when the card is given back, and a parent closes only when each
 # part is closed or landed with all its Done-when items met. The helpers (slices, big, SPLIT2) are slices.test.sh's.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -140,6 +141,45 @@ t_splitdepsfollowup() {
   [ "$got" = "G S " ] || fail "testpick took F while S, a split part of #7, was ready to be picked: $got"
 }
 
+# The record lines of issue 7 given as <jq program> (a stream of {card, step, time, ...}), added to the card records;
+# and the record of the cards with no GitHub issue holding D alone, which depends on #<n>.
+sdgrown() { # <jq program> <n>
+  jq -cn "$1"' | {issue: 7, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .' >> "$ST/cards.jsonl" || fail "the lines of #7 could not be written"
+  mkdir -p "$ST/testactions" && jq -cn --arg n "$2" '{cards: [{id: "D", title: "d", body: "Do d.\n\nDepends on: #\($n)"}]}' > "$ST/testactions/cards.json" \
+    || fail "the record of the cards with no GitHub issue could not be written"
+}
+# Bug caught (self-heals): card X of #7 closed #101 (a.sh) and filed #102 in its place; later card Y of #7 grew again
+# and filed #104 for a.sh, replacing nothing. testpick() read every grown line of #7 as filed in #101's place, so D
+# (`Depends on: #101`) waited on #104 too. D waits on #102 while it is open, and not on #104.
+t_splitdepsregrow() {
+  local got
+  setup '[]'
+  sdgrown '{card: "cX", step: "start", time: "2026-11-01T00:00:01Z", replaces: [{n: 101, files: ["a.sh"], open: true}]},
+    {card: "cX", step: "grown", time: "2026-11-01T00:00:02Z", grown: {filed: [102], slices: [{files: ["a.sh"]}]}},
+    {card: "cY", step: "start", time: "2026-11-02T00:00:01Z", replaces: []},
+    {card: "cY", step: "grown", time: "2026-11-02T00:00:02Z", grown: {filed: [104], slices: [{files: ["a.sh"]}]}}' 101
+  printf '[%s]' "$(issue 104 2026-01-01)" > "$T/$CASE/iss"; got=$(sdprobe ':')
+  [ "$got" = "D " ] || fail "testpick held D (Depends on: #101) on #104, which a later card of #7 filed and which replaced nothing: '$got'"
+  printf '[%s]' "$(issue 102 2026-01-01)" > "$T/$CASE/iss"; got=$(sdprobe ':')
+  [ "$got" = "" ] || fail "testpick took D (Depends on: #101) while #102, filed in #101's place, was open: '$got'"
+}
+# Bug caught (self-heals): c7 recorded #100101 (src/s1.sh) as replaced and stopped; the owner edited #100101 to take
+# src/s2.sh; c8 closed it (src/s2.sh) and stopped; c9 filed #100102 (src/s1.sh) and #100103 (src/s2.sh). testpick()
+# joined c7's stale src/s1.sh, so D (`Depends on: #100101`) waited on #100102. D waits on #100103 alone, as growgone()
+# takes the files of the last start line that saw #100101 open.
+t_splitdepsstalefiles() {
+  local got
+  setup '[]'
+  sdgrown '{card: "c7", step: "start", time: "2026-11-01T00:00:01Z", replaces: [{n: 100101, files: ["src/s1.sh"], open: true}]},
+    {card: "c8", step: "start", time: "2026-11-01T00:00:02Z", replaces: [{n: 100101, files: ["src/s2.sh"], open: true}]},
+    {card: "c9", step: "start", time: "2026-11-01T00:00:03Z", replaces: [{n: 100101, files: ["src/s2.sh"], open: false}]},
+    {card: "c9", step: "grown", time: "2026-11-01T00:00:04Z", grown: {filed: [100102, 100103], slices: [{files: ["src/s1.sh"]}, {files: ["src/s2.sh"]}]}}' 100101
+  printf '[%s]' "$(issue 100102 2026-01-01)" > "$T/$CASE/iss"; got=$(sdprobe ':')
+  [ "$got" = "D " ] || fail "testpick held D (Depends on: #100101) on #100102 by c7's stale src/s1.sh: '$got'"
+  printf '[%s]' "$(issue 100103 2026-01-01)" > "$T/$CASE/iss"; got=$(sdprobe ':')
+  [ "$got" = "" ] || fail "testpick took D (Depends on: #100101) while #100103, filed for its src/s2.sh, was open: '$got'"
+}
+
 # Bug caught: the warning for an umbrella whose slice landed off main said each slice landed or was closed as done,
 # though slice c2-71's card was plainly shut (`shut`, OWNSHUT), which does neither. Slice c2-72 landed as a commit that
 # main does not hold. The warning names c2-71 as shut without landing.
@@ -152,4 +192,127 @@ t_splitunlandedshut() {
     append "$(line c2-72 0 landed ok "{\"sha\":\"'"$off"'\",\"product\":false}")"; umbrellas "[{\"number\":7}]"'
   [ ! -e "$STUB/closed" ] && grep -qF "conveyor: #7 is not closed: each of its slices landed, was closed as done or was shut without landing (c2-71), but the landed commit of c2-72 is not on main (" "$T/$CASE/run.out" \
     || fail "umbrellas with c2-71 shut and c2-72 landed off main closed #7 or did not name c2-71 as shut (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs caught: testpick() read the off-main commits (offlanded()) twice in one pick, once itself and once in partfree();
+# and partfree() gave them to jq as an argument, which Linux refuses over 128 KiB, so with a long off-main history
+# split part B, blocked waiting on sibling A, stayed blocked though A landed on main. A's commit is main's head; the
+# off-main read is 4,000 other commits (164 KB). The pick, under the lock, gives B back (its blocked line is gone),
+# with one such read.
+t_splitdepsoffbig() {
+  local a=c20261128T000100-ex-0 b=c20261128T000200-ex-0 h got
+  setup '[]'; h=$(git -C "$R" rev-parse HEAD) || fail "main's head could not be read"
+  printf '[%s]' "$(issue 5 2026-01-01)" > "$T/$CASE/iss"
+  mkdir -p "$ST/testactions" && jq -cn --arg a "$a" --arg b "$b" '{cards: [{id: $a, card: $a, title: "a", body: "Do a.", label: "Split part of #5"},
+    {id: $b, card: $b, title: "b", body: "Do b.", label: "Split part of #5"}]}' > "$ST/testactions/cards.json" \
+    || fail "the record of the cards with no GitHub issue could not be written"
+  seq -f '%040g' 4000 > "$STUB/off"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  # The pick under the lock (LOCKHELD, as the loop's pick holds it), so partfree() gives B back (retry()), not a look.
+  # The jq builtin (tools/sh-accel/load.sh) is off, so jq runs as a program, as on a host with no builtin: only a
+  # program's arguments have the limit.
+  fx_in 'enable -n jq 2>/dev/null; append "$(line '"$a"' 0 landed ok "{\"sha\":\"'"$h"'\"}")" && append "$(line '"$b"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$b"' 0 blocked fail "{\"waitsOn\":\"'"$a"'\"}")"
+    offlanded() { echo read >> "$STUB/offreads"; cat "$STUB/off"; }; LOCKHELD=1 TCPROBE=id testpick "$(cat "$T/$CASE/iss")"'
+  got=$(st "select(.card == \"$b\" and .step == \"blocked\") | .card")
+  [ -z "$got" ] && [ "$(wc -l < "$STUB/offreads")" = 1 ] \
+    || fail "testpick with A landed on main and 4,000 off-main commits did not give B back (its blocked line: $got), or read those commits other than once ($(wc -l < "$STUB/offreads" 2>&1) reads; exit $RC): $(cut -c1-600 "$T/$CASE/run.out")"
+}
+
+# Bug caught (#3181): no command dropped a split part whose work the owner moved out of its issue. A plain `shut` of
+# part A left part B, which waits on A, blocked, and `shut A --done` wrote a landed line though A's work never ran.
+# `shut A --moved` closes A with no landed line; the pick under the lock gives B back and picks it; a retry of A does
+# not say it landed; once B lands, the umbrella's close comment names A as not built, not each Done-when item as built,
+# with GitHub parts too (the comment left A out there). The real command runs once: its flag parse in
+# commands/shut.sh is what a direct call of partdone() cannot show.
+t_splitdepsmoved() {
+  local a=c20261210T000100-ex-0 b=c20261210T000200-ex-0 h got u p k
+  setup '[]'; h=$(git -C "$R" rev-parse HEAD) || fail "main's head could not be read"
+  printf '[%s]' "$(issue 5 2026-01-01)" > "$T/$CASE/iss"
+  mkdir -p "$ST/testactions" && jq -cn --arg a "$a" --arg b "$b" '{cards: [{id: $a, card: $a, title: "a", body: "Do a.", label: "Split part of #5"},
+    {id: $b, card: $b, title: "b", body: "Do b.\n\nDepends on: \($a)", label: "Split part of #5"}]}' > "$ST/testactions/cards.json" \
+    || fail "the record of the cards with no GitHub issue could not be written"
+  fx_in 'append "$(line '"$a"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$a"' 0 closed ok "{\"reason\":\"$OWNSHUT\"}")"
+    append "$(line '"$b"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$b"' 0 blocked fail "{\"waitsOn\":\"'"$a"'\"}")"'
+  loop shut "$a" --moved > "$T/$CASE/shut.out" 2>&1; RC=$?
+  got=$(st "select(.card == \"$a\" and (.step | IN(\"landed\", \"closed\"))) | \"\(.step): \(.reason)\"" | tr '\n' '|')
+  [ "$RC" = 0 ] && [ "$got" = "closed: shut by the owner|closed: moved out of its issue by the owner: not built|" ] \
+    || fail "shut $a --moved did not close A as moved out with no landed line (exit $RC; A's end lines: $got): $(cat "$T/$CASE/shut.out")"
+  # The pick itself (no TCPROBE): B is given back and taken, not only listed as one it could take.
+  fx_in 'LOCKHELD=1 testpick "$(cat "$T/$CASE/iss")"'
+  got=$(st "select(.card == \"$b\" and .step == \"blocked\") | .card")
+  p=$(sed -n 's/^\(c[^ ]*\) 0 false$/\1/p' "$T/$CASE/run.out")
+  [ -z "$got" ] && [ -n "$p" ] && [ "$(jq -r --arg b "$b" '.cards[] | select(.id == $b) | .card' "$ST/testactions/cards.json")" = "$p" ] \
+    || fail "testpick did not give back and pick B, which waits on A dropped as moved out (exit $RC; B's blocked line: $got; card picked: $p): $(cut -c1-600 "$T/$CASE/run.out")"
+  # Retry of A says it was dropped as moved out, not that it landed (retry(), lib/issues.sh).
+  fx_in "retry $a"
+  grep -F "was dropped as moved out" "$T/$CASE/run.out" >/dev/null || fail "retry $a did not say A was dropped as moved out (exit $RC): $(cut -c1-600 "$T/$CASE/run.out")"
+  # The close comment names A as not built, for an umbrella with no parts and for one with GitHub parts (sub-issues).
+  fx_in 'append "$(line c1-5 5 split split "{\"split\":{\"mode\":\"on\",\"hash\":\"h\",\"size\":{\"areas\":1,\"chars\":10,\"doneWhen\":2,\"files\":1},\"verdict\":\"split\",\"why\":\"w\",\"cards\":[\"'"$a"'\",\"'"$b"'\"],\"filed\":[]}}")"
+    append "$(line '"$b"' 0 landed ok "{\"sha\":\"'"$h"'\",\"product\":false}")"'
+  # k: the start of each shape's comment, so the parts shape is read through its own branch of umbrellas().
+  for u in '[{"number":5}]' '[{"number":5,"parts":[{"number":9,"open":false,"ref":"#9"}]}]'; do
+    k='Conveyor: each follow-up of this issue ended'; [[ $u != *parts* ]] || k='Conveyor: each part of this issue is closed or landed'
+    rm -f "$STUB/closed" "$STUB/close-comments"; fx_in "umbrellas '$u'"
+    got=$(cat "$STUB/close-comments" 2>/dev/null)
+    [ "$(cat "$STUB/closed" 2>/dev/null)" = 5 ] && [[ $got == *"$k"* ]] && [[ $got == *"moved out of this issue by the owner and did not land, so their Done-when items are not built here: $a."* ]] && [[ $got != *"each of its Done-when items is built"* ]] \
+      || fail "umbrellas $u did not close #5 with a comment that names A as moved out and not built (exit $RC; comment: $got): $(cat "$T/$CASE/run.out")"
+  done
+}
+
+# Bug caught: a parent with GitHub parts (sub-issues) whose split part A grew and was cut into G1 and G2 (A's grown
+# line): the owner dropped G1 as moved out and G2 landed. The close check counts G1 (splitgrown()), but the close
+# comment looked for moved-out slices in the split line's cards alone, so it left G1 out.
+t_splitdepsmovedgrown() {
+  local a=c20261210T000100-ex-0 g1=c20261210T000300-ex-0 g2=c20261210T000400-ex-0 h got
+  setup '[]'; h=$(git -C "$R" rev-parse HEAD) || fail "main's head could not be read"
+  fx_in 'append "$(line c1-5 5 split split "{\"split\":{\"mode\":\"on\",\"hash\":\"h\",\"size\":{\"areas\":1,\"chars\":10,\"doneWhen\":2,\"files\":1},\"verdict\":\"split\",\"why\":\"w\",\"cards\":[\"'"$a"'\"],\"filed\":[]}}")"
+    append "$(line '"$a"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$a"' 0 grown split "{\"grown\":{\"files\":9,\"limit\":6,\"mode\":\"on\",\"verdict\":\"split\",\"why\":\"w\",\"filed\":[],\"cards\":[\"'"$g1"'\",\"'"$g2"'\"]}}")"
+    append "$(line '"$a"' 0 closed ok "{\"reason\":\"split into '"$g1"', '"$g2"'\"}")"
+    append "$(line '"$g1"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$g1"' 0 closed ok "{\"reason\":\"$MOVEDOUT\"}")"
+    append "$(line '"$g2"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$g2"' 0 landed ok "{\"sha\":\"'"$h"'\",\"product\":false}")"'
+  rm -f "$STUB/closed" "$STUB/close-comments"; fx_in "umbrellas '[{\"number\":5,\"parts\":[{\"number\":9,\"open\":false,\"ref\":\"#9\"}]}]'"
+  got=$(cat "$STUB/close-comments" 2>/dev/null)
+  [ "$(cat "$STUB/closed" 2>/dev/null)" = 5 ] && [[ $got == *"Conveyor: each part of this issue is closed or landed"* ]] \
+    && [[ $got == *"moved out of this issue by the owner and did not land, so their Done-when items are not built here: $g1."* ]] \
+    || fail "umbrellas did not close #5, a parent with parts, with a comment that names G1 (cut from grown part A) as moved out (exit $RC; comment: $got): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug caught: `retry 05 --fresh` (#5, a closed umbrella) keyed the labels it read of #5 before the lock "05"
+# (partlabels(), lib/partwait.sh), but partrestore() looks up "5", the split line's number, so it refused to give
+# back the part whose split line keeps no labels. The real command runs, so the case also fails when retry stops
+# passing the issue it read of GitHub to partlabels(): closed #5's json is the gh stub's (closed-issues.json).
+t_splitdepslabelszero() {
+  local c=c20261128T000100-r-0 e=c20261128T000000-r-0
+  setup '[]'; tune '.labels.areaPrefix = "area:"'
+  echo '[{"number": 5, "title": "u", "body": "", "labels": [{"name": "area:engine"}], "milestone": null}]' > "$STUB/closed-issues.json"
+  jq -cn --arg e "$e" '{card: "c5-5", issue: 5, step: "split", time: "2026-11-28T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "",
+    split: {hash: "h", mode: "on", size: {areas: 1, chars: 1, doneWhen: 1, files: 1}, verdict: "split", why: "big", cards: [$e],
+      slices: [{title: "s1", doneWhen: ["d1"], covers: [1], dependsOn: []}]}}' >> "$ST/cards.jsonl"
+  # The part, given back once and its entry lost: its lines are in the retried file, so retry() puts the entry back.
+  jq -cn --arg c "$c" --arg e "$e" '{card: $c, issue: 0, time: "2026-11-28T00:01:00Z", tokens: {claude: 0, codex: 0}, sha: "", repo: "r"} as $b
+    | ($b + {step: "picked", result: "ok", reason: "", title: "s1", noIssue: "Split part of #5", entry: $e}), ($b + {step: "blocked", result: "fail", reason: "build: it failed"})' > "$ST/retried.jsonl"
+  loop retry 05 --fresh > "$T/$CASE/run.out" 2>&1; RC=$?
+  [ "$RC" = 0 ] && jq -e --arg c "$c" 'any(.cards[]; .card == $c and (.labels | index("area:engine")))' "$ST/testactions/cards.json" > /dev/null \
+    || fail "retry 05 --fresh of closed umbrella #5 did not put its blocked part's entry back with #5's label area:engine (exit $RC): $(cat "$T/$CASE/run.out" "$ST/testactions/cards.json" 2>&1)"
+}
+
+# Bug caught: the split judge got the issue's body alone, never the owner's decisions on it, so it ordered the parts
+# against the numbered steps of the newest decision (replay first, the value change last). #7 has an older answer
+# (replay first) and a newer one (value change first) kept by `retry` on its blocked line (saidbody(), lib/lane.sh),
+# and a decision kept for it (decidedpart(), lib/decision.sh). The judge's prompt (the stub keeps it) must hold the
+# order rule, and each decision, the newer answer after the older, between the body and the Done-when items.
+# The kept decision (00:03) is older than the newest answer (00:04) but comes after it in the prompt, so the rule must
+# name the newest by its time, not by its place (bug: "the last heading" sent the judge to the older order); and it
+# must make each later step's slice depend on the one before (bug: slices of other files were filed with no dependsOn).
+t_splitownerorder() {
+  slices shadow "$SPLIT2" "[$(big 7)]" # Shadow: the judge is asked, nothing is filed and the card goes on (exit 0)
+  jq -cn '{card: "c1-7", issue: 7, step: "blocked", time: "2026-11-01T00:01:00Z", result: "blocked", reason: "r",
+    ownerSaid: [{at: "2026-11-01T00:02:00Z", text: "1. replay\n2. value change"}, {at: "2026-11-01T00:04:00Z", text: "1. value change\n2. replay"}]}' > "$ST/retried.jsonl"
+  mkdir -p "$ST/decided" && printf '\n\n## Owner decisions\n\n### The owner'"'"'s decision of 2026-11-01T00:03:00Z\n\n> Keep the publish step second.\n' > "$ST/decided/7.md"
+  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") || exit 8; splitcheck "$c" 7'
+  local p; p=$(cat "$STUB/prompt" 2>/dev/null)
+  [ "$RC" = 0 ] && [ "$(judged)" = 1 ] && [[ $p == *'the slices follow that order (slice 1 does the first step)'*'the one with
+  the latest time, wherever it stands'*'the slice of each later step depends on the slice of the step before it, even when
+  they change different code'*'- third'*"of 2026-11-01T00:02:00Z"$'\n\n> 1. replay\n> 2. value change'*"of 2026-11-01T00:04:00Z"$'\n\n> 1. value change\n> 2. replay'*'> Keep the publish step second.'*'# Its Done-when items'* ]] \
+    || fail "splitcheck of #7, with the owner's numbered steps kept as answers and a kept decision, did not give the judge the order rule (newest decision by its time, later steps depend on earlier ones) and those decisions (exit $RC, judged $(judged)): $p $(cat "$T/$CASE/run.out")"
 }

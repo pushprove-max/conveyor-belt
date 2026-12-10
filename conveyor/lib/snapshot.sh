@@ -26,7 +26,8 @@
 #   name, title, question, options: 2 to 4 texts, in order from 1, since: when it asked),
 #   and shutDeps (each waiting issue's dependency whose newest card the owner or the engine shut, so no card builds it
 #   and the wait cannot end, one forced past its wait left out, and a parent left out while one of its open parts is
-#   in the queue's order or on the belt, as the loop closes it once they land: issue, title, dependency, card: the shut card, since: its end,
+#   in the queue's order, on the belt, or released and waiting only on issues that build, file their follow-ups or are
+#   queued (partsgo(), pylib/snapshot/snapneeds.py), as the loop closes it once they land: issue, title, dependency, card: the shut card, since: its end,
 #   reason: who shut it and the way out; null when gh cannot list the issues),
 #   and engine (for a pack that follows the plugin's main, the newest commit of it this machine did not take, until a
 #   later one is taken: commit, reason (its failed check, or the hooks it lacks), since; else null), and testRules
@@ -141,7 +142,7 @@
 #   its cores the cores kept for the user (lib/slots.sh slot_reserved) for the Rules tab too: {reserved: the core
 #   numbers, slots: the test-slot pool's size on the cores left (null when not read), unavailable: why this machine
 #   cannot keep cores (slot_reserve_why), else null}.
-# queue: next (the first 10 issues pick would take, in its order: issue, title, priority, followup, retried, and room:
+# queue: next (the first 10 issues pick would take, the release's held ones in the room left, in its order: issue, title, priority, followup, retried, and room:
 #   why the machine holds it back, on the one it holds; one forced past its wait also has forced: true and waitsFor:
 #   the open issues it waits on, in order too, so it keeps its dependency tag; release: the version of the release it
 #   waits for, while the release limit (rellimit(), lib/pick.sh) keeps it off the belt, in order too); and, from the
@@ -154,7 +155,9 @@
 #   an open issue it depends on and that pick would take once those land: none held, skipped or waiting for the
 #   owner's yes before its build, which open.held gives with their wait; in pick order: issue, title, priority, followup, retried,
 #   created, waitsFor: the open issues it waits on, open follow-ups of its dependencies included, waitsOn: each
-#   number of waitsFor with its state ({issue, state}; state is one of "building", "shut" (its newest card was shut: shutDeps), "blocked", "held", "waiting for a yes", "skipped by a rule", "waiting
+#   number of waitsFor with its state ({issue, state}; state is one of "building", "filing its follow-ups" (its card landed and still files them, open or closed), "waiting for a fresh issue list" (it
+#   filed them after the read of the open issues began, so the list may lack them), "waiting for its follow-ups to land"
+#   (it filed them, no read time is known, and one has not landed), "shut" (its newest card was shut: shutDeps), "blocked", "held", "waiting for a yes", "skipped by a rule", "waiting
 #   for #N" (it waits on another issue too), "queued" or "open, no card"), so a wait says why it does not end, forced: `control
 #   force` lets it be picked all the same, the dependency guard off; a forced one is in order too). All are null when gh cannot list the issues: the rest of the
 #   record is still given. holding and skipped list only issues pick would take but for the record.
@@ -166,7 +169,8 @@
 #   lib/paths.sh), and a follow-up or split part of an issue not the owner's from: the login of that issue's author.
 #   cards: every card with no GitHub issue that waits to be picked (TCQUEUE), in record order (pick takes a card pinned by `control order` first, testpick()): {card: its
 #   id, title, kind: the name the Board shows it by, cardKind: its kind for the lanes (cardkind(), lib/cardlanes.sh), priority, created: when it was filed, held, waitsFor: issue numbers,
-#   "owner/repo#N" and card ids (a review follow-up's include the split parts of its issue in flight or ready, splitwait(), lib/partwait.sh, and those its parent issue's `Depends on:` lines name, and
+#   "owner/repo#N" and card ids (a slice whose split note names a card with a plan no split line records waits on its
+#   parent, as testpick() holds it, SPLITUNREC in lib/grow.sh; a review follow-up's include the split parts of its issue in flight or ready, splitwait(), lib/partwait.sh, and those its parent issue's `Depends on:` lines name, and
 #   fromParent: {parent, waitsFor: those of them}; while those lines cannot be read or one is not a list of #N, the
 #   parent itself, and fromParent: {parent, waitsFor: [], unread: true}, as the pick holds it), rule: the area label never built or "follow-ups" that skips it, or its `Depends on:` line that is neither one card id nor a list of #N (cardbaddeps, badrule: DEPS, lib/prompts.sh), as the pick holds it, else null; release: as
 #   on an issue, while the release limit keeps the card off the belt; from: as on an issue, on a follow-up or split
@@ -297,7 +301,8 @@
 # health: the health record, which names builderCap, models and efforts as in force (the control record's, else the seed's),
 #   and timesPlan, what Record test times would do while its untimed is above 0 (timesplan(), lib/setup.sh: {kind: report |
 #   wrap | card | any, ...}), else null. Its runState is the state the control record would give with mode run (null
-#   when the record does not read: Machine, pylib/snapshot/healthrun.py), its nowMax NOWMAX (lib/control.sh).
+#   when the record does not read: Machine, pylib/snapshot/healthrun.py), its nowMax NOWMAX (lib/control.sh), its dayEnds
+#   this host's next local midnight, when the daily limits' day ends (dayends(), healthrun.py).
 # testSlots: the machine's test-slot pool (lib/slots.sh), {used: the slots a test run holds now, of: the pool's size};
 #   null when the pool cannot be read.
 # testSkip: the rule Skip the Test step (rules.testskip of the control record, testskip(), lib/testrun.sh), true or
@@ -344,7 +349,8 @@
 #   30 days ran: model, sessions, routes, as: the model it is priced as, or null, and lane: true for one only the
 #   research lane's sessions ran) and research (the pack's research lane model, or null); null when the
 #   table cannot be run.
-# checkRun: the check run the pack's checks.progress prints, as checkrun() below says; no such field without one.
+# checkRun: the check run the pack's checks.progress prints, as the ON THE BELT comment below says (checkrun() of
+#   pylib/snapshot/release.py); no such field without one.
 # cost: usd of the steps that ended today and in the 7 days to today, those of a blocked card that `retry` moved
 #   to the retried file among them (the money was spent; such a card is in no other part of the record); over the
 #   cards that landed in those 7 days, perLanded (their average usd, each the dollars of every run of its issue) and
@@ -478,7 +484,7 @@ queuedfar() { # [the parents' lines json]
 # The `Depends on:` lines of the parent issue of each waiting review follow-up, as testpick() reads them (parentlines(),
 # lib/partwait.sh): {"<parent>": its lines, or null when they cannot be read}. A parent in <the open issues> (a json
 # list, as openissues() gives it; none when left out) is read from there, the others are asked of GitHub. Fails when
-# the record or the card records cannot be read.
+# the record or the card records cannot be read, and (3) when a question of GitHub got no answer (parentlines()).
 queuedparents() { # [the open issues json]
   local have rec
   [ -s "${TACARDS:-}" ] || { echo '{}'; return 0; }
@@ -531,7 +537,8 @@ snapfacts() {
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
     "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}"
-    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$HEALSDEFAULT" "privshut=$PRIVSHUT")
+    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$HEALSDEFAULT" "privshut=$PRIVSHUT"
+    "movedout=$MOVEDOUT" "healsfixre=$HEALSFIXRE" "healsfixest=$HEALSFIXEST")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot
 # built first to write it (`conveyor.sh snapshot --fresh`, pylib.snapshot's build).

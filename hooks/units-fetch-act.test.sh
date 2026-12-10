@@ -101,6 +101,21 @@ snap=$(cd "$M/bakery" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.c
 same 'a fetch with no live feed: pushedCards keeps the open pull request rows, cut to card and pr, and stays small' \
   '131 c0 12 null null old1 small' \
   "$(jq -r '[(.pushedCards | length), .pushedCards[0].card, .pushedCards[0].pr, .pushedCards[0].landed, .pushedCards[0].issue, .pushedCards[-1].card] | map(tostring) | join(" ")' <<<"$snap" 2>&1) $([ "${#snap}" -lt 65536 ] && echo small || echo "big: ${#snap} bytes")" pushed-cards-cut
+# Map mode (hooks/units.tsx mapOfOwn) in a checkout named as the record bakery, served over ssh by lab, with lab's feed
+# down. Bug it catches: the maprec and maphost lines came before the map read over ssh, so a read that gave no map
+# printed them alone, and /units dropped the older fetch's map. A read that gives the map still prints all three.
+mkdir -p "$M/far/bakery/.conveyor" && echo '{}' > "$M/far/bakery/.conveyor/project.json"
+jq -n --arg b "$M/bakery" '{local: false, ssh: "lab", stream: {live: false}, records: [{repo: "bakery", main: $b, snap: {testMap: {state: "old"}}}]}' > "$T/feed.json"
+mapf() { (cd "$M/far/bakery" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$DATA PATH=$M/bin:$PATH \
+  bash "$FETCH" map "$T/feed.json" 2>/dev/null | cut -f1 | grep -E '^(maprec|maphost|testmap)$' | paste -sd' ' -); }
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$M/clone/conveyor/conveyor.sh"
+same 'map mode whose map read over ssh gives no map: no maprec or maphost line' '' "$(mapf)" map-no-read-no-rec
+printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"state\": \"running\"}"' > "$M/clone/conveyor/conveyor.sh"
+same 'map mode whose map read over ssh gives the map: maprec, maphost and testmap' 'maprec maphost testmap' "$(mapf)" map-read-rec
+# Map mode with lab's feed live and carrying the map. Bug it catches: map mode then read no map and printed maprec and
+# maphost alone, and /units kept the pinned engine's map, which that fetch may have read on another build machine.
+jq -n --arg b "$M/bakery" '{local: false, ssh: "lab", stream: {live: true}, records: [{repo: "bakery", main: $b, clocked: true, snap: {testMap: {state: "old"}}}]}' > "$T/feed.json"
+same 'map mode with a live feed that carries the map still reads the map: maprec, maphost and testmap' 'maprec maphost testmap' "$(mapf)" map-live-feed-reads
 # stamp keeps each record's state folder in its cache folder, so the next stamp asks the engine for none. Bug it
 # catches: with only the checkout's conveyor/host.json (no host file under XDG_CONFIG_HOME), the cache key failed, no
 # cache was kept, and every stamp ran `conveyor.sh state-dir` once for each record. The engine is this copy's (one
@@ -124,4 +139,17 @@ same 'the next stamp reads the state folder it kept' 'differs' "$([ "$kept" != "
 mkdir -p "$SH/.config" && ln -s "$T/nowhere" "$SH/.config/conveyor"
 same 'with the config folder a link that leads nowhere, stamp no longer reads the folder it kept' \
   "$first" "$(sstamp)" stamp-cache-stale-config
+# Bug it catches: the cache key called p_absent from the build machine's engine, and an engine older than this fetch
+# has none: with only the checkout's conveyor/host.json, the key failed, no cache was kept, and every stamp ran
+# `conveyor.sh state-dir` once for each record. The older engine's portable.sh is this copy's with p_absent's
+# definition taken out; its stub engine logs each state-dir. The build machine is reached over the ssh stub above.
+O=$T/old OH=$T/oldhome
+mkdir -p "$O/conveyor/lib" "$OH" "$T/far2/conveyor" "$T/rec2"
+sed '/^p_absent() {/,/^}/d' "$DIR/../conveyor/lib/portable.sh" > "$O/conveyor/lib/portable.sh"
+printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >> '$O/log'" '[ "$1" != state-dir ] || echo "$CONVEYOR_MAIN/conveyor/state"' > "$O/conveyor/conveyor.sh"
+jq -n --arg o "$O" --arg r "$T/rec2" '{host: "lab", ssh: "lab", main: $o, records: [{repo: "rec2", main: $r}]}' > "$T/far2/conveyor/host.json"
+ostamp() { (cd "$T/far2" && HOME=$OH XDG_CONFIG_HOME=$OH/.config XDG_CACHE_HOME=$OH/.cache PATH=$M/bin:$PATH bash "$FETCH" stamp > /dev/null 2>&1); }
+ostamp; ostamp
+same 'with an engine that has no p_absent, the second stamp asks the engine for no state folder' \
+  'state-dir' "$(cat "$O/log" 2>&1)" stamp-cache-old-engine
 [ "$fails" = 0 ]

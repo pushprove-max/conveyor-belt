@@ -17,7 +17,8 @@ ASKMAX=2 ASKQMAX=2000 ASKOMAX=497
 # puts such an answer on the build line (wontfix), and wontfix() closes the card on it when its session changes nothing.
 ASKWONTFIX='WONT-FIX: '
 # ASKFILING: the start of an option that asks for an issue or a card to be filed (rules/card-core.md), after
-# ASKWONTFIX when it has both; askfiling() asks the owner to file it.
+# ASKWONTFIX when it has both; askfiling() files the follow-ups the session gave for it (askfiled()), else asks the
+# owner to file it.
 ASKFILING='FILE: '
 # ASKNOTOWNER: the start of the build line's wontfix when the answer was not the owner's (CONVEYOR_DECIDEBY decision,
 # decideanswer()): wontclose() then credits that answer, never the owner.
@@ -25,16 +26,27 @@ ASKNOTOWNER="an answer not the owner's, "
 # ASKNOTWHO: who chose, for such an answer, in the resumed session's message (askowner()) and the won't-fix close
 # (wontclose()), so neither credits the owner.
 ASKNOTWHO="${ASKNOTOWNER%, } (auto decide's or a Foreman's)"
-# The decision file of <worktree> as one compact {question, options}: one JSON object of those two keys alone, the
-# question a text of 1 to ASKQMAX characters, 2 to 4 options each a text of 1 to ASKOMAX characters, none blank. Any
-# other shape prints why and fails. With <file> (a question askowner() kept, askkept()), that file is read in place of
-# <worktree>'s, and named in the reason.
+# The decision file of <worktree> as one compact {question, options, filings}: one JSON object of those keys alone, the
+# question a text of 1 to ASKQMAX characters, 2 to 4 options each a text of 1 to ASKOMAX characters, none blank, and
+# filings the follow-ups of each option with the ASKFILING mark (askfiling()): an object whose keys are the numbers of
+# those options and no other, each a list of 1 to ASKFMAX {title, body}, a title of 1 to ASKTMAX characters on one
+# line, a body of 1 to ASKBMAX characters, neither blank. With no option so marked, filings may be left out. Any other
+# shape prints why and fails. With <file> (a question askowner() kept, askkept()), that file is read in place of
+# <worktree>'s, and named in the reason; it may have marked options and no filings (one an older engine kept), whose
+# answer gets the Needs-you item.
+ASKFMAX=5 ASKTMAX=120 ASKBMAX=6000
 askread() { # <worktree> [<file>]
   local r
-  r=$(jq -cs --argjson q "$ASKQMAX" --argjson o "$ASKOMAX" 'select(length == 1) | .[0]
-    | select(type == "object" and (keys == ["options", "question"]) and (.question | type == "string" and test("\\S") and length <= $q)
-      and (.options | type == "array" and length >= 2 and length <= 4 and all(type == "string" and test("\\S") and length <= $o)))' "${2:-$1/$ASKFILE}" 2>/dev/null) \
-    && [ -n "$r" ] || { echo "its decision file ${2:-$ASKFILE} is not one JSON object of a question (up to $ASKQMAX characters) and 2 to 4 options (up to $ASKOMAX characters each)$([ -n "${2:-}" ] || echo ', so the engine did not ask the owner')"; return 1; }
+  r=$(jq -cs --argjson q "$ASKQMAX" --argjson o "$ASKOMAX" --arg w "$ASKWONTFIX" --arg f "$ASKFILING" --argjson kept "$([ -n "${2:-}" ] && echo true || echo false)" \
+    --argjson fm "$ASKFMAX" --argjson tm "$ASKTMAX" --argjson bm "$ASKBMAX" 'def blank: type != "string" or (test("\\S") | not);
+    select(length == 1) | .[0]
+    | select(type == "object" and ((keys - ["filings"]) == ["options", "question"]) and (.question | type == "string" and test("\\S") and length <= $q)
+      and (.options | type == "array" and length >= 2 and length <= 4 and all(type == "string" and test("\\S") and length <= $o)))
+    | [.options | to_entries[] | select(.value | ltrimstr($w) | startswith($f)) | .key + 1 | tostring] as $m
+    | select(if has("filings") then .filings | type == "object" and keys == $m and all(.[]; type == "array" and length >= 1 and length <= $fm
+        and all(.[]; type == "object" and keys == ["body", "title"] and (.title | blank or length > $tm or test("[[:cntrl:]]") | not)
+          and (.body | blank or length > $bm | not))) else $kept or $m == [] end)' "${2:-$1/$ASKFILE}" 2>/dev/null) \
+    && [ -n "$r" ] || { echo "its decision file ${2:-$ASKFILE} is not one JSON object of a question (up to $ASKQMAX characters) and 2 to 4 options (up to $ASKOMAX characters each), and for each option that starts with $ASKFILING (and no other) its follow-ups in filings, {\"<option number>\": [{\"title\": \"...\", \"body\": \"...\"}]}, 1 to $ASKFMAX of them, a title up to $ASKTMAX characters on one line and a body up to $ASKBMAX$([ -n "${2:-}" ] || echo ', so the engine did not ask the owner')"; return 1; }
   printf '%s\n' "$r"
 }
 # Where askowner() keeps the checked question of <card>'s build on another CLI, which blocks: beside its kept work.
@@ -63,6 +75,9 @@ askoption() { # <card> <question json> <option number>
 }
 # ASKFILEDO: the options of the Needs-you item of askfiling().
 ASKFILEDO='["I filed it", "It is not needed"]'
+# ASKHELDREL, ASKHELDKEEP: the options of the Needs-you item of a follow-up filed held (askfiled()). Bug they stop: with
+# no options the Board showed the default, none, as the one answer, which closed the item and left the follow-up held.
+ASKHELDREL='Release it' ASKHELDKEEP='Leave it held'
 # Bug it fixes: an owner's chosen option that promised to file an issue or a card landed with nothing filed and
 # nothing said, as a card session has no step that files one. The engine reads no promise from an option's words (a
 # word list misses "open a ticket" and takes "do not file an issue"): the asking session marks such an option with
@@ -74,10 +89,13 @@ ASKFILEDO='["I filed it", "It is not needed"]'
 # words to another question) is an item of its own, as the ledger shows one row an id. Nothing files the issue: the owner does. Its default is none, so auto decide leaves it to the owner. --reask:
 # the same option chosen again asks again, and a like question of another card is no repeat. Prints nothing for any
 # other option; fails, with the reason on stdout naming why (the ledger's error) and then the option not done, when
-# the item is not added.
-askfiling() { # <card> <option> [<question>]
+# the item is not added. Given <follow-ups> (the option's list of askread()'s filings, for an answer by number),
+# askfiled() files them in place of the item: only an answer in words, or a question an older engine kept with no
+# filings, gets the item.
+askfiling() { # <card> <option> [<question>] [<follow-ups json>]
   local o q e id rc
   o=${2#"$ASKWONTFIX"}; [[ $o == "$ASKFILING"* ]] || return 0
+  [ -z "${4:-}" ] || { askfiled "$1" "$2" "${3:-}" "$4"; return; }
   o=${2//[[:cntrl:]]/ }; o=${o:0:500}; q=${3:-}; q=${q//[[:cntrl:]]/ }
   # The cause goes first, the option after: each reader of a block reason (a repeated-block note, the Board, the
   # status) cuts a long one, and a cut that keeps the option alone hides why the card blocked. Of the ledger's error,
@@ -92,6 +110,88 @@ askfiling() { # <card> <option> [<question>]
     || { rc=$?; e=${e##*$'\n'}; e=${e#decision: }; e=${e//[[:cntrl:]]/ }; [ -n "${e// /}" ] || e="decision.sh add ended $rc, with no error text"
       echo "ledger refused the Needs-you item: $e; so nothing filed the issue or card that the chosen option asks for, and the owner must file it by hand. The option: $o"; return 1; }
   echo "conveyor: card $1: the chosen option asks for an issue or a card to be filed; nothing filed it, so the owner is asked to, in decision $id" >&2
+}
+# Why the follow-ups of the FILE option <option> of <question> start held (askfiled()): "the path <entry>" when the
+# question or the option names an entry of the pack's pipelineFiles, or a file under one (onpipeline(),
+# lib/followups.sh), else "the word <word>" for the first word of what waits for the owner (heldlist(), the list
+# `conveyor.sh auto reserved` prints) that they hold, whole word, case ignored (HELDIN); nothing for neither. Fails, with
+# the cause on stdout, when a list cannot be read. Bug it stops: a follow-up that changes the engine or chooses a
+# security design started with no yes from the owner.
+askholdwhy() { # <question> <option>
+  local t="$1"$'\n'"$2" pipe res p w
+  packget pipelineFiles pipe && heldlist res \
+    || { echo "the pack's pipelineFiles or the list of auto reserved could not be read"; return 1; }
+  if [ -n "$(onpipeline "$t" <<<"$pipe")" ]; then
+    while IFS= read -r p; do [ -z "$(onpipeline "$t" <<<"$(jq -cn --arg p "$p" '[$p]')")" ] || { echo "the path $p"; return 0; }; done < <(jq -r '.[]' <<<"$pipe")
+  fi
+  w=$(jq -rRs --argjson l "$res" "$HELDIN"'heldnames($l) | .[0] // empty' <<<"$t") || { echo "the list of auto reserved could not be read"; return 1; }
+  [ -z "$w" ] || echo "the word $w"
+}
+# The follow-ups <follow-ups> ({title, body} a follow-up, askread()) of the FILE option <option> of <question> that
+# the answer to <card> chose, each filed, in the list's order, as a review follow-up is (fufile(), lib/fufile.sh):
+# with rules.followupissues false a card with no GitHub issue (tcadd(), lib/testaction.sh); else a GitHub issue with
+# the follow-up label and its area's. Each body ends with the line "Follow-up of card <card>: the owner chose
+# `<option>`". Each is released (an issue with control release), as the owner's choice is the yes, and no Needs-you
+# item is added; but when the question or the option names a pipeline file or a reserved word (askholdwhy()), each one
+# that is not a release fix card (a `Release fix:` line, unfencedkind(), lib/followups.sh) is filed held: its body
+# ends with the line HELDLINE (lib/paths.sh), which the pick holds it by (filedheld) before its hold is saved; a card
+# held as `control hold` holds one, or an issue held with control hold; and its log line and a Needs-you item of the
+# ledger, id filedheld-<card>-<its key>, say "filed held: it names <the path or word>; release it with control release
+# <id>". Its options are ASKHELDREL and ASKHELDKEEP, with no default: askheldgone() (lib/needsask.sh) releases the
+# follow-up on the owner's ASKHELDREL, asks again on any other answer but ASKHELDKEEP (an ASKHELDREL not the owner's
+# too), and closes the item once the follow-up is no longer held or was released since it was asked.
+# Each one filed is noted, by the sha256 of card, question, option, title and body (two follow-ups can share a
+# title), in the file filed beside the card's kept question (askkept()), and one noted there is not filed again: the
+# same option chosen again (a retry, a
+# second ask) files nothing more. A line on stderr (the log) for each one filed. Fails at the first that is not filed,
+# the cause first and then its title on stdout; those filed before it stay.
+askfiled() { # <card> <option> <question> <follow-ups json>
+  local f k t b i n e out id a o=${2//[[:cntrl:]]/ } nocard='' why held
+  f=$(askkept "$1"); f=${f%/*}/filed
+  [ "$(ctl 2>/dev/null | jq -r '.rules.followupissues' 2>/dev/null)" != false ] || nocard=1
+  # onpipeline(), heldlist() and unfencedkind() (lib/followups.sh, which loads lib/standing.sh) and CARDKIND
+  # (lib/cardlanes.sh), loaded here, outside askholdwhy()'s subshell: a command such as decide may not have them.
+  { declare -F unfencedkind >/dev/null || . "$HERE/lib/followups.sh"; } && { [ -n "${CARDKIND:-}" ] || . "$HERE/lib/cardlanes.sh"; } \
+    || { echo "the engine's follow-up readers could not be loaded; so no follow-up of the chosen option was filed"; return 1; }
+  why=$(askholdwhy "$3" "$2") || { echo "$why; so no follow-up of the chosen option was filed"; return 1; }
+  n=$(jq 'length' <<<"$4") || n=0
+  for ((i = 0; i < n; i++)); do
+    t=$(jq -r --argjson i "$i" '.[$i].title' <<<"$4") && b=$(jq -r --argjson i "$i" '.[$i].body' <<<"$4") \
+      && k=$(printf '%s\n%s\n%s\n%s\n%s' "$1" "$3" "$2" "$t" "$b" | p_sha256) && [ -n "$k" ] \
+      || { echo "follow-up $((i + 1)) of the chosen option could not be read, or got no sha256 key; so it was not filed"; return 1; }
+    [ ! -e "$f" ] || [ -r "$f" ] || { echo "the list of the follow-ups filed, $f, cannot be read; so the follow-up \"$t\" was not filed"; return 1; }
+    ! grep -q "^$k"$'\t' "$f" 2>/dev/null || continue # k: hex digits alone
+    b+=$'\n\n'"Follow-up of card $1: the owner chose \`$o\`"
+    held=''; [ -z "$why" ] || [ "$(unfencedkind "$(jq -cn --arg t "$t" --arg b "$b" '{title: $t, body: $b}')")" = release ] || held=held
+    [ -z "$held" ] || b+=$'\n'"${HELDLINE/\%s/$why}"
+    if [ -n "$nocard" ]; then
+      out=$(tcadd "" "$t" "$b" "$held" "Follow-up of card $1" "$(jq -cn --arg l "$FOLLOWUP" '[$l]')" 2>&1); id=$(grep -xE 'c[0-9]{8}T[0-9]{6}-.+-0' <<<"$out" | tail -n 1)
+      [ -n "$id" ] || { e=${out##*$'\n'}; echo "its card could not be started: ${e:0:200}; so the follow-up \"$t\" was not filed"; return 1; }
+    else
+      { declare -F cardarea >/dev/null || . "$HERE/lib/areas.sh"; } && a=$(cardarea "$t" "$b" 2>/dev/null) || a=''
+      out=$(gh_write issue create --title "$t" --label "$FOLLOWUP" ${a:+--label "$a"} --body "$b" 2>&1) && id=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && id=${id##*/} && [ -n "$id" ] \
+        || { e=${out//[[:cntrl:]]/ }; echo "GitHub did not file it: ${e:0:200}; so the follow-up \"$t\" was not filed"; return 1; }
+      if [ -n "$held" ]; then
+        out=$(locked control hold "$id" 2>&1 >/dev/null) \
+          || { e=${out//[[:cntrl:]]/ }; echo "#$id could not be held: ${e:0:200}; it is the follow-up \"$t\", filed, and it names $why"; return 1; }
+      else
+        out=$(CONVEYOR_RELEASEBY=follow-up locked control release "$id" 2>&1 >/dev/null) \
+          || { e=${out//[[:cntrl:]]/ }; echo "#$id could not be released: ${e:0:200}; it is the follow-up \"$t\", filed"; return 1; }
+      fi
+      id=#$id
+    fi
+    mkdir -p "${f%/*}" 2>/dev/null && printf '%s\t%s\n' "$k" "$id" 2>/dev/null >> "$f" \
+      || { echo "$f could not be written, so a second answer would file it again: $id is the follow-up \"$t\", filed"; return 1; }
+    if [ -n "$held" ]; then
+      e="filed held: it names $why; release it with control release ${id#\#}"
+      out=$(CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" add "filedheld-$1-$k" "Card $1: the follow-up $id \"$t\" of the chosen option $o was $e" \
+        none "conveyor engine: card $1 answered" --options "[\"$ASKHELDREL\", \"$ASKHELDKEEP\"]" --reask "a held follow-up of its own, $id" 2>&1 >/dev/null) \
+        || { e=${out##*$'\n'}; echo "ledger refused the Needs-you item of the held follow-up $id \"$t\": ${e//[[:cntrl:]]/ }; release it with control release ${id#\#} when it may start"; return 1; }
+      echo "conveyor: card $1: the chosen option $o: follow-up $id $e: $t" >&2
+      continue
+    fi
+    echo "conveyor: card $1: the chosen option $o: follow-up $id filed and released: $t" >&2
+  done
 }
 # One build session of <card> (each one cardbuild(), lib/card.sh, runs): session() with ASKOK, then askall(). Prints
 # the fields of the step's line; fails with the reason the card is blocked with. Given <plan> (planneed(),
@@ -128,7 +228,7 @@ askall() { # <card> <issue> <worktree> <fields>
 # the reason the card is blocked with, the file removed and the asking session's fields in <worktree>.spent
 # (askspent()), so the blocked line prices it: a request past ASKMAX, a file of another shape, a session that is not a
 # Claude build session (no id to resume: only a Claude Code build may ask, rules/card-core.md), an answer that could
-# not be kept, an option that promises a filing whose Needs-you item was not added (askfiling()), or a resumed session
+# not be kept, an option that promises a filing whose follow-up was not filed (askfiling()), or a resumed session
 # that did not start or failed.
 askowner() { # <card> <issue> <worktree> <the asking session's fields>
   local c=$1 wt=$3 k q id a o f s m ch w='' who='' t=''
@@ -140,11 +240,14 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   s=$(jq -ce --argjson f "$4" 'select(.step == "build" and (.agent // "claude") == "claude" and (.id | type == "string" and test("^[0-9A-Za-z-]+$")) and (.model | type == "string" and . != ""))
     | {id, seat: {model, agent: "claude", effort: ($f.effort | strings // "")}}' "$wt.claudelast" 2>/dev/null) && id=$(jq -r .id <<<"$s") \
     || { askspent "$wt" "$4"; f=$(askkept "$c")
-      # Its checked question kept, for decide (decidekept()); a keep that fails says decide cannot take a number of it.
-      if mkdir -p "${f%/*}" 2>/dev/null && printf '%s\n' "$q" 2>/dev/null > "$f"; then f=''; else rm -f "$f"; f="; its question could not be kept in $f, so decide takes no option number of it"; fi
-      echo "it asked the owner a decision, but only a Claude build session can ask, as the answer resumes it$f"; return 1; }
+      # Its checked question kept, for decide (decidekept()), which the reason names; a keep that fails says decide
+      # cannot take a number of it. The reason's start is the ask blockwhy() (lib/snapshot.sh) matches.
+      if mkdir -p "${f%/*}" 2>/dev/null && printf '%s\n' "$q" 2>/dev/null > "$f"; then f="; its question is kept: \`conveyor.sh decide $c <option number>\` keeps the answer for the card's next build"
+      else rm -f "$f"; f="; its question could not be kept in $f, so decide takes no option number of it"; fi
+      echo "it asked the owner a decision, but only a Claude build session can ask and go on with the answer$f"; return 1; }
   # The answered mark too (decideanswer()): one an earlier answer left must not hide this question from the asks.
-  rm -f "$wt.decided" "$wt.answered"; record "$c" "$2" decision ok "$(jq -c '{decision: .}' <<<"$q")"
+  # The line holds the question and its options alone (the records' Decision shape): the follow-ups stay in $q.
+  rm -f "$wt.decided" "$wt.answered"; record "$c" "$2" decision ok "$(jq -c '{decision: {question, options}}' <<<"$q")"
   # No time limit: the answer (decideanswer(): the owner's, auto decide's or a Foreman's) or the end of this process (shut) ends the wait. Looked for
   # each LIVE seconds (the pack's tunables.live), as a running step's live record is written.
   until [ -e "$wt.decided" ]; do sleep "$LIVE"; done
@@ -164,7 +267,7 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
     && f=$(answerkeep "$c" "$2" "$(jq -r '"The build session asked: \(.question)"' <<<"$q")"$'\n'"$ch" 2>&1) \
     || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "the answer to its decision could not be kept for its review and fix sessions: ${f:0:400}"; return 1; }
   t=$t$'\n'${f##*$'\n'}
-  f=$(askfiling "$c" "$o" "$(jq -r .question <<<"$q")") || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "$f"; return 1; }
+  f=$(askfiling "$c" "$o" "$(jq -r .question <<<"$q")" "$(jq -c --arg a "$a" '.filings[$a] // empty' <<<"$q")") || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "$f"; return 1; }
   # On stderr, the log's: what began() says (switchcode(): a card that takes a newer commit) is no part of the fields
   # this prints, which the build line is written from (dwfields(), lib/donewhen.sh). Its start line ends the decision
   # step, so the answered mark is no longer read.
@@ -331,7 +434,8 @@ decideanswer() { # <card> <option number> [--asked <time>]
 # it in its brief, and no session is resumed. Exit 2 and a line, nothing changed, for a number that is no option (it
 # names how many there are), a kept file of another shape (named), a blank decision, and an answer that is not the
 # owner's (CONVEYOR_DECIDEBY: the decision is kept as the owner's). Else the keeper's own exit and lines; then, for a
-# kept option (or words) that starts ASKFILING, askfiling()'s item, exit 1 and a line when it is not added.
+# kept option (or words) that starts ASKFILING, askfiling()'s follow-ups of an option number (askfiled()), else its
+# item, exit 1 and a line when one is not filed or added.
 decidekept() { # <card> <option number | decision>
   local q o=$2 e
   if [[ $2 =~ ^[0-9]+$ ]]; then
@@ -346,7 +450,9 @@ decidekept() { # <card> <option number | decision>
   [ -z "${CONVEYOR_DECIDEBY:-}" ] || { echo "conveyor: an answer to the question card $1 kept is kept as the owner's decision for its next build, so it is the owner's alone, not one of CONVEYOR_DECIDEBY $(printf '%q' "$CONVEYOR_DECIDEBY"); nothing changed" >&2; return 2; }
   # carddecide() takes the records' lock itself for a card with no GitHub issue: a second flock on it waits for ever.
   if [[ $1 =~ -0$ ]]; then carddecide "$1" "$o"; else locked decideissue "$1" "$o"; fi || return
-  e=$(askfiling "$1" "$o" "${q:+$(jq -r .question <<<"$q")}") || { echo "conveyor: card $1 keeps the decision, but $e" >&2; return 1; }
+  # The follow-ups of a number's option alone: words have none, so they get the Needs-you item.
+  e=$(askfiling "$1" "$o" "${q:+$(jq -r .question <<<"$q")}" "$([[ ! $2 =~ ^[0-9]+$ ]] || jq -c --arg a "$2" '.filings[$a] // empty' <<<"$q")") \
+    || { echo "conveyor: card $1 keeps the decision, but $e" >&2; return 1; }
 }
 # The owner's decision <decision> on <card> of a GitHub issue, whose build on another CLI asked (decidekept()), under
 # the lock: added to the issue's kept decisions (issuedecided()), under DECIDEHEAD with the scope line

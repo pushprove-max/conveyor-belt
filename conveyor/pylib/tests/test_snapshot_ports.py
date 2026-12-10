@@ -15,6 +15,7 @@ import importlib
 import json
 import os
 import sys
+import types
 import unittest
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -25,6 +26,8 @@ metrics = importlib.import_module("pylib.snapshot.metrics")
 jqv = importlib.import_module("pylib.snapshot.jqv")
 onmain = importlib.import_module("pylib.snapshot.onmain")
 rowsview = importlib.import_module("pylib.rowsview")
+rowsio = importlib.import_module("pylib.snapshot.rowsio")
+timerates = importlib.import_module("pylib.snapshot.timerates")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 enc = jqv.enc
 NOW, ln, RUNS, SAMPLES = snapfix.NOW, snapfix.ln, snapfix.RUNS, snapfix.SAMPLES
@@ -130,9 +133,13 @@ class Track(unittest.TestCase):
                 "between": [ln("fit", "01:40:04", result="ok"), ln("lint", "01:40:09", result="pass")],
                 "turn": [ln("test", "01:45:00", took=200, result="pass"), ln("start", "01:45:01", of="land", waitFor="turn")],
                 "cap": [ln("start", "01:40:01", of="test", waitFor="cap")]}
-        cards = [{"card": f"c-{k}", "issue": 7, "step": "brief", "result": "", "title": "t", "x": {"at": "brief", "log": head + v}} for k, v in tail.items()]
+        cards: list[dict] = [{"card": f"c-{k}", "issue": 7, "step": "brief", "result": "", "title": "t", "x": {"at": "brief", "log": head + v}} for k, v in tail.items()]
         cards.append({"card": "c-set", "issue": 7, "step": "brief", "result": "", "title": "t",
                       "x": {"at": "brief", "log": head[:3] + [ln("lint", "01:02:30", result="pass")]}})
+        # Bug caught: a wait at the claim (settle(), lib/claim.sh) has a plain start line of its step, the wait only in
+        # its live record (waits.on), and was drawn as Land running "landing", not getting ready, with no review chip.
+        cards.append({"card": "c-claim", "issue": 7, "step": "brief", "result": "", "title": "t", "x": {"at": "brief", "log": head + [ln("start", "01:40:01", of="land")]},
+                      "live": {"step": "land", "at": "2026-11-09T01:40:01Z", "waits": {"on": "c-other-9", "paths": ["a.sh"]}}})
         got = [track.track(c, 3, None) for c in cards]
         self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(track(3; null))", cards), "jq's track and its port")
         marks = {"done": "+", "now": ">", "skipped": "-", "failed": "!", "todo": "."}
@@ -144,9 +151,10 @@ class Track(unittest.TestCase):
             ["between steps", None, "+++...", None, go],
             ["waiting for the landing turn", 4, "++++>.", True, go],
             ["waiting for room under the card cap", 4, "+++.>.", True, go],
-            ["writing the brief", 0, ">.....", None, None]])
+            ["writing the brief", 0, ">.....", None, None],
+            ["waiting on a card that changes the same files", 4, "+++.>.", True, go]])
         self.assertFalse(any("writing the brief" in json.dumps(t) for t in got[:5]), "a card past its build named as writing the brief")
-        self.assertEqual([t["detailAt"] for t in got], [13, 13, None, 13, 13, 4], "the 17 steps' step in work")
+        self.assertEqual([t["detailAt"] for t in got], [13, 13, None, 13, 13, 4, 13], "the 17 steps' step in work")
 
     def test_lint_and_the_wait_for_its_fix(self):
         """Bug caught (#2990): a card whose last line was a lint line with findings, its fix not begun, read "between
@@ -175,6 +183,11 @@ class Track(unittest.TestCase):
             "c-build-found": ["Lint: fix starts", 0, ">....."], "c-start-found": ["Lint: fix starts", 4, "+++.>."],
             "c-pass": ["between steps", None, "+++..."], "c-decision": ["waiting for your decision", 1, "+-+..."],
             "c-blocked": ["", None, "+++..."]})
+        # Bug caught: the wait for the lint fix counted a Review or Fix round that had not started (Review 3 after the
+        # GO review 2, Fix 2 after fix 1), and dropped the last review (the Board's "Review 2 passed" chip).
+        rounds = {f"c-{k}": [t["steps"][1]["n"], t["steps"][2]["n"], t["lastReview"]] for k, t in zip(logs, got) if k.endswith("-found")}
+        self.assertEqual(rounds, {"c-fit-found": [2, 1, {"round": 2, "verdict": "GO"}], "c-fix-found": [1, 1, {"round": 1, "verdict": "NO-GO"}],
+                                  "c-build-found": [0, 0, None], "c-start-found": [2, 1, {"round": 2, "verdict": "GO"}]})
 
     def test_lint_before_the_first_review(self):
         """Bug caught: the review gate's lint before the card's first review (its start line marked before "review",
@@ -293,6 +306,34 @@ class Track(unittest.TestCase):
         got = [track.conflictwhy(x) for x in lines]
         self.assertEqual(got, ["The change conflicts with main"] * 5 + ["Conflict in a.txt", "Conflict in a, b, c and 2 more with #12"])
         self.assertEqual(enc(got), jq(source("jq/track.jq") + " map(conflictwhy)", lines), "jq's conflictwhy and its port")
+
+    def test_byorigin_of_cards_picked_before_origin(self):
+        # Bug it catches (self-heals list h953c3d1e2abd): a card whose picked line names no origin (picked before lines
+        # named it) counted, and its spend went, under other in both Metrics windows (byOrigin of rates()), even when its
+        # picked line names mainRed (m1, a main-red fix) or a noIssue "Split part of #<n>" (s1, a split slice). A line
+        # that names its origin keeps it (g1); one that says neither is other (o1). The rows are the real row builder's
+        # of the record lines (rowsio.rows()), each build step given its price, as the snapshot's pricing does.
+        c = rowsio.consts(types.SimpleNamespace(maxreviews=3, nodeps="nd", shut="s", ownshut="o", engshut="e"), "yes", "lintyes")
+
+        def line(card, step, t, **x):
+            return json.dumps({"card": card, "issue": 0, "step": step, "time": f"2026-11-10T{t}:00Z", "result": "ok", "sha": "", "reason": "", **x})
+        pk = {"m1": {"mainRed": "abcdef0123456789"}, "s1": {"noIssue": "Split part of #9"},
+              "g1": {"noIssue": "Split part of #3", "origin": "github-issue"}, "o1": {"noIssue": "Suite plan"}}
+        cs = rowsio.rows([y for k, x in pk.items() for y in (line(k, "picked", "10:00", **x), line(k, "build", "10:30", took=1800))]
+                         + [line("s1", "landed", "10:40", sha="a1")], c)
+        usd = {"m1": 2, "s1": 3, "g1": 5, "o1": 7}
+        for r in cs:
+            for s in r["steps"]:
+                s["usd"] = usd[r["card"]]
+        want = {"github-issue": [1, 0, 5], "split-slice": [1, 1, 3], "main-red": [1, 0, 2], "other": [1, 0, 7]}
+        args = (snapfix.NOW, snapfix.NOW - 604800, snapfix.NOW - 1209600)
+        py = timerates.rates(cs, {}, [], [], 60, [], *args, {}, {}, None)
+        prog = source("jq/metrics.jq") + "\n.n as $n | rates(.cs; {}; []; []; 60; []; $n; $n - 604800; $n - 1209600; {}; {}; null)" \
+            " | {h24: .h24.byOrigin, d7: .d7.byOrigin}"
+        for w in ("h24", "d7"):
+            got = {o: [v["cards"], v["landed"], v["usd"]] for o, v in py[w]["byOrigin"].items() if v["cards"]}
+            self.assertEqual(got, want, f"{w}: each card's origin, with its count and spend")
+        self.assertEqual(enc({w: py[w]["byOrigin"] for w in ("h24", "d7")}), jq(prog, {"n": snapfix.NOW, "cs": cs}), "jq's byOrigin and its port")
 
     def test_reviews_is_jq_reviews(self):
         # The review rounds of a card's log, as the cost rows and the landed rows read them.

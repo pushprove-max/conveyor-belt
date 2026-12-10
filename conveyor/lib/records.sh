@@ -343,6 +343,11 @@ heldpick() { # <card>
 # step it reached (pylib/snapshot/track.py prelint()). No step of the engine's, so halt() and stuckcard() (lib/run.sh) read past it (stepline): a landing card is still landing.
 # shellcheck disable=SC2034 # STEPLINE: read in lib/run.sh
 STEPLINE='def stepline: .step != "start" or (.of | IN("fit", "lint") | not);'
+# Of a card's lines (a jq array), the one that names its process: the last worktree line, or split judge's start line
+# (splitpid(), lib/slices.sh), with a number pid and a text started; null when none has. The one rule of stuckcard()
+# (lib/run.sh) and cardprocs() (lib/partwait.sh).
+# shellcheck disable=SC2034 # PIDLINE: read in lib/run.sh and lib/partwait.sh
+PIDLINE='def pidline: map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string")) | last;'
 betweenstart() { record "$1" "$2" start ok "{\"of\":\"$3\"${4:+,\"before\":\"review\"}}"; } # <card> <issue> <fit | lint> [<anything: before the card's first review>]
 # A wait of the card, <seconds> long, noted for its next line that holds waits (HOLDSWAITS): line() sums the waits of
 # each name into that line's waits, and append() removes the notes once the line is written.
@@ -545,6 +550,12 @@ stepsusd() {
 # own: no limit is checked on a null total (usdstop(), below). Both are rounded to the cent. SPENTMORE, when set, is
 # one step line of the card not yet in the records (a build session that asked the owner: askowner(), lib/decision.sh),
 # counted in both.
+# jq: archless($a), of a list of card lines, the lines that are no copy of a line of the archive lines $a (the same
+# card, step and time): the ended list, and the retried file once retry() moved a card's end lines there, copy an
+# archived card's lines. usdcheck() (commands/retry.sh) and repeatcount() (lib/repeats.sh) add $a after it, so each
+# line counts once.
+# shellcheck disable=SC2034 # read by usdcheck() in commands/retry.sh and repeatcount() in lib/repeats.sh
+ARCHLESS='def archless($a): ($a | map("\(.card)\t\(.step)\t\(.time)") | INDEX(.)) as $k | map(select($k["\(.card)\t\(.step)\t\(.time)"] == null));'
 # shellcheck disable=SC2034 # SPENTSTEPS is read by repeatcount() in lib/repeats.sh
 SPENTSTEPS='[foreach (.[] | objects) as $x ({j: {}}; .t = (if $x.step == "review" then .j[$x.card | tostring] else null end) | .j |= (del(.[$x.card | tostring]) | if $x.step == "judge" and $x.of == "review" then .[$x.card | tostring] = $x.time else . end); .t as $jt | $x | .time as $t
   | (if (.step | IN("seats", "build", "review", "fix", "rebase")) or ((.step | IN("warm", "grown", "fit")) and (.usage | type) == "object") or ((.step | IN("grown", "fit")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
@@ -588,6 +599,8 @@ spent() { # <card> <issue>
 # at a limit, and fails. usdleft() makes USDLEFT of it, which builder() passes to a Claude session as --max-budget-usd.
 USDFMT='def usd: (. * 100 | round) as $c | "$\($c / 100 | floor)" + (if $c % 100 == 0 then "" else ".\($c % 100 | if . < 10 then "0\(.)" else "\(.)" end)" end);'
 USDFLOOR=1
+# The start of each reason usdstop() gives, which tcfirst() (lib/partwait.sh) reads so it does not retry such a card.
+USDSTOPAT='stopped at the dollar limit'
 # USDLEFT: USDBASE less [dollars] (what the earlier tries of this session spent: apitries(), lib/session.sh; 0 when
 # not a number), down to the cent (1e-9: a float's error does not take a whole cent off), so never over what is left;
 # empty when USDBASE is. It fails, with USDLEFT empty, when the tries left less than a cent of USDBASE: the next try
@@ -605,7 +618,7 @@ usdleft() { # [dollars]
   return 0
 }
 usdstop() { # <worktree>
-  local c=${1##*/} n=${SEATCARD:-0} cl il r s p=0
+  local c=${1##*/} n=${SEATCARD:-0} cl il r s p=0 rem
   # shellcheck disable=SC2034 # USDLEFT is read by builder(), lib/session.sh
   USDBASE='' USDLEFT=''
   [[ $n =~ ^[0-9]+$ ]] || n=0
@@ -620,21 +633,23 @@ usdstop() { # <worktree>
     [ -n "$p" ] || p=$(cardsteps "$c" | stepswork | jq -r '.usd // empty' 2>/dev/null)
     [[ $p =~ ^[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] || p=0
   fi
-  USDBASE=$(jq -n --argjson cl "$cl" --argjson il "$il" --argjson p "$p" --argjson s "$s" \
-    '[if $cl > 0 then $cl - $p else empty end, if $il > 0 then $il - ($s.issue // 0) else empty end] | min') || USDBASE=''
+  # What is left under each limit, [card, issue] (null for a limit that is off): USDBASE and the floor below read it.
+  rem=$(jq -cn --argjson cl "$cl" --argjson il "$il" --argjson p "$p" --argjson s "$s" \
+    '[if $cl > 0 then $cl - $p else null end, if $il > 0 then $il - ($s.issue // 0) else null end]') || rem='[null, null]'
+  USDBASE=$(jq -n --argjson m "$rem" '$m | map(numbers) | min') || USDBASE=''
   usdleft
-  jq -er --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" "$USDFMT"'
-    if $il > 0 and .issue != null and .issue >= $il then "stopped at the dollar limit of issue #\($n)\(if $r > 0 then " (raised for this issue)" else "" end): its cards spent \(.issue | usd) of $\($il)"
-    elif $cl > 0 and .card != null and .card >= $cl and $r > 0 then "stopped at the dollar limit of issue #\($n) (raised for this issue): the card spent \(.card | usd) of $\($cl)"
-    elif $cl > 0 and .card != null and .card >= $cl then "stopped at the dollar limit of the card: it spent \(.card | usd) of $\($cl)"
+  jq -er --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" --arg at "$USDSTOPAT" "$USDFMT"'
+    if $il > 0 and .issue != null and .issue >= $il then "\($at) of issue #\($n)\(if $r > 0 then " (raised for this issue)" else "" end): its cards spent \(.issue | usd) of $\($il)"
+    elif $cl > 0 and .card != null and .card >= $cl and $r > 0 then "\($at) of issue #\($n) (raised for this issue): the card spent \(.card | usd) of $\($cl)"
+    elif $cl > 0 and .card != null and .card >= $cl then "\($at) of the card: it spent \(.card | usd) of $\($cl)"
     else empty end' <<<"$s" 2>/dev/null && return 1
   # Less than USDFLOOR left: the limit that leaves the least is named, the issue's when both leave the same.
-  jq -ern --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" --argjson p "$p" --argjson s "$s" --argjson f "$USDFLOOR" "$USDFMT"'
+  jq -ern --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" --argjson m "$rem" --argjson f "$USDFLOOR" --arg at "$USDSTOPAT" "$USDFMT"'
     (if $r > 0 then " (raised for this issue)" else "" end) as $raised
-    | (if $il > 0 then $il - ($s.issue // 0) else null end) as $ir | (if $cl > 0 then $cl - $p else null end) as $cr
-    | if $ir != null and $ir < $f and ($cr == null or $ir <= $cr) then "stopped at the dollar limit of issue #\($n)\($raised): its cards have \([$ir, 0] | max | usd) of $\($il) left, less than the \($f | usd) a session needs"
-      elif $cr != null and $cr < $f and $r > 0 then "stopped at the dollar limit of issue #\($n)\($raised): the card has \([$cr, 0] | max | usd) of $\($cl) left, less than the \($f | usd) a session needs"
-      elif $cr != null and $cr < $f then "stopped at the dollar limit of the card: it has \([$cr, 0] | max | usd) of $\($cl) left, less than the \($f | usd) a session needs"
+    | $m[1] as $ir | $m[0] as $cr
+    | if $ir != null and $ir < $f and ($cr == null or $ir <= $cr) then "\($at) of issue #\($n)\($raised): its cards have \([$ir, 0] | max | usd) of $\($il) left, less than the \($f | usd) a session needs"
+      elif $cr != null and $cr < $f and $r > 0 then "\($at) of issue #\($n)\($raised): the card has \([$cr, 0] | max | usd) of $\($cl) left, less than the \($f | usd) a session needs"
+      elif $cr != null and $cr < $f then "\($at) of the card: it has \([$cr, 0] | max | usd) of $\($cl) left, less than the \($f | usd) a session needs"
       else empty end' 2>/dev/null && return 1
   jq -e --argjson cl "$cl" --argjson il "$il" '($cl > 0 and .card == null) or ($il > 0 and .issue == null)' <<<"$s" >/dev/null 2>&1 \
     && echo "conveyor: card $c: its dollar limits were not checked: the cost of one of its steps, or of its issue's, is not known" >&2

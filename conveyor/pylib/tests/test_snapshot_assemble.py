@@ -15,6 +15,8 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_assemble.py."""
 # unit: conveyor/pylib/views.py
 # unit: conveyor/pylib/rowsview.py
 # unit: conveyor/pylib/snapshot/jqv.py
+# unit: conveyor/pylib/snapshot/snapcost.py
+# unit: conveyor/pylib/snapshot/metrics.py
 import contextlib
 import fcntl
 import glob
@@ -156,16 +158,33 @@ class Assemble(unittest.TestCase):
         self.assertEqual(([[c["card"], c["usd"]] for c in r["belt"]], sorted([c["card"], c["usd"], c["pushed"]] for c in r["landed"])),
                          ([[OPEN, None]], [[LANDED, None, True], [UNPUSHED, None, False]]), out[:600])
 
+    def test_moved_out_part_not_landed(self):
+        """Bug caught: a blocked split part the owner dropped with `shut <card id> --moved` ends with a closed line
+        whose reason is MOVEDOUT; the row gave it no blockedAt (rows.jq reads the shut reasons alone), so landed()
+        (metrics.py) read it as landed: Landed today listed it and landedCount counted it, though its work never ran."""
+        path, part = os.path.join(self.st, "cards.jsonl"), "c20261110T060000-ex-0"
+        with open(path, encoding="utf-8") as f:
+            was = f.read()
+        self.addCleanup(write, path, was)
+        mv = snapfix.quoted("lib/paths.sh", "MOVEDOUT")
+        write(path, was + "".join(x + "\n" for x in (line(part, 0, "picked", "06:00:00", title="part", noIssue="Split part of #4"),
+                                                     line(part, 0, "blocked", "06:30:00", result="fail", reason="build: failed"),
+                                                     line(part, 0, "closed", "07:00:00", reason=mv))))
+        rc, out, err = self.run_(self.args + [f"movedout={mv}"])
+        self.assertEqual(rc, 0, err)
+        r = json.loads(out)
+        self.assertEqual(([c["card"] for c in r["landed"]], r["landedCount"]), ([LANDED], 1), out[:600])
+
     def test_build_p95_from_stage_times(self):
         """Bug caught (#2950): the Board's Old limit for the snapshot counted 30 s for a build that takes minutes, so
         the row showed on a healthy host. The build's health part gives snapshotBuildP95, the p95 of total over the
-        last 50 builds of snapshot.json.times: here 10 older builds of 900 s go before 50 of 2.5 s to 125 s (shuffled),
-        so the p95 (the 48th of 50) is 120 s, not one of the older ones. With 4 builds it is null: the Board keeps its
-        30 s."""
+        last 50 builds of snapshot.json.times: here 10 older builds of 900 s go before 50 of 2.5 s to 125 s (shuffled,
+        the 125 s first), so the p95 (the 48th of 50) is 120 s. A window of 51 takes a 900 s build in (122.5 s), and
+        one of 49 drops the 125 s build (117.5 s). With 4 builds it is null: the Board keeps its 30 s."""
         path = os.path.join(self.st, "snapshot.json.times")
         self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
         new = [i * 2.5 for i in range(1, 51)]
-        new = new[1::2] + new[::2]
+        new = new[-1:] + new[1:-1:2] + new[:-1:2]
         write(path, "".join(json.dumps({"ok": True, "s": {"python": 1.0, "total": t}}) + "\n" for t in [900.0] * 10 + new))
         rc, out, err = self.run_(self.args)
         self.assertEqual(rc, 0, err)
@@ -187,6 +206,15 @@ class Assemble(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         h = json.loads(out)["health"]
         self.assertEqual([h["state"], h["runState"], h["nowMax"]], ["stopped", "running", 3], out[:600])
+
+    def test_health_dayends_is_the_build_hosts_midnight(self):
+        """Bug caught: the Foreman, polling a build host over SSH, judged a daily-limit pause by its own local date, so
+        a host in another zone whose limit had reset still read as paused. health.dayEnds is the build host's next
+        local midnight: at NOW (12:00Z) in XST+5 (07:00 local), 05:00Z the next day, not UTC's 00:00Z. The zone is
+        the build's tz fact (lib/snapshot.sh passes its TZ), as the fixture's tz=UTC is."""
+        rc, out, err = self.run_([x for x in self.args if not x.startswith("tz=")] + ["tz=XST+5"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(out)["health"]["dayEnds"], "2026-11-11T05:00:00Z", out[:600])
 
     def test_control_read_before_records(self):
         """Bug caught: the control record is read live after the card records are copied, so a hold a split puts
@@ -293,7 +321,7 @@ class Assemble(unittest.TestCase):
         main, red = os.path.join(self.dir, "main"), os.path.join(self.st, "mainred.json")
 
         def git(*a):
-            return subprocess.run(["git", "-C", main, *a], check=True, capture_output=True, text=True).stdout.strip()
+            return snapfix.gitdo(main, *a)
         sha = git("rev-parse", "HEAD")
         # A commit on no ref, so the fixture's main and its other cases stay as they were.
         later = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "later fix")
@@ -318,6 +346,25 @@ class Assemble(unittest.TestCase):
             with mock.patch.object(records, "quarantine", lambda f, err: False):
                 rc, out, err = run_in(st, args)
         self.assertEqual((rc, out), (1, ""), err)
+
+    def test_presets_hand_no_missing_cli(self):
+        """Bug caught: presetlist() looked each CLI of clinames up on the caller's path on every snapshot, to hand the
+        preset list a missing word (here codex and opencode, on no path=) that the list (listing(), control/presets.py)
+        never reads. The snapshot (assemble.run(), presetlist()'s caller) hands missing= empty."""
+        ctl = importlib.import_module("pylib.control")
+        words = []
+
+        def spy(w, needed):  # the words presetlist() hands the preset reader, then the real reader
+            words.extend(x for x in w if x.startswith("missing="))
+            return real(w, needed)
+        real = ctl.options
+        args = [a for a in self.args if not a.startswith("clinames=")] + [
+            "clinames=codex opencode", f"path={self.dir}/nobin", f"presets0={self.dir}/nopresets0.json",
+            f"presets={self.dir}/nopresets.json", "presettop=[]", "presetrules=[]", "suitetag=conveyor-suite-ex"]
+        with mock.patch.object(ctl, "options", spy):
+            rc, _out, err = self.run_(args)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(words, ["missing="], "the snapshot handed the preset list a missing word it never reads")
 
     def test_daemon_serves_snapshot(self):
         """Bug caught: the daemon registers no module snapshot (stdb_rpc -m snapshot reaches the unknown-module
@@ -367,8 +414,9 @@ class ReviewStops(unittest.TestCase):
         """Bug caught: the record's reviewStops counts more or other cards than the last 50 that ended their reviews
         (the oldest, c400's max-reviews, is the 52nd), counts a card by a review line other than its last (c410 ended
         on new-p2 and was reviewed again, c1's first review had no stop), counts landed cards alone (none of these
-        landed), or orders two lines of one second by card id, not by the order they were written: c501's repeat is
-        written before c500's go, both at 05:00:00, so c500's is the newer and c501's falls out of the 50."""
+        landed), or orders two cards of one second by the place of their lines, which the archive or `retry` changes,
+        not by card id: c501's repeat is written before c500's go, both at 05:00:00, and c501's id is the later, so
+        its repeat is the newer and c500's go falls out of the 50."""
         cards = [line("c20261110T040000-ex-400", 400, "picked", "04:00:00"), ended("c20261110T040000-ex-400", 400, "04:00:30", "max-reviews"),
                  ended("c20261110T090000-ex-501", 501, "05:00:00", "repeat"), ended("c20261110T080000-ex-500", 500, "05:00:00", "go", "GO")]
         for i in range(1, 50):
@@ -379,7 +427,7 @@ class ReviewStops(unittest.TestCase):
         write(os.path.join(self.st, "cards.jsonl"), "".join(x + "\n" for x in CARDS + cards))
         rc, out, err = run_in(self.st, self.args)
         self.assertEqual(rc, 0, err)
-        self.assertEqual(json.loads(out)["reviewStops"], {"go": 50, "newP2": 0, "maxReviews": 0, "repeat": 0, "other": 0})
+        self.assertEqual(json.loads(out)["reviewStops"], {"go": 49, "newP2": 0, "maxReviews": 0, "repeat": 1, "other": 0})
 
 
 class SameBytes(unittest.TestCase):
@@ -425,9 +473,9 @@ class Reads(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             f = mock.Mock(st=d)
             empty = {"tac": {}, "tid": {}, "queued": None}
-            self.assertEqual((assemble.landedtsv(f), assemble.tacards(f)), ([], empty))
+            self.assertEqual((records.landedtsv(f), assemble.tacards(f)), ([], empty))
             write(os.path.join(d, "landed.tsv"), "c1\t4\tabc\t2026-11-10T01:00:00Z\nc2\t5\nc3\tx\nc4\n\n")
-            self.assertEqual(assemble.landedtsv(f), [
+            self.assertEqual(records.landedtsv(f), [
                 {"card": "c1", "issue": 4, "step": "landed", "sha": "abc", "time": "2026-11-10T01:00:00Z"},
                 {"card": "c2", "issue": 5, "step": "landed", "sha": "", "time": ""}])
             p = os.path.join(d, "testactions", "cards.json")
@@ -451,22 +499,50 @@ class EmptyRead(unittest.TestCase):
         """Bug caught (#3050): #7 landed and filed its one follow-up #9, which then closed without landing, and no open
         issue was left: an empty list has no readAt, so the Board kept the card with no GitHub issue that depends on
         #7 waiting on it. The snapshot reads the empty read's time from issuesread.json (inputs() gives ISSUESREAD to
-        cards.readat()); with no file the card waits as before."""
-        for read, want in ((None, [7]), ('{"readAt":"2026-11-10T07:00:00Z"}\n', [])):
-            with tempfile.TemporaryDirectory() as d:
-                st, args = fixture(d)
-                with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as f:
-                    f.writelines(line("c20261110T050000-ex-7", 7, s, t, **kw) + "\n" for s, t, kw in (
-                        ("picked", "05:00:00", {"title": "seven"}), ("landed", "05:00:01", {"sha": "b" * 40, "product": True, "filing": True}),
-                        ("filed", "05:00:02", {"followups": [9]})))
-                write(os.path.join(st, "testactions", "cards.json"), json.dumps({"cards": [
-                    {"id": "e1", "card": None, "title": "Needs 7", "time": "2026-11-10T06:00:00Z", "body": "Do it.\nDepends on: #7", "released": True}]}))
-                write(os.path.join(d, "github", "issues"), "[]")
-                if read:
-                    write(os.path.join(st, "issuesread.json"), read)
-                rc, out, err = run_in(st, args)
-                self.assertEqual(rc, 0, err)
-                self.assertEqual([c["waitsFor"] for c in json.loads(out)["queue"]["cards"]], [want], f"issuesread.json: {read}")
+        cards.readat()). The card that waits with no file is test_queue_cards_empty_read (test_snapshot_parts.py)."""
+        with tempfile.TemporaryDirectory() as d:
+            st, args = fixture(d)
+            with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as f:
+                f.writelines(line("c20261110T050000-ex-7", 7, s, t, **kw) + "\n" for s, t, kw in (
+                    ("picked", "05:00:00", {"title": "seven"}), ("landed", "05:00:01", {"sha": "b" * 40, "product": True, "filing": True}),
+                    ("filed", "05:00:02", {"followups": [9]})))
+            write(os.path.join(st, "testactions", "cards.json"), json.dumps({"cards": [
+                {"id": "e1", "card": None, "title": "Needs 7", "time": "2026-11-10T06:00:00Z", "body": "Do it.\nDepends on: #7", "released": True}]}))
+            write(os.path.join(d, "github", "issues"), "[]")
+            write(os.path.join(st, "issuesread.json"), '{"readAt":"2026-11-10T07:00:00Z"}\n')
+            rc, out, err = run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual([c["waitsFor"] for c in json.loads(out)["queue"]["cards"]], [[]], out[:600])
+
+
+class QueueRecords(unittest.TestCase):
+    def setUp(self):
+        putback(self)
+
+    def test_queue_reads_the_card_records(self):
+        """The queue's waits come from the card records the build reads (inputs(), snapbelt.queue()). Bugs caught
+        (review): the split and filing checks passed their inputs to cards.py by hand, so a build that did not pass
+        them on still showed slice s1 of #5, whose split card cS was given back before a split line recorded its plan,
+        as ready (no wait on #5), and #8's wait on #7, whose landed card still files its follow-ups and whose issue a
+        push closed, as "open, no card"."""
+        with tempfile.TemporaryDirectory() as d:
+            st, args = fixture(d)
+            cs = "c20261110T040000-ex-5"
+            with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as f:
+                f.writelines(line(c, n, s, t, **kw) + "\n" for c, n, s, t, kw in (
+                    (cs, 5, "picked", "03:59:00", {"title": "five"}),
+                    (cs, 5, "start", "04:00:00", {"of": "file", "plan": {"cards": True, "split": {"verdict": "split", "slices": []}}}),
+                    ("c20261110T050000-ex-7", 7, "picked", "05:00:00", {"title": "seven"}),
+                    ("c20261110T050000-ex-7", 7, "landed", "05:00:01", {"sha": "b" * 40, "product": True, "filing": True})))
+            write(os.path.join(st, "testactions", "cards.json"), json.dumps({"cards": [
+                {"id": "s1", "card": None, "title": "S", "time": "2026-11-10T06:00:00Z", "label": "Split part of #5", "released": True,
+                 "body": f"Follow-up of #5: slice 1 of 2. Conveyor card {cs} split #5.\nDo it."}]}))
+            write(os.path.join(d, "github", "issues"), json.dumps(ISSUES + [{**ISSUES[0], "number": 8, "title": "eight", "body": "Depends on: #7"}]))
+            rc, out, err = run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            q = json.loads(out)["queue"]
+            self.assertEqual([c["waitsFor"] for c in q["cards"]], [[5]])
+            self.assertEqual([w["waitsOn"] for w in q["waiting"] if w["issue"] == 8], [[{"issue": 7, "state": "filing its follow-ups"}]])
 
 
 class Turn(unittest.TestCase):
@@ -551,6 +627,42 @@ class Turn(unittest.TestCase):
             self.assertEqual(f.read().splitlines()[-1], new)
         rc, out, err = got["snapshot"]
         self.assertEqual((rc, [c["card"] for c in json.loads(out)["belt"]]), (0, [OPEN]), err)
+
+    def test_copy_reads_mainred_and_records_under_one_lock(self):
+        """Bug caught: copy() read the main-red record's push entries under MAINRED.lock and let the lock go before
+        ask() copied the card records, so a fix card that redpick() (lib/mainred.sh) named and appended its picked line
+        for between the two reads showed picked with no push entry naming it. What must stay true: the copy holds both
+        or neither, as redheld() (lib/views.sh) reads them. The other writer acts at the weak point, the ask() of the
+        records: it takes MAINRED.lock exclusive as redpick() does, without waiting (the copy holding it shared stops
+        it), and once it has it names the fix card in the record and appends its picked line through the state module."""
+        f = assemble.Facts(self.st, assemble.parse(self.args))
+        p, red = f.path("MAINRED"), "c20261110T050000-ex-12"
+        pick = line(red, 12, "picked", "05:00:00", title="Push blocked: lint fails on main")
+        real = records.ask
+
+        def picks():
+            write(p, json.dumps({"reds": [{"card": red, "push": {"check": "lint"}}]}) + "\n")
+            records.append(self.st, "cards", pick)
+
+        def ask(folder, qs):
+            if qs and qs[0][0] == "since":
+                with open(p + ".lock", "a", encoding="utf-8") as lk:
+                    try:
+                        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        pass  # the copy holds the lock: redpick() waits for it
+                    else:
+                        picks()
+            return real(folder, qs)
+        with mock.patch.object(records, "ask", ask):
+            k, _ = records.copy(f, None, io.StringIO())
+        both = ([x["card"] for x in k.redpush], any(red in x for x in k.cards))
+        self.assertIn(both, (([], False), ([red], True)), "the copy holds the fix card's picked line with no push entry, or the reverse")
+        if both[0] == []:
+            # The pick waited for the copy: the next copy shows it whole, so the fixture does reach the pick.
+            picks()
+            k, _ = records.copy(f, None, io.StringIO())
+            self.assertEqual(([x["card"] for x in k.redpush], any(red in x for x in k.cards)), ([red], True))
 
 
 class Kept(unittest.TestCase):

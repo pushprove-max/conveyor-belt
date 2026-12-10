@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Engine cases: `conveyor.sh release-run fixcards <version>` (relfixcards(), lib/relfixcards.sh), the fix cards of a
+# failed release run's test files, bundled by the area of their file; and the labels of the issue `conveyor.sh card`
+# (cardnew(), lib/testaction.sh), which files them and the Foreman's orders, gives.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Bug it catches: a red release suite got one fix card for each failed test file, so files of one area that share a
+# cause were built as many cards; and a second run filed a second card for a file an open fix card already names.
+# A record with 3 failed files of area:x and 1 of area:y must give 2 cards, each titled with its count and area, its
+# body naming each file with its failure line, a Done-when line a file and the `Release fix: 1.1.0` line. A second run,
+# with one more failed file of area:y, files one card for that file alone. The command is run whole, as the Foreman
+# and the docs run it: the card each bundle files is the real `conveyor.sh card --release`.
+# Also caught: an open fix card of an older run of 1.1.0 (#50, opened before this run ended) kept x/a1.test.sh off a
+# card, though the run's fix list (relfixes()) does not count it, so its landing never started the suite again; an
+# issue the owner released for other work (#51), whose author then added y/b1.test.sh and the Release fix line, kept
+# y/b1.test.sh off a card, though the release limit reads it by the text of the yes; the failure line `release` saved
+# in the record's reasons was dropped; and a second run before GitHub's search finds the new issues filed them all again.
+t_relfixcardsbundle() {
+  setup "$(jq -cn '[{number: 50, title: "old fix", body: "File: x/a1.test.sh\n\nRelease fix: 1.1.0", createdAt: "2026-11-29T00:00:00Z", labels: []},
+    {number: 51, title: "other work", body: "Other work. File: y/b1.test.sh\n\nRelease fix: 1.1.0", createdAt: "2026-12-01T00:00:00Z", labels: [], authorAssociation: "NONE"}]')"
+  tune '.labels.areaPaths = {paths: {"x/": "area:x", "y/": "area:y"}, other: "area:other"}'
+  mkdir -p "$ST/released-bodies" && printf '%s' 'Other work.' > "$ST/released-bodies/51.md" \
+    && jq -c --arg s "$(printf '%s' 'Other work.' | p_sha256)" '.released["51"] = {at: "2026-12-01T01:00:00Z", sum: $s}' "$ST/control.json" > "$STUB/c.new" \
+    && mv "$STUB/c.new" "$ST/control.json" || fail "the control fixture could not be made"
+  local run=$T/$CASE/cards/release/run.json
+  mkdir -p "${run%/*}"
+  jq -n --arg s "$(git -C "$R" rev-parse HEAD)" '{kind: "release", step: "release-prep", version: "1.1.0", state: "failed", ended: "2026-11-30T10:00:00Z", sha: $s,
+    files: {failed: ["x/a1.test.sh", "x/a2.test.sh", "y/b1.test.sh", "x/a3.test.sh"]}, cases: ["x/a1.test.sh: one"], reasons: ["failed: y/b1.test.sh (at y/b1.test.sh:9)"],
+    alone: [{case: "x/a2.test.sh: two", line: "x/a2.test.sh:5: expected 2", runs: ["failed"], verdict: "failed"}]}' > "$run"
+  loop release-run fixcards 1.1.0 > "$T/$CASE/out1" 2>&1 || fail "the first run failed: $(cat "$T/$CASE/out1")"
+  [ "$(jq -sc 'map(.title)' "$STUB/filed")" = '["Release fix: 3 failed test files in area:x (1.1.0)","Release fix: 1 failed test files in area:y (1.1.0)"]' ] \
+    || fail "4 failed files of 2 areas did not give 2 cards by area, with #50 of an older run and #51 edited after its release not counted: $(cat "$STUB/filed" "$T/$CASE/out1" 2>&1)"
+  [ "$(jq -sc 'map([.body | scan("(?m)^File: (.*)\nFailure: (.*)$")])' "$STUB/filed")" = "$(jq -nc --arg n "the run's record has no failure line for it: read the suite's output (release/run.log in the cards folder)" \
+    '[[["x/a1.test.sh", "x/a1.test.sh: one failed"], ["x/a2.test.sh", "x/a2.test.sh:5: expected 2"], ["x/a3.test.sh", $n]], [["y/b1.test.sh", "y/b1.test.sh (at y/b1.test.sh:9)"]]]')" ] \
+    || fail "a card's body did not name each of its files with its failure line: $(cat "$STUB/filed")"
+  [ "$(jq -sc 'map([.body | scan("(?m)^- (\\S+) passes in the release suite")[0]])' "$STUB/filed")" = '[["x/a1.test.sh","x/a2.test.sh","x/a3.test.sh"],["y/b1.test.sh"]]' ] \
+    && jq -se 'all(.[]; .body | test("\n\nRelease fix: 1\\.1\\.0$"))' "$STUB/filed" > /dev/null \
+    || fail "a card's body had no Done-when line for each file, or no Release fix: 1.1.0 line: $(cat "$STUB/filed")"
+  # The second run, at once: GitHub reads the issues filed by number (list-filed), but its search does not find them
+  # yet (list-cmd lists issues.json alone); y/b2.test.sh is the one file no card names.
+  touch "$STUB/list-filed"
+  # stub: gh issue list leaves out the issues filed, as GitHub's search does before its index has them.
+  echo 'issues() { jq -cs ".[0]" "$STUB/issues.json"; }' > "$STUB/list-cmd"
+  jq '.files.failed += ["y/b2.test.sh"]' "$run" > "$run.new" && mv "$run.new" "$run"
+  loop release-run fixcards 1.1.0 > "$T/$CASE/out2" 2>&1 || fail "the second run failed: $(cat "$T/$CASE/out2")"
+  [ "$(jq -sc '.[2:] | map([.title, [.body | scan("(?m)^File: (.*)$")[0]]])' "$STUB/filed")" = '[["Release fix: 1 failed test files in area:y (1.1.0)",["y/b2.test.sh"]]]' ] \
+    && grep -qF 'x/a1.test.sh is named by an open fix card of 1.1.0: no card for it' "$T/$CASE/out2" \
+    || fail "the second run, before GitHub's search finds the issues filed, filed a card for a file an open fix card names, or none for the new file: $(cat "$STUB/filed" "$T/$CASE/out2")"
+}
+# Bug it catches (#3197): `conveyor.sh card` (cardnew(), lib/testaction.sh), the Foreman's order, filed every issue with
+# the pack's type label, so a cleanup was held to the bug-card check, which it cannot pass. A body with no
+# `## What happens now` section (one in a fenced block does not count) gets no type label; one with the section gets it;
+# a `Labels: bug` line with no such section gets it too, as planissues reads that line.
+t_cardtypelabel() {
+  setup '[]'
+  local b='Rename x.\n\n## Cause\nNone.\n\n## Done when\n- x is renamed.\n' out
+  loop card 'Cleanup' "$(printf "$b"'\n```\n## What happens now\n```\n')" > "$T/$CASE/out" 2>&1 \
+    && loop card 'Fix' "$(printf '## What happens now\nIt fails.\n\n'"$b")" >> "$T/$CASE/out" 2>&1 \
+    && loop card 'Asked' "$(printf 'Labels: bug\n\n'"$b")" >> "$T/$CASE/out" 2>&1 || fail "card failed: $(cat "$T/$CASE/out")"
+  out=$(jq -sc 'map([.title, (.labels | map(.name) | index("bug") != null)])' "$STUB/filed")
+  [ "$out" = '[["Cleanup",false],["Fix",true],["Asked",true]]' ] \
+    || fail "the type label did not follow the body (a cleanup, a fix, a Labels: bug line): $out $(cat "$T/$CASE/out")"
+}
+# Bug it catches: the rest of the release-check rule, which the Foreman follows for a red release suite, told it to
+# file one fix card for each failure, so the Foreman never ran `release-run fixcards` and filed no bundle.
+t_relfixcardshow() {
+  setup '[]'
+  local out
+  out=$(loop auto standing release-check how 2>&1) || fail "auto standing release-check how failed: $out"
+  [[ $out == *'run `release-run fixcards <version>`'*'bundled by area'* ]] || fail "the release-check rule does not send the Foreman to release-run fixcards: $out"
+}

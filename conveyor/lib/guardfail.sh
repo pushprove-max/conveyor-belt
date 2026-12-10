@@ -5,8 +5,8 @@
 # <worktree>.guardfail and one stop on the second failure, whichever of them ran the hook (guardrun.sh's head says what
 # each means to the session and to the engine).
 
-# guardname <the hook's command>: the hook's name, the last script its command names (as opencode/guard.sh names it),
-# else the command's start.
+# guardname <the hook's command>: the hook's name, the last script its command names, else the command's start. The
+# OpenCode and Codex guard runner (../opencode/guard.sh) sources this file for it too.
 guardname() {
   local n
   n=$(grep -oE "[^/'\" ]+\.(sh|py|mjs|js)" <<<"$1" | tail -n 1); printf '%s' "${n:-${1:0:80}}"

@@ -84,10 +84,11 @@ class ForemanStatus(unittest.TestCase):
     def setUp(self):
         self.t = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.t, True)
-        for m, k in ((common, "FD"), (R, "KINDS"), (R, "PROBLEMS"), (R, "SEEN")):
+        for m, k in ((common, "FD"), (common, "PENDING"), (R, "KINDS"), (R, "PROBLEMS"), (R, "SEEN")):
             self.addCleanup(setattr, m, k, getattr(m, k))
-        # What watch_conveyor.setup() sets at the watcher's start, the Foreman folder an empty one.
-        common.FD, R.SEEN = self.t, self.t + "/conveyor-reported.txt"
+        # What watch_conveyor.setup() sets at the watcher's start, the Foreman folder an empty one; PENDING in it, as
+        # unreported() globs its wakes (left empty, the glob reads the host's root).
+        common.FD, common.PENDING, R.SEEN = self.t, self.t + "/pending", self.t + "/conveyor-reported.txt"
         R.KINDS, R.PROBLEMS = CODE + "/../.claude/scripts/dashboard_needs.json", watch_jq.problems()
 
     def status(self, text, repo="acme", now=NOW):

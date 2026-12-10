@@ -20,9 +20,11 @@
     # snapshot's runs of an issue, landed rows, branches and picks (lib/snapshot.sh).
     def landed: (.step | IN("landed", "closed")) and .x.blockedAt == null and (splitroot | not);
     # Where a card row (.) came from: the origin its picked line names (x.origin, jq/rows.jq), which the picker works
-    # out by the one rule cardorigin() (lib/cardlanes.sh), the lanes on or off; a card picked before picked lines named
-    # it is other. The one reader: rates() byOrigin.
-    def origin: .x.origin // "other";
+    # out by the one rule cardorigin() (lib/cardlanes.sh), the lanes on or off. A card picked before picked lines named
+    # it is main-red when its name (jq/rows.jq) is its mainRed's, "Main is red (<sha>)", split-slice when it is a split
+    # part's noIssue, "Split part of #<n>", else other: its line keeps no more of where it came from. Bug: those cards
+    # counted as other. The one reader: rates() byOrigin.
+    def origin: .x.origin // (.name | strings // "" | if startswith("Main is red (") then "main-red" elif startswith("Split part of #") then "split-slice" else "other" end);
     # The class a blocked line names (block()'s BLOCKCLASS: "proof check" for a check that proves the change, whose
     # reason starts as a failed session's does; api error, stall or timeout for a failed build session, lib/push.sh
     # failclass()) comes first; else the class is read from the reason.

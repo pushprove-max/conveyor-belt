@@ -56,6 +56,23 @@ test('findingCard: a finding with a file and no line draws its badge, its place 
   assert.ok(box.kids.some((k) => k.cls === 'declined-proof finding-sub proof'));
 });
 
+// Bug it catches: findingOf (the review output's and the inspector's reader) took a place only as file:line, so a
+// finding that names a file alone kept the file in its claim and had no Where section.
+test('findingOf: a finding with a file and no line has the file as its place, not in its claim', () => {
+  const f = app.findingText.findingOf('[P2] conveyor/lib/card.sh The claim. Proof: the line.');
+  assert.deepEqual([f.at && f.at[1], f.sentence, f.proof], ['conveyor/lib/card.sh', 'The claim.', 'the line.']);
+  assert.equal(app.findingText.findingOf('[P2] lib/a.sh:12, The claim.').at[1], 'lib/a.sh:12', 'a file and line is still the place');
+  assert.equal(app.findingText.findingOf('[P2] The claim has no place.').at, null, 'a claim with no path has no place');
+});
+
+// Bug it catches: the claim of a finding card ended only at a stop mark right before a space, so a first sentence that
+// ends inside a closing quote ("stop.” Then") ran on, and both sentences were drawn bold as the claim.
+test('findingCard: a claim that ends inside a closing quote is the first sentence alone', () => {
+  const box = app.findingText.findingCard('[P2] lib/a.sh It said “stop.” Then it went on.', null, new Set(), 'declined');
+  const text = (k) => (typeof k === 'string' ? k : `${k.text ?? ''}${(k.kids || []).map(text).join('')}`);
+  assert.equal(text(box.kids.find((k) => k.cls === 'declined-claim finding-claim')), 'It said “stop.” ');
+});
+
 // Bug it catches: "tools #7" (a repository of the same owner) was not read as an issue, or its link kept the card's
 // own repository or took another owner; "#N" and "owner/repo#N" keep their links, and "tools #0" is no issue.
 test('issueRef: "repo #N" links to that repository under the card\'s own owner', () => {
@@ -65,4 +82,14 @@ test('issueRef: "repo #N" links to that repository under the card\'s own owner',
   assert.deepEqual(ref('other/x#4'), { issue: 4, name: 'other/x#4', url: 'https://github.com/other/x/issues/4' });
   assert.equal(ref('tools #0'), null);
   assert.equal(app.findingText.issueRef('not a url', 'tools #7').url, null, 'no link from a card with no GitHub issue address');
+});
+
+// Bug it catches: a Rules event's part (the full part, no modelNames) after a one-project snapshot changed namesKey
+// though every name stayed, so the Belt redrew whole and cleared an armed button before its second click.
+test('namesKey: a Rules event that drops modelNames of the shown project keeps the key', () => {
+  const a = { overrides: { m1: { name: 'Alpha' } }, names: null };
+  app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: {}, modelNames: { a } } } } };
+  const before = app.namesKey();
+  app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: {}, readAt: 'later' } } } };
+  assert.equal(app.namesKey(), before);
 });

@@ -22,7 +22,7 @@ capfiles() { local f; while IFS= read -r f; do [ -z "$f" ] || ! capown "$f" || r
 # the numbers were dropped, and nothing waited on them. The filed line is written only when all are filed (with no
 # number too, with a finding of its own card: capown(), cardland() then gave the landed line filing, or one only
 # about the commit), as it ends that filing; one that fails writes none, as landfail() (lib/cardland.sh) withdraws
-# each it filed. A filed line that cannot be written fails it.
+# each it filed. A filed line that cannot be written ends the shell (record(), lib/records.sh).
 capheals() { # <card> <issue number> <issue json>
   local f a o rc=0 own='' nums=() cm=(); a=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$3" 2>/dev/null) || a=''
   while IFS= read -r f; do
@@ -38,9 +38,9 @@ capheals() { # <card> <issue number> <issue json>
   done
   if [ "$rc" = 0 ] && { [ ${#nums[@]} != 0 ] || [ -n "$own" ] || [ ${#cm[@]} != 0 ]; }; then
     record "$1" "$2" filed ok "$(jq -cn --argjson cm "$(jq -cn '$ARGS.positional' --args "${cm[@]}")" \
-      '{followups: ($ARGS.positional | map(tonumber))} + (if $cm == [] then {} else {commitonly: $cm} end)' --args "${nums[@]}")" || rc=1
+      '{followups: ($ARGS.positional | map(tonumber))} + (if $cm == [] then {} else {commitonly: $cm} end)' --args "${nums[@]}")"
   fi
-  [ "$rc" = 0 ] || { echo "conveyor: card $1: its findings at the follow-up depth cap could not be written to $SELFHEALS, or a P0 or P1 of them filed as its own card, or its filed line written" >&2; return 1; }
+  [ "$rc" = 0 ] || { echo "conveyor: card $1: its findings at the follow-up depth cap could not be written to $SELFHEALS, or a P0 or P1 of them filed as its own card" >&2; return 1; }
 }
 
 # Before GitHub files a follow-up issue (fufile(); healsharmone(), lib/healsharmagain.sh, when healscap() sets FUPEND),

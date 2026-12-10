@@ -27,31 +27,13 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
-# The fixture: a git worktree $w with a.txt, a link link.txt to a file outside it and the folder $w.rv beside it.
-agyrofx() {
-  w=$T/$CASE/wt
-  command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
-  mkdir -p "$w.rv" && git init -q "$w" && echo two > "$w/a.txt" && echo s > "$T/$CASE/secret.txt" \
-    && ln -s "$T/$CASE/secret.txt" "$w/link.txt" && echo d > "$w.rv/staged.diff" \
-    && git -C "$w" add a.txt && git -C "$w" -c user.name=t -c user.email=t@example.com commit -qm a \
-    || fail "the worktree fixture was not made"
-}
-# The guard's answer to one run_command call: <command line> [Cwd].
-agyrun() {
-  jq -cn --arg c "$1" --arg d "${2:-}" '{toolCall: {name: "run_command", args: ({CommandLine: $c} + if $d == "" then {} else {Cwd: $d} end)}}' \
-    | node "$SRC/agy/guard.mjs" --readonly "$w" 2>/dev/null
-}
-
 # Bug: a read-only agy session (a review, a judge, a test action, an ask) could run no search command at all, so it
 # could not search the code as a Claude review does (rg, git log, cb-ast); each of these is one read-only search in
-# the worktree or <worktree>.rv.
+# the worktree or <worktree>.rv (the last one run there, its Cwd after a tab).
 t_agyrunallow() {
-  local w c out
+  local w c out ans i
   agyrofx
-  while IFS= read -r c; do
-    out=$(agyrun "$c")
-    [ "$out" = '{"decision":"auto_approve"}' ] || fail "guard --readonly $w, given run_command $c: not auto_approve: $out"
-  done <<EOF
+  mapfile -t c <<EOF
 rg -n two
 rg -e two -g '*.txt' a.txt
 rg --glob='*.txt' two $w.rv/staged.diff
@@ -66,12 +48,17 @@ git diff --cached --stat
 git log --oneline -n 3 -- a.txt
 git show HEAD:a.txt
 git show HEAD~0
-git status --short
 git grep -n two HEAD -- a.txt
+rg d staged.diff	$w.rv
 EOF
-  # A search run in <worktree>.rv, its Cwd.
-  out=$(agyrun 'rg d staged.diff' "$w.rv")
-  [ "$out" = '{"decision":"auto_approve"}' ] || fail "guard --readonly $w, given run_command rg d staged.diff with Cwd $w.rv: not auto_approve: $out"
+  # Bug too: agyruns() started Node for each command; agynodes()'s node notes each start, and all of them take one.
+  agynodes
+  out=$(printf '%s\n' "${c[@]}" | PATH=$T/$CASE/bin:$PATH agyruns) || fail "decide() of guard.mjs could not be run: $out"
+  [ "$(wc -l < "$T/$CASE/nodes")" = 1 ] || fail "the ${#c[@]} read-only guard calls started Node $(wc -l < "$T/$CASE/nodes") times, not once"
+  mapfile -t ans <<<"$out"
+  for i in "${!c[@]}"; do
+    [ "${ans[i]-}" = '{"decision":"auto_approve"}' ] || fail "guard --readonly $w, given run_command ${c[i]/$'\t'/ with Cwd }: not auto_approve: ${ans[i]-}"
+  done
 }
 
 # Bug: a read-only agy session's command could write, run another command or read outside its folders: a chain, a
@@ -79,13 +66,9 @@ EOF
 # and <worktree>.rv, a command that is no search, or git run where it finds another repository. Each line: the
 # command, a tab, the words its refusal must hold, a tab and its Cwd (none: the worktree).
 t_agyrundeny() {
-  local w c why d out
+  local w rows r c why d out ans i
   agyrofx
-  while IFS=$'\t' read -r c why d; do
-    out=$(agyrun "$c" "$d")
-    grep -qF '"decision":"deny","reason":"conveyor: this session only reads: the tool run_command is refused for the command' <<<"$out" \
-      && grep -qF -- "$why" <<<"$out" || fail "guard --readonly $w, given run_command $c (Cwd ${d:-none}): not refused with \"$why\": $out"
-  done <<EOF
+  mapfile -t rows <<EOF
 rg two && rm a.txt	chains or pipes commands (&)
 rg two || true	chains or pipes commands (|)
 rg two ; rm a.txt	chains or pipes commands (;)
@@ -127,9 +110,15 @@ git -C /tmp log	git -C is not a read-only git command it knows
 git log	git runs only in	$w.rv
 FOO=1 rg two	FOO=1 is not a search command it knows
 EOF
-  # An empty command (read's IFS would drop an empty first field above).
-  out=$(agyrun '')
-  grep -qF 'run_command is refused for the command \"\": it is empty' <<<"$out" || fail "guard --readonly $w, given run_command with an empty CommandLine: not refused as empty: $out"
+  # An empty command (a heredoc line would hide its empty first field).
+  rows+=($'\t''the command \"\": it is empty')
+  out=$(printf '%s\n' "${rows[@]}" | awk -F'\t' -v OFS='\t' '{ print $1, $3 }' | agyruns) || fail "decide() of guard.mjs could not be run: $out"
+  mapfile -t ans <<<"$out"
+  for i in "${!rows[@]}"; do
+    r=${rows[i]}; c=${r%%$'\t'*} r=${r#*$'\t'}; why=${r%%$'\t'*} d=''; [[ $r != *$'\t'* ]] || d=${r#*$'\t'}
+    grep -qF '"decision":"deny","reason":"conveyor: this session only reads: the tool run_command is refused for the command' <<<"${ans[i]-}" \
+      && grep -qF -- "$why" <<<"${ans[i]-}" || fail "guard --readonly $w, given run_command $c (Cwd ${d:-none}): not refused with \"$why\": ${ans[i]-}"
+  done
 }
 
 # Bug: agyro() ran a read-only agy session outside agy's sandbox, or without the plugin's bin/ (cb-ast) on its PATH
@@ -405,18 +394,6 @@ EOF
     || fail "agyjudge at the step review four times, then replay, sort, fix and build: agy not given --json-schema <schema/judge.schema.json> at each review and the replay, or given one at sort, fix or build: $(cat "$STUB/agy-schema")"
 }
 
-# Runs stdin's shell, which prints agy's events (`agy -p --output-format stream-json`), under the engine's watch() as
-# an agy build (6th argument antigravity), with STUCK=1 and a look every 0.2 s, its output beside a fresh worktree
-# folder. Sets W (the worktree), RC (watch()'s exit) and REC (WATCHED: the last live record, which watch() removes).
-agywatched() {
-  local p o; p=$(cat); W=$T/$CASE/wt; mkdir -p "$W" || fail "the case's worktree folder could not be made"
-  printf '%s\n' "$p" > "$T/$CASE/step.sh"
-  o=$( . "$SRC/lib/claudelast.sh"; eval "$(sed -n '/^holds() {/,/^}/p; /^watch() {/,/^}/p' "$SRC/lib/session.sh")" # claudelast.sh: rollout() and its cxthread() and cxroll()
-    # shellcheck disable=SC2034 # LIVE, STUCK and SESSION_STUCK are read by watch(), defined by the eval
-    LIVE=0.2 STUCK=1 SESSION_STUCK=600; bash "$T/$CASE/step.sh" > "$W.out" 2> /dev/null < /dev/null &
-    watch $! "$W.out" "$W.live" build gem-1 antigravity > /dev/null 2>&1; echo "$?"; printf '%s\n' "$WATCHED" )
-  RC=${o%%$'\n'*} REC=${o#*$'\n'}
-}
 # Bug: watch() read none of agy's events, so the live record of an agy build kept turns 0, no action and no usage
 # while it ran (the Board showed it idle and unpriced). A step that ended is a turn, its usage added; agent_response
 # is "writing"; the result's usage (agy's sum: input_tokens holds the cache reads) is the whole. A line that is not

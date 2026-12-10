@@ -19,13 +19,17 @@
   const survivors = (f) => list((mutOf(f) || {}).survived).filter((x) => obj(x) && typeof x.source === 'string' && num(x.line) !== null);
   const trimmed = (s) => String(typeof s === 'string' ? s : '').replace(/\p{C}/gu, ' ').trim();
   // Its place in the asked list (1 first); 0 when it was asked here and the snapshot does not name it yet; null when
-  // not queued. A file asked here leaves that state when the snapshot names its place, or a check of it began after,
-  // or ended (done or failed) after: a check the ask resumed keeps the older at of the stopped check it goes on from.
+  // not queued. A file asked here leaves that state when the snapshot names its place, or its check is no longer the
+  // one it was at the ask (mutSeen): one began, went on or ended since. A check the ask resumed keeps the older at of
+  // the stopped check it goes on from. No time is compared: the ask's is the browser's clock, at and end the build machine's.
+  // The whole record: a check that went on and paused again before the next snapshot has the same at, state and end,
+  // and another tried.
+  const mutSeen = (f) => { const m = mutOf(f); return m ? JSON.stringify(m) : ''; };
   function mutQueued(f) {
-    const k = dk(f.file), t = S.mutAsked.get(k), m = mutOf(f);
+    const k = dk(f.file), was = S.mutAsked.get(k);
     if (num(f.mutationPlace) !== null) { S.mutAsked.delete(k); return f.mutationPlace; }
-    if (t === undefined) return null;
-    if (m && (Date.parse(m.at) >= t || ((m.state === 'done' || m.state === 'failed') && Date.parse(m.end) >= t))) { S.mutAsked.delete(k); return null; }
+    if (was === undefined) return null;
+    if (mutSeen(f) !== was) { S.mutAsked.delete(k); return null; }
     return 0;
   }
   // The state of its check, in words: running (mutant n of m), queued (its place), paused, failed, done, or none.
@@ -48,19 +52,19 @@
   }
   // A survivor in a line of text: its source and line, its kind and its change.
   const survivorSaid = (x) => `${x.source}:${x.line}${typeof x.kind === 'string' ? ` (${x.kind})` : ''}: \`${trimmed(x.before)}\` → \`${trimmed(x.after)}\``;
-  // A Mutation check asked for files: one POST, `conveyor.sh mutate ask`, which puts them at the front of the idle
-  // queue; their rows show them queued. inBar: the bar's action, whose answer shows in the bar.
+  // A Mutation check asked for the files of rows: one POST, `conveyor.sh mutate ask`, which puts them at the front of
+  // the idle queue; their rows show them queued, until their check is no longer the one each row showed at the press
+  // (mutQueued). inBar: the bar's action, whose answer shows in the bar.
   // Not inBar: the row's (one file), whose state shows on its row's line (S.notes).
-  function mutAsk(files, inBar) {
-    const what = 'Mutation check', kind = 'mutate';
+  function mutAsk(rows, inBar) {
+    const what = 'Mutation check', kind = 'mutate', files = rows.map((f) => f.file), seen = rows.map(mutSeen);
     const note = (state, text = '') => { if (!inBar) S.notes.set(dk(files[0]), { what, state, text }); };
     if (files.length > FILES_MAX) { S.answers = { what, kind, lines: [], left: [], note: `At most ${FILES_MAX} files at a time: ${files.length} are selected. Select fewer.` }; draw(); return; }
     if (S.busy) { if (inBar) S.answers = { what, kind, lines: [], left: [], note: WAIT }; else note('refused', WAIT); draw(); return; }
-    const at = S.ctx.now();
     if (inBar) S.answers = { what, kind, pending: true, lines: [], left: [], note: null }; else note('sending');
     const said = () => `Mutation check queued: ${files.length} ${files.length === 1 ? 'file' : 'files'} at the front of the idle queue. ${MUT_WHY}`;
     const queued = (text) => {
-      files.forEach((file) => S.mutAsked.set(dk(file), at));
+      files.forEach((file, i) => S.mutAsked.set(dk(file), seen[i]));
       if (inBar) S.answers = { what, kind, lines: files.map((file) => ({ file, ok: true, text: 'queued' })), left: [], note: null, said: text.replace(/^conveyor: /, '') };
       else note('asked');
     };
@@ -97,9 +101,10 @@
   // answer or the refusal said. lost: no answer came back (the fetch failed, or the connection dropped while the answer
   // was read), so the action may have been done; a string no gives back is said in place of the refusal. came: lost,
   // and a 200 came before the text broke off, so the build machine did the action; only its text (each file's answer
-  // of a list) is not known.
+  // of a list) is not known. then and no run only while the project sent for is shown, unless any: callbacks that keep
+  // their own project's state (Run scan's S.psSent) run for an answer that comes while another project shows.
   const CAME = 'Done: the build machine took it, but its answer was lost on the way. The next snapshot shows it.';
-  function send(action, args, said, then, no) {
+  function send(action, args, said, then, no, any = false) {
     if (S.busy) { say(WAIT); return; }
     const repo = S.d.repo, where = S.from;  // the panel it was sent from says its answer (say())
     S.busy = true; draw(); say('Sending…', where);
@@ -108,8 +113,9 @@
       return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false, false];
     }, () => [false, 'the build machine did not answer', null, true, r.ok === true])).catch(() => [false, 'the build machine did not answer', null, true, false]).then(([ok, text, at, lost, came]) => {
       S.busy = false;
-      if (ok && then && repo === S.d.repo) then(text, at);
-      const told = !ok && no && repo === S.d.repo ? no(S.ctx.refusal(text), lost, came) : null;
+      const mine = any || repo === S.d.repo;
+      if (ok && then && mine) then(text, at);
+      const told = !ok && no && mine ? no(S.ctx.refusal(text), lost, came) : null;
       draw();
       say(ok ? said(text) : typeof told === 'string' ? told : came ? CAME : `Not done: ${S.ctx.refusal(text)}`, where);
     });
@@ -185,9 +191,11 @@
       return null;
     });
   }
+  // Action a's name, then its file when it has one: a suite plan or pattern scan has none (file null).
+  const actSaid = (a) => `${ACTS[a.action] || a.action}${typeof a.file === 'string' && a.file ? `, ${a.file}` : ''}`;
   // A suite plan's or pattern scan's stop is its admin-only action (suite-plan, pattern-scan): the engine's testaction
   // stop refuses each.
-  const stop = (a) => send(['suite-plan', 'pattern-scan'].includes(a.action) ? a.action : 'testaction', ['stop', a.id],(t) => `Stop sent: ${ACTS[a.action] || a.action}${typeof a.file === 'string' && a.file ? `, ${a.file}` : ''}. ${t}`, () => S.stopping.add(a.id));
+  const stop = (a) => send(['suite-plan', 'pattern-scan'].includes(a.action) ? a.action : 'testaction', ['stop', a.id],(t) => `Stop sent: ${actSaid(a)}. ${t}`, () => S.stopping.add(a.id));
   const verdictChip = (v) => S.ctx.chip(v, v === 'keep' ? 'ok' : v === 'no verdict' ? 'quiet' : 'warn');
   // How an action ended: its state and time, when, its CLI, model and effort (a run has none), and its verdict (unless
   // its box shows it on the verdict line: chip false) or result.
@@ -469,7 +477,7 @@
       WAIT, SENDING, actions, mmss, limitOf, used, tmodel, hollowOf, hollowSaid, verdictOf, causeSaid, failsOf,
       fixable, partsOf, kindSaid, casesSaid, runBy, draw, inForce, tests } = shared);
     return { MUT_WHY, mutDone, survivors, trimmed, mutState, mutCell, mutAsk, progress, mutNow, actBtn, send, CAME, merge,
-      copy, actArgs, start, stop, verdictChip, result, running, queued, live, queuedSaid, actNow, reasonOf, box,
+      copy, actArgs, start, actSaid, stop, verdictChip, result, running, queued, live, queuedSaid, actNow, reasonOf, box,
       rowAction, draftIssue, draftFix, drafted, caseHit, shows, neverWhy, draftHollow, draftWaits, draftRun,
       draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete, noIssue, askIssue, redraft };
   });

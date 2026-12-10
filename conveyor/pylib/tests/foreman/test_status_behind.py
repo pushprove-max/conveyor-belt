@@ -11,12 +11,13 @@ import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import unittest
 from unittest import mock
 
-from pylib.foreman import common, watch_conveyor
+from pylib.foreman import common, common_wake, watch_conveyor, watch_jq
 from pylib.foreman import watch_record as R
 from pylib.snapshot import facts
 
@@ -129,6 +130,10 @@ class StatusKeptSnapshot(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.t, True)
         self.addCleanup(setattr, common, "FD", common.FD)
         common.FD, self.errf = self.t, self.t + "/err"
+        # The tests' clock (R.now_of()), at NOW until an ask moves it.
+        env = mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_NOW": str(NOW)})
+        env.start()
+        self.addCleanup(env.stop)
 
     def status(self, ask_rc, rec, kept_at=None):
         if kept_at is not None:
@@ -138,8 +143,8 @@ class StatusKeptSnapshot(unittest.TestCase):
             os.utime(p, (kept_at, kept_at))
         with mock.patch.object(R, "ask", return_value=(ask_rc, rec if ask_rc == 0 else "")), \
                 contextlib.redirect_stdout(io.StringIO()) as o:
-            got, kept = watch_conveyor.status_snap("acme", "main", NOW, self.errf)
-            watch_conveyor.status_belt("acme", got, NOW, kept)
+            got, kept, now = watch_conveyor.status_snap("acme", "main", self.errf)
+            watch_conveyor.status_belt("acme", got, now, kept)
         return next(x for x in o.getvalue().splitlines() if x.startswith(LIVE))
 
     # Bug it catches: a new read failed and the status shows the snapshot kept 5 minutes ago,
@@ -154,6 +159,51 @@ class StatusKeptSnapshot(unittest.TestCase):
     # Bug it catches: a snapshot read now aged by its own kept file's time (the file it is written to then).
     def test_snapshot_read_now_counts_no_time_since(self):
         self.assertEqual(self.status(0, snap(55, None)), LIVE)
+
+
+class StatusClock(unittest.TestCase):
+    """`conveyor.sh foreman status` (watch_conveyor.status()) of one project whose snapshot ask takes 45 s (the test
+    clock moved on in the ask, as the ask's limit, ASK_LIMIT, can take): each age is from the clock after the read."""
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.t, True)
+        for m, k in ((common, "FD"), (R, "KINDS"), (R, "PROBLEMS"), (R, "SEEN"), (R, "RECS")):
+            self.addCleanup(setattr, m, k, getattr(m, k))
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        # What watch_conveyor.setup() sets at the watcher's start, the Foreman folder an empty one.
+        common.FD, R.SEEN, R.RECS = self.t, self.t + "/conveyor-reported.txt", [("acme", "main")]
+        R.KINDS, R.PROBLEMS = CODE + "/../.claude/scripts/dashboard_needs.json", watch_jq.problems()
+        env = mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_NOW": str(NOW)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def status(self, ask_rc, rec):
+        def ask(*_a, **_k):
+            os.environ["CONVEYOR_FOREMAN_NOW"] = str(NOW + 45)
+            return ask_rc, rec if ask_rc == 0 else ""
+        with mock.patch.object(R, "ask", side_effect=ask), mock.patch.object(common_wake, "recheck", lambda _r, _m, rec, _s: rec), \
+                mock.patch.object(common_wake, "status_tail"), contextlib.redirect_stdout(io.StringIO()) as o:
+            self.assertEqual(watch_conveyor.status("acme"), 0)
+        return o.getvalue().splitlines()
+
+    # Bug it catches (#2985): a new read that failed after its 45 s limit, the snapshot kept 2 s before status started
+    # and 55 s old at its read: it is 102 s old, past the minute, but the age from the clock before the ask (57 s) left
+    # out the behind part.
+    def test_kept_snapshot_counts_the_asks_time(self):
+        p = f"{self.t}/conveyor-snapshot-acme.json"
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(snap(55, None) + "\n")
+        os.utime(p, (NOW - 2, NOW - 2))
+        self.assertIn(BEHIND, self.status(124, ""))
+
+    # Bug it catches: an answer `decide` took 30 s before status started, read 45 s into the status, shown as taken
+    # 30 s ago ("0m ago") in place of 75 s ago ("1m ago").
+    def test_answered_age_is_from_the_read(self):
+        s = {"snapshotAt": "2026-12-03T22:49:00Z", "recordsNewer": False, "needsYou": {"asks": []},
+             "belt": [{"card": "c7", "issue": 7, "step": "decision", "title": "t", "answered": True, "answeredAt": "2026-12-03T22:49:30Z"}]}
+        rows = [x.split(" ? ")[0] for x in self.status(0, json.dumps(s)) if x.startswith("  #7")]
+        self.assertEqual(rows, ["  #7 answered 1m ago, resumes"])
 
 
 class SnapOld(unittest.TestCase):

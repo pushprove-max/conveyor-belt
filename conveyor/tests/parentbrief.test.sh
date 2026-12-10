@@ -84,6 +84,28 @@ t_parentarchivedfiled() {
     || fail "part #6, filed by a split of #5 in the ended list with 1.2 MB of #5's records after it, did not get #5's text: $b"
 }
 
+# Bug it catches (self-heals batch): slicepart() (lib/paths.sh) read the ended list and #5's records whole into a shell
+# variable before jq, after wassplit() had read and held the same list once. Now jq reads them as they come. The ended
+# list is a FIFO whose writer keeps it open until jq has started on it (an event barrier: a reader that holds the whole
+# list first starts jq only after the writer closes, so the writer's ceiling ends and writes "late").
+t_slicepartstream() {
+  local d=$T/$CASE g p
+  setup "$(jq -cs . <(issue 5 2026-01-01))"
+  # The case holds the gate open read-write from before the writer starts to after it ends, so a byte written to it
+  # is kept whoever opens it first, and no open of it blocks.
+  mkfifo "$d/ended" "$d/gate" && exec {g}<> "$d/gate" || fail "the FIFOs could not be made"
+  timeout "$(loadlimit 30)" bash -c 'exec > "$1"; printf "%s\n" "$2"; read -r -n 1 -t "$5" -u "$3" _ || echo late > "$4"' _ "$d/ended" \
+    '{"card":"c1","issue":5,"step":"split","time":"2026-11-01T00:00:00Z","result":"split","split":{"verdict":"split","filed":[6]}}' \
+    "$g" "$d/late" "$(loadlimit 10)" &
+  p=$!
+  # The jq of slicepart() (the one that reads .filed) writes a byte to the gate as it starts.
+  fx_in 'jq() { case $* in *.filed*) printf x 1<> "'"$d"'/gate" ;; esac; command jq "$@"; }
+    READ_ENDED="'"$d"'/ended" slicepart 5 6; echo "slicepart: $?"'
+  wait "$p"; exec {g}<&-
+  [ ! -e "$d/late" ] && [ "$(cat "$d/run.out")" = 'slicepart: 0' ] \
+    || fail "slicepart() did not start jq on the ended list before the list ended, or did not find #6 filed by #5's split: late=$([ -e "$d/late" ] && echo yes || echo no) $(cat "$d/run.out")"
+}
+
 # Bug it catches (review of #2605): the part read its parent live from GitHub, so an edit made after the owner released
 # #5, which relbody() keeps out of the card's own issue, reached the part as the owner's ruling. The part gets the
 # released text; with that text not kept, it gets none, and the brief says the parent could not be read.

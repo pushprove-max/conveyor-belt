@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-. "${BASH_SOURCE[0]%/*}/issueform.sh" && . "${BASH_SOURCE[0]%/*}/privmode.sh" || return 1 # issueform(), which gh_write() asks of each issue it files; privmode()
+. "${BASH_SOURCE[0]%/*}/issueform.sh" && . "${BASH_SOURCE[0]%/*}/privmode.sh" && . "${BASH_SOURCE[0]%/*}/grow.sh" || return 1 # issueform(), which gh_write() asks of each issue it files; privmode(); ghissues(), the paged list openissues() reads
 # The state folders other than ST that an older engine may have written this checkout's card records to, each that
 # holds card records, one a line: the checkout's own conveyor/state when the host file names another state folder for
 # it, and /conveyor/state, where an engine whose project path came out empty wrote (`//conveyor`). This belt reads
@@ -20,6 +20,25 @@ strays() {
 # picks its main commit's entry again, a new card built from nothing. So is a card of no issue (a Tests page card, a Foreman order, a review follow-up, a release fix card or a split part: testpick(),
 # lib/testaction.sh): the loop picks its action again, a new card that starts from its kept work (resumeplan()). So is a land-branch card of issue 0 (branchback(), lib/lane.sh). A card of no issue with no lines that its entry of TACARDS still names was given back already (by retry, or by testpick()'s own retry): it is refused, and the refusal says so and how to hold or shut it (#1863), but with fresh its kept work (and that of the cards given back before it) moves out as below, so its next card builds from nothing, or, of a land-branch card, from its branch's tip (branchback() reads the card's lines in the retried file, and is told the card was given back, so it adds no entry: a shut that took the entry off meanwhile stays done); a held one stays held. Named by its entry's id after a later pick gave the entry a new card, the retry is of that card. The ended list's lines (endedrecs(), lib/records.sh) count as the card's: an archived card that landed is refused, and one shut is given back, its lines moving from the list (moveout()).
 # RETRYWHY, when set, is why the loop retried the card itself (speedretry()): its blocked line keeps it as retriedWhy. RETRYBY, who gave it back (commands/retry.sh), as retriedBy (reviewretried(), lib/views.sh), or RETRYREC when set (yes for the owner's answer to a wait for their yes), which the Board does not show. HELDSTAYS, when set: the issue is held and this retry leaves it held (retryagain(), commands/retry.sh), so it is said to be given back, not picked again (bug: both were said). OWNHOLD, when set: the issue's hold is the caller's own, put on just before and taken off again when the retry is refused (commands/unblock.sh), so a refusal does not say the issue is held.
+# What retry()'s refusal of <card>, given back already, says --fresh would do, from <its lines>. --fresh is named only
+# where branchback() (lib/lane.sh) takes it: a land-branch card's branch must still be there.
+freshsay() { # <card> <its lines>
+  local br
+  br=$(cardbranch "$2")
+  if [ -z "$br" ]; then echo "to have its next card build from nothing, run \`conveyor.sh retry $1 --fresh\`"
+  elif branchtip "$br" >/dev/null; then echo "to have its next card start from its branch's tip, run \`conveyor.sh retry $1 --fresh\`"
+  else echo "its branch $br is gone, so its next card cannot start from that branch"; fi
+}
+# How retry() reads the ends of the cards of its card lines (stdin) that <key> (a jq filter, with the args after it)
+# selects: none, open, landed, swapped, moved or blocked.
+# A card with a pushed line has landed, whatever line follows it and whatever their times: its commit is on main. So has a split part shut as done on main (done "main", partdone(), lib/partwait.sh): its archived shut line is read after it here.
+# A split part dropped as moved out (MOVEDOUT, partdone(), lib/partwait.sh) is "moved": it did not land. Bug: retry said it landed.
+retryends() { # <key> <jq args>...
+  jq -rs "${@:2}" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --arg swap "$SWAPPED" --arg mv "$MOVEDOUT" "$CARDEND map(select($1))"' | group_by(.card)
+    | map(if any(.step == "pushed" or (.step == "landed" and .done == "main")) then "landed" else cardend
+        | if . == null then "open" elif .step == "closed" and (.reason | IN($shut, $own, $eng)) then "blocked" elif .step == "closed" and ((.reason // "") | startswith($swap)) then "swapped" elif .step == "closed" and .reason == $mv then "moved" else .step end end)
+    | if length == 0 then "none" elif index("open") then "open" elif index("landed") or index("closed") then "landed" elif index("swapped") then "swapped" elif index("moved") then "moved" else "blocked" end'
+}
 retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the next card builds from nothing]
   local n=$1 ends l what k='.issue == $n' a p f c d='' g='' BACKID='' BACKKEPT='' # BACKID, BACKKEPT: the record entry and the kept folder branchback() made; d: the folder fresh drops kept work to; g: the card was given back already
   check || return 1
@@ -42,15 +61,11 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
       || { echo "conveyor: card $1 is no main-red fix card, no land-branch card and no card with no GitHub issue: retry takes a card's issue number; nothing changed" >&2; return 1; }
     c=$(partsib "$l") && [ -n "$c" ] && { retry "$c" "${@:2}"; return; } # a part blocked on a sibling shut without landing: the sibling is retried, which gives the part back (lib/partwait.sh)
   fi
-  # A card with a pushed line has landed, whatever line follows it and whatever their times: its commit is on main. So has a split part shut as done on main (done "main", partdone(), lib/partwait.sh): its archived shut line is read after it here.
-  ends=$(jq -rs "${a[@]}" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --arg swap "$SWAPPED" "$CARDEND map(select($k))"' | group_by(.card)
-    | map(if any(.step == "pushed" or (.step == "landed" and .done == "main")) then "landed" else cardend
-        | if . == null then "open" elif .step == "closed" and (.reason | IN($shut, $own, $eng)) then "blocked" elif .step == "closed" and ((.reason // "") | startswith($swap)) then "swapped" else .step end end)
-    | if length == 0 then "none" elif index("open") then "open" elif index("landed") or index("closed") then "landed" elif index("swapped") then "swapped" else "blocked" end' <<<"$l") || return 1
+  ends=$(retryends "$k" "${a[@]}" <<<"$l") || return 1
   case $ends in
     none) if [ "$k" != '.issue == $n' ] && [ -n "${TACARDS:-}" ] && p=$(jq -ce --arg c "$1" 'first(.cards[]? | select((.card | type) == "string" and (.id == $c or .card == $c)))' "$TACARDS" 2>/dev/null); then
         f=$(jq -r .card <<<"$p"); [ "$f" = "$1" ] || { retry "$f" "${@:2}"; return; }; l=$(stdb ask lines retried | jq -Rc --arg n "$1" 'fromjson? | objects | select(.card == $n)') || return 1; g=1
-        [ -n "${2:-}" ] || { echo "conveyor: $what was given back already: its old lines are in $RETRIED, and the loop picks it again in its turn unless it is held; to stop it, hold it with \`conveyor.sh control hold $1\` or shut it with \`conveyor.sh shut $1\`; to have its next card $(jq -se 'any(.step == "picked" and .issue == 0 and (.branch | type) == "string")' <<<"$l" >/dev/null && echo "start from its branch's tip" || echo 'build from nothing'), run \`conveyor.sh retry $1 --fresh\`; nothing changed" >&2; return 1; }; if jq -e '.held == true' <<<"$p" >/dev/null; then local HELDSTAYS=1; fi
+        [ -n "${2:-}" ] || { echo "conveyor: $what was given back already: its old lines are in $RETRIED, and the loop picks it again in its turn unless it is held; to stop it, hold it with \`conveyor.sh control hold $1\` or shut it with \`conveyor.sh shut $1\`; $(freshsay "$1" "$l"); nothing changed" >&2; return 1; }; if jq -e '.held == true' <<<"$p" >/dev/null; then local HELDSTAYS=1; fi
       else [ "$k" = '.issue == $n' ] || { partrestore "$1"; f=$?; [ "$f" != 0 ] || { [ -n "${2:-}" ] || { echo "conveyor: $what can be picked again; its old lines are in $RETRIED"; partback "$1"; return 0; }; retry "$1" "${@:2}"; return; }; [ "$f" = 2 ] || echo "conveyor: $what has no card; nothing to retry" >&2; return 1; } # a split part whose entry a shut took off gets it back from its split line (partrestore(), lib/partwait.sh)
         # The state folder read is named, and any other folder (strays) that holds a card of the issue: two commands that disagree on a card have read two folders. An issue the control record holds is said to be held there, never to have no card (#2699: retry and the status each sent the owner to the other).
         p=$(strays | while IFS= read -r f; do jq -Rne --argjson n "$n" 'any(inputs | fromjson? | objects; .issue == $n)' "$f/cards.jsonl" >/dev/null 2>&1 && printf ' %s' "$f"; done)
@@ -58,6 +73,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     # A card whose process is gone or stopped was ended before the lock (unstick(), lib/run.sh; one that ended at its pick: pickgone(), commands/retry.sh): one still open runs. One health lists as stuck, its own process alive (STUCKALIVE, commands/retry.sh: "<card> TAB <pid>"), is named, with the shut of that card. One in a step shut leaves open (SHUTLEAVES, commands/retry.sh: "<card> TAB <step>") is named with no shut.
     open) local lv oc='($s | split("\n") | map(split("\t") | select(length == 2) | {key: .[0], value: .[1]}) | from_entries) as $a | [group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked", "pushed") | not)) | .[0].card | select($a[.]) | "\(.) \($a[.])"] | first // empty'; c=$(jq -rs --arg s "${STUCKALIVE:-}" "$oc" <<<"$l" 2>/dev/null) || c=''; lv=$(jq -rs --arg s "${SHUTLEAVES:-}" "$oc" <<<"$l" 2>/dev/null) || lv=''; { cardprocs <<<"$l"; if [ -n "$c" ]; then echo "conveyor: $what has a card that health lists as stuck, card ${c% *}, its own process ${c#* } alive; nothing changed. To end it, run \`conveyor.sh shut ${c% *}\`, then retry"; elif [ -n "$lv" ]; then echo "conveyor: $what has a card that is still open, card ${lv% *}, its process running in its ${lv#* } step, which shut leaves to finish; nothing changed: retry once it has ended"; else echo "conveyor: $what has a card that is still open, its process running; nothing changed. To stop it, run \`conveyor.sh shut $1\` first, then retry"; fi; } >&2; return 1 ;; # cardprocs(): its pid and the processes under it; the reason last, the line the Board shows
     landed) echo "conveyor: $what has a card that landed, or that closed it as already fixed; nothing changed" >&2; return 1 ;;
+    moved) echo "conveyor: $what was dropped as moved out of its issue (\`conveyor.sh shut <card id> --moved\`): it did not land, and its work is now another card's; nothing changed" >&2; return 1 ;;
     swapped) echo "conveyor: $what closed as replaced: a push block gave its main-red entry a new fix card, and main stays red until that card lands; nothing changed" >&2; return 1 ;; # redswapped(), lib/redfix.sh
   esac; [ "$k" != '.issue == $n' ] || splitrefuse "{\"held\": [$n]}" "$n" || return # a split's umbrella: splitrefuse()
   # A blocked card's process can still be ending (stopped by TERM, say): it writes a second blocked line and keeps its
@@ -90,12 +106,13 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   [ "$k" = '.issue == $n' ] || return 0
   p=$(prior "$n"); ends=$(jq -r 'select(.kept != "") | "\(.kept)/\(.card).patch"' <<<"$p")
   [ -n "$ends" ] && [ -s "$ends" ] || return 0
-  # A patch stopped for the owner's yes: what card() does with it, by the issue as it is now (keptway()), and by the
+  # A patch stopped for the owner's yes: what card() does with it, by the issue as its next card reads it (keptway()), and by the
   # check card() makes after it: with the rule "visible changes need the owner's yes" off, nothing waits for the yes,
   # but for a lint policy change (the body kept its policy hash: lintyes()) with the rule Lint check on; on, a yes with
   # a condition has the kept patch reviewed against it with no build. A card stopped for its lint policy change alone
   # (LINTYES) waits for no yes once the rule Lint check is off.
-  if names 2>/dev/null && yeskept "$p" && l=$(gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null); then
+  # The issue is read as the next card reads it (cardissueof(), lib/card.sh): a released outside issue's body as the owner released it (relbody(), lib/pick.sh).
+  if names 2>/dev/null && yeskept "$p" && l=$(gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null); then
     what=$(keptway "$l" "${ends%.patch}.body")
     if ! yesrule && { ! lintrule || ! jq -e '.policy | strings' "${ends%.patch}.body" >/dev/null 2>&1; }; then [ "$what" != wait ] && [ "$what" != land ] || what=off
     elif [ "$what" = wait ] && ! lintrule && [[ $(jq -r .reason <<<"$p") == "$LINTYES"* ]]; then what=lintoff
@@ -114,7 +131,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # A patch kept on a landing conflict (with the body its review read, landconflict()): a port of it is built from
   # nothing once the issue's section of what customers or staff will see has changed (card.sh resumeplan()).
   if [[ $(jq -r .reason <<<"$p") == "rebase onto main conflicts: "* ]] && [ -s "${ends%.patch}.body" ] && names 2>/dev/null \
-    && l=$(gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && [ "$(keptway "$l" "${ends%.patch}.body")" = build ]; then
+    && l=$(gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null) && [ "$(keptway "$l" "${ends%.patch}.body")" = build ]; then
     echo "conveyor: its next card starts from the kept patch $ends only if it now applies to main; if not, it is built from nothing: the issue's section of what customers or staff will see changed since that patch was reviewed"; return 0
   fi
   echo "conveyor: its next card starts from the kept patch $ends: applied if it still applies to main; if not, merged onto main three ways (a card that would land with no review gets one review of the merged change, and no session), and brought onto main by a session when that merge leaves a conflict"
@@ -191,10 +208,13 @@ approved() { # <open issues, a json list>
     | "\(.issue) \(.card) \(if (.kept // "") == "" then "-" else .kept end) \(if $o then "old" else "-" end)"' < <(turncards) 2>/dev/null)
 }
 # At a turn of the loop, outside the lock: an issue of the open list given whose newest card was blocked by a session
-# or review that never began its work (nostart(): its spent names the seat, CLI, model and account it ran on) is given
+# or review that never began its work (nostart(): its spent names the seat, CLI, model and account it ran on), or by a
+# session the model API refused at each of its tries (apitries(), lib/session.sh: its spent names them too), is given
 # back with `retry` (under the lock) once a check session starts (startcheck()) on its seat's CLI and model as set now
-# (startnow(): a model changed since is the one checked), a login made since, say. Once
-# only (startonce()). The checks start API_PAUSE after the block at the soonest, and at most once every API_PAUSE
+# (startnow(): a model changed since is the one checked; the issue's own seat when it has one), a login made since, say. Once
+# only (startonce()). So is each such card of issue 0 by its card id, as signinback() gives it: startonce() lets only a
+# main-red fix card through (bug: one was never read here, so a main-red fix the API refused at each try stayed
+# blocked once the API answered again). The checks start API_PAUSE after the block at the soonest, and at most once every API_PAUSE
 # ($ST/startcheck holds when the last ones ran), one for each CLI, model and account.
 startagain() { # <open issues, a json list>
   local n s last ok
@@ -204,15 +224,16 @@ startagain() { # <open issues, a json list>
   if [[ $API_PAUSE =~ ^[0-9]+$ ]]; then [ $((last + API_PAUSE)) -le "$EPOCHSECONDS" ] || return 0
   else jq -en --argjson l "$last" --argjson p "$API_PAUSE" '$l + $p <= now' >/dev/null 2>&1 || return 0; fi
   while IFS=$'\t' read -r n s; do
-    startonce "$n" && s=$(startnow "$s") || continue
+    startonce "$n" && s=$(startnow "$s" "$n") || continue
     [ -n "${tried[$s]+1}" ] || { echo "$EPOCHSECONDS" > "$ST/startcheck"; if startcheck "$s"; then tried[$s]=1; else tried[$s]=''; fi; }
     ok=${tried[$s]}; [ -n "$ok" ] || continue
-    echo "conveyor: a check session on $(jq -r '"\(.cli) \(.model)"' <<<"$s") started: issue #$n, whose card was blocked before its session began its work, is put back"
+    echo "conveyor: a check session on $(jq -r '"\(.cli) \(.model)"' <<<"$s") started: $([[ $n =~ ^[0-9]+$ ]] && echo "issue #$n" || echo "card $n"), whose card's session did not reach its model (its CLI stopped before any work, or the model API refused each try), is put back"
     { locked retry "$n"; stdbkeeps; } || true
-  done < <(jq -rs --slurpfile open <(printf '%s' "$1") --argjson p "$API_PAUSE" '$open[0] as $open | map(select(.step != "push")) | group_by(.issue)[]
-    | select((.[0].issue | IN($open[].number)) and all(.step != "landed" and .step != "pushed" and .step != "closed"))
-    | group_by(.card) | max_by(.[0].time) | map(select(.step == "blocked")) | last | select(. != null)
-    | select((.spent.start | type) == "object" and (try (.time | fromdate) catch now) + $p <= now) | "\(.issue)\t\(.spent.start | tojson)"' < <(turncards) 2>/dev/null)
+  done < <(jq -rs --slurpfile open <(printf '%s' "$1") --argjson p "$API_PAUSE" '$open[0] as $open | def open: all(.step != "landed" and .step != "pushed" and .step != "closed");
+    map(select(.step != "push")) | group_by(.issue)[]
+    | if .[0].issue == 0 then group_by(.card)[] | select(open) else select((.[0].issue | IN($open[].number)) and open) | group_by(.card) | max_by(.[0].time) end
+    | map(select(.step == "blocked")) | last | select(. != null)
+    | select((.spent.start | type) == "object" and (try (.time | fromdate) catch now) + $p <= now) | "\(if .issue == 0 then .card else .issue end)\t\(.spent.start | tojson)"' < <(turncards) 2>/dev/null)
 }
 # Under the lock, at `control resume` (the Board's Resume too), as a sign-in failure paused the loop (signinpause()):
 # each issue whose newest card was blocked by a session whose sign-in failed (nostart(): its spent's start has signin) is given back with
@@ -274,7 +295,7 @@ yeskept() { # <prior json>
 testkept() { # <prior json> <issue>
   local from was rev
   from=$(jq -r .card <<<"$1"); was=$(jq -r .reason <<<"$1"); rev=$(jq -r .review <<<"$1")
-  [ -n "$from" ] && { [[ $was == "the changed tests failed again after their "* ]] || [[ $was == "the changed tests failed again the same way as before an earlier test-fix round"* ]] || [[ $was == "the changed tests gave no result 3 times in a row"* ]]; } \
+  [ -n "$from" ] && { [[ $was == "the changed tests failed again after their "* ]] || [[ $was == "the changed tests failed again $(testrepeatwhy)"* ]] || [[ $was == "the changed tests gave no result 3 times in a row"* ]]; } \
     && { [ "$rev" = "$(jq -r .kept <<<"$1")/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } && [ -s "$rev" ] && [ "$(verdict "$rev")" != none ] && stdb ask issue retried "$2" 2>/dev/null | jq -se --arg c "$from" '[.[] | select(.card == $c and .step == "test")] | last | .before != "review"' > /dev/null
 }
 # How the next card takes up such a kept patch, from the issue as it is now ($1, its json) and the issue as the
@@ -354,9 +375,11 @@ withdrawn() { # <issue>
 # read. A file the pack's test commands run as the runner (TESTRUNNERS, runnerfiles() in lib/prompts.sh) is no test file
 # though a pattern matches it (#350): run alone, as a test, it would run every test. Nor is a document (.md, .txt,
 # .rst; #367), though it is in a test folder (tests/speed/<page>.md): run as a test, it fails, and was taken for main red.
+# TESTDOCRX is that document test, which bugproof() reads too.
+TESTDOCRX='\.([Mm][Dd]|[Tt][Xx][Tt]|[Rr][Ss][Tt])$'
 testpaths() { # [-v] [-z]
   [ -n "${TESTRX:-}" ] || names || { cat > /dev/null; return 1; }
-  local a v='' z=() zf=() l rs=() t dx='\.([Mm][Dd]|[Tt][Xx][Tt]|[Rr][Ss][Tt])$'
+  local a v='' z=() zf=() l rs=() t dx=$TESTDOCRX
   local -A rn=()
   # The flags may come together, as bugproof.sh bugproof()'s -vz (#365).
   for a; do [[ $a != -*v* ]] || v=1; [[ $a != -*z* ]] || { z=(-d ''); zf=(-z); }; done
@@ -520,7 +543,7 @@ PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");
 # host file that does not read, which may name one), posts nothing: the text is kept in <state>/privacy/, the reason
 # goes to stderr, and it returns 3. With private, the check does not run and the text is posted, with no warning.
 # Before that check, an `issue create` whose last --body, -b or
-# --body-file text fails issueform() posts nothing: it prints ISSUEFORM_WHY on stderr and returns 1; so does one about Conveyor itself in a host project (pluginissue(), lib/issueform.sh, given its --repo). The argument after
+# --body-file text fails issueform() posts nothing: it prints issueform()'s reason (ISSUEFORM_WHY, ISSUEFORM_TWICE for two Done-when headings, or ISSUEFORM_FENCED for a fenced line that changes the section's items) on stderr and returns 1; so does one about Conveyor itself in a host project (pluginissue(), lib/issueform.sh, given its --repo). The argument after
 # one of GHVALUE (a gh option that takes the next argument as its value) is that value, never a flag. GHVALUE holds the
 # options that take a value in every gh write command; ghvalue adds those whose name is a switch in another command (pr
 # review's --comment, -c, -a; pr merge's -m). A switch named as a value option would hide a real -F after it from the
@@ -609,7 +632,7 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
   elif [ -z "$terms" ] && termsnamed; then hits="the host file's terms file cannot be read"
   else hits=$("$HERE/privacy/check.sh" ${terms:+--terms "$terms"} "$h"); [ $? -le 1 ] || hits="the privacy check failed"; hits=${hits//"$h:"/line }; fi
   hits=${hits//$'\n'/; }
-  if [ -n "$hits" ] && [ "$mode" = public ]; then
+  if [ -n "$hits" ]; then
     rm -f "$h".body.*; echo "conveyor: privacy: nothing posted; the text is kept at <state>/privacy/${h##*/}: $hits" >&2; return 3
   fi
   [ -z "${GHGATE:-}" ] || "$GHGATE" || { [ -z "$GHGATEFD" ] || exec {GHGATEFD}>&-; rm -f "$h" "$h".body.*; return 1; }
@@ -685,8 +708,11 @@ privmask() {
 # be), labelled, gh (signed in: true or false), ghwhy (why not signed in: ghok()'s GHWHY) and ghreach (GitHub reached: true or false). It also keeps the host's report of its CLIs and their models (hostclis()), and
 # the landing pull request's state (prsync(), lib/push.sh, which `conveyor.sh github` loads).
 github() {
-  local d=$1 i
-  if i=$(openissues "$FIELDS" 2>/dev/null); then printf '%s\n' "$i" > "$d/issues.new" && mv -f "$d/issues.new" "$d/issues"
+  local d=$1 i o=
+  # An answer the same as the kept one is not written again: its time is an input of the kept snapshot (snapinputs,
+  # commands/snapshot.sh). Bug: an idle belt with no open issue wrote [] at each poll, and each made a build due.
+  { o=$(<"$d/issues"); } 2>/dev/null
+  if i=$(openissues "$FIELDS" 2>/dev/null); then { [ -f "$d/issues" ] && [ "$o" = "$i" ]; } || { printf '%s\n' "$i" > "$d/issues.new" && mv -f "$d/issues.new" "$d/issues"; }
     flakyreopened "$d/issues" || : # a flaky issue open again: its kept closing time goes (lib/flaky.sh)
   else rm -f "$d/issues"; fi
   labelled > "$d/labelled.new" && mv -f "$d/labelled.new" "$d/labelled"
@@ -721,15 +747,24 @@ labelled() {
 # (lib/slices.sh) closes one whose parts are each closed or landed. With NOFAR set, the far states of other
 # repositories' issues are not asked (farstates()), and no issue has far (nowclosed(), lib/control.sh). The same issues with a benefit claim then get benefitYes (lib/benefit.sh). Each gets readAt, when the read began (this host's clock, as a record line's time; CONVEYOR_NOW as clock(), lib/control.sh): splitwait (jq/upnext.jq) tells a read begun after a split line from an older one. readAt is past the second of the last hold or release ($CONTROL.heldat, ctlstamp()), as readstart() (pylib/snapshot/issues.py) makes it: the Board's listsseen() (pylib/snapshot/records.py) takes a stamp of the list's own second as after the read, so a release stamped in that second before it kept a closed issue in startSeen. Such a read waits for the next second, and a list read while the stamp changed is read again (a release before GitHub's answer ties with readAt); a fixed clock (CONVEYOR_NOW) does neither.
 . "$HERE/lib/benefit.sh" || exit 1
+# issuesreadput <time>: the time of a full read that found no open issue, written to ISSUESREAD (lib/paths.sh), except
+# while the kept time is after the second of the card records' last write: a read time counts only against a filed
+# line at or after it (filingnow, lib/prompts.sh; pickinputs, lib/turns.sh), and no filed line is newer than that
+# write, so a newer time frees no more. Bug: each empty read wrote a new time, and the Board's feed (watch.py
+# github_files) and the kept snapshot's inputs (snapinputs, commands/snapshot.sh) built the snapshot again at each poll.
+issuesreadput() {
+  local k m
+  k=$(issuesreadat) && m=$(p_stat "$STATE") && m=$(export TZ=UTC; printf '%(%Y-%m-%dT%H:%M:%SZ)T' "${m#* }") && [[ $k > $m ]] && return 0
+  { printf '{"readAt":"%s"}\n' "$1" > "$ISSUESREAD.new" && mv -f "$ISSUESREAD.new" "$ISSUESREAD"; } 2>/dev/null
+}
 openissues() { # <json fields> [gh issue list arguments]
-  local out f=$1 lim a t h; shift
+  local out f=$1 a t h; shift
   [ -z "$GITHUB" ] || { [ -s "$GITHUB/issues" ] && cat "$GITHUB/issues"; return; }  # the snapshot's fields, as `github` kept them
   # The field is cut out of the list in the shell (no tr, grep and paste start for it).
   [[ ,$f, != *,authorAssociation,* ]] || { a=1; f=,$f,; while [[ $f == *,authorAssociation,* ]]; do f=${f/,authorAssociation,/,}; done; f=${f#,}; f=${f%,}; }
-  while :; do t=$(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate') || return 1; h=$(head -c 64 "$CONTROL.heldat" 2>/dev/null); if [ -z "${CONVEYOR_NOW:-}" ] && [ "$h" = "$t" ]; then sleep "$(jq -rn 'now as $n | ($n | floor) + 1 - $n')" || return 1; continue; fi; lim=1000; while :; do # a full page means there may be more: ask again for ten times as many until the answer is short; t: when the read began, h: the hold stamp then
-    out=$(gh issue list --state open --limit "$lim" --json "$f" "$@") || { echo "conveyor: gh issue list failed" >&2; return 1; }
-    [ "$(jq length <<<"$out")" -ge "$lim" ] || break; lim=$((lim * 10))
-  done; [ -n "${CONVEYOR_NOW:-}" ] || [ "$(head -c 64 "$CONTROL.heldat" 2>/dev/null)" = "$h" ] && break; done # a stamp new since the read began: read again
+  while :; do t=$(jq -rn '(($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate') || return 1; h=$(head -c 64 "$CONTROL.heldat" 2>/dev/null); if [ -z "${CONVEYOR_NOW:-}" ] && [ "$h" = "$t" ]; then sleep "$(jq -rn 'now as $n | ($n | floor) + 1 - $n')" || return 1; continue; fi # t: when the read began, h: the hold stamp then
+    out=$(ghissues open "$f" "$@") || { echo "conveyor: gh issue list failed" >&2; return 1; } # every page (ghissues(), lib/grow.sh)
+    [ -n "${CONVEYOR_NOW:-}" ] || [ "$(head -c 64 "$CONTROL.heldat" 2>/dev/null)" = "$h" ] && break; done # a stamp new since the read began: read again
   if [ -n "${a:-}" ]; then
     a=$(gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -f query='query($owner: String!, $repo: String!, $endCursor: String) {
       repository(owner: $owner, name: $repo) { nameWithOwner issues(states: OPEN, first: 100, after: $endCursor) { nodes { number authorAssociation author { login } editor { login }
@@ -743,7 +778,7 @@ openissues() { # <json fields> [gh issue list arguments]
     out=$(jq -c --argjson a "$a" 'map($a[.number | tostring] as $x | .authorAssociation = $x.authorAssociation | .author = $x.author
       | if $x.editor != null then .editor = $x.editor else . end | if $x.umbrella != null then .umbrella = $x.umbrella else . end | if ($x.parts // []) != [] then .parts = $x.parts else . end)' <<<"$out") && out=$(benefityes "$out") || return 1
   fi
-  { [ -n "${NOFAR:-}" ] || out=$(farstates "$out"); } && out=$(jq -c --arg t "$t" 'map(. + {readAt: $t})' <<<"$out") || return 1; [ $# -gt 0 ] || [ "$out" != '[]' ] || { printf '{"readAt":"%s"}\n' "$t" > "$ISSUESREAD.new" && mv -f "$ISSUESREAD.new" "$ISSUESREAD"; } 2>/dev/null; printf '%s\n' "$out" # ISSUESREAD (lib/paths.sh): the time of a full read (no gh arguments) that found none; bug: a filtered read's, or one that found #9 open, was given to an empty list read before #9 was filed
+  { [ -n "${NOFAR:-}" ] || out=$(farstates "$out"); } && out=$(jq -c --arg t "$t" 'map(. + {readAt: $t})' <<<"$out") || return 1; [ $# -gt 0 ] || [ "$out" != '[]' ] || issuesreadput "$t"; printf '%s\n' "$out" # ISSUESREAD (lib/paths.sh): the time of a full read (no gh arguments) that found none; bug: a filtered read's, or one that found #9 open, was given to an empty list read before #9 was filed
 }
 # The open issues given, each whose `Depends on:` lines name an issue of another repository (owner/repo#N, farneeds
 # in DEPS) with far: {"owner/repo#N": {open}}, its state asked with `gh issue view --repo`. One that cannot be read (no

@@ -28,9 +28,6 @@ lf_state() {
   "$STUB/gh" pr merge 8 --merge > /dev/null || fail "pull request 8 could not be merged on the stub's GitHub"
   ! git -C "$R" merge-base --is-ancestor "$(git -C "$R" rev-parse HEAD)" refs/remotes/origin/main || fail "origin's main as fetched here holds main already: the case would not show a stale fetch"
 }
-# The pushed lines of each card, as "<card>:<count>:<pr of its last one>".
-lf_pushed() { jq -rs '[.[] | select(.step == "pushed")] as $p | ["c1", "c2", "c3"] | map(. as $c | [$p[] | select(.card == $c)]
-  | "\($c):\(length):\(last.pr // "-")") | join(" ")' "$ST/cards.jsonl"; }
 # Bug it catches: with origin's main as last fetched (before the merge on GitHub), the push turn found a push owed and
 # pushed again in place of writing the lines (no pull request is open, so the push failed); and the lines named the
 # pull request the landing record named (7), not 8, which merged the cards.
@@ -40,7 +37,7 @@ t_prfillturn() {
   # shellcheck disable=SC2016 # run in the loop's shell, as run() keeps its push turn's variables
   out=$(la_eng eval 'nopack="" new="" pusher="" tried="" triedat=0 PUSH_RETRY=600
     for i in 1 2; do pushturn; [ -z "$pusher" ] || { wait "$pusher"; pusher=""; }; done' 2>&1) || fail "the push turns failed: $out"
-  [ "$(lf_pushed)" = 'c1:1:7 c2:1:8 c3:1:8' ] || fail "after two push turns, cards 2 and 3 do not have one pushed line each naming pull request 8: $(lf_pushed)"
+  [ "$(la_pushedof)" = 'c1:1:7 c2:1:8 c3:1:8' ] || fail "after two push turns, cards 2 and 3 do not have one pushed line each naming pull request 8: $(la_pushedof)"
   jq -se '[.[] | select(.step == "push" and .result == "fail")] | length == 1' "$ST/cards.jsonl" > /dev/null \
     || fail "a push turn pushed again and failed in place of writing the lines: $(jq -sc '[.[] | select(.step == "push") | .reason]' "$ST/cards.jsonl")"
 }
@@ -50,7 +47,7 @@ t_prfillnow() {
   local out
   lf_state
   out=$(loop push-now 2>&1) && grep -q 'wrote 2 pushed lines' <<<"$out" || fail "push-now did not exit 0 saying it wrote 2 pushed lines: $out"
-  [ "$(lf_pushed)" = 'c1:1:7 c2:1:8 c3:1:8' ] || fail "after push-now, cards 2 and 3 do not have one pushed line each naming pull request 8: $(lf_pushed)"
+  [ "$(la_pushedof)" = 'c1:1:7 c2:1:8 c3:1:8' ] || fail "after push-now, cards 2 and 3 do not have one pushed line each naming pull request 8: $(la_pushedof)"
 }
 # Bug it catches: while GitHub's merged pull requests could not be read, the missing lines were not written and the
 # error was dropped: Push now said nothing was unpushed, and the push of a newer card 4 opened pull request 9 and wrote
@@ -63,13 +60,32 @@ t_prfilllookup() {
     || fail "push-now did not refuse naming the failed lookup of merged pull requests: $out"
   la_land 4
   ! la_eng push c4 4 > /dev/null 2>&1 || fail "card 4's push worked while the merged pull requests could not be read"
-  [ ! -e "$STUB/pr.9" ] && [ "$(lf_pushed)" = 'c1:1:7 c2:0:- c3:0:-' ] \
-    || fail "card 4's push opened pull request 9 or wrote pushed lines while the lookup failed: $(lf_pushed); pull request 9: $([ -e "$STUB/pr.9" ] && echo opened || echo none)"
+  [ ! -e "$STUB/pr.9" ] && [ "$(la_pushedof)" = 'c1:1:7 c2:0:- c3:0:-' ] \
+    || fail "card 4's push opened pull request 9 or wrote pushed lines while the lookup failed: $(la_pushedof); pull request 9: $([ -e "$STUB/pr.9" ] && echo opened || echo none)"
   # shellcheck disable=SC2016 # PUSHLAST is the engine's, read in its shell
   out=$(la_eng eval 'jq -r .why "$PUSHLAST"' 2>&1); grep -q 'merged pull requests from conveyor/landing could not be read' <<<"$out" \
     || fail "the last push does not say the merged pull requests could not be read: $out"
   rm "$STUB/merged-fail"
   la_eng push c4 4 > /dev/null 2>&1 || fail "card 4's push failed once the lookup worked: $(tail -n 1 "$ST/cards.jsonl")"
-  [ "$(lf_pushed)" = 'c1:1:7 c2:1:8 c3:1:8' ] && jq -se '[.[] | select(.step == "pushed" and .card == "c4")] | length == 1 and .[0].pr == 9' "$ST/cards.jsonl" > /dev/null \
-    || fail "after the lookup worked, cards 2 and 3 do not name 8 and card 4 does not name 9: $(lf_pushed) $(jq -sc '[.[] | select(.card == "c4" and .step == "pushed")]' "$ST/cards.jsonl")"
+  [ "$(la_pushedof)" = 'c1:1:7 c2:1:8 c3:1:8' ] && jq -se '[.[] | select(.step == "pushed" and .card == "c4")] | length == 1 and .[0].pr == 9' "$ST/cards.jsonl" > /dev/null \
+    || fail "after the lookup worked, cards 2 and 3 do not name 8 and card 4 does not name 9: $(la_pushedof) $(jq -sc '[.[] | select(.card == "c4" and .step == "pushed")]' "$ST/cards.jsonl")"
+}
+# Bug it catches: when the fetch of origin's main before a push failed, the push went on with origin's main as last
+# fetched (behind 8): no pushed line was owed, so GitHub was not asked, and the push of card 4 opened pull request 9 and
+# wrote the pushed lines of cards 2 and 3, which 8 merged, naming 9.
+t_prfillfetch() {
+  local out
+  lf_state
+  la_land 4
+  # shellcheck disable=SC2016 # run in the loop's shell: the first fetch (pushfirst()'s) fails, later ones work
+  ! la_eng eval 'eval "$(declare -f prfetch | sed "1s/prfetch/realfetch/")"; f=0
+    prfetch() { [ $((f++)) != 0 ] || { echo "the fetch of origin/main failed: HTTP 502"; return 1; }; realfetch; }; push c4 4' > /dev/null 2>&1 \
+    || fail "card 4's push worked while origin's main could not be fetched"
+  [ ! -e "$STUB/pr.9" ] && [ "$(la_pushedof)" = 'c1:1:7 c2:0:- c3:0:-' ] \
+    || fail "card 4's push opened pull request 9 or wrote pushed lines while the fetch failed: $(la_pushedof); pull request 9: $([ -e "$STUB/pr.9" ] && echo opened || echo none)"
+  # shellcheck disable=SC2016 # PUSHLAST is the engine's, read in its shell
+  out=$(la_eng eval 'jq -r .why "$PUSHLAST"' 2>&1); grep -q 'HTTP 502' <<<"$out" || fail "the last push does not say the fetch failed: $out"
+  la_eng push c4 4 > /dev/null 2>&1 || fail "card 4's push failed once the fetch worked: $(tail -n 1 "$ST/cards.jsonl")"
+  [ "$(la_pushedof)" = 'c1:1:7 c2:1:8 c3:1:8' ] && jq -se '[.[] | select(.step == "pushed" and .card == "c4")] | length == 1 and .[0].pr == 9' "$ST/cards.jsonl" > /dev/null \
+    || fail "after the fetch worked, cards 2 and 3 do not name 8 and card 4 does not name 9: $(la_pushedof)"
 }

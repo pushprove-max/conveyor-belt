@@ -228,8 +228,8 @@ usdcheck() { # <issue> <dollars>
     && s=$(jq -Rcs --argjson n "$1" --arg repo "$REPO" --slurpfile a <(set -o pipefail
       { archrecs && for f in "$ARCHIVE"/retried-[0-9][0-9][0-9][0-9]-[0-9][0-9].jsonl.gz; do [ ! -e "$f" ] || gzip -dc -- "$f" || exit 1; done; } \
         | jq -cR --argjson n "$1" --arg repo "$REPO" 'fromjson? | objects | select(.issue == $n and .repo == $repo)' || echo '"unreadable"') \
-      "if \$a | any(type != \"object\") then error(\"an archive file cannot be read\") else (\$a | map(\"\(.card)\t\(.step)\t\(.time)\") | INDEX(.)) as \$k
-        | [split(\"\n\")[] | fromjson? | objects | select(.issue == \$n and .repo == \$repo and \$k[\"\(.card)\t\(.step)\t\(.time)\"] == null)] + \$a | $SPENTSTEPS end" <<<"$l" \
+      "$ARCHLESS if \$a | any(type != \"object\") then error(\"an archive file cannot be read\") else
+        [split(\"\n\")[] | fromjson? | objects | select(.issue == \$n and .repo == \$repo)] | archless(\$a) + \$a | $SPENTSTEPS end" <<<"$l" \
       | stepsusd | jq -er 'numbers | (. * 100 | round) / 100') \
     || { echo "conveyor: what the cards of issue #$1 spent is not known (the cost of one of its steps is not known, or its lines could not be read), so the raise cannot be checked; nothing changed" >&2; return 1; }
   jq -en --argjson s "$s" --argjson u "$2" '$u > $s' >/dev/null \
@@ -515,8 +515,13 @@ SAIDFILE=$(mktemp) || { echo "conveyor: a temporary file could not be made; noth
 # stays the last stderr line, the one the Board shows (dashboard_server_handler.py). Nothing when no such line holds
 # it, or the issue cannot be read. Bug (#2731): retry named a card's process, not that line. A retry that succeeds says
 # it again as its last stdout line, the one the Board shows then. Bug: the Board said the issue can be picked again.
-DEPSHOLD=''; [[ ! $2 =~ ^[0-9]+$ ]] || DEPSHOLD=$(ghissue "$2" fresh 2>/dev/null | jq -r "$DEPS"'cardbaddeps | badrule // empty' 2>/dev/null) || DEPSHOLD=''
+GHISSUE=''; [[ ! $2 =~ ^[0-9]+$ ]] || GHISSUE=$(ghissue "$2" fresh 2>/dev/null) || GHISSUE=''
+DEPSHOLD=$(jq -r "$DEPS"'cardbaddeps | badrule // empty' <<<"$GHISSUE" 2>/dev/null) || DEPSHOLD=''
 [ -z "$DEPSHOLD" ] || echo "conveyor: issue #$2 waits on $DEPSHOLD; the pick does not take it while that line stands" >&2
+# The labels of the parent issue of a split part that the retry puts back (partrestore(), lib/partwait.sh), read of
+# GitHub here, before the lock, and of the issue read above for an umbrella: never under the lock (partlabels()).
+# shellcheck disable=SC2034 # read by partrestore() (lib/partwait.sh)
+PARTLABELS=$(partlabels "$2" "$GHISSUE")
 locked retryagain "$2" ${FRESH:+fresh}; rc=$?; rm -f "$SAIDFILE"
 [ "$rc" != 0 ] || [ -z "$DEPSHOLD" ] || echo "conveyor: issue #$2 waits on $DEPSHOLD; the pick does not take it while that line stands"
 exit "$rc"

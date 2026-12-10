@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The snapshot's lists that pylib/snapshot/parts.py reads beside the card lines: the rows' dollars when the price
+table cannot run (priced()), the research lane's reports (reports()) and the whole-suite runs (fulltest(),
+wholeruns()). Run by conveyor/unit/unit.sh when the module below changes, or from the repository's root:
+python3 -S -m unittest conveyor/pylib/tests/test_snapshot_partlists.py."""
+# unit: conveyor/pylib/snapshot/parts.py
+import calendar
+import importlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+if CONVEYOR not in sys.path:
+    sys.path.insert(0, CONVEYOR)
+parts = importlib.import_module("pylib.snapshot.parts")
+
+NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
+
+
+class Priced(unittest.TestCase):
+    def test_price_table_that_cannot_run_leaves_every_dollar_out(self):
+        """Bug: when the price table (dashboard_limit.py, loaded by healthin.dashboard) cannot be run, the snapshot
+        failed, or kept the dollars a card's line or its running step carried. priced() gives each row with no dollars
+        (the card's, each step's and live's) and no prices part, and says it priced nothing, so the totals are null.
+        Here, not in views.test.sh: the snapshot loads the script in its own process, so no stub on PATH can stop it."""
+        rows = [{"card": "c1", "usd": 2.0, "steps": [{"step": "build", "usd": 1.5}, {"step": "review", "usd": 0.5}]},
+                {"card": "c2", "usd": 1.0, "steps": [], "live": {"step": "build", "usd": 1.0}},
+                {"card": "c3", "usd": None}]
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(get=lambda k: None, clock=lambda: NOW, host=os.path.join(d, "host.json"), main=d, home=d,
+                          state=os.path.join(d, "STATE"))
+            with mock.patch.object(parts.healthin, "dashboard", side_effect=OSError("dashboard_limit.py does not load")):
+                got = parts.priced(f, rows)
+        self.assertEqual(got, ([{"card": "c1", "usd": None, "steps": [{"step": "build", "usd": None}, {"step": "review", "usd": None}]},
+                                {"card": "c2", "usd": None, "steps": [], "live": {"step": "build", "usd": None}},
+                                {"card": "c3", "usd": None, "steps": []}], None, False))
+
+
+class Reports(unittest.TestCase):
+    def test_index_is_no_report_and_gives_what_each_found(self):
+        """Bugs: the research lane's reports/INDEX.md, which each session adds its report to, listed as a report, so
+        Start plan's Research report could fill the brief from the index; and a report with no word of what it found,
+        so its brief carried only a path the planner's worktree of main has not. found is the report's index line; a
+        report the index has no line for, or a line of another shape, has none."""
+        index = ("2026-12-05 reports/2026-12-05/queue.md Reduce queue snapshot latency on 500-issue repos.\n"
+                 "2026-12-05 2026-12-05/plain.md\nnot a line of the index\n")
+        with tempfile.TemporaryDirectory() as d:
+            rw = os.path.join(d, "research")
+            os.makedirs(os.path.join(rw, "reports", "2026-12-05"))
+            for rel, text, t in (("2026-12-05/queue.md", "# Queue latency\n", NOW - 60), ("2026-12-05/plain.md", "x\n", NOW - 30),
+                                 ("INDEX.md", index, NOW)):
+                with open(os.path.join(rw, "reports", rel), "w", encoding="utf-8") as fh:
+                    fh.write(text)
+                os.utime(os.path.join(rw, "reports", rel), (t, t))
+            with open(os.path.join(d, "host.json"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"records": [{"repo": "ex", "main": d, "lanes": {"research": {"worktree": rw}}}]}))
+            got = parts.reports(mock.Mock(host=os.path.join(d, "host.json"), main=d, home=d))
+        self.assertEqual(got, [{"path": "reports/2026-12-05/plain.md", "title": ""},
+                               {"path": "reports/2026-12-05/queue.md", "title": "Queue latency",
+                                "found": "Reduce queue snapshot latency on 500-issue repos."}])
+
+    def test_every_report_is_listed(self):
+        """Bug: the list was cut to the newest 50, so after the lane wrote 51 reports in its dated folders the oldest
+        could not be picked in Start plan's Research report (the old text field took its path)."""
+        with tempfile.TemporaryDirectory() as d:
+            rw = os.path.join(d, "research")
+            for i in range(51):
+                p = os.path.join(rw, "reports", f"2026-11-{1 + i % 30:02d}", f"r{i:02d}.md")
+                os.makedirs(os.path.dirname(p), exist_ok=True)
+                with open(p, "w", encoding="utf-8") as fh:
+                    fh.write(f"# Report {i}\n")
+                os.utime(p, (NOW - 1000 + i, NOW - 1000 + i))
+            with open(os.path.join(d, "host.json"), "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"records": [{"repo": "ex", "main": d, "lanes": {"research": {"worktree": rw}}}]}))
+            got = parts.reports(mock.Mock(host=os.path.join(d, "host.json"), main=d, home=d))
+        self.assertEqual(len(got), 51)
+        self.assertEqual(got[-1], {"path": "reports/2026-11-01/r00.md", "title": "Report 0"})
+
+
+class WholeRuns(unittest.TestCase):
+    def test_runs_are_the_last_ten_newest_first(self):
+        """Bugs: (#3062) the snapshot gave no list of whole-suite runs, so the Board could show only one starter's last
+        run; and (#3062 follow-up review E1) a release killed in its suite, recorded when release-prep ran again after a
+        full test had ended, is appended after that later run, so the file's order put the older end first. fullTest.runs
+        is the 10 latest runs of CARDS/suite-runs.jsonl by their end (time), newest first, and of lines of one time the
+        last in the file comes first: of 12 runs with no time (a bad line after run 6, left out) and 13 (10:00), 14
+        (12:00) and 15 (11:00) after them, runs 14, 15 and 13, then 12 down to 6; the oldest ones, or the file's order,
+        would fail it."""
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "suite-runs.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write("".join(f'{{"n": {i}, "kind": "release"}}\n' for i in range(1, 7)) + "not json\n"
+                         + "".join(f'{{"n": {i}, "kind": "full test"}}\n' for i in range(7, 13))
+                         + "".join(f'{{"n": {i}, "time": "2026-12-07T{h}:00:00Z"}}\n' for i, h in ((13, 10), (14, 12), (15, 11))))
+            f = mock.Mock(cards=d, path=lambda k: os.path.join(d, "fulltest.jsonl"), get=lambda k: None)
+            with mock.patch.object(parts, "pk", return_value="true"):
+                runs = parts.fulltest(f)["runs"]
+        self.assertEqual([r["n"] for r in runs], [14, 15, 13, *range(12, 5, -1)])
+
+    def test_no_file_gives_an_empty_list(self):
+        """Bug (#3062): a project with no suite-runs.jsonl yet (an engine before it) must get [], not None or an error,
+        so the Board falls back to fullTest.last."""
+        with tempfile.TemporaryDirectory() as d:
+            f = mock.Mock(cards=d, path=lambda k: os.path.join(d, "fulltest.jsonl"), get=lambda k: None)
+            with mock.patch.object(parts, "pk", return_value=""):
+                self.assertEqual(parts.fulltest(f)["runs"], [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -9,6 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/rerun.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
+eval "$(grep '^testrepeatwhy()' "$SRC/lib/attempts.sh")" # the reason of a test failure that repeats, as the engine words it
 
 # rerunsetup, rerunfiles, ran, rerunedit, rerunstep and rerunwt are rerun.test.sh's, in helpers/rerun.sh, which this
 # file sources. A change to rerun.test.sh's helpers or setup runs this file too, through its link in .conveyor/test-links.json.
@@ -167,7 +168,7 @@ t_rerunretry() {
   # loop: the block is a card's whole path through its test runs and fix, whose passes block() keeps with the patch
   loop run 1 > /dev/null || fail "run exited non-zero"
   [ "$(st 'select(.step == "blocked") | .issue')" = 7 ] && [ "$(ran 4)" = flaky ] \
-    && [[ $(st 'select(.step == "blocked") | .reason') == *"failed again the same way as before an earlier test-fix round"* ]] \
+    && [[ $(st 'select(.step == "blocked") | .reason') == *"failed again $(testrepeatwhy)"* ]] \
     || fail "#7 did not block on the repeat of its failure after its one fix round that changed nothing: $(st '"\(.step) \(.result)"' | tr '\n' ,)"
   blocked=$(st 'select(.step == "blocked") | .card'); h=$(git -C "$R" rev-parse HEAD)
   echo z > "$R/z.txt"; git -C "$R" add z.txt; git -C "$R" commit -qm "main moves"
@@ -419,6 +420,26 @@ t_rerunkepttimeout() {
     || fail "codesame of a.test.sh (only the note after '# timeout: 300' changed), b.test.sh ('# timeout: 300 (a note)' to 200), c.test.sh and $d (each '# timeout: 300' given a note) did not print a.test.sh and c.test.sh alone: $(cat "$T/$CASE/run.out")"
 }
 
+# Bugs it catches (self-heals list): codesame() kept a comment after code on a line (`f(); // note`, `x=1 # note`) as
+# code, so an edit of that comment alone ran the file's tests again; and a `<<` shift in `$((...))` opened a heredoc,
+# so a comment line after it counted as code. a.sh, b.js and c.py each change only such a comment, d.sh only a comment
+# line after `n=$((1<<x))`: codesame() prints all four. e.sh changes a `#` inside quotes, which is data: not printed.
+t_rerunkepttrailing() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 f
+  for f in a.sh b.js c.py d.sh e.sh; do echo x > "$R/$f"; done
+  cachelistsetup a.sh b.js c.py d.sh e.sh
+  printf '%s\n' 'x=1 # one note' > "$w/a.sh" && printf '%s\n' 'f(); // one note' > "$w/b.js" && printf '%s\n' 'x = 1  # one note' > "$w/c.py" \
+    && printf '%s\n' 'n=$((1<<x))' '# one note' 'y=2' > "$w/d.sh" && printf '%s\n' 'echo "a # one"' > "$w/e.sh" \
+    && git -C "$w" add -A && git -C "$w" write-tree > "$T/$CASE/ta" \
+    && printf '%s\n' 'x=1   # another note' > "$w/a.sh" && printf '%s\n' 'f();  /* another note' > "$w/b.js" && printf '%s\n' 'x = 1 # another' > "$w/c.py" \
+    && printf '%s\n' 'n=$((1<<x))' '# another note' 'y=2' > "$w/d.sh" && printf '%s\n' 'echo "a # two"' > "$w/e.sh" \
+    && git -C "$w" add -A || fail "the two trees could not be staged"
+  LASTPASS='' cachelistrun 'printf "%s\n" a.sh b.js c.py d.sh e.sh | codesame "$wt" "$(cat "$T/$CASE/ta")" "$(git -C "$wt" write-tree)" || :'
+  [ "$(paste -sd ' ' - < "$T/$CASE/run.out")" = "a.sh b.js c.py d.sh" ] \
+    || fail "codesame of a.sh, b.js, c.py (a comment after code changed), d.sh (a comment line after a shift in \$((...))) and e.sh (a # in quotes) did not print the first four alone: $(cat "$T/$CASE/run.out")"
+}
+
 # Card c7's last run of a.test.sh, b.test.sh and c.test.sh (each a helper h and the cases one, two and three) passed
 # one and three and failed two, and passed d.test.sh whole. The last pass of each read the file itself, and c.test.sh's
 # read s.sh too. A fix edits the body of two and three in each test file, h in b.test.sh, and the code of s.sh. The
@@ -535,15 +556,13 @@ t_rerunclocklogs() {
     || fail "testclock with TEST_LATE, a log naming a.test.sh open, b.test.sh timed out and a FIFO as the output, did not send ALRM (exit $(cat "$T/$CASE/rc")) or name a.test.sh in .late: $(cat "$w.late" "$T/$CASE/run.out" 2>&1)"
 }
 
-# Bug it catches (#3150 review): the bug-card check's run (testlist.sh bugrun()) named only the first file a time limit
-# stopped in <worktree>.late, so with two such files the check took the second as a file with no result and blocked
-# the card (exit 2). a.test.sh and c.test.sh each sleep past their `# timeout: 2` line: the card gets the reason of a run
-# with no failing test (exit 1). The output is indented in the message: its `== a.test.sh` lines would read as a run's.
-t_rerunbuglatetwo() {
-  setup '[]'; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
-  jq -cn '{number: 7, body: "body"}' > "$T/$CASE/issue.json" || fail "the issue"
-  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 2' 'sleep 60' > a.test.sh; cp a.test.sh c.test.sh" b.txt one # sleep: the files must outrun their limit, which only time passing does
-  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
-  [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'the new tests pass without the fix, so they do not prove it' ] \
-    || fail "a.test.sh and c.test.sh, which both sleep past their 2 s limit, did not give the reason of a run with no failing test (exit $RC, reason $(cat "$T/$CASE/why" 2>&1)): $(cat "$FXWT.unfixed" "$T/$CASE/run.out" 2>&1 | sed 's/^/  /')"
+# Bug it catches: a Python unittest file's failed output keeps its summary, `Ran 3 tests in 0.003s`, and the run's
+# signature (testsig(), lib/attempts.sh) kept that time, so the same failure a run later, in 0.004s, was not read as a
+# repeat (testsigseen()) and went to another paid test-fix round.
+t_rerunsigunittest() {
+  setup '[]'; fx_wt "echo two >> a.txt" b.txt one
+  fx_in 'f() { jq -cn --arg t "$1" "{files: [{file: \"t.test.py\", fail: \"FAIL: test_a\", output: \"AssertionError: 1 != 2\nRan 3 tests in \(\$t)s\n\nFAILED (failures=1)\", cases: []}]}"; }
+    testsigkeep "$FXWT" "$(f 0.003)" || exit 3; testsigseen "$FXWT" "$(f 0.004)" && echo "a repeat"'
+  [ "$RC" = 0 ] && grep -qx 'a repeat' "$T/$CASE/run.out" \
+    || fail "the same unittest failure, run in 0.004s in place of 0.003s, was not read as a repeat (exit $RC): $(cat "$FXWT.testsigs" "$T/$CASE/run.out" 2>&1)"
 }

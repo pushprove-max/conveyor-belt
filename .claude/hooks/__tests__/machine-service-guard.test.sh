@@ -67,6 +67,15 @@ check "a search for \$( ) in single quotes beside a live \$( ) in -C passes" rc=
   "$(run "git -C \"\$(git rev-parse --show-toplevel)\" grep -F '\$(systemctl restart conveyor-machine)'" | tail -n 1)"
 check "a restart in live backticks beside a live \$( ) in another word is refused" rc=2 \
   "$(run 'echo "$(pwd)" "`systemctl --user restart conveyor-machine`"' | tail -n 1)"
+# Bug: the masked text of a $'...' (each character a _) was cut at a > where the text itself is not (a word that ends
+# in > keeps the redirect after it), so the word counts differed and every word was read as live beside the live
+# $( ) in -C: the search text in $'...' was read as a command and the search refused.
+check "a search in \$'...' that ends in > before a redirect, beside a live \$( ) in -C, passes" rc=0 \
+  "$(run "git -C \"\$(git rev-parse --show-toplevel)\" grep -F \$'\$(systemctl restart conveyor-machine)>'>/dev/null" | tail -n 1)"
+# Bug: the masked $'2' cut `$'2'>/dev/null` into two words where the real text has one, so live[i] was the word before
+# word i: the guard checked the redirect's slot in place of the $( ) word after it, and let the restart through.
+check "a restart in a live \$( ) after a \$'2'> redirect is refused" rc=2 \
+  "$(run "echo \$'2'>/dev/null \"\$(systemctl --user restart conveyor-machine)\"" | tail -n 1)"
 # Bug: bash runs a $( ) or backtick on a line of an unquoted here-document even with apostrophes round it, but the
 # guard read them as quotes and let the restart through. A quoted end word (<<'EOF') makes the body plain text.
 RQ="'\$(systemctl --user restart conveyor-machine)'"

@@ -12,6 +12,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # cardrecline()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/snapwriter.sh" # writersetup(), writerkept(), hourmid()
 
 # Bug it catches: release 1.8.0 has ended (its run left 1.8.0 in the hold file), and `release-run 1.9.0` takes the
 # release hold while a push holds its share, before relstart() writes 1.9.0 in run.json: a snapshot made once the hold
@@ -140,4 +141,86 @@ t_h5privshut() {
   [ "$got" = '[["c20261117T100000-r-2"],["c20261117T100000-r-2"]]' ] || fail "the snapshot's needsYou.blocked and health.blocked: $got"
   got=$(loop health | jq -c '.blocked | map(.card)')
   [ "$got" = '["c20261117T100000-r-2"]' ] || fail "conveyor.sh health's blocked: $got"
+}
+
+# Bug it catches: the PRIVSHUT block was written after the kept snapshot's build began, before the shut: a regular
+# `snapshot` read it into recordsNow.blocked (recordsnow()), which the Foreman uses in place of health.blocked
+# (pylib/foreman/common_wake.py), so it named the card the engine shuts. The card blocked for a failed test since is
+# still listed. Both snapshot locks are held: the reader's writer never replaces the kept snapshot.
+t_h5privkept() {
+  setup '[]'
+  local p got now a b
+  fx_in 'printf "%s\n" "$PRIVSHUT"'; p=$(cat "$T/$CASE/run.out")
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  cardrecline c20261117T100000-r-1 1 picked "$now"
+  cardrecline c20261117T100000-r-2 2 picked "$now"
+  loop snapshot --fresh > /dev/null || fail "the first snapshot failed"
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  cardrecline c20261117T100000-r-1 1 blocked "$now" "$(jq -cn --arg r "$p: review 3 still holds it" '{reason: $r}')"
+  cardrecline c20261117T100000-r-2 2 blocked "$now" '{"reason": "test: the tests failed"}'
+  exec {a}>>"$ST/snapshot.json.lock" {b}>>"$ST/snapgh.lock" && flock "$a" && flock "$b" || fail "the snapshot locks could not be held"
+  got=$(loop snapshot | jq -c '.recordsNow.blocked | map(.card)'); exec {a}>&- {b}>&-
+  [ "$got" = '["c20261117T100000-r-2"]' ] || fail "the kept snapshot's recordsNow.blocked after the blocks: $got"
+}
+
+# A reader of the kept snapshot, waited for with its background writer with no sleep: the writer inherits the pipe
+# on fd 7 of the reader, so the pipe ends when the writer ends.
+h5writer() { { ZYG_LOOP='' loop snapshot 7>&1 > /dev/null; } | cat > /dev/null; }
+
+# Bug it catches: flaky.json (flakyreopened(), lib/flaky.sh) and release.hold (relhold(), lib/push.sh) are written
+# with no input folder dated, and snapinputs() did not name them: on an idle belt the background writer kept the
+# snapshot that showed the case off, or the queue with no release wait, for up to SNAPIDLE seconds.
+t_h5inputs() {
+  local -x TZ
+  TZ=$(hourmid)
+  writersetup
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  writerkept 120
+  echo '{}' > "$ST/flaky.json" || fail "flaky.json could not be written"
+  h5writer; [ "$(jq -r '.kept // false' "$ST/snapshot.json")" = false ] || fail "the writer kept the snapshot after flaky.json changed"
+  writerkept 120
+  echo 1.9.0 > "$ST/release.hold" || fail "release.hold could not be written"
+  h5writer; [ "$(jq -r '.kept // false' "$ST/snapshot.json")" = false ] || fail "the writer kept the snapshot after release.hold changed"
+}
+
+# Bug it catches: a case kept off since its flaky issue closed has an entry newer than the kept closing, so each
+# GitHub ask (flakyreopened()) reads that closing again, finds the same one, and wrote the same record: flaky.json, an
+# input of the kept snapshot, then made each ask's snapshot due. A record that reads the same is not written.
+t_h5flakysame() {
+  setup '[]'
+  local c='tests/a.test.sh: one' at='2026-01-02T00:00:00Z' i
+  jq -cn --arg c "$c" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg at "$at" '{entries: [{case: $c, source: "board", note: "kept off", time: $t}],
+    filed: [{case: $c, issue: 9, closedAt: $at}]}' > "$ST/flaky.json" \
+    && echo CLOSED > "$STUB/state.9" && echo "$at" > "$STUB/closedAt.9" || fail "the fixture could not be written"
+  # shellcheck disable=SC2016 # sourced by the stub's issue view: it marks that GitHub was asked for an issue's state
+  printf '%s\n' ': > "$STUB/viewed"' > "$STUB/view-cmd" || fail "the view hook could not be written"
+  i=$(ls -i "$ST/flaky.json")
+  loop snapshot --fresh > /dev/null || fail "the snapshot failed"
+  [ -e "$STUB/viewed" ] || fail "the GitHub ask did not read #9's closing again"
+  [ "$(ls -i "$ST/flaky.json")" = "$i" ] || fail "the GitHub ask wrote flaky.json again with the same record: $(cat "$ST/flaky.json")"
+}
+
+# Bug it catches: a background writer cut SNAPLOG (snaplogkeep()) while a build or a GitHub ask, which write to it,
+# went on: a line one appended between that writer's read and its rewrite (an adopt that ran out of time) was lost.
+# The case holds the build lock, as a build does, then the GitHub ask's lock, as an ask does: the writer cuts
+# nothing. With no lock held, the next writer cuts it.
+t_h5logkeep() {
+  local a n
+  writersetup
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  seq 600 > "$ST/snapshot.json.log" || fail "the log could not be written"
+  writerkept 120
+  exec {a}>>"$ST/snapshot.json.lock" && flock "$a" || fail "the build lock could not be held"
+  h5writer; exec {a}>&-
+  n=$(wc -l < "$ST/snapshot.json.log")
+  [ "$n" -ge 600 ] || fail "the writer cut the log to $n lines while a build held the lock"
+  writerkept 120
+  exec {a}>>"$ST/snapgh.lock" && flock "$a" || fail "the GitHub ask's lock could not be held"
+  h5writer; exec {a}>&-
+  n=$(wc -l < "$ST/snapshot.json.log")
+  [ "$n" -ge 600 ] || fail "the writer cut the log to $n lines while a GitHub ask held its lock"
+  writerkept 120
+  h5writer
+  n=$(wc -l < "$ST/snapshot.json.log")
+  [ "$n" -le 500 ] || fail "with no lock held, the writer left the log at $n lines"
 }

@@ -26,3 +26,12 @@ test('hiddenSaid: an arm that keeps the report for some tasks only is not said t
   assert.match(said, /Conveyor keeps the harness report for some tasks only/, said);
   assert.doesNotMatch(said, /Conveyor (each|and|passed|did not)/, said);
 });
+
+// Bug it catches: a task with no patch keeps class "nopatch" (conveyor/bench/swe.sh) with no harness run, but the
+// callout counted any kept class as a kept report, so an arm with an older classless task and a nopatch task was said
+// to keep the report for some tasks, though neither task has one.
+test('hiddenSaid: a nopatch class is not a kept harness report', () => {
+  const said = hiddenSaid([row('Solo', [undefined, 'nopatch'], 0)]);
+  assert.doesNotMatch(said, /for some tasks only/, said);
+  assert.match(said, /^Solo did not pass the tasks' hidden tests: that is all its results keep\./, said);
+});

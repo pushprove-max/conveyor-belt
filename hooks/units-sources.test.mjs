@@ -2,10 +2,10 @@
 // /units and the pane as hooks/sources.ts draws them from a snapshot: each case names the bug it catches.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import './ts-load.mjs'
+import './units-load.helpers.mjs'
 import { fetchedOf } from './units-fetch-lines.mjs'
 
-const { activityModel, boardOf, boardOfFeed, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, pickModel, queueModel, tableText } = await import('./sources.ts')
+const { activityModel, boardOf, boardOfFeed, landedModel, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, pickModel, queueModel, tableText } = await import('./sources.ts')
 const { cols, plain } = await import('./elements.ts')
 
 const NOW = Date.UTC(2026, 11, 8, 18, 0, 0)
@@ -60,6 +60,25 @@ test('a live feed board that says the test map is not shown clears the map a pol
   assert.match(OLD_MAP_FETCH, /v1\.12\.0 or later/, 'the note names no engine that prints the maphost line')
 })
 
+test("an older engine's fetch that names own with no ownat line tells a project that follows releases how it gets a newer engine", () => {
+  // Bug: the note said only to move plugin.commit to a newer engine; a project that follows releases or main has no
+  // plugin.commit, and adding one would pin it to that commit.
+  const feed = { host: 'buildbox', local: true, ssh: '', live: true, heardAt: NOW, error: '',
+    records: [{ repo: 'bookstore', main: '/r/bookstore', json: SNAP }] }
+  const note = boardOfFeed(feed, 'bookstore', '', null, null).notes.find(n => n.startsWith('units: no project gets the keys'))
+  assert.match(note ?? '', /follows releases or main gets a newer engine when its loop, a hook or conveyor\.sh take takes one/, `the note: ${note}`)
+  assert.match(note, /with plugin\.commit in \.conveyor\/project\.json, move it to/, `the note: ${note}`)
+})
+
+test("a live feed whose record rebuilds on its kept snapshot gives no test map, so the fetch's newer map stays", () => {
+  // Bug: a stream that came back with its rebuild timed out is live on its old snapshot (1 of 4); its board's map
+  // went over the map the fetch read while the stream was down (3 of 4), and /units showed the older one.
+  const feed = { host: 'buildbox', local: true, ssh: '', live: true, heardAt: NOW, error: '', rebuilding: [{ repo: 'bookstore', lag: 90 }],
+    records: [{ repo: 'bookstore', main: '/r/bookstore', json: { ...SNAP, testMap: { state: 'running', done: 1, of: 4 } } }] }
+  const b = boardOfFeed(feed, 'bookstore', '/r/bookstore', '', { ssh: '', main: '/r/bookstore' })
+  assert.ok(!('testMap' in b), `the kept snapshot's map is laid over the fetch's: ${JSON.stringify(b.testMap)}`)
+})
+
 test('a queue whose issues all wait says no issue can be picked, not nothing', () => {
   // Bug: with no card counted ready it said `nothing can be picked`, but the count missed a card with no GitHub
   // issue blocked for the first time, which the next pick retries (testpick(), lib/testaction.sh).
@@ -81,6 +100,64 @@ test('an issue that waits for a release is not counted ready in PICK ORDER or th
   assert.match(top, /0 READY/, top)
 })
 
+test('PICK ORDER under `next 5 of 6` shows the ready issues, not the release-held ones before them', () => {
+  // Bug: five P1 issues held for a release came first in the order, so the rows under `next 5 of 6` were those five,
+  // none of which pick can take, and no ready P2 issue was shown.
+  const held = [70, 71, 72, 73, 74].map(issue => ({ issue, repo: 'oven', title: 'Held for the release', priority: 'P1', release: 'v1.41.0' }))
+  const ready = [80, 81, 82, 83, 84, 85].map(issue => ({ issue, repo: 'bakery', title: 'Ready to pick', priority: 'P2' }))
+  const pick = text(pickModel(state({ queue: { next: [...held, ...ready] } }).snap, 100))
+  assert.match(pick, /next 5 of 6/, pick)
+  assert.equal((pick.match(/Ready to pick/g) ?? []).length, 5, pick)
+  assert.ok(!pick.includes('waits for release'), pick)
+})
+
+test('an issue held for a bad Depends on line with no issue number has no Waiting row', () => {
+  // Bug this pins (sources.ts badDeps): a skipped entry with no number would draw a row with no issue to name.
+  const rule = 'the line "Depends on: soon", not a list of issues in the form #N'
+  const s = state({ queue: { next: [], skipped: [{ rule }, { issue: 9, rule }] } })
+  const rows = text(pickModel(s.snap, 100)).split('\n').filter(l => l.includes('a Depends on line not in the form'))
+  assert.equal(rows.length, 1, rows.join('\n'))
+  assert.match(rows[0], /#9\b/)
+})
+
+test('a landed card whose last review has no verdict says `no verdict`', () => {
+  // Bug this pins (sources.ts landedVerdict): an empty verdict would draw an empty run beside the round.
+  const landed = [{ card: 'c20261208T170000-bakery-5', issue: 5, title: 'Landed', step: 'landed', time: ago(5), rounds: [{ round: 1, verdict: '' }] }]
+  const s = state({ landed })
+  assert.match(text(landedModel(s, s.snap, 100, false)), /no verdict r1/)
+})
+
+// Eleven issues, each held for the release: the ten listed and one past them.
+const HELD = Array.from({ length: 11 }, (_, i) => ({ issue: 70 + i, title: 'Held for the release', priority: 'P2', release: 'v1.41.0' }))
+test('a release that holds every issue past the listed ten adds no `+` to the ready counts', () => {
+  // Bug: with eleven issues queued, all held for the release, PICK ORDER said `0+ ready` and the band `0+ READY`:
+  // the `+` (a full ten listed) said more may be ready, though the whole order holds none pick may take.
+  const s = state({ queue: { next: HELD.slice(0, 10), order: HELD } })
+  const pick = text(pickModel(s.snap, 100))
+  assert.match(pick, /\b0 ready/, pick)
+  assert.match(text(paneParts(s, 100, 0, true).top), /\b0 READY/)
+})
+
+test('an issue past the listed ten that the release lets through keeps the `+` on the ready counts', () => {
+  // Bug: a `+` read from the held issues alone would drop here, though one issue past the ten is ready.
+  const s = state({ queue: { next: HELD.slice(0, 10), order: [...HELD.slice(0, 10), { ...HELD[10], release: '' }] } })
+  assert.match(text(pickModel(s.snap, 100)), /0\+ ready/)
+  assert.match(text(paneParts(s, 100, 0, true).top), /0\+ READY/)
+})
+
+test('a further part of a listed parent past the ten adds `+` to PICK ORDER but none to the READY band', () => {
+  // Bug: the `+` compared how many entries the order and the ten have, so a second part of parent #90 (#80, past the
+  // ten) turned `9 READY` into `9+ READY`, though the band counts that parent once and no other issue is ready.
+  // Bug: PICK ORDER counts issues, not parents, yet took the band's `+`: it said `next 5 of 9` with #80, a tenth ready
+  // issue, not listed.
+  const ready = Array.from({ length: 10 }, (_, i) => ({ issue: 71 + i, title: 'Ready', priority: 'P2', ...(i === 0 || i === 9 ? { umbrella: 90 } : {}) }))
+  const s = state({ queue: { next: ready.slice(0, 9), order: ready } })
+  const pick = text(pickModel(s.snap, 100))
+  assert.match(pick, /next 5 of 9\+/, pick)
+  const top = text(paneParts(s, 100, 0, true).top)
+  assert.match(top, /\b9 READY/, top)
+})
+
 test('a parent whose other queued part waits for a release still counts as WAITING when one part waits on an issue', () => {
   // Bug: the release-held part #61 put parent #60 in the pick order, which took it out of WAITING: the band said
   // `0 READY · 0 WAITING` while pick takes neither part.
@@ -88,4 +165,14 @@ test('a parent whose other queued part waits for a release still counts as WAITI
   const s = state({ queue: { next: [held], order: [held], waiting: [{ issue: 62, title: 'Part waits', umbrella: 60, waitsFor: [4] }] } })
   const top = text(paneParts(s, 100, 0, true).top)
   assert.match(top, /0 READY · 1 WAITING/, top)
+})
+
+test("a restarted loop that has not counted a turn shows its slots as unknown, not the kept belt's finished card", () => {
+  // Bug: while the snapshot rebuilt, the restarted loop's loop.json had no counts, and the head counted the kept
+  // snapshot's building of 1 (a card that has finished since) as one occupied slot: `1/4 slots`.
+  const belt = [{ card: 'c20261122T164516-bookstore-7', issue: 7, title: 'Done since', step: 'build', stepAt: ago(9) }]
+  const s = state({ belt, recordsNow: { building: null }, health: { loop: true, building: 1, builderCap: 4 } })
+  const all = tableText(s, 160)
+  assert.ok(all.includes('bookstore · ?/4 slots'), `no unknown slot count in:\n${all}`)
+  assert.ok(!all.includes('1/4 slots'), `the kept count is drawn:\n${all}`)
 })

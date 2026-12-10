@@ -60,12 +60,12 @@ healsmodel() { # <check.first | check.second | fix.fixer | fix.judge | fix.secon
 # that names an entry and a verdict word counts toward "two", malformed or not. The one line's verdict word (after any
 # closing `**`, `_` or backtick) ends at a colon or a space, and no question mark comes before its sentence: `FIXED?`,
 # `FIXED ? ...` or `FIXED : ? ...` (an uncertain answer) is no verdict. The sentence may start with any other mark but
-# a colon, so a colon after the word is always read as part of the gap, never as the sentence's start.
-HEALSCHECKJQ='[$e[].id] as $ids | [inputs | gsub("^([[:space:]`*-]|[0-9]+[.)])+"; "")
+# a colon, so a colon after the word is always read as part of the gap, never as the sentence's start. The line and
+# group rules are jq/healsverdict.jq's, which HEALSFIXJQ (lib/healsfix.sh) shares.
+HEALSCHECKJQ=$(<"$CODE/jq/healsverdict.jq")'
+  [$e[].id] as $ids | [inputs | healsline
     | capture("^(?<id>[hd][0-9A-Za-z-]{1,40})`?:?[[:space:]]+(?<v>OPEN|FIXED|UNSURE)\\b(?<rest>.*)$") | select(.id | IN($ids[]))]
-  | group_by(.id) | .[] | select(length == 1) | .[0] | . as {id: $id, v: $v}
-  | .rest | capture("^[*_`]*(:|[[:space:]])[[:space:]]*:?[[:space:]]*(?<why>[^?:[:space:]].*)$")
-  | {id: $id, v: $v, why: (.why | sub("[[:space:]]+$"; ""))} | select(.why | test("[[:alpha:]]"))'
+  | healsverdicts("^[*_`]*(:|[[:space:]])[[:space:]]*:?[[:space:]]*(?<why>[^?:[:space:]].*)$"; false)'
 # The counts of a list's part (or of the record) before anything is marked.
 HCZERO='{"fixedDropped": 0, "fixedUnchanged": 0, "open": 0, "unsure": 0}'
 

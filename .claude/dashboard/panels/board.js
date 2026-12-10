@@ -70,13 +70,16 @@
   // The reasons an issue is held, in the order its group is drawn: the first reason of an issue is its group (landedOpen: groupOf()).
   // approve: it waits for the owner's yes before its build, answered in Needs you.
   const KINDS = ['you', 'label', 'rule', 'standing', 'approve', 'card', 'parent', 'waits', 'other', 'landedOpen'];
-  const S = { d: null, ctl: null, kept: new Map(), at: new Map(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, busy: false, keep: null, ctlAt: null, ctlHolds: false, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
+  const S = { d: null, ctl: null, kept: new Map(), at: new Map(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, out: new Set(), keep: null, ctlAt: null, ctlHolds: false, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
     groups: new Map(), filter: { text: '' }, text: null, unlabeled: new Set(), released: new Set(),
     dep: null, depText: '', depSaid: new Map(), idle: null, bare: null, bareFor: null,  // render: the part that drew nothing, and the last part's text without readAt
     seats: null, picks: new Map(),  // the card whose Settings is open ({issue, draft}), and each card's Pick for me ({busy}, {data} or {error})
     dw: new Map(), dwOpen: new Set(),  // a card's Done-when items by card and check stamp ({busy, data, error}), and the cards whose line is open
     partsOpen: new Set(), casesOpen: new Set(),  // the parents whose row of parts is open; the full test runs (project:run) whose failed cases fold is open
-    merged: new Map(), count: null };  // the pull request a Merge GitHub took in each project (repo -> {number, at: its answer's time or null}), off the page (mergeCtl); the count pressed at the head (split())
+    merged: new Map(), count: null,  // the pull request a Merge GitHub took in each project (repo -> {number, at: its answer's time or null}), off the page (mergeCtl); the count pressed at the head (split())
+    // out: the projects an action of this panel file is out for (send()); busy: one is out for the project on screen
+    // (none drawn yet: for any), so its controls are off while another project's stay on.
+    get busy() { return this.d ? this.out.has(this.d.repo) : this.out.size > 0; } };
   const DEPENDS_MAX = 20;  // the issues one depends takes (dashboard_server.py)
   const CTL_HOLD_MS = 180000;  // an answer to Pause, Resume or Stop shows at most this long while no snapshot has its mode
 
@@ -200,8 +203,12 @@
   // S.said: the text, the Undo the line shows and its panel, which a refused change keeps (wait). A line with no Undo
   // (the build machine's own reply among them) is drawn by the Board's shared text part: a code span with no backticks.
   // A line already made of parts (the selection's result, parts/board-select.js) goes in as it is.
-  function say(text, undo, where = S.from) {
-    S.said = { text, undo: undo || null, where };
+  // repo: the project the line is about (by default the one on screen). A line about another project (an answer, a
+  // refusal or a failure that came after another project was picked) does not replace the line of the project on
+  // screen while that line has an Undo or a change of that project is out (busy).
+  function say(text, undo, where = S.from, repo = S.d && S.d.repo) {
+    if (S.d && repo !== S.d.repo && S.said && S.said.repo === S.d.repo && (S.said.undo || S.busy)) return;
+    S.said = { text, undo: undo || null, where, repo };
     const line = (id) => (id !== where ? [] : [undo ? S.ctx.undoLine(text, undo) : typeof text === 'string' ? window.DASH_APP.text.fill(document.createElement('span'), text, null, new Set(), 'notes') : text]);
     S.at.forEach(({ el }, id) => {
       const n = el.querySelector('.board-note');
@@ -212,15 +219,15 @@
   // A change refused while another is out: its Wait keeps the Undo that line had, as nothing was undone.
   const wait = () => {
     const u = S.said && S.said.where === S.from ? S.said.undo : null;
-    say('Wait: the build machine did not answer the last change yet.', u);
+    say('Wait: the build machine did not answer the last change yet.', u, S.from, u ? S.said.repo : undefined);
     return Promise.resolve(false);
   };
   // A panel's line, empty until an action there says something.
   const noteLine = () => { const n = S.ctx.h('p', 'board-note'); n.setAttribute('aria-live', 'polite'); return n; };
   const doneText = (action, said, args, here) => (action === 'merge-pr' && said ? said : action === 'now' && here ? nowSaid(args[0]) : 'Done. The Board shows it in about a minute.');  // an ok action's line: a Merge shows the build machine's own reply (merged, or merged already), Start now what still stops it in the project on screen (nowSaid)
-  // One action to the page's host. A control action's answer is the record as it now stands. One at a time: while an
-  // action is out, the board's controls are off and no other is sent, so a second click cannot resend what the first
-  // sent (two raises of the cap from the same number would be one raise). undo: what Undo on the line sends, once done;
+  // One action to the page's host. A control action's answer is the record as it now stands. One at a time for each
+  // project: while an action is out for it (S.out), its controls are off and no other is sent to it, so a second click
+  // cannot resend what the first sent (two raises of the cap from the same number would be one raise). undo: what Undo on the line sends, once done;
   // it is called with the project this change went to, and sends to that one even after another project is picked.
   // A whole order is built from the pins shown and names them (--was): the host refuses it when it holds others, such
   // as a pin set elsewhere that this page has not shown yet. While a change from Rules to the same project is out, it waits, as that answer can move a pin (DASH_APP.control). An unpin waits too: an order out from the pins before it would pin again
@@ -231,21 +238,23 @@
     // Every action names the project it is for: the one on screen when it was asked for, or the card's own (Needs
     // you). An answer that comes after another project was picked is that project's record: it is not shown.
     const to = repo || S.d.repo;
-    if (S.busy || ((action === 'order' || action === 'unpin') && window.DASH_APP.control.out(to))) return wait();
+    if (S.out.has(to) || ((action === 'order' || action === 'unpin') && window.DASH_APP.control.out(to))) return wait();
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out.
-    const where = from || S.from, tell = (text, u) => say(text, u, where);
-    S.busy = true; window.DASH_APP.control.sending(1, to); draw();
+    const where = from || S.from, tell = (text, u) => say(text, u, where, to);
+    // A refusal that comes after another project was picked names the project it is for, as the line shows over that one.
+    const notDone = () => (S.d && to !== S.d.repo ? `Not done for ${to}: ` : 'Not done: ');
+    S.out.add(to); window.DASH_APP.control.sending(1, to); draw();
     tell('Sending…');
-    const free = (ok) => { S.busy = false; window.DASH_APP.control.sending(-1, to); draw(); return ok; };
+    const free = (ok) => { S.out.delete(to); window.DASH_APP.control.sending(-1, to); draw(); return ok; };
     return S.ctx.post('control', { action, args, repo: to }).then((r) => r.text().then((t) => {
       const said = String(t).trim();
-      if (!r.ok) { tell(`Not done: ${said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`}`, again || null); return false; }
+      if (!r.ok) { tell(`${notDone()}${said ? S.ctx.refusal(said) : `the build machine answered ${r.status}`}`, again || null); return false; }
       const here = !!S.d && to === S.d.repo;  // no S.d: sent from Health before any Board panel was drawn
       const ms = answerRecord(action, to, said, r, here);
       tell(doneText(action, said, args, here), here && undo ? () => undo(to) : null);
       if (done && here) done(ms);
       return true;
-    })).then(free, () => { tell('Not done: the build machine did not answer. Make sure that it is on. Then try again.'); return free(false); });
+    })).then(free, () => { tell(`${notDone()}the build machine did not answer. Make sure that it is on. Then try again.`); return free(false); });
   }
   // An ok answer of send(): the control record it brought, if any, stands here (here: its project is on screen) or is
   // kept for its project. Returns when the page's host had the answer (X-Answered-At: its clock, in whole seconds

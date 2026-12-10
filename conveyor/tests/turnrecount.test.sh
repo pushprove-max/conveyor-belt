@@ -3,7 +3,8 @@
 # timeout: 60
 # Engine cases: what the loop's turn (lib/run.sh) counts again after its count: a `land-branch` card started before
 # the pick commits (pickrun(), lib/pick.sh), the machine hold's look on a moved pin (turncount(), pinends()), the
-# counts loop.json says after the picks (turnpickstep()), and what a turn that asks GitHub for nothing does (turnask()).
+# counts loop.json says after the picks (turnpickstep()), what a turn that asks GitHub for nothing does (turnask()),
+# and a pause saved between two picks of one turn (turnpicks(), lib/pick.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -32,6 +33,22 @@ t_pickcapother() {
   [ -z "$(st 'select(.issue == 7)')" ] || fail "cap 2, one loop card and a land-branch card started during the same-file check: the pick started #7 as a third card: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
 }
 
+# Self-heals entries hd65056e12999 and h71942758c9f0. Bug it catches: loop.json counted a live `land-branch` card in
+# building but named it nowhere, so a kept snapshot counted it again as picked since loop.json's write (2/4 slots for
+# one card, recordsnow(), commands/snapshot.sh). The turn's count (cardsbusy()) and turnsay() must name it in others.
+t_saysothers() {
+  local alive
+  setup "[]"
+  sleep 600 & alive=$! # sleep: the land-branch command's process, alive
+  gonecard c20260101T000000-t-9 9 "$alive" "$(p_started "$alive")"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'declare -A took=() mine=(); others=0 othercards="" said="" self=x now=running why="" blockrun=null bhold=""
+    cardsbusy; turnsay; jq -c "[.building, .others]" "$SAYS"'
+  kill $alive 2>/dev/null; wait $alive 2>/dev/null
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = '[1,["c20260101T000000-t-9"]]' ] \
+    || fail "a live land-branch card of #9 beside no loop card: loop.json [building, others] is not [1,[#9's card]]: $(cat "$T/$CASE/run.out")"
+}
+
 # Review finding E1 of self-heals entry ha03a28f7f155. Bug it catches: with a moved pin, no card and no push, each turn
 # started a new machine hold look once the last had taken tunables.poll seconds, before the exit on the moved pin could
 # see the last one end, so a run whose look kept failing never ended. Each look here takes longer than the poll (1 s)
@@ -49,23 +66,28 @@ t_runoldprobeonce() {
 
 # Self-heals entry hf67e1cc3340a. Bug it catches: after the picks started a card, loop.json had running and cards
 # counted again but building and waiting as the turn counted them before the picks (the same-file check can take
-# OVERLAP_TIMEOUT), so it said three cards building beside one running. Of the turn's two cards, #8's ended and #9's
-# started to wait (its .idle mark) while the picks ran: one card runs, builds and waits. The case calls turnpickstep(),
-# the step run() runs after its ask; only the pick itself (turnpicks()) is a stand-in, which starts one card.
+# OVERLAP_TIMEOUT), so it said three cards building and none waiting beside one running. Of the loop's two cards, #8's
+# (a job of the loop) ends and #9's (adopted, as after a restart) starts to wait (its .idle mark) while the picks run:
+# one card runs, builds and waits, and #8's is gone from running and cards. The case runs run() itself, so it fails too
+# if run() stops counting again after its picks (turnpickstep()). Stand-ins: the ask (turnask()), the picks' idle check
+# (pickidle()), the pick itself (turnpicks(), which starts one card and ends #8's), the heals batches, the background
+# jobs (nojobs) and turnmark(), which starts #8's card as the first turn opens and reads loop.json as the next opens,
+# before that turn counts again.
 t_pickedsay() {
   local a
   setup '[]'
   sleep 600 & a=$! # sleep: the card of #9, alive, adopted by the loop (took)
   # shellcheck disable=SC2016 # expanded in the engine shell
-  fx_in 'a='"$a"'; declare -A mine=([$a]="c20260101T000000-t-9 9") took=([$a]=x)
-    ( exit 0 ) & mine[$!]="c20260101T000000-t-8 8"
-    pickidle() { return 1; }
-    turnpicks() { wait "$b"; mkdir -p "$CARDS" && : > "$CARDS/c20260101T000000-t-9.idle"; started=$((started + 1)); building=$((building + 1)); return 0; }
-    b=$! running=2 building=2 idles=0 cap=4 self= now=running why= blockrun=0 bhold= rev=0 tst=0 said= started=0 pusher= PICKJQ=$STATE.pickjq
-    turnpickstep; echo "status $?"; jq -c "[.building, .waiting, .running, .cards]" "$SAYS"'
+  serveeng "$SRC" 'nojobs; turnask() { asking=1; }; pickidle() { return 1; }; healsharmbatch() { return 1; }; healsselfbatch() { return 1; }
+    turnpicks() { ev_signal c8; wait "$b"; mkdir -p "$CARDS" && : > "$CARDS/c20260101T000000-t-9.idle"; started=$((started + 1)); building=$((building + 1)); return 0; }
+    eval "orig_$(declare -f turnmark)"
+    turnmark() { [ "$1" != open ] || [ -z "${opened:-}" ] || { jq -c "[.building, .waiting, .running, .cards]" "$SAYS"; exit 0; }
+      [ "$1" != open ] || { ev_wait c8 & b=$! mine[$!]="c20260101T000000-t-8 8" opened=1; }
+      orig_turnmark "$@"; }
+    CONVEYOR_ADOPT="'"$a"' c20260101T000000-t-9 9 x" run 1' 8>> "$ST/cards.jsonl.run" > "$STUB/run.out" 2>&1
   kill "$a" 2>/dev/null; wait "$a" 2>/dev/null
-  [ "$(tail -n 2 "$T/$CASE/run.out" | tr '\n' ' ')" = 'status 0 [1,1,1,["c20260101T000000-t-9"]] ' ] \
-    || fail "turnpickstep() after a pick that started a card, #8's card ended and #9's waiting, did not return the pick's status 0 and say [building, waiting, running, cards] [1,1,1,[#9's]] in loop.json (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$(tail -n 1 "$STUB/run.out")" = '[1,1,1,["c20260101T000000-t-9"]]' ] \
+    || fail "run() after a pick that started a card while #8's card ended and #9's started to wait did not say [building, waiting, running, cards] [1,1,1,[#9's]] in loop.json: $(cat "$STUB/run.out")"
 }
 
 # Self-heals entries hb13090125b5a and h0e16a86f99c8. Bug it catches: umbrellas() ran only on a turn that asked GitHub
@@ -102,4 +124,37 @@ t_ghlimitask() {
     turnask; echo "asking=$asking waits=$waits"; sample 0 4 running > /dev/null'
   grep -qx 'asking= waits=1' "$T/$CASE/run.out" || fail "the turn did not wait for GitHub's limit: $(cat "$T/$CASE/run.out")"
   [ ! -e "$STUB/listed" ] || fail "before GitHub's limit resets, the turn or the sample asked GitHub for the open issues $(wc -l < "$STUB/listed") times: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: a pause saved in the middle of a turn did not stop the picks the turn still made. Here the turn has 3
+# issues to pick at cap 3, and `control pause` is saved after its first pick (in stdbkeeps(), which turnpicks() runs
+# between two picks): 1 card is picked, not 3.
+t_turnpausemid() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"; loop control cap 3 > /dev/null || fail "cap 3 was refused"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }; overlap() { OVL=$1; }
+    stdbkeeps() { [ -e "$STUB/paused" ] || { loop control pause > /dev/null && : >"$STUB/paused"; } || echo "control pause was refused"; }
+    declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    idles=0 self= why= blockrun=0 rev=0 tst=0 said= # as run() sets them: turnsay() reads them after each start
+    turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ -e "$STUB/paused" ] && ! grep -q 'did not ask' <<<"$out" || fail "the turn did not reach its picks, or the pause was not saved after the first: $out"
+  [ "$(grep -c '^started: issue' <<<"$out")" = 1 ] || fail "a pause saved after the turn's first pick: the turn picked $(grep -c '^started: issue' <<<"$out") cards, not 1: $out"
+}
+
+# Self-heals entry hd305d1846df3. Bug it catches: loop.json was written before a turn's picks and after them only, so
+# a snapshot made between two picks read the count from before the first (recordsNow.building 0) beside the card it
+# started on the belt, and /units showed 0/4 slots. Here stdbkeeps(), which turnpicks() runs between two picks, reads
+# loop.json after the first pick, then pauses the loop so the turn picks no more.
+t_picksaybuilding() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; loop control cap 4 > /dev/null || fail "cap 4 was refused"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }; overlap() { OVL=$1; }
+    stdbkeeps() { [ -e "$STUB/paused" ] || { echo "loop.json: $(jq -c .building "$SAYS")"; loop control pause > /dev/null && : >"$STUB/paused"; } || echo "control pause was refused"; }
+    declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=4 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    idles=0 self= why= blockrun=0 rev=0 tst=0 said=
+    turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ "$(grep -c '^started: issue' <<<"$out")" = 1 ] || fail "the turn did not pick one card before its pause: $out"
+  grep -qx 'loop.json: 1' <<<"$out" || fail "between two picks of one turn, after one card started, loop.json did not say building 1: $out"
 }

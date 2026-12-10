@@ -22,10 +22,10 @@
   const DRIFT = [['Landed', 'landed', '%', true, ['landed less', 'landed more'], ''], ['Tokens a card', 'tokens', 'k', false, ['used fewer tokens', 'used more tokens'], ' a card'],
     ['Minutes a card', 'minutes', ' min', false, ['took less time', 'took more time'], ' a card'], ['Reviews to land', 'reviews', '', false, ['needed fewer reviews', 'needed more reviews'], ' a card'],
     ['Fix rounds a card', 'fixes', '', false, ['needed fewer fix rounds', 'needed more fix rounds'], ' a card'], ['Minutes waited a card', 'waits', ' min', false, ['waited less', 'waited more'], ' a card']];
-  // The count of cards a figure's mean and standard error take, of a drift group g (window.DASH_BENCH_RULES: tested
-  // with no page in dashboard-logic.bench-drift.test.mjs).
+  // The count of cards a figure's mean and standard error take, of a drift group g, and the figure's {n, v, se}
+  // (window.DASH_BENCH_RULES: tested with no page in dashboard-logic.bench-drift.test.mjs).
   const sampleOf = (g, k) => (k === 'reviews' ? g.landed : k === 'waits' ? g.waited : g.cards);
-  window.DASH_BENCH_RULES = { sampleOf };
+  window.DASH_BENCH_RULES = { sampleOf, meanOf };
   function meanOf(g, k) {
     const n = K.num(sampleOf(g, k)), v = k === 'landed' ? (n && K.num(g.landed) !== null ? g.landed / n : null) : K.num(g[k]);
     const sd = k === 'landed' ? (v === null ? null : Math.sqrt(v * (1 - v))) : K.num((K.obj(g.spread) || {})[k]);

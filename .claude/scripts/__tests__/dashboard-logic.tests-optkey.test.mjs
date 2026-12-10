@@ -18,3 +18,10 @@ test('optKey: an issue first, then a card of no issue by its own id, the time on
   assert.equal(K({ issue: 12, id: 'c1', time: at }), 12);
   assert.equal(K({ issue: null, time: at }), at);
 });
+
+// Bug it catches: a snapshot from an older engine (kept while a project's stream is down) has no id, but a picked
+// card's entry has its card; two such cards filed in one second shared the time as their key, so one took the other's row.
+test('optKey: with no id, a picked card of no issue is keyed by its card, not the filing time', () => {
+  const K = ctx.window.DASH_TESTS_RULES.optKey, at = '2026-11-20T10:00:00Z';
+  assert.notEqual(K({ issue: null, card: 'c1', time: at }), K({ issue: null, card: 'c2', time: at }));
+});

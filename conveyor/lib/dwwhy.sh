@@ -30,10 +30,11 @@ dwkeep() { # <worktree> <file>
 # doneWhenItems, doneLines): dwopen() (lib/dwopen.sh) and reviewseen() (<worktree>.donewhen, lib/card.sh) then read
 # the tree the card goes on with. With the same tree, no check runs and the line is as before; with <tree before>
 # unknown (empty), the check runs. Fails, the card blocked, when the check could not run, or when it fails an item
-# (.failed: a marker the session added), as dwchecked() blocks a check that fails after its fix session.
-dwagain() { # <card> <issue> <worktree> <issue json> <tree before> <reply> <the session's fields> <reason>
-  local k='' e
-  if [ -z "$5" ] || [ "$(treeof "$3")" != "$5" ]; then
+# (.failed: a marker the session added), as dwchecked() blocks a check that fails after its fix session. Given <the
+# check's result>, that of a donewhen() run on the tree now (checkedgate(), below), no check runs again.
+dwagain() { # <card> <issue> <worktree> <issue json> <tree before> <reply> <the session's fields> <reason> [<the check's result>]
+  local k=${9:-} e
+  if [ -z "$k" ] && { [ -z "$5" ] || [ "$(treeof "$3")" != "$5" ]; }; then
     e=$(mktemp "$3.dwerr.XXXXXX") && k=$(donewhen "$3" "$4" "$6" 2> "$e") || { block "$1" "$2" "$3" "$(dwkeep "$3" "$e")"; return 1; }; rm -f -- "$e" "$3.dwerr"
   fi
   record "$1" "$2" fix ok "$(dwfields "$1" "$3" fix "$k" '. + {reason: $r} + (if $k == null then {} else {doneWhen: $k, doneWhenItems: $i, doneLines: $d} end)' \
@@ -71,9 +72,8 @@ dwheld() { # <worktree> <held> <tree now> <issue json>
 # lines (docschecked()), then the project's checks (treecheck()), a failure going to one CHECKFIX session (after the card
 # prompt and its shots line, mockupshots(), lib/mockup.sh, as cardtest() puts it, lib/cardland.sh) whose change has
 # the Done-when check run again with <reply> (dwagain()); a second failure blocks the card. Fails when the card blocked.
-# When they pass, <reply> is saved (dwsave()) with the tree there now, the one the last Done-when check passed on:
-# saved before a DOCSFIX or CHECKFIX edit, a later gate fix (checkedgate()) found that edit's page changed against the
-# old tree (dwcited()) and ran a DWFIX session it did not need.
+# When they pass, <reply> is saved (dwsave()) with the tree there now, the one the last Done-when check passed on, for
+# a later gate fix (checkedgate()).
 checkedrest() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <reply>
   local out t r dwt
   dwt=$(treeof "$3"); docschecked "$1" "$2" "$3" "$5" "$4" "$dwt" "$6" || return 1
@@ -108,30 +108,20 @@ dwsaved() { # <worktree> <issue json>
   [[ $h =~ ^[0-9]+:[0-9]+\ ([0-9a-f]{40}|[0-9a-f]{64})$ ]] && [ "${h% *}" = "$(cksum <<<"$2" | tr ' ' :)" ] && [ -n "$s" ] || return 1
   printf '%s\n%s\n' "${h##* }" "$s"
 }
-# Whether the fix changed a file that <reply>'s D<n> lines (DWLINE) cite: a file that differs between <tree before>
-# and the worktree's tree now (treeof(), so its unstaged and removed files too) whose path, or whose name as a whole
-# word, is in one of those lines. Succeeds too when the trees cannot be compared.
-dwcited() { # <worktree> <tree before> <reply>
-  local e now ch p
-  e=$(jq -Rr "$DWLINE"'dwline | .e' <<<"$3") || return 0
-  now=$(treeof "$1") && ch=$(git -C "$1" diff --name-only --no-renames "$2" "$now" --) || return 0
-  while IFS= read -r p; do
-    [ -z "$p" ] || ! grep -qwF -- "${p##*/}" <<<"$e" || return 0
-  done <<<"$ch"
-  return 1
-}
 # checked() after a narrow gate fix (lint, contract, zero tests, a split for its size, the commit trailers, a parse or
 # the project's checks at the test step, a merge fix that edited more than the conflicts): its prompt asks for the fix
 # alone, so its reply has no D<n> line, and dwchecked() would fail every item and start a DWFIX session only to say the
-# old evidence again. In its place the saved reply (dwsaved()) is checked again on the tree the fix left (dwagain(): a
-# failed item blocks the card), its line carrying the result, then ownerwait() and checkedrest(). With no saved reply,
-# or when the fix changed or removed a file that reply cites (dwcited()), so the evidence may no longer hold, it is
-# checked() itself: the fix's own reply is checked, and its DWFIX session says the evidence on the tree now. Fails when
-# the card blocked.
+# old evidence again. In its place the saved reply (dwsaved()) is checked again on the tree the fix left (donewhen()),
+# its line carrying the result (dwagain()), then ownerwait() and checkedrest(). A fix that edits a file the reply
+# cites while its evidence still holds (a lint fix in that file) so starts no session. With no saved reply, or when
+# that check cannot run, fails an item or has a note (a file the reply names is not in the worktree: a split moved it
+# out of the card), so the fix broke a citation, it is checked() itself: the fix's own reply is checked, and its DWFIX
+# session says the evidence on the tree now. Fails when the card blocked.
 checkedgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <step> <the session's fields> (checked()'s)
-  local r t
-  r=$(dwsaved "$3" "$4") && t=${r%%$'\n'*} && r=${r#*$'\n'} && ! dwcited "$3" "$t" "$r" || { checked "$@"; return; }
-  dwagain "$1" "$2" "$3" "$4" '' "$r" "$7" "$(jq -r '.reason // ""' <<<"$7")" || return 1
+  local r k
+  r=$(dwsaved "$3" "$4") && r=${r#*$'\n'} && k=$(donewhen "$3" "$4" "$r" 2>/dev/null) \
+    && { [ -z "$k" ] || [ "$(jq '(.failed | length) + (.notes // [] | length)' <<<"$k" 2>/dev/null)" = 0 ]; } || { checked "$@"; return; }
+  dwagain "$1" "$2" "$3" "$4" "$(treeof "$3")" "$r" "$7" "$(jq -r '.reason // ""' <<<"$7")" "$k" || return 1
   ownerwait "$1" "$2" "$3" "$6" || return 1
   checkedrest "$1" "$2" "$3" "$4" "$5" "$r"
 }

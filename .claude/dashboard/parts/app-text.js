@@ -29,10 +29,18 @@
   }
   // Worked out again only for new data (a snapshot or a data.js read: app.last) or another Rules part (a Rules event
   // puts a new part in; no one changes a part in place): each panel's draw reads it, and it was turned into text once a draw.
+  // It holds the names of the snapshot's modelNames too, but only of a project modelName reads them for: one the page has
+  // no prices of. A Rules event's part has no modelNames, so a name the page holds the prices of must not change the key.
   let namesFor = null;
   function namesKey() {
     const last = app.last, r = last && last.panels ? last.panels.rules : undefined;
-    if (!namesFor || namesFor.last !== last || namesFor.r !== r) namesFor = { last, r, key: JSON.stringify(allPrices().map((p) => (p && typeof p === 'object' ? [p.overrides, p.names] : null))) };
+    if (!namesFor || namesFor.last !== last || namesFor.r !== r) {
+      const ok = (o) => o && typeof o === 'object', of = (p) => (ok(p) ? [p.overrides, p.names] : null), d = r && r.data;
+      const others = ok(d) && ok(d.others) ? d.others : {};
+      const held = (k) => k === d.repo || (Object.hasOwn(others, k) && others[k]);
+      const names = ok(d) && ok(d.modelNames) ? Object.entries(d.modelNames).filter(([k]) => !held(k)).map(([k, p]) => [k, of(p)]) : [];
+      namesFor = { last, r, key: JSON.stringify([allPrices().map(of), names]) };
+    }
     return namesFor.key;
   }
   // The display name that one price list p (its overrides and names) gives the model ID <base>; null when it gives none.
@@ -146,27 +154,31 @@
   const unpad = (c) => (/^ [\s\S]* $/.test(c) && /\S/.test(c) ? c.slice(1, -1) : c);
   // A text split into sentences, each a list of parts: {code} (a code span, drawn without its backticks; pad: with its padding) or {text}.
   // A sentence ends at a . ! or ? (and any closing quotes after it) before a space, outside code spans; the space stays at its end. A backtick that opens
-  // no span is left as text.
-  function sentences(text, pad) {
+  // no span is left as text. ends: when given, the place in text where each sentence but the last ends is added to it (firstRaw).
+  function sentences(text, pad, ends) {
     const out = [[]];
     let at = 0;
-    const plain = (s) => {
+    const plain = (s, off) => {
       let from = 0;
       for (const m of s.matchAll(/[.!?][”’"']*\s+/g)) {
         out[out.length - 1].push({ text: s.slice(from, m.index + m[0].length) });
         out.push([]);
         from = m.index + m[0].length;
+        if (ends) ends.push(off + from);
       }
       if (from < s.length) out[out.length - 1].push({ text: s.slice(from) });
     };
     for (const m of text.matchAll(CODE)) {
-      plain(text.slice(at, m.index));
+      plain(text.slice(at, m.index), at);
       out[out.length - 1].push({ code: pad ? m[2] : unpad(m[2]) });
       at = m.index + m[0].length;
     }
-    plain(text.slice(at));
+    plain(text.slice(at), at);
     return out.filter((s) => s.length);
   }
+  // A text's first sentence as written (its backticks kept), its space kept: it ends where sentences() ends it, so a
+  // stop mark inside a code span ("`printf "%s." x`") does not end it (a finding card's claim, app-format.js).
+  const firstRaw = (text) => { const ends = []; sentences(text, false, ends); return ends.length ? text.slice(0, ends[0]) : text; };
   // The paths with a directory that a text names before a :line ("conveyor/lib/claim.sh:99").
   const PATH_AT = /(?:^|[^A-Za-z0-9_./-])((?:[A-Za-z0-9_.-]+\/)+[A-Za-z0-9_.-]+):[0-9]/g;
   const pathsIn = (s) => (typeof s === 'string' ? Array.from(s.matchAll(PATH_AT), (m) => m[1]) : []);
@@ -262,8 +274,14 @@
   // the failed cases ran again together; with more than one run (runs), it passed alone each time.
   const rerunSaid = (c) => (c && c.together === true ? 'passed when the failed cases ran again together'
     : c && Array.isArray(c.runs) && c.runs.length > 1 ? `passed alone ${c.runs.length} of ${c.runs.length} times` : 'passed its one rerun');
+  // A finding's place, as a RegExp source: "path:line", "path:line-line", or a file alone, a path whose last part has an
+  // extension ("lib/a.sh"). findingOf and app-format.js's HEAD_RE both read it.
+  const PLACE = String.raw`\S+?:[0-9]+(?:[–-][0-9]+)?|(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[A-Za-z0-9]+`;
+  const PLACE_AT = new RegExp(String.raw`^(${PLACE})[:,]?\s+(?=\S)`);
+  // A place with a line: the review keeps its lines under "file:line" keys only, so a file alone has no "Reviewed lines".
+  const lined = (place) => typeof place === 'string' && /:[0-9]+(?:[–-][0-9]+)?$/.test(place);
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
+  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, firstRaw, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
@@ -328,7 +346,7 @@
   }
   // A review line as findingRows reads it: its judge mark (judgedLine), FINDING match m (null: not a finding), place at, sentence and proof.
   function findingOf(text) {
-    const mark = judgedLine(text), m = FINDING.exec(mark.judged ? mark.judged[1] : text), at = m && /^(\S+:\d+(?:[-–]\d+)?)[:,]?\s+(?=\S)/.exec(m[3]);
+    const mark = judgedLine(text), m = FINDING.exec(mark.judged ? mark.judged[1] : text), at = m && PLACE_AT.exec(m[3]);
     const rest = m ? m[3].slice(at ? at[0].length : 0) : '', { at: cut, label } = proofAt(rest);
     return { mark, m, at, sentence: (cut < 0 ? rest : rest.slice(0, cut)).trim(), proof: cut < 0 ? '' : rest.slice(cut + label.length).trim() };
   }
@@ -358,7 +376,7 @@
     const box = h('div', 'finding-parts');
     const part = (name, ...value) => labelledPart(box, name, ...value);
     part('Finding', fill(h('strong', 'finding-claim'), f.sentence, repoUrl, known, 'finding'), ...(f.times ? [f.times] : []));
-    if (f.at) part('Where', codeEl(repoUrl, f.at, known, 'finding-at-link').el, ...(f.lines ? [f.lines(f.at)] : []));
+    if (f.at) part('Where', codeEl(repoUrl, f.at, known, 'finding-at-link').el, ...(f.lines && lined(f.at) ? [f.lines(f.at)] : []));
     const { said, code } = proofParts(f.proof);
     if (said) {
       const ul = h('ul', 'finding-proof-text');
@@ -794,22 +812,22 @@
     const ul = h('ul', 'dep-picked'), by = new Map((Array.isArray(open) ? open : []).filter((x) => x && num(x.issue)).map((x) => [x.issue, x.title]));
     ul.setAttribute('aria-live', 'polite');
     ul.setAttribute('aria-label', 'The issues picked');
-    // paint(f): the numbers typed in the field f.
-    const paint = (f) => {
+    // list.paint(f): the numbers typed in the field f, in the list it is called on, with the titles of this draw. A
+    // list kept through a refresh takes the paint of the list drawn anew (renew), so it paints the titles as they are now.
+    ul.paint = function paint(f) {
       const ns = Array.from(new Set((f.value.match(/\d+/g) || []).map(Number))).filter((n) => n > 0);
-      ul.replaceChildren(...ns.map((n) => {
+      this.replaceChildren(...ns.map((n) => {
         const li = h('li', null, `#${n} `);
         li.append(n === self ? h('span', 'unknown', 'is this issue itself') : by.has(n) ? h('span', 'dep-picked-title', by.get(n) || 'untitled') : h('span', 'unknown', 'is not an open issue of this project'));
         return li;
       }));
-      ul.hidden = !ns.length;
+      this.hidden = !ns.length;
     };
-    ul.paint = paint;
     field.addEventListener('input', () => {
       const now = field.parentElement && Array.from(field.parentElement.children).find((x) => x.classList.contains('dep-picked') && x.paint);
-      (now ? now.paint : paint)(field);
+      (now || ul).paint(field);
     });
-    paint(field);
+    ul.paint(field);
     return ul;
   }
   // Last, so that every name above is set before app.js reads what this part gives back.

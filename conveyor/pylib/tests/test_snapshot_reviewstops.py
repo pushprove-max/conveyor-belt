@@ -39,12 +39,8 @@ def stops(*parts):
 
 
 class ReviewStops(unittest.TestCase):
-
-    def test_last_fifty_cards_counted(self):
-        """Bug caught: reviewStops counts every card of the history, or the first 50 in place of the last 50: 55
-        cards end their reviews in turn, the 5 oldest by repeat; only the 50 newest (all go) are counted."""
-        lines = [review(f"c{i}", i * 600, "repeat" if i <= 5 else "go") for i in range(1, 56)]
-        self.assertEqual(stops(lines), {**ZERO, "go": 50})
+    # The last-50 cutoff and the order of two cards of one second are checked through the whole snapshot, in
+    # test_snapshot_assemble.py (ReviewStops), which its `# unit:` line runs when snapcost.py changes too.
 
     def test_last_review_line_of_each_card(self):
         """Bug caught: each review line counts, or the first one of a card does: c1's first review ended nothing
@@ -54,14 +50,9 @@ class ReviewStops(unittest.TestCase):
         lines += [review(f"c{i}", 60, s) for i, s in enumerate(("rebased", "test-fix", "lint-fix", "land"), 3)]
         self.assertEqual(stops(lines), {**ZERO, "newP2": 1, "maxReviews": 1, "other": 4})
 
-    def test_lines_of_one_second_in_written_order(self):
-        """Bug caught: two lines of one second are ordered by card id, not by the order they were written. c9's
-        repeat is written before c1's go in the same second, then 49 newer cards end on go: c1's is the newer, so the
-        50 are all go. And of one card's two lines in one second, the later written counts (c8: repeat, then go).
-        The archive's lines come before the live ones."""
-        tie = [review("c9", 0, "repeat"), review("c1", 0, "go", "GO")]
-        newer = [review(f"c{i}", i * 60, "go", "GO") for i in range(100, 149)]
-        self.assertEqual(stops(tie, newer), {**ZERO, "go": 50})
+    def test_later_written_of_one_cards_two_lines_in_one_second_counts(self):
+        """Bug caught: of one card's two review lines in one second, the one written first counted: c8's repeat is in
+        the archive and its go, written later, in the live file, so c8 counts as go."""
         self.assertEqual(stops([review("c8", 0, "repeat")], [review("c8", 0, "go", "GO")]), {**ZERO, "go": 1})
 
     def test_cards_that_did_not_end_their_reviews(self):

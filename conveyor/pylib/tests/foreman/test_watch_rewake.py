@@ -8,13 +8,10 @@ conveyor/pylib/tests/foreman/test_watch_rewake.py."""
 # unit: conveyor/pylib/foreman/watch_record.py
 # unit: conveyor/pylib/foreman/watch_conveyor.py
 # unit: conveyor/pylib/foreman/common_wake.py
-import calendar
 import importlib
 import json
 import os
-import shutil
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
@@ -26,23 +23,8 @@ common = importlib.import_module("pylib.foreman.common")
 common_wake = importlib.import_module("pylib.foreman.common_wake")
 R = importlib.import_module("pylib.foreman.watch_record")
 W = importlib.import_module("pylib.foreman.watch_conveyor")
-T = "2026-12-03T08:00:00Z"
-NOW = calendar.timegm((2026, 12, 3, 10, 0, 0))
-
-
-class Watcher(unittest.TestCase):
-    """The watcher's globals for the record acme, in a folder of the test's own; each given back at its end."""
-
-    def setUp(self):
-        self.t = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self.t, True)
-        for m, k in ((common, "FD"), (R, "SEEN"), (R, "HELDF"), (R, "GAP")):
-            self.addCleanup(setattr, m, k, getattr(m, k))
-        common.FD, R.SEEN, R.HELDF, R.GAP = self.t, self.t + "/conveyor-reported.txt", self.t + "/conveyor-held.txt", R.POLL
-
-    def put(self, name, text):
-        with open(f"{self.t}/{name}", "w", encoding="utf-8") as fh:
-            fh.write(text)
+fx = importlib.import_module("pylib.tests.foreman.watcherfx")
+Watcher, T, NOW = fx.Watcher, fx.T, fx.NOW
 
 
 class GitHubAlertAfterUnreadPolls(Watcher):
@@ -108,6 +90,20 @@ class StuckHealthUnread(Watcher):
         with mock.patch.object(common_wake, "ask", return_value=(124, "")):
             out = common_wake.recheck("acme", self.t, rec, self.t + "/err")
         self.assertEqual(json.loads(out)["health"]["stuck"], kept)
+
+    # Bug it catches: with health not read, the overdue case kept from a snapshot of 08:00 was named as running now,
+    # though the test step's .live file (no card record) can say it ended since: the line must say when it was read.
+    def test_unread_health_dates_a_kept_overdue_case(self):
+        case = {"card": "c4", "issue": 10, "step": "test", "since": T, "late": True, "cases": ["t_x"], "alive": {"pid": 5}}
+        rec = json.dumps({"recordsNewer": False, "snapshotAt": T, "health": {
+            "loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [case], "time": T, "pushFailingSince": None}})
+        with mock.patch.object(common_wake, "ask", return_value=(124, "")):
+            out = common_wake.recheck("acme", self.t, rec, self.t + "/err")
+        rc, rows = R.problems(out, "--argjson", "push", "-1", "--argjson", "now", str(NOW), "--argjson", "poll", "60",
+                              "--argjson", "await", "[]", "--argjson", "hist", "[null]", "--slurpfile", "kinds", fx.KINDS)
+        self.assertEqual(rc, 0, rows)
+        self.assertIn(f"stuck:c4\tstuck\t#10\t#10 is stuck: its test step has had t_x running since {T} (as of 08:00Z);",
+                      rows[0], "a case read from the snapshot named as running now")
 
 
 if __name__ == "__main__":

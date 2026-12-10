@@ -5,8 +5,8 @@
 # (pylib/foreman/common_claim.py claim_, the twin of markindex and markdrop) writes a
 # session's file before its mark (markindex) and takes away the file of the session the mark moved from after it
 # (markdrop), so no mark names a session with no file: shim.sh (waitercheck, noindex), which runs no engine, ends the
-# hook `waiter.sh --check` of a session with no file once it finds that the engine has this file and the session
-# claimed on no older engine since its last hook. shim.sh reads the same folder and id form.
+# hook `waiter.sh --check` of a session with no file once it finds that the engine has this file and that engine's
+# waiter.sh checked the session since its last claim on an older engine. shim.sh reads the same folder and id form.
 MARKS=${XDG_STATE_HOME:-$HOME/.local/state}/conveyor/foreman-marks
 # markfile <session id>: prints the session's file in MARKS; nonzero for an id that cannot name one (the shim reads no
 # such id, and leaves its hooks to waiter.sh).

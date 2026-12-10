@@ -5,7 +5,7 @@
 # test file (pushbatchtests all) no longer holds main's commit once the owner picks the linked files (checkheld()); the
 # fix card of a failed run before the push is named by health and pushed at once past the batch rule (pushfixowed(),
 # redheld()); a push the rule Push when a card lands refused as it started is tried again at once once the rule is on
-# (pushended()). The fixtures are pushtests.test.sh's (pushfix, pushnow, PUSHTURN, STUBPUSH), in helpers/pushtests.sh.
+# (pushended()); the run that looks for the landing that broke a file is untraced (pushtests(), lib/pushrun.sh). The fixtures are pushtests.test.sh's (pushfix, pushnow, PUSHTURN, STUBPUSH), in helpers/pushtests.sh.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -71,9 +71,28 @@ t_pushruleoffretry() {
     pushturn > /dev/null 2>&1; [ -z "$pusher" ] || wait "$pusher"; pushended
     echo "why: $(jq -r .why "$PUSHLAST")"
     bash "$SRC/conveyor.sh" control rules push=on > /dev/null
-    '"$STUBPUSH"'pushturn; jq -r .held "$PUSHWAIT"'
+    '"$STUBPUSH"'pushturn; [ -z "$pusher" ] || wait "$pusher"; jq -r .held "$PUSHWAIT"' # wait: the stub push runs in the background and writes pushcalls, read below
   [ "$(head -n 1 "$T/$CASE/push.out")" = "why: the rule Push when a card lands was turned off after this turn read it" ] \
     || fail "the push did not stop for the rule turned off as it started: $(cat "$T/$CASE/push.out")"
   [ "$(cat "$STUB/pushcalls" 2>&1)" = "c2 2" ] && [ "$(tail -n 1 "$T/$CASE/push.out")" = null ] \
     || fail "with the rule on again, the turn did not start the push at once: $(cat "$STUB/pushcalls" "$T/$CASE/push.out" 2>&1)"
+}
+
+# Bug it catches: the run before the push looks for the landing that broke lib/cart.test.js (it fails on c2) by
+# running the file again at c1, and that run (pushfile() in <worktree>.at) went with no fresh flag, so the test command
+# traced the file's inputs into a log that nothing keeps. So did the probe at c0, the commit before the oldest landing
+# c1, when c1 fails the file too. Here the file fails at each commit and is there from c0 (pushfix's <early>), so both
+# runs are made, and each has CONVEYOR_TEST_NOTRACE=1.
+t_pushsearchnotrace() {
+  pushfix true 1
+  # stub: the stand-in test runner fails lib/cart.test.js at every commit and logs the trace flag of each run.
+  # shellcheck disable=SC2016 # expanded by the stand-in runner
+  printf '%s\n' 'echo "$(git rev-parse HEAD) $1 ${CONVEYOR_TEST_NOTRACE:-}" >> "$STUB/ran"; [ "$1" != lib/cart.test.js ] && bash "$1"' > "$STUB/one"
+  local c1 c0
+  c1=$(git -C "$R" rev-parse HEAD^) && c0=$(git -C "$R" rev-parse HEAD~2) || fail "c1 and c0, the commits before c2, could not be read"
+  pushnow
+  grep -qxF "$c1 lib/cart.test.js 1" "$STUB/ran" \
+    || fail "the run at c1 ($c1) that looked for the landing that broke lib/cart.test.js was traced (want CONVEYOR_TEST_NOTRACE 1): $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
+  grep -qxF "$c0 lib/cart.test.js 1" "$STUB/ran" \
+    || fail "the probe at c0 ($c0), the commit before the oldest landing, was traced or not run (want CONVEYOR_TEST_NOTRACE 1): $(cat "$STUB/ran" "$T/$CASE/push.out" 2>&1)"
 }

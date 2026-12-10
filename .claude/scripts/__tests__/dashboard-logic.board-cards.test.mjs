@@ -41,6 +41,17 @@ test('waitingChip: an issue reference it cannot read is its text, a card id a ca
   assert.deepEqual(JSON.parse(JSON.stringify(names)), ['tools #0', { named: 'card', text: card }, { link: 'tools #7' }]);
 });
 
+// Bug it catches (review): the snapshot's filing states "waiting for a fresh issue list" and "waiting for its
+// follow-ups to land" (snapshot/cards.py FILEDREAD, FILEDWAIT) were drawn as a "waiting for" chip and a card named
+// "a fresh issue list". Words that are no name are the state's own chip.
+test('waitingChip: a waiting state of words, not names, is its own chip and no card', () => {
+  for (const state of ['waiting for a fresh issue list', 'waiting for its follow-ups to land']) {
+    const c = waitingChip([7], 'https://github.com/o/r/issues/1', [{ issue: 7, state }]);
+    const seven = c.kids.find((x) => x && x.list).list[0];
+    assert.deepEqual(JSON.parse(JSON.stringify(seven.kids.slice(1))), [' ', { part: { state } }], state);
+  }
+});
+
 // Bug it catches: an issue whose landed card is all that holds it, open for unmet Done-when items (the snapshot's
 // landedOpen), sat among the issues that wait for the owner, and its chip said only "Card landed". Run before the
 // cases below, which give the part another S.

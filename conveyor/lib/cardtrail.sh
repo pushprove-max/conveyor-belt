@@ -21,7 +21,8 @@ trailergate() { # [pre]
   if [ -n "$owe$tdrop" ] && [ "${tsess:-}" != 1 ]; then
     tsess=${tsess:+1}; tsess=${tsess:-${1:-1}}; old=$(cardgit "$wt" write-tree) || ! cardhung "$c" "$n" "$wt" fix || return 0; cmsg=$(trailers "$wt") || { block "$c" "$n" "$wt" "the engine could not read the commit trailers of the card, so nothing landed"; return; }
     began "$c" "$n" fix
-    redbrief "$c" "$n" "$br"; t=$(session "$wt" "$sprompt$(trailerask "$wt" "$owe" "$tdrop")" fix) \
+    # A warm build session is resumed (WARMRESUME, session1(), lib/session.sh) and told the trailer sections alone.
+    redbrief "$c" "$n" "$br"; t=$(trailerask "$wt" "$owe" "$tdrop"); t=$(WARMRESUME=1 session "$wt" "$sprompt$t" fix builder "${t#$'\n\n'}" "$sprompt") \
       || { block "$c" "$n" "$wt" "fix: $t"; return; }
     checkedgate "$c" "$n" "$wt" "$issue" "$sprompt" fix "$(jq -c --arg r "$(trailerwhy "$owe" "$tdrop")" '. + {reason: $r}' <<<"$t")" || return
     tdrop=$(trailersdropped "$wt") && cardgit "$wt" add -A && [ "$(cardgit "$wt" write-tree)" = "$old" ] && [ "$(trailers "$wt")" = "$cmsg" ] || { ! cardhung "$c" "$n" "$wt" fix || return 0; go=next; return; }

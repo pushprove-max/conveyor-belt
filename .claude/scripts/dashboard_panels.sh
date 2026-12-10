@@ -321,7 +321,8 @@ PANELS_JQ='
   # stays: Stop now leaves the card running (halt() in conveyor/lib/run.sh): it has landed, is filing its follow-ups
   # or landing, or has filed them, or has filed the slices of a split (sliced, or track.grown). A card that waits at
   # its land step (the landing turn, room under the cap, a release, its seat'"'"'s CLI) has no done.step (begun(),
-  # conveyor/pylib/snapshot/snapbelt.py): halt() stops it.
+  # conveyor/pylib/snapshot/snapbelt.py): halt() stops it. One that has filed the slices of a split has done.step file,
+  # whatever it waits for: halt() leaves it running.
   # A card in building or review carries followup (a review follow-up, with or without a GitHub issue: the belt of
   # the snapshot), and one in building whether it landed: the Board counts the follow-up cards on the belt from them
   # (parts/board-followups.js).

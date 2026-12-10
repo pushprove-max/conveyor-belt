@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases of one self-heals batch of area:engine/commands, one a fault, each through the command that had it:
-# `auto send` and `auto decide` (commands/auto.sh), `release-run anyway` (releasego(), commands/release-prep.sh),
+# Engine cases of one self-heals batch of area:engine/commands, one a fault, each through the command or function that had it:
+# `auto send` and `auto decide` (commands/auto.sh, after needsask() in one case), the loop's auto pass (needsauto(),
+# lib/needsask.sh, called directly), `release-run anyway` (releasego(), commands/release-prep.sh),
 # `part ... amend --done-when` (commands/part.sh) and `mockup` (commands/mockup.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -62,7 +63,7 @@ t_hccutlater() {
 # block (the RRAGAIN header) was not counted, and auto retried a later block of the same issue for the same reason.
 t_hcrragainseen() {
   hcauto
-  local r='the fix for [P1] a.sh:3 did not hold'
+  local r='the fix for [P1] a.sh:3 did not hold after 2 rounds' # a reason review-retry takes (REVIEWBLOCK, lib/views.sh)
   hcblock blocked-c1 "Card c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c1.patch: this block: $r; the block review-retry gave back: an older reason. What should the engine do with it?"
   hcdec answer blocked-c1 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
   hcblock blocked-c2 "Card c2 (#5) is blocked with its work kept: $r. What should the engine do with it?"
@@ -75,12 +76,37 @@ t_hcrragainseen() {
 # the owner's retry was not counted and auto retried a later block of the same reason.
 t_hcrragainsep() {
   hcauto
-  local r='[P2] x.sh:4 quotes `; the block review-retry gave back: ` in a reason'
+  # A reason review-retry takes (REVIEWBLOCK, lib/views.sh), as needsask() asks RRAGAIN only on one.
+  local r='the fix for [P2] x.sh:4 quotes `; the block review-retry gave back: ` in a reason did not hold after 2 rounds'
   hcblock blocked-c1 "Card c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c1.patch: this block: $r; the block review-retry gave back: an older reason. What should the engine do with it?"
   hcdec answer blocked-c1 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
   hcblock blocked-c2 "Card c2 (#5) is blocked with its work kept: $r. What should the engine do with it?"
   hcloop auto decide > /dev/null 2>&1 || fail "auto decide failed"
   hcopen blocked-c2 || fail "auto retried a block whose reason quotes the review-retry separator, which the owner already retried"
+}
+
+# Self-heals entry h06d93d4faf60. Bug it catches: the earlier reason of a question asked as RRAGAIN says quotes the
+# separator, so bkey keyed each place "this block:" could end; a plain block whose reason is the other place's text (not
+# the reason the owner retried) was held as already retried and waited for the owner. needsask() (through fx_in, its
+# real caller) asks c1 and keeps its own reason; the owner retries; auto decide must answer the plain block.
+t_hcrragainthis() {
+  hcauto
+  local c0=c20261101T000000-main-5 c1=c20261101T000100-main-5 s='; the block review-retry gave back: ' r r0 q
+  r='the fix for [P2] x.sh:4 missed a check did not hold after 2 rounds'
+  r0="the fix for [P2] y.sh:5 dropped spend${s}no result did not hold after 2 rounds"
+  jq -cn --arg c "$c0" --arg w "$r0" '{card: $c, issue: 5, step: "blocked", time: "2026-11-01T00:00:30Z", tokens: {claude: 0, codex: 0}, result: "blocked",
+    sha: "", reason: $w, repo: "main", retriedAt: "2026-11-01T00:00:50Z", retriedBy: "review-retry"}' > "$ST/retried.jsonl" \
+    && jq -cn --arg c "$c1" --arg w "$r" '{card: $c, issue: 5, step: "blocked", time: "2026-11-01T00:02:00Z", tokens: {claude: 0, codex: 0}, result: "blocked",
+      sha: "", reason: $w, repo: "main", kept: "kept/c0"}' > "$ST/cards.jsonl" \
+    && mkdir -p "$ST/kept/c0" && echo patch > "$ST/kept/c0/$c1.patch" || fail "the records or the kept patch could not be made"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'CONVEYOR_LEDGER=$T/$CASE/ledger.jsonl needsask'
+  q=$(hcdec list | jq -r --arg id "blocked-$c1" '.[] | select(.id == $id) | .question')
+  [[ $q == *"is blocked by its review again"*"this block: $r$s$r0."* ]] || fail "needsask did not ask $c1 as blocked by its review again: $q $(cat "$T/$CASE/run.out")"
+  hcdec answer "blocked-$c1" 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
+  hcblock blocked-c2 "Card c2 (#5) is blocked with its work kept: $r${s}the fix for [P2] y.sh:5 dropped spend. What should the engine do with it?"
+  hcloop auto decide > "$T/$CASE/out" 2>&1 || fail "auto decide failed: $(cat "$T/$CASE/out")"
+  ! hcopen blocked-c2 || fail "auto held a plain block as retried whose reason is not the one the owner retried: $(cat "$T/$CASE/out")"
 }
 
 # Bug it catches: the review-retry hold matched its header anywhere in the question, so an ordinary block whose reason

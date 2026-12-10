@@ -63,6 +63,22 @@ test('machineSaid: the time on a devbox line is the run\'s start, said as starte
   assert.equal(`${at.word} ${at.time}`, `started ${T}`);
 });
 
+// Bug it catches: Release without tests stayed on while an ended run still held the release lock as it gave back its
+// box (closing), so a press sent a skip that release-run refused.
+test('skipOf: Release without tests waits while the ended run still holds the release lock', () => {
+  const { skipOf } = g.DASH_RELEASE_SKIP;
+  assert.equal(skipOf(rel({ ended: T, state: 'passed', sha: HEAD, closing: true }), '', 'v1.2.0').why, 'waits for the run of 1.3.0 to end');
+  assert.equal(skipOf(rel({ ended: T, state: 'passed', sha: HEAD }), '', 'v1.2.0').why, '', 'offered once the lock is free');
+});
+
+// Bug it catches: Release anyway showed over a failed prep on main's head while that ended run still held the release
+// lock (closing: hostfinish() in release-prep.sh), so its click sent a release that the held lock refused.
+test('anywayOf: Release anyway waits while the failed run still holds the release lock', () => {
+  const { anywayOf } = g.mod.rules, of = (o) => { const run = rel({ ended: T, state: 'failed', sha: HEAD, ...o }); return anywayOf(stateOf(true, run, '1.3.0', M, null), HEAD, true, '1.3.0'); };
+  assert.equal(of({ closing: true }), false, 'failed prep on the head, closing: true: no Release anyway');
+  assert.equal(of({}), true, 'shown once the lock is free');
+});
+
 // Bug it catches: the Board's version took any number of digits a part, so after 1.16.0 was released Release without
 // tests was enabled for 1.1700000.0, which the Board's server (VERSION, at most six digits a part) refused.
 test('skipOf: a typed version with a part of seven digits is not offered for a press', () => {

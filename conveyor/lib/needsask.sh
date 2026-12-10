@@ -50,8 +50,16 @@ askcut() {
 # still holds the decision. Written to a new file, then renamed: auto decide may read the file at the same time, and must
 # never read it empty or in part.
 askkeep() {
-  local f=$ST/auto/asked/$1.txt
   [ ${#2} -ge 300 ] || return 0
+  askput "$1.txt" "$2"
+}
+# askthis <id> <reason>: the block reason alone of a question asked as RRAGAIN says ("this block: <reason>; the block
+# review-retry gave back: <reason>"), kept in $ST/auto/asked/<id>.this.txt, where auto decide reads it (bkey): when
+# either reason quotes that separator, the question's text does not say where "this block:" ends.
+askthis() { askput "$1.this.txt" "$2"; }
+# askput <file name> <text>: the text in $ST/auto/asked/<file name>, written to a new file, then renamed (askkeep).
+askput() {
+  local f=$ST/auto/asked/$1
   mkdir -p "$ST/auto/asked" && printf %s "$2" > "$f.$$.new" && mv "$f.$$.new" "$f" || { rm -f "$f.$$.new"; return 1; }
 }
 # askedby <ledger> <rows: decision.sh list's array>: the rows, each with _by "owner" when decision.sh marked that row as
@@ -91,7 +99,10 @@ needsask() {
     # r1: the block review-retry gave back, when this card came after that retry: both reasons are asked. The row is
     # joined with tabs, not @tsv: the reasons hold no tab or line break (gsub below), and @tsv doubles each backslash.
     h="Card $c (#$n) is blocked with its work kept:"
-    [ -z "$r1" ] || { h="Card $c (#$n) $RRAGAIN, its work kept in $ST/$k/$c.patch:"; r="this block: $r; the block review-retry gave back: $r1"; }
+    # The reason of this block alone is kept on each pass (askthis), for a question put before it was kept too.
+    [ -z "$r1" ] || { h="Card $c (#$n) $RRAGAIN, its work kept in $ST/$k/$c.patch:"
+      askthis "blocked-$c" "$r" || echo "conveyor: the block reason of decision blocked-$c could not be kept in $ST/auto/asked" >&2
+      r="this block: $r; the block review-retry gave back: $r1"; }
     if jq -e --arg id "blocked-$c" 'any(.[]; .id == $id)' <<<"$rows" >/dev/null; then
       askkeep "blocked-$c" "$r" || echo "conveyor: the whole block reason of decision blocked-$c could not be kept in $ST/auto/asked" >&2
       continue
@@ -600,10 +611,86 @@ needsnotify() {
        ((.reason // "") | split("\n")[0] | gsub("\t"; " ") | .[0:200])] | map(tostring) | join("\t")' <<<"$cs")
   rm -f "$tmp"
 }
+# askheldgone: each Needs-you item of a follow-up filed held (id filedheld-<card>-<key>, askfiled() in lib/decision.sh,
+# its question names the follow-up as "the follow-up <#issue or card id> ") but one the engine closed (ASKHELDGONE, not
+# marked the owner's). Held: an issue the control record's held has, a card whose entry on the Tests page's record is
+# held. Released since: an issue with any drop of its hold in HOLDLOG (read as splitmine(), lib/grow.sh, reads it), so
+# the hold the item asks about is gone though a later `control hold` holds it again; a card whose entry is reheld (held
+# again by `control hold`, testcardact()): a card's release leaves no HOLDLOG line. A card's hold is the one the item
+# asks about only when its entry is filedheld (tcput() marks an entry filed held, a release takes the mark away). A held
+# card with neither mark (old) was saved by an engine before the filedheld mark, which may have released it and held
+# it again since the answer: it is never released by the answer, and is asked again as below; then askheldmark() marks
+# it, as the item asked again is about the hold it has now. No time is compared: the follow-up was filed held when the
+# item was asked, so each drop or new hold came after it, and a clock set back would date a new hold before the item.
+# One whose hold or HOLDLOG cannot be read is left as it is, and said.
+#   - Not held, or released since, the item open or answered ASKHELDREL: answered ASKHELDGONE. Bugs it stops: the owner
+#     ran the `control release` the item asked for, and Needs you kept asking; an old answer released a new hold.
+#   - Held, answered ASKHELDREL as decision.sh marked the owner's (askedby()): the owner's `control release` of the
+#     follow-up, then the answer is made ASKHELDGONE, so it is not read again.
+#   - Held, answered any other text but ASKHELDKEEP, or ASKHELDREL not marked the owner's (auto decide's, a Foreman's:
+#     only the owner releases a held follow-up): asked again with the options. The answer is matched as it is, control
+#     characters too. Bug it stops: that answer closed the item and the follow-up stayed held with nothing in Needs you.
+#   - Old, answered any text but ASKHELDKEEP: asked again with the options, then marked. Bug it stops: an old answer
+#     released a hold the owner set again before the upgrade.
+ASKHELDGONE='Closed: the follow-up is no longer held'
+# askheldmark <card id>: marks the card's entry filedheld under the record's lock, as testcardact() writes it, while it
+# is still held and not reheld (a release and hold since the read leaves it unmarked). Exit 1 when it could not.
+askheldmark() {
+  local lock rc=0
+  { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || return 1
+  jq -c --arg c "$1" '.cards |= map(if (.id == $c or .card == $c) and .held == true and .reheld != true then .filedheld = true else . end)' \
+    "$TACARDS" > "$TACARDS.new" 2>/dev/null && mv -f "$TACARDS.new" "$TACARDS" || { rm -f "$TACARDS.new"; rc=1; }
+  exec {lock}>&-; return $rc
+}
+askheldgone() {
+  local dec=$HERE/../.claude/scripts/decision.sh led=${CONVEYOR_LEDGER:-$MAIN/.claude/metrics/decisions.jsonl} rows c id asked f kind ans q h e drops='[]'
+  [ -e "$led" ] || return 0
+  rows=$(CONVEYOR_MAIN=$MAIN bash "$dec" list) && rows=$(askedby "$led" "$rows") && c=$(ctl) \
+    || { echo "conveyor: the decision ledger $led or the control record could not be read; no held follow-up's Needs-you item is read" >&2; return 1; }
+  [ ! -e "$HOLDLOG" ] || drops=$(jq -cn '[inputs | if type == "object" and (.issue | type) == "number" and (.at | type) == "string"
+    then {issue, at} else error("a line is not {at, issue}") end]' "$HOLDLOG" 2>/dev/null) || drops=''
+  while IFS=$'\x1f' read -r id asked f kind ans q; do
+    if [[ $f == \#* ]]; then
+      [ -n "$drops" ] || { echo "conveyor: $HOLDLOG could not be read; decision $id waits" >&2; continue; }
+      # The drops are read from a file: as one argument, a long HOLDLOG is over the system's argument limit.
+      h=$(jq -r --argjson n "${f#\#}" --slurpfile d <(printf '%s' "$drops") 'if any($d[0][]; .issue == $n) then false
+        else .held | index($n) != null end' <<<"$c" 2>/dev/null) \
+        || { echo "conveyor: the hold of $f could not be read; decision $id waits" >&2; continue; }
+    else h=$(jq -r --arg c "$f" '[.cards[] | select((.id == $c or .card == $c) and .held == true and .reheld != true) | .filedheld == true]
+      | if any then true elif length > 0 then "old" else false end' "$TACARDS" 2>/dev/null) \
+      || { echo "conveyor: the hold of $f could not be read; decision $id waits" >&2; continue; }; fi
+    case $h:$kind in
+      false:open | false:release)
+        mainclose "$id" "$asked" "$ans" "$ASKHELDGONE" && echo "conveyor: decision $id is closed: the follow-up $f is no longer held, or was released since" >&2 ;;
+      true:release)
+        if e=$(CONVEYOR_RELEASEBY='' bash "$HERE/conveyor.sh" control release "${f#\#}" 2>&1 > /dev/null < /dev/null); then
+          echo "conveyor: decision $id is answered \"$ans\" by the owner: the follow-up $f is released" >&2
+          mainclose "$id" "$asked" "$ans" "$ASKHELDGONE" || echo "conveyor: decision $id could not be closed after the release of $f" >&2
+        else echo "conveyor: decision $id is answered \"$ans\", but the follow-up $f could not be released: ${e//$'\n'/ }; it is tried again in the next pass" >&2; fi ;;
+      true:other | true:notowner | old:release | old:other | old:notowner)
+        case $kind in
+          other) e="its answer \"${ans:0:200}\" released nothing" ;;
+          notowner) e="its answer \"${ans:0:200}\" is not the owner's, and only the owner releases it" ;;
+          *) e="its answer \"${ans:0:200}\" released nothing, as an older engine saved the hold, and it cannot be told from a hold set again after the answer" ;;
+        esac
+        if e=$(CONVEYOR_MAIN=$MAIN bash "$dec" add "$id" "$q" none "conveyor engine: askheldgone" --options "[\"$ASKHELDREL\", \"$ASKHELDKEEP\"]" \
+           --reask "$e; the follow-up $f is still held" 2>&1 >/dev/null); then
+          echo "conveyor: decision $id is asked again: its answer \"$ans\" released nothing, and the follow-up $f is still held" >&2
+          [ "$h" != old ] || askheldmark "$f" \
+            || echo "conveyor: the follow-up $f could not be marked as the hold decision $id asks about; its next answer is asked again too" >&2
+        else echo "conveyor: decision $id could not be asked again: ${e//$'\n'/ }; the follow-up $f is still held" >&2; fi ;;
+    esac
+  done < <(jq -r --arg gone "$ASKHELDGONE" --arg rel "$ASKHELDREL" --arg keep "$ASKHELDKEEP" '.[]
+    | select((.id | type) == "string" and (.id | startswith("filedheld-")) and (.answer != $gone or ._by == "owner"))
+    | [.id, .askedAt, ((.question // "") | capture("the follow-up (?<f>#[0-9]+|c[0-9]{8}T[0-9]{6}-[^ ]+-0) ").f),
+       (if .answer == null then "open" elif .answer == $keep then "keep" elif ._by != "owner" then "notowner"
+        elif .answer == $rel then "release" else "other" end), (.answer // ""), .question]
+    | select(length == 6) | map(tostring | gsub("[[:cntrl:]]"; " ")) | join("\u001f")' <<<"$rows")
+}
 # needsjob: the loop's job beside the cards: the standing review-retry and the landing of a second review block, the
-# items put to the owner, the auto pass, and, when it ran, the steps its answers name at once (a second needsask and
-# needsmain), not a turn later.
-needsjob() { needsretry; needsland; needsask; needsmain; needsnotify || :; ! needsauto || { needsask; needsmain; }; }
+# items put to the owner (and the Needs-you items of held follow-ups released since, askheldgone()), the auto pass,
+# and, when it ran, the steps its answers name at once (a second needsask and needsmain), not a turn later.
+needsjob() { needsretry; needsland; needsask; needsmain; askheldgone; needsnotify || :; ! needsauto || { needsask; needsmain; }; }
 # runasks <card ids, one a line>: a `run`'s needs job (askjob(), lib/run.sh): only the decisions of its own cards'
 # questions (askcards()), none of needsjob()'s other steps, which act on any issue (an approval's retry, a review-retry).
 runasks() {

@@ -62,7 +62,7 @@ def utf8(s):
 
 
 class Quotes:
-    """CASESCAN's opener(): the quotes a line leaves open (QS, QT) and the end word of a heredoc it opens."""
+    """CASESCAN's opener() (lib/casescan.awk, by shscan(), lib/shscan.awk): the quotes a line leaves open (QS, QT) and the end word of a heredoc it opens."""
 
     def __init__(self):
         self.qs, self.qt, self.dash = ["N"], 0, False
@@ -120,11 +120,13 @@ class Quotes:
             return i, ""
         elif s[i:i + 3] == "<<<":
             i += 2
-        elif s[i:i + 2] == "<<" and (m := re.match(r"<<-?[ \t]*[\"'\\]?[A-Za-z_][A-Za-z0-9_]*", s[i:])):
+        elif s[i:i + 2] == "<<" and s[:i].count("((") <= s[:i].count("))") \
+                and (m := re.match(r"<<-?[ \t]*[\"'\\]?[A-Za-z_][A-Za-z_0-9.-]*[\"']?", s[i:])):
+            # As shscan() (lib/shscan.awk): a << inside an open (( is a shift, and the word may hold . and -.
             h = m[0]
             self.dash = h.startswith("<<-")
             self.qt = 0
-            return i, re.sub(r"[\"'\\]", "", re.sub(r"^<<-?[ \t]*", "", h))
+            return i, re.sub(r"[\"']$", "", re.sub(r"^<<-?[ \t]*[\"'\\]?", "", h))
         return i, None
 
 

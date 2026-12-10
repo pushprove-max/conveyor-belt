@@ -7,6 +7,7 @@ import fcntl
 import importlib
 import json
 import os
+import queue
 import select
 import shutil
 import signal
@@ -69,7 +70,7 @@ class Base(unittest.TestCase):
 class ChangeOnly(Base):
     # Bug it catches: the host sent the whole snapshot (16 MB on a long history) at every refresh, though only its
     # snapshotAt and snapshotAge were new; and a hash that took those in, or that dropped a real change, fails here.
-    def test_a_snapshot_new_only_in_its_date_and_age_sends_no_line_and_a_changed_card_does(self):
+    def test_a_snapshot_new_only_in_its_date_and_age_sends_no_snapshot_line_and_a_changed_card_does(self):
         s, began = self.stream(), time.monotonic()
         s.send_snapshot('start', began, snap('2026-12-01T00:00:00Z', 0.5, ('c1', 'build', False)))
         s.send_snapshot('refresh', began, snap('2026-12-01T00:05:00Z', 2.25, ('c1', 'build', False)))
@@ -182,12 +183,13 @@ class RunAsks(Base):
     # Bug it catches: run() kept its own REFRESH and never asked refresh_every, so a quiet watch with an empty belt
     # still asked for a snapshot every 30 s (or a busy one only every 300 s). The real run() loop runs here, in a
     # thread, to its first refresh: a direct call of refresh_every cannot show that run() waits on it.
-    def run_to_refresh(self, belt):
+    def run_to_refresh(self, belt, to_refresh=True):
+        """run() in a thread until its first refresh ask (to_refresh) or its first loop check; then the case is done."""
         s = self.stream()
         s.snapshots = lambda: None  # no snapshot is built: the belt below stands as the last one sent
         s.githubs = s.first_github.set  # GitHub's first answer is in: the stream starts at once
         s.belt, s.models = belt, {}
-        asked, refresh, done = [], threading.Event(), threading.Event()
+        asked, refresh, polled, done = [], threading.Event(), threading.Event(), threading.Event()
 
         def ask(why):
             asked.append(why)
@@ -201,6 +203,7 @@ class RunAsks(Base):
         check_loop = s.check_loop
 
         def check(ask_ps):
+            polled.set()
             if done.is_set():
                 raise Stop
             return check_loop(ask_ps)
@@ -213,7 +216,7 @@ class RunAsks(Base):
         s.ask, s.check_loop = ask, check
         t = threading.Thread(target=run, daemon=True)
         t.start()
-        got = refresh.wait(10)
+        got = (refresh if to_refresh else polled).wait(10)
         done.set()
         t.join(10)
         self.assertFalse(t.is_alive(), "run() did not end in 10 s once the case was done: its thread would run on into the next cases")
@@ -228,6 +231,14 @@ class RunAsks(Base):
         with mock.patch.object(watch, 'REFRESH', 0.2), mock.patch.object(watch, 'IDLE_REFRESH', 600):
             got, asked = self.run_to_refresh({'c1': {'card': 'c1', 'step': 'build'}})
         self.assertTrue(got, f'c1 in its build, REFRESH 0.2 s and IDLE_REFRESH 600 s: run() asked {asked} in 10 s, no refresh')
+
+    def test_run_ends_once_the_case_is_done_with_no_refresh_asked(self):
+        # Bug it catches: the cases above stop the worker at its refresh ask, so a worker that gets none (both refreshes
+        # 600 s here) ran on into the next cases; run_to_refresh asserts it ends at its next poll once done is set.
+        with mock.patch.object(watch, 'REFRESH', 600), mock.patch.object(watch, 'IDLE_REFRESH', 600):
+            got, asked = self.run_to_refresh({}, to_refresh=False)
+        self.assertTrue(got, f'run() checked its loop no time in 10 s (asked {asked})')
+        self.assertNotIn('refresh', asked, 'a refresh was asked: the case did not show a worker that gets none')
 
 
 class LoopNow(Base):
@@ -270,6 +281,24 @@ class LoopNow(Base):
             got = [c.kwargs['loopNow'] for c in self.send.call_args_list if c.args == ('loop',)]
             self.assertEqual(got, want, f'loop.json {text}: the loop lines were {got}')
 
+    def test_each_look_at_the_loop_reads_loop_json_once(self):
+        # Bug caught (self-heals list): check_loop parsed loop.json in loop_runs for the process and then again in
+        # LoopLines.changed for the counts. One look reads it once, and that read still gives the loop line.
+        s = self.stream()
+        s.started, s.loop, s.loop_pid = True, True, os.getpid()  # the pid ps confirmed: no ps
+        self.loop_json(json.dumps({'pid': os.getpid(), 'building': 1, 'waiting': 0}))
+        real, opened = open, []
+
+        def spy(path, *a, **k):
+            opened.append(path)
+            return real(path, *a, **k)
+        with mock.patch('builtins.open', spy):
+            s.check_loop(False)
+        reads = [p for p in opened if str(p).endswith('loop.json')]
+        self.assertEqual(len(reads), 1, f'one look at the loop read loop.json {len(reads)} times')
+        got = [c.kwargs['loopNow'] for c in self.send.call_args_list if c.args == ('loop',)]
+        self.assertEqual(got, [{'loop': True, 'building': 1, 'waitingCount': 0}], f'the loop lines were {got}')
+
 
 # A feed that times a build out while another build holds the lock (snapshot_timed_out), stopped at once as the Board
 # stops it: SIGKILL to its process group. It prints the pids of the processes it started (the pending line's waiter).
@@ -286,17 +315,44 @@ watch.snapshot_timed_out(sys.argv[1], 77, watch.kept_key(sys.argv[1]), 2.5)
 print(*pids, flush=True)
 os.killpg(0, signal.SIGKILL)
 '''
+# The same feed, stopped at once after the pending file is published, before snapshot_timed_out returns.
+FEED_KILLED_AT_WRITE = r'''
+import os, signal, subprocess, sys
+from pylib import watch
+from pylib.snapshot import facts
+real, write, pids = subprocess.Popen, facts.writeatomic, []
+def spy(*a, **k):
+    p = real(*a, **k)
+    pids.append(p.pid)
+    return p
+def published(path, text):
+    ok = write(path, text)
+    if path.endswith('.pending'):
+        print(*pids, flush=True)
+        os.killpg(0, signal.SIGKILL)
+    return ok
+subprocess.Popen, facts.writeatomic = spy, published
+watch.snapshot_timed_out(sys.argv[1], 77, watch.kept_key(sys.argv[1]), 2.5)
+'''
 
 
+@unittest.skipUnless(hasattr(os, 'pidfd_open'), 'no pidfd: the waiter, not a child of the test, cannot be waited on')
 class PendingOutlivesFeed(unittest.TestCase):
     # A real feed process, killed: only a real process group shows what a stop of the feed ends. The wait on the
     # waiter is an event (a pidfd), which macOS does not have for a process that is not this one's child.
-    @unittest.skipUnless(hasattr(os, 'pidfd_open'), 'no pidfd: the waiter, not a child of the test, cannot be waited on')
     def test_timed_out_build_line_reaches_the_times_after_the_feed_is_stopped(self):
         """Bug caught (self-heals review): the feed's own thread waited for the lock to add the killed build's pending
         line, so a stop of the feed before the build that held the lock let it go left the line pending until another
         build ran. Here the test holds the lock, the feed is killed, then the lock goes: the line must reach
         snapshot.json.times and its pending file must go, with no build after."""
+        self.stopped_feed(FEED_KILLED)
+
+    def test_a_stop_just_after_the_pending_file_is_written_leaves_its_waiter(self):
+        """Bug caught (self-heals list, E1): the waiter started only after the pending file was written, so a stop of
+        the feed between the two left the line pending with no waiter until another build ran."""
+        self.stopped_feed(FEED_KILLED_AT_WRITE)
+
+    def stopped_feed(self, script):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         d = tmp.name
@@ -310,7 +366,7 @@ class PendingOutlivesFeed(unittest.TestCase):
         self.addCleanup(release)
         fcntl.flock(fd, fcntl.LOCK_EX)
         conveyor = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        feed = subprocess.run([sys.executable, '-S', '-c', FEED_KILLED, d], env=dict(os.environ, PYTHONPATH=conveyor),
+        feed = subprocess.run([sys.executable, '-S', '-c', script, d], env=dict(os.environ, PYTHONPATH=conveyor),
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, start_new_session=True, check=False)
         self.assertEqual(feed.returncode, -signal.SIGKILL, f'the feed was not killed as the Board stops it: {feed.stderr}')
         pids = [int(p) for p in feed.stdout.split()]
@@ -347,6 +403,97 @@ class LiveStaleWait(Base):
                                     'action': f'waiting on card {on}'}))
         got = {c: v['live']['action'] for c, v in s.live_cards().items()}
         self.assertEqual(got, {'c7': None, 'c8': 'waiting on card c7'})
+
+
+class InputAsks(Base):
+    # Bug caught (self-heals): the feed watched only its state files, the live records and the test map, so a change to
+    # another input of the kept snapshot (snapinputs(), commands/snapshot.sh) asked for no snapshot: a suite plan, a
+    # suite run's times, the host file (the tmpfs chip), an answered decision, the pack, the release run or the map the
+    # project keeps showed only at the next refresh. The real run() loop runs here, in a thread: a direct call cannot
+    # show which files its poll watches.
+    def test_each_snapshot_input_asks_for_a_snapshot(self):
+        host, own = os.path.join(self.main, 'cfg', 'host.json'), os.path.join(self.main, 'own', 'map.json')
+        inputs = [('a suite plan', os.path.join(self.state, 'testactions', 'plan.json')),
+                  ('a suite run', os.path.join(self.state, 'suiteruns.jsonl')), ('the host file', host),
+                  ('an answered decision', os.path.join(self.cards, 'c1.answered')),
+                  ('the pack', os.path.join(self.main, '.conveyor', 'project.json')),
+                  ('the release run', os.path.join(self.cards, 'release', 'run.json')), ("the project's own map", own),
+                  # Bug caught (self-heals): dropped from MAP_FILES, a change to the map Conveyor makes asked for no
+                  # snapshot, and /units kept the old map until the next refresh.
+                  ('the generated map', os.path.join(self.main, '.conveyor', 'test-map.json'))]
+        for _, path in inputs:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(os.path.join(self.state, 'snapshot.json.map'), 'w', encoding='utf-8') as f:
+            f.write(own + '\n')  # the map the kept build read (commands/snapshot.sh KEPTMAP)
+        s = watch.Stream(self.state, self.cards, self.main, host)
+        self.addCleanup(shutil.rmtree, s.github, True)
+        s.snapshots = lambda: None  # no snapshot is built
+        s.githubs = s.first_github.set  # GitHub's first answer is in: the stream starts at once
+        s.belt, s.models = {}, {}
+        asked, done, check_loop = queue.Queue(), threading.Event(), s.check_loop
+
+        def check(ask_ps):
+            if done.is_set():
+                raise Stop
+            return check_loop(ask_ps)
+
+        def run():
+            try:
+                s.run()
+            except Stop:
+                pass
+        s.ask, s.check_loop = lambda why: asked.put(why), check
+        t = threading.Thread(target=run, daemon=True)
+        with mock.patch.object(watch, 'REFRESH', 600), mock.patch.object(watch, 'IDLE_REFRESH', 600):
+            t.start()
+            try:
+                self.assertEqual(asked.get(timeout=10), 'start', 'run() did not start its stream')
+                for what, path in inputs:
+                    with open(path, 'w', encoding='utf-8') as f:
+                        f.write('{}\n')
+                    try:
+                        got = asked.get(timeout=10)
+                    except queue.Empty:
+                        got = None
+                    self.assertEqual(got, 'record', f'{what} written ({path}): run() asked {got!r} in 10 s, not a snapshot')
+            finally:
+                done.set()
+                t.join(10)
+        self.assertFalse(t.is_alive(), 'run() did not end in 10 s once the case was done')
+
+
+class StopMidBuild(Base):
+    def test_a_stop_during_a_build_removes_its_stage_folder(self):
+        """Bug caught (self-heals): Out.end, the feed's SIGTERM handler, removed only the GitHub folder before
+        os._exit, which runs no cleanup: each stop of the feed during a build left its conveyor-snapstages folder in
+        the temp folder. Here the stop comes as the build starts; the folder must be gone when Out.end returns."""
+        seen = {}
+
+        def popen(args, *, env, **_):
+            seen['folder'] = os.path.dirname(env['CONVEYOR_SNAPSTAGES'])
+            with mock.patch.object(watch.os, '_exit'):  # the end of the process, which would end this test too
+                watch.Out.end()
+            seen['after'] = os.path.isdir(seen['folder'])
+            raise OSError('the feed was stopped')
+        with mock.patch.object(watch.subprocess, 'Popen', popen), self.assertRaises(OSError):
+            watch.run_snapshot(dict(os.environ), self.state)
+        self.assertEqual((bool(seen.get('folder')), seen.get('after')), (True, False),
+                         f'the stage folder {seen.get("folder")} after a stop during the build: still there')
+
+
+class ClearBuildFiles(unittest.TestCase):
+    def test_a_killed_build_s_map_and_runs_files_go_and_the_kept_ones_stay(self):
+        """Bug caught (self-heals): SNAP_TEMP named only snapshot.json.<pid> and snapshot.json.records.<pid>, so a
+        build killed at its limit left its snapshot.json.map.<pid> and snapshot.json.runs.<pid> (snapkeep) in the
+        state folder. The build here is this process, of the group given; the kept files carry no pid and stay."""
+        pid = os.getpid()
+        with tempfile.TemporaryDirectory() as d:
+            kept = ['snapshot.json', 'snapshot.json.map', 'snapshot.json.runs']
+            for n in kept + [f'snapshot.json.{k}{pid}' for k in ('', 'records.', 'map.', 'runs.')]:
+                with open(os.path.join(d, n), 'w', encoding='utf-8') as f:
+                    f.write('x\n')
+            self.assertTrue(watch.clear_build_files(d, os.getpgid(0)))
+            self.assertEqual(sorted(os.listdir(d)), kept, 'the state folder after the build files were cleared')
 
 
 if __name__ == '__main__':

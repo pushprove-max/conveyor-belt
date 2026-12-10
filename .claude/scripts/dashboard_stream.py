@@ -10,11 +10,12 @@ snapshots come from, null on one machine: /units takes the feed's test map only 
 checkout, as the host file names it: /units finds its own record's test map by it), readAt (when its
 snapshot began, by this machine's clock: the snapshotAt the host wrote in it, less the most the host's clock can be ahead
 (clock_ahead(), the least of the clock lines each ssh stream starts with), else this machine's clock less the line's took; data.js is dated when it is built, which can be after a change the snapshot
-did not read yet), snap.snapshotEvery (the last snapshot or same line's every: when its next refresh comes), while it
+did not read yet), clocked (true when a clock line had moved that readAt: /units believes an ssh feed's readAt only
+then, as an older Board's, or one read before any clock line, is the host's date), snap.snapshotEvery (the last snapshot or same line's every: when its next refresh comes), while it
 is rebuilding snap.health.loop and snap.recordsNow's building and waitingCount as its host's last lag or loop line's
 loopNow says (what loop.json says now: the kept snapshot's own are as old as it is) and retried (the blocked cards its host's last retried line names: {card, issue, at, held}), plus `stream`: {live (every record's stream is up and its host's last snapshot worked, or timed out with a kept one: rebuilding), heardAt (the oldest of
 the times each record's host was last heard from), since (when the stream went down; null while live), error (why it
-is down), rebuilding ([{repo, lag, keptAt}]: each live record whose host's last snapshot or same line was a rebuild that timed out, with
+is down), rebuilding ([{repo, lag, keptAt}]: each live record whose host's last snapshot line was a rebuild that timed out (a lag line; a same line never is), with
 lag the seconds its kept snapshot is behind, counted to when this file was written, and keptAt when that snapshot was
 made, by this clock, which names the kept snapshot whose lag the Board's Health counts on between two writes)}. It writes stream.json only
 after a line that changed something (a content line) or a stream that went down: a beat or a clock line leaves it as
@@ -356,7 +357,7 @@ class Feed:
         self.lock = threading.Lock()
         self.recs = [{'repo': repo, 'main': m, 'snap': None, 'overlay': None, 'retried': [], 'repoUrl': None, 'lastPushAt': None, 'up': False,
                       'heardAt': None, 'downAt': time.time(), 'error': 'the stream has not opened yet', 'unreachable': False,
-                      'snapAt': None, 'readAt': None, 'failed': None, 'failedAt': None, 'keptAt': None,
+                      'snapAt': None, 'readAt': None, 'clocked': False, 'failed': None, 'failedAt': None, 'keptAt': None,
                       # what the host's loop.json said since the last snapshot line (take_lag, take_loop)
                       'loopNow': None,
                       # when the feed last answered this stream (CLOCK), how many answers and clock lines it had, the
@@ -515,7 +516,7 @@ class Feed:
         # once its next refresh is late.
         every = every_of(ev)
         rec.update(snap=ev['snap'] if every is None else dict(ev['snap'], snapshotEvery=every), overlay=None, repoUrl=ev.get('repoUrl'), lastPushAt=ev.get('lastPushAt'),
-                   up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(at_of(ev['snap'].get('snapshotAt')), now, took_of(ev), rec['ahead']), failed=None, failedAt=None,
+                   up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(at_of(ev['snap'].get('snapshotAt')), now, took_of(ev), rec['ahead']), clocked=rec['ahead'] is not None, failed=None, failedAt=None,
                    keptAt=None, loopNow=None)
 
     def take_same(self, rec, ev, now):
@@ -533,7 +534,7 @@ class Feed:
                        failed=f'{self.host}: a same line it cannot take: {json.dumps(ev, sort_keys=True)[:200]}')
             return True
         snap = dict(rec['snap'], snapshotAt=ev['snapshotAt'], snapshotEvery=every_of(ev))
-        rec.update(snap=snap, up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(at, now, took_of(ev), rec['ahead']),
+        rec.update(snap=snap, up=True, downAt=None, error=None, unreachable=False, snapAt=now, readAt=began(at, now, took_of(ev), rec['ahead']), clocked=rec['ahead'] is not None,
                    failed=None, failedAt=None, keptAt=None, loopNow=None)
         return True
 
@@ -641,7 +642,7 @@ class Feed:
             down = [dict(r, error=r['failed'], downAt=r['failedAt']) if r['up'] else r for r in recs if stale(r)]
             records = None if any(r['snap'] is None for r in recs) else [
                 {'repo': r['repo'], 'main': r['main'], 'snap': self.merged(r), 'steered': r['main'] == self.hmain, 'repoUrl': r['repoUrl'], 'lastPushAt': r['lastPushAt'],
-                 'readAt': iso(r['readAt']), 'retried': r['retried']}
+                 'readAt': iso(r['readAt']), 'clocked': r['clocked'], 'retried': r['retried']}
                 for r in recs]
             error = None
             if records is None:

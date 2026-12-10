@@ -133,6 +133,49 @@ t_renew() {
   endsession; gone || fail "a waiter still runs after the session's process ended"
 }
 
+# Bug caught (self-heals list): a wake relayed to the session's old process, which opened a turn there (a meta user
+# entry with the wake after the stop sent-stop names), was put back in pending at the first stop of the resumed
+# session (same session, a new process) and relayed again. The stop's renew wake (CONVEYOR_FOREMAN_RENEW=0) makes the
+# stop relay what is pending at once: the old wake must not be in it.
+t_resumed() {
+  fixture resumed
+  local tr=$T/transcript.jsonl
+  echo 'an old wake' > "$FD/last-wake.txt" && echo k1 > "$FD/sent-stop" && mkdir -p "$FD/pending" \
+    && echo 'an old wake' > "$FD/pending/20261206T000000Z-1-t.wake.sent-s1.1" || fail "the fixture's sent wake was not made"
+  printf '%s\n' '{"type":"assistant","uuid":"k1"}' '{"type":"user","isMeta":true,"message":{"content":"an old wake"}}' '{"type":"assistant","uuid":"k2"}' > "$tr"
+  jq -cn --arg t "$tr" '{session_id: "s1", stop_hook_active: false, transcript_path: $t}' | CONVEYOR_FOREMAN_RENEW=0 CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2> "$T/stop.err"
+  rc=$?
+  ! grep -q 'an old wake' "$T/stop.err" || fail "the resumed session's stop relayed again a wake whose turn the old process ran: $(cat "$T/stop.err")"
+  [ "$rc" = 2 ] && grep -q '^Renew: ' "$T/stop.err" || fail "the stop did not relay the renew wake (exit $rc): $(cat "$T/stop.err")"
+  endsession; gone || fail "a waiter still runs after the session's process ended"
+}
+
+# Bug caught (self-heals list): the session's start waiter (--start) relayed a wake with an empty sent-stop, so when
+# the session answered it, was closed and resumed, the resumed stop found no stop to read the transcript after and put
+# the wake back in pending: the Foreman answered it twice. The start waiter now notes the transcript's last reply
+# (k1); the resumed stop (a new session's process) reads the wake's turn after it and must not relay the wake again.
+t_startresumed() {
+  fixture startresumed
+  local tr=$T/transcript.jsonl
+  printf '%s\n' '{"type":"assistant","uuid":"k1"}' > "$tr" && mkdir -p "$FD/pending" && echo s1 > "$FD/started" \
+    && echo 'a start wake' > "$FD/pending/20261206T000000Z-1-t.wake" || fail "the fixture's wake was not made"
+  jq -cn --arg t "$tr" '{session_id: "s1", transcript_path: $t}' | CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" --start > /dev/null 2> "$T/start.err"
+  rc=$?
+  [ "$rc" = 2 ] && grep -q 'a start wake' "$T/start.err" || fail "the start waiter did not relay the wake (exit $rc): $(cat "$T/start.err")"
+  [ "$(cat "$FD/sent-stop")" = k1 ] || fail "the start waiter's sent-stop is '$(cat "$FD/sent-stop")', not the transcript's last reply k1"
+  printf '%s\n' '{"type":"user","isMeta":true,"message":{"content":"a start wake"}}' '{"type":"assistant","uuid":"k2"}' >> "$tr"
+  endsession; sleep 600 & SP=$! # sleep: the resumed session's process, ended with the case
+  export CONVEYOR_FOREMAN_SESSION_PID=$SP
+  jq -cn --arg t "$tr" '{session_id: "s1", stop_hook_active: false, transcript_path: $t}' | CONVEYOR_FOREMAN_RENEW=0 CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2> "$T/stop.err"
+  rc=$?
+  ! grep -q 'a start wake' "$T/stop.err" || fail "the resumed session's stop relayed again a wake the start waiter relayed and the session answered: $(cat "$T/stop.err")"
+  [ "$rc" = 2 ] && grep -q '^Renew: ' "$T/stop.err" || fail "the stop did not relay the renew wake (exit $rc): $(cat "$T/stop.err")"
+  # A wake relayed before the session's first reply has an empty sent-stop: its turn is read from the transcript's start.
+  printf '%s\n' '{"type":"user","isMeta":true,"message":{"content":"a first wake"}}' > "$T/new.jsonl"
+  (. "$ROOT/conveyor/foreman/lib.sh" && wake_opened "$T/new.jsonl" '' 'a first wake') || fail "wake_opened with no stop key did not find the wake's turn in a new session's transcript"
+  endsession; gone || fail "a waiter still runs after the session's process ended"
+}
+
 # D2: the Foreman's own stop (the real `foreman.sh off`) ends the watchers with no restart. Bug: with no host file, off
 # took the records as not understood and ended with an error before it stopped the waiter. CONVEYOR_MAIN: the
 # checkout the launcher names, as off never runs for no checkout.
@@ -186,7 +229,8 @@ t_longps() {
 # engine older than marks.sh never writes that index, so in a project pinned to one, a Foreman claimed in an ordinary
 # session never reached its waiter.sh --check, and a dead waiter was not started again until the turn ended. The real
 # shim.sh runs as the hook runs it, on a pinned version folder whose stand-in waiter.sh notes each run: without
-# marks.sh (the older engine) it must run; with it (an engine that writes the index) the shim still ends the hook.
+# marks.sh (the older engine) it must run; with it (an engine that writes the index) it runs once, then the shim ends
+# the hook.
 t_oldindex() {
   CASE=oldindex T=$B/oldindex SP=
   local M=$T/main o=$T/data/conveyor/versions/$OLD
@@ -198,32 +242,74 @@ t_oldindex() {
       || fail "the fixture was not made"
     echo '{"session_id":"s1"}' | bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
     [ "$(cat "$T/runs" 2>/dev/null)" = --check ] || fail "the shim ended the --check hook of a session with no index file on an engine that writes no index"
+    # Bug (self-heals list): s1 was claimed on the older engine before the shim kept any file for such a claim, so the
+    # shim ended its first hook on an engine with marks.sh, and that engine's waiter.sh never indexed the mark.
     : > "$o/conveyor/foreman/marks.sh" && rm -f "$T/runs"
     echo '{"session_id":"s1"}' | bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
-    [ ! -e "$T/runs" ] || fail "the shim ran waiter.sh --check for a session with no index file on an engine that writes the index"
+    [ "$(cat "$T/runs" 2>/dev/null)" = --check ] || fail "the shim ended the first --check hook on an engine with marks.sh of a session with no index file and no checked file"
+    rm -f "$T/runs"
+    echo '{"session_id":"s1"}' | bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
+    [ ! -e "$T/runs" ] || fail "the shim ran waiter.sh --check again for a session that waiter.sh on an engine with marks.sh checked"
   ) || exit 1
 }
 
-# Bug: every session opened on an older engine left a file in the shim's foreman-oldclaim folder (its start and words
-# hooks write one, claimed or not) that nothing took away. The real shim.sh runs the start hook as the hook runs it, on
-# an engine with marks.sh (the pin moved on): a file not written for 8 days goes, one written 6 days ago stays.
+# Bug: every session left a file in the shim's foreman-checked folder (and, before it, foreman-oldclaim) that nothing
+# took away. The real shim.sh runs the start hook as the hook runs it, on an engine with marks.sh: a file not written
+# for 8 days goes, one written 6 days ago stays. Bug (self-heals list): the sweep took away the file the shim kept of
+# a Foreman (s-idle) claimed on an older engine and idle for 8 days, and once the pin moved to an engine with marks.sh
+# the shim ended its --check hooks; now the claim keeps no file, and a session with no file goes on to waiter.sh.
 t_oldclaimage() {
   CASE=oldclaimage T=$B/oldclaimage SP=
-  local M=$T/main o=$T/data/conveyor/versions/$OLD oc=$T/state/conveyor/foreman-oldclaim
+  local M=$T/main o=$T/data/conveyor/versions/$OLD oc=$T/state/conveyor/foreman-checked
   ( unset CONVEYOR_FOREMAN CONVEYOR_FOREMAN_DIR
     export XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state HOME=$T/home CONVEYOR_TEST_SHM=$T/shm CLAUDE_PROJECT_DIR=$M CONVEYOR_HOOK=1
     mkdir -p "$HOME" "$T/shm" "$o/conveyor/foreman" "$M/.conveyor" "$oc" && git init -q "$M" \
       && jq -n --arg c "$OLD" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json" \
       && printf '#!/usr/bin/env bash\ncat > /dev/null\n' > "$o/conveyor/foreman/foreman.sh" && chmod +x "$o/conveyor/foreman/foreman.sh" \
-      && : > "$o/conveyor/foreman/marks.sh" && touch -d '8 days ago' "$oc/s-gone" && touch -d '6 days ago' "$oc/s-open" \
+      && printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$T/runs" > "$o/conveyor/foreman/waiter.sh" && chmod +x "$o/conveyor/foreman/waiter.sh" \
       || fail "the fixture was not made"
+    # s-idle claims on the pinned engine with no marks.sh; every file the shim keeps is then 8 days old.
+    bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh claim s-idle < /dev/null || fail "the claim through the shim failed"
+    find "$T/state/conveyor" -type f -exec touch -d '8 days ago' {} + && touch -d '8 days ago' "$oc/s-gone" \
+      && touch -d '6 days ago' "$oc/s-open" || fail "the fixture was not made"
     echo '{"session_id":"s1"}' | bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh start || fail "the start hook through the shim failed"
-    [ ! -e "$oc/s-gone" ] || fail "the start hook through the shim kept an oldclaim file not written for 8 days"
-    [ -e "$oc/s-open" ] || fail "the start hook through the shim took away an oldclaim file written 6 days ago"
+    : > "$o/conveyor/foreman/marks.sh"
+    echo '{"session_id":"s-idle"}' | bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
+    [ "$(cat "$T/runs" 2>/dev/null)" = --check ] \
+      || fail "the shim ended the --check hook of s-idle, claimed on an older engine before a start hook's sweep 8 days on"
+    [ ! -e "$oc/s-gone" ] || fail "the start hook through the shim kept a checked file not written for 8 days"
+    [ -e "$oc/s-open" ] || fail "the start hook through the shim took away a checked file written 6 days ago"
   ) || exit 1
 }
 
-cases=(update stderr stalekill downkeep renew off sessionend giveup longps oldindex oldclaimage)
+# Bugs (self-heals list): the status views (lib.sh down_since, for /units, and its twin common_wake.down_since) end an
+# outage at a waiter's "started from" line. The real waiter wrote it before it started its watchers, so one that then
+# ended (mktemp fails) ended the outage that a move began, as did the --check hook's notes on the way; and a waiter
+# that writes no such line once its watchers run leaves an old move as the start. The case reads the log the real
+# waiter writes: a run that starts its watchers ends the outage of an older move, and a run whose mktemp fails keeps
+# the move before it as the start.
+t_startline() {
+  CASE=startline
+  mkdir -p "$B/startline/fd" && echo "2026-01-01T00:00:00Z 1 moves to the install $OLD" > "$B/startline/fd/waiter.log" || fail "the fixture was not made"
+  fixture startline
+  wait_until "grep -q 'started from $OLD, listening until the next stop' $FD/waiter.log" || fail "the waiter $H wrote no start line: $(cat "$FD/waiter.log")"
+  endsession; gone || fail "a waiter still runs after the session's process ended"
+  since() { (. "$ROOT/conveyor/foreman/lib.sh" && down_since); }
+  local s; s=$(since)
+  [ -n "$s" ] && [ "$s" != 2026-01-01T00:00:00Z ] || fail "down_since is '$s' after a waiter ran its watchers past the move: $(cat "$FD/waiter.log")"
+  # A stand-in waiter that ran its watchers, then moved to NEW: the outage starts at its move.
+  printf '%s\n' "2026-01-02T00:00:00Z 1 started from $OLD" "2026-01-02T00:00:01Z 1 moves to the install $NEW" >> "$FD/waiter.log"
+  sleep 600 & SP=$! # sleep: the stand-in for the session's process, ended with the case
+  export CONVEYOR_FOREMAN_SESSION_PID=$SP
+  echo '{"session_id":"s1"}' | TMPDIR=$T/none CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$NEW/conveyor/foreman/waiter.sh" --check > /dev/null 2>&1
+  wait_until "grep -q 'ended: no temporary file could be made' $FD/waiter.log" || fail "no waiter ended for want of a temporary file: $(cat "$FD/waiter.log")"
+  endsession; gone || fail "a waiter still runs after its mktemp failed"
+  ! grep -q "started from $NEW" "$FD/waiter.log" || fail "a waiter whose mktemp failed wrote a start line: $(cat "$FD/waiter.log")"
+  s=$(since)
+  [ "$s" = 2026-01-02T00:00:01Z ] || fail "down_since is '$s', not the move's 2026-01-02T00:00:01Z, after a waiter ended before its watchers: $(cat "$FD/waiter.log")"
+}
+
+cases=(update stderr stalekill downkeep renew resumed startresumed off sessionend giveup longps oldindex oldclaimage startline)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

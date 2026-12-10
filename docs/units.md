@@ -133,7 +133,8 @@ right-aligned and the title is what gives way.
   left, and on the right the project and its slots in use against the builder cap (`bookstore · 3/4 slots`, or
   `bookstore · 3 building` when the loop gives no cap), the same count as BUILD MATRIX. The count is never below the
   cards on the belt that the cap counts, even when the loop's last count is lower. When the snapshot is older than the
-  card records, the count is the one the loop gives now. When the loop gives no count, the heading gives the
+  card records, the count is the one the loop gives now. When the snapshot is older and a loop runs but has not given
+  a count yet (after it restarts), the count is `?` (`bookstore · ?/4 slots`). When no loop runs there, the heading gives the
   snapshot's count, or else the cards on the belt that the cap counts. The cap does not count a card that lands or
   has landed: with a cap, `1 landing not counted` follows the slots. When follow-up cards are on the belt, their count
   comes last: `bookstore · 6/8 slots · 1 follow-up`. A follow-up card that landed and waits for its push is not in that
@@ -371,8 +372,10 @@ A word wider than the pane breaks between whole characters.
   says the same.
 - **PICK ORDER**: on the right, `next 5 of 7` when more than five issues are ready, else how many the loop can pick now
   (`2 ready`). An issue that waits for a release is not in this count. A `+` after the count (`next 5 of 7+`, `2+ ready`)
-  means a project listed its full ten, so more issues can be ready after them.
-  Under it, the next five issues in pick order, numbered,
+  means a project has more ready issues than the ones it lists, which are at most ten. While a release holds every
+  issue past them, the count has no `+`.
+  Under it, the next five issues in pick order, numbered: first the ones the loop can pick, then the ones that wait for
+  a release,
   each with its issue (and project when the pane shows more than one), its title cut to fit and its priority
   right-aligned (`P0` and `P1` in the needs-you colour), then `follow-up` or `retried` when it is one. An issue the
   machine holds back says why on a line under it (`waiting for a machine slot: …`). An issue that waits for a
@@ -488,7 +491,8 @@ NEEDS YOU
   of the full suite. Push landed and Run full test suite show only when the project has a full test suite and no
   full run is going on. Then `[ Merge the pull request ]`, only while the rule Land as `pr` has an open pull request.
   Then `release <version>` with `[ Release without tests ]`, while the project's last release run is not released,
-  its version is higher than the newest tag and its release step does not run.
+  its version is higher than the newest tag and its release step does not run. It does not show while the ended run
+  still holds the release lock as it cleans up.
   It sends `conveyor.sh release-run skip <version>`, as the Board's Release panel does.
   Then `Release notes <version>` with a Board address after it, while the state folder has a release notes draft of
   a version higher than the newest tag. The line names the highest such version. The address is
@@ -516,7 +520,9 @@ Board:
 ```
 
 After one press, a button of this line shows its full prompt when the buttons still fit on one line. When they do not
-fit, the button shows only `Click again`, and what the second press does goes under the buttons.
+fit, the button shows only `Click again`, and what the second press does goes under the buttons. When `Click again`
+does not fit either, it is cut short (`Click…`), so the buttons stay on one line. In a pane under 30 columns wide,
+each button has a line of its own, as on the other lines.
 
 Any other line starts with its text, then its buttons. A button of the line with a key has the key after it in dim
 text, for example `[ Pause after current ] p`. The `[ Undo ]` of a done line does not show its key, `u`. One space
@@ -600,7 +606,7 @@ no line for these three chords:
 
 The keys work at the prompt. The pane does not have to be open or have the focus, and a session that starts with the
 pane off reads the board when you press a key. With the pane off, a key that runs an action, not the open key, reads
-your project's snapshot built new for it, unless the Board's live stream is up and gives it. Each key does the same
+your project's snapshot built new for it, also when the Board's live stream is up. Each key does the same
 as a press of its button:
 
 - `conveyor-belt:units.open` opens the pane at the first press.
@@ -819,10 +825,14 @@ Then three reads on this machine:
   the one that your host file gives this checkout's folder name, and the feed's record is found by that main alone. A
   record for a different main does not count. When that snapshot has a map, the map comes from the feed, and no
   command asks for it. When the snapshot has no map, when the feed comes from a different machine, has no record for
-  this checkout, or its stream is down, the map is read as with no feed.
+  this checkout, its stream is down, or that record's snapshot is rebuilding, the map is read as with no feed.
+  The map is also read as with no feed when the Board reads a build machine and does not say that it dated the
+  snapshot by its own clock. An older Board does not say this.
+  When `/units` read the map that way and the stream comes back with a snapshot made before that read, `/units` keeps
+  the map it read until the feed has a newer snapshot.
   An engine that `plugin.commit` pins to an older version does not say which machine its map is on. Then `/units`
-  asks the plugin's own engine for the map. When that engine says the map is on the machine that the Board reads,
-  `/units` takes the feed's map and shows no warning. When it gives no answer, or cannot reach the machine the map is
+  asks the plugin's own engine for the map, which reads it as with no feed. When that engine says the map is on the
+  machine that the Board reads, `/units` shows no warning. When it gives no answer, or cannot reach the machine the map is
   on, `/units` does not take the feed's map,
   also when the Board reads this machine, and a line under the board says `units: the
   test map is not shown: this project's engine is too old to say which machine the map is on; a project that follows

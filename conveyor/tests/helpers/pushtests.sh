@@ -5,12 +5,15 @@
 # The fixture of every case: origin holds main as setup made it. Two landings since: c1 adds lib/cart.js, its test
 # lib/cart.test.js and lib/cart-all.test.js, the pack's runner of the whole suite (test.wholeCommands), which the names
 # link to cart.js too; c2 breaks lib/cart.js, so lib/cart.test.js fails on main. Sets base, l1 and l2; the pack's
-# push.check is <check>. pushnow then pushes c2 as the loop does, its output in push.out.
-pushfix() { # <push.check>
+# push.check is <check>. pushnow then pushes c2 as the loop does, its output in push.out. With <early> set, a commit c0
+# before c1 (no landing) adds lib/cart.test.js already, so the file is there before the oldest landing.
+pushfix() { # <push.check> [<early>]
   setup '[]'
   base=$(git -C "$R" rev-parse HEAD)
   printf '%s\n' 'echo "$(git rev-parse HEAD) $1" >> "$STUB/ran"; bash "$1"' > "$STUB/one"
   tune --argjson c "$1" '.push.check = $c | .test.fileCommand = "bash \"$STUB/one\"" | .test.wholeCommands = ["lib/cart-all.test.js"] | .test.full = "touch \"$STUB/whole\""'
+  [ -z "${2:-}" ] || { mkdir -p "$R/lib" && echo 'grep -qx good lib/cart.js' > "$R/lib/cart.test.js" && git -C "$R" add -A \
+    && git -C "$R" commit -qm c0; } || fail "the commit before the landings could not be made"
   mkdir -p "$R/lib" && echo good > "$R/lib/cart.js" && echo 'grep -qx good lib/cart.js' > "$R/lib/cart.test.js" \
     && echo 'touch "$STUB/whole"' > "$R/lib/cart-all.test.js" && git -C "$R" add -A && git -C "$R" commit -qm c1 \
     && l1=$(git -C "$R" rev-parse HEAD) && echo bad > "$R/lib/cart.js" && git -C "$R" commit -qam c2 && l2=$(git -C "$R" rev-parse HEAD) \

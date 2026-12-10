@@ -305,6 +305,10 @@ EOF
   grep -qF '{"decision":"deny","reason":"conveyor: this session only reads: the tool write_to_file is refused' "$STUB/agy-judge-guard" \
     || fail "the agy judge's call write_to_file {TargetFile: a.txt} was let through: $(cat "$STUB/agy-judge-guard" 2>&1)"
   grep -qF 'F1 [inside the diff' "$STUB/agy-judged" && grep -qx 'body of 7' "$STUB/agy-judged" || fail "the agy judge was not given the review's finding and the issue: $(head -c 600 "$STUB/agy-judged")"
+  # Bug: an agy judge whose message judged() gave the whole staged change (judgefindings(), judgeinlined()) was told to
+  # read it in its file too, and read the diff twice.
+  grep -qxF '# The staged change (git diff --cached)' "$STUB/agy-judged" && ! grep -q 'Read it there' "$STUB/agy-judged" \
+    || fail "the agy judge given the whole staged change in its message was not, or was told to read its file too: $(grep -n 'staged change\|Read it there' "$STUB/agy-judged")"
   [ "$(jf 7 .verdict)" = GO ] && [ "$(jf 7 '.judge.declined[0].reason')" = 'the proof needs a stub built to misbehave' ] && grep -q '^DECLINED: \[P1\] a.txt:2 wrong word' "$wt.review" \
     || fail "the agy review's finding, or the agy judge's decline of it, was not read as the other CLIs' are: $(jr 7) $(jf 7 .judge)"
   [ "$(jf 7 '.judge | [.model, .tokens, .usage, .stats.turns] | tojson')" = '["gem-2-0427",{"claude":47},{"input":40,"write":0,"write1h":0,"read":60,"output":7},1]' ] \
@@ -376,76 +380,78 @@ t_agyguardlink() {
     esac
   done
 }
-# agydecide <worktree>: each line on stdin, <the settings file or --readonly> TAB <the call>, answered by guard.mjs's
-# decide() in one Node run, a line each: the hook's JSON answer, or an empty line for none. The hook as agy starts it,
-# one Node a call, keeps its own cases (t_agyguardtools).
-agydecide() {
-  node --input-type=module -e '
-const { decide } = await import(process.argv[1])
-const { readFileSync } = await import("node:fs")
-for (const l of readFileSync(0, "utf8").split("\n").filter((x) => x !== "")) {
-  const t = l.indexOf("\t"), a = decide(l.slice(0, t), process.argv[2], () => l.slice(t + 1))
-  console.log(a ? JSON.stringify(a) : "")
-}' "$SRC/agy/guard.mjs" "$1"
-}
 
 # Bug: the builder guard did not map agy's file tools now (read_file, write_file, edit_file), so it refused every file
 # call; and it started guard.sh for each call, even one no guard of the card's settings could act on. A call that a
 # hook or a deny rule could act on still runs through guard.sh; one with no such hook or rule is auto_approve at once.
 t_agyguardtools() {
-  local w=$T/$CASE/wt s=$T/$CASE/settings.json in=$T/$CASE/hook.in c out
+  local w=$T/$CASE/wt s=$T/$CASE/settings.json in=$T/$CASE/hook.in c out rows ans r a i n want writes
   command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
   mkdir -p "$w/.agents" && echo a > "$w/a.txt" || fail "the worktree was not made"
-  # The card's settings: a hook on writes that keeps the call it was given and refuses it; a hook on commands that
-  # rewrites them; a deny rule on reads of secret.txt, and one on Glob with a pattern ([x]y) the fast path does not
+  # The card's settings: a hook on writes that adds the call it was given to $in and refuses it; a hook on commands
+  # that rewrites them; a deny rule on reads of secret.txt, and one on Glob with a pattern ([x]y) the fast path does not
   # read, so guard.sh decides each Glob.
   jq -n --arg in "$in" '{hooks: {PreToolUse: [
-      {matcher: "Write|Edit", hooks: [{type: "command", command: "cat > \($in | @sh); echo no writes here >&2; exit 2"}]},
+      {matcher: "Write|Edit", hooks: [{type: "command", command: "cat >> \($in | @sh); echo no writes here >&2; exit 2"}]},
       {matcher: "Bash", hooks: [{type: "command", command: "jq -c \"{hookSpecificOutput: {updatedInput: {command: (.tool_input.command + \\\" -1\\\")}}}\""}]}]},
     permissions: {deny: ["Read(**/secret.txt)", "Glob([x]y)"]}}' > "$s" || fail "the settings file was not written"
   # Settings with a hook whose matcher is a regex (Gr.*), which the fast path does not read: guard.sh decides each
   # call, so a read is not auto_approve and a search meets the hook.
   jq -n '{hooks: {PreToolUse: [{matcher: "Gr.*", hooks: [{type: "command", command: "echo no searches here >&2; exit 2"}]}]}}' > "$s.re" \
     || fail "the settings file was not written"
-  out=$(node "$SRC/agy/guard.mjs" "$s.re" "$w" <<<'{"toolCall": {"name": "read_file", "args": {"Path": "a.txt"}}}' 2>/dev/null)
-  [ -z "$out" ] || fail "guard $s.re (matcher Gr.*) $w, given read_file {Path: a.txt}: answered $out, not nothing (guard.sh allowed it)"
-  out=$(node "$SRC/agy/guard.mjs" "$s.re" "$w" <<<'{"toolCall": {"name": "grep_search", "args": {"Query": "a", "SearchPath": "."}}}' 2>/dev/null)
-  [ "$out" = '{"decision":"deny","reason":"no searches here"}' ] || fail "guard $s.re (matcher Gr.*) $w, given grep_search {Query: a}: answered $out, not the hook's refusal"
-  # Each call, then the start of the answer: - is no answer, a call guard.sh ran on and allowed (a Glob outside the
-  # deny rule [x]y, which the fast path cannot read, so it is not auto_approve).
+  # Each line: the settings file, a tab, the call, a tab, then the answer: - is no answer, a call guard.sh ran on and
+  # allowed (a Glob outside the deny rule [x]y, which the fast path cannot read, so it is not auto_approve; a read under
+  # the matcher Gr.*); an answer that ends in } is the whole answer, any other its start.
   # Bug: a fast-path call (a bare auto_approve) that still started guard.sh answered the same. The bash first on PATH
-  # (screen() starts guard.sh by that name) notes each start in $T/$CASE/started, then runs the real bash.
-  mkdir -p "$T/$CASE/bin" && printf '#!/bin/sh\necho "$*" >> "%s/started"\nexec %s "$@"\n' "$T/$CASE" "$(command -v bash)" > "$T/$CASE/bin/bash" \
+  # (screen() starts guard.sh by that name) notes each start in $T/$CASE/started after its call's number (AGYCALL,
+  # agydecide()), then runs the real bash.
+  # Bug: each call started Node and the guard's CLI again, where decide() answers them all in one run (agydecide()):
+  # the node first on PATH notes each start in $T/$CASE/nodes.
+  agynodes
+  printf '#!/bin/sh\necho "$AGYCALL $*" >> "%s/started"\nexec %s "$@"\n' "$T/$CASE" "$(command -v bash)" > "$T/$CASE/bin/bash" \
     && chmod +x "$T/$CASE/bin/bash" || fail "the bash that notes its starts was not written"
-  while IFS=$'\t' read -r c want; do
-    rm -f "$T/$CASE/started"; out=$(PATH=$T/$CASE/bin:$PATH node "$SRC/agy/guard.mjs" "$s" "$w" <<<"{\"toolCall\": $c}" 2>/dev/null)
-    if [ "$want" = - ]; then [ -z "$out" ]; else [[ $out == "$want"* ]]; fi || fail "guard $s $w, given {toolCall: $c}: answered $out, not $want"
-    case $want in
-      '{"decision":"auto_approve"}') [ ! -e "$T/$CASE/started" ] || fail "guard $s $w, given {toolCall: $c}: auto_approve on the fast path, but started guard.sh: $(cat "$T/$CASE/started")" ;;
-      -) grep -q 'guard\.sh' "$T/$CASE/started" 2>/dev/null || fail "guard $s $w, given {toolCall: $c}: no answer, but guard.sh did not run" ;;
-    esac
-  done <<EOF
-{"name": "read_file", "args": {"Path": "a.txt"}}	{"decision":"auto_approve"}
-{"name": "view_file", "args": {"AbsolutePath": "$w/a.txt"}}	{"decision":"auto_approve"}
-{"name": "list_dir", "args": {"DirectoryPath": "."}}	{"decision":"auto_approve"}
-{"name": "read_file", "args": {"Path": "sub/secret.txt"}}	{"decision":"deny","reason":"conveyor: the card's settings deny Read(**/secret.txt)
-{"name": "find_by_name", "args": {"Pattern": "*", "SearchDirectory": "xy"}}	{"decision":"deny","reason":"conveyor: the card's settings deny Glob([x]y)
-{"name": "find_by_name", "args": {"Pattern": "*", "SearchDirectory": "."}}	-
-{"name": "grep_search", "args": {"Query": "a", "SearchPath": "."}}	{"decision":"auto_approve"}
-{"name": "run_command", "args": {"CommandLine": "ls"}}	{"decision":"auto_approve","overwrite":{"CommandLine":"ls -1"}}
-{"name": "read_file", "args": {"Path": ".agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
-{"name": "edit_file", "args": {"Path": ".agents/hooks.json", "Target": "a", "Replacement": "b"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
-{"name": "write_file", "args": {"Content": "x"}}	{"decision":"deny","reason":"conveyor: this write_file call names no file
-{"name": "invoke_subagent", "args": {}}	{"decision":"deny","reason":"conveyor: the tool invoke_subagent is not one a card session may use
+  # The last three: the file tools reach the card's hooks as Claude's Write and Edit, with the input a Claude hook
+  # reads ($writes, in order).
+  mapfile -t rows <<EOF
+$s.re	{"name": "read_file", "args": {"Path": "a.txt"}}	-
+$s.re	{"name": "grep_search", "args": {"Query": "a", "SearchPath": "."}}	{"decision":"deny","reason":"no searches here"}
+$s	{"name": "read_file", "args": {"Path": "a.txt"}}	{"decision":"auto_approve"}
+$s	{"name": "view_file", "args": {"AbsolutePath": "$w/a.txt"}}	{"decision":"auto_approve"}
+$s	{"name": "list_dir", "args": {"DirectoryPath": "."}}	{"decision":"auto_approve"}
+$s	{"name": "read_file", "args": {"Path": "sub/secret.txt"}}	{"decision":"deny","reason":"conveyor: the card's settings deny Read(**/secret.txt)
+$s	{"name": "find_by_name", "args": {"Pattern": "*", "SearchDirectory": "xy"}}	{"decision":"deny","reason":"conveyor: the card's settings deny Glob([x]y)
+$s	{"name": "find_by_name", "args": {"Pattern": "*", "SearchDirectory": "."}}	-
+$s	{"name": "grep_search", "args": {"Query": "a", "SearchPath": "."}}	{"decision":"auto_approve"}
+$s	{"name": "run_command", "args": {"CommandLine": "ls"}}	{"decision":"auto_approve","overwrite":{"CommandLine":"ls -1"}}
+$s	{"name": "read_file", "args": {"Path": ".agents/hooks.json"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+$s	{"name": "edit_file", "args": {"Path": ".agents/hooks.json", "Target": "a", "Replacement": "b"}}	{"decision":"deny","reason":"conveyor: this call names .agents/
+$s	{"name": "write_file", "args": {"Content": "x"}}	{"decision":"deny","reason":"conveyor: this write_file call names no file
+$s	{"name": "invoke_subagent", "args": {}}	{"decision":"deny","reason":"conveyor: the tool invoke_subagent is not one a card session may use
+$s	{"name": "write_file", "args": {"Path": "b.txt", "Content": "x"}}	{"decision":"deny","reason":"no writes here"}
+$s	{"name": "edit_file", "args": {"Path": "a.txt", "Target": "a", "Replacement": "b", "replace_all": true}}	{"decision":"deny","reason":"no writes here"}
+$s	{"name": "write_to_file", "args": {"TargetFile": "b.txt", "CodeContent": "x"}}	{"decision":"deny","reason":"no writes here"}
 EOF
-  # The file tools reach the card's hooks as Claude's Write and Edit, with the input a Claude hook reads.
-  for c in '{"name": "write_file", "args": {"Path": "b.txt", "Content": "x"}}	{"tool_name":"Write","tool_input":{"file_path":"'"$w"'/b.txt","content":"x"}}' \
-    '{"name": "edit_file", "args": {"Path": "a.txt", "Target": "a", "Replacement": "b", "replace_all": true}}	{"tool_name":"Edit","tool_input":{"file_path":"'"$w"'/a.txt","old_string":"a","new_string":"b","replace_all":true}}' \
-    '{"name": "write_to_file", "args": {"TargetFile": "b.txt", "CodeContent": "x"}}	{"tool_name":"Write","tool_input":{"file_path":"'"$w"'/b.txt","content":"x"}}'; do
-    rm -f "$in"; out=$(node "$SRC/agy/guard.mjs" "$s" "$w" <<<"{\"toolCall\": ${c%%	*}}" 2>/dev/null)
-    [ "$out" = '{"decision":"deny","reason":"no writes here"}' ] && [ "$(jq -c '{tool_name, tool_input}' "$in" 2>&1)" = "${c#*	}" ] \
-      || fail "guard $s $w, given {toolCall: ${c%%	*}}: answered $out, and the hook was given $(cat "$in" 2>&1), not ${c#*	}"
+  writes='{"tool_name":"Write","tool_input":{"file_path":"'"$w"'/b.txt","content":"x"}}
+{"tool_name":"Edit","tool_input":{"file_path":"'"$w"'/a.txt","old_string":"a","new_string":"b","replace_all":true}}
+{"tool_name":"Write","tool_input":{"file_path":"'"$w"'/b.txt","content":"x"}}'
+  out=$(printf '%s\n' "${rows[@]}" | awk -F'\t' -v OFS='\t' '{ print $1, "{\"toolCall\": " $2 "}" }' | PATH=$T/$CASE/bin:$PATH agydecide "$w") \
+    || fail "decide() of guard.mjs could not be run: $out"
+  [ "$(wc -l < "$T/$CASE/nodes")" = 1 ] || fail "the ${#rows[@]} guard calls started Node $(wc -l < "$T/$CASE/nodes") times, not once"
+  mapfile -t ans <<<"$out"
+  for i in "${!rows[@]}"; do
+    r=${rows[i]} n=$((i + 1)) a=${ans[i]-}; want=${r##*$'\t'} c=${r#*$'\t'}; c=${c%$'\t'*}
+    if [ "$want" = - ]; then [ -z "$a" ]; elif [[ $want == *'}' ]]; then [ "$a" = "$want" ]; else [[ $a == "$want"* ]]; fi \
+      || fail "guard ${r%%$'\t'*} $w, given {toolCall: $c}: answered $a, not $want"
+    case $want in
+      '{"decision":"auto_approve"}') ! grep -q "^$n " "$T/$CASE/started" 2>/dev/null || fail "guard ${r%%$'\t'*} $w, given {toolCall: $c}: auto_approve on the fast path, but started guard.sh: $(grep "^$n " "$T/$CASE/started")" ;;
+      -) grep -q "^$n .*guard\.sh" "$T/$CASE/started" 2>/dev/null || fail "guard ${r%%$'\t'*} $w, given {toolCall: $c}: no answer, but guard.sh did not run" ;;
+    esac
   done
+  [ "$(jq -c '{tool_name, tool_input}' "$in" 2>&1)" = "$writes" ] || fail "guard $s $w, given the last three calls: the write hook was given $(cat "$in" 2>&1), not $writes"
+  # The hook as agy starts it (guard.mjs run as a command), its two Node starts here. Bug: a CLI that passed decide()
+  # no settings refused every call, which decide() called above cannot show: the CLI approves a read no guard acts on.
+  out=$(node "$SRC/agy/guard.mjs" "$s" "$w" <<<'{"toolCall": {"name": "read_file", "args": {"Path": "a.txt"}}}' 2>/dev/null)
+  [ "$out" = '{"decision":"auto_approve"}' ] || fail "guard $s $w (the CLI), given read_file {Path: a.txt}: not auto_approve: $out"
   # A settings file the guard cannot read lets nothing through, not even a read no guard could act on.
   out=$(node "$SRC/agy/guard.mjs" "$T/$CASE/none.json" "$w" <<<'{"toolCall": {"name": "read_file", "args": {"Path": "a.txt"}}}' 2>/dev/null)
   grep -qF '"decision":"deny"' <<<"$out" || fail "guard $T/$CASE/none.json (no such file) $w, given read_file {Path: a.txt}: not refused: $out"
@@ -560,7 +566,9 @@ JSON
 
 # Bug (#2941): an agy review and judge were told "You have no shell", though with ast-grep installed agyro() puts the
 # plugin's bin/ on agy's PATH and its read-only guard lets `cb-ast run` through: the reviewer never used it. With
-# ast-grep each prompt must name cb-ast run; with none, it still says there is no shell (cb-ast is not on PATH then).
+# ast-grep each prompt must name cb-ast run. Bug: with none, each still said "You have no shell", though the guard lets
+# rg, grep, find, ls and git searches through either way: each must name those, and not cb-ast (not on PATH then).
+# Neither call is given the change in its message here, so each names its file (t_agyreview has a judge given it).
 t_agyshellsay() {
   local d=$T/$CASE x
   command -v node >/dev/null || fail "node is needed for agyready(), as agy would run the guard hook"
@@ -573,9 +581,11 @@ t_agyshellsay() {
     rm -f "$STUB/agy-asked"
     fx_in "export XDG_DATA_HOME='$d/$x'; antigravityreview \"\$FXWT\" brief instructions gem-1 '' > /dev/null; sec=\$SECONDS agyjudge \"\$FXWT\" i f gem-1 ''"
     [ "$(grep -c -- '-- end --' "$STUB/agy-asked" 2>/dev/null)" = 2 ] || fail "the agy review and judge (ast-grep $x) did not each run agy once: $(cat "$T/$CASE/run.out")"
-    if [ $x = on ]; then [ "$(grep -c "cb-ast run -p '<pattern>' -l <language>" "$STUB/agy-asked")" = 2 ] && ! grep -q 'You have no shell' "$STUB/agy-asked" \
-      || fail "with ast-grep installed, the agy review's and judge's prompts do not each name cb-ast run, or say there is no shell: $(grep -i 'shell' "$STUB/agy-asked")"
-    else [ "$(grep -c 'You have no shell' "$STUB/agy-asked")" = 2 ] && ! grep -q 'cb-ast' "$STUB/agy-asked" \
-      || fail "with no ast-grep, the agy review's and judge's prompts do not each say there is no shell, or name cb-ast: $(grep -i 'shell\|cb-ast' "$STUB/agy-asked")"; fi
+    ! grep -q 'You have no shell' "$STUB/agy-asked" && [ "$(grep -c 'Your shell runs one read-only search a call, with no chain or pipe: rg, grep, find, ls, git diff' "$STUB/agy-asked")" = 2 ] \
+      || fail "with ast-grep $x, the agy review's and judge's prompts do not each name the searches the guard lets through, or say there is no shell: $(grep -i 'shell' "$STUB/agy-asked")"
+    [ "$(grep -c 'Read it there' "$STUB/agy-asked")" = 2 ] || fail "with ast-grep $x, the agy review's and judge's prompts do not each name the file of the change: $(grep -i 'Read it' "$STUB/agy-asked")"
+    if [ $x = on ]; then [ "$(grep -c "cb-ast run -p '<pattern>' -l <language>" "$STUB/agy-asked")" = 2 ] \
+      || fail "with ast-grep installed, the agy review's and judge's prompts do not each name cb-ast run: $(grep -i 'cb-ast' "$STUB/agy-asked")"
+    else ! grep -q 'cb-ast' "$STUB/agy-asked" || fail "with no ast-grep, a prompt names cb-ast: $(grep -i 'cb-ast' "$STUB/agy-asked")"; fi
   done
 }

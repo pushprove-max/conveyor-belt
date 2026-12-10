@@ -132,7 +132,7 @@
     return line;
   }
   // The action what for each selected row, one after the other, to the project on screen at the press. Only one change
-  // is out at a time (send()): the bar waits while another is out.
+  // is out at a time for a project (send()): the bar waits while another is out for the project on screen.
   function run(what, ns = []) {
     if (S.busy || B.running) { say('Wait: the build machine did not answer the last change yet.'); return Promise.resolve(false); }
     const { m: all } = listed(), repo = S.d.repo, repoUrl = S.d.repoUrl, done = [], skipped = [], failed = [];
@@ -146,14 +146,15 @@
       return Promise.resolve(go(what, r, ns, repo)).then((ok) => {
         if (ok) { done.push(nameOf(r)); B.keys.delete(k); return; }
         // send() said why on the panel's line: the build machine's reason.
-        const said = S.said && typeof S.said.text === 'string' ? S.said.text.replace(/^Not done: /, '') : 'not done';
+        // A line about another project kept on screen (say) is not this one's reason.
+        const said = S.said && S.said.repo === repo && typeof S.said.text === 'string' ? S.said.text.replace(/^Not done: /, '') : 'not done';
         failed.push([nameOf(r), said]);
       });
     };
     return Array.from(B.keys).reduce((p, k) => p.then(() => one(k)), Promise.resolve()).then(() => {
       B.running = false;
       if (what === 'depends' && done.length) { B.dep = false; B.depText = ''; }
-      say(result(what, done, skipped, failed, repo, repoUrl));
+      say(result(what, done, skipped, failed, repo, repoUrl), null, undefined, repo);
       draw();
       return true;
     });

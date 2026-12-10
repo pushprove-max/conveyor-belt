@@ -26,15 +26,12 @@ import json
 import os
 import re
 
+# _s: jq's "\(v)", a string as it is, any other value as jq -c writes it.
+from ..snapshot.jqv import tostring as _s
 from . import common, common_wake
 
 HOOKFAIL = "conveyor: a test of the hook failed at "
 TIMEOUT = re.compile(r"^exit (?P<c>[0-9]+) \(124 is the [0-9]+s timeout\): ", re.MULTILINE)  # jq's ^ is a line's start
-
-
-def _s(v):
-    """jq's "\\(v)": a string as it is, any other value as its JSON."""
-    return v if isinstance(v, str) else json.dumps(v, separators=(",", ":"), ensure_ascii=False)
 
 
 def _name(pe):

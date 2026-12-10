@@ -8,7 +8,7 @@
   let PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
     section, setting, ACTS, FILES_MAX, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, WAIT, SENDING, ta,
     ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send, copy,
-    actArgs, stop, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
+    actArgs, actSaid, stop, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
     anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control;
   // The bar's one line when a list action's request got no answer: the build machine may have done some of its files.
   const LOST = "No answer came back. The build machine may have done some of them: check each file's row before you press it again.";
@@ -187,7 +187,7 @@
     });
     if (!chosen(files, 'optimize').files.length) opt.title = RUNNER_WHY;
     const mut = actBtn('Mutation check', 'bulk-mutate', `Mutation check of the ${n} selected files: at the front of the idle queue. ${MUT_WHY}`,
-      () => mutAsk(files.filter((f) => S.sel.has(f.file)).map((f) => f.file), true));
+      () => mutAsk(files.filter((f) => S.sel.has(f.file)), true));
     mut.title = MUT_WHY;
     btns.append(judge, opt, actBtn('Run', 'bulk-run', `Run the ${n} selected files now`, () => startMany('run', files)), mut,
       actBtn('Clear', 'bulk-clear', 'Clear the selection', () => {
@@ -392,15 +392,16 @@
     el.open = S.recentOpen;
     el.addEventListener('toggle', () => { S.recentOpen = el.open; });
     el.append(h('summary', 'board-head', `Recent actions: ${all.filter(running).length} running, ${all.filter(queued).length} queued`));
-    const items = all.map((a) => ({ t: a.start || a.asked, a, file: String(a.file) }))
+    // An action of no file (a suite plan, a pattern scan: file null) has an empty file and no file part in its row.
+    const items = all.map((a) => ({ t: a.start || a.asked, a, file: typeof a.file === 'string' ? a.file : '' }))
       .concat(files.concat(gone).flatMap((f) => optsOf(f).map((o) => ({ t: o.time, o, file: f.file }))))
       .sort((x, y) => (Date.parse(y.t) || 0) - (Date.parse(x.t) || 0));
     if (!items.length) { el.append(h('p', 'board-from', 'No action ran yet. An action that you start on a row shows here.')); return el; }
     const ul = h('ul', 'tests-results-list');
     items.forEach(({ t, a, o, file }) => {
       const li = h('li', 'tests-result-row'), line = h('div', 'tests-result-line'), name = a ? ACTS[a.action] || String(a.action) : 'Optimize';
-      const ref = rows.has(file) ? button(file, 'btn-quiet tests-result-file', 'goto', `Open the row of ${file}`, () => goto(file)) : h('span', 'tests-result-file', file);
-      line.append(h('span', 'board-from', S.ctx.when(t)), h('span', 'board-label', name), ref);
+      const ref = !file ? [] : [rows.has(file) ? button(file, 'btn-quiet tests-result-file', 'goto', `Open the row of ${file}`, () => goto(file)) : h('span', 'tests-result-file', file)];
+      line.append(h('span', 'board-from', S.ctx.when(t)), h('span', 'board-label', name), ...ref);
       if (o) {
         li.dataset.issue = String(o.issue);
         li.dataset.item = `optimize|${window.DASH_TESTS_RULES.optKey(o)}|${file}`;  // its key (tests-rows.js PLACE)
@@ -414,8 +415,8 @@
             lim ? S.ctx.text.measure('Runs', mmss(u), mmss(lim), u / lim) : S.ctx.text.measure('Runs', mmss(u)));
         } else if (queued(a)) line.append(h('span', 'board-from', queuedSaid(a)));
         else line.append(...result(a));
-        if (live(a) && ID.test(a.id)) line.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'stop', `Stop: ${name}, ${a.file}`, () => stop(a)));
-        else line.append(button('Copy', 'btn-quiet', 'copy', `Copy the text: ${name}, ${a.file}`, () => copy(S.texts.get(a.id) || '')));
+        if (live(a) && ID.test(a.id)) line.append(button(S.stopping.has(a.id) ? 'Stopping…' : 'Stop', 'btn-quiet', 'stop', `Stop: ${actSaid(a)}`, () => stop(a)));
+        else line.append(button('Copy', 'btn-quiet', 'copy', `Copy the text: ${actSaid(a)}`, () => copy(S.texts.get(a.id) || '')));
       }
       li.append(line);
       ul.append(li);
@@ -688,7 +689,7 @@
     ({ PACK, CONTROL, S, num, list, obj, one, pct, tests, rules, dk, inForce, shown, marks, say, button, row,
       section, setting, ACTS, FILES_MAX, RUNNER_WHY, MODEL, OTHER, ID, TITLE_MAX, BODY_MAX, NO_SEAT, WAIT, SENDING,
       ta, ctlTests, actions, mmss, limitOf, used, seatOf, tmodel, MUT_WHY, mutAsk, progress, mutNow, actBtn, send,
-      copy, actArgs, stop, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
+      copy, actArgs, actSaid, stop, result, running, queued, live, queuedSaid, actNow, draftIssue, shows, asking, field,
       anyIssueUrl, noIssue, draw, MARKS, fixable, askIssue, draftFix, control } = shared);
     return { actionsHead, selBar, manyModal, optsOf, gainOf, helpedChip, optParts, optRuns,
       optRunSaid, recent, removed, weakened, editsOf, editSaid, editIssue, editsSection, surveyPart, autofile, fromAddress, seatSelect, viewHas };

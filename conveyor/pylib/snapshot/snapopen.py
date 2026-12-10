@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The open issues as the snapshot's last jq gives them (lib/snapshot.sh snapshot(), the comments above $cols and
-$openpart there): the column of each ($cols, for moved.json), open (held, umbrellas, issues, split), and the newest
+"""The open issues as the snapshot gives them (the comments in lib/snapshot.sh): the column of each ($cols, for moved.json), open (held, umbrellas, issues, split), and the newest
 card of an issue when the owner or the engine shut it (shutcard; depstate is cards.depstate())."""
 from ..ruletext import paragraphs
 from .cards import followup, needs, tadone
@@ -87,13 +86,17 @@ def slicecards(s, n):
     sp = s.splits.get(tostring(n))
     if sp is None:
         return None
-    shuts, soff, tid = s.i["shuts"], s.i["soff"], s.tid
+    shuts, soff, tid, mv = s.i["shuts"], s.i["soff"], s.tid, s.i.get("movedout") or None
     lst = g(lastcard(s, n, lambda c: isinstance(g(c, "x", "split", "cards"), list) and c["x"]["split"]["cards"] != []), "x", "split", "cards")
     out = []
     for d in sp:
         e = alt(tid.get(d) if isinstance(d, str) else None, {"card": d, "all": [d]})
         now = alt(e.get("card"), d)
-        if any(jin(c.get("card"), each(e.get("all"))) and ((c.get("step") == "landed" and not jin(c.get("sha"), soff))
+        # A slice the owner dropped as moved out (the fact movedout, `shut <card id> --moved`): ended, not landed, and
+        # not waited for (umbrellas(), lib/slices.sh). Bug: it was read as landed.
+        if mv is not None and any(c.get("card") == now and c.get("step") == "closed" and c.get("reason") == mv for c in s.c):
+            st = "ended"
+        elif any(jin(c.get("card"), each(e.get("all"))) and ((c.get("step") == "landed" and not jin(c.get("sha"), soff))
                                                            or (c.get("step") == "closed" and not jin(c.get("reason"), shuts))) for c in s.c):
             st = "landed"
         elif jin(d, each(lst)) and any(c.get("card") == now and plainshut(c, shuts[0], shuts[1]) for c in s.c):
@@ -187,16 +190,17 @@ def openpart(s):
     mine = alt(g(alt(s.ctl, {}), "held"), [])
     u = {tostring(e.get("number")): e for e in up}
     hl = [heldrow(s, x, u, mine) for x in op if not jin(x.get("number"), ob) and not jin(x.get("number"), qd)]
-    # Landed and open for unmet items, which no label or rule holds (landedopen()): apart from labelOrRule, in landedOpen.
-    hc = {tostring(h["issue"]): ("landedOpen" if h["landedOpen"] is not None else heldcount(h)) for h in hl}
+    # Landed and open for unmet items, which no label or rule holds (landedopen()): apart from labelOrRule, in landedOpen (heldcount()).
+    hc = {tostring(h["issue"]): heldcount(h) for h in hl}
     # Each part's built state: done when its issue is closed or it is built (partbuilt()); notClosed counts the done
     # parts whose issue is still open, and built names them. /units and the Board draw these and do not count again.
     bt = {tostring(x.get("number")): [not truth(p.get("open")) or partbuilt(s, p.get("number"), hl, op) for p in x["parts"]]
           for x in op if alt(x.get("parts"), []) != []}
+    bl = {k: [p.get("ref") for p, d in zip(x["parts"], bt[k]) if d and truth(p.get("open"))]
+          for x in op if alt(x.get("parts"), []) != [] for k in [tostring(x.get("number"))]}
     ums = [{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "parts": [p.get("ref") for p in x["parts"]],
             "done": sum(bt[tostring(x.get("number"))]), "all": len(x["parts"]),
-            "notClosed": sum(1 for p, d in zip(x["parts"], bt[tostring(x.get("number"))]) if d and truth(p.get("open"))),
-            "built": [p.get("ref") for p, d in zip(x["parts"], bt[tostring(x.get("number"))]) if d and truth(p.get("open"))],
+            "notClosed": len(bl[tostring(x.get("number"))]), "built": bl[tostring(x.get("number"))],
             "inFlight": [p["number"] for p in x["parts"] if isinstance(p.get("number"), (int, float)) and jin(p["number"], ob)],
             "closed": [p.get("ref") for p in x["parts"] if not truth(p.get("open"))]} for x in op if alt(x.get("parts"), []) != []]
     iss = sorted([{"issue": x.get("number"), "title": alt(x.get("title"), "")[:200], "lead": lead(x.get("body")), "priority": level(labels(x), i["prio"]), "labels": labels(x),

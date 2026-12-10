@@ -48,7 +48,7 @@ ovlcentry() { jq -c '.cards[] | select(.id == "cQ") | {body, ovlDeps}' "$ST/test
 # in flight, and starts in the turn after OVB lands.
 t_ovlcardswait() {
   ovlcsetup "echo 'cQ DEPENDS $OVB: conveyor/lib/pick.sh'"
-  ovlcturns 'echo "q1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cQ\")] | length" "$ST/cards.jsonl")"; cp "$ST/testactions/cards.json" "$STUB/after1"
+  ovlcturns 'echo "q1 $(ovlcq)"; cp "$ST/testactions/cards.json" "$STUB/after1"
     jq -cn --arg c "'"$OVB"'" --arg s "$(git -C "$R" rev-parse HEAD)" "{card: \$c, issue: 0, step: \"landed\", time: \"2026-11-01T00:05:00Z\", tokens: {claude: 0, codex: 0}, result: \"ok\", sha: \$s, reason: \"\", product: false}" >> "$ST/cards.jsonl"'
   grep -qx 'q1 0' "$T/$CASE/run.out" || fail "cQ started in the first turn, while $OVB, which the check paired it with, was in flight: $(cat "$T/$CASE/run.out")"
   jq -e --arg c "$OVB" '.cards[] | select(.id == "cQ") | .body == "Change ovlpick() in conveyor/lib/pick.sh too.\nDepends on: \($c)" and .ovlDeps == [$c]' "$STUB/after1" >/dev/null \
@@ -64,7 +64,7 @@ t_ovlcardswait() {
 # turn: the next turn's check takes out the line and its ovlDeps item, and cQ starts.
 t_ovlcardsblocked() {
   ovlcsetup "echo 'cQ DEPENDS $OVB: conveyor/lib/pick.sh'"
-  ovlcturns 'echo "q1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cQ\")] | length" "$ST/cards.jsonl")"
+  ovlcturns 'echo "q1 $(ovlcq)"
     jq -cn --arg c "'"$OVB"'" "{card: \$c, issue: 0, step: \"blocked\", time: \"2026-11-01T00:05:00Z\", tokens: {claude: 0, codex: 0}, result: \"blocked\", sha: \"\", reason: \"tests: failed\"}" >> "$ST/cards.jsonl"'
   grep -qx 'q1 0' "$T/$CASE/run.out" || fail "cQ started in the first turn, while $OVB was in flight: $(cat "$T/$CASE/run.out")"
   [ "$RC" = 0 ] && [ "$(ovlcq)" = 1 ] && [ "$(ovlcentry)" = '{"body":"Change ovlpick() in conveyor/lib/pick.sh too.","ovlDeps":null}' ] \
@@ -84,7 +84,7 @@ ovlcparent() { # <answer> [<fields>]
 # so cQ got Depends on: #5 and neither was built. cQ now gets no line and starts; cR, paired with #5 too, still waits.
 t_ovlcardsparent() {
   ovlcparent "printf '%s\n' 'cQ DEPENDS #5: conveyor/lib/pick.sh' 'cR DEPENDS #5: conveyor/lib/pick.sh'"
-  ovlcturns 'echo "q1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cQ\")] | length" "$ST/cards.jsonl")"; cp "$ST/testactions/cards.json" "$STUB/after1"'
+  ovlcturns 'echo "q1 $(ovlcq)"; cp "$ST/testactions/cards.json" "$STUB/after1"'
   grep -qx 'q1 1' "$T/$CASE/run.out" || fail "split part cQ did not start in the first turn: $(cat "$T/$CASE/run.out")"
   jq -e '.cards[] | select(.id == "cQ") | .body == "Change ovlpick() in conveyor/lib/pick.sh too." and .ovlDeps == null' "$STUB/after1" >/dev/null \
     || fail "the check gave split part cQ a Depends on line on its own parent #5: $(cat "$STUB/after1")"
@@ -96,14 +96,14 @@ t_ovlcardsparent() {
 # took the line out only once #5 ended. The next turn takes the line and its item out, and cQ starts.
 t_ovlcardsparentheal() {
   ovlcparent 'echo NONE' '{"body": "Change ovlpick() in conveyor/lib/pick.sh too.\nDepends on: #5", "ovlDeps": [5]}'
-  ovlcturns 'echo "q1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cQ\")] | length" "$ST/cards.jsonl")"'
+  ovlcturns 'echo "q1 $(ovlcq)"'
   [ "$RC" = 0 ] && grep -qx 'q1 1' "$T/$CASE/run.out" && [ "$(ovlcentry)" = '{"body":"Change ovlpick() in conveyor/lib/pick.sh too.","ovlDeps":null}' ] \
     || fail "the turn did not take out cQ's line on its own parent #5 and start cQ (exit $RC): entry $(ovlcentry); $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: a NONE answer must leave cQ to be picked as before: it starts in the first turn with no line added.
 t_ovlcardsnone() {
   ovlcsetup 'echo NONE'
-  ovlcturns 'echo "q1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cQ\")] | length" "$ST/cards.jsonl")"'
+  ovlcturns 'echo "q1 $(ovlcq)"'
   [ -s "$STUB/asked" ] || fail "the check was not asked about cQ beside $OVB: $(cat "$T/$CASE/run.out")"
   [ "$RC" = 0 ] && grep -qx 'q1 1' "$T/$CASE/run.out" && [ "$(ovlcentry)" = '{"body":"Change ovlpick() in conveyor/lib/pick.sh too.","ovlDeps":null}' ] \
     || fail "with the answer NONE cQ did not start in the first turn as it does without the check (exit $RC): entry $(ovlcentry); $(cat "$T/$CASE/run.out")"
@@ -115,7 +115,7 @@ t_ovlcardslane() {
   ovlcsetup "echo 'cQ DEPENDS $OVB: conveyor/lib/pick.sh'"
   ovlcadd tT 'Split a.test.sh' 2026-10-31T00:00:00Z '{"file": "a.test.sh"}'
   jq -c '.cap = 4 | .lanes = [["issue"], ["issue"], ["issue"], ["issue"]]' "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the lanes were not set"
-  ovlcturns 'echo "q1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cQ\")] | length" "$ST/cards.jsonl")"' 3
+  ovlcturns 'echo "q1 $(ovlcq)"' 3
   grep -qx 'q1 0' "$T/$CASE/run.out" || fail "cQ started in the first turn beside $OVB, which the check would pair it with: $(cat "$T/$CASE/run.out")"
   grep -qx 'cQ Split part Q' "$STUB/asked" && ! grep -q '^tT ' "$STUB/asked" \
     || fail "the check did not send cQ, the card the free lane starts, alone: $(cat "$STUB/asked" 2>/dev/null)"
@@ -125,7 +125,7 @@ t_ovlcardslane() {
 t_ovlcardsnext() {
   ovlcsetup "echo 'cQ DEPENDS $OVB: conveyor/lib/pick.sh'"
   ovlcadd cR 'Split part R' 2026-11-01T00:00:02Z
-  ovlcturns 'echo "r1 $(jq -s "[.[] | select(.step == \"picked\" and .entry == \"cR\")] | length" "$ST/cards.jsonl")"' 3
+  ovlcturns 'echo "r1 $(ovlcq cR)"' 3
   grep -qx 'r1 0' "$T/$CASE/run.out" || fail "cR started unjudged in the turn its slot was freed by cQ's wait: $(cat "$T/$CASE/run.out")"
   grep -qx 'cR Split part R' "$STUB/asked" || fail "the next turn did not judge cR: $(cat "$STUB/asked" 2>/dev/null)"
 }

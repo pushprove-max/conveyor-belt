@@ -139,7 +139,7 @@ export type Deploy = Ref & { since: number | null }
 // (issues or cards with no issue), which still have to land: not already fixed (splitNotBuilt).
 export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; notBuilt: boolean; at: number | null; reviews: number; rounds: Review[]; followups: number[]; pushed: boolean | null; issueOpen: boolean; parent: number | null; push: Step['state'] | null; waits: string | null; metrics: Metrics | null }
 // queue is null when no record's queue was read (gh did not list the issues); queueMore: a record gave its full ten,
-// so more may wait behind them. todayUsd is the dollars of today's priced steps, todayLeftOut how many
+// so more may wait behind them; readyMore: a record's pick order has an issue pick may take whose parent (or itself) its ten do not list. todayUsd is the dollars of today's priced steps, todayLeftOut how many
 // steps of today it leaves out for having no price and todayEstimate how many of it are priced as an estimate; todayUsd is null when a record was not read or its price table
 // could not be run. waits: the issues that wait on another, every record's.
 // loops: each record's loop as its control record makes it: running, paused, stopped, "paused by guard"
@@ -169,9 +169,10 @@ export type Loop = { repo: string; state: string; reason: string; loop: boolean 
 // "running" while a release's run makes the coverage map after its suite; suiteResult: the suite's result (passed or
 // failed) once it ended; both '' in a record from an older engine. step: a release's step (release-prep or release), ''
 // when the record does not say; tag: for a release, the newest release tag on main (the snapshot's release.tag), ''
-// when not read and for a full test: when Release without tests is offered (parts/release-skip.js) reads both.
+// when not read and for a full test: when Release without tests is offered (parts/release-skip.js) reads both, and
+// closing: the run ended but still holds the release lock as it gives back its box (false from an older engine).
 export type Suite = { repo: string; kind: string; version: string; step: string; tag: string; sha: string; since: number | null; ended: number | null; state: string; done: number | null; failed: number | null
-  coverage: string; suiteResult: string
+  coverage: string; suiteResult: string; closing: boolean
   machine: { kind: string; name: string; step: string; given: boolean } | null
   rerun: { pass: number; of: number | null; done: number | null; failed: number; at: number | null } | null }
 // A project's release notes drafts in the state folder (the snapshot's release.drafts: each version with a draft, kept
@@ -190,7 +191,7 @@ export type Push = {
 // own: the session's own project, whose cards carry no project name ('' or absent: none is). foremanHas: the blocked
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs. projects: every record of
 // the host file in its order, its snapshot read or not (the METRICS lines' by project; absent: those of loops).
-export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[]; pipeline?: Pipeline[] }
+export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; readyMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[]; pipeline?: Pipeline[] }
 // A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline). from: as a Need's.
 export type Pipeline = { repo: string; issue: number; title: string; from?: Need['from'] }
 export type Fast = { state: 'none' | 'unread' | 'norecord' | 'config' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
@@ -346,6 +347,9 @@ const { splitUmbrella: splitRoot, splitNotBuilt } = (globalThis as unknown as { 
 const landings = (ls: Landed[]) => ls.filter(l => !l.split).length
 // The parent issue of a part (the snapshot's umbrella: the issue it is a GitHub sub-issue of); null for one that is no part.
 const umbrellaOf = (x: any) => { const n = num(x.umbrella); return n !== null && n > 0 ? n : null }
+// The pick order's group of an entry: its parent issue when it is a part, else the issue itself. The READY band
+// (pickCounts) and its `+` (readyMore) count each group once.
+const groupOf = (x: { issue: number; umbrella: number | null }) => x.umbrella ?? x.issue
 // A split part's place in its split (the snapshot's part: {n, of}, 1 <= n <= of, whole numbers); null for any other shape.
 const partOf = (x: any) => {
   const n = num(x.part?.n), of = num(x.part?.of)
@@ -404,7 +408,7 @@ const followupsOf = (j: any, repo: string): Followups => {
     next: f.next.map(x => ({ repo, card: one(x.card), title: one(x.title), priority: one(x.priority) })),
   }
 }
-type Rec = { drafts: Drafts; loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null; pipeline: Pipeline[] }
+type Rec = { drafts: Drafts; loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; readyMore: boolean; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null; pipeline: Pipeline[] }
 // One window of metrics.rates, or null when it is not an object with its hours, running hours and buckets. A bucket that
 // is not an object, or that has no running hour, is idle: its figures are null.
 const isObj = (v: any) => Boolean(v && typeof v === 'object' && !Array.isArray(v))
@@ -474,7 +478,8 @@ const prCardsOf = (j: any, pr: { number: number; carried: string[] }): number =>
 // .claude/scripts/dashboard_panels.sh, a jq def this module cannot read, so kept in step with it. It has landed, is
 // filing its follow-ups or landing, has filed them, or has filed the slices of a split (split.filed or split.cards,
 // or track.grown). A card that waits at its land step (for the landing turn, room under the cap, a release or its
-// seat's CLI) has no done.step (begun(), conveyor/pylib/snapshot/snapbelt.py): halt() stops it.
+// seat's CLI) has no done.step (begun(), conveyor/pylib/snapshot/snapbelt.py): halt() stops it. One that has filed the
+// slices of a split has done.step file, whatever it waits for: halt() leaves it running.
 const stays = (x: any): boolean => x?.landed === true || ['file', 'land'].includes(x?.done?.step)
   || (Array.isArray(x?.track?.detail) && x.track.detail.some((d: any) => d?.name === 'follow-ups filed' && d?.state === 'done'))
   || (!!x?.split && typeof x.split === 'object' && !Array.isArray(x.split) && [x.split.filed, x.split.cards].some(l => Array.isArray(l) && l.length > 0))
@@ -490,6 +495,15 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
   if (!lists.every(l => Array.isArray(l) && l.every((x: unknown) => x && typeof x === 'object')) || typeof j.queue !== 'object' || !j.queue || typeof j.cost !== 'object' || !j.cost) return null
   const card = (x: any): Card => ({ repo, card: one(x.card), issue: num(x.issue) ?? 0, title: one(x.title), name: one(x.name), part: partOf(x) })
   const next = Array.isArray(j.queue.next) ? j.queue.next.filter((x: unknown) => x && typeof x === 'object') : null
+  // queue.order is the whole pick order; queue.next stops at ten. pickCounts needs the whole to tell a waiting part from one that is ready.
+  // An issue the release limit keeps off the belt (its release) is left out: pick takes none of them, so it is not ready.
+  const order = (Array.isArray(j.queue.order) ? j.queue.order : []).filter((x: any) => x && typeof x === 'object' && !one(x.release))
+    .map((x: any) => ({ repo, issue: num(x.issue) ?? 0, umbrella: umbrellaOf(x) }))
+  // readyMore: the whole order (queue.order) has an entry pick may take whose parent (or issue, when it is no part) the
+  // listed ten do not show, as pickCounts keys them: while a release holds every issue there, none is; a further part of
+  // a listed parent adds none. A record with no order (an older engine) has the ten listed alone.
+  const listed = new Set((next ?? []).filter((x: any) => !one(x.release)).map((x: any) => groupOf({ issue: num(x.issue) ?? 0, umbrella: umbrellaOf(x) })))
+  const readyMore = !!next && (Array.isArray(j.queue.order) ? order.some((x: { issue: number; umbrella: number | null }) => !listed.has(groupOf(x))) : next.length >= 10)
   // A blocked card with the Foreman's note: one it works on is the Foreman's (foremanHas), its note in place of the
   // block reason; one that waits for the owner's answer stays in needs with its note.
   const noteOf = (f: any): ForemanNote | null => (f && typeof f === 'object' && one(f.note) ? { note: one(f.note), ask: f.ask === true, since: time(f.since) } : null)
@@ -522,10 +536,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     foremanHas: blocked.filter((n: Need) => n.foreman && !n.foreman.ask),
     belt: j.belt.map((x: any): Belt => ({ ...card(x), ...timesOf(x), step: one(x.step), review: num(x.review), of: num(x.of), stepAt: time(x.stepAt), model: one(x.model) || null, tokens: num(x.tokens?.claude) === null || num(x.tokens?.codex) === null ? null : x.tokens.claude + x.tokens.codex, ...pricedOf(x), reading: x.reading === true, atEnd: x.atEnd === true, parent: parentOf(x), umbrella: umbrellaOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), live: liveOf(x.live), waitsOn: x.waitsOn && typeof x.waitsOn === 'object' && one(x.waitsOn.card) ? card(x.waitsOn) : null })),
     queue: next && next.map((x: any): Queued => ({ repo, issue: num(x.issue) ?? 0, title: one(x.title), priority: one(x.priority), followup: x.followup === true, retried: x.retried === true, parent: parentOf(x), umbrella: umbrellaOf(x), room: one(x.room), release: one(x.release) })),
-    // queue.order is the whole pick order; queue.next stops at ten. pickCounts needs the whole to tell a waiting part from one that is ready.
-    // An issue the release limit keeps off the belt (its release) is left out: pick takes none of them, so it is not ready.
-    order: (Array.isArray(j.queue.order) ? j.queue.order : []).filter((x: any) => x && typeof x === 'object' && !one(x.release))
-      .map((x: any) => ({ repo, issue: num(x.issue) ?? 0, umbrella: umbrellaOf(x) })),
+    readyMore, order,
     // A record whose loop does not give the list (from an older engine, or GitHub did not list the issues) has none.
     // A forced issue is listed here too, marked forced, though it is in the pick order (queue.order): it waits on nothing.
     waits: (Array.isArray(j.queue.waiting) ? j.queue.waiting : []).filter((x: any) => x && typeof x === 'object' && x.forced !== true)
@@ -567,7 +578,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     // A snapshot from an older engine has no suites.
     suites: (Array.isArray(j.suites) ? j.suites : []).filter((x: unknown) => x && typeof x === 'object')
       .map((x: any): Suite => ({ repo, kind: one(x.kind), version: one(x.version), step: one(x.step), tag: x.kind === 'release' ? one(j.release?.tag) : '', sha: one(x.sha), since: time(x.since), ended: time(x.ended), state: one(x.state), done: num(x.done), failed: num(x.failed),
-        coverage: one(x.coverage), suiteResult: one(x.suiteResult),
+        coverage: one(x.coverage), suiteResult: one(x.suiteResult), closing: x.closing === true,
         machine: x.machine && typeof x.machine === 'object' && (x.machine.kind === 'ssh' || x.machine.kind === 'devbox') && one(x.machine.name)
           ? { kind: x.machine.kind, name: one(x.machine.name), step: one(x.machine.step), given: x.machine.kind === 'devbox' && one(x.machine.step) === 'done' && one(x.machine.lease) !== '' } : null,
         rerun: x.rerun && typeof x.rerun === 'object' && num(x.rerun.round) !== null ? { pass: x.rerun.round, of: num(x.rerun.of), done: num(x.rerun.files?.done),
@@ -616,14 +627,17 @@ export const boardOf = (f: Fetched | null, cut: string | null = null): Pick<Stat
 // rebuilding: from stream.rebuilding, each record whose host's snapshot is rebuilding past its time limit, with lag the
 // seconds its kept snapshot is behind; an entry with no repo or no lag of 0 or more is dropped);
 // null when the file is not that, or holds no snapshot of every record yet.
-export type Feed = { host: string; local: boolean; ssh: string; records: { repo: string; main: string; json: unknown; retried?: string[] }[]; live: boolean; heardAt: number | null; error: string
+// A record's readAt: when its snapshot began, by this machine's clock (the Board's, dashboard_stream.py began()); null
+// when the feed does not say. clocked: the Board says a build machine's clock line moved that readAt (false from an
+// older Board, whose readAt over ssh is the host's date).
+export type Feed = { host: string; local: boolean; ssh: string; records: { repo: string; main: string; json: unknown; retried?: string[]; readAt?: number | null; clocked?: boolean }[]; live: boolean; heardAt: number | null; error: string
   rebuilding?: { repo: string; lag: number }[] }
 export const parseStream = (text: string): Feed | null => {
   let j: any
   try { j = JSON.parse(text) } catch { return null }
   if (!j || typeof j !== 'object' || !Array.isArray(j.records) || !j.records.length || !j.stream || typeof j.stream !== 'object') return null
   if (!j.records.every((r: any) => r && typeof r === 'object' && typeof r.repo === 'string')) return null
-  return { host: one(j.host), local: j.local === true, ssh: one(j.ssh), records: j.records.map((r: any) => ({ repo: r.repo, main: typeof r.main === 'string' ? r.main : '', json: r.snap,
+  return { host: one(j.host), local: j.local === true, ssh: one(j.ssh), records: j.records.map((r: any) => ({ repo: r.repo, main: typeof r.main === 'string' ? r.main : '', json: r.snap, readAt: time(r.readAt), clocked: r.clocked === true,
     retried: Array.isArray(r.retried) ? r.retried.flatMap((x: any) => (x && typeof x === 'object' && one(x.card) ? [one(x.card)] : [])) : [] })), live: j.stream.live === true, heardAt: time(j.stream.heardAt), error: one(j.stream.error),
     rebuilding: Array.isArray(j.stream.rebuilding) ? j.stream.rebuilding.flatMap((x: any) => (x && typeof x === 'object' && one(x.repo) && (num(x.lag) ?? -1) >= 0 ? [{ repo: one(x.repo), lag: x.lag as number }] : [])) : [] }
 }
@@ -640,8 +654,8 @@ const REBUILDING = /^units: the (.+) snapshot is rebuilding \(\d+m behind; count
 // (local), as another build machine can keep a checkout at the same path. Host names are not compared: one machine can
 // have two. A fetch of an older engine (fetchPath in units.tsx runs the project's engine) prints no maphost line
 // (mapHost null): it matched the feed's record by path alone and names no machine. units.tsx mapOfOwn then takes the
-// map's lines from the plugin's own fetch (map mode), so mapHost is null here only when the plugin's fetch did not
-// answer, or answered with no record and no map, or when a current fetch (the
+// map's lines from the plugin's own fetch (map mode, which reads the map itself), so mapHost is null here only when the plugin's fetch did not
+// answer, or answered with no map, or when a current fetch (the
 // project's or the plugin's) names no record: hooks/units-fetch.sh prints no maprec or maphost line, only its own
 // testmap line, for a feed of another machine, with no record of this checkout's name, or when the host file is
 // absent or not understood, even with a live feed of one machine (local). With no maprec line no record is looked
@@ -650,18 +664,26 @@ const REBUILDING = /^units: the (.+) snapshot is rebuilding \(\d+m behind; count
 // has a map (so the older fetch read none), a note says how to get a newer engine (OLD_MAP_FETCH: v1.12.0, the first
 // whose fetch prints maphost), and the board's testMap is null: laid over the state (units.tsx boardPart), it clears a
 // map a poll read while the stream was down, which the note says is not shown. With no such record, a feed of another machine, or
-// a feed whose stream is down (its snapshot is old), the board has no testMap: the fetch's testmap line gives the map
-// then, feed or not. ownAt: the fetch's ownat line; own is the board's only in a feed of that ssh target (empty: a feed
+// a feed whose stream is down or whose record is rebuilding (its snapshot is old), the board has no testMap: the fetch's testmap line gives the map
+// then, feed or not. So does a record whose snapshot began (its readAt: by this machine's clock, as the Board moves a
+// build machine's snapshotAt by that machine's clock; with none, a feed of one machine's snapshotAt) before mapAt, when the fetch that read the map began (null: no
+// fetch read one), or, with mapAt, a build machine's record whose readAt the Board does not say is moved (clocked): a
+// stream that comes back prints its kept snapshot as live, not rebuilding, and that snapshot's map is older than the fetch's. ownAt: the fetch's ownat line; own is the board's only in a feed of that ssh target (empty: a feed
 // of one machine) whose record named own is on that main, as the actions go to that machine: a feed that comes, or
 // changes machine or main, between fetches is drawn with no fetch, so it is checked here on each build, not by the
 // fetch. A fetch of an older engine names own with no ownat line: no project gets the keys then, with OLD_OWN_FETCH.
 const sameMachine = (f: Feed, ssh: string | null) => (ssh === null ? false : ssh ? f.ssh === ssh : f.local)
+// A live build machine's feed (of the machine mapHost names) whose record of mapRec has a readAt the Board does not
+// say is on its own clock (clocked): boardOfFeed does not date its map after a fetch read one. An older fetch skips
+// its own read for that map, so units.tsx collect then reads it with the plugin's map fetch.
+export const undatedMap = (f: Feed | null, mapRec: string, mapHost: string | null) =>
+  !!f && f.live && !f.local && sameMachine(f, mapHost) && f.records.some(x => x.main === mapRec && x.clocked !== true)
 // Both notes say how the project gets a newer engine for each way its pack's plugin names one (docs/setup.md): a
 // project that follows releases or main has no plugin.commit, and adding one would pin it to that commit.
 const newerEngine = (to: string) => `a project that follows releases or main gets a newer engine when its loop, a hook or conveyor.sh take takes one; with plugin.commit in .conveyor/project.json, move it to ${to}`
 export const OLD_MAP_FETCH = `units: the test map is not shown: this project's engine is too old to say which machine the map is on; ${newerEngine('a commit of v1.12.0 or later')}`
 export const OLD_OWN_FETCH = `units: no project gets the keys on the live feed's board: this project's engine is too old to say which machine its record is on; ${newerEngine('a newer engine')}`
-export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: string | null, ownAt: OwnAt | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>> => {
+export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: string | null, ownAt: OwnAt | null = null, mapAt: number | null = null): Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>> => {
   const mine = ownAt && sameMachine(f, ownAt.ssh) && f.records.some(r => r.repo === own && r.main === ownAt.main) ? own : ''
   const b = boardFrom(f.host, f.records, mine, f.live)
   // A card's pictures are found, and its actions (a held pipeline change's too) sent, on the machine and main
@@ -681,7 +703,17 @@ export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: strin
     b.notes.push(OLD_MAP_FETCH)
     return { ...b, testMap: null }
   }
-  if (!r || !sameMachine(f, mapHost)) return b
+  // A record rebuilding on its kept snapshot (stream.rebuilding) has an old map, as a down stream's: the fetch reads it.
+  if (!r || !sameMachine(f, mapHost) || f.rebuilding?.some(x => x.repo === r.repo)) return b
+  // A snapshot that began before the fetch read its own map (a kept one a stream that came back printed) has an older map.
+  // A build machine's feed is dated only when the Board says a clock line moved its readAt (clocked): an older Board's,
+  // or one read before any clock line, is the host's date, which a host clock that runs ahead puts after mapAt. The
+  // fetch's map stays over an undated one, and the fetch reads the map at each poll for it (units-fetch.sh; with an
+  // older fetch, units.tsx collect).
+  if (mapAt !== null && undatedMap(f, mapRec, mapHost)) return b
+  // With no readAt (an older Board), a feed of one machine dates its snapshot by its own snapshotAt, on this clock.
+  const began = r.readAt ?? (f.local ? time((r.json as any)?.snapshotAt) : null)
+  if (mapAt !== null && began !== null && began < mapAt) return b
   return { ...b, testMap: testMapFrom((r.json as any)?.testMap) }
 }
 
@@ -716,6 +748,7 @@ const boardFrom = (name: string, records: { repo: string; json: unknown; retried
       queue: queues.length ? mergeQueues(queues) : null,
       order: recs.flatMap(r => r.order),
       queueMore: queues.some(q => q.length >= 10),
+      readyMore: recs.some(r => r.readyMore),
       waits: recs.flatMap(r => r.waits),
       held: [...held].sort((a, b) => a[0].localeCompare(b[0])),
       badDeps: recs.flatMap(r => r.badDeps),
@@ -1190,14 +1223,17 @@ const loopText = (snap: Snap): string => snap.loops
 // A project's cards that take a slot, for its head in ON THE BELT and BUILD MATRIX (slotsOf()). A card that lands or
 // has landed, in Push, is the one kind on the belt that takes no slot. While the snapshot is behind, the count is
 // loop.json's now (now): the kept belt can still hold a
-// card's old row beside the cards started since, which would count it twice. When now is unknown (a snapshot made where
-// the loop does not run has no loop.json to read), the count is health.building, then the belt's cards that take a slot:
+// card's old row beside the cards started since, which would count it twice. When now is unknown while a loop process
+// lives (loop true, health.loop: a loop that restarted has written loop.json with no counts, sayself() in lib/run.sh, until its
+// first turn), the count is null, drawn `?`: the kept health.building and the kept belt can still count a card that
+// has finished since. When now is unknown and no loop runs here (a snapshot made where the loop does not run has no
+// loop.json to read), the count is health.building, then the belt's cards that take a slot:
 // never 0 for a count nobody knows. The Board counts it so only while the snapshot is behind its card records
 // (recordsNewer), not when only loop.json is newer. When not behind, the count is the larger of health.building and the
 // belt's cards that take a slot: health.building is the loop's count at its last write of loop.json, which a turn that
 // fills many slots leaves below the belt (slotCount(), BUILD MATRIX's count too). With no health.building (no loop
 // runs), every card on the belt; with a cap, less the cards in Push, which the head names `landing not counted`.
-const slotCount = (l: Loop): number => (l.behind ? l.now ?? l.building ?? l.onBelt - l.landing
+const slotCount = (l: Loop): number | null => (l.behind ? l.now ?? (l.loop === true ? null : l.building ?? l.onBelt - l.landing)
   : l.building === null ? l.onBelt - (l.cap !== null ? l.landing : 0) : Math.max(l.building, l.onBelt - l.landing))
 // The head's follow-ups figures (followupsOf()), every follow-up counted once, the follow-up issues queued among them:
 // `follow-ups 6 (2 on the belt · 2 queued · 1 held)`, as parts to wrap whole; none without one.
@@ -1579,8 +1615,9 @@ const NEXT = 5
 // machine holds back says why, with the figure that held it: wrapped at its words, as the figure is last. One the
 // release limit keeps off the belt says `waits for release <version>` under it.
 // The follow-up and retried flags sit beside the priority when the title keeps 6 columns of room; else they go under the row.
+// queue: the issues to draw, in the order drawn (QUEUE: the whole order; PICK ORDER: the ready ones first).
 const prioSeg = (p: string): Seg => ({ t: p || 'P3', c: p === 'P0' || p === 'P1' ? C.you : undefined, d: !(p === 'P0' || p === 'P1') })
-const readyRows = (snap: Snap, w: number): Line[] => (snap.queue ?? []).slice(0, NEXT).flatMap((q, i): Line[] => {
+const readyRows = (queue: Queued[], w: number): Line[] => queue.slice(0, NEXT).flatMap((q, i): Line[] => {
   const prio = prioSeg(q.priority)
   const flags = [...(q.followup ? ['follow-up'] : []), ...(q.retried ? ['retried'] : [])].join(' · ')
   const beside = !flags || cols(` ${i + 1} `) + cols(`${q.repo}#${q.issue} `) + (q.parent ? cols(` ↳ #${q.parent}`) : 0) + 6 + 2 + cols(`${prio.t} · ${flags}`) <= w
@@ -1600,7 +1637,7 @@ export const queueModel = (snap: Snap, w: number): Line[] => {
     ...(snap.queue === null ? [empty('not read: GitHub did not list the issues')] : next.length ? []
       : snap.waits.length ? wrapParts(['no issue can be picked: waiting for', ...waitedOn(snap.waits, snap.own ?? '')], w, '  ', ' ', { d: true })
       : [empty(snap.cards ? 'no issue is queued' : 'the queue is empty')]),
-    ...readyRows(snap, w),
+    ...readyRows(snap.queue ?? [], w),
     // The issues that wait on another: not in the pick order, each with what it waits for.
     // A label too long to sit beside the title (with room for 6 columns of it) goes under it, wrapped at its words:
     // beside it, spread would drop the label whole.
@@ -1949,7 +1986,7 @@ const beltId = (b: Belt) => `${idOf(b)}${b.umbrella && (b.issue || !kindOf(b)) ?
 // The pick order's counts, the parts of one parent issue counted as one entry: ready when any part is ready, else
 // waiting when any part waits. An issue the release limit keeps off the belt (its release) is not ready: pick takes none.
 const pickCounts = (snap: Snap): { ready: number; waiting: number } => {
-  const key = (x: { repo: string; issue: number; umbrella: number | null }) => `${x.repo}#${x.umbrella ?? x.issue}`
+  const key = (x: { repo: string; issue: number; umbrella: number | null }) => `${x.repo}#${groupOf(x)}`
   const ready = new Set((snap.queue ?? []).filter(q => !q.release).map(key))
   // snap.queue stops at ten: a parent whose ready part is further down the order (snap.order, which holds no issue that
   // waits for a release) is not waiting either. A part that waits for a release does not take its parent out of WAITING.
@@ -1971,13 +2008,14 @@ const statesOf = (b: Belt): Step['state'][] => (b.track ? b.track.steps.map(st =
 // the step bar's max (stepBars).
 const stepShown = (testSkip: boolean) => (_: unknown, i: number) => !testSkip || STEP_NAMES[i] !== 'Test'
 // The count is the head of ON THE BELT's (slotCount()): while the snapshot is behind, loop.json's now; when that is
-// unknown, health.building, then the belt's cards that take a slot (not those in Push): never 0 for a count nobody
+// unknown, `?` while a loop process lives (it has not counted a turn yet), else health.building, then the belt's cards
+// that take a slot (not those in Push): never 0 for a count nobody
 // knows. When not behind, the larger of health.building and the belt's cards that take a slot. The
 // loop's count of cards that wait follows, `· 2 waiting`, when it is above 0 and `wait` is on; with no count, none is shown.
 // Then, with `wait` on, the count of its cards that wait for the landing pull request (prWait), `· 2 wait for PR #1962`,
 // when it is above 0: they are off the belt, so not counted as building.
 const slotsOf = (l: Loop, wait = true) => {
-  const n = slotCount(l)
+  const n = slotCount(l) ?? '?'
   return [l.cap !== null ? `${n}/${l.cap} slots` : `${n} building`, ...(wait ? waitPartsOf(l) : [])].join(' · ')
 }
 // slotsOf()'s waiting parts, each whole: `2 waiting`, `2 wait for PR #1962`, or none.
@@ -2106,9 +2144,13 @@ const BESIDE = 12
 export const pickModel = (snap: Snap, w: number): Line[] => {
   const all = snap.queue?.length ?? 0
   // An issue that waits for a release (its release) is in the order but not ready: pick takes none until the release ends.
-  const now = (snap.queue ?? []).filter(q => !q.release).length
-  // `+`: a project listed its full ten, so more may be ready past them.
-  const more = snap.queueMore ? '+' : ''
+  // The rows: the ready issues first, as the heading counts them, then the held ones in the room left; each in pick order.
+  const rows = [...(snap.queue ?? []).filter(q => !q.release), ...(snap.queue ?? []).filter(q => q.release)]
+  const now = rows.filter(q => !q.release).length
+  // `+`: a project's pick order has an issue pick may take that its listed ten do not count (readyMore, by parent),
+  // or a further part of a listed parent past the ten (snap.order): this count is of issues, not parents.
+  const listed = new Set(rows.filter(q => !q.release).map(q => `${q.repo}#${q.issue}`))
+  const more = snap.readyMore || (snap.order ?? []).some(x => !listed.has(`${x.repo}#${x.issue}`)) ? '+' : ''
   const ready = snap.queue === null ? 'queue not read' : now > NEXT ? `next ${NEXT} of ${now}${more}` : `${now}${more} ready`
   const pidOf = (u: Umbrella): string => (u.repo ? `${u.repo}#${u.issue}` : `#${u.issue}`)
   const pids = snap.umbrellas.map(pidOf)
@@ -2133,7 +2175,7 @@ export const pickModel = (snap: Snap, w: number): Line[] => {
   }
   return [
     section('PICK ORDER', ready, w),
-    ...readyRows(snap, w),
+    ...readyRows(rows, w),
     ...(snap.umbrellas.length ? [fitWidth([{ t: stack ? 'Parent' : `${padR('Parent', idW)}  Parts`, d: true }], w)] : []),
     // The title goes under Parts, on lines of its own, when the row's counts leave it no room on theirs.
     ...snap.umbrellas.flatMap((u): Line[] => {
@@ -2221,7 +2263,7 @@ const rateParts = (snap: Snap): string[][] => (snap.rates ?? []).map(r => [
   ...(manyProjects(snap) ? [r.repo] : []),`${rate2(r.h24.cardsPerHour)} / h Cards / running h`, `${winUsd(r.h24)(r.h24.usdPerHour)} / h Cost / running h`])
 const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean): { top: Line[]; rest: Line[]; belt: Line[] } => {
   const counts = pickCounts(snap)
-  const ready = snap.queue === null ? '?' : `${counts.ready}${snap.queueMore ? '+' : ''}`
+  const ready = snap.queue === null ? '?' : `${counts.ready}${snap.readyMore ? '+' : ''}`
   const status: Seg[] = [...(s.foreman ? [{ t: foremanText(s.foreman), c: s.foreman.ok ? C.ok : C.you, b: !s.foreman.ok }] : []), ...loopSegs(snap)]
   if (!s.foreman && status.length) status.shift()
   const bugs: Seg | null = s.pluginBugs ? { t: `! ${count(s.pluginBugs.n, 'plugin problem')}`, c: C.you, b: true } : null

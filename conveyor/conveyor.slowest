@@ -112,7 +112,6 @@ recloop 21
 rolloutfixonly 21
 depguard 21
 snapproof 20
-cardfixupfirst 20
 testgated 20
 slicesgrown 20
 packstops 20

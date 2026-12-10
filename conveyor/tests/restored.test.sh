@@ -201,9 +201,21 @@ t_healsfixverdicts() {
     && printf '%s\n' 'h-a STALE ? I cannot tell' 'h-b STALE: gone.' 'h-b STALE? maybe' 'h-c FIXED: the comment says so.' 'h-d NOTCOMMENT: ?' \
       'h-e STALE: **? I cannot tell**' 'h-f STALE probably gone' 'h-g STALE: ~~? I cannot tell~~' 'h-h STALE: (? unsure)' 'h-i FIXED: `x` is gone.' > "$o.ans" \
     || fail "the answer could not be written"
-  ( . "$SRC/lib/healsfix.sh" && healsfixread "$o" "$T/$CASE/v" FIXED STALE NOTCOMMENT ) || fail "healsfixread failed"
-  [ "$(jq -c '[.id, .v, .why]' "$T/$CASE/v" | paste -sd' ' -)" = '["h-c","FIXED","the comment says so."] ["h-i","FIXED","`x` is gone."]' ] \
+  ( export CODE=$SRC && . "$SRC/lib/healsfix.sh" && healsfixread "$o" "$T/$CASE/v" FIXED STALE NOTCOMMENT ) || fail "healsfixread failed"
+  [ "$(jq -c 'select(.v != null) | [.id, .v, .why]' "$T/$CASE/v" | paste -sd' ' -)" = '["h-c","FIXED","the comment says so."] ["h-i","FIXED","`x` is gone."]' ] \
     || fail "the reader did not give h-c's and h-i's verdicts alone: $(cat "$T/$CASE/v")"
+  # Bug it catches (self-heals batch): a refused line left no verdict and no error, so no one could see which line the
+  # reader refused. Each refused entry now names its lines, in the why that healsfixresult() records for the run.
+  local w=$T/$CASE/w
+  [ "$(jq -r 'select(.v == null) | .id' "$T/$CASE/v" | paste -sd' ' -)" = 'h-a h-b h-d h-e h-f h-g h-h' ] \
+    || fail "the reader did not refuse each malformed or repeated answer: $(cat "$T/$CASE/v")"
+  mkdir -p "$w/j" && cp "$T/$CASE/v" "$w/j/second.0.v" && : > "$w/files" && : > "$w/judgeok" \
+    && printf '{"id":"h-%s","file":"src/a.sh"}\n' f b > "$w/entries" \
+    && printf '{"id":"h-%s","pass":false,"checked":false,"why":""}\n' f b > "$w/j/second.0.r" || fail "the run folder could not be written"
+  ( export CODE=$SRC && . "$SRC/lib/healsfix.sh" && HFREC='{"id": "r1", "landing": []}' healsfixresult ) || fail "healsfixresult failed"
+  [ "$(jq -r '"\(.id) \(.result): \(.why)"' "$w/result")" = 'h-f open: the second model gave no verdict: its line `h-f STALE probably gone` is not `<id> <WORD>: <sentence>`
+h-b open: the second model gave no verdict: its lines `h-b STALE: gone.` and `h-b STALE? maybe` answer it more than once' ] \
+    || fail "the run's result did not name each refused line: $(cat "$w/result")"
 }
 
 # Bug it catches (fix c2e5e4c001, the follow-up of issue 2956): the count of a card's picture runs (SHOTS_MAX a round,
@@ -234,8 +246,9 @@ t_checkfixshots() {
 
 # Bug it catches (review of #2932): checked() saved the reply the Done-when check read (dwsave()) with the tree from
 # before its DOCSFIX session, so after that session edited page.md, which the reply cites, and passed, a later gate fix
-# that wrote only the trailers still found page.md changed against the saved tree (dwcited()) and started a DWFIX.
-# The DOCSFIX session (docschecked()) is stubbed as its edit; checked(), checkedrest(), dwsave() and dwcited() are real.
+# that wrote only the trailers still found page.md changed against the saved tree and started a DWFIX. The reply must
+# be saved with the tree the DOCSFIX left. The DOCSFIX session (docschecked()) is stubbed as its edit; checked(),
+# checkedrest() and dwsave() are real.
 t_checkedsavedtree() {
   setup '[]'
   fx_wt 'echo old > page.md' b.txt b
@@ -243,11 +256,10 @@ t_checkedsavedtree() {
   fx_in 'dwchecked() { :; }; lastreply() { echo "D1 met: page.md names the step"; }; began() { :; }; warmon() { :; }; treecheck() { :; }
     docschecked() { echo new > "$FXWT/page.md"; }
     checked c7 7 "$FXWT" "{}" "Build it." build "{}" || exit 1
-    dwsaved "$FXWT" "{}" > "$FXWT.saved" || exit 1; t=$(sed -n 1p "$FXWT.saved"); r=$(sed 1d "$FXWT.saved")
-    [ "$t" = "$(treeof "$FXWT")" ] && echo "saved at the tree now"
-    dwcited "$FXWT" "$t" "$r" || echo "no cited file changed"'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'saved at the tree now\nno cited file changed' ] \
-    || fail "after a DOCSFIX edit of page.md passed (exit $RC), the saved reply was not at the tree now, or a gate fix would find page.md changed: $(cat "$T/$CASE/run.out")"
+    dwsaved "$FXWT" "{}" > "$FXWT.saved" || exit 1; t=$(sed -n 1p "$FXWT.saved")
+    [ "$t" = "$(treeof "$FXWT")" ] && echo "saved at the tree now"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'saved at the tree now' ] \
+    || fail "after a DOCSFIX edit of page.md passed (exit $RC), the saved reply was not at the tree now: $(cat "$T/$CASE/run.out")"
 }
 
 # Bug it catches: when the project's checks failed at the start of the Test step (cardtest(), lib/cardland.sh), the
@@ -307,4 +319,23 @@ t_resumesynthafter() {
   fx_in 'for f in after alone; do i=$(resumeid "$T/$CASE/$f.out" claude) && r=0 || r=$?; echo "$f=$i rc=$r"; done'
   [ "$(cat "$T/$CASE/run.out")" = "$(printf 'after=0aa1-b2 rc=0\nalone= rc=1')" ] \
     || fail "resumeid of a stream with an answer then a <synthetic> note did not name 0aa1-b2 and succeed, or one with the note alone did not fail with no output: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (setnamed(), lib/setgone.sh): with a change that takes the per-rule `on` (test.rules.list.on) out of
+# the schema and keeps the switch test.rules.on, precheck named the JSON example's line that sets the switch's "on"
+# (README.md:8) as naming the removed field. Only the line of the rule's own "on" (README.md:9) names it.
+t_setnamedparenton() {
+  local s='{"properties": {"test": {"properties": {"rules": {"properties": {"on": {"type": "boolean"},
+    "list": {"items": {"properties": {"name": {"type": "string"}, "on": {"type": "boolean"}}}}}}}}}}'
+  setup '[]'
+  # The case's main ignores conveyor/, so its schema is added by force.
+  mkdir -p "$R/conveyor/schema" && jq . <<<"$s" > "$R/conveyor/schema/pack.schema.json" && git -C "$R" add -f conveyor/schema/pack.schema.json \
+    || fail "the schema could not be added to main"
+  fx_wt 'jq "del(.properties.test.properties.rules.properties.list.items.properties.on)" conveyor/schema/pack.schema.json > s.new && mv s.new conveyor/schema/pack.schema.json' \
+    README.md "$(printf '%s\n' '# P' '' '### Test rules' '' 'One switch, `test.rules.on`, turns every rule on or off.' '' '```json' \
+      '"test": {"rules": {"on": true, "list": [' '  {"name": "slow", "on": true}]}}' '```')"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'docdrift "$FXWT"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'README.md:9: names test.rules.list.on, which this change removed' ] \
+    || fail "docdrift of a change that removes test.rules.list.on did not name README.md:9 alone (exit $RC): $(cat "$T/$CASE/run.out")"
 }
