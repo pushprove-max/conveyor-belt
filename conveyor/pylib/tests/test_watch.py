@@ -183,12 +183,13 @@ class RunAsks(Base):
     # Bug it catches: run() kept its own REFRESH and never asked refresh_every, so a quiet watch with an empty belt
     # still asked for a snapshot every 30 s (or a busy one only every 300 s). The real run() loop runs here, in a
     # thread, to its first refresh: a direct call of refresh_every cannot show that run() waits on it.
-    def run_to_refresh(self, belt):
+    def run_to_refresh(self, belt, to_refresh=True):
+        """run() in a thread until its first refresh ask (to_refresh) or its first loop check; then the case is done."""
         s = self.stream()
         s.snapshots = lambda: None  # no snapshot is built: the belt below stands as the last one sent
         s.githubs = s.first_github.set  # GitHub's first answer is in: the stream starts at once
         s.belt, s.models = belt, {}
-        asked, refresh, done = [], threading.Event(), threading.Event()
+        asked, refresh, polled, done = [], threading.Event(), threading.Event(), threading.Event()
 
         def ask(why):
             asked.append(why)
@@ -202,6 +203,7 @@ class RunAsks(Base):
         check_loop = s.check_loop
 
         def check(ask_ps):
+            polled.set()
             if done.is_set():
                 raise Stop
             return check_loop(ask_ps)
@@ -214,7 +216,7 @@ class RunAsks(Base):
         s.ask, s.check_loop = ask, check
         t = threading.Thread(target=run, daemon=True)
         t.start()
-        got = refresh.wait(10)
+        got = (refresh if to_refresh else polled).wait(10)
         done.set()
         t.join(10)
         self.assertFalse(t.is_alive(), "run() did not end in 10 s once the case was done: its thread would run on into the next cases")
@@ -229,6 +231,14 @@ class RunAsks(Base):
         with mock.patch.object(watch, 'REFRESH', 0.2), mock.patch.object(watch, 'IDLE_REFRESH', 600):
             got, asked = self.run_to_refresh({'c1': {'card': 'c1', 'step': 'build'}})
         self.assertTrue(got, f'c1 in its build, REFRESH 0.2 s and IDLE_REFRESH 600 s: run() asked {asked} in 10 s, no refresh')
+
+    def test_run_ends_once_the_case_is_done_with_no_refresh_asked(self):
+        # Bug it catches: the cases above stop the worker at its refresh ask, so a worker that gets none (both refreshes
+        # 600 s here) ran on into the next cases; run_to_refresh asserts it ends at its next poll once done is set.
+        with mock.patch.object(watch, 'REFRESH', 600), mock.patch.object(watch, 'IDLE_REFRESH', 600):
+            got, asked = self.run_to_refresh({}, to_refresh=False)
+        self.assertTrue(got, f'run() checked its loop no time in 10 s (asked {asked})')
+        self.assertNotIn('refresh', asked, 'a refresh was asked: the case did not show a worker that gets none')
 
 
 class LoopNow(Base):

@@ -39,12 +39,8 @@ def stops(*parts):
 
 
 class ReviewStops(unittest.TestCase):
-
-    def test_last_fifty_cards_counted(self):
-        """Bug caught: reviewStops counts every card of the history, or the first 50 in place of the last 50: 55
-        cards end their reviews in turn, the 5 oldest by repeat; only the 50 newest (all go) are counted."""
-        lines = [review(f"c{i}", i * 600, "repeat" if i <= 5 else "go") for i in range(1, 56)]
-        self.assertEqual(stops(lines), {**ZERO, "go": 50})
+    # The last-50 cutoff and the order of two cards of one second are checked through the whole snapshot, in
+    # test_snapshot_assemble.py (ReviewStops), which its `# unit:` line runs when snapcost.py changes too.
 
     def test_last_review_line_of_each_card(self):
         """Bug caught: each review line counts, or the first one of a card does: c1's first review ended nothing
@@ -54,19 +50,9 @@ class ReviewStops(unittest.TestCase):
         lines += [review(f"c{i}", 60, s) for i, s in enumerate(("rebased", "test-fix", "lint-fix", "land"), 3)]
         self.assertEqual(stops(lines), {**ZERO, "newP2": 1, "maxReviews": 1, "other": 4})
 
-    def test_cards_of_one_second_same_whatever_file_holds_them(self):
-        """Bug caught: two cards that end their reviews in one second were ordered by their lines' place in the joined
-        list, so the archive or `retry` moving c1's go out of the live file, while c9's repeat stays live, flipped the
-        50-card cutoff from 50 go to 49 go and 1 repeat. Cards of one second are ordered by card id (c9 after c1)
-        wherever their lines are. Of one card's two lines in one second, the later written still counts (c8: repeat,
-        then go, across the archive and the live file)."""
-        go, rep = review("c1", 0, "go", "GO"), review("c9", 0, "repeat")
-        newer = [review(f"c{i}", i * 60, "go", "GO") for i in range(100, 149)]
-        want = {**ZERO, "go": 49, "repeat": 1}
-        for name, parts in (("both live", ([], [], [rep, go, *newer])), ("go archived", ([go], [], [rep, *newer])),
-                            ("go set aside", ([], [go], [rep, *newer])), ("repeat archived", ([rep], [], [go, *newer]))):
-            with self.subTest(name):
-                self.assertEqual(stops(*parts), want)
+    def test_later_written_of_one_cards_two_lines_in_one_second_counts(self):
+        """Bug caught: of one card's two review lines in one second, the one written first counted: c8's repeat is in
+        the archive and its go, written later, in the live file, so c8 counts as go."""
         self.assertEqual(stops([review("c8", 0, "repeat")], [review("c8", 0, "go", "GO")]), {**ZERO, "go": 1})
 
     def test_cards_that_did_not_end_their_reviews(self):

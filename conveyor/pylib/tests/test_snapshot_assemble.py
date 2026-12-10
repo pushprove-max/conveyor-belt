@@ -15,6 +15,7 @@ python3 -S -m unittest conveyor/pylib/tests/test_snapshot_assemble.py."""
 # unit: conveyor/pylib/views.py
 # unit: conveyor/pylib/rowsview.py
 # unit: conveyor/pylib/snapshot/jqv.py
+# unit: conveyor/pylib/snapshot/snapcost.py
 import contextlib
 import fcntl
 import glob

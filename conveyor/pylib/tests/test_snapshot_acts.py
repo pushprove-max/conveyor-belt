@@ -21,8 +21,7 @@ procs = importlib.import_module("pylib.snapshot.procs")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 
 FNS = [("testlogs", "lib/session.sh"), ("testfails", "lib/testrun.sh"), ("failout", "lib/failat.sh"), ("tapjq", "lib/failat.sh"),
-       ("partjq", "lib/failat.sh"), ("ownfails", "lib/skiptests.sh"), ("ownfailed", "lib/skiptests.sh"), ("skiprun", "lib/skiptests.sh"),
-       ("stuckcard", "lib/run.sh"), ("shutends", "lib/run.sh")]
+       ("partjq", "lib/failat.sh"), ("ownfails", "lib/skiptests.sh"), ("ownfailed", "lib/skiptests.sh"), ("skiprun", "lib/skiptests.sh")]
 # The state database (stdb ask card <card>) and the records (recs) as the fixture's lines; the pack's test.command.
 STUBS = f""". {CONVEYOR}/lib/portable.sh || exit 1
 """ + """stdb() { [ "$1 $2" = "ask card" ] && jq -c --arg c "$3" 'select(.card == $c)' "$LINES"; }
@@ -34,8 +33,8 @@ packget() { [ "$1" = test.command ] && printf -v "$2" '%s' "$CMD"; }
 def shell():
     """The shell's functions the commands are read with, and their stubs."""
     return "\n".join([STUBS, *(f"{v}='{snapfix.quoted(f, v)}'" for v, f in (("RECJQ", "lib/testrun.sh"), ("NOTPASSED", "lib/testrun.sh"),
-                                                                              ("STEPLINE", "lib/records.sh"), ("PIDLINE", "lib/records.sh"),
-                                                                              ("CUTJQ", "lib/failat.sh"), ("NAMEDJQ", "lib/failat.sh"))),
+                                                                              ("CUTJQ", "lib/failat.sh"), ("NAMEDJQ", "lib/failat.sh"),
+                                                                              ("TAPUNJQ", "lib/failat.sh"))),
                       *(snapfix.shfn(n, f) for n, f in FNS)])
 
 
