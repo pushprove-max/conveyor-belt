@@ -9,10 +9,10 @@
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const obj = (v) => (v && typeof v === 'object' ? v : null);
   // Each destination: its key, its name and the app.js tab it shows (the server's PART_TABS name that tab's parts).
-  // The keys 1 to 9 open them in this order (destByKey): a new destination goes last, so no key moves.
-  const DESTS = [['live', 'Live Floor', 'overview'], ['queue', 'Queue', 'overview'], ['belt3d', '3D View', 'belt3d'], ['tests', 'Tests', 'tests'],
-    ['selfheals', 'Self-heals', 'selfheals'], ['benchmarks', 'Benchmarks', 'bench'], ['telemetry', 'Telemetry', 'overview'], ['rules', 'Rules', 'rules'],
-    ['plan', 'Plan', 'plan']];
+  // The strip draws them in this order and the keys 1 to 9 open them by position in it (destByKey).
+  const DESTS = [['live', 'Live Floor', 'overview'], ['queue', 'Queue', 'overview'], ['belt3d', '3D View', 'belt3d'], ['plan', 'Plan', 'plan'],
+    ['rules', 'Rules', 'rules'], ['tests', 'Tests', 'tests'], ['selfheals', 'Self-heals', 'selfheals'], ['telemetry', 'Telemetry', 'overview'],
+    ['benchmarks', 'Benchmarks', 'bench']];
   // The destination one key opens ('1' to '9', in DESTS' order), or null.
   const destByKey = (key) => (typeof key === 'string' && /^[1-9]$/.test(key) ? DESTS[Number(key) - 1] || null : null);
   // Each destination's views, its ?view=: [key, label, the panels it shows (null: each panel of its tab)]. Projects &

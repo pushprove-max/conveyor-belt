@@ -422,7 +422,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 [The Board](docs/board.md) · [/units](docs/units.md) · [Foreman](docs/foreman.md) · [Lanes](docs/lanes.md) · [Releases](docs/releases.md) · [Benchmarks](docs/benchmarks.md)
 
 - **Foreman.** One Claude Code session watches each project with alerts, issue checks, `/conveyor-belt:away` rules, `/conveyor-belt:auto` offline mode, and standing approvals.
-- **The Board.** A local HTTPS app streams live updates for local or SSH projects to nine destinations: Live Floor, Queue, 3D View, Tests, Self-heals, Benchmarks, Telemetry, Rules and Plan. Telemetry shows the machine's health, performance and tuning advice. The Board has a Needs you dock, a ⌘K command palette, authenticator logins, shortcuts, phone layouts, and live processes.
+- **The Board.** A local HTTPS app streams live updates for local or SSH projects to nine destinations: Live Floor, Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks. Telemetry shows the machine's health, performance and tuning advice. The Board has a Needs you dock, a ⌘K command palette, authenticator logins, shortcuts, phone layouts, and live processes.
 - **Metrics and queue forecast.** Track throughput, spend, cycle time, and quality with charts and limit projections. Preview queued, waiting, held, and skipped work with cost forecasts and `Depends on: #N` editing.
 - **`/units` and Claude Desktop.** Watch the belt in Claude Code with `/units`, its side pane, and alerts, or add a Claude Desktop card.
 - **Releases.** Draft commit-checked release notes and run full suites locally, over SSH, or on a Namespace Devbox. Releases reuse passes, rerun after fixes, run hooks, and log overrides.

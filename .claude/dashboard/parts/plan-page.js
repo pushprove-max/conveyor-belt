@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The Plan tab's page, the Board's destination 9 (parts/ct-shell-rules.js DESTS): the planner's Guided Stepper, its 5
+// The Plan tab's page, the Board's destination 4 (parts/ct-shell-rules.js DESTS): the planner's Guided Stepper, its 5
 // stages (CT_SHELL.PLAN_STAGES) in the checklist rail of .onboard-studio and the stage in view beside it, with
 // Previous and Next. A stage is done when the plan has saved its artifact, and is open only when each stage before it
 // is done (CT_SHELL.planStages): a click never marks one done. The plans are the project's, from GET api/plans?repo=

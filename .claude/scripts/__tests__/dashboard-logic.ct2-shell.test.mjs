@@ -16,10 +16,11 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 const PLAN = { id: '0123456789ab', planRev: 3, state: 'done' };
 const SAVED = (o = {}) => ({ decision: false, mockup: false, review: false, filed: false, ...o });
 
-// Bug it catches: Plan put in the middle of DESTS moves a shortcut, 9 opens nothing, or 0 and other keys open one.
-test('destByKey: 1 to 8 keep their destinations, 9 is Plan, any other key none', () => {
+// Bug it catches: DESTS out of the owner's order moves a shortcut (4 not Plan, 9 not Benchmarks), or 0 and other keys
+// open one.
+test('destByKey: 1 to 9 in the owner\'s order, 4 is Plan, 9 is Benchmarks, any other key none', () => {
   assert.deepEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((k) => CT.destByKey(k)[0]),
-    ['live', 'queue', 'belt3d', 'tests', 'selfheals', 'benchmarks', 'telemetry', 'rules', 'plan']);
+    ['live', 'queue', 'belt3d', 'plan', 'rules', 'tests', 'selfheals', 'telemetry', 'benchmarks']);
   ['0', '10', 'n', '', null].forEach((k) => assert.equal(CT.destByKey(k), null, `key ${k}`));
 });
 

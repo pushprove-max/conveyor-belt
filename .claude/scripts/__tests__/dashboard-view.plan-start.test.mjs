@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Control Tower v2's Plan destination (index.html): destination 9 of the strip (parts/ct-shell-rules.js DESTS), the
+// Control Tower v2's Plan destination (index.html): destination 4 of the strip (parts/ct-shell-rules.js DESTS), the
 // Action Dock's fold on it (parts/ct-shell.js apply(), CT_SHELL.dockMove) and the Guided Stepper of parts/plan-page.js,
 // whose stages open only once the stage before has its saved artifact, and its stage 1, Start plan, with its seats and
 // the one confirmation bar bound to the plan's planRev. Shared setup: dashboard-view.helpers.mjs and
@@ -47,14 +47,17 @@ async function page(query, plans = {}, d = full()) {
 const step = (w, n) => $(w, `#plan-stage-${n}`);
 const at = (w) => $(w, '.plan-studio [aria-current="step"]').dataset.stage;
 
-// Bug it catches: Plan added in the middle of DESTS, or the keys still read '12345678', moves a shortcut or leaves 9
-// opening nothing.
-test('keys 1 to 8 open the same destinations as before and 9 opens Plan', async () => {
+// Bug it catches: the strip drawn out of the owner's order, or a key that opens a destination other than the one at
+// its place in the strip (4 not Plan, 9 not Benchmarks).
+test('the strip draws the owner\'s order, keys 1 to 9 open it in that order, and 4 opens Plan', async () => {
   const w = await page('?tab=overview');
-  const want = ['live', 'queue', 'belt3d', 'tests', 'selfheals', 'benchmarks', 'telemetry', 'rules'];
+  const want = ['live', 'queue', 'belt3d', 'plan', 'rules', 'tests', 'selfheals', 'telemetry', 'benchmarks'];
+  assert.deepEqual([...$(w, '#top-nav').children].map((b) => b.dataset.nav), want, 'the drawn strip');
+  assert.deepEqual([...w.document.querySelectorAll('#top-nav .nav-name')].map((s) => s.textContent),
+    ['Live Floor', 'Queue', '3D View', 'Plan', 'Rules', 'Tests', 'Self-heals', 'Telemetry', 'Benchmarks'], 'the strip\'s names');
   want.forEach((d, i) => { key(w, String(i + 1)); assert.equal(dest(w), d, `key ${i + 1}`); });
-  key(w, '9');
-  assert.equal(dest(w), 'plan', 'key 9');
+  key(w, '4');
+  assert.equal(dest(w), 'plan', 'key 4');
   assert.equal(new URL(w.location.href).searchParams.get('tab'), 'plan');
   assert.ok($(w, '#nav-plan').classList.contains('active'), 'the strip marks Plan');
   assert.ok($(w, '#panel-plan .onboard-studio'), 'Plan draws its stepper');
@@ -65,7 +68,7 @@ test('keys 1 to 8 open the same destinations as before and 9 opens Plan', async 
 test('entering Plan folds the Action Dock, n still toggles it, and leaving puts it back as it was', async () => {
   const w = await page('?tab=overview');
   assert.ok(dockShown(w), 'the dock starts open');
-  key(w, '9');
+  key(w, '4');
   assert.ok(!dockShown(w), 'Plan folds the dock');
   key(w, 'n');
   assert.ok(dockShown(w), 'n shows it on Plan');
@@ -73,7 +76,7 @@ test('entering Plan folds the Action Dock, n still toggles it, and leaving puts 
   key(w, '1');
   assert.ok(dockShown(w), 'leaving Plan opens the dock that was open before it');
   key(w, 'n');
-  key(w, '9');
+  key(w, '4');
   key(w, '1');
   assert.ok(!dockShown(w), 'leaving Plan keeps closed the dock that was closed before it');
 });

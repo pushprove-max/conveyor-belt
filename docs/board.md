@@ -84,7 +84,7 @@ the Cost panel's **Cost by card group and builder model** table.
 **User Guide**, in the top strip, opens the Conveyor user guide in a new browser tab. On a tablet or a phone, it is in **Menu**.
 
 The Board's address opens Control Tower v2 ([Control Tower v2](#control-tower-v2)). Its destinations are Live Floor,
-Queue, 3D View, Tests, Self-heals, Benchmarks, Telemetry, Rules and Plan. On this page, a tab is the destination of the same
+Queue, 3D View, Plan, Rules, Tests, Self-heals, Telemetry and Benchmarks. On this page, a tab is the destination of the same
 name, and the Overview tab's panels are on Live Floor, Queue and Telemetry. Live Floor is the live page: you see a
 thing and act on it there. Rules holds each thing that you set once.
 
@@ -592,8 +592,8 @@ The top left shows the Conveyor logo and the name **Conveyor** on its moving bel
 to open **Live Floor**. On a phone, only the name and its belt show. When your system asks for less motion, the belt
 stands still.
 
-The top strip has nine destinations: **Live Floor**, **Queue**, **3D View**, **Tests**, **Self-heals**,
-**Benchmarks**, **Telemetry**, **Rules** and **Plan**. The keys `1` to `9` open them in this order. A badge on a
+The top strip has nine destinations: **Live Floor**, **Queue**, **3D View**, **Plan**, **Rules**,
+**Tests**, **Self-heals**, **Telemetry** and **Benchmarks**. The keys `1` to `9` open them in this order. A badge on a
 destination counts what to look at there:
 
 - **Live Floor**: the projects that are not running, and one more while the machine is paused.
