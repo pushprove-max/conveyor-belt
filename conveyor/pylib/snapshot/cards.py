@@ -5,7 +5,7 @@
   waitson(q, ...)               q with waitsOn on each waiting issue: the state of each issue it waits on (depstate)
   tcqueue(e, ...), queuecards   queue's cards: each card with no GitHub issue waiting to be picked (TCQUEUE), then
                                 its release and its part
-  nextup(upall, rw)             next: the first 10 issues pick would take
+  nextup(upall, rw)             next: the first 10 issues pick would take, the release's held ones in the room left
   built(issues, label, since)   built: the open issues with the built label
   places(rows, every, tid)      where each split part is in its split; partof() gives a row its part: {n, of[, grown]}
   inflight(rows)                inFlight: each open card with the accounts it started on
@@ -439,17 +439,21 @@ def queuecards(tc, rw, place, fuch=None):
 
 
 def nextup(upall, rw):
-    """next: the first 10 issues of upall that pick would take, in its order; None while the pick list is not read."""
+    """next: 10 issues of upall that pick would take, in its order; None while the pick list is not read. The ten are
+    the first 10 the release limit lets through, then the first ones it holds (release) in the room left, all kept in
+    upall's order: held ones ahead of them in the order never push a ready one (a release fix) out of the ten."""
     if upall is None:
         return None
     out = []
-    for x in [x for x in upall if pickable(x)][:10]:
+    for x in [x for x in upall if pickable(x)]:
         o = {"issue": x.get("number"), "title": title(x), "priority": x.get("p"), "followup": not truth(x.get("later")),
              "retried": x.get("again")}
         if truth(x.get("forced")):
             o.update(forced=True, waitsFor=x.get("waits"))
         out.append(relwait(o, rw))
-    return out
+    ready = [i for i, o in enumerate(out) if "release" not in o][:10]
+    keep = set(ready + [i for i, o in enumerate(out) if "release" in o][:10 - len(ready)])
+    return [o for i, o in enumerate(out) if i in keep]
 
 
 def built(issues, label, since):

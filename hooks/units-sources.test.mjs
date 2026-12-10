@@ -145,13 +145,15 @@ test('an issue past the listed ten that the release lets through keeps the `+` o
   assert.match(text(paneParts(s, 100, 0, true).top), /0\+ READY/)
 })
 
-test('a further part of a listed parent past the ten adds no `+` to the ready counts', () => {
+test('a further part of a listed parent past the ten adds `+` to PICK ORDER but none to the READY band', () => {
   // Bug: the `+` compared how many entries the order and the ten have, so a second part of parent #90 (#80, past the
   // ten) turned `9 READY` into `9+ READY`, though the band counts that parent once and no other issue is ready.
+  // Bug: PICK ORDER counts issues, not parents, yet took the band's `+`: it said `next 5 of 9` with #80, a tenth ready
+  // issue, not listed.
   const ready = Array.from({ length: 10 }, (_, i) => ({ issue: 71 + i, title: 'Ready', priority: 'P2', ...(i === 0 || i === 9 ? { umbrella: 90 } : {}) }))
   const s = state({ queue: { next: ready.slice(0, 9), order: ready } })
   const pick = text(pickModel(s.snap, 100))
-  assert.match(pick, /next 5 of 9(?!\+)/, pick)
+  assert.match(pick, /next 5 of 9\+/, pick)
   const top = text(paneParts(s, 100, 0, true).top)
   assert.match(top, /\b9 READY/, top)
 })

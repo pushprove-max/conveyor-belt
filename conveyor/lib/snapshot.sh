@@ -142,7 +142,7 @@
 #   its cores the cores kept for the user (lib/slots.sh slot_reserved) for the Rules tab too: {reserved: the core
 #   numbers, slots: the test-slot pool's size on the cores left (null when not read), unavailable: why this machine
 #   cannot keep cores (slot_reserve_why), else null}.
-# queue: next (the first 10 issues pick would take, in its order: issue, title, priority, followup, retried, and room:
+# queue: next (the first 10 issues pick would take, the release's held ones in the room left, in its order: issue, title, priority, followup, retried, and room:
 #   why the machine holds it back, on the one it holds; one forced past its wait also has forced: true and waitsFor:
 #   the open issues it waits on, in order too, so it keeps its dependency tag; release: the version of the release it
 #   waits for, while the release limit (rellimit(), lib/pick.sh) keeps it off the belt, in order too); and, from the

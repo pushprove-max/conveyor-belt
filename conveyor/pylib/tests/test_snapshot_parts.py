@@ -318,6 +318,17 @@ class Cards(unittest.TestCase):
         self.assertIsNone(cards.nextup(None, RW))
         self.assertIsNone(cards.nextup(None, None))
 
+    def test_next_release_fix_past_ten_held(self):
+        """Bug: next cut the pick list to ten before it marked the release holds, so with ten issues held for the
+        release ahead of the release fix, next held those ten alone and PICK ORDER said `0+ ready` with no row for the
+        fix pick takes. Through its caller, picklists (assemble.py), with the pick list and release given."""
+        assemble = importlib.import_module("pylib.snapshot.assemble")
+        upall = [up(n) for n in range(20, 31)]
+        rw = {"issues": [30], "cards": [], "version": "1.4.0"}
+        with mock.patch.object(assemble, "pickall", return_value=upall), mock.patch.object(assemble, "relwait", return_value=rw):
+            nx = assemble.picklists(None, None, [], None, "area:", "follow-up", "built")[3]
+        self.assertEqual([(x["issue"], x.get("release")) for x in nx], [*((n, "1.4.0") for n in range(20, 29)), (30, None)])
+
     def test_queue_cards(self):
         """queue.cards lists each card with no GitHub issue that waits to be picked, field for field: a held one, one
         waiting on a card or on an issue, one a rule skips, the Tests page card the release takes, one whose parent's

@@ -825,6 +825,8 @@ Then three reads on this machine:
   record for a different main does not count. When that snapshot has a map, the map comes from the feed, and no
   command asks for it. When the snapshot has no map, when the feed comes from a different machine, has no record for
   this checkout, its stream is down, or that record's snapshot is rebuilding, the map is read as with no feed.
+  When `/units` read the map that way and the stream comes back with a snapshot made before that read, `/units` keeps
+  the map it read until the feed has a newer snapshot.
   An engine that `plugin.commit` pins to an older version does not say which machine its map is on. Then `/units`
   asks the plugin's own engine for the map. When that engine says the map is on the machine that the Board reads,
   `/units` takes the feed's map and shows no warning. When it gives no answer, or cannot reach the machine the map is

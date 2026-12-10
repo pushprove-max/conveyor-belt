@@ -72,5 +72,26 @@ class ManualLine(unittest.TestCase):
         self.check(CHECKOUT)
 
 
+class PluginNotes(unittest.TestCase):
+    def test_start_leaves_out_a_note_that_names_its_issue(self):
+        # Catches a Foreman start that does not read conveyor/foreman/filed-note.ere, the filter /units counts by, or
+        # reads its [[:space:]] as a Python class: the start then asked again to file a note already filed as #12.
+        t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, t, True)
+        saved = common.FD
+        self.addCleanup(setattr, common, "FD", saved)
+        common.FD = t
+        home = mock.patch.object(common, "plugin_home", return_value=True)
+        home.start()
+        self.addCleanup(home.stop)
+        with open(t + "/plugin-bugs.md", "w", encoding="utf-8") as f:
+            f.write("# Plugin problems the Foreman noted (for the conveyor-belt repo)\n"
+                    "- 2026-12-01T00:00:00Z · card c1 · setup fails, filed as #12 . · evidence: one.log\n"
+                    "- 2026-12-01T00:00:00Z · card c2 · review stops · evidence: two.log\n")
+        got = context.context_notes(10_000)
+        self.assertIn("review stops", got, f"the open note is not listed: {got}")
+        self.assertNotIn("setup fails", got, f"the note filed as #12 is listed to file again: {got}")
+
+
 if __name__ == "__main__":
     unittest.main()

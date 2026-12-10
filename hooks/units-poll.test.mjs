@@ -18,8 +18,9 @@ const SNAP = {
 }
 const MAP1 = { state: 'running', done: 1, of: 4, started: null }
 const MAP2 = { state: 'running', done: 3, of: 4, started: null }
-const feedOf = ({ live, ssh = '', map }) => JSON.stringify({ host: 'box', local: !ssh, ssh, stream: { live, heardAt: null },
-  records: [{ repo: 'bakery', main: MAIN, snap: { ...SNAP, ...(map ? { testMap: map } : {}) } }] })
+// at: the record's snapshotAt, when its build began (none: a snapshot that does not say).
+const feedOf = ({ live, ssh = '', map, at }) => JSON.stringify({ host: 'box', local: !ssh, ssh, stream: { live, heardAt: null },
+  records: [{ repo: 'bakery', main: MAIN, snap: { ...SNAP, ...(map ? { testMap: map } : {}), ...(at ? { snapshotAt: at } : {}) } }] })
 const flush = () => new Promise(r => setImmediate(r))
 const PATHS = 'paths\t\t/home/u\tbakery\n'
 
@@ -207,6 +208,22 @@ test("a stream that comes back after the plugin's map fetch shows its newer map,
         return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\ntestmap\t${JSON.stringify(MAP1)}\n`
       }
       return mode.startsWith('feed') ? `${PATHS}testmap\t${JSON.stringify(MAP1)}\nmaprec\t${MAIN}\nhost\t\tfeed\t0\n` : null
+    },
+  })
+  assert.deepEqual((await state())?.testMap, MAP2)
+})
+
+test("a stream that comes back on its kept snapshot during the fetch leaves the fetch's newer map", async () => {
+  // Bug (E1): the fetch read 3 of 4 from `conveyor.sh testmap` while the stream was down; on reconnect the stream
+  // published the kept snapshot (1 of 4, built a minute before the fetch) as live and not rebuilding, and the poll put
+  // its older map over the fetch's.
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, map: MAP1 }) } }
+  const { state } = await load({
+    files,
+    fetch: mode => {
+      if (!mode.startsWith('feed')) return null
+      files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, map: MAP1, at: new Date(T - 60_000).toISOString().replace(/\.\d+Z$/, 'Z') }) }
+      return `${PATHS}maprec\t${MAIN}\nmaphost\t\ntestmap\t${JSON.stringify(MAP2)}\nhost\t\tfeed\t0\n`
     },
   })
   assert.deepEqual((await state())?.testMap, MAP2)

@@ -213,7 +213,7 @@ const readTime = async ($: EngineInterface) => {
 let dataOver: string | null = null
 // testMap: the feed's board carries the test map when the fetch named its record (mapRec, boardOfFeed) and the feed is
 // of the machine the fetch's maphost line names; a host's board, and a feed's with no mapRec, of another machine or
-// with its stream down or the record rebuilding, has none: the fetch's testmap line gives it then, and a feed's
+// with its stream down, the record rebuilding or its snapshot older than the fetch's map (mapAt), has none: the fetch's testmap line gives it then, and a feed's
 // board laid over the state keeps it. A feed's board with OLD_MAP_FETCH has a null one: laid over the state, it clears
 // the map, as the note says it is not shown.
 type Board = Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>>
@@ -260,16 +260,22 @@ let ownAt: OwnAt | null = null
 // empty for this machine), whose feed alone carries the map; null with no such line.
 let mapRec = ''
 let mapHost: string | null = null
-// The last board built from the feed, with its text, the own, ownAt, mapRec and mapHost it was built for and the Time it wrote its notes' times
+// When the last fetch that printed its own testmap line began, and that map (null: none did): a feed record's snapshot
+// that began before it has an older map (sources.ts boardOfFeed). A later fetch on the feed that prints none (it read
+// the map in that same older snapshot, its skip test) keeps both, for the same record (mapRec, mapHost): the map
+// shown stays the fetched one until the feed has a snapshot begun after it.
+let mapAt: number | null = null
+let mapGot: Fetched['testMap'] = null
+// The last board built from the feed, with its text, the own, ownAt, mapRec, mapHost and mapAt it was built for and the Time it wrote its notes' times
 // in (clockOf(0), "12:00 AM" or "00:00"): the same text is not parsed into cards again under the same Time. null: the
 // text is not a feed.
-let feedBuilt: { key: string; own: string; ownAt: OwnAt | null; mapRec: string; mapHost: string | null; clock: string; board: Board } | null = null
+let feedBuilt: { key: string; own: string; ownAt: OwnAt | null; mapRec: string; mapHost: string | null; mapAt: number | null; clock: string; board: Board } | null = null
 const feedBoardOf = (key: string): Board | null => {
   const clock = clockOf(0)
-  if (feedBuilt?.key !== key || feedBuilt.own !== own || feedBuilt.ownAt !== ownAt || feedBuilt.mapRec !== mapRec || feedBuilt.mapHost !== mapHost || feedBuilt.clock !== clock) {
+  if (feedBuilt?.key !== key || feedBuilt.own !== own || feedBuilt.ownAt !== ownAt || feedBuilt.mapRec !== mapRec || feedBuilt.mapHost !== mapHost || feedBuilt.mapAt !== mapAt || feedBuilt.clock !== clock) {
     const f = parseStream(key)
     if (!f) return null
-    feedBuilt = { key, own, ownAt, mapRec, mapHost, clock, board: boardOfFeed(f, own, mapRec, mapHost, ownAt) }
+    feedBuilt = { key, own, ownAt, mapRec, mapHost, mapAt, clock, board: boardOfFeed(f, own, mapRec, mapHost, ownAt, mapAt) }
   }
   return feedBuilt.board
 }
@@ -335,6 +341,8 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
     if (knows === false) noStamp = true
     else if (knows) taking = readStamps($, cwd)
   }
+  // When the fetch begins: a testmap line it prints is read after this (mapAt).
+  const fetchAt = await $.clock.now()
   // The script gives the host 50 s; the engine's own 30 s default would cut a slow answer short.
   const [r, taken] = await Promise.all([
     $.process.run(['bash', await fetchPath($, cwd), ...mode], { cwd, timeoutMs: 75_000 }).catch(() => undefined),
@@ -357,6 +365,8 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
     own = f.own
     // A new object only when the line changed: feedBoardOf compares it by reference.
     if (f.ownAt?.ssh !== ownAt?.ssh || f.ownAt?.main !== ownAt?.main) ownAt = f.ownAt
+    if (f.testMap) [mapAt, mapGot] = [fetchAt, f.testMap]
+    else if (!fed0 || f.mapRec !== mapRec || f.mapHost !== mapHost) [mapAt, mapGot] = [null, null]
     mapRec = f.mapRec
     mapHost = f.mapHost
     foremanDir = f.foremanDir
@@ -386,9 +396,10 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
     // The feed's board's map, when it gives one: the feed live, of the machine the fetch reads the map at, and its
     // record of this checkout carrying the map and not rebuilding. That feed was read after the fetch, so its map is
     // newer than a testmap line the fetch read while the stream was down. A board with no map (the host's, or a feed's
-    // of another machine, whose stream is down, whose record is rebuilding on a kept snapshot, or with no record of
-    // this checkout) leaves the fetch's. A board with OLD_MAP_FETCH shows no map, as its note says, not the fetch's.
-    testMap: f && !board.notes.includes(OLD_MAP_FETCH) ? (board.testMap ?? f.testMap ?? firstMap ?? null) : null,
+    // of another machine, whose stream is down, whose record is rebuilding on a kept snapshot or has a snapshot that
+    // began before a fetch read its map (mapAt), or with no record of this checkout) leaves the fetch's: this one's, else
+    // the one an earlier fetch read (mapGot). A board with OLD_MAP_FETCH shows no map, as its note says, not the fetch's.
+    testMap: f && !board.notes.includes(OLD_MAP_FETCH) ? (board.testMap ?? f.testMap ?? firstMap ?? mapGot ?? null) : null,
     engine: f ? f.engine : null,
     boardUrl: await nameBoardUrl($, cwd),
   }
