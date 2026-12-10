@@ -314,10 +314,10 @@ def unreported(turn, w):
         return ""
     lrepos = sorted({r for x in left if (r := line_repo(x, repos)) is not None})
     now = common.blocked_now(lrepos) if now is None else now
-    # A record whose health does not read is judged by its kept snapshot when the host read that after the wake (its
-    # health time): the card had blocked by then, so a snapshot that no longer holds it shows it moved (a retry in
-    # another session). One read before the wake can predate the block, so its lack of the card says nothing, also when
-    # a slow status saved it after the wake.
+    # A record whose health does not read is judged by its kept snapshot when the host read that after the wake (the
+    # time common._read_at gives it, as recordsReadAt of its recordsNow): the card had blocked by then, so a
+    # snapshot that no longer holds it shows it moved (a retry in another session). One read before the wake can
+    # predate the block, so its lack of the card says nothing, also when a slow status saved it after the wake.
     try:
         waked = os.stat(common.FD + "/last-wake.txt").st_mtime
     except OSError:

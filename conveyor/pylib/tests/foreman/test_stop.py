@@ -235,6 +235,19 @@ class HostDown(unittest.TestCase):
         self.assertIn("Alpha: Work: not yet reported: blocked #7",
                       self.stop_reason("Alpha: Work", "#7 is blocked since 2026-12-01T00:00:00Z: tests failed"))
 
+    def test_a_records_read_is_dated_by_its_recordsreadat_to_the_millisecond(self):
+        # Bug caught (E1): the status's records read was dated by snapshotAt + snapshotAge, up to 999 ms early, as
+        # snapshotAt is cut to the second: a kept file of 23:55:00.800 read at 1796083000.400 printed 23:55:00
+        # (1796082900) and 99.600, 1796082999.600, not after the wake at 1796083000, so "Idle" stayed refused. Its recordsReadAt, 1796083000.4, lets it pass; 1796082999.9, a read before the wake
+        # (the card may not have blocked yet), still holds the card.
+        for read, held in ((1796083000.4, False), (1796082999.9, True)):
+            with self.subTest(read=read):
+                with open(self.t + "/conveyor-snapshot-acme.json", "w", encoding="utf-8") as f:
+                    f.write(json.dumps({"snapshotAt": "2026-11-30T23:55:00Z", "snapshotAge": 99.6, "recordsNewer": True,
+                                        "recordsNow": {"blocked": [], "waiting": []}, "recordsReadAt": read,
+                                        "health": {"time": "2026-11-30T23:55:00Z", "blocked": []}}) + "\n")
+                self.assertEqual(LINE in self.run_at(True), held, read)
+
 
 if __name__ == "__main__":
     unittest.main()

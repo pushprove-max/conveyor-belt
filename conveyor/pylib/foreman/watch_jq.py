@@ -35,6 +35,13 @@ REF = r'''def ref: (.name | strings) // (.issue | numbers | select(. > 0) | "#\(
 # A line's text on one line (squeeze), cut at onecap characters (one): a check of whether a text fits uses the same two.
 ONE = r'''def squeeze: tostring | gsub("\\s+"; " "); def onecap: 240; def one: squeeze | .[0:onecap];'''
 
+# The key of the row PROBLEMS makes of a health stuck entry (not one the stopped engine holds): its own stopped
+# process (its pid), what the engine did of it (did: "ended and retried"), else the card alone. restuck()
+# (common_wake.py) keeps a row only while health now gives its card that key: a card restarted since has a new
+# problem, not the row's old one.
+STUCKKEY = r'''def stuckkey: if ((.stopped | objects | .pid) // null | type) == "number" then "stopped:\(.card):\(.stopped.pid)"
+  elif .did then "stuck:\(.card):\(.did)" else "stuck:\(.card)" end;'''
+
 # A snapshot's problems, one per line: <key> TAB <kind> TAB <issue numbers, "#n" by spaces> TAB <text>. Fails for
 # anything but a snapshot holding a health record. idle is a candidate here: record() reports it on its second poll.
 # An awaited issue that landed names its commit (the snapshot's or the history's landed, pushedCards or metrics.cards
@@ -75,10 +82,10 @@ PROBLEMS_BODY = r'''
       | ["stopped:engine:\(.pid)", "stopped", ($held | join(" ")), "the engine is stopped (state T) since \(.since): \(cont) resumes it"
         + (if $held == [] then "" else " (it holds \($held | join(", ")))" end) + ($own | join(""))]),
     (.stuck[] | (if (.alive.pid? | type) != "number" then "" elif .alive.shut != true then "; its own process \(.alive.pid) is alive, in a step `conveyor.sh shut` leaves to finish" else "; its own process \(.alive.pid) is alive: `conveyor.sh shut \(.card)` ends it, then `conveyor.sh retry \(if (.issue | type) == "number" and .issue > 0 then .issue else .card end)` takes the card" end) as $alive | if .stopped.of? == "engine" then empty
-      elif ((.stopped | objects | .pid) // null | type) == "number" then ["stopped:\(.card):\(.stopped.pid)", "stopped", ref,
+      elif ((.stopped | objects | .pid) // null | type) == "number" then [stuckkey, "stopped", ref,
         "\(who): its process is stopped (state T) since \(.stopped.since // .since): \(.stopped | cont) resumes it" + (if .process == "busy" and (.cpuAt | type) == "string" then "; a program under it last used CPU at \(.cpuAt)" else "" end)] # busy: health gives it only to a card listed for a stopped process (not late)
-      elif .did then ["stuck:\(.card):\(.did)", "stuck", ref, "\(who) is stuck: no progress since \(.since) at \(.step); the engine \(.did) it\($alive)"]
-      else ["stuck:\(.card)", "stuck", ref, "\(who) is stuck: " + (
+      elif .did then [stuckkey, "stuck", ref, "\(who) is stuck: no progress since \(.since) at \(.step); the engine \(.did) it\($alive)"]
+      else [stuckkey, "stuck", ref, "\(who) is stuck: " + (
       if (.cases | type) == "array" then "its test step has had \(.cases | map(tostring) | join(", ") | one) running since \(.since)"
       # A wait on a card that is gone (health's late is not on it): the card it waits on, and how long it has waited in all.
       elif (.waitsOn | type) == "object" and .late != true then "it waits on \(.waitsOn | ref), which is gone, since \(.since)"
@@ -297,7 +304,7 @@ OWED = r'''def owed($pushed): $ARGS.named.owed // [] | .[] | select(.[0] | IN($p
 
 def problems():
     """PROBLEMS, with the owed-check rows' def (OWED) in its place."""
-    return SUITE + PUSHED + REF + ONE + OWED + PROBLEMS_BODY
+    return SUITE + PUSHED + REF + ONE + STUCKKEY + OWED + PROBLEMS_BODY
 
 
 # Whether the history must be asked for: an awaited issue, or an issue of an owed-check line, not pushed by the

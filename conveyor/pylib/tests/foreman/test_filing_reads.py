@@ -72,6 +72,11 @@ class Verdict(unittest.TestCase):
         for cmd in ("rg -n 'conveyor.sh testissue' docs/foreman.md 2>/dev/null", "grep -rn 'ask alpha testissue' docs 2>&1"):
             self.assertEqual(self.run_main(hook(cmd)), (3, ""), cmd)
 
+    def test_search_of_a_file_glob_is_no_filing(self):
+        # Bug caught (self-heals list, E2): a glob (docs/*.md) in a search was refused by the word-for-word read, so
+        # the search's quoted pattern was read as a testissue filing and the search refused.
+        self.assertEqual(self.run_main(hook("rg -n 'conveyor.sh testissue' docs/*.md 2>/dev/null")), (3, ""))
+
     def test_redirection_hides_no_filing(self):
         # Catches a SEARCH_REDIR read that hid a real command: a testissue in a search's command substitution, and one
         # with a redirection that is no search, are still checked filings (refused here: no Cause in their body).

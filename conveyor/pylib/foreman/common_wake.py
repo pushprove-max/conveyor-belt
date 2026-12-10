@@ -24,7 +24,7 @@ from ..snapshot.jqv import (
     tostring,
 )
 from ..snapshot.release import cksum
-from . import common
+from . import common, watch_jq
 from .common import (
     CODE,
     _env,
@@ -320,9 +320,10 @@ def restuck(last, rows, recs, seen, snaps, put):
     """(rows, 0): rows (the poll's, "<repo> TAB <key> TAB <kind> TAB <issues> TAB <text>") less each stuck or stopped
     card, not reported yet, of a record read before last that recheck() of its snapshot of this poll (snaps, by repo:
     the one its rows came from, not the kept file, which `foreman status` can rewrite with the card at a newer step),
-    made now, no longer lists stuck at the same step: the reads of the records after it can take minutes, in which the
-    card can land or move on. The record last is checked so too once an earlier one was: those health reads take as
-    long. Each such row health still lists wakes at once, put(<its rows>), as reidle() does: the next record's health
+    made now, no longer lists stuck at the same step with the row's key (watch_jq.STUCKKEY): the reads of the records
+    after it can take minutes, in which the card can land or move on, or be restarted for a stall (a new key, "ended and
+    retried", whose row the next poll makes; the old row's text is the no-output reason). The record last is checked
+    so too once an earlier one was: those health reads take as long. Each such row health still lists wakes at once, put(<its rows>), as reidle() does: the next record's health
     read, or reidle()'s snapshot reads, come after its wake, not between its check and its wake; (rows, put's exit)
     when put does not give 0. A record with no snapshot of this poll that reads keeps its rows. recheck()'s stderr goes
     to the record's error file, which the next poll keeps the notes of (setasidekeep()); each set-aside note that
@@ -337,13 +338,14 @@ def restuck(last, rows, recs, seen, snaps, put):
             continue
         waited = True
         err = f"{common.FD}/conveyor-watch-{repo}.err"
-        rc, keep = jq(".health.stuck | arrays | .[] | objects | .card | strings", recheck(repo, main, snap, err), "-r")
+        rc, keep = jq(watch_jq.STUCKKEY + " .health.stuck | arrays | .[] | objects | select(.card | strings) | stuckkey",
+                      recheck(repo, main, snap, err), "-r")
         k = {"\t".join(r.split("\t")[:2]) for r in rows}
         rows = rows + [f"{repo}\t{x}" for x in setasiderows(heard(_read(err))) if f"{repo}\t{x.split(chr(9))[0]}" not in k]
         if rc != 0:
             continue
         kept = set(keep.split("\n"))
-        rows = [r for r in rows if not _unrep(r, repo, s) or (fld(fld(r.split("\t"), 1).split(":"), 1) in kept)]
+        rows = [r for r in rows if not _unrep(r, repo, s) or fld(r.split("\t"), 1) in kept]
         now = [r for r in rows if _unrep(r, repo, s)]
         r = put(now) if now else 0
         if r:

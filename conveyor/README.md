@@ -3497,7 +3497,8 @@ snapshot idle. When the card records or `loop.json` changed after the snapshot w
 gives what the card records and `loop.json` say now: `blocked`, each card the records hold blocked now, `waiting`,
 each card that waits for your yes now, and `building` and `waitingCount`, the running loop's count at its last turn.
 When this machine has no `loop.json`, the loop does not run here, and `recordsNow` has no `building` or
-`waitingCount`. `conveyor.sh foreman status` takes its building count from `recordsNow` when the snapshot
+`waitingCount`. With `recordsNow` comes `recordsReadAt`, the time the records were read, in seconds since 1970 UTC.
+`conveyor.sh foreman status` takes its building count from `recordsNow` when the snapshot
 has it. When `recordsNewer` is true, `conveyor.sh foreman status`, and the Board's Needs you and On the belt, say "as
 of <time>, the belt has changed since" and take their blocked and waiting cards from `recordsNow`, and the Board takes
 its building count from it too. When only `loop.json` changed, the Board shows the building count of the snapshot.

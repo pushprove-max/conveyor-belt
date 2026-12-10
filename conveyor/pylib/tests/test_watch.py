@@ -315,17 +315,44 @@ watch.snapshot_timed_out(sys.argv[1], 77, watch.kept_key(sys.argv[1]), 2.5)
 print(*pids, flush=True)
 os.killpg(0, signal.SIGKILL)
 '''
+# The same feed, stopped at once after the pending file is published, before snapshot_timed_out returns.
+FEED_KILLED_AT_WRITE = r'''
+import os, signal, subprocess, sys
+from pylib import watch
+from pylib.snapshot import facts
+real, write, pids = subprocess.Popen, facts.writeatomic, []
+def spy(*a, **k):
+    p = real(*a, **k)
+    pids.append(p.pid)
+    return p
+def published(path, text):
+    ok = write(path, text)
+    if path.endswith('.pending'):
+        print(*pids, flush=True)
+        os.killpg(0, signal.SIGKILL)
+    return ok
+subprocess.Popen, facts.writeatomic = spy, published
+watch.snapshot_timed_out(sys.argv[1], 77, watch.kept_key(sys.argv[1]), 2.5)
+'''
 
 
+@unittest.skipUnless(hasattr(os, 'pidfd_open'), 'no pidfd: the waiter, not a child of the test, cannot be waited on')
 class PendingOutlivesFeed(unittest.TestCase):
     # A real feed process, killed: only a real process group shows what a stop of the feed ends. The wait on the
     # waiter is an event (a pidfd), which macOS does not have for a process that is not this one's child.
-    @unittest.skipUnless(hasattr(os, 'pidfd_open'), 'no pidfd: the waiter, not a child of the test, cannot be waited on')
     def test_timed_out_build_line_reaches_the_times_after_the_feed_is_stopped(self):
         """Bug caught (self-heals review): the feed's own thread waited for the lock to add the killed build's pending
         line, so a stop of the feed before the build that held the lock let it go left the line pending until another
         build ran. Here the test holds the lock, the feed is killed, then the lock goes: the line must reach
         snapshot.json.times and its pending file must go, with no build after."""
+        self.stopped_feed(FEED_KILLED)
+
+    def test_a_stop_just_after_the_pending_file_is_written_leaves_its_waiter(self):
+        """Bug caught (self-heals list, E1): the waiter started only after the pending file was written, so a stop of
+        the feed between the two left the line pending with no waiter until another build ran."""
+        self.stopped_feed(FEED_KILLED_AT_WRITE)
+
+    def stopped_feed(self, script):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         d = tmp.name
@@ -339,7 +366,7 @@ class PendingOutlivesFeed(unittest.TestCase):
         self.addCleanup(release)
         fcntl.flock(fd, fcntl.LOCK_EX)
         conveyor = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        feed = subprocess.run([sys.executable, '-S', '-c', FEED_KILLED, d], env=dict(os.environ, PYTHONPATH=conveyor),
+        feed = subprocess.run([sys.executable, '-S', '-c', script, d], env=dict(os.environ, PYTHONPATH=conveyor),
                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60, start_new_session=True, check=False)
         self.assertEqual(feed.returncode, -signal.SIGKILL, f'the feed was not killed as the Board stops it: {feed.stderr}')
         pids = [int(p) for p in feed.stdout.split()]

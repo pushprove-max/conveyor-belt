@@ -695,11 +695,15 @@ snapprint() {
     && nf='def noted($held): map(if .push != true and (.card | type) == "string" and ($fn[.card] | type) == "object"
           and ($held == null or (.card | IN($held[]))) and (($fn[.card].since | strings) // "") >= ((.since | strings) // "")
         then . + {foreman: ($fn[.card] | {note: ((.note | strings) // ""), ask: (.ask == true), since: ((.since | strings) // null)})} else . end);'
+  # recordsReadAt (epoch seconds, to the millisecond) is the clock just before recordsNow's read, never after it: the
+  # Stop hook dates the read by it (keptblocked(), pylib/foreman/common.py). snapshotAt + snapshotAge cannot, as
+  # snapshotAt is cut to the second and snapshotAge counts from the kept file's time to the millisecond.
   if [ "$newer" = true ] || [ "$SAYS" -nt "$KEPT" ]; then
+    local ra; ra=${EPOCHREALTIME/[.,]/}; ra=$((10#$ra / 1000))
     r=$(recordsnow "$at" "$off" 2>/dev/null) && [ -n "$r" ] || r=null
     [[ $r != *'"lines":["'* ]] || ! rr=$(snapacts "$r") || [ -z "$rr" ] || r=$rr
     [ -z "$nf" ] || [[ $r != '{'* ]] || ! rr=$(jq -c --rawfile fn <(printf '%s' "$nj") "$na$nf"' if (.blocked | type) == "array" then .blocked |= noted(null) else . end' <<<"$r") || r=$rr
-    rn="\"recordsNow\":$r,"
+    printf -v rn '"recordsNow":%s,"recordsReadAt":%d.%03d,' "$r" $((ra / 1000)) $((ra % 1000))
   fi
   local sf; now=${EPOCHREALTIME/[.,]/}; now=$((10#$now / 1000)); m=$((now > m ? now - m : 0)); snapfailjson
   printf '{"snapshotAt":"%s","snapshotAge":%d.%03d,"recordsNewer":%s,"controlNewer":%s,%s%s' "$at" $((m / 1000)) $((m % 1000)) "$newer" "$ctl" "$sf" "$rn"

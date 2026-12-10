@@ -3,10 +3,11 @@
 # timeout: 120
 # Engine cases of one self-heals batch of area:engine/commands, one a fault, each through the kept snapshot's real
 # reader (`conveyor.sh snapshot`, snapprint() in commands/snapshot.sh) or the writer's input check (snapinputs()): a
-# card back in the step it was in, a released hold of a follow-up, a push fix card that blocked before a build named
-# it, and the benchmark cache written by a build; then the name of a card blocked on its filing, a held Test step, the
-# step a card has begun (done.step), a kept null control and the local day (snapsame()); then two of `auto decide`
-# (commands/auto.sh): the block reason of a review-retry question put before its reason was kept, and a long kept reason.
+# card back in the step it was in, a released hold of a follow-up, the time of a records read, a push fix card that
+# blocked before a build named it, and the benchmark cache written by a build; then the name of a card blocked on its
+# filing, a held Test step, the step a card has begun (done.step), a kept null control and the local day (snapsame());
+# then two of `auto decide` (commands/auto.sh): the block reason of a review-retry question put before its reason was
+# kept, and a long kept reason.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -40,6 +41,32 @@ t_hc2released() {
   jq -cn '{held: [], released: {"51": {at: "2026-12-01T00:00:00Z"}}}' > "$ST/control.json" || fail "the control record could not be written"
   s=$(keptread | jq -c '.open | [[.issues[] | select(.issue == 51) | .countIn], .split.you, .split.labelOrRule, .split.queued]')
   [ "$s" = '[["labelOrRule"],0,1,1]' ] || fail "#51 released since: its countIn, then open.split's you, labelOrRule and queued: $s"
+}
+
+# Bug it catches (E1): a read of recordsNow was dated only by snapshotAt + snapshotAge, and snapshotAt is cut to the
+# second, so the Stop hook (common._read_at) dated a read after the wake up to 999 ms early and refused "Idle". The
+# print must give recordsReadAt, to the millisecond, between the clock before the call and the start of the read.
+t_hc2readat() {
+  local c=c20261117T100000-r-7 b s p
+  setup '[]'
+  keptsnap '{"belt": []}'
+  keptline "$c" 7 blocked "$(utcat "$EPOCHSECONDS")"
+  # Bug it also catches (review E4): a clock sample moved to just after recordsnow() (snapshot.sh) dates the read after
+  # it began. loop.json (SAYS) is a FIFO here: recordsnow()'s jq is its first reader, so the open below returns only
+  # once the records read has begun, and that read cannot end until the open has returned. The FIFO is then replaced
+  # by a plain file for its later reader (saysloop(), lib/paths.sh), and given `{}`, which names no running loop.
+  local says=$ST/loop.json t
+  b=${EPOCHREALTIME/,/.}
+  mkfifo "$says" || fail "the FIFO $says could not be made"
+  keptread > "$T/$CASE/read.out" & p=$!
+  t=$(timeout "$(loadlimit 60)" bash -c 'exec 3> "$1"; echo "${EPOCHREALTIME/,/.}"; rm -f "$1"; printf "{}" > "$1"; printf "{}" >&3' _ "$says")
+  # With no open in time, a writer's open and close (read-write: it does not wait) lets a later reader end.
+  [ -n "$t" ] || { : 3<> "$says"; wait "$p"; fail "no records read opened $says in time:$(cat "$T/$CASE/read.out")"; }
+  wait "$p" || fail "loop snapshot failed: $(cat "$T/$CASE/read.out")"
+  s=$(jq -c '[(.recordsNow | type), .recordsReadAt]' "$T/$CASE/read.out")
+  jq -en --argjson s "$s" --argjson b "$b" --argjson t "$t" '$s[0] == "object" and ($s[1] | type) == "number"
+    and ($s[1] * 1000 | floor) >= ($b * 1000 | floor) and $s[1] <= $t' > /dev/null \
+    || fail "a read of records changed since the kept snapshot, begun before $t: recordsNow's type and recordsReadAt are $s, not between $b and $t"
 }
 
 # Bug it catches: the push block's fix card, queued in the kept snapshot (fix.card null), was picked and blocked

@@ -144,6 +144,17 @@ class Restuck(unittest.TestCase):
         self.assertEqual(self.poll([stuckrow("alpha", "c1")], {"alpha": snap("c1", "build")}), 1)
         self.assertEqual(self.events, [("ask", "alpha")], "the row of c1 stuck at build woke, though c1 is now stuck at test")
 
+    def test_restuck_drops_a_row_whose_card_was_restarted_for_a_stall(self):
+        # Bug caught (self-heals list): the engine restarted c1 for a stall at the same step while beta was read; health
+        # now lists it "ended and retried" (did: a new row key), but the row kept by card id woke with the old
+        # no-output reason.
+        self.health = {"alpha": [{"card": "c1", "step": "build", "did": "ended and retried"}],
+                       "beta": [{"card": "c2", "step": "build"}]}
+        rows = [stuckrow("alpha", "c1"), stuckrow("beta", "c2")]
+        self.assertEqual(self.poll(rows, {"alpha": snap("c1", "build"), "beta": snap("c2", "build")}), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("ask", "beta"), ("wake", watch_conveyor.wake(rows[1:]))],
+                         "the no-output row of c1, restarted for a stall since, woke")
+
     def test_restuck_adds_the_note_its_health_read_said(self):
         # Bug caught (self-heals list, D1): no test held that a set-aside note restuck's own health read says is a
         # row of this wake; without it the note woke one poll later, read from the error file.

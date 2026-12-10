@@ -20,8 +20,8 @@ ends). Every line has `type` and `at` (when it was printed):
             none is, one is made anyway (refresh): what counts on the clock alone (a card stuck for want of output,
             today's totals at midnight, a loop that ended in a way no notification shows) never stands still, and an
             empty belt is not read again every REFRESH seconds. A snapshot is sent only on a change: when the sha256
-            of the snapshot less snapshotAt and snapshotAge (UNSENT: new at every read), with repoUrl and lastPushAt,
-            differs from the last line's; the reader keeps the last one it got (a same line dates it). The first one of
+            of the snapshot less snapshotAt, snapshotAge and recordsReadAt (UNSENT: new at every read), with repoUrl
+            and lastPushAt, differs from the last line's; the reader keeps the last one it got (a same line dates it). The first one of
             a stream (each connection is a stream of its own) is always sent.
             A snapshot past SNAPSHOT_LIMIT gives a line with no snap: {why, lag (the whole seconds since the snapshotAt
             of the snapshot last sent or dated, or kept when the feed started), loopNow (as a loop line has it; none when it cannot be read)}; its reader
@@ -96,9 +96,9 @@ GITHUB_EVERY = float(os.environ.get('CONVEYOR_WATCH_GITHUB') or 60)
 GITHUB_FIRST = float(os.environ.get('CONVEYOR_WATCH_GITHUB_FIRST') or 10)
 REFRESH = float(os.environ.get('CONVEYOR_WATCH_REFRESH') or 30)  # while a card is in flight
 IDLE_REFRESH = float(os.environ.get('CONVEYOR_WATCH_REFRESH') or 300)  # while none is: the empty belt does no work
-# New at every read of the same kept snapshot (commands/snapshot.sh snapsame dates it when it looked): no change of its
-# content, so left out of the hash that decides whether a snapshot line goes (Stream.content).
-UNSENT = ('snapshotAt', 'snapshotAge')
+# New at every read of the same kept snapshot (commands/snapshot.sh snapsame dates it when it looked; snapprint dates
+# each read of recordsNow): no change of its content, so left out of the hash that decides whether a snapshot line goes (Stream.content).
+UNSENT = ('snapshotAt', 'snapshotAge', 'recordsReadAt')
 LIVE_EVERY = 1.0
 RETRIED_TAIL = 262144  # the end of retried.jsonl the retried line reads: retry appends, so the newest are there
 RETRIED_KEEP = 50
@@ -248,7 +248,8 @@ def snapshot_timed_out(state, group, before, took=None, stages=None):
     snaptimesadd (commands/snapshot.sh) adds under the lock: it is kept if the feed ends before that build does
     (#2865 review: a `snapshot --fresh` waiting at the kill took the lock, and the killed build got no line). The
     build that holds the lock may have looked for pending files before this one was written, so a process that outlives
-    the feed (pending_wait) waits for the lock too and adds the line itself when no build took it first."""
+    the feed (pending_wait), started before the file is written, waits for the lock too and adds the line itself when no
+    build took it first."""
     # Here: the feed's start does not pay for the snapshot's modules.
     from .snapshot.facts import killed_line, times_said, writeatomic
 
@@ -266,12 +267,8 @@ def snapshot_timed_out(state, group, before, took=None, stages=None):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:  # another build holds it: that build keeps a snapshot or records why not
         os.close(lock)
-        pend = f'{kept}.times.{group}.pending'
         if line is not None:
-            if writeatomic(pend, line + '\n'):
-                pending_wait(state, kept, pend, line, group)
-            else:
-                print(f'conveyor: {pend} could not be written; the timeout has no times line', file=sys.stderr)
+            pending_publish(state, kept, line, group)
         return None
     try:
         rec = None
@@ -292,24 +289,47 @@ def snapshot_timed_out(state, group, before, took=None, stages=None):
         os.close(lock)
 
 
-# pending_wait()'s program: pending_add() of argv[2:], with the engine folder argv[1] (HERE) on the path.
-PENDING_ADD = 'import sys; sys.path.insert(0, sys.argv[1]); from pylib.watch import pending_add; pending_add(*sys.argv[2:])'
+def pending_publish(state, kept, line, group):
+    """snapshot_timed_out()'s line <line> of process group <group> while another build holds the lock: written whole to
+    snapshot.json.times.<group>.pending, with its waiter (pending_wait) started before the write, so a stop of the feed
+    after the write leaves the waiter running."""
+    from .snapshot.facts import writeatomic
+
+    pend = f'{kept}.times.{group}.pending'
+    waiter = pending_wait(state, kept, pend, line, group)
+    try:
+        if not writeatomic(pend, line + '\n'):
+            print(f'conveyor: {pend} could not be written; the timeout has no times line', file=sys.stderr)
+    finally:
+        if waiter is not None:
+            waiter.stdin.close()  # the waiter's go: the pending file is written, or will not be
+
+
+# pending_wait()'s program: once its stdin ends, pending_add() of argv[2:], with the engine folder argv[1] (HERE) on
+# the path.
+PENDING_ADD = ('import sys; sys.stdin.buffer.read(); sys.path.insert(0, sys.argv[1]); from pylib.watch import pending_add; '
+               'pending_add(*sys.argv[2:])')
 
 
 def pending_wait(state, kept, pend, line, group):
     """snapshot_timed_out()'s wait for the build lock that another build held, to add the pending file <pend>
     (pending_add): in a process of its own session, which the Board's stop of the feed (SIGKILL to the feed's process
-    group, GUARD) does not end. It has none of the feed's stdin, stdout or stderr, so a reader of those (ssh, the Board)
-    gets their end when the feed ends. A thread of the feed, snaptimes-<group>, reaps it. Bug (review): a thread of the
-    feed waited for the lock itself, and a stop of the feed before that build let the lock go ended it, so the line
-    stayed pending until another build ran. When it cannot start, the pending file stays for the next build."""
+    group, GUARD) does not end. It has none of the feed's stdout or stderr, so a reader of those (ssh, the Board) gets
+    their end when the feed ends. Its stdin is a pipe of its own, which the caller closes once it has written <pend> (or
+    failed to): the waiter starts before the file is published and waits for that end, or the feed's, before the lock,
+    so a stop of the feed between the two leaves no pending file with no waiter. A thread of the feed, snaptimes-<group>,
+    reaps it. Returns the process, None when it cannot start: the pending file then stays for the next build. Bug
+    (review): a thread of the feed waited for the lock itself, and a stop of the feed before that build let the lock go
+    ended it, so the line stayed pending until another build ran; and the waiter started after the file was written, so
+    a stop between the two left it so too."""
     try:
-        p = subprocess.Popen([sys.executable, '-I', '-c', PENDING_ADD, HERE, state, kept, pend, line], stdin=subprocess.DEVNULL,
+        p = subprocess.Popen([sys.executable, '-I', '-c', PENDING_ADD, HERE, state, kept, pend, line], stdin=subprocess.PIPE,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     except OSError as e:
         print(f'conveyor: the wait to add {pend} could not start; it is left for the next build: {e}', file=sys.stderr)
-        return
+        return None
     threading.Thread(target=p.wait, name=f'snaptimes-{group}', daemon=True).start()
+    return p
 
 
 def pending_add(state, kept, pend, line):
