@@ -64,20 +64,32 @@ esac
 # or not as it was when the kept build began (KEPTRUNS, 1 or 0, which snapkeep keeps with the snapshot) makes it due.
 # With no such line (an older engine's build), the benchmark folder (sw) counts by its own time as M does. Bug: it
 # always did, and a build that wrote the benchmark's versions.json there (putversions(), pylib/snapshot/bench.py)
-# made the next build due.
+# made the next build due. Of the benchmark folder's files, board.json counts too: a running benchmark rewrites it at
+# each task (swe_live(), bench/swe.sh), and the build reads it but never writes it. Bug: with KEPTRUNS set it did not,
+# and the Benchmarks tab showed the task before until the kept snapshot was SNAPOLD old.
 # The pack (M/project.json: its test.map, say), the map file the project keeps itself (KEPTMAP: the one the kept build
 # read, as snapkeep names it) and the release run's record (release/run.json, which `release-run stop` writes alone) count
 # too: each is edited in place, which dates no folder. So do the release hold (RELHOLD, lib/push.sh: relhold() writes
 # in place the version of the run that holds it, which relwait() reads) and the flaky-test record (FLAKY, lib/flaky.sh:
 # flakyreopened() writes it in a GitHub ask, only when it changed), which flakyput() replaces with a rename: that dates
 # only the state folder, which is no input. Both are named as SUITERUNS is. KEPTMAP and KEPTRUNS are read with a
-# builtin: no program more on a read.
+# builtin: no program more on a read. KEPTMAP's second line is 1 or 0: the map file there or not as the kept build
+# began; there or not now as it was not makes the snapshot due, as KEPTRUNS does for runs.jsonl (no such line: an
+# older engine's build). Bug: a map file removed outside .conveyor dates no folder that counts, so the Board kept the
+# old map until the kept snapshot was SNAPOLD old.
 KEPTMAP=$KEPT.map KEPTRUNS=$KEPT.runs
 snapinputs() {
-  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' own=() rw='' swd=()
+  local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' me='' own=() rw='' swd=()
   local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUES" "$ISSUESREAD" "$CARDS" "$CARDS/mainrun" "$M"
     "$HOST" "${STATE%/*}/suiteruns.jsonl" "${STATE%/*}/flaky.json" "${STATE%/*}/release.hold" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
-  { read -r mp < "$KEPTMAP"; } 2>/dev/null && [ -n "$mp" ] && f+=("$mp") && own=(-o -path "$mp")
+  { { read -r mp && { read -r me || :; }; } < "$KEPTMAP"; } 2>/dev/null
+  if [ -n "$mp" ]; then
+    case $me in
+      1) [ -e "$mp" ] || return 0 ;;
+      0) [ ! -e "$mp" ] || return 0 ;;
+    esac
+    f+=("$mp"); own=(-o -path "$mp")
+  fi
   { read -r rw < "$KEPTRUNS"; } 2>/dev/null
   case $rw in
     1) [ -e "$sw/runs.jsonl" ] || return 0; swd=(! -path "$sw") ;;
@@ -85,7 +97,7 @@ snapinputs() {
   esac
   [ -z "$GITHUB" ] || f+=("$GITHUB/issues")
   [ -n "$(find "${f[@]}" -maxdepth 1 \( ! -path "$CARDS/*" ! -path "$M/*" ! -path "$ta" ! -path "$ta/neverloads*" ! -path "$sw/*" "${swd[@]}" -o -path "$CARDS/mainrun" -o -name '*.live' \
-    -o -path "$sw/runs.jsonl" -o -path "$M/test-map.json" -o -path "$M/test-map.run.json" -o -path "$M/project.json" -o -path "$CARDS/release/run.json" "${own[@]}" \) \
+    -o -path "$sw/runs.jsonl" -o -path "$sw/board.json" -o -path "$M/test-map.json" -o -path "$M/test-map.run.json" -o -path "$M/project.json" -o -path "$CARDS/release/run.json" "${own[@]}" \) \
     -newer "$KEPT" -print -quit 2>/dev/null)" ]
 }
 snapdue() { snapinputs || ! p_newer "$KEPT" "$SNAPOLD"; }
@@ -108,17 +120,18 @@ snapghsum() {
 # The day files of the host file's records (dayfile(), pylib/snapshot/healthin.py), as one sum, when the host file sets
 # the all-projects daily limit (dayUsd): health's machinedaywhy() reads them, and another project's loop writes its
 # own, which no input of this build dates (snapinputs). The records are machinedaywhy()'s (projects(), lib/machine.sh),
-# each in the state folder its own commands use (recordstate(), lib/records.sh). Nothing with no such limit. The sum
-# is followed by the local date: health counts a day file only when it was written today (dayfile(), healthin.py), so
-# after midnight the same files count for nothing. Bug: an idle snapshot kept yesterday's pause past midnight.
+# each in the state folder its own commands use (recordstate(), lib/records.sh). A sum of - with no such limit. The
+# sum is followed by the local date, with or without that limit: health counts a day file only when it was written
+# today (dayfile(), healthin.py), and the project's own daily limit (control rules dayusd) only today's spend
+# (dayspent(), healthin.py), so after midnight the same files count for nothing. Bug: an idle snapshot kept
+# yesterday's pause past midnight, first of the all-projects limit, then of the project's own limit.
 snapdaysum() {
-  local d=() l r m e st s=''
-  ! nohost && jq -e '.dayUsd | numbers | select(. > 0)' "$HOST" > /dev/null 2>&1 || return 0
-  declare -F projects > /dev/null || . "$HERE/lib/machine.sh" || return 0
-  l=$(projects 2>/dev/null) || return 0
-  while IFS=$'\t' read -r r m e; do [ -n "$r" ] && st=$(recordstate "$m") && d+=("$st/cards.jsonl.day"); done <<<"$l"
+  local d=() l='' r m e st s=''
+  ! nohost && jq -e '.dayUsd | numbers | select(. > 0)' "$HOST" > /dev/null 2>&1 \
+    && { declare -F projects > /dev/null || . "$HERE/lib/machine.sh"; } && l=$(projects 2>/dev/null) || l=''
+  [ -z "$l" ] || while IFS=$'\t' read -r r m e; do [ -n "$r" ] && st=$(recordstate "$m") && d+=("$st/cards.jsonl.day"); done <<<"$l"
   [ "${#d[@]}" = 0 ] || s=$(cat -- "${d[@]}" 2>/dev/null | cksum)
-  printf '%s %(%F)T\n' "$s" -1
+  printf '%s %(%F)T\n' "${s:--}" -1 # an empty sum is -: snapghsame's read would take a leading space out
 }
 # What KEPT.gh holds: GitHub's answers' sum (snapghsum), then the day files' (snapdaysum).
 snapsums() { snapghsum; snapdaysum; }
@@ -388,10 +401,12 @@ snapkeep() {
   done
   g=$(snapsums)
   # The map file the project keeps itself, as this build reads it (test.map that names one: mapread(),
-  # pylib/snapshot/testmap.py), for snapinputs; none for no such map (off, or the map Conveyor makes, in M already).
-  local tm=''; packget test.map tm 2>/dev/null || tm=''
+  # pylib/snapshot/testmap.py), and whether it is there (1 or 0), for snapinputs; none for no such map (off, or the
+  # map Conveyor makes, in M already). Kept (KEPTMAP) only with the snapshot this build keeps, as KEPTRUNS is. Bug: a
+  # failed build wrote it, so a map removed before that build counted as unchanged against the older kept snapshot.
+  local tm='' m=$KEPTMAP.$BASHPID; packget test.map tm 2>/dev/null || tm=''
   case $tm in '' | off) tm='' ;; /*) ;; *) tm=$MAIN/$tm ;; esac
-  printf '%s\n' "$tm" > "$KEPTMAP" 2>/dev/null || :
+  { printf '%s\n' "$tm"; [ -z "$tm" ] || { [ -e "$tm" ] && echo 1 || echo 0; }; } > "$m" 2>/dev/null || rm -f "$m"
   # Whether the benchmark runs file is there as this build begins, for snapinputs: kept (KEPTRUNS) only with the
   # snapshot this build keeps, so a failed build leaves the kept snapshot's.
   { [ -e "$ST/bench/swe/runs.jsonl" ] && echo 1 || echo 0; } > "$w" 2>/dev/null || rm -f "$w"
@@ -413,7 +428,8 @@ snapkeep() {
   [ "$rc" != 0 ] || printf '%s\n' "$g" > "$KEPT.gh" || :
   if [ "$rc" = 0 ]; then [ ! -e "$c" ] || { mv -f "$c" "$KEPTREAD" && touch "$KEPTREAD"; } 2>/dev/null || :; [ ! -e "$SNAPFAIL" ] || rm -f "$SNAPFAIL"
     mv -f "$w" "$KEPTRUNS" 2>/dev/null || rm -f "$w" "$KEPTRUNS"
-  else rm -f "$n" "$c" "$w"; snapfailed "$rc"; fi
+    mv -f "$m" "$KEPTMAP" 2>/dev/null || rm -f "$m" "$KEPTMAP"
+  else rm -f "$n" "$c" "$w" "$m"; snapfailed "$rc"; fi
   snaptimesadd "$rc"
   return "$rc"
 }
@@ -580,7 +596,8 @@ STEPSNOW=' | (.belt | arrays) |= map(if type == "object" and (.card | type) == "
 # land and fix the build read stay while the card's Test step's start is still its last start or closing line, and
 # shut is there when `shut` ends the card now. Bug: the row kept the build's acts, so the Board offered Stop, keep work
 # and Start over on a card that began landing since (shut refuses it), and none on a card started since (shut takes it).
-# done.step, on a row that has done, is the step its last line began (snapacts()'s begun). Bug: a card that went to wait
+# done.step, on a row that has done, is the step its last line began, or file once it filed its slices (snapacts()'s
+# begun). Bug: a card that went to wait
 # for room under the cap since the build kept done.step land, so Stop now counted it as staying.
 ACTSNOW=' | (.belt | arrays) |= map(if type == "object" and (.card | type) == "string" and ($r.acts[.card] | type) == "object"
     then $r.acts[.card] as $a | .acts = ([.acts | arrays | .[] | select($a.test == true and IN("land", "fix"))] + if $a.shut == true then ["shut"] else [] end)
@@ -674,8 +691,8 @@ KEPTBY=' | ([.belt | arrays | .[] | objects | select(.card | strings) | {key: .c
 # recordsNow (<r>, recordsnow()) with acts: of each card with a line since (its lines), read from all its lines in the
 # records, {shut, test, begun}, read by the build's own rules (keptacts(), pylib/snapshot/acts.py). shut: `shut` ends
 # it now, as shutopen() decides (lib/run.sh, stuckstep() and shutends()). test: its last start or closing line is its
-# Test step's start (testbegun(), skiprun()'s records part). begun: the step its last line began (begun(),
-# pylib/snapshot/snapbelt.py). ACTSNOW sets them on the card's belt row.
+# Test step's start (testbegun(), skiprun()'s records part). begun: the step its last line began, or file once it
+# filed its slices (begun(), pylib/snapshot/snapbelt.py). ACTSNOW sets them on the card's belt row.
 # Fails, printing nothing, when there are none to read.
 snapacts() { # <r>
   local ids

@@ -474,7 +474,8 @@ const prCardsOf = (j: any, pr: { number: number; carried: string[] }): number =>
 // .claude/scripts/dashboard_panels.sh, a jq def this module cannot read, so kept in step with it. It has landed, is
 // filing its follow-ups or landing, has filed them, or has filed the slices of a split (split.filed or split.cards,
 // or track.grown). A card that waits at its land step (for the landing turn, room under the cap, a release or its
-// seat's CLI) has no done.step (begun(), conveyor/pylib/snapshot/snapbelt.py): halt() stops it.
+// seat's CLI) has no done.step (begun(), conveyor/pylib/snapshot/snapbelt.py): halt() stops it. One that has filed the
+// slices of a split has done.step file, whatever it waits for: halt() leaves it running.
 const stays = (x: any): boolean => x?.landed === true || ['file', 'land'].includes(x?.done?.step)
   || (Array.isArray(x?.track?.detail) && x.track.detail.some((d: any) => d?.name === 'follow-ups filed' && d?.state === 'done'))
   || (!!x?.split && typeof x.split === 'object' && !Array.isArray(x.split) && [x.split.filed, x.split.cards].some(l => Array.isArray(l) && l.length > 0))

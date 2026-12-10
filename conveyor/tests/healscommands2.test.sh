@@ -4,8 +4,9 @@
 # Engine cases of one self-heals batch of area:engine/commands, one a fault, each through the kept snapshot's real
 # reader (`conveyor.sh snapshot`, snapprint() in commands/snapshot.sh) or the writer's input check (snapinputs()): a
 # card back in the step it was in, a released hold of a follow-up, the time of a records read, a push fix card that
-# blocked before a build named it, and the benchmark cache written by a build; then the name of a card blocked on its
-# filing, a held Test step, the step a card has begun (done.step), a kept null control and the local day (snapsame());
+# blocked before a build named it, the benchmark cache written by a build, a removed map file and a benchmark's progress;
+# then the name of a card blocked on its filing, a held Test step, the step a card has begun (done.step) or filed its
+# slices in, a kept null control and the local day, with either daily limit (snapsame());
 # then two of `auto decide` (commands/auto.sh): the block reason of a review-retry question put before its reason was
 # kept, and a long kept reason.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -86,21 +87,54 @@ t_hc2fixblocked() {
 # `conveyor.sh snapshot` loads it (its EXIT trap, after `snapshot --times` exits).
 hc2due() { ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; trap 'if snapinputs; then echo due >&3; else echo same >&3; fi' EXIT
   . "$SRC/conveyor.sh" snapshot --times > /dev/null 2>&1 ) 3>&1; }
+# hc2old: every file of the case dated 60 s back but the kept snapshot, which is dated now: no input is newer than it.
+hc2old() {
+  local t; printf -v t '%(%Y%m%d%H%M.%S)T' $((EPOCHSECONDS - 60))
+  find "$T/$CASE" "$ST" ! -name 'snapshot.json*' -exec touch -h -t "$t" {} + && touch "$ST/snapshot.json" || fail "the case's files could not be dated"
+}
 # Bug it catches: a build writes the benchmark's versions.json (putversions(), pylib/snapshot/bench.py) in the
 # benchmark folder, whose own time snapinputs() counted so that a removed runs.jsonl is seen: each build that wrote
 # it made the next one due. Removing runs.jsonl must still make it due.
 t_hc2benchcache() {
-  local sw t s
+  local sw s
   setup '[]'; sw=$ST/bench/swe
   mkdir -p "$sw" && echo '{}' > "$sw/runs.jsonl" || fail "the bench folder could not be made"
   loop snapshot --fresh > /dev/null || fail "no snapshot"
-  printf -v t '%(%Y%m%d%H%M.%S)T' $((EPOCHSECONDS - 60))
-  find "$T/$CASE" "$ST" ! -name 'snapshot.json*' -exec touch -h -t "$t" {} + && touch "$ST/snapshot.json" || fail "the case's files could not be dated"
+  hc2old
   s=$(hc2due); [ "$s" = same ] || fail "the kept snapshot is $s before any input changed"
   echo '{"key": "k", "versions": []}' > "$sw/versions.json.new" && mv -f "$sw/versions.json.new" "$sw/versions.json" || fail "versions.json could not be written"
   s=$(hc2due); [ "$s" = same ] || fail "the kept snapshot is $s after only the benchmark cache versions.json was written"
   rm "$sw/runs.jsonl" || fail "runs.jsonl could not be removed"
   s=$(hc2due); [ "$s" = due ] || fail "the kept snapshot is $s after runs.jsonl was removed"
+}
+
+# Self-heals entry h3164f5c29698. Bug it catches: the map file the project keeps itself (test.map), outside .conveyor,
+# counted only while it was there and newer than the kept snapshot, so once it was removed the Board kept the old map
+# until the kept snapshot was SNAPOLD old.
+t_hc2mapgone() {
+  local s
+  setup '[]'
+  tune '.test.map = "own-map.json"'
+  echo '{}' > "$R/own-map.json" || fail "the map could not be written"
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  hc2old
+  s=$(hc2due); [ "$s" = same ] || fail "the kept snapshot is $s before any input changed"
+  rm "$R/own-map.json" || fail "the map could not be removed"
+  s=$(hc2due); [ "$s" = due ] || fail "the kept snapshot is $s after the map test.map names was removed"
+}
+
+# Self-heals entry hd019e7005491. Bug it catches: with the runs file kept (KEPTRUNS), snapinputs() left out every file
+# of the benchmark folder but runs.jsonl, so board.json, which a running benchmark rewrites at each task (swe_live(),
+# bench/swe.sh) and the build reads, made no build due, and the Benchmarks tab showed the task before.
+t_hc2benchboard() {
+  local sw s
+  setup '[]'; sw=$ST/bench/swe
+  mkdir -p "$sw" && echo '{}' > "$sw/runs.jsonl" && echo '{"live": null}' > "$sw/board.json" || fail "the bench folder could not be made"
+  loop snapshot --fresh > /dev/null || fail "no snapshot"
+  hc2old
+  s=$(hc2due); [ "$s" = same ] || fail "the kept snapshot is $s before any input changed"
+  echo '{"live": {"task": "b"}}' > "$sw/board.json.new" && mv -f "$sw/board.json.new" "$sw/board.json" || fail "board.json could not be written"
+  s=$(hc2due); [ "$s" = due ] || fail "the kept snapshot is $s after a running benchmark rewrote board.json"
 }
 
 # Self-heals entry hc0de5919160e. Bug it catches: a Tests page card (no GitHub issue) blocked on its failed filing,
@@ -142,6 +176,20 @@ t_hc2capdone() {
   [ "$s" = '[null]' ] || fail "$c, waiting for room under the cap since the build: its kept row's done.step is $s"
 }
 
+# Self-heals entry h0fabb44ed2d3. Bug it catches: a split card that recorded its filed slices since the build (its
+# split line, before it closes) lost done.step file (begun() read its last line alone), so Stop now counted it as put
+# back though halt() (lib/run.sh) keeps a card with filed slices running.
+t_hc2splitdone() {
+  local c=c20261117T100000-r-7 s
+  setup '[]'
+  keptsnap "{\"belt\": [{\"card\": \"$c\", \"issue\": 7, \"step\": \"build\", \"done\": {\"step\": \"file\"}}]}"
+  keptline "$c" 7 picked 2026-11-17T10:00:00Z
+  keptline "$c" 7 start 2026-11-17T10:01:00Z '{"of": "file"}'
+  keptline "$c" 7 split "$(utcat "$EPOCHSECONDS")" '{"split": {"verdict": "split", "filed": [12, 13]}}'
+  s=$(keptread | jq -c --arg c "$c" '[.belt[] | select(.card == $c) | .done.step]')
+  [ "$s" = '["file"]' ] || fail "$c, its slices filed since the build and not yet closed: its kept row's done.step is $s"
+}
+
 # Self-heals entry h2c86b44b8111. Bug it catches: a build that could not read the control record kept control null,
 # and after the record was mended a `control now` showed in no `now:` line of `foreman status` until the next build.
 t_hc2ctlnull() {
@@ -171,6 +219,21 @@ t_hc2daysum() {
   TZ=$a loop snapshot --fresh > /dev/null || fail "no snapshot"
   [ "$(TZ=$a snapsamenow)" = same ] || fail "snapsame() did not keep the snapshot it had just built, in the same local day (TZ $a)"
   [ "$(TZ=$b snapsamenow)" = due ] || fail "snapsame() kept the snapshot of another local day (TZ $b), with the same day files"
+}
+
+# Self-heals entry h92cf191d0e24. Bug it catches: with no all-projects limit in the host file, snapdaysum() printed
+# no local date, so after midnight snapsame() kept an idle snapshot whose health still paused the loop on yesterday's
+# spend against the project's own daily limit (control rules dayusd). Zones as in t_hc2daysum.
+t_hc2dayproj() {
+  local h a b
+  h=$((12 - 10#$(date -u +%H)))
+  if [ "$h" -le 1 ]; then b=$((h + 13)); else b=$((h - 13)); fi
+  a="<AAA>$((-h))" b="<BBB>$((-b))"
+  setup '[]'
+  loop control rules dayusd=1 > /dev/null || fail "dayusd=1 was refused"
+  TZ=$a loop snapshot --fresh > /dev/null || fail "no snapshot"
+  [ "$(TZ=$a snapsamenow)" = same ] || fail "snapsame() did not keep the snapshot it had just built, in the same local day (TZ $a)"
+  [ "$(TZ=$b snapsamenow)" = due ] || fail "snapsame() kept the snapshot of another local day (TZ $b) under the project's daily limit alone"
 }
 
 # The engine with the case's own decision ledger and ruling log (decision.sh's and auto.sh's test seams); hc2dec:

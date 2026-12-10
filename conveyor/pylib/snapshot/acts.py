@@ -400,7 +400,7 @@ def acts(f, cs):
 def keptacts(cs):
     """snapacts() (commands/snapshot.sh) of the card lines cs (objects): of each card, {shut, test, begun}, by the
     build's own rules. shut: stuckstep() gives a step and shutends() lets shut end it there. test: testbegun().
-    begun: begun() (snapbelt.py) of its last line; a wait for its seat's CLI, which only its live record names, shows
+    begun: begun() (snapbelt.py) of its lines; a wait for its seat's CLI, which only its live record names, shows
     from the next build."""
     from .snapbelt import begun
     by = {}
@@ -410,7 +410,7 @@ def keptacts(cs):
     out = {}
     for c, ls in by.items():
         s = stuckstep(c, ls)
-        out[c] = {"shut": s is not None and shutends(c, s, ls), "test": testbegun(ls), "begun": begun({}, ls[-1])}
+        out[c] = {"shut": s is not None and shutends(c, s, ls), "test": testbegun(ls), "begun": begun({}, ls)}
     return out
 
 

@@ -809,7 +809,7 @@ class Stream:
 
     def own_map_folder(self):
         """The folder of the map file the project keeps itself, as the kept build read it (commands/snapshot.sh KEPTMAP,
-        snapshot.json.map: one path line), with its name in own_map; None with none. Read at each look of the poll:
+        snapshot.json.map: its first line the path), with its name in own_map; None with none. Read at each look of the poll:
         a build that reads another map writes its path there."""
         try:
             with open(os.path.join(self.state, 'snapshot.json.map'), encoding='utf-8') as f:
