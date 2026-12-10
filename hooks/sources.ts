@@ -139,7 +139,7 @@ export type Deploy = Ref & { since: number | null }
 // (issues or cards with no issue), which still have to land: not already fixed (splitNotBuilt).
 export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; notBuilt: boolean; at: number | null; reviews: number; rounds: Review[]; followups: number[]; pushed: boolean | null; issueOpen: boolean; parent: number | null; push: Step['state'] | null; waits: string | null; metrics: Metrics | null }
 // queue is null when no record's queue was read (gh did not list the issues); queueMore: a record gave its full ten,
-// so more may wait behind them. todayUsd is the dollars of today's priced steps, todayLeftOut how many
+// so more may wait behind them; readyMore: a record's pick order has an issue pick may take whose parent (or itself) its ten do not list. todayUsd is the dollars of today's priced steps, todayLeftOut how many
 // steps of today it leaves out for having no price and todayEstimate how many of it are priced as an estimate; todayUsd is null when a record was not read or its price table
 // could not be run. waits: the issues that wait on another, every record's.
 // loops: each record's loop as its control record makes it: running, paused, stopped, "paused by guard"
@@ -190,7 +190,7 @@ export type Push = {
 // own: the session's own project, whose cards carry no project name ('' or absent: none is). foremanHas: the blocked
 // cards the Foreman works on (a note that is not a question to the owner), apart from needs. projects: every record of
 // the host file in its order, its snapshot read or not (the METRICS lines' by project; absent: those of loops).
-export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[]; pipeline?: Pipeline[] }
+export type Snap = { projects?: string[]; own?: string; pushes?: Push[]; loops: Loop[]; needs: Need[]; foremanHas?: Need[]; belt: Belt[]; queue: Queued[] | null; order?: { repo: string; issue: number; umbrella: number | null }[]; queueMore: boolean; readyMore: boolean; waits: Waiting[]; held: [string, number][]; cards?: number; followups?: Followups; badDeps?: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut?: number; todayEstimate?: number; judgeDeclined: number[]; suites?: Suite[]; drafts?: Drafts[]; umbrellas: Umbrella[]; unpushed?: { repo: string; issue: number }[]; kept?: { repo: string; at: number }[]; rates?: Rates[]; pipeline?: Pipeline[] }
 // A follow-up held for a finding on a pipeline file, in Needs you (the snapshot's needsYou.pipeline). from: as a Need's.
 export type Pipeline = { repo: string; issue: number; title: string; from?: Need['from'] }
 export type Fast = { state: 'none' | 'unread' | 'norecord' | 'config' } | { state: 'ok'; branch: string; ahead: number; dirty: number; subject: string }
@@ -404,7 +404,7 @@ const followupsOf = (j: any, repo: string): Followups => {
     next: f.next.map(x => ({ repo, card: one(x.card), title: one(x.title), priority: one(x.priority) })),
   }
 }
-type Rec = { drafts: Drafts; loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null; pipeline: Pipeline[] }
+type Rec = { drafts: Drafts; loop: Loop; needs: Need[]; foremanHas: Need[]; belt: Belt[]; queue: Queued[] | null; readyMore: boolean; order: { repo: string; issue: number; umbrella: number | null }[]; waits: Waiting[]; held: Record<string, number>; cards: number; followups: Followups; badDeps: Ref[]; deploy: Deploy[]; landed: Landed[]; landedCount: number; todayUsd: number | null; todayLeftOut: number; todayEstimate: number; judgeDeclined: { id: string; at: number }[]; suites: Suite[]; umbrellas: Umbrella[]; unpushed: number[]; push: Push; snapshotAt: number | null; rates: Rates | null; pipeline: Pipeline[] }
 // One window of metrics.rates, or null when it is not an object with its hours, running hours and buckets. A bucket that
 // is not an object, or that has no running hour, is idle: its figures are null.
 const isObj = (v: any) => Boolean(v && typeof v === 'object' && !Array.isArray(v))
@@ -490,6 +490,15 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
   if (!lists.every(l => Array.isArray(l) && l.every((x: unknown) => x && typeof x === 'object')) || typeof j.queue !== 'object' || !j.queue || typeof j.cost !== 'object' || !j.cost) return null
   const card = (x: any): Card => ({ repo, card: one(x.card), issue: num(x.issue) ?? 0, title: one(x.title), name: one(x.name), part: partOf(x) })
   const next = Array.isArray(j.queue.next) ? j.queue.next.filter((x: unknown) => x && typeof x === 'object') : null
+  // queue.order is the whole pick order; queue.next stops at ten. pickCounts needs the whole to tell a waiting part from one that is ready.
+  // An issue the release limit keeps off the belt (its release) is left out: pick takes none of them, so it is not ready.
+  const order = (Array.isArray(j.queue.order) ? j.queue.order : []).filter((x: any) => x && typeof x === 'object' && !one(x.release))
+    .map((x: any) => ({ repo, issue: num(x.issue) ?? 0, umbrella: umbrellaOf(x) }))
+  // readyMore: the whole order (queue.order) has an entry pick may take whose parent (or issue, when it is no part) the
+  // listed ten do not show, as pickCounts keys them: while a release holds every issue there, none is; a further part of
+  // a listed parent adds none. A record with no order (an older engine) has the ten listed alone.
+  const listed = new Set((next ?? []).filter((x: any) => !one(x.release)).map((x: any) => umbrellaOf(x) ?? num(x.issue) ?? 0))
+  const readyMore = !!next && (Array.isArray(j.queue.order) ? order.some((x: { issue: number; umbrella: number | null }) => !listed.has(x.umbrella ?? x.issue)) : next.length >= 10)
   // A blocked card with the Foreman's note: one it works on is the Foreman's (foremanHas), its note in place of the
   // block reason; one that waits for the owner's answer stays in needs with its note.
   const noteOf = (f: any): ForemanNote | null => (f && typeof f === 'object' && one(f.note) ? { note: one(f.note), ask: f.ask === true, since: time(f.since) } : null)
@@ -522,10 +531,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     foremanHas: blocked.filter((n: Need) => n.foreman && !n.foreman.ask),
     belt: j.belt.map((x: any): Belt => ({ ...card(x), ...timesOf(x), step: one(x.step), review: num(x.review), of: num(x.of), stepAt: time(x.stepAt), model: one(x.model) || null, tokens: num(x.tokens?.claude) === null || num(x.tokens?.codex) === null ? null : x.tokens.claude + x.tokens.codex, ...pricedOf(x), reading: x.reading === true, atEnd: x.atEnd === true, parent: parentOf(x), umbrella: umbrellaOf(x), reviews: reviewsOf(x.reviews), track: trackOf(x.track), metrics: metricsOf(x.metrics), live: liveOf(x.live), waitsOn: x.waitsOn && typeof x.waitsOn === 'object' && one(x.waitsOn.card) ? card(x.waitsOn) : null })),
     queue: next && next.map((x: any): Queued => ({ repo, issue: num(x.issue) ?? 0, title: one(x.title), priority: one(x.priority), followup: x.followup === true, retried: x.retried === true, parent: parentOf(x), umbrella: umbrellaOf(x), room: one(x.room), release: one(x.release) })),
-    // queue.order is the whole pick order; queue.next stops at ten. pickCounts needs the whole to tell a waiting part from one that is ready.
-    // An issue the release limit keeps off the belt (its release) is left out: pick takes none of them, so it is not ready.
-    order: (Array.isArray(j.queue.order) ? j.queue.order : []).filter((x: any) => x && typeof x === 'object' && !one(x.release))
-      .map((x: any) => ({ repo, issue: num(x.issue) ?? 0, umbrella: umbrellaOf(x) })),
+    readyMore, order,
     // A record whose loop does not give the list (from an older engine, or GitHub did not list the issues) has none.
     // A forced issue is listed here too, marked forced, though it is in the pick order (queue.order): it waits on nothing.
     waits: (Array.isArray(j.queue.waiting) ? j.queue.waiting : []).filter((x: any) => x && typeof x === 'object' && x.forced !== true)
@@ -717,6 +723,7 @@ const boardFrom = (name: string, records: { repo: string; json: unknown; retried
       queue: queues.length ? mergeQueues(queues) : null,
       order: recs.flatMap(r => r.order),
       queueMore: queues.some(q => q.length >= 10),
+      readyMore: recs.some(r => r.readyMore),
       waits: recs.flatMap(r => r.waits),
       held: [...held].sort((a, b) => a[0].localeCompare(b[0])),
       badDeps: recs.flatMap(r => r.badDeps),
@@ -2108,8 +2115,8 @@ export const pickModel = (snap: Snap, w: number): Line[] => {
   const all = snap.queue?.length ?? 0
   // An issue that waits for a release (its release) is in the order but not ready: pick takes none until the release ends.
   const now = (snap.queue ?? []).filter(q => !q.release).length
-  // `+`: a project listed its full ten, so more may be ready past them.
-  const more = snap.queueMore ? '+' : ''
+  // `+`: a project's pick order has an issue pick may take that its listed ten do not count (readyMore).
+  const more = snap.readyMore ? '+' : ''
   const ready = snap.queue === null ? 'queue not read' : now > NEXT ? `next ${NEXT} of ${now}${more}` : `${now}${more} ready`
   const pidOf = (u: Umbrella): string => (u.repo ? `${u.repo}#${u.issue}` : `#${u.issue}`)
   const pids = snap.umbrellas.map(pidOf)
@@ -2222,7 +2229,7 @@ const rateParts = (snap: Snap): string[][] => (snap.rates ?? []).map(r => [
   ...(manyProjects(snap) ? [r.repo] : []),`${rate2(r.h24.cardsPerHour)} / h Cards / running h`, `${winUsd(r.h24)(r.h24.usdPerHour)} / h Cost / running h`])
 const paneBoard = (s: State, snap: Snap, w: number, frame: number, open: boolean): { top: Line[]; rest: Line[]; belt: Line[] } => {
   const counts = pickCounts(snap)
-  const ready = snap.queue === null ? '?' : `${counts.ready}${snap.queueMore ? '+' : ''}`
+  const ready = snap.queue === null ? '?' : `${counts.ready}${snap.readyMore ? '+' : ''}`
   const status: Seg[] = [...(s.foreman ? [{ t: foremanText(s.foreman), c: s.foreman.ok ? C.ok : C.you, b: !s.foreman.ok }] : []), ...loopSegs(snap)]
   if (!s.foreman && status.length) status.shift()
   const bugs: Seg | null = s.pluginBugs ? { t: `! ${count(s.pluginBugs.n, 'plugin problem')}`, c: C.you, b: true } : null

@@ -371,7 +371,8 @@ A word wider than the pane breaks between whole characters.
   says the same.
 - **PICK ORDER**: on the right, `next 5 of 7` when more than five issues are ready, else how many the loop can pick now
   (`2 ready`). An issue that waits for a release is not in this count. A `+` after the count (`next 5 of 7+`, `2+ ready`)
-  means a project listed its full ten, so more issues can be ready after them.
+  means a project has more ready issues than the ones it lists, which are at most ten. While a release holds every
+  issue past them, the count has no `+`.
   Under it, the next five issues in pick order, numbered,
   each with its issue (and project when the pane shows more than one), its title cut to fit and its priority
   right-aligned (`P0` and `P1` in the needs-you colour), then `follow-up` or `retried` when it is one. An issue the

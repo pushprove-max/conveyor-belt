@@ -2,7 +2,7 @@
 // /units and the pane as hooks/sources.ts draws them from a snapshot: each case names the bug it catches.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import './ts-load.mjs'
+import './units-load.helpers.mjs'
 import { fetchedOf } from './units-fetch-lines.mjs'
 
 const { activityModel, boardOf, boardOfFeed, matrixModel, OLD_MAP_FETCH, paneParts, parseFetch, pickModel, queueModel, tableText } = await import('./sources.ts')
@@ -88,6 +88,35 @@ test('an issue that waits for a release is not counted ready in PICK ORDER or th
   assert.ok(!pick.includes('next 5 of'), pick)
   const top = text(paneParts(s, 100, 0, true).top)
   assert.match(top, /0 READY/, top)
+})
+
+// Eleven issues, each held for the release: the ten listed and one past them.
+const HELD = Array.from({ length: 11 }, (_, i) => ({ issue: 70 + i, title: 'Held for the release', priority: 'P2', release: 'v1.41.0' }))
+test('a release that holds every issue past the listed ten adds no `+` to the ready counts', () => {
+  // Bug: with eleven issues queued, all held for the release, PICK ORDER said `0+ ready` and the band `0+ READY`:
+  // the `+` (a full ten listed) said more may be ready, though the whole order holds none pick may take.
+  const s = state({ queue: { next: HELD.slice(0, 10), order: HELD } })
+  const pick = text(pickModel(s.snap, 100))
+  assert.match(pick, /\b0 ready/, pick)
+  assert.match(text(paneParts(s, 100, 0, true).top), /\b0 READY/)
+})
+
+test('an issue past the listed ten that the release lets through keeps the `+` on the ready counts', () => {
+  // Bug: a `+` read from the held issues alone would drop here, though one issue past the ten is ready.
+  const s = state({ queue: { next: HELD.slice(0, 10), order: [...HELD.slice(0, 10), { ...HELD[10], release: '' }] } })
+  assert.match(text(pickModel(s.snap, 100)), /0\+ ready/)
+  assert.match(text(paneParts(s, 100, 0, true).top), /0\+ READY/)
+})
+
+test('a further part of a listed parent past the ten adds no `+` to the ready counts', () => {
+  // Bug: the `+` compared how many entries the order and the ten have, so a second part of parent #90 (#80, past the
+  // ten) turned `9 READY` into `9+ READY`, though the band counts that parent once and no other issue is ready.
+  const ready = Array.from({ length: 10 }, (_, i) => ({ issue: 71 + i, title: 'Ready', priority: 'P2', ...(i === 0 || i === 9 ? { umbrella: 90 } : {}) }))
+  const s = state({ queue: { next: ready.slice(0, 9), order: ready } })
+  const pick = text(pickModel(s.snap, 100))
+  assert.match(pick, /next 5 of 9(?!\+)/, pick)
+  const top = text(paneParts(s, 100, 0, true).top)
+  assert.match(top, /\b9 READY/, top)
 })
 
 test('a parent whose other queued part waits for a release still counts as WAITING when one part waits on an issue', () => {
