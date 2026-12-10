@@ -301,25 +301,22 @@ def head_lines(host, recs, unread, limit_line="weekly limit not read", w=WIDTH):
 
 # ---- the belt cards' step bars: sources.ts stepBars ----
 
-# The step names of a card with no track, which then has no names: SIX of conveyor/pylib/snapshot/track.py, copied
-# as the Desktop bundle holds server.py with no conveyor/pylib (desktopbundle, conveyor/lib/setup.sh). A card with a
-# track takes the names its track gives.
+# SIX of conveyor/pylib/snapshot/track.py, which writes each track step's name: a copy, as the Desktop bundle holds
+# server.py with no conveyor/pylib (desktopbundle, conveyor/lib/setup.sh), and a card with no track has no names.
 STEP_NAMES = ["Build", "Review", "Fix", "Test", "Land", "Push"]
 STEP_AT = {"build": 0, "review": 1, "fix": 2, "tests": 3, "landing": 4, "push": 5, "issue": 5}
 STATES = ("done", "now", "skipped", "failed", "todo")
 
 
 def _track(v):
-    """A card's track as sources.ts trackOf takes one: (step states, at, at being None when no step runs, step
-    names); None for a track of any other shape."""
+    """A card's track as sources.ts trackOf takes one: (step states, at, at being None when no step runs); None for
+    a track of any other shape."""
     steps = v.get("steps") if isinstance(v, dict) else None
     if not isinstance(steps, list) or len(steps) != 6 or not all(
-            isinstance(x, dict) and x.get("state") in STATES and isinstance(x.get("name"), str) and x["name"] != ""
-            for x in steps):
+            isinstance(x, dict) and x.get("state") in STATES and x.get("name") == STEP_NAMES[i] for i, x in enumerate(steps)):
         return None
     at = num(v.get("at"))
-    return ([x["state"] for x in steps], int(at) if at is not None and at == int(at) and 0 <= at < 6 else None,
-            [x["name"] for x in steps])
+    return [x["state"] for x in steps], int(at) if at is not None and at == int(at) and 0 <= at < 6 else None
 
 
 def step_bar(x, test_skip):
@@ -331,10 +328,9 @@ def step_bar(x, test_skip):
     at = track[1] if track and track[1] is not None else STEP_AT.get(key)
     states = track[0] if track else [
         "todo" if STEP_AT.get(key) is None or i > STEP_AT[key] else "done" if i < STEP_AT[key] else "now" for i in range(6)]
-    names = track[2] if track else STEP_NAMES
-    shown = [st for i, st in enumerate(states) if not (test_skip and names[i] == "Test")]
+    shown = [st for i, st in enumerate(states) if not (test_skip and STEP_NAMES[i] == "Test")]
     done = min(len(shown), sum(1 for st in shown if st in ("done", "skipped")))
-    return {"card": one(x.get("card")), "step": names[at] if at is not None else None, "done": done,
+    return {"card": one(x.get("card")), "step": STEP_NAMES[at] if at is not None else None, "done": done,
             "steps": len(shown), "review": num(x.get("review")),
             "stepAt": x.get("stepAt") if isinstance(x.get("stepAt"), str) else None}
 
