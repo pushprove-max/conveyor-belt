@@ -3758,8 +3758,9 @@ list from a snapshot that the build machine began after the Board answered. Unti
 waiting. Then the note says what the sheet finds. The note also shows on the Docs tab and when the list is empty:
 
 - No kept entry left the list: the note says that nothing was filed.
-- A batch card holds each kept entry: the sheet closes, and the note on the page says that they were filed and gives
-  the number of cards that hold them.
+- A batch card holds each kept entry, or a batch card that already ended took the entry off the list: the sheet
+  closes, and the note on the page says that they were filed and gives the number of cards that hold them. An entry
+  that left the list because a different card fixed it does not count as filed.
 - Some kept entries are still on the list: the note says "<n> of <m> entries were filed; <k> are still on the list",
   and gives the number of cards that hold the filed entries. The sheet keeps only the entries that are still on the
   list.

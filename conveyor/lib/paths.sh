@@ -251,7 +251,7 @@ HEALSCHECK1203=${STATE%/*}/healscheck-20261203-fixed.jsonl HEALSCHECK1203DONE=${
 # The entries that left the self-heals list because nobody fixed or saw them again for the rules.healsdays days
 # (healsexpire(), lib/heals.sh), or that the owner dropped or moved up to harm (healsdiscard(), healsharm()): each is its
 # list line with dropped: {time, why: expired, dropped or harm, and filed (the card a harm one was filed as)}. An entry of the self-heals
-# list or the docs list that main fixed leaves with why fixed and filed, the card that fixed it (healsfixed(), healsbatchgone(), lib/healsrejudge.sh). Kept, not erased: the same
+# list or the docs list that main fixed leaves with why fixed and filed, the card that fixed it (healsfixed(), healsbatchgone(), lib/healsrejudge.sh), and batch: the batched of the batch card whose end moved it, or false when no batch card did. Kept, not erased: the same
 # finding found again takes its line back to the list (healsadd(), lib/followups.sh). Written under the list's lock.
 # shellcheck disable=SC2034 # read by lib/followups.sh and lib/heals.sh, which conveyor.sh sources beside this file
 HEALSDROPPED=${STATE%/*}/healsdropped.jsonl

@@ -137,9 +137,10 @@ class BoardServer(unittest.TestCase):
         dh.ds.drop_reads()
         self.addCleanup(dh.ds.drop_reads)
 
-    def test_bench_reply_with_an_arm_checking_is_read_again(self):
-        # Bug it catches: GET /bench kept a reply that showed an arm `checking` for BENCH_KEEP; a check moves no run,
-        # so bench_tag() stayed the same and the Board's polls showed `checking` after the check had ended.
+    def test_bench_reply_with_arms_is_read_again(self):
+        # Bug it catches: GET /bench kept a reply with arms for BENCH_KEEP. A check moves no run, so bench_tag() stays
+        # the same: the polls showed `checking` after the check ended, and a reload hid the result of a check run with
+        # `conveyor.sh bench swe arms check` on the build machine (here `ready`, then `failed`).
         states, reads = ['checking', 'ready', 'failed'], []
 
         def read(_h, *_a, **_k):
@@ -147,8 +148,19 @@ class BoardServer(unittest.TestCase):
             return 200, json.dumps({'arms': [{'name': 'a', 'state': states[len(reads) - 1]}]}).encode()
         with mock.patch.object(dh.ds, 'FEED', [_BenchFeed({'panels': {}})]), mock.patch.object(dh.ds.Handler, 'dash_read', read):
             got = [dh.get('/bench?repo=sample', self.jar).json()['arms'][0]['state'] for _ in range(3)]
-        # The third ask gets the kept `ready` copy: a reply with no arm checking is still kept.
-        self.assertEqual((got, len(reads)), (['checking', 'ready', 'ready'], 2), 'GET /bench three times: arm states, host reads')
+        self.assertEqual((got, len(reads)), (['checking', 'ready', 'failed'], 3), 'GET /bench three times: arm states, host reads')
+
+    def test_bench_run_reply_is_kept(self):
+        # Bug it catches: a bench_keeps() that keeps nothing would read one run's tasks (no arms) on the host at each
+        # ask; the feed's bench part (bench_tag()) follows the run, so its copy is kept.
+        reads = []
+
+        def read(_h, *_a, **_k):
+            reads.append(1)
+            return 200, json.dumps({'tasks': [len(reads)]}).encode()
+        with mock.patch.object(dh.ds, 'FEED', [_BenchFeed({'panels': {}})]), mock.patch.object(dh.ds.Handler, 'dash_read', read):
+            got = [dh.get('/bench?repo=sample&run=r20261210T100000-1', self.jar).json()['tasks'] for _ in range(2)]
+        self.assertEqual((got, len(reads)), ([[1], [1]], 1), 'GET /bench of a run twice: tasks, host reads')
 
     def test_open_json_default_is_gzipped_for_a_gzip_browser(self):
         # Bug it catches: with no open.json yet, its default {openAtStart: true} went as plain JSON to a browser that

@@ -21,7 +21,8 @@ brec() { jq -cn --arg c "$1" --argjson n "$2" --arg s "$3" '{card: $c, issue: $n
 
 # Self-heals entry hc97116a2123b. Bug it catches: a batch card with no GitHub issue picked before the engine wrote
 # entry on its picked line was never found (healsbatchcards()): its entries stayed on the list after it landed. The
-# Tests page record still links the entry to its card (TACARDS: id, card), and the turn finds it there.
+# Tests page record still links the entry to its card (TACARDS: id, card), and the turn finds it there. Its drop names
+# the batch (batch: its batched), so the Board's batch sheet counts it as filed, as no healsfixed() drop is.
 t_healsbatchnoentry() {
   local c=c20261101T000000-main-0
   judging '[]'
@@ -31,7 +32,7 @@ t_healsbatchnoentry() {
   { bline h-t '"abcabcabcabc"'; bline h-open null; } > "$ST/selfheals.jsonl"
   fx_in "export CONVEYOR_NOW=$HNOW; healsexpire"
   [ "$RC" = 0 ] && [ "$(jq -rs 'map(.id) | join(" ")' "$ST/selfheals.jsonl")" = h-open ] \
-    && [ "$(jq -cs 'map([.id, .dropped.why, .dropped.filed])' "$ST/healsdropped.jsonl" 2>&1)" = "$(jq -cn --arg c "$c" '[["h-t","fixed",$c]]')" ] \
+    && [ "$(jq -cs 'map([.id, .dropped.why, .dropped.filed, .dropped.batch])' "$ST/healsdropped.jsonl" 2>&1)" = "$(jq -cn --arg c "$c" '[["h-t","fixed",$c,"abcabcabcabc"]]')" ] \
     || fail "the entry of the landed batch card whose picked line names no entry did not leave the list as fixed by it (rc $RC): $(cat "$T/$CASE/run.out" "$ST/selfheals.jsonl" "$ST/healsdropped.jsonl" 2>&1)"
 }
 

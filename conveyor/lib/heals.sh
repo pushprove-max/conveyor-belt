@@ -297,7 +297,7 @@ healsmissing() { # <id>...
   { cat "$SELFHEALS" 2>/dev/null || :; } | jq -rn '[inputs | objects | select(.batched == null) | .id] as $have | $ARGS.positional - $have | join(" ")' --args "$@"
 }
 # Entries <ids> (a JSON list) of the self-heals list leave it for the dropped record (HEALSDROPPED), each with dropped {time, why: <why>} and, when given, filed: for a move up to harm its card's issue number or id, for why fixed (healsfixed()) the landed card's id or the ended batch card's (healsbatchgone(), lib/healsrejudge.sh).
-# Only open entries (no batch card holds them) leave, but with <batched> (healsbatchgone() alone) those the batch card known by it holds too; with <list> (the docs list) they leave that list. Its freed goes, so a retry of
+# Only open entries (no batch card holds them) leave, but with <batched> (healsbatchgone() alone) those the batch card known by it holds too, each with dropped.batch: <batched> (with no <batched>, why fixed has batch: false, a fix main has), so a reader (the Board's batch sheet) tells a batch card's end from healsfixed()'s; with <list> (the docs list) they leave that list. Its freed goes, so a retry of
 # the batch card that gave it back (healstake(), lib/followups.sh) does not take it back to the list. Its expired mark stays only when it is a move up to harm (a review listed the entry again after that move), so the Board's harm tile
 # still counts the move. The dropped lines are written before the list is, as healsexpiry() writes them: a failure between the two leaves an entry in both, never in neither. The caller holds the list's lock (and the self-heals list's, for the dropped record).
 healsgone() { # <ids json> <why> [<filed>] [<batched>] [<list>]
@@ -305,7 +305,8 @@ healsgone() { # <ids json> <why> [<filed>] [<batched>] [<list>]
   t=$(clock) || return 1
   q='def gone: type == "object" and (.id | IN($ids[])) and (.batched == null or ($b != "" and (.batched | tostring) == $b));'
   jq -c --argjson ids "$1" --arg t "$t" --arg why "$2" --arg n "${3:-}" --arg b "${4:-}" "$q"'select(gone) | del(.batched)
-    | del(.freed) | if .expired.why == "harm" then . else del(.expired) end | . + {dropped: ({time: $t, why: $why} + if $n == "" then {} else {filed: ($n | tonumber? // $n)} end)}' "$f" >> "$HEALSDROPPED" \
+    | del(.freed) | if .expired.why == "harm" then . else del(.expired) end | . + {dropped: ({time: $t, why: $why} + if $n == "" then {} else {filed: ($n | tonumber? // $n)} end
+      + if $b != "" then {batch: ($b | tonumber? // $b)} elif $why == "fixed" then {batch: false} else {} end)}' "$f" >> "$HEALSDROPPED" \
     && jq -c --argjson ids "$1" --arg b "${4:-}" "$q"'select(gone | not)' "$f" > "$f.new" && mv -f "$f.new" "$f" \
     || { rm -f "$f.new"; return 1; }
 }

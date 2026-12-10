@@ -120,14 +120,15 @@ def bench_tag():
 
 
 def bench_keeps(body):
-    """Whether GET /bench's reply body may be kept (kept_read()): not while it shows an arm `checking`. A check moves
-    no run, so the feed's bench part (bench_tag()) stays the same until it ends, and the Benchmarks tab reads the
-    history again every few seconds to see it end. A reply with no arms (one run's tasks) is kept."""
+    """Whether GET /bench's reply body may be kept (kept_read()): not when it carries arms. Their states come from the
+    arms' check records, which the feed's bench part (bench_tag()) does not follow: a check, from the Board or from
+    `conveyor.sh bench swe arms check` on the build machine, changes them with no run moved. A reply with no arms
+    (one run's tasks) is kept."""
     try:
-        arms = globals()['json'].loads(body).get('arms')
-    except (ValueError, AttributeError):
+        got = globals()['json'].loads(body)
+    except ValueError:
         return False
-    return not (isinstance(arms, list) and any(isinstance(a, dict) and a.get('state') == 'checking' for a in arms))
+    return isinstance(got, dict) and 'arms' not in got
 
 
 def host_argv(target, script):

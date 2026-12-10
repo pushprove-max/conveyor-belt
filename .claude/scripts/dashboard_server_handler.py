@@ -644,7 +644,7 @@ class Handler(globals()['Pages'], globals()['Plans'], globals()['http'].server.S
         """GET /bench?repo=<repo>[&run=<run id>]: the Benchmarks tab's history (every run with each arm's figures, and
         the arms) or one run's tasks by arm, which data.js does not carry: dashboard.sh --bench's JSON (the tab asks when
         it is shown, and when a run is opened). Its copy kept for the live feed's bench part as it is now (bench_tag())
-        is the reply while under BENCH_KEEP seconds old (kept_read()), unless it shows an arm checking (bench_keeps());
+        is the reply while under BENCH_KEEP seconds old (kept_read()), unless it carries the arms (bench_keeps());
         with no feed read, it is read afresh. 400 for a
         repo or run of another shape, 502 with the reason when it gives none."""
         if not self.authed():

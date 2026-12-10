@@ -46,6 +46,26 @@ test('Commit patterns: a scan started in another project keeps the first project
   assert.match(box() ? box().textContent : '', /Started/, 'the first project\'s Started box is gone after a scan was started in the other');
 });
 
+// Bug it catches: send() ran Run scan's answer callback only while the project it was sent for showed, so a scan
+// whose yes came while another project showed never became Started, and a switch back found Sending with nothing
+// busy and dropped it: Run scan showed no box, as if nothing was sent.
+test('Commit patterns: a scan answered while another project shows keeps its Started box on the switch back', async () => {
+  const d = snap(), m = d.panels.machine.data, t = d.panels.tests.data;
+  m.repos = ['sample', 'widgetshop']; m.projects.push({ ...m.projects[0], repo: 'widgetshop' });
+  t.repos = ['sample', 'widgetshop']; t.others = { widgetshop: { ...JSON.parse(JSON.stringify(t)), repo: 'widgetshop' } };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  let answer;
+  w.replies = { control: new Promise((yes) => { answer = yes; }) };
+  tp(w).querySelector('[data-act="pattern-run"]').click();
+  await settle();
+  showAt(w, 'widgetshop');
+  answer({ ok: true, status: 200, text: () => Promise.resolve('conveyor: the scan started') });
+  await settle(); await settle(); await settle();
+  showAt(w, 'sample');
+  const box = tp(w).querySelector('.tests-patterns-live');
+  assert.match(box ? box.textContent : '', /Started/, 'the scan the build machine took while another project showed has no Started box after the switch back');
+});
+
 // Bug it catches: the drawer read its open state from the drawer on the page, which File Explorer removes, so a
 // latest scan the reader closed opened again after a switch to File Explorer and back to Commit Patterns.
 test('Commit patterns: a closed scan drawer stays closed after a switch to File Explorer and back', async () => {

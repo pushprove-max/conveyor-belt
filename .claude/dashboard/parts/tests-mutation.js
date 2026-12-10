@@ -97,9 +97,10 @@
   // answer or the refusal said. lost: no answer came back (the fetch failed, or the connection dropped while the answer
   // was read), so the action may have been done; a string no gives back is said in place of the refusal. came: lost,
   // and a 200 came before the text broke off, so the build machine did the action; only its text (each file's answer
-  // of a list) is not known.
+  // of a list) is not known. then and no run only while the project sent for is shown, unless any: callbacks that keep
+  // their own project's state (Run scan's S.psSent) run for an answer that comes while another project shows.
   const CAME = 'Done: the build machine took it, but its answer was lost on the way. The next snapshot shows it.';
-  function send(action, args, said, then, no) {
+  function send(action, args, said, then, no, any = false) {
     if (S.busy) { say(WAIT); return; }
     const repo = S.d.repo, where = S.from;  // the panel it was sent from says its answer (say())
     S.busy = true; draw(); say('Sending…', where);
@@ -108,8 +109,9 @@
       return [r.ok, String(t).trim() || `the build machine answered ${r.status}`, Number.isFinite(at) && at > 0 ? at * 1000 : null, false, false];
     }, () => [false, 'the build machine did not answer', null, true, r.ok === true])).catch(() => [false, 'the build machine did not answer', null, true, false]).then(([ok, text, at, lost, came]) => {
       S.busy = false;
-      if (ok && then && repo === S.d.repo) then(text, at);
-      const told = !ok && no && repo === S.d.repo ? no(S.ctx.refusal(text), lost, came) : null;
+      const mine = any || repo === S.d.repo;
+      if (ok && then && mine) then(text, at);
+      const told = !ok && no && mine ? no(S.ctx.refusal(text), lost, came) : null;
       draw();
       say(ok ? said(text) : typeof told === 'string' ? told : came ? CAME : `Not done: ${S.ctx.refusal(text)}`, where);
     });

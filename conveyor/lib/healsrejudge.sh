@@ -113,7 +113,7 @@ healsbatchcards() { # <batched>...
 }
 # At each turn (healsexpiry(), lib/heals.sh): the entries of <list> (the self-heals list or the docs list) that a batch
 # card or docs sweep card holds (batched) leave it for the dropped record, with dropped {time, why: fixed, filed: that
-# card's id} (healsgone()), once that card has ended (healsbatchcards()): its change fixed them, and no other writer
+# card's id, batch: its batched} (healsgone()), once that card has ended (healsbatchcards()): its change fixed them, and no other writer
 # frees them. Under the list's lock, and for the docs list the self-heals list's too (the dropped record is written
 # under it); a turn that finds a lock held changes nothing and tries at the next. Fails when the list or the records
 # cannot be read, or the list cannot be written.
