@@ -507,7 +507,7 @@ pickcap() { # <the control record now> [the control record the turn read]
   local ob
   [ -z "${2:-}" ] || [ "$1" = "$2" ] || [ -n "${BEYOND:-}" ] || jq -en --argjson a "$2" --argjson b "$1" --argjson d "$CAP0" --arg n "${TURNBUILDING:-}" '($b.cap // $d) as $k | $k >= ($a.cap // $d) or ($n != "" and $k > ($n | tonumber))' > /dev/null 2>&1 || return 1 # the turn picks below the cap it read in <the control record> (cap, CAP0 when none: turnpick(), lib/run.sh); a lower one read here (`control cap` since) waits for the next turn's count, unless it still has a slot free for the turn's cards on the belt (TURNBUILDING, turnpick())
   # The loop's turn (TURNOTHER set, turnpick(), lib/run.sh): a `land-branch` card started since its count (cardsother(), lib/run.sh, read anew; TURNOWN: the loop's own cards) takes a slot too, seen here under the records' lock in the commit pass, so one that starts during the same-file check is not missed.
-  [ -z "${TURNOTHER:-}" ] || [ -n "${BEYOND:-}" ] || { ob=$(cardsother "${TURNOWN:-}") && { [ "$ob" -le "$TURNOTHER" ] || jq -en --argjson b "$1" --argjson d "$CAP0" --argjson n "$((${TURNBUILDING:-0} + ob - TURNOTHER))" '($b.cap // $d) > $n' > /dev/null 2>&1; }; }
+  [ -z "${TURNOTHER:-}" ] || [ -n "${BEYOND:-}" ] || { ob=$(cardsother "${TURNOWN:-}" | grep -c .; true) && { [ "$ob" -le "$TURNOTHER" ] || jq -en --argjson b "$1" --argjson d "$CAP0" --argjson n "$((${TURNBUILDING:-0} + ob - TURNOTHER))" '($b.cap // $d) > $n' > /dev/null 2>&1; }; }
 }
 # Whether the now pick below the cap (NOWONLY, which keeps no lanes for its issues) may take the main-red fix card:
 # only when a free lane of <the control record> starts one, with the lanes the loop's cards hold (LANESHELD, given by

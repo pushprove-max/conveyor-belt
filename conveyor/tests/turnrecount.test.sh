@@ -33,6 +33,22 @@ t_pickcapother() {
   [ -z "$(st 'select(.issue == 7)')" ] || fail "cap 2, one loop card and a land-branch card started during the same-file check: the pick started #7 as a third card: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $(cat "$T/$CASE/run.out")"
 }
 
+# Self-heals entries hd65056e12999 and h71942758c9f0. Bug it catches: loop.json counted a live `land-branch` card in
+# building but named it nowhere, so a kept snapshot counted it again as picked since loop.json's write (2/4 slots for
+# one card, recordsnow(), commands/snapshot.sh). The turn's count (cardsbusy()) and turnsay() must name it in others.
+t_saysothers() {
+  local alive
+  setup "[]"
+  sleep 600 & alive=$! # sleep: the land-branch command's process, alive
+  gonecard c20260101T000000-t-9 9 "$alive" "$(p_started "$alive")"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'declare -A took=() mine=(); others=0 othercards="" said="" self=x now=running why="" blockrun=null bhold=""
+    cardsbusy; turnsay; jq -c "[.building, .others]" "$SAYS"'
+  kill $alive 2>/dev/null; wait $alive 2>/dev/null
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = '[1,["c20260101T000000-t-9"]]' ] \
+    || fail "a live land-branch card of #9 beside no loop card: loop.json [building, others] is not [1,[#9's card]]: $(cat "$T/$CASE/run.out")"
+}
+
 # Review finding E1 of self-heals entry ha03a28f7f155. Bug it catches: with a moved pin, no card and no push, each turn
 # started a new machine hold look once the last had taken tunables.poll seconds, before the exit on the moved pin could
 # see the last one end, so a run whose look kept failing never ended. Each look here takes longer than the poll (1 s)

@@ -3,12 +3,13 @@
 # timeout: 120
 # Engine cases of one self-heals batch of area:engine/commands, each through `conveyor.sh snapshot` (commands/snapshot.sh):
 # the map file a failed build read, and the step a split card that filed its slices has begun (done.step) in a fresh
-# build. (healscommands2.test.sh holds the batch's first cases.)
+# build, and a kept snapshot's live slot count beside a `land-branch` card. (healscommands2.test.sh holds the batch's
+# first cases.)
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-. "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh" # keptline()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/keptsnap.sh" # utcat(), keptsnap(), keptline(), keptread()
 
 # Review finding of entry h3164f5c29698. Bug it catches: a build wrote its record of the map file the project keeps
 # itself (KEPTMAP: the path, and 1 or 0 for there or not) before it ran, so one that failed after the map was removed
@@ -46,4 +47,25 @@ t_hc3splitfresh() {
   [ ! -s "$ST/quarantined.jsonl" ] || fail "the record check set a line aside: $(cat "$ST/quarantined.jsonl")"
   s=$(jq -c --arg c "$c" '[.belt[] | select(.card == $c) | .done.step]' <<<"$s")
   [ "$s" = '["file"]' ] || fail "$c, its slices filed and not yet closed: its freshly built row's done.step is $s"
+}
+
+# Self-heals entries hd65056e12999 and h71942758c9f0. Bug it catches: the loop counts a live `land-branch` card in
+# building (cardsother(), lib/run.sh), but loop.json's cards name only its own, so one picked in loop.json's write second
+# was counted again as picked since: building 2 for one card (/units showed 2/4 slots). loop.json's others names it now.
+# Entry hacb4aa6c2fbd: with no loop.json ($loop null), the picked-since count must stay behind the guard on running
+# (main has it), or jq iterates $loop.cards[] and recordsNow is null; the first read fails if that guard goes.
+# e is read after keptsnap, so the picked line is never older than the kept snapshot, however long setup takes.
+t_snapkeptbuildother() {
+  local c=c20261117T100000-r-9 t s e
+  setup '[]'; keptsnap '{"health": {"blocked": []}, "needsYou": {"blocked": []}}'
+  e=$EPOCHSECONDS
+  rm -f "$ST/loop.json"
+  keptline "$c" 9 picked "$(utcat "$e")" '{"title": "t"}'
+  s=$(keptread | jq -c '.recordsNow | if . == null then null else [.started[].card, has("building")] end')
+  [ "$s" = "[\"$c\",false]" ] || fail "with no loop.json and $c picked since: recordsNow [started cards, has building] are $s"
+  printf -v t '%(%Y%m%d%H%M.%S)T' "$e"
+  jq -cn --argjson p "$$" --arg c "$c" '{pid: $p, state: "running", building: 1, waiting: 0, running: 0, cards: [], others: [$c]}' > "$ST/loop.json" \
+    && touch -t "$t" "$ST/loop.json" || fail "loop.json could not be written"
+  s=$(keptread | jq -c '.recordsNow.building')
+  [ "$s" = 1 ] || fail "with loop.json (building 1, others [$c]) and $c, a land-branch card, picked in its second: recordsNow.building is $s, not 1"
 }

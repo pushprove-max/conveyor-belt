@@ -808,7 +808,9 @@ snapprint() {
 # review and in its Test step too), building and running each with each card in progress (on the kept belt and not
 # landed, or in started) that loop.json's cards do not name, picked at or after loop.json's last write (turncount()
 # writes it before the turn's pick, and again only when it changes, so a read between two picks of one turn has the
-# card on the belt but not in the count), null when no process of that loop lives, and left out when there is no
+# card on the belt but not in the count), building not with one loop.json's others names (a `land-branch` card the
+# loop counted in building already, cardsother(); bug: one picked in the second of that write counted twice, 2/4 slots
+# for one card), null when no process of that loop lives, and left out when there is no
 # loop.json (the loop does not run on this machine, so there is no count of it here to read); landed, the
 # count of landed cards on the belt for their push, which no loop count holds: those the kept snapshot's belt has
 # landed with no closing line since, and, unless the rule "Push when a card lands" is off, each card whose last
@@ -848,7 +850,7 @@ recordsnow() { # <snapshotAt> [<counts>]
   o=$(jq -er '.owner.name | strings' "$MAIN/.conveyor/project.json" 2>/dev/null) || return 1
   yesforms "$o"
   p=$(jq -r '.pid | numbers' "$SAYS" 2>/dev/null) && [ -n "$p" ] && kill -0 "$p" 2>/dev/null && at=$(p_stat "$SAYS") \
-    && b=$(jq -c --argjson at "${at#* }" '{building: (.building | numbers), waiting: (.waiting | numbers), running: (.running | numbers), cards: [.cards | arrays | .[] | strings], at: $at}' "$SAYS" 2>/dev/null) \
+    && b=$(jq -c --argjson at "${at#* }" '{building: (.building | numbers), waiting: (.waiting | numbers), running: (.running | numbers), cards: [.cards | arrays | .[] | strings], others: [.others | arrays | .[] | strings], at: $at}' "$SAYS" 2>/dev/null) \
     && [ -n "$b" ] || b=null
   # lb: each card's last blocked line not read, while no landed or closed line follows it: it is read just before a
   # pushed line since, as the closing line that pushed line leaves in place when its filing failed (rows.jq filingfail).
@@ -933,11 +935,11 @@ recordsnow() { # <snapshotAt> [<counts>]
            | unique | map(select($have[.] == null)))}
       # loop.json is written before its turn picks, and again only when it changes: a card in progress that its cards
       # do not name, picked at or after its last write (its mtime, at), is in progress too, on the kept belt or started,
-      # and takes a slot: building counts it as running does (bug: ON THE BELT showed 0/4 slots beside it).
+      # and takes a slot: running counts it, building too unless others names it (cardsother(); bug: 0/4 slots beside it).
       | if (.running | type) == "number" then ([([$s.belt | arrays | .[] | objects | select(.landed != true and (.card | type) == "string" and $have[.card] != null and $ended[.card] == null) | {card, t: .pickedAt}]
             + [.started[] | .card as $c | {card: $c, t: ([$new[] | select(.card == $c and .step == "picked") | .time] | last)}])
-          | unique_by(.card)[] | select((.card | IN($loop.cards[]) | not) and ((.t | fromdate?) // 0) >= $loop.at)] | length) as $since
-        | reduce ("running", "building") as $k (.; if (.[$k] | type) == "number" then .[$k] += $since else . end) else . end
+          | unique_by(.card)[] | select((.card | IN($loop.cards[]) | not) and ((.t | fromdate?) // 0) >= $loop.at) | .card]) as $since
+        | reduce (["running", $since], ["building", $since - $loop.others]) as [$k, $c] (.; if (.[$k] | type) == "number" then .[$k] += ($c | length) else . end) else . end
       # With no loop.json the loop does not run on this machine: its counts are not here to read, so none is given.
       | if $here then . else del(.building, .waitingCount, .running) end'
 }
