@@ -11,6 +11,7 @@ from .facts import PackError, readtext
 from .heals import mapsources
 from .jqv import JqError, each, g, group_by, isnum, jlen, jround, sort_by, unique
 from .parts import git
+from .testhist import suitewhole
 
 STOPPED = "its run stopped before it ended"
 # testacts(): the newest records listed whole (TATEXT_SHOWN, with each older one queued or running), the end of each
@@ -143,20 +144,21 @@ def mapheld(f):
 
 
 def suitesec(f):
-    """mapsuitesec(): the seconds of the last whole-suite run recorded, None with none."""
+    """mapsuitesec(): the seconds of the last whole-suite run recorded (suitewhole(): a newer line with no wall, a run of
+    chosen files or one written by hand, is not one), None with none."""
     try:
-        vs = values(readtext(os.path.join(f.st, "suiteruns.jsonl")) or "")
-        w = [v for v in vs if isinstance(v, dict) and isinstance(v.get("files"), dict)]
-        if not w:
+        w = suitewhole(values(readtext(os.path.join(f.st, "suiteruns.jsonl")) or ""))
+        if w is None or not isinstance(w.get("files"), dict):
             return None
-        s = [x for x in (g(v, "sec") for v in each(w[-1]["files"])) if isnum(x)]
+        s = [x for x in (g(v, "sec") for v in each(w["files"])) if isnum(x)]
         return int(jround(sum(s))) if s else None
     except (Bad, JqError):
         return None
 
 
-def mapboard(f):
-    """mapboard(): the Test map part; None when the pack cannot be read (or the map's sources do not count)."""
+def mapboard(f, tool=None):
+    """mapboard(): the Test map part; None when the pack cannot be read (or the map's sources do not count). tool: the
+    (tool, why) maptool() gave the part's key (testkeys.mapkey()), so a build runs its probe once; None runs it here."""
     try:
         m = f.get("test.map")
     except PackError:
@@ -171,7 +173,7 @@ def mapboard(f):
                 own = True
                 tw =f"the pack's test.map names a map the project keeps itself ({m}): Conveyor does not make it"
             else:
-                t, tw = maptool(f, maplang(f.main))
+                t, tw = tool if tool is not None else maptool(f, maplang(f.main))
         if s["state"] == "failed" and m == "":
             out, _ = mapread(f, m)
             if out is not None and isnum(out["age"]):

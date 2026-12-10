@@ -33,7 +33,7 @@ Always:
 
 Keep tests fast:
 - No wrapper that only runs other tests again, and no second case of one behaviour: the copy doubles their time and proves nothing.
-- One fixture, render or build per file where the cases allow it, as each is paid for every run; a case that runs several fixtures in turn is split into one case per fixture, as a file takes as long as its slowest case.
+- One fixture, render or build per file where the cases allow it, as each is paid for every run; a case that runs several fixtures in turn is split into one case per fixture: a file takes at least as long as its slowest case.
 - Use the project's shared fast test helpers rather than the slow real thing, unless the test is about that thing; call the function rather than run the whole program when only the function is under test: the slow path proves nothing more.
 - Test a Python, JS/TS, Go or Rust module in-process with its own test runner, never through a shell loop; at most one or two thin CLI smoke cases: a process start costs more than the check.
 - Hermetic: read no host file outside the repository or `$TMPDIR`, glob no broad folder to test one file, import no helper from another test file (use a helpers module); mark a clock, network or host-state test `noCache: true` with a one-line reason: a hidden input breaks the cache.
@@ -48,7 +48,7 @@ Your own test runs, in a build or fix session:
 
 Keep the session's context small (each tool result is read again every turn):
 - Test commands run through `testbrief.sh -- <command>` (the command guard adds it), which prints the failures with line numbers, the summary and the log's path (a short failed output whole, with the log's path); read the log by line range or search it, never whole.
-- Other commands with over 3,500 characters of output print whole lines from their start up to 2,000 characters, the range of lines left out, whole lines from their end up to 1,200 characters (each line cut at 300 characters) and the path of a file with it all. For the middle, read a line range of the saved file with `sed -n` or search it with `rg` on that file, never `cat` of the whole file.
+- Other commands with over 3,500 characters of output print whole lines from their start up to 2,000 characters, the range of lines left out, whole lines from their end up to 1,200 characters (each line cut at 300 characters) and the path of a file with it all. For the middle, read a line range of that file with `sed -n` or search it with `rg`, never `cat` it whole. Use `CONVEYOR_WHOLE=1` only when needed.
 - Search before you read, and read a file of over 400 lines by line range, not whole. Put independent reads and searches in one turn. Send a command's long output to a file under `$CONVEYOR_BRIEFS` and read the part you need.
 - Where `ast-grep` is on the PATH and parses the project's language, use `ast-grep run -p '<pattern>' -l <language>` for definitions, callers and code patterns; text search for strings, comments and docs.
 - When a step is many similar actions (the same change across files, many checks or lookups), write one script that does them all and run it once, then read its summary, not each result.

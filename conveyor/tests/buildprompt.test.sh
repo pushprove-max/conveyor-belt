@@ -223,3 +223,12 @@ t_buildpromptcmd() {
   jq -c '.buildPrompt = "half"' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json"
   ! loop control > /dev/null 2>&1 || fail "a record with buildPrompt half reads as whole: $(loop control)"
 }
+# Bug it catches: a trim of card-core.md dropped the rule that a card session puts CONVEYOR_WHOLE=1 in a command only
+# when it needs the whole output, while the command guard still prints such a command whole, so a session that sees it
+# in the guard's note sets it on every long command. A text check: the rule is prompt text, which no case can run.
+t_bpwholerule() {
+  local g=$SRC/../.claude/hooks/bash-guardrails.sh
+  [ -s "$g" ] || fail "the command guard $g is not there"
+  ! grep -qF 'CONVEYOR_WHOLE=1' "$g" || grep -qF 'Use `CONVEYOR_WHOLE=1` only when needed.' "$SRC/rules/card-core.md" \
+    || fail "the guard prints a CONVEYOR_WHOLE=1 command whole, but card-core.md does not say to use it only when needed"
+}

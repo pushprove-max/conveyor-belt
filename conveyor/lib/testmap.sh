@@ -273,8 +273,15 @@ mapwrite() { # <dir> <pairs file> <not mapped file, or ""> <language> <seconds> 
     | reduce $pairs[] as $x (.; .sources[$x[1]] = ((.sources[$x[1]] // []) + [$x[0]] | unique))' > "$f.new" && mv -f "$f.new" "$f" || { rm -f "$f.new"; return 1; }
 }
 # What the run that makes the map may cost, as setup asks before it: the time of the last whole-suite run recorded
-# (its files' seconds added up: suiterec(), lib/testlist.sh), or that none is recorded.
-mapsuitesec() { jq -rs '[.[] | objects | select(.files | type == "object")] | last | select(.) | [.files[].sec | numbers] | add // empty | round' "${STATE%/*}/suiteruns.jsonl" 2>/dev/null; }
+# (its files' seconds added up: suiterec(), lib/testlist.sh), or that none is recorded. The run is the one SPTIMED
+# (lib/testfiles.sh) takes, suitelast (jq/suitelast.jq): the newest line with a number in wall, as a run of chosen
+# files, a run by hand or a line written by hand has none; testmap.py suitesec() is its twin.
+mapsuitesec() {
+  local d
+  d=$(<"${BASH_SOURCE[0]%/*}/../jq/suitelast.jq") || return 1
+  jq -rs "$d"'
+    suitelast | select(.files | type == "object") | [.files[].sec | numbers] | add // empty | round' "${STATE%/*}/suiteruns.jsonl" 2>/dev/null
+}
 mapcost() {
   local s
   s=$(mapsuitesec)

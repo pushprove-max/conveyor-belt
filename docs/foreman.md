@@ -266,7 +266,9 @@ see only that project. It shows:
   `and <k> more (conveyor.sh prices missing lists them)` when some do not fit.
 - `<project> waits for a lane: <count> <kind> card(s); Card <n>, ... take <kind> and are busy; lending is off` for
   each kind in the queue that cannot start because each lane that takes it has a card. The cards wait, they are not
-  stuck. They start when one of those lanes is free (`configuration.md`, Lanes).
+  stuck. They start when one of those lanes is free (`configuration.md`, Lanes). When the control record changed
+  after the snapshot was made, the line ends with `lending was off when the snapshot was made; the control record
+  changed after it`, as lending can be on now.
 - `not yet reported: blocked #N (card <id>)` for each card blocked for two polls or more that the Foreman has not
   got in a wake. The next wake names it too. A card with no issue shows its name and its card ID, for example
   `not yet reported: blocked Review follow-up of #7 (card <id>)`.

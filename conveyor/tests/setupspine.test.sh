@@ -3,7 +3,7 @@
 # timeout: 300
 # Engine cases (#3009): setup's Card Spine question, --spine yes|no|later, and the first list it proposes on yes
 # (setup(), setupspine(), lib/setup.sh; spinepropose(), lib/spine.sh), written by `tests spine add`; and doctor's line
-# after later (spinedoctor()). The helpers are doctor.test.sh's and setup.test.sh's (sample). A case that checks only
+# after later (spinedoctor()); and the cost setup names with its test map question (mapcost()). The helpers are doctor.test.sh's and setup.test.sh's (sample). A case that checks only
 # what setup asks stops at its exit 2, before it installs anything.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -108,4 +108,16 @@ t_setupspinedesc() {
   [ -n "$d" ] || fail "commands/setup.md has no description line"
   ! grep -q 'survey if wanted' <<<"$d" || fail "the description still offers a survey if wanted: $d"
   grep -q 'Card Spine' <<<"$d" || fail "the description does not name the Card Spine question: $d"
+}
+# Bug caught: the cost setup names with its test map question (mapcost(), mapsuitesec(), lib/testmap.sh) read the
+# newest line of suiteruns.jsonl with files, also one with wall null: after a whole-suite run of 3 + 1 s, a run by hand
+# of one file with no times made it say no whole-suite run is recorded.
+t_setupmapcost() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'printf "%s\n" "{\"time\": \"2026-11-09T00:00:00Z\", \"wall\": 40, \"files\": {\"t/a.test.sh\": {\"sec\": 3}, \"t/b.test.sh\": {\"sec\": 1}}}" \
+      "{\"time\": \"2026-11-10T00:00:00Z\", \"how\": \"hand\", \"wall\": null, \"files\": {\"t/b.test.sh\": {\"result\": \"ok\", \"sec\": null}}}" \
+      > "${STATE%/*}/suiteruns.jsonl" && mapcost'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'It takes about 4s or more: the last whole-suite run took 4s.' ] \
+    || fail "mapcost did not name the whole-suite run's 4 s (rc $RC): $(cat "$T/$CASE/run.out")"
 }

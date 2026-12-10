@@ -382,7 +382,7 @@ def parts(f, ks, ctl, since, defs, refs):
     r = None if t is None else testsreset.reset(f)
     if r is not None:
         t["reset"] = r
-    return t, keyed(f, "testMap", ks.map, lambda: mapboard(f)), testacts(f.st)
+    return t, keyed(f, "testMap", ks.map, lambda: mapboard(f, ks.tool)), testacts(f.st)
 
 
 def testactions(f, r, acts):

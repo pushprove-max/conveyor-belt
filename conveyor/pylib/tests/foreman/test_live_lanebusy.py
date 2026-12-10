@@ -33,10 +33,10 @@ YES = {"waiting": [{"card": "c9", "issue": 9, "since": "2026-12-03T22:00:00Z", "
 NOW = 1796338200  # 2026-12-03T22:50:00Z: a fixed clock, so no card counts as blocked for two polls
 
 
-def snap(queue, yes=None):
+def snap(queue, yes=None, **top):
     h = {"loop": True, "gh": True, "time": "2026-12-03T22:48:00Z", "pushFailingSince": None, "state": "running",
          "blocked": [], "waiting": [], "stuck": [], **(yes or {})}
-    return json.dumps({"snapshotAt": "2026-12-03T22:48:00Z", "health": h, "belt": [], "queue": queue})
+    return json.dumps({"snapshotAt": "2026-12-03T22:48:00Z", "health": h, "belt": [], "queue": queue, **top})
 
 
 def lane(out):
@@ -48,6 +48,8 @@ def lane(out):
 EMPTY = ({"laneBusy": []}, {}, None, {"laneBusy": None}, {"laneBusy": ["followup"]})
 TWO = BUSY + [{"kind": "test", "count": 1, "cards": ["t1"], "lanes": [5, 6]}]
 TWOLINE = "acme waits for a lane: 1 test card(s); Card 5, Card 6 take test and are busy; lending is off"
+# The line of a kept snapshot built before the control record's last change (controlNewer).
+BEHINDLINE = LINE.replace("lending is off", "lending was off when the snapshot was made; the control record changed after it")
 
 
 class ForemanStatus(unittest.TestCase):
@@ -92,6 +94,13 @@ class ForemanStatus(unittest.TestCase):
     def test_two_kinds_one_line_each(self):
         self.assertEqual(lane(self.status({"laneBusy": TWO})), [LINE, TWOLINE])
 
+    # Bug it catches: after `control lanes lend on`, a status read from the kept snapshot built before it (controlNewer)
+    # still said "lending is off", though lending is on now.
+    def test_control_changed_since_does_not_say_lending_is_off(self):
+        with contextlib.redirect_stdout(io.StringIO()) as o:
+            watch_conveyor.status_needs("acme", snap({"laneBusy": BUSY}, controlNewer=True), NOW)
+        self.assertEqual(lane(o.getvalue().splitlines()), [BEHINDLINE])
+
 
 class LiveSummary(unittest.TestCase):
     """The Foreman's live summary (foreman.sh live, and the start's text): live.belt() of each record's snapshot."""
@@ -113,6 +122,11 @@ class LiveSummary(unittest.TestCase):
     # Bug it catches: two busy kinds merged into one line, or the second one dropped.
     def test_two_kinds_one_line_each(self):
         self.assertEqual(lane(live.belt("acme", snap({"laneBusy": TWO}))), [LINE, TWOLINE])
+
+    # Bug it catches: the live summary, the second caller of live.lanebusy(), not passing it the snapshot, so a kept
+    # snapshot built before `control lanes lend on` (controlNewer) still said "lending is off".
+    def test_control_changed_since_does_not_say_lending_is_off(self):
+        self.assertEqual(lane(live.belt("acme", snap({"laneBusy": BUSY}, controlNewer=True))), [BEHINDLINE])
 
 
 if __name__ == "__main__":

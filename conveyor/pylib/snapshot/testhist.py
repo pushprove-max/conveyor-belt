@@ -112,9 +112,15 @@ def fromstart(st, x):
     return st == "" or (isinstance(g(x, "time"), str) and jcmp(x["time"], st) >= 0)
 
 
+def suitewhole(xs):
+    """The line of xs (suiteruns.jsonl) of the last whole-suite run, SPTIMED's choice: the newest that has a number in
+    wall (a run of chosen files, a run by hand or a line written by hand has none); None with none."""
+    return max_by([x for x in xs if isinstance(x, dict) and isnum(x.get("wall"))], lambda x: alt(x.get("time"), ""))
+
+
 def suitetimed(xs):
-    """SPTIMED's suitetimed: the newest run that has a wall, {time, wall, yieldSec, cpu, files}; None with none."""
-    w = max_by([x for x in xs if isinstance(x, dict) and isnum(x.get("wall"))], lambda x: alt(x.get("time"), ""))
+    """SPTIMED's suitetimed: the newest run that has a wall (suitewhole()), {time, wall, yieldSec, cpu, files}; None with none."""
+    w = suitewhole(xs)
     if w is None:
         return None
     y, fs = w.get("yieldSec"), w.get("files")

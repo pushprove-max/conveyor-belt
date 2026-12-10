@@ -50,11 +50,16 @@ def ref(c):
     return n if isinstance(n, str) else "#" + tostring(g(c, "issue"))
 
 
-def lanebusy(repo, q):
-    """A line for each item of the snapshot's queue.laneBusy (lanebusy(), snapshot/snapbelt.py): the kinds queued that
+def lanebusy(repo, v):
+    """A line for each item of the snapshot v's queue.laneBusy (lanebusy(), snapshot/snapbelt.py): the kinds queued that
     wait only because every lane that takes them holds a card. No line when the list is empty or missing (an older
-    engine), so a queue that does not start is read as a wait, not a fault."""
+    engine), so a queue that does not start is read as a wait, not a fault. A kept snapshot built before the control
+    record's last change (controlNewer: snapprint(), commands/snapshot.sh) does not say lending is off now: a `control
+    lanes lend on` since then is not in it."""
+    q = v.get("queue") if isinstance(v, dict) else None
     lb = q.get("laneBusy") if isinstance(q, dict) else None
+    lend = ("lending was off when the snapshot was made; the control record changed after it" if isinstance(v, dict) and v.get("controlNewer") is True
+            else "lending is off")
     out = []
     for x in lb if isinstance(lb, list) else []:
         if not isinstance(x, dict):
@@ -62,7 +67,7 @@ def lanebusy(repo, q):
         ln = x.get("lanes") if isinstance(x.get("lanes"), list) else []
         kd = tostring(x.get("kind"))
         out.append(f"{repo} waits for a lane: {tostring(x.get('count'))} {kd} card(s); "
-                   f"{', '.join('Card ' + tostring(n) for n in ln)} take {kd} and are busy; lending is off")
+                   f"{', '.join('Card ' + tostring(n) for n in ln)} take {kd} and are busy; {lend}")
     return out
 
 
@@ -123,7 +128,7 @@ def belt(repo, text, now=None):
         out += [f"{repo} waiting on the owner's yes: {ref(c)} since {tostring(g(c, 'since'))}" for c in h["waiting"]]
         out += [f"{repo} waiting on the owner's yes before its build: #{tostring(g(c, 'issue'))} since "
                 f"{tostring(g(c, 'since'))}: {one(g(c, 'title'))}" for c in before]
-        out += lanebusy(repo, v.get("queue"))
+        out += lanebusy(repo, v)
         out += heldcards(repo, v, watch_record.now_of() if now is None else now)
         if truth(h.get("pushError")):
             out.append(f"{repo} push failing since {tostring(h.get('pushFailingSince'))}: {one(g(h['pushError'], 'reason'))}")

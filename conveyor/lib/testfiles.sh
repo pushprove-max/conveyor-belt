@@ -424,8 +424,9 @@ HISTFROM='def fromstart($s): select($s == "" or ((.time | strings) >= $s));
           | .timed |= (if type == "array" then map(select(.file as $k | ($o[$k] | strings) >= $s)) else . end)]
       | .h[$c] += [{t: $l.time, c: $cf, p: ($l.partial | if type == "array" then . else [] end), r: ($l.reused == true)}])).out end;'
 histstart() { ctl 2>/dev/null | jq -r '.testsFrom // ""' 2>/dev/null || :; }
-# SPTIMED: the newest whole-suite run of $SUITERUNS, the newest line with a wall (lib/suiteplan.sh says what it gives).
-SPTIMED='def suitetimed: map(objects | select(.wall | numbers)) | max_by(.time // "") | if . == null then null else {time, wall, yieldSec: ((.yieldSec | numbers | select(. >= 0 and . == floor)) // null), cpu: ([.files | objects | .[] | objects | .cpu | numbers] | if . == [] then null else add * 1000 | round / 1000 end), files: (.files | if type == "object" then length else null end)} end;'
+# SPTIMED: the newest whole-suite run of $SUITERUNS, the newest line with a wall (suitelast, jq/suitelast.jq; lib/suiteplan.sh says what it gives).
+SPTIMED=$(<"${BASH_SOURCE[0]%/*}/../jq/suitelast.jq")'
+def suitetimed: suitelast | if . == null then null else {time, wall, yieldSec: ((.yieldSec | numbers | select(. >= 0 and . == floor)) // null), cpu: ([.files | objects | .[] | objects | .cpu | numbers] | if . == [] then null else add * 1000 | round / 1000 end), files: (.files | if type == "object" then length else null end)} end;'
 # The retried lines, the ended list's (endedrecs(), lib/records.sh: archived cards'), then the card records, as the Tests part reads them (TESTLINE),
 # each from its summary (linesum()); nothing when they cannot be read. The snapshot's copy (READG, snapcopy()) is summed in place: copied, it was read whole.
 testlines() { # in a snapshot, the lines its Tests part key was made from (SK_LINES, snapkeys(), lib/snapshot.sh): no program starts

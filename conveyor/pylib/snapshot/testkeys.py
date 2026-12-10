@@ -42,10 +42,10 @@ from .testmap import maplang, maptool
 
 class Keys:
     """owners, tests and map: the key texts of the three parts (map None: not kept); lines: the test lines the tests
-    part reads (lines())."""
+    part reads (lines()); tool: the (tool, why) of maptool() the map's key holds, None when the key ran none (mapkey())."""
 
-    def __init__(self, owners, tests, tmap, lines):
-        self.owners, self.tests, self.map, self.lines = owners, tests, tmap, lines
+    def __init__(self, owners, tests, tmap, lines, tool=None):
+        self.owners, self.tests, self.map, self.lines, self.tool = owners, tests, tmap, lines, tool
 
 
 def stats(paths):
@@ -113,20 +113,24 @@ def keys(f, k, ctl, since):
              + stats(["/etc/localtime", *(os.path.join(f.st, n) for n in ("flaky.json", "slow.json", "suiteruns.jsonl", "testrules.json", "testrules.jsonl")),
                       os.path.join(a, "filed.jsonl"), os.path.join(a, "cards.json"), *files(a, "*.json"),
                       *files(os.path.join(a, "mutations"), "*.json"), os.path.join(a, "mutations", "asked")]))
-    return Keys(m, tests, mapkey(f, m, tm), ls_)
+    mk, tool = mapkey(f, m, tm)
+    return Keys(m, tests, mk, ls_, tool)
 
 
 def mapkey(f, m, tm):
-    """The map part's key (keys()), None when it is not kept: tm None (the pack does not read), or a run or build of
-    the map that names a pid."""
+    """(the map part's key (keys()), the (tool, why) maptool() gave it): the key None when it is not kept, tm None (the
+    pack does not read) or a run or build of the map that names a pid; the tool None when it ran no probe (tm set, or
+    the key None). The map part (testmap.mapboard()) takes that tool, so a build on a miss runs the probe (Ruby's or
+    cargo's, up to 120 s) once, and the part and its key read one probe."""
     d = os.path.dirname(f.pack)
     if tm is None or any('"pid"' in (readtext(os.path.join(d, n)) or "") for n in ("test-map.run.json", "test-map.build.json")):
-        return None
+        return None, None
+    tool = None
     if tm == "":
         lang = maplang(f.main)
-        t, why = maptool(f, lang)
-        own = f"lang {lang}\ntool {t}|{why}\n"
+        tool = maptool(f, lang)
+        own = f"lang {lang}\ntool {tool[0]}|{tool[1]}\n"
     else:
         own = ""
     return f"{m}map {tm}\n{own}" + stats([os.path.join(d, n) for n in ("test-map.json", "test-map.run.json", "test-map.build.json")]
-                                         + [os.path.join(f.st, "suiteruns.jsonl")] + ([os.path.join(f.main, tm)] if tm not in ("", "off") else []))
+                                         + [os.path.join(f.st, "suiteruns.jsonl")] + ([os.path.join(f.main, tm)] if tm not in ("", "off") else [])), tool
