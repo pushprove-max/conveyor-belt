@@ -950,7 +950,9 @@ the raised limit of its issue), and Claude Code stops the session at that amount
 limit, Conveyor does not start the session and blocks the card, as at the limit. The reason says what is left, for
 example `stopped at the dollar limit of the card: it has $0.20 of $10 left, less than the $1 a session needs`. When
 the model API refuses a try and Conveyor tries again, the next try gets that amount less what the refused tries spent,
-never more. A build that ends with no reply and no change is resumed with that same amount. When the earlier tries left
+never more. A build that ends with no reply and no change is resumed one time only, with that same amount. If the
+resumed build also ends with no reply and no change, the card is blocked. A main-red fix card is the exception: its
+cases run again on main, and when they all pass, the card closes as not needed. When the earlier tries left
 less than one cent of that amount, Conveyor does not try again: the card is blocked, and the reason says
 `its tries spent all that its dollar limit left`. To let the card go on,
 raise the limit or set it to `off`, and give the card back with `conveyor.sh retry <issue>`. When a step has no price, the total is
