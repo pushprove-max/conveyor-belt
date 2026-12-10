@@ -223,7 +223,34 @@ t_oldclaimage() {
   ) || exit 1
 }
 
-cases=(update stderr stalekill downkeep renew off sessionend giveup longps oldindex oldclaimage)
+# Bugs (self-heals list): the status views (lib.sh down_since, for /units, and its twin common_wake.down_since) end an
+# outage at a waiter's "started from" line. The real waiter wrote it before it started its watchers, so one that then
+# ended (mktemp fails) ended the outage that a move began, as did the --check hook's notes on the way; and a waiter
+# that writes no such line once its watchers run leaves an old move as the start. The case reads the log the real
+# waiter writes: a run that starts its watchers ends the outage of an older move, and a run whose mktemp fails keeps
+# the move before it as the start.
+t_startline() {
+  CASE=startline
+  mkdir -p "$B/startline/fd" && echo "2026-01-01T00:00:00Z 1 moves to the install $OLD" > "$B/startline/fd/waiter.log" || fail "the fixture was not made"
+  fixture startline
+  wait_until "grep -q 'started from $OLD, listening until the next stop' $FD/waiter.log" || fail "the waiter $H wrote no start line: $(cat "$FD/waiter.log")"
+  endsession; gone || fail "a waiter still runs after the session's process ended"
+  since() { (. "$ROOT/conveyor/foreman/lib.sh" && down_since); }
+  local s; s=$(since)
+  [ -n "$s" ] && [ "$s" != 2026-01-01T00:00:00Z ] || fail "down_since is '$s' after a waiter ran its watchers past the move: $(cat "$FD/waiter.log")"
+  # A stand-in waiter that ran its watchers, then moved to NEW: the outage starts at its move.
+  printf '%s\n' "2026-01-02T00:00:00Z 1 started from $OLD" "2026-01-02T00:00:01Z 1 moves to the install $NEW" >> "$FD/waiter.log"
+  sleep 600 & SP=$! # sleep: the stand-in for the session's process, ended with the case
+  export CONVEYOR_FOREMAN_SESSION_PID=$SP
+  echo '{"session_id":"s1"}' | TMPDIR=$T/none CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$NEW/conveyor/foreman/waiter.sh" --check > /dev/null 2>&1
+  wait_until "grep -q 'ended: no temporary file could be made' $FD/waiter.log" || fail "no waiter ended for want of a temporary file: $(cat "$FD/waiter.log")"
+  endsession; gone || fail "a waiter still runs after its mktemp failed"
+  ! grep -q "started from $NEW" "$FD/waiter.log" || fail "a waiter whose mktemp failed wrote a start line: $(cat "$FD/waiter.log")"
+  s=$(since)
+  [ "$s" = 2026-01-02T00:00:01Z ] || fail "down_since is '$s', not the move's 2026-01-02T00:00:01Z, after a waiter ended before its watchers: $(cat "$FD/waiter.log")"
+}
+
+cases=(update stderr stalekill downkeep renew off sessionend giveup longps oldindex oldclaimage startline)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

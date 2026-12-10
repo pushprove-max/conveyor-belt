@@ -23,8 +23,9 @@ is counted as "none"):
 Sample lists are newest first, at most MAXSAMPLES."""
 import os
 import re
-from datetime import UTC, datetime
 
+from .cardruns import epoch
+from .snapshot.declined import one
 from .snapshot.heals import LINE, fileof, healof, stream
 
 MAXHOTSPOTS = 20
@@ -45,11 +46,6 @@ FAMILIES = (
     ('slow-test', r'\b(slow(?:er)?|sleeps?|proxy|full loop|loop run|polls?|polling)\b'),
     ('wording', r'\b(comments?|wording|docstrings?|typos?|docs?|readme|messages?|labels?)\b'),
 )
-
-
-def one(t):
-    """HEALSONE's one: white-space runs made one space, its ends trimmed."""
-    return ' '.join(t.split())
 
 
 def text(e, k):
@@ -188,11 +184,7 @@ def healtimes(state, tag):
     out = []
     for name in ('selfheals.jsonl', 'healsdropped.jsonl'):
         for e in stream(os.path.join(state, name)):
-            try:
-                t = int(datetime.strptime(text(e, 'time'), '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=UTC).timestamp())
-            except ValueError:
-                t = None
-            out.append((e['id'] if isinstance(e.get('id'), str) else None, where(e, tag)['file'], t))
+            out.append((e['id'] if isinstance(e.get('id'), str) else None, where(e, tag)['file'], epoch(text(e, 'time'))))
     return out
 
 

@@ -246,8 +246,18 @@ class StatusTail(unittest.TestCase):
                  "2026-12-06T14:37:41Z 42 " + common_wake.REVIVE_TRY + "/v/b (try 1 of 10)")
         self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T14:37:11Z; last poll ended "
                          "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")
-        # One CLI run: lib.sh down_since is bash, and its one reader is units-fetch.sh's foreman line.
-        self.log("2026-12-06T14:37:00Z 41 started from /v/a", "2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "b")
+        # Bugs caught (self-heals list): a new copy that ends before it starts its watchers (mktemp fails, waiter.sh)
+        # started none, but a line written on its way (the --check hook's note, or "started from" when it came first)
+        # cleared the outage, so both views dated it from that copy's end (14:37:13) in place of the move. And an
+        # install between two moves (b) that ran its watchers ends the outage of the first move (14:30:05): the start
+        # is the last move, not the first.
+        self.log("2026-12-06T14:30:00Z 40 started from /v/a", "2026-12-06T14:30:05Z 40 " + common_wake.MOVES + "b",
+                 "2026-12-06T14:30:06Z 41 started from /v/b", "2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "c",
+                 "2026-12-06T14:37:12Z 43 a hook of the session found no waiter running: it starts one",
+                 "2026-12-06T14:37:13Z 44 ended: no temporary file could be made")
+        self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T14:37:11Z; last poll ended "
+                         "2026-12-06T14:37:11Z, took 2 s (alpha ok)", f"status of {self.t}")
+        # One CLI run, of the log above: lib.sh down_since is bash, and its one reader is units-fetch.sh's foreman line.
         os.makedirs(self.t + "/p/.conveyor")
         for name, text in (("p/.conveyor/project.json", "{}\n"), ("session", "s1 0\n")):
             with open(f"{self.t}/{name}", "w", encoding="utf-8") as f:
@@ -264,7 +274,8 @@ class StatusTail(unittest.TestCase):
                                 os.path.join(ROOT, "hooks/sources.ts"), json.dumps(rows[0][1:]), rows[0][1]],
                                capture_output=True, text=True, timeout=60, check=False)
         self.assertIn("watcher: down since 2026-12-06T14:37:11Z (", shown.stdout, f"foremanOf of {rows[0][1:]}: {shown.stderr}")
-        # A new copy that did start (its "started from" line) ends that outage: the move no longer dates one.
+        # A new copy that did start its watchers (its "started from" line, written once they run) ends that outage:
+        # the move no longer dates one.
         self.log("2026-12-06T14:37:11Z 41 " + common_wake.MOVES + "b", "2026-12-06T14:37:12Z 43 started from /v/b",
                  "2026-12-06T15:00:00Z 43 ended: the session ended")
         self.assertEqual(self.status()[0], "watcher: down since 2026-12-06T15:00:00Z; last poll ended "

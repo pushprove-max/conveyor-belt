@@ -444,6 +444,9 @@ REVIVE_TRY = "the watchers ended while the session lives: starts them again from
 # The start of the line a waiter writes to waiter.log when it has stopped its watchers to run a newer install's copy
 # (waiter.sh moved): that copy may end before it writes an end line, so the outage starts at this line.
 MOVES = "moves to the install "
+# The start of the line a waiter writes once its watchers run (waiter.sh): the one line that ends an outage, as a
+# waiter may end before it starts them.
+STARTED = "started from "
 
 
 def _ended(line):
@@ -548,10 +551,10 @@ def down_since(state):
     """Since when the watcher that writes the poll log (watch-conveyor.sh) is down, UTC; "" while it runs or when the
     time is unknown (lib.sh down_since). state is waiter_state()'s, read first, as it writes the end line of a waiter
     killed with no time to say why. With the waiter listening: the time watchers.down was written, when it names
-    watch-conveyor.sh (the waiter gave up on it, or a held waiter leaves it out). With none: the time of the first line
-    of the last run of waiter.log lines that are end lines, move lines (MOVES: the watchers stopped, and the new copy
-    may end with no end line) or the tries of `waiter.sh --revive` (REVIVE_TRY), so a try, or an end line written at a
-    later read, does not move the start of one outage."""
+    watch-conveyor.sh (the waiter gave up on it, or a held waiter leaves it out). With none: the time of the first end
+    line or move line (MOVES: the watchers stopped, and the new copy may end with no end line) after the last start
+    line (STARTED, written once the watchers run). Each other line (a try of `waiter.sh --revive`, a hook's note, a
+    waiter that ends before it starts its watchers) leaves it as it is, so it does not move the start of one outage."""
     if state == "listening":
         p = common.FD + "/watchers.down"
         if "watch-conveyor.sh" not in _read(p).split("\n"):
@@ -564,7 +567,7 @@ def down_since(state):
     for line in _read(common.FD + "/waiter.log").split("\n")[-100:]:
         if _ended(line) or _cut(line, ".*? .*? ").startswith(MOVES):
             since = since or line.split(" ", 1)[0]
-        elif not _cut(line, ".*? .*? ").startswith(REVIVE_TRY):
+        elif _cut(line, ".*? .*? ").startswith(STARTED):
             since = ""
     return since
 

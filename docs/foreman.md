@@ -272,7 +272,8 @@ see only that project. It shows:
   `not yet reported: blocked Review follow-up of #7 (card <id>)`.
 - the watcher's last poll: when it ended and how long it took, with what it read for each project. While the
   `conveyor` watcher does not run, the line starts with `watcher: down since <time>;`. With no waiter running,
-  `<time>` is when the first waiter of this stop ended, or stopped its watchers to move to a new install. Tries to start it again do not change that time. With a
+  `<time>` is when the first waiter of this stop ended, or stopped its watchers to move to a new install. Tries to start it again do not change that time, and a new waiter that stops before it starts
+  its watchers does not change it either. With a
   waiter that leaves the `conveyor` watcher out, `<time>` is when the waiter wrote it down
 - last, the Foreman's waiter: `waiter: listening`, `waiter: starting again` or `waiter: down: <why>`
 
@@ -770,7 +771,8 @@ it lists the cards of the issue and shows the newest. It changes nothing. The ou
   - `waiter down: <why>`: no waiter has run for more than a minute. `<why>` is the reason the last one gave when it
     stopped. Your next message to the Foreman starts it again.
   - `watcher: down since <time> (<reason>)`: no waiter runs, so no watcher runs. `<time>` is when the first waiter of this
-    stop ended, or stopped its watchers to move to a new install, in UTC. `<reason>` is one of the two reasons above.
+    stop ended, or stopped its watchers to move to a new install, in UTC. A new waiter that stops before it starts its
+    watchers does not change it. `<reason>` is one of the two reasons above.
   - `no waiter running`: the waiter that runs is not this session's.
   - `waiter on an old install`: the waiter runs from a version that the project does not use now.
   - `watcher: down since <time> (<name>)`: one of the watchers (`conveyor`, `limit`, `alerts` or `idle`) stopped too

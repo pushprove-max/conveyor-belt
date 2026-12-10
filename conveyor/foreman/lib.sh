@@ -187,10 +187,11 @@ waiter_state() {
   [ $(( $(date +%s) - ${t:-0} )) -gt 60 ] || { echo 'starting again'; return; }
   echo "down: ${line#* * ended: }"
 }
-# down_since: with no waiter running, since when, UTC: the time of the first line of the last run of waiter.log lines
-# that are end lines, move lines (`moves to the install`: the watchers stopped, and the new copy may end with no end
-# line) or the tries of `waiter.sh --revive`, so a try, or an end line written at a later read, does not move the start
-# of one outage; empty when unknown. Read after waiter_state, which writes the end line of a waiter
+# down_since: with no waiter running, since when, UTC: the time of the first end line or move line (`moves to the
+# install`: the watchers stopped, and the new copy may end with no end line) after the last `started from` line, which
+# a waiter writes once its watchers run. Each other line (a try of `waiter.sh --revive`, a hook's note, a waiter that
+# ends before it starts its watchers) leaves it as it is, so it does not move the start of one outage; empty when
+# unknown. Read after waiter_state, which writes the end line of a waiter
 # killed with no time to say why (common_wake.down_since).
 down_since() {
   local line since=''
@@ -198,8 +199,7 @@ down_since() {
     ! ended_line "$line" || { [ -n "$since" ] || since=${line%% *}; continue; }
     case ${line#* * } in
       'moves to the install '*) [ -n "$since" ] || since=${line%% *} ;;
-      'the watchers ended while the session lives: starts them again from '*) ;;
-      *) since='' ;;
+      'started from '*) since='' ;;
     esac
   done < <(tail -n 100 "$FD/waiter.log" 2>/dev/null)
   printf '%s\n' "$since"

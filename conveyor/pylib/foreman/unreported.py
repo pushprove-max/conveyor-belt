@@ -69,7 +69,7 @@ def wake_left(turn, w, repos):
 
 def wake_lines():
     """Each "not yet reported" line of last-wake.txt, in order, with the block time its first wake gives it
-    ("<repo>: <ref> is blocked since <time>: <why>", a time of the full form "YYYY-MM-DDTHH:MM:SSZ"), or "" when the
+    ("<repo>: <ref> is blocked since <time>: <why>", a time of the full form "YYYY-MM-DDTHH:MM:SSZ" that epoch() reads), or "" when the
     line gives none (watch-conveyor.sh unreported's) or gives it in another form."""
     out, cut = [], " is blocked since "
     for x in common._read(common.FD + "/last-wake.txt").split("\n"):
@@ -78,7 +78,7 @@ def wake_lines():
         tm = re.match(r"([0-9T:-]+Z): ", x[i + len(cut):]) if m and i > m.end() else None
         if m and tm:
             line = x[:m.end()] + "not yet reported: blocked " + x[m.end():i]
-            t = tm.group(1) if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", tm.group(1)) else ""
+            t = tm.group(1) if epoch(tm.group(1)) is not None else ""
         out += [(line, t)] if line else []
     return out
 

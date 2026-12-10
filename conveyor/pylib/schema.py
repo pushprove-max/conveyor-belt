@@ -68,7 +68,7 @@ Mode = Literal["shadow", "on"]
 
 
 class Tokens(Shape):
-    # A session runs on one CLI, so its line has that CLI's count alone, or none (lib/agy.sh, lib/session.sh); the readers take a missing count as 0.
+    # A step line has both counts, as line() (lib/records.sh) sets each to 0 before it adds the session's fields; a nested count (a session's spent, a review's judge) has its CLI's alone, or none (lib/agy.sh, lib/session.sh); the readers take a missing count as 0.
     claude: float = ABSENT
     codex: float = ABSENT
 
@@ -120,6 +120,10 @@ class AlsoUsed(Shape):
 class CacheFirst(Shape):
     read: float
     write: float
+
+class CodexFirst(Shape):
+    input: float
+    cached: float
 
 class Diag(Shape):
     toolsExposed: float = ABSENT
@@ -640,7 +644,7 @@ class CardRecord(Shape):
     buildPrompt: Literal["full", "lean"] = ABSENT  # the rule Build prompt a build session started with (session1())
     port: Literal[True] | None = ABSENT
     alsoUsed: Annotated[list[AlsoUsed], ALT] = ABSENT
-    cacheFirst: Annotated[CacheFirst | dict[str, float], ALT, lambda v: sorted(v) in (["read", "write"], ["cached", "input"])] = ABSENT  # a Claude session's first request {read, write}; a Codex review's first turn {input, cached} (REVIEWREAD)
+    cacheFirst: Annotated[CacheFirst | CodexFirst, ALT] = ABSENT  # a Claude session's first request {read, write}; a Codex review's first turn {input, cached} (REVIEWREAD)
     diag: Annotated[Diag, ALT] = ABSENT
     misses: Misses | None = ABSENT
     missModels: AStrs = ABSENT

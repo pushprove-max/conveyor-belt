@@ -286,7 +286,6 @@ if [ "$MODE" = --start ]; then trap - EXIT; lockfree; else exec 9>&-; fi
 foreman "$SID" || exit 0
 [ ! -f "$LOG" ] || [ "$(wc -l < "$LOG")" -le 400 ] ||{ tail -n 200 "$LOG" > "$LOG.new" && mv "$LOG.new" "$LOG"; } 2>/dev/null
 why='' sp=''
-log "started from ${FROM:-a checkout}$(case $MODE in --held) echo ', listening until the next stop' ;; --start) echo ", at the session's start" ;; esac)"
 trap 'log "ended: ${why:-it stopped for no known reason}"' EXIT
 ACK=$(mktemp) || { why='no temporary file could be made'; exit 0; }
 # deliver: 0 when anything pending went to stderr while the session's process was alive. What it relays leaves
@@ -377,6 +376,9 @@ start() { # <name>: in its own process group, so stopping it stops its sleep too
   for w in "${!PID[@]}"; do printf '%s %s\n' "${PID[$w]}" "$(started "${PID[$w]}")"; done > "$FD/watchers.pid"
 }
 for w in "${!CMD[@]}"; do start "$w"; done
+# Written once its watchers run, as it is the one line that ends an outage in the Foreman's status (down_since): a
+# waiter that ends before this point started no watcher.
+log "started from ${FROM:-a checkout}$(case $MODE in --held) echo ', listening until the next stop' ;; --start) echo ", at the session's start" ;; esac)"
 renew=${CONVEYOR_FOREMAN_RENEW:-82800} look=${CONVEYOR_FOREMAN_LOOK:-60} pause=${CONVEYOR_FOREMAN_PAUSE:-5}
 # The renew time, an epoch: a waiter that took a moved one's place (below) keeps that one's, as the hook it runs in
 # is the same, ended at the same timeout. A held waiter runs in no hook, so it has none.
