@@ -192,8 +192,9 @@ class SnapshotTimeout(subprocess.TimeoutExpired):
 
 
 # A build's files beside the kept snapshot, named by the pid of the shell that builds (commands/snapshot.sh snapkeep:
-# snapshot.json.<pid>, the snapshot it writes, and snapshot.json.records.<pid>, its records' counts).
-SNAP_TEMP = re.compile(r'snapshot\.json\.(?:records\.)?([0-9]+)')
+# snapshot.json.<pid>, the snapshot it writes, snapshot.json.records.<pid>, its records' counts, and
+# snapshot.json.map.<pid> and snapshot.json.runs.<pid>, the inputs it keeps for snapinputs).
+SNAP_TEMP = re.compile(r'snapshot\.json\.(?:records\.|map\.|runs\.)?([0-9]+)')
 
 
 def kept_key(state):

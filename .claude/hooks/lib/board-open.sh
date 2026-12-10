@@ -32,11 +32,21 @@ board_cc_pid_() {
 # script of hooks/units.tsx, which reads time.json from the same folder, taken from that file as
 # desktop/units-mcp/server.py feed_dir takes it, so the two never drift. The Foreman's Conveyor watcher reads the
 # Board's idle.json from it too (conveyor/foreman/pollwait.sh).
-board_dir_() {
+board_dir_() { board_feed_; return 0; }
+# board_service_: the dashboard.sh the Board's job on this machine runs (the same FEED_DIR script, its service
+# argument: the Mac's launchd plist, else the systemd user unit), one line; nothing and a failure when none is named,
+# or when the service names more than one line (a path with a newline, two ExecStart lines): its first line is not
+# the script the service runs. `conveyor.sh shots` trusts that plugin's Board page (shotsboards, conveyor/commands/shots.sh).
+board_service_() {
+  local s
+  s=$(board_feed_ service) && [ -n "$s" ] && [[ $s != *$'\n'* ]] || return 4
+  printf '%s\n' "$s"
+}
+# board_feed_ [<argument>]: runs the FEED_DIR script of hooks/units.tsx with the argument, its stderr dropped.
+board_feed_() {
   local s
   s=$(awk '/^`$/ && f { exit } f; /^const FEED_DIR = String\.raw`$/ { f = 1 }' "${BASH_SOURCE[0]%/*}/../../../hooks/units.tsx" 2>/dev/null) \
-    && [ -n "$s" ] && bash -c "$s" units-feed 2>/dev/null
-  return 0
+    && [ -n "$s" ] && bash -c "$s" units-feed "$@" 2>/dev/null
 }
 # board_id_ <pid>: the process as "<pid> <start time>" (ps's lstart), so a pid the OS gives to a new process (after a
 # reboot, or once pids wrap) does not name the old one. Read in UTC, as ps gives lstart in the caller's TZ: starts in

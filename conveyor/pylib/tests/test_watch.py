@@ -478,5 +478,20 @@ class StopMidBuild(Base):
                          f'the stage folder {seen.get("folder")} after a stop during the build: still there')
 
 
+class ClearBuildFiles(unittest.TestCase):
+    def test_a_killed_build_s_map_and_runs_files_go_and_the_kept_ones_stay(self):
+        """Bug caught (self-heals): SNAP_TEMP named only snapshot.json.<pid> and snapshot.json.records.<pid>, so a
+        build killed at its limit left its snapshot.json.map.<pid> and snapshot.json.runs.<pid> (snapkeep) in the
+        state folder. The build here is this process, of the group given; the kept files carry no pid and stay."""
+        pid = os.getpid()
+        with tempfile.TemporaryDirectory() as d:
+            kept = ['snapshot.json', 'snapshot.json.map', 'snapshot.json.runs']
+            for n in kept + [f'snapshot.json.{k}{pid}' for k in ('', 'records.', 'map.', 'runs.')]:
+                with open(os.path.join(d, n), 'w', encoding='utf-8') as f:
+                    f.write('x\n')
+            self.assertTrue(watch.clear_build_files(d, os.getpgid(0)))
+            self.assertEqual(sorted(os.listdir(d)), kept, 'the state folder after the build files were cleared')
+
+
 if __name__ == '__main__':
     unittest.main()

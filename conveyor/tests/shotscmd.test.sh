@@ -234,45 +234,51 @@ inert board/gen.html" ] || fail "shotstrusted took the wrong pages as trusted: $
 # Bug it catches: a project with no Board source of its own installs the plugin's Board (dashboard.sh), so its
 # index.html in the state folder is a copy of no file in the project's HEAD, and shots took the picture with no scripts.
 # The Board service may run another plugin version than shots (after an upgrade), and its page is then a copy of that
-# plugin's Board: the plugin the systemd unit names (sys.html) or the launchd agent names, its &amp; undone (mac.html).
-# A copy of the engine's own plugin Board runs too (eng.html); a page with other bytes (gen.html) does not. HOME is the
-# case's own folder, so no host service file is read. Bug: a home with both service files (h3: a Linux home moved to a
-# Mac keeps its old systemd unit) read the systemd unit alone, so the launchd agent's Board (mac.html) ran no scripts.
+# plugin's Board: the plugin this machine's service file names, read as board_dir_ reads it (board_service_): the
+# systemd unit on Linux (sys.html), the launchd agent on a Mac, its &amp; undone (mac.html). The other OS's file is
+# not read. A copy of the engine's own plugin Board runs too (eng.html); a page with other bytes (gen.html) does not.
+# HOME is the case's own folder, so no host service file is read. Bug: a home with both service files (h3: a Linux
+# home moved to a Mac keeps its old systemd unit) read the systemd unit alone, so the launchd agent's Board (mac.html)
+# ran no scripts on the Mac. Bug (h4): shots kept the first line of a service path of two lines (a path with a
+# newline, or two ExecStart lines) and ran the scripts of a Board (sys.html) that the service does not run.
 t_shotscmdtrustedplugin() {
-  local d=$T/$CASE out f p
+  local d=$T/$CASE out f p want
   setup '[]'
+  # The Board each home's service names on this OS: h1 has the systemd unit alone, h2 the launchd agent alone, h3 both.
+  # h4 has both, each naming a path of two lines whose first line is the sys plugin's: no service Board runs.
+  local svc; if [ "$(uname -s)" = Darwin ]; then svc=('' mac mac ''); else svc=(sys '' sys ''); fi
   for p in "$d/eng" "$d/sys" "$d/a&b"; do
     mkdir -p "$p/conveyor" "$p/.claude/scripts" "$p/.claude/dashboard/parts" \
       && printf '<script src="app.js"></script><!-- %s -->\n' "${p##*/}" > "$p/.claude/dashboard/parts/index.html" || fail "the plugin $p"
   done
   mkdir -p "$ST/dashboard" "$d/h1/.config/systemd/user" "$d/h2/Library/LaunchAgents" "$d/h3" \
+    "$d/h4/.config/systemd/user" "$d/h4/Library/LaunchAgents" \
     && cp "$d/eng/.claude/dashboard/parts/index.html" "$ST/dashboard/eng.html" \
     && cp "$d/sys/.claude/dashboard/parts/index.html" "$ST/dashboard/sys.html" \
     && cp "$d/a&b/.claude/dashboard/parts/index.html" "$ST/dashboard/mac.html" \
     && printf '<script src="app.js"></script><!-- other -->\n' > "$ST/dashboard/gen.html" \
     && printf '[Service]\nExecStart="/bin/bash" "%s" --loop\n' "$d/sys/.claude/scripts/dashboard.sh" > "$d/h1/.config/systemd/user/dashboard.service" \
-    && printf '<key>ProgramArguments</key><array><string>/bin/bash</string><string>%s</string><string>--loop</string></array>\n' \
+    && printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>ProgramArguments</key><array><string>/bin/bash</string><string>%s</string><string>--loop</string></array></dict></plist>\n' \
       "$d/a&amp;b/.claude/scripts/dashboard.sh" > "$d/h2/Library/LaunchAgents/com.conveyor.dashboard.plist" \
-    && cp -R "$d/h1/.config" "$d/h2/Library" "$d/h3/" || fail "the case's pages"
+    && cp -R "$d/h1/.config" "$d/h2/Library" "$d/h3/" \
+    && printf '[Service]\nExecStart="/bin/bash" "%s" --loop\nExecStart="/bin/bash" "%s" --loop\n' "$d/sys/.claude/scripts/dashboard.sh" \
+      "$d/eng/.claude/scripts/dashboard.sh" > "$d/h4/.config/systemd/user/dashboard.service" \
+    && printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>ProgramArguments</key><array><string>/bin/bash</string><string>%s\n%s</string><string>--loop</string></array></dict></plist>\n' \
+      "$d/sys/.claude/scripts/dashboard.sh" "$d/eng/.claude/scripts/dashboard.sh" > "$d/h4/Library/LaunchAgents/com.conveyor.dashboard.plist" \
+    || fail "the case's pages"
   # shellcheck disable=SC2034 # MAIN and HERE are read by shotstrusted, in the sourced file.
   out=$(MAIN=$R; HERE=$d/eng/conveyor; . "$SRC/lib/portable.sh" && . "$SRC/commands/shots.sh" || exit 9
-    for h in h1 h2 h3; do
+    for h in h1 h2 h3 h4; do
       for f in eng sys mac gen; do
         if HOME=$d/$h shotstrusted "$ST/dashboard/$f.html" "$R"; then echo "$h runs $f"; else echo "$h inert $f"; fi
       done
     done)
-  [ "$out" = "h1 runs eng
-h1 runs sys
-h1 inert mac
-h1 inert gen
-h2 runs eng
-h2 inert sys
-h2 runs mac
-h2 inert gen
-h3 runs eng
-h3 runs sys
-h3 runs mac
-h3 inert gen" ] || fail "shotstrusted on installed plugin Boards (h1: systemd unit, h2: launchd agent, h3: both) gave: $out"
+  want=$(for i in 1 2 3 4; do
+      for f in eng sys mac gen; do
+        if [ "$f" = eng ] || [ "$f" = "${svc[i - 1]}" ]; then echo "h$i runs $f"; else echo "h$i inert $f"; fi
+      done
+    done)
+  [ "$out" = "$want" ] || fail "shotstrusted on installed plugin Boards (h1: systemd unit, h2: launchd agent, h3: both, h4: a path of two lines) on $(uname -s) gave: $out"
 }
 
 # Bug it catches: a page shot with no scripts skipped the snapshot's check, so the output of conveyor.sh snapshot (no

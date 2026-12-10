@@ -100,6 +100,8 @@ const mapOfOwn = async ($: EngineInterface, cwd: string, f: Fetched, at: Feed | 
 // the plugin's checkout keeps its feed in that checkout's state folder. Prints the folder; exits 4 when it cannot be named.
 // Keep in step with dashboard.sh's PP_MAIN, OUT and install. board_dir_ in .claude/hooks/lib/board-open.sh and
 // feed_dir in desktop/units-mcp/server.py run this script, taken from this file: keep its first and last lines.
+// With the argument service it prints the job's script (its dashboard.sh) in place of the folder, exit 4 with none:
+// board_service_ in .claude/hooks/lib/board-open.sh, for shotsboards in conveyor/commands/shots.sh.
 const FEED_DIR = String.raw`
 unset CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME
 keys='CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME'
@@ -112,6 +114,7 @@ else
   s=$(sed -n 's/^ExecStart="[^"]*" "\(.*\)" --loop$/\1/p' "$j" 2>/dev/null)
   for k in $keys; do v=$(sed -n "s/^Environment=\"$k=\(.*\)\"\$/\1/p" "$j" 2>/dev/null) && [ -n "$v" ] && export "$k=$v"; done
 fi
+[ "$1" != service ] || { [ -n "$s" ] || exit 4; printf '%s\n' "$s"; exit 0; }
 [ -z "$CONVEYOR_DASHBOARD_DIR" ] || { printf '%s\n' "$CONVEYOR_DASHBOARD_DIR"; exit 0; }
 case $s in /*/scripts/dashboard.sh) h=$(dirname "$s") ;; *) exit 4 ;; esac
 m=$CONVEYOR_MAIN

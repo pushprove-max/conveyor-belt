@@ -237,18 +237,14 @@ shotstrusted() { # <page file> <worktree>
 }
 # The Board folders a project with no Board of its own installs its page from (dashboard.sh), one a line: the one of
 # the plugin that the Board's user service runs, which may be another plugin version than this engine's (the
-# dashboard.sh that dashboard_service.sh writes into the systemd unit and the one it writes into the launchd agent, its
-# &lt; &gt; &amp; undone), then the one beside this engine. A service file that is missing or names no dashboard.sh adds
-# no line. Bug: the launchd agent was read only when no systemd unit named one, so a home moved from Linux to a Mac,
-# its old unit kept, took the Board of the plugin the Mac's agent runs as a generated page.
+# dashboard.sh of this machine's service file: the Mac's launchd agent, else the systemd unit, read by board_service_
+# in .claude/hooks/lib/board-open.sh, the reader board_dir_ uses), then the one beside this engine. A service file that
+# is missing, names no dashboard.sh or names more than one line adds no line, and the other OS's service file is not
+# read.
 shotsboards() {
   local s
-  for s in "$(sed -nE 's/^ExecStart="[^"]*" "([^"]*\/dashboard\.sh)" --loop$/\1/p' "$HOME/.config/systemd/user/dashboard.service" 2>/dev/null)" \
-    "$(sed -n '/<string>[^<]*\/dashboard\.sh<\/string>/{s/.*<string>\([^<]*\/dashboard\.sh\)<\/string>.*/\1/;s/&lt;/</g;s/&gt;/>/g;s/&amp;/\&/g;p;}' \
-      "$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist" 2>/dev/null)"; do
-    s=${s%%$'\n'*}
-    [ -z "$s" ] || printf '%s\n' "${s%/*/*}/dashboard"
-  done
+  s=$(bash -c '. "$1" && board_service_' shots "${BASH_SOURCE[0]%/*}/../../.claude/hooks/lib/board-open.sh" 2>/dev/null) || s=''
+  [[ $s != /*/dashboard.sh ]] || printf '%s\n' "${s%/*/*}/dashboard"
   [ -z "${HERE:-}" ] || printf '%s\n' "$HERE/../.claude/dashboard"
 }
 
