@@ -18,8 +18,9 @@ from unittest import mock
 from pylib import nofollow
 from pylib.foreman import check_issue, common, filing
 
-BODY = ('## Cause\nThe panel shows no plan.\nBenefit: the owner decides.\nMockup lines: M1-M2\n## Controls\n'
-        '- "Plan": no action\n## Data\n- the plan: written by <k>\n## Done when\n- The panel shows the plan.\n')
+BODY = ('## Cause\nThe panel shows no plan.\nBenefit: the owner decides.\nMockup lines: M1-2\n## Controls\n'
+        '- "Plan": no action\n## Data\n- the plan (M1-M2): written by <k>; read again: page load only\n## Done when\n'
+        '- The panel shows the plan.\n')
 
 
 class Host(unittest.TestCase):

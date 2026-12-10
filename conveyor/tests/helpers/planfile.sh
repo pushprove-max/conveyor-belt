@@ -17,7 +17,9 @@ pf_setup() {
     || fail "the plan's artifacts could not be stored"
   PFB1=$'## Cause\nThe plan needs one parent: Umbrella of the plan stepper.\n\nBenefit: one place to follow the plan.\n\n## Done when\n- Each child is a part of it.'
   PFB2=$'## Cause\nA batch is lost: Store the plan batch.\n\nBenefit: no batch is lost.\n\n## Done when\n- The batch is kept.'
-  PFB3=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-5\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n\n## Data\n- the plan batch: written by part 2\n\n## Done when\n- The button shows.\n- A test clicks "Start" and sees the first step.\n\n## Chain\n- the plan batch: conveyor.sh plan start -> the stepper shows the batch\'s first step.'
+  PFB3=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-5\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n\n## Data\n- the plan batch (M1-M5): written by part 2; read again: page load only\n\n## Done when\n- The button shows.\n- A test clicks "Start" and sees the first step.\n\n## Chain\n- the plan batch: conveyor.sh plan start -> the stepper shows the batch\'s first step.'
+  # PFB3N: PFB3 with no `Mockup lines:` line, its Data bullet in the form of a body with no mockup (filing_data.py).
+  PFB3N=${PFB3/$'Mockup lines: M1-5\n\n'/} PFB3N=${PFB3N/' (M1-M5)'/} PFB3N=${PFB3N/'; read again: page load only'/}
   pf_batch "$PFB2" "$PFB3"
 }
 # <body 2> <body 3> [<jq filter>]: the plan's batch, @1 with PFB1, given to the filter (each value it makes written, a

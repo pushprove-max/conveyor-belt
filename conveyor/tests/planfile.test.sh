@@ -44,7 +44,7 @@ t_planpreflight() {
     || fail "the button no body builds did not refuse the preflight: $(cat "$T/$CASE/out")"
   pf_nowrite "the preflight of a mockup control no body builds"
   # The umbrella is not built, so a range on @1 alone gave no child the mockup: the Start button's child got none.
-  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" '.issues[0].body += "\n\nMockup lines: M1-5"'
+  pf_batch "$PFB2" "$PFB3N" '.issues[0].body += "\n\nMockup lines: M1-5"'
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q '@1, the umbrella, has a "Mockup lines:" line' "$T/$CASE/out" \
     || fail "a Mockup lines line on the umbrella alone did not refuse the preflight: $(cat "$T/$CASE/out")"
   pf_nowrite "the preflight of a mockup range on the umbrella"
@@ -98,7 +98,7 @@ t_planmockupread() {
     '<button>' '  &#83;top</button>' '<select><option title="Not selected here">All</option><option selected label="My issues">Mine</option></select>' \
     '<p>The plan has not started.</p>' '</body></html>' > "$T/$CASE/ui.html"
   loop plan artifact "$PFID" mockup ui "$T/$CASE/ui.html" > /dev/null || fail "the mockup could not be stored"
-  ok=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-8\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n- "Stop": stops the plan, and the stepper shows no step.\n- "My issues": no action\n\n## Data\n- the plan\'s steps: written by #12\n\n## Done when\n- A test clicks "Start" and sees the first step.\n- A test clicks "Stop" and sees no step.'
+  ok=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-8\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n- "Stop": stops the plan, and the stepper shows no step.\n- "My issues": no action\n\n## Data\n- the plan\'s steps (M1-M8): written by #12; read again: page load only\n\n## Done when\n- A test clicks "Start" and sees the first step.\n- A test clicks "Stop" and sees no step.'
   pf_batch "${PFB2/'## Done when'/$'```\nMockup lines: M3\n```\n\n## Done when'}" "$ok"
   loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 \
     || fail "a batch with a bullet for each control, and a fenced Mockup lines example, did not pass: $(cat "$T/$CASE/out")"
@@ -203,7 +203,7 @@ t_planpreflightmore() {
   ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'is not one JSON object' "$T/$CASE/out" \
     || fail "a batch with a second JSON value did not refuse the preflight: $(cat "$T/$CASE/out")"
   # Bug it catches: a fenced "Mockup lines:" example in a batch with no mockup was read as a range, and refused.
-  pf_batch "$PFB2"$'\n\n```\nMockup lines: M3\n```' "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  pf_batch "$PFB2"$'\n\n```\nMockup lines: M3\n```' "$PFB3N" 'del(.mockup) | .plan = "plain"'
   loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 || fail "a fenced Mockup lines example in a batch with no mockup refused the preflight: $(cat "$T/$CASE/out")"
   # Bug it catches: the preflight measured @3 before the filing adds its plan line, so a child under split.chars by
   # less than that line passed, and its card was split again at the pick.
@@ -309,7 +309,7 @@ t_planfencedmockup() {
 t_planfiletimeout() {
   pf_setup
   pf_plain
-  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  pf_batch "$PFB2" "$PFB3N" 'del(.mockup) | .plan = "plain"'
   # stub: the second create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
   echo '[ "$n" != 100102 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "Plan batch store", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
   ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "a filing whose second create timed out did not fail: $(cat "$T/$CASE/out")"
@@ -359,7 +359,7 @@ t_planfiletimeout() {
 t_planfilerepo() {
   pf_setup
   pf_plain
-  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  pf_batch "$PFB2" "$PFB3N" 'del(.mockup) | .plan = "plain"'
   : > "$STUB/repo-used"
   # stub: the first and second creates reach GitHub, then end as a gh stopped at its time limit (exit 124), with no link
   echo '[ "$n" = 100103 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
@@ -437,7 +437,7 @@ t_planfilerepo() {
 t_planfoundtwins() {
   pf_setup
   pf_plain
-  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  pf_batch "$PFB2" "$PFB3N" 'del(.mockup) | .plan = "plain"'
   echo x/y > "$STUB/default-repo"
   # stub: each create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
   echo 'jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124' > "$STUB/create-cmd"
@@ -473,7 +473,7 @@ t_planfoundtwins() {
 t_planfileoldrepo() {
   pf_setup
   pf_plain
-  pf_batch "$PFB2" "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  pf_batch "$PFB2" "$PFB3N" 'del(.mockup) | .plan = "plain"'
   echo x/y > "$STUB/default-repo"
   # stub: the first create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
   echo '[ "$n" != 100101 ] || { jq -cn --argjson n "$n" '"'"'{number: $n, title: "", body: "", labels: []}'"'"' >> "$STUB/filed"; echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
@@ -523,7 +523,6 @@ t_planfileoldrepomockup() {
   loop "${w[@]}" > "$T/$CASE/out3" 2>&1 && [ "$(jq -r .title "$STUB/filed" | paste -sd,)" = 'Plan batch store,Start button' ] \
     || fail "the advised command ($a) did not file the rest of a batch with a mockup: $(cat "$T/$CASE/out3" "$STUB/filed")"
 }
-
 # Bug it catches: plan list gave the Board's stage 5 (parts/plan-file.js) no batch or no filing journal, so it showed no
 # issue body and no record of a filing that stopped part way; a batch the filing refuses (a second JSON value) given as
 # the first value alone, or as no batch, so the Board turned its preflight off; once a filing froze its batch, the
@@ -538,7 +537,7 @@ t_planlistfiling() {
   j=$ST/plans/$PFID/filing/journal.json
   pl="Plan: plain $(p_sha256 < "$T/$CASE/plain.md" | cut -c1-12)"
   b2=$PFB2$'\n\n## What customers or staff will see:\nThe list shows the batch.\nVisible change approved: as shown'
-  b3=${PFB3/$'Mockup lines: M1-5\n\n'/}$'\n\nDepends on: @1'
+  b3=$PFB3N$'\n\nDepends on: @1'
   pf_batch "$PFB2" "$b3" 'del(.mockup) | .plan = "plain" | ., {}'
   x=$(loop plan list | jq -c '.[0].batch')
   [ "$x" = '"refused"' ] || fail "plan list did not give a batch with a second JSON value as refused: $x"
@@ -580,7 +579,7 @@ t_planbatchnomockup() {
   pf_setup
   pf_plain
   rm -rf "$ST/plans/$PFID/artifacts/mockup"
-  pf_batch "$PFB2"$'\n\n## What customers or staff will see\nNothing visible changes.' "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  pf_batch "$PFB2"$'\n\n## What customers or staff will see\nNothing visible changes.' "$PFB3N" 'del(.mockup) | .plan = "plain"'
   x=$(loop plan list | jq -c '.[0] | [.saved.mockup, .saved.review, .batch[1].seen, .batch[1].section]')
   [ "$x" = '[true,true,"nothing","Nothing visible changes."]' ] \
     || fail "plan list did not save a batch with no mockup as needing none, or read the plan's line as visible wording: $x"
@@ -589,7 +588,7 @@ t_planbatchnomockup() {
   x=$(loop plan list | jq -c '.[0].saved.mockup')
   [ "$x" = false ] || fail "plan list saved a mockup for a batch with a Mockup lines line and no mockup: $x"
   # Bug it catches: a fenced "Mockup lines:" example was read as a range, so such a batch was not saved as needing none.
-  pf_batch "$PFB2"$'\n\n```\nMockup lines: M3\n```' "${PFB3/$'Mockup lines: M1-5\n\n'/}" 'del(.mockup) | .plan = "plain"'
+  pf_batch "$PFB2"$'\n\n```\nMockup lines: M3\n```' "$PFB3N" 'del(.mockup) | .plan = "plain"'
   x=$(loop plan list | jq -c '.[0].saved.mockup')
   [ "$x" = true ] || fail "plan list did not save a batch whose only Mockup lines line is fenced as needing no mockup: $x"
 }

@@ -21,8 +21,8 @@ from unittest import mock
 from pylib.foreman import check_issue, common, common_filing, filing, plugin_issue
 
 ONE = "## Cause\nNo plan is stored.\nBenefit: the owner decides.\n## Done when\n- The plan is stored.\n"
-TWO = ('## Cause\nThe panel shows no plan.\nBenefit: the owner decides.\nMockup lines: M1-M2\n## Controls\n'
-       '- "Plan": no action\n## Data\n- the plan: written by <k>\n## Done when\n- The panel shows the plan.\n')
+TWO = ('## Cause\nThe panel shows no plan.\nBenefit: the owner decides.\nMockup lines: M1-2\n## Controls\n'
+       '- "Plan": no action\n## Data\n- the plan (M1-M2): written by <k>; read again: page load only\n## Done when\n- The panel shows the plan.\n')
 
 
 class Ask(unittest.TestCase):
@@ -50,7 +50,7 @@ class Ask(unittest.TestCase):
         self.assertEqual(self.ask("part 1"), (0, "", [2]))
         rc, err, got = self.ask("part 3")
         self.assertEqual((rc, got), (2, []), err)
-        self.assertIn('part 2: Not run: the `## Data` bullet "- the plan: written by part 3" names part 3', err)
+        self.assertIn('part 2: Not run: the `## Data` bullet "- the plan (M1-M2): written by part 3; read again: page load only" names part 3', err)
 
     def test_a_checkout_on_the_build_host_is_left_to_the_engine(self):
         # Bug caught: with the host file's ssh target, the record's main is a path on the build host, and the ask opened

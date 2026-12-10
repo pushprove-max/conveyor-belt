@@ -23,14 +23,23 @@ _CHAIN = re.compile(r"-[ \t]+([^ \t:][^:]*?):[ \t]+\S.*?[ \t]+->[ \t]+\S.*")  # 
 
 
 def _parted(text):
-    """The (data name, k) of each `- <data name>: written by part <k>` bullet of text's `## Data` sections."""
-    out = []
+    """The (data name, k) of each `- <data name>: written by part <k>` bullet of text's `## Data` sections, a mockup
+    issue's `- <data name> (M<a>-M<b>): written by part <k>; read again: <trigger>` too (filing_data._refresh), its
+    name without the range; only in a body with a `Mockup lines:` line, as filing_data reads the range and the trigger
+    only there (filing_actions.mockup_lined). Bugs: the range and the trigger hid a mockup issue's part writer from
+    this check; and the range was cut from the data name of a body with no `Mockup lines:` line, whose name holds it.
+    """
+    out, mock = [], filing_actions.mockup_lined(text)
     for n, ls in common.sections(text):
         for b in (ln.rstrip() for ln in ls if n == "Data" and filing_actions.ITEM.match(ln)):
             m = filing_data._BULLET.fullmatch(b)
-            k = m and filing_data._PART.fullmatch(m.group(2))
+            if not m:
+                continue
+            r = mock and filing_data._RANGED.fullmatch(m.group(1))
+            t = mock and filing_data._AGAIN.fullmatch(m.group(2))
+            k = filing_data._PART.fullmatch(t.group(1) if t else m.group(2))
             if k:
-                out.append((m.group(1).strip(), int(k.group(1))))
+                out.append(((r.group(1) if r else m.group(1)).strip(), int(k.group(1))))
     return out
 
 

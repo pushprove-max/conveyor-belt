@@ -53,7 +53,8 @@ ATDEPS='{body: ($l | gsub("(?<![A-Za-z0-9_./#@-])@(?<k>[1-9][0-9]?)(?![0-9A-Za-z
 # heldcheck <usage> <parent | -> <title> <body> [<title> <body>]...: the checks heldissues makes of each part before
 # it files the first, with no write, the mockup Controls check of the Foreman's filing hook among them (a body with a
 # `Mockup lines:` line needs a `## Controls` section, pylib/foreman/filing_actions.py issue_no_actions) and the Data check
-# (issuedata(), lib/issueform.sh, in MAIN: a body that draws data names each writer; `written by part <k>` another body of this command),
+# (issuedata(), lib/issueform.sh, in MAIN: a body that draws data names each writer; `written by part <k>` another body of this command;
+# not in a plan's filing that goes on, HELDDONE, as its bodies are frozen and a newer Data rule must not stop the rest),
 # then the Chain check of all the bodies (pylib/foreman/filing_chain.py: each `written by part <k>` data name has a
 # bullet in the last body's `## Chain` section); for a plan's issue (<parent> `-`) it sets the caller's labs[k] (planlabels()), and
 # makes the checks that would stop the filing part way: the Foreman's benefit line (benefit_line(),
@@ -82,8 +83,11 @@ heldcheck() { # <usage> <parent | -> <title> <body> [<title> <body>]...
     ca=$(printf '%s' "$body" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c "$PYMOD" pylib.foreman.filing_actions 2>&1) \
       || { echo "conveyor: $w $k: ${ca//$'\n'/; } Nothing filed." >&2; return 2; }
     # Then issueform()'s Data check, as the Foreman's checks order them, in MAIN with this body's place of $# / 2, so
-    # `written by part <k>` names another body of this command.
-    r=$(issuedata "$body" "$MAIN" "$k" $(($# / 2))) || { echo "conveyor: $w $k: $r Nothing filed." >&2; return 2; }
+    # `written by part <k>` names another body of this command. A plan's filing that goes on (HELDDONE) skips it, as it
+    # skips the Chain check: its bodies are frozen and passed the check of the code that froze them. Bug: a resumed
+    # `plan file` refused an issue frozen before the Data rule changed (a mockup issue's `read again:`), filed or not,
+    # so the rest of the plan was never filed.
+    { [ "$p" = - ] && [ -n "${HELDDONE:-}" ]; } || r=$(issuedata "$body" "$MAIN" "$k" $(($# / 2))) || { echo "conveyor: $w $k: $r Nothing filed." >&2; return 2; }
     [ "$p" = - ] || continue
     labs[k]=$(planlabels "$k" "$h") || return 2
     # The Foreman's own benefit_line(): exit 3 when the body has no such line, any other failure when it cannot be read.
@@ -120,7 +124,8 @@ sys.exit(0 if benefit_line(sys.stdin.buffer.read().decode("utf-8", "surrogateesc
     || { echo "conveyor: ${r//$'\n'/; } Nothing filed." >&2; return 2; }
 }
 # HELDDONE (a plan's issues alone, <parent> `-`): the numbers, comma-separated, of the first issues, filed before
-# (planissues --filed): they are checked with the rest, not filed again, and each `Depends on: @<k>` names them.
+# (planissues --filed): they are checked with the rest, not filed again, and each `Depends on: @<k>` names them. With
+# it set, heldcheck() makes no Data check and no Chain check of any body, as the bodies are frozen.
 heldissues() { # <usage> <parent | -> <tail> <title> <body> [<title> <body>]...
   local use=$1 p=$2 tail=$3 t body out rc u n a l ty w=part nums=() labs=() all
   shift 3
@@ -136,8 +141,9 @@ heldissues() { # <usage> <parent | -> <tail> <title> <body> [<title> <body>]...
     [ "$p" != - ] || { l=${labs[${#nums[@]} + 1]:-}; ty=${l%%$'\t'*} a=${l#*$'\t'}; }
     [ -n "$a" ] || a=$(cardarea "$1" "$body") || a=''
     # Made with the built label, which the pick skips, until the hold is in the control record (as cardnew() does).
-    # gh_write's Data check reads its place, so a `written by part <k>` bullet heldcheck passed is not refused there.
-    out=$(ISSUEPART=$((${#nums[@]} + 1)) ISSUEPARTS=$all gh_write issue create --title "$t" ${ty:+--label "$ty"} --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?
+    # gh_write's Data check reads its place, so a `written by part <k>` bullet heldcheck passed is not refused there;
+    # in a plan's filing that goes on (HELDDONE), ISSUEFROZEN, so it makes no Data check of a frozen body, as heldcheck.
+    out=$(ISSUEFROZEN=$([ "$p" != - ] || echo "${HELDDONE:+1}") ISSUEPART=$((${#nums[@]} + 1)) ISSUEPARTS=$all gh_write issue create --title "$t" ${ty:+--label "$ty"} --label "$(jq -r '.[-1]' <<<"$PRIOS")" ${a:+--label "$a"} --label "$BUILT" --body "$body" 2>&1); rc=$?
     u=$(grep -oE '[^[:space:]]*/issues/[0-9]+' <<<"$out" | tail -n 1); n=${u##*/}
     [ -n "$n" ] || { echo "conveyor: $w $((${#nums[@]} + 1)) could not be filed (gh ended $rc; when it was stopped at its time limit, look for the issue in GitHub before you file it again): ${out:0:300}" >&2; [ ${#nums[@]} = 0 ] || echo "conveyor: the ${w}s filed before it: $(printf '#%s ' "${nums[@]}")" >&2; return 1; }
     echo "$u" # at once: an ask stopped at its limit still has the link (askfiling(), foreman/lib.sh)
@@ -295,7 +301,8 @@ mockuplabels() { # <mockup file> <ranges> <body>
 # With `--check` after the plan file (and the mockup) it makes each check above and each of heldissues (heldcheck()), files nothing and
 # writes nothing to GitHub, and prints one line when all pass (`conveyor.sh plan preflight`, commands/plan-file.sh).
 # With `--filed <n>[,<n>...]` there, fewer numbers than issues: the first issues were filed before as those numbers (a
-# filing that stopped, `conveyor.sh plan file`): each check is made of all but the Chain check (heldcheck()), and only
+# filing that stopped, `conveyor.sh plan file`): each check is made of all but the Chain check (heldcheck()) and the
+# Data check of those filed, and only
 # the issues after them are filed (heldissues' HELDDONE).
 planissues() { # <plan file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title> <body> [<title> <body>]...
   local f=$1 use='conveyor.sh planissues <plan-file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title 1> <body 1> [<title 2> <body 2>]...' plan m bodies='' i j b s nm rp

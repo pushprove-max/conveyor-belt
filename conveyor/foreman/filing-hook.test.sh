@@ -287,10 +287,12 @@ denies() {
     && [[ $(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out") == *"$2"* ]] \
     || fail "the filing was not refused with a reason that holds: $2; command: $c; body: $(cat "$T/other/$1"); output: $out"
 }
+# The bodies have a `## Controls` section and no `Mockup lines:` line: they draw data, and (D5 of #3213) are asked for
+# no mockup range and no `read again:` trigger, so good.md passes with the plain writer form (t_refresh has the rest).
 t_data() {
 plancase data
 local body f o
-body=$'## Cause\nThe plan panel shows no decisions.\nBenefit: the owner decides.\nMockup lines: M3-M9\n## Controls\n- "Plan": no action\n## Done when\n- The panel shows the decisions.\n'
+body=$'## Cause\nThe plan panel shows no decisions.\nBenefit: the owner decides.\n## Controls\n- "Plan": no action\n## Done when\n- The panel shows the decisions.\n'
 mkdir -p "$M/lib" "$M/tests" && printf 'store_put() { :; }\n' > "$M/lib/store.sh" && printf 'store_put\n' > "$M/lib/store.test.sh" \
   && printf 'store_put\n' > "$M/tests/fill.sh" && printf 'store_put\n' > "$T/outside.sh" && ln -s "$T/outside.sh" "$M/lib/link.sh" \
   && git -C "$M" add lib tests || fail "the checkout files were not made"
@@ -302,7 +304,7 @@ for f in nodata:'' test:'lib/store.test.sh:store_put' testdir:'tests/fill.sh:sto
   if [ -n "${f#*:}" ]; then printf '%s## Data\n- decisions: written by %s\n' "$body" "${f#*:}"; else printf '%s' "$body"; fi > "$o/${f%%:*}.md" \
     || fail "the body ${f%%:*} was not made"
 done
-printf '%s## Data\n- none: this part draws no data\n' "${body/Mockup lines: M3-M9$'\n'/}" > "$o/none.md" || fail "the none body was not made"
+printf '%s## Data\n- none: this part draws no data\n' "$body" > "$o/none.md" || fail "the none body was not made"
 local gh="gh issue create -R example/alpha --title Panel --body-file $o"
 denies nodata.md 'the issue draws data and names no writer: add a `## Data` section with `- <data name>: written by <file>:<function>` for each piece'
 denies test.md 'a test is not a writer: `lib/store.test.sh`'
@@ -321,7 +323,55 @@ passes "$gh/issue.md" "a writer that is an issue ($(cat "$o/issue.md"))"
 passes "$gh/none.md" "the none bullet ($(cat "$o/none.md"))"
 }
 
-cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset filedmoved plangateoff actions data)
+# The refresh part of the Data check (filing_data._refresh, _no_again) of a body with a `Mockup lines:` line, through
+# the plugin's hook line. Bug caught (#3213): an issue built from a mockup that holds its own sample data said nothing on
+# when the live page reads each piece again, so the cards built the look and the page showed old data with no sign.
+# The writer is an issue (#12), so no checkout file is read; the bodies are in $T/other, which CONVEYOR_MAIN names.
+t_refresh() {
+plancase refresh
+local o=$T/other base f gh l=$'Mockup lines: M3-9\n' m=$'Mockup lines: M3-M9\n' two=$'Mockup lines: M3-5\nMockup lines: M7-9\n'
+local dw=$'## Done when\n- A test clicks "Reload" and sees the decisions.\n'
+mkdir -p "$o" && export CONVEYOR_MAIN=$o || fail "the other checkout was not made"
+base=$'## Cause\nThe plan panel shows old decisions.\nBenefit: the owner sees each new decision.\n'"$l"$'## Controls\n- "Plan": no action\n- "Reload": reads the decisions again; the panel shows them.\n## Data\n'
+for f in outside:'decisions (M2-M9): written by #12; read again: page load only' \
+  timer0:'decisions (M3-M9): written by #12; read again: timer 0 s' timer61:'decisions (M3-M9): written by #12; read again: timer 61 s' \
+  nolabel:'decisions (M3-M9): written by #12; read again: click "Refresh"' timer2:'decisions (M3-M9): written by #12; read again: timer 2 s'; do
+  printf '%s- %s\n%s' "$base" "${f#*:}" "$dw" > "$o/${f%%:*}.md" || fail "the body ${f%%:*} was not made"
+done
+# notrigger is the body of D1 of #3213, with `Mockup lines: M3-M9`. mform has that line and a good bullet: `M3-M9` is
+# not a range planissues --mockup reads (mockupranges(), commands/parts.sh), nor are two lines (twolines), so the hook
+# refuses both. nodata has no Data section: its refusal must give the bullet form of a mockup issue, not the plain one.
+printf '%s- decisions (M3-M9): written by #12\n%s' "${base/"$l"/"$m"}" "$dw" > "$o/notrigger.md" \
+  && printf '%s- decisions (M3-M9): written by #12; read again: page load only\n%s' "${base/"$l"/"$m"}" "$dw" > "$o/mform.md" \
+  && printf '%s- decisions (M7-M9): written by #12; read again: page load only\n%s' "${base/"$l"/"$two"}" "$dw" > "$o/twolines.md" \
+  && printf '%s%s' "${base%$'## Data\n'}" "$dw" > "$o/nodata.md" || fail "the bodies of the Mockup lines line were not made"
+printf '%s- decisions (M3-M9): written by #12; read again: timer 2 s\n%s- A test adds a decision and the panel shows the decisions again.\n' "$base" "$dw" > "$o/timer2dw.md" \
+  && printf '%s- decisions (M3-M9): written by #12; read again: page load only\n- rounds (M4-M5): written by #13; read again: page load only\n%s' "$base" "$dw" > "$o/loadonly.md" \
+  || fail "the passing bodies were not made"
+# plain: a writer bullet with neither range nor trigger must still get the missing-trigger reason that names the data.
+# gaindw: the name `gain` sits inside the word `again`; a check that cut the name out of the bullet lost the word.
+printf '%s- decisions: written by #12\n%s' "$base" "$dw" > "$o/plain.md" \
+  && printf '%s- gain (M3-M9): written by #12; read again: timer 2 s\n%s- The chart shows the gain again.\n' "$base" "$dw" > "$o/gaindw.md" \
+  || fail "the plain and gain bodies were not made"
+gh="gh issue create -R example/alpha --title Panel --body-file $o"
+denies notrigger.md 'decisions does not say when the page reads it again: add `; read again:` with a timer, an end of an event, a click or `page load only`'
+denies mform.md 'the line "Mockup lines: M3-M9" is not a comma-separated list of `M<a>-<b>` or `M<a>`'
+denies twolines.md 'the issue has more than one `Mockup lines:` line'
+denies nodata.md 'add a `## Data` section with `- <data name> (M<a>-M<b>): written by <file>:<function>; read again: <trigger>` for each piece'
+denies outside.md 'names mockup lines that are not inside one range of the issue'\''s `Mockup lines:` line'
+# A timer is a whole number of seconds from 1 to 60: 0 and 61 are refused.
+denies timer0.md '"- decisions (M3-M9): written by #12; read again: timer 0 s" has a `read again:` that is not one of'
+denies timer61.md '"- decisions (M3-M9): written by #12; read again: timer 61 s" has a `read again:` that is not one of'
+denies nolabel.md 'names the click of "Refresh", which is not a label of the `## Controls` section'
+# A timer needs a Done-when bullet that holds the data name and "again"; with one, the same bullet passes.
+denies timer2.md 'no `## Done when` bullet holds "decisions" and the word again'
+passes "$gh/timer2dw.md" "a timer bullet with a Done-when bullet that sees the data again ($(cat "$o/timer2dw.md"))"
+denies plain.md 'decisions does not say when the page reads it again'
+passes "$gh/gaindw.md" "a Done-when bullet whose word again holds the data name gain ($(cat "$o/gaindw.md"))"
+passes "$gh/loadonly.md" "page load only on each bullet ($(cat "$o/loadonly.md"))"
+}
+
+cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset filedmoved plangateoff actions data refresh)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

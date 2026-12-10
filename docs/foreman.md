@@ -548,6 +548,24 @@ last check of each body. It covers the same commands as the Controls check. Conv
 that it files: `conveyor.sh parts <parent> --new`, `conveyor.sh plan preflight`, `conveyor.sh plan file` and a card.
 A body with no `Mockup lines:` line and no `## Controls` section does not get this check.
 
+An issue with a `Mockup lines:` line also says, on each bullet except the `none` bullet, which mockup lines show the
+data and what makes the live page read it again. The bullet has the form
+`- <data name> (M<a>-M<b>): written by <writer>; read again: <trigger>`, with one of the writers above. The range must
+be inside one range of the `Mockup lines:` line. The issue has one `Mockup lines:` line, with ranges in the form
+`M<a>-<b>` or `M<a>`, as `conveyor.sh plan file` reads it. The trigger is one of these:
+
+- `timer <n> s`, with a whole number of seconds from 1 to 60.
+- `end of <event>`, with the event in the issue's words.
+- `click "<label>"`, with the label of a bullet of the `## Controls` section.
+- `page load only`. The check accepts it, and the owner reads that choice in the issue.
+
+For each bullet with a `timer` or an `end of` trigger, a top-level bullet of the `## Done when` section must hold the
+same data name and the word `again`. If a bullet has no trigger, the reason names the data. A range outside the
+`Mockup lines:` line, a trigger in another form, a label that is not in `## Controls`, or a missing Done-when bullet is
+refused too. An issue with no `Mockup lines:` line is not asked for a range or a trigger. When `conveyor.sh plan file`
+goes on after a stop, it does not make the Data check again. The plan's issues are frozen when its filing starts, and
+they passed the check then.
+
 When a `## Data` bullet of any part says `- <data name>: written by part <k>`, the last part of the command needs one
 `## Chain` section. It has one bullet for each such data name, in this form:
 `- <data name>: <the engine command or the server route the test calls> -> <what the reader then holds or shows>`.
