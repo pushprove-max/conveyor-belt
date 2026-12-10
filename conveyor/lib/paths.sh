@@ -708,6 +708,10 @@ RULES=${CONVEYOR_CARD_RULES:-$CODE/rules/card-core.md}
 # leanprompt(), lib/buildprompt.sh). A missing or empty file fails the session.
 # shellcheck disable=SC2034 # read by leanprompt() (lib/buildprompt.sh)
 LEANRULES=$CODE/rules/card-lean.md
+# The paragraph the brief of a card whose issue has a `## Chain` section gets (chainbrief(), lib/session.sh), in a file
+# of its own so the core rules stay under their word limit. A missing or empty file fails that card's brief.
+# shellcheck disable=SC2034 # read by chainbrief() (lib/session.sh)
+CHAINRULE=$CODE/rules/chain.md
 # The system prompt a Claude build or fix session gets with the rule Build prompt lean, in place of Claude Code's own
 # (leansystem(), lib/buildprompt.sh). A missing or empty file fails the session.
 # shellcheck disable=SC2034 # read by leansystem() (lib/buildprompt.sh)

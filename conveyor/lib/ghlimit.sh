@@ -59,7 +59,7 @@ ghissue() { # <issue> [fresh]
 # loop gives back a card it stopped (turnended(), lib/run.sh): its lines move to the retried file, with no blocked line,
 # so the issue is queued again, and its worktree goes. The reset time is kept first, so no pick takes the issue again
 # before it. Fails when the lines cannot be moved, the worktree left: the card then blocks as a brief not made does.
-# <refused issue>: the issue whose read was refused, when it is not <issue> (one up its follow-up chain, cardmockup()).
+# <refused issue>: the issue whose read was refused, when it is not <issue> (one up its follow-up chain, cardmockup(); chainbrief(), lib/session.sh).
 ghback() { # <card> <issue> <worktree> [<refused issue>]
   local u
   u=$(ghreset) && ghlimitput "$u" || echo "conveyor: card $1: $GHLIMIT could not be written" >&2

@@ -245,3 +245,44 @@ t_parentunread() {
   [[ $b == *$'## The parent issue #9 (as it is now)\nThe parent issue #9 could not be read.'* ]] || fail "the brief does not say the parent #9 could not be read: $b"
   [[ $b == *'- the part of 9 is built'* && $b != *'Its rulings and Design'* ]] || fail "the brief of the slice of #9 lost its own text, or gave the rulings line with no parent: $b"
 }
+
+# Bug it catches (#3215): a Chain case of the last part wrote the data it then read, so its stage stayed empty in a
+# real run. The brief of a card whose issue has a `## Chain` section holds the paragraph (chainbrief(), lib/session.sh)
+# that says each bullet calls the real command; an issue with none, or with the heading only in a fenced example,
+# does not get it. The review is given this same brief (the card's prompt). The heading has two blanks after `##`, which
+# the filing checks read as a heading (bug: the brief asked for one, so a Chain the filing passed got no paragraph); the
+# fenced example follows a `<details>` block, which the strict fence reader refuses (bug: the brief then read the body
+# whole, fences and all), and a `<pre>` HTML block holds one more, which GitHub shows as no heading (bug, review E6:
+# the loose read kept the lines of an HTML block, so it counted).
+t_chainbrief() {
+  setup "[]"
+  jq -cn '{number: 0, title: "t", labels: [], milestone: null, body: "##  Chain\n- plan decisions: conveyor.sh plan -> the Board shows them"}' > "$STUB/chain.json" \
+    && jq -cn '{number: 0, title: "t", labels: [], milestone: null, body: "## Done when\n- it works"}' > "$STUB/none.json" \
+    && jq -cn '{number: 0, title: "t", labels: [], milestone: null, body: "<details>\n<summary>s</summary>\nhidden\n</details>\n\nAn example:\n```\n## Chain\n- d: c -> r\n```\n\n<pre>\n## Chain\n- d: c -> r\n</pre>"}' > "$STUB/fenced.json" \
+    || fail "the stand-in issues could not be written"
+  brief_parentbrief chain.json; brief_parentbrief none.json; brief_parentbrief fenced.json
+  local r; r=$(<"$SRC/rules/chain.md")
+  [[ $(<"$T/$CASE/chain.json.brief") == *$'# Card record\n'*$'# Chain tests\n'"$r"* ]] || fail "the brief of an issue with a ## Chain section does not hold the paragraph after its card record: $(<"$T/$CASE/chain.json.brief")"
+  ! grep -q 'Chain tests' "$T/$CASE/none.json.brief" || fail "an issue with no ## Chain section got the paragraph: $(<"$T/$CASE/none.json.brief")"
+  ! grep -q 'Chain tests' "$T/$CASE/fenced.json.brief" || fail "a ## Chain heading inside a fenced block gave the paragraph: $(<"$T/$CASE/fenced.json.brief")"
+}
+
+# Bug it catches (#3215): a review follow-up of an issue with a `## Chain` section holds no copy of that section, so
+# its fix session and its review were not told that a Chain case calls the real command. It reads the issues up its
+# chain: here a second follow-up, of #6, which follows up #5 (bug: the read stopped at #6, whose body has no Chain).
+t_chainfollowup() {
+  setup "$(jq -cs . <(issue 5 2026-01-01 | jq -c '.body = "## Chain\n- plan decisions: conveyor.sh plan -> the Board shows them"') \
+    <(issue 6 2026-01-02 | jq -c '.body = "Follow-up to #5 (Conveyor card c0-5). Its last review said NO-GO."'))"
+  jq -cn '{number: 0, title: "fu", labels: [], milestone: null, body: "Follow-up to #6 (Conveyor card c0-6). Its last review said NO-GO."}' > "$STUB/fu.json" \
+    || fail "the stand-in follow-up of #6 could not be written"
+  brief_parentbrief fu.json
+  grep -qF "$(<"$SRC/rules/chain.md")" "$T/$CASE/fu.json.brief" || fail "the follow-up of #6, a follow-up of #5, whose issue has a ## Chain section, got no paragraph: $(<"$T/$CASE/fu.json.brief")"
+  # Bug it catches (review E5): gh failed to read the parent #7 (not GitHub's limit), and the brief was made with no
+  # paragraph, so the card built and was reviewed without it. No brief is made: the card blocks.
+  echo 7 > "$STUB/deleted" \
+    && jq -cn '{number: 0, title: "fu", labels: [], milestone: null, body: "Follow-up to #7 (Conveyor card c0-7). Its last review said NO-GO."}' > "$STUB/fu7.json" \
+    || fail "the stand-in follow-up of #7 could not be written"
+  fx_in 'brief c2 "$(<"$STUB/fu7.json")" HDR'
+  [ "$RC" = 1 ] && grep -qF 'issue #7, which this card follows up, could not be read' "$T/$CASE/run.out" \
+    || fail "brief() of a follow-up whose parent #7 gh could not read did not fail (exit $RC) naming #7: $(cat "$T/$CASE/run.out")"
+}

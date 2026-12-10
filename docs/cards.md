@@ -187,6 +187,13 @@ same prompt start up to the line `Conveyor card`. A new session reads the shared
 write them to it again. A fix that continues its session from the cache gets only its new part, not the
 card prompt again.
 
+When the issue has a `## Chain` section, the brief has a `# Chain tests` section after the card record, with the text
+of `conveyor/rules/chain.md`: each Chain bullet is one test case that calls the real command or route. The review
+reads the same brief, so a Chain case that writes its own data is a finding. A review follow-up of such an issue gets
+the section too, and so does a follow-up of that follow-up. A `## Chain` heading inside a fenced block or an HTML
+block such as `<pre>` does not count. When GitHub's limit stops the read of the issue that a follow-up follows, the
+card goes back to the queue. When `gh` cannot read that issue for another cause, the card blocks.
+
 ### The lean build start
 
 The key `buildPrompt` of the control record chooses how a Claude Code build session starts: `full` or `lean`

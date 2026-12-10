@@ -1,9 +1,51 @@
 # SPDX-License-Identifier: Apache-2.0
-# The brief is generated: the fixed header, the issue (with a split slice's parent issue), the card's record, and the rulings naming the issue's areas,
+# The brief is generated: the fixed header, the issue (with a split slice's parent issue), the card's record, the Chain paragraph (chainbrief()), and the rulings naming the issue's areas,
 # from the ruling log the pack names (rulings.log; ~/ is the user's home); a pack that names none gives no rulings.
 # The brief's issue part, up to its card record, with the owner's decisions kept for a GitHub issue (decidedpart(), lib/decision.sh) and the withdrawn Done-when items after the body (withdrawnpart(), lib/dwgone.sh) and <parent> (parentbrief(), lib/paths.sh) after them when given (card() puts a main-red fix card's grown entry in its place).
 issuepart() { # <issue json> [<parent>]
   local w d; w=$(withdrawnpart "$1") && d=$(decidedpart "$1") || return 1; jq -r --arg w "$w" --arg d "$d" --arg p "${2:-}" "$ISSUEHEAD"' + "\($d)\($w)\n" + (if $p == "" then "" else "\n" + $p + "\n" end) + "\n# Card record"' <<<"$1"
+}
+# The section `# Chain tests` with CHAINRULE's paragraph (lib/paths.sh), after the card record, when the issue's body
+# has a `## Chain` heading outside fenced blocks (chained() below), or, for a review follow-up (its body opens
+# "Follow-up to #N (Conveyor card ", fuparent(), lib/paths.sh), when issue N's body has one, up that chain (a follow-up
+# of a follow-up) at most FUDEPTHMAX (lib/paths.sh) reads back (ghissue(), lib/ghlimit.sh), as cardmockup() reads it.
+# The review is given the card's prompt, so it holds the paragraph too, and a Chain case that writes its data itself
+# is a finding. The brief is made only when each issue up the chain was read: one GitHub's limit refused fails with 3,
+# its number printed last, so cardopen() (lib/card.sh) gives the card back; one gh could not read (an HTTP 502) fails
+# (1), said on stderr, so the card blocks. Bug: such a read gave a brief with no paragraph. gh's empty answer is no such
+# issue: no paragraph from it. Nothing for any other issue.
+# Fails (1) also when a body cannot be read for its headings, or when the paragraph is due and CHAINRULE is missing or empty.
+chainbrief() { # <issue json>
+  local j=$1 b p i=0 r rc
+  while :; do
+    b=$(jq -r '.body // "" | strings' <<<"$j" 2>/dev/null) || b=''
+    chained "$b"; rc=$?
+    [ "$rc" != 0 ] || break
+    [ "$rc" = 1 ] || { echo "conveyor: the body of issue #$(jq -r '.number // 0' <<<"$j" 2>/dev/null) could not be read for a ## Chain section" >&2; return 1; }
+    p=$(fuparent "$j"); [ -n "$p" ] || return 0
+    i=$((i + 1)); [ "$i" -le "$FUDEPTHMAX" ] || return 0
+    j=$(ghissue "$p"); rc=$?
+    [ "$rc" != 3 ] || { echo "conveyor: GitHub's limit refused the read of issue #$p, which this card follows up, to find its ## Chain section" >&2; printf '%s\n' "$p"; return 3; }
+    [ "$rc" = 0 ] || { echo "conveyor: issue #$p, which this card follows up, could not be read to find its ## Chain section, so no brief is made" >&2; return 1; }
+    [ -n "$j" ] || return 0
+  done
+  r=$(cat -- "$CHAINRULE" 2>/dev/null) && [ -n "${r//[[:space:]]/}" ] || { echo "conveyor: the Chain paragraph file $CHAINRULE is missing or empty" >&2; return 1; }
+  printf '\n# Chain tests\n%s\n' "$r"
+}
+# <body>: exit 0 when it has a `## Chain` heading as the filing checks read one (has_heading(), pylib/foreman/common.py),
+# its fenced blocks, indented code and HTML blocks out by the fence reader's loose read (pylib/fences.py, html False),
+# which refuses no body, so a fence after an HTML block (`<details>`) is still a fence, and a line in an HTML block
+# (`<pre>`), which GitHub shows as no heading, is no heading. 1 when it has none, 2 when the reader failed.
+chained() {
+  local r=0
+  printf '%s' "$1" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c 'import sys
+if sys.path[:1] == [""]: del sys.path[0]
+from pylib.fences import unfenced
+from pylib.foreman.common import has_heading
+sys.exit(0 if has_heading(unfenced(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"), code=True, loose=True, html=False), "Chain") else 3)' || r=$?
+  [ "$r" = 0 ] && return 0
+  [ "$r" = 3 ] && return 1
+  return 2
 }
 brief() { # <card> <issue json> <header>
   local log
@@ -12,6 +54,7 @@ brief() { # <card> <issue json> <header>
   printf 'Conveyor card %s. %s\n\n' "$1" "$3"
   issuepart "$2" "$(parentbrief "$2" "$1")" || return 1 # parentbrief(): a split slice's parent issue, inside the request (lib/paths.sh)
   stdb ask card "$1" || return 1
+  chainbrief "$2" || return # 3: GitHub's limit refused an issue up the follow-up chain, its number the last line
   [ -n "$log" ] || return 0
   printf '\n# Decision records for this area\n'
   jq -cR --argjson a "$(jq -c --arg p "$AREA" '[.labels[].name | select(startswith($p)) | ltrimstr($p)]' <<<"$2")" \
