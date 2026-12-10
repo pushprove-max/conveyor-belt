@@ -160,16 +160,13 @@ RELFIRST=$RELFIRSTHEAD$'\n'$RELFIRSTLAYOUT' '$RELFIRSTSAY$'\n'$RELRULES$'\n'$REL
 # With the pack's release.notesStyle (relstyle(), lib/relstyle.sh): the prompt gives the style file's text in place of
 # its layout lines, and the style checks let a ### heading pass (relnotesck()).
 relnotes() { # <version> <last tag, or empty> <commit> <file>
-  local subj ns n j iss js='' p nums hs t first s
+  local subj ns iss p nums hs t first s
   if [ -z "$2" ]; then p=$(relfirst "$1" "$3") || { echo "$p"; return 1; }; relask "$p" "$4" || return 1; t=$(relfix "$3" "$4"); p=$(reltested "$1" "$3" "$4") || { echo "$p"; return 1; }
     printf '%s%s' "$t" "$p"; relheadsrefuse "$3" "$4" "$1"; return; fi
   subj=$(git log --no-merges --format='%h %s' "$2..$3" | sed -E 's/ \(#[0-9]+\)$//') && ns=$(git log --no-merges --format=%B "$2..$3") \
     && hs=$(git log --no-merges --format=%H "$2..$3") || { echo "the commits could not be read"; return 1; }
   nums=$(grep -oE '(\(#[0-9]+\)$|^Closes #[0-9]+)' <<<"$ns" | grep -oE '[0-9]+' | sort -un)
-  for n in $nums; do
-    j=$(timeout 60 gh issue view "$n" --json number,title,body < /dev/null 2>/dev/null | jq -ce 'objects' 2>/dev/null) && js+=$j$'\n' \
-      || echo "conveyor: release-prep: issue #$n could not be read; the notes are written without it" >&2
-  done; iss=$(jq -sc . <<<"$js") || { echo "the issues could not be read"; return 1; } # the issues and subjects reach jq on stdin or by file: Linux refuses one argument over 128 KiB
+  iss=$(relissues "$nums") || { echo "the issues could not be read"; return 1; } # the issues and subjects reach jq on stdin or by file: Linux refuses one argument over 128 KiB
   s=$(relstyle "$3") || { echo "$s"; return 1; }
   if [ -n "$s" ]; then p=$RELNOTESHEAD$'\n'$RELRULES$'\n'$RELNOTESEND$RELSTYLEHEAD$s; else p=${RELNOTES//VERSION/$1}; fi
   p+=$'\n\n# The README sections\n\n'$(relsections "$3" | sed 's/^/- /')$'\n\n'$(jq -r --rawfile s <(printf '%s' "$subj") '"# The issues that landed\n\n" + (map("## #\(.number): \(.title // "")\n\n\((.body // "")[0:4000])\n") | join("\n"))
@@ -179,6 +176,17 @@ relnotes() { # <version> <last tag, or empty> <commit> <file>
   t=$(reltrace "$4.raw" "$4" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$t"; return 1; }; jq -e 'length > 0' "${4%.md}.sources.json" > /dev/null || { rm -f "$4.raw"; echo "the model gave no notes: $first"; return 1; }
   p=$(relfix "$3" "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; t+=$p
   p=$(reltested "$1" "$3" "$4" "$4.raw" "$iss" "$hs" "$2") || { rm -f "$4.raw"; echo "$p"; return 1; }; printf '%s%s' "$t" "$p"; rm -f "$4.raw"; relheadsrefuse "$3" "$4" "$1"
+}
+# The issues of <numbers> that gh reads, a JSON array of {number, title, body} in the order of <numbers>: asked in one
+# GraphQL question for each 100 of them, each read under 60 s (issuesread(), lib/partwait.sh), not one `gh issue view`
+# each (#3202). Each issue neither read gives is left out, with a warning.
+relissues() { # <the issue numbers, one a line>
+  local got n
+  got=$(issuesread 'number title body' 60 "$1") || return 1
+  for n in $(jq -r --arg ns "$1" '. as $g | $ns | split("\n")[] | select(test("^[0-9]+$")) | select(($g[tonumber | tostring] | type) != "object")' <<<"$got"); do
+    echo "conveyor: release-prep: issue #$n could not be read; the notes are written without it" >&2
+  done
+  jq -c --arg ns "$1" '. as $g | [$ns | split("\n")[] | select(test("^[0-9]+$")) | $g[tonumber | tostring] | objects]' <<<"$got"
 }
 # The draft <raw> traced to the release's issues (<issues>: those its commits name that gh read, a JSON array of
 # {number, title, body}) and commits (<commit hashes>, one a line) since <last tag>, and written to <file>. Each line

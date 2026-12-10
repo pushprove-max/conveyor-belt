@@ -28,9 +28,10 @@ t_h30flakyoneread() {
   local c='tests/a.test.sh: one' e a
   printf -v a '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 3600))"
   printf -v e '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
+  # The gh stub logs each state read of an issue as a line of $STUB/state-viewed.
   jq -cn --arg c "$c" --arg t "$e" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}],
     filed: [{case: $c, issue: 9}]}' > "$ST/flaky.json" && echo CLOSED > "$STUB/state.9" && echo "$a" > "$STUB/closedAt.9" \
-    && echo 'echo "$3" >> "$STUB/state-viewed"' > "$STUB/view-cmd" || fail "the fixture could not be written"
+    || fail "the fixture could not be written"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'flaky s3 "$(jq -cn --arg c "'"$c"'" "[{case: \$c, note: \"failed, then passed\"}]")"'
   [ "$RC" = 0 ] || fail "flaky() failed (rc $RC): $(cat "$T/$CASE/run.out")"

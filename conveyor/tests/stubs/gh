@@ -65,8 +65,8 @@ case $2 in
     *'--json closed'*) echo "$3" >> "$STUB/closed-viewed"; [ ! -e "$STUB/closed-fail" ] || exit 1
       jq -c --argjson n "$3" '{closed: any(.[]; .number == $n)}' "$STUB/closed-issues.json" 2>/dev/null || echo '{"closed":false}' ;;
     # closedAt: $STUB/closedAt.<n>, else "" (a closed issue whose closing time GitHub did not give). $STUB/view-cmd, when
-    # there, is sourced first, so a case can pause the read.
-    *'--json state'*) [ ! -f "$STUB/view-cmd" ] || . "$STUB/view-cmd"; echo "{\"state\":\"$(cat "$STUB/state.$3" 2>/dev/null || cat "$STUB/state" 2>/dev/null || echo CLOSED)\",\"closedAt\":\"$(cat "$STUB/closedAt.$3" 2>/dev/null)\"}" ;;
+    # there, is sourced first, so a case can pause the read. Each read is a line <n> of $STUB/state-viewed.
+    *'--json state'*) echo "$3" >> "$STUB/state-viewed"; [ ! -f "$STUB/view-cmd" ] || . "$STUB/view-cmd"; echo "{\"state\":\"$(cat "$STUB/state.$3" 2>/dev/null || cat "$STUB/state" 2>/dev/null || echo CLOSED)\",\"closedAt\":\"$(cat "$STUB/closedAt.$3" 2>/dev/null)\"}" ;;
     # An issue's body (gh issue view <n> --json body): an open issue's, else $STUB/body.<n>, else "" (an issue not
     # listed is closed, as above); with $STUB/body-fail.<n>, it cannot be read. $STUB/body-cmd, when there, is sourced
     # first, so a case can tell what holds a lock while the body is read.
@@ -81,8 +81,8 @@ case $2 in
     # $STUB/closed-issues.json (the one store of closed issues, as list reads it) with the fields --json names alone, as gh
     # prints it (<n> without leading zeros, as GitHub reads `05` as #5), else nothing; an
     # issue named in $STUB/deleted fails with GitHub's error and gh's exit 1, as a deleted issue does; with
-    # $STUB/view-limit.<n>, it fails as GitHub's limit refuses a read.
-    *) ! grep -qxF "$3" "$STUB/deleted" 2>/dev/null || { echo "GraphQL: Could not resolve to an issue or pull request with the number of $3. (repository.issue)" >&2; exit 1; }
+    # $STUB/view-limit.<n>, it fails as GitHub's limit refuses a read. Each read is a line <n> of $STUB/viewed.
+    *) echo "$3" >> "$STUB/viewed"; ! grep -qxF "$3" "$STUB/deleted" 2>/dev/null || { echo "GraphQL: Could not resolve to an issue or pull request with the number of $3. (repository.issue)" >&2; exit 1; }
       [ ! -e "$STUB/view-limit.$3" ] || { echo 'GraphQL: API rate limit exceeded for user ID 1.' >&2; exit 1; }
       v=$(issues | jq --argjson n "$3" '.[] | select(.number == $n)') || exit
       jsonarg "$@"
@@ -157,6 +157,29 @@ case $2 in
           else b=$(jq -c --arg n "$n" --argjson v "$(bodyof "$n")" '.["i\($n)"] = $v' <<<"$b"); fi
         done
         jq -c --argjson rc "$rc" '{data: {repository: .}} + (if $rc == 1 then {errors: [{type: "NOT_FOUND"}]} else {} end)' <<<"$b"; exit "$rc" ;;
+      # The states and closing times of flaky-test issues (lib/partwait.sh issuesread()), each `i<n>: issue(number: <n>)
+      # { state closedAt }` the question names, as gh issue view <n> --json state,closedAt gives them above ($STUB/view-cmd
+      # sourced for each, as there), a closedAt null when there is none. Each question is a line of its numbers in
+      # $STUB/state-batch. With $STUB/state-batch-fail, gh fails with no answer; an issue named in $STUB/state-batch-null
+      # (one a line) is null, with an error that is not NOT_FOUND (a timeout) and gh's exit 1, the others still answered.
+      *'{ state closedAt }'*) qissues "$@" | paste -sd ' ' >> "$STUB/state-batch"; [ ! -e "$STUB/state-batch-fail" ] || exit 1; rc=0; b='{}'
+        for n in $(qissues "$@"); do
+          if grep -qx "$n" "$STUB/state-batch-null" 2>/dev/null; then rc=1; b=$(jq -c --arg n "$n" '.["i\($n)"] = null' <<<"$b"); continue; fi
+          (set -- issue view "$n" --json state,closedAt; [ ! -f "$STUB/view-cmd" ] || . "$STUB/view-cmd")
+          b=$(jq -c --arg n "$n" --arg s "$(cat "$STUB/state.$n" 2>/dev/null || cat "$STUB/state" 2>/dev/null || echo CLOSED)" --arg at "$(cat "$STUB/closedAt.$n" 2>/dev/null)" \
+            '.["i\($n)"] = {state: $s, closedAt: (if $at == "" then null else $at end)}' <<<"$b")
+        done
+        jq -c --argjson rc "$rc" '{data: {repository: .}} + (if $rc == 1 then {errors: [{type: "TIMEOUT"}]} else {} end)' <<<"$b"; exit "$rc" ;;
+      # The issues that landed in a release (commands/release-prep.sh relissues()), each `i<n>: issue(number: <n>)
+      # { number title body }` the question names: an open issue, else the closed one of $STUB/closed-issues.json, as gh
+      # issue view gives them above, else null; an issue named in $STUB/deleted is null, with GitHub's NOT_FOUND error and
+      # gh's exit 1, the others still answered. Each question is a line of its numbers in $STUB/view-batch.
+      *'{ number title body }'*) n=$(qissues "$@" | jq -cs .); jq -r 'join(" ")' <<<"$n" >> "$STUB/view-batch"
+        issues | jq -c --argjson ns "$n" --slurpfile c <(cat "$STUB/closed-issues.json" 2>/dev/null || echo '[]') --rawfile d <(cat "$STUB/deleted" 2>/dev/null) \
+          '. as $o | ($d | split("\n")) as $d | [$ns[] as $n | {key: "i\($n)", value: (if $n | tostring | IN($d[]) then null
+            else first(($o + $c[0])[] | select(.number == $n) | {number, title, body}) // null end)}]
+          | {data: {repository: from_entries}} + (if any(.value == null) then {errors: [{type: "NOT_FOUND"}]} else {} end)'
+        ! grep -qxF -f <(jq -r '.[]' <<<"$n") "$STUB/deleted" 2>/dev/null || exit 1 ;;
       *) [ ! -f "$STUB/labelled" ] || cat "$STUB/labelled" ;; esac ;;
   # gh api .../issues/<p>/sub_issues -F sub_issue_id=<id>: "<p> <part>" added to $STUB/subs (the part's id is
   # 6488700000 + its number, as gh api graphql's fullDatabaseId gives it, above).

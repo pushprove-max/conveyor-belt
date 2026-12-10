@@ -28,6 +28,17 @@ flakyghread() { # <issue>; sets FLAKYGH[<issue>] when this write has not read it
   [ -n "${FLAKYGH[$1]+x}" ] || FLAKYGH[$1]=$(timeout 20 gh issue view "$1" --json state,closedAt 2>/dev/null \
     | jq -r '"\(.state // "")\t\(.closedAt // "")"' 2>/dev/null) || FLAKYGH[$1]=''
 }
+# Each issue of <numbers> not yet in the array named <array>, read as flakyghread() reads one (`<state>\t<closedAt>`,
+# "" when neither read gave it), in one GraphQL question for each 100 of them (issuesread(), lib/partwait.sh), not
+# one `gh issue view` each (#3202). Not called in a $(...), whose array would be lost.
+flakyghall() { # <array name> <issue numbers, one a line>
+  local -n flakyghto=$1; local fgn fgs ns=''
+  while IFS= read -r fgn; do [ -z "$fgn" ] || [ -n "${flakyghto[$fgn]+x}" ] || ns+=$fgn$'\n'; done <<<"$2"
+  [ -n "$ns" ] || return 0
+  while IFS= read -r fgn && IFS= read -r fgs; do flakyghto[$fgn]=$fgs; done < <(issuesread 'state closedAt' 20 "$ns" \
+    | jq -r --arg ns "$ns" '. as $g | $ns | split("\n")[] | select(. != "")
+      | ., ($g[.] | if type == "object" then "\(.state // "")\t\(.closedAt // "")" else "" end)' 2>/dev/null)
+}
 flaky() { # <source> <entries, a JSON array of {case} and any of {card, issue, note}> [nofile: file no issue]
   local lock rec now c rc=0
   { exec {lock}>>"$FLAKY.lock"; } 2>/dev/null || { echo "conveyor: the flaky-test record could not be locked; nothing added" >&2; return 1; }
@@ -52,15 +63,18 @@ flaky() { # <source> <entries, a JSON array of {case} and any of {card, issue, n
 # (flakyreopened()): it takes the kept time off when it sees the issue open, and reads again a closing older than an
 # entry of its case.
 flakyclosed() { # <the record> <the added entries, a JSON array>; sets FLAKYREC to the record (it reads each issue
-  # with flakyghread(), so it is not called in a $(...))
-  local rec=$1 c n s at
+  # with flakyghread(), so it is not called in a $(...)); its issues are read together first (flakyghall())
+  local rec=$1 c n s at rows
+  rows=$(jq -r --slurpfile add <(printf '%s' "$2") '. as $r | [$add[0][] | select(.card == null or .note == null) | .case | strings | select(test("^.+?: .+$"))] | unique[] as $c
+    | ([$r.filed[] | select(.case == $c) | .issue][-1] // empty) as $n | [$c, $n] | @tsv' <<<"$rec") || rows=''
+  flakyghall FLAKYGH "$(cut -f 2 <<<"$rows")"
   while IFS=$'\t' read -r c n; do
+    [ -n "$n" ] || continue
     flakyghread "$n"; s=${FLAKYGH[$n]}
     at=${s#*$'\t'}
     case ${s%%$'\t'*} in CLOSED) ;; OPEN) at='' ;; *) continue ;; esac
     rec=$(flakysetat "$rec" "$(jq -cn --arg c "$c" --argjson n "$n" --arg at "$at" '[[$c, $n, $at]]')") || return 1
-  done < <(jq -r --slurpfile add <(printf '%s' "$2") '. as $r | [$add[0][] | select(.card == null or .note == null) | .case | strings | select(test("^.+?: .+$"))] | unique[] as $c
-    | ([$r.filed[] | select(.case == $c) | .issue][-1] // empty) as $n | [$c, $n] | @tsv' <<<"$rec")
+  done <<<"$rows"
   FLAKYREC=$rec
 }
 # Each case's last filed item, while it is still for that issue, given that closing time ("": none kept).
@@ -492,16 +506,23 @@ PASSEDAGAIN='def passedagain($l): if ($l | type) != "object" then [] else
 # Nor does a line an earlier run's list left for a case in such a file keep it off, on the record or aged out of it: the
 # `ok` (a case it kept off shows as passed) or `off` line of the case, the `pass` or `off` line of a whole file, as the list is read again.
 flakyoff() { # <worktree>
-  local rec c n f k s add='' saw='' u lock own drop=''
+  local rec c n f k s add='' saw='' u lock own drop='' rows; local -A st=()
   rec=$(jq -ce 'objects' "$FLAKY" 2>/dev/null) || return 0
   own=$(cardstaged "$1") && own=$(jq -r '.[]' <<<"$own") || return 0
+  rows=$(jq -r '. as $r | [(.entries[]? | select(.card == null or .note == null) | .case), (.filed[]?.case) | strings
+      | (capture("^(?<f>.+?): (?<k>.+)$") // (select(. as $c | any($r.filed[]?; .case == $c and .issue != null)) | {f: ., k: "-"}))] | unique[] as $x
+    | (if $x.k == "-" then $x.f else "\($x.f): \($x.k)" end) as $c
+    | ([$r.filed[]? | select(.case == $c) | .issue][-1] // "-") as $n | [$c, $n, $x.f, $x.k] | @tsv' <<<"$rec") || rows='' # "-": no issue filed, or no case: a whole file (a tab IFS would join an empty field)
+  # The issues of the rows outside the card's change, read together (flakyghall()): st[<issue>] is `<state>\t<closedAt>`.
+  flakyghall st "$(awk -F'\t' 'FILENAME == ARGV[1] { o[$0] = 1; next } $2 != "-" && !($3 in o) { print $2 }' <(printf '%s\n' "$own") <(printf '%s\n' "$rows"))"
   while IFS=$'\t' read -r c n f k; do
+    [ -n "$f" ] || continue
     if grep -qxF -e "$f" <<<"$own"; then # a file of the card's change: its own test runs (#2906)
       if [ "$k" = - ]; then drop+="pass"$'\t'"$f"$'\n'"off"$'\t'"$f"$'\n'; else drop+="ok"$'\t'"$f"$'\t'"$k"$'\n'"off"$'\t'"$f"$'\t'"$k"$'\n'; fi
       continue
     fi
     if [ "$n" != - ]; then
-      s=$(timeout 20 gh issue view "$n" --json state,closedAt 2>/dev/null | jq -r '"\(.state // "")\t\(.closedAt // "")"' 2>/dev/null) || s=''
+      s=${st[$n]-}
       if [ "$k" != - ]; then case ${s%%$'\t'*} in CLOSED) saw+="$c"$'\t'"$n"$'\t'"${s#*$'\t'}"$'\n' ;; OPEN) saw+="$c"$'\t'"$n"$'\t'$'\n' ;; esac; fi
       # A whole file: kept off only while its issue is open or its state unread, so an entry newer than its closing does not keep it off.
       [ "$k" != - ] || [ "${s%%$'\t'*}" != CLOSED ] || continue
@@ -517,10 +538,7 @@ flakyoff() { # <worktree>
     ! grep -qxF "fail"$'\t'"$f"$'\t'"$k" "$1.rerun" 2>/dev/null || continue
     grep -qxF -e "pass"$'\t'"$f" -e "ok"$'\t'"$f"$'\t'"$k" "$1.rerun" 2>/dev/null || add+="ok"$'\t'"$f"$'\t'"$k"$'\n'
     grep -qxF "off"$'\t'"$f"$'\t'"$k" "$1.rerun" 2>/dev/null || add+="off"$'\t'"$f"$'\t'"$k"$'\n'
-  done < <(jq -r '. as $r | [(.entries[]? | select(.card == null or .note == null) | .case), (.filed[]?.case) | strings
-      | (capture("^(?<f>.+?): (?<k>.+)$") // (select(. as $c | any($r.filed[]?; .case == $c and .issue != null)) | {f: ., k: "-"}))] | unique[] as $x
-    | (if $x.k == "-" then $x.f else "\($x.f): \($x.k)" end) as $c
-    | ([$r.filed[]? | select(.case == $c) | .issue][-1] // "-") as $n | [$c, $n, $x.f, $x.k] | @tsv' <<<"$rec") # "-": no issue filed, or no case: a whole file (a tab IFS would join an empty field)
+  done <<<"$rows"
   # Each `off` line of a file of the card's change goes too, with the `ok` (a case) or `pass` (a whole file) line it was
   # kept off with, whether the record names it still or not. Bug: a case whose entry aged out since kept both lines (as
   # testagain(), lib/testrun.sh, keeps them), so it stayed skipped in a file the card's change edits.
