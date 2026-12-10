@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers of antigravity-opt.test.sh and antigravity.test.sh, kept apart so that the case files stay under their size limit.
+# Case helpers of antigravity-opt.test.sh and antigravity.test.sh (agyruns() of healsengine39.test.sh too), kept apart so that the case files stay under their size limit.
 
 # A card stopped by `control stop` in an agy session: the stopped line's model and usage, read from <worktree><file>
 # (the events on stdin) as stopped() (lib/session.sh) reads them, the step <of> and the live file naming gem-1; with
@@ -71,4 +71,56 @@ echo '{"event":"step_update","step_update":{"state":"DONE","step_type":"agent_re
 echo '{"event":"result","result":{"status":"SUCCESS","response":"done","num_turns":1,"usage":{"input_tokens":500000,"output_tokens":9}}}'
 SH
   chmod +x "$STUB/agy"; : > "$STUB/calls"
+}
+
+# agydecide <worktree>: each line on stdin, <the settings file or --readonly> TAB <the call>, answered by guard.mjs's
+# decide() in one Node run, a line each: the hook's JSON answer, or an empty line for none. AGYCALL holds the line's
+# number (from 1) while its call is decided, so a stub on PATH that the call starts can tell its call apart. A case
+# checks guard decisions this way, not one Node a call: that only starts the CLI again; t_agyguardtools keeps one
+# smoke call of the hook as agy starts it.
+agydecide() {
+  node --input-type=module -e '
+const { decide } = await import(process.argv[1])
+const { readFileSync } = await import("node:fs")
+let n = 0
+for (const l of readFileSync(0, "utf8").split("\n").filter((x) => x !== "")) {
+  process.env.AGYCALL = String(++n)
+  const t = l.indexOf("\t"), a = decide(l.slice(0, t), process.argv[2], () => l.slice(t + 1))
+  console.log(a ? JSON.stringify(a) : "")
+}' "$SRC/agy/guard.mjs" "$1"
+}
+# Writes $T/$CASE/bin/node, the real node that first notes each start in $T/$CASE/nodes: a case puts $T/$CASE/bin
+# first on PATH to count the Node starts of its guard calls.
+agynodes() {
+  mkdir -p "$T/$CASE/bin" && printf '#!/bin/sh\necho node >> "%s/nodes"\nexec %s "$@"\n' "$T/$CASE" "$(command -v node)" > "$T/$CASE/bin/node" \
+    && chmod +x "$T/$CASE/bin/node" || fail "the node that notes its starts was not written"
+}
+# The read-only guard's answers in the worktree $w to run_command calls, one Node run for all (agydecide): each line on
+# stdin, <command line> [TAB <Cwd>], answered on a line of its own.
+agyruns() {
+  jq -Rr 'split("\t") as [$c, $d] | "--readonly\t" + ({toolCall: {name: "run_command",
+    args: ({CommandLine: ($c // "")} + if ($d // "") == "" then {} else {Cwd: $d} end)}} | tojson)' | agydecide "$w"
+}
+# The fixture: a git worktree $w with a.txt, a link link.txt to a file outside it and the folder $w.rv beside it.
+agyrofx() {
+  w=$T/$CASE/wt
+  command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
+  mkdir -p "$w.rv" && git init -q "$w" && echo two > "$w/a.txt" && echo s > "$T/$CASE/secret.txt" \
+    && ln -s "$T/$CASE/secret.txt" "$w/link.txt" && echo d > "$w.rv/staged.diff" \
+    && git -C "$w" add a.txt && git -C "$w" -c user.name=t -c user.email=t@example.com commit -qm a \
+    || fail "the worktree fixture was not made"
+}
+
+# Runs stdin's shell, which prints agy's events (`agy -p --output-format stream-json`), under the engine's watch() as
+# an agy build (6th argument antigravity), with STUCK=1 and a look every 0.2 s, its output beside a fresh worktree
+# folder. Sets W (the worktree), RC (watch()'s exit) and REC (WATCHED: the last live record, which watch() removes).
+agywatched() {
+  local p o; p=$(cat); W=$T/$CASE/wt; mkdir -p "$W" || fail "the case's worktree folder could not be made"
+  printf '%s\n' "$p" > "$T/$CASE/step.sh"
+  o=$( . "$SRC/lib/claudelast.sh"; eval "$(sed -n '/^holds() {/,/^}/p; /^watch() {/,/^}/p' "$SRC/lib/session.sh")" # claudelast.sh: rollout() and its cxthread() and cxroll()
+    # shellcheck disable=SC2034 # LIVE, STUCK and SESSION_STUCK are read by watch(), defined by the eval
+    LIVE=0.2 STUCK=1 SESSION_STUCK=600; bash "$T/$CASE/step.sh" > "$W.out" 2> /dev/null < /dev/null &
+    watch $! "$W.out" "$W.live" build gem-1 antigravity > /dev/null 2>&1; echo "$?"; printf '%s\n' "$WATCHED" )
+  # shellcheck disable=SC2034 # REC is read by t_agylive and t_agystall (antigravity-opt.test.sh)
+  RC=${o%%$'\n'*} REC=${o#*$'\n'}
 }

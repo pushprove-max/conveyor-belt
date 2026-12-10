@@ -345,10 +345,8 @@ t_pickplanback() {
 t_pickplanending() {
   setup '[]'
   printf '%s\n' 'cA 2026-11-01T00:00:01Z' 'cB 2026-11-01T00:00:02Z' | ppcards
-  jq -c '.cards[0].card = "cA" | .cards[1].card = "cB"' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" || fail "cA's and cB's cards were not set"
   fx_in 'mkfifo "$STUB/hold"; { read -r _ < "$STUB/hold"; } & p=$!; s=$(p_started "$p") || exit 4
-    for c in cA cB; do [ "$c" = cA ] || s="Mon Jan  1 00:00:00 2001"; locked append "$(line "$c" 0 picked ok "{\"title\":\"card $c\",\"noIssue\":\"Card\",\"entry\":\"$c\"}")" \
-      && locked append "$(line "$c" 0 worktree ok "{\"pid\":$p,\"started\":\"$s\"}")" && locked append "$(line "$c" 0 blocked ok "{\"reason\":\"the build failed\"}")" || exit 4; done
+    ppback cA "{\"pid\":$p,\"started\":\"$s\"}" cB "{\"pid\":$p,\"started\":\"Mon Jan  1 00:00:00 2001\"}"
     cardrun() { echo "$2" >> "$T/$CASE/started"; }
     asking=1 urgent="" red="" building=0 cap=1 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=()
@@ -359,13 +357,17 @@ t_pickplanending() {
   grep -q '^cA lines left: 3$' <<<"$out" && grep -q '^cB lines left: 0$' <<<"$out" || fail "with cA's process still ending, cA's lines did not stay in the card records, or cB's were not given back: $out"
 }
 
-# <id>...: each entry's card set to its id, with its picked line and a blocked one: a card blocked on its first build,
-# due to be given back (tcfirst(), lib/partwait.sh).
+# <id> [<worktree fields>]...: each entry's card set to its id, with its picked line and a blocked one: a card blocked
+# on its first build, due to be given back (tcfirst(), lib/partwait.sh). An id's worktree fields (a JSON object, its
+# process: {"pid": ..., "started": ...}), when given, add its worktree line between the two.
 ppback() {
-  local c
-  for c in "$@"; do
+  local c w
+  while [ $# -gt 0 ]; do
+    c=$1 w=null; shift; [[ ${1:-} != '{'* ]] || { w=$1; shift; }
     jq -c --arg c "$c" '.cards |= map(if .id == $c then .card = $c else . end)' "$ST/testactions/cards.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/testactions/cards.json" \
-      && jq -cn --arg c "$c" '{card: $c, issue: 0, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: ""} | (. + {step: "picked", reason: "", title: "card \($c)", noIssue: "Card", entry: $c}), (. + {step: "blocked", reason: "the build failed"})' >> "$ST/cards.jsonl" \
+      && jq -cn --arg c "$c" --argjson w "$w" '{card: $c, issue: 0, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: ""}
+        | (. + {step: "picked", reason: "", title: "card \($c)", noIssue: "Card", entry: $c}), (if $w then . + {step: "worktree", reason: ""} + $w else empty end),
+          (. + {step: "blocked", reason: "the build failed"})' >> "$ST/cards.jsonl" \
       || fail "card $c was not blocked"
   done
 }

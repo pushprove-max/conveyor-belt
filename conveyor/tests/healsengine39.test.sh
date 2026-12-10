@@ -9,6 +9,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/agy.sh"
 
 # Bug it catches: the read-only guard approved git status (and a git diff of the work tree), which refresh a stale
 # index and write it back; a test action's worktree is made read-only after its checkout, so its index is stale, and
@@ -16,23 +17,11 @@
 # runs on a stale index (a.txt's times changed, its content not) and must leave the index as it was; git status and a
 # git diff of the work tree must be refused, and git diff --cached approved, so the check is not empty.
 t_h39agyindex() {
-  local w=$T/$CASE/wt c out before ok=0
+  local w=$T/$CASE/wt c out before ok=0 rows ans i want
   command -v node >/dev/null || fail "node is needed to run the guard hook as agy would"
   git init -q "$w" && echo two > "$w/a.txt" && git -C "$w" add a.txt \
     && git -C "$w" -c user.name=t -c user.email=t@example.com commit -qm a || fail "the worktree fixture was not made"
-  while IFS=$'\t' read -r c want; do
-    out=$(jq -cn --arg c "$c" '{toolCall: {name: "run_command", args: {CommandLine: $c}}}' | node "$SRC/agy/guard.mjs" --readonly "$w" 2>/dev/null)
-    if [ "$want" = deny ]; then
-      [[ $out == '{"decision":"deny"'* ]] || fail "guard --readonly $w, given run_command $c: not refused: $out"
-      continue
-    fi
-    [ "$out" != '{"decision":"auto_approve"}' ] || {
-      touch -t 200101010000 "$w/a.txt" && before=$(cksum < "$w/.git/index") || fail "the index of $w could not be made stale"
-      (cd "$w" && eval "$c") > /dev/null 2>&1
-      [ "$(cksum < "$w/.git/index")" = "$before" ] || fail "guard --readonly $w approved run_command $c, which wrote the stale index"
-      ok=$((ok + 1))
-    }
-  done <<EOF
+  mapfile -t rows <<EOF
 git status --short	deny
 git diff	deny
 git diff --stat	deny
@@ -44,6 +33,21 @@ git show HEAD:a.txt	run
 git log --oneline -n 1	run
 git grep -n two	run
 EOF
+  out=$(printf '%s\n' "${rows[@]%%$'\t'*}" | agyruns) || fail "decide() of guard.mjs could not be run: $out"
+  mapfile -t ans <<<"$out"
+  for i in "${!rows[@]}"; do
+    c=${rows[i]%%$'\t'*} want=${rows[i]##*$'\t'} out=${ans[i]-}
+    if [ "$want" = deny ]; then
+      [[ $out == '{"decision":"deny"'* ]] || fail "guard --readonly $w, given run_command $c: not refused: $out"
+      continue
+    fi
+    [ "$out" != '{"decision":"auto_approve"}' ] || {
+      touch -t 200101010000 "$w/a.txt" && before=$(cksum < "$w/.git/index") || fail "the index of $w could not be made stale"
+      (cd "$w" && eval "$c") > /dev/null 2>&1
+      [ "$(cksum < "$w/.git/index")" = "$before" ] || fail "guard --readonly $w approved run_command $c, which wrote the stale index"
+      ok=$((ok + 1))
+    }
+  done
   [ "$ok" = 6 ] || fail "guard --readonly $w approved $ok of the 6 git commands that write no index, not all"
 }
 
