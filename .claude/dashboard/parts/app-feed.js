@@ -783,7 +783,8 @@
     if (a && a.matches('input, textarea, select')) return true;
     if (everywhere('input, textarea').some((f) => kept(f) && typed.has(fieldKey(f)))) return true;
     // Each two-click button while it waits for its second click, and each question open for a confirm, has data-armed.
-    if (everywhere('[data-armed]').length) return true;
+    // One in a collapsed panel (the Rules note's Undo: panels/rules.js keeps its mark there) holds nothing: no click reaches it.
+    if (everywhere('[data-armed]').some((b) => !b.closest('[data-collapsed="true"]'))) return true;
     return inFlight();
   }
   function reload() { reloading = true; window.location.reload(); }

@@ -185,6 +185,16 @@ test('Tests: two Optimize cards of no issue filed in one second have their own R
   assert.deepEqual(keys, [`optimize|c2|${MERGE}`, `optimize|c1|${MERGE}`], `the Recent actions keys of the two Optimize cards of ${MERGE}`);
 });
 
+// Bug it catches: Recent actions drew a running suite plan (file null) with the text "null" in its row and named its
+// Stop button "Stop: Suite speed plan, null".
+test('Tests: a running suite plan in Recent actions names no file', () => {
+  const w = v2({ query: '?tab=tests&view=history' });
+  deliver(w, snap({ acts: [TA.rec({ action: 'suite-plan', file: null })] }));
+  const li = tp(w).querySelector(`.tests-results .tests-result-row[data-id="${TA.ID1}"]`);
+  assert.equal(li.querySelector('[data-act="stop"]').getAttribute('aria-label'), 'Stop: Suite speed plan', 'its Stop button names the plan alone');
+  assert.doesNotMatch(li.textContent, /null/, 'its row shows no "null"');
+});
+
 // Bug it catches: a snapshot that drops the last selected file clears Bulk Optimize's preview, and the redraw closed the
 // modal with the focus back on Optimize with no preventScroll, so the page behind the backdrop jumped to the button.
 test('Tests: a snapshot that drops the last selected file closes Bulk Optimize with no scroll of the page', () => {

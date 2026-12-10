@@ -56,6 +56,15 @@ test('findingCard: a finding with a file and no line draws its badge, its place 
   assert.ok(box.kids.some((k) => k.cls === 'declined-proof finding-sub proof'));
 });
 
+// Bug it catches: findingOf (the review output's and the inspector's reader) took a place only as file:line, so a
+// finding that names a file alone kept the file in its claim and had no Where section.
+test('findingOf: a finding with a file and no line has the file as its place, not in its claim', () => {
+  const f = app.findingText.findingOf('[P2] conveyor/lib/card.sh The claim. Proof: the line.');
+  assert.deepEqual([f.at && f.at[1], f.sentence, f.proof], ['conveyor/lib/card.sh', 'The claim.', 'the line.']);
+  assert.equal(app.findingText.findingOf('[P2] lib/a.sh:12, The claim.').at[1], 'lib/a.sh:12', 'a file and line is still the place');
+  assert.equal(app.findingText.findingOf('[P2] The claim has no place.').at, null, 'a claim with no path has no place');
+});
+
 // Bug it catches: the claim of a finding card ended only at a stop mark right before a space, so a first sentence that
 // ends inside a closing quote ("stop.” Then") ran on, and both sentences were drawn bold as the claim.
 test('findingCard: a claim that ends inside a closing quote is the first sentence alone', () => {

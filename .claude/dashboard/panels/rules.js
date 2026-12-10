@@ -63,10 +63,10 @@
 // with Set up for a project not set up yet, whose setup opens by itself in the page below it; with Review for a project
 // set up before, whose setup opens only when Review is pressed (drawOnboard, rules-setup.js). The setup shows, in
 // steps, each rule's row as the Rules panel draws it, until it is set with the value of the preset or project picked on
-// Step 0 selected (onbCopy), else, for a record that names no rule set, its value now (onbOwn), else its default
-// (onbValue, rules-setup.js), with a "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
-// the default); Next sets each rule of its step not set yet to its default, or to the value of the preset or project picked on Step 0
-// (onbCopy, rules-setup.js); Later shuts it for this visit; Finish sends `onboarded` with the keys
+// Step 0 selected (onbCopy), else (none picked, or one that does not set that rule), for a record that names no rule
+// set (Build prompt: any record), its value now (onbOwn), else its default (onbValue, rules-setup.js), with a "default: <value>" button. A rule is set once the host saved a choice of it (the default selected too, which sends
+// the default); Next sets each rule of its step not set yet to the value its row shows
+// (onbValue, rules-setup.js); Later shuts it for this visit; Finish sends `onboarded` with the keys
 // confirmed, those confirmed before too. A record with no onboarded key (an older engine, which cannot save it) is never asked.
 // Its part (dashboard.sh, rules): {repo (null: no record is on the host's main), repoUrl, state, control, cap, guard,
 // modelSettings, areaPrefix, packPick, limit, held, queue (each with areas), skipped, waits, cards, issuesError, building, onBelt, beltSteps, splitting,
@@ -644,7 +644,7 @@
     title.id = 'onboard-title'; title.tabIndex = -1;
     note.setAttribute('aria-live', 'polite');
     const foot = h('div', 'onboard-foot');
-    foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows the value of the preset or project picked on Step 0. With none, a rule shows its value now when no rule is set yet, else its default. Press the default to keep the default.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
+    foot.append(h('span', 'onboard-count'), h('p', 'board-from help-line', 'Each rule shows the value of the preset or project picked on Step 0. With none, or for a rule that it does not set, a rule shows its value now when no rule is set yet, else its default. Build prompt always shows its value now. Press the default to keep the default.'), button('Set up later', 'btn-quiet', 'onboard-later', 'Set up later: close the setup for this visit', () => onbClose(true)),
       button('Back', 'btn-quiet', 'onboard-back', 'Back to the step before', () => onbBack()),
       button('Next', 'btn-primary', 'onboard-next', 'Next step', onbNext));
     dlg.append(title, onbStudio(h('div', 'onboard-body'), note, foot));  // the rail on the left, the step on the right (rules-setup.js)
@@ -702,7 +702,7 @@
     [`${PART}-issues`, 'All open issues', 'full', () => [issuesSection()], undefined, { tab: 'overview', order: 7, closed: true }],
   ];
   // An Undo on a note line armed by undoAsk whose arming ended (timed out, or another armed): the page's reload waits
-  // on each [data-armed].
+  // on each [data-armed] outside a collapsed panel (busy() in app-feed.js).
   function disarmOld() {
     [...Array.from(S.at.values(), (p) => p.el), OB.box, document.getElementById('rules-undo-bar')].forEach((el) => {
       if (el) el.querySelectorAll('.rules-note [data-act="undo"][data-armed]').forEach((b) => {
@@ -714,7 +714,8 @@
   // A collapsed one keeps no [data-armed] (a two-click button waiting, as the page's reload does: busy()): no draw
   // takes it off when its arming ends, and no click can confirm it there. Its draw on open arms it again if S.armed still names it.
   // The Undo on its note line is the one kept: the note is not drawn again on open, and disarmOld, which reads every
-  // panel, collapsed or not, puts back its label and takes its mark off once its arming ends.
+  // panel, collapsed or not, puts back its label and takes its mark off once its arming ends. Its mark holds no reload
+  // while the panel is collapsed (busy() in app-feed.js skips [data-collapsed="true"]).
   function draw(only) {
     // Show at every project: a panel shows the project choice (its own ctx says so; S.ctx may be the setup's), and no
     // draw (a reply that came back, the suite machine's check) puts a project over it. The setup is drawn all the same.

@@ -293,7 +293,8 @@ the note under **Pause all projects** say what the button does, at each width.
     shows the count, for example **1 became a follow-up**. With one follow-up, click the chip to open its issue.
   - Open a review row to see the findings of that review, each in its own block. The top
     of the block shows the priority, the ID (such as E1) when a review named the finding, the judge's kind, the
-    first sentence and the file and line. On a phone the file and line are on a second line. Then the block has three
+    first sentence and the file and line (or the file alone when the finding names no line). On a phone the file and
+    line are on a second line. Then the block has three
     rows. **Reviewer** shows the proof and the code that it quotes, with **Reviewed lines**. **Judge** shows how the
     judge sorted the finding and why, or "No call" when the judge did not sort the findings of that review. **Fix**
     shows the result:
@@ -543,7 +544,7 @@ Click the button, then click it again. The text next to the button shows that th
 When the Board gets a new version, an open page loads it again by itself if you are not using the page. You are
 using it when a field has the cursor, a field has text that you typed (also on another tab), the release notes box
 has an edit (also when you cleared the text), a button or a question
-waits for you to confirm, or a request has no answer yet. The read of **Open at start** is the one request that does
+waits for you to confirm (a button in a collapsed panel does not count), or a request has no answer yet. The read of **Open at start** is the one request that does
 not count, as the new version reads it again as it loads. While you use the page, it shows **New version.** and a
 **Reload** button next to the status mark, and keeps what you did. The page loads again by itself when you finish, for example when you clear the
 field, or when you go to another browser tab. Click **Reload** to load the new version at once when nothing is lost.
@@ -919,7 +920,7 @@ its last output. The Card Inspector has four tabs. The arrow keys move between t
   "The judge decides which review findings the builder must fix." The first row of a block shows the review, a mark for each severity count,
   and one red chip for the findings that came back after their fix rounds. Its **Judge** row has four chips:
   **Accepted**, **Declined**, **Outside** and **Self-heals**, each with its count, a zero too. Press a chip with a
-  count to see those findings under the row: each one with its severity, its file and line, the reviewer's text and
+  count to see those findings under the row: each one with its severity, its file and line (or the file alone), the reviewer's text and
   the judge's reason. An outside finding names its follow-up when it is filed: an issue as a link, a card by its id. A self-heals finding links to the
   Self-heals list. Press the chip again to close the list. A review shows one list at a time. A chip with 0 is dim
   and does not open. If the Board does not keep the findings of a review, the list says so. The open lists stay while
@@ -2561,10 +2562,11 @@ issue number, as a link, and the issue title.
   Open it to see its findings, one row each, in the order the reviewer gave them. A review with no findings shows
   only its line.
 - Each finding is closed too, on one line: the priority (P0 to P3), its ID (E1, E2 and so on) when it has one, the judge's kind (for example **Harm**),
-  **Declined**, **Outside the change** or the list the judge sent it to, the first sentence, and the file and line. On a
-  phone the file and line are on a second line. A declined finding is dimmed.
+  **Declined**, **Outside the change** or the list the judge sent it to, the first sentence, and the file and line, or
+  the file alone when the finding names no line. On a phone the file and line are on a second line. A declined finding
+  is dimmed.
 - Open a finding to see its parts, each with its label: **Finding** (the whole text), **Where** (the file and line, and
-  **Reviewed lines**), **Proof** (one item a sentence), **Code** (each line the proof quotes, with its code in a box)
+  **Reviewed lines**; a finding that names a file and no line shows the file alone, with no **Reviewed lines**), **Proof** (one item a sentence), **Code** (each line the proof quotes, with its code in a box)
   and **Judge's reason** (how the judge sorted it, then why). A part with nothing to show is not there. Click
   **Reviewed lines** to read the lines that the finding names, as that review read them. When the finding names lines
   that the change or a fix round deleted, you also see the deleted lines. These lines stay after the card's worktree is removed. The

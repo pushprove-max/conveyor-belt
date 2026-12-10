@@ -181,10 +181,11 @@
     return el;
   }
   // A finding as "[P<n>] <file>[:<line>] <claim>. <more> Proof: <proof>" (HEAD_RE): its level badge and IDs, its place
-  // linked to that line (codeEl, class `${cls}-at`), then lines(place) when given (a "Reviewed lines" fold:
-  // reviewedLines in app-text.js), the claim in bold, the rest, and the proof under its label. The place can be a file
-  // with no line ("[P2] lib/a.sh <claim>"): a path whose last part has an extension.
-  const HEAD_RE = /^(\[P([0-9])\])(\s+|(?=\[))((?:\[(?:[A-Za-z]+[0-9]+|cleanup)\]\s*)*)(\S+?:[0-9]+(?:[–-][0-9]+)?|(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[A-Za-z0-9]+)(\s+)([\s\S]*)$/;
+  // linked to that line (codeEl, class `${cls}-at`), then lines(place) when given and the place has a line (a
+  // "Reviewed lines" fold: reviewedLines and lined in app-text.js), the claim in bold, the rest, and the proof under its label. The place can be a file
+  // with no line ("[P2] lib/a.sh <claim>"): a path whose last part has an extension (PLACE, app-text.js). Set when the
+  // part loads, from app-text.js's PLACE.
+  let HEAD_RE = null;
   const LEVELS = new Set(['0', '1', '2', '3']);
   function findingHead(m, repoUrl, known, cls) {
     const head = h('div', `${cls}-head`), badge = h('span', `${cls}-level`, m[1]);
@@ -206,7 +207,7 @@
     const m = HEAD_RE.exec(String(text ?? ''));
     if (!m) { fill(box, String(text ?? '')); return box; }
     box.append(findingHead(m, repoUrl, known, cls));
-    if (typeof lines === 'function') box.append(lines(m[5]));
+    if (typeof lines === 'function' && T().lined(m[5])) box.append(lines(m[5]));
     // "Proof:" outside backticks splits the claim (and what follows it) from the proof.
     const rest = m[7], { at: cut, label } = T().proofAt(rest);
     const said = cut < 0 ? rest : rest.slice(0, cut), proof = cut < 0 ? '' : rest.slice(cut + label.length);
@@ -225,6 +226,7 @@
   window.DASH_APP.core((given) => {
     app = given;
     app.bind(bindNames);
+    HEAD_RE = new RegExp(String.raw`^(\[P([0-9])\])(\s+|(?=\[))((?:\[(?:[A-Za-z]+[0-9]+|cleanup)\]\s*)*)(${app.findingText.PLACE})(\s+)([\s\S]*)$`);
     Object.assign(app.findingText, { termBox, codeBox, alignLines, sideDiff, unifiedDiff, titleEl, findingCard });
     return { codeBox };
   });

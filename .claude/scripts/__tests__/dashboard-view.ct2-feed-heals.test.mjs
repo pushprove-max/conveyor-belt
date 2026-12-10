@@ -32,6 +32,20 @@ test('a password field of only spaces holds the reload to a newer copy of the pa
   assert.equal($(w, '#new-view').hidden, false, 'the head says a new version waits');
 });
 
+// Bug it catches: busy() counted each [data-armed], so an armed Undo left in a collapsed panel (the Rules note's, which
+// its fold keeps: panels/rules.js) held a newer copy of the page for a button that no click can reach.
+test('an armed button in a collapsed panel does not hold the reload to a newer copy of the page', async () => {
+  const { w } = fed();
+  await settle();  // the snapshot's GET part reads end: a request in flight holds the reload too (busy())
+  const p = panel(w, 'belt'), b = w.document.createElement('button');
+  b.dataset.armed = 'undo:[]';
+  p.querySelector('.panel-body').append(b);
+  p.querySelector('.tool.collapse').click();
+  assert.equal(p.dataset.collapsed, 'true', 'the panel is collapsed');
+  newCopy(w);
+  assert.equal(w.navigations, 1, 'an armed button only in a collapsed panel, then a new copy: the page reloads');
+});
+
 // Bug it catches: a panel kept through a read error returned before retitle(), so a new Time left its rows' tooltips
 // in the old clock form.
 test('a panel kept through a read error takes a new Time into its time tooltips', () => {

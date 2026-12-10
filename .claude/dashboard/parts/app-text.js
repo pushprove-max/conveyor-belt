@@ -266,8 +266,14 @@
   // the failed cases ran again together; with more than one run (runs), it passed alone each time.
   const rerunSaid = (c) => (c && c.together === true ? 'passed when the failed cases ran again together'
     : c && Array.isArray(c.runs) && c.runs.length > 1 ? `passed alone ${c.runs.length} of ${c.runs.length} times` : 'passed its one rerun');
+  // A finding's place, as a RegExp source: "path:line", "path:line-line", or a file alone, a path whose last part has an
+  // extension ("lib/a.sh"). findingOf and app-format.js's HEAD_RE both read it.
+  const PLACE = String.raw`\S+?:[0-9]+(?:[–-][0-9]+)?|(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.[A-Za-z0-9]+`;
+  const PLACE_AT = new RegExp(String.raw`^(${PLACE})[:,]?\s+(?=\S)`);
+  // A place with a line: the review keeps its lines under "file:line" keys only, so a file alone has no "Reviewed lines".
+  const lined = (place) => typeof place === 'string' && /:[0-9]+(?:[–-][0-9]+)?$/.test(place);
   // dwRow: a row of a Done-when item's block, its label bold then its body (dwItems() in board-cards.js; belt-reviews.js).
-  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, firstRaw, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
+  const findingText = { rerunSaid, dwRow: (label, body) => { const r = h('div', 'dw-row'); r.append(h('strong', 'dw-label', label), body); return r; }, findingCounts, sentences, firstRaw, pathsIn, repoOf, fileUrl, lineUrl, barePaths, linkTo, codeEl, eachPlace, fill, proofAt, tagged: (...a) => tagged(...a), PLACE, lined, findingOf, findingChips, findingParts, firstSentence, judgeSorted, judgeWhy, kindWhy, reviewedLines, splitPart, issueLabel, issueUrl: (u) => issueUrl(u), get KINDS() { return KINDS; } };
   // A review finding: "[P1] path:line The sentence. Proof: why", its place and proof each optional. The marks after the
   // level (m[2]: a "[cleanup]" mark, prompts.sh REVIEWT, and a fix review's ids "[E1]", "[F2]") are read apart so the
   // place after them is still found (as reviewWhy and the Declined panel do); each [E<n>] is a chip (markChips).
@@ -332,7 +338,7 @@
   }
   // A review line as findingRows reads it: its judge mark (judgedLine), FINDING match m (null: not a finding), place at, sentence and proof.
   function findingOf(text) {
-    const mark = judgedLine(text), m = FINDING.exec(mark.judged ? mark.judged[1] : text), at = m && /^(\S+:\d+(?:[-–]\d+)?)[:,]?\s+(?=\S)/.exec(m[3]);
+    const mark = judgedLine(text), m = FINDING.exec(mark.judged ? mark.judged[1] : text), at = m && PLACE_AT.exec(m[3]);
     const rest = m ? m[3].slice(at ? at[0].length : 0) : '', { at: cut, label } = proofAt(rest);
     return { mark, m, at, sentence: (cut < 0 ? rest : rest.slice(0, cut)).trim(), proof: cut < 0 ? '' : rest.slice(cut + label.length).trim() };
   }
@@ -362,7 +368,7 @@
     const box = h('div', 'finding-parts');
     const part = (name, ...value) => labelledPart(box, name, ...value);
     part('Finding', fill(h('strong', 'finding-claim'), f.sentence, repoUrl, known, 'finding'), ...(f.times ? [f.times] : []));
-    if (f.at) part('Where', codeEl(repoUrl, f.at, known, 'finding-at-link').el, ...(f.lines ? [f.lines(f.at)] : []));
+    if (f.at) part('Where', codeEl(repoUrl, f.at, known, 'finding-at-link').el, ...(f.lines && lined(f.at) ? [f.lines(f.at)] : []));
     const { said, code } = proofParts(f.proof);
     if (said) {
       const ul = h('ul', 'finding-proof-text');

@@ -191,9 +191,11 @@
       return null;
     });
   }
+  // Action a's name, then its file when it has one: a suite plan or pattern scan has none (file null).
+  const actSaid = (a) => `${ACTS[a.action] || a.action}${typeof a.file === 'string' && a.file ? `, ${a.file}` : ''}`;
   // A suite plan's or pattern scan's stop is its admin-only action (suite-plan, pattern-scan): the engine's testaction
   // stop refuses each.
-  const stop = (a) => send(['suite-plan', 'pattern-scan'].includes(a.action) ? a.action : 'testaction', ['stop', a.id],(t) => `Stop sent: ${ACTS[a.action] || a.action}${typeof a.file === 'string' && a.file ? `, ${a.file}` : ''}. ${t}`, () => S.stopping.add(a.id));
+  const stop = (a) => send(['suite-plan', 'pattern-scan'].includes(a.action) ? a.action : 'testaction', ['stop', a.id],(t) => `Stop sent: ${actSaid(a)}. ${t}`, () => S.stopping.add(a.id));
   const verdictChip = (v) => S.ctx.chip(v, v === 'keep' ? 'ok' : v === 'no verdict' ? 'quiet' : 'warn');
   // How an action ended: its state and time, when, its CLI, model and effort (a run has none), and its verdict (unless
   // its box shows it on the verdict line: chip false) or result.
@@ -475,7 +477,7 @@
       WAIT, SENDING, actions, mmss, limitOf, used, tmodel, hollowOf, hollowSaid, verdictOf, causeSaid, failsOf,
       fixable, partsOf, kindSaid, casesSaid, runBy, draw, inForce, tests } = shared);
     return { MUT_WHY, mutDone, survivors, trimmed, mutState, mutCell, mutAsk, progress, mutNow, actBtn, send, CAME, merge,
-      copy, actArgs, start, stop, verdictChip, result, running, queued, live, queuedSaid, actNow, reasonOf, box,
+      copy, actArgs, start, actSaid, stop, verdictChip, result, running, queued, live, queuedSaid, actNow, reasonOf, box,
       rowAction, draftIssue, draftFix, drafted, caseHit, shows, neverWhy, draftHollow, draftWaits, draftRun,
       draftDirect, draftSplit, SPLIT_RUNNER_WHY, draftDelete, noIssue, askIssue, redraft };
   });
