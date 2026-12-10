@@ -414,8 +414,9 @@ pending_fresh() {
   now=$(blocked_now both <<<"$repos")
   [ "$(jq -c '[.blocked, .waiting] | map(length) | add' <<<"$now")" != 0 ] || return 0
   wnow=$(jq -c .waiting <<<"$now") now=$(jq -c .blocked <<<"$now")
-  # known: the repo of each record recmain reads (mine, then records), whether or not its health read.
-  known=$({ mine; records; } 2>/dev/null | cut -f1 | jq -Rcn '[inputs]') || return 0
+  # known: the repo of each record recmain reads (mine, then records), whether or not its health read, and this
+  # checkout's folder name, the name mine gave it before a record named it: a wake it queued then keeps that name.
+  known=$({ mine; records; printf '%s\n' "${CONVEYOR_MAIN##*/}"; } 2>/dev/null | cut -f1 | jq -Rcn '[inputs | select(. != "")]') || return 0
   for f in "$PENDING"/*.wake; do
     [ -f "$f" ] || continue
     t=$(jq -Rrs --argjson now "$now" --argjson wnow "$wnow" --argjson known "$known" "$FRESH" "$f" 2>/dev/null) || continue
@@ -440,8 +441,9 @@ pending_fresh() {
 # FRESHFORMS: forms, the card forms of a line's text after "<repo>: ", each with its kind (null with none); splits, each
 # way to read a line as "<repo>: <text>" at one of its ": ", the longest repo first. A repo is not read from the text
 # alone: a checkout no record names is named for its folder, which can hold ": " or end in ":", so a line's repo is
-# the first split whose repo is a known record ($known, whether or not its health read: a record "Alpha" read must not
-# take the line of a checkout "Alpha: Work" whose read failed), and its line is kept when that repo's health did not
+# the first split whose repo is a known record ($known, whether or not its health read, or this checkout's folder name:
+# a record "Alpha" read must not take the line of a checkout "Alpha: Work" whose read failed, or that a record names
+# by another name since), and its line is kept when that repo's health did not
 # read ($now, or $wnow for a needs-the-yes line; pylib/foreman/common_wake.py fresh_gone).
 FRESHFORMS='def yes: "needs the owner'\''s yes";
   def forms: [(capture("^(?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner'\''s yes since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = yes),

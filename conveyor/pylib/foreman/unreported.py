@@ -54,7 +54,11 @@ from ..snapshot.jqv import (
 )
 from . import common, common_wake
 
-NYR = re.compile(common_wake.WAKE_REPO + r": not yet reported: blocked .+")
+
+def line_repo(line, repos):
+    """The project of repos a line starts with as "<repo>: ", the longest first, or None: a checkout no record names is
+    named for its folder, which can hold ": ", so the project is not read from the line's text alone."""
+    return max((r for r in repos if line.startswith(r + ": ")), key=len, default=None)
 
 
 def wake_left(turn, w, repos):
@@ -62,24 +66,25 @@ def wake_left(turn, w, repos):
     if not w or not turn["meta"] or w not in turn["opening"]:
         return []
     out = []
-    for line, _ in wake_lines():
+    for line, _ in wake_lines(repos):
         out += [line] if line not in out else []
-    return [x for x in out if x.split(": ", 1)[0] in repos]
+    return out
 
 
-def wake_lines():
-    """Each "not yet reported" line of last-wake.txt, in order, with the block time its first wake gives it
-    ("<repo>: <ref> is blocked since <time>: <why>", a time of the full form "YYYY-MM-DDTHH:MM:SSZ" that epoch() reads), or "" when the
-    line gives none (watch-conveyor.sh unreported's) or gives it in another form."""
+def wake_lines(repos):
+    """Each "not yet reported" line of last-wake.txt of the projects repos, in order, with the block time its first
+    wake gives it ("<repo>: <ref> is blocked since <time>: <why>", a time of the full form "YYYY-MM-DDTHH:MM:SSZ" that
+    epoch() reads), or "" when the line gives none (watch-conveyor.sh unreported's) or gives it in another form."""
     out, cut = [], " is blocked since "
     for x in common._read(common.FD + "/last-wake.txt").split("\n"):
-        line, t = (x if NYR.fullmatch(x) else ""), ""
+        r = line_repo(x, repos)
+        n = len(r) + 2 if r is not None else 0
+        line, t = (x if r is not None and re.fullmatch(r"not yet reported: blocked .+", x[n:]) else ""), ""
         # The phrase is looked for after the project's name alone: a checkout's own name can hold it.
-        m = re.match(common_wake.WAKE_REPO + ": ", x)
-        i = x.find(cut, m.end()) if m else -1
-        tm = re.match(r"([0-9T:-]+Z): ", x[i + len(cut):]) if m and i > m.end() else None
-        if m and tm:
-            line = x[:m.end()] + "not yet reported: blocked " + x[m.end():i]
+        i = x.find(cut, n) if r is not None else -1
+        tm = re.match(r"([0-9T:-]+Z): ", x[i + len(cut):]) if i > n else None
+        if tm:
+            line = x[:n] + "not yet reported: blocked " + x[n:i]
             t = tm.group(1) if epoch(tm.group(1)) is not None else ""
         out += [(line, t)] if line else []
     return out
@@ -172,10 +177,10 @@ def automode(path):
 
 class Cards:
     """What the stop reads, once each, to judge the cards: the turn, health now, this Foreman's ruling log, the
-    record's slug, its host's acts and its auto log's lines."""
+    record's slug, its host's acts and its auto log's lines; repos are the projects this Foreman watches (mine)."""
 
-    def __init__(self, turn, now):
-        self.turn, self.now = turn, now
+    def __init__(self, turn, now, repos):
+        self.turn, self.now, self.repos = turn, now, repos
         log = common._read(common.FD + "/rulings.jsonl")
         # This Foreman's own ruling log: rows of an act, {utc, answer}; and its owner's live rulings, {utc, answer: the
         # question}: a row of the owner's answer to a picker (.claude/hooks/ruling-log.sh, source "ask") with an answer
@@ -193,7 +198,7 @@ class Cards:
         # wake after the card blocked, and a step taken between the two is a step on it (issue 2712 review). A line the
         # wake holds twice takes the later time, and none when a copy of it gives none.
         ws = {}
-        for line, t in wake_lines():
+        for line, t in wake_lines(repos):
             ws.setdefault(line, []).append(t)
         self.ws = {k: max(v) if all(v) else "" for k, v in ws.items()}
         self.slug, self.hostacts, self.hostwait, self.hostretried = {}, {}, {}, {}
@@ -256,10 +261,11 @@ class Cards:
     def cleared(self, line, kept):
         """Whether the turn took a step on the card of the line: asked the owner about it, logged an act naming it
         or retried it since it blocked (blocked), or had the owner's answer naming it since it asked (asks)."""
-        m = re.fullmatch(f"({common_wake.WAKE_REPO})" + r": not yet reported: (blocked|asks) (.+)", line)
+        r = line_repo(line, self.repos)
+        m = re.fullmatch(r"not yet reported: (blocked|asks) (.+)", line[len(r) + 2:]) if r is not None else None
         if not m:
             return True
-        r, kind, ref = m.groups()
+        kind, ref = m.groups()
         cm = re.fullmatch(r"(.+) \(card ([A-Za-z0-9._-]+)\)", ref)
         ref, c = (cm.group(1), cm.group(2)) if cm else (ref, "")
         # Only a line that names the card by its issue gives one: a named card's issue (a follow-up's) is its parent's.
@@ -306,7 +312,7 @@ def unreported(turn, w):
             pass
     if not left:
         return ""
-    lrepos = sorted({x.split(": ", 1)[0] for x in left})
+    lrepos = sorted({r for x in left if (r := line_repo(x, repos)) is not None})
     now = common.blocked_now(lrepos) if now is None else now
     # A record whose health does not read is judged by its kept snapshot when the host read that after the wake (its
     # health time): the card had blocked by then, so a snapshot that no longer holds it shows it moved (a retry in
@@ -322,7 +328,7 @@ def unreported(turn, w):
         left = [x for x in left if not common_wake.fresh_gone(x, {**after, **now}, known=known)]
     except JqError:
         pass
-    cards, kept = Cards(turn, now), common.keptblocked(now, lrepos)
+    cards, kept = Cards(turn, now, repos), common.keptblocked(now, lrepos)
     keep = [x for x in left if not cards.cleared(x, kept)]
     kb = "; ".join(x for x in keep if ": not yet reported: blocked " in x)
     ka = "; ".join(x for x in keep if ": not yet reported: asks " in x)

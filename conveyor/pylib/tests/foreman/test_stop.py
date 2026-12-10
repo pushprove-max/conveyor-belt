@@ -175,20 +175,23 @@ class HostDown(unittest.TestCase):
         # Bug caught: a fix that read any kept snapshot would drop a card that blocked after the snapshot was saved.
         self.assertIn(LINE, self.run_at(False))
 
-    def stop_reason(self, r, item):
+    def stop_reason(self, r, item, waked=True):
         """The reason the reply Stop hook gives for "Idle" to the wake watch_conveyor.wake() makes of one blocked item
-        of record r, with #7 still blocked and its block already in conveyor-reported.txt; "" when the stop passes."""
+        of record r, with #7 still blocked and its block already in conveyor-reported.txt; "" when the stop passes.
+        With waked False no wake was put: the owner's prompt opens the turn, and only `foreman status` names #7, blocked
+        10 minutes before now (it names a card blocked 2 minutes or more)."""
         card = "c20261201T000000-acme-7"
         for name, value in (("mine", [(r, "")]),
                             ("blocked_now", {r: [{"ref": "#7", "card": card, "since": "2026-12-01T00:00:00Z",
-                                                  "why": "tests failed"}]})):
+                                                  "why": "tests failed"}]}),
+                            ("filing_now", 1796083200 + (0 if waked else 600))):
             p = mock.patch.object(common, name, mock.Mock(return_value=value))
             p.start()
             self.addCleanup(p.stop)
-        wake = watch_conveyor.wake([f"{r}\tblocked:{card}\tblocked\t#7\t{item}"])
-        for name, text in (("last-wake.txt", wake), ("conveyor-reported.txt", f"{r}/blocked:{card}\n"),
-                           ("t.jsonl", json.dumps({"type": "user", "isMeta": True, "uuid": "u1",
-                                                   "message": {"content": wake}}) + "\n"
+        wake = watch_conveyor.wake([f"{r}\tblocked:{card}\tblocked\t#7\t{item}"]) if waked else ""
+        for name, text in (("last-wake.txt", wake), ("conveyor-reported.txt", f"{r}/blocked:{card}\n" if waked else ""),
+                           ("t.jsonl", json.dumps({"type": "user", "isMeta": waked, "uuid": "u1",
+                                                   "message": {"content": wake or "status?"}}) + "\n"
                             + json.dumps({"type": "assistant", "message": {"content": [{"type": "text",
                                                                                          "text": "Idle"}]}}) + "\n")):
             with open(f"{self.t}/{name}", "w", encoding="utf-8") as f:
@@ -218,6 +221,19 @@ class HostDown(unittest.TestCase):
         r = "Work is blocked since archive"
         self.assertIn(f"{r}: not yet reported: blocked #7",
                       self.stop_reason(r, "#7 is blocked since 2026-12-01T00:00:00Z: tests failed"))
+
+    def test_a_status_line_from_a_checkout_with_a_colon_is_held(self):
+        # Bug caught (review finding): with no host file, `foreman status` named "Alpha: Work: not yet reported:
+        # blocked #7 (card ...)", but Cards.cleared() read the project only up to its first ": ", did not match the
+        # line, counted it cleared, and Stop let "Idle" pass while #7 was still blocked.
+        self.assertIn("Alpha: Work: not yet reported: blocked #7 (card c20261201T000000-acme-7)",
+                      self.stop_reason("Alpha: Work", "", waked=False))
+
+    def test_a_blocked_wake_from_a_checkout_with_a_colon_is_held(self):
+        # Bug caught (review finding): wake_lines() and wake_left() read the project only up to its first ": ", so the
+        # wake's line of the checkout "Alpha: Work" was read as Alpha's, left out, and Stop let "Idle" pass.
+        self.assertIn("Alpha: Work: not yet reported: blocked #7",
+                      self.stop_reason("Alpha: Work", "#7 is blocked since 2026-12-01T00:00:00Z: tests failed"))
 
 
 if __name__ == "__main__":

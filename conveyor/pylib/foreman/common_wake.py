@@ -42,8 +42,6 @@ from .common import (
 
 # FRESHFORMS (lib.sh): the forms of a wake's card line after its "<repo>: ", each with its kind.
 FRESH_YES = "needs the owner's yes"
-# The project name a wake's line starts with, up to its first ": ": a checkout's own name can hold a space or a colon.
-WAKE_REPO = r"(?:[^\t\n:]|:(?! ))+"
 FRESH_LINES = (
     ((r"^(?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner's yes "
       r"since (?<t>[0-9T:-]+Z): (?<why>.*)$"), FRESH_YES),

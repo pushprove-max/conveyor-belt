@@ -73,7 +73,21 @@ local out; out=$(fresh "Conveyor: Alpha:: blocked: #7" "Alpha:: #7 is blocked si
 [ -z "$out" ] || fail "with no host file and the checkout 'Alpha:', a wake of #7 blocked that health no longer holds blocked was kept: $out"
 }
 
-cases=(nyrsummary nohostfile spacename colonname)
+# Bug caught (review finding): the checkout "Alpha: Work", not yet registered, queued a wake of #7 blocked; then the
+# host file got a record Work whose main is a link to that checkout. The known names were then Alpha and Work, so the
+# line fell back to Alpha, read "Work: #7" as Alpha's card and dropped the wake while #7 was still blocked.
+t_registeredname() {
+fixture registeredname nohost
+M="$T/Alpha: Work"; export CONVEYOR_MAIN=$M
+mkdir -p "$M/.conveyor" "$T/alpha" && echo '{}' > "$M/.conveyor/project.json" && ln -s "$M" "$T/work" || fail "the checkout was not made"
+jq -n --arg a "$T/alpha" --arg w "$T/work" '{records: [{repo: "Alpha", main: $a}, {repo: "Work", main: $w}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file was not made"
+echo '{"blocked": []}' > "$T/health"
+local w=("Conveyor: Alpha: Work: blocked: #7" "Alpha: Work: #7 is blocked since 2026-12-08T09:58:00Z: tests failed") out
+out=$(fresh "${w[@]}")
+[ "$out" = "$(printf '%s\n' "${w[@]}")" ] || fail "the wake of 'Alpha: Work' queued before it was registered as Work was changed by Alpha's health: '$out'"
+}
+
+cases=(nyrsummary nohostfile spacename colonname registeredname)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
