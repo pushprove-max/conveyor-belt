@@ -224,6 +224,22 @@ test('PLAN_DEC: stores() gives each new pick with the decision\'s saved name', (
   assert.deepEqual(plain(D.stores(st, list, new Map())), [{ id: 'D-01', name: null, option: 'B' }], 'no saved name: null');
 });
 
+// Bug it catches: a save response erased a newer Board pick it did not store, or dropped the stored pick from the
+// draft while the plan record still gave the old chosen (a click back on that old option was then no change). Send B
+// for D-01 (A saved) and D-02; while they are in flight the owner picks C for D-02; then each B is stored. stored()
+// gives the record with B chosen, drops D-01's B from the draft, and keeps D-02's unsent C. It also catches a change to
+// the record it was given: the plan list's objects are shared (a case's fixture, in the page tests), so p stays as it was.
+test('PLAN_DEC: stored() puts the stored pick on the record and keeps a newer pick', () => {
+  const D = rvCtx.window.PLAN_DEC, st = D.stateOf({}, 'p1'), O = [{ id: 'A', name: 'a' }, { id: 'B', name: 'b' }, { id: 'C', name: 'c' }];
+  const p = { decisions: [{ id: 'D-01', title: 'one', options: O, chosen: 'A' }, { id: 'D-02', title: 'two', options: O }] };
+  st.picks = { 'D-01': 'B', 'D-02': 'C' };
+  const q = D.stored(st, D.stored(st, p, 'D-01', 'B'), 'D-02', 'B');
+  assert.deepEqual(plain(st.picks), { 'D-02': 'C' }, 'D-01 B goes from the draft; the newer D-02 C stays');
+  assert.deepEqual(plain(D.decisionsOf(q).list.map((d) => d.chosen)), ['B', 'B'], 'the record shows each stored B');
+  assert.deepEqual(plain(p.decisions.map((d) => d.chosen ?? null)), ['A', null], 'the record given is not changed');
+  assert.equal(D.pick(st, D.decisionsOf(q).list[0], 'A'), true, 'a click back on the old A is a new pick');
+});
+
 // Bug it catches: the chat not put in run order (a note said after run 1 shown after run 2's saved prompt), a page line
 // shown again once the saved talk has its role for that run, or a page line not yet saved (run 2's answer) dropped.
 // The saved talk has no answer for run 2, so a page line stays and the sort decides where each line goes.

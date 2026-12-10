@@ -463,15 +463,17 @@
   // Send choices: each new pick stored on the plan (PLAN_DEC.stores()) with `plan pick` on the planRev shown (POST
   // api/plans/<id>/pick, one after another: each pick stored adds one planRev), so the Decisions tick and Mockup lab
   // follow it; then the choices made, as a planner turn. A pick of a decision with no saved name, or one the server
-  // refuses, stops it there: the bar says why, and no turn is sent. Once each pick is stored, the draft's picks of the
-  // plan go (PLAN_DEC.sent()), so the plan's saved choice shows from then on, also one picked later with the CLI. The
+  // refuses, stops it there: the bar says why, and no turn is sent. Each pick the plan saved goes into the plan record
+  // the Board shows, and out of the draft, as soon as it is stored (PLAN_DEC.stored()), also when a later pick is
+  // refused: the draft holds only picks not saved, so a choice picked later with the CLI shows once the list is read
+  // again, and a pick made while the batch is in flight stays to be stored. The
   // turn goes only to the plan the picks were stored on: when another plan is in view by then, the bar says so.
   function sendChoices() {
     const x = decOf(null), said = x ? x.D.choices(x.st, x.list) : '';
     if (!said || x.dr.busy) return;
     const { repo, ctx } = view, { dr, p } = x, all = x.D.stores(x.st, x.list, x.D.decisionsOf(p).names), no = all.find((s) => !s.name);
+    x.list.forEach((d) => { if (d.chosen) x.D.stored(x.st, null, d.id, d.chosen); });
     const go = () => {
-      x.D.sent(x.st);
       if (view.repo !== repo || idOf(planOf(repo)) !== p.id) {
         dr.note = { word: 'not sent', tone: 'bad', text: `The picks of plan ${p.id} are stored, but plan ${p.id} is no longer in view, so no choices were sent to its planner. Resume plan ${p.id} and click Send choices to send them.` };
         return redraw(repo);
@@ -489,6 +491,9 @@
       { repo, decision: all[k].name, option: all[k].option, rev: p.planRev + k })
       .then((res) => res.text().then((t) => {
         if (!res.ok) throw new Error(`${all[k].id}: ${String(t || '').trim() || `the server answered ${res.status}`}`);
+        const r = readOf(repo), i = Array.isArray(r.list) ? r.list.findIndex((q) => q && q.id === p.id) : -1;
+        const shown = x.D.stored(x.st, i < 0 ? null : r.list[i], all[k].id, all[k].option);
+        if (i >= 0) r.list = r.list.map((q, j) => (j === i ? shown : q));
         return one(k + 1);
       })));
     Promise.resolve(one(0)).then(() => { dr.busy = false; reread(repo); go(); }, (e) => {

@@ -446,3 +446,34 @@ test('a pick Send choices stored leaves the draft: a later CLI choice shows and 
   await settle(); await settle();
   assert.equal(w.planPosts.filter((p) => /\/pick$/.test(p.url)).length, 1, 'B is not stored again over A');
 });
+
+// Review follow-up of E2. Bug it catches: when one pick of a batch was stored and a later one failed (its rev check,
+// after a `plan pick` from the CLI), the stored pick stayed in the draft, so the next Send choices wrote it over the
+// CLI's newer choice. Send B for d1 and d2; d1 is stored, d2 is refused; the list read after gives d1 chosen A (the
+// CLI's pick): d1 shows A, and the next Send choices stores only d2.
+test('a pick stored before a later pick failed leaves the draft: a later CLI choice is not stored over', async () => {
+  const STORE = { id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] };
+  const TWO = { ...PLAN, decisions: [STORE, LAYOUT], decisionNames: ['d1', 'd2'] };
+  const w = await page('?tab=plan', { sample: [TWO] }), fetch = w.fetch;
+  let refuse = true;
+  w.fetch = (url, opt) => (/\/pick$/.test(url) && refuse && JSON.parse(opt.body).decision === 'd2'
+    ? (w.planPosts.push({ url, body: JSON.parse(opt.body) }), Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('the plan changed') }))
+    : fetch(url, opt));
+  step(w, 2).click();
+  $(w, '#plan-opt-B').click();
+  $(w, '#plan-dec-2').click();
+  $(w, '#plan-opt-B').click();
+  w.plansReply = reply([{ ...TWO, planRev: PLAN.planRev + 2, decisions: [{ ...STORE, chosen: 'A' }, LAYOUT] }]);
+  $(w, '#plan-dec-next').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => p.body.decision), ['d1', 'd2'], 'd1 stored, d2 refused');
+  $(w, '#plan-dec-1').click();
+  const pressed = Array.from(w.document.querySelectorAll('.opt-card[aria-pressed="true"]'), (b) => b.dataset.opt);
+  assert.deepEqual(pressed, ['A'], 'the CLI\'s choice of d1 shows, not the stored old pick');
+  refuse = false;
+  $(w, '#plan-dec-2').click();
+  $(w, '#plan-dec-next').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.slice(2).filter((p) => /\/pick$/.test(p.url)).map((p) => [p.body.decision, p.body.option]),
+    [['d2', 'B']], 'only the refused d2 pick is sent again; d1 B is not stored over A');
+});

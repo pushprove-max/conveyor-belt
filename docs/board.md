@@ -754,8 +754,9 @@ decision** goes to the next decision. On the last decision, **Send choices** kee
 planner. The tick of Decisions comes on when each decision has a kept pick. If the plan changed after the Board read it,
 the pick is refused, and the bar tells you why: no choices are sent. If you open another plan before the picks are
 kept, the picks stay on their plan, but no choices are sent: open that plan again and click **Send choices**. After
-the picks are kept, each decision shows the choice that the plan keeps, also a choice you make later with
-`conveyor.sh plan pick`. **+ More options** asks the planner for 2 more options. The decisions are those that the planner gives as
+a pick is kept, its decision shows the choice that the plan keeps, also a choice you make later with
+`conveyor.sh plan pick`, and also when a later pick is refused. A pick that you make while the picks are sent stays
+on the Board, and the next **Send choices** keeps it. **+ More options** asks the planner for 2 more options. The decisions are those that the planner gives as
 decision blocks in its answers (`conveyor.sh plan step`), and those that you keep with
 `conveyor.sh plan artifact <id> decision <name> <file>`. A decision of the plan that the Board cannot read is not
 shown, for example one whose file is not JSON, and the stage tells you how many it left out.

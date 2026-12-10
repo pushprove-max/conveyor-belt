@@ -73,10 +73,19 @@
     return list.filter((d) => Object.hasOwn(st.picks, d.id) && st.picks[d.id] && st.picks[d.id] !== d.chosen)
       .map((d) => ({ id: d.id, name: nameOf.get(d.id) || null, option: st.picks[d.id] }));
   }
-  // Send choices stored every pick of st (or it was the saved chosen already): the draft keeps no pick, so each
-  // decision shows the chosen the plan saved, and a choice stored later (`plan pick` from the CLI) is not hidden by an
-  // old pick, nor stored over by the next Send choices.
-  function sent(st) { st.picks = {}; }
+  // The plan saved option o of decision id (Send choices stored it, or it was the saved chosen already). The one rule:
+  // the plan record p the Board shows (null: none) gives what the plan saved, and the draft holds only the picks the
+  // plan has not saved. So it gives p again with o chosen in decision id (a copy: p is not changed; p itself when p
+  // has no such decision), for the Board to show until the plan list is read again, and the draft's pick of id goes
+  // when it is o. A pick made while o was in flight (another option) stays, to be stored; a pick of the option the plan
+  // had before is a change from o, so it is kept too; and a choice stored later (`plan pick` from the CLI) shows once
+  // the list is read again, with no old pick to hide it or to be stored over it.
+  function stored(st, p, id, o) {
+    if (Object.hasOwn(st.picks, id) && st.picks[id] === o) delete st.picks[id];
+    const has = (d) => decisionOf(d) && d.id === id;
+    if (!obj(p) || !Array.isArray(p.decisions) || !p.decisions.some(has)) return p;
+    return { ...p, decisions: p.decisions.map((d) => (has(d) ? { ...d, chosen: o } : d)) };
+  }
   // The planner's message of the choices made, a line a decided decision; '' when none is.
   function choices(st, list) {
     return list.filter((d) => chosenOf(st, d)).map((d) => {
@@ -177,5 +186,5 @@
     sec.append(box);
     return sec;
   }
-  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pick, custom, stores, sent, choices, el };
+  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pick, custom, stores, stored, choices, el };
 })();
