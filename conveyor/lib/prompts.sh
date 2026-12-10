@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-. "$HERE/lib/packread.sh" && . "$HERE/lib/waittext.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget()); the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
+. "$HERE/lib/packread.sh" || exit 1 # the pack's fields, checked against the schema (PACK; packok(), packget())
 . "$HERE/lib/areas.sh" && . "$HERE/lib/trust.sh" && . "$HERE/lib/spine.sh" && . "$HERE/lib/buildprompt.sh" || exit 1 # the pack's path-to-area map (AREAPATHS, which names() reads; areafor(), filearea()); the review's security check (TRUSTPATHS, which names() reads; trusted(), trustreview()); the Card Spine's test text (spinetext(), SPINE); the rule Build prompt and the card rules' end (buildlean(), leanargs(), cardrulesout())
+. "$HERE/lib/waittext.sh" || exit 1 # the header's wait text and per-test limit, and a claude session's in their place (WAITLOOP, RUNLOOP, waittext())
 . "$HERE/lib/landprompts.sh" || exit 1 # what a card is told when its change no longer applies to main (REBASE, CAUGHT, PORTREVIEW, MERGEREVIEW)
 # The pack's names: the remote and branch a card lands on and the loop pushes to (REMOTE, BRANCH), the labels
 # (BUILT, FOLLOWUP, TYPE, PRIOS, AREA, NONPRODUCT, and AREAPATHS: the path-to-area map, lib/areas.sh), the owner whose yes a visible change needs (OWNER), the logins counted as the owner's (PACKOWNERS, openedby(),
@@ -88,7 +89,7 @@ names() {
 # shellcheck disable=SC2034 # used in lib/testrun.sh and lib/testmap.sh
 RUNNERFIX='the test runner, not a test'
 # shellcheck disable=SC2034 # used in lib/cardlist.sh notTests: why a file testsel() selected is on no card's list (#3116)
-SELOFFFIX='a data file or a helper of a test folder, not a test: the tests that read it run'
+SELOFFFIX='a data file or a helper of a test folder, not a test: the tests that read it run, if any'
 # runnerfiles()'s words, in one awk pass (#1650: a bash loop over each word took about 5 s of every snapshot): each word
 # a line, once. Reads the commands from ENVIRON (RF_W1 to RF_W4), main's checkout (RF_MAIN), whether it has a package.json
 # (RF_PJ), and on stdin that file's scripts, "<name>\t<text>" a line, each line of a text joined by ";", and main's

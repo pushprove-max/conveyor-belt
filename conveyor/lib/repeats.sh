@@ -19,6 +19,7 @@
 # nor is the block of a card whose process was gone (GONE, lib/run.sh, which alone writes that reason, so it is set
 # wherever that block is written; gonestop()): a stop of the machine or its service, not a fault of the engine (bug #2644). One writer at a time: a lock of its own, held through the filing, so two cards that
 # make the third block at once file one issue.
+. "${BASH_SOURCE[0]%/*}/ghremote.sh" || return 1 # ghslug(), which repeatown() reads both URLs with
 REPEAT_DAYS=30 REPEAT_CARDS=3 REPEAT_OPEN=3
 # 0 when <the first line of a blocked reason> is the block of a card whose process was gone (GONE, revive(),
 # lib/run.sh): that reason alone, or with block()'s note (lib/push.sh) that its comment was not posted on the issue, a
@@ -46,10 +47,9 @@ repeatstate() { timeout 20 gh issue view "$1" --json state,closedAt 2>/dev/null 
 # The project is the plugin's own repository: main's origin and the plugin's (manifestrepo(), lib/install.sh), each cut
 # to GitHub's owner/repo, are one, with no regard to case. Fails when they differ or either cannot be read.
 repeatown() {
-  local p o x='^(https://([^/@]+@)?github\.com/|ssh://git@github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$'
+  local p o
   p=$(manifestrepo 2>/dev/null) && o=$(git -C "$MAIN" remote get-url origin 2>/dev/null) || return 1
-  o=${o%/}; o=${o%.git}
-  [[ $p =~ $x ]] && p=${BASH_REMATCH[3]} && [[ $o =~ $x ]] && [ "${p,,}" = "${BASH_REMATCH[3],,}" ]
+  p=$(ghslug "$p") && o=$(ghslug "$o") && [ "${p,,}" = "${o,,}" ]
 }
 # The signature's note is in <plugin-bugs.md>: a line "- ... · Repeated block: <sig> (<n> cards in ...", as repeatnote() writes it.
 # REPEATNOTEAT is then the first such line's first word after "- ": the time its project wrote it.

@@ -248,13 +248,14 @@ rows() { # [records file: the retried file's lines are card records too] [file o
   [ -z "$states" ] || [[ $states == /* ]] || states=$PWD/$states
   pyview rows "${rv%% *}" "$NODEPS" "$YES" "$LINTYES" "$SHUT" "$OWNSHUT" "$ENGSHUT" ${states:+"$states"} < "${1:-$READ}"
 }
+. "${BASH_SOURCE[0]%/*}/ghremote.sh" || return 1 # ghslug(): cards()' repoUrl
 cards() {
   local out models url n t titles='{}' mj
   # metrics.jq at this engine's commit (jqran(), lib/paths.sh), not the checkout's, which a landing moves on.
   jqran mj metrics.jq && check && out=$(rows | jq -c "$mj"$'\n''{landed: (map(select(landed)) | length), blocked: (map(select(.step == "blocked")) | length),
        open: (map(select(.result == "")) | length), cards: map(select(.result == "" or (.stepAt | fromdate) > now - 86400) | del(.x))}') || return 1
   models=$(inforce)
-  url=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null | sed -nE 's#^(https://([^/@]+@)?github\.com/|git@github\.com:|ssh://git@github\.com/)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#https://github.com/\3#p' | sed 's/\.git$//')
+  url=$(git -C "$MAIN" remote get-url "$REMOTE" 2>/dev/null) && url=$(ghslug "$url") && url=https://github.com/$url || url=''
   for n in $(jq -r '.cards[] | select(.result == "" and .title == "") | .issue' <<<"$out"); do
     t=$(timeout 5 gh issue view "$n" --json title 2>/dev/null | jq -r '.title // "" | .[0:200]' 2>/dev/null) && [ -n "$t" ] || continue
     titles=$(jq -c --arg n "$n" --arg t "$t" '.[$n] = $t' <<<"$titles")
