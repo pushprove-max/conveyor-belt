@@ -179,6 +179,27 @@ t_cliexitlimitclaude() {
     and (.[1].u[0] >= .[1].r) and (.[1].r - now > 86400)' "$STUB/waits" >/dev/null \
     || fail "a fix session that hit a weekly limit two days from its reset did not wait for it, or another card's 429 ended the queue's wait: $(cat "$STUB/waits" 2>&1) $(cat "$T/$CASE/run.out")"
 }
+# Issue 3184. Bug it catches: a fix session the model API refused (429) at each of its 5 tries blocked with no start
+# of its seat in its spent (apitries() dropped it), so no check session (startagain(), lib/issues.sh) ever put the card
+# back: an outage longer than the tries left each card it met blocked until the owner retried it. The spent the
+# session leaves is the one block() records; turncards gives it to startagain() as that card's blocked line, an hour
+# old, and the check session on the fix seat starts, so the issue is retried once.
+t_cliexitapiback() {
+  setup '[]'; tune '.tunables.apiPause = 0.02'; fx_wt : b.txt one; echo '{}' > "$FXWT.settings"
+  jq -cn '{type: "result", subtype: "success", is_error: true, num_turns: 1, result: "API Error: 429 {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\"}}"}' > "$STUB/r429.json"
+  echo 'cat "$STUB/r429.json"; exit 1' > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  local clock='sleep() { case ${FUNCNAME[1]} in apitries | apihold) echo 0 > "$APIERR" ;; *) command sleep "$@" ;; esac; }; ' # sleep: a virtual clock, no real wait in the backoff or the queue's hold; any other wait is the engine's own
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in "$clock"'session "$FXWT" "Fix the findings." fix fix > "$T/$CASE/reason"; echo "rc=$?"; cp "$FXWT.spent" "$T/$CASE/spent"
+    turncards() { jq -c --slurpfile s "$T/$CASE/spent" -n "{card: \"c1-7\", issue: 7, step: \"blocked\", time: (now - 3600 | todate), spent: \$s[0]}"; }
+    startcheck() { printf "%s\n" "$1" >> "$T/$CASE/checks"; }; retry() { echo "retried $1"; }
+    startagain "[{\"number\": 7}]"'
+  [ "$(wc -l < "$STUB/sessions")" = 5 ] && grep -q '^the model API refused (429) at each of 5 tries' "$T/$CASE/reason" \
+    || fail "the fix session refused with a 429 did not block at its fifth try: $(wc -l < "$STUB/sessions") sessions, $(cat "$T/$CASE/reason" "$T/$CASE/run.out" 2>&1)"
+  jq -e '.start.seat == "fix"' "$T/$CASE/spent" > /dev/null 2>&1 && grep -qx 'retried 7' "$T/$CASE/run.out" && [ "$(wc -l < "$T/$CASE/checks")" = 1 ] \
+    || fail "a card blocked by a fix the API refused at each try was not put back once a check session on the fix seat started: spent $(cat "$T/$CASE/spent" 2>&1), checks $(cat "$T/$CASE/checks" 2>&1), $(cat "$T/$CASE/run.out")"
+}
 # Bug: two cards' refusals at the same time, one a usage limit, each read APIERR before the other wrote it, and the
 # later write (an ordinary 429's) dropped the reset, so the queue went on into the limit. What must stay true: apimark()
 # reads, takes the max and writes under APIERR's lock. The weak point: the first writer (the reset's) has read the file

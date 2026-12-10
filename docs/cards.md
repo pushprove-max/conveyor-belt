@@ -566,8 +566,13 @@ step runs again on that route and the loop does not pause.
 For any other cause, the loop runs a short check session on the same account, with the
 CLI and model the builder or reviewer is set to at that time, at most once every `tunables.apiPause` seconds (the
 pack, `.conveyor/project.json`). When the check session starts, for example after you set another model,
-the card goes back to the queue. This happens once for each issue. A card that
+the card goes back to the queue. This happens once for each issue, and once for each red main commit for the main-red
+fix cards of that commit. A Tests page card stays blocked: retry it yourself. A card that
 stops again in the same way stays on Needs you until you retry it.
+
+A build or fix session that the model API refused at each of its tries, for example `fix: the model API refused (429)
+at each of 5 tries`, goes back to the queue in the same way when a check session on its seat starts, as the API then
+answers again. The same limits apply: once for each issue, or once for each red main commit.
 
 ### A decision the build asks you
 

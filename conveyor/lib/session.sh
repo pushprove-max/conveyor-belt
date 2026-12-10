@@ -516,8 +516,13 @@ apitries() { # <worktree> <step> <output file> <command ...>
       [ -n "$api" ] || [ $codex = false ] || { said=$wt.err; api=$(jq -rRn --argjson codex true --rawfile e "$wt.err" "$APIERROR" "$said" 2>/dev/null); }
     fi
     how="the model API refused ($api)"; [ -n "$api" ] || [ "$1" != session1 ] || [ $rc = 0 ] || [ ! -e "$wt.out.noout" ] || { api=noout how=${t%%$'\n'*}; }; [ -n "$api" ] || { printf '%s\n' "$t"; return $rc; } # how: a build try with no output (<worktree>.out.noout, session1()) is retried as a refusal is, under session1()'s own reason
-    # The API refused it: not a CLI that stopped before any work (nostart()), so no check session puts the card back. A try that failed on the subscription login and then through the proxy (bothsaid()) keeps the login's cause on the reason of the fifth. The reason of a Codex review or of a session on a Codex builder model holds none of Codex's words, nor that of an OpenCode review or of a try on an OpenCode model any of its error event's words (a provider can echo a credential in them) (a URL in them can hold a credential, and a reason goes to a GitHub comment): a review's names the events file kept for its last try (keptnote(), reviewkeep(), lib/review.sh), and a blocked session's output and errors are kept in the card's kept folder (block(), lib/push.sh). Nor does the login's cause kept from a proxy try: only its first line, never the words below it.
-    jq -c 'del(.start)' "$wt.spent" > "$wt.spent.new" 2>/dev/null && mv -f "$wt.spent.new" "$wt.spent" || rm -f "$wt.spent.new"
+    # The API refused it: not a CLI that stopped before any work (nostart()), so a start nostart() wrote goes. The fifth
+    # refusal of a session's try (session1(): a build, fix or test fix; not a review, which runs again by its own rule, nor a
+    # try with no output) gets its seat's start in its place, as nostart() writes it, so a check session on that seat puts
+    # the card back once the API answers again (startagain(), lib/issues.sh), once for each issue (startonce()). Bug: an
+    # outage longer than the five tries left each card it met blocked until the owner retried it. A try that failed on the subscription login and then through the proxy (bothsaid()) keeps the login's cause on the reason of the fifth. The reason of a Codex review or of a session on a Codex builder model holds none of Codex's words, nor that of an OpenCode review or of a try on an OpenCode model any of its error event's words (a provider can echo a credential in them) (a URL in them can hold a credential, and a reason goes to a GitHub comment): a review's names the events file kept for its last try (keptnote(), reviewkeep(), lib/review.sh), and a blocked session's output and errors are kept in the card's kept folder (block(), lib/push.sh). Nor does the login's cause kept from a proxy try: only its first line, never the words below it.
+    s='del(.start)'; [ $try -lt 4 ] || [ "$1" != session1 ] || [ "$api" = noout ] || s='.start = {seat: $r, cli: (.cli // ""), model: (.model // ""), account: $a}'
+    jq -c --arg r "${5:-builder}" --arg a "${ACCT:-}" "$s" "$wt.spent" > "$wt.spent.new" 2>/dev/null && mv -f "$wt.spent.new" "$wt.spent" || rm -f "$wt.spent.new"
     # rs: the reset of a usage limit the refusal names (limitreset()): the queue and each card's next try wait for it (apimark(), apihold()).
     rs=0; [ "$api" != 429 ] || rs=$(limitreset "$(jq -rRn --argjson codex "$codex" --rawfile e "$wt.err" "$APISAID" "$said" 2>/dev/null)"); rs=${rs:-0}
     apimark "$rs"
@@ -850,7 +855,7 @@ nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <mode
 # After nostart(), for a step that runs nowhere else (no fallback route, or the fallback's own sign-in failed too): a
 # sign-in failure pauses the loop with the step and its reason (signinpause()), as every card would meet it.
 signinstop() { [ -z "$NOSTART_SIGNIN" ] || locked signinpause "$1: $NOSTART_SIGNIN" || true; } # <step>
-# Whether a card blocked by a session that never began its work (nostart()) is still put back by itself (startagain(), signinback()): an issue none of whose cards was put back so,
+# Whether a card blocked by a session that never began its work (nostart()), or that the API refused at each try (apitries()), is still put back by itself (startagain(), signinback()): an issue none of whose cards was put back so,
 # or a main-red fix card (issue 0, by its id) none of whose cards for the same main commit (mainRed: redpick() gives each its own id) was put back so, nor the card itself; never another card of issue 0 (a Tests page card, whose retry testpick() limits).
 startonce() { # <issue, or the card id of a main-red fix card>
   local n=$1 s=''; [[ $1 =~ ^[1-9][0-9]*$ ]] || { [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-.*-0$ ]] && n=0 && s=$(stdb ask card "$1" 2>/dev/null | jq -rs 'map(.mainRed? | strings) | first // empty' 2>/dev/null) && [ -n "$s" ]; } || return 1

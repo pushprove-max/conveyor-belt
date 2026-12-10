@@ -201,10 +201,13 @@ approved() { # <open issues, a json list>
     | "\(.issue) \(.card) \(if (.kept // "") == "" then "-" else .kept end) \(if $o then "old" else "-" end)"' < <(turncards) 2>/dev/null)
 }
 # At a turn of the loop, outside the lock: an issue of the open list given whose newest card was blocked by a session
-# or review that never began its work (nostart(): its spent names the seat, CLI, model and account it ran on) is given
+# or review that never began its work (nostart(): its spent names the seat, CLI, model and account it ran on), or by a
+# session the model API refused at each of its tries (apitries(), lib/session.sh: its spent names them too), is given
 # back with `retry` (under the lock) once a check session starts (startcheck()) on its seat's CLI and model as set now
 # (startnow(): a model changed since is the one checked; the issue's own seat when it has one), a login made since, say. Once
-# only (startonce()). The checks start API_PAUSE after the block at the soonest, and at most once every API_PAUSE
+# only (startonce()). So is each such card of issue 0 by its card id, as signinback() gives it: startonce() lets only a
+# main-red fix card through (bug: one was never read here, so a main-red fix the API refused at each try stayed
+# blocked once the API answered again). The checks start API_PAUSE after the block at the soonest, and at most once every API_PAUSE
 # ($ST/startcheck holds when the last ones ran), one for each CLI, model and account.
 startagain() { # <open issues, a json list>
   local n s last ok
@@ -217,12 +220,13 @@ startagain() { # <open issues, a json list>
     startonce "$n" && s=$(startnow "$s" "$n") || continue
     [ -n "${tried[$s]+1}" ] || { echo "$EPOCHSECONDS" > "$ST/startcheck"; if startcheck "$s"; then tried[$s]=1; else tried[$s]=''; fi; }
     ok=${tried[$s]}; [ -n "$ok" ] || continue
-    echo "conveyor: a check session on $(jq -r '"\(.cli) \(.model)"' <<<"$s") started: issue #$n, whose card was blocked before its session began its work, is put back"
+    echo "conveyor: a check session on $(jq -r '"\(.cli) \(.model)"' <<<"$s") started: $([[ $n =~ ^[0-9]+$ ]] && echo "issue #$n" || echo "card $n"), whose card's session did not reach its model (its CLI stopped before any work, or the model API refused each try), is put back"
     { locked retry "$n"; stdbkeeps; } || true
-  done < <(jq -rs --slurpfile open <(printf '%s' "$1") --argjson p "$API_PAUSE" '$open[0] as $open | map(select(.step != "push")) | group_by(.issue)[]
-    | select((.[0].issue | IN($open[].number)) and all(.step != "landed" and .step != "pushed" and .step != "closed"))
-    | group_by(.card) | max_by(.[0].time) | map(select(.step == "blocked")) | last | select(. != null)
-    | select((.spent.start | type) == "object" and (try (.time | fromdate) catch now) + $p <= now) | "\(.issue)\t\(.spent.start | tojson)"' < <(turncards) 2>/dev/null)
+  done < <(jq -rs --slurpfile open <(printf '%s' "$1") --argjson p "$API_PAUSE" '$open[0] as $open | def open: all(.step != "landed" and .step != "pushed" and .step != "closed");
+    map(select(.step != "push")) | group_by(.issue)[]
+    | if .[0].issue == 0 then group_by(.card)[] | select(open) else select((.[0].issue | IN($open[].number)) and open) | group_by(.card) | max_by(.[0].time) end
+    | map(select(.step == "blocked")) | last | select(. != null)
+    | select((.spent.start | type) == "object" and (try (.time | fromdate) catch now) + $p <= now) | "\(if .issue == 0 then .card else .issue end)\t\(.spent.start | tojson)"' < <(turncards) 2>/dev/null)
 }
 # Under the lock, at `control resume` (the Board's Resume too), as a sign-in failure paused the loop (signinpause()):
 # each issue whose newest card was blocked by a session whose sign-in failed (nostart(): its spent's start has signin) is given back with

@@ -802,7 +802,7 @@ turnask() {
   [ "$asking" != 1 ] || [ -z "$issues" ] || reopened "$issues"
   # So is a card stopped for the owner's yes whose issue has an approval line added since (approved()).
   [ "$asking" != 1 ] || [ -z "$issues" ] || approved "$issues"
-  # So is a card blocked by a session that never began its work, once a check session starts (startagain()).
+  # So is a card blocked by a session that never began its work, or that the model API refused at each try, once a check session starts (startagain()).
   [ "$asking" != 1 ] || [ -z "$issues" ] || startagain "$issues"
   redstale # A main-red fix card blocked with no change closes once newer fix cards on the belt hold each of its cases (bugproof.sh).
   # A parent whose GitHub sub-issues are each closed or landed, and an umbrella of a split issue whose slices have all landed, are already done on main or had their card shut (a plain `shut <card>`), is closed (umbrellas(), lib/slices.sh).
