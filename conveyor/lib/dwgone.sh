@@ -30,9 +30,10 @@ dwallgone() { # <issue json>
 # closed with the reason GONECLOSE: done for their umbrella, but not built. Its close comment (umbrellas(),
 # lib/slices.sh) names them. Bug: it said each Done-when item of the umbrella was built. A retried slice is named in
 # <list> by its entry, the first card's id, and its new card's picked line holds that entry: a closed card's entry
-# counts too. Bug: a retried slice closed so was not named.
-gonein() { # <list> <records>
-  jq -Rrn --arg s "$1" --arg r "$GONECLOSE" '[inputs | fromjson? | objects] as $l
+# counts too. Bug: a retried slice closed so was not named. With <reason>, the slices closed with that reason in place
+# of GONECLOSE (MOVEDOUT, lib/paths.sh: a part the owner dropped as moved out of its issue).
+gonein() { # <list> <records> [<reason>]
+  jq -Rrn --arg s "$1" --arg r "${3:-$GONECLOSE}" '[inputs | fromjson? | objects] as $l
     | [$l[] | select(.step == "closed" and .reason == $r) | .card, "#\(.issue)"] as $g
     | ($g + [$l[] | select(.step == "picked" and (.card | IN($g[]))) | .entry | strings]) as $c
     | [$s | split(", ")[] | select(IN($c[]))] | join(", ")' <<<"$2"

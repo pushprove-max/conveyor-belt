@@ -780,6 +780,11 @@ PRIVSHUT="a privacy hit in the card's own change is still there after its $PRIVF
 # OWNSHUT is (its issue still open, nothing landed), but it names no owner.
 # shellcheck disable=SC2034 # read by lib/issues.sh, lib/views.sh, lib/snapshot.sh, lib/slices.sh, lib/testaction.sh and commands/shut.sh
 ENGSHUT='shut by the engine'
+# The reason of the closed line of a split part the owner dropped as moved out of its issue (`shut <card id> --moved`,
+# partdone(), lib/partwait.sh): not built and not landed, but done for its umbrella (TADONE), so the parts that depend
+# on it are picked; the umbrella's close comment names it as not built (gonein(), lib/dwgone.sh; umbrellas()).
+# shellcheck disable=SC2034 # read by lib/partwait.sh, lib/slices.sh, lib/issues.sh and lib/snapshot.sh
+MOVEDOUT='moved out of its issue by the owner: not built'
 # How the reason of the closed line of a blocked main-red fix card starts when a push block gave its entry a new fix
 # card (redswapped(), lib/redfix.sh): retry() (lib/issues.sh) names such a card replaced, not fixed, as main stays red.
 # shellcheck disable=SC2034 # read by lib/redfix.sh and lib/issues.sh
@@ -790,7 +795,7 @@ SWAPPED='Replaced: the push block of '
 CARDEND='def cardend: map(select(.step | IN("landed", "closed", "blocked"))) | last;'
 # A card record line (a jq filter, with $shut, $own and $eng the SHUT, OWNSHUT and ENGSHUT reasons) that ends a card whose work is on main: it
 # landed, or it ended closed because main already did what it asks (closed(), lib/followups.sh: ALREADY-DONE), as umbrellas() reads
-# an issue's slice. A card shut by hand is not one. A card or an issue that depends on it by its id, or an umbrella it is a part of,
+# an issue's slice; a split part closed as moved out (MOVEDOUT) ends so too, with no work on main. A card shut by hand is not one. A card or an issue that depends on it by its id, or an umbrella it is a part of,
 # goes on from there (testpick(), upnext(), umbrellas()). Here, as every command loads this file: `pick --dry` loads no lib/testaction.sh.
 # shellcheck disable=SC2034 # read by lib/testaction.sh, lib/pick.sh, lib/partwait.sh, lib/slices.sh, lib/dwgone.sh and lib/lane.sh
 TADONE='(.step == "landed" or (.step == "closed" and ((.reason // "") | IN($shut, $own, $eng) | not)))'

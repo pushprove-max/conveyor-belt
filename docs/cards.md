@@ -58,11 +58,15 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   and says where the rest is. If Conveyor cannot read the umbrella, the brief says so and the card continues. The
   Board shows each as "Split part of #<umbrella>". At the next turn after each part card
   is done, Conveyor closes the umbrella. A part is done when it landed, when it ended `ALREADY-DONE` (main already
-  does its work), or when you shut it with `conveyor.sh shut <card id> --done`. The umbrella also does not wait for
+  does its work), or when you shut it with `conveyor.sh shut <card id> --done`. A part that you drop with
+  `conveyor.sh shut <card id> --moved` is done too, but it did not land: the closing comment names it as not
+  built. The umbrella also does not wait for
   a part whose current card you shut with a plain `conveyor.sh shut <card id>`. If you start a new card for the
   part with `conveyor.sh land-branch`, the umbrella waits for that card. A part that a grown part was cut into
   must land or be done. The comment that closes the umbrella
   names each part that you shut without landing, and says that `conveyor.sh retry <umbrella>` builds them again.
+  It names a part that you dropped with `--moved` apart from them, as moved out and not built.
+  `conveyor.sh retry` does not build that part again.
   A part inherits the yes that the owner gave to the umbrella for a
   visible change. The parts of a change that grew past `split.growFiles` are still issues. A part whose change grows
   past `split.partFiles` files (`*.md` left out) goes to the judge before its review. In Shadow, or when the judge

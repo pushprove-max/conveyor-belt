@@ -29,6 +29,16 @@ freshsay() { # <card> <its lines>
   elif branchtip "$br" >/dev/null; then echo "to have its next card start from its branch's tip, run \`conveyor.sh retry $1 --fresh\`"
   else echo "its branch $br is gone, so its next card cannot start from that branch"; fi
 }
+# How retry() reads the ends of the cards of its card lines (stdin) that <key> (a jq filter, with the args after it)
+# selects: none, open, landed, swapped, moved or blocked.
+# A card with a pushed line has landed, whatever line follows it and whatever their times: its commit is on main. So has a split part shut as done on main (done "main", partdone(), lib/partwait.sh): its archived shut line is read after it here.
+# A split part dropped as moved out (MOVEDOUT, partdone(), lib/partwait.sh) is "moved": it did not land. Bug: retry said it landed.
+retryends() { # <key> <jq args>...
+  jq -rs "${@:2}" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --arg swap "$SWAPPED" --arg mv "$MOVEDOUT" "$CARDEND map(select($1))"' | group_by(.card)
+    | map(if any(.step == "pushed" or (.step == "landed" and .done == "main")) then "landed" else cardend
+        | if . == null then "open" elif .step == "closed" and (.reason | IN($shut, $own, $eng)) then "blocked" elif .step == "closed" and ((.reason // "") | startswith($swap)) then "swapped" elif .step == "closed" and .reason == $mv then "moved" else .step end end)
+    | if length == 0 then "none" elif index("open") then "open" elif index("landed") or index("closed") then "landed" elif index("swapped") then "swapped" elif index("moved") then "moved" else "blocked" end'
+}
 retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the next card builds from nothing]
   local n=$1 ends l what k='.issue == $n' a p f c d='' g='' BACKID='' BACKKEPT='' # BACKID, BACKKEPT: the record entry and the kept folder branchback() made; d: the folder fresh drops kept work to; g: the card was given back already
   check || return 1
@@ -51,11 +61,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
       || { echo "conveyor: card $1 is no main-red fix card, no land-branch card and no card with no GitHub issue: retry takes a card's issue number; nothing changed" >&2; return 1; }
     c=$(partsib "$l") && [ -n "$c" ] && { retry "$c" "${@:2}"; return; } # a part blocked on a sibling shut without landing: the sibling is retried, which gives the part back (lib/partwait.sh)
   fi
-  # A card with a pushed line has landed, whatever line follows it and whatever their times: its commit is on main. So has a split part shut as done on main (done "main", partdone(), lib/partwait.sh): its archived shut line is read after it here.
-  ends=$(jq -rs "${a[@]}" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --arg swap "$SWAPPED" "$CARDEND map(select($k))"' | group_by(.card)
-    | map(if any(.step == "pushed" or (.step == "landed" and .done == "main")) then "landed" else cardend
-        | if . == null then "open" elif .step == "closed" and (.reason | IN($shut, $own, $eng)) then "blocked" elif .step == "closed" and ((.reason // "") | startswith($swap)) then "swapped" else .step end end)
-    | if length == 0 then "none" elif index("open") then "open" elif index("landed") or index("closed") then "landed" elif index("swapped") then "swapped" else "blocked" end' <<<"$l") || return 1
+  ends=$(retryends "$k" "${a[@]}" <<<"$l") || return 1
   case $ends in
     none) if [ "$k" != '.issue == $n' ] && [ -n "${TACARDS:-}" ] && p=$(jq -ce --arg c "$1" 'first(.cards[]? | select((.card | type) == "string" and (.id == $c or .card == $c)))' "$TACARDS" 2>/dev/null); then
         f=$(jq -r .card <<<"$p"); [ "$f" = "$1" ] || { retry "$f" "${@:2}"; return; }; l=$(stdb ask lines retried | jq -Rc --arg n "$1" 'fromjson? | objects | select(.card == $n)') || return 1; g=1
@@ -67,6 +73,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
     # A card whose process is gone or stopped was ended before the lock (unstick(), lib/run.sh; one that ended at its pick: pickgone(), commands/retry.sh): one still open runs. One health lists as stuck, its own process alive (STUCKALIVE, commands/retry.sh: "<card> TAB <pid>"), is named, with the shut of that card. One in a step shut leaves open (SHUTLEAVES, commands/retry.sh: "<card> TAB <step>") is named with no shut.
     open) local lv oc='($s | split("\n") | map(split("\t") | select(length == 2) | {key: .[0], value: .[1]}) | from_entries) as $a | [group_by(.card)[] | select(all(.step | IN("landed", "closed", "blocked", "pushed") | not)) | .[0].card | select($a[.]) | "\(.) \($a[.])"] | first // empty'; c=$(jq -rs --arg s "${STUCKALIVE:-}" "$oc" <<<"$l" 2>/dev/null) || c=''; lv=$(jq -rs --arg s "${SHUTLEAVES:-}" "$oc" <<<"$l" 2>/dev/null) || lv=''; { cardprocs <<<"$l"; if [ -n "$c" ]; then echo "conveyor: $what has a card that health lists as stuck, card ${c% *}, its own process ${c#* } alive; nothing changed. To end it, run \`conveyor.sh shut ${c% *}\`, then retry"; elif [ -n "$lv" ]; then echo "conveyor: $what has a card that is still open, card ${lv% *}, its process running in its ${lv#* } step, which shut leaves to finish; nothing changed: retry once it has ended"; else echo "conveyor: $what has a card that is still open, its process running; nothing changed. To stop it, run \`conveyor.sh shut $1\` first, then retry"; fi; } >&2; return 1 ;; # cardprocs(): its pid and the processes under it; the reason last, the line the Board shows
     landed) echo "conveyor: $what has a card that landed, or that closed it as already fixed; nothing changed" >&2; return 1 ;;
+    moved) echo "conveyor: $what was dropped as moved out of its issue (\`conveyor.sh shut <card id> --moved\`): it did not land, and its work is now another card's; nothing changed" >&2; return 1 ;;
     swapped) echo "conveyor: $what closed as replaced: a push block gave its main-red entry a new fix card, and main stays red until that card lands; nothing changed" >&2; return 1 ;; # redswapped(), lib/redfix.sh
   esac; [ "$k" != '.issue == $n' ] || splitrefuse "{\"held\": [$n]}" "$n" || return # a split's umbrella: splitrefuse()
   # A blocked card's process can still be ending (stopped by TERM, say): it writes a second blocked line and keeps its

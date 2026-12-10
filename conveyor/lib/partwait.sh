@@ -373,35 +373,44 @@ partrestore() { # <card>
 # lib/records.sh): a part shut long ago has its picked and closed lines there once the archive run moved them.
 # Refused, with why and exit 2, for a card of an issue (`shut <issue> --closed` is that), a card of no such entry, an
 # entry that is no split part, a card the part no longer has, a part with no card lines, an open card, a card that
-# landed already and one closed as already done (closed(), lib/followups.sh: TADONE reads it as landed); exit 1 when the record or the card's lines do not read (one line that is no json is enough), or
+# landed already, one closed as already done (closed(), lib/followups.sh: TADONE reads it as landed) and one dropped as moved out (below); exit 1 when the record or the card's lines do not read (one line that is no json is enough), or
 # the line is not written.
-partdone() { # <card id>
+# With moved (`shut <card id> --moved`, #3181): the part's work was moved out of its issue and never ran. It ends with
+# a closed line with the reason MOVEDOUT, no landed line, which TADONE reads as done, so the parts that depend on it are
+# picked as above; the umbrella's close comment names it as not built (umbrellas(), lib/slices.sh). Bug: a plain `shut`
+# left those parts blocked, and `--done` recorded the part as landed though its work did not run.
+partdone() { # <card id> [moved]
   local why l lock rc=0
   check || return 1
   [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] || { echo "conveyor: $1 is no card of a split part: a card of an issue is closed with \`conveyor.sh shut <issue> --closed\` once the issue is closed; nothing changed" >&2; return 2; }
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be locked; nothing changed" >&2; return 1; }
-  if [ -e "$TACARDS" ] && ! why=$(jq -er --arg c "$1" '.cards | arrays | first(.[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))) // null
+  # The flag given is the one the refusal names: --moved never sends the owner to --done, which writes a landed line.
+  if [ -e "$TACARDS" ] && ! why=$(jq -er --arg c "$1" --arg flag "--${2:-done}" '.cards | arrays | first(.[] | select(. as $e | $c | IN($e.id, $e.card, ($e.was // [])[]))) // null
       | if . == null then "is in no entry of the record of the cards with no GitHub issue"
         elif (.label | strings | test("^Split part of #[1-9][0-9]*$")) | not then "is no split part: its entry is not labelled \"Split part of #<issue>\""
-        elif (.card | type) == "string" and .card != $c then "is no longer the part'"'"'s card: its card is \(.card); shut that card with `--done`"
+        elif (.card | type) == "string" and .card != $c then "is no longer the part'"'"'s card: its card is \(.card); shut that card with `\($flag)`"
         elif .card == null then "has no card lines (a part not picked yet is taken off the record with `conveyor.sh shut \($c)`)"
         else "" end' "$TACARDS" 2>/dev/null); then
     echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; rc=1
   elif [ ! -e "$TACARDS" ]; then why="is in no entry of the record of the cards with no GitHub issue"; fi
-  [ "$rc" = 0 ] && [ -z "$why" ] && { why=$(cardall "$1" | jq -rs --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" 'map(select(.card == $c)) as $l
+  [ "$rc" = 0 ] && [ -z "$why" ] && { why=$(cardall "$1" | jq -rs --arg c "$1" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" --arg mv "$MOVEDOUT" 'map(select(.card == $c)) as $l
     | if $l == [] then "has no card lines (a part not picked yet is taken off the record with `conveyor.sh shut \($c)`)"
       elif $l | any(.[]; .step | IN("landed", "pushed")) then "landed already"
+      elif $l | any(.[]; .step == "closed" and .reason == $mv) then "was dropped as moved out already, and each part that depends on it can be picked already"
       elif $l | any(.[]; .step == "closed" and (.reason // "" | IN($shut, $own, $eng) | not)) then "was closed as already done on main, and each part that depends on it can be picked already"
       elif $l | any(.[]; .step | IN("closed", "blocked")) | not then "has not ended: stop it with `conveyor.sh shut \($c)` first"
       else "" end') || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; rc=1; }; }
   if [ "$rc" = 0 ] && [ -n "$why" ]; then echo "conveyor: card $1 $why; nothing changed" >&2; rc=2
+  elif [ "$rc" = 0 ] && [ "${2:-}" = moved ]; then
+    l=$(line "$1" 0 closed ok "$(jq -cn --arg r "$MOVEDOUT" '{reason: $r}')") && append "$l" || { echo "conveyor: the closed line of card $1 could not be written" >&2; rc=1; }
   elif [ "$rc" = 0 ]; then
     l=$(line "$1" 0 landed ok '{"done":"main"}') && append "$l" || { echo "conveyor: the landed line of card $1 could not be written" >&2; rc=1; }
   fi
   exec {lock}>&-
-  [ "$rc" = 0 ] && echo "conveyor: card $1 was shut as done on main: it is landed with no commit, and each part that depends on it can be picked"
-  return $rc
+  [ "$rc" = 0 ] || return $rc
+  if [ "${2:-}" = moved ]; then echo "conveyor: card $1 was dropped as moved out of its issue: it is closed, not landed, and each part that depends on it can be picked"
+  else echo "conveyor: card $1 was shut as done on main: it is landed with no commit, and each part that depends on it can be picked"; fi
 }
 # `conveyor.sh part <card id> amend --done-when <file>` (#1960), under the lock: the Done-when items of split part
 # <card> (its entry in TACARDS, by its id or its card, labelled "Split part of #<n>", that a split line names) become

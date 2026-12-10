@@ -218,6 +218,47 @@ t_splitdepsoffbig() {
     || fail "testpick with A landed on main and 4,000 off-main commits did not give B back (its blocked line: $got), or read those commits other than once ($(wc -l < "$STUB/offreads" 2>&1) reads; exit $RC): $(cut -c1-600 "$T/$CASE/run.out")"
 }
 
+# Bug caught (#3181): no command dropped a split part whose work the owner moved out of its issue. A plain `shut` of
+# part A left part B, which waits on A, blocked, and `shut A --done` wrote a landed line though A's work never ran.
+# `shut A --moved` closes A with no landed line; the pick under the lock gives B back and picks it; a retry of A does
+# not say it landed; once B lands, the umbrella's close comment names A as not built, not each Done-when item as built,
+# with GitHub parts too (the comment left A out there). The real command runs once: its flag parse in
+# commands/shut.sh is what a direct call of partdone() cannot show.
+t_splitdepsmoved() {
+  local a=c20261210T000100-ex-0 b=c20261210T000200-ex-0 h got u p k
+  setup '[]'; h=$(git -C "$R" rev-parse HEAD) || fail "main's head could not be read"
+  printf '[%s]' "$(issue 5 2026-01-01)" > "$T/$CASE/iss"
+  mkdir -p "$ST/testactions" && jq -cn --arg a "$a" --arg b "$b" '{cards: [{id: $a, card: $a, title: "a", body: "Do a.", label: "Split part of #5"},
+    {id: $b, card: $b, title: "b", body: "Do b.\n\nDepends on: \($a)", label: "Split part of #5"}]}' > "$ST/testactions/cards.json" \
+    || fail "the record of the cards with no GitHub issue could not be written"
+  fx_in 'append "$(line '"$a"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$a"' 0 closed ok "{\"reason\":\"$OWNSHUT\"}")"
+    append "$(line '"$b"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$b"' 0 blocked fail "{\"waitsOn\":\"'"$a"'\"}")"'
+  loop shut "$a" --moved > "$T/$CASE/shut.out" 2>&1; RC=$?
+  got=$(st "select(.card == \"$a\" and (.step | IN(\"landed\", \"closed\"))) | \"\(.step): \(.reason)\"" | tr '\n' '|')
+  [ "$RC" = 0 ] && [ "$got" = "closed: shut by the owner|closed: moved out of its issue by the owner: not built|" ] \
+    || fail "shut $a --moved did not close A as moved out with no landed line (exit $RC; A's end lines: $got): $(cat "$T/$CASE/shut.out")"
+  # The pick itself (no TCPROBE): B is given back and taken, not only listed as one it could take.
+  fx_in 'LOCKHELD=1 testpick "$(cat "$T/$CASE/iss")"'
+  got=$(st "select(.card == \"$b\" and .step == \"blocked\") | .card")
+  p=$(sed -n 's/^\(c[^ ]*\) 0 false$/\1/p' "$T/$CASE/run.out")
+  [ -z "$got" ] && [ -n "$p" ] && [ "$(jq -r --arg b "$b" '.cards[] | select(.id == $b) | .card' "$ST/testactions/cards.json")" = "$p" ] \
+    || fail "testpick did not give back and pick B, which waits on A dropped as moved out (exit $RC; B's blocked line: $got; card picked: $p): $(cut -c1-600 "$T/$CASE/run.out")"
+  # Retry of A says it was dropped as moved out, not that it landed (retry(), lib/issues.sh).
+  fx_in "retry $a"
+  grep -F "was dropped as moved out" "$T/$CASE/run.out" >/dev/null || fail "retry $a did not say A was dropped as moved out (exit $RC): $(cut -c1-600 "$T/$CASE/run.out")"
+  # The close comment names A as not built, for an umbrella with no parts and for one with GitHub parts (sub-issues).
+  fx_in 'append "$(line c1-5 5 split split "{\"split\":{\"mode\":\"on\",\"hash\":\"h\",\"size\":{\"areas\":1,\"chars\":10,\"doneWhen\":2,\"files\":1},\"verdict\":\"split\",\"why\":\"w\",\"cards\":[\"'"$a"'\",\"'"$b"'\"],\"filed\":[]}}")"
+    append "$(line '"$b"' 0 landed ok "{\"sha\":\"'"$h"'\",\"product\":false}")"'
+  # k: the start of each shape's comment, so the parts shape is read through its own branch of umbrellas().
+  for u in '[{"number":5}]' '[{"number":5,"parts":[{"number":9,"open":false,"ref":"#9"}]}]'; do
+    k='Conveyor: each follow-up of this issue ended'; [[ $u != *parts* ]] || k='Conveyor: each part of this issue is closed or landed'
+    rm -f "$STUB/closed" "$STUB/close-comments"; fx_in "umbrellas '$u'"
+    got=$(cat "$STUB/close-comments" 2>/dev/null)
+    [ "$(cat "$STUB/closed" 2>/dev/null)" = 5 ] && [[ $got == *"$k"* ]] && [[ $got == *"moved out of this issue by the owner and did not land, so their Done-when items are not built here: $a."* ]] && [[ $got != *"each of its Done-when items is built"* ]] \
+      || fail "umbrellas $u did not close #5 with a comment that names A as moved out and not built (exit $RC; comment: $got): $(cat "$T/$CASE/run.out")"
+  done
+}
+
 # Bug caught: `retry 05 --fresh` (#5, a closed umbrella) keyed the labels it read of #5 before the lock "05"
 # (partlabels(), lib/partwait.sh), but partrestore() looks up "5", the split line's number, so it refused to give
 # back the part whose split line keeps no labels. The real command runs, so the case also fails when retry stops

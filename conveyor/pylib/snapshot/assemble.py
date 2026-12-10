@@ -391,7 +391,7 @@ def inputs(f, err):
             "fuch": parts.fufiles(f, tt["queued"]),
             "pn": pn, "day": day, "since": since, "prev": prev, "cap0": f.cap0, "lmax": f.lanesmax,
             "shuts": [f.shut, f.ownshut, f.engshut], "bwhy": f.bwhy, "fu": fu, "builtl": builtl, "yes": yes, "lintyes": lintyes,
-            "privshut": f.o.get("privshut") or "",
+            "privshut": f.o.get("privshut") or "", "movedout": f.o.get("movedout") or "",
             "prio": parts.pk(f, "labels.priorities", []), "next": nx, "ua": ua, "cf": cf, "cp": cp, "q": q,
             # The issues still filing follow-ups as the open issues were read (filingnow(), DEPS), each with its state
             # (filingstates()), from the card lines health read (health_() read them above): the queue's cards with no

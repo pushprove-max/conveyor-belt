@@ -7,6 +7,7 @@ module below changes, or from the repository's root: python3 -S -m unittest conv
 import importlib
 import os
 import sys
+import types
 import unittest
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -14,6 +15,7 @@ if CONVEYOR not in sys.path:
     sys.path.insert(0, CONVEYOR)
 partsfx = importlib.import_module("pylib.tests.partsfx")
 row = partsfx.row
+snapopen = importlib.import_module("pylib.snapshot.snapopen")
 
 
 class PartsDone(unittest.TestCase):
@@ -47,6 +49,18 @@ class PartsDone(unittest.TestCase):
                {"id": "t2", "card": "c-t2", "label": "Review follow-up of #76", "parent": 76}]
         u = partsfx.parent([row(75), row(76), row(77, followups=[90]), row(0, card="c-t2")], closed=[], more=[90], fus=fus)
         self.assertEqual((u["done"], u["notClosed"]), (1, 1))
+
+    # Bug it catches (#3181): a split slice the owner dropped as moved out (`shut <card id> --moved`, its closed line
+    # with the reason movedout) was read as landed in sliceCards, so the Board said each slice landed. It is ended:
+    # not landed and not waited for; a slice shut plainly stays shut.
+    def test_moved_out_slice_is_ended_not_landed(self):
+        mv, own = "moved out of its issue by the owner: not built", "shut by the owner"
+        c = [{"issue": 5, "card": "c1-5", "step": "split", "x": {"split": {"cards": ["ca", "cb"]}}},
+             {"issue": 0, "card": "ca", "step": "closed", "reason": own}, {"issue": 0, "card": "ca", "step": "closed", "reason": mv},
+             {"issue": 0, "card": "cb", "step": "closed", "reason": own}]
+        s = types.SimpleNamespace(splits={"5": ["ca", "cb"]}, tid={}, c=c,
+                                  i={"shuts": ["shut", own, "shut by the engine"], "soff": [], "movedout": mv})
+        self.assertEqual(snapopen.slicecards(s, 5), [{"card": "ca", "state": "ended"}, {"card": "cb", "state": "ended"}])
 
 
 if __name__ == "__main__":

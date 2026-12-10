@@ -52,7 +52,9 @@ The keys, each <key>=<value>, as the shell has them:
   privshut                    PRIVSHUT (lib/paths.sh), the start of the reason of a card blocked to be shut at once for a
                               privacy hit (privshut(), lib/cardland.sh): no blocked list of health or Needs you has it;
                               empty or left out: none is left out
-  healsfixre                  HEALSFIXRE (lib/control.sh), what a finding `heals fix` takes holds one of, case
+  movedout                    MOVEDOUT (lib/paths.sh), the reason of the closed line of a split part the owner dropped
+                              as moved out (snapopen.slicecards() reads it as ended, not landed); empty or left out: none
+  healsfixre                 HEALSFIXRE (lib/control.sh), what a finding `heals fix` takes holds one of, case
                               ignored; left out: selfheals' fixable gives no ids (heals.fixable())
   healsfixest                 HEALSFIXEST (lib/control.sh), the usd an entry of `heals fix` when the pack sets no
                               heals.fix.estimate; left out: selfheals' fixable gives no estimate then"""
@@ -73,7 +75,7 @@ NEEDED = ("main", "cards", "repo", "host", "shut", "ownshut", "engshut", "nobene
 KEYS = (*NEEDED, "home", "github", "now", "tz", "notes", "counts", "versions", "remote", "branch", "owner",
         "claudesettings", "codexhome", "cache", "testpool", "benchsource", "presets0", "presets", "presettop", "presetrules",
         "suitetag", "snaphook", "path", "quiet", "times", "stages", "nightlyoff", "releasestale", "healsdefault", "privshut",
-        "healsfixre", "healsfixest")
+        "movedout", "healsfixre", "healsfixest")
 # What the Rules presets need beside presets0 (presetlist(), parts.py): with presets0 given, each one of these.
 PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
