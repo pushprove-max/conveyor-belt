@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases: the checks with no model call before a review is spent (prereview(), lib/cardland.sh, from
-# cardreview(), lib/card.sh): a pending parse check of a merge onto main (mergeparse()), the commit trailers
+# Engine cases: the checks with no model call before a review is spent (cardreview(), lib/card.sh, and prereview(),
+# lib/cardland.sh): a pending parse check of a merge onto main (mergeparse()), the commit trailers
 # (trailergate(), lib/cardtrail.sh) and the persisted-contract check (contractgate(), lib/contract.sh). A fix session
 # here is a fix round with no review; cardready() still checks the trailers of the change that lands. Also the review
 # gate's lint fix after a split's fix (lintfixed).
@@ -10,20 +10,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-
-# c7's card locals, as card() sets them before cardreview(), and its steps around the review stubbed. $T/$CASE/order
-# gets a line for each fix session (the first heading of its prompt), each block, and `review` where the review is
-# about to spend its review session (pretest(), the step just before it: the case's shell ends there). A session runs
-# $FIX in the worktree. LINTFIX set, the review gate fixes lint findings once (lintgate() returns 2).
-PREREVIEW='c=c7 n=7 wt=$FXWT br="" sprompt="Build it." sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pass=1 issue="{}" docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" from="" refix="" LINTFIX=""
-  o=$T/$CASE/order; redbrief() { :; }; trialflag() { :; }; growbeside() { :; }; bugreproof() { :; }; locked() { :; }; checkedgate() { :; }
-  lintgate() { [ -n "$LINTFIX" ] || return 0; LINTFIX=""; echo lintfix >> "$o"; return 2; }; reviewseen() { :; }; reusable() { return 1; }
-  session() { echo "session: $(grep -m 1 "^# " <<<"$2")" >> "$o"; (cd "$1" && eval "${FIX:-:}"); echo "{}"; }
-  block() { echo "block: ${4%%;*}" >> "$o"; }; pretest() { echo review >> "$o"; exit 0; }
-'
-# A card() local that the engine reads and PREREVIEW leaves unset fails only that one assignment under set -u, and the
-# case can still pass on the rest: this fails it (bug it catches: a fixture that tests less than card() runs).
-allset() { ! grep -q 'unbound variable' "$T/$CASE/run.out" || fail "the engine read a card() local the case did not set: $(grep 'unbound variable' "$T/$CASE/run.out")"; }
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/prereview.sh"
 
 # Bug it catches (issue 2938): a fast resolver's merge (fastfit()) or a landing conflict set parsecheck and went back
 # to cardreview(), where only pretest() ran mergeparse(), and pretest() returns first once the tests before a review
@@ -37,6 +24,30 @@ t_prereviewparse() {
     go=end; cardreview; echo "go=$go pass=$pass parsecheck=$parsecheck" >> "$o"; pass=$((pass + 1)); go=end; cardreview'
   allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "session: # A file no longer parses after the card's change was merged onto main: fix that and nothing else|go=next pass=0 parsecheck=1|review" ] \
     || fail "cardreview() with parsecheck set and its tests run (pretested) did not run the merge's parse fix before the review, as a round with no review: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Self-heals entries h434dc0963867 and hca12cc00a23d. Bug it catches: the review gate (lintgate()) ran before the
+# pending parse check of a merge, so a pack's lint read the merged b.sh that does not parse as a finding and its lint
+# fix ran first, with no word of the merge; on a pass with a kept review too. The parse fix must come first, alone.
+t_prereviewparselint() {
+  ckpt after_build; echo 'if' > "$FXWT/b.sh" && git -C "$FXWT" add b.sh || fail "c7's file that does not parse could not be staged"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in "$PREREVIEW"'parsecheck=1 kept=1 LINTFIX=1 FIX="echo true > b.sh && git add b.sh"
+    go=end; cardreview; echo "go=$go pass=$pass" >> "$o"'
+  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "session: # A file no longer parses after the card's change was merged onto main: fix that and nothing else|go=next pass=0" ] \
+    || fail "cardreview() with parsecheck set and a kept review ran the review gate's lint fix before the merge's parse fix: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Self-heals entry h616751f96e65. Bug it catches: cardreview() held the staged tree (heldtree(), a ref
+# refs/conveyor/reviewed/<tree>) before pretest(); a pass that pretest() ended with no review (go next) left that ref,
+# which keeps a tree no review read through git gc.
+t_prereviewheld() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in "$PREREVIEW"'pretest() { go=next; return 0; }; go=end; cardreview; echo "go=$go" >> "$o"'
+  allset; [ "$(cat "$T/$CASE/order" 2>/dev/null)" = "go=next" ] || fail "pretest() did not end the pass with no review: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
+  [ -z "$(git -C "$FXWT" for-each-ref refs/conveyor/reviewed/)" ] \
+    || fail "a pass that pretest() ended with no review held its tree: $(git -C "$FXWT" for-each-ref refs/conveyor/reviewed/)"
 }
 
 # Bugs it catches (issue 2938): a missing commit trailer and a refusal of the persisted-contract check were found only

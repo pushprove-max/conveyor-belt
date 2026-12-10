@@ -59,12 +59,13 @@ ghissue() { # <issue> [fresh]
 # loop gives back a card it stopped (turnended(), lib/run.sh): its lines move to the retried file, with no blocked line,
 # so the issue is queued again, and its worktree goes. The reset time is kept first, so no pick takes the issue again
 # before it. Fails when the lines cannot be moved, the worktree left: the card then blocks as a brief not made does.
-ghback() { # <card> <issue> <worktree>
+# <refused issue>: the issue whose read was refused, when it is not <issue> (one up its follow-up chain, cardmockup()).
+ghback() { # <card> <issue> <worktree> [<refused issue>]
   local u
   u=$(ghreset) && ghlimitput "$u" || echo "conveyor: card $1: $GHLIMIT could not be written" >&2
   locked moveout '.card == $c' --arg c "$1" || return 1
   clean "$3"
-  echo "conveyor: card $1: GitHub's limit for this account is used up, so the issue #$2 could not be read for the brief; the card is given back to the queue, and the pick waits until $u"
+  echo "conveyor: card $1: GitHub's limit for this account is used up, so the issue #${4:-$2} could not be read for the brief; the card is given back to the queue, and the pick waits until $u"
 }
 # While now is before GHLIMIT's until: prints why nothing is picked, and succeeds. Fails with no file, or once that time
 # has passed. A file that is not {"until": "<ISO time>"} holds back no pick: it is refused, its first line named on stderr.

@@ -155,3 +155,21 @@ t_fixassumedgone() {
   grep -qF 'no reading is assumed now' "$T/$CASE/cards/c7.out" 2>/dev/null || fail "no review fix session gave its reply: $(cat "$T/$CASE/run.out")"
   [ ! -e "$T/$CASE/cards/c7.assumed" ] || fail "the review fix's reply with no Assumed: line left the withdrawn line for the next review: $(cat "$T/$CASE/cards/c7.assumed")"
 }
+
+# Self-heals entry hce6fdb0816a2. Bug it catches: cardfix() read the fix's reply for its attempts entry from
+# <worktree>.out after mutsession(), and a mutation check's resume that failed before it replied had emptied that file
+# (session1()), so the entry, which the next fix prompt and a retry's brief show, had no approach. One review pass as
+# card() runs it (jpasses()); the mutation check is stubbed to fail, and the resume (its brief holds MUTFIX's heading) exits 1.
+t_fixattemptmutfail() {
+  judging "[$(issue 7 2026-01-01)]" off
+  printf '%s\n' '[P1] a.txt:1 the line is wrong. Proof: a.txt:1' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
+  printf '%s\n' 'echo two >> a.txt' 'grep -q "^# Reviewer findings" "$STUB/brief" 2> /dev/null || return 0' \
+    '! grep -q "^# The mutation check of your changed test files failed" "$STUB/brief" || exit 1' \
+    "jq -cn '{type: \"result\", is_error: false, result: \"Moved the check to line 1.\", usage: {input_tokens: 10, output_tokens: 5}}'; exit 0" > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  jpasses 1 'mutin() { return 0; }; mutgate() { MUTWHY="a mutant of a.txt lived"; MUTLINE="[]"; return 1; }'
+  grep -q '^# The mutation check of your changed test files failed' "$STUB/brief" 2>/dev/null \
+    || fail "no mutation resume ran after the fix: $(cat "$T/$CASE/run.out")"
+  [ "$(jq -r 'select(.kind == "fix") | .approach' "$ST/attempts/7.jsonl" 2>/dev/null)" = 'Moved the check to line 1.' ] \
+    || fail "the fix round's attempts entry lost the fix's reply after its mutation resume failed: $(cat "$ST/attempts/7.jsonl" "$T/$CASE/run.out" 2>&1)"
+}

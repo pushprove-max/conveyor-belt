@@ -132,3 +132,21 @@ t_keptmergefin() {
   grep -qx '+five' "$STUB/reviewed.9" && grep -qx ' TWO' "$STUB/reviewed.9" \
     || fail "the review did not read the merged change: $(cat "$STUB/reviewed.9" 2>&1)"
 }
+
+# Self-heals entry ha5b3f0e80cf0. Bug it catches: c7 began as a merge (mode merge, its one review told MERGEREVIEW:
+# git merged the kept patch, no session changed it); its landing then conflicted after its rebuild, and landconflict()
+# ran a port session, but the port's one review was still told MERGEREVIEW, not PORTREVIEW. The port's session and the
+# checks after it are stubbed; landconflict() is the real one.
+t_keptmergeport() {
+  ckpt after_build
+  git -C "$FXWT" diff --cached --binary > "$FXWT.patch" && [ -s "$FXWT.patch" ] || fail "c7's reviewed patch could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in 'c=c7 n=7 wt=$FXWT br="" sprompt="Build it." issue="{}" mode=merge rebased=1 last="" ported="" was="" res=GO ended="{}" fin=GO finend="{}"
+    t="rebase onto main conflicts: CONFLICT (content): Merge conflict in a.txt" caught="" pass=1 rounds=0 tfix="" pretfix="" kp="" left="" dec="" fileup=""
+    why="" old="" parsecheck="" docpass="" prv=$MERGEREVIEW
+    locked() { :; }; caphold() { :; }; began() { :; }; redbrief() { :; }; session() { echo "{}"; }; checked() { :; }; block() { echo "block: $4"; }
+    go=end; landconflict; echo "go=$go"; head -n 1 <<<"$prv"'
+  grep -qx 'go=next' "$T/$CASE/run.out" || fail "landconflict() did not run the port of c7's conflict: $(cat "$T/$CASE/run.out")"
+  grep -qx '# This review is of a port alone' "$T/$CASE/run.out" \
+    || fail "the port's one review of a card that began as a merge was not told PORTREVIEW: $(cat "$T/$CASE/run.out")"
+}

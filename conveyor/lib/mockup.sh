@@ -9,8 +9,8 @@
 # gets that of issue N. Up that chain (a follow-up of a follow-up, of a slice), the first issue with a stored mockup
 # gives it, at most FUDEPTHMAX (lib/paths.sh) steps back; each step past the first reads that issue (ghissue(),
 # lib/ghlimit.sh), and none is read when no mockup is stored. An issue up the chain that cannot be read gives no mockup
-# (said on stderr), as before the chain was read; one GitHub's limit refused fails with 3, so cardopen() (lib/card.sh)
-# gives the card back. Any other card of issue 0 gets none. A copy left from an earlier start is removed first.
+# (said on stderr), as before the chain was read; one GitHub's limit refused fails with 3, printing that issue's number,
+# so cardopen() (lib/card.sh) gives the card back and names it. Any other card of issue 0 gets none. A copy left from an earlier start is removed first.
 # Sourced by lib/card.sh.
 # A card that blocks keeps its copy with its patch (block(), lib/push.sh), so a retry that would land that patch on its
 # kept review, with no review, has it reviewed again when its own copy is not the one that review read (mockupsame(),
@@ -32,7 +32,7 @@ cardmockup() { # <worktree> <issue number> <issue json>
     [ ! -f "$MOCKUPS/$n.html" ] || break
     i=$((i + 1)); [ "$i" -lt "$FUDEPTHMAX" ] || return 0
     j=$(ghissue "$n"); rc=$?
-    [ "$rc" != 3 ] || { echo "conveyor: GitHub's limit refused the read of issue #$n, which this card follows up, to find its approved mockup" >&2; return 3; }
+    [ "$rc" != 3 ] || { echo "conveyor: GitHub's limit refused the read of issue #$n, which this card follows up, to find its approved mockup" >&2; printf '%s\n' "$n"; return 3; }
     [ "$rc" = 0 ] && [ -n "$j" ] || { echo "conveyor: issue #$n, which this card follows up, could not be read, so the card has no mockup from it" >&2; return 0; }
     n=''
   done

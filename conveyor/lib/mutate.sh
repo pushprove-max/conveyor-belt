@@ -248,6 +248,7 @@ with every part it asks for. The check runs again on your change.'
 # prices them.
 mutsession() { # <card> <issue> <worktree> <the sessions' prompt> <step: build or fix> <seat: builder, fix or testFix> <the session's fields>
   local f=$7 t b x r=0 ask='' why='its changed test files scored under the mutation check'"'"'s minimum (rule Mutation checks)'
+  rm -f "$3.mutreply" # the last reply before each resume, as the resume empties <worktree>.out (session1()): cardfix() records it when a resume ends with none
   mutin build || { printf '%s\n' "$f"; return 0; }
   [ "$5" = build ] || ! b=$(cat "$3.before" 2>/dev/null) || [ "$(treeof "$3" 2>/dev/null)" != "$b" ] || { printf '%s\n' "$f"; return 0; }
   [ "$5" != build ] || ask=1 # a build's resume may ask the owner, as buildsession() lets (lib/decision.sh)
@@ -255,7 +256,7 @@ mutsession() { # <card> <issue> <worktree> <the sessions' prompt> <step: build o
     git -C "$3" add -A 2>/dev/null; mutgate "$3" build; x=$?
     [ $x != 2 ] || echo "conveyor: card $1: its mutation check (rule Mutation checks) could not run, and the $5 step goes on: $MUTWHY" >&2
     [ $x = 1 ] && [ $r -lt $MUTRESUMES ] || break
-    r=$((r + 1))
+    r=$((r + 1)); t=$(lastreply "$3.out"); [ -z "$t" ] || printf '%s\n' "$t" > "$3.mutreply"
     t=$(WARMRESUME=1 ASKOK=$ask SPENTMORE=$(line "$1" "$2" "$5" ok "$(jq -c 'del(.ok)' <<<"$f")") session "$3" "$4"$'\n\n'"$MUTFIX"$'\n'"$MUTWHY" "$5" "$6" "$MUTFIX"$'\n'"$MUTWHY" "$4") || { askspent "$3" "$f" "$why" "$5"; printf '%s\n' "$t"; return 1; }
     # fixSession: the round's own (session1()), as the resume is a WARMRESUME session that names none.
     f=$(jq -c --argjson f "$(jq -c --arg r "$why" '{reason: $r, spent: del(.ok)}' <<<"$f")" "$BOTHTRIES"' | if $f.spent.fixSession == null then . else .fixSession = $f.spent.fixSession end' <<<"$t")

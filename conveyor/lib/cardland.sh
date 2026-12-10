@@ -178,7 +178,7 @@ cardlanding() {
     case $go in again) go=end; continue ;; end) return $sx ;; *) return ;; esac
   done
 }
-# After a merge onto main (settle(), the rebuild, the port), before a review or any check or test (prereview(), cardtest(), pretest()): every
+# After a merge onto main (settle(), the rebuild, the port), before a review or any check or test (cardreview() in lib/card.sh, cardtest(), pretest()): every
 # file it changed still parses (parses()). One that does not goes to one fix session, given each such file and its
 # error; still failing after it, the card blocks. Nothing lands meanwhile. Its tests then run whole, a merge in
 # doubt (<worktree>.whole, tests()): no pass of the change before the merge is kept (rerunsince()). parsecheck is
@@ -197,12 +197,12 @@ mergeparse() {
   go=next
 }
 # Just before each review session (cardreview(), lib/card.sh, beside pretest(), after the review gate's fixes), the checks with no model call, each with its own fix
-# session: one found after the review voids that review and its judge. A pending parse check (mergeparse()): pretest() reaches it only when tests run (bug: a fast
-# resolver's or a landing conflict's merge went to a review unparsed); the trailer gate (trailergate pre) and the persisted-contract check (contractgate()). cardready()
+# session: one found after the review voids that review and its judge. A pending parse check (mergeparse()): cardreview() runs it before the review gate, and sets
+# it pending again when that gate's lint fix changed the change, so it runs here on what the fix left; the trailer gate (trailergate pre) and the persisted-contract check (contractgate()). cardready()
 # and cardtest() still run them on the change that lands. go: '' (on to the review), next (a fix round with no review, so pass is not counted) or end.
 prereview() {
   go=end; mergeparse; sx=$?; [ -z "${parsecheck:-}" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; }; return $sx; }
-  trailergate pre; sx=$?; [ -z "$go" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; }; return $sx; }
+  go=end; trailergate pre; sx=$?; [ -z "$go" ] || { [ "$go" != next ] || { pass=$((pass - 1)); docpass=''; }; return $sx; }
   go=end; contractgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 0) go='' ;; 2) pass=$((pass - 1)); docpass=''; go=next ;; esac
 }
 # Before any check or test: the parse check after a merge onto main, the landing gate, the product checks and the
@@ -777,11 +777,11 @@ landconflict() {
   # The port `retry` would start, with no owner action: a card whose review loop finished (its one rebuild done, or a
   # last review's follow-ups to file) and whose landing still conflicts. It filed no follow-up yet; one session
   # brings the reviewed change (the patch land() wrote) onto main, a rebase step; one review of that port alone
-  # follows, its own loop as on a retried card, then the tests and the landing, after which the loop's last NO-GO is
+  # follows, told PORTREVIEW (prv) on a card that began as a merge too (bug: it was told MERGEREVIEW), its own loop as on a retried card, then the tests and the landing, after which the loop's last NO-GO is
   # filed, after a GO too. Once a card, and never on a card that is itself the port of an earlier card's conflict: a
   # conflict after the port blocks for the owner.
   if [ -z "$ported" ] && [[ $t == "rebase onto main conflicts: "* ]] && [[ $was != "rebase onto main conflicts: "* ]] && [ -s "$wt.patch" ]; then
-    ported=1; caught=1; pass=0; rounds=0; rm -rf "$wt.rounds"; rebased=''; tfix=''; pretfix=''; locked giveway "$c" "$wt"; why=$t; fin=$res; kp=$wt.patch; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
+    ported=1; caught=1; pass=0; rounds=0; rm -rf "$wt.rounds"; rebased=''; tfix=''; pretfix=''; locked giveway "$c" "$wt"; why=$t; fin=$res; kp=$wt.patch; prv=$PORTREVIEW; old=$(git -C "$wt" rev-parse HEAD 2>/dev/null); printf '%s\n' "$old" > "$wt.base"
     finend=$ended
     left=''; dec=''; fileup=''
     cf=$(conflictof "$wt" "$old" "$why") || cf='{}'; caphold "$c" "$n" "$wt" rebase '' "$cf" # before the reset, as for the rebuild above

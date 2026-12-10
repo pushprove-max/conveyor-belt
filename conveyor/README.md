@@ -2196,10 +2196,10 @@ then on each pass of the review loop `cardreview()` (the review), `cardfix()` (a
 change whose landing conflicts). The steps from `cardready()` on are in `lib/cardland.sh`. The trailer gate
 (`trailergate()`) and its texts are in `lib/cardtrail.sh`.
 
-Before a review session, `cardreview()` runs the checks that need no model (`prereview()`): the parse check of a merge
-onto main when one is due, the trailer gate and the persisted-contract check. Each fix session there is a fix round
-with no review. `cardready()` and the landing gate run the trailer gate and the contract check again on the change that
-lands.
+Before the review gate, `cardreview()` runs the parse check of a merge onto main when one is due, also on a pass with
+a kept review. Before a review session, it runs the other checks that need no model (`prereview()`): the trailer gate
+and the persisted-contract check. Each fix session there is a fix round with no review. `cardready()` and the landing
+gate run the trailer gate and the contract check again on the change that lands.
 
 The review gate (`lintgate`) is at the top of each pass of the review loop, in `cardreview()`: after the change is
 staged, before the choice between a kept review and a review session. With the rule Lint check on, it runs the ratchet on the
