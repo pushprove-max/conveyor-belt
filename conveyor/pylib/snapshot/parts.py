@@ -437,10 +437,10 @@ def presetlist(f):
     from .. import control as ctlpkg
     if not f.o.get("presets0"):
         return None
-    miss = " ".join(c for c in f.clinames.split() if not f.which(f.clibin.get(c, c)))
+    # missing is empty: the list (listing(), control/presets.py) reads no CLI that is not installed.
     words = [f"{k}={f.o.get(k, '')}" for k in ("presets0", "presets", "presettop", "presetrules", "suitetag")] + [
         f"nowmax={f.nowmax}", f"lanesmax={f.lanesmax}", f"lanekinds={enc(f.lanekinds)}", f"cardidre={f.cardidre}",
-        f"efforts={enc(f.efforts)}", f"clinames={f.clinames}", f"missing={miss}", f"clock={f.now}",
+        f"efforts={enc(f.efforts)}", f"clinames={f.clinames}", "missing=", f"clock={f.now}",
         f"holdlog={os.path.join(f.st, 'holds-dropped.jsonl')}", f"cap0={f.cap0}", f"host={f.host}"]
     # A refusal with code 3 asks for the top of the presets: read once more with the newest one.
     for again in (False, True):

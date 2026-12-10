@@ -19,6 +19,7 @@ if CONVEYOR not in sys.path:
 assemble = importlib.import_module("pylib.snapshot.assemble")
 daemon = importlib.import_module("pylib.daemon")
 tables = importlib.import_module("pylib.tables")
+state = importlib.import_module("pylib.state")
 snapfix = importlib.import_module("pylib.tests.snapfix")
 
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
@@ -70,10 +71,11 @@ def fixture(d):
 
 
 def putback(case):
-    """The daemon's setup sets CONVEYOR_STDB_MEM and the tables' locks for the process: each is put back after the
-    case, with the environment and stdout and stderr."""
+    """The daemon's setup (statesetup()) sets CONVEYOR_STDB_MEM, the tables' locks and state.DAEMON for the process:
+    each is put back after the case, with the environment and stdout and stderr."""
     for p in (mock.patch.dict(os.environ), mock.patch.object(tables, "MEMLOCK", tables.MEMLOCK),
-              mock.patch.object(tables, "NEWLOCK", tables.NEWLOCK), mock.patch.object(daemon, "REQ", None),
+              mock.patch.object(tables, "NEWLOCK", tables.NEWLOCK), mock.patch.object(state, "DAEMON", state.DAEMON),
+              mock.patch.object(daemon, "REQ", None),
               mock.patch.dict(daemon.MODULES), mock.patch.object(sys, "stdout", sys.stdout), mock.patch.object(sys, "stderr", sys.stderr)):
         p.start()
         case.addCleanup(p.stop)

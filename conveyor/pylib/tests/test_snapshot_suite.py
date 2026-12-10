@@ -33,10 +33,7 @@ enc = jqv.enc
 
 NOW = snapfix.NOW
 DEAD = 2 ** 22 + 7
-PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],
-        "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",
-                   "nonProductAreas": []},
-        "test": {"command": "bash run-tests.sh"}, "push": {"env": {}}, "models": {}}
+PACK = snapfix.PACK
 FIELDS = ("survey", "suitePlan", "suiteNow", "patternScan", "serena", "bench")
 
 
@@ -55,9 +52,7 @@ def line(card, issue, step, t, **kw):
             "reason": "", "repo": "ex", "tokens": {"claude": 0, "codex": 0}, **kw}
 
 
-def gitdo(repo, *a):
-    return subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True,
-                          capture_output=True, text=True).stdout.strip()
+gitdo = snapfix.gitdo
 
 
 def commit(repo, msg):

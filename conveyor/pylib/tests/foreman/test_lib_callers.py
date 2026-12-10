@@ -183,14 +183,14 @@ class Uncalled(unittest.TestCase):
 
     def test_data_quoted_inside_code_is_no_call(self):
         # Bug caught: the script of a bash -c (or a trap's command) kept whole as code, so a name in a quote inside it
-        # (: "unused; sqd") counted as a call after its ; mark. A call in that script, after such a quote or in its
-        # $(...), still counts.
-        names = ("sqd", "dqd", "trapd", "sqc", "dqc", "subc")
+        # (: "unused; dqd") counted as a call after its ; mark. A call in that script, after such a quote or in its
+        # $(...), still counts. The single-quoted bash -c script's quoted name is the auto.sh proof's case below.
+        names = ("dqd", "trapd", "sqc", "dqc", "subc")
         lib = "".join(f"{n}() {{ :; }}\n" for n in names)
-        callers = ("bash -c '. x && : \"unused; sqd\" && sqc' _\n",
+        callers = ("bash -c '. x && : \"unused; text\" && sqc' _\n",
                    "bash -c \". x && : \\\"unused; dqd\\\" && : '; dqd' && dqc $(subc)\"\n",
                    "trap 'log \"ended; trapd\"' EXIT\n")
-        self.assertEqual(uncalled(lib, callers), ["dqd", "sqd", "trapd"], f"lib: {lib!r}, callers: {callers!r}")
+        self.assertEqual(uncalled(lib, callers), ["dqd", "trapd"], f"lib: {lib!r}, callers: {callers!r}")
 
     def test_proof_quoted_launcher_in_auto_is_no_call(self):
         # Bug caught (the review's proof input): with launcher in auto.sh's bash -c script replaced by

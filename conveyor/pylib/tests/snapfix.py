@@ -2,8 +2,8 @@
 """What the snapshot's port tests share (test_snapshot_ports.py, test_snapshot_reads.py, test_snapshot_more.py,
 test_snapshot_tail.py, test_snapshot_acts.py, test_snapshot_tests.py, test_snapshot_suite.py, test_snapshot_queued.py,
 test_snapshot_presets.py, test_snapshot_blockspend.py, partsfx.py): the run of a jq program or a shell function of the
-engine on a fixture, the text of one, the Python snapshot's args for a fixture, a fixture's file and git command, a
-zone that is not UTC (awayzone()), a golden record's placeholders put as their values (fill()), card rows, and the
+engine on a fixture, the text of one, the Python snapshot's args for a fixture, a fixture's pack (PACK), file and git
+command, a zone that is not UTC (awayzone()), a golden record's placeholders put as their values (fill()), card rows, and the
 inputs of snapmain.out() (inputs()); no cases of its own. A test file
 imports it as pylib.tests.snapfix."""
 import calendar
@@ -16,6 +16,11 @@ import time
 
 CONVEYOR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NOW = calendar.timegm((2026, 11, 10, 12, 0, 0))
+# A fixture's .conveyor/project.json (test_snapshot_suite.py, test_snapshot_presets.py).
+PACK = {"owner": {"name": "Dana"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],
+        "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",
+                   "nonProductAreas": []},
+        "test": {"command": "bash run-tests.sh"}, "push": {"env": {}}, "models": {}}
 
 
 def jq(program, data, *args):
@@ -79,8 +84,9 @@ def write(path, text):
 
 
 def gitdo(repo, *a):
-    """git -C repo a, as a fixed committer; an exit not 0 fails the test."""
-    subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True)
+    """git -C repo a, as a fixed committer, not the host's git identity: its stdout, stripped; an exit not 0 fails the test."""
+    return subprocess.run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True,
+                          capture_output=True, text=True).stdout.strip()
 
 
 @contextlib.contextmanager

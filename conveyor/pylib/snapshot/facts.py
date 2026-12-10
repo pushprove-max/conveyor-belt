@@ -31,8 +31,8 @@ The keys, each <key>=<value>, as the shell has them:
                               empty: no presets (null); presets0 given: each of the others needed
   snaphook                    CONVEYOR_SNAP_HOOK, the program the build's pause points run (procs.snaphook()), empty
                               for none: a fact, as the daemon's build has not the caller's environment
-  path                        PATH of the caller, where the CLIs of CLINAMES are looked for and run (hostcli.py,
-                              presetlist()): a fact, as the daemon's build has not the caller's environment; left out,
+  path                        PATH of the caller, where the CLIs of CLINAMES are looked for and run (hostcli.py): a
+                              fact, as the daemon's build has not the caller's environment; left out,
                               the build's own PATH
   quiet                      SNAPQUIET (snapkeep, commands/snapshot.sh): 1 when the caller's stderr is /dev/null, so
                               records.qsay() marks no note said, as the build's own stderr (a pipe to KEPT.err) cannot

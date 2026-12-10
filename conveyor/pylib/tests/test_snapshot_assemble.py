@@ -159,13 +159,13 @@ class Assemble(unittest.TestCase):
     def test_build_p95_from_stage_times(self):
         """Bug caught (#2950): the Board's Old limit for the snapshot counted 30 s for a build that takes minutes, so
         the row showed on a healthy host. The build's health part gives snapshotBuildP95, the p95 of total over the
-        last 50 builds of snapshot.json.times: here 10 older builds of 900 s go before 50 of 2.5 s to 125 s (shuffled),
-        so the p95 (the 48th of 50) is 120 s, not one of the older ones. With 4 builds it is null: the Board keeps its
-        30 s."""
+        last 50 builds of snapshot.json.times: here 10 older builds of 900 s go before 50 of 2.5 s to 125 s (shuffled,
+        the 125 s first), so the p95 (the 48th of 50) is 120 s. A window of 51 takes a 900 s build in (122.5 s), and
+        one of 49 drops the 125 s build (117.5 s). With 4 builds it is null: the Board keeps its 30 s."""
         path = os.path.join(self.st, "snapshot.json.times")
         self.addCleanup(lambda: os.path.exists(path) and os.unlink(path))
         new = [i * 2.5 for i in range(1, 51)]
-        new = new[1::2] + new[::2]
+        new = new[-1:] + new[1:-1:2] + new[:-1:2]
         write(path, "".join(json.dumps({"ok": True, "s": {"python": 1.0, "total": t}}) + "\n" for t in [900.0] * 10 + new))
         rc, out, err = self.run_(self.args)
         self.assertEqual(rc, 0, err)
@@ -293,7 +293,7 @@ class Assemble(unittest.TestCase):
         main, red = os.path.join(self.dir, "main"), os.path.join(self.st, "mainred.json")
 
         def git(*a):
-            return subprocess.run(["git", "-C", main, *a], check=True, capture_output=True, text=True).stdout.strip()
+            return snapfix.gitdo(main, *a)
         sha = git("rev-parse", "HEAD")
         # A commit on no ref, so the fixture's main and its other cases stay as they were.
         later = git("commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "later fix")
@@ -318,6 +318,25 @@ class Assemble(unittest.TestCase):
             with mock.patch.object(records, "quarantine", lambda f, err: False):
                 rc, out, err = run_in(st, args)
         self.assertEqual((rc, out), (1, ""), err)
+
+    def test_presets_hand_no_missing_cli(self):
+        """Bug caught: presetlist() looked each CLI of clinames up on the caller's path on every snapshot, to hand the
+        preset list a missing word (here codex and opencode, on no path=) that the list (listing(), control/presets.py)
+        never reads. The snapshot (assemble.run(), presetlist()'s caller) hands missing= empty."""
+        ctl = importlib.import_module("pylib.control")
+        words = []
+
+        def spy(w, needed):  # the words presetlist() hands the preset reader, then the real reader
+            words.extend(x for x in w if x.startswith("missing="))
+            return real(w, needed)
+        real = ctl.options
+        args = [a for a in self.args if not a.startswith("clinames=")] + [
+            "clinames=codex opencode", f"path={self.dir}/nobin", f"presets0={self.dir}/nopresets0.json",
+            f"presets={self.dir}/nopresets.json", "presettop=[]", "presetrules=[]", "suitetag=conveyor-suite-ex"]
+        with mock.patch.object(ctl, "options", spy):
+            rc, _out, err = self.run_(args)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(words, ["missing="], "the snapshot handed the preset list a missing word it never reads")
 
     def test_daemon_serves_snapshot(self):
         """Bug caught: the daemon registers no module snapshot (stdb_rpc -m snapshot reaches the unknown-module
@@ -452,22 +471,20 @@ class EmptyRead(unittest.TestCase):
         """Bug caught (#3050): #7 landed and filed its one follow-up #9, which then closed without landing, and no open
         issue was left: an empty list has no readAt, so the Board kept the card with no GitHub issue that depends on
         #7 waiting on it. The snapshot reads the empty read's time from issuesread.json (inputs() gives ISSUESREAD to
-        cards.readat()); with no file the card waits as before."""
-        for read, want in ((None, [7]), ('{"readAt":"2026-11-10T07:00:00Z"}\n', [])):
-            with tempfile.TemporaryDirectory() as d:
-                st, args = fixture(d)
-                with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as f:
-                    f.writelines(line("c20261110T050000-ex-7", 7, s, t, **kw) + "\n" for s, t, kw in (
-                        ("picked", "05:00:00", {"title": "seven"}), ("landed", "05:00:01", {"sha": "b" * 40, "product": True, "filing": True}),
-                        ("filed", "05:00:02", {"followups": [9]})))
-                write(os.path.join(st, "testactions", "cards.json"), json.dumps({"cards": [
-                    {"id": "e1", "card": None, "title": "Needs 7", "time": "2026-11-10T06:00:00Z", "body": "Do it.\nDepends on: #7", "released": True}]}))
-                write(os.path.join(d, "github", "issues"), "[]")
-                if read:
-                    write(os.path.join(st, "issuesread.json"), read)
-                rc, out, err = run_in(st, args)
-                self.assertEqual(rc, 0, err)
-                self.assertEqual([c["waitsFor"] for c in json.loads(out)["queue"]["cards"]], [want], f"issuesread.json: {read}")
+        cards.readat()). The card that waits with no file is test_queue_cards_empty_read (test_snapshot_parts.py)."""
+        with tempfile.TemporaryDirectory() as d:
+            st, args = fixture(d)
+            with open(os.path.join(st, "cards.jsonl"), "a", encoding="utf-8") as f:
+                f.writelines(line("c20261110T050000-ex-7", 7, s, t, **kw) + "\n" for s, t, kw in (
+                    ("picked", "05:00:00", {"title": "seven"}), ("landed", "05:00:01", {"sha": "b" * 40, "product": True, "filing": True}),
+                    ("filed", "05:00:02", {"followups": [9]})))
+            write(os.path.join(st, "testactions", "cards.json"), json.dumps({"cards": [
+                {"id": "e1", "card": None, "title": "Needs 7", "time": "2026-11-10T06:00:00Z", "body": "Do it.\nDepends on: #7", "released": True}]}))
+            write(os.path.join(d, "github", "issues"), "[]")
+            write(os.path.join(st, "issuesread.json"), '{"readAt":"2026-11-10T07:00:00Z"}\n')
+            rc, out, err = run_in(st, args)
+            self.assertEqual(rc, 0, err)
+            self.assertEqual([c["waitsFor"] for c in json.loads(out)["queue"]["cards"]], [[]], out[:600])
 
 
 class Turn(unittest.TestCase):

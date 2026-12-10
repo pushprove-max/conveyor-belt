@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 from pylib.foreman import common, watch_alerts
+from pylib.tests import snapfix
 
 
 class Numbers(unittest.TestCase):
@@ -23,16 +24,12 @@ class Numbers(unittest.TestCase):
         self.addCleanup(setattr, common, "HOSTF", hostf)
         common.HOSTF = self.t + "/host.json"
 
-    def write(self, name, text):
-        with open(self.t + "/" + name, "w", encoding="utf-8") as f:
-            f.write(text)
-        return self.t + "/" + name
-
     def test_board_limit_keeps_number_text(self):
         # Bug caught: the limit 1e400 of the Board's data file written as Infinity, a text the alert rules' jq refuses.
-        data = self.write("data.js", 'window.DASH = {"panels": {"health": {"data": {"limit": {"pct": 1e400, "n": 1.50}}},'
-                                     ' "metrics": {"data": {"steps": [1e400]}}}};\n')
-        self.write("host.json", json.dumps({"foreman": {"board": data}}))
+        data = self.t + "/data.js"
+        snapfix.write(data, 'window.DASH = {"panels": {"health": {"data": {"limit": {"pct": 1e400, "n": 1.50}}},'
+                            ' "metrics": {"data": {"steps": [1e400]}}}};\n')
+        snapfix.write(common.HOSTF, json.dumps({"foreman": {"board": data}}))
         lims, steps = watch_alerts.board_data()
         self.assertEqual(lims, ['{"pct":1E+400,"n":1.50}'], "the limit is not written as jq -c writes it")
         # steps: one steps array a data file, each written into the rules' input by enc().
@@ -50,7 +47,8 @@ class Numbers(unittest.TestCase):
 
     def test_ledger_question_number_keeps_text(self):
         # Bug caught: a question that is the number 1e400 named "alpha: Infinity" in its alert line, not as jq's "\(.)".
-        p = self.write("decisions.jsonl", '{"id": 1e400, "askedAt": 1, "question": 1e400}\n')
+        p = self.t + "/decisions.jsonl"
+        snapfix.write(p, '{"id": 1e400, "askedAt": 1, "question": 1e400}\n')
         self.assertEqual(watch_alerts.ledger_open("alpha", p),
                          [{"id": "alpha-1E+400", "askedAt": 1, "question": "alpha: 1E+400"}])
 
