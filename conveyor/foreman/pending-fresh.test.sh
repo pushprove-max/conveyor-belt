@@ -61,7 +61,19 @@ local out; out=$(fresh "Conveyor: Alpha Work: blocked: #7" "Alpha Work: #7 is bl
 [ -z "$out" ] || fail "with no host file and the checkout 'Alpha Work', a wake of #7 blocked that health no longer holds blocked was kept: $out"
 }
 
-cases=(nyrsummary nohostfile spacename)
+# Bug caught (self-heals list): with no host file, a checkout named "Alpha:" puts lines "Alpha:: #7 ...", whose repo
+# pending_fresh read by a pattern that took both colons, so it found no separator, read no repo and relayed the wake
+# of #7, retried since, stale.
+t_colonname() {
+fixture colonname nohost
+M="$T/Alpha:"; export CONVEYOR_MAIN=$M
+mkdir -p "$M/.conveyor" && echo '{}' > "$M/.conveyor/project.json" || fail "the checkout was not made"
+echo '{"blocked": []}' > "$T/health"
+local out; out=$(fresh "Conveyor: Alpha:: blocked: #7" "Alpha:: #7 is blocked since 2026-12-08T09:58:00Z: tests failed")
+[ -z "$out" ] || fail "with no host file and the checkout 'Alpha:', a wake of #7 blocked that health no longer holds blocked was kept: $out"
+}
+
+cases=(nyrsummary nohostfile spacename colonname)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

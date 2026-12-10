@@ -40,18 +40,18 @@ from .common import (
     marked,
 )
 
-# FRESH (lib.sh): the forms of a wake's card line, each with its kind.
+# FRESHFORMS (lib.sh): the forms of a wake's card line after its "<repo>: ", each with its kind.
 FRESH_YES = "needs the owner's yes"
 # The project name a wake's line starts with, up to its first ": ": a checkout's own name can hold a space or a colon.
 WAKE_REPO = r"(?:[^\t\n:]|:(?! ))+"
 FRESH_LINES = (
-    ((rf"^(?<r>{WAKE_REPO}): (?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner's yes "
+    ((r"^(?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner's yes "
       r"since (?<t>[0-9T:-]+Z): (?<why>.*)$"), FRESH_YES),
-    ((rf"^(?<r>{WAKE_REPO}): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? is blocked since (?<t>[0-9T:-]+Z): "
+    ((r"^(?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? is blocked since (?<t>[0-9T:-]+Z): "
       r"(?<why>.*)$"), "blocked"),
-    ((rf"^(?<r>{WAKE_REPO}): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? has been blocked for [0-9hm]+ "
+    ((r"^(?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? has been blocked for [0-9hm]+ "
       r"\(since (?<t>[0-9T:-]+Z)\): (?<why>.*)$"), "still blocked"),
-    (rf"^(?<r>{WAKE_REPO}): not yet reported: blocked (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))?$", None))
+    (r"^not yet reported: blocked (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))?$", None))
 
 
 def _fresh_same(c, i):
@@ -67,15 +67,28 @@ def _fresh_same(c, i):
     return w is None or jcmp(w, g(i, "why")) == 0
 
 
-def fresh_gone(line, now, wnow=None):
+def fresh_gone(line, now, wnow=None, known=None):
     """FRESH's card test (lib.sh): whether a wake line names a card its record no longer holds as the line says,
     by health read now (now: blocked_now's object; wnow: its waiting one, for a needs-the-yes line). A line of no card
-    form, a record not read, or a review-retry line that was not logged is kept. JqError where jq stops."""
-    c = next((dict(d, k=k) for p, k in FRESH_LINES if (d := capture(line, p)) is not None), None)
+    form, a record not read, or a review-retry line that was not logged is kept. Its repo is the split at a ": ", the
+    longest repo first, whose rest has a card form and whose repo is in known (the records' repos, whether or not
+    their health read; with none given, the repos of now and wnow): a checkout no record names is named for its folder,
+    which can hold ": " (FRESHFORMS splits), and a read record "Alpha" must not take the line of a checkout
+    "Alpha: Work" whose read failed. JqError where jq stops."""
+    if known is None:
+        known = {*(now or {}), *(wnow or {})}
+    p = line.split(": ")
+    c = r = None
+    for n in range(len(p) - 1, 0, -1):
+        r, rest = ": ".join(p[:n]), ": ".join(p[n:])
+        c = next((dict(d, k=k) for f, k in FRESH_LINES if (d := capture(rest, f)) is not None), None)
+        if c is not None and r in known:
+            break
+        c = None
     if c is None or c.get("why") is not None and test(c["why"], r"; #[0-9]+ was retried \(review-retry\), but the act "
                                                                r"was not logged: "):
         return False
-    cur = opt(wnow if c["k"] == FRESH_YES else now, c["r"])
+    cur = opt(wnow if c["k"] == FRESH_YES else now, r)
     return cur is not None and not any(_fresh_same(c, i) for i in each(cur))
 
 

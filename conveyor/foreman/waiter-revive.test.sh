@@ -150,6 +150,32 @@ t_resumed() {
   endsession; gone || fail "a waiter still runs after the session's process ended"
 }
 
+# Bug caught (self-heals list): the session's start waiter (--start) relayed a wake with an empty sent-stop, so when
+# the session answered it, was closed and resumed, the resumed stop found no stop to read the transcript after and put
+# the wake back in pending: the Foreman answered it twice. The start waiter now notes the transcript's last reply
+# (k1); the resumed stop (a new session's process) reads the wake's turn after it and must not relay the wake again.
+t_startresumed() {
+  fixture startresumed
+  local tr=$T/transcript.jsonl
+  printf '%s\n' '{"type":"assistant","uuid":"k1"}' > "$tr" && mkdir -p "$FD/pending" && echo s1 > "$FD/started" \
+    && echo 'a start wake' > "$FD/pending/20261206T000000Z-1-t.wake" || fail "the fixture's wake was not made"
+  jq -cn --arg t "$tr" '{session_id: "s1", transcript_path: $t}' | CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" --start > /dev/null 2> "$T/start.err"
+  rc=$?
+  [ "$rc" = 2 ] && grep -q 'a start wake' "$T/start.err" || fail "the start waiter did not relay the wake (exit $rc): $(cat "$T/start.err")"
+  [ "$(cat "$FD/sent-stop")" = k1 ] || fail "the start waiter's sent-stop is '$(cat "$FD/sent-stop")', not the transcript's last reply k1"
+  printf '%s\n' '{"type":"user","isMeta":true,"message":{"content":"a start wake"}}' '{"type":"assistant","uuid":"k2"}' >> "$tr"
+  endsession; sleep 600 & SP=$! # sleep: the resumed session's process, ended with the case
+  export CONVEYOR_FOREMAN_SESSION_PID=$SP
+  jq -cn --arg t "$tr" '{session_id: "s1", stop_hook_active: false, transcript_path: $t}' | CONVEYOR_FOREMAN_RENEW=0 CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2> "$T/stop.err"
+  rc=$?
+  ! grep -q 'a start wake' "$T/stop.err" || fail "the resumed session's stop relayed again a wake the start waiter relayed and the session answered: $(cat "$T/stop.err")"
+  [ "$rc" = 2 ] && grep -q '^Renew: ' "$T/stop.err" || fail "the stop did not relay the renew wake (exit $rc): $(cat "$T/stop.err")"
+  # A wake relayed before the session's first reply has an empty sent-stop: its turn is read from the transcript's start.
+  printf '%s\n' '{"type":"user","isMeta":true,"message":{"content":"a first wake"}}' > "$T/new.jsonl"
+  (. "$ROOT/conveyor/foreman/lib.sh" && wake_opened "$T/new.jsonl" '' 'a first wake') || fail "wake_opened with no stop key did not find the wake's turn in a new session's transcript"
+  endsession; gone || fail "a waiter still runs after the session's process ended"
+}
+
 # D2: the Foreman's own stop (the real `foreman.sh off`) ends the watchers with no restart. Bug: with no host file, off
 # took the records as not understood and ended with an error before it stopped the waiter. CONVEYOR_MAIN: the
 # checkout the launcher names, as off never runs for no checkout.
@@ -283,7 +309,7 @@ t_startline() {
   [ "$s" = 2026-01-02T00:00:01Z ] || fail "down_since is '$s', not the move's 2026-01-02T00:00:01Z, after a waiter ended before its watchers: $(cat "$FD/waiter.log")"
 }
 
-cases=(update stderr stalekill downkeep renew resumed off sessionend giveup longps oldindex oldclaimage startline)
+cases=(update stderr stalekill downkeep renew resumed startresumed off sessionend giveup longps oldindex oldclaimage startline)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

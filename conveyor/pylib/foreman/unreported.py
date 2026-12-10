@@ -318,7 +318,8 @@ def unreported(turn, w):
         waked = None
     after = common.keptblocked(now, lrepos, after=waked) if waked is not None else {}
     try:
-        left = [x for x in left if not common_wake.fresh_gone(x, {**after, **now})]
+        known = {*repos, *(r for r, _ in common.records(quiet=True) or [])}
+        left = [x for x in left if not common_wake.fresh_gone(x, {**after, **now}, known=known)]
     except JqError:
         pass
     cards, kept = Cards(turn, now), common.keptblocked(now, lrepos)

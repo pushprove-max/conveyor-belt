@@ -405,17 +405,20 @@ blocked_now() {
 # PENDING_DROPPED: +1 a wake it removes whole, one put while it read health too (tells a watcher that put one from one that died).
 PENDING_DROPPED=0
 pending_fresh() {
-  local f repos now wnow t
+  local f repos now wnow t known
   t=$(bash "$FHERE/watch-alerts.sh" --fresh 2>/dev/null) && [[ $t =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + t))
   bash "$FHERE/flaky-fresh.sh" 2>/dev/null || :
-  repos=$(cat "$PENDING"/*.wake 2>/dev/null | sed -nE 's/^(([^:]|:[^ ])+): (.+ is blocked since |.+ has been blocked for |.+ needs the owner'\''s yes since |not yet reported: blocked ).*/\1/p' | sort -u)
+  # repos: each repo a card line can be of (FRESHFORMS splits); blocked_now passes over one with no record.
+  repos=$(cat "$PENDING"/*.wake 2>/dev/null | jq -Rr "$FRESHFORMS"'splits | select(.r != "" and (.rest | forms) != null) | .r' 2>/dev/null | sort -u)
   [ -n "$repos" ] || return 0
   now=$(blocked_now both <<<"$repos")
   [ "$(jq -c '[.blocked, .waiting] | map(length) | add' <<<"$now")" != 0 ] || return 0
   wnow=$(jq -c .waiting <<<"$now") now=$(jq -c .blocked <<<"$now")
+  # known: the repo of each record recmain reads (mine, then records), whether or not its health read.
+  known=$({ mine; records; } 2>/dev/null | cut -f1 | jq -Rcn '[inputs]') || return 0
   for f in "$PENDING"/*.wake; do
     [ -f "$f" ] || continue
-    t=$(jq -Rrs --argjson now "$now" --argjson wnow "$wnow" "$FRESH" "$f" 2>/dev/null) || continue
+    t=$(jq -Rrs --argjson now "$now" --argjson wnow "$wnow" --argjson known "$known" "$FRESH" "$f" 2>/dev/null) || continue
     if [ -z "$t" ]; then rm -f "$f" && PENDING_DROPPED=$((PENDING_DROPPED + 1)); elif [ "$t" != "$(cat "$f")" ]; then printf '%s\n' "$t" > "$f.tmp" && mv -f "$f.tmp" "$f"; fi
   done
 }
@@ -434,11 +437,22 @@ pending_fresh() {
 # follow-ups of one issue are each named there by their shared name. A "not yet reported" line takes out nothing
 # there: the watcher names its card in no wake's first line (watch_conveyor.py: the late cards are left out of it),
 # so its stale line would take out the name of a fresh card of the same ref.
-FRESH='def yes: "needs the owner'\''s yes";
-  def line: [(capture("^(?<r>(?:[^\\t\\n:]|:(?! ))+): (?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner'\''s yes since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = yes),
-    (capture("^(?<r>(?:[^\\t\\n:]|:(?! ))+): (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? is blocked since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = "blocked"),
-    (capture("^(?<r>(?:[^\\t\\n:]|:(?! ))+): (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? has been blocked for [0-9hm]+ \\(since (?<t>[0-9T:-]+Z)\\): (?<why>.*)$") | .k = "still blocked"),
-    capture("^(?<r>(?:[^\\t\\n:]|:(?! ))+): not yet reported: blocked (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))?$")] | first;
+# FRESHFORMS: forms, the card forms of a line's text after "<repo>: ", each with its kind (null with none); splits, each
+# way to read a line as "<repo>: <text>" at one of its ": ", the longest repo first. A repo is not read from the text
+# alone: a checkout no record names is named for its folder, which can hold ": " or end in ":", so a line's repo is
+# the first split whose repo is a known record ($known, whether or not its health read: a record "Alpha" read must not
+# take the line of a checkout "Alpha: Work" whose read failed), and its line is kept when that repo's health did not
+# read ($now, or $wnow for a needs-the-yes line; pylib/foreman/common_wake.py fresh_gone).
+FRESHFORMS='def yes: "needs the owner'\''s yes";
+  def forms: [(capture("^(?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner'\''s yes since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = yes),
+    (capture("^(?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? is blocked since (?<t>[0-9T:-]+Z): (?<why>.*)$") | .k = "blocked"),
+    (capture("^(?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))? has been blocked for [0-9hm]+ \\(since (?<t>[0-9T:-]+Z)\\): (?<why>.*)$") | .k = "still blocked"),
+    capture("^not yet reported: blocked (?<ref>.+?)(?: \\(card (?<id>[A-Za-z0-9._-]+)\\))?$")] | first;
+  def splits: split(": ") as $p | range($p | length - 1; 0; -1) as $n | {r: ($p[:$n] | join(": ")), rest: ($p[$n:] | join(": "))};
+'
+FRESH=$FRESHFORMS'
+  def line: first(splits | . as $s | .rest | forms | select(. != null) | .r = $s.r
+    | select(.r as $r | any($ARGS.named.known[]; . == $r))) // null;
   def card: line
   | select(. != null and (.why == null or (.why | test("; #[0-9]+ was retried \\(review-retry\\), but the act was not logged: ") | not))) | . as $c
   | (if $c.k == yes then $ARGS.named.wnow else $now end) as $cur
@@ -450,8 +464,8 @@ FRESH='def yes: "needs the owner'\''s yes";
   | if $g == [] then $l | join("\n")
     else [$l[1:][] | select([card] == [])] as $keep
       | if $keep == [] then ""
-        else ($l[0] | if startswith("Conveyor: ") then "Conveyor: " + (ltrimstr("Conveyor: ") | split(" | ") | map(index(": ") as $i
-            | if $i == null then . else .[:$i] as $r | (.[$i + 2:] | split("; ") | map(index(": ") as $j
+        else ($l[0] | if startswith("Conveyor: ") then "Conveyor: " + (ltrimstr("Conveyor: ") | split(" | ") | map(. as $p | ([$g[].r | select(. as $r | $p | startswith($r + ": "))] | max_by(length)) as $r
+            | if $r == null then . else (.[($r | length) + 2:] | split("; ") | map(index(": ") as $j
                 | if $j != null and (.[:$j] | IN("blocked", "still blocked", yes)) then .[:$j] as $k
                   | (reduce ($g | map(select(.r == $r and .k != null and (.id == null or .k == $k))) | unique_by([.ref, .id])[]) as $x (" \(.[$j + 2:]) ";
                       split(" \($x.ref) ") | if $x.id == null or length == 1 then join(" ") else .[0] + " " + (.[1:] | join(" \($x.ref) ")) end)
@@ -467,10 +481,11 @@ stop_key() {
 }
 # wake_opened <transcript> <stop key> <wake's first line>: 0 when the wake relayed at that stop opened a turn: a user
 # entry after the assistant entry of that key holds the line in its text (as pylib/foreman/stop.py _opens reads a wake
-# turn). Nonzero with no transcript, key or line, a key not in it, or no such entry.
+# turn). An empty key (a wake relayed before the session's first reply: waiter.sh deliver) reads from the transcript's
+# start. Nonzero with no transcript or line, a key not in it, or no such entry.
 wake_opened() {
-  [ -f "${1:-}" ] && [ -n "${2:-}" ] && [ -n "${3:-}" ] || return 1
-  jq -Rne --arg k "$2" --arg w "$3" 'first(foreach (inputs | fromjson? | objects) as $e (false;
+  [ -f "${1:-}" ] && [ -n "${3:-}" ] || return 1
+  jq -Rne --arg k "${2:-}" --arg w "$3" 'first(foreach (inputs | fromjson? | objects) as $e ($k == "";
       . or ($e.type == "assistant" and $e.uuid == $k);
       select(. and $e.type == "user" and ($e.message.content | if type == "string" then . elif type == "array"
         then [.[] | objects | select(.type == "text") | .text | strings] | join("\n") else "" end | contains($w))))) // false' "$1" >/dev/null 2>&1

@@ -106,8 +106,9 @@ filed "gh issue create --title 'see --label bug' --label debug --body-file $(bod
 }
 
 # Bug caught (review E1): a Done-when bullet `- <no-break space>` is text to both filing gates and no item to DONEWHEN,
-# and a `### Notes` line with `- y` after it (a fenced `## Example` before them too) gave DONEWHEN the item `y`, so the
-# hook and gh_write's issueform passed a section with no item of its own. Both bodies are refused by both gates; a
+# and a `### Notes` line with `- y` after it gave DONEWHEN the item `y` (with a fenced `## Example` before them,
+# DONEWHEN's read ends at that line and gives no item), so the hook and gh_write's issueform passed a section with no
+# item of its own. Both bodies are refused by both gates; a
 # real bullet before `### Notes` still passes both.
 t_nbsp() {
 case_ nbsp

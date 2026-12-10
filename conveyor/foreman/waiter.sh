@@ -102,9 +102,12 @@ foreman "$SID" || exit 0
 # A mark an older engine's claim wrote has no file in marks.sh's MARKS, so shim.sh ends this session's --check hooks
 # once a run on this engine exited 0 (shim.sh, checked): this run (its Stop hook's at the latest) writes it.
 [ -z "$SID" ] || [ "$(marked)" != "$SID" ] || { f=$(markfile "$SID") && [ ! -e "$f" ] && markindex "$SID"; } || :
-# KEY: the stop this Stop hook runs at (stop_key), kept by a waiter that moved to a new install. Other hooks read none.
+# TPATH: the session's transcript, as the hook's input names it (a waiter that moved to a new install passes it on).
+# KEY: the stop this Stop hook runs at (stop_key), kept by a waiter that moved to a new install. Other hooks read none:
+# their deliver notes the transcript's last reply at the relay instead.
+TPATH=$(jq -r '.transcript_path // empty | strings' <<<"$IN" 2>/dev/null)
 KEY=''
-[ -n "$MODE" ] || KEY=${CONVEYOR_FOREMAN_STOP-$(stop_key "$(jq -r '.transcript_path // empty | strings' <<<"$IN" 2>/dev/null)")}
+[ -n "$MODE" ] || KEY=${CONVEYOR_FOREMAN_STOP-$(stop_key "$TPATH")}
 # FROM: the commit of the install this copy runs from, by the path it was started by (the shim's, links not
 # followed); empty when it runs from a checkout, which never moves.
 VERSIONS=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions
@@ -314,12 +317,15 @@ deliver() {
   t=$(bash "$FHERE/idle-fresh.sh" 2>/dev/null)
   [[ ${t##*$'\n'} =~ ^[0-9]+$ ]] && PENDING_DROPPED=$((PENDING_DROPPED + ${t##*$'\n'}))
   local text; text=$(pending_run "$ACK" "$(sed '$d' <<<"$t")") || return 1
+  # k: the stop sent-stop names, the turn the wake opens follows it: this stop's KEY, or for another hook (the
+  # session's start) the transcript's last reply now, empty before the session's first one.
+  local k=$KEY; [ -n "$k" ] || k=$(stop_key "$TPATH")
   trap '' TERM HUP INT PIPE
   printf '%s\n' "$text" >&2 || { why="its hook's stderr takes no wake (the session no longer reads it); the wake waits in pending, and the waiter its restarter starts relays it at the next stop"; stop_all; reviver; exit 0; }
   trap - PIPE
   live
   printf '%s\n' "$text" > "$FD/last-wake.txt"
-  printf '%s\n' "$KEY" > "$FD/sent-stop"
+  printf '%s\n' "$k" > "$FD/sent-stop"
   while IFS= read -r f; do mv -f "$f" "$f.sent-$SID.$CONVEYOR_FOREMAN_SESSION_PID"; done < "$ACK"
   why='it delivered a wake'
 }
@@ -359,7 +365,7 @@ if [ -z "$MODE" ] && [ -n "$AFTER" ]; then
     to=${f##*.sent-} keep=true
     if [ "$lost" = false ] && [ "$to" = "$SID.$CONVEYOR_FOREMAN_SESSION_PID" ]; then keep=false
     elif [ "$lost" = false ] && [ -n "$SID" ] && [[ $to == "$SID".* ]]; then
-      [ -n "$opened" ] || { opened=false; wake_opened "$(jq -r '.transcript_path // empty | strings' <<<"$IN" 2>/dev/null)" "$sent" "$(head -n 1 "$FD/last-wake.txt" 2>/dev/null)" && opened=true; }
+      [ -n "$opened" ] || { opened=false; wake_opened "$TPATH" "$sent" "$(head -n 1 "$FD/last-wake.txt" 2>/dev/null)" && opened=true; }
       [ "$opened" = false ] || keep=false
     fi
     if [ "$keep" = true ]; then mv -f "$f" "${f%.sent-*}"; else rm -f "$f"; fi
@@ -407,7 +413,7 @@ while :; do
   # closes this waiter.lock, so its flock takes it; a held one keeps its fd 7), with this one's renew time.
   if new=$(moved); then
     stop_all; log "moves to the install $new"; trap - EXIT; reviver
-    CONVEYOR_FOREMAN_END=$end CONVEYOR_FOREMAN_STOP=$KEY exec bash "$VERSIONS/$new/conveyor/foreman/waiter.sh" $MODE <<<"$(jq -cn --arg s "$SID" '{session_id: $s}')"
+    CONVEYOR_FOREMAN_END=$end CONVEYOR_FOREMAN_STOP=$KEY exec bash "$VERSIONS/$new/conveyor/foreman/waiter.sh" $MODE <<<"$(jq -cn --arg s "$SID" --arg t "$TPATH" '{session_id: $s} + if $t == "" then {} else {transcript_path: $t} end')"
   fi
   # The install it runs from is gone, with no other to move to: its watchers cannot be started again from it, so it
   # never runs on with one missing. One wake, then it ends; no handoff, as its own waiter.sh is gone too.

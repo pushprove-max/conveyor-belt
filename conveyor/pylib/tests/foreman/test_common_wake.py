@@ -184,6 +184,13 @@ class FreshGone(unittest.TestCase):
         self.assertTrue(common_wake.fresh_gone(line, {"Alpha:Work": []}),
                         f"the line {line!r} was kept, though health of Alpha:Work holds no blocked card")
 
+    def test_fresh_gone_reads_a_repo_name_with_colon_space(self):
+        # Bug caught (self-heals list): FRESH_LINES read the repo up to the first ": ", so a line of the checkout
+        # "Alpha: Work" was read as the repo "Alpha", whose health was not read, and the stale line was kept.
+        line = "Alpha: Work: #7 is blocked since 2026-12-08T09:58:00Z: tests failed"
+        self.assertTrue(common_wake.fresh_gone(line, {"Alpha: Work": []}),
+                        f"the line {line!r} was kept, though health of 'Alpha: Work' holds no blocked card")
+
 
 class OwedLines(unittest.TestCase):
     def setUp(self):
