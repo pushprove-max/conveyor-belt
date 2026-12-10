@@ -540,10 +540,17 @@ function rowOf($: EngineInterface, e: RowEnv) {
       })
       // A blocked card's (Row alone) buttons go together on the line under it: when the armed button's whole prompt
       // would push a button to one more line, it reads only its ask, and what the second press does goes under the row.
+      // When even the ask does (`[ Click again ]` beside Hold and Close from 31 to 35 columns), the ask is cut to the
+      // room left, to no less than one character and `…`, as cutLabels cuts.
       const arm = shown.find(s => s.armed)
-      if (alone && arm && !again && w >= ONE_A_LINE && shown.reduce((x, s) => x + 1 + s.extra + cols(s.label), INDENT.length - 1) > w) {
-        again = arm.a.again
-        arm.label = plain(fitWidth([{ t: arm.ask }], w - 4))
+      const over = () => shown.reduce((x, s) => x + 1 + s.extra + cols(s.label), INDENT.length - 1) - w
+      if (alone && arm && w >= ONE_A_LINE && over() > 0) {
+        if (!again) {
+          again = arm.a.again
+          arm.label = plain(fitWidth([{ t: arm.ask }], w - 4))
+        }
+        const o = over()
+        if (o > 0) arm.label = plain(fitWidth([{ t: arm.label }], Math.max(2, cols(arm.label) - o)))
       }
       // A project's CONTROLS row (cutLabels); a row with an armed button keeps its whole prompt and wraps.
       const cut = section === 'CONTROLS' && r.addr.startsWith('loop:') && !alone && !shown.some(s => s.armed)

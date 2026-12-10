@@ -805,9 +805,10 @@ snapprint() {
 # (its reason starts with YES or LINTYES, yesforms() with the pack's owner.name: block(), lib/card.sh) is in waiting
 # instead, as views.sh splits health's, with its sentence: the reason after that start; building, waitingCount and
 # running, the running loop's count at its last turn (loop.json, run(): running is every card of it in progress, in
-# review and in its Test step too), and each card in progress (on the kept belt and not landed, or in started) that
-# loop.json's cards do not name, picked at or after loop.json's last write (turncount() writes it before the turn's
-# pick, and again only when it changes), null when no process of that loop lives, and left out when there is no
+# review and in its Test step too), building and running each with each card in progress (on the kept belt and not
+# landed, or in started) that loop.json's cards do not name, picked at or after loop.json's last write (turncount()
+# writes it before the turn's pick, and again only when it changes, so a read between two picks of one turn has the
+# card on the belt but not in the count), null when no process of that loop lives, and left out when there is no
 # loop.json (the loop does not run on this machine, so there is no count of it here to read); landed, the
 # count of landed cards on the belt for their push, which no loop count holds: those the kept snapshot's belt has
 # landed with no closing line since, and, unless the rule "Push when a card lands" is off, each card whose last
@@ -931,11 +932,12 @@ recordsnow() { # <snapshotAt> [<counts>]
            + [$s.open | objects | .held | arrays | .[] | objects | .reasons | arrays | .[] | objects | select(.kind == "card" and .step == "blocked") | .card | strings]
            | unique | map(select($have[.] == null)))}
       # loop.json is written before its turn picks, and again only when it changes: a card in progress that its cards
-      # do not name, picked at or after its last write (its mtime, at), is in progress too, on the kept belt or started.
-      | if (.running | type) == "number" then .running += ([
-          ([$s.belt | arrays | .[] | objects | select(.landed != true and (.card | type) == "string" and $have[.card] != null and $ended[.card] == null) | {card, t: .pickedAt}]
+      # do not name, picked at or after its last write (its mtime, at), is in progress too, on the kept belt or started,
+      # and takes a slot: building counts it as running does (bug: ON THE BELT showed 0/4 slots beside it).
+      | if (.running | type) == "number" then ([([$s.belt | arrays | .[] | objects | select(.landed != true and (.card | type) == "string" and $have[.card] != null and $ended[.card] == null) | {card, t: .pickedAt}]
             + [.started[] | .card as $c | {card: $c, t: ([$new[] | select(.card == $c and .step == "picked") | .time] | last)}])
-          | unique_by(.card)[] | select((.card | IN($loop.cards[]) | not) and ((.t | fromdate?) // 0) >= $loop.at)] | length) else . end
+          | unique_by(.card)[] | select((.card | IN($loop.cards[]) | not) and ((.t | fromdate?) // 0) >= $loop.at)] | length) as $since
+        | reduce ("running", "building") as $k (.; if (.[$k] | type) == "number" then .[$k] += $since else . end) else . end
       # With no loop.json the loop does not run on this machine: its counts are not here to read, so none is given.
       | if $here then . else del(.building, .waitingCount, .running) end'
 }

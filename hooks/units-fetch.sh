@@ -291,14 +291,15 @@ if [ "$mode" = stamp ]; then
   # the key stays, the next stamp reads the folders there in place of asking the engine once a record; a key that
   # cannot be read keeps none, as with a host file that is there and is not a file, or one that a link above it which
   # leads nowhere hides (the engine reads and refuses both). With no host file there (p_absent, as the engine's
-  # nohost() reads it; the session reads the checkout's conveyor/host.json), the engine
+  # nohost() reads it, from the engine's portable.sh; an engine older than this script has none, and the key then
+  # takes this script's own, which it sends; the session reads the checkout's conveyor/host.json), the engine
   # reads none and names each checkout's conveyor/state: the key is then the checkouts' folders alone, and a host file
   # made later gives another key. The key is read before the engine is asked, so a change while
   # it names the folders gives the next stamp another key. A host file changed in the second the folders are named
   # keeps none (a later change in that second would keep its time), nor does a folder not named. The file's name is a
   # checksum of the records and the engine asked.
   uk=$(cksum <<<"$got") uk=${uk%% *}
-  kc='set -o pipefail; . "$1" && p_path || exit 1; h=$2; shift 2; { if [ -f "$h" ]; then jq -r "(.main, .stateDir, (.records | arrays | .[] | objects | .main)) | strings" "$h" || exit 1; elif ! p_absent "$h"; then exit 1; fi; printf "%s\n" "$@"; } | while IFS= read -r p; do p_realpath "$p" && p_realpath "$p/conveyor/state" || exit 1; printf "%s\n" "$(cd "$p" 2>/dev/null && pwd -P)"; done | tr "\n" "\t"'
+  kc='set -o pipefail; '"$(declare -f p_absent)"'; . "$1" && p_path || exit 1; h=$2; shift 2; { if [ -f "$h" ]; then jq -r "(.main, .stateDir, (.records | arrays | .[] | objects | .main)) | strings" "$h" || exit 1; elif ! p_absent "$h"; then exit 1; fi; printf "%s\n" "$@"; } | while IFS= read -r p; do p_realpath "$p" && p_realpath "$p/conveyor/state" || exit 1; printf "%s\n" "$(cd "$p" 2>/dev/null && pwd -P)"; done | tr "\n" "\t"'
   kc=$(jq -r --arg s "$kc" --arg l "$engine/conveyor/lib/portable.sh" '"bash -c \($s | @sh) _ \($l | @sh) \"$h\" \([.records[].main | @sh] | join(" "))"' <<<"$got")
   sp='nl=$(printf "\n_"); nl=${nl%_}; h=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json; sf=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/units-dirs-'"$uk"'; hi=$(stat -L -c "%Y %d:%i" "$h" 2>/dev/null || stat -L -f "%m %d:%i" "$h" 2>/dev/null); sk=${hi%% *} sw=1 sn=; ks=$hi/$('"$kc"' 2>/dev/null) || sw=0; sc=$(cat "$sf" 2>/dev/null)$nl; kk=${sc%%"$nl"*} sc=${sc#*"$nl"} su=0; [ "$sw" = 0 ] || [ "$kk" != "$ks" ] || su=1; '
   ss='[ "$su" = 1 ] || [ "$sw" = 0 ] || [ "${sk:-0}" -ge "$(date +%s)" ] || { mkdir -p "${sf%/*}" && printf "%s\n%s" "$ks" "$sn" > "$sf.$$" && mv -f "$sf.$$" "$sf"; } 2>/dev/null; :'

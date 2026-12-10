@@ -658,7 +658,7 @@ turncount() {
   fi
   [ -z "$why" ] || [ -z "$old" ] || why+="; the loop $([ -n "$serve" ] && echo "restarts on the $([ -n "$FOLLOW" ] && echo "checkout's new code" || echo "project's Conveyor commit") once its push is done" || echo "ends once its cards and push are done")"; blockhold; turnsay # blockhold: the pause of the picks after cards blocked in a row (lib/blockrun.sh)
 }
-turnsay() { # What the loop says of itself (SAYS, loop.json), from run()'s own variables: by turncount(), and again after a turn's picks (turnpickstep()), so the cards they started count before the next turn. Written only when it changed (said).
+turnsay() { # What the loop says of itself (SAYS, loop.json), from run()'s own variables: by turncount(), after each pick that starts a card (turnpicks(), lib/pick.sh), and again after a turn's picks (turnpickstep()), so the cards they started count before the next pick and the next turn. Written only when it changed (said).
   # building: the cards counted against the cap, and waiting: those left out of the machine's count as they only wait (health()); reviewing and testing: those in their review (with the judge) or test step and not waiting (offcap());
   # running: every card of the loop in progress, waiting or not, in whatever step (the Foreman's count on the belt); cards: their card ids (cardsrun()), so the snapshot tells one landed since this turn from one landed before it.
   # only: the issues of a run limited by --only (ONLY), null for none: such a loop picks no fix card (pick(), lib/pick.sh), which health says.

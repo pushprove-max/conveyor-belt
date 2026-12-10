@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # Engine cases of one self-heals batch of area:engine (50), each by a direct call of the function that had the fault:
-# the stale notice of the loop's count (turncount(), lib/run.sh), the picks after a wake (turnpicks(), lib/pick.sh),
+# the stale notice of the loop's count (turncount(), lib/run.sh), the picks after a wake and loop.json's counts between
+# two picks (turnpicks(), lib/pick.sh),
 # the Self-heals upkeep job's once-only mark (healscheck1203(), lib/healsrejudge.sh) and a card's files at its end
 # (clean(), lib/push.sh). The batch's diff scan cases are t_relscanfilefixed and t_relscanfiledelgone (relscan.test.sh),
 # and those its review asked for here: the filed mark of a line left of two same lines (t_h50filemoved) and of an
@@ -38,11 +39,29 @@ t_h50nownew() {
     cardon() { [ -e "$STUB/woke" ] || { c=$(ctl) && ctlput "$c" "$(jq -c ".now = [7]" <<<"$c")" && : > "$STUB/woke"; } || echo "now 7 was not saved" >&2; echo "${RAN:-}"; }
     stdbkeeps() { [ ! -e "$STUB/woke" ] || nudged=1; }
     declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    idles=0 self= why= blockrun=0 rev=0 tst=0 said= # as run() sets them: turnsay() reads them after each start
     turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait; echo "end: $TURNEND"'
   local out; out=$(cat "$T/$CASE/run.out")
   [ -e "$STUB/woke" ] && ! grep -q 'did not ask\|was not saved' <<<"$out" || fail "the turn did not reach its picks, or #7 was not put in now after the first: $out"
   [ "$(grep -c '^started: issue' <<<"$out")" = 1 ] && grep -qx 'end: wake' <<<"$out" \
     || fail "a wake that put #7, not in the turn's issues, in now: the picks did not end at the wake after 1 card: $out"
+}
+
+# Bug it catches: after each pick that started a card, turnpicks() counted the running cards again (cardsrun()) but
+# added one to the turn's building, so a card that ended during the picks (its job gone: mine's pid 1 here) left
+# loop.json's running 1 (or 0) below its building 2. stdbkeeps(), which turnpicks() runs between two picks, reads
+# loop.json after the first pick, then pauses the loop so the turn picks no more.
+t_h50picksaycounts() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"; loop control cap 4 > /dev/null || fail "cap 4 was refused"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }; overlap() { OVL=$1; }
+    stdbkeeps() { [ -e "$STUB/paused" ] || { echo "loop.json: $(jq -c "[.building, .running, (.cards | length)]" "$SAYS")"; loop control pause > /dev/null && : >"$STUB/paused"; } || echo "control pause was refused"; }
+    declare -A shuts=() took=() mine=([1]="c20260101T000000-r-5 5"); asking="" urgent="" building=1 others=0 cap=4 left=5 pct="" now=running inuse=1 running=1 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    idles=0 self= why= blockrun=0 rev=0 tst=0 said= runcards=c20260101T000000-r-5$'"'"'\n'"'"' # as run() sets them
+    turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ "$(grep -c '^started: issue' <<<"$out")" = 1 ] || fail "the turn did not pick one card before its pause: $out"
+  grep -qx 'loop.json: \[2,2,2\]' <<<"$out" || fail "after one pick beside one card of the turn's count, loop.json's [building, running, cards] were not [2,2,2]: $out"
 }
 
 # Self-heals entry h0501c48c7665. Bug it catches: the migration waited for the self-heals list's lock while

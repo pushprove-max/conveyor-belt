@@ -135,4 +135,17 @@ same 'the next stamp reads the state folder it kept' 'differs' "$([ "$kept" != "
 mkdir -p "$SH/.config" && ln -s "$T/nowhere" "$SH/.config/conveyor"
 same 'with the config folder a link that leads nowhere, stamp no longer reads the folder it kept' \
   "$first" "$(sstamp)" stamp-cache-stale-config
+# Bug it catches: the cache key called p_absent from the build machine's engine, and an engine older than this fetch
+# has none: with only the checkout's conveyor/host.json, the key failed, no cache was kept, and every stamp ran
+# `conveyor.sh state-dir` once for each record. The older engine's portable.sh is this copy's with p_absent's
+# definition taken out; its stub engine logs each state-dir. The build machine is reached over the ssh stub above.
+O=$T/old OH=$T/oldhome
+mkdir -p "$O/conveyor/lib" "$OH" "$T/far2/conveyor" "$T/rec2"
+sed '/^p_absent() {/,/^}/d' "$DIR/../conveyor/lib/portable.sh" > "$O/conveyor/lib/portable.sh"
+printf '%s\n' '#!/usr/bin/env bash' "echo \"\$*\" >> '$O/log'" '[ "$1" != state-dir ] || echo "$CONVEYOR_MAIN/conveyor/state"' > "$O/conveyor/conveyor.sh"
+jq -n --arg o "$O" --arg r "$T/rec2" '{host: "lab", ssh: "lab", main: $o, records: [{repo: "rec2", main: $r}]}' > "$T/far2/conveyor/host.json"
+ostamp() { (cd "$T/far2" && HOME=$OH XDG_CONFIG_HOME=$OH/.config XDG_CACHE_HOME=$OH/.cache PATH=$M/bin:$PATH bash "$FETCH" stamp > /dev/null 2>&1); }
+ostamp; ostamp
+same 'with an engine that has no p_absent, the second stamp asks the engine for no state folder' \
+  'state-dir' "$(cat "$O/log" 2>&1)" stamp-cache-old-engine
 [ "$fails" = 0 ]

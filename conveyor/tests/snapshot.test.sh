@@ -431,6 +431,24 @@ t_snapkeptpushfiling() {
   [ "$s" = "[[\"$c\",\"2026-11-17T10:03:00Z\"]]" ] || fail "recordsNow.blocked after the push of a card blocked on its failed filing: $s"
 }
 
+# Self-heals entry hd305d1846df3. Bug it catches: a read between two picks of one turn has the card the first started
+# (its picked line, after loop.json's last write) but loop.json's count from before it, and recordsNow.building stayed
+# 0, so ON THE BELT showed 0/4 slots beside it. Once loop.json names the card, it counts once.
+t_snapkeptbuildsince() {
+  local c=c20261117T100000-r-9 t s
+  setup '[]'; keptsnap '{"health": {"blocked": []}, "needsYou": {"blocked": []}}'
+  printf -v t '%(%Y%m%d%H%M.%S)T' "$((EPOCHSECONDS - 10))"
+  jq -cn --argjson p "$$" '{pid: $p, state: "running", building: 0, waiting: 0, running: 0, cards: []}' > "$ST/loop.json" && touch -t "$t" "$ST/loop.json" \
+    || fail "loop.json could not be written"
+  keptline "$c" 9 picked "$(utcat "$EPOCHSECONDS")" '{"title": "t"}'
+  s=$(keptread | jq -c '.recordsNow | [.building, .running]')
+  [ "$s" = '[1,1]' ] || fail "with loop.json (building 0, cards []) and $c picked since: recordsNow [building, running] are $s, not [1,1]"
+  jq -cn --argjson p "$$" --arg c "$c" '{pid: $p, state: "running", building: 1, waiting: 0, running: 1, cards: [$c]}' > "$ST/loop.json" && touch -t "$t" "$ST/loop.json" \
+    || fail "loop.json could not be written"
+  s=$(keptread | jq -c '.recordsNow | [.building, .running]')
+  [ "$s" = '[1,1]' ] || fail "with loop.json (building 1, cards [$c]) and $c picked since: recordsNow [building, running] are $s, not [1,1]"
+}
+
 # The writer cases below use the helpers of helpers/snapwriter.sh: writersetup, writerkept, hourmid and writerend.
 
 # Bug it catches: snapsame() never kept an idle snapshot built in an earlier hour, so with the test-speed survey off

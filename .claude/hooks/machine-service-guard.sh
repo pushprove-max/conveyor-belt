@@ -44,8 +44,8 @@ runs() {
     # live[i]: word i as bash runs it, with each $ and backtick it does not run made a _ (live_mask).
     masked=$(live_mask "${seg:1}")
     mapfile -d '' -t live < <(seg_words "$masked")
-    # A masked $'...' can cut a word in two at a redirect (`$'2'>/dev/null` is one word, `$'_'>/dev/null` two), and
-    # then live[i] is not word i: each word is then read as live when the command has a live one anywhere.
+    # live_mask keeps the words seg_words cuts; should the counts still differ, live[i] is not word i: each word is then
+    # read as live when the command has a live one anywhere, so the guard refuses more, never less.
     if [ "${#live[@]}" != "${#words[@]}" ]; then
       live=()
       [[ $masked == *'$('* || $masked == *'`'* ]] && live=("${words[@]}")
@@ -148,25 +148,26 @@ heredoc_runs() {
   return 1
 }
 # live_mask <command>: prints the command with each $ and backtick that bash does not run as written made a _: one in
-# single quotes, one after a backslash, and every character of a $'...' text (its escapes can make a backtick). A $( )
-# or backtick outside those runs (one in double quotes too) and stays. seg_words takes the quotes off, so a word alone
-# cannot tell `\`` or '`' (data that bash passes on) from a live backtick; each change keeps one byte that is no quote,
-# space, \ or >, so seg_words cuts the masked text into the same words (but where a $'...' gives the word before a >,
-# which runs checks), and word i holds a live one only when bash runs one there: a live $( ) in one word makes no
-# other word a command.
+# single quotes, one after a backslash, and one in the text of a $'...' (its escapes can make a backtick), which is
+# written as that text decoded (as seg_words decodes it), in single quotes. A $( ) or backtick outside those runs (one
+# in double quotes too) and stays. seg_words takes the quotes off, so a word alone cannot tell `\`` or '`' (data that
+# bash passes on) from a live backtick; each change keeps one byte that is no quote, space, \, digit, & or > (none of
+# which seg_words cuts a word by), so seg_words cuts the masked text into the same words, and word i holds a live one
+# only when bash runs one there: a live $( ) in one word makes no other word a command.
 live_mask() {
-  local t=$1 q="" i c out=""
+  local t=$1 q="" i c d out="" SW_RAW SW_END
   for ((i = 0; i < ${#t}; i++)); do
     c=${t:i:1}
     if [ "$q" = "'" ]; then [ "$c" != "'" ] || q=""
-    elif [ "$q" = "\$'" ]; then
-      if [ "$c" = "'" ]; then q=""; elif [ "$c" = '\' ]; then out+=__; i=$((i + 1)); continue; else c=_; fi
     elif [ "$c" = '\' ]; then out+=$c; i=$((i + 1)); c=${t:i:1}
     else
       case $c in
         '"') if [ "$q" = '"' ]; then q=""; else q='"'; fi ;;
         "'") [ -n "$q" ] || q="'" ;;
-        '$') if [ "${t:i+1:1}" = "'" ] && [ -z "$q" ]; then q="\$'"; out+="\$'"; i=$((i + 1)); continue; fi ;;
+        # The $'...' text up to its closing quote, as seg_words reads it (sw_ansi, lib/shell-words.sh).
+        '$') if [ "${t:i+1:1}" = "'" ] && [ -z "$q" ]; then
+               sw_ansi "$t" "$i"; d=${SW_RAW@E}; out+=$(shq "${d//[\$\`]/_}"); i=$SW_END; continue
+             fi ;;
       esac
       out+=$c; continue
     fi

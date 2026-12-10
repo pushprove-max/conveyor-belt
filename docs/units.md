@@ -518,7 +518,9 @@ Board:
 ```
 
 After one press, a button of this line shows its full prompt when the buttons still fit on one line. When they do not
-fit, the button shows only `Click again`, and what the second press does goes under the buttons.
+fit, the button shows only `Click again`, and what the second press does goes under the buttons. When `Click again`
+does not fit either, it is cut short (`Click…`), so the buttons stay on one line. In a pane under 30 columns wide,
+each button has a line of its own, as on the other lines.
 
 Any other line starts with its text, then its buttons. A button of the line with a key has the key after it in dim
 text, for example `[ Pause after current ] p`. The `[ Undo ]` of a done line does not show its key, `u`. One space

@@ -665,7 +665,11 @@ turnpicks() {
   local r s k f woke='' PLANONLY='' NOWCTL='' OVLTURN=open OVLN='' OVLCARDS='' PICKTURN=''; relunder || PICKTURN=$(mktemp -d) || PICKTURN=''
   turnpicked; r=$?; s=$r
   while [ "$r" = 0 ] || { [ "$r" = 1 ] && [ -z "$woke" ] && [ -n "$PICKTURN" ] && [ "${nudged:-}" != "${ISSUESWOKE:-}" ]; }; do
-    [ "$r" != 0 ] || building=$((building + 1)) inuse=$((inuse + 1)) RUNNING=$((RUNNING + 1))
+    # A card started (mine[$!], turnpick()): the turn's counts each take it, and loop.json says so before the next pick
+    # (turnsay()), so a snapshot between two picks has it in building. Each count is the turn's own plus the cards
+    # started since; turnpickstep() counts them all again after the picks. Running alone is not counted again here
+    # (cardsrun()): a card that ended during the picks would leave loop.json's running below its building.
+    [ "$r" != 0 ] || { building=$((building + 1)) inuse=$((inuse + 1)) RUNNING=$((RUNNING + 1)) running=$((running + 1)); runcards+=${mine[$!]%% *}$'\n'; turnsay; }
     f=$(ctl 2>/dev/null) || f=''; k=$(jq -r --argjson d "$CAP0" '.cap // $d' <<<"$f" 2>/dev/null) && [ -n "$k" ] && cap=$k
     [ -z "${lim:-}" ] || [ "$cap" -le "$lim" ] || cap=$lim
     [ "$building" -lt "$cap" ] || { TURNEND=full; break; }; ! apifresh || { TURNEND=api; break; }
