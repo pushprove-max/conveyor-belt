@@ -175,6 +175,11 @@ landbranch() { # <branch> [heals-fix | lint-yes]
   echo "conveyor: card $c, branch $br: ${end:-no closing line}"
   [[ $end == landed\ * ]]
 }
+# The land branch of a card of issue 0, from <its lines>: its first picked line's branch; nothing for any other card.
+# Read by branchback() and by retry()'s refusal (freshsay(), lib/issues.sh).
+cardbranch() { jq -rs 'map(select(.step == "picked")) | first | select(.issue == 0) | .branch | strings' <<<"$1"; } # <its lines>
+# The commit at the tip of local branch <branch>; fails when the branch is gone.
+branchtip() { git rev-parse -q --verify "refs/heads/$1^{commit}"; } # <branch>
 # Under the lock, from retry() (lib/issues.sh) before it moves the lines out: a blocked land-branch card of issue 0 (its
 # picked line names its branch) given back by its card id joins the record of the cards with no GitHub issue (TACARDS)
 # as the card of a new entry named "Branch: <branch>", so the loop picks it again (testpick()) and its next card starts
@@ -190,12 +195,12 @@ landbranch() { # <branch> [heals-fix | lint-yes]
 # Sets BACKID to the entry it added, for branchdrop() if the move fails.
 branchback() { # <card> <its lines> [the dated folder that --fresh drops kept work to] [non-empty: given back already]
   local br k tip held='' r from to made='' bi='' old='' new
-  br=$(jq -rs 'map(select(.step == "picked")) | first | select(.issue == 0) | .branch | strings' <<<"$2") || return 1
+  br=$(cardbranch "$2") || return 1
   [ -n "$br" ] || return 0
   # BRANCH, main's name, is the pack's (names(), lib/prompts.sh): `retry` reads no pack names before this, and
   # laneheld() (lanein()), the kept patch and branchissue() all read it.
   names || return 1
-  tip=$(git rev-parse -q --verify "refs/heads/$br^{commit}") || tip=''
+  tip=$(branchtip "$br") || tip=''
   ! laneheld "$br" "$tip" || owneronly land || return 1
   # A card given back already (the fourth argument, from retry(), which found its entry) never joins: that entry was read
   # once there, and a shut (testcardact(), not under this command's lock) can take it off before this read (#1863).

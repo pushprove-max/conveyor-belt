@@ -20,6 +20,15 @@ strays() {
 # picks its main commit's entry again, a new card built from nothing. So is a card of no issue (a Tests page card, a Foreman order, a review follow-up, a release fix card or a split part: testpick(),
 # lib/testaction.sh): the loop picks its action again, a new card that starts from its kept work (resumeplan()). So is a land-branch card of issue 0 (branchback(), lib/lane.sh). A card of no issue with no lines that its entry of TACARDS still names was given back already (by retry, or by testpick()'s own retry): it is refused, and the refusal says so and how to hold or shut it (#1863), but with fresh its kept work (and that of the cards given back before it) moves out as below, so its next card builds from nothing, or, of a land-branch card, from its branch's tip (branchback() reads the card's lines in the retried file, and is told the card was given back, so it adds no entry: a shut that took the entry off meanwhile stays done); a held one stays held. Named by its entry's id after a later pick gave the entry a new card, the retry is of that card. The ended list's lines (endedrecs(), lib/records.sh) count as the card's: an archived card that landed is refused, and one shut is given back, its lines moving from the list (moveout()).
 # RETRYWHY, when set, is why the loop retried the card itself (speedretry()): its blocked line keeps it as retriedWhy. RETRYBY, who gave it back (commands/retry.sh), as retriedBy (reviewretried(), lib/views.sh), or RETRYREC when set (yes for the owner's answer to a wait for their yes), which the Board does not show. HELDSTAYS, when set: the issue is held and this retry leaves it held (retryagain(), commands/retry.sh), so it is said to be given back, not picked again (bug: both were said). OWNHOLD, when set: the issue's hold is the caller's own, put on just before and taken off again when the retry is refused (commands/unblock.sh), so a refusal does not say the issue is held.
+# What retry()'s refusal of <card>, given back already, says --fresh would do, from <its lines>. --fresh is named only
+# where branchback() (lib/lane.sh) takes it: a land-branch card's branch must still be there.
+freshsay() { # <card> <its lines>
+  local br
+  br=$(cardbranch "$2")
+  if [ -z "$br" ]; then echo "to have its next card build from nothing, run \`conveyor.sh retry $1 --fresh\`"
+  elif branchtip "$br" >/dev/null; then echo "to have its next card start from its branch's tip, run \`conveyor.sh retry $1 --fresh\`"
+  else echo "its branch $br is gone, so its next card cannot start from that branch"; fi
+}
 retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the next card builds from nothing]
   local n=$1 ends l what k='.issue == $n' a p f c d='' g='' BACKID='' BACKKEPT='' # BACKID, BACKKEPT: the record entry and the kept folder branchback() made; d: the folder fresh drops kept work to; g: the card was given back already
   check || return 1
@@ -50,7 +59,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   case $ends in
     none) if [ "$k" != '.issue == $n' ] && [ -n "${TACARDS:-}" ] && p=$(jq -ce --arg c "$1" 'first(.cards[]? | select((.card | type) == "string" and (.id == $c or .card == $c)))' "$TACARDS" 2>/dev/null); then
         f=$(jq -r .card <<<"$p"); [ "$f" = "$1" ] || { retry "$f" "${@:2}"; return; }; l=$(stdb ask lines retried | jq -Rc --arg n "$1" 'fromjson? | objects | select(.card == $n)') || return 1; g=1
-        [ -n "${2:-}" ] || { echo "conveyor: $what was given back already: its old lines are in $RETRIED, and the loop picks it again in its turn unless it is held; to stop it, hold it with \`conveyor.sh control hold $1\` or shut it with \`conveyor.sh shut $1\`; to have its next card $(jq -se 'any(.step == "picked" and .issue == 0 and (.branch | type) == "string")' <<<"$l" >/dev/null && echo "start from its branch's tip" || echo 'build from nothing'), run \`conveyor.sh retry $1 --fresh\`; nothing changed" >&2; return 1; }; if jq -e '.held == true' <<<"$p" >/dev/null; then local HELDSTAYS=1; fi
+        [ -n "${2:-}" ] || { echo "conveyor: $what was given back already: its old lines are in $RETRIED, and the loop picks it again in its turn unless it is held; to stop it, hold it with \`conveyor.sh control hold $1\` or shut it with \`conveyor.sh shut $1\`; $(freshsay "$1" "$l"); nothing changed" >&2; return 1; }; if jq -e '.held == true' <<<"$p" >/dev/null; then local HELDSTAYS=1; fi
       else [ "$k" = '.issue == $n' ] || { partrestore "$1"; f=$?; [ "$f" != 0 ] || { [ -n "${2:-}" ] || { echo "conveyor: $what can be picked again; its old lines are in $RETRIED"; partback "$1"; return 0; }; retry "$1" "${@:2}"; return; }; [ "$f" = 2 ] || echo "conveyor: $what has no card; nothing to retry" >&2; return 1; } # a split part whose entry a shut took off gets it back from its split line (partrestore(), lib/partwait.sh)
         # The state folder read is named, and any other folder (strays) that holds a card of the issue: two commands that disagree on a card have read two folders. An issue the control record holds is said to be held there, never to have no card (#2699: retry and the status each sent the owner to the other).
         p=$(strays | while IFS= read -r f; do jq -Rne --argjson n "$n" 'any(inputs | fromjson? | objects; .issue == $n)' "$f/cards.jsonl" >/dev/null 2>&1 && printf ' %s' "$f"; done)
@@ -90,12 +99,13 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   [ "$k" = '.issue == $n' ] || return 0
   p=$(prior "$n"); ends=$(jq -r 'select(.kept != "") | "\(.kept)/\(.card).patch"' <<<"$p")
   [ -n "$ends" ] && [ -s "$ends" ] || return 0
-  # A patch stopped for the owner's yes: what card() does with it, by the issue as it is now (keptway()), and by the
+  # A patch stopped for the owner's yes: what card() does with it, by the issue as its next card reads it (keptway()), and by the
   # check card() makes after it: with the rule "visible changes need the owner's yes" off, nothing waits for the yes,
   # but for a lint policy change (the body kept its policy hash: lintyes()) with the rule Lint check on; on, a yes with
   # a condition has the kept patch reviewed against it with no build. A card stopped for its lint policy change alone
   # (LINTYES) waits for no yes once the rule Lint check is off.
-  if names 2>/dev/null && yeskept "$p" && l=$(gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null); then
+  # The issue is read as the next card reads it (cardissueof(), lib/card.sh): a released outside issue's body as the owner released it (relbody(), lib/pick.sh).
+  if names 2>/dev/null && yeskept "$p" && l=$(gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null); then
     what=$(keptway "$l" "${ends%.patch}.body")
     if ! yesrule && { ! lintrule || ! jq -e '.policy | strings' "${ends%.patch}.body" >/dev/null 2>&1; }; then [ "$what" != wait ] && [ "$what" != land ] || what=off
     elif [ "$what" = wait ] && ! lintrule && [[ $(jq -r .reason <<<"$p") == "$LINTYES"* ]]; then what=lintoff
@@ -114,7 +124,7 @@ retry() { # <issue, or the card id of a card with no GitHub issue> [fresh: the n
   # A patch kept on a landing conflict (with the body its review read, landconflict()): a port of it is built from
   # nothing once the issue's section of what customers or staff will see has changed (card.sh resumeplan()).
   if [[ $(jq -r .reason <<<"$p") == "rebase onto main conflicts: "* ]] && [ -s "${ends%.patch}.body" ] && names 2>/dev/null \
-    && l=$(gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && [ "$(keptway "$l" "${ends%.patch}.body")" = build ]; then
+    && l=$(gh issue view "$n" --json number,title,body,labels,milestone 2>/dev/null) && l=$(relbody "$n" "$l" 2>/dev/null) && [ "$(keptway "$l" "${ends%.patch}.body")" = build ]; then
     echo "conveyor: its next card starts from the kept patch $ends only if it now applies to main; if not, it is built from nothing: the issue's section of what customers or staff will see changed since that patch was reviewed"; return 0
   fi
   echo "conveyor: its next card starts from the kept patch $ends: applied if it still applies to main; if not, merged onto main three ways (a card that would land with no review gets one review of the merged change, and no session), and brought onto main by a session when that merge leaves a conflict"
@@ -274,7 +284,7 @@ yeskept() { # <prior json>
 testkept() { # <prior json> <issue>
   local from was rev
   from=$(jq -r .card <<<"$1"); was=$(jq -r .reason <<<"$1"); rev=$(jq -r .review <<<"$1")
-  [ -n "$from" ] && { [[ $was == "the changed tests failed again after their "* ]] || [[ $was == "the changed tests failed again the same way as before an earlier test-fix round"* ]] || [[ $was == "the changed tests gave no result 3 times in a row"* ]]; } \
+  [ -n "$from" ] && { [[ $was == "the changed tests failed again after their "* ]] || [[ $was == "the changed tests failed again $(testrepeatwhy)"* ]] || [[ $was == "the changed tests gave no result 3 times in a row"* ]]; } \
     && { [ "$rev" = "$(jq -r .kept <<<"$1")/$from.review" ] || [ "$rev" = "$CARDS/$from.review" ]; } && [ -s "$rev" ] && [ "$(verdict "$rev")" != none ] && stdb ask issue retried "$2" 2>/dev/null | jq -se --arg c "$from" '[.[] | select(.card == $c and .step == "test")] | last | .before != "review"' > /dev/null
 }
 # How the next card takes up such a kept patch, from the issue as it is now ($1, its json) and the issue as the
@@ -520,7 +530,7 @@ PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");
 # host file that does not read, which may name one), posts nothing: the text is kept in <state>/privacy/, the reason
 # goes to stderr, and it returns 3. With private, the check does not run and the text is posted, with no warning.
 # Before that check, an `issue create` whose last --body, -b or
-# --body-file text fails issueform() posts nothing: it prints ISSUEFORM_WHY on stderr and returns 1; so does one about Conveyor itself in a host project (pluginissue(), lib/issueform.sh, given its --repo). The argument after
+# --body-file text fails issueform() posts nothing: it prints issueform()'s reason (ISSUEFORM_WHY, or ISSUEFORM_TWICE for two Done-when headings) on stderr and returns 1; so does one about Conveyor itself in a host project (pluginissue(), lib/issueform.sh, given its --repo). The argument after
 # one of GHVALUE (a gh option that takes the next argument as its value) is that value, never a flag. GHVALUE holds the
 # options that take a value in every gh write command; ghvalue adds those whose name is a switch in another command (pr
 # review's --comment, -c, -a; pr merge's -m). A switch named as a value option would hide a real -F after it from the
@@ -609,7 +619,7 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
   elif [ -z "$terms" ] && termsnamed; then hits="the host file's terms file cannot be read"
   else hits=$("$HERE/privacy/check.sh" ${terms:+--terms "$terms"} "$h"); [ $? -le 1 ] || hits="the privacy check failed"; hits=${hits//"$h:"/line }; fi
   hits=${hits//$'\n'/; }
-  if [ -n "$hits" ] && [ "$mode" = public ]; then
+  if [ -n "$hits" ]; then
     rm -f "$h".body.*; echo "conveyor: privacy: nothing posted; the text is kept at <state>/privacy/${h##*/}: $hits" >&2; return 3
   fi
   [ -z "${GHGATE:-}" ] || "$GHGATE" || { [ -z "$GHGATEFD" ] || exec {GHGATEFD}>&-; rm -f "$h" "$h".body.*; return 1; }

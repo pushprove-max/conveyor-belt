@@ -8,6 +8,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/resume.sh" # resumesetup(), portkept()
 
 # A blocked line of <card> of issue 7 at <time>, with <reason>, as JSON, and the fields of <extra> (a jq object) added.
 rhblocked() { # <card> <time> <reason> [<extra>]
@@ -122,4 +123,25 @@ t_retryoldsaid() {
   fx_in 'saidbody 7 "{\"number\":7,\"body\":\"body of 7\"}" | jq -r .body'
   [ "$RC" = 0 ] && grep -qx '> Use b.txt' "$T/$CASE/run.out" \
     || fail "the brief's issue part of #7 (saidbody, exit $RC) does not hold the owner's answer: $(cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h0ec4bb8c438e. Bug it catches: `retry` of a card stopped for the owner's yes compared its kept
+# body with the issue as GitHub shows it now, while its next card reads the body the owner released (relbody(),
+# lib/pick.sh). #7 was released, then its visible-change section was edited: retry said the next card is built from
+# nothing, but that card compares the released body, the one its review read, and stops again for the yes.
+t_retryyesrelbody() {
+  local out yes rel=$'Do X.\n\n## What customers or staff will see\nA Pay button.'
+  resumesetup 7
+  fx_in 'printf %s "$YES"'; yes=$(<"$T/$CASE/run.out")
+  [[ $yes == "visible to customers or staff: needs "* ]] || fail "the engine's yes reason could not be read: $yes"
+  portkept 7 c1-7 "${yes}guests see a new Pay button" 'echo pay > pay.txt' "$YES"$'\nVERDICT: GO'
+  jq -cn --arg b "$rel" '{number: 7, title: "title 7", body: $b, labels: [], milestone: null}' > "$K/c1-7.body" || fail "the kept body could not be written"
+  mkdir -p "$ST/released-bodies" && printf %s "$rel" > "$ST/released-bodies/7.md" && printf 'title 7' > "$ST/released-bodies/7.title" \
+    && jq -c --arg s "$(printf %s "$rel" | p_sha256)" '.released["7"] = {at: "2026-11-01T00:00:00Z", sum: $s}' "$ST/control.json" > "$STUB/c.new" \
+    && mv "$STUB/c.new" "$ST/control.json" || fail "the release of #7 could not be written"
+  jq -c --arg b "${rel/A Pay button/A Pay button and a Tip button}" 'map(if .number == 7 then .body = $b else . end)' "$STUB/issues.json" > "$STUB/i.new" \
+    && mv "$STUB/i.new" "$STUB/issues.json" || fail "#7's body on GitHub could not be edited"
+  out=$(loop retry 7 2>&1) || fail "retry 7 failed: $out"
+  [[ $out == *"its next card stops again for "* && $out != *"built from nothing"* ]] \
+    || fail "retry 7 did not say, from the body the owner released, that its next card stops again for the yes: $out"
 }

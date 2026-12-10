@@ -1,22 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
 # GitHub's limit for the account gh signs in with, used up (issue 2024). A gh reply that GitHub refused for it
-# (ghlimited()) has the time the limit resets read (ghreset()) and kept in GHLIMIT (ghlimitput(), lib/paths.sh). Its one
-# reader is the pick (pick(), lib/pick.sh: ghwait()), which takes no card before that time; health's reason says why
+# (ghlimited()) has the time the limit resets read (ghreset()) and kept in GHLIMIT (ghlimitput(), lib/paths.sh). Its
+# readers, through ghwait(), are the pick (pick(), lib/pick.sh), which takes no card before that time, and the loop's
+# turn (turnask(), lib/run.sh), which asks GitHub for no open issues before it; health's reason says why
 # (lib/views.sh). The card whose brief read GitHub refused is given back, not blocked (cardopen(), lib/card.sh). A merge
 # GitHub's limit refused says when it resets (ghresetsay(); mergeone(), lib/push.sh).
 # GitHub counts its limits in windows of an hour: a reset time not read, or one read as later than that, is an hour
 # from now, so an odd reply never holds the pick for longer.
 GHLIMIT_MAX=3600
+# GitHub asks a client its secondary limit refused, with no Retry-After header given, to wait at least a minute.
+GHLIMIT_SECONDARY=60
 # Whether <gh's stderr> says GitHub's limit refused the call: the hourly one ("API rate limit") or the secondary one.
 ghlimited() { [[ $1 == *'API rate limit'* || $1 == *'secondary rate limit'* ]]; } # <gh's stderr>
-# The time the limit resets, as an ISO time (UTC): the GraphQL rateLimit.resetAt, else the reply's X-RateLimit-Reset
-# header (seconds since 1970), of one `gh api -i` call, which prints the headers of a refused reply too.
+# The number in header <name> (lower case) of <a `gh api -i` reply, with no CR>, the first one; nothing when not there.
+ghheader() { awk -F': *' -v h="$1" '$0 == "" { exit } tolower($1) == h && $2 ~ /^[0-9]+$/ { print $2; exit }' <<<"$2"; } # <name> <reply>
+# The time the limit resets, as an ISO time (UTC), from one `gh api -i` call, which prints the headers of a refused
+# reply too. A Retry-After header (seconds; the secondary limit, which is the account's, refuses this call as well while
+# it holds) names the wait. Else, while the hourly limit has calls left (rateLimit.remaining, else the
+# X-RateLimit-Remaining header, above 0), the refusal was the secondary limit's, whose wait is not the hourly reset: it
+# is GHLIMIT_SECONDARY from now. Else it is the GraphQL rateLimit.resetAt, else the X-RateLimit-Reset header (seconds
+# since 1970).
 ghreset() {
-  local o b t
-  o=$(timeout 30 gh api -i graphql -f query='{rateLimit{resetAt}}' 2>/dev/null < /dev/null) || :
+  local o b t r a
+  o=$(timeout 30 gh api -i graphql -f query='{rateLimit{remaining resetAt}}' 2>/dev/null < /dev/null) || :
   o=${o//$'\r'/}; b=${o#*$'\n\n'}; [ "$b" != "$o" ] || b=''
-  t=$(jq -er '.data.rateLimit.resetAt | strings | fromdateiso8601 | floor' <<<"$b" 2>/dev/null) \
-    || t=$(awk -F': *' '$0 == "" { exit } tolower($1) == "x-ratelimit-reset" && $2 ~ /^[0-9]+$/ { print $2; exit }' <<<"$o")
+  a=$(ghheader retry-after "$o")
+  r=$(jq -er '.data.rateLimit.remaining | numbers | floor' <<<"$b" 2>/dev/null) || r=$(ghheader x-ratelimit-remaining "$o")
+  if [[ $a =~ ^[0-9]{1,12}$ ]] && [ "$a" -gt 0 ]; then t=$((EPOCHSECONDS + a))
+  elif [[ $r =~ ^[0-9]{1,12}$ ]] && [ "$r" -gt 0 ]; then t=$((EPOCHSECONDS + GHLIMIT_SECONDARY))
+  else t=$(jq -er '.data.rateLimit.resetAt | strings | fromdateiso8601 | floor' <<<"$b" 2>/dev/null) || t=$(ghheader x-ratelimit-reset "$o"); fi
   [[ $t =~ ^[0-9]{1,12}$ ]] && [ "$t" -le $((EPOCHSECONDS + GHLIMIT_MAX)) ] || t=$((EPOCHSECONDS + GHLIMIT_MAX))
   jq -nr --argjson t "$t" '$t | todate'
 }
