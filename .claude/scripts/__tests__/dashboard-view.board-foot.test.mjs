@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // A card's own lines under its row (parts/board-cards.js foot): an open tip through a redraw, the Done-when line's
 // close that comes after a redraw, and the Card Inspector's first read of items whose read failed. board-cards.js runs
-// alone in a page, with stand-ins for the parts it is given: no Board need boot for one row.
+// in a page with the real belt rules (parts/belt-rules.js) and stand-ins for the other parts it is given: no Board
+// need boot for one row.
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { cases, read, settle } from './dashboard-view.helpers.mjs';
@@ -13,7 +14,9 @@ function part() {
   const w = new JSDOM('<ul><li id="row"></li></ul>', { runScripts: 'outside-only' }).window;
   const parts = {}, fetched = [];
   w.DASH_APP = { part: (name, fn) => { parts[name] = fn; } };
-  w.BELT_RULES = { beyondText: () => null, splitText: () => null };
+  // The real rules (parts/belt-rules.js), not stand-ins: a stand-in that lacks a rule board-cards.js calls later
+  // (gaveWayTip) breaks each row's draw here though the Board draws it.
+  w.eval(read('parts/belt-rules.js'));
   w.fetch = (url) => { fetched.push(url); return new Promise(() => {}); };
   w.eval(read('parts/board-cards.js'));
   const h = (tag, cls, text) => { const e = w.document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
