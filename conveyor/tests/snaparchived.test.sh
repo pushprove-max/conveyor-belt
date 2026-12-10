@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 60
+# Engine cases: the snapshot's read of the archive files (rowsio.archived(), pylib/snapshot) when the real writers of
+# the archive act between its copy of the card records and that read.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Bug it catches (review E1, and E2 of its follow-up): after the snapshot's copy, the archive run moved landed card
+# c0-6's lines into this month's archive file, and `conveyor.sh check` wrote that file whole (a new inode) with c0-6's
+# set-aside record put back among them (qarchput(), lib/qsplit.sh). The snapshot read the new file whole, so c0-6 came
+# from the archive and from the copy's live records, and the put-back line alone made a second row: an open c0-6 on
+# the belt. What must stay true: each card is one row, as the copy holds it: c0-6 stays landed, and no filter of the
+# rewritten file drops it (the archive file also holds c0-1, archived before the copy, so the copy notes its size and
+# inode). The real writers act at the weak point: the real
+# snapshot is held at its pause point copied
+# (CONVEYOR_SNAP_HOOK: no other way holds it between its copy and its archive read) while the real archive run and the
+# real check run.
+t_snaparchrewrite() {
+  local f=$T/$CASE sp r1 r5 r6 tm a
+  export CONVEYOR_STDB_DIRECT=1 # the archive run and the check read state.db on disk, as the held snapshot does
+  setup '[]'
+  # c0-1 and c0-6 land a minute before the case: the snapshot's landed list keeps the newest landings, and the archive
+  # run with ARCHIVE_DAYS=0 moves a landed, pushed card whose last line is older than now, into the archive file of
+  # that line's month ($a), the file c0-1 is in.
+  tm=$(jq -nr 'now - 60 | floor | todate'); a=$ST/archive/cards-${tm:0:7}.jsonl.gz
+  r5=$(sarec 5); r6=$(sarec 6)
+  printf '%s\n' "${r6/T06/T04}" "$r5" "$(jq -c --arg t "$tm" '.time = $t | .step = "landed" | .sha = ("d" * 40) | .product = true' <<<"$r6")" \
+    "$(jq -c --arg t "$tm" '.time = $t | .step = "pushed"' <<<"$r6")" "$(jq -c --arg t "$tm" '.time = $t | .step = "issue"' <<<"$r6")" > "$ST/cards.jsonl"
+  r1=$(sarec 1 | jq -c --arg t "$tm" '.time = $t')
+  mkdir -p "$ST/archive" && printf '%s\n' "$r1" "$(jq -c '.step = "landed" | .sha = ("c" * 40) | .product = true' <<<"$r1")" \
+    | gzip -c > "$a" || fail "the archive file of c0-1 was not written"
+  mkfifo "$f/go" || fail "the case's fifo was not made"
+  printf '#!/bin/sh\n[ "$1" != copied ] || { : > %q; read -r _ < %q; }\n' "$f/atcopy" "$f/go" > "$f/hook" && chmod +x "$f/hook" || fail "the case's hook was not written"
+  ( CONVEYOR_SNAP_HOOK=$f/hook loop snapshot --fresh > "$f/snap" 2> "$f/snap.err" ) & sp=$!
+  wait_until "[ -e '$f/atcopy' ] || ! kill -0 $sp 2>/dev/null" || fail "the snapshot neither reached its copy nor ended"
+  [ -e "$f/atcopy" ] || fail "the snapshot ended before its copy: $(cat "$f/snap.err")"
+  jq -cn --arg r "${r6/picked/deps}" '{line: 2, field: "rerun", time: "2026-11-02T00:00:00Z", record: $r}' > "$ST/quarantined.jsonl"
+  fx_in 'ARCHIVE_DAYS=0; rm -f "$ARCHLAST"; archiverun'
+  grep -qF '"card":"c0-6"' "$ST/cards.jsonl" && { : > "$f/go"; wait "$sp"; fail "the archive run did not move c0-6 (exit $RC): $(cat "$f/run.out")"; }
+  loop check > "$f/check.out" 2>&1
+  grep -qF '"card":"c0-6","issue":6,"step":"deps"' <<<"$(gzip -dc "$a")" \
+    || { : > "$f/go"; wait "$sp"; fail "the check did not put c0-6's record back in the archive file: $(cat "$f/check.out")"; }
+  : > "$f/go"; wait "$sp" || fail "the snapshot failed: $(cat "$f/snap.err")"
+  [ "$(jq -c '[.belt[].card]' "$f/snap")" = '["c0-5"]' ] \
+    || fail "the snapshot read after the archive run and the check's rewrite of the archive file has a belt of $(jq -c '[.belt[] | [.card, .step]]' "$f/snap"), not c0-5 alone"
+  # c0-6, moved after the copy, stays one landed row; c0-1, archived before the copy, is read once from the archive.
+  [ "$(jq -c '[.landed[].card] | sort' "$f/snap")" = '["c0-1","c0-6"]' ] \
+    || fail "the snapshot's landed cards are $(jq -c '[.landed[].card]' "$f/snap"), not c0-1 and c0-6 once each"
+}
+# A picked line of card c0-<n>, issue <n>, at 2026-11-01T0<n>:00:00Z.
+sarec() { echo "{\"card\":\"c0-$1\",\"issue\":$1,\"step\":\"picked\",\"time\":\"2026-11-01T0$1:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"\",\"reason\":\"\"}"; }
