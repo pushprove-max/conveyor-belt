@@ -552,6 +552,42 @@ class Turn(unittest.TestCase):
         rc, out, err = got["snapshot"]
         self.assertEqual((rc, [c["card"] for c in json.loads(out)["belt"]]), (0, [OPEN]), err)
 
+    def test_copy_reads_mainred_and_records_under_one_lock(self):
+        """Bug caught: copy() read the main-red record's push entries under MAINRED.lock and let the lock go before
+        ask() copied the card records, so a fix card that redpick() (lib/mainred.sh) named and appended its picked line
+        for between the two reads showed picked with no push entry naming it. What must stay true: the copy holds both
+        or neither, as redheld() (lib/views.sh) reads them. The other writer acts at the weak point, the ask() of the
+        records: it takes MAINRED.lock exclusive as redpick() does, without waiting (the copy holding it shared stops
+        it), and once it has it names the fix card in the record and appends its picked line through the state module."""
+        f = assemble.Facts(self.st, assemble.parse(self.args))
+        p, red = f.path("MAINRED"), "c20261110T050000-ex-12"
+        pick = line(red, 12, "picked", "05:00:00", title="Push blocked: lint fails on main")
+        real = records.ask
+
+        def picks():
+            write(p, json.dumps({"reds": [{"card": red, "push": {"check": "lint"}}]}) + "\n")
+            records.append(self.st, "cards", pick)
+
+        def ask(folder, qs):
+            if qs and qs[0][0] == "since":
+                with open(p + ".lock", "a", encoding="utf-8") as lk:
+                    try:
+                        fcntl.flock(lk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        pass  # the copy holds the lock: redpick() waits for it
+                    else:
+                        picks()
+            return real(folder, qs)
+        with mock.patch.object(records, "ask", ask):
+            k, _ = records.copy(f, None, io.StringIO())
+        both = ([x["card"] for x in k.redpush], any(red in x for x in k.cards))
+        self.assertIn(both, (([], False), ([red], True)), "the copy holds the fix card's picked line with no push entry, or the reverse")
+        if both[0] == []:
+            # The pick waited for the copy: the next copy shows it whole, so the fixture does reach the pick.
+            picks()
+            k, _ = records.copy(f, None, io.StringIO())
+            self.assertEqual(([x["card"] for x in k.redpush], any(red in x for x in k.cards)), ([red], True))
+
 
 class Kept(unittest.TestCase):
     """The kept copy of the card records and the row summary (records.keepcopy(), rowsio.keptrows()), in the shell's

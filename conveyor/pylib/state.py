@@ -79,7 +79,7 @@ except ImportError:
     sys.path.append(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
     __package__ = "pylib"
     from . import tables
-TABLES, MEMS, memory, connect, opened = tables.TABLES, tables.MEMS, tables.memory, tables.connect, tables.opened
+TABLES, MEMS, connect, opened = tables.TABLES, tables.MEMS, tables.connect, tables.opened
 sync, mark, ondisk, syncfile = tables.sync, tables.mark, tables.ondisk, tables.syncfile
 QUESTIONS = {"lines": 1, "since": 3, "issue": 2, "declined": 3, "tail": 2, "card": 1, "retriedcard": 1, "last": 1, "lastreview": 1, "ended": 1, "tested": 1, "pushes": 0, "yes": 2,
              "samples": 0, "limit": 1}

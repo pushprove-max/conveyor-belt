@@ -55,23 +55,6 @@ def waited(path, limit, shared=False):
         os.close(fd)
 
 
-@contextlib.contextmanager
-def turn(folder):
-    """The folder's turn at its state database, as the daemon's state module takes it (staterun(), pylib/daemon.py):
-    in the daemon the database is one in memory that each call of the folder shares, and a state call runs beside a
-    snapshot; in a call of its own the lock never waits. A transaction left open is rolled back. Never nested."""
-    e = state.memory(folder, 1)
-    try:
-        with e[1]:
-            try:
-                yield
-            finally:
-                if e[0] and e[0].in_transaction:
-                    e[0].rollback()
-    finally:
-        state.memory(folder, -1)
-
-
 def ask(folder, qs):
     """The state database's answers to the questions qs ([(question, args)]) in one transaction, each a list of
     lines, as `stdb ask` gives them."""
@@ -79,7 +62,7 @@ def ask(folder, qs):
     for q, a in qs:
         need |= ({a[0]} if q in ("lines", "since", "issue", "tail") else {"pushes": {"cards", "retried"}, "samples": {"samples"},
                                                           "limit": {"limit"}, "declined": {"declined"}}.get(q, {"cards"}))
-    with turn(folder):
+    with tables.turn(folder):
         db = tables.opened(folder, sorted(t for t in need if t in tables.TABLES))
         try:
             return [state.since(db, folder, a) if q == "since" else state.answer(db, q, a) for q, a in qs]
@@ -91,7 +74,7 @@ def ask(folder, qs):
 
 def append(folder, t, line):
     """stdb append <t>: the line added to the table's file, and the table brought up to date with it."""
-    with turn(folder):
+    with tables.turn(folder):
         db = tables.opened(folder, [t])
         try:
             with open(os.path.join(folder, tables.TABLES[t]), "ab") as fh:
@@ -105,13 +88,13 @@ def append(folder, t, line):
 
 def keep(folder, t, over, n):
     """stdb keep <t> <over> <n>."""
-    with turn(folder):
+    with tables.turn(folder):
         return state.keep(folder, t, over, n)
 
 
 def rewrite(folder, t, data):
     """stdb rewrite <t> of data, in the folder's turn."""
-    with turn(folder):
+    with tables.turn(folder):
         return state.rewrite(folder, t, data)
 
 
@@ -128,16 +111,22 @@ def loads(lines):
     return out
 
 
-def redpush(f):
-    """The main-red record's push entries [{check, card}], under its lock held shared (redheld()): each push entry's
-    check, and the file of each case of every entry (cut at 100 characters), the check of a failed run before the
-    push, as redheld() writes them."""
+@contextlib.contextmanager
+def redheld(f):
+    """redheld(), lib/views.sh: the main-red record's push entries (redpush()), read under its lock held shared, which
+    stays held until the with ends. redpick() (lib/mainred.sh) names a fix card in the record and appends its picked
+    line under that lock, so the card records read in the with show both or neither. A lock not had in locklimit
+    seconds (a pick stopped while it held it) reads the record as it is."""
     p = f.path("MAINRED")
-    try:
-        with waited(p + ".lock", f.locklimit, shared=True):
-            v = readjson(p)
-    except TimeoutError:
-        v = readjson(p)
+    with contextlib.ExitStack() as s:
+        with contextlib.suppress(TimeoutError):
+            s.enter_context(waited(p + ".lock", f.locklimit, shared=True))
+        yield redpush(readjson(p))
+
+
+def redpush(v):
+    """The push entries [{check, card}] of the main-red record v: each push entry's check, and the file of each case
+    of every entry (cut at 100 characters), the check of a failed run before the push, as redheld() writes them."""
     out = []
     try:
         for r in (v or {}).get("reds") or []:
@@ -173,8 +162,7 @@ def quarantine(f, err):
     at = todate(time.time())
     try:
         with open(f.path("QUARANTINE"), "a", encoding="utf-8") as q:
-            q.writelines(json.dumps({"line": n, "field": bad[n], "time": at, "record": lines[n - 1]}, ensure_ascii=False,
-                                    separators=(",", ":")) + "\n" for n in sorted(bad))
+            q.writelines(qline({"line": n, "field": bad[n], "time": at, "record": lines[n - 1]}) + "\n" for n in sorted(bad))
     except OSError:
         print(f"conveyor: cannot write {f.path('QUARANTINE')}; the card records are unchanged", file=err)
         return False
@@ -252,7 +240,7 @@ def qarch(a, s):
 
 def qline(e):
     """An entry as qsplit()'s line gives it (jq tojson)."""
-    return json.dumps(e, ensure_ascii=False, separators=(",", ":"))
+    return state.dumps(e)
 
 
 def qsay(f, s, err):
@@ -434,8 +422,9 @@ def openedby(i, owners):
 def adopted(c, issues, fu, owners, landed, tc, fresh=False, fp=()):
     """adopted(): the control record c with adopt's holds added (landed: the landed issues, None when they cannot be
     read; tc: the names of TACARDS' entries while now lists a card id, else None; fresh: the list's read began after c
-    was last written, listnewer(); fp: the issues whose pins stay, fuparents(): those TACARDS' entries not picked yet
-    follow up, and those whose card still files its follow-ups, filingissues())."""
+    was last written (listnewer()) or after its last write of held, startSeen or released (listsseen()), as adopt()
+    gives it; fp: the issues whose pins stay, fuparents(): those TACARDS' entries not picked yet follow up,
+    and those whose card still files its follow-ups, filingissues())."""
     def heldnew(i):
         r = openedby(i, owners)["role"]
         return r == "outside" or (r == "collaborator" and c.get("startCollaborator") != "queue")
@@ -562,7 +551,7 @@ def adopt(f, issues, err):
     """The snapshot's adopt: new issues held in the control record before the copy (under the records' lock); False
     when the hold could not be saved, said on err when the lock was not free within its limit (as lockedfor() says
     a step that ran out of time). Its list is fresh (adopted()) when the record's file (listnewer()) or its last
-    hold or release (listsseen()) is older than the list, each read after the record (make())."""
+    write of held, startSeen or released (listsseen()) is older than the list, each read after the record (make())."""
     d = core.defaults(os.path.join(f.code, "lib", "control-defaults.json"))
     facts = ctlfacts(f)
     ctl = f.path("CONTROL")
@@ -723,11 +712,11 @@ def copy(f, issues, err):
         k.control = None
     _, yes, _ = f.names()
     with locks.held(f.state + ".checked.lock"):
-        k.redpush = redpush(f)
         e, m, _, _ = keptat(f.state + ".copy")
-        since, k.retried, pushes, ys, samples, k.declined = ask(
-            f.st, [("since", ["cards", str(e), m]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]), ("samples", []),
-                   ("lines", ["declined"])])
+        with redheld(f) as k.redpush:
+            since, k.retried, pushes, ys, samples, k.declined = ask(
+                f.st, [("since", ["cards", str(e), m]), ("lines", ["retried"]), ("pushes", []), ("yes", [yes, f.st]), ("samples", []),
+                       ("lines", ["declined"])])
         arch = os.path.join(f.st, "archive")
         k.archat = []
         for n in archnames(arch):

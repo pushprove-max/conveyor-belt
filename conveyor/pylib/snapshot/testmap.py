@@ -192,22 +192,36 @@ def mapboard(f):
         return None
 
 
-def testacts(st):
-    """testacts(): the test actions' records, newest first, each with the end of its text."""
-    d = os.path.join(st, "testactions")
+def actrecords(d, skip=None):
+    """The objects of the test actions' records in the folder d, in the order of the files' names: each .json file not
+    hidden, as `jq -s` reads them; [] when the folder or a file does not read. With skip (a file's name, as pssnap()
+    leaves out the store), that file and each link to nothing (the shell's [ -e ]) are left out."""
     try:
-        names = sorted(n for n in os.listdir(d) if n.endswith(".json") and not n.startswith("."))
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json") and not n.startswith(".") and n != skip)
     except OSError:
         return []
     a = []
     for n in names:
+        if skip is not None and not os.path.exists(os.path.join(d, n)):
+            continue
         try:
             with open(os.path.join(d, n), encoding="utf-8", errors="replace") as fh:
                 a += [v for v in values(fh.read()) if isinstance(v, dict)]
         except (OSError, Bad):
             return []
-    a = sort_by(a, lambda x: x.get("start"))[::-1]
-    dead = [x["pid"] for x in a if x.get("state") == "running" and isnum(x.get("pid")) and not kill0(x["pid"])]
+    return a
+
+
+def deadpids(a):
+    """The pids of the records of a that say running whose runner is gone (kill0())."""
+    return [x["pid"] for x in a if x.get("state") == "running" and isnum(x.get("pid")) and not kill0(x["pid"])]
+
+
+def testacts(st):
+    """testacts(): the test actions' records, newest first, each with the end of its text."""
+    d = os.path.join(st, "testactions")
+    a = sort_by(actrecords(d), lambda x: x.get("start"))[::-1]
+    dead = deadpids(a)
     a = [{**x, "state": "failed", "reason": "its session ended with no record of how: the engine running it was ended"}
          if x.get("state") == "running" and x.get("pid") in dead and isnum(x.get("pid")) else x for x in a]
     top, old = a[:SHOWN], a[SHOWN:]
