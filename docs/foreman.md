@@ -563,7 +563,8 @@ When the host file sets `ssh`, the checkout is on the build machine. Then `forem
 function there, when the issue is filed. The filing check of a `gh issue create` that the Foreman runs itself, and
 `conveyor.sh foreman check-issue`, read the file and the function in that checkout over ssh. `check-issue` reads the
 checkout of the record that a `gh issue create` in your checkout files in: the record of its GitHub repository. When the build machine does not answer, the issue
-is refused. File it again when the machine answers, or name the writer as `#<issue number>`.
+is refused. This is also true when the hook cannot find the record of the issue's repository because a record's
+checkout is on the build machine. File it again when the machine answers, or name the writer as `#<issue number>`.
 
 A refusal shows each issue link in a bullet with a `#` before the issue number, for example
 `/issues/#7`.

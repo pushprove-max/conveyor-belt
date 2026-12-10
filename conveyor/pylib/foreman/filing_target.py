@@ -10,7 +10,8 @@ record of the repository its -R or --repo names (common.record_of), or with neit
 hook input's cwd is in (this one's folder when it gives none: filing_checkout); `foreman.sh ask <project> testissue`
 files in the record of that name. A repository with no record prints nothing for it: no record builds its issues.
 Exit 1, with what was not read on stdout, for a command filing_shape refuses, a folder that is in no record's
-checkout, or a command that names GH_REPO (gh files where its value says).
+checkout, a repository no record is found for while a record's main could not be read here or on the build host (that
+record may be the repository's under another name), or a command that names GH_REPO (gh files where its value says).
 
 `left` reads <left>, the records queue_again left held (space-separated), and prints two lines: those this filing files
 in (targets), which the Foreman sets back by hand, then the rest, another filing's: they stay listed in the filing
@@ -31,15 +32,26 @@ def _records(text):
     return [tuple((ln.split("\t", 1) + [""])[:2]) for ln in text.split("\n") if ln]
 
 
+def _record(slug, recs):
+    """common.record_of of the repository slug; raises Unknown when no record is found and a record's main could not
+    be read on the build host: that record, named apart from the repository, may be the one it files in."""
+    r, unread = common.record_find(slug, recs)
+    if r is None and unread:
+        raise Unknown(f"the main of {', '.join(unread)} was read neither here nor on the build machine, so whether "
+                      f"{slug} is its repository is not known; file the issue again when the build machine answers")
+    return r
+
+
 def filing_checkout(d, recs):
     """The record of the checkout the folder d is in: the record of its remote's repository (None when no record has
-    it), else the record whose main is that checkout (a worktree of it too); raises Unknown, saying why, when neither."""
+    it), else the record whose main is that checkout (a worktree of it too); raises Unknown, saying why, when neither,
+    or when no record has its remote's repository and a record's main could not be read on the build host (_record)."""
     top = common._out(["git", "-C", d, "rev-parse", "--show-toplevel"])
     if top is None:
         raise Unknown(f"the folder {d} is no git checkout")
     v = common.repo_slug(top)
     if v:
-        return common.record_of(v, recs)
+        return _record(v, recs)
     m = (common._out(["git", "-C", top, "rev-parse", "--path-format=absolute", "--git-common-dir"]) or "").removesuffix("/.git")
     for rec, main in recs:
         try:
@@ -66,7 +78,7 @@ def filing_targets(raw, recs):
     if sh.kind == "testissue":
         return [r for r in recs if r[0] == sh.project]
     if sh.repo:
-        r = common.record_of(sh.repo, recs)
+        r = _record(sh.repo, recs)
     else:
         d = hi.get("cwd")
         r = filing_checkout(d if isinstance(d, str) and d else os.getcwd(), recs)

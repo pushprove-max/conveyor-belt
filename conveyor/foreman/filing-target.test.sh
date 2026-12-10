@@ -140,6 +140,23 @@ out=$(hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason
 [ ! -s "$ST/calls" ] || fail "a refused filing sent a record a command (command: $c): $(cat "$ST/calls")"
 }
 
+# A filing with -R in a repository whose record has another name, while the build host does not answer, is refused.
+# Bug: record shop-build for example/shop, with no checkout here and ssh down, was found by neither its repository nor
+# its name, so the filing went on as one in no project, and its writer lib/no-writer.sh was never checked.
+t_unreadhost() {
+CASE=unreadhost; case_ unreadhost
+local c='gh issue create -R example/shop --title example --body-file body.md' out r
+mkdir -p "$T/bin" && printf '#!/bin/sh\nexit 255\n' > "$T/bin/ssh" && chmod +x "$T/bin/ssh" \
+  && jq --arg s "$T/build/shop" '.ssh = "build" | .records += [{repo: "shop-build", main: $s}] | .foreman.groups = [["alpha", "beta", "shop-build"]]' \
+    "$XDG_CONFIG_HOME/conveyor/host.json" > "$T/h" && mv "$T/h" "$XDG_CONFIG_HOME/conveyor/host.json" \
+  && printf '## Cause\nThe pane is never trimmed.\n## Data\n- decisions: written by lib/no-writer.sh:store_put\n' > "$T/alpha/body.md" \
+  || fail "the fixture was not made"
+out=$(PATH=$T/bin:$PATH hook filing "$c"); r=$(jq -r '.hookSpecificOutput.permissionDecisionReason // empty' <<<"$out")
+[[ $r == *'could not be read ('*'shop-build'* ]] \
+  || fail "a filing whose record the build host could not read was not refused, naming that record (command: $c): $out"
+[ ! -s "$ST/calls" ] || fail "a refused filing sent a record a command (command: $c): $(cat "$ST/calls")"
+}
+
 # A command whose project cannot be read is refused when the host file has one record too: that record is not always
 # the project it files in. Bug: with beta as the only record, an issue filed to alpha with an expanded subcommand
 # marked and held beta (a one-record fallback after filing_targets).
@@ -201,7 +218,7 @@ out=$(hook filed "$c" https://github.com/example/alpha/issues/9)
 # The record filing-target.sh targets gives for each shape of command, and "not read" for each it refuses, are read
 # in-process against filing_target.py alone: conveyor/pylib/tests/foreman/test_filing_target.py.
 
-cases=(other repoflag cdfirst api title quoted unread onerecord refusal leftother leftown)
+cases=(other repoflag cdfirst api title quoted unread unreadhost onerecord refusal leftother leftown)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done
