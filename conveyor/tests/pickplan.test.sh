@@ -268,7 +268,8 @@ t_pickplanday() {
 }
 
 # Bug it catches: the commit took an issue the owner held between the plan and the commit. Here `control hold 7` runs
-# during the plan's GitHub read: #7 is not picked, and #8 is.
+# during the plan's GitHub read: #7 is not picked, and #8 is. It also catches the same-file check, which made no call
+# (the belt empty, one free slot), naming #7 judged: the pick then refused #8 as unjudged and started nothing.
 t_pickplanheld() {
   setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02)]"
   printf '%s\n' 'cF 2026-11-01T00:00:00Z Depends on: other/repo#5' | ppcards

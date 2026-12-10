@@ -732,7 +732,6 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   # An issue of the control record's now list starts with no same-file check (turnpick()), so it is never judged here.
   # Bug: with the machine full the now pick waited, and this check gave the now issue a Depends on line.
   q=$(jq -Rcn --argjson w "$(nowof "$3")" '[inputs | select(test("^[0-9]+$")) | tonumber | select(IN($w[]) | not)]' <<<"$q") || return 0
-  OVLQ=$q # the issues judged, which the pick reads (JUDGED, pickrun())
   # The ready cards with no GitHub issue the turn's picks would start (testpick() looking only, by entry id), as pick()
   # takes them: none in a turn of retried cards only (<retried>); with an order, only a card placed before its first
   # issue (q's first, given to testpick() as pick() gives it); with the lanes narrow, only a kind a free lane starts
@@ -751,6 +750,9 @@ overlap() { # <open issues json> <retried or ""> <the control record> [<free slo
   # No answer line can be valid: no card to judge, no issue's card on the belt and one issue at most (a queued issue
   # waits only on a card of an issue, on the belt or queued before it). Every item judged against these cards already: no call.
   [ "$qc" != '[]' ] || [ "$belt" != '[]' ] || [ "$(jq length <<<"$q")" -gt 1 ] || return 0
+  # The issues judged, which the pick reads (JUDGED, pickrun()): set only past the stop above, as an issue the pick takes
+  # in place of one held there has nothing to wait on either. Bug: a hold of the one issue on an empty belt stopped the pick.
+  OVLQ=$q
   ovlseen "$q" "$qc" "$bk" || return 0
   # A failed call (its timeout too) judged nothing, but a release made while it ran still gives the pick its new text.
   ans=$(overlapcall "$q" "$belt" "$OVL" "$3" "$qc" "$bc") || { echo "conveyor: the same-file check of $(jq -rn --argjson q "$q" --argjson c "$qc" '$q | map("#\(.)") + $c | join(", ")') failed ($ans); they are picked without it" >&2; OVLN=''; ovlrel "$o" "$bk" '[]'; return 0; }
