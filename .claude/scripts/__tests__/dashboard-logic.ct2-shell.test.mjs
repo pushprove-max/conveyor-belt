@@ -121,22 +121,24 @@ test('planArmedLive and planStartBody: a start is bound to the newest plan; a so
     { cli: 'opencode', model: 'opencode:prov/m-2', effort: 'medium', message: 'From GitHub issue #12:\n\nx' });
 });
 
-// Bug it catches: a source's records read from another project (the Board part of the project steered, or a Foreman
-// note of a project it shares a Foreman with), two notes of one time and card given one id (the second could not be
-// picked), or a list not read shown as empty.
+// Bug it catches: a source's records read from another project (the Rules part of the project steered, or a Foreman
+// note of a project it shares a Foreman with), issues read from the Board part (a second source of the Rules part's
+// open.issues), two notes of one time and card given one id (the second could not be picked), or a list not read
+// shown as empty.
 test('planRecords: each source lists project repo\'s own records, each id once; null when its part is not read', () => {
-  const board = { repo: 'a', open: { issues: [{ issue: 1, title: 'A one' }] }, others: { b: { repo: 'b', open: { issues: [{ issue: 7, title: ' B seven ' }, { issue: 'x' }] } } } };
+  const steered = { repo: 'a', open: { issues: [{ issue: 1, title: 'A one' }] }, others: { b: { repo: 'b', open: { issues: [{ issue: 7, title: ' B seven ' }, { issue: 'x' }] } } } };
   const note = { at: '2026-12-07T10:00:00Z', card: 'c1-5', text: 'Loop drops a card' };
   const health = { pluginBugs: [{ repo: 'a', file: '~/f/plugin-bugs.md', notes: [{ ...note, text: 'Not b' }] },
     { repo: 'b', file: '~/f/plugin-bugs.md', notes: [note, { ...note, text: 'Second' }, { at: null, card: '-', text: 'Bare' }] }] };
   const rules = { repo: 'b', researchReports: [{ path: 'reports/q.md', title: 'Queue latency' }, { path: '' }] };
-  assert.deepEqual(plain(CT.planRecords('issue', { board }, 'b')), [{ id: '#7', label: '#7 B seven', brief: 'Plan GitHub issue #7: B seven' }]);
+  assert.deepEqual(plain(CT.planRecords('issue', { rules: steered }, 'b')), [{ id: '#7', label: '#7 B seven', brief: 'Plan GitHub issue #7: B seven' }]);
+  assert.equal(CT.planRecords('issue', { board: steered }, 'b'), null, 'the Board part is not the source of the issue list');
   assert.deepEqual(plain(CT.planRecords('report', { rules }, 'b')),
     [{ id: 'reports/q.md', label: 'Queue latency (reports/q.md)', brief: 'Plan from research report reports/q.md: Queue latency' }]);
   assert.deepEqual(plain(CT.planRecords('note', { health }, 'b')).map((r) => [r.id, r.brief]),
     [['2026-12-07T10:00:00Z · card c1-5', 'Loop drops a card'], ['2026-12-07T10:00:00Z · card c1-5 (2)', 'Second'], ['Bare', 'Bare']]);
   assert.deepEqual(['issue', 'report', 'note'].map((k) => CT.planRecords(k, {}, 'b')), [null, null, null]);
-  assert.equal(CT.planRecords('prompt', { board, health, rules }, 'b'), null);
+  assert.equal(CT.planRecords('prompt', { health, rules: steered }, 'b'), null);
 });
 
 // Bug it catches: the stepper always on the newest plan, so a plan opened in Saved plans never shows; or an opened
