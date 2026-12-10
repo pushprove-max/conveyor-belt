@@ -331,13 +331,15 @@ class PickList(unittest.TestCase):
         # read as the issue's own. Both now read the one fence reader (pylib/fences.py), the shell through ownbodied().
         # A body that reader refuses (HTML) is read whole; a body with no slice note has no lines read; an empty or
         # missing body has none. All go through one ownbodied() call: one shell start for the file's jq side.
+        # Bug it catches too (self-heals list had4e8cd8bea6): a note pasted as indented code (four spaces, or a tab, after
+        # a blank line), which GitHub shows as code, was read as the issue's own, and the pick held the issue as a slice.
         note = "Follow-up of #2: slice 1 of 2. Conveyor card c1 split #2."
         bodies = ["a\n```\n~~~\n" + note + "\n```\nb", "a\n~~~~\n~~~\n```\n" + note + "\n~~~~\nb",
                   "a\n````\n```\n" + note + "\n````\nb", "a\n```x\n" + note + "\n``` x\n```\nb",
                   "a\n```js`x\n" + note, "a\n> " + note + "\nb", "a\n- ~~~\n  " + note + "\n  ~~~\nb",
-                  "a\n<!-- x -->\n> q\n" + note + "\r\n", "a\nb", "", None]
+                  "a\n<!-- x -->\n> q\n" + note + "\r\n", "a\n\n    " + note + "\n\t" + note + "\nb", "a\nb", "", None]
         want = [["a", "b"], ["a", "b"], ["a", "b"], ["a", "b"], ["a", "```js`x", note], ["a", "b"], ["a", "b"],
-                ["a", "<!-- x -->", note], [], [], []]
+                ["a", "<!-- x -->", note], ["a", "", "b"], [], [], []]
         self.assertEqual([upnext.ownlines(b) for b in bodies], want)
         prog = '. conveyor/lib/grow.sh && ownbodied "$1" | jq -c "$BODYLINES map(bodylines)"'
         r = subprocess.run(["bash", "-c", prog, "_", json.dumps([{"number": i + 1, "body": b} for i, b in enumerate(bodies)])],

@@ -1,4 +1,4 @@
-# AGYREAD in lib/agy.sh (AGYUSE's agyuse and agysum before it): the fields of an agy session's line, from its output
+# AGYREAD in lib/agy.sh (AGYUSE's agyuse, agysum and agydone before it): the fields of an agy session's line, from its output
 # (`agy -p --output-format stream-json`: one event a line, {event, <its name>: {...}}), as OPENCODEREAD gives an
 # OpenCode session's. Arguments: $m, $e, $s. effort is $e, the one agy was given (--effort), and left out when it was
 # given none. The model is the one the init event names (agy names it there when --model is given), else $m. The usage
@@ -15,7 +15,7 @@
   | def n: if type == "number" then . else null end;
   ([$all[] | select(.event == "result") | .result | objects] | last) as $r
   | ($r.usage? | objects // null) as $u
-  | [$all[] | select(.event == "step_update") | .step_update | objects | select(.state == "DONE") | .usage | objects | agyuse] as $steps
+  | [$all[] | agydone | agyuse] as $steps
   | (if $r != null then (if $u == null or ($u.input_tokens | n) == null or ($u.output_tokens | n) == null then null else $u | agyuse end)
      elif ($steps | length) > 0 then $steps | agysum else null end) as $k
   | {model: ([$all[] | select(.event == "init") | .init.model? | strings] | last // $m), sec: $s} + (if $e == "" then {} else {effort: $e} end)

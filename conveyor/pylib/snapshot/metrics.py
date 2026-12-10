@@ -78,8 +78,11 @@ def landed(c):
 
 
 def origin(c):
-    """origin: where a card row came from, the origin its picked line names, else other."""
-    return alt(g(c, "x", "origin"), "other")
+    """origin: where a card row came from, the origin its picked line names, else (a line from before origin) main-red
+    or split-slice by its name, else other."""
+    n = g(c, "name")
+    n = n if isinstance(n, str) else ""
+    return alt(g(c, "x", "origin"), "main-red" if n.startswith("Main is red (") else "split-slice" if n.startswith("Split part of #") else "other")
 
 
 def blockclass(r, yes, tail, cls):

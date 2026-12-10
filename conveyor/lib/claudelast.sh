@@ -33,8 +33,8 @@ OCSESSID='first(inputs | fromjson? | objects | .sessionID | strings | select(tes
 # OCANSWERED: whether an OpenCode output holds an answer of the model: a text, a tool call or a finished step.
 OCANSWERED='any(inputs | fromjson? | objects; .type | IN("text", "tool_use", "step_finish"))'
 # CPDEFS: the jq tests of a line that shows a session compacting its context: cpclaude, a Claude output's
-# compact_boundary event; cpcodex, a Codex session file's compacted line. claudelast() and perf_streamread()
-# (lib/perf.sh, which adds Claude's trigger auto) both read them.
+# compact_boundary event; cpcodex, a Codex session file's compacted line. claudelast(), perf_streamread()
+# (lib/perf.sh, which adds Claude's trigger auto), SESSIONREAD and CODEXREAD (lib/session.sh) read them.
 CPDEFS='def cpclaude: .type == "system" and .subtype == "compact_boundary"; def cpcodex: .type == "compacted"; '
 # CPBOUND: whether a Claude output shows its session compacting its context.
 CPBOUND=$CPDEFS'any(inputs | fromjson? | objects; cpclaude)'
@@ -72,7 +72,7 @@ claudelast() { # <worktree> <agent> <model> <account folder> <step> [<the prompt
         | select(. != null) | [.input, .cache.read?, .cache.write?] | select(all(type == "number")) | add' "$1.out" 2>/dev/null)
       [[ $ctx =~ ^[0-9]+$ ]] || id='' ;;
     antigravity) id=$(jq -rRn "$AGYCONVID" "$1.out" 2>/dev/null)
-      ctx=$(jq -rRn "$AGYUSE"'[inputs | fromjson? | objects | select(.event == "step_update") | .step_update | objects | select(.state == "DONE") | .usage | objects] | last
+      ctx=$(jq -rRn "$AGYUSE"'[inputs | fromjson? | objects | agydone] | last
         | select(. != null) | agyuse | .input + .read' "$1.out" 2>/dev/null)
       [[ $ctx =~ ^[0-9]+$ ]] || id='' ;;
     # A Codex thread with no context read (a try the API refused before a request ended) is on record too, ctx null,

@@ -8,6 +8,9 @@ SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$SRC/lib/portable.sh"; p_tools; P_HOSTROOT=${CONVEYOR_TEST_HOSTROOT:-} p_hugetlb
 # AGYUSE (lib/agy.sh): the jq agyuse that watch() splices in, for the cases that take watch() alone from lib/session.sh.
 eval "$(grep '^AGYUSE=' "$SRC/lib/agy.sh")"
+# CPDEFS (lib/claudelast.sh): the jq compaction tests that go before jq/sessionread.jq and jq/codexread.jq, for the
+# cases that run those files alone.
+eval "$(grep '^CPDEFS=' "$SRC/lib/claudelast.sh")"
 # wait_until: a case waits for a condition, never a set time (wait.sh).
 . "$SRC/tests/wait.sh"
 # The cases' folder: in TMPDIR, but under /tmp when TMPDIR is under $HOME. The cases write their folder into tracked

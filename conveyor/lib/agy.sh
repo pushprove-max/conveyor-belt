@@ -7,14 +7,16 @@
 # AGYUSE: the jq function agyuse, an agy usage object ({input_tokens, output_tokens, cache_read_tokens}) in the usage
 # form of a line. agy reports input_tokens in two shapes: with the cache reads in it (input_tokens >= cache_read_tokens),
 # so these are taken off it, or without them (cache_read_tokens > input_tokens), so it is all fresh input. And agysum,
-# a list of agyuse objects summed. Read by watch() (lib/session.sh), AGYREAD and AGYSTEPS.
-AGYUSE='def agyuse: ((.cache_read_tokens | numbers) // 0) as $r | ((.input_tokens | numbers) // 0) as $i | {input: (if $i >= $r then $i - $r else $i end), write: 0, write1h: 0, read: $r, output: ((.output_tokens | numbers) // 0)}; def agysum: {input: (map(.input) | add), write: 0, write1h: 0, read: (map(.read) | add), output: (map(.output) | add)};'
+# a list of agyuse objects summed. And agydone, of an event of its output, the usage object of a step that ended
+# (step_update, state DONE), else nothing: the one selector of AGYREAD, AGYSTEPS and claudelast()'s context read
+# (lib/claudelast.sh), so they count the same steps. Read by watch() (lib/session.sh), AGYREAD and AGYSTEPS.
+AGYUSE='def agyuse: ((.cache_read_tokens | numbers) // 0) as $r | ((.input_tokens | numbers) // 0) as $i | {input: (if $i >= $r then $i - $r else $i end), write: 0, write1h: 0, read: $r, output: ((.output_tokens | numbers) // 0)}; def agysum: {input: (map(.input) | add), write: 0, write1h: 0, read: (map(.read) | add), output: (map(.output) | add)}; def agydone: select(.event == "step_update") | .step_update | objects | select(.state == "DONE") | .usage | objects;'
 # AGYREAD: the fields of an agy session's line, from its output (agyread.jq), as OPENCODEREAD gives an OpenCode one's.
 # shellcheck disable=SC2034 # read by session1() in lib/session.sh, which sources this file
 AGYREAD=$AGYUSE$(<"$CODE/jq/agyread.jq")
 # AGYSTEPS: the usage of an agy session or review whose result gives no whole usage (agystopped(), below), from its output: the usage of each step that ended (state DONE), summed as watch() sums it, in AGYREAD's form ({tokens,
 # usage}); nothing when no step that ended gives a usage.
-AGYSTEPS=$AGYUSE'[inputs | fromjson? // empty | objects | select(.event == "step_update") | .step_update | objects | select(.state == "DONE") | .usage | objects | agyuse]
+AGYSTEPS=$AGYUSE'[inputs | fromjson? // empty | objects | agydone | agyuse]
   | select(length > 0) | agysum | {tokens: {claude: (.input + .output)}, usage: .}'
 # The fields of the stopped line (stopped(), lib/session.sh) of an agy build, fix or rebase (its output <worktree>.out)
 # or review (<worktree>.events) that `control stop` ended, on the model and effort given, its seconds those given: its

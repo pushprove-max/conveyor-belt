@@ -405,6 +405,21 @@ t_pickkept() {
   [ "$(jq -c 'map(.number)' <<<"$out")" = '[6]' ] || fail "the order did not come from the kept summary's lines: $(head -c 400 <<<"$out")"
 }
 
+# Bugs it catches (self-heals list had4e8cd8bea6, and its review): the split hold (splitwait, jq/upnext.jq) read a slice
+# note that an issue pasted as indented code after a blank line (#6), which GitHub shows as code, and held that issue
+# while the split of #2 filed its slices; then a fix that dropped every indented line lost the note of a real slice whose
+# owner indented it just under a line of text (#5), which GitHub shows as that paragraph's text, and its hold.
+t_picksplitnote() {
+  local n='Follow-up of #2: slice 1 of 2. Conveyor card c1 split #2.' out
+  setup "$(jq -cs --arg n "$n" '.[1].body = "Work for this slice:\n    \($n)" | .[2].body = "Pasted:\n\n    \($n)"' \
+    <(issue 2 2026-01-01) <(issue 5 2026-01-02) <(issue 6 2026-01-03))"
+  mkdir -p "$ST" && jq -cn '{card:"c1",issue:2,step:"start",of:"file",time:"2026-11-01T00:00:00Z",result:"ok"}' > "$ST/cards.jsonl" \
+    || fail "the fixture could not be written"
+  out=$(pickfn upnext "$(cat "$STUB/issues.json")" '' all) || fail "upnext failed: $(cat "$T/$CASE/err")"
+  [ "$(jq -c '[.[] | select(.number > 2) | [.number, .rule]]' <<<"$out")" = '[[5,"the split of #2, whose slices are being filed now"],[6,null]]' ] \
+    || fail "the pick did not hold #5 (its note under a line of text) alone for the split of #2: $(jq -c 'map([.number, .rule])' <<<"$out")"
+}
+
 # `pick models` saves the models the rule Pick settings may give one seat, each with its effort range, in main's pack
 # (pick.<seat>, the Board's Pick settings row), keeping the other seats' lists, and `clear` takes one seat's list off
 # (pick goes with the last one). A model the seat does not allow, an effort its model's program does not take (max is

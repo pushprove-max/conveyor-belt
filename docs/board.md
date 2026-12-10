@@ -209,8 +209,9 @@ the note under **Pause all projects** say what the button does, at each width.
   - **Metrics** data also splits the cards of the 24 hours and the 7 days by origin. The card's picked line gives
     the origin: `github-issue`, `split-slice` (a split part, as a GitHub issue or a card with no issue),
     `review-followup` (a review follow-up, as a GitHub issue or a card with no issue), `main-red`, `release-fix`
-    or `other` (a Tests page, self-heals, suite plan or `land-branch` card, or a card picked before picked lines
-    gave the origin). The origin is the same with lanes on or off. Each origin gives its cards, landed, blocked and dollars. A card
+    or `other` (a Tests page, self-heals, suite plan or `land-branch` card). A card picked before picked lines gave
+    the origin is `main-red` or `split-slice` when its picked line names a main-red fix or a split part, and `other`
+    when it does not. The origin is the same with lanes on or off. Each origin gives its cards, landed, blocked and dollars. A card
     counts when a line of its record falls in the period, its pick too, or when a step of it that runs now spent in the
     period. The dollars of the origins add up to the period's spend.
     `conveyor.sh snapshot` gives them as `byOrigin` under `metrics.rates.h24` and `metrics.rates.d7`.

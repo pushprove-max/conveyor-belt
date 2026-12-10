@@ -1,4 +1,5 @@
 # SESSIONREAD in conveyor.sh: the fields of a session's line, from its stream-json output. Arguments: $m, $e, $s, and for a resumed call clb (by name, below).
+# CPDEFS (lib/claudelast.sh) goes before it: its cpclaude is the one test of a compact_boundary event.
 [inputs | fromjson? // empty | objects] as $all
   | def n: if type == "number" then . else 0 end;
     def add0: reduce .[] as $u ({input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, h: 0};
@@ -71,7 +72,7 @@
       + ((([$init | .tools? | arrays | .[] | strings] | map({key: ., value: 0}) | from_entries) + ($called // {}))
           | with_entries(select((.key | IN("Bash", "Read", "Edit", "Write", "MultiEdit", "Glob", "Grep", "WebFetch", "WebSearch") | not) and (.key | test("^[A-Za-z0-9_.:-]{1,128}$"))))
           | if length == 0 then {} else {toolsExtra: .} end)
-      + (if ($all | length) == 0 then {} else {compactions: ([$all[] | select(.type == "system" and .subtype == "compact_boundary")] | length)} end)
+      + (if ($all | length) == 0 then {} else {compactions: ([$all[] | select(cpclaude)] | length)} end)
       + (if ($outs | length) == 0 then {} else {toolOutMax: ($outs | max), toolOutBytes: ($outs | add)} end)
       + (($init | .claude_code_version? | strings | select(test("^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$")) | {cli: .}) // {})) catch {}) as $dg
   # ok: a clean end, by an allowlist: the last result says is_error false and a subtype of success or none (a stub, or

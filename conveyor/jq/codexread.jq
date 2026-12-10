@@ -1,5 +1,6 @@
 # CODEXREAD in session.sh: the fields of a Codex build, fix or rebase session's line, from its output (`codex exec
 # --json`: one event a line, thread.started, turn.*, item.* and error), as SESSIONREAD gives a Claude session's.
+# CPDEFS (lib/claudelast.sh) goes before it: its cpcodex is the one test of a compacted line.
 # Arguments: $m, $e, $s, and $run: the running total the session file Codex keeps held (rollout()), a resumed try's
 # less the total its thread held before it (cxsince()), null when none was read. A turn.completed event holds the turn's usage, {input_tokens (cache reads among them),
 # cached_input_tokens, output_tokens (reasoning among them)}; a session cut off before its turn completed has none,
@@ -27,7 +28,7 @@
           | if .type == "command_execution" then .aggregated_output | strings | utf8bytelength
             elif .type == "mcp_tool_call" and .result != null then .result | tojson | utf8bytelength else empty end]
         | if length == 0 then {} else {toolOutMax: max, toolOutBytes: add} end)
-      + (if ($rl | length) == 0 then {} else {compactions: ([$rl[] | select(.type == "compacted")] | length)} end)
+      + (if ($rl | length) == 0 then {} else {compactions: ([$rl[] | select(cpcodex)] | length)} end)
       + ((first($rl[] | select(.type == "session_meta") | .payload.cli_version? | strings | select(test("^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$"))) | {cli: .}) // {})
       + (([$rl[] | if .type == "event_msg" and .payload.type? == "thread_settings_applied" then .payload.thread_settings.service_tier?
             elif .type | IN("session_meta", "turn_context") then .payload.service_tier? else empty end

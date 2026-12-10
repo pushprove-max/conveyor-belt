@@ -18,14 +18,20 @@ SPLITGROWN='def splitgrown($ids; $grown; f): ([$ids[] | f] | unique) as $k
 # shellcheck disable=SC2034 # used in lib/slices.sh (umbrellas()) and lib/snapshot.sh (sliceCards)
 PLAINSHUT='def plainshut($shut; $own): .step == "closed" and ((.reason // "") | IN($shut, $own));'
 # The lines of an issue (its input, as ownbodied() below gave it) that are its own text, each with its \r and trailing
-# blanks cut: those of its ownbody not quoted (>). splitmade() and growopen() find a slice's notes there, on any line:
-# an owner may write above them, and an issue that quotes a slice is not that slice. Bug: an open issue that quoted a
-# grown slice in a code block was taken for it, and closed. Here, not in lib/slices.sh: testpick() (lib/testaction.sh,
+# blanks cut: those of its ownbody not quoted (>) and not indented code: a line indented four columns or more (four
+# spaces, or a tab after up to three) that starts the body or comes after a blank line or another such line. An indented
+# line just after a text line is still that paragraph's text, as GitHub shows it (indented code cannot interrupt a
+# paragraph). splitmade() and growopen() find a slice's notes there, on any line: an owner may write above them, and an
+# issue that quotes a slice is not that slice. Bug: an open issue that quoted a grown slice in a code block was taken for
+# it, and closed; one that pasted a slice's note as indented code was held as that slice; a slice whose owner indented
+# its note under a line of text lost its split hold. Here, not in lib/slices.sh: testpick() (lib/testaction.sh,
 # which sources this file) and the pick (jq/upnext.jq, through upread(), lib/pick.sh) read the notes too. An issue
 # whose body has a slice note ("Follow-up of #") and no ownbody did not go through ownbodied(): an error, never a guess.
 BODYLINES='def bodylines: if has("ownbody") then .ownbody elif (.body // "" | test("Follow-up of #"))
     then error("bodylines: issue #\(.number) has a slice note and was not read by ownbodied() (lib/grow.sh)") else "" end
-  | split("\n") | map(rtrimstr("\r") | sub("\\s+$"; "")) | map(select(test("^\\s*>") | not));'
+  | split("\n") | map(rtrimstr("\r") | sub("\\s+$"; ""))
+  | reduce .[] as $l ({o: [], c: true}; if .c and ($l | test("^( {4}| {0,3}\t)")) then . # c: an indented line here is code
+      else .c = ($l == "") | .o += (if $l | test("^\\s*>") then [] else [$l] end) end) | .o;'
 # ownbodied <issues json>: the issues, each whose body has a slice note ("Follow-up of #", the line each reader of
 # BODYLINES finds) with ownbody, its text without its fenced code blocks as the one fence reader (unfenced(),
 # lib/issueform.sh) reads them. Bug: a reader of its own took a fence it did not know (a ~~~ line in a ``` block, or a

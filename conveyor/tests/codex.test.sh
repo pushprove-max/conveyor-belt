@@ -542,12 +542,12 @@ cxhitfiles() { # <dir>
 t_codexcachehit() {
   local d=$T/$CASE/out f got=''; cxhitfiles "$d"
   for f in two nocache zero none; do
-    got+="$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run null -f "$SRC/jq/codexread.jq" "$d/$f" | jq -c "$CXHIT") "
+    got+="$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run null "$CPDEFS$(<"$SRC/jq/codexread.jq")" "$d/$f" | jq -c "$CXHIT") "
   done
-  got+=$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run "$CXRUN" -f "$SRC/jq/codexread.jq" "$d/none" | jq -c "$CXHIT")
+  got+=$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run "$CXRUN" "$CPDEFS$(<"$SRC/jq/codexread.jq")" "$d/none" | jq -c "$CXHIT")
   [ "$got" = '0.667 0 null null 0.25' ] \
     || fail "codexread.jq on two, nocache, zero and none (\$run null), then none with \$run $CXRUN: stats.cacheHit $got, not 0.667 0 null null 0.25"
-  got=$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run null -f "$SRC/jq/codexread.jq" "$d/two" | jq -c '[.tokens, .usage]')
+  got=$(jq -cRn --arg m cx-1 --arg e low --argjson s 1 --argjson run null "$CPDEFS$(<"$SRC/jq/codexread.jq")" "$d/two" | jq -c '[.tokens, .usage]')
   [ "$got" = '[{"codex":1010},{"input":1000,"write":0,"write1h":0,"read":2000,"output":10}]' ] \
     || fail "codexread.jq on two: its tokens and usage changed: $got"
 }

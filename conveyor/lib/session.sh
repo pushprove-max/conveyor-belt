@@ -277,8 +277,9 @@ watch() { # <pid> <output file> <live file> <step> [the model it runs on] [the p
 # fix session: two results, which printed two objects where one was read, and the line could not be written). So
 # usages, turns and refusals add up over the results; answers after the last result (a turn a timeout cut off) are
 # added from the answers themselves, each answer once (the usage of its last event). modelUsage and duration_api_ms
-# are the session's totals so far: the last result's and the largest are taken.
-SESSIONREAD=$(<"$CODE/jq/sessionread.jq") SESSID='first(inputs | fromjson? | objects | .session_id | strings | select(test("^[0-9A-Za-z-]+$")))' # SESSID: the session id a Claude output's events name
+# are the session's totals so far: the last result's and the largest are taken. That reader, SESSIONREAD, is set
+# below, after lib/claudelast.sh, whose CPDEFS goes before it.
+SESSID='first(inputs | fromjson? | objects | .session_id | strings | select(test("^[0-9A-Za-z-]+$")))' # SESSID: the session id a Claude output's events name
 # A Claude session's fields when its output holds no token usage: Claude Code's own transcript of that session is
 # read with SESSIONREAD (each answer once: the usage of its last event), and its tokens, usage, cacheFirst, requests, readBands and the models
 # that ran take the place of unread, so the step is priced. The transcript is <account folder, ~/.claude for the default
@@ -299,7 +300,9 @@ transcribed() { # <the step's fields> <output file> <worktree> <account folder, 
 # (`codex exec --json`) too (codexread.jq), and an agy one's (AGYREAD: lib/agy.sh, sourced here, holds its CLI's parts).
 . "$HERE/lib/agy.sh" && . "$HERE/lib/claudelast.sh" && . "$HERE/lib/hidden.sh" || return 1 # hidden.sh: hiddenseen(), after a session; claudelast.sh:the card's last Claude, OpenCode, Codex or agy session, which a fix resumes (claudelast(), fixresume(), fixlost())
 OPENCODEREAD=$(<"$CODE/jq/opencoderead.jq")
-CODEXREAD=$(<"$CODE/jq/codexread.jq")
+# SESSIONREAD (above) and CODEXREAD, each with CPDEFS (lib/claudelast.sh) before it: the one test of a compaction line.
+SESSIONREAD=$CPDEFS$(<"$CODE/jq/sessionread.jq")
+CODEXREAD=$CPDEFS$(<"$CODE/jq/codexread.jq")
 # What a Codex review's events say of it: its tokens and split (the turns completed, else $run, the running
 # total its session file held), and its turns and tool calls by kind (the items that are not a message or reasoning), and cacheHit, the share of input read from the cache (null when no input). Nothing when no usage is there. cacheFirst: its first completed turn's {input (all its input tokens, cached among them), cached}, as a Claude line's keeps its first request's cache; none when no turn completed ($run is a running total, not a first turn).
 REVIEWREAD='[inputs | fromjson? // empty] as $all

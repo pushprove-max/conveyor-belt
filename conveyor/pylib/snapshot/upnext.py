@@ -75,8 +75,10 @@ def level(ls, prio):
 def ownlines(body):
     """bodylines (BODYLINES, lib/grow.sh) of an issue as ownbodied() reads it, which upnext.jq reads: a body with a
     slice note has its fenced code blocks taken out by the one fence reader (pylib/fences.py; read whole when it refuses
-    the body), and its quoted lines; a body with none has no lines read. Bug: a reader of its own took a fence it did
-    not know (a ~~~ line in a ``` block, a fence after a list marker) as text, and a slice note in it as the issue's."""
+    the body), and its quoted lines and its indented code (a line indented four columns or more at the body's start, or
+    after a blank line or another such line; one just after a text line is that paragraph's text); a body with none has
+    no lines read. Bug: a reader of its own took a fence it did not know (a ~~~ line in a ``` block, a fence after a list
+    marker) as text, and a slice note in it as the issue's."""
     if not isinstance(body, str) or "Follow-up of #" not in body:
         return []
     t = body.replace("\r\n", "\n").removesuffix("\r")
@@ -85,7 +87,14 @@ def ownlines(body):
     except Unparsed:
         pass
     t = t.rstrip("\n")
-    return [y for y in (re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")) if t and not re.match(r"^\s*>", y)]
+    out, code = [], True  # code: an indented line here is indented code
+    for y in (re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")) if t else ():
+        if code and re.match(r"^( {4}| {0,3}\t)", y):
+            continue
+        code = y == ""
+        if not re.match(r"^\s*>", y):
+            out.append(y)
+    return out
 
 
 class Ctx:

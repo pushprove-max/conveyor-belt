@@ -11,8 +11,9 @@
 #   --auto_stop_idle_timeout <idleStop>` leases a devbox, whose lease id is kept (SH_LEASE, and machine.lease in the
 #   record), and the devbox is checked as a box over ssh is, each command sent by `devbox exec --lease_id <id>`. With
 #   a box named in the rule (box), no devbox is acquired: `devbox exec <box> -- true` starts that box, the box is kept
-#   in the record (machine.box), and each command is sent by `devbox exec <box> --`, its input first put there by
-#   `devbox upload <box>` (hostsshin()); it is never given back.
+#   in the record (machine.box), and each command is sent by `devbox exec <box> --`; a command that takes input (the
+#   setup script, the checkout's bundle, the run's files) has it put there first by `devbox upload <box>` (hostin()),
+#   and the start, facts and poll commands send none. The box is never given back.
 # - setup: local, nothing. ssh: the tested commit's .conveyor/test-machine.sh runs there when its blob is not the one the
 #   box last ran (<dir>/<repo>/setup.blob); with no such file it is skipped.
 # - checkout: the worktree of the commit here ($CARDS/release/wt, deps()), which the changed-tests selection and the
@@ -40,9 +41,9 @@
 . "${BASH_SOURCE[0]%/*}/gitkeep.sh" || return 1 # fullgitkeep(), which hosttests() sends to the box for a run alone
 SH_KIND=local SH_NAME='this machine' SH_POST='the build machine' SH_TARGET='' SH_DIR='' SH_D='' SH_SLOTS='' SH_STEP='' SH_T=0 SH_WHY=''
 SH_SIZE='' SH_TAG='' SH_IDLE='' SH_LEASE='' SH_BOX='' SH_PASS=''
-# The `devbox release <name> --lease_id=<id>` (or `--lease_id <id>`) line that `devbox acquire` can print: the box's
-# name, then the lease id (hostlease(), hostboxname()).
-SH_RELRE='devbox release ([A-Za-z0-9][A-Za-z0-9._-]*) --lease_id[= ]([A-Za-z0-9][A-Za-z0-9._:-]*)'
+# The `devbox release <name> --lease_id=<id>` line that `devbox acquire` can print: the box's name, then the lease id
+# (hostlease(), hostboxname()).
+SH_RELRE='devbox release ([A-Za-z0-9][A-Za-z0-9._-]*) --lease_id=([A-Za-z0-9][A-Za-z0-9._:-]*)'
 # What every check of a box prints, one fact a line: its bash version, each tool named (ok or missing), its CPUs and
 # its test slots: slot_pool's there, of lib/slots.sh sent on ssh's input and read from that stream, never reopened by path (some ssh servers refuse that), or on a devbox, which gets no input, inside the script (hostfacts()), so its host file's testSlots
 # and its cores cap them as the suite's runner there finds them (.conveyor/test-full.sh), never its CPU count alone.
@@ -153,13 +154,14 @@ hostboxname() {
 # script is run as hostssh() runs it so. Fails with the reason on standard error when the input cannot be sent.
 hostin() { # <script> [seconds] [detach]
   [ "$SH_KIND" = devbox ] || { hostssh "$@"; return; }
-  local b d f o rc u=1
+  local b d o rc u=1
   b=$(hostboxname) && [ -n "$b" ] || { echo "the devbox's name is not known (devbox acquire named none), so no file can be sent to it" >&2; return 1; }
   d=$(hostssh "$SH_D"'; mkdir -p "$D" && printf "conveyor-dir %s\n" "$D"' 60 < /dev/null 2>&1) && d=$(sed -n 's/^conveyor-dir //p' <<<"$d" | tail -n 1) && [ -n "$d" ] \
     || { echo "the run's folder on $SH_NAME could not be made: $(grep . <<<"$d" | tail -n 1)" >&2; return 1; }
-  f=$(mktemp) || return 1
-  cat > "$f" && o=$(timeout --kill-after=5 600 devbox upload "$b" "$f" "$d/wt.in" --force --mkdir 2>&1 < /dev/null); rc=$?
-  rm -f "$f"
+  # The input's copy here is made and sent in a subshell whose traps remove it, at its end and on a TERM. Bug: a stop
+  # during the upload (relreap(), commands/release-prep.sh: a TERM to each process of the run) left it in the temp folder.
+  o=$(f=''; trap 'rm -f "$f"' EXIT; trap 'exit 143' TERM INT HUP; f=$(mktemp) || exit 1
+    cat > "$f" && timeout --kill-after=5 600 devbox upload "$b" "$f" "$d/wt.in" --force --mkdir 2>&1 < /dev/null); rc=$?
   if [ $rc = 0 ]; then
     hostssh "$SH_D"'; { rm -f "$D/wt.in"; '"$1"'
 } < "$D/wt.in"; r=$?; rm -f "$D/wt.in"; exit $r' "${2:-}" "${3:-}" < /dev/null && return 0
@@ -401,8 +403,9 @@ hosttests() { # <worktree> <field> [alone]
     cmd="$gk"$'\n''fullgitrun . bash -c '"$(hostq "$cmd")"
   fi
   [ ! -s "${CONVEYOR_SUITE_RECORD:-}" ] || { cp "$CONVEYOR_SUITE_RECORD" "$1.send/record" && e+=' CONVEYOR_SUITE_RECORD="$D/in/record"'; } || return 1
-  # Two commands: the files sent on the first's input (hostin()), then the run started (on a devbox with no test.passEnv
-  # names, detached with `exec -d`).
+  # Over ssh, two commands: the files sent on the first's input (hostin()), then the run started. On a devbox, hostin()
+  # makes three (the run's folder, `devbox upload` of the files, the command that unpacks them), then the run is started
+  # (with no test.passEnv names, detached with `exec -d`).
   # With test.passEnv names, the start reads the values on its input first (hostpassin(): ssh's, or on a devbox `devbox
   # ssh`'s, never a file), and the run is told the names and the mask.
   st="$SH_D"'; cd "$D/wt" && export '"$e"' || exit 1
