@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# The planner: `conveyor.sh plan start | step | mockup | resume | stop | list` (commands/plan.sh). A plan is a talk between the
+# The planner: `conveyor.sh plan start | step | mockup | draft | resume | stop | list` (commands/plan.sh). A plan is a talk between the
 # owner and one model, on the CLI, model and effort the owner names at its start (planseat()): no belt seat, no
 # askmodel() (lib/pick.sh), no builder model in its place. The plan's state is this host's, in PLANS:
 #   index.lock          the lock of the plans folder, taken first (planlocked()); `plan list` holds it shared.
@@ -12,7 +12,9 @@
 #                       start, one more at each write), cli, model, effort, planusd (its cap in dollars), state (running,
 #                       done, stopped, failed or timed out), run (the number of its last run), pid and pstart (its live
 #                       runner), created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
-#                       there is one}.
+#                       there is one, draftRun (the last draft turn's run, plango()), draftFrom ({of: plandraftof(),
+#                       mockup: the newest mockup version or null}, at the start of that turn, before its prompt is
+#                       read, plango()) and draftOf (draftFrom's of, when a draft saved its batch, plandraftsave())}.
 #   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant, or note: the engine's, as a
 #                       decision block of the answer not saved, plandecsave()), text, time}.
 #   <id>/events.jsonl   the runs' events, one a line, only ever added to: {run, kind: start, time, cli, model, effort}
@@ -40,6 +42,8 @@ PLANDECMAX=20
 PLANDECBYTES=16384
 PLANMOCKUPS=10           # the mockup versions a plan keeps (planmocksave())
 PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole (planprompt())
+# The owner's message of a draft turn (`plan draft`, plancmd() and plango()), whose answer the engine saves as the plan and its batch.
+PLANDRAFT='Write the plan and its issues from the decisions as chosen and the newest mockup. Answer with one fenced block that starts with three backticks and the word plan and holds the plan as Markdown, and one fenced block that starts with three backticks and the word issues and holds a JSON array of 2 to 40 objects with title and body: first the parent issue, then its parts in the order they land. Each body has the sections Cause, What to build, Design and Done when as level 2 headings, and a line that starts with Benefit: or Guards:. A part that builds a region of the mockup has a line that starts with Mockup lines: and gives the line ranges as M<a>-<b>.'
 # The text events of a run, from its CLI's output lines (TATEXT, lib/testaction.sh): Claude's, Codex's, OpenCode's and agy's.
 PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
 plandie() { echo "conveyor: $1" >&2; return "${2:-2}"; } # <why> [exit]
@@ -139,13 +143,24 @@ planline() { printf '%s' "$3" | jq -Rsc --argjson n "$1" --arg r "$2" --arg now 
 # Its start event has sharedAccount: true when the run spends the cards' account (PLANSHARED, set by planseat()).
 # [mockup]: the run is a mockup turn (`plan mockup`): the record's mockupRun names it, and the HTML document of its
 # answer is saved as the plan's next mockup version (planmocksave()). A resume of a mockup turn that has no answer is a mockup turn too.
-# [<mockup or ""> seated]: the seat is not checked again, as plan start checked it before it saved the record
+# [draft]: the run is a draft turn (`plan draft`): the record's draftRun names it, and its answer is saved as the
+# plan and its batch (plandraftsave()); refused (exit 2) while the Decisions tick is false (plandecticked()), also
+# at the resume of a draft turn, which is a draft turn too.
+# [<mockup, draft or ""> seated]: the seat is not checked again, as plan start checked it before it saved the record
 # (planstart()). Bug: agy's list, asked a second time, could fail after the record was saved, and the plan stayed.
 plango() {
-  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli model effort left mk=${3:-}
+  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli model effort left mk=${3:-} df='' dv=''
   r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps run n planusd cap cli cli model model effort effort || return 1
-  [ -n "$2" ] || ! jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null || mk=mockup
+  [ -n "$2" ] || mk=$(jq -r --argjson n "$n" 'if .mockupRun == $n then "mockup" elif .draftRun == $n then "draft" else "" end' <<<"$r") || return 1
   [ "$state" != running ] || ! p_alive "$pid" "$ps" || { plandie "plan $id has a live run, $n; nothing started"; return; }
+  if [ "$mk" = draft ]; then
+    s=$(plandecticked "$id") || return 1
+    [ "$s" = true ] || { plandie "each decision needs a choice first: plan $id has no decision, or one with no choice (plan pick); nothing started"; return; }
+    # What the draft is given, taken under the lock before its prompt is read: an artifact saved while it runs makes
+    # its batch stale (draftOf), and its batch names this mockup. Bug: the save hashed and named the artifacts as they
+    # were at its end, so a mockup stored during the turn gave a fresh batch of a version the planner never read.
+    df=$(plandraftof "$id") && dv=$(planmockvs "$d" | tail -n 1) || return 1
+  fi
   s=$(planspent "$id") || return 1
   [ "$s" != null ] || { plandie "the spend of a run of plan $id has no price, so its cap of \$$cap cannot be held; nothing started"; return; }
   left=$(jq -n --argjson s "$s" --argjson c "$cap" '$c - $s') || return 1
@@ -162,8 +177,9 @@ plango() {
   # The runner holds no lock of this process's, and no descriptor of the caller's: it lives on after the command ends.
   ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; planrun "$id" "$n" "$left" ) >> "$d/runs/$n.err" 2>&1 < /dev/null 8>&- {PIX}>&- {PLK}>&- &
   p=$!; ps=$(p_started "$p")
-  plansave "$id" '. + {state: "running", run: $n, pid: $p, pstart: $ps, reason: null} + (if $k == "mockup" then {mockupRun: $n} else {} end)' \
-    --argjson n "$n" --argjson p "$p" --arg ps "$ps" --arg k "$mk" || return 1
+  plansave "$id" '. + {state: "running", run: $n, pid: $p, pstart: $ps, reason: null}
+    + (if $k == "mockup" then {mockupRun: $n} elif $k == "draft" then {draftRun: $n, draftFrom: {of: $of, mockup: (if $v == "" then null else "v\($v)" end)}} else {} end)' \
+    --argjson n "$n" --argjson p "$p" --arg ps "$ps" --arg k "$mk" --arg of "${df:-}" --arg v "${dv:-}" || return 1
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg c "$(jq -r .cli "$d/plan.json")" --arg m "$(jq -r .model "$d/plan.json")" --arg e "$(jq -r .effort "$d/plan.json")" \
     --arg sh "${PLANSHARED:-}" '{run: $n, kind: "start", time: $now, cli: $c, model: $m, effort: $e} + (if $sh == "" then {} else {sharedAccount: true} end)')"
 }
@@ -194,12 +210,13 @@ planacct() {
   printf '%s\nshared\n' "$a"
 }
 # <folder of a plan, or of a review's packet>: the names of its decisions (artifacts/decision/<name>), by name, one a
-# line. The decision batch is the filing's (commands/plan-file.sh), not one of the plan's: it is left out. A decision
+# line. The decisions batch and plan are the filing's (commands/plan-file.sh; a draft turn writes both,
+# plandraftsave()), not ones of the plan's: they are left out. A decision
 # being saved is not yet one: its file has a name with a dot first until it is renamed (prvput(), lib/planreview.sh).
 plandecnames() {
   local f
   for f in "$1"/artifacts/decision/*; do
-    [ -f "$f" ] && [ "${f##*/}" != batch ] || continue
+    [ -f "$f" ] && [ "${f##*/}" != batch ] && [ "${f##*/}" != plan ] || continue
     printf '%s\n' "${f##*/}"
   done
 }
@@ -251,6 +268,53 @@ if e:
   for ((k = 0; k < ${#vs[@]} + 1 - PLANMOCKUPS; k++)); do rm -f "$d/artifacts/mockup/v${vs[k]}" || return 1; done
   t=${h[1]}; [ -z "$t" ] || t+=$'\n\n'
   planline "$2" assistant "${t}[mockup v$v saved]" >> "$d/messages.jsonl"
+}
+# <id> <run> <answer>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
+# jq/plandecision.jq, of the answer as planmarked() marks it) as decision/plan, and {plan: "plan", mockup: the mockup
+# version the turn was given (the record's draftFrom, plango()) or null, issues: its one issues block} as
+# decision/batch, but only when the filing's reader takes it (pfbatch(), commands/plan-file.sh); then draftOf (draftFrom's
+# of, the artifacts as the turn started) in the record and the answer in the talk. Its decision blocks and any page are
+# not saved. Exit 3, with the reason printed and nothing saved (no talk line either, so `plan resume` runs the draft
+# again), when the record has no draftFrom, a block is missing, given twice or not closed, the issues are not JSON, or
+# pfbatch() refuses the batch. The caller holds the plan's lock.
+plandraftsave() {
+  local d=$PLANS/$1 m x v o b why
+  m=$(planmarked "$3") || return 1
+  o=$(jq -r '.draftFrom.of // ""' "$d/plan.json") && v=$(jq -r '.draftFrom.mockup // ""' "$d/plan.json") || return 1
+  [ -n "$o" ] || { echo "the record of plan $1 has no draftFrom: what the draft was given is not known"; return 3; }
+  x=$(jq -Rsc --arg v "$v" "$PLANDECJQ"'def one($w): fenceblocks($w) | if length == 0 then {why: "the answer has no \($w) block"}
+      elif length > 1 then {why: "the answer has \(length) \($w) blocks, not one"}
+      elif .[0] == null then {why: "its \($w) block has no closing line of three backticks"} else {t: .[0]} end;
+    one("plan") as $p | one("issues") as $i
+    | if $p.why != null then $p elif $i.why != null then $i elif ($p.t | test("\\S") | not) then {why: "its plan block is empty"}
+      else (try {v: ($i.t | fromjson)} catch {why: "its issues block is not JSON"}) as $j
+        | if $j.why != null then $j
+          else {plan: $p.t, batch: {plan: "plan", mockup: (if $v == "" then null else $v end), issues: $j.v}} end end' <<<"$m") \
+    && why=$(jq -r '.why // empty' <<<"$x") || return 1
+  [ -z "$why" ] || { printf '%s\n' "$why"; return 3; }
+  b=$(jq -c .batch <<<"$x") || return 1
+  b=$(pfbatch <(printf '%s\n' "$b")) || b=''
+  [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
+  prvput "$1" decision plan "$(jq -r .plan <<<"$x")" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
+    && plansave "$1" '. + {draftOf: $h}' --arg h "$o" && planline "$2" assistant "$3" >> "$d/messages.jsonl"
+}
+# <id>: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and
+# decision/plan, the two a draft writes: the state of the decisions and mockups a batch was drafted from (draftOf).
+plandraftof() {
+  local m
+  m=$(prvmanifest "$PLANS/$1/artifacts") && m=$(jq -c 'map(select(.artifact | IN("decision/batch", "decision/plan") | not))' <<<"$m") && p_sha256 <<<"$m"
+}
+# <id>: batchFresh of `plan list`, true when the plan has a decision batch drafted from its decisions and mockups as
+# they are now (its draftOf is plandraftof() now), or one stored by hand (plan artifact) with no draftOf; false with no
+# batch, or one drafted from others (a pick, a decision or a mockup saved since its draft turn started, while it ran
+# too: draftOf is the hash from that start, plango()). `plan review` needs it true (prvfreeze()).
+planbatchfresh() {
+  local o x
+  [ -f "$PLANS/$1/artifacts/decision/batch" ] || { echo false; return 0; }
+  o=$(jq -r '.draftOf // empty' "$PLANS/$1/plan.json") || return 1
+  [ -n "$o" ] || { echo true; return 0; }
+  x=$(plandraftof "$1") || return 1
+  if [ "$x" = "$o" ]; then echo true; else echo false; fi
 }
 # <cli> <model> <effort> <worktree>: the CLI run read-only in the worktree, its prompt on stdin and its events on
 # stdout, as a test action's session runs (tarun(), lib/testaction.sh), under PLANLIMIT. timeout is the process this
@@ -320,6 +384,16 @@ plandecfile() {
   done < <(plandecnames "$1")
   [ -z "$taken" ] && printf '%s\n' "$2"
 }
+# <answer>: the answer as the fence reader marks it in its loose read (unfenced() of pylib/fences.py), for the block
+# readers of jq/plandecision.jq (plandecsave(), plandraftsave()). Isolated (-I), with the engine's own pylib first on
+# the path: a host project's `pylib` or `fences` is never read.
+planmarked() {
+  printf '%s' "$1" | python3 -I -S -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import fences
+t = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
+sys.stdout.buffer.write(fences.unfenced(t, mark=True, loose=True).encode("utf-8", "surrogateescape"))' "${FENCES_PY%/*}"
+}
 # <id> <run> <answer>: the decision blocks of a done turn's answer (decblocks, jq/plandecision.jq, of the answer as the
 # fence reader marks it in its loose read: unfenced() of pylib/fences.py, which refuses no answer and reads no fence in
 # an HTML block or a quote), in order, each saved (prvput(), lib/planreview.sh) as the
@@ -332,12 +406,7 @@ plandecfile() {
 # one argument on Linux (planline()). The turn still ends done. The caller holds the plan's lock.
 plandecsave() {
   local id=$1 n=$2 d=$PLANS/$1 k=0 b x why f o m
-  # Isolated (-I), with the engine's own pylib first on the path: a host project's `pylib` or `fences` is never read.
-  m=$(printf '%s' "$3" | python3 -I -S -c 'import sys
-sys.path.insert(0, sys.argv[1])
-import fences
-t = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
-sys.stdout.buffer.write(fences.unfenced(t, mark=True, loose=True).encode("utf-8", "surrogateescape"))' "${FENCES_PY%/*}") || return 1
+  m=$(planmarked "$3") || return 1
   while IFS= read -r b; do
     k=$((k + 1)) why=''
     if [ "$k" -gt "$PLANDECTURN" ]; then why="a turn saves $PLANDECTURN decision blocks at most"
@@ -364,7 +433,8 @@ sys.stdout.buffer.write(fences.unfenced(t, mark=True, loose=True).encode("utf-8"
 # <id> <run> <state> <reason, or "">: run n ended, once: its spend added to the ledger (planspend()), the answer of one that is done
 # added to the talk and its decision blocks saved as decisions (plandecsave()); for the run mockupRun names, its HTML
 # document saved as the next mockup version and the text outside it added to the talk (planmocksave()), or, with no
-# document, the run failed with nothing saved and no talk line, so `plan resume` runs the mockup turn again,
+# document, the run failed with nothing saved and no talk line, so `plan resume` runs the mockup turn again; for the
+# run draftRun names, its plan and batch saved (plandraftsave()), or the run failed with its reason and nothing saved;
 # the end event added and then the record's state set, so a reader that sees the state sees the end event too. Nothing when the plan's run is no longer n or
 # no longer running (its runner or `plan stop` ended it already). The caller holds the plan's lock.
 planfinish() {
@@ -380,6 +450,10 @@ planfinish() {
       rc=0; planmocksave "$id" "$n" "$a" || rc=$?
       [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
       [ "$rc" = 0 ] || st=failed why="the answer has no HTML document"
+    elif jq -e --argjson n "$n" '.draftRun == $n' <<<"$r" > /dev/null; then
+      rc=0; why=$(plandraftsave "$id" "$n" "$a") || rc=$?
+      [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
+      [ "$rc" = 0 ] || st=failed
     else planline "$n" assistant "$a" >> "$d/messages.jsonl" && plandecsave "$id" "$n" "$a" || return 1; fi
   fi
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg s "$st" --arg w "$why" '{run: $n, kind: "end", time: $now, state: $s, reason: (if $w == "" then null else $w end)}')" || return 1
@@ -511,17 +585,15 @@ planstart() {
   echo "$id"
 }
 # <id>: what the plan has saved after its record, as the Board's Plan stepper reads it
-# (parts/ct-shell-rules.js planSaved): {decision, mockup, review, filed}, each true when the plan has 1 decision or
-# more of the form (plandecisions(): JSON that decwhy, jq/plandecision.jq, takes; the files batch and plan, in any
-# case, not counted) and each of them has a chosen, a mockup artifact
+# (parts/ct-shell-rules.js planSaved): {decision, mockup, review, filed}, each true when the Decisions tick is
+# (plandecticked()), a mockup artifact
 # (or a decision batch that needs none: one the filing takes, pfbatch(), commands/plan-file.sh, that names no mockup
 # and has no `Mockup lines:` line outside fenced blocks, pfuiats()), a latest review round done, not stale and of the plan's artifacts now
 # (its key's artifactManifestSha, prvmanifest(), lib/planreview.sh: a turn of talk alone, which raises planRev, leaves
 # it valid), and a filing journal done (commands/plan-file.sh).
 plansaved() {
   local d=$PLANS/$1 f n b m dec mk=false rv=false fl=false
-  dec=$(plandecisions "$1") && dec=$(jq '[.decisions, .names] | transpose | map(select(.[0] != null and (.[1] | ascii_downcase | IN("batch", "plan") | not)) | .[0])
-    | length > 0 and all(.chosen | type == "string" and . != "")' <<<"$dec") || return 1
+  dec=$(plandecticked "$1") || return 1
   for f in "$d"/artifacts/mockup/*; do if [ -f "$f" ]; then mk=true; break; fi; done
   if [ "$mk" = false ] && [ -f "$d/artifacts/decision/batch" ] && b=$(pfbatch "$d/artifacts/decision/batch") && [ -n "$b" ] \
     && jq -e '.mockup == null' <<<"$b" > /dev/null && [ "$(pfuiats "$b" 2> /dev/null)" = '[]' ]; then mk=true; fi
@@ -530,6 +602,14 @@ plansaved() {
     "$d/reviews/$n/round.json" > /dev/null 2>&1; then rv=true; fi
   if jq -e '.state == "done"' "$d/filing/journal.json" > /dev/null 2>&1; then fl=true; fi
   jq -cn --argjson a "$dec" --argjson b "$mk" --argjson c "$rv" --argjson e "$fl" '{decision: $a, mockup: $b, review: $c, filed: $e}'
+}
+# <id>: the Decisions tick, true when the plan has 1 decision or more of the form (plandecisions(): JSON that decwhy,
+# jq/plandecision.jq, takes; the files batch and plan, in any case, not counted) and each of them has a chosen, else
+# false. plansaved() gives it, and a draft turn needs it (plango()).
+plandecticked() {
+  local dec
+  dec=$(plandecisions "$1") && jq '[.decisions, .names] | transpose | map(select(.[0] != null and (.[1] | ascii_downcase | IN("batch", "plan") | not)) | .[0])
+    | length > 0 and all(.chosen | type == "string" and . != "")' <<<"$dec"
 }
 # <id>: the plan's mockup artifacts as the Board's Mockup lab reads them (parts/plan-mockup.js versionsOf), a JSON
 # array of {name, sha256}, the one written last at the end (by mtime, then name); [] with none.
@@ -643,7 +723,7 @@ planshared() {
 # The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()),
 # mockups (planmockups()), decisions and decisionNames (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
 # review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
-# (planfiling()), sharedAccount (planshared()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
+# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
 # bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
 # The reads hold the index lock shared, and each writer of a plan holds it (planlocked()), so each value of a plan is
 # of one state of it. Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
@@ -657,9 +737,10 @@ planlist() {
     for f in "$PLANS"/*/plan.json; do
       [ -f "$f" ] || continue
       id=${f%/plan.json}; id=${id##*/}
-      b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" && planshared "$id") \
-        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 9 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, round: .[5],
-          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8]} else error("not 9 values") end' <<<"$b")") \
+      b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" && planshared "$id" \
+        && planbatchfresh "$id") \
+        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 10 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, round: .[5],
+          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9]} else error("not 10 values") end' <<<"$b")") \
         || exit 1
     done
     [ ${#out[@]} -gt 0 ] || { echo '[]'; exit 0; }
@@ -675,11 +756,11 @@ plancmd() {
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
-    step:2 | mockup:2 | resume:1 | resume:3 | stop:[1-4] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | file:[1-3])
+    step:2 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-4] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | file:[1-3])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run>]`.
       [ "$c" != stop ] || { m=' [<run>]'; (($# % 2)) || run=${!#}; }
-      [[ $c != resume && $c != stop || $# = 1 || ($c = stop && $# = 2) || ($2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
+      [[ $c != resume && $c != stop && $c != draft || $# = 1 || ($c = stop && $# = 2) || ($2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
         || { plandie "plan $c takes <id> [--rev <planRev>]$m, not: $*"; return; }
       [[ $c != pick || $# = 3 || ($4 = --rev && $5 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
         || { plandie "plan pick takes <id> <decision> <option | none> [--rev <planRev>], not: $*; nothing changed"; return; }
@@ -687,6 +768,7 @@ plancmd() {
       case $c in
         step) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" ;;
         mockup) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" mockup ;;
+        draft) planlocked "$1" planat "$1" "${3:-}" plango "$1" "$PLANDRAFT" draft ;;
         resume) planlocked "$1" planat "$1" "${3:-}" plango "$1" "" ;;
         stop) planstop "$1" "$run" "${3:-}" ;;
         pick) planlocked "$1" planat "$1" "${5:-}" planpick "$1" "$2" "$3" ;;
@@ -697,6 +779,6 @@ plancmd() {
         preflight) pfpreflight "$1" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> <message file>, mockup <id> <message file>, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

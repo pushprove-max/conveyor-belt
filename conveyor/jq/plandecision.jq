@@ -28,19 +28,21 @@ def decwhy:
       then "its comparison is not rows of a label and one cell for each option"
     elif [.options[].id] as $ids | (pick("recommended"; $ids) and pick("chosen"; $ids)) | not then "its recommended or chosen is not the id of one of its options"
     else null end;
-# decblocks: of an answer as the one fence reader marks it (unfenced with <mark> 1, lib/issueform.sh: \u0002 before
-# the opening fence of a block, \u0001 before each line in it), the texts of its decision blocks, in order: the lines of
-# each block whose opening fence is three backticks and the word decision, not in another block (a decision block
-# quoted in a longer fence is an example), each up to its closing line of backticks. A block that ends with no such
-# line (the end of the answer, or a list item's end) gives null.
-def decblocks:
+# fenceblocks($w): of an answer as the one fence reader marks it (unfenced with <mark> 1, lib/issueform.sh: \u0002
+# before the opening fence of a block, \u0001 before each line in it), the texts of its blocks of the word $w (a word
+# of letters), in order: the lines of each block whose opening fence is three backticks and the word, not in another
+# block (a block quoted in a longer fence is an example), each up to its closing line of backticks. A block that ends
+# with no such line (the end of the answer, or a list item's end) gives null. decblocks: its decision blocks; a draft
+# turn's plan and issues blocks are read here too (plandraftsave(), lib/planrun.sh).
+def fenceblocks($w):
   reduce split("\n")[] as $x ({b: [], c: null};
     (if .c == null then .
      elif ($x | startswith("\u0001")) then .c += [$x[1:]]
      elif ($x | test("\\A\\s*```+\\s*\\z")) then .b += [.c | join("\n")] | .c = null
      else .b += [null] | .c = null end)
-    | if .c == null and ($x | test("\\A\u0002\\s*```decision\\s*\\z")) then .c = [] else . end)
+    | if .c == null and ($x | test("\\A\u0002\\s*```" + $w + "\\s*\\z")) then .c = [] else . end)
   | .b + (if .c == null then [] else [null] end);
+def decblocks: fenceblocks("decision");
 # decblock($max): of a block's text (decblocks), {dec: the decision, its chosen dropped (the choice is the owner's)},
 # or {why: why it is not saved}: no closing line, over $max bytes, not JSON, or not of the form (decwhy).
 def decblock($max):

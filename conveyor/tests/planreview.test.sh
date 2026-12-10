@@ -34,6 +34,9 @@ pr_setup() {
     state: "done", run: 1, pid: null, pstart: null, created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", reason: null}' > "$ST/plans/$PRID/plan.json" \
     && printf '%s\n' '{"run":1,"role":"user","text":"plan the stepper","time":"2026-12-01T00:00:00Z"}' \
       '{"run":1,"role":"assistant","text":"five stages","time":"2026-12-01T00:00:01Z"}' > "$ST/plans/$PRID/messages.jsonl" || fail "the plan could not be written"
+  # A batch stored by hand (no draftOf), which plan review needs (prvfreeze()); of the mockup stage1, so it ticks no mockup.
+  mkdir -p "$ST/plans/$PRID/artifacts/decision" && printf '%s\n' '{"plan": "plan", "mockup": "stage1", "issues": [{"title": "a", "body": "b"}, {"title": "c", "body": "d"}]}' \
+    > "$ST/plans/$PRID/artifacts/decision/batch" || fail "the batch could not be written"
   # stub: one stand-in for the CLIs whose answer follows the seat's lens; the shared stubs cannot answer by seat
   cat > "$STUB/pr-cli" <<'EOF'
 #!/usr/bin/env bash

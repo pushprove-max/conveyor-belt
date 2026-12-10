@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The filing of a plan: `conveyor.sh plan preflight <id> | plan file <id>` (plancmd(), lib/planrun.sh). A plan's batch
-# is its decision artifact `batch` (plan artifact <id> decision batch <file>), so the review and its gate (prvgate(),
+# is its decision artifact `batch` (a draft turn's, plandraftsave() of lib/planrun.sh, or plan artifact <id> decision
+# batch <file>), so the review and its gate (prvgate(),
 # lib/planreview.sh) cover it with the rest. It is one JSON object, read as an allowlist (PFOK):
 #   {"plan": "<a decision of the plan: its Markdown>", "mockup": "<a mockup of the plan: its approved HTML>" (or null, or
 #   no such key), "issues": [{"title": "...", "body": "..."}, ...]}
@@ -36,6 +37,8 @@ def batchok: type == "object" and has("plan") and has("issues") and ((keys - ["i
 # nothing. Read whole (-s): a second JSON value after the object, or text that is no JSON, refuses the batch, not
 # dropped unread. The filing (pffreeze) and the plan list's preview (planbatch, lib/planrun.sh) both read it here.
 pfbatch() { jq -cs "$PFOK"'if length == 1 and (.[0] | batchok) then .[0] else empty end' "$1" 2> /dev/null; }
+# What a batch that pfbatch refuses is not, as the filing (pffreeze) and a draft turn (plandraftsave, lib/planrun.sh) say it.
+PFBATCHFORM='one JSON object {"plan": "<decision>", "mockup": "<mockup>", "issues": [{"title": "...", "body": "..."}, ...]} with 2 to 40 issues'
 # <batch json>: the ats (1 to N), a JSON array, of the batch's issues whose body has a `Mockup lines:` line outside
 # fenced blocks (mockuplined(), lib/issueform.sh), as planissues reads their ranges. The filing's journal (pfclaim()),
 # the plan list's preview (planbatch()) and its saved mockup (plansaved(), lib/planrun.sh) read the UI children here.
@@ -59,7 +62,7 @@ pffreeze() {
   local a=$PLANS/$1/artifacts b p mk ms='' ds
   [ -f "$a/decision/batch" ] || { plandie "plan $1 has no batch: store it as its decision batch (plan artifact $1 decision batch <file>); nothing filed"; return; }
   b=$(pfbatch "$a/decision/batch")
-  [ -n "$b" ] || { plandie "the decision batch of plan $1 is not one JSON object {\"plan\": \"<decision>\", \"mockup\": \"<mockup>\", \"issues\": [{\"title\": \"...\", \"body\": \"...\"}, ...]} with 2 to 40 issues; nothing filed"; return; }
+  [ -n "$b" ] || { plandie "the decision batch of plan $1 is not $PFBATCHFORM; nothing filed"; return; }
   # The umbrella is not built and gets no mockup, so a range of its own would pass a control that no child builds.
   # A line in a fenced block is an example (mockuplined(), lib/issueform.sh).
   ! mockuplined "$(jq -r '.issues[0].body' <<<"$b")" \

@@ -7,6 +7,8 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+# The filing's case helpers: pf_bodies (a good plan, mockup and bodies) and pf_round, for the draft turn's case.
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 
 # The setup of a plan case: a main with no issue, and one stand-in for the four CLIs (claude, codex, opencode, agy),
 # which keeps each run's name and arguments ($STUB/pl-args), folder ($STUB/pl-dirs) and prompt ($STUB/pl-prompt), and
@@ -331,6 +333,55 @@ t_planpick() {
   loop plan pick "$id" D-01 none > /dev/null || fail "plan pick D-01 none failed"
   [ "$(loop plan list | jq -c '.[0] | [(.decisions | map(.chosen)), .saved.decision]')" = '[[null,"A"],false]' ] \
     || fail "none did not take D-01's choice away: $(loop plan list)"
+}
+# <issues json>: a draft answer, a plan block of pf_bodies' plan.md and an issues block of the JSON, as the planner gives them.
+pl_draft() {
+  { printf 'The plan and its issues.\n```plan\n'; cat "$T/$CASE/plan.md"; printf '```\n\n```issues\n%s\n```\n' "$1"; } > "$STUB/pl-answer" || fail "the answer could not be written"
+}
+# Issue 3219. Bug it catches: no turn wrote the plan's batch, so the filing had none in each real run (only `plan
+# artifact` wrote it); a draft with a decision not chosen ran; a batch the filing refuses (1 issue) was saved, or its
+# plan was; a review started on a batch drafted before the owner picked another option. The draft's runs are real
+# runs, waited on in the record (pl_wait): the save is the runner's end of the run (planfinish()).
+t_plandraft() {
+  local id out rc n
+  pl_setup; pf_bodies
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'
+  jq -cn '{id: "D-01", title: "Store", options: [{id: "A", name: "Files"}, {id: "B", name: "SQLite"}]}' > "$T/$CASE/d" \
+    && loop plan artifact "$id" decision D-01 "$T/$CASE/d" > /dev/null && loop plan artifact "$id" mockup v1 "$T/$CASE/ui.html" > /dev/null \
+    || fail "the decision and the mockup could not be stored"
+  out=$(loop plan draft "$id" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"each decision needs a choice first"* ]] && [ "$(pl_rec "$id" .run)" = 1 ] \
+    || fail "a draft on a plan whose decision has no choice was not refused, or ran (exit $rc): $out"
+  loop plan pick "$id" D-01 A > /dev/null || fail "plan pick D-01 A failed"
+  pl_draft "$(jq -cn --arg b "$PFB1" '[{title: "Plan stepper", body: $b}]')"
+  loop plan draft "$id" || fail "plan draft failed"
+  pl_wait "$id" failed
+  grep -qF 'Write the plan and its issues from the decisions as chosen and the newest mockup.' "$STUB/pl-prompt" \
+    || fail "the draft turn was not sent the draft's message: $(cat "$STUB/pl-prompt")"
+  [[ $(pl_rec "$id" .reason) == 'the batch of the draft is not one JSON object '*' with 2 to 40 issues' ]] \
+    && [ ! -e "$ST/plans/$id/artifacts/decision/batch" ] && [ ! -e "$ST/plans/$id/artifacts/decision/plan" ] \
+    || fail "a draft of 1 issue did not fail with the filing reader's reason, or saved its batch or plan: $(pl_rec "$id" .reason); $(ls "$ST/plans/$id/artifacts/decision")"
+  # The resume of the failed draft is a draft turn too. The decision block and the page of its answer are not saved.
+  pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$PFB2" --arg c "$PFB3" '[{title: "Plan stepper", body: $a}, {title: "Plan batch store", body: $b}, {title: "Start button", body: $c}]')"
+  { pl_dec mk 2; echo '<html>a page</html>'; } >> "$STUB/pl-answer" || fail "the answer could not be written"
+  loop plan resume "$id" || fail "the resume of the draft failed"
+  pl_wait "$id" 'done'
+  [ "$(jq -c '[.plan, .mockup, (.issues | length)]' "$ST/plans/$id/artifacts/decision/batch" 2>&1)" = '["plan","v1",3]' ] \
+    && cmp -s "$T/$CASE/plan.md" "$ST/plans/$id/artifacts/decision/plan" \
+    || fail "the draft did not save its plan block as decision/plan and its 3 issues as decision/batch of the newest mockup: $(cat "$ST/plans/$id/artifacts/decision/batch" 2>&1)"
+  [ "$(loop plan list | jq -c '.[0] | [.batchFresh, .decisionNames, (.mockups | map(.name))]')" = '[true,["D-01"],["v1"]]' ] \
+    || fail "after the draft the list did not give batchFresh true, with plan no decision and no mockup saved: $(loop plan list | jq -c '.[0] | [.batchFresh, .decisionNames, .mockups]')"
+  PFID=$id pf_round '[]'
+  loop plan preflight "$id" > "$T/$CASE/out" 2>&1 && grep -qF "plan $id passes each check of its filing" "$T/$CASE/out" \
+    || fail "the filing's preflight did not take the drafted batch of 3 issues: $(cat "$T/$CASE/out")"
+  loop plan pick "$id" D-01 B > /dev/null || fail "plan pick D-01 B failed"
+  [ "$(loop plan list | jq -c '.[0].batchFresh')" = false ] || fail "a pick after the draft left batchFresh true"
+  n=$(wc -l < "$STUB/pl-args")
+  out=$(loop plan review "$id" --seat claude,claude-sonnet-5-5,high,arch 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"the plan has no draft of its issues for the decisions as they are: run plan draft $id"* ]] \
+    && [ ! -e "$ST/plans/$id/reviews/2" ] && [ "$(wc -l < "$STUB/pl-args")" = "$n" ] \
+    || fail "plan review on a stale batch was not refused with the text that names plan draft, or started a round (exit $rc): $out"
 }
 # Bug it catches: a run that spent past its plan's --usd cap went on running (here it would hold until stopped), or
 # the plan could run again, so planning spend had no bound.

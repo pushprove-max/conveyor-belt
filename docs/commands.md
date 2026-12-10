@@ -905,6 +905,15 @@ Plans:
   it. A `plan resume` of that turn keeps its page as the next version too. Each next turn of the plan gets the
   newest version after the decisions, under "The newest mockup of the plan": the whole page when it is 300,000
   bytes or less, else a line that says it is too large to give.
+- `plan draft <id> [--rev <planRev>]` starts a turn that asks the planner to write the plan and its issues from the
+  decisions as you chose them and the newest mockup: one fenced block that starts with three backticks and the word
+  `plan`, and one that starts with three backticks and the word `issues` and holds a JSON array of issues with
+  `title` and `body`. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
+  decision: "each decision needs a choice first". When the turn ends with an answer, the plan keeps the plan block
+  as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
+  `batch`, with the newest mockup version when the turn started, or `null` when the plan had none. The batch is kept only when `plan file`
+  can read it (2 to 40 issues). Else the turn ends failed with the reason, and the plan keeps neither. A draft keeps
+  no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too.
 - `plan resume <id> [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
   failed or it timed out.
 - `plan stop <id> [--rev <planRev>] [<run>]` stops the turn that runs, with each process that it started. The
@@ -915,13 +924,16 @@ Plans:
   `chosen` of the decision that the plan keeps as `<decision>`. `none` takes the choice away. A changed choice adds 1
   to the plan's `planRev` and makes the last review stale. The command changes nothing and exits 2 for a decision the
   plan does not have, an option the decision does not have, or while a turn runs: pick again when it ends.
-- With `--rev`, `plan resume`, `plan stop` and `plan pick` change nothing and exit 2 if the plan's `planRev` (in
+- With `--rev`, `plan draft`, `plan resume`, `plan stop` and `plan pick` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
 - `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `saved` tells
   if the plan has 1 decision or more and each has a choice (`plan pick`; a decision saved as `plan` does not count), a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
   decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name
-  that each one was saved as, in the same order. The decision `batch` is not in either. Its `sharedAccount` is `true`
+  that each one was saved as, in the same order. The decisions `batch` and `plan` are not in either. Its `batchFresh`
+  is `true` when the plan has a decision `batch` that `plan draft` made from the decisions and mockups as they are
+  now, or one that you kept with `plan artifact` on a plan that no draft has kept a batch for. It is `false` when the plan has no
+  `batch`, or when a pick, a decision or a mockup changed after the draft turn started, while it ran too. Its `sharedAccount` is `true`
   when the plan's last run started on the cards' Claude account as the host has no other, else `false`. A run through
   a Claude proxy uses the builder's account and gives `false`.
   Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. Its
@@ -945,7 +957,9 @@ Plans:
   checksum of the artifacts. The round is in `reviews/<n>/round.json`: each seat with its status, and each finding
   with three fields apart. `quoteMatch` says if its quotes are true for the commit and the copy of the artifacts,
   `verdict` is the Judge's and `disposition` is yours. The consensus of a finding counts each reviewer seat, the
-  failed ones too. A review does not start while a turn runs, or when the plan has spent its cap. Its seats are not
+  failed ones too. A review does not start while a turn runs, or when the plan has spent its cap. It also does not
+  start, and exits 2, when `batchFresh` in `plan list` is `false`: "the plan has no draft of its issues for the
+  decisions as they are: run plan draft <id>". Its seats are not
   stopped at the cap. Their costs go into `plans/spend.jsonl`. The costs of the reviewers go there before the Judge
   starts, so a stop while the Judge runs keeps them. A Claude or Codex seat keeps no session of its CLI, so no other
   seat can read its work there.
@@ -971,8 +985,8 @@ Plans:
   `.conveyor/project.json`) as it is filed, with its plan line and each `Depends on: @<k>` counted as the number that
   the filing gives `@<k>` (the last issue number GitHub gave in the repository, deleted issues included, plus k), or a
   repository that `gh` files in and cannot read.
-- `plan file <id>` files the plan's batch. The batch is the plan's decision `batch` (`plan artifact <id> decision
-  batch <file>`), so the review reads it too. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
+- `plan file <id>` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
+  artifact <id> decision batch <file>`), so the review reads it too. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
   "issues": [{"title": "...", "body": "..."}, ...]}`. `plan` names the decision that holds the plan's Markdown.
   `mockup` names the approved mockup, and can be left out. `issues` has 2 to 40 issues: `@1` is the umbrella, `@2`
   to the last are its children, in order. `@1` is not built, so it cannot have a `Mockup lines:` line outside a fenced code block. The command
@@ -1002,7 +1016,7 @@ Plans:
 
   Each turn runs in a copy of the main branch that the model cannot change. The model can read the files. It gets
   the whole talk each turn, then the plan's decisions as they are when the turn starts (`plan artifact <id> decision`),
-  but not the decision batch of a filing. One turn runs at a time in a plan. The plans are in the folder `plans/` of the state
+  but not the decisions `batch` and `plan` of a filing. One turn runs at a time in a plan. The plans are in the folder `plans/` of the state
   folder: `plan.json` (the plan's record), `messages.jsonl` (the talk), `events.jsonl` (the text as the model writes
   it, one event a line) and `runs/` (the output of each turn). `plans/spend.jsonl` holds what each turn spent. When
   the plan has spent its cap, or the cost of a turn is not known, `step` and `resume` exit 2 and start nothing. A
