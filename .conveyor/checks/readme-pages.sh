@@ -327,13 +327,19 @@ def internals(name, text, front):
 def slug(h):
     return re.sub(r" ", "-", re.sub(r"[^\w\- ]", "", h.strip().lower()))
 
+HEADINGS = {}  # path -> its headings (None: not readable), so each page is read once a run
+
 def headings(path):
+    if path in HEADINGS:
+        return HEADINGS[path]
     try:
         text = open(path, encoding="utf-8").read()
     except OSError:
+        HEADINGS[path] = None
         return None
     text = re.sub(r"(?ms)^\s*```.*?^\s*```", "", text)
-    return [h.strip() for h in re.findall(r"^#{1,6} +(.+?)\s*#*\s*$", text, re.M)]
+    HEADINGS[path] = [h.strip() for h in re.findall(r"^#{1,6} +(.+?)\s*#*\s*$", text, re.M)]
+    return HEADINGS[path]
 
 def dead_links(root, rel):
     """Each link or image of a page to a file of the repository that is not there, or to a heading that is not."""
@@ -362,6 +368,8 @@ def dead_refs(root, rel):
         text = open(os.path.join(root, rel), encoding="utf-8").read()
     except (OSError, UnicodeDecodeError):
         return []
+    if "README.md" not in text and "docs/" not in text:
+        return []  # each REF match holds one of the two, so a text with neither has none
     out = []
     for m in REF.finditer(text):
         p = m.group("path")
