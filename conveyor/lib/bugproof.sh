@@ -258,7 +258,7 @@ mapadd() { # <worktree> <main worktree>
 # test file, or no test failed in their run on main (it passed, or only its runner failed it). BUGWHY is the reason,
 # which card() gives the build session and the block: "the new tests pass without the fix" (UNFIXED) only when its
 # test files ran without the fix; "the new tests fail without the fix, but not with the bug's own error" (NOTBUG) when the
-# run failed but proves nothing (testfailed()); with none found it names the patterns (NOTEST). A run that reports more test files than it was given
+# run failed but proves nothing (testfailed()); with none found it says so (NOTEST), or names the patterns that miss a file in a test folder (NOTESTMISS). A run that reports more test files than it was given
 # (tests()) is stopped as it runs (watch()): the check fails with exit 2, the result's first line the reason (NARROW),
 # as a build session cannot change the pack. A failed run on main
 # that gave no result for one of those files (noresult(): no pass and no fail of it) proves nothing either way: it runs
@@ -376,7 +376,7 @@ bugproof() { # <card> <worktree> <issue json>
   if [ ${#fs[@]} = 0 ] && [ -n "$sh" ]; then
     BUGWHY=${SHARED//'<file>'/"$sh"}; printf '%s.\nIts inline tests were not run on main'"'"'s code.\n' "${BUGWHY^}" > "$2.unfixed"; return 1
   fi
-  [ ${#fs[@]} != 0 ] || { [ -n "${TESTGLOBS:-}" ] || names 2>/dev/null; BUGWHY=${NOTEST//'<patterns>'/"${TESTGLOBS:-}"}; }
+  [ ${#fs[@]} != 0 ] || notestwhy "$2"
   # test.fileCommand runs each test file alone, whatever its language, as the list names it; with none set, Conveyor's
   # own runner does (testlist.sh ownrunner()), and with none for a file, the run stops (tests(): <worktree>.stop, NORUNNER).
   # Its worktree is made in at most BUGPREPS tries (bugprep()).
@@ -405,6 +405,18 @@ bugproof() { # <card> <worktree> <issue json>
   git worktree remove --force "$mwt" 2>/dev/null; rm -rf "$mwt" "$mwt".*; rmdir "${mwt%/*}" 2>/dev/null # the folder, once no card's run is in it
   [ -z "$nr$stop" ] || return 2
   [ -n "$held" ]
+}
+# The reason of bugproof() for a change with no test file, in BUGWHY: it names the patterns only when the change has a
+# file in a test folder that they miss (NOTESTMISS); else the session added no test, and the patterns are not the cause
+# (NOTEST). A page in a test folder (.md, .txt, .rst, TESTDOCRX) is no test, as testpaths() says; a file the patterns
+# match (TESTRX) is no miss, though testpaths() leaves it out as a runner of the suite. Bug: the reason told the owner
+# to set tests.patterns each time (#3198).
+notestwhy() { # <worktree>
+  local f
+  [ -n "${TESTGLOBS:-}" ] && [ -n "${TESTRX:-}" ] || names 2>/dev/null
+  f=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM HEAD -- 2>/dev/null \
+    | grep -E '(^|/)(tests|test|__tests__|spec)/' | grep -vE -e "$TESTDOCRX" | grep -vE -e "${TESTRX:-.}" | sed -n 1p) || :
+  if [ -n "$f" ]; then BUGWHY=${NOTESTMISS//'<patterns>'/"${TESTGLOBS:-}"}; BUGWHY=${BUGWHY//'<file>'/"$f"}; else BUGWHY=$NOTEST; fi
 }
 # bugproof() as card() runs it, its exit kept: the seconds of the whole check are noted as the card's wait proof
 # (waitnote(), lib/records.sh).

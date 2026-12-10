@@ -2498,8 +2498,10 @@ of it. The plugin test run's `(fail)` and `(pass)` lines name cases too. A case 
 name: a case that the fix renamed, removed or skipped does not pass, even when its file passes. When no such case passes, the reason is "the new tests that fail without the fix do not pass with it, so they
 do not prove it", on the same once-only route. When the worktree of main's code cannot be made in 2 tries, the card is
 blocked with that reason, with no second build session and no review.
-When the change adds or changes no test file, the reason is "no test file found in the change (patterns: <the
-patterns>); set tests.patterns in .conveyor/project.json" in its place. When the pack sets no `test.fileCommand` and Conveyor has no runner of its own for one of those files, the check does not run: the card is blocked with a reason that names
+When the change adds or changes no test file, the reason is "no test file found in the change: the change adds or
+changes no test" in its place. When the change has a file in a folder named `tests`, `test`, `__tests__` or `spec`
+that the patterns miss, the reason is "no test file found in the change (patterns: <the patterns>): the change has
+<file>, which the patterns miss; set tests.patterns in .conveyor/project.json". When the pack sets no `test.fileCommand` and Conveyor has no runner of its own for one of those files, the check does not run: the card is blocked with a reason that names
 `test.fileCommand`, with no second build session and no review. When the project's test files run alone as plain
 scripts, setup suggests `node`, `bash` or `python3` as `test.fileCommand`. A failed run counts only when a test failed in it: when the runner writes its logs, they must name a
 file that failed (a runner that stops the run with no test failing proves nothing). A run whose test command could not

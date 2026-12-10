@@ -1374,6 +1374,13 @@ the pack. The card's `bugproof` line shows `skipped` with the reason "the change
 goes on to its review. Its Test step runs the changed test files. A change to `.conveyor/project.json` with no test
 file gets the check.
 
+When a bug card's change adds or changes no test file, and no test file that its issue's Done when names fails without
+the fix and passes with it, the card goes back to its build, and if it still has none it is blocked. When the change has no file in a folder named `tests`, `test`, `__tests__` or `spec`, the reason is "no test
+file found in the change: the change adds or changes no test": add a test, then retry the card. When the change has
+such a file and `tests.patterns` in `.conveyor/project.json` match none of the change's files, the reason is "no test
+file found in the change (patterns: <the patterns>): the change has <file>, which the patterns miss; set
+tests.patterns in .conveyor/project.json".
+
 The build check of a bug card does not block a change that changes only comments in its `.js`, `.mjs`, `.cjs`, `.ts`,
 `.mts` or `.cts` product files, with or without a test file. Its result says the change is comments only, and the
 review judges each changed comment.

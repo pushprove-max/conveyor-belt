@@ -566,7 +566,8 @@ whether its evidence holds: write `DONE-WHEN: D<n> holds` when it does; a claim 
 there, or does not show the line holds) is a finding, written as any finding is. A `Note:` line names a file a D<n>
 line gives that is not in the worktree, or a met D<n> of a code change that cites no test file: judge whether it holds.'
 # The bug-card check (bugproof.sh bugproof(), card()): the reasons a bug card goes back to its build session or is blocked (UNFIXED
-# only when its test files ran without the fix; NOTEST when the change has none, <patterns> the pack's tests.patterns;
+# only when its test files ran without the fix; NOTEST when the change has none and no file in a test folder;
+# NOTESTMISS when it has none but a file in a test folder, <file>, that <patterns>, the pack's tests.patterns, miss (#3198);
 # SHARED when its only new tests are inline tests that share lines with the fix in <file>;
 # NOTBACK when main's code could not be put back for the run; NOTBUG when the run without the fix failed, but its test
 # command could not run or its output lacks the issue's `Bug error:` text), what
@@ -575,7 +576,9 @@ line gives that is not in the worktree, or a met D<n> of a code change that cite
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 UNFIXED='the new tests pass without the fix, so they do not prove it'
 # shellcheck disable=SC2034 # used in lib/testrun.sh
-NOTEST='no test file found in the change (patterns: <patterns>); set tests.patterns in .conveyor/project.json'
+NOTEST='no test file found in the change: the change adds or changes no test'
+# shellcheck disable=SC2034 # used in lib/bugproof.sh
+NOTESTMISS='no test file found in the change (patterns: <patterns>): the change has <file>, which the patterns miss; set tests.patterns in .conveyor/project.json'
 # shellcheck disable=SC2034 # used in lib/testrun.sh
 NOTBUG='the new tests fail without the fix, but not with the bug'"'"'s own error'
 # shellcheck disable=SC2034 # used in lib/testrun.sh

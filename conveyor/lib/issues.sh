@@ -375,9 +375,11 @@ withdrawn() { # <issue>
 # read. A file the pack's test commands run as the runner (TESTRUNNERS, runnerfiles() in lib/prompts.sh) is no test file
 # though a pattern matches it (#350): run alone, as a test, it would run every test. Nor is a document (.md, .txt,
 # .rst; #367), though it is in a test folder (tests/speed/<page>.md): run as a test, it fails, and was taken for main red.
+# TESTDOCRX is that document test, which bugproof() reads too.
+TESTDOCRX='\.([Mm][Dd]|[Tt][Xx][Tt]|[Rr][Ss][Tt])$'
 testpaths() { # [-v] [-z]
   [ -n "${TESTRX:-}" ] || names || { cat > /dev/null; return 1; }
-  local a v='' z=() zf=() l rs=() t dx='\.([Mm][Dd]|[Tt][Xx][Tt]|[Rr][Ss][Tt])$'
+  local a v='' z=() zf=() l rs=() t dx=$TESTDOCRX
   local -A rn=()
   # The flags may come together, as bugproof.sh bugproof()'s -vz (#365).
   for a; do [[ $a != -*v* ]] || v=1; [[ $a != -*z* ]] || { z=(-d ''); zf=(-z); }; done
