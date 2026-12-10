@@ -530,7 +530,7 @@ PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");
 # host file that does not read, which may name one), posts nothing: the text is kept in <state>/privacy/, the reason
 # goes to stderr, and it returns 3. With private, the check does not run and the text is posted, with no warning.
 # Before that check, an `issue create` whose last --body, -b or
-# --body-file text fails issueform() posts nothing: it prints issueform()'s reason (ISSUEFORM_WHY, or ISSUEFORM_TWICE for two Done-when headings) on stderr and returns 1; so does one about Conveyor itself in a host project (pluginissue(), lib/issueform.sh, given its --repo). The argument after
+# --body-file text fails issueform() posts nothing: it prints issueform()'s reason (ISSUEFORM_WHY, ISSUEFORM_TWICE for two Done-when headings, or ISSUEFORM_FENCED for a fenced line that changes the section's items) on stderr and returns 1; so does one about Conveyor itself in a host project (pluginissue(), lib/issueform.sh, given its --repo). The argument after
 # one of GHVALUE (a gh option that takes the next argument as its value) is that value, never a flag. GHVALUE holds the
 # options that take a value in every gh write command; ghvalue adds those whose name is a switch in another command (pr
 # review's --comment, -c, -a; pr merge's -m). A switch named as a value option would hide a real -F after it from the

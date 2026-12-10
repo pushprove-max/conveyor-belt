@@ -569,3 +569,16 @@ t_privmodefresh() {
   got=$(la_eng privmode fresh 2>"$T/$CASE/err") && [ "$got" = public ] && [ -s "$STUB/visibility-asked" ] && jq -e '.visibility == "private"' "$f" > /dev/null \
     && grep -qF 'a kept one is not used here' "$T/$CASE/err" || fail "privmode fresh with gh failing gave '$got' from a kept private row, or did not say why: $(cat "$T/$CASE/err")"
 }
+
+# Bug it catches: issueform()'s line of a fenced heading that hides a Done-when bullet (ISSUEFORM_FENCED) gave jq the
+# whole body as an argument (--arg b), which another account on the host reads in the process list, though nothing was
+# filed. A jq on PATH ahead of the real one keeps each call's arguments; the refused body's token is in none of them.
+t_privformargs() {
+  setup '[]'; local out j; j=$(type -P jq) && [ -n "$j" ] || fail "no jq file on PATH"
+  mkdir -p "$T/$CASE/bin" && printf '%s\n' '## Cause' 'tok-a1b2c3 is private.' '' '## Done when' '~~~' '## Example' '~~~' '- x' > "$T/$CASE/body" \
+    && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "$T/$CASE/args" "$j" > "$T/$CASE/bin/jq" && chmod +x "$T/$CASE/bin/jq" \
+    || fail "the jq that keeps its arguments was not made"
+  out=$(PATH=$T/$CASE/bin:$PATH loop gh-write issue create --title t --body-file "$T/$CASE/body" 2>&1)
+  grep -qF 'line 6 of this issue' <<<"$out" && [ -s "$T/$CASE/args" ] && ! grep -qF tok-a1b2c3 "$T/$CASE/args" \
+    || fail "gh-write's refusal of a fenced heading in the Done-when section did not name line 6, or gave jq the body as an argument: $out; $(grep -F tok-a1b2c3 "$T/$CASE/args" | cut -c1-200)"
+}

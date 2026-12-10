@@ -35,23 +35,30 @@ DWINLINE='def dwinline: [splits("\r?\n")] as $l
          ($l[($i + 1):] | (map(test("^\\s*$|^\\s*#{1,6}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end | .[])]
         | join(" ") | [splits("; ")] | map(sub("^\\s+"; "") | sub("^and\\s+"; "") | sub("\\s+$"; "")) | map(select(length > 0)) end;'
 # DWSECT is the jq defs dwhead, true of a "#" or "##" Done-when heading line; dwheads($t), the line numbers (from 1) of
-# each such line of the text $t; sect($t; $atend), the lines of the first (else the last) Done-when section of $t up to
-# the next "#" or "##" line (null with none); and dwbullets($t), the texts of that first section's
-# bullets at its least indent (a bullet indented more is part of an item), [] with none. DONEWHEN (lib/donewhen.sh)
+# each such line of the text $t; dwat($l; $atend), the index of the first (else the last) such line of the lines $l
+# (null with none); sectto($t; $atend; $end), the lines of the first (else the last) Done-when section of $t up to the
+# next line that matches the regex $end (null with none); sect($t; $atend), that section up to the next "#" or "##"
+# line; bulletsof($s), the texts of the bullets of the lines $s at their least
+# indent (a bullet indented more is part of an item); and dwbullets($t), bulletsof that first section, [] with none. DONEWHEN (lib/donewhen.sh)
 # reads an issue's items and a reply's D<n> lines by them, and issueform() below reads by them what DONEWHEN would.
 # The Foreman's filing checks read by their Python twins, with issueform's texts below (pylib/foreman/filing_donewhen.py).
 # shellcheck disable=SC2034 # DWSECT is read by DWITEMS (lib/donewhen.sh)
 DWSECT='def dwhead: test("^#{1,2}\\s+Done when\\s*$"; "i");
   def dwheads($t): [$t | splits("\r?\n")] as $l | [range($l | length) | select($l[.] | dwhead) | . + 1];
-  def sect($t; $atend): [$t | splits("\r?\n")] as $l
-    | [range($l | length) | select($l[.] | dwhead)] | (if $atend then last else first end) as $i
-    | if $i == null then null else $l[($i + 1):] | (map(test("^#{1,2}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end end;
-  def dwbullets($t): sect($t; false) // [] | map(capture("^(?<i>\\s*)[-*+]\\s+(?<t>\\S.*?)\\s*$")) | (map(.i | length) | min // 0) as $min
-    | map(select((.i | length) == $min) | .t);'
+  def dwat($l; $atend): [range($l | length) | select($l[.] | dwhead)] | if $atend then last else first end;
+  def sectto($t; $atend; $end): [$t | splits("\r?\n")] as $l | dwat($l; $atend) as $i
+    | if $i == null then null else $l[($i + 1):] | (map(test($end)) | index(true)) as $e | if $e == null then . else .[:$e] end end;
+  def sect($t; $atend): sectto($t; $atend; "^#{1,2}\\s");
+  def bulletsof($s): $s | map(capture("^(?<i>\\s*)[-*+]\\s+(?<t>\\S.*?)\\s*$")) | (map(.i | length) | min // 0) as $min
+    | map(select((.i | length) == $min) | .t);
+  def dwbullets($t): bulletsof(sect($t; false) // []);'
 # The text issueform() prints when an issue's body has no Done-when section with an item (gh_write(), lib/issues.sh).
 ISSUEFORM_WHY='Not run: each issue you file needs one "## Done when" section: the line "## Done when" at the start of a line, then one bullet "- <a result a test can show>" for each item, with no heading or bullet in a fenced code block among them. Add the section and file it again.'
 # The text issueform() prints when the body has more than one Done-when heading; <lines> becomes their line numbers.
 ISSUEFORM_TWICE='Not run: this issue has more than one "Done when" heading, at lines <lines> of its body (a heading in a fenced code block counts too when it is before the section or before one of its bullets). Keep one "## Done when" section with all its bullets, take out each other "Done when" heading and file it again.'
+# The text issueform() prints when a fenced line in the one Done-when section changes its items; <line> becomes the
+# line number of the first such line.
+ISSUEFORM_FENCED='Not run: line <line> of this issue'"'"'s body is in a fenced code block in its "## Done when" section and changes the items read from that section: a "#" or "##" line in a code block ends the section, and a bullet in a code block is read as an item. Move the code block out of the section and file it again.'
 # issueform <body>: 0 when the body has a line "## Done when" (any case, at the start of the line; an indented, bold
 # or "###" one does not pass) followed, before the next heading, by a line "- <text>". Text in a fenced code block is
 # not read, a list item's block too, as the Foreman's filing hook takes them out (unfenced() above, pylib/fences.py),
@@ -61,12 +68,15 @@ ISSUEFORM_TWICE='Not run: this issue has more than one "Done when" heading, at l
 # (DONEWHEN, lib/donewhen.sh), and keeps only its bullets at the least indent. A fenced one after the last bullet of
 # the section hides no bullet and passes, and so does a fenced bullet indented more than the section's own. A body
 # with one Done-when heading whose section has a fenced "#" or "##" line before a bullet, or a fenced bullet at the
-# indent of the section's own bullets, does not pass: DONEWHEN ends the section at that line, or reads that bullet as an item. A CRLF
+# indent of the section's own bullets, does not pass: DONEWHEN ends the section at that line, or reads that bullet as an item.
+# With one Done-when heading, a bullet after a "###" (or deeper) heading that follows the fenced line is no item of the
+# section, so that body passes when DONEWHEN reads the section's own bullets. A CRLF
 # body is read as LF. It prints ISSUEFORM_TWICE with the line numbers of each Done-when heading, fenced too, and
-# returns 1. A body the fence reader refuses prints UNFENCED_WHY (above), which names the line, and returns 1.
+# returns 1; with one heading, ISSUEFORM_FENCED with the line number of the first such fenced line, and returns 1. A
+# body the fence reader refuses prints UNFENCED_WHY (above), which names the line, and returns 1.
 # Otherwise prints ISSUEFORM_WHY and returns 1.
 issueform() {
-  local b twice dw=$DWSECT'dwheads(.)' sect u
+  local b twice dw=$DWSECT'dwheads(.)' sect u own got at
   b=${1//$'\r\n'/$'\n'}; b=${b%$'\r'} # unfenced() refuses a CR
   # The Done-when headings, by DONEWHEN's own rule (DWSECT's dwhead): its whitespace is jq's. Bug: an awk copy read a
   # no-break space as no space, so a second "## Done when<no-break space>" heading passed, and DONEWHEN read the first
@@ -83,12 +93,33 @@ issueform() {
   # DONEWHEN must read the same bullets with the fenced text taken out as with it in: a fenced heading that it reads in
   # place of the section, or a fenced "#" or "##" line (a "## Example", a shell comment) that ends the section before
   # a bullet, changes them. With a second heading that is the cause, and a second heading that is not fenced is
-  # refused too; with one heading the section has no bullet DONEWHEN reads as it is.
+  # refused too; with one heading the section has no bullet DONEWHEN reads as it is. Bug: the section with the fenced
+  # text out ran past a "###" line, so a fenced "## Example" after the last bullet, then "### Notes" and a bullet, was
+  # refused though DONEWHEN read the section's one bullet: that is passed when DONEWHEN reads the bullets of the
+  # section as the awk below ends it, at any heading (own). That reading is for one heading alone: with a second one,
+  # DONEWHEN may read a fenced section in place of the real one, and its bullets matched the real one's up to its
+  # "###" line. Bug: `~~~`, a fenced "## Done when" section with `- x`, `~~~`, then the real one with `- x`, "### Notes"
+  # and `- y` passed, and DONEWHEN read the fenced section.
   if [ -n "$twice" ] && [ "$(printf '%s' "$u" | jq -Rs "$dw"' | length')" -gt 1 ]; then
     printf '%s\n' "${ISSUEFORM_TWICE//<lines>/$twice}"; return 1
   fi
-  if [ "$(jq -Rsc "$sect" <<<"$b")" != "$(printf '%s' "$u" | jq -Rsc "$sect")" ]; then
-    if [ -n "$twice" ]; then printf '%s\n' "${ISSUEFORM_TWICE//<lines>/$twice}"; else printf '%s\n' "$ISSUEFORM_WHY"; fi
+  own=$DWSECT'bulletsof(sectto(.; false; "^[ \\t]*#+([ \\t]|$)") // [])'
+  got=$(jq -Rsc "$sect" <<<"$b")
+  if [ "$got" != "$(printf '%s' "$u" | jq -Rsc "$sect")" ] && { [ -n "$twice" ] || [ "$got" != "$(printf '%s' "$u" | jq -Rsc "$own")" ]; }; then
+    if [ -n "$twice" ]; then printf '%s\n' "${ISSUEFORM_TWICE//<lines>/$twice}"; return 1; fi
+    # With one heading, the first line of DONEWHEN's section, its ending line too, that is fenced (marked by the fence
+    # reader) and is a "#" or "##" line or a bullet at the section's least indent. Bug: the refusal named no line and
+    # said to add the section the body has. None (the heading itself is fenced: there is no section): ISSUEFORM_WHY.
+    # The body goes to jq by a file, never as an argument: another account on the host can read a process's arguments.
+    at=$(unfenced 0 "" "$b" 1 | jq -Rsr --rawfile b <(printf '%s' "$b") "$DWSECT"'[$b | splits("\r?\n")] as $l | [splits("\n")] as $f
+      | def fenced: ($f[.] // "") | test("^[\u0001\u0002]");
+      dwat($l; false) as $i
+      | if $i == null or ($i | fenced) then empty else
+          [range($i + 1; [$i + 2 + (sect($b; false) | length), ($l | length)] | min)] as $r
+          | ([$r[] | $l[.] | capture("^(?<i>\\s*)[-*+]\\s+\\S") | .i | length] | min) as $min
+          | first($r[] | select(fenced and ($l[.] | test("^#{1,2}\\s") or ((capture("^(?<i>\\s*)[-*+]\\s+\\S") | .i | length) // -1) == $min))) + 1
+        end')
+    if [ -n "$at" ]; then printf '%s\n' "${ISSUEFORM_FENCED//<line>/$at}"; else printf '%s\n' "$ISSUEFORM_WHY"; fi
     return 1
   fi
   # The awk reads its input to the end: an exit at the first bullet closed the pipe, and with pipefail (the filing hook,
@@ -122,7 +153,8 @@ pluginissue() {
   printf '%s\n' "$w" >&2; [ -z "${LOGFD:-}" ] || printf '%s\n' "$w" >&"$LOGFD"; return 1
 }
 # The Foreman's model check of an issue it files in a host project (`conveyor.sh plugin-issue --judge`; judge(),
-# pylib/foreman/plugin_issue.py, reads the answer, which must be one line `conveyor: <reason>` or `project: <reason>`).
+# pylib/foreman/plugin_issue.py, reads the answer, which must hold exactly one line `conveyor: <reason>` or
+# `project: <reason>`; its other lines, a warning too, are not read).
 PLUGINJUDGE_TIMEOUT=30
 PLUGINJUDGEASK='An issue is about to be filed in a project that runs Conveyor, a plugin that turns issues into commits.
 Decide whether the issue is about Conveyor itself (its engine, Foreman, hooks, Board or lane commands), which belongs in
@@ -146,9 +178,18 @@ pluginjudge() {
 # The one form of a filed issue, which the preview of a plan's batch (planbatch(), lib/planrun.sh) and `plan file
 # --found` (pfclaim(), commands/plan-file.sh) read too; gh_write() then names its folders (ghnamed(), lib/issues.sh).
 heldform() {
-  local hf_l hf_k hf_o='' hf_n=("${@:6}")
+  local hf_l hf_k hf_r hf_o='' hf_n=("${@:6}")
   while IFS= read -r hf_l; do
-    if [[ $hf_l =~ ^[[:space:]]*Depends\ on: ]]; then for ((hf_k = ${#hf_n[@]}; hf_k >= 1; hf_k--)); do hf_l=${hf_l//@$hf_k/#${hf_n[hf_k - 1]}}; done; fi
+    # Each `@<digits>` is read whole: `@<k>` with k from 1 to the count of numbers given becomes its number, any other
+    # stays as it is. Bug: `@1` was replaced inside `@10` when only @1 had a number, so `@10` became `#<n>0`.
+    if [[ $hf_l =~ ^[[:space:]]*Depends\ on: ]]; then
+      hf_r=''
+      while [[ $hf_l =~ @([0-9]+) ]]; do
+        hf_k=${BASH_REMATCH[1]} hf_r+=${hf_l%%"${BASH_REMATCH[0]}"*}; hf_l=${hf_l#*"${BASH_REMATCH[0]}"}
+        if [[ $hf_k =~ ^[1-9][0-9]{0,5}$ ]] && ((hf_k <= ${#hf_n[@]})); then hf_r+="#${hf_n[hf_k - 1]}"; else hf_r+=@$hf_k; fi
+      done
+      hf_l=$hf_r$hf_l
+    fi
     hf_o+=$hf_l$'\n'
   done <<<"$4"
   hf_o=${hf_o%$'\n'}

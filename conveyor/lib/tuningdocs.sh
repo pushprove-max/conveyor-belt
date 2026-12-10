@@ -54,7 +54,7 @@ tn_codexkey() {
   if [[ $v =~ ^[0-9]{1,12}$ ]]; then TNL=$((10#$v)) TNW=''; else TNL=$TN_CODEXBYTES TNW="$(tn_tilde "$1") line $l"; fi
 }
 # <dir>...: 0 when Codex's config.toml marks one of them trusted, as a `[projects."<dir>"]` table (or one in single
-# quotes) with the line `trust_level = "trusted"`. Any other form is read as not trusted.
+# quotes) with the line `trust_level = "trusted"` (or `trust_level = 'trusted'`). Any other form is read as not trusted.
 tn_codextrust() {
   # The folders, a line each, reach awk through the environment: the awk of macOS refuses a newline in a -v value.
   TN_DIRS=$(printf '%s\n' "$@") LC_ALL=C awk 'BEGIN { n = split(ENVIRON["TN_DIRS"], a, "\n"); for (i = 1; i <= n; i++) { w["projects.\"" a[i] "\""]; w["projects.\047" a[i] "\047"] } }

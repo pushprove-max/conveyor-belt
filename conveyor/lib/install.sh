@@ -139,7 +139,7 @@ cardload() { # <commit> <card>: the engine of RAN and of <commit> from the cache
   local tmp code=$CARDS/$2.code me=$BASHPID s
   tmp=$(mktemp -d) || return 1; rm -rf "$code" "$code.pid"
   if s=$(p_started "$me") && ln -s "$me"$'\t'"$s" "$code.pid" && mkdir -p "$code/$1" && codeuse s cardcache "$1" "$code/$1" "$tmp/load" \
-    && { [ "$1" = "$RAN" ] || NAMED=''; } && . "$tmp/load" && names >/dev/null 2>&1; then # a copy of RAN (RANCOPY) has the loop's code: names() kept from the loop's read stay true while the pack is the one they were read from (packok() checks it still); RAN is read before the load, which sets it to <commit>
+    && { [ "$1" = "$RAN" ] || NAMED=''; } && . "$tmp/load" && names >/dev/null 2>&1; then # a copy of RAN (RANCOPY) has the loop's code: names() kept from the loop's read stay true while the pack is the one they were read from (packok() checks it still); RAN is read before the load, which may leave it as it is (codediff() gives no line for a value that does not change), so RAN=$1 below sets it to <commit>
     rm -rf "$tmp"; RAN=$1; CODESEEN=$1; CODE=$code/$1/conveyor
   else rm -rf "$tmp" "$code" "$code.pid"; return 1; fi
 }
@@ -171,7 +171,8 @@ codesweep() {
   [ -n "$busy" ] || { o=$(set -o pipefail; recs 2>/dev/null | jq -s --argjson now "$EPOCHSECONDS" '[group_by(.card)[] | (map(.step) | rindex("picked")) as $i | select($i != null) | .[$i:] | select((.[0].time | fromdate? // 0) > $now - 600 and all(.[]; .step | IN("worktree", "landed", "closed", "blocked") | not))] | length > 0' 2>/dev/null) && [ "$o" = false ]; } || busy=1; [ -z "$busy" ] || return 0; local cc=("$ST"/codecache/*/); [ ! -d "${cc[0]}" ] || mapfile -t old < <(ls -dt "${cc[@]}" | tail -n +21); [ "${#old[@]}" = 0 ] || codeuse x rm -rf -- "${old[@]%/}" || :
 }
 # <the plugin's folder> <commit> [<commit>, the folder's files by default]: true when no engine file differs between the two; false when one does, or git cannot tell (exit 128). The engine files are those the loop or a card process runs or reads from the
-# folder it runs from: every file under conveyor/ but its tests and state folders, its *.test.sh files, its README.md
+# folder it runs from: every file under conveyor/ but its tests, Python tests (pylib/tests) and state folders, its
+# *.test.sh and *.test.py files, its README.md
 # and the test pack's card rules (lib/test-*.md, which only tests copy), with the card rules (conveyor/rules/*.md,
 # cardrules()) and the Foreman's owner-rules.md; shim.sh; the guard hooks a card's settings run (.claude/hooks/,
 # cardsettings()) but their tests; the plugin's bin/ (ast-grep and cb-ast, which sessions and reviews run from the
@@ -181,7 +182,7 @@ codesweep() {
 # on, so a file left out here would keep its old copy there. The rest of .claude/scripts/ is the Board's. A pathspec's * matches /.
 noengine() {
   git -C "$1" diff --quiet "$2" ${3:+"$3"} -- conveyor shim.sh bin .claude/hooks .claude/scripts/decision.sh .claude/scripts/approval.sh '.claude/scripts/dashboard_limit*.py' \
-    ':(exclude)conveyor/tests' ':(exclude)conveyor/state' ':(exclude)*.test.sh' ':(exclude)conveyor/README.md' \
+    ':(exclude)conveyor/tests' ':(exclude)conveyor/pylib/tests' ':(exclude)conveyor/state' ':(exclude)*.test.sh' ':(exclude)*.test.py' ':(exclude)conveyor/README.md' \
     ':(exclude)conveyor/lib/test-*.md' ':(exclude).claude/hooks/__tests__' 2>/dev/null
 }
 # The plugin's repository as its manifest names it, for a plugin folder that is no clone of its own (a marketplace
@@ -203,8 +204,6 @@ manifestrepo() {
     return 1
   fi
 }
-# Whether the plugin folder this engine is in is a clone of its own (not a copy inside a repository kept above it).
-ownclone() { [ "$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null)" = "${HERE%/*}" ]; }
 # The plugin's <branch> as pushed: "<repository> TAB <commit>". The repository is the remote that branch follows in the
 # plugin checkout this engine was installed from (an install's origin; run from a checkout, that checkout), or that
 # checkout itself when the branch follows none there; for a plugin folder that is no clone, or an install with no

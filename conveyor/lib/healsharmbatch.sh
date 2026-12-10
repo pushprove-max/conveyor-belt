@@ -12,9 +12,9 @@
 # owner step). An entry whose card has not ended waits, as healsbatch() has it: the area's entries are offered that many
 # at a time, and a part whose entries all wait (exit 2) gives way to the next, so waiting entries never hide ready ones.
 # Prints what it filed; a card that could not be filed is said on stderr, and a later turn tries again. Exit 0 when it
-# filed a card, else 1. run() then takes one more turn, whose pick may start one of the filed cards if a slot and the
-# run's card limit allow: it starts at most one card, so with cards filed for several areas the rest wait for later
-# turns, even with no card limit; a `run 1` whose first pick spent it leaves them to a later run. The Board's batch
+# filed a card, else 1. run() then takes one more turn, whose picks (turnpicks(), lib/pick.sh) may start the filed
+# cards, one in each free slot while the belt stays below the cap and the run's card limit has room; a filed card with
+# no slot left waits for a later turn, and a `run 1` whose first pick spent it leaves them to a later run. The Board's batch
 # (`conveyor.sh heals batch`) calls healsbatch() itself, so neither this limit nor the rule holds it.
 HEALSHARMED=-1000000
 # jq: healscardsended, of the lines of one issue's cards (the card records' and the ended list's), whether that issue

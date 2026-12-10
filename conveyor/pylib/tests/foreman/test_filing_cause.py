@@ -452,6 +452,25 @@ class FencedDoneWhen(Base):
         why = filing_cause.verdict(self.read(cmd))
         self.assertEqual(why, filing_donewhen.ISSUEFORM_TWICE.replace("<lines>", "4, 6"), f"the hook's refusal of {body!r}")
 
+    def test_fenced_line_in_one_section(self):
+        # Bug caught: a fenced `## Example` after the section's last bullet, then `### Notes` and a bullet, was refused,
+        # as with the fences out the section ran past `### Notes` to `- y`, though DONEWHEN reads `- x` alone, the
+        # section's one item. Bug caught too: with one Done-when heading, a fenced `## Example` before the bullet was
+        # refused with ISSUEFORM_WHY, which names no line and says to add the section the body has: it names line 3.
+        # Bug caught too (review E4): with a fenced Done-when section before the real one, the reading up to `### Notes`
+        # found `- x` in both, so the hook passed a body whose items DONEWHEN reads from the fenced section.
+        # The first two bodies go through the filing hook itself, the caller a filing meets.
+        head = "## Cause\nThe cache is stale.\nBenefit: the row shows.\n"
+        for body, want in ((head + "## Done when\n- x\n```\n## Example\n```\n### Notes\n- y\n", ""),
+                           (head + "~~~\n## Done when\n- x\n~~~\n## Done when\n- x\n### Notes\n- y\n",
+                            filing_donewhen.ISSUEFORM_TWICE.replace("<lines>", "5, 8"))):
+            self.write(self.tmp + "/b.md", body)
+            cmd = f"gh issue create --repo example/alpha --title t --label bug --body-file {self.tmp}/b.md"
+            self.assertEqual(filing_cause.verdict(self.read(cmd)), want, f"the hook's verdict of {body!r}")
+        ok, why, _ = filing_donewhen.issueform("## Done when\n~~~\n## Example\n~~~\n- x")
+        self.assertEqual((ok, why), (False, filing_donewhen.ISSUEFORM_FENCED.replace("<line>", "3")),
+                         "the refusal does not name the fenced line that ends the section")
+
 
 class IssueformTwin(unittest.TestCase):
     def test_issueform_twin(self):
@@ -472,6 +491,9 @@ class IssueformTwin(unittest.TestCase):
             "- a\n-\t~~~\n  ```\n## Done when\n- x\n```", "1. a\n2.\t~~~\n   ```\n## Done when\n- x\n```",
             "## Done when\n```text\n## Example\n```\n- x", "## Done when\n- x\n```bash\n# run it\n```\n- y",
             "## Done when\n- x\n```\n- sample\n```", "Fix it.\n\n## Done when\n- x\n\n## Done when\n- y",
+            "## Done when\n- x\n```\n## Example\n```\n### Notes\n- y", "## Done when\n~~~\n## Example\n~~~\n- x",
+            "## Done when\n  - x\n```\n- s\n```", "## Done when\n- x\n```\n  # x\n## y\n```\n- z",
+            "~~~\n## Done when\n- x\n~~~\n## Done when\n- x\n### Notes\n- y",
             "```\n## Done when\n- an example\n```\n\n## Done when\n- x\n# done when",
             "## Done when\n```\n## Done when\n```\n- x", "## Done when\n- x\n```\n## Done when\n```\n- y",
             "## Done when\r\n- x\r\n~~~\r\nexample\r\n~~~\r\n## Done when\r\n- y\r\n",

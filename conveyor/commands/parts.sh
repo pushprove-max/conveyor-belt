@@ -95,7 +95,9 @@ heldcheck() { # <usage> <parent | -> <title> <body> [<title> <body>]...
       echo "conveyor: $w $k has no \"## Cause\" section, $ty: add it and run the command again; nothing filed" >&2; return 2; }
     ! grep -qE '^[[:space:]]*##[[:space:]]+What to build[[:space:]]*$' <<<"$h" || grep -qE '^[[:space:]]*##[[:space:]]+Design[[:space:]]*$' <<<"$h" \
       || { echo "conveyor: $w $k has a \"## What to build\" section and no \"## Design\" section, which decides what it leaves open (where new data is kept and its key, each limit with its unit, the one place that reads it): add it and run the command again; nothing filed" >&2; return 2; }
-    issueform "$body" > /dev/null || { echo "conveyor: $w $k: $ISSUEFORM_WHY Nothing filed." >&2; return 2; }
+    # issueform()'s own reason, which names the lines it can (ISSUEFORM_TWICE, ISSUEFORM_FENCED). Bug: this printed
+    # ISSUEFORM_WHY for each refusal, which tells the filer to add a section the body has.
+    r=$(issueform "$body") || { echo "conveyor: $w $k: $r Nothing filed." >&2; return 2; }
     # The Foreman's mockup Controls check (filing_actions.issue_no_actions): planissues run directly (plan preflight,
     # plan file) never reaches the Foreman's check of an ask's bodies. Its output goes in ca, not h: planlabels reads h.
     ca=$(printf '%s' "$body" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c "$PYMOD" pylib.foreman.filing_actions 2>&1) \

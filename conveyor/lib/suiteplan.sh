@@ -78,8 +78,8 @@ spfacts() { # <id> <worktree>
 # checks it); a second one of a setting does not. A CARD
 # block (numbered from 1 in the order of its CARD lines) reads when it ends with END CARD and has a title, one WAVE (a
 # whole number from 1), one DEPENDS (none, or card numbers), one SAVES (CPU seconds, a number) and a text with a
-# `## Done when` section that has an item and no second Done-when heading issueform() refuses (one fenced after the
-# section's last item passes; issueform(), whose reason skipped names), and each card it depends on read and is of an earlier wave. Each line or block that does not read is left out and named in
+# `## Done when` section that has an item, no second Done-when heading issueform() refuses (one fenced after the
+# section's last item passes) and no fenced line that changes its items (issueform(), whose reason skipped names), and each card it depends on read and is of an earlier wave. Each line or block that does not read is left out and named in
 # skipped by its line in the text, with why. A line may start with the marks of a list, quote, heading or emphasis.
 SPPARSE='def tag: sub("^[\\s*`_>#-]+"; "") | sub("[\\s*`_]+$"; "");
   def skip($l; $w): .skipped += [{line: $l, why: $w}];
@@ -140,7 +140,8 @@ spparse() { # <text file> <the record>
   plan=$(jq -Rnc --argjson names "$names" --argjson nodw '{}' "$SPTAKES$SPPARSE" "$1") || return
   # A card whose text issueform() refuses (gh_write() files no such issue) is left out on a second read, which leaves
   # out the cards that depend on it too. Its why in skipped ({"<n>": "<why>"}) is issueform()'s own reason: no
-  # `## Done when` section with an item, or more than one Done-when heading (ISSUEFORM_TWICE, with their lines).
+  # `## Done when` section with an item, more than one Done-when heading (ISSUEFORM_TWICE, with their lines), or a
+  # fenced line that changes the section's items (ISSUEFORM_FENCED, with its line).
   while IFS=$'\t' read -r n b; do
     why=$(issueform "$(jq -r . <<<"$b")") && continue
     [ "$why" = "$ISSUEFORM_WHY" ] && why="CARD $n has no ## Done when section with an item" || why="CARD $n: ${why#Not run: }"
@@ -184,8 +185,8 @@ spstopok() { # <id> <plan | other>
 # ($TESTACTS/<id>.filing) refuses a second run while one files (exit 1). Refused, with nothing filed (exit 2): another
 # shape of the command; a record that is no suite plan, has not ended done or has no cards; a card number the plan lacks;
 # a card to file as an issue (rules.testissues on), or an edited card, whose text issueform() refuses (with the rule
-# off a saved card is filed as it is), named with its reason (no `## Done when` section with an item, or a second
-# Done-when heading it refuses, such as one outside a fence; lib/issueform.sh: a record kept before spparse() left such cards out); a card that depends on a card neither chosen nor filed before, or, to be an issue, on
+# off a saved card is filed as it is), named with its reason (no `## Done when` section with an item, a second
+# Done-when heading it refuses, such as one outside a fence, or a fenced line that changes the section's items, with its line; lib/issueform.sh: a record kept before spparse() left such cards out); a card that depends on a card neither chosen nor filed before, or, to be an issue, on
 # one filed with no GitHub issue (an issue waits only on issues). One that cannot be filed stops the run there (exit 1);
 # the ones filed before it stay filed and in the record. `pattern-scan file` (psfile(), lib/patternscan.sh) files a
 # pattern scan's cards the same way, with spact set to pattern-scan: a card's wave is its tier's place in PSTIERS
@@ -254,7 +255,7 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
         [ -z "$why" ] || u+="${u:+; }the edit of card $(jq -r .n <<<"$k") of the $what $id $why"
       fi
       why=$(issueform "$(jq -r .body <<<"$k")") && continue
-      # issueform()'s own reason: no Done-when item (grouped), or more than one Done-when heading (one a card).
+      # issueform()'s own reason: no Done-when item (grouped), or two Done-when headings or a fenced line that changes its items (one a card).
       [ "$why" = "$ISSUEFORM_WHY" ] && out+="${out:+, }$(jq -r .n <<<"$k")" || u+="${u:+; }the text of card $(jq -r .n <<<"$k") of the $what $id: ${why#Not run: }" u=${u%.}
     done
     # All reasons and "nothing filed" on one line: the Board shows only the last line of a refusal (dashboard_server_handler.py).
