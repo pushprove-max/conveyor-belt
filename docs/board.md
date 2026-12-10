@@ -3742,7 +3742,8 @@ the bar says to check the entries of one project only.
 also when new issues start in Held. **File held**
 files them held: the loop does not build them until you release them. Click the button, then click it again. With
 `followupissues` off in Rules, the card has no GitHub issue. A self-heals batch of more than `rules.batchsize` entries (10 at first) files cards
-of at most that many entries. Each card holds entries that touch the same code:
+of at most that many entries. The `cleanup` entries go on cards of their own. Each card holds entries that touch the
+same code:
 
 - Entries close together in one file go in one card. A run of entries, each within 40 lines of the one before, is cut
   only when it has more than `rules.batchsize` entries, in line order.

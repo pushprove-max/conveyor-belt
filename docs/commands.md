@@ -730,7 +730,8 @@ Declined findings:
 The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-self-heals)):
 
 - `heals batch <area | ->` files cards with the area's open entries of the self-heals list as their scope. `-` takes
-  the entries with no area. A card holds at most `rules.batchsize` entries (10 at first). The entries of one file go in one card when they fit,
+  the entries with no area. A card holds at most `rules.batchsize` entries (10 at first). The `cleanup` entries go in cards of their own.
+  The entries of one file and of one kind go in one card when they fit,
   and the entries that leave the list first go in the first card. A file with more entries than that is cut into cards
   of that size. With more than one card, each title ends in "(<i> of <n>, <k> findings)", or your `--title` text ends in
   "(<i> of <n>)". The command prints a line for each card, then a line with the number of cards and entries. An

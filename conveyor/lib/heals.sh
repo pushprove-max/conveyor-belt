@@ -43,7 +43,7 @@ healslocks() {
 # lib/testaction.sh, under the cards lock, taken before the list's), as a review follow-up is; else an issue. Either way
 # it has the pack's last priority and the area's label, and no follow-up depth: it is a first card, whose own review
 # fixes its findings. A batch card with a self-heals or harm entry has the pack's type label (a bug card: its fix has a test
-# that fails on main); one of cleanup and already guarded entries alone, and a docs sweep card, has none, as a cleanup
+# that fails on main), and never holds a cleanup entry: those go to cards of their own (healsparts()); one of cleanup and already guarded entries alone, and a docs sweep card, has none, as a cleanup
 # follow-up has none (followups()): no test can fail on main for them. The card's text tells it to check that the guard
 # each already-guarded entry names still holds, and to fix one whose guard no longer does with a test; only a card of
 # cleanup entries alone has the Cleanup: line, under which a change to what the code does is a finding. Each entry it
@@ -139,8 +139,8 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
     k=$(jq length <<<"$es")
     [ "$k" -gt 0 ] || [ -z "$count" ] || { echo 0; exit 0; }
     [ "$k" -gt 0 ] || { echo "conveyor: the $what holds no open entry in ${a:-no area}$([ "$w" = 0 ] || echo " whose card has ended ($w wait for theirs to land or close)"); nothing filed" >&2; exit 2; }
-    # The self-heals list's entries go to cards of at most healsbatchmax() entries (healsgroups()); a docs sweep is one card.
-    if [ "$lf" = "$DOCSDRIFT" ]; then cards=$(jq -c '[.]' <<<"$es"); else cards=$(healsgroups "$es") || { echo "conveyor: the entries could not be grouped by file; nothing filed" >&2; exit 1; }; fi
+    # The self-heals list's entries go to cards of at most healsbatchmax() entries (healsparts()); a docs sweep is one card.
+    if [ "$lf" = "$DOCSDRIFT" ]; then cards=$(jq -c '[.]' <<<"$es"); else cards=$(healsparts "$es") || { echo "conveyor: the entries could not be grouped by file; nothing filed" >&2; exit 1; }; fi
     m=$k n=$(jq length <<<"$cards") said="$([ "$w" = 0 ] || echo "; $w wait for their card to land or close and stay on the list")"
     [ -z "$count" ] || { echo "$n"; exit 0; }
     for ((i = 1; i <= n; i++)); do
@@ -152,7 +152,7 @@ healsbatch() { # <area | -> [docs] [--held | --queue | --count] [--prio P2|P3] [
 # The rule Batch card size: the most entries one batch card of the self-heals list holds, the control record's
 # rules.batchsize (a whole number from 1 to 20, which ctlcheck(), lib/control.sh, tests; control-defaults.json's 10 in
 # a record with no such key), or 10 when the record cannot be read. A whole number written with a point (5.0, which
-# ctlcheck() takes) reads as that number. Each filing reads it once: healsgroups(), or healsbatchareas()
+# ctlcheck() takes) reads as that number. Each filing reads it once: healsparts(), healsgroups(), or healsbatchareas()
 # (lib/healsharmbatch.sh), which hands its read to healsgroups() through HEALSBATCHN, so a card already filed keeps
 # its entries.
 healsbatchmax() {
@@ -184,13 +184,15 @@ healsbatchmax() {
 # .claude/dashboard/parts/heals-cards.js), which packs the same entries and files nothing.
 # A test map that is off, not made or cannot be read pairs no file and clusters no line. Fails when the area map
 # cannot be read.
+# jq: leave, of an entry, its "soonest to leave" key (above): healsgroups(), healsparts() and healsbatchareas()
+# (lib/healsharmbatch.sh) order by it.
+HEALSLEAVEJQ='def leave: try ((.seen // .time) | fromdateiso8601) catch 1e18;'
 healsgroups() { # <entries json>
   local m max=${HEALSBATCHN:-}
   m=$(areamap) || return 1
   [[ $max =~ ^[1-9][0-9]?$ ]] || max=$(healsbatchmax)
   # The map goes to jq as a file, not an argument: a project's map can be over the 128 KiB Linux takes in one.
-  jq -c --argjson m "$m" --slurpfile tm <(healsmap) --arg c "${CARDS:-}" --argjson max "$max" "$AREAJQ$HEALSPOSJQ"'
-    def leave: try ((.seen // .time) | fromdateiso8601) catch 1e18;
+  jq -c --argjson m "$m" --slurpfile tm <(healsmap) --arg c "${CARDS:-}" --argjson max "$max" "$AREAJQ$HEALSPOSJQ$HEALSLEAVEJQ"'
     def segs($a; $b): if $a == null or $b == null then 0 else ($a | split("/")) as $x | ($b | split("/")) as $y
       | ([$x, $y] | map(length) | min) as $n | first((range(0; $n) | select($x[.] != $y[.])), $n) end;
     def near($f; $g): [$f[] as $a | $g[] as $b | segs($a; $b)] | max // 0;
@@ -218,6 +220,21 @@ healsgroups() { # <entries json>
         | (if ($b | length) < ($a | length) then $b else $a end)
         | .[] | {fs: map(.f), es: [.[].es[] | del(."(file)", ."(line)", ."(tests)")]}]
     | sort_by([.es[] | leave] | min) | pack' <<<"$1"
+}
+# The cards of a batch of the self-heals list (healsbatch()), as healsgroups() makes them, with the cleanup entries of
+# <entries json> packed apart from the rest: a card holds cleanup entries alone (no type label, its Cleanup: line:
+# healsbatchone()) or none. A part with no entry makes no card. Bug: a cleanup entry packed beside a self-heals one got
+# the type label, so its card was held to a test that must fail on main, which a cleanup has none of, and blocked
+# (#3188). Both parts are packed by one read of healsbatchmax() (or HEALSBATCHN), and the cards of both are then put
+# in leave order (the card whose entry leaves first is first; the self-heals one among equals). The parts go to jq on
+# its input, not as an argument (Linux refuses one over 128 KiB). Fails when a part cannot be grouped.
+healsparts() { # <entries json>
+  local max=${HEALSBATCHN:-} s c
+  [[ $max =~ ^[1-9][0-9]?$ ]] || max=$(healsbatchmax)
+  s=$(jq -c 'map(select(.effect != "cleanup"))' <<<"$1") && c=$(jq -c 'map(select(.effect == "cleanup"))' <<<"$1") || return 1
+  [ "$s" = '[]' ] || s=$(HEALSBATCHN=$max healsgroups "$s") || return 1
+  [ "$c" = '[]' ] || c=$(HEALSBATCHN=$max healsgroups "$c") || return 1
+  printf '%s\n' "$s" "$c" | jq -cs "$HEALSLEAVEJQ"'add | sort_by([.[] | leave] | min)'
 }
 # One card of a batch (healsbatch(), in its subshell, which holds the list's lock): the entries es, card i
 # of n, filed and its entries marked with it; then its line, with <said> after it. Exits the subshell on a failure.

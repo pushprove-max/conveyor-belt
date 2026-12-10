@@ -57,7 +57,9 @@ healsbatchareas() {
   local a ids out rc=1 ha m; local -A seen=() # seen: the areas done this turn (filed, open or failed), each as "x<area>"
   harmargs ha; m=$(healsbatchmax)
   # One line a part of an area: its label ("" for none), the unit separator (not whitespace, so an empty area stays a
-  # field), the part's ids.
+  # field), the part's ids. A part holds cleanup entries alone (healsbatch() files a parked one as cleanup:
+  # cleanparked) or none, the kind whose entry leaves first (leave, lib/heals.sh) offered first. Bug: a part of both
+  # kinds made two cards (healsparts(), lib/heals.sh), so one turn queued two cards of one area.
   while IFS=$'\x1f' read -r a ids; do
     [ -z "${seen[x$a]:-}" ] || continue
     ! healssweepopen "$a" "$SELFHEALS" "$3" || { seen[x$a]=1; continue; }
@@ -66,7 +68,7 @@ healsbatchareas() {
     out=$(HEALSBATCHN=$m healsbatch "${a:--}" '' --queue --title "$1: ${a:-no area}" $ids 2>&1); case $? in
       0) printf '%s\n' "$out"; rc=0; seen[x$a]=1 ;; 2) ;;
       *) echo "conveyor: no ${1,,} card of ${a:-no area} was filed: ${out:0:400}" >&2; seen[x$a]=1 ;; esac
-  done < <(jq -rs --argjson m "$m" "${ha[@]}" "$HEALSHARMJQ"'map(objects | select(.batched == null and ('"$2"'))) | group_by(.area // "")[]
-    | . as $g | range(0; length; $m) | "\($g[0].area // "")\u001f\($g[.:. + $m] | map(.id) | join(" "))"' "$SELFHEALS" 2>/dev/null)
+  done < <(jq -rs --argjson m "$m" "${ha[@]}" "$HEALSHARMJQ$HEALSLEAVEJQ"'map(objects | select(.batched == null and ('"$2"'))) | group_by(.area // "")[]
+    | group_by(.effect == "cleanup" or cleanparked) | sort_by(map(leave) | min)[] | . as $g | range(0; length; $m) | "\($g[0].area // "")\u001f\($g[.:. + $m] | map(.id) | join(" "))"' "$SELFHEALS" 2>/dev/null)
   return "$rc"
 }

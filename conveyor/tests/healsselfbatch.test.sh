@@ -200,6 +200,19 @@ t_healsbatchparkedclean() {
     || fail "a parked [cleanup] entry stored as self-heals and batched by hand did not stay on the list as cleanup with its harm card open (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches (healsbatch(), lib/heals.sh; #3188): a cleanup entry was packed on one card with self-heals entries,
+# so that card had the type label and its cleanup was held to a test that must fail on main, which no cleanup has: the
+# card blocked as having no test file. With 2 self-heals entries and 1 cleanup entry of one area, the filing makes two
+# cards: the cleanup one alone, with no type label, and the 2 self-heals ones, with it.
+t_healsbatchcleanapart() {
+  sbsetup; sbentries area:engine self-heals 0 2; sbentries area:engine cleanup 2 1
+  fx_in 'healsbatch area:engine "" > /dev/null && printf %s "$TYPE"'
+  local c; c=$(jq -cn --slurpfile h "$ST/selfheals.jsonl" --slurpfile c "$(nicards)" --arg t "$(cat "$T/$CASE/run.out")" \
+    '[$c[0].cards[] | .id as $id | [([$h[] | select(.batched == $id) | .effect] | sort), (.labels | index($t) != null)]] | sort')
+  [ "$RC" = 0 ] && [ "$c" = '[[["cleanup"],false],[["self-heals","self-heals"],true]]' ] \
+    || fail "heals batch with 2 self-heals and 1 cleanup entry did not put the cleanup on its own card with no type label (exit $RC): $c $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: one area's open card, or one area's filing, stopped the other area's card at the same turn.
 t_healsselfbatchareas() {
   sbsetup healbatch=on; sbentries area:engine self-heals 0 2; sbentries area:board self-heals 2 3

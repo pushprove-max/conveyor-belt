@@ -1197,6 +1197,8 @@ A batch card tells its builder to check each `already guarded` entry first. When
 longer stops the bad result, the entry is `harm`, and the batch card fixes it with a test.
 A batch card that holds only `cleanup` and `already guarded` entries has no bug label, as a `cleanup` follow-up has
 none: no test can fail on main for them. A batch card that holds a `self-heals` or `harm` entry has the bug label.
+A filing puts the `cleanup` entries on cards of their own, so a card with the bug label never holds a `cleanup`
+entry.
 Only a batch card that holds only `cleanup` entries has a `Cleanup:` line,
 so its review reports a change to what the code does.
 
