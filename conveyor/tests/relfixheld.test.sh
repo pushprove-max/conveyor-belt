@@ -4,7 +4,8 @@
 # Engine cases: the restart of a red release run once each fix card has landed (relfixes(), lib/fulltest.sh), while
 # the commit the suite would run on (relhead(), lib/push.sh: here the remote's main) does not hold a landed fix's
 # commit yet: the hold the release record keeps (held) and the line the loop's log prints. And the kind of run the
-# restart starts: a full release-run again when a full one (its record's full) failed, else release-run prep.
+# restart starts: a full release-run again when a full one (its record's full) failed, else release-run prep. A record
+# whose wait the owner stopped is read only while a listed fix can still land.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -60,6 +61,33 @@ t_relfixfull() {
   [ "$RC" = 0 ] && [ "$(cat "$STUB/release-run" 2>/dev/null)" = 'release-run 1.1.0|fixes landed' ] \
     && grep -qF 'release-prep 1.1.0 starts again, then release 1.1.0 once its suite passes' "$T/$CASE/run.out" \
     || fail "a red record of a full release-run (full: true), its fix landed and pushed, did not start release-run 1.1.0 by fixes landed (exit $RC): $(cat "$STUB/release-run" "$T/$CASE/run.out" 2>/dev/null)"
+}
+
+# Bugs it catches: once the owner stopped the wait of red release-prep 1.1.0 (waitStopped), each look of the loop (every
+# IDLE seconds) still asked GitHub for the fix issues though no listed fix could land: #20 landed, or #20 closed (as a
+# deleted fix issue is kept) with no card on the belt. And a look that skipped a closed #20 whose card was still on the
+# belt, so the Board never showed it land. The gh stub refuses every read (its rate limit): a look that asks nothing
+# ends 0 with no line that the fixes could not be read; a look that reads fails and says so.
+t_relfixstopped() {
+  setup '[]'
+  local run=$T/$CASE/cards/release/run.json st
+  echo 4102444800 > "$STUB/ratelimit" && mkdir -p "${run%/*}" || fail "the fixture could not be made"
+  for st in landed closed open belt; do
+    # belt: #20 closed, its card still on the belt (built, not landed).
+    [ "$st" != belt ] || jq -cn '{card: "c20261119T113000-p-20", issue: 20, step: "build", time: "2026-11-19T12:00:00Z", tokens: {claude: 0, codex: 0},
+      result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl" || fail "the card record could not be written"
+    jq -n --arg st "${st/belt/closed}" '{kind: "release", step: "release-prep", version: "1.1.0", since: "2026-11-19T09:00:00Z", ended: "2026-11-19T10:00:00Z",
+      state: "failed", restarted: null, sha: "abc", reasons: [], waitStopped: "2026-11-19T11:00:00Z", fixes: [{issue: 20, state: $st}], fixesRead: 1}' > "$run" \
+      || fail "the record could not be written"
+    fx_in 'IDLE=60; cd "$R" && relfixes'
+    case $st in
+      landed|closed) [ "$RC" = 0 ] && ! grep -q 'could not be read' "$T/$CASE/run.out" \
+        || fail "a stopped record whose one fix #20 is $st with no card on the belt was read from GitHub again (exit $RC): $(cat "$T/$CASE/run.out")" ;;
+      # A filter that fails (jq: error) also reads: not the check the case is for.
+      *) [ "$RC" = 1 ] && grep -q 'could not be read' "$T/$CASE/run.out" && ! grep -q '^jq: ' "$T/$CASE/run.out" \
+        || fail "a stopped record whose fix #20 can still land ($st) was not read from GitHub (exit $RC): $(cat "$T/$CASE/run.out")" ;;
+    esac
+  done
 }
 
 # Issue 3169. Bug it catches: the record of a run did not say whether a full `release-run` or `release-run prep`

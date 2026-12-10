@@ -307,6 +307,21 @@ t_branchfreshlabel() {
     || fail "branchback c1-0 --fresh (entry Branch: dep labelled area:docs, the tip changing lib/lane.sh only) left the entry's labels (want [\"area:engine\"]; exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: branchjoin() of a card with a kept patch asked branchissue() for the tip's area too (branchrange(): a
+# squash merge of the tip into main and a diff), then threw that label away for the patch's. With a patch, no area
+# lookup of the tip is made: branchrange() is called no time, and the entry still carries the patch's area.
+t_branchjoinnoarea() {
+  local tip
+  branchsetup; lane dep lib/x.sh x; tip=$(git -C "$R" rev-parse dep)
+  tune '.labels.areaPaths = {paths: {"lib/": "area:engine"}, other: "area:plugin"}'
+  fx_in 'mkdir -p "$ST/kp" && git diff main dep > "$ST/kp/c1-0.patch" || exit 3
+    eval "orig_$(declare -f branchrange)"; branchrange() { echo "$1" >> "$T/$CASE/ranges"; orig_branchrange "$@"; }
+    branchback c1-0 "$(line c1-0 0 picked ok "{\"branch\":\"dep\",\"title\":\"dep\",\"tip\":\"'"$tip"'\"}"; line c1-0 0 blocked fail "{\"reason\": \"x\", \"kept\": \"kp\"}")" \
+      && jq -c ".cards[0].labels" "$TACARDS"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["area:engine"]' ] && [ ! -e "$T/$CASE/ranges" ] \
+    || fail "branchback c1-0 with a kept patch of lib/x.sh gave the labels (want [\"area:engine\"]; exit $RC) $(cat "$T/$CASE/run.out"), or looked up the tip's area (branchrange of: $(cat "$T/$CASE/ranges" 2>/dev/null))"
+}
+
 # Review F1 of #1853's second follow-up. Bug it catches: with the owner's yes in a commit message (as t_branchvisible),
 # the entry's body already holds that `Visible change approved:` line from git. `retry <card id> --fresh`
 # (branchrebody()) kept it from the old body and added it after the new body, which holds it from git again, so each

@@ -27,8 +27,7 @@ relfixown() {
   for n in $(jq -r '.[] | select(.state == "closed") | .issue | numbers' <<<"$1"); do
     a=$(relissue "$n" 2>/dev/null) || { [ $? = 2 ] && continue; false; } \
       && out=$(jq -ce --argjson n "$n" --argjson ow "${PACKOWNERS:-[]}" --argjson c "$2" --argjson o "$out" "$OPENEDBY"'
-        select(.number == $n and (.authorAssociation | type) == "string")
-        | if heldnew($ow; $c) then $o else $o + [$n] end' <<<"$a") \
+        if heldnew($ow; $c) then $o else $o + [$n] end' <<<"$a") \
       || { echo "conveyor: who opened fix issue #$n could not be read (gh api graphql, issue $n)" >&2; return 1; }
   done
   printf '%s\n' "$out"

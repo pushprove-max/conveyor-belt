@@ -481,6 +481,8 @@ fulljudge() { # <worktree> <commit> <command> <testfails() of the run> [release]
   [ -z "${5:-}" ] || run="the suite run of $5"
   us=$(fullunits "$3" "$4")
   n=$(grep -c . <<<"$us")
+  # On a suite machine the reruns stay one at a time (the owner's choice, conveyor/README.md): hosttests()
+  # (lib/suitehost.sh) runs each in the one checkout there, so two at once would overwrite each other's results.
   [ "${CONVEYOR_SUITE_MODE:-}" != parallel ] || [ "${SH_KIND:-local}" != local ] || { side=$wt.alone; fullside "$wt" "$sha" "$4" "$us" "$n" "${5:-}"; }
   while IFS= read -r u; do
     [ -n "$u" ] || continue
@@ -757,28 +759,40 @@ relstopwaiting() { # [<version> | <since>]
 # The list itself, relfixlist(): its input the issues as gh gives them (number, body, createdAt, state), $n a notes card
 # (rellimit()'s, of a run that waits on one; "" here), $c the card records' lines, $t the Tests page's cards; rellimit() reads it the same way.
 # fixesOwn (relfixown(), lib/relfix.sh): the closed fix issues the owner let start, so rellimit() can tell them from an outsider's.
-# A red run whose wait the owner stopped (waitStopped: relstopwaiting()) is not read, and never starts again by itself:
+# A red run whose wait the owner stopped (waitStopped: relstopwaiting()) never starts again by itself:
 # a stop between the read and the lock (as the issues are read) is found again under the lock, and it does not restart;
-# the fixes already read are still written, so the Board shows a fix that lands after the stop as landed.
+# the fixes already read are still written, so the Board shows a fix that lands after the stop as landed. The loop reads
+# it while a fix it lists can still land: open, or not landed with a card still on the belt (a fix issue closed, or
+# deleted on GitHub and kept as closed by relkept(), whose card goes on); once none can, it no longer reads it.
+# onbelt: the card records' cards still on the belt, each as its lines, from the lines as `stdb ask lines cards` gives them.
 RELFIXJQ='def relfixre($v): "(^|\\n)[ \\t]*Release fix:[ \\t]*" + ($v | gsub("\\."; "\\.")) + "[ \\t]*\\r?(\\n|$)";
   def relfixlist($v; $e; $n; $c; $t): ($c | map(select(.step == "landed") | .issue)) as $landed | relfixre($v) as $re | ($t | map(.filed | numbers)) as $filed
   | ([.[] | select(.createdAt > $e and ((.body // "") | test($re)) and (.number | IN($filed[]) | not))
     | {issue: .number, state: (if .number | IN($landed[]) then "landed" elif .state == "OPEN" then "open" else "closed" end)}] | sort_by(.issue))
   + ([$t[] | select(if $n != "" then .id == $n else .time > $e and ((.body // "") | test($re)) end) | ([.id, .card, (.was // [])[]] | map(select(. != null))) as $ids | (.card // .id) as $now
     | {issue: null, card: .id, ids: $ids, state: (if any($c[]; .step == "landed" and (.card | IN($ids[]))) then "landed"
-        elif any($c[]; .step == "closed" and .card == $now) then "closed" else "open" end)}] | sort_by(.card));'
+        elif any($c[]; .step == "closed" and .card == $now) then "closed" else "open" end)}] | sort_by(.card));
+  def onbelt: map(select(.step | IN("push", "pushed", "issue", "bugproof") | not)) | group_by(.card)
+    | map(select(any(.[]; .step | IN("filed", "landed", "closed", "blocked")) | not));'
 relfixes() { # [record]
   local f=$CARDS/release/run.json r v e s is='[]' cs ce fx own ct busy sha lab hd miss='' why='' held=null rec=${1:-}
   r=$(jq -ce 'select(.kind == "release" and (.step | IN("release-prep", "release")) and .state == "failed"
     and (.ended | type) == "string" and .restarted == null)' "$f" 2>/dev/null) || return 0
+  # A record whose wait the owner stopped never starts again by itself: the loop's look reads it only before its first
+  # read (no fixesRead) or while a fix it lists can still land (above); card records that cannot be read leave it to
+  # the read, which says so. `relfixes record` reads it each time.
+  if [ -z "$rec" ] && jq -e '.waitStopped != null and (.fixesRead | type) == "number"' <<<"$r" > /dev/null && cs=$(stdb ask lines cards 2>/dev/null); then
+    printf '%s' "$cs" | jq -se --argjson r "$r" "$RELFIXJQ"'[onbelt[] | {issue: .[0].issue, card: .[0].card}] as $b
+      | any($r.fixes[]?; . as $x | .state == "open" or (.state != "landed" and any($b[]; ($x.issue != null and .issue == $x.issue) or (.card | IN(($x.ids // [])[])))))' > /dev/null
+    [ $? != 1 ] || return 0
+  fi
   v=$(jq -r .version <<<"$r") && e=$(jq -r .ended <<<"$r") && s=$(jq -r .since <<<"$r") || return 1
   is=$(timeout 60 gh issue list --state all --limit 1000 --json number,body,createdAt,state --search "\"Release fix: $v\" in:body" < /dev/null 2>/dev/null) && is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$r")") \
     && is=$(relfixtexts "$is") && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs) && ce=$ce$'\n'$cs \
     && fx=$(jq -c --arg v "$v" --arg e "$e" --arg n "" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(jq -c '.cards | arrays' "${TACARDS:-/dev/null}" 2>/dev/null) \
       "$RELFIXJQ"'relfixlist($v; $e; $n; $c; $t[0] // [])' <<<"$is") \
     && names && ct=$(ctl) && own=$(relfixown "$fx" "$ct") \
-    && busy=$(printf '%s' "$cs" | jq -s 'map(select(.step | IN("push", "pushed", "issue", "bugproof") | not)) | group_by(.card)
-      | any(.[]; any(.[]; .step | IN("filed", "landed", "closed", "blocked")) | not)') \
+    && busy=$(printf '%s' "$cs" | jq -s "$RELFIXJQ"'onbelt | length > 0') \
     || { echo "conveyor: the fix cards of release $v's failed suite could not be read (gh issue list, the control record, or the card records)" >&2; return 1; }
   # A landed fix whose commit the suite would not run on yet holds the run: busy. Asked only when nothing else holds
   # it, as relhead() fetches; a remote that cannot be read holds it too. That hold is the record's held (relfixgo()):

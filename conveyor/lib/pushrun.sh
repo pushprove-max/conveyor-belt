@@ -102,16 +102,17 @@ pushtests() { # <card> <issue> <the commit to push> [<a commit origin holds>...]
     # command's exit status decides, and a step of the command beside the tests (before or after them) can fail the file alone.
     { [ ${#bad[@]} = 0 ] || printf 'fail\t%s\n' "${bad[@]}"; } > "$wt.rerun"
     cachekeep "$wt" "$wt.log" 2>/dev/null || :
+    # The runs that look for the landing that broke a file go untraced (<fresh> 1): no cachekeep() reads <worktree>.at's.
     for f in "${bad[@]}"; do
       by=''
       for ((i = ${#lands[@]} - 1; i >= 0; i--)); do
         l=${lands[i]}; s=${l%% *}
-        if [ "$s" != "$sha" ]; then git cat-file -e "$s:$f" 2>/dev/null && pushwt "$wt.at" "$s" && ! pushfile "$wt.at" "$f" || break; fi
+        if [ "$s" != "$sha" ]; then git cat-file -e "$s:$f" 2>/dev/null && pushwt "$wt.at" "$s" && ! pushfile "$wt.at" "$f" 1 || break; fi
         by=$l
       done
       # The oldest landing fails it too: when the commit before that landing fails it as well, no landing broke it.
       old=''; s=${by%% *}
-      if [ -n "$by" ] && [ "$by" = "${lands[0]}" ] && git cat-file -e "$s^:$f" 2>/dev/null && pushwt "$wt.at" "$s^" && ! pushfile "$wt.at" "$f"; then old=1; by=''; fi
+      if [ -n "$by" ] && [ "$by" = "${lands[0]}" ] && git cat-file -e "$s^:$f" 2>/dev/null && pushwt "$wt.at" "$s^" && ! pushfile "$wt.at" "$f" 1; then old=1; by=''; fi
       mainred "$c" "$f" "$f" "$sha" "$by" || :
       read -r s l _ <<<"$by"
       if [ -n "$s" ]; then why+="${why:+, }$f (broken by the landing ${s:0:12} of $l"
@@ -155,7 +156,8 @@ pushwt() { # <worktree> [<commit>]
 # Board's Record CPU time wrapped calls (cputwrap()). When it fails, <worktree>.failat says why, a line each: `it
 # failed at <place>` for each place its output's stack traces say it failed (failat(), lib/failat.sh), or, when it ran
 # past its time limit, that limit with the load factor it was scaled by. With <fresh> set (the test results cache holds
-# a pass of the file with the inputs it has here: pushtests()), CONVEYOR_TEST_NOTRACE=1 tells the command that its list
+# a pass of the file with the inputs it has here: pushtests(); or no cachekeep() reads the trace: the landing search
+# in <worktree>.at), CONVEYOR_TEST_NOTRACE=1 tells the command that its list
 # of inputs is fresh, so it need not trace the file's reads (`TESTRUN inputs`).
 pushfile() { # <worktree> <test file> [<fresh>]
   local cmd n=0 rc f s

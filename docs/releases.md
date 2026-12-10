@@ -446,7 +446,9 @@ run's `fixes` list shows it. When you remove the line `Release fix: <version>` f
 loop turn does not start it as a fix. A card that is already on the belt continues. When the release goes out,
 when the next run starts and ends, or when you stop the run with `conveyor.sh release-run stop`, the next loop turn
 picks from the full queue again. The Board has no **Stop** for a run that waits on its fix cards. A stop of such a
-run leaves the cards open, and the run does not start again by itself. The failed suite stays in the record, so you
+run leaves the cards open, and the run does not start again by itself. The run's `fixes` list still shows each listed
+fix when it lands. When no listed fix can still land (each one landed, or its issue is closed or deleted and no card
+of it is on the belt), the loop stops reading that list. The failed suite stays in the record, so you
 can still release over it ([A release over a failed suite](#a-release-over-a-failed-suite)). When the record of the
 run cannot be read, the loop picks from the full queue. The loop log tells when the limit starts and stops, and why.
 
