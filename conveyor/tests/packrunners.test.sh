@@ -75,14 +75,27 @@ t_packfiletimes() {
 # t_packfiletimes runs a Python file alone. The runner is called directly in a copy of its checkout. The case file is a
 # stand-in that writes its time to CONVEYOR_TEST_TIMES as the case runner's case_times() (conveyor/tests/lib.sh) does:
 # the real runner, run from inside a case, would time this case's own runner, not the file.
+# Follow-up of #3187, bug it catches: the case read the host's real temp space, so on a host with less free space than
+# the default share needs the runner waited, logged `TESTRUN wait` and `TESTRUN start` before the time line, and the
+# case failed at random. A df stub sets the room (python3 fails, so no host quota is read: share_quota): first ample,
+# where the time line must be the only line (no start line with no wait before it); then none until the log has the
+# wait line, with the default share and wait settings, where the three lines must come in that order.
 t_packfilecasetime() {
-  local k=$T/$CASE/pk out
-  mkdir -p "$k/.conveyor" "$k/conveyor/tests" "$k/log" && cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$k/.conveyor/" \
+  local k=$T/$CASE/pk b=$T/$CASE/bin out w=$'TESTRUN wait\tconveyor/tests/zz.test.sh' s=$'TESTRUN sec\tconveyor/tests/zz.test.sh\t2.5\t1.5'
+  mkdir -p "$k/.conveyor" "$k/conveyor/tests" "$k/log" "$b" && cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$k/.conveyor/" \
     && printf '%s\n' 'printf "zz.test.sh\t2.5\t1.5\n" > "$CONVEYOR_TEST_TIMES"; echo "ok zcase"' > "$k/conveyor/tests/zz.test.sh" \
-    || fail "the runner's checkout could not be made"
-  out=$(cd "$k" && CONVEYOR_TEST_LOG=$k/log bash .conveyor/test-file.sh conveyor/tests/zz.test.sh 2>&1) || fail "the one-file runner failed on the case file: $out"
-  [ "$(cat "$k/log/test-file.log" 2>&1)" = $'TESTRUN sec\tconveyor/tests/zz.test.sh\t2.5\t1.5' ] \
-    || fail "the one-file runner did not log the case file's time from its runner: $(cat "$k/log/test-file.log" 2>&1); output: $out"
+    && printf '%s\n' '#!/usr/bin/env bash' \
+      "a=0; { [ -e '$T/$CASE/room' ] || grep -qs \$'^$w\$' '$k/log/test-file.log'; } && a=99999999" \
+      "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\nstub 99999999 0 %s 0%% /stub\\n' \"\$a\"" > "$b/df" \
+    && printf '#!/usr/bin/env bash\nexit 1\n' > "$b/python3" && chmod +x "$b/df" "$b/python3" && touch "$T/$CASE/room" \
+    || fail "the runner's checkout or its stubs could not be made"
+  out=$(cd "$k" && PATH="$b:$PATH" CONVEYOR_TEST_LOG=$k/log bash .conveyor/test-file.sh conveyor/tests/zz.test.sh 2>&1) || fail "the one-file runner failed on the case file: $out"
+  [ "$(cat "$k/log/test-file.log" 2>&1)" = "$s" ] \
+    || fail "the one-file runner, with room, did not log the case file's time from its runner as its one line: $(cat "$k/log/test-file.log" 2>&1); output: $out"
+  rm -f "$T/$CASE/room" "$k/log/test-file.log"
+  out=$(cd "$k" && PATH="$b:$PATH" CONVEYOR_TEST_LOG=$k/log bash .conveyor/test-file.sh conveyor/tests/zz.test.sh 2>&1) || fail "the one-file runner failed on the case file after a wait for room: $out"
+  [ "$(cat "$k/log/test-file.log" 2>&1)" = "$w"$'\nTESTRUN start\tconveyor/tests/zz.test.sh\n'"$s" ] \
+    || fail "the one-file runner, after a wait for room, did not log its wait, its start and the case file's time in order: $(cat "$k/log/test-file.log" 2>&1); output: $out"
 }
 # Bug it catches: a Python test file run alone had no path to the engine code, so its `from pylib import ...` failed
 # (as conveyor/pylib/tests/test_watchloop.py did); the suite's unit runner gives that path, the one-file runner did not.
