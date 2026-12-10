@@ -21,6 +21,19 @@ test('modelName: a card of a project the snapshot left out takes its name from m
   assert.deepEqual([app.modelName('m1', 'b'), app.modelName('m1', 'a'), app.modelName('m1', 'c')], ['Beta', 'Alpha', 'Alpha']);
 });
 
+// Bug it catches: namesKey (the feed's redraw key for a renamed model, parts/app-feed.js) keyed only on the prices and
+// others, so a snapshot that renamed project b's model in modelNames alone kept the key, and an unchanged Belt card of
+// b kept the old name.
+test('namesKey: a model renamed in modelNames alone changes the key', () => {
+  const snap = (name) => ({ panels: { rules: { data: { repo: 'a', prices: null, others: {}, modelNames: { b: { overrides: { m1: { name } }, names: null } } } } } });
+  app.last = snap('Beta');
+  const before = app.namesKey();
+  app.last = snap('Beta');
+  assert.equal(app.namesKey(), before, 'a snapshot with the same names changed the key');
+  app.last = snap('Gamma');
+  assert.notEqual(app.namesKey(), before);
+});
+
 // Bug it catches: a finding card's claim ended at a stop mark (and its closing quotes) before a space even inside a
 // code span, so `echo done. ok` or `printf "%s." x` split the claim in the span, and each half drew a stray backtick.
 test('firstRaw: a stop mark inside a code span does not end the first sentence', () => {

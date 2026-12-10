@@ -5,7 +5,7 @@
   'use strict';
   // What this part uses of panels/rules.js, set when rules.js asks for the part (DASH_APP.part, at the end).
   let BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-    lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf;
+    lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg;
   let shared0;  // the shared parts themselves, for what a later part adds (leaveSetup: parts/rules-studio.js)
 
   // ---- the setup of a repository not yet onboarded ----
@@ -233,7 +233,7 @@
     if (!ks.length || !ks.every((x) => x.startsWith('rules.'))) return null;
     for (const x of ks) {
       const y = x.slice(6), v = src.rules[y];
-      if (y === 'serena') { if (!Array.isArray(v)) return null; args.push(`serena=${v.filter((s) => typeof s === 'string').join(',') || 'off'}`); }
+      if (y === 'serena') { if (!Array.isArray(v)) return null; args.push(`serena=${serenaArg(v.filter((s) => typeof s === 'string'))}`); }
       else if (typeof v === 'boolean') args.push(`${y}=${v ? 'on' : 'off'}`);
       // Self-heals expiry and the dollar limits go alone, as the server takes them; a dollar limit may be off (null).
       else if (y === 'healsdays') { if (!Number.isInteger(v)) return null; alone.push(['rules', [`${y}=${v}`]]); }
@@ -787,7 +787,7 @@
   }
   window.DASH_APP.part('rules-setup', function (shared) {
     ({ BUILDS, SETS, partOf, S, ONB, OB, num, list, ctl, landNow, pushCheckOn, words, run, button, rules, CAP0, onbMake,
-      lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf } = shared);
+      lock, say, ROWKEYS, undoOf, PRMERGE, standingShown, splitShown, pickShown, presetsShown, shownCopy, pickModels, ROLES, reviewsNow, countOf, serenaArg } = shared);
     shared0 = shared;
     // NOT_ASKED too, which its test checks against control-defaults.json and the keys of the Rules tab's rows; onbCopySnap
     // and onbCopyPick for their test (dashboard-logic.rules-prices.test.mjs).

@@ -83,3 +83,13 @@ test('issueRef: "repo #N" links to that repository under the card\'s own owner',
   assert.equal(ref('tools #0'), null);
   assert.equal(app.findingText.issueRef('not a url', 'tools #7').url, null, 'no link from a card with no GitHub issue address');
 });
+
+// Bug it catches: a Rules event's part (the full part, no modelNames) after a one-project snapshot changed namesKey
+// though every name stayed, so the Belt redrew whole and cleared an armed button before its second click.
+test('namesKey: a Rules event that drops modelNames of the shown project keeps the key', () => {
+  const a = { overrides: { m1: { name: 'Alpha' } }, names: null };
+  app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: {}, modelNames: { a } } } } };
+  const before = app.namesKey();
+  app.last = { panels: { rules: { data: { repo: 'a', prices: a, others: {}, readAt: 'later' } } } };
+  assert.equal(app.namesKey(), before);
+});

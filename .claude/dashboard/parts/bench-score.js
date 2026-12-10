@@ -368,11 +368,11 @@
   }
   // The hidden-tests callout, of the arms whose results do not keep the harness report (cls null) alone: an arm that
   // keeps it is neither counted nor named. An arm with no task's report kept is said to keep resolved alone; an arm that
-  // keeps the report of some tasks only is said to keep it for those tasks, never that its report is removed. '' when
-  // every arm keeps it.
+  // keeps the report of some tasks only is said to keep it for those tasks, never that its report is removed. A task with
+  // no patch (class nopatch, conveyor/bench/swe.sh) ran no harness, so it keeps no report. '' when every arm keeps it.
   const namesOf = (rs) => rs.map((r) => r.a.label).reduce((s, x, i) => (i ? `${s}${i === rs.length - 1 ? ' and ' : ', '}${x}` : x), '');
   function hiddenSaid(rows) {
-    const old = rows.filter((r) => r.cls === null), some = old.filter((r) => r.f.cs.some((c) => c.class)), none = old.filter((r) => !some.includes(r));
+    const old = rows.filter((r) => r.cls === null), some = old.filter((r) => r.f.cs.some((c) => c.class && c.class !== 'nopatch')), none = old.filter((r) => !some.includes(r));
     if (!old.length) return '';
     const say = [];
     if (none.length) {

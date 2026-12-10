@@ -220,11 +220,13 @@
   // The rules that hold a word, a number or a list (as rulesGuess in rules-moves.js keeps them): each the value of the
   // `control rules` command that puts back the record's value v, or null when v is none the command takes.
   const word = (ok) => (v) => (ok.includes(v) ? v : null);
+  // The value of `control rules serena=<roles>`: the roles joined with commas, off for none (parts/rules-suite.js, rules-setup.js).
+  const serenaArg = (roles) => roles.join(',') || 'off';
   const WORD_BACK = {
     split: word(['off', 'shadow', 'on']), pick: word(['off', 'shadow', 'on']), mutwhen: word(['off', 'test', 'build', 'both']), pushbatchtests: word(['linked', 'all']),
     mutmin: (v) => (num(v) === null ? null : String(v)),
     pushbatchwhen: (v) => (Number.isInteger(v) ? String(v) : typeof v === 'string' && /^\d\d:\d\d$/.test(v) ? v : null),
-    serena: (v) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? (v.length ? v.join(',') : 'off') : null),
+    serena: (v) => (Array.isArray(v) && v.every((x) => typeof x === 'string') ? serenaArg(v) : null),
   };
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   // The change that puts a setting back as the record c held it before the change [action, args]; null for an action
@@ -777,7 +779,7 @@
   // it uses from here and from the parts before it, and gives back what the others use. A kept lane's handlers use on.
   const { placed, on } = window.DASH_APP.use('rules-place'), shared = { on, AREA, KIND, MODEL, KINDS_MAX, RELEASE_MAX, DEPENDS_MAX, STANDING, ROWCOPY, batchSize, BATCH_SIZES, batchEntries, SETS, partOf, ARM_MS,
     KNOWN_KINDS, GUARDS, BUILDS, ROLES, OTHER, S, ONB, BAR, OB, num, list, ctl, same, plural, prio, pre,
-    isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, draftOf,
+    isArea, areaName, depKnown, landNow, landKnown, PRMERGE, prNow, prKnown, pushCheckOn, why, undoOf, serenaArg, draftOf,
     draftPut, draftDrop, say, run, button, lastRead, lastLine, HELD, IFILTERS, limitsLine, CAP0, onbMake, lock, draw, relength, PANELS, placed };
   Object.assign(shared, window.DASH_APP.use('rules-prices', shared), window.DASH_APP.use('seat-menus'));  // seat-menus: of parts/board-seats.js, with no state
   Object.assign(shared, window.DASH_APP.use('rules-moves', shared));

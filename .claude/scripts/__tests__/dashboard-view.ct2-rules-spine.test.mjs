@@ -112,6 +112,28 @@ test('Card Spine picker: a Tests part alone after a Rules part that changed only
   assert.equal(box(w, X).closest('label').querySelector('.rules-spine-time').textContent, '9 s', 'the new median of X\'s runs');
 });
 
+// Bug it catches: after a Rules part that changed only its readAt, S.idle kept the Card Spine of that part, so a second
+// Tests part alone that brought a file back to its time before drew nothing, and the open picker kept the first one's.
+test('Card Spine picker: a second Tests part alone that brings back the time before shows it', () => {
+  const w = live({ query: '?tab=rules&group=testing' }, data([[MERGE, 8.4]]));
+  open(w);
+  const es = w.sources[0], at = full().updatedAt;
+  const time = () => box(w, X).closest('label').querySelector('.rules-spine-time').textContent;
+  const before = time();
+  // Two Rules parts that change only readAt: the second is the one that draws nothing (S.idle).
+  for (const s of [1, 2]) {
+    const rules = data([[MERGE, 8.4]]).panels.rules;
+    rules.data.readAt = new Date(w.clock + s * 1000).toISOString();
+    es.emit('panel', { id: 'rules', part: rules, updatedAt: at });
+  }
+  const tests = data([[MERGE, 8.4]]);
+  tests.panels.tests.data.tests.files.find((f) => f.file === X).runs = [{ sec: 7 }, { sec: 9 }, { sec: 20 }];
+  es.emit('panel', { id: 'tests', part: tests.panels.tests, updatedAt: at });
+  assert.notEqual(time(), before, 'the first Tests part changed no time: this case proves nothing');
+  es.emit('panel', { id: 'tests', part: data([[MERGE, 8.4]]).panels.tests, updatedAt: at });
+  assert.equal(time(), before, 'the picker keeps the time of the first Tests part');
+});
+
 // Bug it catches: a Rules redraw (another tab changed a rule) gave the focus back by the box's action alone, the same
 // on every box, so it went to the first file and the next Space press changed that file.
 test('Card Spine picker: a Rules redraw keeps the focus on the box it was on', () => {

@@ -29,10 +29,18 @@
   }
   // Worked out again only for new data (a snapshot or a data.js read: app.last) or another Rules part (a Rules event
   // puts a new part in; no one changes a part in place): each panel's draw reads it, and it was turned into text once a draw.
+  // It holds the names of the snapshot's modelNames too, but only of a project modelName reads them for: one the page has
+  // no prices of. A Rules event's part has no modelNames, so a name the page holds the prices of must not change the key.
   let namesFor = null;
   function namesKey() {
     const last = app.last, r = last && last.panels ? last.panels.rules : undefined;
-    if (!namesFor || namesFor.last !== last || namesFor.r !== r) namesFor = { last, r, key: JSON.stringify(allPrices().map((p) => (p && typeof p === 'object' ? [p.overrides, p.names] : null))) };
+    if (!namesFor || namesFor.last !== last || namesFor.r !== r) {
+      const ok = (o) => o && typeof o === 'object', of = (p) => (ok(p) ? [p.overrides, p.names] : null), d = r && r.data;
+      const others = ok(d) && ok(d.others) ? d.others : {};
+      const held = (k) => k === d.repo || (Object.hasOwn(others, k) && others[k]);
+      const names = ok(d) && ok(d.modelNames) ? Object.entries(d.modelNames).filter(([k]) => !held(k)).map(([k, p]) => [k, of(p)]) : [];
+      namesFor = { last, r, key: JSON.stringify([allPrices().map(of), names]) };
+    }
     return namesFor.key;
   }
   // The display name that one price list p (its overrides and names) gives the model ID <base>; null when it gives none.
