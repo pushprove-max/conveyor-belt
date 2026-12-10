@@ -129,6 +129,24 @@ class StuckRecheck(Watcher):
         self.assertEqual(out, ([row], 0))
         self.assertEqual(woke, [[row]], "the stopped row of c1, still listed by health, did not wake")
 
+    # Bug it catches (self-heals list): c1's stopped process 5 resumed during the read and stays stuck at build;
+    # restuck() kept the old stopped row by card alone, so the wake still gave the kill -CONT advice.
+    def test_restuck_drops_a_stopped_row_whose_process_resumed(self):
+        entry = {"card": "c1", "issue": 7, "step": "build", "since": T, "late": True, "stopped": {"pid": 5, "since": T}}
+        health = {"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [entry], "time": T, "pushFailingSince": None}
+        rec = json.dumps({"recordsNewer": False, "snapshotAt": T, "health": health})
+        rc, rows = R.problems(rec, "--argjson", "push", "-1", "--argjson", "now", str(NOW), "--argjson", "poll", "60",
+                              "--argjson", "await", "[]", "--argjson", "hist", "[null]", "--slurpfile", "kinds", KINDS)
+        self.assertEqual(rc, 0, rows)
+        row = "alpha\t" + rows[0]
+        self.assertTrue(row.startswith("alpha\tstopped:c1:5\tstopped\t"), row)
+        resumed = dict(health, stuck=[{k: v for k, v in entry.items() if k != "stopped"}])
+        woke = []
+        with mock.patch.object(common_wake, "ask", return_value=(0, json.dumps(resumed))):
+            out = common_wake.restuck("beta", [row], [("alpha", self.t), ("beta", self.t)], self.t + "/seen",
+                                      {"alpha": rec}, lambda now: woke.append(now) or 0)
+        self.assertEqual((out, woke), (([], 0), []), "the stopped row of c1, whose process resumed, still woke")
+
 
 class KeptKeys(Watcher):
     """Record.rows() of a snapshot read whole that cannot say whether a reported problem cleared: its key stays in the

@@ -290,12 +290,13 @@ _QUOTES = (
     (re.compile(r"`[^`]*([.!?])`"), r"\1"), (re.compile(r"`[^`]*`"), ""),
     (re.compile(f"{LQ}[^{LQ}{RQ}]*([.!?]){RQ}"), r"\1"), (re.compile(f"{LQ}[^{LQ}{RQ}]*{RQ}"), ""),
     (re.compile(f"{LS}{_SQ}*([.!?]){RS}"), r"\1"), (re.compile(f"{LS}{_SQ}*{RS}"), ""))
-# _SC: a single quote's text of one clause; _SE: one that ends in a sentence end, and can hold clause ends; _DL and
-# _SL: the quotes before the last of a list joined by "," (["a","b"]), each of either form (['Want me to file it?','x']).
+# _SC: a single quote's text of one clause; _ST: one that can hold clause ends, and a sentence end only at its end
+# (added after it); _DL and _SL: the quotes before the last of a list joined by "," (["a","b"]). Such a single quote can
+# hold clause ends with or without a sentence end after them (['Yes, but want me to file it','x']), as the "','" that
+# closes it ends no possessive.
 _SC = r"(?:[^'.!?;:,]|[.!?;:,][^'\s])*[;:,]?"
 _ST = r"(?:[^'.!?]|[.!?][^'\s])*"
-_SE = _ST + "[.!?]"
-_DL, _SL = r'(?:[^"]*",")*', "(?:(?:" + _SC + "|" + _SE + ")',')*"
+_DL, _SL = r'(?:[^"]*",")*', "(?:" + _ST + "[.!?]?',')*"
 _STRAIGHT = (
     (re.compile(r'^((?:[^"]*[\s(\[])?[*_]*)"' + _DL + r'[^"]*([.!?])"' + _CQ),
      re.compile(r'^((?:[^"]*[\s(\[])?[*_]*)"' + _DL + r'[^"]*"' + _CQ)),

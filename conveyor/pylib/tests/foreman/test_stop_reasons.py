@@ -53,6 +53,14 @@ class OtherReason(unittest.TestCase):
             with self.subTest(reply=r):
                 self.assertEqual(stop.undone_hit(r), "")
 
+    def test_an_offer_with_a_comma_and_no_end_in_an_earlier_list_item_is_quoted_text(self):
+        # Bug caught (self-heals list): an item before the last of a compact list that held ", " but no final ".", "!"
+        # or "?" fit neither the one-clause nor the sentence form, so its offer stayed in and the stop refused the reply.
+        self.assertEqual(stop.undone_hit("The hook checks ['Yes, but want me to file it','x']."), "")
+        # The work the reply leaves after the list is still caught.
+        self.assertEqual(stop.undone_hit("The hook checks ['Yes, but want me to file it','x']. I haven't filed the issue."),
+                         "haven't filed")
+
     def test_a_reason_for_another_particle_or_a_thing_after_a_participle_does_not_excuse_the_task(self):
         # Bug caught, each: a particle after the object ("the report in") was read as a word of the work, so approval to
         # send the report out excused not sending it in; a participle with no article after it ("mentioning notices")
