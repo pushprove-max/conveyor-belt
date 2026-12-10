@@ -343,6 +343,11 @@ heldpick() { # <card>
 # step it reached (pylib/snapshot/track.py prelint()). No step of the engine's, so halt() and stuckcard() (lib/run.sh) read past it (stepline): a landing card is still landing.
 # shellcheck disable=SC2034 # STEPLINE: read in lib/run.sh
 STEPLINE='def stepline: .step != "start" or (.of | IN("fit", "lint") | not);'
+# Of a card's lines (a jq array), the one that names its process: the last worktree line, or split judge's start line
+# (splitpid(), lib/slices.sh), with a number pid and a text started; null when none has. The one rule of stuckcard()
+# (lib/run.sh) and cardprocs() (lib/partwait.sh).
+# shellcheck disable=SC2034 # PIDLINE: read in lib/run.sh and lib/partwait.sh
+PIDLINE='def pidline: map(select((.step == "worktree" or (.step == "start" and .of == "split")) and (.pid | type) == "number" and (.started | type) == "string")) | last;'
 betweenstart() { record "$1" "$2" start ok "{\"of\":\"$3\"${4:+,\"before\":\"review\"}}"; } # <card> <issue> <fit | lint> [<anything: before the card's first review>]
 # A wait of the card, <seconds> long, noted for its next line that holds waits (HOLDSWAITS): line() sums the waits of
 # each name into that line's waits, and append() removes the notes once the line is written.
@@ -594,6 +599,8 @@ spent() { # <card> <issue>
 # at a limit, and fails. usdleft() makes USDLEFT of it, which builder() passes to a Claude session as --max-budget-usd.
 USDFMT='def usd: (. * 100 | round) as $c | "$\($c / 100 | floor)" + (if $c % 100 == 0 then "" else ".\($c % 100 | if . < 10 then "0\(.)" else "\(.)" end)" end);'
 USDFLOOR=1
+# The start of each reason usdstop() gives, which tcfirst() (lib/partwait.sh) reads so it does not retry such a card.
+USDSTOPAT='stopped at the dollar limit'
 # USDLEFT: USDBASE less [dollars] (what the earlier tries of this session spent: apitries(), lib/session.sh; 0 when
 # not a number), down to the cent (1e-9: a float's error does not take a whole cent off), so never over what is left;
 # empty when USDBASE is. It fails, with USDLEFT empty, when the tries left less than a cent of USDBASE: the next try
@@ -629,18 +636,18 @@ usdstop() { # <worktree>
   USDBASE=$(jq -n --argjson cl "$cl" --argjson il "$il" --argjson p "$p" --argjson s "$s" \
     '[if $cl > 0 then $cl - $p else empty end, if $il > 0 then $il - ($s.issue // 0) else empty end] | min') || USDBASE=''
   usdleft
-  jq -er --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" "$USDFMT"'
-    if $il > 0 and .issue != null and .issue >= $il then "stopped at the dollar limit of issue #\($n)\(if $r > 0 then " (raised for this issue)" else "" end): its cards spent \(.issue | usd) of $\($il)"
-    elif $cl > 0 and .card != null and .card >= $cl and $r > 0 then "stopped at the dollar limit of issue #\($n) (raised for this issue): the card spent \(.card | usd) of $\($cl)"
-    elif $cl > 0 and .card != null and .card >= $cl then "stopped at the dollar limit of the card: it spent \(.card | usd) of $\($cl)"
+  jq -er --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" --arg at "$USDSTOPAT" "$USDFMT"'
+    if $il > 0 and .issue != null and .issue >= $il then "\($at) of issue #\($n)\(if $r > 0 then " (raised for this issue)" else "" end): its cards spent \(.issue | usd) of $\($il)"
+    elif $cl > 0 and .card != null and .card >= $cl and $r > 0 then "\($at) of issue #\($n) (raised for this issue): the card spent \(.card | usd) of $\($cl)"
+    elif $cl > 0 and .card != null and .card >= $cl then "\($at) of the card: it spent \(.card | usd) of $\($cl)"
     else empty end' <<<"$s" 2>/dev/null && return 1
   # Less than USDFLOOR left: the limit that leaves the least is named, the issue's when both leave the same.
-  jq -ern --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" --argjson p "$p" --argjson s "$s" --argjson f "$USDFLOOR" "$USDFMT"'
+  jq -ern --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" --argjson p "$p" --argjson s "$s" --argjson f "$USDFLOOR" --arg at "$USDSTOPAT" "$USDFMT"'
     (if $r > 0 then " (raised for this issue)" else "" end) as $raised
     | (if $il > 0 then $il - ($s.issue // 0) else null end) as $ir | (if $cl > 0 then $cl - $p else null end) as $cr
-    | if $ir != null and $ir < $f and ($cr == null or $ir <= $cr) then "stopped at the dollar limit of issue #\($n)\($raised): its cards have \([$ir, 0] | max | usd) of $\($il) left, less than the \($f | usd) a session needs"
-      elif $cr != null and $cr < $f and $r > 0 then "stopped at the dollar limit of issue #\($n)\($raised): the card has \([$cr, 0] | max | usd) of $\($cl) left, less than the \($f | usd) a session needs"
-      elif $cr != null and $cr < $f then "stopped at the dollar limit of the card: it has \([$cr, 0] | max | usd) of $\($cl) left, less than the \($f | usd) a session needs"
+    | if $ir != null and $ir < $f and ($cr == null or $ir <= $cr) then "\($at) of issue #\($n)\($raised): its cards have \([$ir, 0] | max | usd) of $\($il) left, less than the \($f | usd) a session needs"
+      elif $cr != null and $cr < $f and $r > 0 then "\($at) of issue #\($n)\($raised): the card has \([$cr, 0] | max | usd) of $\($cl) left, less than the \($f | usd) a session needs"
+      elif $cr != null and $cr < $f then "\($at) of the card: it has \([$cr, 0] | max | usd) of $\($cl) left, less than the \($f | usd) a session needs"
       else empty end' 2>/dev/null && return 1
   jq -e --argjson cl "$cl" --argjson il "$il" '($cl > 0 and .card == null) or ($il > 0 and .issue == null)' <<<"$s" >/dev/null 2>&1 \
     && echo "conveyor: card $c: its dollar limits were not checked: the cost of one of its steps, or of its issue's, is not known" >&2

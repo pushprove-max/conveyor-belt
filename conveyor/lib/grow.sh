@@ -391,7 +391,8 @@ splitback() { # <issue> <what: "filed", say> <slice>...
 # is a picked line (live, retried or ended records) of a part of <issue> ("Split part of #<issue>"), picked at or after
 # the plan's start line, whose entry is not in the queue and that no split or grown line names. Its place is the one
 # slice of the plan with its title. A part landed by hand (`land-branch`, pickbranch(), lib/lane.sh) has a picked line
-# with the branch, the part's entry id, and no label, entry or slice title: while a slice of the plan is not made yet,
+# with the branch, the part's entry id, no label, noIssue or slice title, and an entry only when land-branch was given
+# the slice (slicetake()): while a slice of the plan is not made yet,
 # a picked line of issue 0 at or after the plan's start, of a branch that is an entry id made at or after that start
 # (tcfree()), not in the queue, not in the list, and no entry or card of a picked line that is not a land-branch one (a
 # Tests page card's, a red main's, a label's: each names what it was), may be that slice, and the card is blocked with

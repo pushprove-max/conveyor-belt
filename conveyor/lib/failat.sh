@@ -25,13 +25,12 @@ atsource() { # <worktree>
 # run of many such files keeps the card's test line small (20 of 1500 characters at most): every snapshot reads the
 # records. A file with no such line, or no line under it, gets none. Else such a failure keeps only its first `FAIL: `
 # line, and the step's tail (the end of the whole output) can hold only the files that ran after it.
-# failout()'s named() when its caller gives none (hookexcerpt(), lib/pushrun.sh): of a `== ` line's text, the longest
-# of <fs> that it is, or that it begins with and a space; null when none. testfails() (lib/testrun.sh) gives the same
-# def as its own named, inside the function: the case files load testfails() alone, with no global of this file.
+# named(), the one def of failout() and testfails() (lib/testrun.sh): of a `== ` line's text, the longest of <fs> that
+# it is, or that it begins with and a space; null when none.
 NAMEDJQ='def named($fs): . as $r | [$fs[] | select(. as $f | $r == $f or ($r | startswith($f + " ")))] | max_by(length);'
-failout() { # <test output file> <testfails() json> <testfails()'s read of the logs: {files}> [<the jq def of named()>, NAMEDJQ when not given]; prints the json
+failout() { # <test output file> <testfails() json> <testfails()'s read of the logs: {files}>; prints the json
   [[ $2 == *'"cases":[]'* ]] || { printf '%s\n' "$2"; return 0; }
-  sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null | tr -d '\000\r' | jq -cRn --slurpfile o <(printf '%s' "$2") --slurpfile log <(printf '%s' "$3") "${4:-$NAMEDJQ}"'
+  sed 's/\x1b\[[0-9;]*m//g' "$1" 2>/dev/null | tr -d '\000\r' | jq -cRn --slurpfile o <(printf '%s' "$2") --slurpfile log <(printf '%s' "$3") "$NAMEDJQ"'
     $o[0] as $o | $log[0].files as $all | [$o.files[] | select(.cases == [] and .file != "") | .file][:20] as $want
     | if $want == [] then $o else
       def add($t): if .cur == null or ($t | startswith("TESTRUN ")) then . else .by[.cur] = ((.by[.cur] // []) + [$t[:300]])[-30:] end;

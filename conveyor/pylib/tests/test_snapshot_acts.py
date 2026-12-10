@@ -34,7 +34,8 @@ packget() { [ "$1" = test.command ] && printf -v "$2" '%s' "$CMD"; }
 def shell():
     """The shell's functions the commands are read with, and their stubs."""
     return "\n".join([STUBS, *(f"{v}='{snapfix.quoted(f, v)}'" for v, f in (("RECJQ", "lib/testrun.sh"), ("NOTPASSED", "lib/testrun.sh"),
-                                                                              ("STEPLINE", "lib/records.sh"), ("CUTJQ", "lib/failat.sh"))),
+                                                                              ("STEPLINE", "lib/records.sh"), ("PIDLINE", "lib/records.sh"),
+                                                                              ("CUTJQ", "lib/failat.sh"), ("NAMEDJQ", "lib/failat.sh"))),
                       *(snapfix.shfn(n, f) for n, f in FNS)])
 
 

@@ -788,6 +788,12 @@ CARDEND='def cardend: map(select(.step | IN("landed", "closed", "blocked"))) | .
 # goes on from there (testpick(), upnext(), umbrellas()). Here, as every command loads this file: `pick --dry` loads no lib/testaction.sh.
 # shellcheck disable=SC2034 # read by lib/testaction.sh, lib/pick.sh, lib/partwait.sh, lib/slices.sh, lib/dwgone.sh and lib/lane.sh
 TADONE='(.step == "landed" or (.step == "closed" and ((.reason // "") | IN($shut, $own, $eng) | not)))'
+# talanded($l; $off): of the card lines $l, the cards a TADONE line ends, by card, as an object (INDEX); a landed line
+# whose commit is in $off (offlanded(), lib/lane.sh: a commit main does not hold, one a line) is no landing. The one
+# filter of testpick() (lib/testaction.sh) and partfree() (lib/partwait.sh), which read <off> once for a pick.
+# shellcheck disable=SC2034 # read by lib/testaction.sh and lib/partwait.sh
+TALANDED='def talanded($l; $off): ($off | split("\n") | map(select(. != "")) | INDEX(.)) as $offc
+  | $l | map(select('"$TADONE"' and ((.step == "landed" and $offc[(.sha | strings) // ""] != null) | not)) | .card) | INDEX(.);'
 # The follow-up depth cap (fudepth(), lib/fufile.sh), MAX_DEPTH, the depth past which no follow-up is filed: the
 # rule Follow-up depth, rules.followupdepth of the control record (a whole number from 1 to FUDEPTHMAX,
 # `conveyor.sh control rules followupdepth=<n>`), 3 when the record has none or cannot be read. fudepthcap() sets

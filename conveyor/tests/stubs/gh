@@ -71,14 +71,18 @@ case $2 in
       bodyof "$3" ;;
     # An issue's labels (gh issue view <n> --json labels): an open issue's, else those $STUB/issuelabels.<n> names (a
     # JSON array of names: a closed issue's), else none; with $STUB/issuelabels-fail.<n>, they cannot be read.
-    *'--json labels') [ ! -e "$STUB/issuelabels-fail.$3" ] || { echo 'HTTP 502: Bad Gateway' >&2; exit 1; }
+    # $STUB/labels-cmd, when there, is sourced first, so a case can tell what holds a lock while the labels are read.
+    *'--json labels') [ ! -f "$STUB/labels-cmd" ] || . "$STUB/labels-cmd"; [ ! -e "$STUB/issuelabels-fail.$3" ] || { echo 'HTTP 502: Bad Gateway' >&2; exit 1; }
       issues | jq -c --argjson n "$3" --argjson l "$(cat "$STUB/issuelabels.$3" 2>/dev/null || echo '[]')" 'first((.[] | select(.number == $n) | {labels}), {labels: ($l | map({name: .}))})' ;;
-    # Any other view (ghissue(): --json number,title,body,labels,milestone): an open issue, else nothing; an issue named
-    # in $STUB/deleted fails with GitHub's error and gh's exit 1, as a deleted issue does; with $STUB/view-limit.<n>, it
-    # fails as GitHub's limit refuses a read.
+    # Any other view (ghissue(): --json number,title,body,labels,milestone): an open issue, else $STUB/closedview.<n> (a
+    # closed issue's json, as gh prints it; <n> without leading zeros, as GitHub reads `05` as #5), else nothing; an
+    # issue named in $STUB/deleted fails with GitHub's error and gh's exit 1, as a deleted issue does; with
+    # $STUB/view-limit.<n>, it fails as GitHub's limit refuses a read.
     *) ! grep -qxF "$3" "$STUB/deleted" 2>/dev/null || { echo "GraphQL: Could not resolve to an issue or pull request with the number of $3. (repository.issue)" >&2; exit 1; }
       [ ! -e "$STUB/view-limit.$3" ] || { echo 'GraphQL: API rate limit exceeded for user ID 1.' >&2; exit 1; }
-      issues | jq --argjson n "$3" '.[] | select(.number == $n)' ;; esac ;;
+      v=$(issues | jq --argjson n "$3" '.[] | select(.number == $n)') || exit
+      [ -n "$v" ] || [[ ! $3 =~ ^[0-9]+$ ]] || v=$(cat "$STUB/closedview.$((10#$3))" 2>/dev/null)
+      [ -z "$v" ] || printf '%s\n' "$v" ;; esac ;;
   # gh api graphql: an issue's fullDatabaseId, a string as GitHub's BigInt (6488700000 + its number: over the 32-bit
   # Int of databaseId, which this stub does not answer, as real ids are), who opened each open issue (an issue's authorAssociation, else OWNER, and its author, only when the query asks for author { login }: as gh issue list gives it, {login}, or a login, else o; with it, editor {login}: the issue's editor login, else null) and its parent and sub-issues
   # ($STUB/subs: a line "<parent> <part>" for each; a part not among the open issues is closed), or when the

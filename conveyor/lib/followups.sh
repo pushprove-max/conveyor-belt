@@ -696,7 +696,7 @@ ncblock() { # <card> <issue> <worktree> <reason> <words>
 # doneoutside() closes the issue with the session's report; a NO-GO's reason holds the reviewer's findings. A
 # DONE-OUTSIDE line whose evidence the review cannot read (outsidebad(), lib/outsidehold.sh) blocks the card before any
 # review.
-# An answer to the card's decision (the owner's, auto decide's or a Foreman's) that ends the card with no change closes it, before any line is read (wontfix(), lib/decision.sh). Anything else blocks the card with the reason; there is no fix round, but the first NO-GO of an ALREADY-DONE line sends the card back to its build once (alreadyfix(), lib/alreadyfix.sh).
+# An answer to the card's decision (the owner's, auto decide's or a Foreman's) that ends the card with no change closes it, before any line is read (wontfix(), lib/decision.sh). Anything else blocks the card with the reason; there is no fix round, but the first NO-GO of an ALREADY-DONE line that has a finding sends the card back to its build once (alreadyfix(), lib/alreadyfix.sh); one with no finding blocks it.
 # The untouched worktree is first moved to main as it stands, so the reviewer reads today's main, not the one the
 # session started from; closed() then refuses a main that has moved on from the commit the reviewer read, unless
 # every file the ALREADY-DONE line names is the same on the new main (issue 552: on a busy belt main moves during
@@ -742,7 +742,10 @@ nochange() { # <card> <issue> <worktree> <brief>
     NO-GO) t="main does not do what the issue asks"
       # The reviewer's findings, on the reason's first line: what the evidence of work outside the repository lacks.
       [ $k = fixed ] || t="the evidence does not show the issue's work done: $(grep -Ev "$NOTFINDING" "$wt.review" | tr '\n' ' ' | head -c 600)"
-      [ $k != fixed ] || [ -n "${adfix:-}" ] || { alreadyfix "$wt"; return; }
+      # A NO-GO with no finding gives the rebuild nothing to fix: blocked, as a change's review blocks it (lib/card.sh).
+      # Bug: the rebuild started with an empty list of findings.
+      [ $k != fixed ] || grep -Evq "$NOTFINDING" "$wt.review" || t+=", and names no finding to fix"
+      [ $k != fixed ] || [ -n "${adfix:-}" ] || ! grep -Evq "$NOTFINDING" "$wt.review" || { alreadyfix "$wt"; return; }
       ncblock "$c" "$n" "$wt" "${who:-the session} made no change and $claim. The reviewer says that ${t% }." "$kept $said"; return ;;
     *) ncblock "$c" "$n" "$wt" "${who:-the session} made no change and $claim. The review of that claim ended without one clear verdict." "$kept $said"; return ;;
   esac

@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases: the split before the build (splitcheck(), lib/slices.sh) of an issue that gets a `Depends on:` line
 # after its pick (depsback(), lib/pick.sh), and the close of a split's umbrella or a parent once its parts are done
-# (umbrellas(), lib/slices.sh), and a review follow-up's wait on its issue's split parts (testpick()). What must stay true: no slice is freed to build while its parent waits on an open
+# (umbrellas(), lib/slices.sh), a review follow-up's wait on its issue's split parts (testpick()), the give-back of a
+# part whose sibling landed (partfree(), lib/partwait.sh) and the labels a part's retry reads (partlabels()). What must stay true: no slice is freed to build while its parent waits on an open
 # dependency, the split judge's usage stays on a line when the card is given back, and a parent closes only when each
 # part is closed or landed with all its Done-when items met. The helpers (slices, big, SPLIT2) are slices.test.sh's.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -191,4 +192,47 @@ t_splitunlandedshut() {
     append "$(line c2-72 0 landed ok "{\"sha\":\"'"$off"'\",\"product\":false}")"; umbrellas "[{\"number\":7}]"'
   [ ! -e "$STUB/closed" ] && grep -qF "conveyor: #7 is not closed: each of its slices landed, was closed as done or was shut without landing (c2-71), but the landed commit of c2-72 is not on main (" "$T/$CASE/run.out" \
     || fail "umbrellas with c2-71 shut and c2-72 landed off main closed #7 or did not name c2-71 as shut (exit $RC): $(cat "$STUB/closed" 2>/dev/null) $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs caught: testpick() read the off-main commits (offlanded()) twice in one pick, once itself and once in partfree();
+# and partfree() gave them to jq as an argument, which Linux refuses over 128 KiB, so with a long off-main history
+# split part B, blocked waiting on sibling A, stayed blocked though A landed on main. A's commit is main's head; the
+# off-main read is 4,000 other commits (164 KB). The pick, under the lock, gives B back (its blocked line is gone),
+# with one such read.
+t_splitdepsoffbig() {
+  local a=c20261128T000100-ex-0 b=c20261128T000200-ex-0 h got
+  setup '[]'; h=$(git -C "$R" rev-parse HEAD) || fail "main's head could not be read"
+  printf '[%s]' "$(issue 5 2026-01-01)" > "$T/$CASE/iss"
+  mkdir -p "$ST/testactions" && jq -cn --arg a "$a" --arg b "$b" '{cards: [{id: $a, card: $a, title: "a", body: "Do a.", label: "Split part of #5"},
+    {id: $b, card: $b, title: "b", body: "Do b.", label: "Split part of #5"}]}' > "$ST/testactions/cards.json" \
+    || fail "the record of the cards with no GitHub issue could not be written"
+  seq -f '%040g' 4000 > "$STUB/off"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  # The pick under the lock (LOCKHELD, as the loop's pick holds it), so partfree() gives B back (retry()), not a look.
+  # The jq builtin (tools/sh-accel/load.sh) is off, so jq runs as a program, as on a host with no builtin: only a
+  # program's arguments have the limit.
+  fx_in 'enable -n jq 2>/dev/null; append "$(line '"$a"' 0 landed ok "{\"sha\":\"'"$h"'\"}")" && append "$(line '"$b"' 0 picked ok "{\"noIssue\":\"Split part of #5\"}")" && append "$(line '"$b"' 0 blocked fail "{\"waitsOn\":\"'"$a"'\"}")"
+    offlanded() { echo read >> "$STUB/offreads"; cat "$STUB/off"; }; LOCKHELD=1 TCPROBE=id testpick "$(cat "$T/$CASE/iss")"'
+  got=$(st "select(.card == \"$b\" and .step == \"blocked\") | .card")
+  [ -z "$got" ] && [ "$(wc -l < "$STUB/offreads")" = 1 ] \
+    || fail "testpick with A landed on main and 4,000 off-main commits did not give B back (its blocked line: $got), or read those commits other than once ($(wc -l < "$STUB/offreads" 2>&1) reads; exit $RC): $(cut -c1-600 "$T/$CASE/run.out")"
+}
+
+# Bug caught: `retry 05 --fresh` (#5, a closed umbrella) keyed the labels it read of #5 before the lock "05"
+# (partlabels(), lib/partwait.sh), but partrestore() looks up "5", the split line's number, so it refused to give
+# back the part whose split line keeps no labels. The real command runs, so the case also fails when retry stops
+# passing the issue it read of GitHub to partlabels(): closed #5's json is the gh stub's (closedview.5).
+t_splitdepslabelszero() {
+  local c=c20261128T000100-r-0 e=c20261128T000000-r-0
+  setup '[]'; tune '.labels.areaPrefix = "area:"'
+  echo '{"number": 5, "title": "u", "body": "", "labels": [{"name": "area:engine"}], "milestone": null}' > "$STUB/closedview.5"
+  jq -cn --arg e "$e" '{card: "c5-5", issue: 5, step: "split", time: "2026-11-28T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "",
+    split: {hash: "h", mode: "on", size: {areas: 1, chars: 1, doneWhen: 1, files: 1}, verdict: "split", why: "big", cards: [$e],
+      slices: [{title: "s1", doneWhen: ["d1"], covers: [1], dependsOn: []}]}}' >> "$ST/cards.jsonl"
+  # The part, given back once and its entry lost: its lines are in the retried file, so retry() puts the entry back.
+  jq -cn --arg c "$c" --arg e "$e" '{card: $c, issue: 0, time: "2026-11-28T00:01:00Z", tokens: {claude: 0, codex: 0}, sha: "", repo: "r"} as $b
+    | ($b + {step: "picked", result: "ok", reason: "", title: "s1", noIssue: "Split part of #5", entry: $e}), ($b + {step: "blocked", result: "fail", reason: "build: it failed"})' > "$ST/retried.jsonl"
+  loop retry 05 --fresh > "$T/$CASE/run.out" 2>&1; RC=$?
+  [ "$RC" = 0 ] && jq -e --arg c "$c" 'any(.cards[]; .card == $c and (.labels | index("area:engine")))' "$ST/testactions/cards.json" > /dev/null \
+    || fail "retry 05 --fresh of closed umbrella #5 did not put its blocked part's entry back with #5's label area:engine (exit $RC): $(cat "$T/$CASE/run.out" "$ST/testactions/cards.json" 2>&1)"
 }
