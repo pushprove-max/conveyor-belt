@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 
 from pylib import fences
+from pylib.snapshot import upnext
 
 # (the bug the case catches, inline, quote, mark, the text, what unfenced() keeps of it). The text is given as the shell
 # gives it (a here-string: the text and a \n). Each kept text is what the awk reader the module took the place of gave,
@@ -215,9 +216,23 @@ class Cli(unittest.TestCase):
         # the reader's, the one snapshot/benefitwait.py prints too.
         self.assertEqual(self.run_main(["0", "", "1"], "a\n<!--\n"),
                          (2, fences.HELD % ("line 2: " + fences.TAG % "<!--") + "\n"))
-        for argv in ([], ["2", ""], ["0", "", "x"], ["0", "", "1", "1"]):
+        # Bug it catches: the loose read (code 2) with mark would keep a text the benefit hold must refuse.
+        for argv in ([], ["2", ""], ["0", "", "x"], ["0", "", "1", "1"], ["0", "", "1", "2"], ["0", "", "2"]):
             with self.subTest(argv):
                 self.assertEqual(self.run_main(argv, "a\n")[0], 64, f"main({argv}) took a wrong argument")
+
+    def test_loose_html(self):
+        # Bugs it catches (the review of the loose read), in both readers of a slice note: the pick's (ownbodied(),
+        # lib/grow.sh, runs main with code 2) and the snapshot's (upnext.ownlines). The lines of a comment left open on
+        # its first line, which GitHub hides, were kept, so the note in it held the issue as a slice; and `- <span>`
+        # after `- Work` was read as that paragraph's text, not a new item's HTML block, so its `~~~` hid the note
+        # GitHub shows, and the slice lost its hold.
+        note = "Follow-up of #2: slice 1 of 2. Conveyor card c1 split #2."
+        for text, want in (("<!-- template\n\n    " + note + "\n-->", "<!-- template\n"),
+                           ("- Work\n- <span>\n  ~~~\n  " + note + "\n  ~~~", "- Work\n- <span>\n  ~~~\n  " + note + "\n  ~~~\n")):
+            with self.subTest(text):
+                self.assertEqual(self.run_main(["0", "", "0", "2"], text + "\n"), (0, want), f"main(code 2) on {text!r}")
+                self.assertEqual(upnext.ownlines(text), want.rstrip("\n").split("\n"), f"ownlines({text!r})")
 
 
 if __name__ == "__main__":

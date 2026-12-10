@@ -339,16 +339,28 @@ class PickList(unittest.TestCase):
                   "a\n```js`x\n" + note, "a\n> " + note + "\nb", "a\n- ~~~\n  " + note + "\n  ~~~\nb",
                   "a\n<!-- x -->\n> q\n" + note + "\r\n", "a\n\n    " + note + "\n\t" + note + "\nb", "a\nb", "", None,
                   "- Work for this slice:\n\n    " + note, "a\n## Pasted\n    " + note + "\nb",
-                  "<!-- template -->\n\n    " + note, "Work for this slice includes <<EOF\n    " + note]
+                  "<!-- template -->\n\n    " + note, "Work for this slice includes <<EOF\n    " + note,
+                  "<!-- template -->\n\n## Pasted\n    " + note, "<!-- template -->\n\n- Work for this slice:\n\n    " + note,
+                  "<details>\n    " + note + "\n\n    x", "Work for this slice includes <<EOF\n    More work follows.\n    " + note,
+                  "- ## Pasted\n      " + note, "- Work for this slice:\n\n  \t " + note]
         # Bug they catch (the review of the indented-code fix): a reader of its own, which knew no list items and no
         # headings, dropped the note indented after a blank line in a list item (GitHub shows it as the item's text)
         # and kept the note pasted as code right after a heading. Then a body the fence reader refuses (HTML) was read
         # whole, so a note pasted as code after it was the issue's; and a `<<EOF` line ended the paragraph, so the note
         # indented under it was dropped.
+        # Bugs they catch (the review of that fix): a body the fence reader refuses was read by a copy of the old reader,
+        # which knew no headings and no list items, so after `<!-- template -->` a note pasted as code under a heading was
+        # kept and one in a list item dropped (now the loose read: the HTML block ends at its end mark or a blank line,
+        # and a `<details>` block's lines are its text, not code); the second indented line under `<<EOF` was read as
+        # code; a heading after a list marker (`- ## Pasted`) did not end the paragraph, so code under it was kept; and
+        # a tab across a list item's indent was counted again from column 0, so a note three columns in was dropped.
         want = [["a", "b"], ["a", "b"], ["a", "b"], ["a", "b"], ["a", "```js`x", note], ["a", "b"], ["a", "b"],
                 ["a", "<!-- x -->", note], ["a", "", "b"], [], [], [],
                 ["- Work for this slice:", "", "    " + note], ["a", "## Pasted", "b"],
-                ["<!-- template -->"], ["Work for this slice includes <<EOF", "    " + note]]
+                ["<!-- template -->"], ["Work for this slice includes <<EOF", "    " + note],
+                ["<!-- template -->", "", "## Pasted"], ["<!-- template -->", "", "- Work for this slice:", "", "    " + note],
+                ["<details>", "    " + note], ["Work for this slice includes <<EOF", "    More work follows.", "    " + note],
+                ["- ## Pasted"], ["- Work for this slice:", "", "  \t " + note]]
         self.assertEqual([upnext.ownlines(b) for b in bodies], want)
         prog = '. conveyor/lib/grow.sh && ownbodied "$1" | jq -c "$BODYLINES map(bodylines)"'
         r = subprocess.run(["bash", "-c", prog, "_", json.dumps([{"number": i + 1, "body": b} for i, b in enumerate(bodies)])],

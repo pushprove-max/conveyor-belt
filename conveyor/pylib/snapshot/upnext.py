@@ -72,25 +72,10 @@ def level(ls, prio):
     return "P3" if r == len(prio) else f"P{min(r, 3)}"
 
 
-def codeless(ys):
-    """The lines ys of a body the fence reader refuses (HTML, a lone CR), as CODELESS (lib/grow.sh) keeps them: each but
-    a line indented four columns or more (four spaces, or a tab after up to three) at the start, after a blank line or
-    after another such line, which GitHub shows as code. Bug: such a body was read whole, so a note pasted there as code
-    held the issue as a slice."""
-    out, code = [], True  # code: an indented line here is indented code
-    for y in ys:
-        z = re.sub(r"\s+$", "", y)
-        if code and re.match(r"^( {4}| {0,3}\t)", z):
-            continue
-        code = z == ""
-        out.append(y)
-    return out
-
-
 def ownlines(body):
     """bodylines (BODYLINES, lib/grow.sh) of an issue as ownbodied() reads it, which upnext.jq reads: a body with a
     slice note has its fenced code blocks and its indented code taken out by the one fence reader (pylib/fences.py, which
-    knows list items and headings; read whole but for codeless() code when it refuses the body), and its quoted lines; a
+    knows list items and headings; its loose read when it refuses the body), and its quoted lines; a
     body with none has no lines read. Bug: a reader of its own took a fence it did not know (a ~~~ line in a ``` block, a
     fence after a list marker) as text, and a slice note in it as the issue's; another dropped a note indented in a list
     item and kept one pasted as code right after a heading."""
@@ -100,7 +85,7 @@ def ownlines(body):
     try:
         t = unfenced(t + "\n", code=True)
     except Unparsed:
-        t = "\n".join(codeless(t.split("\n")))
+        t = unfenced(t + "\n", code=True, loose=True)
     t = t.rstrip("\n")
     ys = (re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")) if t else ()
     return [y for y in ys if not re.match(r"^\s*>", y)]

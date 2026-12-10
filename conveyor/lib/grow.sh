@@ -33,8 +33,8 @@ BODYLINES='def bodylines: if has("ownbody") then .ownbody elif (.body // "" | te
 # BODYLINES finds) with ownbody, its text without its fenced code blocks and indented code as the one fence reader (unfenced(),
 # lib/issueform.sh) reads them. Bug: a reader of its own took a fence it did not know (a ~~~ line in a ``` block, or a
 # fence after a list marker) as text, and a slice note the owner quoted in that block as the issue's own. A body the
-# reader refuses (HTML, a lone CR) is read whole but for its indented code (CODELESS), as the benefit hold reads one (lib/benefit.sh):
-# the pick holds such an issue rather than start it; the refusal, which names the line, goes to stderr.
+# reader refuses (HTML, a lone CR) is read by its loose read (code 2, pylib/fences.py), which reads an HTML block as
+# GitHub shows it and still knows headings and list items; the refusal, which names the line, goes to stderr.
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # unfenced(), the one fence reader
 ownbodied() { # <issues json>
   local ts m
@@ -43,23 +43,17 @@ ownbodied() { # <issues json>
   m=$(ownunfenced <<<"$ts") || return 1
   jq -c --slurpfile m <(printf '%s\n' "$m") '[., $m] | transpose | map(.[0] + if .[1] == null then {} else {ownbody: .[1]} end)' <<<"$1"
 }
-# A jq def on a text the fence reader refuses: the text without its indented code, as a reader that knows no list items
-# reads it: a line indented four columns or more (four spaces, or a tab after up to three) at the start, after a blank
-# line or after another such line (one just after a text line is that paragraph's text). Its Python twin is codeless()
-# (pylib/snapshot/upnext.py). Bug: such a text was read whole, so a note an issue pasted there as code held the issue
-# as a slice.
-CODELESS='def codeless: split("\n") | reduce .[] as $l ({o: [], c: true}; ($l | sub("\\s+$"; "")) as $y
-  | if .c and ($y | test("^( {4}| {0,3}\t)")) then . else .c = ($y == "") | .o += [$l] end) | .o | join("\n");'
-# Each text of stdin, a JSON string a line (null stays null), as unfenced() keeps it (the text whole but for CODELESS
-# code when it refuses it, its refusal to stderr), a JSON string a line.
+# Each text of stdin, a JSON string a line (null stays null), as unfenced() keeps it (as its loose read keeps it when
+# it refuses it, its refusal to stderr), a JSON string a line. Bug: a refused text was read by a reader of its own,
+# which knew no headings and no list items, so a note pasted as code under a heading held the issue as a slice.
 ownunfenced() {
   local t u
   while IFS= read -r t; do
     if [ "$t" != null ]; then
       t=$(jq -r . <<<"$t") || return 1
       if u=$(unfenced 0 "" "$t" 0 1); then t=$u
-      elif [ $? = 2 ]; then printf 'conveyor: an issue with a slice note is read whole: %s\n' "$u" >&2
-        t=$(printf '%s' "$t" | jq -Rrs "$CODELESS codeless") || return 1
+      elif [ $? = 2 ]; then printf 'conveyor: an issue with a slice note is read loose: %s\n' "$u" >&2
+        t=$(unfenced 0 "" "$t" 0 2) || return 1
       else return 1; fi
       t=$(printf '%s' "$t" | jq -Rs .) || return 1
     fi

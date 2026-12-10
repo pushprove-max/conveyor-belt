@@ -7,7 +7,8 @@
 # each piece that has text is one item.
 # unfenced <inline> <quote> <text> [<mark> [<code>]]: the text without its fenced code blocks, as the one fence reader,
 # pylib/fences.py, reads it (its text says which shapes it reads, and what <inline>, <quote>, <mark> and <code> do; with
-# <code> 1, the readers of a slice's note, ownbodied() in lib/grow.sh, its indented code is left out too): each line it
+# <code> 1, the readers of a slice's note, ownbodied() in lib/grow.sh, its indented code is left out too, and with 2
+# its loose read refuses nothing): each line it
 # keeps, with a \n after it, and 0. A text with a shape the reader does not read (a carriage return not in a CRLF line
 # end, a line that can open an HTML block, or a code fence in a quote) is refused: it prints the refusal, `line <n>: <what is there>`, and
 # returns 2. With <mark> 1 (the benefit hold, BENEFIT in lib/benefit.sh) each line is kept: a line in a block gets \001
