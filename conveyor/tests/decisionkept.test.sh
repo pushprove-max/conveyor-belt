@@ -11,7 +11,7 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # tcsetup: the records of the cards with no GitHub issue
 
 DKASK='{"question": "Which line goes in a.txt?", "options": ["Put one in a.txt", "Put two in a.txt", "Put three in a.txt"]}'
-DKWHY='it asked the owner a decision, but only a Claude build session can ask, as the answer resumes it'
+# DKWHY: the block reason askowner() gives, which dkask sets once it has the card id the reason names.
 # dkask [7]: tcsetup and one card with no GitHub issue, picked; or, with 7, GitHub issue 7 open and its card's
 # picked line. The card id in $DKC, its issue in $DKN. Its build stands in for a Codex one: the worktree holds a
 # decision file of 3 options and a .claudelast that names a Codex thread. askowner() runs on it as cardbuild() runs it
@@ -29,6 +29,9 @@ dkask() {
     setup "[$(issue "$DKN" 2026-01-01)]"; DKC=c20261101T000000-belt-$DKN
     jq -cn --arg c "$DKC" --argjson n "$DKN" '{card: $c, issue: $n, step: "picked", time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""}' >> "$ST/cards.jsonl"
   fi
+  # Self-heals list. Bug it catches: the reason said only that a Claude build can ask, not that the question was kept
+  # and that decide answers it.
+  DKWHY="it asked the owner a decision, but only a Claude build session can ask and go on with the answer; its question is kept: \`conveyor.sh decide $DKC <option number>\` keeps the answer for the card's next build"
   local w=$T/$CASE/cards/$DKC # the worktree: CONVEYOR_CARDS of loop() (lib.sh)
   mkdir -p "$w/.conveyor" && printf '%s\n' "$DKASK" > "$w/.conveyor/decision.json" \
     && jq -cn '{id: "th-1", agent: "codex", end: 0, ctx: 1, model: "cx-1", account: "", step: "build"}' > "$w.claudelast" \

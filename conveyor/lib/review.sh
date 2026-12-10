@@ -193,7 +193,7 @@ codexreview() { # <worktree> <brief> <instructions> <model> <effort>: one Codex 
   [ "${CODEX_SB[0]}" = -s ] || cxputback "$1" "$t" || { echo "the worktree could not be put back after the review"; return 1; }
   # The running total its session file holds: the tokens of a review that ended before its turn did. With none there,
   # the last total its live record was given from that file while it ran (WATCHED, liveusage()), as stopped() reads it.
-  roll=$(rollout "$1.events"); [ -z "$roll" ] || { run=$(grep '"token_count"' "$roll" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null); }
+  roll=$(rollout "$1.events"); [ -z "$roll" ] || { run=$(cxtotal "$roll"); }
   [ -n "$run" ] || run=$(liveusage)
   # Its seconds and, from its stream, its turns (turns completed) and its tool calls by kind (the items that
   # are not a message or reasoning).
@@ -581,7 +581,7 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
     # With no Codex sandbox (codexsb()), the worktree is put back after the judge, as after an OpenCode one.
     [ "${CODEX_SB[0]}" = -s ] || [ -z "$t" ] || cxputback "$1" "$t" || rc=1
     rm -rf "$1.rv"; [ ${#js[@]} = 0 ] || [ $rc != 0 ] || { p=$(jq -Rrs "$HEALSONE"'{structured_output: (fromjson? // null)} | '"$jl" "$1.judge" 2>/dev/null) && [ -n "$p" ] && printf '%s\n' "$p" > "$1.judge"; }
-    roll=$(rollout "$1.judge.events"); [ -z "$roll" ] || { run=$(grep '"token_count"' "$roll" | tail -n 1 | jq -c '.payload.info.total_token_usage | objects' 2>/dev/null); rm -f "$roll"; }
+    roll=$(rollout "$1.judge.events"); [ -z "$roll" ] || { run=$(cxtotal "$roll"); rm -f "$roll"; }
     f=$(jq -cRn --arg m "${mid:-$model}" --arg e "$effort" --argjson s "$sec" --argjson run "${run:-null}" "$REVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats} | .stats.models = [.model]' 2>/dev/null) # REVIEWREAD gives model and stats in each object
   fi
   return 0 # a read above that failed (no events: a try ended before its CLI) leaves f empty, and is no failure to start

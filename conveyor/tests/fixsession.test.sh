@@ -4,7 +4,7 @@
 # Engine cases: the rule Fix session (`control fix-session resume|fresh`, the control record's fixSession): whether a
 # review fix or a test fix resumes the card's warm session (session1(), lib/session.sh), the fixSession its line
 # keeps, a preset that sets it (PRESETTOP, lib/preset.sh), and the fix rounds by session of `perf --range`
-# (perf_fixrounds(), lib/perf.sh).
+# (perf_fixrounds(), lib/perf.sh); the keep-warm pings of that session and the record a fix resumes (lib/claudelast.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -139,6 +139,84 @@ t_fixsessionperf() {
   fsperf got
   [ "$(jq -c .fixRoundsBySession "$T/$CASE/got")" = '{"fresh":{"rounds":1,"usdP50":0.1,"aiSecP50":50},"resume":{"rounds":3,"usdP50":0.4,"aiSecP50":200}}' ] \
     || fail "perf's fix rounds by session of 3 resume and 1 fresh rounds in range: $(jq -c .fixRoundsBySession "$T/$CASE/got")"
+}
+
+# Self-heals list. Bug it catches: warmdue() asked only the fix seat (fixcanresume()), so with a fix seat on another
+# model and the testFix seat on the builder's, the session a test fix resumes (session1()) got no keep-warm ping. The
+# record is one the testFix seat resumes (FSWARM exits 7 when not), and the fix seat's model is another.
+t_fixsessionwarmtestfix() {
+  setup '[]'
+  jq -c '.fix = {cli: "claude", model: "claude-sonnet-5-5", effort: "high"}' "$ST/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$ST/control.json" \
+    || fail "the control record could not be set"
+  fx_in "${FSWARM//@SEAT@/testFix}"'; [ "$(seat fix | jq -r .model)" != "$model" ] || exit 8; ! fixcanresume "$w" || exit 6
+    FIXWARMPING=240 warmdue "$w"'
+  [ "$RC" = 0 ] && [[ $(tail -n 1 "$T/$CASE/run.out") =~ ^2[0-9]{2}$ ]] \
+    || fail "warmdue() gave no ping time for a session only the testFix seat resumes (exit $RC; 8: both seats on one model, 6: the fix seat resumes it too): $(cat "$T/$CASE/run.out")"
+}
+# Self-heals list. Bug it catches: warmon() kept a keepwarm() still running from the checks before the review, which
+# could have spent both its pings, so a long review ended past FIXRESUMEAGE and the fix started cold. The running one
+# is a background `tail -f /dev/null` as kwp's process; keepwarm() is stubbed to mark that a new one started.
+t_fixsessionwarmreview() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'w=$CONVEYOR_CARDS/c7; tail -f /dev/null & old=$!; kwp="$old $BASHPID c7 7 $w"
+    keepwarm() { echo started > "'"$T/$CASE/new"'"; }
+    warmon c7 7 "$w"; p=${kwp%% *}; [ "$p" != "$old" ] || { kill "$old"; exit 6; }; wait "$p"
+    ! kill -0 "$old" 2>/dev/null || { kill "$old"; exit 5; }'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/new" 2>/dev/null)" = started ] \
+    || fail "warmon() for a review kept the keep-warm worker it found running, not a new one with its own two pings (exit $RC; 6: it kept the old one, 5: the old one still ran): $(cat "$T/$CASE/run.out")"
+}
+# Self-heals list. Bug it catches: claudelast() read the session's tools and route (cltools()) when it ended, so a
+# claudeProxy the owner set while the build ran went on record as its route, and the next warm fix on that new route
+# resumed it across routes. The build starts with no proxy; the claude stub sets one whose builder role is
+# subscription, then names session s-route. Its record's route must be "", the route it started on.
+t_fixsessionroutelaunch() {
+  setup '[]'
+  jq -n '{claudeProxy: {kind: "api", baseUrl: "https://proxy.example.com", roles: {builder: "subscription"}}}' > "$T/$CASE/proxy.json" \
+    && jq -cn '{type: "system", subtype: "init", session_id: "s-route"}' > "$T/$CASE/init" || fail "the case's files could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'w=$CONVEYOR_CARDS/c7; git -C "$R" worktree add -q --detach "$w" && echo "{}" > "$w.settings" || exit 3
+    [ "$(proxyroute)" = "" ] || exit 4
+    printf "mkdir -p %q && { cat %q 2>/dev/null || echo {}; } | jq --slurpfile p %q \". + \\\$p[0]\" > %q.new && mv %q.new %q && cat %q\n" \
+      "${HOST%/*}" "$HOST" "'"$T/$CASE/proxy.json"'" "$HOST" "$HOST" "$HOST" "'"$T/$CASE/init"'" > "$STUB/build"
+    session1 "$w" "the brief" build builder > /dev/null || exit 5
+    [ "$(proxyroute)" = subscription ] || exit 6
+    jq -c "[.id, .route]" "$w.claudelast"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '["s-route",""]' ] \
+    || fail "the record of a build whose proxy changed while it ran does not hold the route it started on (exit $RC; 6: the stub set no proxy): $(cat "$T/$CASE/run.out")"
+}
+# Self-heals list (cleanup): warmping() read its answer's usage and the session's totals by its own copies of CLCTX and
+# CLMU; it shares them now (CLUSE, CLCTXOF, CLMUDEF). Check through the real ping: its stream's last answer that gives a
+# usage (a later one gives none) sets the record's ctx (3 + 50 + 7), and mu is the pinged session's last result's, not
+# a later result of another session. Build prompt lean sends the ping down the stub's stream path ($STUB/claude-usage).
+t_fixsessionwarmping() {
+  setup '[]'
+  { jq -cn '{type: "system", subtype: "init", session_id: "s-warm"}'
+    jq -cn '{type: "assistant", session_id: "s-warm", message: {model: "m", usage: {input_tokens: 3, cache_read_input_tokens: 50, cache_creation_input_tokens: 7}}}'
+    jq -cn '{type: "assistant", session_id: "s-warm", message: {model: "m"}}'
+    jq -cn '{type: "result", is_error: false, session_id: "s-warm", modelUsage: {m: {inputTokens: 1}}}'
+    jq -cn '{type: "result", is_error: false, session_id: "s-other", modelUsage: {m: {inputTokens: 9}}}'; } > "$STUB/claude-usage"
+  : > "$STUB/build"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in "${FSWARM//@SEAT@/builder}"'; CARDCTL=$(ctl | jq -c ".buildPrompt = \"lean\"") || exit 8
+    warmping "$w" || exit 6; jq -c "[.ctx, .mu]" "$w.claudelast"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '[60,{"m":{"inputTokens":1}}]' ] \
+    || fail "a ping's record did not take the context of its last answer with a usage and its own session's totals (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# Self-heals list (cleanup): jq/misses.jq parsed times on its own; its secs is ISOTS's ts now. Check through
+# cachemisses(): a transcript time with a fraction still reads (a two-day gap: a wait miss of 150 tokens), and one that
+# is no time is no gap.
+t_fixsessionmisses() {
+  setup '[]'
+  local w=$T/$CASE/wt a=$T/$CASE/acct d
+  mkdir -p "$w" && d=$(cd "$w" && pwd -P | sed 's/[^A-Za-z0-9]/-/g') && mkdir -p "$a/projects/$d" || fail "the case's folders"
+  { jq -cn '{type: "assistant", timestamp: "2026-12-01T09:00:00.900Z", message: {id: "m1", usage: {cache_read_input_tokens: 100, cache_creation_input_tokens: 50}}}'
+    jq -cn '{type: "assistant", timestamp: "2026-12-03T09:00:01.100Z", message: {id: "m2", usage: {cache_read_input_tokens: 0, cache_creation_input_tokens: 150}}}'
+    jq -cn '{type: "assistant", timestamp: "not a time", message: {id: "m3", usage: {cache_read_input_tokens: 0, cache_creation_input_tokens: 70}}}'; } > "$a/projects/$d/s-miss.jsonl"
+  { jq -cn '{type: "system", subtype: "init", session_id: "s-miss"}'; jq -cn '{type: "assistant", message: {id: "m2"}}'; jq -cn '{type: "assistant", message: {id: "m3"}}'; } > "$T/$CASE/out"
+  fx_in 'CLAUDE_CODE_PROMPT_CACHE_TTL=5m cachemisses "{}" "'"$T/$CASE/out"'" "'"$w"'" "'"$a"'" claude'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '{"misses":{"tool":{"n":0,"tokens":0},"wait":{"n":1,"tokens":150},"prefix":{"n":0,"tokens":0}}}' ] \
+    || fail "cachemisses() did not count one wait miss from times with a fraction, or counted a time that does not read (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # Bug (review of card 0): FIX tells a review fix to repeat each Assumed: line that still holds, but a fix that withdrew

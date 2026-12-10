@@ -889,9 +889,10 @@ session's output, which Conveyor removes later. It holds no text of a prompt, a 
 
 From the end of a card's build, through the checks before its review, and while its review and judge run, Conveyor
 keeps the card's last Claude session in the prompt cache for the fix. Before a session of the card starts again (a
-fix, a rebuild or a rebase), Conveyor stops these requests and starts them again after it. It stops them when the card ends. When the `fix` seat could continue that session (the same CLI, model and account), and the session has had no
+fix, a rebuild or a rebase), Conveyor stops these requests and starts them again after it. It stops them when the card ends. When the `fix` or `testFix` seat could continue that session (the same CLI, model and account), and the session has had no
 answer from the model for the time that the pack's `tunables.fixWarmPing` sets, Conveyor sends it one short request (`claude -p --resume <id> --max-turns 1`). The request has the same tools, Serena
-and route as the session had, so that it uses the same prompt cache. It runs with the card's hooks off, so it gets
+and route as the session had, so that it uses the same prompt cache. When the route changed after the session's last
+try started, Conveyor sends no request, and the `warm` line shows `failed` with that reason. It runs with the card's hooks off, so it gets
 none of the card's allowed permissions: it cannot run a tool that asks for one, such as Bash, Edit or Write. The
 card's denied and ask permissions still apply to it.
 It sends two at most after each build, fix or rebase session, and two at most in each review. Each request shows in the card's steps as a `warm` line, and its bar on the card's track ends when the request ended. The card's records keep its tokens. Its dollars count in the card's cost, in the dollar limits and under fix in the Metrics cost by step.

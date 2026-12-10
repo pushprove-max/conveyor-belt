@@ -193,9 +193,11 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   s=$(jq -ce --argjson f "$4" 'select(.step == "build" and (.agent // "claude") == "claude" and (.id | type == "string" and test("^[0-9A-Za-z-]+$")) and (.model | type == "string" and . != ""))
     | {id, seat: {model, agent: "claude", effort: ($f.effort | strings // "")}}' "$wt.claudelast" 2>/dev/null) && id=$(jq -r .id <<<"$s") \
     || { askspent "$wt" "$4"; f=$(askkept "$c")
-      # Its checked question kept, for decide (decidekept()); a keep that fails says decide cannot take a number of it.
-      if mkdir -p "${f%/*}" 2>/dev/null && printf '%s\n' "$q" 2>/dev/null > "$f"; then f=''; else rm -f "$f"; f="; its question could not be kept in $f, so decide takes no option number of it"; fi
-      echo "it asked the owner a decision, but only a Claude build session can ask, as the answer resumes it$f"; return 1; }
+      # Its checked question kept, for decide (decidekept()), which the reason names; a keep that fails says decide
+      # cannot take a number of it. The reason's start is the ask blockwhy() (lib/snapshot.sh) matches.
+      if mkdir -p "${f%/*}" 2>/dev/null && printf '%s\n' "$q" 2>/dev/null > "$f"; then f="; its question is kept: \`conveyor.sh decide $c <option number>\` keeps the answer for the card's next build"
+      else rm -f "$f"; f="; its question could not be kept in $f, so decide takes no option number of it"; fi
+      echo "it asked the owner a decision, but only a Claude build session can ask and go on with the answer$f"; return 1; }
   # The answered mark too (decideanswer()): one an earlier answer left must not hide this question from the asks.
   # The line holds the question and its options alone (the records' Decision shape): the follow-ups stay in $q.
   rm -f "$wt.decided" "$wt.answered"; record "$c" "$2" decision ok "$(jq -c '{decision: {question, options}}' <<<"$q")"
