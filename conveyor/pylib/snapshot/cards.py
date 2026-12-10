@@ -85,7 +85,7 @@ def cardkind(x, fu):
     if isinstance(x.get("mainRed"), str):
         return "red"
     if isinstance(x.get("file"), str) or isinstance(x.get("testFile"), str) \
-            or tostring(x.get("title") if truth(x.get("title")) else "").startswith("Flaky test: "):
+            or tostring(x.get("title") if truth(x.get("title")) else "").startswith(("Flaky test: ", "Flaky tests: ")):
         return "test"
     if x.get("number") is None and fu in labels(x) and not k.startswith("Split part of"):
         return "followup"

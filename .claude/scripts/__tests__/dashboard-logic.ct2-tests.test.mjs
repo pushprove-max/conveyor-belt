@@ -46,6 +46,20 @@ test('mapOwn: own decides; an older snapshot\'s made map with no made time and n
   assert.equal(M(null), false);
 });
 
+// Bug it catches: Put back of one case of a flaky issue bundled by area closed the shared issue, and so put back its
+// other cases, but its visible words named only the one case (the others were in its aria-label alone). The button's
+// own words name every case of the issue, each once; a case alone on its issue, or with no issue, keeps the one-case words.
+test('putBack: the button names every case its issue puts back', () => {
+  const P = (f, c) => ({ ...ctx.window.DASH_TESTS_RULES.putBack(f, c) });
+  const a = { case: 'a.test.sh: one', issue: 9 }, flaky = [a, { case: 'b.test.sh: two', issue: 9 }, { case: 'b.test.sh: two', issue: 9 },
+    { case: 'c.test.sh: three', issue: 12 }, { case: 'd.test.sh: four', issue: null }];
+  assert.deepEqual(P(flaky, a), { text: 'Put back the 2 flaky cases of #9: one, b.test.sh: two',
+    label: 'Put back the flaky case a.test.sh: one, with the other cases of #9: b.test.sh: two', more: ', with the other cases of #9: b.test.sh: two' });
+  assert.equal(P(flaky, flaky[3]).text, 'Put back a flaky case: three');
+  assert.equal(P(flaky, flaky[4]).text, 'Put back a flaky case: four', 'no issue: no bundle');
+  assert.deepEqual(P(undefined, a), { text: 'Put back a flaky case: one', label: 'Put back the flaky case a.test.sh: one', more: '' });
+});
+
 // Bug it catches: Optimize leaving out a file that is no runner (wholeOnly missing, false or a string), and so filing
 // no issue for it, or filing one for a runner, whose time is its files' time.
 test('runner: only a file whose wholeOnly is true', () => {

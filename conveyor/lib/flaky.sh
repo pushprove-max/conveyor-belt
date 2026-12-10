@@ -10,10 +10,11 @@
 # open, and when the push reopens the closed issue last filed for a case of that file (`<file>: <case>`), flakyoff()
 # keeps that case off again while it is open.
 # $FLAKY keeps {entries: [{case, source, time} + {card, issue} (a card's; with a note: it passed on main, flakycard()) or {note} (flaky add or off)], filed: [{case,
-# issue} + {time} (a push's) + {closedAt} (when it closed, flakyclosed())], the issue last filed for each case}. An entry older than FLAKY_KEEP days is dropped at the next write.
+# issue} + {time} (a push's) + {area} (flakyfile()'s) + {closedAt} (when it closed, flakyclosed())], the issue last filed for each case}. An entry older than FLAKY_KEEP days is dropped at the next write.
 # A case with entries from FLAKY_SOURCES different sources within FLAKY_DAYS days, and no open issue filed for it,
-# gets one issue (flakyfile()). One writer at a time: a lock of its own, held through the filing, so two cards that
-# add the third entry at once file one issue.
+# goes on the open flaky issue of its area, else gets one issue (flakyfile()). One writer at a time: a lock of its own,
+# held through the filing, so two cards that add the third entry at once file one issue.
+. "${BASH_SOURCE[0]%/*}/areabatch.sh" && . "${BASH_SOURCE[0]%/*}/testmap.sh" || return 1 # fullarea(), AREA_BATCH; mapread(), which fullarea() reads
 FLAKY=${STATE%/*}/flaky.json
 FLAKY_KEEP=30 FLAKY_DAYS=7 FLAKY_SOURCES=3
 FLAKY_LABEL=flaky-test
@@ -114,7 +115,8 @@ flakyreopened() { # <file of the open issues>
 # (a runner may name a path from a subfolder), and each test file that names the file (a runner's case files: the
 # engine's conveyor.test.sh). Gone: none of them holds the case's name as a word, or there is no such file. Each
 # dropped case is said on stderr with its count of entries and its reason; its last filed issue, when open, is closed
-# with a comment that names the reason. A case whose issue could not be closed, or whose state was unread, is kept
+# with a comment that names the reason; one that another kept case's filed item names too (a bundle of its area,
+# flakyfile()) gets that comment and stays open. A case whose issue could not be closed, or whose state was unread, is kept
 # for the next read; so is the whole record when main's tracked files cannot be read.
 flakyprune() {
   local lock rec tracked c f k w n s why m out gone='[]' files own tests=()
@@ -139,7 +141,10 @@ flakyprune() {
     n=$(jq -r --arg c "$c" '[.filed[]? | select(.case == $c) | .issue][-1] // empty' <<<"$rec")
     if [ -n "$n" ]; then
       s=$(timeout 20 gh issue view "$n" --json state 2>/dev/null </dev/null | jq -r '.state // ""' 2>/dev/null) || s=''
-      if [ "$s" = OPEN ]; then
+      if [ "$s" = OPEN ] && jq -e --arg c "$c" --argjson n "$n" --argjson g "$gone" 'any(.filed[]?; .issue == $n and .case != $c and (.case | IN($g[]) | not))' <<<"$rec" >/dev/null; then
+        out=$(gh_write issue comment "$n" --body "Conveyor: the flaky-test record dropped the case \`$c\`: $why. Nothing is kept off card test steps for it now; the other cases of this issue stay." 2>&1 </dev/null) \
+          || { echo "conveyor: flaky test $c: $why, but #$n could not be told; kept: $out" >&2; continue; }
+      elif [ "$s" = OPEN ]; then
         out=$(gh_write issue close "$n" --comment "Conveyor: the flaky-test record dropped the case \`$c\`: $why. Nothing is kept off card test steps for it now." 2>&1 </dev/null) \
           || { echo "conveyor: flaky test $c: $why, but #$n could not be closed; kept: $out" >&2; continue; }
       elif [ "$s" != CLOSED ]; then echo "conveyor: flaky test $c: $why, but the state of #$n could not be read; kept" >&2; continue; fi
@@ -157,8 +162,12 @@ flakyprune() {
 # filed for it last is open; its state unread files none (it may be open), and the next entry asks again. When that
 # issue is closed, only the entries made after it closed count, and only they are listed (when GitHub says when). An issue
 # GitHub did not take is not kept, so the next entry files it. Its labels: flakylabels() of the case.
+# Bundled by area (flakyarea()): when an issue filed for another case of that area is open and holds fewer than
+# AREA_BATCH cases (the newest such one), the case is added to it (flakybundle()) and no issue is filed; a state
+# unread files none. Else a new issue, titled `Flaky tests: <area>` when a case of the area was filed before (the second
+# file on). Each filed item keeps its area.
 flakyfile() { # <case> <now>, under flaky()'s lock
-  local rec n state at='' title body labels out
+  local rec n state at='' title body labels out list a b c
   # The entries that count: the case's, made within FLAKY_DAYS days of now and after $at (when the last filed issue closed).
   local counted='($now | fromdate) as $t | (($at | fromdate?) // 0) as $a
     | def counted: .entries[] | select(.case == $c and (((.time | fromdate?) // 0) as $e | $e > $t - $d * 86400 and $e > $a));'
@@ -171,16 +180,60 @@ flakyfile() { # <case> <now>, under flaky()'s lock
     [ "$state" = CLOSED ] || { [ "$state" = OPEN ] || echo "conveyor: flaky test $1: the state of #$n could not be read; nothing filed" >&2; return 0; }
     jq -e --arg c "$1" --arg now "$2" --arg at "$at" --argjson d "$FLAKY_DAYS" --argjson k "$FLAKY_SOURCES" "$counted"'[counted | .source] | unique | length >= $k' <<<"$rec" >/dev/null || return 0
   fi
-  title="Flaky test: $1 fails at random"; title=${title:0:200}
-  body=$(jq -r --arg c "$1" --arg now "$2" --arg at "$at" --argjson d "$FLAKY_DAYS" --argjson k "$FLAKY_SOURCES" "$counted"'
+  list=$(jq -r --arg c "$1" --arg now "$2" --arg at "$at" --argjson d "$FLAKY_DAYS" "$counted"'[counted
+    | "- \(.time) \(.source)" + (if .issue != null then ", issue #\(.issue)" else "" end) + (if (.note // "") != "" then ": \(.note)" else "" end)] | join("\n")' <<<"$rec") || return 1
+  a=$(flakyarea "$1")
+  # A filed item of this function from before items kept their area (no area and no time) gets its area now, kept with
+  # this write, so an open issue filed then takes the next case of its area too. A push's item (it has a time,
+  # flakypush()) gets none: the pre-push issue is never a bundle.
+  while IFS= read -r c; do
+    rec=$(jq -c --arg c "$c" --arg a "$(flakyarea "$c")" '.filed |= map(if .case == $c and ((has("area") or has("time")) | not) then .area = $a else . end)' <<<"$rec") || return 1
+  done < <(jq -r '.filed[] | select((has("area") or has("time")) | not) | .case' <<<"$rec")
+  # The area's issues, newest first (the order of their last filed item), each with how many cases it holds. The
+  # newest open one with room takes the case; a closed one is passed over, so an older open one with room still takes it.
+  mapfile -t b < <(jq -r --arg a "$a" --arg c "$1" '[.filed | to_entries[] | select(.value.area == $a and .value.case != $c and (.value.issue | type) == "number")]
+    | group_by(.value.issue) | sort_by(-(map(.key) | max))[] | "\(.[0].value.issue)\t\(map(.value.case) | unique | length)"' <<<"$rec") || return 1
+  for n in "${b[@]}"; do
+    [ "${n#*$'\t'}" -lt "$AREA_BATCH" ] || continue
+    n=${n%%$'\t'*}; flakyghread "$n"; state=${FLAKYGH[$n]%%$'\t'*}
+    if [ "$state" = OPEN ]; then flakybundle "$1" "$n" "$a" "$list" "$rec"; return; fi
+    [ "$state" = CLOSED ] || { echo "conveyor: flaky test $1: the state of #$n, the flaky issue of the area $a, could not be read; nothing filed" >&2; return 0; }
+  done
+  title="Flaky test: $1 fails at random"
+  [ ${#b[@]} = 0 ] || title="Flaky tests: $a"
+  title=${title:0:200}
+  body=$(jq -rn --arg c "$1" --arg l "$list" --argjson d "$FLAKY_DAYS" --argjson k "$FLAKY_SOURCES" '
     "The test case `\($c)` failed and then passed (when run again with nothing changed, or on the code of main, in a file the card did not change), from \($k) or more different sources within \($d) days. Until this issue is closed, card test steps are told to keep the case off: it runs only in the full test suite and the whole test on main.\n\nIts entries in the flaky-test record of Conveyor:\n"
-    + ([counted
-        | "- \(.time) \(.source)" + (if .issue != null then ", issue #\(.issue)" else "" end) + (if (.note // "") != "" then ": \(.note)" else "" end)] | join("\n"))
-    + "\n\nMake the test reliable, or remove it.\n\n## Done when\n- The case fails no more for the cause found, and a case forces that cause."' <<<"$rec") || return 1
+    + $l + "\n\nMake the test reliable, or remove it.\n\n## Done when\n- The case fails no more for the cause found, and a case forces that cause."') || return 1
   mapfile -t labels < <(flakylabels "$1")
   out=$(gh_write issue create --title "$title" "${labels[@]}" --body "$body" 2>&1); n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
   [ -n "$n" ] || { echo "conveyor: flaky test $1: its issue could not be filed: $out" >&2; return 1; }
-  flakyput "$(jq -c --arg c "$1" --argjson n "$n" '.filed = [.filed[] | select(.case != $c)] + [{case: $c, issue: $n}]' <<<"$rec")"
+  flakyput "$(jq -c --arg c "$1" --argjson n "$n" --arg a "$a" '.filed = [.filed[] | select(.case != $c)] + [{case: $c, issue: $n, area: $a}]' <<<"$rec")"
+}
+# A case added to the open flaky issue <issue> of its area (flakyfile()): a Done-when line for it at the end of the
+# issue's "## Done when" section (before the next heading; the section is added at the end when there is none), then a
+# comment with its entries, then its filed item {case, issue, area}. The item is written last, so a case is on an issue
+# only once both are there: a body that could not be read or written (gh_write may refuse it), or a comment GitHub did
+# not take, keeps nothing and is said, and the next entry asks again. A body that has the case's line already (an
+# earlier ask whose comment failed) is not written again.
+flakybundle() { # <case> <issue> <area> <the entries, a Markdown list> <the record>, under flaky()'s lock
+  local out nb ob
+  ob=$(timeout 20 gh issue view "$2" --json body 2>/dev/null </dev/null | jq -er '.body | strings' 2>/dev/null) \
+    || { echo "conveyor: flaky test $1: #$2's body could not be read; not added to it, asked again at the next entry" >&2; return 1; }
+  nb=$(jq -rn --arg b "$ob" --arg l "- \`$1\` fails no more for the cause found, and a case forces that cause." '[$b | splits("\n")] as $s
+    | ([range($s | length) | select($s[.] | test("^## Done when\\s*$"))] | first) as $i
+    | if $i == null then $b + "\n\n## Done when\n" + $l
+      elif any($s[]; . == $l) then $b
+      else ([range($i + 1; $s | length) | select($s[.] | test("^\\s*#{1,6}\\s"))] | first // ($s | length)) as $e
+        | ([range($i; $e) | select($s[.] | test("\\S"))] | last) as $k
+        | $s[:$k + 1] + [$l] + $s[$k + 1:] | join("\n") end') || return 1
+  [ "$nb" = "$ob" ] || out=$(printf '%s\n' "$nb" | gh_write issue edit "$2" --body-file - 2>&1 >/dev/null) \
+    || { echo "conveyor: flaky test $1: #$2's body could not be written: ${out:0:300}; not added to it, asked again at the next entry" >&2; return 1; }
+  out=$(gh_write issue comment "$2" --body "The test case \`$1\` of the area $3 failed and then passed, from $FLAKY_SOURCES or more different sources within $FLAKY_DAYS days. It is added to this issue: until this issue is closed, card test steps are told to keep the case off.
+
+Its entries in the flaky-test record of Conveyor:
+$4" 2>&1 </dev/null) || { echo "conveyor: flaky test $1: it could not be added to #$2: ${out:0:300}" >&2; return 1; }
+  flakyput "$(jq -c --arg c "$1" --argjson n "$2" --arg a "$3" '.filed = [.filed[] | select(.case != $c)] + [{case: $c, issue: $n, area: $a}]' <<<"$5")"
 }
 # The test file a case counts for, for the area label of its issue (filearea(), lib/areas.sh; flakylabels(); fullfix(),
 # lib/fulltest.sh): of a case named alone (the full test names one as `apicodex`, as its runner reports it), or of
@@ -197,6 +250,12 @@ casefile() { # <case>
       | if any($o[]; . == $f) then $f else first($o[] | select(. as $o1 | any($r[$f][]?; . == ($o1 | split("/")[-1])))) // $o[0] // empty end' 2>/dev/null) || f=''
   fi
   printf '%s\n' "${f:-${file:-$1}}"
+}
+# The area of <case>'s flaky issue bundle: the area of its test file (casefile()) on main's HEAD, as the full test's
+# issues group theirs (fullarea(), lib/areabatch.sh).
+flakyarea() { # <case>
+  local f
+  f=$(casefile "$1"); (cd "${MAIN:-.}" 2>/dev/null || :; fullarea HEAD "$f")
 }
 # The labels of a flaky issue, as gh's arguments, one a line: the pack's type, its last priority, the area label of
 # <case>'s test file (casefile(): the file that defines the case, else the file <case> names, else <case>) from

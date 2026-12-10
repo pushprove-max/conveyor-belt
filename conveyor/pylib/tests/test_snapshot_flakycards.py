@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """A flaky case's cards (flaky(), pylib/snapshot/parts.py): the entries a card's test step added that the Tests page
-can fix, which the Health panel's Fix failures button reads. A whole snapshot, assembled from a state folder and a
-cards folder (asmfix.py). Run by conveyor/unit/unit.sh when a module named below changes, or from the repository's
-root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_flakycards.py."""
+can fix, which the Health panel's Fix failures button reads; and the queue's kind of a flaky issue (cards.py). A whole
+snapshot, assembled from a state folder and a cards folder (asmfix.py). Run by conveyor/unit/unit.sh when a module
+named below changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_flakycards.py."""
 # unit: conveyor/pylib/snapshot/parts.py
 # unit: conveyor/pylib/snapshot/assemble.py
+# unit: conveyor/pylib/snapshot/cards.py
 import importlib
 import json
 import os
@@ -44,6 +45,16 @@ class FlakyCards(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         got = {x["case"]: (x["count"], x["cards"]) for x in json.loads(out)["flaky"]}
         self.assertEqual(got, {"t/a.test.sh: before": (1, 0), "t/b.test.sh: passed on main": (1, 0), "t/c.test.sh: rerun": (1, 1)}, out[:800])
+
+    def test_queue_calls_a_flaky_issue_of_an_area_a_test_card(self):
+        """Bug caught: the snapshot's queue (cardkind(), pylib/snapshot/cards.py) knew only the title "Flaky test: ", so
+        a flaky issue bundled by area (flakyfile(), lib/flaky.sh: "Flaky tests: <area>") was a plain issue on the
+        Board's lanes. Issue 11, the one the pick list holds, gets that title."""
+        gh = next(a[len("github="):] for a in self.args if a.startswith("github="))
+        asm.write(os.path.join(gh, "issues"), json.dumps([dict(x, title="Flaky tests: area:engine") if x["number"] == 11 else x for x in asm.ISSUES]))
+        rc, out, err = asm.run_in(self.st, self.args)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual([(x["issue"], x["cardKind"]) for x in json.loads(out)["queue"]["order"]], [(11, "test")], out[:800])
 
 
 if __name__ == "__main__":

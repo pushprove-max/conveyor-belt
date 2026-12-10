@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # The grouping of failed entries by the area of their test file, one bundle an issue or card: the full test's fix
 # issues (fullfix(), lib/fulltest.sh) use it, one entry a failed case, and a release's fix cards (relfixcards(),
-# lib/relfixcards.sh), one entry a failed test file. Sourced by lib/fulltest.sh.
+# lib/relfixcards.sh), one entry a failed test file; the flaky test issues (flakyfile(), lib/flaky.sh) use its area and
+# AREA_BATCH. Sourced by lib/fulltest.sh and lib/flaky.sh.
 AREA_BATCH=10
 # The area of <test file> (casefile(), lib/flaky.sh) at <commit>: the area the pack's test.map gives it there, when that
 # map is lines of areas that can be read (mapread(), lib/testmap.sh: its areas); else the area label of the pack's

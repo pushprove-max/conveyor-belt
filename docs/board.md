@@ -3090,6 +3090,10 @@ Judge result starts with "Verdict:" and the verdict. When the verdict is speed u
 stabilise, the same button opens the Fix failures issue, with the causes that Judge found. The page scrolls to the
 issue, which shows the verdict, and the cursor is in its text.
 
+An open row shows each of its cases that is kept off as flaky, with a **Put back** button. Put back closes the
+case's flaky issue, and the case runs on card test steps again. A flaky issue can hold more cases of the same area.
+Then the button names each case of the issue, and so does its result, because they all run again.
+
 Each case on a line of the Failures list of an open row, and each case that is kept off as flaky, has a Debug button.
 Debug opens the "Debug a case" box under that list. The box has 1 to 3 debugger rows, each with a CLI (claude or
 codex, when the build machine has it), a model and an effort. The first row shows the Tests model when it uses one

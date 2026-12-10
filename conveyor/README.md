@@ -2378,7 +2378,8 @@ dropped case with its reason, and closes the case's open flaky issue with a comm
 cannot close the issue, or GitHub does not say whether the issue is open, it keeps the case.
 
 When a case has entries from three different sources within seven days and no open issue filed for it, Conveyor files
-one issue through its GitHub write path (the privacy check included): the title "Flaky test: <case> fails at random",
+one issue through its GitHub write path (the privacy check included), unless an open flaky issue of its area takes the
+case (below): the title "Flaky test: <case> fails at random" for the first case of its area,
 the labels of the pack's type, its last priority, the area of the case's test file from the pack's `labels.areaPaths`
 (with no map, `<areaPrefix>engine` when the pack's `nonProductAreas` names it), and
 `flaky-test` (made when the repo lacks it), and a body that lists the entries of those seven days and asks for the
@@ -2386,6 +2387,16 @@ test to be made reliable or removed, with a "## Done when" section: "The case fa
 case forces that cause." It is an ordinary
 issue, not a review follow-up. While that issue is open, later entries file nothing; once it is closed, only the entries
 made after it closed count, and the next entry that meets the rule with them files a new one that lists only them. When GitHub does not say whether it is open, nothing is filed until the next entry.
+
+Flaky issues are bundled by area, as the full test's issues are: the area of the case's test file is the first area
+the pack's `test.map` names it in, else its area from `labels.areaPaths`, else `other`. When an issue filed for
+another case of that area is open and holds fewer than 10 cases, the case goes on that issue in place of a new one
+(the newest such issue, when there are more). The end of the issue's "## Done when" section gets a line for the case,
+before the next heading, and a comment lists its entries. Card test steps keep each case of the issue off while it is
+open. When GitHub does not take the body or the comment, the case is not added, and the next entry tries again. Else
+the case gets a new issue, titled "Flaky tests: <area>" when a case of that area had an issue before. When GitHub does
+not say whether the area's issue is open, nothing is filed until the next entry. The pre-push hook's flaky issue
+(above) is not bundled, and takes no other case.
 
 A card whose run again still failed adds an entry for each case that passed in it (its file passed, or the case
 printed `ok`); a case that failed again, or did not run, adds none from that run. A case that the card gets to fix

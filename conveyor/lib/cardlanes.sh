@@ -24,7 +24,7 @@ CARDKIND=$GROWSLICE'def cardkind($fu): ((.labels // []) | map(if type == "object
     elif (.branch | type) == "string" or ($k | startswith("Branch: ")) then "hand"
     elif $b | test("(^|\\n)[ \\t]*Release fix:[ \\t]*\\S") then "release"
     elif (.mainRed | type) == "string" then "red"
-    elif (.file | type) == "string" or (.testFile | type) == "string" or (.title // "" | tostring | startswith("Flaky test: ")) then "test"
+    elif (.file | type) == "string" or (.testFile | type) == "string" or (.title // "" | tostring | startswith("Flaky test: ") or startswith("Flaky tests: ")) then "test"
     elif .number == null and ($l | index($fu)) != null and ($k | startswith("Split part of") | not) then "followup" else "issue" end;
 # The origin of a card, from the same issue, entry or picked line fields as its kind, which every picked line names
 # (origin, whether the lanes are on or off; the snapshot counts the cards and dollars of each: jq/metrics.jq): main-red

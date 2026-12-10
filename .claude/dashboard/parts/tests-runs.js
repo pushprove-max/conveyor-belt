@@ -5,7 +5,7 @@
 // releaseLine (the Release Tier's line at the page's head) and spineOff (the Card Spine's warning), which
 // parts/rules-spine.js reads too; parts/tests-rows.js reads mapOwn (the test map's state line and controls), and it and parts/tests-actions.js
 // read optKey (an Optimize filing's row key); parts/tests-actions.js reads runner (a file Optimize leaves out); parts/tests-rows.js
-// reads sortFiles (the table's sort). Tested with no page in dashboard-logic.ct2-tests.test.mjs
+// reads sortFiles (the table's sort); panels/tests.js reads putBack (Put back's texts). Tested with no page in dashboard-logic.ct2-tests.test.mjs
 // (optKey in dashboard-logic.tests-optkey.test.mjs, sortFiles in dashboard-logic.tests-sort.test.mjs).
 (() => {
   'use strict';
@@ -62,5 +62,18 @@
       return up * (typeof x === 'string' ? x.localeCompare(y) : x - y);
     });
   }
-  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, sortFiles };
+  // The texts of Put back (panels/tests.js) for flaky case c (`<file>: <case>`) of the snapshot's flaky list (flaky):
+  // text, the button's own words; label, its aria-label; more, what the request and the result add. A flaky issue
+  // bundled by area (flakyfile(), lib/flaky.sh) holds several cases, and Put back closes it, which puts back each of
+  // them: so the button's own words, which a sighted reader sees before the click, name them all.
+  function putBack(flaky, c) {
+    const name = c.case.slice(c.case.indexOf(': ') + 2);
+    const also = typeof c.issue !== 'number' ? [] : (Array.isArray(flaky) ? flaky : [])
+      .filter((o) => !!o && typeof o === 'object' && o.issue === c.issue && typeof o.case === 'string' && o.case !== c.case)
+      .map((o) => o.case).filter((x, i, a) => a.indexOf(x) === i);
+    if (!also.length) return { text: `Put back a flaky case: ${name}`, label: `Put back the flaky case ${c.case}`, more: '' };
+    const more = `, with the other cases of #${c.issue}: ${also.join(', ')}`;
+    return { text: `Put back the ${also.length + 1} flaky cases of #${c.issue}: ${[name, ...also].join(', ')}`, label: `Put back the flaky case ${c.case}${more}`, more };
+  }
+  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, sortFiles, putBack };
 })();
