@@ -482,7 +482,7 @@ its reply ends with one of two lines:
 - `DONE-OUTSIDE: <what it did and where the evidence is>`: the issue asks for no change to a tracked file, and the
   session did the work outside the repository, for example records in the state folder or issues it filed. The
   session's precheck refuses a line that names a path outside `conveyor/state/` (a file name with no folder, such as
-  `c1.trailers`, too) that is not an issue comment's link, or no state file, no issue and no comment. When the
+  `c1.trailers`, too) that is not an issue comment's link, or no path in `conveyor/state/` (a state file, or the state folder itself), no issue and no comment. When the
   session ends with such a line anyway, the card is blocked with no review, and the reason names each path. Else a
   reviewer checks each `Done when` item against the evidence that the line names. For each issue comment that the
   line names, as `#<n> comment <id>` or by its link (`.../issues/<n>#issuecomment-<id>`), Conveyor reads the comment

@@ -788,7 +788,7 @@ outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start,
     done < <(find "$p" -type f 2>/dev/null | while IFS= read -r f; do s=$(p_stat "$f") && echo "$s $f"; done \
       | awk -v t="${3:-0}" '{ print ($2 >= t ? 0 : 1), $0 }' | LC_ALL=C sort -k1,1n -k2,2n -k4 | cut -d' ' -f2-)
     [ "$more" = 0 ] || o+=$'\n\n'"The limit of 40000 characters left out $more more files of $w."
-  done < <(grep -oE 'conveyor/state/[^[:space:]`"'"'"',;:)]*' <<<"$1" | awk '!s[$0]++' | head -n 20 \
+  done < <(grep -oE "$OUTSIDESTATEPATH" <<<"$1" | awk '!s[$0]++ && ++n <= 20' \
     | while IFS= read -r w; do p=$ST/${w#conveyor/state/}; s=1; [[ $w == *..* ]] || [ ! -f "${p%/}" ] || s=0; echo "$s $w"; done \
     | LC_ALL=C sort -s -k1,1n | cut -d' ' -f2-)
   cs=$(outsidecomments "$1"); k=0

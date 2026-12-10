@@ -146,3 +146,25 @@ t_presetversion() {
   out=$(loop preset apply ver --version 1 2>&1); rc=$?
   [ "$rc" = 2 ] && grep -qF "is at version 2 now, not the version 1" <<<"$out" || fail "preset apply ver --version 1 (ver at version 2) was not refused as stale, exit $rc: $out"
 }
+
+# Bug it catches (self-heals batch): an apply of a stale preview checked the newer version's OpenCode seats first, so
+# its effort error (no medium on OpenCode) hid the error that says to preview the preset again.
+t_ocpresetstale() {
+  local m=openrouter/deepseek/deepseek-v4.1-flash-1017 out rc before
+  ocsetup
+  tune --arg m "opencode:$m" '.models.allowed.opencode += [$m]'
+  # stub: each check run is counted (oc-checks); medium is no variant of the model, as in t_ocpresetvariant.
+  cat > "$STUB/oc-cmd" <<'EOF'
+echo "$*" >> "$STUB/oc-checks"
+case " $* " in *'#medium '*) echo '{"type":"error","error":{"type":"provider.no-route","message":"Variant unavailable: medium"}}'; exit 1 ;; esac
+echo '{"type":"text","part":{"type":"text","text":"OK"}}'
+EOF
+  loop preset save "Stale" --set '{"start":"queue"}' > "$T/$CASE/save" 2>&1 \
+    && loop preset save "Stale" --id stale --version 1 --set "{\"fix\":{\"cli\":\"opencode\",\"model\":\"$m\",\"effort\":\"medium\"}}" >> "$T/$CASE/save" 2>&1 \
+    || fail "preset save of stale, versions 1 and 2, failed: $(cat "$T/$CASE/save")"
+  before=$(cat "$ST/control.json")
+  out=$(loop preset apply stale --version 1 2>&1); rc=$?
+  [ "$rc" = 2 ] && grep -qF "is at version 2 now, not the version 1 that was previewed: preview it again" <<<"$out" \
+    && ! grep -qF 'no effort medium' <<<"$out" && [ ! -e "$STUB/oc-checks" ] && [ "$(cat "$ST/control.json")" = "$before" ] \
+    || fail "preset apply stale --version 1 (stale at version 2, its fix seat at a refused effort) did not say only to preview again, or ran a check or wrote, exit $rc: $out / checks: $(cat "$STUB/oc-checks" 2>&1)"
+}

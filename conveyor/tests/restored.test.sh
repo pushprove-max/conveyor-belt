@@ -201,9 +201,21 @@ t_healsfixverdicts() {
     && printf '%s\n' 'h-a STALE ? I cannot tell' 'h-b STALE: gone.' 'h-b STALE? maybe' 'h-c FIXED: the comment says so.' 'h-d NOTCOMMENT: ?' \
       'h-e STALE: **? I cannot tell**' 'h-f STALE probably gone' 'h-g STALE: ~~? I cannot tell~~' 'h-h STALE: (? unsure)' 'h-i FIXED: `x` is gone.' > "$o.ans" \
     || fail "the answer could not be written"
-  ( . "$SRC/lib/healsfix.sh" && healsfixread "$o" "$T/$CASE/v" FIXED STALE NOTCOMMENT ) || fail "healsfixread failed"
-  [ "$(jq -c '[.id, .v, .why]' "$T/$CASE/v" | paste -sd' ' -)" = '["h-c","FIXED","the comment says so."] ["h-i","FIXED","`x` is gone."]' ] \
+  ( export CODE=$SRC && . "$SRC/lib/healsfix.sh" && healsfixread "$o" "$T/$CASE/v" FIXED STALE NOTCOMMENT ) || fail "healsfixread failed"
+  [ "$(jq -c 'select(.v != null) | [.id, .v, .why]' "$T/$CASE/v" | paste -sd' ' -)" = '["h-c","FIXED","the comment says so."] ["h-i","FIXED","`x` is gone."]' ] \
     || fail "the reader did not give h-c's and h-i's verdicts alone: $(cat "$T/$CASE/v")"
+  # Bug it catches (self-heals batch): a refused line left no verdict and no error, so no one could see which line the
+  # reader refused. Each refused entry now names its lines, in the why that healsfixresult() records for the run.
+  local w=$T/$CASE/w
+  [ "$(jq -r 'select(.v == null) | .id' "$T/$CASE/v" | paste -sd' ' -)" = 'h-a h-b h-d h-e h-f h-g h-h' ] \
+    || fail "the reader did not refuse each malformed or repeated answer: $(cat "$T/$CASE/v")"
+  mkdir -p "$w/j" && cp "$T/$CASE/v" "$w/j/second.0.v" && : > "$w/files" && : > "$w/judgeok" \
+    && printf '{"id":"h-%s","file":"src/a.sh"}\n' f b > "$w/entries" \
+    && printf '{"id":"h-%s","pass":false,"checked":false,"why":""}\n' f b > "$w/j/second.0.r" || fail "the run folder could not be written"
+  ( export CODE=$SRC && . "$SRC/lib/healsfix.sh" && HFREC='{"id": "r1", "landing": []}' healsfixresult ) || fail "healsfixresult failed"
+  [ "$(jq -r '"\(.id) \(.result): \(.why)"' "$w/result")" = 'h-f open: the second model gave no verdict: its line `h-f STALE probably gone` is not `<id> <WORD>: <sentence>`
+h-b open: the second model gave no verdict: its lines `h-b STALE: gone.` and `h-b STALE? maybe` answer it more than once' ] \
+    || fail "the run's result did not name each refused line: $(cat "$w/result")"
 }
 
 # Bug it catches (fix c2e5e4c001, the follow-up of issue 2956): the count of a card's picture runs (SHOTS_MAX a round,

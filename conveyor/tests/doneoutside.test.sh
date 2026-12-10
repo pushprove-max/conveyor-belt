@@ -139,6 +139,16 @@ t_doneoutsidecommentlink() {
     || fail "a DONE-OUTSIDE line naming a comment by its link did not give the review its text and close the card: $(cat "$T/$CASE/run.out") $(st 'select(.card == "'"$DOC"'") | "\(.step) \(.reason)"' | tr '\n' ,) prompt: $(sed -n '/^# The evidence/,$p' "$STUB/prompt.1" 2>&1)"
 }
 
+# Bug it catches (self-heals batch): precheck's outsidebad() refused `conveyor/state/` itself as "not in
+# conveyor/state/", while outsidefacts() reads that path, the whole state folder, for the review.
+t_doneoutsidestatedir() {
+  local l='DONE-OUTSIDE: wrote records in conveyor/state/'
+  setup '[]'; mkdir -p "$ST/ev" && echo x > "$ST/ev/a" || fail "the state file could not be made"
+  fx_in "outsidebad '$l'; echo end-bad; outsidefacts '$l' 0 0"
+  [ "$(sed -n '1p' "$T/$CASE/run.out")" = end-bad ] && grep -qxF '## conveyor/state/ev/a' "$T/$CASE/run.out" \
+    || fail "precheck refused the state folder the review reads, or the review did not read it: $(cat "$T/$CASE/run.out")"
+}
+
 # D4 of #3160. Bug it catches: a line naming 12 comments by their links, over the 1000 characters nochange() keeps of
 # the line, was cut before outsidefacts() read it, so the evidence counted 1 more comment, not 2 (review of #3160).
 # Through nochange(): the review's prompt holds the first 10, says 2 more were named, and GitHub is asked for 10.

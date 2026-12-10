@@ -366,8 +366,8 @@ presetocsame() { # <seen> <control record> <preset> <apply|putback> [<rule to sk
   done < <(presetocseats "$2" "$3" "${@:5}")
 }
 # `preset apply`: the preset read once and checked (presetoc()), then written under the lock at the version checked
-# (--version, when the caller gave none): a save since is refused, not written unchecked. A preset that is not there
-# is left to the apply, which says why.
+# (--version, when the caller gave none): a save since is refused, not written unchecked. A preset that is not there,
+# or is at another version than the caller's --version, is left to the apply, which says why.
 presetapplyrun() { # <id> [--version <n>] [--skip <rule>]...
   local -x PYBOTH_ONCE
   local id=$1 a=("${@:2}") p v='' sk=() rc=0 PRESETOC_SEEN=''
@@ -375,7 +375,9 @@ presetapplyrun() { # <id> [--version <n>] [--skip <rule>]...
   while [ $# -ge 2 ]; do case $1 in --skip) sk+=("$2") ;; --version) v=$2 ;; esac; shift 2; done
   PYBOTH_ONCE=$(mktemp -d) || return 1
   if p=$(presetget "$id" 2>/dev/null); then
-    presetoc "$p" "${sk[@]}" || rc=$?
+    # A preset at another version than --version is not checked: the apply refuses it and says to preview it again
+    # (bug: the check of the newer version's seats ran first, and its effort error hid that).
+    { [ -n "$v" ] && [ "$(jq -r .version <<<"$p")" != "$v" ]; } || presetoc "$p" "${sk[@]}" || rc=$?
     [ -n "$v" ] || ! v=$(jq -e '.version | numbers' <<<"$p") || a+=(--version "$v")
   fi
   [ "$rc" != 0 ] || { locked presetapplyheld "$PRESETOC_SEEN" "$id" "${a[@]}"; rc=$?; }

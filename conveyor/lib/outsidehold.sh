@@ -10,6 +10,9 @@ outsidenums() { # <DONE-OUTSIDE line>
     | awk '!s[$0]++ && ++n <= 50'
 }
 
+# A path in the state folder a DONE-OUTSIDE line can name, the folder itself too: outsidefacts() (lib/followups.sh)
+# reads each, and outsidebad() takes each (bug: outsidebad() refused the bare `conveyor/state/` that the review reads).
+OUTSIDESTATEPATH='conveyor/state/[^[:space:]`"'"'"',;:)]*'
 # A comment link a DONE-OUTSIDE line can name: https://github.com/<owner>/<repo>/issues/<n>#issuecomment-<id>.
 OUTSIDECOMMENTLINK='https://github\.com/[^/[:space:]]+/[^/[:space:]]+/issues/[0-9]+#issuecomment-[0-9]+'
 # Prints `<issue> TAB <comment id>` for each issue comment <line> names, as `#<n> comment <id>` or by its link
@@ -73,7 +76,7 @@ outsidebad() { # <reply>
   [[ $said == "DONE-OUTSIDE:"* ]] || return 0
   [ -z "$(outsidenums "$said")" ] && [ -z "$(outsidecomments "$said")" ] || ok=1
   while IFS= read -r w; do
-    if [[ $w == conveyor/state/?* && $w != *..* ]] || [[ $w =~ ^$OUTSIDECOMMENTLINK$ ]]; then ok=1
+    if [[ $w =~ ^$OUTSIDESTATEPATH$ && $w != *..* ]] || [[ $w =~ ^$OUTSIDECOMMENTLINK$ ]]; then ok=1
     else printf 'The DONE-OUTSIDE line names %s, which is not in conveyor/state/: its review reads only records in conveyor/state/, issues named as #<number> and issue comments named as #<number> comment <id> or by their link. Make the change in the repository, or name the record, the issue or the comment.\n' "$w"; fi
   done < <(tr -s '[:space:]' '\n' <<<"${said#DONE-OUTSIDE:}" | sed -E "s/^[\`\"'(<[]+//; s/[\`\"'),;:.>]+\$//" | grep -E '/|[^.]\.[[:alpha:]][[:alnum:]]+(:[0-9]+)?$')
   [ -n "$ok" ] || echo 'The DONE-OUTSIDE line names no record in conveyor/state/, no issue as #<number> and no issue comment: its review has no evidence to read. Make the change in the repository, or name the record, the issue or the comment.'

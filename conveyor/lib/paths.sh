@@ -609,14 +609,13 @@ sliceget() { # <parent number> <part issue number, 0 for a card with no issue> [
 # entry in TACARDS names #<parent> as its parent with the label "Split part of #<parent>" (splitcards(), lib/slices.sh;
 # growparts(), lib/grow.sh, whose grown line of a part with no issue is under issue 0). 1 otherwise.
 slicepart() { # <parent number> <part issue number> [<part card>]
-  local r
   [[ $1 =~ ^[1-9][0-9]*$ && $2 =~ ^[0-9]+$ ]] || return 1
   if [ "$2" != 0 ]; then
-    # Read whole before jq, as wassplit() does: piped, jq stops at the match and the reader dies of SIGPIPE (pipefail).
-    r=$({ endedrecs && stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null) || return 1
-    jq -Rne --argjson n "$1" --argjson f "$2" \
-      'any(inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split");
-        any((if .step == "split" then .split else .grown end) | objects | .filed | arrays | .[]; . == $f))' <<<"$r" >/dev/null 2>&1
+    # reduce, not any: jq reads every line, so the reader is not killed by SIGPIPE after a match, and pipefail fails
+    # only a read error; nothing is held whole in the shell (bug: the list wassplit() read was read whole again).
+    { endedrecs && stdb ask issue retried "$1" -- issue cards "$1"; } 2>/dev/null | jq -Rne --argjson n "$1" --argjson f "$2" \
+      'reduce (inputs | fromjson? | objects | select((.step == "split" or .step == "grown") and .issue == $n and .result == "split")
+        | select(any((if .step == "split" then .split else .grown end) | objects | .filed | arrays | .[]; . == $f))) as $_ (false; true)' >/dev/null 2>&1
   else
     [ -n "${3:-}" ] && jq -e --arg c "$3" --argjson p "$1" \
       'any(.cards[]? | objects | select(.card == $c); .parent == $p and .label == "Split part of #\($p)")' "$TACARDS" >/dev/null 2>&1
@@ -784,10 +783,9 @@ ENGSHUT='shut by the engine'
 # shellcheck disable=SC2034 # read by lib/redfix.sh and lib/issues.sh
 SWAPPED='Replaced: the push block of '
 # The end line of one card's lines (a jq def, cardend, on a json array), for retry() (lib/issues.sh) and healsharmstate()
-# (lib/healsharmagain.sh): its last landed, closed or blocked line, a blocked line a later end line supersedes left out; null if none.
+# (lib/healsharmagain.sh): its last landed, closed or blocked line, so a later end line supersedes a blocked line; null if none.
 # shellcheck disable=SC2034 # read by lib/issues.sh and lib/healsharmagain.sh
-CARDEND='def cardend: map(select(.step | IN("landed", "closed", "blocked"))) | . as $e
-  | [range(length) as $i | $e[$i] | select(.step != "blocked" or ($e[$i + 1:] | all(.step == "blocked")))] | last;'
+CARDEND='def cardend: map(select(.step | IN("landed", "closed", "blocked"))) | last;'
 # A card record line (a jq filter, with $shut, $own and $eng the SHUT, OWNSHUT and ENGSHUT reasons) that ends a card whose work is on main: it
 # landed, or it ended closed because main already did what it asks (closed(), lib/followups.sh: ALREADY-DONE), as umbrellas() reads
 # an issue's slice. A card shut by hand is not one. A card or an issue that depends on it by its id, or an umbrella it is a part of,
