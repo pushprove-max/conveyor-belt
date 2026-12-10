@@ -367,3 +367,18 @@ test('a kept start event of an older run says nothing of a newer run of the same
   assert.match($(w, '#plan-chat-log').textContent, /Run two answer\./, 'run 2\'s log, with its start event, is read');
   assert.ok(!$(w, '.plan-shared'), 'run 3 in the plan list, with no sharedAccount, shows no line');
 });
+
+// Review follow-ups of 3218, F2 and F3. Bug it catches: a pick on the Board stayed in the page, and Send choices sent
+// only a planner turn, so the plan never stored the choice and the Decisions tick (and Mockup lab) stayed off. With
+// one decision saved as d1 and no choice, pick B and Send choices: `plan pick d1 B` on the planRev shown goes first,
+// then the turn.
+test('Send choices stores the pick with plan pick on the planRev shown, then sends the turn', async () => {
+  const one = { ...PLAN, decisions: [DECISIONS[1]], decisionNames: ['d1'] }, w = await page([one]);
+  $(w, '#plan-stage-2').click();
+  $(w, '#plan-opt-B').click();
+  $(w, '#plan-dec-next').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/pick`, `api/plans/${PLAN.id}/step`]);
+  assert.deepEqual(w.planPosts[0].body, { repo: 'sample', decision: 'd1', option: 'B', rev: PLAN.planRev });
+  assert.match(w.planPosts[1].body.message, /D-02 \(Layout\): Option B/);
+});

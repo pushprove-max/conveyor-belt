@@ -38,6 +38,7 @@ case $2 in
     r="F/state/plans/$3/reviews/1"; mkdir -p "$r"; echo "{\"round\":1,\"state\":\"running\",\"pid\":$$}" > "$r/round.json"
     echo $$ >> "F/runner-pid"; exec sleep 30 ;;
   decide) [ "$6" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: finding $4 of review round 1: $5" ;;
+  pick) echo "conveyor: plan $3: the decision $4 stored; planRev $(($7 + 1))" ;;
   stop) echo "conveyor: plan $3: run 1 stopped" ;;
   preflight) [ ! -e "F/preflight-refuse" ] || { echo "conveyor: mockup line 3: <button>Start</button>" >&2; echo "conveyor: planissues: 1 line(s) of the mockup ui draw a control" >&2; exit 1; }
     echo "conveyor: plan $3 passes each check of its filing; nothing filed" ;;
@@ -294,6 +295,21 @@ class PlanRoutes(unittest.TestCase):
         r = dh.post(f'/api/plans/{ID}/review', REVIEW, self.adm)
         self.assertEqual((r.status, r.text), (409, f'conveyor: plan {ID} has a live run: review it when the run ends; nothing started'),
                          f'review_refused: POST review on a host that refuses it answered {r!r}')
+
+    def test_a_pick_runs_plan_pick_on_its_rev(self):
+        # Review follow-ups of 3218, F2 and F3. Bug it catches: the Board had no route to store a pick, so Send choices
+        # only sent a planner turn and the Decisions tick stayed off. A pick runs `plan pick` on the rev the Board
+        # showed; an option or decision name of another shape runs nothing.
+        pick = {'repo': 'sample', 'decision': 'd1', 'option': 'B', 'rev': 3}
+        r = dh.post(f'/api/plans/{ID}/pick', pick, self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: the decision d1 stored; planRev 4'), f'pick_200: POST pick {pick} answered {r!r}')
+        self.assertIn(f'plan pick {ID} d1 B --rev 3', calls(), f'pick_command: POST pick {pick} ran {calls()!r}')
+        dh.write(os.path.join(F, 'conveyor-calls'), '')
+        for body in (dict(pick, option='none'), dict(pick, option='E'), dict(pick, decision='-x'), dict(pick, decision='a b'),
+                     dict(pick, rev='3'), {k: v for k, v in pick.items() if k != 'rev'}):
+            r = dh.post(f'/api/plans/{ID}/pick', body, self.adm)
+            self.assertEqual(r.status, 400, f'bad_pick_refused: POST pick {body} answered {r!r}')
+        self.assert_nothing_ran('bad_pick_runs_nothing')
 
     def test_a_decision_runs_plan_decide_with_its_reason_on_stdin(self):
         # Bug it catches: a decline kept only on the Board (the filing gate still sees the P0 open), its reason lost on

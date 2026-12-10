@@ -2,8 +2,8 @@
 // Plan's stage 2, Decisions (parts/plan-page.js draws it): the plan's decisions in the .onboard-rail checklist, and
 // the one in view beside it, with its 2 to 4 option cards (a click, or Alt+1 to Alt+4 by e.code in plan-page.js,
 // picks one), its comparison table, a field for a change to the option picked, + More options and Next decision. A
-// pick or a change is kept in the project's draft until Send choices sends them to the planner as a turn, and marks
-// the last review stale. The decisions are the plan record's decisions (GET api/plans: `plan list` gives each decision
+// pick or a change is kept in the project's draft, and marks the last review stale, until Send choices stores each
+// new pick on the plan (`plan pick`, stores()) and sends them to the planner as a turn. The decisions are the plan record's decisions (GET api/plans: `plan list` gives each decision
 // the plan saved, read as JSON, null when it is not, plandecisions() of lib/planrun.sh), each read whole or left out
 // (decisionsOf). Every text is set by textContent or .value. It loads before plan-page.js (panels/index.js
 // DASH_PARTS), which reads window.PLAN_DEC at each draw.
@@ -65,6 +65,18 @@
     st.custom[d.id] = s; st.stale = true;
     return true;
   }
+  // The picks Send choices stores with `plan pick` before its turn: each decision of list whose pick in the draft is
+  // not the chosen the plan saved, as {id, name, option}; name is the name the decision was saved as (names, of
+  // decisionsOf), or null when the plan record gives none.
+  function stores(st, list, names) {
+    const nameOf = new Map(Array.from(names, ([n, id]) => [id, n]));
+    return list.filter((d) => Object.hasOwn(st.picks, d.id) && st.picks[d.id] && st.picks[d.id] !== d.chosen)
+      .map((d) => ({ id: d.id, name: nameOf.get(d.id) || null, option: st.picks[d.id] }));
+  }
+  // Send choices stored every pick of st (or it was the saved chosen already): the draft keeps no pick, so each
+  // decision shows the chosen the plan saved, and a choice stored later (`plan pick` from the CLI) is not hidden by an
+  // old pick, nor stored over by the next Send choices.
+  function sent(st) { st.picks = {}; }
   // The planner's message of the choices made, a line a decided decision; '' when none is.
   function choices(st, list) {
     return list.filter((d) => chosenOf(st, d)).map((d) => {
@@ -165,5 +177,5 @@
     sec.append(box);
     return sec;
   }
-  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pick, custom, choices, el };
+  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pick, custom, stores, sent, choices, el };
 })();

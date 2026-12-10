@@ -749,8 +749,13 @@ compares the options. Click a card, or press `Alt+1` to `Alt+4`, to pick an opti
 key, so they are the same on each keyboard layout. They do nothing while you type in a field or while a window is
 open over the page. The table marks the column of the option you picked. Type a change to the option in the field
 below the table. A new pick or a change shows **Review stale**, because the last review did not see it. **Next
-decision** goes to the next decision. On the last decision, **Send choices** sends your picks and changes to the
-planner. **+ More options** asks the planner for 2 more options. The decisions are those that the planner gives as
+decision** goes to the next decision. On the last decision, **Send choices** keeps each new pick on the plan, as
+`conveyor.sh plan pick <id> <decision> <option> --rev <planRev>` does, and then sends your picks and changes to the
+planner. The tick of Decisions comes on when each decision has a kept pick. If the plan changed after the Board read it,
+the pick is refused, and the bar tells you why: no choices are sent. If you open another plan before the picks are
+kept, the picks stay on their plan, but no choices are sent: open that plan again and click **Send choices**. After
+the picks are kept, each decision shows the choice that the plan keeps, also a choice you make later with
+`conveyor.sh plan pick`. **+ More options** asks the planner for 2 more options. The decisions are those that the planner gives as
 decision blocks in its answers (`conveyor.sh plan step`), and those that you keep with
 `conveyor.sh plan artifact <id> decision <name> <file>`. A decision of the plan that the Board cannot read is not
 shown, for example one whose file is not JSON, and the stage tells you how many it left out.

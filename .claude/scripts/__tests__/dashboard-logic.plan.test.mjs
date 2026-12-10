@@ -211,6 +211,19 @@ test('PLAN_DEC: a decision of id constructor is not decided until an option is p
   assert.equal(D.choices(st, [d]), 'constructor (Store): Option B');
 });
 
+// Review follow-ups of 3218, F2 and F3. Bug it catches: a pick stayed in the draft, so Send choices stored nothing and
+// the Decisions tick stayed off. Each pick that is not the saved chosen is stored under the name the decision was
+// saved as (here not its id); a pick equal to the saved chosen, and a decision with no pick, store nothing.
+test('PLAN_DEC: stores() gives each new pick with the decision\'s saved name', () => {
+  const D = rvCtx.window.PLAN_DEC, opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
+  const { list, names } = D.decisionsOf({ decisions: [{ id: 'D-01', title: 'Store', options: opts }, { id: 'D-02', title: 'Layout', chosen: 'A', options: opts },
+    { id: 'D-03', title: 'Theme', options: opts }], decisionNames: ['store', 'layout', 'theme'] });
+  const st = D.stateOf({}, 'p1');
+  D.pick(st, list[0], 'B'); st.picks['D-02'] = 'A';
+  assert.deepEqual(plain(D.stores(st, list, names)), [{ id: 'D-01', name: 'store', option: 'B' }]);
+  assert.deepEqual(plain(D.stores(st, list, new Map())), [{ id: 'D-01', name: null, option: 'B' }], 'no saved name: null');
+});
+
 // Bug it catches: the chat not put in run order (a note said after run 1 shown after run 2's saved prompt), a page line
 // shown again once the saved talk has its role for that run, or a page line not yet saved (run 2's answer) dropped.
 // The saved talk has no answer for run 2, so a page line stays and the sort decides where each line goes.

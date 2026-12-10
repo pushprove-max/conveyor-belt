@@ -405,3 +405,44 @@ test('Resume plan opens an older plan in the stepper and sends nothing', async (
   await settle(); await settle();
   assert.match($(w, '.plan-head').textContent, /Plan fedcba987654/, 'the read that holds it shows the new plan');
 });
+
+// A plan of one decision, saved as d1 with no choice: Send choices (#plan-dec-next on the last decision) stores a pick
+// of it with `plan pick` (POST api/plans/<id>/pick) before its turn.
+const LAYOUT = { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] };
+const ONE = { ...PLAN, decisions: [LAYOUT], decisionNames: ['d1'] };
+
+// Review E1. Bug it catches: Send choices sent its planner turn to the plan in view once the picks were stored, so a
+// plan opened while the pick was on its way got the other plan's choices as a paid turn. Pick B on ONE, Send choices,
+// open the older plan before the pick's reply comes: the pick is stored on ONE, no turn goes to any plan, and the bar
+// says so.
+test('Send choices sends no turn when another plan is in view once its picks are stored', async () => {
+  const older = { ...ONE, id: 'ba9876543210', created: '2026-12-07T05:00:00Z' }, w = await page('?tab=plan', { sample: [ONE, older] }), fetch = w.fetch;
+  let free;
+  const held = new Promise((r) => { free = r; });
+  w.fetch = (url, opt) => (/\/pick$/.test(url) ? held.then(() => fetch(url, opt)) : fetch(url, opt));
+  step(w, 2).click();
+  $(w, '#plan-opt-B').click();
+  $(w, '#plan-dec-next').click();
+  $(w, '#plan-prev').click(); $(w, `#plan-resume-${older.id}`).click();
+  assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/, 'the older plan is in view before the pick is stored');
+  free();
+  await settle(); await settle(); await settle();  assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/pick`], 'only the pick, on the plan it was made on');
+  assert.match($(w, '#plan-bar').textContent, /plan 0123456789ab is no longer in view, so no choices were sent/);
+});
+
+// Review E2. Bug it catches: a pick stayed in the draft after Send choices stored it, so a choice stored later with
+// `plan pick` from the CLI was hidden by the old pick, and the next Send choices stored the old pick again on the new
+// planRev. Send B; the list read after it gives A chosen (the CLI's pick): A shows, and Send choices stores nothing.
+test('a pick Send choices stored leaves the draft: a later CLI choice shows and is not stored over', async () => {
+  const w = await page('?tab=plan', { sample: [ONE] });
+  step(w, 2).click();
+  $(w, '#plan-opt-B').click();
+  w.plansReply = reply([{ ...ONE, planRev: PLAN.planRev + 2, decisions: [{ ...LAYOUT, chosen: 'A' }] }]);
+  $(w, '#plan-dec-next').click();
+  await settle(); await settle(); await settle();
+  const pressed = Array.from(w.document.querySelectorAll('.opt-card[aria-pressed="true"]'), (b) => b.dataset.opt);
+  assert.deepEqual(pressed, ['A'], 'the CLI\'s choice shows, not the old draft pick');
+  $(w, '#plan-dec-next').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts.filter((p) => /\/pick$/.test(p.url)).length, 1, 'B is not stored again over A');
+});

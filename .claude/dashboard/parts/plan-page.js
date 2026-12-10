@@ -460,12 +460,41 @@
     if (!x || !x.d || !x.D.custom(x.st, x.d, s)) return;
     if (!was) { x.dr.armed = null; x.dr.note = null; paint(); } else edited();
   }
-  // Send choices: the choices made, as a planner turn.
+  // Send choices: each new pick stored on the plan (PLAN_DEC.stores()) with `plan pick` on the planRev shown (POST
+  // api/plans/<id>/pick, one after another: each pick stored adds one planRev), so the Decisions tick and Mockup lab
+  // follow it; then the choices made, as a planner turn. A pick of a decision with no saved name, or one the server
+  // refuses, stops it there: the bar says why, and no turn is sent. Once each pick is stored, the draft's picks of the
+  // plan go (PLAN_DEC.sent()), so the plan's saved choice shows from then on, also one picked later with the CLI. The
+  // turn goes only to the plan the picks were stored on: when another plan is in view by then, the bar says so.
   function sendChoices() {
     const x = decOf(null), said = x ? x.D.choices(x.st, x.list) : '';
-    if (!said) return;
-    say(view.repo, 'you', `Send choices:\n${said}`);
-    turn(`The choices made on the Board:\n${said}`);
+    if (!said || x.dr.busy) return;
+    const { repo, ctx } = view, { dr, p } = x, all = x.D.stores(x.st, x.list, x.D.decisionsOf(p).names), no = all.find((s) => !s.name);
+    const go = () => {
+      x.D.sent(x.st);
+      if (view.repo !== repo || idOf(planOf(repo)) !== p.id) {
+        dr.note = { word: 'not sent', tone: 'bad', text: `The picks of plan ${p.id} are stored, but plan ${p.id} is no longer in view, so no choices were sent to its planner. Resume plan ${p.id} and click Send choices to send them.` };
+        return redraw(repo);
+      }
+      say(repo, 'you', `Send choices:\n${said}`); turn(`The choices made on the Board:\n${said}`);
+    };
+    if (!all.length) return go();
+    if (no) {
+      dr.note = { word: 'not sent', tone: 'bad', text: `The plan list gives no saved name of ${no.id}, so the Board cannot store its pick. Pick it with \`conveyor.sh plan pick\`.` };
+      return paint();
+    }
+    dr.busy = true; dr.note = null;
+    redraw(repo);
+    const one = (k) => (k >= all.length ? null : ctx.post(`api/plans/${encodeURIComponent(p.id)}/pick`,
+      { repo, decision: all[k].name, option: all[k].option, rev: p.planRev + k })
+      .then((res) => res.text().then((t) => {
+        if (!res.ok) throw new Error(`${all[k].id}: ${String(t || '').trim() || `the server answered ${res.status}`}`);
+        return one(k + 1);
+      })));
+    Promise.resolve(one(0)).then(() => { dr.busy = false; reread(repo); go(); }, (e) => {
+      dr.busy = false; dr.note = { word: 'not sent', tone: 'bad', text: `A pick was not stored, so no choices were sent: ${(e && e.message) || e}` };
+      reread(repo); redraw(repo);
+    });
   }
   // ---- stage 3, Mockup lab (parts/plan-mockup.js), and stage 4, Review plan (parts/plan-review.js) ----
   // Action act with body, armed in the bar with label on the planRev of the plan in view.

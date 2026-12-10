@@ -202,19 +202,27 @@ t_planpicknull() {
 # choice. With D-01 and D-02 chosen, plan list is paused between the tick's read and the decisions' read (planmockups()
 # waits on a FIFO and does nothing else); there the index lock must be held, and the real `plan pick D-01 none`, a
 # separate command, ends only after the list: the list is all of the state before the pick, and the pick is stored.
+# Review F1 of 3218. Bug it catches: the list was let go as soon as the pick started, so a pick that took no lock
+# most likely ran after the list and passed. Each flock call of the pick tries the lock first with -n; the first one
+# refused (the list holds only the index lock, shared) writes `lock` to a FIFO before it waits, and the pick's end
+# writes `end`: the list is let go only after the first line, which must be `lock`. A pick with no lock, or one that
+# takes only the plan's own lock, is never refused and writes `end` first.
 t_planpicklist() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded where fx_in runs it
   fx_in "$PGPICK"'plancmd pick "$p" D-01 B > /dev/null && plancmd pick "$p" D-02 A > /dev/null || exit 1
-    r=$(jq .planRev "$PLANS/$p/plan.json") && mkfifo "$T/$CASE/at" "$T/$CASE/go" || exit 1
+    r=$(jq .planRev "$PLANS/$p/plan.json") && mkfifo "$T/$CASE/at" "$T/$CASE/go" "$T/$CASE/k" || exit 1
     eval "$(declare -f planmockups | sed "1s/planmockups/planmockups0/")"
     planmockups() { echo > "$T/$CASE/at"; read -r _ < "$T/$CASE/go"; planmockups0 "$@"; }
     planlist > "$T/$CASE/list" & l=$!
     read -r _ < "$T/$CASE/at"
     free=$(flock -n "$PLANS/index.lock" true && echo yes)
-    (plancmd pick "$p" D-01 none) > "$T/$CASE/pick" 2>&1 & k=$!
+    (flock() { [ -z "${PGK:-}" ] && ! command flock -n "$@" && { PGK=1; echo lock > "$T/$CASE/k"; }; command flock "$@"; }
+      plancmd pick "$p" D-01 none; echo end > "$T/$CASE/k") > "$T/$CASE/pick" 2>&1 & k=$!
+    read -r s < "$T/$CASE/k"
     echo > "$T/$CASE/go"
-    wait "$l" && wait "$k" && [ -z "$free" ] || { echo "free: $free; pick: $(cat "$T/$CASE/pick")"; exit 1; }
+    [ "$s" != lock ] || read -r _ < "$T/$CASE/k"
+    wait "$l" && wait "$k" && [ -z "$free" ] && [ "$s" = lock ] || { echo "free: $free; first from the pick: $s; pick: $(cat "$T/$CASE/pick")"; exit 1; }
     jq -e --argjson r "$r" ".[0] | .planRev == \$r and .saved.decision and (.decisions | map(.chosen)) == [\"B\", \"A\"]" "$T/$CASE/list" > /dev/null \
       && jq -e "has(\"chosen\") | not" "$PLANS/$p/artifacts/decision/D-01" > /dev/null'
   [ "$RC" = 0 ] || fail "plan list let the pick of D-01 none write between its reads, or gave a planRev, tick and decisions not all of the state before it (exit $RC): $(cat "$T/$CASE/run.out" "$T/$CASE/list")"
