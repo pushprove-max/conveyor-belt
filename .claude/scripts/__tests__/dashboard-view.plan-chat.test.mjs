@@ -327,3 +327,28 @@ test('the chat console shows on stages 1 to 5 with no inline style, and draws ty
   assert.match($(w, '#plan-chat').textContent, /<img src=x>[\s\S]*\/<i>x<\/i>/);
   assert.deepEqual(Array.from(p.querySelectorAll('[style]'), (e) => e.outerHTML.slice(0, 80)), []);
 });
+
+// Issue 3194. Bug it catches: a plan that runs on the cards' own Claude account (its start event's sharedAccount, on a
+// host with one login) gave no word that it spends the limit that holds the cards back; or a run on an account of its
+// own said it did. Review E1: the line was lost once the Board was reloaded, as only a live run's events set it (the
+// plan list's sharedAccount is read here). Review E2: one flag for the project showed it on another plan.
+test('a plan whose start event has sharedAccount says under the planner that it spends the cards\' usage limit, another does not', async () => {
+  const shared = { ...PLAN, id: 'ba9876543210', created: '2026-12-07T05:00:00Z', sharedAccount: true };
+  const other = { ...PLAN, id: 'cafe00000000', created: '2026-12-06T05:00:00Z', sharedAccount: false };
+  const w = await page([{ ...PLAN, sharedAccount: false }, shared, other]);  // a new page: the Board as it is after a reload
+  const line = () => $(w, '.plan-shared');
+  const open = async (id) => {  // Previous to Start plan (none there on the first draw), then Resume plan of plan id
+    if ($(w, '#plan-prev')) $(w, '#plan-prev').click();
+    $(w, `#plan-resume-${id}`).click(); await settle(); await settle();
+  };
+  await open(shared.id);
+  assert.equal(line() && line().textContent, 'This plan spends the same Claude usage limit as the cards.', 'the listed sharedAccount shows after a reload');
+  assert.ok(line().previousElementSibling.classList.contains('plan-head'), 'the line is under the planner');
+  await open(PLAN.id);
+  assert.ok(!line(), 'a plan the list gives no sharedAccount shows no line');
+  w.logReply = { events: [{ run: 2, kind: 'start', cli: 'claude', sharedAccount: true }], cursor: 3, more: false };
+  await chat(w, 'Second turn');
+  assert.ok(line(), 'a live start event with sharedAccount shows the line before the list is read again');
+  await open(other.id);
+  assert.ok(!line(), 'the live start event of one plan shows no line on another');
+});

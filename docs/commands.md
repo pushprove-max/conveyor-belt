@@ -901,7 +901,9 @@ Plans:
   if the plan has a decision, a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
   decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name
-  that each one was saved as, in the same order. The decision `batch` is not in either.
+  that each one was saved as, in the same order. The decision `batch` is not in either. Its `sharedAccount` is `true`
+  when the plan's last run started on the cards' Claude account as the host has no other, else `false`. A run through
+  a Claude proxy uses the builder's account and gives `false`.
   Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. Its
   `seatsMax` is the most reviewers that `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on
   this host for each CLI, model and effort, with `n`, the count of seats in the mean. A seat that reached no model is
@@ -988,8 +990,9 @@ Plans:
   runs Conveyor can open the folder `plans/`. A plan writes no card record and no control record, so its errors,
   costs and rate limits do not stop a card. A Claude plan uses the default login, or an account in the host file's
   `accounts`, whose usage limit does not hold back the cards. These are the cards on the project's seats and the
-  cards on their own seats (`control card`). If each account holds back the cards, `start`, `step` and `resume`
-  exit 2. Through a Claude proxy, a plan uses the builder's account.
+  cards on their own seats (`control card`). If each account can hold back the cards, the plan uses the default login,
+  and its start event in `events.jsonl` has `sharedAccount: true`. While the usage guard holds back the cards on that
+  login, `start`, `step` and `resume` exit 2. Through a Claude proxy, a plan uses the builder's account.
 
 Lanes and the Foreman:
 

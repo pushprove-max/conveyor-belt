@@ -14,7 +14,8 @@
 #                       runner), created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
 #                       there is one}.
 #   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant), text, time}.
-#   <id>/events.jsonl   the runs' events, one a line, only ever added to: {run, kind: start, time, cli, model, effort},
+#   <id>/events.jsonl   the runs' events, one a line, only ever added to: {run, kind: start, time, cli, model, effort}
+#                       (and sharedAccount: true when the run spends the cards' Claude account, plango()),
 #                       {run, kind: text, time, text} as the model writes, {run, kind: end, time, state, reason}. A
 #                       reader keeps the count of lines it has read as its cursor and reads on from there.
 #   <id>/runs/<n>.out   run n's CLI output as it came, and <n>.err its errors; <n>.cap when the run was cut at the
@@ -82,7 +83,8 @@ planspent() {
 # host's report lists it with, else EFFORTS), as `control <seat>` checks a seat: agy's list asked afresh
 # (climodels()), as a report not yet read lists no Antigravity model and lets each effort through, and not written
 # to the report, which is the belt's; a list that cannot be read refuses the plan (bug: each effort went through).
-# A Claude plan needs an account free of the cards' guard (planacct()).
+# A Claude plan runs on an account free of the cards' guard, else on the cards' own while the guard lets them go on
+# (planacct()); PLANSHARED is set (1) for the cards' own, read by plango() for the start event.
 planseat() {
   local hc x es
   [[ -n $1 && " $CLINAMES " == *" $1 "* ]] || { plandie "a plan runs on ${CLINAMES// /, }, not ${1:-no CLI}; nothing started"; return; }
@@ -102,7 +104,9 @@ planseat() {
   [ -z "$x" ] || { plandie "$x; nothing started"; return; }
   es=$(jq -cn --arg a "$1" --arg m "$2" --argjson e "$EFFORTS" --argjson h "$hc" "$OKMODELS"'$m | modeleffs($a; $e; $h)') || return 1
   jq -en --argjson e "$es" --arg x "$3" '$e | index($x)' > /dev/null || { plandie "$2 takes the effort $(jq -r 'join(", ")' <<<"$es"), not ${3:-none}; nothing started"; return; }
-  [ "$1" != claude ] || x=$(planacct) || plandie "$x; nothing started"
+  PLANSHARED=''
+  [ "$1" != claude ] || { x=$(planacct) || { plandie "$x; nothing started"; return; }; }
+  [[ $x != *$'\n'shared ]] || PLANSHARED=1
 }
 # <message file | ->: the owner's message, which has some text. A relative file is read from the folder the command
 # was called in (CALLED, lib/records.sh), not from main, where conveyor.sh runs.
@@ -118,9 +122,10 @@ planmsg() {
 planline() { printf '%s' "$3" | jq -Rsc --argjson n "$1" --arg r "$2" --arg now "$(clock)" '{run: $n, role: $r, text: ., time: $now}'; }
 # <id> <message, or "" to run the last one again>: the next run of the plan started, in the background. The caller
 # holds the plan's lock. Refused (exit 2) while a run lives, when the plan has spent its cap or a run's spend has no
-# price, when the host no longer offers the plan's seat (planseat(): a Claude plan with no account free of the cards'
-# guard, an Antigravity effort agy no longer lists its model with), when a new message follows a turn with no answer,
-# or when there is no such turn to run again. The run is given what is left of the cap (planwatch()).
+# price, when the host no longer offers the plan's seat (planseat(): a Claude plan on the cards' account while the
+# guard holds them back, an Antigravity effort agy no longer lists its model with), when a new message follows a turn
+# with no answer, or when there is no such turn to run again. The run is given what is left of the cap (planwatch()).
+# Its start event has sharedAccount: true when the run spends the cards' account (PLANSHARED, set by planseat()).
 # [mockup]: the run is a mockup turn (`plan mockup`): the record's mockupRun names it, and its answer is saved as the
 # plan's mockup (planfinish()). A resume of a mockup turn that has no answer is a mockup turn too.
 # [<mockup or ""> seated]: the seat is not checked again, as plan start checked it before it saved the record
@@ -149,7 +154,7 @@ plango() {
   plansave "$id" '. + {state: "running", run: $n, pid: $p, pstart: $ps, reason: null} + (if $k == "mockup" then {mockupRun: $n} else {} end)' \
     --argjson n "$n" --argjson p "$p" --arg ps "$ps" --arg k "$mk" || return 1
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg c "$(jq -r .cli "$d/plan.json")" --arg m "$(jq -r .model "$d/plan.json")" --arg e "$(jq -r .effort "$d/plan.json")" \
-    '{run: $n, kind: "start", time: $now, cli: $c, model: $m, effort: $e}')"
+    --arg sh "${PLANSHARED:-}" '{run: $n, kind: "start", time: $now, cli: $c, model: $m, effort: $e} + (if $sh == "" then {} else {sharedAccount: true} end)')"
 }
 # The Claude account a plan's run uses, "" for the default login, else why there is none (exit 1). Through a proxy
 # (proxyroute(), the builder's route), which spends no usage limit, the builder's account; on the subscription the
@@ -157,15 +162,25 @@ plango() {
 # cards (subaccts(), guardread()), so a plan cannot spend the quota that holds the cards back: those of the project's
 # seats and of the seats the record keeps for each issue (`control card`: SEATCARD, as cardheld() of lib/pick.sh reads
 # them). Bug: with Codex project seats and a Claude builder for one issue, a plan ran on that card's login.
+# With none, the first of that list, the cards' own, and a second line "shared" (the start event's sharedAccount,
+# plango()); refused while the guard holds the cards back on it (its last reading at or over the control record's
+# guard, as state() says "paused by guard"). Issue 3194: on a host with one login, each Claude plan was refused.
 planacct() {
-  local c a n g=$'\n'
+  local c a n p f='' g=$'\n'
   c=$(ctl 2>/dev/null)
   [ "$(proxyroute 2>/dev/null)" != proxy ] || { ctlacct "$c"; return 0; }
   while IFS= read -r a; do g+=${a#* }$'\n'; done < <(subaccts "$c"
     jq -r '.cards // {} | objects | keys[]' <<<"${c:-null}" 2>/dev/null | while IFS= read -r n; do SEATCARD=$n subaccts "$c"; done)
-  while IFS= read -r a; do [[ $g == *$'\n'"$a"$'\n'* ]] || { printf '%s\n' "$a"; return 0; }; done < <(printf '\n'; acctnames | jq -r '.[]')
-  echo "each Claude account of this host spends the usage limit that holds the cards back: add an account to the host file's accounts ($HOST) for plans"
-  return 1
+  while IFS= read -r a; do
+    [[ $g == *$'\n'"$a"$'\n'* ]] || { printf '%s\n' "$a"; return 0; }
+    [ -n "$f" ] || f=$a$'\n'
+  done < <(printf '\n'; acctnames | jq -r '.[]')
+  a=${f%$'\n'}; p=$(ACCT=$a lastread | jq -r '.pct // empty' 2>/dev/null)
+  if [ -n "$p" ] && jq -en --argjson c "${c:-null}" --argjson p "$p" '$c.guard != null and $p >= $c.guard' > /dev/null 2>&1; then
+    echo "the usage limit holds the cards back now: the plan can start when it lets them go on, or with an account for plans in the host file ($HOST)"
+    return 1
+  fi
+  printf '%s\nshared\n' "$a"
 }
 # <folder of a plan, or of a review's packet>: the names of its decisions (artifacts/decision/<name>), by name, one a
 # line. The decision batch is the filing's (commands/plan-file.sh), not one of the plan's: it is left out. A decision
@@ -199,7 +214,7 @@ planexec() {
   local d a
   unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
   case $1 in
-    claude) a=$(planacct) && d=$(acctenv "$a") || { echo "${d:-$a}" >&2; exit 1; }; claudedyn
+    claude) a=$(planacct) && a=${a%%$'\n'*} && d=$(acctenv "$a") || { echo "${d:-$a}" >&2; exit 1; }; claudedyn
       cd "$4" && proxyenv && cacheenv && acctrun "$d" && exec timeout --kill-after=30 "$PLANLIMIT" claude -p --model "$2" --effort "$3" --permission-mode default \
         --tools Read,Grep,Glob --setting-sources "" --strict-mcp-config --no-session-persistence --output-format stream-json --verbose "${CLAUDE_DYN[@]}" "${CLAUDE_HL[@]}" ;;
     codex) d=$(codexmodel "$2") || { echo "$d" >&2; exit 1; }
@@ -475,10 +490,18 @@ planfiling() {
   [ "$st" != filing ] || ! p_alive "$pid" "$ps" || r=true
   jq -c --argjson r "$r" '{state, reason, running: $r, issues: [.issues[] | {at, title, state, url, number, ready, attached, ui, mockup: (.mockup != null)}]}' "$j"
 }
+# <id>: true when the plan's newest start event has sharedAccount (its run spends the cards' Claude account, plango()),
+# else false, as the Board's Plan page reads it after a reload. A line still being added is not JSON yet: it is
+# skipped, so the list does not fail while a run starts.
+planshared() {
+  local e=$PLANS/$1/events.jsonl
+  [ -f "$e" ] || { echo false; return 0; }
+  jq -Rs 'split("\n") | map(fromjson? | select(type == "object" and .kind == "start")) | last | .sharedAccount == true' "$e"
+}
 # The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()),
 # mockups (planmockups()), decisions and decisionNames (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
 # review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
-# (planfiling()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
+# (planfiling()), sharedAccount (planshared()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
 # bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
 planlist() {
   local f id u b out=()
@@ -487,9 +510,9 @@ planlist() {
   for f in "$PLANS"/*/plan.json; do
     [ -f "$f" ] || continue
     id=${f%/plan.json}; id=${id##*/}
-    b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id") \
-      && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 8 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, round: .[5],
-        seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7]} else error("not 8 values") end' <<<"$b")") \
+    b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" && planshared "$id") \
+      && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 9 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, round: .[5],
+        seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8]} else error("not 9 values") end' <<<"$b")") \
       || return 1
   done
   [ ${#out[@]} -gt 0 ] || { echo '[]'; return 0; }

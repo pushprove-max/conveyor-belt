@@ -660,6 +660,10 @@ the browser. Then list it in the host file (`~/.config/conveyor/host.json`), by 
 A folder that is not absolute is under your home folder. A project that names no account runs on the default login,
 `~/.claude`, even when the engine was started with `CLAUDE_CONFIG_DIR` set.
 
+A Claude plan (`conveyor.sh plan`) uses the first of the default login and these accounts that the cards do not use.
+If the cards use each of them, the plan uses the default login, and it cannot start while the usage guard holds back
+the cards. Through a Claude proxy, a plan uses the builder's account.
+
 `conveyor.sh control account <name>` sets the account a project's cards use, and
 `conveyor.sh control review-account <name>` the one its reviews use when the reviewer is Claude; either with no name
 sets none (the default login; for reviews, the cards' account). The Board's Rules tab sets both. A change reaches the

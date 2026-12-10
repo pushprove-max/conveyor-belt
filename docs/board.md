@@ -718,7 +718,10 @@ menu. When the Board reads a new list (an issue closed, a report or a note added
 has the models of the CLI from the Rules tab, then **Other…** to type a name. A model that the list does not have
 shows "(not listed)". A seat that cannot start shows **Cannot start** and the reason, for example a Claude or Codex
 model that a plan does not run on. When you change the CLI, the seat keeps its effort if the new CLI takes it. The
-**Planner** seat runs the plan. The **Judge** seat is also the Judge of **Review plan**. The chat's `/review` runs on
+**Planner** seat runs the plan. A Claude planner uses the default login, or an account in the host file's `accounts`,
+that the cards do not use. If the cards use each of them, the planner uses the default login, and the plan shows "This plan spends the same
+Claude usage limit as the cards." under the planner. Then **Start plan** is refused while the usage guard holds back
+the cards. Through a Claude proxy, the planner uses the builder's account, and the plan shows no such line. The **Judge** seat is also the Judge of **Review plan**. The chat's `/review` runs on
 the **Reviewer** and **Judge** seats. While **Review plan** is locked, `/review` does nothing, and the chat tells you
 which stage is not done.
 
