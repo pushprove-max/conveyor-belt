@@ -72,3 +72,31 @@ t_h34relnohist() {
   [ "$(grep -cx 'body of 8' "$T/$CASE/run.out")" = 2 ] && grep -qx 'calls: 0' "$T/$CASE/run.out" && ! grep -q '^Visible change approved' "$T/$CASE/run.out" \
     || fail "relbody 8, its body changed by an approval line, with an empty, then no, kept place asked GitHub for the history, or added the line (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Review follow-up of the case above. Bug it catches: while the same-file check judged #6 and #7 for two free slots
+# (#4's card on the belt), `control hold 8`, `control release 8` with the same text (so ovlrel() keeps the picks), then
+# `control order 8 6 7` put #8 first; the pick read the new order and started #8, which the check never judged, as
+# pickjudged() (lib/pick.sh) stopped a pick only when a judged issue was held. The check's own command runs the three
+# through the real `conveyor.sh control`, so they land at that point. Now the turn waits.
+t_h34ordermoved() {
+  local ctl
+  setup "[$(issue 6 2026-01-01 P1),$(issue 7 2026-01-02 P1),$(issue 8 2026-01-03 P1 | jq -c '.authorAssociation = "NONE" | .author = {login: "o8"}')]" # #8 an outsider's: a release keeps its text
+  loop control hold 8 > /dev/null && CONVEYOR_NOW=1764470580 loop control release 8 > /dev/null && cp "$ST/control.json" "$STUB/before.json" \
+    || fail "control hold 8, then release 8, was refused"
+  ctl=$(printf 'CONVEYOR_MAIN=%q CONVEYOR_CARDS=%q bash %q control' "$R" "$T/$CASE/cards" "$SRC/conveyor.sh")
+  echo '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # $STUB expanded by the check's command; the order's paths are this case's, expanded here
+  printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/judged"' \
+    "$ctl hold 8 > /dev/null && CONVEYOR_NOW=1764470700 $ctl release 8 > /dev/null && $ctl order 8 6 7 > /dev/null || exit 1" 'echo NONE' > "$STUB/judge"
+  export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" && declare -A mine=() ranon=(); cardrun() { echo "started $2"; }
+    asking=1 urgent= red= building=1 cap=3 left=-1 pct= running=0 serve=1 pusher= started=0 ctl=$(ctl) issues=$(asked)
+    waits= picked=; turnpick; echo "turnpick $? waits=$waits"; wait'
+  unset CONVEYOR_OVERLAP_CMD
+  [ "$(cat "$STUB/judged" 2>/dev/null)" = '#6 #7 ' ] && [ "$(jq -c .order "$ST/control.json")" = '[8,6,7]' ] \
+    && [ "$(jq -c '.released["8"] | [.sum, .at]' "$STUB/before.json")" != "$(jq -c '.released["8"] | [.sum, .at]' "$ST/control.json")" ] \
+    && [ "$(jq -r '.released["8"].sum' "$STUB/before.json")" = "$(jq -r '.released["8"].sum' "$ST/control.json")" ] \
+    && grep -qx 'turnpick 1 waits=1' "$T/$CASE/run.out" && ! grep -q '^started' "$T/$CASE/run.out" \
+    || fail "#6 and #7 judged, then control hold 8, release 8 with the same text and order 8 6 7 during the check: the turn did not wait, or started a card (exit $RC, judged '$(cat "$STUB/judged" 2>/dev/null)', order $(jq -c .order "$ST/control.json" 2>/dev/null)): $(cat "$T/$CASE/run.out")"
+}

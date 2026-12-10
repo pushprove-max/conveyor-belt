@@ -486,10 +486,11 @@ depsback() { # <card> <issue> <worktree> [<judge line fields>]
 . "${BASH_SOURCE[0]%/*}/cardlanes.sh" || return 1
 . "${BASH_SOURCE[0]%/*}/pickplan.sh" || return 1 # pick() runs pickrun() in two passes, PICKPASS: its plan outside the records' lock (plan), then its commit under it (commit). With no PICKPASS (the caller holds the lock), all of it at once.
 pickread() { UPKEPT=$(upnext "$1" "$2") || return 1; upkey UPKEY "$1" "$2"; planput up "$UPKEPT" || return 1; [ -n "$2" ] || [ ! -s "${TACARDS:-}" ] || { [ -n "${NOWONLY:-}" ] && [[ $(nowof "$3") != *'"'* ]]; } || { TCKEPT=$(TCKEEP=1 testpick "$1") || TCKEPT=''; planput "tc${PAUSEONLY:+pause}" "$TCKEPT"; }; } # <open issues json> <retried or ""> <the control record>: the readings pickrun() chooses from, once in the plan, in its variables: the queue (upnext(): UPKEPT, and UPKEY, upkey() of its call) and, when it may take a card with no GitHub issue, those cards (testpick() with TCKEEP: TCKEPT; none when the read fails). The plan's end: it keeps both for its commit (planput(), lib/pickplan.sh), which reads neither again
-# Fails, saying so, when an issue the same-file check judged (JUDGED: overlap()'s OVLQ, given by turnpick()) is held in
-# <the control record> pickrun() read (`control hold` after the turn read the record) and <the issue> it would pick was
-# not judged: the pick passed the held one over to one the check never judged (self-heals entry hb9d0e95d08cd). The
-# pick then takes nothing, and the next turn judges the queue again.
+# Fails, saying so, when the same-file check judged issues (JUDGED: overlap()'s OVLQ, given by turnpick()) and <the
+# issue> the pick would take is not one of them, nor of the now list of <the control record> pickrun() read (the check
+# never judges those). A change made while the check ran put it first: a `control hold` of a judged issue (self-heals
+# entry hb9d0e95d08cd), or a `control order` that moved an issue it never judged ahead of them. The pick then takes
+# nothing, and the next turn judges the queue again.
 # A pick for the slot beyond the project's cap (BEYOND, set by run(): redfix(), redtests()) takes a main-red fix card or nothing:
 # REDONLY's (redpick(), in pickrun(): the plan asks the commit for it), or a Tests page card about a file of REDFILES (testpick()); with NOWONLY (control now), an issue of now (pickrun()).
 pickbeyond() { # <retried or ""> <the open issues, as asked() gives them>; in pickrun(), its variables
@@ -497,8 +498,8 @@ pickbeyond() { # <retried or ""> <the open issues, as asked() gives them>; in pi
   [ "${PICKPASS:-}" != plan ] || { [ -z "${1:-}" ] || return 0; [ -z "${REDFILES:-}" ] || [ ! -s "${TACARDS:-}" ] || { planput tc "$(TCKEEP=1 testpick "$2")"; echo plan; return 0; }; [ -z "${REDONLY:-}" ] || [ -n "$ONLY" ] || [ ! -s "${MAINRED:-}" ] || echo plan; return 0; };[ -z "${1:-}" ] && [ -n "${REDFILES:-}" ] && [ -s "${TACARDS:-}" ] && n=$(tcq "$2") && [ -n "$n" ] && echo "$n"; return 0
 }
 pickjudged() { # <issue> <the control record>
-  [ -z "${JUDGED:-}" ] || jq -e --argjson n "$1" --argjson q "$JUDGED" '($n | IN($q[])) or all((.held // [])[]; IN($q[]) | not)' <<<"$2" > /dev/null 2>&1 \
-    || { echo "conveyor: an issue the same-file check judged was held after it, and #$1 was not judged; nothing is picked, and the next turn checks again" >&2; return 1; }
+  [ -z "${JUDGED:-}" ] || jq -e --argjson n "$1" --argjson q "$JUDGED" '(.now // []) as $w | $n | IN($q[]) or IN($w[])' <<<"$2" > /dev/null 2>&1 \
+    || { echo "conveyor: #$1 was not among the issues the same-file check judged (a hold or an order changed after it); nothing is picked, and the next turn checks again" >&2; return 1; }
 }
 # The cap as pickrun() reads it again, on <the control record> it read and <the one the turn's reading was taken for>
 # (or none): fails when the pick must wait for the next turn's count. Not a pick beyond the cap (BEYOND).
