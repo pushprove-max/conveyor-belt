@@ -102,14 +102,17 @@ la_prset() { # <n> <state> [<time>]
 }
 
 # For `release` with Land as pr and Merge PR release: cutsetup's main (O) here and on conveyor/landing, origin's main one
-# commit behind it, and pull request #7 open from conveyor/landing. The stub's merge of #7 keeps the merge in $STUB/m
-# and puts origin's main back at the commit before it, as a fetch made before GitHub shows the merge reads it.
+# commit behind it, and pull request #7 open from conveyor/landing.
 # cutsetup is helpers/release.sh's: the file that calls this sources it too.
 la_relpr() {
   cutsetup true; la_prstub; tune '.push.landAs = "pr" | .push.prMerge = "release"'
   git -C "$R" push -q origin "$O:refs/heads/conveyor/landing" && git -C "$T/$CASE/origin" update-ref refs/heads/main "$O^" \
     && jq -n '{number: 7, head: "conveyor/landing", base: "main", title: "T", body: "", state: "OPEN"}' > "$STUB/pr.7" \
     || fail "the fixture could not be made"
+}
+# For a case after la_relpr whose release merges #7: the stub's merge keeps the merge in $STUB/m and puts origin's main
+# back at the commit before it, as a fetch made before GitHub shows the merge reads it.
+la_relstale() {
   # shellcheck disable=SC2016 # sourced by the stub's merge, which sets o (origin) and m (the merge)
   printf '%s\n' 'echo "$m" > "$STUB/m"; git -C "$o" update-ref refs/heads/main "$m^1"' > "$STUB/merge-then"
 }

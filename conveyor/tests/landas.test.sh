@@ -381,7 +381,7 @@ la_relshow() {
 # the push goes through.
 t_relmergelag() {
   local out m
-  la_relpr; la_relshow
+  la_relpr; la_relstale; la_relshow
   out=$(loop release 1.1.0 2>&1) || fail "release 1.1.0 failed: $out"
   m=$(cat "$STUB/m") && [ "$(git -C "$T/$CASE/origin" rev-parse 'v1.1.0^{commit}^')" = "$m" ] \
     || fail "the release commit's parent is not GitHub's merge of #7 ($m): $(git -C "$T/$CASE/origin" log --oneline -4 v1.1.0 2>&1); $out"
@@ -392,7 +392,7 @@ t_relmergelag() {
 # commit before the merge. It is refused before any commit or tag, naming the merge and saying main here is behind it.
 t_relmergebehind() {
   local out m
-  la_relpr
+  la_relpr; la_relstale
   out=$(loop release 1.1.0 2>&1); [ $? = 1 ] || fail "release 1.1.0 was not refused with main here behind the merge: $out"
   m=$(cat "$STUB/m")
   grep -qF "refused, nothing tagged or released: pull request #7 is merged as ${m:0:12}, but main here is behind it, at ${O:0:12}" <<<"$out" \
@@ -404,7 +404,7 @@ t_relmergebehind() {
 # no merge, though the merge had moved it. The refusal names the merge of #7 the release made.
 t_relmergepush() {
   local out m
-  la_relpr; la_relshow
+  la_relpr; la_relstale; la_relshow
   printf '#!/bin/sh\nexit 1\n' > "$T/$CASE/origin/hooks/pre-receive" && chmod +x "$T/$CASE/origin/hooks/pre-receive" || fail "the hook could not be made"
   out=$(loop release 1.1.0 2>&1); [ $? = 1 ] || fail "release 1.1.0 did not fail at the refused push: $out"
   m=$(cat "$STUB/m")

@@ -16,10 +16,7 @@
 # pulls-then, sourced after that read): release merges nothing, and refuses naming #8 as the open one, with no commit or tag.
 t_relmergeother() {
   local out
-  cutsetup true; la_prstub; tune '.push.landAs = "pr" | .push.prMerge = "release"'
-  git -C "$R" push -q origin "$O:refs/heads/conveyor/landing" && git -C "$T/$CASE/origin" update-ref refs/heads/main "$O^" \
-    && jq -n '{number: 7, head: "conveyor/landing", base: "main", title: "T", body: "", state: "OPEN"}' > "$STUB/pr.7" \
-    || fail "the fixture could not be made"
+  la_relpr
   # shellcheck disable=SC2016 # sourced by the stub after release's read of the open pull request, once
   printf '%s\n' 'rm -f "$STUB/pulls-then"; jq ".state = \"CLOSED\"" "$STUB/pr.7" > "$STUB/pr.new" && mv "$STUB/pr.new" "$STUB/pr.7"' \
     'jq ".number = 8 | .state = \"OPEN\"" "$STUB/pr.7" > "$STUB/pr.8"' > "$STUB/pulls-then"
@@ -35,7 +32,7 @@ t_relmergeother() {
 # they were made on the merge. The refusal names the commit they were made on.
 t_relmergedesc() {
   local out m e
-  la_relpr
+  la_relpr; la_relstale
   # shellcheck disable=SC2016 # sourced by the stub's view: from the merge on, origin's main is an empty commit after it
   printf '%s\n' 'o=$(cat "$STUB/origin"); [ ! -s "$STUB/m" ] || { [ -s "$STUB/e" ] || git -C "$o" commit-tree -p "$(cat "$STUB/m")" -m empty "$(cat "$STUB/m")^{tree}" > "$STUB/e"; git -C "$o" update-ref refs/heads/main "$(cat "$STUB/e")"; } || :' > "$STUB/view-first"
   printf '#!/bin/sh\nexit 1\n' > "$T/$CASE/origin/hooks/pre-receive" && chmod +x "$T/$CASE/origin/hooks/pre-receive" || fail "the hook could not be made"

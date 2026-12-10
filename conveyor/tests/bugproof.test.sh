@@ -103,3 +103,16 @@ t_bugprooflatenoresult() {
   [ "$RC" = 2 ] && grep -qF 'the proof run on main gave no result for b.test.sh' "$FXWT.unfixed" \
     || fail "b.test.sh, which gave no result beside a.test.sh that timed out, did not block the check on its missing result (exit $RC): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
 }
+
+# Bug it catches (#3150 review): the bug-card check's run (testlist.sh bugrun()) named only the first file a time limit
+# stopped in <worktree>.late, so with two such files the check took the second as a file with no result and blocked
+# the card (exit 2). a.test.sh and c.test.sh each sleep past their `# timeout: 2` line: the card gets the reason of a run
+# with no failing test (exit 1).
+t_bugprooflatetwo() {
+  setup '[]'; echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
+  jq -cn '{number: 7, body: "body"}' > "$T/$CASE/issue.json" || fail "the issue"
+  fx_wt "echo two >> a.txt; printf '%s\n' '# timeout: 2' 'sleep 60' > a.test.sh; cp a.test.sh c.test.sh" b.txt one # sleep: the files must outrun their limit, which only time passing does
+  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
+  [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'the new tests pass without the fix, so they do not prove it' ] \
+    || fail "a.test.sh and c.test.sh, which both sleep past their 2 s limit, did not give the reason of a run with no failing test (exit $RC, reason $(cat "$T/$CASE/why" 2>&1)): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
+}

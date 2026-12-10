@@ -80,11 +80,21 @@ t_spinforkline() {
   # A ps of every process with its age (etime) gives the planted list; every other ps call (p_alive's) is the real one.
   printf '#!/usr/bin/env bash\ncase " $* " in *" -o etime= "*) cat %q ;; *) exec %q "$@" ;; esac\n' "$STUB/ps.list" "$(type -P ps)" > "$STUB/psbin/ps" \
     && chmod +x "$STUB/psbin/ps" || fail "the ps stub was not written"
+  # Bug it catches too: doctor read the machine's own services (services(), under HOME), ran the machine's Board
+  # virtualenv (BOARD_VENV, which paths.sh sets from HOME when the engine loads) and asked the machine's Board
+  # (boardup()'s curl). The engine loads here with HOME and XDG_DATA_HOME a case folder, and a curl that logs its
+  # call and answers as no Board.
+  printf '#!/bin/sh\necho "$*" >> %q\nexit 7\n' "$STUB/curl.calls" > "$STUB/psbin/curl" && chmod +x "$STUB/psbin/curl" \
+    && mkdir -p "$T/$CASE/home" || fail "the curl stub or the case's HOME was not made"
   exec {fd}>> "$ST/cards.jsonl.run" && flock -n "$fd" || fail "the run lock could not be taken"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in '. "$HERE/lib/setup.sh" || exit 9; PATH=$STUB/psbin:$PATH; { doctor 2>&1 || :; } | grep -F "the loop'"'"'s fork"; whole && health | jq -c .spinningForks'
+  HOME=$T/$CASE/home XDG_DATA_HOME=$T/$CASE/home/.local/share fx_in '. "$HERE/lib/setup.sh" || exit 9; PATH=$STUB/psbin:$PATH
+    { doctor 2>&1 || :; } > "$T/$CASE/doctor.out"; grep -F "the loop'"'"'s fork" "$T/$CASE/doctor.out"; whole && health | jq -c .spinningForks'
   exec {fd}>&-
   [ "$RC" = 0 ] || fail "doctor's line or health failed: $(cat "$T/$CASE/run.out")"
+  grep -qF '/login' "$STUB/curl.calls" 2>/dev/null || fail "doctor's check of the Board did not go to the case's curl stub, so it asked the machine's own Board"
+  grep -qF "the Board's virtualenv $T/$CASE/home/.local/share/conveyor/board-venv" "$T/$CASE/doctor.out" \
+    || fail "doctor did not check the case's Board virtualenv, so it ran the machine's own: $(cat "$T/$CASE/doctor.out")"
   want="warning: the loop's fork 900001 has no child process and has used 79 min 0 s of processor time since it started 147 min 40 s ago; fix: stop it with kill 900001 (SIGTERM)
 warning: the loop's fork 900008 has no child process and has used 10 min 0 s of processor time since it started 10 min 0 s ago; fix: stop it with kill 900008 (SIGTERM)
 [{\"pid\":900001,\"ageSec\":8860,\"cpuSec\":4740},{\"pid\":900008,\"ageSec\":600,\"cpuSec\":600}]"

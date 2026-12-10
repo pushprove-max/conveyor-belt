@@ -495,8 +495,8 @@ t_kindsgoafterotherfix() {
     || fail "after fix round 1 changed only c.txt and the GO review, the entries of c0's findings at a.txt:2 and b.txt:1 left their lists: $(cat "$ST/selfheals.jsonl" "$ST/docsdrift.jsonl" 2>&1)"
 }
 # Bug (review of 1686): an entry left its list only when the fix removed or replaced its line, so a fix that adds the
-# missing line after a.txt:2 (two, which stays) kept the entries even after a GO of the whole change, which found
-# neither finding still there. A GO of the fix alone (kgoafterfix's, REVIEWWHOLE unset) must keep both: a line added
+# missing line after a.txt:2 (two, which stays) kept the a.txt:2 entry even after a GO of the whole change, which no
+# longer found that finding. A GO of the fix alone (kgoafterfix's, REVIEWWHOLE unset) must keep both: a line added
 # beside a.txt:2 does not show that the name tmp changed (review of card 0).
 # Bug (review of card 0): the GO of the whole change matched any file:line the entry cited, so KDRIFT's proof a.txt:2
 # took its docs entry off the list although b.txt, its own file, was never touched. That GO, which reports the drift
