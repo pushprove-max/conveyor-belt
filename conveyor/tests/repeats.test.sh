@@ -429,7 +429,10 @@ t_repeatnotegroup() {
     '# Plugin problems the Foreman noted (for the conveyor-belt repo)' > "$b"
   rpblocks c20261101T000000-x-1 "$r" c20261101T000000-x-2 "$r" c20261101T000000-x-3 "$r"
   [ "$(rpnotes | wc -l)" = 1 ] || fail "a second note of a signature another project noted in $b was written: $(rpnotes)"
-  jq -e '.noted | length == 1' "$ST/repeats.json" >/dev/null 2>&1 || fail "the other project's note was not kept on the record: $(cat "$ST/repeats.json" 2>&1)"
+  # Read before rpage rewrites the noted times. Bug it catches: the time this project saw the note was kept, not
+  # the 2026-12-01T00:00:00Z its project wrote on the note's line.
+  jq -e '.noted | length == 1 and .[0].time == "2026-12-01T00:00:00Z"' "$ST/repeats.json" >/dev/null 2>&1 \
+    || fail "the other project's note was not kept on the record with the time on its line, 2026-12-01T00:00:00Z: $(cat "$ST/repeats.json" 2>&1)"
   rpage 3600 1800
   { head -n 2 "$b"; for i in 1 2 3; do echo "- 2026-12-01T00:00:00Z · card c20261201T000000-y-$i · Repeated block: review N: cause $i (3 cards in 30 days): review 1: cause $i · evidence: -"; done; } > "$b.new" && mv -f "$b.new" "$b" \
     || fail "the other project's notes could not be written"
