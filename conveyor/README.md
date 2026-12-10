@@ -1258,7 +1258,10 @@ lane. When the lane passes the card, the review starts. If not, the card waits u
 again. When main moved since the card's commit, the change first goes onto main as it is now, and what failed runs
 again there, with no fix session, once before each fix round. Otherwise a test fix session starts, with the same
 limit of fix rounds. After the fix, the tests run again
-before the review. When main is red after a wait, the tests do not run again, and the review starts. This is also
+before the review. When the change goes onto main as it is now, the checks before a review run again on the new tree:
+the parse check of merged files, the commit trailers and the persisted-contract check. When one of them fails, a fix
+session starts and no review runs on that pass. When main is red after a wait, the tests do not run again, and the
+review starts. This is also
 true when main becomes red while the card waits for a test slot. A wait in this
 run has its `start` lines marked `before: "review"` too.
 

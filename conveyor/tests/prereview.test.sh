@@ -118,3 +118,40 @@ t_prereviewgrowproof() {
   allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "proof|lintfix|proof|review" ] \
     || fail "the proof check did not run again after the lint fix of the gate after a split's fix, before the review: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }
+
+# pretest() itself (PREREVIEW stubs it: P keeps the real one), its tests stubbed: each run appends `tests <n>` to the
+# order and fails the first time; cardfailed() fits the card onto a moved main (go again) and runs $FIT in the
+# worktree, as settle() does; main is red once $RED is set. After pretest(): `go=<go> pass=<pass>`.
+# shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+PRETEST='P=$(declare -f pretest); '"$PREREVIEW"'eval "$P"; tmain="" voids=0 tbefore="" tfix="" pretfix="" pretold="" fc="" RED="" TN=0
+  testskip() { return 1; }; owntests() { echo a.test.sh; }; treecheck() { :; }
+  began() { :; }; stepwait() { :; }; slowtests() { :; }; voidrun() { :; }; passrec() { echo "{}"; }; pretestseen() { :; }; testrulespass() { :; }
+  redmain() { [ -n "$RED" ]; }; tests() { TN=$((TN + 1)); echo "tests $TN" >> "$o"; [ "$TN" != 1 ]; }
+  cardfailed() { local d=$PWD; cd "$wt" && eval "$FIT"; cd "$d" || exit 3; go=again; return 0; } # in this shell: FIT sets parsecheck and RED
+'
+
+# Self-heals entry hf9d13139e0ee. Bug it catches: a failed test before the review fitted the card onto a moved main
+# that is red (pretest(): again), and the card went straight to its review: the merge settle() made (parsecheck) was
+# never parsed, so b.sh that does not parse reached the review. The parse fix must run first, a round with no review.
+t_pretestfitparse() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in "$PRETEST"'FIT="echo if > b.sh && git add b.sh && parsecheck=1 RED=1"; FIX="echo true > b.sh && git add b.sh"
+    go=end; pretest; echo "go=$go pass=$pass" >> "$o"'
+  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "tests 1|session: # A file no longer parses after the card's change was merged onto main: fix that and nothing else|go=next pass=0" ] \
+    || fail "pretest() sent a card fitted onto a red main to its review with the merge's files not parsed: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Self-heals entry h58271f12fea5. Bug it catches: a failed test before the review fitted the card onto a moved main
+# (pretest(): again) and its tests ran again there, but the persisted-contract check (contractgate()) had run only on
+# the tree before the fit, so the review read a change the check never saw. Its refusal must come before the tests run
+# again, as a fix round with no review.
+t_pretestfitcontract() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in "$PRETEST"'FIT="echo moved >> a.txt && git add a.txt"; FIX="echo fixed >> a.txt"
+    contractrun() { CONTRACT_OUT="BLOCKED: writer w needs a test"; return 2; }; contractwaived() { return 1; }
+    go=end; pretest; echo "go=$go pass=$pass" >> "$o"'
+  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "tests 1|session: # Persisted-contract check: fix it and nothing else|go=next pass=0" ] \
+    || fail "pretest() ran the tests on a card fitted onto a moved main, and went on to review, with no persisted-contract check of the fitted tree: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
+}

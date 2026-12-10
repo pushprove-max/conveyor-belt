@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the pending parse check of a merge onto main (mergeparse(), lib/cardland.sh) beside the review gate's
-# lint fix and a kept review (cardreview(), lib/card.sh; prereview(), lib/cardland.sh).
+# lint fix and a kept review (cardreview(), lib/card.sh; prereview(), lib/cardland.sh), and a block in the tests that
+# pretest() runs again after a fit onto main.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -31,4 +32,17 @@ t_prereviewlintparse() {
     parsecheck=1 LINTFIX=1 FIX="echo {} > c.json && git add c.json"; go=end; cardreview; echo "go=$go pass=$pass" >> "$o"'
   allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "lintfix|session: # A file no longer parses after the card's change was merged onto main: fix that and nothing else|go=next pass=0" ] \
     || fail "a lint fix after the merge's parse check left a file that does not parse for the review: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug it catches: after a fit onto a moved main whose checks before a review passed (pretest(): again), the tests ran
+# again with go left empty by prereview(), so a block in them (tests() wrote .stop: a file the run did not expect)
+# ended pretest() with go empty, and cardreview() started the review of a blocked card.
+t_pretestfitstop() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in "$PRETEST"'FIT="echo moved >> a.txt && git add a.txt"; contractgate() { return 0; }
+    tests() { TN=$((TN + 1)); echo "tests $TN" >> "$o"; [ "$TN" != 1 ] || return 1; echo "an extra file" > "$wt.stop"; }
+    go=end; pretest; echo "go=$go" >> "$o"'
+  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "tests 1|tests 2|block: test: an extra file|go=end" ] \
+    || fail "pretest() blocked a card in its tests after a fit onto a moved main, but left go empty, so the review would start: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }

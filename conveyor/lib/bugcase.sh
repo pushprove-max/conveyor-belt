@@ -26,11 +26,11 @@ BUGSECJQ='def upto(f): (map(f) | index(true)) as $e | if $e == null then . else 
 # is the whole file, its lines bugsec(); line, the case's record line, " (at ...)" taken off), as bugcases() reads it
 # below. casetexts($o; $c) is the text under each line of the case, not only the first: node's spec reporter prints a
 # failed case's line twice, its failure details under the second copy (#2968: flaky.sh cardread() reads them). Needs
-# BUGSECJQ and CUTJQ (lib/failat.sh) before it.
+# BUGSECJQ, CUTJQ and TAPUNJQ (lib/failat.sh) before it.
 # shellcheck disable=SC2034 # read by flaky.sh cardread()
 CASETEXTJQ='def res: test("^\\s*((not )?ok\\b|[✔✖] |FAIL \\[)|^\\((pass|fail)\\) ");
-  def endsat($k): [., gsub("\\\\(?<c>[\\\\#])"; .c)] | any(sub(" \\(at .*\\)$"; "") | contains($k) and (split($k) | last | test("^(\\s*(#.*|\\([0-9]+(\\.[0-9]+)?m?s\\)))?$")));
-  def caselines($sec; $c): $sec | map(sub("^\\s+"; "") | (contains($c.case) or (gsub("\\\\(?<c>[\\\\#])"; .c) | contains($c.case))) as $n
+  def endsat($k): [., tapun] | any(sub(" \\(at .*\\)$"; "") | contains($k) and (split($k) | last | test("^(\\s*(#.*|\\([0-9]+(\\.[0-9]+)?m?s\\)))?$")));
+  def caselines($sec; $c): $sec | map(sub("^\\s+"; "") | (contains($c.case) or (tapun | contains($c.case))) as $n
       | [$n and (sub(" \\(at .*\\)$"; "") == $c.line), $n and (cut | sub(" \\(at .*\\)$"; "") == $c.line), $n and endsat($c.case)])
     | [(map(.[0]) | indices(true)), (map(.[1] and .[2]) | indices(true)), (map(.[1]) | indices(true))] | map(select(. != [])) | .[0] // [];
   def caseat($sec; $i): $sec[$i:] | .[:1] + (.[1:] | upto(res));
@@ -85,7 +85,7 @@ bugcases() { # <run worktree> <exit> <issue json> [<test file>...]
         | unique_by([.file, .case]) end' --args "$@") \
     || { echo '[]'; return 0; }
   [ -n "$err" ] || { jq -c 'map(del(.line))' <<<"$u"; return 0; }
-  { sed 's/\x1b\[[0-9;]*m//g' "$w.test" 2>/dev/null || :; } | tr -d '\000\r' | jq -cRn --argjson u "$u" --arg err "$err" "$BUGSECJQ$CUTJQ$CASETEXTJQ"'
+  { sed 's/\x1b\[[0-9;]*m//g' "$w.test" 2>/dev/null || :; } | tr -d '\000\r' | jq -cRn --argjson u "$u" --arg err "$err" "$BUGSECJQ$CUTJQ$TAPUNJQ$CASETEXTJQ"'
     [inputs] as $o
     | [$u[] | . as $c | casetext($o; $c) as $text
       | select($text | join("\n") | contains($err)) | del(.line)]' 2>/dev/null || echo '[]'

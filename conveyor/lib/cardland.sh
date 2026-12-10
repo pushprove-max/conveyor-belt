@@ -161,7 +161,6 @@ cardlanding() {
     # A Make it run card (#189) holds only when its test step ran its file and the file passed. Not asked of a step
     # that ran no test (the rule Skip the Test step, as cardtest() read it: tskip).
     [ -z "$mk" ] || [ -n "$tskip" ] || t=$(ranproof "$wt" "$mk") || { BLOCKCLASS='proof check' block "$c" "$n" "$wt" "test: $t"; return; }
-    ! cardhung "$c" "$n" "$wt" test || return 0 # cardhung(): ranproof()'s git that did not end (cardchange())
     # A card that gave way claims its files now; a card whose change is not on main as it is now (main moved while it
     # was away or during its tests) is fitted onto it, and its checks run again there, holding its files (its tests
     # too when the fitted change is not the one that passed: testedhere()).
@@ -342,7 +341,7 @@ passrec() { jq -cn --slurpfile x <(testrec "$1" 0 "$2") --slurpfile r <(firstrun
 # or a port's one review: fin), nor while main is red (redmain()), with no test.fileCommand in the pack or when the
 # project's checks fail (treecheck(): the Test step gives them their own fix): such a card goes to its review with no test line. A card that carries an earlier card's review only for its findings
 # (resumeplan()) runs it: a block in it is never taken up at the tests with that review (issues.sh testkept()). A run
-# again after main moved (cardfailed(): again) onto a main that is red now runs no test: the card goes to its review, as
+# again after main moved (cardfailed(): again) runs the checks before a review (prereview()) on the fitted tree first; onto a main that is red now it runs no test: the card goes to its review, as
 # does a card whose main went red while it waited for its test slot (pretestok(), asked once tests() holds the slot).
 # A fit onto a main that moved in these tests (cardfailed(): tmain) is not the Test step's: tmain is cleared on the way
 # to the review, so a failure in the Test step after a later move of main is fitted onto main again (testroute(): moved).
@@ -371,7 +370,12 @@ pretest() {
     if [ $rc != 0 ]; then
       tbefore=review; go=end; cardfailed; sx=$?; tbefore=''
       case $go in
-        again) ! redmain || { tmain=''; go=''; return 0; }; continue ;; # the main it was fitted onto (main moved, or its wait for main or the machine ended) is red: on to the review
+        # Fitted onto main (main moved, or its wait for main or the machine ended): the checks before a review
+        # (prereview(): the merge's parse check, the trailers, the persisted-contract check) run again on the fitted
+        # tree, as the review reads it, a fix of theirs a round with no review; then on a red main, on to the review.
+        # go=end again before the tests run again: a block in them (tests(): .stop) ends the card, never a review.
+        again) prereview; sx=$?; [ -z "$go" ] || { [ "$go" != next ] || pretested=''; return $sx; }
+          ! redmain || { tmain=''; go=''; return 0; }; go=end; continue ;;
         next) pretested=''; pretfix=${tfix:-}; pass=$((pass - 1)); return 0 ;;
         '') ;; # the repair lane passed it, or its failures are other entries' (redelse()): it goes on as a pass
         *) return $sx ;;
@@ -633,7 +637,8 @@ cardland() {
     { [ -z "$fileup" ] && ! capfiles <<<"$dec"; } || left=$(jq -c '. + {filing: true}' <<<"${left:-"{}"}") || { block "$c" "$n" "$wt" "the engine could not write filing on the landed line"; return; }; extra=$(zeroextra "$wt" "$(landextra "$left" "$yesfrom" "$ro")"); [ -z "$cwaived" ] || extra=$(jq -c --arg w "$cwaived" '. + {contractWaived: $w}' <<<"$extra"); [ "$tskip" != "$TESTSKIPOWNER" ] || extra=$(jq -c --arg r "$OWNSKIPLANDED" '. + {reason: $r}' <<<"$extra") # the owner's skip-tests land: its landed line says so
     t5=("$c" "$n" "$wt" "$cmsg" "$extra")
     # Landed: its follow-ups are filed, or its findings at the depth cap go on the self-heals list (landfile()). A card that finds main moved lands in one landing turn when it can (landturn(), lib/claim.sh).
-    landturn "${me:-}" "${t5[@]}"; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile && landgone "$n" "$c" || return; go=landed; return; }
+    # Its attempts record: landone() (lib/claim.sh) removed it, unless the landed line has filing, which leaves it to here.
+    landturn "${me:-}" "${t5[@]}"; rc=$?; [ $rc != 2 ] || return; [ $rc != 0 ] || { landfile && { ! jq -e '.filing == true' <<<"$extra" > /dev/null 2>&1 || landgone "$n" "$c"; } || return; go=landed; return; }
     # Not landed (main moved, a release run or a landing turn, a conflict): it lands no more now, so the loop counts it against
     # the cap again (capmark(), lib/run.sh) while it waits, rebuilds or runs its lint and checks again, until its next step begins.
     # Cards the loop started while it landed stay; before it works again (its lint, checks, tests or a session) it

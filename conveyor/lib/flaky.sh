@@ -390,7 +390,7 @@ cardread() { # <worktree> <changed files: JSON list> <main's commit> <last run: 
     while IFS= read -r s; do [ -z "$s" ] || mk+=$f$'\t'$s$'\n'; done < <(maplinked "$f" "$3" "$1" 2>/dev/null || :)
   done < <(jq -r '[.[].file] | unique[]' <<<"$5")
   { sed 's/\x1b\[[0-9;]*m//g' "$1.test" 2>/dev/null || :; } | tr -d '\000\r' | jq -rRn --argjson c "$2" --arg mk "$mk" --arg ln "$ln" \
-    --slurpfile l <(printf '%s' "${4:-null}") --slurpfile v <(printf '%s' "$5") "$RX$BUGSECJQ$CUTJQ$CASETEXTJQ"'
+    --slurpfile l <(printf '%s' "${4:-null}") --slurpfile v <(printf '%s' "$5") "$RX$BUGSECJQ$CUTJQ$TAPUNJQ$CASETEXTJQ"'
     def names($p): test("(^|[^A-Za-z0-9_.-])" + ($p | rx) + "($|[^A-Za-z0-9_/-])");
     [inputs] as $o | ($l[0] | objects // {}) as $l | [$ln | split("\n")[] | select(. != "")] as $ln
     | [$mk | split("\n")[] | select(. != "") | split("\t")] as $mk

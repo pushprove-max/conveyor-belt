@@ -618,7 +618,7 @@ usdleft() { # [dollars]
   return 0
 }
 usdstop() { # <worktree>
-  local c=${1##*/} n=${SEATCARD:-0} cl il r s p=0
+  local c=${1##*/} n=${SEATCARD:-0} cl il r s p=0 rem
   # shellcheck disable=SC2034 # USDLEFT is read by builder(), lib/session.sh
   USDBASE='' USDLEFT=''
   [[ $n =~ ^[0-9]+$ ]] || n=0
@@ -633,8 +633,10 @@ usdstop() { # <worktree>
     [ -n "$p" ] || p=$(cardsteps "$c" | stepswork | jq -r '.usd // empty' 2>/dev/null)
     [[ $p =~ ^[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?$ ]] || p=0
   fi
-  USDBASE=$(jq -n --argjson cl "$cl" --argjson il "$il" --argjson p "$p" --argjson s "$s" \
-    '[if $cl > 0 then $cl - $p else empty end, if $il > 0 then $il - ($s.issue // 0) else empty end] | min') || USDBASE=''
+  # What is left under each limit, [card, issue] (null for a limit that is off): USDBASE and the floor below read it.
+  rem=$(jq -cn --argjson cl "$cl" --argjson il "$il" --argjson p "$p" --argjson s "$s" \
+    '[if $cl > 0 then $cl - $p else null end, if $il > 0 then $il - ($s.issue // 0) else null end]') || rem='[null, null]'
+  USDBASE=$(jq -n --argjson m "$rem" '$m | map(numbers) | min') || USDBASE=''
   usdleft
   jq -er --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" --arg at "$USDSTOPAT" "$USDFMT"'
     if $il > 0 and .issue != null and .issue >= $il then "\($at) of issue #\($n)\(if $r > 0 then " (raised for this issue)" else "" end): its cards spent \(.issue | usd) of $\($il)"
@@ -642,9 +644,9 @@ usdstop() { # <worktree>
     elif $cl > 0 and .card != null and .card >= $cl then "\($at) of the card: it spent \(.card | usd) of $\($cl)"
     else empty end' <<<"$s" 2>/dev/null && return 1
   # Less than USDFLOOR left: the limit that leaves the least is named, the issue's when both leave the same.
-  jq -ern --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" --argjson p "$p" --argjson s "$s" --argjson f "$USDFLOOR" --arg at "$USDSTOPAT" "$USDFMT"'
+  jq -ern --argjson cl "$cl" --argjson il "$il" --argjson n "$n" --argjson r "$r" --argjson m "$rem" --argjson f "$USDFLOOR" --arg at "$USDSTOPAT" "$USDFMT"'
     (if $r > 0 then " (raised for this issue)" else "" end) as $raised
-    | (if $il > 0 then $il - ($s.issue // 0) else null end) as $ir | (if $cl > 0 then $cl - $p else null end) as $cr
+    | $m[1] as $ir | $m[0] as $cr
     | if $ir != null and $ir < $f and ($cr == null or $ir <= $cr) then "\($at) of issue #\($n)\($raised): its cards have \([$ir, 0] | max | usd) of $\($il) left, less than the \($f | usd) a session needs"
       elif $cr != null and $cr < $f and $r > 0 then "\($at) of issue #\($n)\($raised): the card has \([$cr, 0] | max | usd) of $\($cl) left, less than the \($f | usd) a session needs"
       elif $cr != null and $cr < $f then "\($at) of the card: it has \([$cr, 0] | max | usd) of $\($cl) left, less than the \($f | usd) a session needs"
