@@ -14,7 +14,7 @@
 # OpenCode one the review's read-only agent (ocrun()) and an agy one the read-only guard hook (agyready(), lib/agy.sh). The ask returns once the session has started, or is queued
 # behind TAMAX running actions (taqueue()).
 # Each action keeps, in $TESTACTS: <id>.json, its record: {id, action, file, project, commit (main's commit at the
-# ask, the one it reads), start (the ask while it is queued, then its start), end (null while it runs), state (queued,
+# ask, the one it reads; a suite plan's, main's commit at its start: spcommit(), lib/suiteplan.sh), start (the ask while it is queued, then its start), end (null while it runs), state (queued,
 # running, done, stopped, failed or timed out), cli, model, effort, limit (TESTACTION_TIMEOUT, the seconds it may run;
 # a debugger's TADEBUGLIMIT, lib/testdebug.sh, with its case and round), zone and hours (explain: its --time, the zone, or null for this machine's, and the clock of its facts' times), verdict (judge: the word its text's last line names, VERDICT: <keep | speed up | split | merge | delete |
 # stabilise | indirect> (taverdict()), else "no verdict"; explain: null), hollow and hollowSkipped (judge: the hollow cases its HOLLOW lines name, and the
@@ -452,7 +452,7 @@ tastart() { # <id>
   elif ! tagh; then tafail "$1" "the test actions' gh could not be made"; return
   elif [ "$how" = debug ]; then tadebugstart "$1" "$r" "$wt" # lib/testdebug.sh
   else
-    if [ "$how" = suite-plan ]; then facts=''; spfacts "$1" || return; elif [ "$how" = pattern-scan ]; then facts=''; psfacts "$1" || return; else facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }; fi # spfacts(), lib/suiteplan.sh: its r and p
+    if [ "$how" = suite-plan ]; then facts=''; spcommit "$1" || return; elif [ "$how" = pattern-scan ]; then facts=''; psfacts "$1" || return; else facts=$(testfacts "$t") || { tafail "$1" "the records of $t could not be read"; return; }; fi # spcommit(), lib/suiteplan.sh: its sha and r
     # The facts as the session reads them: an explain's with each time as the Board that asked shows it (tawhen(), in
     # its zone: TZ, read by jq's strflocaltime).
     shown=$facts
@@ -460,6 +460,8 @@ tastart() { # <id>
       || { tafail "$1" "the records of $t could not be read"; return; }
     out=$(git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$tc" != antigravity ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1) \
       || { tadrop "$wt"; tafail "$1" "the copy of $BRANCH the session reads could not be made: ${out:0:300}"; return; }
+    # A suite plan's facts are of that copy, the files its session reads (spfacts(), lib/suiteplan.sh: its r and p).
+    [ "$how" != suite-plan ] || spfacts "$1" "$wt" || { tadrop "$wt"; return; }
     if [ "$how" = judge ]; then p=$TAJUDGE; elif [ "$how" = explain ]; then p=$TAEXPLAIN; fi
     [ "$how" = suite-plan ] || [ "$how" = pattern-scan ] || p+=$'\n\n'"$(jq -r --arg f "$t" '"Test file: \($f)\n\nIts newest run, from the card test steps, the whole-suite runs (the release suite'"'"'s too) and its runs on its own: "
       + (if .newest == null then "none recorded" else "\(.newest.run), \(.newest.time): \(.newest.result). When you say how its newest run ended, say it of this run and name it" end)

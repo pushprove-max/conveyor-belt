@@ -32,8 +32,10 @@ agystopped() { # <worktree> <build|fix|rebase|review> <model> <effort> <seconds>
   printf '%s\n' "$f"
 }
 # The answer of an agy run: the response of its last result, its white space at the end cut (verdict() reads the last
-# line); nothing when it has none.
-AGYANSWER='[inputs | fromjson? // empty | objects | select(.event == "result") | .result.response? | strings] | last // "" | sub("\\s+$"; "") | select(. != "")'
+# line); nothing when it has none. AGYRESP: the jq function agyresp, of a result event's .result, its response with
+# the white space at the end cut: the one reader of it for AGYANSWER and agyjudge().
+AGYRESP='def agyresp: .response? | strings | sub("\\s+$"; "");'
+AGYANSWER=$AGYRESP'[inputs | fromjson? // empty | objects | select(.event == "result") | .result | agyresp] | last // "" | select(. != "")'
 # One agy run, headless (agy -p), in the folder it is called in: the prompt on stdin, given to agy as one user message
 # of stream-JSON input (stdin then ends, so agy ends after that turn), with an empty -p prompt, as agy refuses a prompt
 # of words with stream-JSON input and takes the next flag for the prompt when -p has no value, its events as stream-JSON lines on stdout, on
@@ -74,13 +76,16 @@ agyro() { # <folder> <model> <effort> [flag ...]
   cd "$1" && slot_keepwords && agyexec "$REVIEW_TIMEOUT" "$2" "$3" --sandbox "${@:4}"
 }
 # The plugin's bin/ (cb-ast), when its bin/ast-grep runs (ast-grep is installed); fails when not. The one check of it
-# for agy's PATH and words (agyro(), agysay()), a review's and judge's PATH (reviewbin()) and the brief's searches (briefsgbin()).
+# for agy's PATH and words (agyro(), agysay()), a review's and judge's PATH (reviewbin()), a build session's PATH
+# (builder(), lib/session.sh) and the brief's searches (briefsgbin()).
 sgbindir() { local b=${HERE%/*}/bin; [ -n "${HERE:-}" ] && "$b/ast-grep" --version >/dev/null 2>&1 && echo "$b"; }
-# What an agy review or judge is told of its shell (noshell()'s <shell>): with bin/ast-grep running (bin/ on agyro()'s
-# PATH), the searches its read-only guard lets through (readcmd(), agy/guard.mjs), cb-ast run among them; else no shell.
+# What an agy review or judge is told of its shell (noshell()'s <shell>): the searches its read-only guard lets through
+# (readcmd(), agy/guard.mjs), with or without ast-grep, and cb-ast run among them only with bin/ast-grep running (bin/
+# on agyro()'s PATH).
 agysay() {
-  sgbindir >/dev/null || { echo 'You have no shell'; return; }
-  echo "Your shell runs one read-only search a call, with no chain or pipe: rg, grep, find, ls, git diff (with --cached or two revisions), show, log or grep, or cb-ast, a read-only ast-grep: cb-ast run -p '<pattern>' -l <language> [<path>...]. It refuses every other command"
+  local sg=''
+  ! sgbindir >/dev/null || sg=", or cb-ast, a read-only ast-grep: cb-ast run -p '<pattern>' -l <language> [<path>...]"
+  echo "Your shell runs one read-only search a call, with no chain or pipe: rg, grep, find, ls, git diff (with --cached or two revisions), show, log or grep$sg. It refuses every other command"
 }
 # An agy session starts only with every guard in place, else it prints why and fails: agy on PATH, node for the guard
 # hook, the guard hook and what it runs (AGY_GUARD, agy/mcp.mjs, ../opencode/screen.mjs and guard.sh) and, for a
@@ -154,7 +159,7 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
 # prints them). One that cannot start prints judgecall()'s failed line and fails. The review's judge and its replay
 # get schema/judge.schema.json (--json-schema), as a Claude judge does: the structured_output of the last result
 # becomes the lines judged() reads (jq/judgelines.jq), and with none, or no decision line from it, the answer is the
-# result's response, its white space at the end cut, as AGYANSWER gives it.
+# result's response, its white space at the end cut (agyresp, AGYRESP, as AGYANSWER reads it).
 agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <effort>
   local p js=() jl
   jqran jl judgelines.jq || { jq -cn '{failed: "the judge'\''s reading of its answer (jq/judgelines.jq) could not be read at this loop'\''s commit"}'; return 1; } # the file of the loop's commit, which fits its HEALSONE (lib/paths.sh)
@@ -163,15 +168,16 @@ agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <e
     || { jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be read"}'; return 1; }
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
   serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" antigravity # Serena for a card's judge, by the rule Serena (lib/serena.sh)
-  p=$2$SERENA_SAY$'\n\n'"$(agysay): the staged change (\`git diff --cached\`) is the file $1.rv/staged.diff. Read it there, in parts if it is large."
+  # Told of the file of the staged change only when the message does not hold it whole (judgediffsay(), lib/judgerun.sh).
+  p=$2$SERENA_SAY; [ -z "${JUDGEINLINE:-}" ] || p+=$'\n\n'"$(agysay)."; p+=$(judgediffsay "$1" "$(agysay)")
   (agyro "$1" "$4" "$5" --add-dir "$1.rv" "${js[@]}" <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
   # A card's judge call (review, fix or build) keeps its conversation for tidy() to clean; a replay's or sort's
   # folder is no card worktree, and tidy() never runs on it.
   [[ ${CALLSTEP:-review} != @(review|fix|build) ]] || agyidkeep "$1" "$1.judge.events"
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.judge.events" 2>/dev/null | tail -n 1)
   [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
-    && jq -Rrn '[inputs | fromjson? // empty | objects | select(.event == "result")] | last | .result | objects
-      | {structured_output, result: ((.response | strings | sub("\\s+$"; "")) // null)} | '"$HEALSONE$jl"' | select(. != "")' \
+    && jq -Rrn "$AGYRESP"'[inputs | fromjson? // empty | objects | select(.event == "result")] | last | .result | objects
+      | {structured_output, result: (agyresp // null)} | '"$HEALSONE$jl"' | select(. != "")' \
       "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
   f=$(jq -c '{model, effort, sec, tokens, usage, stats, unread} | if .stats then .stats.models = [.model] else . end | del(.[] | nulls)' <<<"$f" 2>/dev/null)

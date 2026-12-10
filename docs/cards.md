@@ -841,7 +841,8 @@ command chained to `cb-ast`, a redirection of its output, a command substitution
 Code's own read-only commands, such as `git status` and `ls`, can run. A finding's `Class search:` line can then be a
 `cb-ast run` search when the mistake is in code that ast-grep reads, and is an `rg` search otherwise. Without
 ast-grep, the review has no shell, and its `Class search:` lines are `rg` searches. When ast-grep is installed, a
-Codex review or judge can run `cb-ast` too, and an Antigravity one is told it can run `cb-ast run`.
+Codex review or judge can run `cb-ast` too, and an Antigravity one is told it can run `cb-ast run`. Without
+ast-grep, an Antigravity review or judge is told of the read-only searches it can run, such as `rg` and `git diff`.
 
 A review after a fix gets the findings that the fix was told to fix and the findings declined so far as `claim wrong`,
 `cannot happen` or `fixed`. It says for each earlier finding whether the fix holds. It raises one of those declined

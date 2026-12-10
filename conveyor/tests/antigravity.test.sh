@@ -305,6 +305,10 @@ EOF
   grep -qF '{"decision":"deny","reason":"conveyor: this session only reads: the tool write_to_file is refused' "$STUB/agy-judge-guard" \
     || fail "the agy judge's call write_to_file {TargetFile: a.txt} was let through: $(cat "$STUB/agy-judge-guard" 2>&1)"
   grep -qF 'F1 [inside the diff' "$STUB/agy-judged" && grep -qx 'body of 7' "$STUB/agy-judged" || fail "the agy judge was not given the review's finding and the issue: $(head -c 600 "$STUB/agy-judged")"
+  # Bug: an agy judge whose message judged() gave the whole staged change (judgefindings(), judgeinlined()) was told to
+  # read it in its file too, and read the diff twice.
+  grep -qxF '# The staged change (git diff --cached)' "$STUB/agy-judged" && ! grep -q 'Read it there' "$STUB/agy-judged" \
+    || fail "the agy judge given the whole staged change in its message was not, or was told to read its file too: $(grep -n 'staged change\|Read it there' "$STUB/agy-judged")"
   [ "$(jf 7 .verdict)" = GO ] && [ "$(jf 7 '.judge.declined[0].reason')" = 'the proof needs a stub built to misbehave' ] && grep -q '^DECLINED: \[P1\] a.txt:2 wrong word' "$wt.review" \
     || fail "the agy review's finding, or the agy judge's decline of it, was not read as the other CLIs' are: $(jr 7) $(jf 7 .judge)"
   [ "$(jf 7 '.judge | [.model, .tokens, .usage, .stats.turns] | tojson')" = '["gem-2-0427",{"claude":47},{"input":40,"write":0,"write1h":0,"read":60,"output":7},1]' ] \
@@ -560,7 +564,9 @@ JSON
 
 # Bug (#2941): an agy review and judge were told "You have no shell", though with ast-grep installed agyro() puts the
 # plugin's bin/ on agy's PATH and its read-only guard lets `cb-ast run` through: the reviewer never used it. With
-# ast-grep each prompt must name cb-ast run; with none, it still says there is no shell (cb-ast is not on PATH then).
+# ast-grep each prompt must name cb-ast run. Bug: with none, each still said "You have no shell", though the guard lets
+# rg, grep, find, ls and git searches through either way: each must name those, and not cb-ast (not on PATH then).
+# Neither call is given the change in its message here, so each names its file (t_agyreview has a judge given it).
 t_agyshellsay() {
   local d=$T/$CASE x
   command -v node >/dev/null || fail "node is needed for agyready(), as agy would run the guard hook"
@@ -573,9 +579,11 @@ t_agyshellsay() {
     rm -f "$STUB/agy-asked"
     fx_in "export XDG_DATA_HOME='$d/$x'; antigravityreview \"\$FXWT\" brief instructions gem-1 '' > /dev/null; sec=\$SECONDS agyjudge \"\$FXWT\" i f gem-1 ''"
     [ "$(grep -c -- '-- end --' "$STUB/agy-asked" 2>/dev/null)" = 2 ] || fail "the agy review and judge (ast-grep $x) did not each run agy once: $(cat "$T/$CASE/run.out")"
-    if [ $x = on ]; then [ "$(grep -c "cb-ast run -p '<pattern>' -l <language>" "$STUB/agy-asked")" = 2 ] && ! grep -q 'You have no shell' "$STUB/agy-asked" \
-      || fail "with ast-grep installed, the agy review's and judge's prompts do not each name cb-ast run, or say there is no shell: $(grep -i 'shell' "$STUB/agy-asked")"
-    else [ "$(grep -c 'You have no shell' "$STUB/agy-asked")" = 2 ] && ! grep -q 'cb-ast' "$STUB/agy-asked" \
-      || fail "with no ast-grep, the agy review's and judge's prompts do not each say there is no shell, or name cb-ast: $(grep -i 'shell\|cb-ast' "$STUB/agy-asked")"; fi
+    ! grep -q 'You have no shell' "$STUB/agy-asked" && [ "$(grep -c 'Your shell runs one read-only search a call, with no chain or pipe: rg, grep, find, ls, git diff' "$STUB/agy-asked")" = 2 ] \
+      || fail "with ast-grep $x, the agy review's and judge's prompts do not each name the searches the guard lets through, or say there is no shell: $(grep -i 'shell' "$STUB/agy-asked")"
+    [ "$(grep -c 'Read it there' "$STUB/agy-asked")" = 2 ] || fail "with ast-grep $x, the agy review's and judge's prompts do not each name the file of the change: $(grep -i 'Read it' "$STUB/agy-asked")"
+    if [ $x = on ]; then [ "$(grep -c "cb-ast run -p '<pattern>' -l <language>" "$STUB/agy-asked")" = 2 ] \
+      || fail "with ast-grep installed, the agy review's and judge's prompts do not each name cb-ast run: $(grep -i 'cb-ast' "$STUB/agy-asked")"
+    else ! grep -q 'cb-ast' "$STUB/agy-asked" || fail "with no ast-grep, a prompt names cb-ast: $(grep -i 'cb-ast' "$STUB/agy-asked")"; fi
   done
 }
