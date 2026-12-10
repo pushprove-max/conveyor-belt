@@ -16,6 +16,8 @@
 set -uo pipefail
 s=${1:-}
 no() { printf '%s\n' "$1" >&2; exit 2; }
+# shellcheck source=../lib/guardfail.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../lib/guardfail.sh" || no "conveyor: the guards cannot load lib/guardfail.sh, so no guard can run on this call: it is refused" # guardname()
 [ -f "$s" ] && [ -r "$s" ] && jq -e 'objects' "$s" >/dev/null 2>&1 \
   || no "conveyor: the card's settings file ${s:-(none named)} cannot be read, so no guard can run on this call: it is refused"
 dir=${CLAUDE_PROJECT_DIR:-}
@@ -47,7 +49,7 @@ while IFS=$'\t' read -r t onfail cmd; do
   [ -n "$cmd" ] || continue
   out=$(cd "$dir" && printf '%s' "$in" | timeout --kill-after=5 "$t" bash -c "$cmd" 2> "$err"); rc=$?
   # The hook's name for a message: the last script the command names (the card's are '<root>'/.claude/hooks/<name>).
-  name=$(grep -oE "[^/'\" ]+\.(sh|py|mjs|js)" <<<"$cmd" | tail -n 1); [ -n "$name" ] || name=${cmd:0:80}
+  name=$(guardname "$cmd")
   [ $rc != 2 ] || no "$(cat "$err")"
   if [ $rc = 0 ] && [ -n "$out" ] && jq -e 'objects' <<<"$out" >/dev/null 2>&1; then
     why=$(jq -r 'select(.decision == "block" or (.hookSpecificOutput.permissionDecision | IN("deny", "ask")))

@@ -83,7 +83,7 @@
       # recorded, its split was recorded without it, or its recorded dependencies are not yet in the issue
       # read. A rule, so a list of all issues, the Board and a run limited by --only show it and name why. Its note is
       # read on any line of its own text, as splitmade() finds it there: an owner may write above it.
-      def splitwait: .number as $no | [bodylines[] | capture("^\\s*Follow-up of #(?<p>[0-9]+): slice (?:[0-9]+ of [0-9]+\\. Conveyor card (?<c>[^ ]+) split #)?")] as $s
+      def splitwait: .number as $no | [bodylines[] | splitnote] as $s
         | (first($s[] | select($filing[.p] == true) | "the split of #\(.p), whose slices are being filed now")
           // first($s[] | select($unrecorded[.c // ""] == true) | "the split of #\(.p) that card \(.c) stopped filing, until a card of #\(.p) records it or withdraws this slice")
           // first($s[] | select(.c != null and ($kept[.c] | arrays | any(.[]; . == $no) | not)) | "the split of #\(.p) by card \(.c), whose records do not keep this slice")

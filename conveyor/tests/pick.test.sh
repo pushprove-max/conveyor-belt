@@ -457,3 +457,27 @@ t_pickmodelsagy() {
     && [ "$(jq -c .pick "$p")" = '{"builder":{"gemini-4-neon-high":{"min":"low","max":"xhigh"},"gemini-9-x":{"max":"max"}}}' ] \
     || fail "Neon's own efforts, or max for a model agy lists no effort for, were not saved: $(jq -c .pick "$p")"
 }
+
+# Bugs caught (self-heals): cX of #7 closed #101 (a.sh) and stopped before its grown line; cY handed #101 on to #102
+# and landed with no filing; cZ grew again and filed #104 for a.sh, replacing nothing; cW closed #104 and stopped; cV
+# handed #104 on to #105. testpick() took #7's first grown line after cX as filed in #101's place, so the card with no
+# GitHub issue D (`Depends on: #101`) waited on #104; and it read each handoff of #7 for a.sh, whatever slice it
+# handed on, so D waited on #105. D waits on #102 alone. Each probe gives testpick() one open issue.
+t_pickhandoff() {
+  local got n
+  setup '[]'
+  jq -cn '{card: "cX", step: "start", time: "2026-11-01T00:00:01Z", replaces: [{n: 101, files: ["a.sh"], open: true}]},
+    {card: "cY", step: "start", time: "2026-11-02T00:00:01Z", handed: [{n: 101, files: ["a.sh"], to: [102]}]},
+    {card: "cZ", step: "start", time: "2026-11-03T00:00:01Z", replaces: []},
+    {card: "cZ", step: "grown", time: "2026-11-03T00:00:02Z", grown: {filed: [104], slices: [{files: ["a.sh"]}]}},
+    {card: "cW", step: "start", time: "2026-11-04T00:00:01Z", replaces: [{n: 104, files: ["a.sh"], open: true}]},
+    {card: "cV", step: "start", time: "2026-11-05T00:00:01Z", handed: [{n: 104, files: ["a.sh"], to: [105]}]}
+    | {issue: 7, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .' >> "$ST/cards.jsonl" || fail "the lines of #7 could not be written"
+  mkdir -p "$ST/testactions" && jq -cn '{cards: [{id: "D", title: "d", body: "Do d.\n\nDepends on: #101"}]}' > "$ST/testactions/cards.json" \
+    || fail "the record of the cards with no GitHub issue could not be written"
+  for n in 104:D 105:D 102:; do
+    printf '[%s]' "$(issue "${n%:*}" 2026-01-01)" > "$T/$CASE/iss"
+    got=$(fx_in 'LOCKHELD="" TCPROBE=id testpick "$(cat "$T/$CASE/iss")" | sed -n "s/^c:\([^ ]*\) .*/\1/p"'; cat "$T/$CASE/run.out")
+    [ "$got" = "${n#*:}" ] || fail "with #${n%:*} open, testpick took '$got' (want '${n#*:}': D waits on #102, which #101 was handed on to, not on #104, a later grown change, nor #105, handed on from #104)"
+  done
+}

@@ -140,6 +140,45 @@ t_splitdepsfollowup() {
   [ "$got" = "G S " ] || fail "testpick took F while S, a split part of #7, was ready to be picked: $got"
 }
 
+# The record lines of issue 7 given as <jq program> (a stream of {card, step, time, ...}), added to the card records;
+# and the record of the cards with no GitHub issue holding D alone, which depends on #<n>.
+sdgrown() { # <jq program> <n>
+  jq -cn "$1"' | {issue: 7, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: ""} + .' >> "$ST/cards.jsonl" || fail "the lines of #7 could not be written"
+  mkdir -p "$ST/testactions" && jq -cn --arg n "$2" '{cards: [{id: "D", title: "d", body: "Do d.\n\nDepends on: #\($n)"}]}' > "$ST/testactions/cards.json" \
+    || fail "the record of the cards with no GitHub issue could not be written"
+}
+# Bug caught (self-heals): card X of #7 closed #101 (a.sh) and filed #102 in its place; later card Y of #7 grew again
+# and filed #104 for a.sh, replacing nothing. testpick() read every grown line of #7 as filed in #101's place, so D
+# (`Depends on: #101`) waited on #104 too. D waits on #102 while it is open, and not on #104.
+t_splitdepsregrow() {
+  local got
+  setup '[]'
+  sdgrown '{card: "cX", step: "start", time: "2026-11-01T00:00:01Z", replaces: [{n: 101, files: ["a.sh"], open: true}]},
+    {card: "cX", step: "grown", time: "2026-11-01T00:00:02Z", grown: {filed: [102], slices: [{files: ["a.sh"]}]}},
+    {card: "cY", step: "start", time: "2026-11-02T00:00:01Z", replaces: []},
+    {card: "cY", step: "grown", time: "2026-11-02T00:00:02Z", grown: {filed: [104], slices: [{files: ["a.sh"]}]}}' 101
+  printf '[%s]' "$(issue 104 2026-01-01)" > "$T/$CASE/iss"; got=$(sdprobe ':')
+  [ "$got" = "D " ] || fail "testpick held D (Depends on: #101) on #104, which a later card of #7 filed and which replaced nothing: '$got'"
+  printf '[%s]' "$(issue 102 2026-01-01)" > "$T/$CASE/iss"; got=$(sdprobe ':')
+  [ "$got" = "" ] || fail "testpick took D (Depends on: #101) while #102, filed in #101's place, was open: '$got'"
+}
+# Bug caught (self-heals): c7 recorded #100101 (src/s1.sh) as replaced and stopped; the owner edited #100101 to take
+# src/s2.sh; c8 closed it (src/s2.sh) and stopped; c9 filed #100102 (src/s1.sh) and #100103 (src/s2.sh). testpick()
+# joined c7's stale src/s1.sh, so D (`Depends on: #100101`) waited on #100102. D waits on #100103 alone, as growgone()
+# takes the files of the last start line that saw #100101 open.
+t_splitdepsstalefiles() {
+  local got
+  setup '[]'
+  sdgrown '{card: "c7", step: "start", time: "2026-11-01T00:00:01Z", replaces: [{n: 100101, files: ["src/s1.sh"], open: true}]},
+    {card: "c8", step: "start", time: "2026-11-01T00:00:02Z", replaces: [{n: 100101, files: ["src/s2.sh"], open: true}]},
+    {card: "c9", step: "start", time: "2026-11-01T00:00:03Z", replaces: [{n: 100101, files: ["src/s2.sh"], open: false}]},
+    {card: "c9", step: "grown", time: "2026-11-01T00:00:04Z", grown: {filed: [100102, 100103], slices: [{files: ["src/s1.sh"]}, {files: ["src/s2.sh"]}]}}' 100101
+  printf '[%s]' "$(issue 100102 2026-01-01)" > "$T/$CASE/iss"; got=$(sdprobe ':')
+  [ "$got" = "D " ] || fail "testpick held D (Depends on: #100101) on #100102 by c7's stale src/s1.sh: '$got'"
+  printf '[%s]' "$(issue 100103 2026-01-01)" > "$T/$CASE/iss"; got=$(sdprobe ':')
+  [ "$got" = "" ] || fail "testpick took D (Depends on: #100101) while #100103, filed for its src/s2.sh, was open: '$got'"
+}
+
 # Bug caught: the warning for an umbrella whose slice landed off main said each slice landed or was closed as done,
 # though slice c2-71's card was plainly shut (`shut`, OWNSHUT), which does neither. Slice c2-72 landed as a commit that
 # main does not hold. The warning names c2-71 as shut without landing.
