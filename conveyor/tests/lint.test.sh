@@ -558,7 +558,8 @@ t_linttestpipe() {
 # Bug: with no file named, the pipe check skipped hooks/*.test.sh and a helper under a tests folder: name both.
 t_linttestpipedefault() {
   local p='|' r="$T/$CASE/r" out
-  mkdir -p "$r/.conveyor" "$r/hooks" "$r/a/tests" && cp "$SRC/../.conveyor/test-lint.sh" "$r/.conveyor/" && git -C "$r" init -q
+  mkdir -p "$r/.conveyor" "$r/hooks" "$r/a/tests" "$r/conveyor/lib" && cp "$SRC/../.conveyor/test-lint.sh" "$r/.conveyor/" \
+    && cp "$SRC/lib/shscan.awk" "$r/conveyor/lib/" && git -C "$r" init -q # the lint loads shscan.awk from the checkout
   printf '%s\n' "x $p grep -q y" | tee "$r/hooks/h.test.sh" > "$r/a/tests/b-helper.sh"
   out=$(bash "$r/.conveyor/test-lint.sh")
   [ "$(grep -o '^[a-z/.-]*:1:' <<<"$out" | sort | paste -sd' ')" = 'a/tests/b-helper.sh:1: hooks/h.test.sh:1:' ] \

@@ -335,9 +335,9 @@ machinerestart() { # [--now | --cancel]
     [ "$(cat "$RESTARTF" 2>/dev/null)" = "$mine" ] || { echo "conveyor: the restart was cancelled: the machine's Conveyor is not restarted" >&2; return 1; }
     if [ "$SECONDS" -ge "$end" ]; then
       mlocked restartdrop "$mine"
-      echo "conveyor: the machine's Conveyor is not restarted: cards still run after $lim minute$([ "$lim" = 1 ] || echo s) in $busy; each project starts new cards again" >&2; return 1
+      echo "conveyor: the machine's Conveyor is not restarted: cards or a release run still run after $lim minute$([ "$lim" = 1 ] || echo s) in $busy; each project starts new cards again" >&2; return 1
     fi
-    [ -n "$told" ] || { told=1; echo "conveyor: no project starts a new card; the machine's Conveyor restarts once the cards running end: $busy"; }
+    [ -n "$told" ] || { told=1; echo "conveyor: no project starts a new card; the machine's Conveyor restarts once the cards and release runs running end: $busy"; }
     sleep "$MACHINE_RESTART_POLL"
   done
   case $rc in
@@ -347,9 +347,13 @@ machinerestart() { # [--now | --cancel]
   esac
 }
 restartme() { jq -cn --argjson p "$1" --arg t "$(p_started "$1")" '{pid: $p, started: $t, since: (now | todate)}'; } # <pid>: its marker
-# <marker>: under the machine's lock, the marker written, unless a machine-restart that lives waits already.
+# <marker>: under the machine's lock, the marker written, unless a machine-restart that lives waits already. One whose
+# restart has begun (restartgoing()) is not named as one --cancel stops: restartcancel() refuses it.
 restartmark() {
-  local p; if p=$(restarting); then echo "conveyor: a restart of the machine's Conveyor already waits (pid $p); conveyor.sh machine-restart --cancel stops it" >&2; return 1; fi
+  local p; if p=$(restarting); then
+    if restartgoing; then echo "conveyor: the machine's Conveyor restarts already (pid $p): the restart cannot be stopped" >&2
+    else echo "conveyor: a restart of the machine's Conveyor already waits (pid $p); conveyor.sh machine-restart --cancel stops it" >&2; fi
+    return 1; fi
   printf '%s\n' "$1" > "$RESTARTF.new" && mv -f "$RESTARTF.new" "$RESTARTF"
 }
 restartdrop() { [ "$(cat "$RESTARTF" 2>/dev/null)" != "$1" ] || rm -f "$RESTARTF"; } # <marker>: removed when it is still that one
@@ -391,7 +395,8 @@ restartcancel() {
 # Once the service stopped, still under that lock, each open card whose process is gone, or that names none, is added
 # too (restartnowafter()), unless the first read found its process gone (a crash's) or not run by the service (one
 # that ends during the stop then ends by a crash), and each whose process still
-# lives (one the service does not run, as a `land-branch` from a terminal) is taken out. At each look, a project's loop
+# lives (one the service does not run, as a `land-branch` from a terminal) is taken out, as is each that a line marks
+# outside the service (offService), its process gone or not. At each look, a project's loop
 # reads the list under that lock (restartnowcards()) and gives back each of its cards there whose process is gone as
 # `retry <card>` does,
 # its work kept, in place of the block of a card that a crash stopped (revive(), lib/run.sh); a card not there is

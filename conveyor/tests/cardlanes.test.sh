@@ -514,13 +514,18 @@ t_lanesunkept() {
     || fail "the kept snapshot with #6, card $c and the fix of $r started since: started $(jq -c '.recordsNow.started' <<<"$out") queue.unserved $(jq -c '.queue.unserved' <<<"$out")"
 }
 # Bug (issue 1906): the turn's one same-file check judged only the first issue a free lane starts, so the picks after
-# it started the next ones unjudged. lanefirst <count> gives the first <count> issues whose kind a free lane starts,
-# in queue order, passing over the kinds no free lane takes.
+# it started the next ones unjudged. And (self-heals list): each issue whose kind a free lane starts was counted, with
+# no lane left for it, so #5 and #6 (plain) filled a count of 2 with one issue lane free, and the turn's second pick
+# started #7 (`Flaky test:`) on the test lane, unjudged. The check, as overlap() calls it (laneovl()), gives the
+# issues the turn's picks take in queue order: #5 on the issue lane, then #7 on the test lane, passing over #8
+# (release) and #6, whose lane #5 holds.
 t_lanefirstcount() {
-  setup '[]'
+  setup "$(jq -cs . <(issue 5 2025-12-01) <(issue 8 2026-01-01 | jq -c '.body = "Fix it.\n\nRelease fix: 1.2.0"') <(issue 6 2026-01-02) \
+    <(issue 7 2026-02-01 | jq -c '.title = "Flaky test: a.test.sh fails at random"'))"; : > "$ST/cards.jsonl"
+  ctlset '.cap = 2 | .lanes = [["issue"], ["test"]]'
   local got
-  got=$(printf '%s\n' '{"take": ["issue", "test"]}' '5 release' '6 issue' '7 test' '8 issue' | lanefn lanefirst 2 | tr '\n' ' ')
-  [ "$got" = '6 7 ' ] || fail "lanefirst 2 on #5 (release), #6 (issue), #7 (test), #8 (issue) with issue and test lanes free gave '$got', not #6 and #7; $(cat "$T/$CASE/err")"
+  got=$(LANESHELD='[]' lanefn laneovl "$(cat "$ST/control.json")" '[]' "$(cat "$STUB/issues.json")" '' 2 | tail -n +2 | tr '\n' ' ')
+  [ "$got" = '5 7 ' ] || fail "laneovl ... 2 on #5 (issue), #8 (release), #6 (issue), #7 (test) with one issue and one test lane free gave '$got', not #5 and #7; $(cat "$T/$CASE/err")"
 }
 
 # <command> [<arg>...] with each reading of the queue of cards with no GitHub issue (testpick() reads it with one

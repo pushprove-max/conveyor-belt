@@ -16,7 +16,9 @@
 # mainRed), test (a Tests page card: its file; a flaky-test issue: its title, lib/flaky.sh), followup (a review
 # follow-up with no GitHub issue: an entry, which has no number, with the follow-up label $fu, but a split part, whose
 # label is "Split part of #<n>", lib/slices.sh), else issue: a GitHub issue with that label is one too.
-CARDKIND='def cardkind($fu): ((.labels // []) | map(if type == "object" then .name else . end)) as $l
+# cardorigin() below reads a slice's header with sliceby() (GROWSLICE, lib/grow.sh), which CARDKIND carries.
+[ -n "${GROWSLICE:-}" ] || . "${BASH_SOURCE[0]%/*}/grow.sh" || return 1
+CARDKIND=$GROWSLICE'def cardkind($fu): ((.labels // []) | map(if type == "object" then .name else . end)) as $l
   | (.label // "" | tostring) as $k | (.body // "" | tostring) as $b
   | if ($k | startswith("Self-heals batch")) or ($b | startswith("Conveyor'"'"'s self-heals list holds the findings")) then "heal"
     elif (.branch | type) == "string" or ($k | startswith("Branch: ")) then "hand"
@@ -27,14 +29,18 @@ CARDKIND='def cardkind($fu): ((.labels // []) | map(if type == "object" then .na
 # The origin of a card, from the same issue, entry or picked line fields as its kind, which every picked line names
 # (origin, whether the lanes are on or off; the snapshot counts the cards and dollars of each: jq/metrics.jq): main-red
 # (kind red), release-fix (kind release), other (kind heal or hand: a self-heals batch or a land-branch card), split-slice
-# (a split part: an entry labelled "Split part of #<n>", or a GitHub issue whose body opens "Follow-up of #<n>: slice
-# <i> of <k>." as splitfile() files it, lib/slices.sh), review-followup (an entry or a GitHub issue with the follow-up
-# label $fu, as followups() files it), github-issue (any other GitHub issue), else other (a Tests page or suite plan card).
+# (a split part: an entry labelled "Split part of #<n>", or a GitHub issue with the follow-up label $fu whose body has
+# as its first line the slice header splitfile() writes, "Follow-up of #<n>: slice <i> of <k>. Conveyor card <card> ", read
+# by sliceby(), lib/grow.sh), review-followup (an entry or a GitHub issue with the follow-up label $fu, as followups()
+# files it), github-issue (any other GitHub issue), else other (a Tests page or suite plan card). Bug: a GitHub issue
+# whose author wrote such a first line, with no follow-up label and no filing card, was counted a split slice.
 def cardorigin($fu): cardkind($fu) as $c
+  | (((.labels // []) | map(if type == "object" then .name else . end) | index($fu)) != null) as $f
   | if $c == "red" then "main-red" elif $c == "release" then "release-fix" elif $c == "heal" or $c == "hand" then "other"
-    elif (.label // "" | tostring | startswith("Split part of #")) or (.body // "" | tostring | test("^\\s*Follow-up of #[0-9]+: slice [0-9]+ of [0-9]+\\."))
+    elif (.label // "" | tostring | startswith("Split part of #"))
+      or ((.number | type) == "number" and $f and (.body // "" | tostring | split("\n")[0:1] | sliceby("[0-9]+")) != null)
     then "split-slice"
-    elif $c == "followup" or ((.labels // []) | map(if type == "object" then .name else . end) | index($fu)) != null then "review-followup"
+    elif $c == "followup" or $f then "review-followup"
     elif (.number | type) == "number" and .number > 0 then "github-issue" else "other" end;'
 # laneplan($lanes; $lend; $cap; $held; $queued): what the free lanes (1 to the cap, less the lanes $held) start now.
 # An open lane starts any kind; a lane with kinds starts the first of its kinds that is queued ($queued: the kinds of
@@ -69,10 +75,11 @@ lanestaken() { # <the loop's own cards in progress, "<pid> <card>" one a line>
 # Under the lock (pick()), in two passes. lanejq <control record> <held> null: the plan with the queue not read yet:
 # while every free lane is open, its of is the lane of each kind (the first free lane), and narrow is false; with a free
 # lane that has kinds, what that lane starts hangs on the queue, which pick() reads (its release limit first) with
-# lanequeue. <held>: the lanes the loop's cards hold (lanestaken()).
-lanejq() { # <control record> <held> <the kinds queued, a json list, or null>
-  jq -c --argjson d "$CAP0" --argjson h "$2" --argjson q "$3" --argjson all "$LANEKINDS" --argjson max "$LANESMAX" \
-    "$LANEPLAN"'laneplan(.lanes; .laneLend == true; .cap // $d; $h; $q)' <<<"$1"
+# lanequeue. <held>: the lanes the loop's cards hold (lanestaken()). With <rest> (lanequeue()), the plan keeps it as
+# its rest, for lanefirst().
+lanejq() { # <control record> <held> <the kinds queued, a json list, or null> [<rest, a json list>]
+  jq -c --argjson d "$CAP0" --argjson h "$2" --argjson q "$3" --argjson r "${4:-null}" --argjson all "$LANEKINDS" --argjson max "$LANESMAX" \
+    "$LANEPLAN"'laneplan(.lanes; .laneLend == true; .cap // $d; $h; $q) | if $r == null then . else .rest = $r end' <<<"$1"
 }
 # What of a control record the lanes' plan reads, as one line: null while every lane is open (the pick is then
 # today's, at any cap). The loop's turn gives the pick that of the record the same-file check judged under (LANESEEN,
@@ -91,9 +98,9 @@ lanekey() { # <control record>
 # only while none of its own kinds is queued there. The pick's plan keeps the kinds queued, each by its candidate, and
 # those lines (kinds, upkinds: planput(), lib/pickplan.sh), and its commit takes them, reading no queue again, less the
 # kinds of the candidates the turn took on that plan (plankinds()); only the plan comes from the control record it is
-# given.
+# given. The plan's rest is the kinds queued of the candidates that are not the issues it prints (lanefirst()).
 lanequeue() { # <control record> <held> <open issues json> <retried or "">
-  local k u up m=$4 o=${ONLY:-} kf x
+  local k u up m=$4 o=${ONLY:-} kf x r
   if [ "${PICKPASS:-}" = commit ]; then k=$(planget kinds) && up=$(planget upkinds) || return 1; else
   kf='INDEX(.number) as $i | $u[] | "\(.) \($i[tostring] | cardkind($fu))"'
   u=$(upnext "$3" "$4" | jq -c 'map(.number)') || return 1
@@ -108,8 +115,9 @@ lanequeue() { # <control record> <held> <open issues json> <retried or "">
   if [ -z "$m" ] && [ -z "$o" ] && [ -s "${MAINRED:-}" ] && u=$(REDPROBE=1 redpick); then while read -r x; do [ -z "$x" ] || k+="- $x"$'\n'; done <<<"$u"; fi
   if [ -z "$m" ] && [ -s "${TACARDS:-}" ] && u=$(ONLY=$o TCPROBE=id testpick "$3"); then k+=$u$'\n'; fi
   planput kinds "$k" && planput upkinds "$up" || return 1; fi
+  r=$(plankinds "${k#"$up"}") # k's lines begin with the issues printed below (up)
   k=$(plankinds "$k")
-  lanejq "$1" "$2" "$(jq -Rsc '[splits("\n") | select(. != "")] | unique' <<<"$k")" || return 1
+  lanejq "$1" "$2" "$(jq -Rsc '[splits("\n") | select(. != "")] | unique' <<<"$k")" "$(jq -Rsc '[splits("\n") | select(. != "")] | unique' <<<"$r")" || return 1
   [ -z "$up" ] || printf '%s\n' "$up"
 }
 # unserved($c; $cap0; $max; $queued): the kinds of the cards queued ($queued: [{id, kind}]) that no lane of the control
@@ -132,13 +140,29 @@ lanesunserved() {
     || { echo "lanesunserved: the control record does not read: no kind is named unserved" >&2; return 0; }
   [ -z "$r" ] || printf '%s\n' "$r"
 }
-# The issues the picks take, of lanequeue()'s lines on the input: the first <count> (1 when not given) whose kind a free
-# lane starts (the plan's take), as pick()'s own loop over them takes them. The same-file check (overlap(),
-# lib/pick.sh) judges those.
-lanefirst() { # [<count>]
-  local p n k c=${1:-1}
-  read -r p && p=" $(jq -r '.take | join(" ")' <<<"$p") " || return 1
-  while [ "$c" -gt 0 ] && read -r n k; do [[ $p != *" $k "* ]] || { echo "$n"; c=$((c - 1)); }; done
+# The issues the picks take, of lanequeue()'s lines on the input (its plan, then "<issue> <kind>" lines): the first
+# <count> (1 when empty), each as the turn's next pick() takes it on the plan the pick before it left: the first issue
+# of the queue, not taken yet, whose kind a free lane starts (the plan's take). It holds that lane (the plan's of), and
+# the next issue is read from the queue's start again on the plan made again (laneplan()) under <the control record>,
+# with that lane held besides <held> and the kinds queued less that issue's: the plan's rest (the cards queued that
+# are not these issues) with the kinds of the issues not taken. The same-file check (overlap(), lib/pick.sh) judges
+# those. Bugs: each issue whose kind the first plan's take named was counted, so with one issue lane and one test lane
+# free two plain issues filled a count of 2, and the turn's second pick started the `Flaky test:` issue after them on
+# the test lane, unjudged; and the queue was read on past each issue taken, never from its start, so a `Flaky test:`
+# issue ahead of a plain one, passed over while the free lanes took only issue, was not judged when the plain one's
+# pick turned a lane to test, though the next pick started it.
+lanefirst() { # <count> <control record> <held>
+  local p
+  read -r p || return 1
+  jq -Rnr --argjson p "$p" --argjson c "${1:-1}" --argjson ctl "$2" --argjson h "$3" --argjson d "$CAP0" --argjson all "$LANEKINDS" --argjson max "$LANESMAX" \
+    "$LANEPLAN"'[inputs | capture("^(?<n>[^ ]+) (?<k>[^ ]+)$")?] as $q
+    | def next: . as $s | if ($s.took | length) >= $c then $s else
+        (first(range($q | length) | select((IN($s.took[]) | not) and ($q[.].k | IN($s.plan.take[])))) // null) as $i
+        | if $i == null then $s else
+            ($s.took + [$i]) as $t | ($s.held + [$s.plan.of[$q[$i].k]]) as $hh
+            | ((($p.rest // []) + [range($q | length) as $j | select($j | IN($t[]) | not) | $q[$j].k]) | unique) as $qk
+            | {took: $t, held: $hh, plan: laneplan($ctl.lanes; $ctl.laneLend == true; $ctl.cap // $d; $hh; $qk)} | next end end;
+      {plan: $p, held: $h, took: []} | next | .took[] | $q[.].n'
 }
 # The issues the same-file check judges with the lanes narrow (overlap(), lib/pick.sh): lanefirst() <count> of
 # lanequeue()'s lines, from the live queue (upnext()) as the pick reads it, read once: lanequeue() gets that list
@@ -149,7 +173,7 @@ lanefirst() { # [<count>]
 laneovl() { # <control record> <held> <open issues json> <retried or ""> <count>
   local UPKEPT UPKEY p
   UPKEPT=$(upnext "$3" "$4") || return 0
-  upkey UPKEY "$3" "$4"; lanequeue "$1" "$2" "$3" "$4" | { read -r p && jq -ce '.take | arrays' <<<"$p" || exit 0; { printf '%s\n' "$p"; cat; } | lanefirst "$5"; }
+  upkey UPKEY "$3" "$4"; lanequeue "$1" "$2" "$3" "$4" | { read -r p && jq -ce '.take | arrays' <<<"$p" || exit 0; { printf '%s\n' "$p"; cat; } | lanefirst "$5" "$1" "$2"; }
 }
 # The main-red fix cards the pick would start ahead of the queue (redpick(), lib/mainred.sh), for the Board's view of
 # the lanes (the snapshot's queue.red): each entry of the main-red record with a case or a push block whose card is not

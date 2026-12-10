@@ -559,8 +559,6 @@ t_snapsamesums() {
       '{main: $o, stateDir: $sd, dayUsd: 1, records: [{repo: "belt", main: $m}, {repo: "other", main: $l}]}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
     || fail "the host file could not be made"
   loop snapshot --fresh > /dev/null || fail "no snapshot"
-  snapsamenow() { ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; trap 'if snapsame; then echo same >&3; else echo due >&3; fi' EXIT
-    . "$SRC/conveyor.sh" snapshot --times > /dev/null 2>&1 ) 3>&1; }
   [ "$(snapsamenow)" = same ] || fail "snapsame() did not keep the snapshot it had just built"
   echo '{"x":1}' > "$ST/snapgh/cardparents.new" || fail "the half-written answer could not be made"
   [ "$(snapsamenow)" = same ] || fail "snapsame() counted a cardparents.new that github() had not moved into place"

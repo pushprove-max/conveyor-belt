@@ -145,8 +145,8 @@ lineshunks() { # <worktree> [<tree>] [<to tree>]
 }
 # Of the files named on stdin (one a line) that differ between <tree a> and <tree b> in <worktree>, those whose change
 # is of comments or whitespace alone (#2140), one a line: a .sh, .js, .mjs or .py file on both trees, not the same on
-# both, whose lines that are not comment or blank lines (lib/code.awk, which .conveyor/test-changed.sh commentonly reads
-# too) are the same once each is cut of the blanks that are not data and the blank ones are left out (lib/code.awk
+# both, whose lines that are not comment or blank lines (lib/code.awk) are the same once each is cut of a comment after
+# its code and of the blanks that are not data, and the blank ones are left out (lib/code.awk
 # with lit: a Python line keeps its indentation, a line inside a heredoc, a quoted string, a triple-quoted string or a
 # template string keeps the blanks inside it, blank or not; #2891). rerunsince() keeps the passes of the tests that read such a file and names it in no `changed` line. Not printed: a
 # file of another type, a file new or gone, one whose mode changed (with its comments too or not: bug, a fix that took
@@ -162,7 +162,8 @@ codesame() { # <worktree> <tree a> <tree b>
     case $m in 100644|100755) ;; *) continue ;; esac
     [ "$(git -C "$1" --literal-pathspecs ls-tree "$3" -- "$f" 2>/dev/null | cut -d' ' -f1)" = "$m" ] || continue
     a=$(git -C "$1" cat-file blob "$2:$f" 2>/dev/null && echo .) && b=$(git -C "$1" cat-file blob "$3:$f" 2>/dev/null && echo .) \
-      && [ "$a" != "$b" ] && a=$(awk -v lang=$l -v lit=1 -v casefile="$c" -f "$HERE/lib/code.awk" <<<"${a%.}") && b=$(awk -v lang=$l -v lit=1 -v casefile="$c" -f "$HERE/lib/code.awk" <<<"${b%.}") \
+      && [ "$a" != "$b" ] && a=$(awk -v lang=$l -v lit=1 -v casefile="$c" -f "$HERE/lib/shscan.awk" -f "$HERE/lib/code.awk" <<<"${a%.}") \
+      && b=$(awk -v lang=$l -v lit=1 -v casefile="$c" -f "$HERE/lib/shscan.awk" -f "$HERE/lib/code.awk" <<<"${b%.}") \
       && [ "$a" = "$b" ] \
       && printf '%s\n' "$f"
   done

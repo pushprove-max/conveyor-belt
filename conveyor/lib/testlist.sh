@@ -154,8 +154,8 @@ owncases() { # <worktree> <file> [<tree a> <tree b>]
   local c a=${3:-HEAD} b=${4:-} d=(--cached "${3:-HEAD}")
   [ -z "$b" ] || d=("$a" "$b")
   git -C "$1" cat-file -e "$a:$2" 2>/dev/null || return 1
-  c=$({ git -C "$1" show "$a:$2" | awk -v q="'" "$CASESCAN" | sed 's/^/a\t/'
-    git -C "$1" show "$b:$2" | awk -v q="'" "$CASESCAN" | sed 's/^/b\t/'
+  c=$({ git -C "$1" show "$a:$2" | awk -f "$HERE/lib/shscan.awk" -f "$HERE/lib/casescan.awk" | sed 's/^/a\t/'
+    git -C "$1" show "$b:$2" | awk -f "$HERE/lib/shscan.awk" -f "$HERE/lib/casescan.awk" | sed 's/^/b\t/'
     git -C "$1" diff -U0 --no-renames --no-color --no-ext-diff --no-textconv "${d[@]}" -- "$2" | sed 's/^/d\t/'; } 2>/dev/null | awk -F'\t' '
     # The line x of side s (a: the file at HEAD, b: the staged one) that the change takes out or adds, l.
     function at(s, x, l,   i, k) {

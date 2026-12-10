@@ -152,7 +152,7 @@ roomed() { # <machine settings>; under the machine lock: prints why not, else ta
   local h=$1 r why='' used s p t mine f c
   if [ "$(jq -r .unread <<<"$h")" = true ]; then why="waiting for a machine slot: the host file could not be read, so the machine's cap and pause are not known"
   elif [ "$(jq -r .paused <<<"$h")" = true ]; then why="the machine's Conveyor is paused (the host file's mode)"
-  elif restarting >/dev/null; then why="the machine's Conveyor restarts once every project's cards are done (conveyor.sh machine-restart): no new card starts until then"
+  elif restarting >/dev/null; then why="the machine's Conveyor restarts once every project's cards and release runs are done (conveyor.sh machine-restart): no new card starts until then"
   fi
   c=$(jq -r .cap <<<"$h")
   if [ -z "$why" ] && [ "$c" != null ]; then

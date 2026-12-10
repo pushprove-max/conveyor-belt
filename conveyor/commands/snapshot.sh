@@ -134,9 +134,14 @@ snapghsame() {
 # changed. With the survey off nothing of the snapshot moves at the hour, and the pack is read only then.
 # Not when GitHub's limit (GHLIMIT, lib/ghlimit.sh) ended after KEPT's time: health's reason named it while it lasted,
 # and its end changes no file (one jq, only while the file is there).
+# Not when a ref of a remote (refs/remotes, or packed-refs, in main's git folder) is newer than KEPT: a push or fetch
+# by hand moves only that, and the build reads it (atorigin(), lib/push.sh: queue.red leaves out a push fix whose
+# commit origin holds). Bug: after `git push` by hand, the kept snapshot was redated with the stale queue.red.
 snapsame() {
-  local pf k on
-  read -r k _ < <(p_mtimes "$KEPT") \
+  local pf k on g
+  g=$(git -C "$MAIN" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) \
+    && [ -z "$(find "$g/refs/remotes" "$g/packed-refs" -newer "$KEPT" -print -quit 2>/dev/null)" ] \
+    && read -r k _ < <(p_mtimes "$KEPT") \
     && { [ "$(printf '%(%Y%m%d%H)T' "$k")" = "$(printf '%(%Y%m%d%H)T' -1)" ] || { packget test.survey on && [ "$(surveyon "$on" 2>/dev/null)" = off ]; }; } \
     && { [ ! -e "$GHLIMIT" ] || [ "$(jq -r --argjson k "${k%%[.,]*}" '(.until | fromdateiso8601) as $u | $u > $k and $u <= now' "$GHLIMIT" 2>/dev/null)" != true ]; } \
     && p_newer "$KEPT.gh" "$SNAPIDLE" && snapghsame && ! compgen -G "$KEPT.*.asked" > /dev/null \

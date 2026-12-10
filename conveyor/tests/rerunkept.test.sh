@@ -419,6 +419,26 @@ t_rerunkepttimeout() {
     || fail "codesame of a.test.sh (only the note after '# timeout: 300' changed), b.test.sh ('# timeout: 300 (a note)' to 200), c.test.sh and $d (each '# timeout: 300' given a note) did not print a.test.sh and c.test.sh alone: $(cat "$T/$CASE/run.out")"
 }
 
+# Bugs it catches (self-heals list): codesame() kept a comment after code on a line (`f(); // note`, `x=1 # note`) as
+# code, so an edit of that comment alone ran the file's tests again; and a `<<` shift in `$((...))` opened a heredoc,
+# so a comment line after it counted as code. a.sh, b.js and c.py each change only such a comment, d.sh only a comment
+# line after `n=$((1<<x))`: codesame() prints all four. e.sh changes a `#` inside quotes, which is data: not printed.
+t_rerunkepttrailing() {
+  setup '[]'
+  local w=$T/$CASE/cards/c7 f
+  for f in a.sh b.js c.py d.sh e.sh; do echo x > "$R/$f"; done
+  cachelistsetup a.sh b.js c.py d.sh e.sh
+  printf '%s\n' 'x=1 # one note' > "$w/a.sh" && printf '%s\n' 'f(); // one note' > "$w/b.js" && printf '%s\n' 'x = 1  # one note' > "$w/c.py" \
+    && printf '%s\n' 'n=$((1<<x))' '# one note' 'y=2' > "$w/d.sh" && printf '%s\n' 'echo "a # one"' > "$w/e.sh" \
+    && git -C "$w" add -A && git -C "$w" write-tree > "$T/$CASE/ta" \
+    && printf '%s\n' 'x=1   # another note' > "$w/a.sh" && printf '%s\n' 'f();  /* another note' > "$w/b.js" && printf '%s\n' 'x = 1 # another' > "$w/c.py" \
+    && printf '%s\n' 'n=$((1<<x))' '# another note' 'y=2' > "$w/d.sh" && printf '%s\n' 'echo "a # two"' > "$w/e.sh" \
+    && git -C "$w" add -A || fail "the two trees could not be staged"
+  LASTPASS='' cachelistrun 'printf "%s\n" a.sh b.js c.py d.sh e.sh | codesame "$wt" "$(cat "$T/$CASE/ta")" "$(git -C "$wt" write-tree)" || :'
+  [ "$(paste -sd ' ' - < "$T/$CASE/run.out")" = "a.sh b.js c.py d.sh" ] \
+    || fail "codesame of a.sh, b.js, c.py (a comment after code changed), d.sh (a comment line after a shift in \$((...))) and e.sh (a # in quotes) did not print the first four alone: $(cat "$T/$CASE/run.out")"
+}
+
 # Card c7's last run of a.test.sh, b.test.sh and c.test.sh (each a helper h and the cases one, two and three) passed
 # one and three and failed two, and passed d.test.sh whole. The last pass of each read the file itself, and c.test.sh's
 # read s.sh too. A fix edits the body of two and three in each test file, h in b.test.sh, and the code of s.sh. The
