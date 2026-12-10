@@ -142,6 +142,8 @@ t_packfilestub() {
 # Bug it catches: the one-file runner started a card's test file with no share of the temp space, so a file started
 # when the space could not hold its share (the host file's testTmpMB), and wrote into what the belt needs. Here the
 # share is larger than any space and the host file's testTmpWaitSec is 0: the file does not start.
+# Bug it catches too (#3187): the runner logged no host line for a file it refused for want of room, so voidrun() took
+# it for a failed test, and a card's test step that ran it again and saw it pass recorded it as flaky.
 t_packfileshare() {
   setup '[]'
   packcopy .conveyor/test-file.sh .conveyor/test-share.sh
@@ -149,8 +151,11 @@ t_packfileshare() {
   pyfx
   mkdir -p "$XDG_CONFIG_HOME/conveyor" && printf '{"testTmpMB": 9999999, "testTmpWaitSec": 0}\n' > "$XDG_CONFIG_HOME/conveyor/host.json" \
     || fail "the host file could not be written"
-  fx_in "tests \"$FXWT\" test.fileCommand alone"
-  [ "$RC" != 0 ] && [ ! -e "$T/$CASE/ran" ] || fail "the file started with no room for its temp-space share: exit $RC, $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+  fx_in "tests \"$FXWT\" test.fileCommand alone; r=\$?; echo \"\$r\" > \"$T/$CASE/rc\"; voidrun \"$FXWT\" \"\$r\" > \"$T/$CASE/void\""
+  RC=$(cat "$T/$CASE/rc" 2>/dev/null)
+  [ "${RC:-0}" != 0 ] && [ ! -e "$T/$CASE/ran" ] || fail "the file started with no room for its temp-space share: exit $RC, $(cat "$T/$CASE/ran" "$T/$CASE/run.out" 2>&1)"
+  grep -q "^exit [0-9]*: a problem of the host, not of a test: .*MB is free to this user under" "$T/$CASE/void" \
+    || fail "a file not started for want of room in the temp space was read as a test result: $(cat "$T/$CASE/void" "$FXWT.test" "$T/$CASE/run.out" 2>&1)"
 }
 # Main ($R) with the one-file runner and a stand-in file t/s.sh, its `# timeout: 5` line, then <body>; the host file's
 # testTmpMB 1 and testTmpWaitSec <wait>; and stubs on $T/$CASE/bin: df shows no free room until <room> seconds from
