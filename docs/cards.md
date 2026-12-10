@@ -1373,7 +1373,9 @@ card's change. When the judge accepts a review finding whose own file and line a
 unlocked before the fix round, so the session can correct the test. A finding about other code that cites the test as
 proof, or an `UNPROVEN:` line, unlocks nothing. When main moved and the card's change conflicts with it, each
 locked test file that conflicts is unlocked before the session that fits the card onto main, so the session can merge
-it. A locked test file that does not conflict stays locked. When a session changes a proved test file, the check runs again before
+it. A locked test file that does not conflict stays locked. When the Lint check finds a finding of the change in a
+locked test file, that file is unlocked before the lint fix session, so the session can correct it. A locked test file
+with no lint finding stays locked. When a session changes a proved test file, the check runs again before
 the next review or landing, and the card is blocked when the check does not hold.
 
 When the repository is public on GitHub, a follow-up's finding is filed with each part the privacy check flags

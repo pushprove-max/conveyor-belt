@@ -561,15 +561,16 @@ buglock() { # <worktree> [<test file>...]
   [ $# != 0 ] || { rm -f "$w/$BUGLOCK"; return 0; }
   excludeadd "$w" "/$BUGLOCK" && mkdir -p "$w/${BUGLOCK%/*}" && printf '%s\n' "$BUGLOCK" "$@" > "$w/$BUGLOCK"
 }
-# A locked test leaves the lock when an accepted finding is about it, or when it conflicts at the move onto main (the
-# last lines here): a fix round's finding (<findings>: the numbered() lines of card.sh cardfix(), the review's
+# A locked test leaves the lock when an accepted finding or a lint finding is about it, or when it conflicts at the move
+# onto main (the last lines here): a fix round's finding (<findings>: the numbered() lines of card.sh cardfix(), the review's
 # findings() after the judge, so no UNPROVEN, DECLINED or other note line) whose own file:line (its at) is in that test file. Its path is read as the judge reads it (review.sh
 # judgemarks()): the worktree's path and its real path taken away, then a leading ./, so the judge and the lock agree
 # on which file a finding is about; the rest must equal the lock's line. A finding about other code that
 # cites the test as its proof, or a note that names it, unlocks nothing. Its line leaves the lock before the round's
 # session starts; the other lines stay, the lock's own path too (a finding at the lock unlocks nothing). With no test
 # file left, the lock goes. The move onto main (claim.sh settle()) gives it each file that conflicts there as such a
-# finding, before the session that fits the card onto main.
+# finding, before the session that fits the card onto main; the Lint check (lint.sh lintgate()) gives it each lint
+# finding of the change, before its fix session.
 bugunlock() { # <worktree> <numbered() lines>
   local f=$1/$BUGLOCK l k=() n=0 t=0
   [ -f "$f" ] && ! git -C "$1" ls-files --error-unmatch -- "$BUGLOCK" >/dev/null 2>&1 || return 0

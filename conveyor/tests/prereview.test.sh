@@ -105,3 +105,16 @@ t_prereviewgrowlint() {
   allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "lintfix|review lintfixed=1" ] \
     || fail "the review after the lint fix of the gate after a split's fix did not start with lintfixed set: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
 }
+
+# Bug it catches (#3186): the proof check of a changed proved test (bugreproof(), lib/bugcase.sh) ran only before the
+# split's fix, so a lint finding in a proved test, unlocked for the lint fix after that split, went to review unproved.
+# The first gate passes; the second fixes lint; bugreproof() records each call and whether that lint fix came first.
+t_prereviewgrowproof() {
+  ckpt after_build
+  # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
+  fx_in "$PREREVIEW"'grown="" lintfixed="" GROWN=""; growcheck() { GROWN=1; return 2; }
+    lintgate() { [ -n "$GROWN" ] || return 0; echo lintfix >> "$o"; return 2; }; bugreproof() { echo proof >> "$o"; }
+    go=end; cardreview'
+  allset; [ "$(paste -sd '|' "$T/$CASE/order" 2>/dev/null)" = "proof|lintfix|proof|review" ] \
+    || fail "the proof check did not run again after the lint fix of the gate after a split's fix, before the review: $(cat "$T/$CASE/order" "$T/$CASE/run.out" 2>&1)"
+}

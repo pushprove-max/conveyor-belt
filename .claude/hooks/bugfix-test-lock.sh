@@ -23,8 +23,9 @@
 # engine's lock of a card's proved tests (conveyor/lib/bugproof.sh buglock()):
 # the lock file itself is then refused too, and the refusal does not offer the
 # edit-the-lock route. Only an accepted review finding whose own file:line is
-# in a test, or a conflict in the test when the card's change moves onto main,
-# unlocks it, and the engine takes the line out (bugunlock()).
+# in a test, a lint finding of the change in the test (lint.sh lintgate()), or
+# a conflict in the test when the card's change moves onto main, unlocks it,
+# and the engine takes the line out (bugunlock()).
 
 INPUT=$(cat)
 . "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
@@ -95,14 +96,14 @@ while IFS= read -r TARGET; do
     if [ "$ABS" = "$SELF" ]; then
       cat >&2 <<EOF
 BLOCKED (bugfix-test-lock): .claude/bugfix-lock is Conveyor's lock of this card's proved tests. Do not change it.
-A test leaves the lock only when the judge accepts a review finding that names it: Conveyor then unlocks it before the fix round.
+A test leaves the lock only when the judge accepts a review finding that names it, or the Lint check finds a finding in it: Conveyor then unlocks it before the fix session.
 EOF
       exit 2
     fi
     if [ -n "$ENGINE" ]; then
       cat >&2 <<EOF
 BLOCKED (bugfix-test-lock): $REL is a proved failing test of this card, locked by Conveyor. Fix the code, not the test.
-If the test itself is wrong, say so in your reply: only a review finding that names it, once the judge accepts it, unlocks it.
+If the test itself is wrong, say so in your reply: only a review finding that names it, once the judge accepts it, or a lint finding in it unlocks it.
 EOF
       exit 2
     fi

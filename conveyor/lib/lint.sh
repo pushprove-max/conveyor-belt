@@ -713,6 +713,10 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
     rm -f "$wt.ready"; locked giveway "$c" "$wt" fixing
   else locked giveway "$c" "$wt" fix; fi
   began "$c" "$n" fix
+  # A proved test file that holds a finding leaves the bug-card lock, as for an accepted review finding at it
+  # (bugunlock(), lib/bugproof.sh): else the fix session cannot change it. The proof check runs again before the next
+  # review or landing (bugreproof(), lib/bugcase.sh).
+  bugunlock "$wt" "$(jq -c '.reported[]? | {at: "\(.file):\(.line)"}' "$o" 2>/dev/null)"
   redbrief "$c" "$n" "$6"; t=${LINTFIX//'<n>'/$k}$'\n'$t; t=$(WARMRESUME=1 session "$wt" "$5"$'\n\n'"$t" fix builder "$t" "$5") || { rm -f "$o"; block "$c" "$n" "$wt" "fix: $t"; return 1; }
   # lfix is the lint fix's own change, kept before donewhen.sh checked() can run a Done-when or project-check fix session: a
   # change one of those makes is another session's, and gets a new fix at the next landing gate.
