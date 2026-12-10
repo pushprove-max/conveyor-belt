@@ -191,10 +191,18 @@ t_packsharewaitclock() {
 # run t/s.sh through plain bash, so no case ran the engine's runner with a wait file: here it runs one short case of
 # this file (packnobrowser) as a file's run of its own, nested, since that runner is what is under test. The wait file
 # is a FIFO this case holds open, so each write the runner makes stays in it, in order: it holds 7 s before, and
-# each write, the first (as the slot wait begins) too, must hold 7 s or more.
+# each write, the first (as the slot wait begins) too, must hold 7 s or more. The 7 s come from the real writer,
+# share_take, with its wait (share_room) stubbed to one that began 7 s ago: a share_take that wrote its wait to another
+# file (self-heals entry h7c846a8624c7: a `.room` file was tried) leaves the runner 0 s to keep, and fails here too.
 t_packslotwaitkeep() {
   local d=$T/$CASE w fd ws=()
-  mkdir -p "$d" && mkfifo "$d/wait" && exec {fd}<>"$d/wait" && echo 7 >&"$fd" || fail "the wait file could not be made"
+  mkdir -p "$d" && mkfifo "$d/wait" && exec {fd}<>"$d/wait" && echo 0 >&"$fd" \
+    && (. "$SRC/../.conveyor/test-share.sh" && share_room() { : "${SHARE_WAITAT:=$((EPOCHSECONDS - 7))}"; } \
+      && CONVEYOR_TEST_SLOTWAIT=$d/wait share_take "$d/tmp") || fail "the wait file could not be made"
+  # Put back for the runner; a timed read, since a share_take that wrote nothing leaves the FIFO empty, and an untimed
+  # read in the runner would block until the case limit ends it.
+  { read -r -t 2 w _ <&"$fd" && [[ $w =~ ^[0-9]+$ ]] && [ "$w" -ge 7 ] && echo "$w" >&"$fd"; } \
+    || { exec {fd}>&-; fail "share_take did not write its 7 s wait for room to the wait file: ${w:-nothing}"; }
   CONVEYOR_SHELL_TEST_FILE=$SRC/tests/packrunners.test.sh CONVEYOR_SHELL_TEST_CASE=packnobrowser CONVEYOR_TEST_SLOTWAIT=$d/wait \
     bash "$SRC/conveyor.test.sh" > "$d/out" 2>&1 || { exec {fd}>&-; fail "the engine's runner of packnobrowser failed: $(cat "$d/out")"; }
   echo end >&"$fd"
