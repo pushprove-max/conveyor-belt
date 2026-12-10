@@ -2166,9 +2166,10 @@ control() { # [action [arguments]]
   # A resume, and the owner's release (not the engine's: CONVEYOR_RELEASEBY), set the count of the cards blocked in a
   # row back to none (blockclear(), lib/blockrun.sh), so the loop's picks go on at its next turn.
   if [ "$a" = resume ] || { [ "$a" = release ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; }; then blockclear || return 1; fi
-  # A hold, a release, a now, an order, a resume and the filing hooks' own actions (adopt, start: foreman/foreman.sh filing and filed)
-  # wake the running loop, so it picks from the new record now, not once its turn's timer or its slot fill ends.
-  case $a in hold | release | now | order | resume | adopt | start) wakeloop ;; esac
+  # A hold, a release, a now, an order, a resume, the filing hooks' own actions (adopt, start: foreman/foreman.sh filing
+  # and filed), and a cap, guard, dep-guard, force, rules or unpin, which can give the cards more room or let an issue be
+  # picked, wake the running loop, so it picks from the new record now, not once its turn's timer or its slot fill ends.
+  case $a in hold | release | now | order | resume | adopt | start | cap | guard | dep-guard | force | rules | unpin) wakeloop ;; esac
   # A resume puts back the cards a sign-in failure blocked (signinback()): once an issue, once a red main commit for
   # its main-red fix cards (startonce(), lib/session.sh), and never a Tests page card.
   [ "$a" != resume ] || signinback
