@@ -9,6 +9,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # tcadd: the record of the cards with no GitHub issue
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # cardrecline()
 
 # Self-heals entry h5b3b634e0177. Bug it catches: the engine's own main-red fix card (cfix, named in MAINRED) was
 # building in the slot beyond the cap, with no mainWait, and redtests() read only the Foreman's cards of the Tests
@@ -34,7 +35,7 @@ t_h28redtwo() {
 # command, so it lands at that point; turnpick() must hand the judged issues (JUDGED) to the pick. Now the turn waits.
 t_h28heldjudged() {
   setup "[$(issue 21 2026-01-01 P1),$(issue 5 2026-01-02 P1)]"
-  echo '{"card":"c1-4","issue":4,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  cardrecline c1-4 4 picked 2026-11-01T00:00:00Z
   # shellcheck disable=SC2016 # $STUB expanded by the check's command; the hold's paths are this case's, expanded here
   printf '%s\n' 'sed -n "/^# The queued issues$/,/^# The cards on the belt$/p" | grep -oE "^#[0-9]+" | tr "\n" " " >> "$STUB/judged"' \
     "CONVEYOR_MAIN='$R' CONVEYOR_CARDS='$T/$CASE/cards' bash '$SRC/conveyor.sh' control hold 21 > /dev/null 2>&1" 'echo NONE' > "$STUB/judge"
@@ -70,7 +71,7 @@ t_h28pausedgone() {
 # side by side. The third check now asks the model with #2 and #4 together. #1's card is on the belt.
 t_h28pairs() {
   setup "[$(issue 2 2026-01-01 P1),$(issue 3 2026-01-02 P1),$(issue 4 2026-01-03 P1),$(issue 5 2026-01-04 P1)]"
-  echo '{"card":"c1-1","issue":1,"step":"picked","time":"2026-11-01T00:00:00Z","tokens":{"claude":0,"codex":0},"result":"ok","sha":"","reason":""}' > "$ST/cards.jsonl"
+  cardrecline c1-1 1 picked 2026-11-01T00:00:00Z
   # shellcheck disable=SC2016 # expanded by the check's command
   printf '%s\n' 'cat > "$STUB/asked"' 'echo NONE' > "$STUB/judge"; export CONVEYOR_OVERLAP_CMD='. "$STUB/judge"'
   # shellcheck disable=SC2016 # expanded in fx_in's shell

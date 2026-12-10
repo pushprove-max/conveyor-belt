@@ -26,17 +26,20 @@ if [ -e "$STUB/ratelimit" ] && { [ "$1" = issue ] || [ "$2" = graphql ] || [ "$3
   [ "$2" != -i ] || printf 'HTTP/2.0 200 OK\r\nX-Ratelimit-Reset: %s\r\n\r\n{"errors":[{"type":"RATE_LIMITED"}]}\n' "$(cat "$STUB/ratelimit")"
   echo 'GraphQL: API rate limit already exceeded for user ID 1.' >&2; exit 1
 fi
+# The field list --json names (the word after it), in j: "" without --json, 1 when --json is the last word.
+jsonarg() { j=; for a; do [ "$j" != 1 ] || { j=$a; break; }; [ "$a" != --json ] || j=1; done; }
+# Each issue with the fields --json names alone (jsonarg()), as gh gives them: a caller that asks for too few is not
+# given more.
+fields() { jq -c --arg f "$j" '($f | split(",")) as $k | map(with_entries(select(.key | IN($k[]))))'; }
 case $2 in
   # Without --json, gh prints a table, not JSON: so does this stub, as a caller that reads JSON must ask for it.
   # --json also needs its field list (the next word, not another flag): gh refuses it without.
-  list) j=; for a; do [ "$j" != 1 ] || { j=$a; break; }; [ "$a" != --json ] || j=1; done
+  list) jsonarg "$@"
     [ "$j" != 1 ] || { echo 'flag needs an argument: --json' >&2; exit 1; }
     case $j in ''|-*) printf '#7\tTitle\n'; exit 0 ;; esac
     # A field gh issue list does not have (authorAssociation among them) is refused with gh's error, as gh refuses it.
     for a in ${j//,/ }; do case $a in assignees|author|body|closed|closedAt|comments|createdAt|id|isPinned|labels|milestone|number|projectCards|projectItems|reactionGroups|state|stateReason|title|updatedAt|url) ;;
       *) echo "Unknown JSON field: \"$a\"" >&2; exit 1 ;; esac; done
-    # Each issue with the fields --json names alone, as gh gives them: a caller that asks for too few is not given more.
-    fields() { jq -c --arg f "$j" '($f | split(",")) as $k | map(with_entries(select(.key | IN($k[]))))'; }
     if [ "$4" = closed ]; then echo "$*" >> "$STUB/closed-asked"; [ ! -e "$STUB/closed-fail" ] || exit 1; { cat "$STUB/closed-issues.json" 2>/dev/null || echo '[]'; } | fields; else [ ! -f "$STUB/list-cmd" ] || . "$STUB/list-cmd"
     # all: newest first, as on GitHub, each issue's state CLOSED when it is in $STUB/closed (gh issue close), else OPEN;
     # with --search '"<text>" in:body', only the issues whose body now has that text, as GitHub's search reads it.
@@ -74,14 +77,17 @@ case $2 in
     # $STUB/labels-cmd, when there, is sourced first, so a case can tell what holds a lock while the labels are read.
     *'--json labels') [ ! -f "$STUB/labels-cmd" ] || . "$STUB/labels-cmd"; [ ! -e "$STUB/issuelabels-fail.$3" ] || { echo 'HTTP 502: Bad Gateway' >&2; exit 1; }
       issues | jq -c --argjson n "$3" --argjson l "$(cat "$STUB/issuelabels.$3" 2>/dev/null || echo '[]')" 'first((.[] | select(.number == $n) | {labels}), {labels: ($l | map({name: .}))})' ;;
-    # Any other view (ghissue(): --json number,title,body,labels,milestone): an open issue, else $STUB/closedview.<n> (a
-    # closed issue's json, as gh prints it; <n> without leading zeros, as GitHub reads `05` as #5), else nothing; an
+    # Any other view (ghissue(): --json number,title,body,labels,milestone): an open issue, else the closed issue of
+    # $STUB/closed-issues.json (the one store of closed issues, as list reads it) with the fields --json names alone, as gh
+    # prints it (<n> without leading zeros, as GitHub reads `05` as #5), else nothing; an
     # issue named in $STUB/deleted fails with GitHub's error and gh's exit 1, as a deleted issue does; with
     # $STUB/view-limit.<n>, it fails as GitHub's limit refuses a read.
     *) ! grep -qxF "$3" "$STUB/deleted" 2>/dev/null || { echo "GraphQL: Could not resolve to an issue or pull request with the number of $3. (repository.issue)" >&2; exit 1; }
       [ ! -e "$STUB/view-limit.$3" ] || { echo 'GraphQL: API rate limit exceeded for user ID 1.' >&2; exit 1; }
       v=$(issues | jq --argjson n "$3" '.[] | select(.number == $n)') || exit
-      [ -n "$v" ] || [[ ! $3 =~ ^[0-9]+$ ]] || v=$(cat "$STUB/closedview.$((10#$3))" 2>/dev/null)
+      jsonarg "$@"
+      [ -n "$v" ] || [[ ! $3 =~ ^[0-9]+$ ]] \
+        || v=$(jq -c --argjson n "$((10#$3))" 'map(select(.number == $n))' "$STUB/closed-issues.json" 2>/dev/null | fields | jq -c '.[0] // empty')
       [ -z "$v" ] || printf '%s\n' "$v" ;; esac ;;
   # gh api graphql: an issue's fullDatabaseId, a string as GitHub's BigInt (6488700000 + its number: over the 32-bit
   # Int of databaseId, which this stub does not answer, as real ids are), who opened each open issue (an issue's authorAssociation, else OWNER, and its author, only when the query asks for author { login }: as gh issue list gives it, {login}, or a login, else o; with it, editor {login}: the issue's editor login, else null) and its parent and sub-issues

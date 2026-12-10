@@ -1797,8 +1797,8 @@ times. Release the card when you agree.
 **The suite's facts.** `python3 conveyor/tools/suiteaudit.py [--target <minutes>] [--out <file>]`, run in the
 checkout, prints the facts of the whole test suite as JSON. It runs no test. The facts are the CPU seconds the
 machine has in the target time (default 10 minutes), the recorded CPU and clock seconds by runner and by folder, the
-20 slowest files and the cheapest file of one case of each runner. The cases of a file are the cases the Board's
-test list shows for it: a file with no cases there has no count. They also show the files that mostly wait, the
+20 slowest files and the cheapest file of one case of each runner. The test files and their cases are those of the
+checkout the command reads, counted as the Board's test list counts them: a file with no cases there has no count. They also show the files that mostly wait, the
 test speed-ups that are off (`testTmpfs`, `test.poolCommand`, `test.cache`, `test.shellAccel`, `suiteAtOnce`) and the
 sleeps and process starts in each file. The suite is the project's test files, less the runners in `test.wholeCommands`.
 When a suite file has no recorded time, `fits` is `null` and `untimed` names the file. `poolAdvice` names the worker

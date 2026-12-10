@@ -17,14 +17,21 @@
 # real clock, a later day: the file must not keep that day's reading. A second call on the real clock, $2 spent today,
 # must still write its reading, which the other projects read (a fix that never writes passes the first check alone).
 # The real clock is read: the line of today is dated by it, so any day after 2026-11-01 gives the same result.
+# Bug it catches: the second call read today in UTC, so a run across UTC midnight left c0-b (dated at setup) out of
+# today and printed 0. It runs in the time zone where the line's time is noon, 11 hours or more from a midnight.
 t_h25dayturn() {
+  local now noon
   setup '[]'
   usdline c0-a 0 build 9.1 || fail "the priced line"
-  usdline c0-b 0 build 2 "$T/$CASE/today" && jq -c --arg t "$(date -u +%FT%TZ)" '.time = $t' "$T/$CASE/today" >> "$ST/cards.jsonl" \
+  now=$(date -u +%FT%TZ)
+  usdline c0-b 0 build 2 "$T/$CASE/today" && jq -c --arg t "$now" '.time = $t' "$T/$CASE/today" >> "$ST/cards.jsonl" \
     || fail "the priced line of today"
+  # A POSIX zone of UTC minus (the line's UTC hour - 12): the line's local time is 12:xx.
+  # shellcheck disable=SC2034 # read by the commands fx_in runs
+  noon=XXX$((10#${now:11:2} - 12))
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'export TZ=UTC; f=$STATE.day; : > "$f"; CONVEYOR_NOW=1793577599 DAYSPENT=$f dayspent | jq -c .usd; printf "late: %s\n" "$(cat "$f")"
-    g=$STATE.today; : > "$g"; DAYSPENT=$g dayspent | jq -c .usd; printf "today: %s\n" "$(jq -c .usd "$g")"'
+    export TZ=$noon; g=$STATE.today; : > "$g"; DAYSPENT=$g dayspent | jq -c .usd; printf "today: %s\n" "$(jq -c .usd "$g")"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'9.1\nlate: \n2\ntoday: 2' ] \
     || fail "dayspent at 23:59:59 of 2026-11-01, written on a later day, did not print \$9.10 or left that day's reading in the turn's file, or the reading of today (\$2) was not written (exit $RC): $(cat "$T/$CASE/run.out")"
 }

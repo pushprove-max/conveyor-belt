@@ -9,6 +9,7 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/rerun.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcache.sh"
+eval "$(grep '^testrepeatwhy()' "$SRC/lib/attempts.sh")" # the reason of a test failure that repeats, as the engine words it
 
 # rerunsetup, rerunfiles, ran, rerunedit, rerunstep and rerunwt are rerun.test.sh's, in helpers/rerun.sh, which this
 # file sources. A change to rerun.test.sh's helpers or setup runs this file too, through its link in .conveyor/test-links.json.
@@ -167,7 +168,7 @@ t_rerunretry() {
   # loop: the block is a card's whole path through its test runs and fix, whose passes block() keeps with the patch
   loop run 1 > /dev/null || fail "run exited non-zero"
   [ "$(st 'select(.step == "blocked") | .issue')" = 7 ] && [ "$(ran 4)" = flaky ] \
-    && [[ $(st 'select(.step == "blocked") | .reason') == *"failed again the same way as before an earlier test-fix round"* ]] \
+    && [[ $(st 'select(.step == "blocked") | .reason') == *"failed again $(testrepeatwhy)"* ]] \
     || fail "#7 did not block on the repeat of its failure after its one fix round that changed nothing: $(st '"\(.step) \(.result)"' | tr '\n' ,)"
   blocked=$(st 'select(.step == "blocked") | .card'); h=$(git -C "$R" rev-parse HEAD)
   echo z > "$R/z.txt"; git -C "$R" add z.txt; git -C "$R" commit -qm "main moves"

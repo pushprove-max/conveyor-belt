@@ -221,11 +221,11 @@ t_splitdepsoffbig() {
 # Bug caught: `retry 05 --fresh` (#5, a closed umbrella) keyed the labels it read of #5 before the lock "05"
 # (partlabels(), lib/partwait.sh), but partrestore() looks up "5", the split line's number, so it refused to give
 # back the part whose split line keeps no labels. The real command runs, so the case also fails when retry stops
-# passing the issue it read of GitHub to partlabels(): closed #5's json is the gh stub's (closedview.5).
+# passing the issue it read of GitHub to partlabels(): closed #5's json is the gh stub's (closed-issues.json).
 t_splitdepslabelszero() {
   local c=c20261128T000100-r-0 e=c20261128T000000-r-0
   setup '[]'; tune '.labels.areaPrefix = "area:"'
-  echo '{"number": 5, "title": "u", "body": "", "labels": [{"name": "area:engine"}], "milestone": null}' > "$STUB/closedview.5"
+  echo '[{"number": 5, "title": "u", "body": "", "labels": [{"name": "area:engine"}], "milestone": null}]' > "$STUB/closed-issues.json"
   jq -cn --arg e "$e" '{card: "c5-5", issue: 5, step: "split", time: "2026-11-28T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "split", sha: "", reason: "",
     split: {hash: "h", mode: "on", size: {areas: 1, chars: 1, doneWhen: 1, files: 1}, verdict: "split", why: "big", cards: [$e],
       slices: [{title: "s1", doneWhen: ["d1"], covers: [1], dependsOn: []}]}}' >> "$ST/cards.jsonl"
