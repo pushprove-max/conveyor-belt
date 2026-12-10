@@ -4,7 +4,8 @@
 # Engine cases (#3001): this repository's pack runners, each run by the engine function that calls it: the checks,
 # .conveyor/checks.sh (test.checkCommand: donewhen.sh treecheck()); the one-file runner, .conveyor/test-file.sh
 # (test.fileCommand: testrun.sh tests()); and the suite runner's list mode, .conveyor/test-full.sh (test.command:
-# fulltest.sh suitereuse()), its runs of the engine's case files, its stop and its parallel mode's reap(); and the browser guard the checks run,
+# fulltest.sh suitereuse()), its runs of the engine's case files, its stop and its parallel mode's reap(), and the engine's case keeper's end
+# (tests/lib.sh case_keep); and the browser guard the checks run,
 # .conveyor/no-browser-tests.sh. Each case copies the runner from this checkout into the case's main. A pool worker
 # (test.poolCommand: fileeach.sh fe_pool) is a stand-in that prints what docs/configuration.md tells a worker to print.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
@@ -210,6 +211,32 @@ t_packslotwaitkeep() {
   exec {fd}>&-
   [ ${#ws[@]} -ge 2 ] || fail "the runner wrote the wait file ${#ws[@]} times, not at the slot wait's start and end: ${ws[*]}"
   for w in "${ws[@]}"; do [[ $w =~ ^[0-9]+$ ]] && [ "$w" -ge 7 ] || fail "the wait file held 7 s before the engine's runner, and its writes held ${ws[*]} s"; done
+}
+# Bug it catches: a case's keeper (case_keep, tests/lib.sh) ended its timer and its watch with TERM and then waited for
+# them. Each is a subshell of the keeper, which traps TERM itself: a TERM that came before the subshell had set its own
+# trap was lost, and that subshell then ran on, the timer to the case's limit and the watch until the worker ended, which
+# waits for the keeper. A case that had passed never printed, and its file was stopped at its own limit (the same
+# number) with one case short (snapshot.test.sh: snapstop, snapcliwait, snapbeltfollowup). The keeper now ends both with
+# KILL, which no trap can lose. The lost TERM is a race; here the inner case stands in for it deterministically: it
+# stops its keeper's timer and watch (STOP), so a TERM to them does nothing. Its run must still end, and pass.
+t_packkeepkill() {
+  local d=$T/$CASE rc=0 lim
+  mkdir -p "$d"; lim=$(loadlimit 40) # under this file's limit; the unfixed keeper hangs past any
+  PACK_KEEPSTOP=1 CONVEYOR_SHELL_TEST_FILE=$SRC/tests/packrunners.test.sh CONVEYOR_SHELL_TEST_CASE=packkeepstop \
+    timeout "$lim" bash "$SRC/conveyor.test.sh" > "$d/out" 2>&1 || rc=$?
+  [ "$rc" = 0 ] && grep -q 'ok.*packkeepstop\|packkeepstop.*ok' "$d/out" \
+    || fail "the runner of a case whose keeper's timer and watch do not end on TERM did not end in $lim s with the case passed (exit $rc): $(cat "$d/out")"
+}
+# The inner case of t_packkeepkill: with PACK_KEEPSTOP set, it stops every other child of its keeper (its timer and its
+# watch) and passes. Without it, as in a run of this file's cases, it does nothing.
+t_packkeepstop() {
+  [ -n "${PACK_KEEPSTOP:-}" ] || return 0
+  local me=$BASHPID c n=0 kids=()
+  # This case is a subshell of its keeper, so $$ is the keeper, and case_kids lists the keeper's other children, by ps
+  # (macOS has no /proc). The keeper starts its timer just after this case: then they are the watch and the timer.
+  until mapfile -t kids < <(case_kids "$me"); [ ${#kids[@]} -ge 2 ] || [ $((n += 1)) -gt 100 ]; do sleep 0.05; done # sleep: the keeper tells no one when its timer starts
+  [ "$n" -le 100 ] || fail "the keeper $$ had not 2 other children (its watch and its timer) in 5 s: ${kids[*]}"
+  for c in "${kids[@]}"; do kill -STOP "$c"; done
 }
 # Bug it would catch: a wait for room that moved the limit's end on for the cases' own time too, so a file whose cases
 # run past the limit after the wait never timed out. Here they sleep 30 s after an 8 s wait: exit 124, timed out.
