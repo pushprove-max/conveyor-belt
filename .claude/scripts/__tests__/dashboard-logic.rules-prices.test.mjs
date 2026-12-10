@@ -62,6 +62,19 @@ test('addSave: an ID another pack model has as an alias is refused, priced or no
   S.d = null;
 });
 
+// Bug it catches: Add model told the user to take an alias of a fast mode (gpt-local:fast, with gpt-local priced) off
+// Other IDs, but that fast mode's only editor (Edit :fast) has rates alone and no Other IDs; it names the command.
+test('addSave: an alias of a fast mode with no row of its own is refused with the command that removes it', () => {
+  S.d = { modelSettings: MS, control: {} };
+  const over = { 'gpt-local': { provider: 'other', name: 'Local', ...rate(1) }, 'gpt-local:fast': { ...rate(2), aliases: ['gpt-local-alt'] } };
+  const P = api.priceFacts(PRICES, over, MS, {});
+  said.length = 0; sent.length = 0;
+  api.addSave(P, draft('gpt-local-alt'));
+  assert.deepEqual(said, ['gpt-local-alt is another ID of gpt-local:fast: first take it off with conveyor.sh prices alias gpt-local:fast remove gpt-local-alt.']);
+  assert.equal(sent.length, 0, 'no refused save is sent');
+  S.d = null;
+});
+
 // Bug it catches: an alias whose model has no rate counted as priced (left out of Seen but not priced, its sessions put
 // on gpt-local's row), a dated ID not counted on its model's row, or an offered model ID with no price, or a family
 // name (sol), listed or not as No price.

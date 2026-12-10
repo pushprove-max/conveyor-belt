@@ -1775,7 +1775,9 @@ days, has no price.
 
 **+ Add model** adds a model that the Board does not know: its ID as sessions report it, a display name, a provider,
 and its prices. "Same price as…" copies the prices of a known model. **Save model** saves it. You cannot add an ID that is an alias of
-a model in your pack: first open **Change this price** on that model and remove the ID from its Other IDs. An added model is priced like a built-in one, has
+a model in your pack: first open **Change this price** on that model and remove the ID from its Other IDs. When the ID
+belongs to a model with no line of its own (a fast mode, or a model with no price), there is no **Change this price**
+and no Other IDs: remove the ID with `conveyor.sh prices alias <model> remove <id>`. An added model is priced like a built-in one, has
 an "added" mark when its line is open, and has **Remove**.
 
 Other IDs (aliases) are for a model that comes back under another ID, for example through a proxy or another

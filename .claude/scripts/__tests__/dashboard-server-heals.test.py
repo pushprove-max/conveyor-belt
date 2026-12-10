@@ -137,6 +137,15 @@ class BoardServer(unittest.TestCase):
         dh.ds.drop_reads()
         self.addCleanup(dh.ds.drop_reads)
 
+    @staticmethod
+    def note_feed(line):
+        """Writes a plugin-bugs.md note file with the note line, and a Health feed that lists it; returns its path."""
+        notes = os.path.join(dh.TOP, 'plugin-bugs.md')
+        dh.write(notes, f'# Plugin problems\n{line}\n')
+        bugs = {'panels': {'health': {'data': {'pluginBugs': [{'file': notes, 'repo': 'sample'}]}}}}
+        dh.write(os.path.join(dh.OUT, 'data.js'), f'window.DATA = {json.dumps(bugs)};\n')
+        return notes
+
     def test_bench_reply_with_arms_is_read_again(self):
         # Bug it catches: GET /bench kept a reply with arms for BENCH_KEEP. A check moves no run, so bench_tag() stays
         # the same: the polls showed `checking` after the check ended, and a reload hid the result of a check run with
@@ -175,10 +184,7 @@ class BoardServer(unittest.TestCase):
     def test_stale_dismiss_keeps_no_note_lock(self):
         # Bug it catches: each File or Dismiss left a lock for its note line in the server's memory until a restart,
         # even for a note no longer in the file (409).
-        notes = os.path.join(dh.TOP, 'plugin-bugs.md')
-        dh.write(notes, '# Plugin problems\n- 2026-12-03 a note\n')
-        bugs = {'panels': {'health': {'data': {'pluginBugs': [{'file': notes, 'repo': 'sample'}]}}}}
-        dh.write(os.path.join(dh.OUT, 'data.js'), f'window.DATA = {json.dumps(bugs)};\n')
+        notes = self.note_feed('- 2026-12-03 a note')
         r = dh.post('/plugin-dismiss', {'file': notes, 'line': '- 2026-12-02 a note gone'}, self.jar)
         held = [k for k in dh.ds.READ_HOLDS if notes in k] + list(getattr(dh.ds, 'NOTE_HOLDS', {}))
         self.assertEqual((r.status, held), (409, []), f'POST /plugin-dismiss of a note not in the file answered {r!r}; holds left: {held}')
@@ -186,10 +192,8 @@ class BoardServer(unittest.TestCase):
     def test_second_file_of_a_note_waits_for_the_first(self):
         # Bug it catches: a second tab's File of a note, sent while the first is still filing it, found the note still
         # there and filed it again (two issues). The first File holds the note's lock; the second waits, then gets 409.
-        notes, line = os.path.join(dh.TOP, 'plugin-bugs.md'), '- 2026-12-03 a note'
-        dh.write(notes, f'# Plugin problems\n{line}\n')
-        bugs = {'panels': {'health': {'data': {'pluginBugs': [{'file': notes, 'repo': 'sample'}]}}}}
-        dh.write(os.path.join(dh.OUT, 'data.js'), f'window.DATA = {json.dumps(bugs)};\n')
+        line = '- 2026-12-03 a note'
+        notes = self.note_feed(line)
         filing, arrived, go, filed = threading.Event(), threading.Event(), threading.Event(), []
         real_take = dh.ds.take_hold
 

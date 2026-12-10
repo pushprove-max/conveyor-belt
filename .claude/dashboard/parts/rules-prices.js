@@ -657,10 +657,13 @@
   }
   // Why Add model cannot save the model typed (f), or null. An ID another pack model has as an alias is refused first,
   // priced or not, as `conveyor.sh prices add` refuses it: the × by it in Other IDs, in Change this price on that model,
-  // takes it off (each pack model's line has Change this price; only an alias seen or offered has a No price line).
+  // takes it off (each model in P.models has Change this price; only an alias seen or offered has a No price line). An
+  // owner not in P.models (a fast mode, rates alone in Edit :fast, or an alias owner with no rates) has no Other IDs:
+  // the refusal names the command.
   function addRefusal(P, f) {
     const m = f.model.trim(), n = f.name.trim(), v = PRICE_KEYS.map(([k]) => f[k].trim()), to = MODEL.test(m) ? P.packOf(m) : null;
     return !MODEL.test(m) ? 'Give the model ID, as sessions report it.'
+      : to && !P.models.includes(to) ? `${m} is another ID of ${P.nameOf(to)}: first take it off with conveyor.sh prices alias ${to} remove ${m}.`
       : to ? `${m} is another ID of ${P.nameOf(to)}: first take it off Other IDs in Change this price on ${P.nameOf(to)}.`
         : P.isModel(m) || (P.aliasTo.has(m) && !P.unrated(m)) ? `${m} is priced already: use Change this price on it.`
           : !n || n.length > 60 ? 'Give a display name of up to 60 characters.' : v.slice(0, 3).some((x) => !x) ? 'Give the input, output and cache read prices.' : null;
