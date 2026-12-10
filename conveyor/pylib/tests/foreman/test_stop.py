@@ -22,6 +22,7 @@ common = importlib.import_module("pylib.foreman.common")
 stop = importlib.import_module("pylib.foreman.stop")
 unreported = importlib.import_module("pylib.foreman.unreported")
 watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
+MINE = common.mine  # the real reader, for a case whose setUp mocks it
 
 
 class Undone(unittest.TestCase):
@@ -175,15 +176,16 @@ class HostDown(unittest.TestCase):
         # Bug caught: a fix that read any kept snapshot would drop a card that blocked after the snapshot was saved.
         self.assertIn(LINE, self.run_at(False))
 
-    def stop_reason(self, r, item, waked=True):
+    def stop_reason(self, r, item, waked=True, rec=None):
         """The reason the reply Stop hook gives for "Idle" to the wake watch_conveyor.wake() makes of one blocked item
         of record r, with #7 still blocked and its block already in conveyor-reported.txt; "" when the stop passes.
         With waked False no wake was put: the owner's prompt opens the turn, and only `foreman status` names #7, blocked
-        10 minutes before now (it names a card blocked 2 minutes or more)."""
+        10 minutes before now (it names a card blocked 2 minutes or more). With rec, #7 is blocked in the health of
+        record rec, and mine is read from the host file, not given."""
         card = "c20261201T000000-acme-7"
-        for name, value in (("mine", [(r, "")]),
-                            ("blocked_now", {r: [{"ref": "#7", "card": card, "since": "2026-12-01T00:00:00Z",
-                                                  "why": "tests failed"}]}),
+        for name, value in ((("mine", [(r, "")]),) if rec is None else ()) + (
+                            ("blocked_now", {rec or r: [{"ref": "#7", "card": card, "since": "2026-12-01T00:00:00Z",
+                                                         "why": "tests failed"}]}),
                             ("filing_now", 1796083200 + (0 if waked else 600))):
             p = mock.patch.object(common, name, mock.Mock(return_value=value))
             p.start()
@@ -234,6 +236,25 @@ class HostDown(unittest.TestCase):
         # wake's line of the checkout "Alpha: Work" was read as Alpha's, left out, and Stop let "Idle" pass.
         self.assertIn("Alpha: Work: not yet reported: blocked #7",
                       self.stop_reason("Alpha: Work", "#7 is blocked since 2026-12-01T00:00:00Z: tests failed"))
+
+    def test_a_wake_queued_under_the_folder_name_before_registration_is_held(self):
+        # Bug caught (F1, F2): the checkout "Alpha: Work" queued the wake of #7, then a record Work, its main a link to
+        # the checkout, was added. Stop read only mine's name Work, dropped the "Alpha: Work" line, and `foreman status`
+        # names #7 only 2 minutes after it blocked, so "Idle" passed while #7 was blocked in Work's health.
+        m = self.t + "/Alpha: Work"
+        os.makedirs(m)
+        os.makedirs(self.t + "/alpha")
+        os.symlink(m, self.t + "/work")
+        with open(self.t + "/host.json", "w", encoding="utf-8") as f:
+            f.write(json.dumps({"records": [{"repo": "Alpha", "main": self.t + "/alpha"},
+                                            {"repo": "Work", "main": self.t + "/work"}]}))
+        for name, value in (("mine", MINE), ("HOSTF", self.t + "/host.json"), ("CONVEYOR_MAIN", m)):
+            p = mock.patch.object(common, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.assertIn("Work: not yet reported: blocked #7",
+                      self.stop_reason("Alpha: Work", "#7 is blocked since 2026-12-01T00:00:00Z: tests failed",
+                                       rec="Work"))
 
     def test_a_records_read_is_dated_by_its_recordsreadat_to_the_millisecond(self):
         # Bug caught (E1): the status's records read was dated by snapshotAt + snapshotAge, up to 999 ms early, as

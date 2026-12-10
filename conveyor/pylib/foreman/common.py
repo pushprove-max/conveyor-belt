@@ -245,9 +245,10 @@ def _real(p):
     return os.path.realpath(p) if p and os.path.isdir(p) and os.access(p, os.X_OK) else p
 
 
-def mine(quiet=False):
-    """The records this checkout's Foreman watches, [(repo, main)], as lib.sh mine says; None, with the reason on
-    stderr, when the records or foreman.groups are not understood."""
+def mine(quiet=False, own_only=False):
+    """The records this checkout's Foreman watches, [(repo, main)], as lib.sh mine says; with own_only, this
+    checkout's own record alone, never its group (lib.sh mine own). None, with the reason on stderr, when the records
+    or foreman.groups are not understood."""
     recs = records(quiet)
     if recs is None:
         return None
@@ -273,6 +274,8 @@ def mine(quiet=False):
         or next((r for r in rs if n and r["repo"] == n), None)
     if own is None:
         return [(CONVEYOR_MAIN.split("/")[-1], CONVEYOR_MAIN)]
+    if own_only:
+        return [(own["repo"], own["main"])]
     g = next((g for g in gs if own["repo"] in g), [own["repo"]])
     return [(r["repo"], r["main"]) for x in g for r in rs if r["repo"] == x]
 

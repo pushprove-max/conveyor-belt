@@ -14,7 +14,8 @@ when health does not read; issue 2712) or an AskUserQuestion of this
 turn whose one question names it and whose result is no error (one a hook denied never reached the owner). The lines
 are read from last-wake.txt only in a turn that the wake opens (a meta entry that holds it), and only for a project
 this Foreman watches (mine): wake text the owner pastes or quotes in a prompt is no wake, and another Foreman's
-project is not this one's. A card whose record's health does not read (the build host not reached) is still held,
+project is not this one's. A line under this checkout's folder name, queued before a record named the checkout, is
+read as that record's (folder_alias). A card whose record's health does not read (the build host not reached) is still held,
 unless the snapshot the watcher kept of that record was read on the host after the wake and no longer holds it as the line says
 (a retry in another session moved it). Its block time is then read from the snapshot the watcher kept of that record
 for the card id its line names, and only
@@ -61,23 +62,37 @@ def line_repo(line, repos):
     return max((r for r in repos if line.startswith(r + ": ")), key=len, default=None)
 
 
-def wake_left(turn, w, repos):
-    """The "not yet reported" lines of the wake (last-wake.txt) of a turn the wake opens, of the projects repos."""
+def folder_alias():
+    """{<this checkout's folder name>: <its own record's name>}, as lib.sh fresh_alias gives it (mine own): a wake the
+    checkout queued under its folder name before a record named it is that record's. {} when no record is this
+    checkout's, or the folder name is a record's own name."""
+    f = common.CONVEYOR_MAIN.split("/")[-1]
+    recs, own = common.records(quiet=True), common.mine(quiet=True, own_only=True)
+    if not f or not recs or not own or any(r == f for r, _ in recs) or own[0][0] == f:
+        return {}
+    return {f: own[0][0]}
+
+
+def wake_left(turn, w, repos, alias=None):
+    """The "not yet reported" lines of the wake (last-wake.txt) of a turn the wake opens, of the projects repos (alias:
+    wake_lines)."""
     if not w or not turn["meta"] or w not in turn["opening"]:
         return []
     out = []
-    for line, _ in wake_lines(repos):
+    for line, _ in wake_lines(repos, alias):
         out += [line] if line not in out else []
     return out
 
 
-def wake_lines(repos):
+def wake_lines(repos, alias=None):
     """Each "not yet reported" line of last-wake.txt of the projects repos, in order, with the block time its first
     wake gives it ("<repo>: <ref> is blocked since <time>: <why>", a time of the full form "YYYY-MM-DDTHH:MM:SSZ" that
-    epoch() reads), or "" when the line gives none (watch-conveyor.sh unreported's) or gives it in another form."""
+    epoch() reads), or "" when the line gives none (watch-conveyor.sh unreported's) or gives it in another form. A line
+    under a name of alias (folder_alias) whose record is in repos is given under that record's name."""
     out, cut = [], " is blocked since "
+    alias = {k: v for k, v in (alias or {}).items() if v in repos}
     for x in common._read(common.FD + "/last-wake.txt").split("\n"):
-        r = line_repo(x, repos)
+        r = line_repo(x, [*repos, *alias])
         n = len(r) + 2 if r is not None else 0
         line, t = (x if r is not None and re.fullmatch(r"not yet reported: blocked .+", x[n:]) else ""), ""
         # The phrase is looked for after the project's name alone: a checkout's own name can hold it.
@@ -86,6 +101,7 @@ def wake_lines(repos):
         if tm:
             line = x[:n] + "not yet reported: blocked " + x[n:i]
             t = tm.group(1) if epoch(tm.group(1)) is not None else ""
+        line = alias[r] + line[len(r):] if line and r in alias else line
         out += [(line, t)] if line else []
     return out
 
@@ -177,9 +193,10 @@ def automode(path):
 
 class Cards:
     """What the stop reads, once each, to judge the cards: the turn, health now, this Foreman's ruling log, the
-    record's slug, its host's acts and its auto log's lines; repos are the projects this Foreman watches (mine)."""
+    record's slug, its host's acts and its auto log's lines; repos are the projects this Foreman watches (mine), alias
+    the folder name read as its record (folder_alias)."""
 
-    def __init__(self, turn, now, repos):
+    def __init__(self, turn, now, repos, alias=None):
         self.turn, self.now, self.repos = turn, now, repos
         log = common._read(common.FD + "/rulings.jsonl")
         # This Foreman's own ruling log: rows of an act, {utc, answer}; and its owner's live rulings, {utc, answer: the
@@ -198,7 +215,7 @@ class Cards:
         # wake after the card blocked, and a step taken between the two is a step on it (issue 2712 review). A line the
         # wake holds twice takes the later time, and none when a copy of it gives none.
         ws = {}
-        for line, t in wake_lines(repos):
+        for line, t in wake_lines(repos, alias):
             ws.setdefault(line, []).append(t)
         self.ws = {k: max(v) if all(v) else "" for k, v in ws.items()}
         self.slug, self.hostacts, self.hostwait, self.hostretried = {}, {}, {}, {}
@@ -303,7 +320,8 @@ class Cards:
 def unreported(turn, w):
     """The refusal of a stop that leaves a card not yet reported, "" when none is left."""
     repos = [r for r, _ in common.mine(quiet=True) or []]
-    left, now = wake_left(turn, w, repos), None
+    alias = folder_alias() if repos else {}
+    left, now = wake_left(turn, w, repos, alias), None
     if repos:
         now = common.blocked_now(repos)
         try:
@@ -329,7 +347,7 @@ def unreported(turn, w):
         left = [x for x in left if not common_wake.fresh_gone(x, {**after, **now}, known=known)]
     except JqError:
         pass
-    cards, kept = Cards(turn, now, repos), common.keptblocked(now, lrepos)
+    cards, kept = Cards(turn, now, repos, alias),common.keptblocked(now, lrepos)
     keep = [x for x in left if not cards.cleared(x, kept)]
     kb = "; ".join(x for x in keep if ": not yet reported: blocked " in x)
     ka = "; ".join(x for x in keep if ": not yet reported: asks " in x)
