@@ -2448,6 +2448,7 @@ To release from the panel:
 **Release** is disabled until it can run. Its text says what it waits for. For a version that is released already, it
 says "v<version> is already released". After a run ends, it can still give back its box and remove its work folder.
 Until then, the run button and **Release** stay disabled, and **Release** says "the run of <version> still ends".
+**Release anyway** does not show, and **Release without tests** is off.
 
 `release-prep` scans the changes since the newest tag for known bug patterns ([Releases](releases.md#making-a-release)).
 When the scan found 1 or more warnings, a **Diff scan warnings** box shows above the version and **Release**. It says
@@ -2477,7 +2478,8 @@ release tag.
 - **Release without tests** acts on the version of the last release run while that run is not released. Otherwise it
   acts on the version in the box. It does not show when that version is not higher than the newest tag, or when it
   is the version of the last release run and that run is released. It is off
-  while its request is sent, and while the release step of that version runs. The first click reads `Release <version> without
+  while its request is sent, while the release step of that version runs, and while the last run still gives back its
+  box. The first click reads `Release <version> without
   tests: click again`. A second click within 5 seconds runs `conveyor.sh release-run skip <version>`, with you as
   `<who>`. After 5 seconds the button forgets the first click. The head of the panel then says "released without the
   test suite". See [A release without the test suite](releases.md#a-release-without-the-test-suite).

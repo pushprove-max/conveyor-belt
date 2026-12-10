@@ -51,3 +51,16 @@ test('Release: Release without tests stays off while its request is out, after a
   await settle(); await settle();
   assert.equal(act(p(), 'release-skip').disabled, false, 'skip answered: Release without tests is on again');
 });
+
+// Bug it catches: Release anyway showed over a failed prep on main's head while that ended run still held the release
+// lock (closing: hostfinish() in release-prep.sh), so its click sent a release that the held lock refused. The case
+// above shows Release anyway for the same run with no closing.
+test('Release: Release anyway waits while the failed run still holds the release lock', () => {
+  const d = full(), r = d.panels.release.data.records[0], T = '2026-12-01T10:00:00Z';
+  Object.assign(r.release, { written: ['1.3.0'], drafts: [] });
+  r.suites = [{ kind: 'release', step: 'release-prep', version: '1.3.0', since: T, ended: T, state: 'failed', sha: r.release.head, machine: null,
+    files: { failed: ['a.test.sh'] }, cases: ['a.test.sh: one case'], closing: true }];
+  const w = telemetryPage('release');
+  deliver(w, d);
+  assert.equal(act(w.document.getElementById('panel-release'), 'release-anyway'), null, 'failed prep on the head, closing: true: no Release anyway');
+});

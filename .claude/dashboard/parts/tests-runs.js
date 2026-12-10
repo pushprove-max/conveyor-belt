@@ -4,8 +4,9 @@
 // preview's Last runs) and parts/tests-rows.js (Last run took on hover) read them; parts/tests-suite.js reads
 // releaseLine (the Release Tier's line at the page's head) and spineOff (the Card Spine's warning), which
 // parts/rules-spine.js reads too; parts/tests-rows.js reads mapOwn (the test map's state line and controls), and it and parts/tests-actions.js
-// read optKey (an Optimize filing's row key); parts/tests-actions.js reads runner (a file Optimize leaves out). Tested with no page in dashboard-logic.ct2-tests.test.mjs
-// (optKey in dashboard-logic.tests-optkey.test.mjs).
+// read optKey (an Optimize filing's row key); parts/tests-actions.js reads runner (a file Optimize leaves out); parts/tests-rows.js
+// reads sortFiles (the table's sort). Tested with no page in dashboard-logic.ct2-tests.test.mjs
+// (optKey in dashboard-logic.tests-optkey.test.mjs, sortFiles in dashboard-logic.tests-sort.test.mjs).
 (() => {
   'use strict';
   // The kind of a run: "whole suite", "run by hand" (a line of suiteruns.jsonl with how "hand": a run of chosen files),
@@ -50,5 +51,16 @@
   // Whether a test file of the snapshot is a runner (wholeOnly): its time is its files' time, so Optimize leaves it out,
   // at the open of its preview and at File (parts/tests-actions.js).
   const runner = (f) => !!f && typeof f === 'object' && f.wholeOnly === true;
-  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner };
+  // The Tests table's files sorted by column key (parts/tests-rows.js shownOf()): up 1 for ascending, -1 for descending;
+  // timed(f) whether a run timed file f, value(f) its value in the column. A file not timed has no value but its name and
+  // its Mutants caught, which no run gives: a file with no value goes last either way. Equal values keep their order.
+  function sortFiles(files, key, up, timed, value) {
+    const by = (f) => (!['file', 'mutants'].includes(key) && !timed(f) ? null : value(f));
+    return files.slice().sort((a, b) => {
+      const x = by(a), y = by(b);
+      if (x === null || y === null) return (x === null) - (y === null);
+      return up * (typeof x === 'string' ? x.localeCompare(y) : x - y);
+    });
+  }
+  window.DASH_TESTS_RULES = { runKind, runBy, releaseLine, spineOff, mapOwn, optKey, runner, sortFiles };
 })();

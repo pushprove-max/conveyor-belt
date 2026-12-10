@@ -356,6 +356,13 @@
     return { cur, going, closing, mapping, mapFailed, suite, doing, passed: passed && !moved, failed, notStarted, moved, released, reuse, skipped, waiting, stoppable, stopOf, notesClosed, chip };
   }
 
+  // Whether Release anyway shows (s: stateOf()'s state; head: main's head; notes: whether v has notes): release-prep's
+  // red result on main's head with notes and a valid version. None while the run still makes the coverage map or still
+  // gives back its box (closing): it holds the release lock, which refuses the release.
+  function anywayOf(s, head, notes, v) {
+    return !!(s.failed && !s.going && !s.closing && overRed(s.cur) && s.cur.sha === head && notes && VERSION.test(v));
+  }
+
   // What Release <v> waits for (s: stateOf()'s state; run: the last release run; notes: whether v has notes; green: a
   // full test run that passed on main's head), the first that applies; '' when it can run.
   function waitsOf(v, m, s, run, notes, green) {
@@ -736,9 +743,8 @@
     }
     // Release anyway, beside release-prep's red result on main's head when the version has notes: the owner's release
     // over that failed suite (`release-run anyway <version>`). A release cannot be undone: a second click whose words
-    // name the failed files and cases. The suite's status stays failed. None while the run still makes the coverage map:
-    // it holds the release lock, which refuses the release.
-    if (s.failed && !s.going && overRed(s.cur) && s.cur.sha === m.head && notes && VERSION.test(v)) {
+    // name the failed files and cases. The suite's status stays failed. When it shows: anywayOf().
+    if (anywayOf(s, m.head, notes, v)) {
       const c = s.cur, files = c.files && typeof c.files === 'object' ? list(c.files.failed).map(String) : [], named = list(c.cases).map(String);
       const ask = `Click again: release ${v} over this failed suite, with no new run. ${files.length ? `Failed files: ${files.join(', ')}. ` : ''}`
         + `${named.length ? `Failed cases: ${named.join(', ')}.` : 'The run named no failed case.'}`;
@@ -844,7 +850,7 @@
     title: 'Release',
     help: [['.panel-head', 'afterend', 'A release needs release notes and a full test suite run with no failures on the newest commit of main. Release without tests runs no suite, but still needs the notes and a checkout on main with no uncommitted changes.']],  // app.js, panel()
     // The panel's rules that use no page, for dashboard-logic.release.test.mjs.
-    rules: { stateOf, waitsOf, stepMore, machineSaid },
+    rules: { stateOf, waitsOf, anywayOf, stepMore, machineSaid },
     size: 'small',
     tab: 'overview',
     order: 12,

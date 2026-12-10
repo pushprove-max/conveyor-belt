@@ -646,16 +646,18 @@
     if (typeof window.requestAnimationFrame === 'function') window.requestAnimationFrame(run); else run();
   }
   // The feed opened or closed: the panel that says how live it is (Health, the one panel that reads ctx.feed()) is
-  // drawn again from the part it has; the others are left as they are.
+  // drawn again from the part it has; the others are left as they are. A part Health could not read (partFault) shows
+  // its error and Restart, above the rows of its last good read when it had one (drawBody, keptThrough): drawn again,
+  // the focused Restart was put in anew and lost the focus, so Health is left as it is then, kept rows and all.
   function feedChanged(open) {
     if (app.feedOpen === open) return;
     app.feedOpen = open;
-    const hp = panels.get('health');
+    const hp = panels.get('health'), kept = !!hp && !!app.last && partFault(app.last.panels[partOf('health')]).state === 'error';
     // Drawn anew when it is next drawn: now, when its tab opens, or when the page is shown again (shownAgain()).
-    if (hp) hp.drawn = undefined;
+    if (hp && !kept) hp.drawn = undefined;
     if (doc.hidden) return;
     status();  // Live or Polling
-    if (!app.loaded || !hp) return;
+    if (!app.loaded || !hp || kept) return;
     if (tabOf('health') !== app.tab) return;
     // While the page scrolls, drawn when the scroll ends (app-hold.js), with the part Health has then.
     hold('feed:health', () => { draw(hp, app.last.panels[partOf('health')]); arrangeSoon(); });

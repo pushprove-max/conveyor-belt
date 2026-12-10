@@ -107,6 +107,22 @@ test('a reconnect to the same server run draws no panel again; another run does'
   assert.equal(renders(w, 'belt'), b0 + 1, 'snapshot of run-b, revs 3: Belt is drawn again');
 });
 
+// Bug it catches: a feed that closed drew Health again from the same failed read (feedChanged), which put in a new
+// Restart button, so the one the keyboard was on lost its focus before the same server's snapshot came.
+test('a lost feed leaves Health\'s Restart in its read error, with its focus', () => {
+  const { w, es } = fed();
+  es.emit('panel', panelEvent('health', failedPart));
+  frames(w);
+  const restart = panel(w, 'health').querySelector('[data-act="restart"]');
+  assert.ok(restart, `Health with a failed read shows Restart: ${panel(w, 'health').textContent.slice(0, 300)}`);
+  restart.focus();
+  const h0 = renders(w, 'health');
+  es.readyState = 0; es.emit('error');
+  frames(w);
+  assert.equal(renders(w, 'health'), h0, 'feed error, Health part failed: Health is not drawn again');
+  assert.equal(w.document.activeElement, restart, 'feed error, Health part failed: the focused Restart keeps the focus');
+});
+
 // Bug it catches: a Rules part that renamed a model drew only the panels drawn from Rules, so Belt kept the old name.
 test('a Rules event that renames a model draws Belt with the new name', () => {
   const { w, es } = fed();
