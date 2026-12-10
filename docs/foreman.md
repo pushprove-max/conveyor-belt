@@ -272,7 +272,7 @@ see only that project. It shows:
   after the snapshot was made, the line ends with `lending was off when the snapshot was made; the control record
   changed after it`, as lending can be on now.
 - `not yet reported: blocked #N (card <id>)` for each card blocked for two polls or more that the Foreman has not
-  got in a wake. The next wake names it too. A card with no issue shows its name and its card ID, for example
+  got in a wake. The next wake names it too, but not a wake that only says a project is idle. A card with no issue shows its name and its card ID, for example
   `not yet reported: blocked Review follow-up of #7 (card <id>)`.
 - the watcher's last poll: when it ended and how long it took, with what it read for each project. While the
   `conveyor` watcher does not run, the line starts with `watcher: down since <time>;`. With no waiter running,

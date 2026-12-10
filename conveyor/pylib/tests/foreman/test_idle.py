@@ -437,6 +437,22 @@ class Idle(unittest.TestCase):
                 self.assertEqual(p.cur, [], f"{name}: rows left in cur")
                 self.assertEqual(os.path.exists(mark), kept, f"{name}: the idle marker {mark} kept")
 
+    def test_reidle_idle_wake_names_no_blocked_card(self):
+        # Bug caught (review): reidle()'s idle wake also named a blocked card not yet reported (unreported()); once a
+        # `control release` made acme busy before delivery, idle_fresh.py took acme's idle line out and left the
+        # reminder under a heading with no project. The idle wake holds the idle row alone.
+        watch_conveyor = watcher(self)
+        from pylib.foreman import common
+        row, got = [f"acme\tidle\t\t\t{idle.IDLETEXT}"], []
+        p = watch_conveyor.Poll(NOW)
+        p.cur = list(row)
+        with mock.patch.object(watch_record, "ask", lambda *a, **k: (0, snap())), \
+                mock.patch.object(watch_conveyor, "unreported", lambda *a: ["beta: not yet reported: blocked #7 (card c7)"]), \
+                mock.patch.object(common, "pending_put", lambda text: got.append(text) or True), \
+                mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_SESSION_PID": ""}):
+            self.assertEqual(p.reidle(), 0, "reidle() exit")
+        self.assertEqual(got, [watch_conveyor.wake(row)], "reidle()'s idle wake named a blocked card not yet reported")
+
 
 # The pack of the fixture main of RedRelease.
 PACK = {"owner": {"name": "ex-owner"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],

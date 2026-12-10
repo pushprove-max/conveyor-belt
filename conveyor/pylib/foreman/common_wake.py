@@ -320,7 +320,7 @@ def setasidekeep(path, repo, notes, seen):
     return True
 
 
-def restuck(last, rows, recs, seen, snaps, put):
+def restuck(last, rows, recs, seen, snaps, put, waited=False):
     """(rows, 0): rows (the poll's, "<repo> TAB <key> TAB <kind> TAB <issues> TAB <text>") less each stuck or stopped
     card, not reported yet, of a record read before last that recheck() of its snapshot of this poll (snaps, by repo:
     the one its rows came from, not the kept file, which `foreman status` can rewrite with the card at a newer step),
@@ -328,12 +328,14 @@ def restuck(last, rows, recs, seen, snaps, put):
     after it can take minutes, in which the card can land or move on, or be restarted for a stall (a new key, "ended and
     retried", whose row the next poll makes; the old row's text is the no-output reason), or its own process can end (a
     row that names it alive is kept only while health gives the same pid alive: _stuckalive()). The record last is checked
-    so too once an earlier one was: those health reads take as long. Each such row health still lists wakes at once, put(<its rows>), as reidle() does: the next record's health
+    so too once an earlier one was, or when waited is true (the caller makes a slow read after this one: reidle()'s
+    snapshot reads): those reads take as long. Each such row health still lists wakes at once, put(<its rows>), as reidle() does: the next record's health
     read, or reidle()'s snapshot reads, come after its wake, not between its check and its wake; (rows, put's exit)
     when put does not give 0. A record with no snapshot of this poll that reads keeps its rows. recheck()'s stderr goes
     to the record's error file, which the next poll keeps the notes of (setasidekeep()); each set-aside note that
-    recheck's health read said adds its row once."""
-    waited = False
+    recheck's health read said adds its row once, and goes in the next such wake of rows it puts, as a live waiter can
+    relay that wake and stop the watcher before the poll's last wake (else the note waited for the next poll)."""
+    notes = []
     for repo, main in [x for x in recs if x[0] != last] + [x for x in recs if x[0] == last]:
         if repo == last and not waited:
             continue
@@ -346,16 +348,18 @@ def restuck(last, rows, recs, seen, snaps, put):
         rc, keep = jq(watch_jq.STUCKKEY + " .health.stuck | arrays | .[] | objects | select(.card | strings)"
                       r' | "\(stuckkey)\t\((.alive.pid? | numbers) // "")"', recheck(repo, main, snap, err), "-r")
         k = {"\t".join(r.split("\t")[:2]) for r in rows}
-        rows = rows + [f"{repo}\t{x}" for x in setasiderows(heard(_read(err))) if f"{repo}\t{x.split(chr(9))[0]}" not in k]
+        said = [f"{repo}\t{x}" for x in setasiderows(heard(_read(err))) if f"{repo}\t{x.split(chr(9))[0]}" not in k]
+        rows, notes = rows + said, notes + said
         if rc != 0:
             continue
         kept = set(keep.split("\n"))
         keys = {x.split("\t")[0] for x in kept}
         rows = [r for r in rows if not _unrep(r, repo, s) or _stuckalive(r, keys, kept)]
         now = [r for r in rows if _unrep(r, repo, s)]
-        r = put(now) if now else 0
+        r = put(now + notes) if now else 0
         if r:
             return rows, r
+        notes = [] if now else notes
     return rows, 0
 
 

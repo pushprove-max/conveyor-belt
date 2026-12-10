@@ -25,6 +25,7 @@ common = importlib.import_module("pylib.foreman.common")
 common_wake = importlib.import_module("pylib.foreman.common_wake")
 watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
 R = importlib.import_module("pylib.foreman.watch_record")
+idle = importlib.import_module("pylib.foreman.idle")
 ROOT = os.path.dirname(CODE)
 
 # foremanOf(<the fields of a units-fetch.sh foreman row>, <session>) of hooks/sources.ts, printed as JSON: node -e
@@ -78,7 +79,7 @@ def stuckrow(repo, card):
 
 
 class Restuck(unittest.TestCase):
-    """restuck() through the watcher's poll (Poll.run()) of the records alpha and beta, whose reads (Poll.records(),
+    """restuck() through the watcher's poll (Poll.run()) of the records alpha and beta, whose reads (Record.rows(),
     stubbed) gave the rows and snapshots a case names, with `conveyor.sh health` stubbed (ask): health[repo] is the
     stuck list its read gives now, and said[repo] a note its read says on stderr. events holds, in order, ("ask", repo)
     for each health read and ("wake", text) for each wake put in pending."""
@@ -108,11 +109,13 @@ class Restuck(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def poll(self, rows, snaps):
-        """Poll.run() of a poll whose reads gave rows, each from its record's snapshot in snaps; its exit."""
-        def records(p):
-            p.cur, p.snaps = list(rows), dict(snaps)
-            return 0
-        with mock.patch.object(watch_conveyor.Poll, "records", records):
+        """Poll.run() of a poll whose reads gave rows, each from its record's snapshot in snaps; its exit. Only the
+        record's read (Record.rows()) is stubbed: the real Poll.records() must save the snapshot restuck() checks (bug:
+        a stub of records() that set snaps itself passed with that save removed)."""
+        def read(r):
+            r.rec = snaps.get(r.repo, "")
+            return [x for x in rows if x.split("\t")[0] == r.repo]
+        with mock.patch.object(R.Record, "rows", read):
             return watch_conveyor.Poll(1000).run()
 
     def test_restuck_checks_the_last_record_once_an_earlier_one_waited(self):
@@ -176,10 +179,44 @@ class Restuck(unittest.TestCase):
     def test_restuck_adds_the_note_its_health_read_said(self):
         # Bug caught (self-heals list, D1): no test held that a set-aside note restuck's own health read says is a
         # row of this wake; without it the note woke one poll later, read from the error file.
+        # And (self-heals list): the note went in the poll's last wake, not in the early stuck wake that follows the
+        # read, so a waiter that relayed the stuck wake stopped the watcher before the note was put.
         self.health, self.said = {"alpha": [{"card": "c1", "step": "build"}]}, {"alpha": N1}
-        self.assertEqual(self.poll([stuckrow("alpha", "c1")], {"alpha": snap("c1", "build")}), 0)
-        self.assertEqual(self.events[-1], ("wake", watch_conveyor.wake(["alpha\t" + x for x in common_wake.setasiderows(N1)])),
-                         "the note health said while restuck read it is not in this poll's wake")
+        row = stuckrow("alpha", "c1")
+        self.assertEqual(self.poll([row], {"alpha": snap("c1", "build")}), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake([row] + ["alpha\t" + x for x in common_wake.setasiderows(N1)]))],
+                         "the note health said while restuck read it is not in the stuck wake that read put")
+
+    def test_restuck_checks_the_last_record_before_the_idle_reread(self):
+        # Bug caught (self-heals list): with alpha idle and beta's stuck row the only one to check, restuck skipped
+        # beta (no earlier record waited), and reidle()'s snapshot ask of alpha, which can take minutes, came before
+        # beta's wake: a landing of beta's card in that ask still woke as stuck. Beta must be checked and woken first.
+        def ask(repo, main, *args, **_):
+            self.events.append(("snapshot", repo))
+            return 0, json.dumps({"belt": [], "queue": {"next": []}})
+        self.health = {"beta": [{"card": "c2", "step": "build"}]}
+        rows = [f"alpha\tidle\tidle\t\t{idle.IDLETEXT}", stuckrow("beta", "c2")]
+        with mock.patch.object(R, "ask", ask):
+            self.assertEqual(self.poll(rows, {"beta": snap("c2", "build")}), 0)
+        self.assertEqual(self.events, [("ask", "beta"), ("wake", watch_conveyor.wake(rows[1:])), ("snapshot", "alpha"),
+                                       ("wake", watch_conveyor.wake(rows[:1]))],
+                         "beta's stuck row was not checked and woken before alpha's idle snapshot was asked again")
+
+    def test_restuck_early_wake_names_a_blocked_card_not_yet_reported(self):
+        # Bug caught (self-heals list): alpha's checked stuck row, the poll's only new row, woke early with no `not yet
+        # reported` line for beta's older blocked card, whose wake is still pending; the poll's last wake then had no new
+        # row, so no wake of the poll named beta's card, as docs/foreman.md says the next wake does.
+        os.makedirs(self.t + "/pending")
+        blocked = "beta\tblocked:c7\tblocked\t#7\t#7 is blocked since 1970-01-01T00:00:00Z: tests failed"
+        with open(self.t + "/pending/1.wake", "w", encoding="utf-8") as o:
+            o.write("Conveyor: beta: blocked: #7\nbeta: #7 is blocked since 1970-01-01T00:00:00Z: tests failed\n")
+        with open(self.seen, "w", encoding="utf-8") as o:
+            o.write("beta/blocked:c7\n")
+        self.health = {"alpha": [{"card": "c1", "step": "build"}]}
+        rows = [stuckrow("alpha", "c1"), blocked]
+        self.assertEqual(self.poll(rows, {"alpha": snap("c1", "build")}), 0)
+        self.assertEqual(self.events, [("ask", "alpha"), ("wake", watch_conveyor.wake(rows[:1]) + "beta: not yet reported: blocked #7 (card c7)\n")],
+                         "the early stuck wake left out beta's blocked card no session has got, or a later wake repeated it")
 
 
 class Recheck(unittest.TestCase):

@@ -292,16 +292,18 @@ class Poll:
         has ended, 1 when the wake was not put. The landings held of the records read so far go in it too, as they go
         with any wake: a live waiter can relay this wake and stop the watcher before the poll ends, and their key would
         then stay unreported with no new problem left to send them with. For the same stop, each record failed so far
-        is timed now (downend()). late (the wake of the last record read, which takes the place of run()'s own wake
-        when no other row is new): the lines of unreported() go in it too, kept in lates, so run()'s wake leaves them out."""
+        is timed now (downend()). late (a wake put once the last record was read: records()' wake of the last record,
+        restuck()'s, each of which takes the place of run()'s own wake when no other row is new): the lines of
+        reminders() go in it too, kept in lates, so a later wake of the poll leaves them out. reidle()'s idle wake is
+        not late: idle_fresh.py takes an idle line out of a wake whose project is busy again, and a reminder left with
+        it would wake under a heading with no project."""
         if ended():
             return 2
         self.downend()
         s = common_wake.lines_of(R.SEEN)
         held = [_landed(x) for x in self.cur if f(x, 2) == "held landing" and f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""]
         rows = [x for x in rows + heldtext(held) if x != ""]
-        k = {key2(x) for x in rows + self.sent}
-        lt = unreported(self.now, [x for x in self.cur if key2(x) not in k]) if late else []
+        lt = self.reminders(rows) if late else []
         if not common.pending_put(wake(rows) + "".join(x + "\n" for x in lt)):
             return 1
         self.lates += lt
@@ -312,6 +314,13 @@ class Poll:
             return 1
         self.sent += rows
         return 0
+
+    def reminders(self, rows):
+        """The lines of unreported() (each blocked card an earlier wake holds that no session has got) a wake of rows
+        names: the rows are this wake's own, and those woken earlier in this poll (sent) are just put, so both are left
+        out, as is each line an earlier wake of this poll named (lates)."""
+        k = {key2(x) for x in rows + self.sent}
+        return [x for x in unreported(self.now, [x for x in self.cur if key2(x) not in k]) if x not in self.lates]
 
     def reidle(self):
         """For each record, in host-file order, with an idle row in cur not reported yet, the record's snapshot is asked
@@ -325,7 +334,7 @@ class Poll:
         poll that read it idle woke at once); else the marker stays. Returns as putnow()."""
         for repo, main in R.RECS:
             s = common_wake.lines_of(R.SEEN)
-            row = [x for x in self.cur if f(x, 0) == repo and idle.iskey(f(x, 1)) and f(x, 4) != "" and f"{repo}/{f(x, 1)}" not in s]
+            row = [x for x in self.cur if f(x, 0) == repo and self.idlerow(x, s)]
             if not row:
                 continue
             rc, snap = R.ask(repo, main, "snapshot")
@@ -338,6 +347,11 @@ class Poll:
                 if rc == 0 and idle.idleline(snap) is None:
                     rm(R.idlefile(repo))
         return 0
+
+    @staticmethod
+    def idlerow(x, seen):
+        """Whether the row x is an idle row not reported yet (seen: the reported keys), one reidle() reads again."""
+        return idle.iskey(f(x, 1)) and f(x, 4) != "" and f"{f(x, 0)}/{f(x, 1)}" not in seen
 
     def holdlandings(self):
         """The landings held (record(): "held landing" rows) wait for the last awaited issue in flight to land and wake
@@ -404,10 +418,13 @@ class Poll:
     def recheckrows(self):
         """A stuck card of a record read before the last (and then of the last, once those reads took time), and each
         idle record, are checked again now, as their rows are minutes old (restuck(), reidle(): each stuck or idle row
-        still so wakes at once, in a wake of its own, before the next record's read). Returns as putnow()."""
+        still so wakes at once, in a wake of its own, before the next record's read). The last record is checked too
+        when reidle() reads a record again after it: those reads can take minutes. Returns as putnow()."""
         if len(R.RECS) < 2:
             return 0
-        self.cur, r = common_wake.restuck(R.RECS[-1][0], self.cur, R.RECS, R.SEEN, self.snaps, self.putnow)
+        s = common_wake.lines_of(R.SEEN)
+        self.cur, r = common_wake.restuck(R.RECS[-1][0], self.cur, R.RECS, R.SEEN, self.snaps, lambda x: self.putnow(x, late=True),
+                                          waited=any(self.idlerow(x, s) for x in self.cur))
         return r or self.reidle()
 
     def run(self):
@@ -421,13 +438,11 @@ class Poll:
         self.holdlandings()
         s = common_wake.lines_of(R.SEEN)
         new = [x for x in self.cur if f(x, 1) != "" and f"{f(x, 0)}/{f(x, 1)}" not in s and f(x, 4) != ""]
-        # A new wake also names each blocked card an earlier wake holds that no session has got (unreported()): the new
-        # problems are this wake's own, and those woken earlier in this poll (sent) are just put, so both are left out.
+        # A new wake also names each blocked card an earlier wake holds that no session has got (reminders()).
         if new:
             if ended():
                 return 2
-            k = {key2(x) for x in new + self.sent}
-            late = [x for x in unreported(self.now, [x for x in self.cur if key2(x) not in k]) if x not in self.lates]
+            late = self.reminders(new)
             if not common.pending_put(wake(new) + "".join(x + "\n" for x in late)):
                 return 1
         if not write(R.SEEN, "".join(f"{f(x, 0)}/{f(x, 1)}\n" for x in self.cur if f(x, 1) != "")):
