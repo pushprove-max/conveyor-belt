@@ -464,16 +464,12 @@ splitplan() { # <issue>
 # 1000 follow-ups, and a slice older than them was filed again; an owner's edit (the label taken off, a heading above
 # that line) hid a slice, and it was filed again, or left in the queue. When they cannot be read, prints why and fails.
 splitmade() { # <card> <issue> <splitfile or splitcards>
-  local re="^\\s*Follow-up of #$2: slice (?<i>[0-9]+) of [0-9]+\\. Conveyor card (?<c>[^ ]+) split #$2 under the rule Split large issues\\." l lim=1000 s x d=()
+  local re="^\\s*Follow-up of #$2: slice (?<i>[0-9]+) of [0-9]+\\. Conveyor card (?<c>[^ ]+) split #$2 under the rule Split large issues\\." l s x d=()
   if [ "$3" = splitcards ]; then
     l='[]'; [ ! -s "${TACARDS:-}" ] || l=$(jq -ce '.cards | arrays | map({number: .id, body})' "$TACARDS") \
       || { echo "the queue of cards with no GitHub issue could not be read, so the slices that card $1 made for #$2 are not known"; return 1; }
   else
-    while :; do # a full page means there may be more: ask again for ten times as many until the answer is short
-      l=$(gh issue list --state all --limit "$lim" --json number,body,state) && s=$(jq length <<<"$l") \
-        || { echo "the issues could not be read, so the slices that card $1 filed for #$2 are not known"; return 1; }
-      [ "$s" -ge "$lim" ] || break; lim=$((lim * 10))
-    done
+    l=$(ghissues all number,body,state) || { echo "the issues could not be read, so the slices that card $1 filed for #$2 are not known"; return 1; }
   fi
   l=$(ownbodied "$l") && l=$(jq -c --arg re "$re" --arg c "$1" "$BODYLINES"'[.[] | . as $e | [bodylines[] | capture($re)?] | .[0] // empty | select(.c == $c)
       | {i: (.i | tonumber), v: $e.number, closed: ($e.state == "CLOSED")}]' <<<"$l") \
@@ -511,7 +507,8 @@ JUDGELINE='{($k): .} + (if $m != "" and .verdict != "under" then {model: $m} els
 # queued as the issue is, and each held when one it replaces was; an open issue that waited on one of those waits on
 # the new ones that take its files too, growafter(); a run limited by --only to the issue takes them too, jq/upnext.jq),
 # their files are put back to what HEAD has (a file the change added is removed), and one fix session (GROWFIX) makes
-# what is left work alone; the card then goes on to its review. Slices that cannot be filed, earlier slices that cannot
+# what is left work alone; the card then goes on to its review, unless open slices a stopped filing left take files of
+# what is left (growbeside(), lib/grow.sh): then it is blocked. Slices that cannot be filed, earlier slices that cannot
 # be read or closed, or a hold or `Depends on:` that cannot be put on the new slices (they are withdrawn), leave the
 # change whole, and the line says why. When GitHub does not confirm the close of a slice it filed, or a slice sent to
 # GitHub whose create failed is not in the open issues (GitHub may still save it, splitfile()), the card is blocked
@@ -653,9 +650,9 @@ growcheck() { # <card> <issue> <worktree> <issue json> <the sessions' prompt>: 0
 # took its hold, blocked the card or was closed as a slice. Fails when the open issues or the records cannot be read.
 growopen() { # <issue>
   local l r
-  r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && r=$(jq -sc --argjson n "$1" '[.[] | objects | select(.issue == $n)] | {filed: ([.[] | select(.step == "grown" and (.grown.filed | type) == "array")
+  r=$(stdb ask issue cards "$1" -- issue retried "$1" 2>/dev/null) && r=$(jq -sc --argjson n "$1" "$GROWPLAN"'[.[] | objects | select(.issue == $n)] | {filed: ([.[] | select(.step == "grown" and (.grown.filed | type) == "array")
       | [.grown.filed, .grown.slices // []] | transpose[] | select(.[0] != null) | {key: (.[0] | tostring), value: (.[1].files // [])}] | from_entries), plan: ([.[] | select(.step == "start" and (.replaces | type) == "array"
-      and (.slices | type) == "array" and all(.slices[]; type == "object" and (.files | type) == "array" and all(.files[]; type == "string"))) | {key: .card, value: .slices}] | from_entries), started: ([.[] | select(.step == "start" and (.replaces | type) == "array") | .card] | unique)}' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
+      and (.slices | growplan) != null) | {key: .card, value: .slices}] | from_entries), started: ([.[] | select(.step == "start" and (.replaces | type) == "array") | .card] | unique)}' <<<"$r" 2>/dev/null) && [ -n "$r" ] || return 1
   l=$(openissues number,body,authorAssociation) && l=$(ownbodied "$l") && l=$(jq -c --argjson n "$1" --argjson r "$r" --argjson ow "${PACKOWNERS:-[]}" "$BODYLINES$OPENEDBY$GROWSLICE"'[.[] | bodylines as $b | ($b | slicefiles) as $i
       | ($b | sliceby($n)) as $by | select($r.filed[.number | tostring] or (any($b[]; test("^\\s*Follow-up of #\($n): slice ")) and ($i != null or any($b[]; contains("moved this part out of its change for #\($n)")) or ($by != null and ($by | IN($r.started[]))))))
       | (first($b[] | capture("^\\s*Follow-up of #\($n): slice (?<i>[1-9][0-9]*) of (?<k>[1-9][0-9]*)([^0-9]|$)")? | [.i, .k] | map(tonumber)) // null) as $at | (.number | tostring) as $k

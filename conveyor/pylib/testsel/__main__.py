@@ -30,7 +30,8 @@ and ranges, hunks, main and guards as a coverage file of select's.
 narrow prints the narrowing decisions of .conveyor/test-changed.sh (narrow(), below; its narrowpy runs it): which
 linked engine case files run whole, cnarrow, and the runner cases of a file main changed.
 readers prints readersin()'s math (readers(), below; lib/testlist.sh readersin() runs it): the test files whose last
-pass read a changed file that the list adds, those on it that run whole, and the changed files most tests read.
+pass read a changed file that the list adds, those on it that run whole, the changed files most tests read, and from,
+the first changed file each added one read.
 move prints, a line for each row of the file its request names as rows (`<test>\t<source>\t<blob>\t<lines>\t<gaps>`),
 the row's `<lines>\t<gaps>` moved by the hunks of the file it names as hunks (ranlines.jq's $d of each source and
 blob against the new blob: readers.py moved_lines()), or an empty line for a row with no hunks on record, which stays as it is
@@ -99,7 +100,7 @@ def _readers(req: dict):
     hs = rd.hunks(_text(req.get("hunks")), "the ranlines hunks")
     whole = int(req.get("whole", 50))
     tests = set(_strs(req.get("tests"), "tests"))
-    return last, whole, lambda ch: set(rd.readers(ch, last, whole, tests, rec, hs)), tests
+    return last, whole, lambda ch, ls=last: set(rd.readers(ch, ls, whole, tests, rec, hs)), tests
 
 
 def _lines(rows: sl.Rows, c: dict) -> tuple[dict[str, dict], list[str]]:
@@ -192,17 +193,29 @@ def _also(req: dict) -> list[tuple[str, str]]:
     return list(dict.fromkeys(out))
 
 
-def _reasons(req, fs, pairs, add, also, readers_of):
-    """listreasons(): own, link:<key>, reader:<src>, also, else cov:<src>."""
+def _first_sources(changes, shared, last, add, readers_of) -> dict[str, str]:
+    """Each file of <add> with the first change of <changes> (less those <shared> names, in order) whose readers hold
+    it, read from the passes (<last>) of the <add> files alone. Bug: listreasons() scanned the whole pass cache again
+    (cachereaders()) for each changed line. readers() gives it as from, _reasons() as reader:<src>."""
+    out: dict[str, str] = {}
+    left = {f: last[f] for f in add if f in last}
+    for c in rd.less_shared(changes, shared):
+        if not left:
+            break
+        for f in sorted(readers_of([c], left)):
+            out[f] = c[1]
+            del left[f]
+    return out
+
+
+def _reasons(req, fs, pairs, add, also, readers_of, last):
+    """listreasons(): own, link:<key>, reader:<src> (_first_sources()), also, else cov:<src>."""
     ch = [p for _, p in req.get("changes", [])]
     own, src, tests = set(req.get("own", [])), req.get("sources", {}), set(req.get("testPaths", []))
     lk: dict[str, str] = {}
     for x, p in pairs:
         lk.setdefault(x.split("#")[0], "link:" + p)
-    tc: dict[str, str] = {}
-    for c in rd.less_shared([(s, p) for s, p in req.get("changes", [])], req.get("shared", [])):
-        for r in sorted(readers_of([c]) & set(add)):
-            tc.setdefault(r, c[1])
+    tc = _first_sources([(s, p) for s, p in req.get("changes", [])], req.get("shared", []), last, add, readers_of)
     out = {}
     for f in fs:
         if f in own:
@@ -256,7 +269,11 @@ def readers(req: dict) -> dict:
     got = _readers_in(changes, _strs(req.get("shared", []), "shared"), last, readers_of, exists,
                       set(_strs(req.get("nocase", []), "nocase")), _strs(req.get("fs", []), "fs"),
                       _strs(req.get("cases", []), "cases"))
-    return got or {"readers": [], "shared": [], "add": [], "whole": [], "read": False}
+    if not got:
+        return {"readers": [], "shared": [], "add": [], "whole": [], "read": False, "from": {}}
+    # from: listreasons()' reader:<src> of each file of add (lib/cardlist.sh).
+    got["from"] = _first_sources(changes, got["shared"], last, got["add"], readers_of)
+    return got
 
 
 class _List:
@@ -422,7 +439,7 @@ def select(req: dict) -> dict:
     if lst.shared:
         lst.sentence(_put(lst.tx["SHAREDREAD"], "files", ", ".join(lst.shared)))
     pairs = live + [(f, "main:" + c) for c in req.get("mainChanged", []) for f in ml if f in (links.get("main:" + c) or [])]
-    rs = _reasons(req, lst.fs, pairs, lst.radd, set(alsof), readers_of) if lst.fs else {}
+    rs = _reasons(req, lst.fs, pairs, lst.radd, set(alsof), readers_of, last) if lst.fs else {}
     whole_cov = {f for f, c in cov or [] if not c}
     # A file the map selects by its cases alone, and no other rule lists, runs those cases; so does one a link of the
     # change also lists (the map holds its cases: .conveyor/test-changed-lines.test.sh). A link of main's lists it whole.

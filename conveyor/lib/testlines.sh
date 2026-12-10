@@ -288,7 +288,8 @@ editedhunks() { # <worktree> <changes> [<tree>]
 # (conveyor/pylib/testsel/__main__.py readers(), #2193; lib/testlist.sh readersin() and nocaseask()): readers, the test
 # files whose last pass read a file of the changes less the test map's shared files (cachereaders()); of them, add,
 # those still there that the list (fs, TEST_CASES, NOCASEOFF) does not hold, and whole, those it holds with only some
-# cases; shared, those files; read false when each change is one. It gives it $TESTCACHE, $TESTLINES (its rows of
+# cases; shared, those files; from, each of add with the first change whose readers hold it (listreasons()); read
+# false when each change is one. It gives it $TESTCACHE, $TESTLINES (its rows of
 # HEAD's tree), the hunks of each source the change edits (editedhunks()) and the test files among the paths it reads
 # (cachetests()). Fails,
 # saying why on stderr, when the pack cannot be read, when pylib.testsel refuses a line of them (exit 3, naming it) or

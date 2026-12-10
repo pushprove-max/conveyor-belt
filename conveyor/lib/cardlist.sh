@@ -18,7 +18,7 @@
 # `fast` when the command stops at its first failure (failfast()), else empty, as for a main-red fix card (in $MAINRED): cardland.sh redelse() needs a verdict of each case it fails.
 listcmd() { # <worktree> [report args]
   # shellcheck disable=SC2034 # ALSOADD is read by alsoin()
-  local s fs=() by fc pc rn='' SELOFF='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READOUT=() READCAP='' READWHOLE='' READLINKS=0 KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' READSHARED='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY='' COVWHY=''
+  local s fs=() by fc pc rn='' SELOFF='' rs f c oc nf=0 nw=0 lk=() LINKCASES='' READADD=() READOUT=() READCAP='' READWHOLE='' READLINKS=0 READFROM='' KEPTLINKS=0 SELN=0 SELALL=0 own=() ms=() ma=() mran=0 mall=0 mleft=0 mmax=0 NOCASEOFF='' ALSOADD='' ALSOFILES=() ALSOCASES='' ALSOOFF=() ALSOCAP='' READSHARED='' capd=0 SELOUT=() selx=0 ln=0 RERUNWHY='' COVWHY=''
   LISTCMD=''; TEST_FILES=''; TEST_CASES=''; LISTNONE=''
   # The list that could not be made says why (the error of the command that failed); test.fileCommand is named only while it is not set.
   # A suite runner (SUITERUNNERS) is on no list (#382): testpaths() leaves each off the card's own files, and
@@ -367,10 +367,8 @@ capsentence() { # <sentence>
 # cap chose (READCHOSE), never how many ran or did not run.
 # shellcheck disable=SC2034,SC2154 # READOUT and READCAP are read by listcmd(), and lk is its own
 readcap() { # <file>...
-  local f rs=() CAPFILES=() CAPLEFT CAPNOTE
-  for f in "$@"; do
-    if [ -n "${SUITERUNNERS:-}" ] && grep -qxF -- "${f#./}" <<<"$SUITERUNNERS"; then fs+=("$f"); else rs+=("$f"); fi
-  done
+  local f rs=() was=("${fs[@]}") CAPFILES=() CAPLEFT CAPNOTE
+  fs=("$@"); runnersout; rs=("${fs[@]}"); fs=("${was[@]}")
   [ ${#rs[@]} = 0 ] || CAPMAX=$(cardfiles) CAPFIRST=0 testcap "${rs[@]}"
   for f in "${CAPFILES[@]}"; do
     fs+=("$f"); READADD+=("$f"); [ ${#lk[@]} = 0 ] || ! grep -qxF -- "$f" <<<"$(printf '%s\n' "${lk[@]}")" || READLINKS=$((READLINKS + 1))
@@ -442,39 +440,25 @@ covwhy() { # <why file> <list file>
 # link:<key>, the key of
 # .conveyor/test-links.json that links it, or one of its cases, to a file the change touches (linksto()), or main:<file>
 # to a file main changed (mainlinks(), MAINFROM); reader:<src>, its last pass read <src>, a file the change touches
-# (READADD, readersin()): the first file of the change that selects it as readersin() does (cachereaders()); also, the changed-tests
+# (READADD, readersin()): the first file of the change that selects it as readersin() does (READFROM); also, the changed-tests
 # command named it (ALSOFILES, alsoin()); else cov:<fn>, the function the changed-tests command says selected it
 # (COVWHY, covwhy()); else cov:<src>, the selection of the change (testsel(), selfirst()) gave it:
 # the first changed file the test map gives it to, else the first changed file that is no test file. Bug it fixes: the
 # list gave only a count of files, so a list that ran more than it should could not be read for why; and a file the
 # coverage map selected for a change to the body of flaky() was given cov:conveyor/lib/flaky.sh, not cov:flaky.
 listreasons() { # <worktree>
-  local ch c l r rr='' n=0 tr
-  local -A rw=()
+  local ch
   ch=$(git -C "$1" -c core.quotePath=false diff --cached --name-only --no-renames HEAD -- 2>/dev/null) || return 1
-  # reader:<src>: the first line of the change, as readersin() reads it (lessshared()), whose readers (cachereaders())
-  # hold the file. Bug: the first input of the file's last pass that the change touched was named, a file most tests
-  # read (sharedRead) too, which readersin() rules out: a change to tests/lib.sh and e.txt gave reader:tests/lib.sh.
-  # The rows of the lines each test ran are read as readersin() reads them (pyreaders(); its twin readerssh()), of the
-  # card's HEAD tree (tr): bug, a row of another version of a helper the test reads left it off its own source's
-  # readers here, so the reason named the change's first file (reader:a.txt for a reader of s.js alone).
-  if [ ${#READADD[@]} != 0 ]; then
-    c=$(git -C "$1" -c core.quotePath=false diff --cached --name-status --no-renames HEAD -- 2>/dev/null) || return 1
-    c=$(lessshared "$1" "$c")
-    tr=$(git -C "$1" rev-parse -q --verify 'HEAD^{tree}' 2>/dev/null) || tr=''
-    while IFS= read -r l && [ "$n" -lt ${#READADD[@]} ]; do
-      [ -n "$l" ] || continue
-      while IFS= read -r r; do
-        [ -n "$r" ] && [ -z "${rw[$r]:-}" ] || continue
-        rw[$r]=1; rr+=$r$'\t'${l#*$'\t'}$'\n'; n=$((n + 1))
-      done < <(cachereaders "$l" "$1" "$tr" | grep -xF -f <(printf '%s\n' "${READADD[@]}"))
-    done <<<"$c"
-  fi
+  # reader:<src>: the first line of the change, as readersin() reads it (lessshared()), whose readers hold the file:
+  # READFROM, which readersin()'s own read of the passes gave (pyreaders()'s from). Bugs: the first input of the
+  # file's last pass that the change touched was named, a file most tests read (sharedRead) too, which readersin()
+  # rules out: a change to tests/lib.sh and e.txt gave reader:tests/lib.sh; the whole pass cache was scanned again
+  # (cachereaders()) for each line of the change.
   # Each input from a file: the map, or a list of many files, is past the length of one argument. A map that cannot be read is none ($tm[0] null).
   jq -cn --slurpfile tm <(mapread "$1" 2>/dev/null | jq -c 'objects' 2>/dev/null) --rawfile fs <(printf '%s\n' "${fs[@]}") --rawfile own <(printf '%s\n' "${own[@]}") \
     --rawfile ch <(printf '%s\n' "$ch") --rawfile ct <(testpaths <<<"$ch") --rawfile rd <(printf '%s\n' "${READADD[@]}") --rawfile al <(printf '%s\n' "${ALSOFILES[@]}") \
     --rawfile lk <(linksto "$1" '' key <<<"$ch"; [ -z "${MAINFROM:-}" ] || mainlinks "$1" "$MAINFROM" key) \
-    --rawfile tc <(printf '%s' "$rr") --rawfile rr <(printf '%s' "${RERUNWHY:-}") --rawfile cw <(printf '%s' "${COVWHY:-}") --rawfile sp <(printf '%s' "${TEST_SPINE:-}") \
+    --rawfile tc <(printf '%s' "${READFROM:-}") --rawfile rr <(printf '%s' "${RERUNWHY:-}") --rawfile cw <(printf '%s' "${COVWHY:-}") --rawfile sp <(printf '%s' "${TEST_SPINE:-}") \
     'def ls: split("\n") | map(select(. != "")); $tm[0] as $tm | ($ch | ls) as $ch | ($ct | ls | INDEX(.)) as $ct | ($own | ls | INDEX(.)) as $own
     | ($rd | ls | INDEX(.)) as $rd | ($al | ls | INDEX(.)) as $al | ($sp | ls | INDEX(.)) as $sp
     | (reduce ($lk | ls[] | split("\t")) as $l ({}; .[$l[0] | split("#")[0]] //= "link:" + $l[1])) as $lk
