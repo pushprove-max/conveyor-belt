@@ -112,6 +112,10 @@ printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$M/clone/conveyor/conveyor.sh"
 same 'map mode whose map read over ssh gives no map: no maprec or maphost line' '' "$(mapf)" map-no-read-no-rec
 printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"state\": \"running\"}"' > "$M/clone/conveyor/conveyor.sh"
 same 'map mode whose map read over ssh gives the map: maprec, maphost and testmap' 'maprec maphost testmap' "$(mapf)" map-read-rec
+# Map mode with lab's feed live and carrying the map. Bug it catches: map mode then read no map and printed maprec and
+# maphost alone, and /units kept the pinned engine's map, which that fetch may have read on another build machine.
+jq -n --arg b "$M/bakery" '{local: false, ssh: "lab", stream: {live: true}, records: [{repo: "bakery", main: $b, clocked: true, snap: {testMap: {state: "old"}}}]}' > "$T/feed.json"
+same 'map mode with a live feed that carries the map still reads the map: maprec, maphost and testmap' 'maprec maphost testmap' "$(mapf)" map-live-feed-reads
 # stamp keeps each record's state folder in its cache folder, so the next stamp asks the engine for none. Bug it
 # catches: with only the checkout's conveyor/host.json (no host file under XDG_CONFIG_HOME), the cache key failed, no
 # cache was kept, and every stamp ran `conveyor.sh state-dir` once for each record. The engine is this copy's (one

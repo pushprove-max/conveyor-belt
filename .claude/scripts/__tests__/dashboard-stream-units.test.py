@@ -77,6 +77,21 @@ class StreamDoc(unittest.TestCase):
         self.assertEqual(snap["health"], {"loop": True, "building": None, "waitingCount": None})
         self.assertEqual(snap["recordsNow"], {"building": None, "waitingCount": None})
 
+    def test_clocked_says_whether_read_at_was_moved_by_a_host_clock_line(self):
+        # Bug it catches: readAt of a snapshot read over ssh before any clock line is the host's date, not moved by how
+        # far its clock is ahead, and /units could not tell it from a moved one, so it put a kept snapshot's older test
+        # map over the map a fetch read after it. clocked is true only for a readAt that clock_ahead() moved.
+        f = ds.Feed("/nonexistent", "/nonexistent", "/nonexistent/main", "host", "/nonexistent/main", [("sample", "/nonexistent/main")], "owner@lab")
+        rec, now = f.recs[0], 1_700_000_100
+        f.take_snap(rec, {"type": "snapshot", "snap": {"snapshotAt": "2023-11-14T22:13:20Z"}}, now)
+        self.assertIs(f.doc()["records"][0]["clocked"], False, "a snapshot read before any clock line is published as clocked")
+        rec["ahead"] = 20
+        f.take_same(rec, {"type": "same", "snapshotAt": "2023-11-14T22:14:00Z"}, now + 60)
+        self.assertIs(f.doc()["records"][0]["clocked"], True, "a same line dated after a clock line is not published as clocked")
+        rec["ahead"] = None
+        f.take_snap(rec, {"type": "snapshot", "snap": {"snapshotAt": "2023-11-14T22:15:00Z"}}, now + 120)
+        self.assertIs(f.doc()["records"][0]["clocked"], False, "a snapshot read with no clock line kept clocked from the line before")
+
 
 if __name__ == "__main__":
     unittest.main()

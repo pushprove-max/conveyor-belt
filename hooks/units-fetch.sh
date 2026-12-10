@@ -11,7 +11,8 @@
 #   foremandir <the Foreman's folder>, then foreman <its role, waiter and watchers> (below), only where a Foreman is expected
 #   pluginbugs <how many> <file>: the plugin problems the Foreman noted (below), only when it noted one
 #   testmap <the test map's state, JSON>: as it is made, or its state, where Conveyor runs for this checkout (below), only
-#   with .conveyor/project.json here, and with the feed only when the feed's snapshot does not carry it
+#   with .conveyor/project.json here, and in feed mode only when the feed's snapshot does not carry it or /units
+#   cannot date that snapshot (below)
 #   maprec <main>: the main checkout of the record whose feed snapshot's testMap is this checkout's map (below), only
 #   with .conveyor/project.json here and when one is; then maphost <ssh target>: the machine whose feed carries it,
 #   empty for this machine
@@ -35,11 +36,10 @@
 # | act [--from <ssh target> <main>] <repo> <action> [<arg>...] | file <repo> <card> shot <name>]. act: one of the Board's actions, run on the
 # host (below). file: a picture of a card waiting for a yes, found or copied to read (below). foreman:
 # the Foreman's lines alone, nothing else read. map: as feed, but it ends after the testmap, maprec and maphost lines,
-# with no engine and no host line; the maprec and maphost lines only with the testmap line, or when the feed carries
-# the map, so a map read that fails (the build machine not reached) prints the paths line alone. /units runs the
-# plugin's own fetch in this mode when the project's engine is older and prints no maphost line (hooks/units.tsx
-# mapOfOwn): lines with no map there keep the older fetch's map only when the feed read before that fetch is of the
-# machine the maphost line names (hooks/sources.ts ownMapLines), else drop it.
+# with no engine and no host line; it reads the map even when the feed carries it, and prints the maprec and maphost
+# lines only with the testmap line, so a map read that fails (the build machine not reached) prints the paths line
+# alone. /units runs the plugin's own fetch in this mode when the project's engine is older and prints no maphost line
+# (hooks/units.tsx mapOfOwn), and its three lines replace the older fetch's.
 # feed: the Board's live feed, the file named, is fresh, so the board is the
 # feed's, with the test map (the testMap of the record the maprec line names, while its stream is live, in a feed of
 # the machine the maphost line names): only the lanes, the Foreman, the engine and, when the feed does not carry it
@@ -352,8 +352,9 @@ n=0; [ -z "$fd" ] || n=$(grep '^- ' "$fd/plugin-bugs.md" 2>/dev/null | grep -vci
 # feed. Else a record there whose main is that one
 # (here, or one that is this same folder) is named by its main as the feed gives it, and when the feed's stream is live
 # (a stream that is down keeps an old snapshot), the record is not in its stream.rebuilding (a rebuild that timed out
-# keeps an old snapshot too) and that record's snapshot has a testMap, the map is not asked: /units reads it in that
-# snapshot. Else it is asked as with no feed.
+# keeps an old snapshot too), the feed is of one machine or the record is clocked (its readAt is on the Board's clock:
+# /units dates the feed's map by it, hooks/sources.ts boardOfFeed) and that record's snapshot has a testMap, the map is
+# not asked in feed mode: /units reads it in that snapshot. Else it is asked as with no feed.
 tmcmd='' mmain='' skip=0 mrl='' tml=''
 if [ -f .conveyor/project.json ] && [ "$ok" = 0 ]; then
   if [ "$remote" = 0 ]; then mmain=$here
@@ -367,15 +368,15 @@ if [ -f .conveyor/project.json ] && [ "$ok" = 0 ]; then
       [ "$m" = "$mmain" ] || { [ "$remote" = 0 ] && [ "$m" -ef "$here" ]; } || continue
       mmain=$m skip=$s; break
     done
-  } < <(jq -j '(.stream.live == true) as $l | [.stream.rebuilding[]? | objects | .repo] as $k
-    | (if .local == true then 1 else 0 end), "\u0000", ([.ssh] | map(strings | select(test("^[^[:cntrl:]]+$"))) | first // ""), "\u0000",
+  } < <(jq -j '(.stream.live == true) as $l | (.local == true) as $o | [.stream.rebuilding[]? | objects | .repo] as $k
+    | (if $o then 1 else 0 end), "\u0000", ([.ssh] | map(strings | select(test("^[^[:cntrl:]]+$"))) | first // ""), "\u0000",
       (.records[]? | select(.main | type == "string" and test("^/[^[:cntrl:]]*$"))
-      | .main, "\u0000", (if $l and (.repo as $r | $k | index([$r]) | not) and (.snap.testMap | type) == "object" then 1 else 0 end), "\u0000")' "$feedf" 2>/dev/null)
+      | .main, "\u0000", (if $l and ($o or .clocked == true) and (.repo as $r | $k | index([$r]) | not) and (.snap.testMap | type) == "object" then 1 else 0 end), "\u0000")' "$feedf" 2>/dev/null)
   [[ ! $mmain =~ ^/[^[:cntrl:]]*$ ]] || mrl=$(printf 'maprec\t%s\nmaphost\t%s' "$mmain" "$mssh")
   # Map mode prints them below, once it knows whether it has the map.
   [ -z "$mrl" ] || [ "$mode" = map ] || printf '%s\n' "$mrl"
 fi
-if [ "$skip" = 1 ]; then :
+if [ "$skip" = 1 ] && [ "$mode" != map ]; then :
 elif [ -f .conveyor/project.json ] && [ "$remote" = 0 ]; then
   tm=$(CONVEYOR_MAIN=$here timeout -k 2 20 bash "${BASH_SOURCE[0]%/*}/../conveyor/conveyor.sh" testmap 2>/dev/null) \
     && [[ $tm == '{'* ]] && tml=$(printf 'testmap\t%s' "$tm")
@@ -386,9 +387,9 @@ elif [ -f .conveyor/project.json ]; then
 fi
 if [ "$mode" = map ]; then
   [ -z "$tmcmd" ] || tml=$(rssh 20 "$tmcmd" | awk '/^testmap\t/ && !n++')
-  # The record and its machine, printed only when the feed carries the map (skip: sources.ts ownMapLines then keeps
-  # the older fetch's map under the feed's when both are of that machine), or with the map read here.
-  [ -z "$mrl" ] || { [ "$skip" != 1 ] && [ -z "$tml" ]; } || printf '%s\n' "$mrl"
+  # The record and its machine, printed only with the map read here: map mode reads it even when the feed carries it,
+  # as the older fetch whose lines these replace names no machine its own map was read on.
+  [ -z "$mrl" ] || [ -z "$tml" ] || printf '%s\n' "$mrl"
   [ -z "$tml" ] || printf '%s\n' "$tml"
   exit 0
 fi

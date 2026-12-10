@@ -491,7 +491,8 @@ NEEDS YOU
   of the full suite. Push landed and Run full test suite show only when the project has a full test suite and no
   full run is going on. Then `[ Merge the pull request ]`, only while the rule Land as `pr` has an open pull request.
   Then `release <version>` with `[ Release without tests ]`, while the project's last release run is not released,
-  its version is higher than the newest tag and its release step does not run.
+  its version is higher than the newest tag and its release step does not run. It does not show while the ended run
+  still holds the release lock as it cleans up.
   It sends `conveyor.sh release-run skip <version>`, as the Board's Release panel does.
   Then `Release notes <version>` with a Board address after it, while the state folder has a release notes draft of
   a version higher than the newest tag. The line names the highest such version. The address is
@@ -825,11 +826,13 @@ Then three reads on this machine:
   record for a different main does not count. When that snapshot has a map, the map comes from the feed, and no
   command asks for it. When the snapshot has no map, when the feed comes from a different machine, has no record for
   this checkout, its stream is down, or that record's snapshot is rebuilding, the map is read as with no feed.
+  The map is also read as with no feed when the Board reads a build machine and does not say that it dated the
+  snapshot by its own clock. An older Board does not say this.
   When `/units` read the map that way and the stream comes back with a snapshot made before that read, `/units` keeps
   the map it read until the feed has a newer snapshot.
   An engine that `plugin.commit` pins to an older version does not say which machine its map is on. Then `/units`
-  asks the plugin's own engine for the map. When that engine says the map is on the machine that the Board reads,
-  `/units` takes the feed's map and shows no warning. When it gives no answer, or cannot reach the machine the map is
+  asks the plugin's own engine for the map, which reads it as with no feed. When that engine says the map is on the
+  machine that the Board reads, `/units` shows no warning. When it gives no answer, or cannot reach the machine the map is
   on, `/units` does not take the feed's map,
   also when the Board reads this machine, and a line under the board says `units: the
   test map is not shown: this project's engine is too old to say which machine the map is on; a project that follows

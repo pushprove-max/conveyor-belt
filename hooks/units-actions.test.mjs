@@ -107,3 +107,14 @@ test('with the pane off the Desktop menu reopened after Pause after current does
   // The paused loop still has Stop now: the draw after the read has its rows.
   assert.ok(drawn.some(t => t.startsWith(`${MENU_CAP}Stop now`)), `the menu drew no row of the paused board: ${JSON.stringify(drawn)}`)
 }))
+
+// Bug: the suite parser dropped the snapshot's closing, so an ended release prep that still held the release lock
+// (closing: true) was offered Release without tests, which the held lock then refused.
+test('an ended release prep that still holds the release lock offers no Release without tests', async () => {
+  const { actionsOf } = await import('./actions.ts')
+  const run = closing => snapOf({ release: { tag: 'v1.1.0' }, suites: [{ kind: 'release', version: '1.2.0', step: 'release-prep', state: 'passed',
+    since: new Date(NOW - 600_000).toISOString(), ended: new Date(NOW - 60_000).toISOString(), ...(closing ? { closing: true } : {}) }] })
+  const releaseRows = snap => actionsOf(snap, NOW).flatMap(s => s.rows).filter(r => r.addr === 'release')
+  assert.equal(releaseRows(run(false)).length, 1, 'an ended run that holds no lock is not offered Release without tests')
+  assert.deepEqual(releaseRows(run(true)), [], 'Release without tests is offered while the ended run still holds the lock')
+})

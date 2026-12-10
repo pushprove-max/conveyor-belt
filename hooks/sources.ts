@@ -169,9 +169,10 @@ export type Loop = { repo: string; state: string; reason: string; loop: boolean 
 // "running" while a release's run makes the coverage map after its suite; suiteResult: the suite's result (passed or
 // failed) once it ended; both '' in a record from an older engine. step: a release's step (release-prep or release), ''
 // when the record does not say; tag: for a release, the newest release tag on main (the snapshot's release.tag), ''
-// when not read and for a full test: when Release without tests is offered (parts/release-skip.js) reads both.
+// when not read and for a full test: when Release without tests is offered (parts/release-skip.js) reads both, and
+// closing: the run ended but still holds the release lock as it gives back its box (false from an older engine).
 export type Suite = { repo: string; kind: string; version: string; step: string; tag: string; sha: string; since: number | null; ended: number | null; state: string; done: number | null; failed: number | null
-  coverage: string; suiteResult: string
+  coverage: string; suiteResult: string; closing: boolean
   machine: { kind: string; name: string; step: string; given: boolean } | null
   rerun: { pass: number; of: number | null; done: number | null; failed: number; at: number | null } | null }
 // A project's release notes drafts in the state folder (the snapshot's release.drafts: each version with a draft, kept
@@ -577,7 +578,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     // A snapshot from an older engine has no suites.
     suites: (Array.isArray(j.suites) ? j.suites : []).filter((x: unknown) => x && typeof x === 'object')
       .map((x: any): Suite => ({ repo, kind: one(x.kind), version: one(x.version), step: one(x.step), tag: x.kind === 'release' ? one(j.release?.tag) : '', sha: one(x.sha), since: time(x.since), ended: time(x.ended), state: one(x.state), done: num(x.done), failed: num(x.failed),
-        coverage: one(x.coverage), suiteResult: one(x.suiteResult),
+        coverage: one(x.coverage), suiteResult: one(x.suiteResult), closing: x.closing === true,
         machine: x.machine && typeof x.machine === 'object' && (x.machine.kind === 'ssh' || x.machine.kind === 'devbox') && one(x.machine.name)
           ? { kind: x.machine.kind, name: one(x.machine.name), step: one(x.machine.step), given: x.machine.kind === 'devbox' && one(x.machine.step) === 'done' && one(x.machine.lease) !== '' } : null,
         rerun: x.rerun && typeof x.rerun === 'object' && num(x.rerun.round) !== null ? { pass: x.rerun.round, of: num(x.rerun.of), done: num(x.rerun.files?.done),
@@ -627,15 +628,16 @@ export const boardOf = (f: Fetched | null, cut: string | null = null): Pick<Stat
 // seconds its kept snapshot is behind; an entry with no repo or no lag of 0 or more is dropped);
 // null when the file is not that, or holds no snapshot of every record yet.
 // A record's readAt: when its snapshot began, by this machine's clock (the Board's, dashboard_stream.py began()); null
-// when the feed does not say.
-export type Feed = { host: string; local: boolean; ssh: string; records: { repo: string; main: string; json: unknown; retried?: string[]; readAt?: number | null }[]; live: boolean; heardAt: number | null; error: string
+// when the feed does not say. clocked: the Board says a build machine's clock line moved that readAt (false from an
+// older Board, whose readAt over ssh is the host's date).
+export type Feed = { host: string; local: boolean; ssh: string; records: { repo: string; main: string; json: unknown; retried?: string[]; readAt?: number | null; clocked?: boolean }[]; live: boolean; heardAt: number | null; error: string
   rebuilding?: { repo: string; lag: number }[] }
 export const parseStream = (text: string): Feed | null => {
   let j: any
   try { j = JSON.parse(text) } catch { return null }
   if (!j || typeof j !== 'object' || !Array.isArray(j.records) || !j.records.length || !j.stream || typeof j.stream !== 'object') return null
   if (!j.records.every((r: any) => r && typeof r === 'object' && typeof r.repo === 'string')) return null
-  return { host: one(j.host), local: j.local === true, ssh: one(j.ssh), records: j.records.map((r: any) => ({ repo: r.repo, main: typeof r.main === 'string' ? r.main : '', json: r.snap, readAt: time(r.readAt),
+  return { host: one(j.host), local: j.local === true, ssh: one(j.ssh), records: j.records.map((r: any) => ({ repo: r.repo, main: typeof r.main === 'string' ? r.main : '', json: r.snap, readAt: time(r.readAt), clocked: r.clocked === true,
     retried: Array.isArray(r.retried) ? r.retried.flatMap((x: any) => (x && typeof x === 'object' && one(x.card) ? [one(x.card)] : [])) : [] })), live: j.stream.live === true, heardAt: time(j.stream.heardAt), error: one(j.stream.error),
     rebuilding: Array.isArray(j.stream.rebuilding) ? j.stream.rebuilding.flatMap((x: any) => (x && typeof x === 'object' && one(x.repo) && (num(x.lag) ?? -1) >= 0 ? [{ repo: one(x.repo), lag: x.lag as number }] : [])) : [] }
 }
@@ -652,8 +654,8 @@ const REBUILDING = /^units: the (.+) snapshot is rebuilding \(\d+m behind; count
 // (local), as another build machine can keep a checkout at the same path. Host names are not compared: one machine can
 // have two. A fetch of an older engine (fetchPath in units.tsx runs the project's engine) prints no maphost line
 // (mapHost null): it matched the feed's record by path alone and names no machine. units.tsx mapOfOwn then takes the
-// map's lines from the plugin's own fetch (map mode), so mapHost is null here only when the plugin's fetch did not
-// answer, or answered with no record and no map, or when a current fetch (the
+// map's lines from the plugin's own fetch (map mode, which reads the map itself), so mapHost is null here only when the plugin's fetch did not
+// answer, or answered with no map, or when a current fetch (the
 // project's or the plugin's) names no record: hooks/units-fetch.sh prints no maprec or maphost line, only its own
 // testmap line, for a feed of another machine, with no record of this checkout's name, or when the host file is
 // absent or not understood, even with a live feed of one machine (local). With no maprec line no record is looked
@@ -665,19 +667,17 @@ const REBUILDING = /^units: the (.+) snapshot is rebuilding \(\d+m behind; count
 // a feed whose stream is down or whose record is rebuilding (its snapshot is old), the board has no testMap: the fetch's testmap line gives the map
 // then, feed or not. So does a record whose snapshot began (its readAt: by this machine's clock, as the Board moves a
 // build machine's snapshotAt by that machine's clock; with none, a feed of one machine's snapshotAt) before mapAt, when the fetch that read the map began (null: no
-// fetch read one): a stream that comes back prints its kept snapshot as live, not rebuilding, and that snapshot's map
-// is older than the fetch's. ownAt: the fetch's ownat line; own is the board's only in a feed of that ssh target (empty: a feed
+// fetch read one), or, with mapAt, a build machine's record whose readAt the Board does not say is moved (clocked): a
+// stream that comes back prints its kept snapshot as live, not rebuilding, and that snapshot's map is older than the fetch's. ownAt: the fetch's ownat line; own is the board's only in a feed of that ssh target (empty: a feed
 // of one machine) whose record named own is on that main, as the actions go to that machine: a feed that comes, or
 // changes machine or main, between fetches is drawn with no fetch, so it is checked here on each build, not by the
 // fetch. A fetch of an older engine names own with no ownat line: no project gets the keys then, with OLD_OWN_FETCH.
 const sameMachine = (f: Feed, ssh: string | null) => (ssh === null ? false : ssh ? f.ssh === ssh : f.local)
-// The map's lines the plugin's map fetch (m) gives in place of an older fetch's (f), units.tsx mapOfOwn. With no
-// testmap line of its own (the feed it read carries the map), the older fetch's map stays only when the feed read
-// before the older fetch (at) is of the machine m names: the older fetch names no machine, and its map can be another
-// machine's when the host file changed between the two fetches. collect() shows the feed's newer map over it while
-// the feed it reads again is live, and the older fetch's map when that stream has dropped again.
-export const ownMapLines = (f: Fetched, m: Fetched, at: Feed | null): Pick<Fetched, 'mapRec' | 'mapHost' | 'testMap'> =>
-  ({ mapRec: m.mapRec, mapHost: m.mapHost, testMap: m.testMap ?? (at && sameMachine(at, m.mapHost) ? f.testMap : null) })
+// A live build machine's feed (of the machine mapHost names) whose record of mapRec has a readAt the Board does not
+// say is on its own clock (clocked): boardOfFeed does not date its map after a fetch read one. An older fetch skips
+// its own read for that map, so units.tsx collect then reads it with the plugin's map fetch.
+export const undatedMap = (f: Feed | null, mapRec: string, mapHost: string | null) =>
+  !!f && f.live && !f.local && sameMachine(f, mapHost) && f.records.some(x => x.main === mapRec && x.clocked !== true)
 // Both notes say how the project gets a newer engine for each way its pack's plugin names one (docs/setup.md): a
 // project that follows releases or main has no plugin.commit, and adding one would pin it to that commit.
 const newerEngine = (to: string) => `a project that follows releases or main gets a newer engine when its loop, a hook or conveyor.sh take takes one; with plugin.commit in .conveyor/project.json, move it to ${to}`
@@ -706,6 +706,11 @@ export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: strin
   // A record rebuilding on its kept snapshot (stream.rebuilding) has an old map, as a down stream's: the fetch reads it.
   if (!r || !sameMachine(f, mapHost) || f.rebuilding?.some(x => x.repo === r.repo)) return b
   // A snapshot that began before the fetch read its own map (a kept one a stream that came back printed) has an older map.
+  // A build machine's feed is dated only when the Board says a clock line moved its readAt (clocked): an older Board's,
+  // or one read before any clock line, is the host's date, which a host clock that runs ahead puts after mapAt. The
+  // fetch's map stays over an undated one, and the fetch reads the map at each poll for it (units-fetch.sh; with an
+  // older fetch, units.tsx collect).
+  if (mapAt !== null && undatedMap(f, mapRec, mapHost)) return b
   // With no readAt (an older Board), a feed of one machine dates its snapshot by its own snapshotAt, on this clock.
   const began = r.readAt ?? (f.local ? time((r.json as any)?.snapshotAt) : null)
   if (mapAt !== null && began !== null && began < mapAt) return b

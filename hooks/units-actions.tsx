@@ -481,8 +481,9 @@ export const rowLines = <T extends { w: number }>(lead: number, items: T[], butt
 // A project's CONTROLS row keeps its buttons on its name's line, as the Actions tab mockup draws it: when the lead and
 // the buttons (each `extra` columns beside its label: brackets and key) are wider than w, the labels are cut, the last
 // first, each to no less than one character and `…`, so that the line ends at w. null: they do not fit even so, or w is
-// below ONE_A_LINE, and rowLines lays the row out.
-export const cutLabels = (lead: number, buttons: { label: string; extra: number }[], w: number): string[] | null => {
+// below ONE_A_LINE, and rowLines lays the row out. floor: when they do not fit even so, the labels cut to that least
+// width, not null.
+export const cutLabels = (lead: number, buttons: { label: string; extra: number }[], w: number, floor = false): string[] | null => {
   if (w < ONE_A_LINE || !buttons.length) return null
   let over = buttons.reduce((x, b) => x + 1 + b.extra + cols(b.label), lead) - w
   const out = buttons.map(b => b.label)
@@ -495,7 +496,7 @@ export const cutLabels = (lead: number, buttons: { label: string; extra: number 
     out[i] = short
     over -= have - cols(short)
   }
-  return over > 0 ? null : out
+  return over > 0 && !floor ? null : out
 }
 
 // What a row is drawn with: actions.json (defs), the presses, the own project, the width. keyOf: the key of each
@@ -549,8 +550,10 @@ function rowOf($: EngineInterface, e: RowEnv) {
           again = arm.a.again
           arm.label = plain(fitWidth([{ t: arm.ask }], w - 4))
         }
-        const o = over()
-        if (o > 0) arm.label = plain(fitWidth([{ t: arm.label }], Math.max(2, cols(arm.label) - o)))
+        // cutLabels with the indent and the other buttons as the lead; when even its floor does not fit, the label is
+        // still cut to that floor (floor), and rowLines lays the row out.
+        const others = shown.reduce((x, s) => (s === arm ? x : x + 1 + s.extra + cols(s.label)), INDENT.length - 1)
+        if (over() > 0) arm.label = cutLabels(others, [arm], w, true)?.[0] ?? arm.label
       }
       // A project's CONTROLS row (cutLabels); a row with an armed button keeps its whole prompt and wraps.
       const cut = section === 'CONTROLS' && r.addr.startsWith('loop:') && !alone && !shown.some(s => s.armed)
