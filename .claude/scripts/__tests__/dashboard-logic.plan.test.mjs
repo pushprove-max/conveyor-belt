@@ -187,6 +187,26 @@ test('planTalk: the saved talk as chat lines, a run the page followed and a line
   assert.deepEqual(plain(CT.planTalk('not a list', 'p1', '', undefined)), []);
 });
 
+// Review follow-ups of 3217, F3 and F4. Bug it catches: the engine's saved note of a decision block not kept (role
+// note, plandecnote()) was left out of the saved talk, so after a reload the chat did not tell the owner why.
+test('planTalk: a saved note of the engine shows as an error line of conveyor plan', () => {
+  const msgs = [{ run: 1, role: 'assistant', text: 'One decision.' }, { run: 1, role: 'note', text: 'decision block 1 not saved: it is not JSON' }];
+  assert.deepEqual(plain(CT.planTalk(msgs, 'p1', 's')).map((m) => `${m.role}:${m.actor}:${m.text}`),
+    ['planner:s:One decision.', 'error:conveyor plan:decision block 1 not saved: it is not JSON']);
+});
+
+// Review follow-ups of 3217, F5. Bug it catches: a decision of the valid id `constructor` read the inherited function
+// of the draft's picks and changes ({}), so it showed as decided with no option picked, and choices() called .trim()
+// on a function.
+test('PLAN_DEC: a decision of id constructor is not decided until an option is picked', () => {
+  const D = rvCtx.window.PLAN_DEC, st = D.stateOf({}, 'p1');
+  const d = { id: 'constructor', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] };
+  assert.equal(D.chosenOf(st, d), undefined);
+  assert.equal(D.choices(st, [d]), '');
+  assert.equal(D.pick(st, d, 'B'), true);
+  assert.equal(D.choices(st, [d]), 'constructor (Store): Option B');
+});
+
 // Bug it catches: the chat not put in run order (a note said after run 1 shown after run 2's saved prompt), a page line
 // shown again once the saved talk has its role for that run, or a page line not yet saved (run 2's answer) dropped.
 // The saved talk has no answer for run 2, so a page line stays and the sort decides where each line goes.

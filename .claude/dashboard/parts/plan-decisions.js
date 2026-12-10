@@ -48,8 +48,9 @@
     if (!dr.dec[id]) dr.dec[id] = { active: '', picks: {}, custom: {}, stale: false };
     return dr.dec[id];
   }
-  const chosenOf = (st, d) => st.picks[d.id] || d.chosen;
-  const customOf = (st, d) => st.custom[d.id] || '';
+  // A pick or change is read only as the draft's own: a decision id such as `constructor` names an inherited function.
+  const chosenOf = (st, d) => (Object.hasOwn(st.picks, d.id) && st.picks[d.id]) || d.chosen;
+  const customOf = (st, d) => (Object.hasOwn(st.custom, d.id) && st.custom[d.id]) || '';
   // The decision in view: the one st names, else the first.
   const activeOf = (st, list) => list.find((d) => d.id === st.active) || list[0] || null;
   // Option o of decision d picked: true when that changed the pick (the last review is stale then).

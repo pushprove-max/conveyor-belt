@@ -142,3 +142,39 @@ decision block 5 not saved: its id names the file of another decision
 decision block 6 not saved: it has no closing line of three backticks' ] \
     || fail "plandecsave of the answer in $T/$CASE/answer did not replace d1 alone, keeping chosen B, with a note for each bad block: $(cat "$T/$CASE/run.out")"
 }
+
+# Review follow-ups of 3217, F1 and F2. Bugs it catches (plandecsave()): an answer with a `<details>` HTML block or a
+# code fence in a quote was refused whole by the strict fence reader, so its valid `store` block was not saved; and the
+# stored decision/store, saved by `plan artifact` with a 140 KiB pros, went to jq as one argument, which Linux refuses
+# over 128 KiB, so the save failed (planfinish() then wrote no end event). The quoted decision block is an example.
+# Review E1: the fence reader imported `pylib` from the host project's folder first, so a host `pylib` with no
+# `fences` failed the import and planfinish() ended before its end event. The run starts in such a folder, with
+# PYTHONPATH on it too, and goes through planfinish(), the real caller, which must end the turn done.
+t_plandecloose() {
+  local b='```decision' e='```'
+  setup '[]'
+  { printf '<details>\n<summary>Notes</summary>\nSee below.\n</details>\n\n> %s\n> {"id": "ex", "title": "T", "options": [{"id": "A", "name": "a"}, {"id": "B", "name": "b"}]}\n> %s\n\n' "$b" "$e"
+    printf '%s\n{"id": "store", "title": "Store", "options": [{"id": "A", "name": "a"}, {"id": "B", "name": "b"}]}\n%s\n' "$b" "$e"
+  } > "$T/$CASE/answer" || fail "the answer could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    mkdir -p "$PLANS/p1/artifacts/decision" "$PLANS/p1/runs" "$T/$CASE/host/pylib" && : > "$PLANS/p1/messages.jsonl" || exit 1
+    : > "$T/$CASE/host/pylib/__init__.py" && echo "raise SystemExit(3)" > "$T/$CASE/host/fences.py" || exit 1
+    jq -cn "{id: \"store\", title: \"Old\", options: [{id: \"A\", name: \"a\", pros: (\"x\" * 143360)}, {id: \"B\", name: \"b\"}], chosen: \"B\"}" \
+      > "$PLANS/p1/artifacts/decision/store" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    jq -cn --rawfile a "$T/$CASE/answer" "{type: \"assistant\", message: {content: [{type: \"text\", text: \$a}]}}" > "$PLANS/p1/runs/1.out" || exit 1
+    (cd "$T/$CASE/host" && PYTHONPATH=$PWD planfinish p1 1 done ""); echo "rc=$?"
+    ls "$PLANS/p1/artifacts/decision"
+    jq -c "{id, title, chosen}" "$PLANS/p1/artifacts/decision/store"
+    jq -r "select(.role == \"note\") | .text" "$PLANS/p1/messages.jsonl"
+    jq -c "select(.kind == \"end\") | {run, state}" "$PLANS/p1/events.jsonl"
+    jq -r .state "$PLANS/p1/plan.json"'
+  [ "$(cat "$T/$CASE/run.out")" = 'rc=0
+store
+{"id":"store","title":"Store","chosen":"B"}
+{"run":1,"state":"done"}
+done' ] \
+    || fail "planfinish of the answer in $T/$CASE/answer, run from a host folder with its own pylib, did not replace the 140 KiB decision/store, keeping chosen B, with no note, and end run 1 done: $(head -c 2000 "$T/$CASE/run.out")"
+}

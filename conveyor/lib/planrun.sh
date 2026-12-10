@@ -281,19 +281,23 @@ plandecfile() {
   [ -z "$taken" ] && printf '%s\n' "$2"
 }
 # <id> <run> <answer>: the decision blocks of a done turn's answer (decblocks, jq/plandecision.jq, of the answer as the
-# fence reader marks it: unfenced(), lib/issueform.sh), in order, each saved (prvput(), lib/planreview.sh) as the
+# fence reader marks it in its loose read: unfenced() of pylib/fences.py, which refuses no answer and reads no fence in
+# an HTML block or a quote), in order, each saved (prvput(), lib/planreview.sh) as the
 # decision of its id (plandecfile()), which it replaces, or as decision/<its id>, with the event saved. The stored
 # decision's chosen stays when the block still has that option: the choice is the owner's. A block not saved (past
 # PLANDECTURN of the turn, with no closing line, over PLANDECBYTES, not JSON or not of the form: decblock; an id that
-# names the file of another decision; or a new id when the plan has PLANDECMAX decisions) gets a note (plandecnote());
-# an answer the fence reader refuses gets one note that names its line, and none of its blocks is read. The turn still
-# ends done. The caller holds the plan's lock.
+# names the file of another decision; or a new id when the plan has PLANDECMAX decisions) gets a note (plandecnote()).
+# Bug: the strict read refused an answer with a `<details>` block or a fence in a quote, so none of its blocks was
+# saved. The stored decision goes to jq as a file, as a decision saved by `plan artifact` can be over the 128 KiB of
+# one argument on Linux (planline()). The turn still ends done. The caller holds the plan's lock.
 plandecsave() {
   local id=$1 n=$2 d=$PLANS/$1 k=0 b x why f o m
-  if ! m=$(unfenced 0 "" "$3" 1); then
-    m=$(unfenced 0 "" "$3")
-    plandecnote "$id" "$n" "the decision blocks of the answer were not read: the fence reader cannot read it (${m%%$'\n'*})"; return
-  fi
+  # Isolated (-I), with the engine's own pylib first on the path: a host project's `pylib` or `fences` is never read.
+  m=$(printf '%s' "$3" | python3 -I -S -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import fences
+t = sys.stdin.buffer.read().decode("utf-8", "surrogateescape")
+sys.stdout.buffer.write(fences.unfenced(t, mark=True, loose=True).encode("utf-8", "surrogateescape"))' "${FENCES_PY%/*}") || return 1
   while IFS= read -r b; do
     k=$((k + 1)) why=''
     if [ "$k" -gt "$PLANDECTURN" ]; then why="a turn saves $PLANDECTURN decision blocks at most"
@@ -310,8 +314,8 @@ plandecsave() {
       plandecnote "$id" "$n" "decision block $k not saved: $why" || return 1
       continue
     fi
-    o=''; [ ! -f "$f" ] || o=$(<"$f")
-    x=$(jq -cn --argjson x "$x" --arg o "$o" '($o | try fromjson catch null) as $o | $x.dec
+    o=/dev/null; [ ! -f "$f" ] || o=$f
+    x=$(jq -cn --argjson x "$x" --rawfile o "$o" '($o | try fromjson catch null) as $o | $x.dec
       + (if ($o | type) == "object" and ($o.chosen | type) == "string" and any($x.dec.options[]; .id == $o.chosen) then {chosen: $o.chosen} else {} end)') \
       && prvput "$id" decision "${f##*/}" "$x" > /dev/null \
       && planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg a "decision/${f##*/}" '{run: $n, kind: "saved", time: $now, artifact: $a}')" || return 1

@@ -24,7 +24,8 @@ is. With code a line of indented code outside a block is left out too: a line in
 the list items it is in, where no paragraph goes on (after a blank line, a heading or other indented code, or at the
 start of a list item); a line so indented just after paragraph text goes on that paragraph and is kept. The readers of
 a slice's note use it, so a note an issue pastes as code is not the issue's own. Only they use code 2, the loose read
-of a text the reader refuses: it refuses none of the shapes below. A line that starts an HTML block is kept, with the
+of a text the reader refuses: it refuses none of the shapes below. The reader of a planner's decision blocks
+(plandecsave() of lib/planrun.sh) calls unfenced() with mark and loose, in-process. A line that starts an HTML block is kept, with the
 lines of its block (up to its end mark, or for a block tag or a whole tag alone the next blank line, or a line indented
 less than its list item, which ends the item; of a comment, `<?`, `<!X` or `<![CDATA[`, which a browser hides, only
 its first line), none read as a fence or as indented code, and no paragraph goes on after it; a whole tag alone after
@@ -365,7 +366,8 @@ class Reader:
 def unfenced(text, inline=False, quote="", mark=False, code=False, loose=False):
     """The lines of text kept (see the module's text), each with a \\n after it: text is read as a line a \\n, and a
     last \\n ends its last line. With code, indented code is left out too. Raises Unparsed on a shape the reader does
-    not read; with loose (code only) it refuses none."""
+    not read; with loose (with code, or with mark: the decision blocks of a planner's answer, plandecsave() of
+    lib/planrun.sh) it refuses none."""
     if "\r" in text:
         if not loose:
             raise Unparsed(text[:text.index("\r")].count("\n") + 1, CR)
@@ -373,7 +375,7 @@ def unfenced(text, inline=False, quote="", mark=False, code=False, loose=False):
     recs = text.split("\n")
     if recs[-1] == "":
         recs.pop()
-    r, out = Reader(inline, quote, mark, code, loose and code), []
+    r, out = Reader(inline, quote, mark, code, loose and (code or mark)), []
     for no, rec in enumerate(recs, 1):
         r.record(no, rec, out)
     return "".join(y + "\n" for y in out)

@@ -889,7 +889,7 @@ Plans:
   that you run the command in.
 - `plan step <id> <message file | ->` sends your next message and starts the next turn. The planner gives each
   choice that you must make as a decision block in its answer: a fenced block that starts with three backticks and
-  the word `decision` and holds one JSON object. A block inside another fenced block is an example, and is not read.
+  the word `decision` and holds one JSON object. A block inside another fenced block, or in a quote, is an example, and is not read.
   When the turn ends with an answer, the plan keeps each block that has the form of a decision as the decision
   `<id>`. A block of an id that the plan has replaces that decision, also when the decision has another name, and
   your pick stays when the new block still has that option. A turn keeps 12 blocks at most, a plan keeps 20 decisions
