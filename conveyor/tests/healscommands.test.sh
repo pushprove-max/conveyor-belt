@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
-# Engine cases of one self-heals batch of area:engine/commands, one a fault, each through the command that had it:
-# `auto send` and `auto decide` (commands/auto.sh, after needsask() in one case), `release-run anyway` (releasego(), commands/release-prep.sh),
+# Engine cases of one self-heals batch of area:engine/commands, one a fault, each through the command or function that had it:
+# `auto send` and `auto decide` (commands/auto.sh, after needsask() in one case), the loop's auto pass (needsauto(),
+# lib/needsask.sh, called directly), `release-run anyway` (releasego(), commands/release-prep.sh),
 # `part ... amend --done-when` (commands/part.sh) and `mockup` (commands/mockup.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
@@ -62,7 +63,7 @@ t_hccutlater() {
 # block (the RRAGAIN header) was not counted, and auto retried a later block of the same issue for the same reason.
 t_hcrragainseen() {
   hcauto
-  local r='the fix for [P1] a.sh:3 did not hold'
+  local r='the fix for [P1] a.sh:3 did not hold after 2 rounds' # a reason review-retry takes (REVIEWBLOCK, lib/views.sh)
   hcblock blocked-c1 "Card c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c1.patch: this block: $r; the block review-retry gave back: an older reason. What should the engine do with it?"
   hcdec answer blocked-c1 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
   hcblock blocked-c2 "Card c2 (#5) is blocked with its work kept: $r. What should the engine do with it?"
@@ -75,7 +76,8 @@ t_hcrragainseen() {
 # the owner's retry was not counted and auto retried a later block of the same reason.
 t_hcrragainsep() {
   hcauto
-  local r='[P2] x.sh:4 quotes `; the block review-retry gave back: ` in a reason'
+  # A reason review-retry takes (REVIEWBLOCK, lib/views.sh), as needsask() asks RRAGAIN only on one.
+  local r='the fix for [P2] x.sh:4 quotes `; the block review-retry gave back: ` in a reason did not hold after 2 rounds'
   hcblock blocked-c1 "Card c1 (#5) is blocked by its review again, after review-retry gave its issue back once, its work kept in $ST/kept/c1.patch: this block: $r; the block review-retry gave back: an older reason. What should the engine do with it?"
   hcdec answer blocked-c1 'Retry keeping the work' > /dev/null 2>&1 || fail "the owner's answer could not be recorded"
   hcblock blocked-c2 "Card c2 (#5) is blocked with its work kept: $r. What should the engine do with it?"

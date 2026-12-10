@@ -249,6 +249,8 @@ t_testsresetapply() {
 t_testsresetapplyrefuse() {
   local out
   resetapplyfix
+  # p.sh is code under test: k.test.sh reads it. The replay check below edits it.
+  resetfiles 'p.sh=echo old' 'k.test.sh=[ "$(cat p.sh)" = "echo old" ]'
   printf '%s\n' "$RESETAPPLYPLAN" > "$R/.conveyor/tests-reset.plan.json"
   resetrefused "tests-reset.plan.json is not committed on main" --no-replay
   # 5 of the 5 test files: over 80%.
@@ -278,10 +280,10 @@ t_testsresetapplyrefuse() {
   git -C "$R" revert --no-edit HEAD > /dev/null || fail "the plan commit could not be reverted"
   resetrefused "the plan committed on main is not the plan reviewed" --plan "$(jq -r .committedId "$ST/testsreset.json")"
   # Bug it catches: apply looked only at test files, so it took a replay of a main whose code under test changed since.
-  # Main changes README.md (no test file) after the replay and leaves the plan and every test file as they were; the
-  # replay ran each test on the old code, so its count of missed bugs may no longer hold.
-  printf 'changed code\n' > "$R/README.md" && git -C "$R" commit -qam 'change code' || fail "README.md could not be changed"
-  resetrefused "README.md changed on main after the replay: run tests reset replay first, or give --no-replay" --plan "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)"
+  # Main edits p.sh, the existing code file that k.test.sh reads (no test file, no doc), after the replay and leaves the
+  # plan and every test file as they were; the replay ran k.test.sh on the old p.sh, so its count may no longer hold.
+  RESETMSG='change code' resetfiles 'p.sh=echo changed'
+  resetrefused "p.sh changed on main after the replay: run tests reset replay first, or give --no-replay" --plan "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)"
   resetreplayfile "$(git -C "$R" rev-parse HEAD:.conveyor/tests-reset.plan.json)"
   # Bug it catches: apply took a replay of a main that still had a test file the plan keeps. Main deletes a.test.sh
   # after the replay and leaves the plan, so the plan's blob id still matches the replay's, but the replay's count of
