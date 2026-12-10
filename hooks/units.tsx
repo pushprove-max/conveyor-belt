@@ -314,8 +314,10 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
   const fresh = [...freshFor]
   freshFor.clear()
   // A feed whose stream is down keeps the Board's last snapshot, from before such a change: the host is then asked for
-  // the records fresh, as with no feed.
-  const fed0 = got && 'board' in got && !(fresh.length && !parseStream(got.key)?.live) ? got : null
+  // the records fresh, as with no feed. So is a live one when no view is wanted (the pane off): its fresh records are
+  // the ones a named key or the menu asked for (askedTick), and its snapshot can still be from before the last action
+  // (a pause the feed has not published yet). No feed draw (feedTick) runs then to lay that older board over them.
+  const fed0 = got && 'board' in got && !(fresh.length && (!anyWanted() || !parseStream(got.key)?.live)) ? got : null
   const mode = fed0 ? ['feed', `${feedDir}/units-feed.json`] : fresh.length ? ['fresh', ...fresh] : []
   // The Foreman's files as they were before the fetch reads them: a change while it runs is read again next second.
   const dir0 = foremanDir

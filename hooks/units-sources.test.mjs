@@ -60,6 +60,16 @@ test('a live feed board that says the test map is not shown clears the map a pol
   assert.match(OLD_MAP_FETCH, /v1\.12\.0 or later/, 'the note names no engine that prints the maphost line')
 })
 
+test("an older engine's fetch that names own with no ownat line tells a project that follows releases how it gets a newer engine", () => {
+  // Bug: the note said only to move plugin.commit to a newer engine; a project that follows releases or main has no
+  // plugin.commit, and adding one would pin it to that commit.
+  const feed = { host: 'buildbox', local: true, ssh: '', live: true, heardAt: NOW, error: '',
+    records: [{ repo: 'bookstore', main: '/r/bookstore', json: SNAP }] }
+  const note = boardOfFeed(feed, 'bookstore', '', null, null).notes.find(n => n.startsWith('units: no project gets the keys'))
+  assert.match(note ?? '', /follows releases or main gets a newer engine when its loop, a hook or conveyor\.sh take takes one/, `the note: ${note}`)
+  assert.match(note, /with plugin\.commit in \.conveyor\/project\.json, move it to/, `the note: ${note}`)
+})
+
 test("a live feed whose record rebuilds on its kept snapshot gives no test map, so the fetch's newer map stays", () => {
   // Bug: a stream that came back with its rebuild timed out is live on its old snapshot (1 of 4); its board's map
   // went over the map the fetch read while the stream was down (3 of 4), and /units showed the older one.

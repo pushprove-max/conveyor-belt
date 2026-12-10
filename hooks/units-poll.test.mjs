@@ -234,6 +234,24 @@ test('with the pane off a named key fetches its own project fresh, not the kept 
   assert.deepEqual(toasts.filter(t => t.includes('not on the Actions tab')), [], 'the key refused Pause after current')
 })
 
+test('with the pane off a named key fetches its own project fresh even while the live feed is up', async () => {
+  // Bug: the key's fresh ask kept a live feed's board, which can still hold the snapshot from before the last action
+  // (the feed had not published it yet): the key read the loop paused and refused Pause after current. With the pane
+  // off no feed draw follows, so the fresh fetch's board is the one the key reads.
+  const kept = { ...SNAP, control: { mode: 'pause' } }, resumed = { ...SNAP, control: { mode: 'run' } }
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: true }).replace('"snap":{', '"snap":{"control":{"mode":"pause"},') },
+    [`${ROOT}/.claude/dashboard/actions.json`]: { text: readFileSync(new URL('../.claude/dashboard/actions.json', import.meta.url), 'utf8') },
+    [FETCH]: { text: 'if [ "$mode" = stamp ]; then\nif [ "$mode" = act ]; then' } }
+  const snapOf = mode => { const [m, ...repos] = mode.split(' '); return m === 'fresh' && repos.includes('bakery') ? resumed : kept }
+  const { asked, toasts, hook, $ } = await load({ files, options: { pane: 'off', unitsPauseAfterCurrent: 'ctrl+x p' },
+    fetch: mode => mode === 'stamp' ? 'stamps\tlocal\nbakery\t1\n' : mode.startsWith('act') ? 'paused after current\n'
+      : `${PATHS}host\tbox\tlocal\t0\nbakery\t${JSON.stringify(snapOf(mode))}\n` })
+  await hook('ui.key', { key: 'ctrl+x p' })($, {}, () => undefined)
+  for (let i = 0; i < 5 && !toasts.length; i++) await flush()
+  assert.ok(asked.includes('fresh bakery'), `the key did not fetch its project fresh: ${JSON.stringify(asked)}`)
+  assert.ok(asked.includes('act bakery pause'), `Pause after current was not sent: fetches ${JSON.stringify(asked)}, toasts ${JSON.stringify(toasts)}`)
+})
+
 test('with the pane off a named key after the host file renames the record fetches the new name fresh', async () => {
   // Bug: the key asked fresh for the name the last fetch gave (bakery); the host file had renamed the record to oven,
   // so the fetch built no fresh snapshot, printed oven's kept one (paused), and the key refused Pause after current.

@@ -604,7 +604,7 @@ no line for these three chords:
 
 The keys work at the prompt. The pane does not have to be open or have the focus, and a session that starts with the
 pane off reads the board when you press a key. With the pane off, a key that runs an action, not the open key, reads
-your project's snapshot built new for it, unless the Board's live stream is up and gives it. Each key does the same
+your project's snapshot built new for it, also when the Board's live stream is up. Each key does the same
 as a press of its button:
 
 - `conveyor-belt:units.open` opens the pane at the first press.
