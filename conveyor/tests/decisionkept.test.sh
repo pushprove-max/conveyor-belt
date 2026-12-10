@@ -139,7 +139,7 @@ dkstop() {
 from pylib.foreman import common, unreported as u
 h = json.load(sys.stdin)
 common.FD, common.PENDING = sys.argv[1], sys.argv[1] + "/pending"
-common.mine = lambda quiet=False: [("belt", "")]
+common.mine = lambda quiet=False, own_only=False: [("belt", "")]
 common.blocked_now = lambda repos, both=False: {"belt": common._health(h)[0]}
 common.recmain = lambda r: None
 u.Cards.autowait = lambda self, r, c: None
