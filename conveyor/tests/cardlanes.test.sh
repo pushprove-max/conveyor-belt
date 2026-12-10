@@ -10,6 +10,7 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # heldline()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh" # ctlset()
 
 # <command> [<arg>...] in a shell with the engine's functions, sourced as the loop's turn sources them
 # (commands/run.sh): a case of one function calls it, not the whole program. Its stderr goes to $T/$CASE/err.
@@ -17,8 +18,6 @@ lanefn() {
   ( export CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards; . "$SRC/conveyor.sh" state-dir > /dev/null \
     && eval "$(grep '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names && "$@" ) 2> "$T/$CASE/err"
 }
-# The control record with <jq filter> applied (the lanes a case sets).
-ctlset() { jq -c "$1" "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"; }
 # The loop's pick below the cap, as turnpick() (lib/run.sh) calls it: with the lanes its cards hold, <held>.
 lanepick() { LANESHELD=$1 lanefn pick '' '' "$(cat "$STUB/issues.json")"; }
 # The newest picked line's <fields>, as one compact JSON object.

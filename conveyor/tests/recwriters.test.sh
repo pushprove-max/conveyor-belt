@@ -10,6 +10,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/rerun.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # qrec()
 
 # recok (lib.sh) fails on each line the check refuses. The writers the cases here do not reach are checked by recok in
 # the cases that already make their lines: the rebase line (port.test.sh t_rebase), the filed line and a landed line
@@ -89,7 +90,6 @@ t_recghsame() {
 # before a later line of another card that comes before its card's earlier one (c0-6 here).
 # The record put back to the card records is a review line with proofLines: the check before #1749 refused that form,
 # as it did not know the field (its check, run on this line, named proofLines), and this check accepts it.
-qrec() { echo "{\"card\":\"c0-$1\",\"issue\":$1,\"step\":\"picked\",\"time\":\"2026-11-01T0$1:00:00Z\",\"tokens\":{\"claude\":0,\"codex\":0},\"result\":\"ok\",\"sha\":\"\",\"reason\":\"\"${2:-}}"; }
 t_recputback() {
   local out err r2 r5
   setup '[]'

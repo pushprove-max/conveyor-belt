@@ -9,23 +9,21 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/privvis.sh" # privheld()
 
 # Bug it catches: privmode() read the kept row before it took any lock, so two callers that both found an hour-old row
 # both asked GitHub. Caller A asks gh, and its gh waits on the case (go). Caller B starts then; its first lock, or its
 # first read of the kept row, is told to the case (b-sig), and only then is A let go. With the lock taken before the
 # read, B waits for A, reads the row A wrote, and does not ask gh: one ask. Read first, B asks too: two asks.
 t_h55privlock() {
-  local D=$T/$CASE/w f r old g j k ev='' bev='' ain sig go pa pb
-  setup '[]'; f=$ST/privacy-visibility.json; r=$T/$CASE/origin; old=$(jq -nr 'now - 3700 | floor | todate')
-  g=$(type -P gh) && j=$(type -P jq) && k=$(type -P flock) || fail "no gh stub, jq or flock on PATH"
-  mkdir -p "$D/bina" "$D/binb" && mkfifo "$D/a-in" "$D/b-sig" "$D/go" && echo PUBLIC > "$STUB/visibility" && rm -f "$STUB/visibility-asked" \
-    && jq -cn --arg r "$r" --arg a "$old" '{repo: $r, visibility: "private", at: $a}' > "$f" || fail "the fixture could not be made"
-  local w='#!/usr/bin/env bash\nif [ "$1 $2" = "repo view" ] && mkdir %q 2>/dev/null; then echo a > %q; read -r -t 60 _ <> %q; fi\nexec %q "$@"\n'
-  # stub: the shared stub cannot hold one ask: the first visibility ask (A's) tells the case and waits for go, then each goes on to it
-  printf "$w" "$D/held" "$D/a-in" "$D/go" "$g" > "$D/bina/gh" \
-    && printf '#!/usr/bin/env bash\n[ -z "${PRIVB:-}" ] || { mkdir %q 2>/dev/null && echo lock > %q; }\nexec %q "$@"\n' "$D/bsig" "$D/b-sig" "$k" > "$D/binb/flock" \
+  local D=$T/$CASE/w f j k ev='' bev='' ain sig go pa pb
+  setup '[]'; f=$ST/privacy-visibility.json
+  j=$(type -P jq) && k=$(type -P flock) || fail "no jq or flock on PATH"
+  # The first visibility ask (A's) tells the case and waits for go, then each goes on to the stub.
+  privheld "$D" "$D/bina"; mkdir -p "$D/binb" && mkfifo "$D/b-sig" || fail "the fixture could not be made"
+  printf '#!/usr/bin/env bash\n[ -z "${PRIVB:-}" ] || { mkdir %q 2>/dev/null && echo lock > %q; }\nexec %q "$@"\n' "$D/bsig" "$D/b-sig" "$k" > "$D/binb/flock" \
     && printf '#!/usr/bin/env bash\nif [ -n "${PRIVB:-}" ]; then for a; do [ "$a" != %q ] || { mkdir %q 2>/dev/null && echo read > %q; break; }; done; fi\nexec %q "$@"\n' \
-      "$f" "$D/bsig" "$D/b-sig" "$j" > "$D/binb/jq" && chmod +x "$D/bina/gh" "$D/binb/flock" "$D/binb/jq" || fail "the wrappers could not be made"
+      "$f" "$D/bsig" "$D/b-sig" "$j" > "$D/binb/jq" && chmod +x "$D/binb/flock" "$D/binb/jq" || fail "the wrappers could not be made"
   # Opened read-write, so no open of a FIFO here waits for its other end.
   exec {ain}<>"$D/a-in" {sig}<>"$D/b-sig" {go}<>"$D/go"
   ( PATH=$D/bina:$PATH la_eng privmode > "$D/a.out" 2>&1 ) & pa=$!

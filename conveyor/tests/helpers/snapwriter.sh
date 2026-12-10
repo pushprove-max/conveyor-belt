@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Helpers of the kept snapshot's writer cases (snapshot.test.sh), which source this file.
+# Helpers of the kept snapshot's writer cases (snapshot.test.sh) and of other snapshot cases, which source this file.
 
 # The writer cases build a snapshot, then run a reader, whose background writer (snapwriter) finds the kept
 # snapshot due on the clock. writerkept <seconds>: marks the kept snapshot (a field kept, which no build writes), dates
@@ -23,6 +23,15 @@ writerkept() {
 # local hour: snapsame() builds an idle snapshot of an earlier hour again for that alone (with the survey on), so a
 # case of another input that crossed the hour would pass with no check of that input.
 hourmid() { local m=$(((90 - 10#$(export TZ=UTC; printf '%(%M)T' -1)) % 60)); printf '<+00%02d>-00:%02d' "$m" "$m"; }
+# daymid: a TZ whose local time now is noon (to the minute), so a time minutes ago and a snapshot a case makes share
+# one local day: the snapshot's landed list keeps only the landings of its local day (landedpart(), snapmain.py), so a
+# case run near local midnight would fail with no fault in the code.
+daymid() {
+  local m o
+  m=$(export TZ=UTC; printf '%(%H %M)T' -1); m=$((10#${m% *} * 60 + 10#${m#* })); o=$(((720 - m + 1440) % 1440))
+  # o minutes east of UTC; a POSIX TZ names the offset west of UTC, so east is "-". Over 12 hours east is west.
+  if [ "$o" -gt 720 ]; then o=$((1440 - o)); printf 'XDM+%02d:%02d' $((o / 60)) $((o % 60)); else printf 'XDM-%02d:%02d' $((o / 60)) $((o % 60)); fi
+}
 writerend() {
   loop snapshot > /dev/null || fail "the reader failed"
   # wait: the writer runs in the background of the reader; its end is seen only from outside, as its lock let go.

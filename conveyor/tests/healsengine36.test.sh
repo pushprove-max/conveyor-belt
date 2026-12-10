@@ -10,9 +10,8 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/pickplan.sh" # ppcards()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh" # ctlset()
 
-# The control record with <jq filter> applied.
-h36ctl() { jq -c "$1" "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"; }
 # The record of the cards with no GitHub issue: card OVB on the belt (entry eB, on lane <lane> when given), then the
 # ready entries <id>=<labels json>, each of kind issue with labels [] and followup with the follow-up label.
 h36cards() { # <lane or ""> <id>=<labels json>...
@@ -77,7 +76,7 @@ t_h36nowred() {
 # (lanekey(), lib/cardlanes.sh) held the cap, so the pick said the lanes changed and took nothing. #7 is picked now.
 t_h36lanecaplow() {
   setup "[$(issue 7 2026-01-01)]"
-  h36ctl '.cap = 2 | .lanes = [["issue"], []]'
+  ctlset '.cap = 2 | .lanes = [["issue"], []]'
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R" && c=$(ctl) && is=$(asked) || exit 8
     locked control cap 1 > /dev/null || exit 7
@@ -91,7 +90,7 @@ t_h36lanecaplow() {
 # takes the issue lane and F the follow-up lane: F then started unjudged beside OVB. The check now sends A1 and F.
 t_h36ovllanes() {
   setup '[]'
-  h36ctl '.cap = 3 | .lanes = [["issue"], ["followup"], []]'
+  ctlset '.cap = 3 | .lanes = [["issue"], ["followup"], []]'
   h36cards 3 'A1=[]' 'A2=[]' 'F=["conveyor-followup"]'
   printf '%s\n' 'cat > "$STUB/asked"' 'echo NONE' > "$STUB/judge"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
@@ -111,7 +110,7 @@ t_h36ovlpinned() {
   # cS's entry id has a card id's shape (CARDIDRE, lib/control.sh), as the order names only such an id.
   mkdir -p "$ST/testactions" && jq -cn --arg s "$S" '{cards: [{id: $s, card: null, title: "Card S", body: "Change ovlpick() in conveyor/lib/pick.sh.", time: "2026-11-01T00:00:00Z", label: "Card"}]}' > "$ST/testactions/cards.json" \
     || fail "the record of the cards with no GitHub issue was not written"
-  h36ctl ".order = [11, \"$S\", 12]"
+  ctlset ".order = [11, \"$S\", 12]"
   printf '%s\n' 'cat > "$STUB/asked"' "echo '#11 DEPENDS #10: conveyor/lib/pick.sh'" > "$STUB/judge"
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R" && c=$(ctl) && is=$(asked) || exit 8

@@ -9,16 +9,14 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # heldline(), asknone()
-
-# The control record with <jq filter> applied.
-h36lctl() { jq -c "$1" "$ST/control.json" > "$ST/control.new" && mv "$ST/control.new" "$ST/control.json" || fail "the control record could not be written"; }
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/ctlrec.sh" # ctlset()
 
 # Bug it catches: below the cap, `control now` started the main-red fix card with no lane while the one lane for fixes
 # (Card 2) was held and Card 1 took only issues, in place of the now issue #7. Then, with Card 2 free, the same pick
 # takes the fix card on Card 2, and #7 had no lane.
 t_h36nowredlane() {
   setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"; : > "$ST/cards.jsonl"
-  h36lctl '.cap = 2 | .lanes = [["issue"], ["red"]]'
+  ctlset '.cap = 2 | .lanes = [["issue"], ["red"]]'
   loop control now 7 > /dev/null && loop control now 8 > /dev/null || fail "control now 7 or 8 was refused"
   jq -cn '{reds: [{sha: "1111111111111111111111111111111111111111", cases: [{case: "a.test: one", file: "a.test", by: "c1", files: [], last: ""}], card: null}]}' > "$ST/mainred.json" \
     || fail "the main-red record was not written"
@@ -33,7 +31,7 @@ t_h36nowredlane() {
 # because no free lane of the check's plan was open, so the pick took nothing. #7 is picked now.
 t_h36lanecapnarrow() {
   setup "[$(issue 7 2026-01-01),$(issue 8 2026-01-02)]"
-  h36lctl '.cap = 2 | .lanes = [["issue"], ["issue"]]'
+  ctlset '.cap = 2 | .lanes = [["issue"], ["issue"]]'
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$R" && c=$(ctl) && is=$(asked) || exit 8
     locked control cap 1 > /dev/null || exit 7
@@ -47,7 +45,7 @@ t_h36lanecapnarrow() {
 # still took only issues and F was not sent; the turn's second pick then started F unjudged. The check sends both.
 t_h36ovllanenext() {
   setup '[]'; : > "$ST/cards.jsonl"
-  h36lctl '.cap = 3 | .lanes = [["issue", "followup"], ["issue", "followup"], []]'; heldline cA 9 3
+  ctlset '.cap = 3 | .lanes = [["issue", "followup"], ["issue", "followup"], []]'; heldline cA 9 3
   mkdir -p "$ST/testactions" && jq -cn '{cards: [
     {id: "A1", card: null, title: "Card A1", body: "Change ovlpick() in conveyor/lib/pick.sh.", label: "Card", labels: [], time: "2026-11-01T00:00:01Z"},
     {id: "F", card: null, title: "Card F", body: "Change ovlpick() in conveyor/lib/pick.sh.", label: "Card", labels: ["conveyor-followup"], time: "2026-11-01T00:00:02Z"}]}' > "$ST/testactions/cards.json" \
@@ -64,7 +62,7 @@ t_h36ovllanenext() {
 # the lanes' look (lanequeue()) had read it. It reads it once (each read is one tcparents() call, counted here).
 t_h36ovlpinnedonce() {
   setup "[$(issue 5 2026-01-01)]"; : > "$ST/cards.jsonl"
-  h36lctl '.cap = 3 | .lanes = [[], ["issue"], ["test"]] | .order = [5]'; heldline cA 9 1
+  ctlset '.cap = 3 | .lanes = [[], ["issue"], ["test"]] | .order = [5]'; heldline cA 9 1
   mkdir -p "$ST/testactions" && jq -cn '{cards: [{file: "a.test.sh", title: "Split a.test.sh", body: "Split it.", time: "2026-11-01T00:00:00Z"}]}' > "$ST/testactions/cards.json" \
     || fail "the record of the cards with no GitHub issue was not written"
   # shellcheck disable=SC2016 # expanded in fx_in's shell

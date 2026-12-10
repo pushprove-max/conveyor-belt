@@ -7,6 +7,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/landas.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/privvis.sh" # privheld()
 
 # Bug it catches: privmode() waited for its lock with no limit, so callers stood in a line behind a gh ask that hangs
 # until its timeout, and the third of three waited out two of them before its own (the Board's request ran out first).
@@ -14,15 +15,10 @@
 # GitHub itself and end while A still waits: B's ask is the one the stub has by then (A's is held before the stub). With
 # no limit, B is still in the lock when its 20 s run out.
 t_privwait() {
-  local D=$T/$CASE/w f r g ev='' bev='' ain go bdone pa pb asked
-  setup '[]'; f=$ST/privacy-visibility.json; r=$T/$CASE/origin
-  g=$(type -P gh) || fail "no gh stub on PATH"
-  mkdir -p "$D/bin" && mkfifo "$D/a-in" "$D/go" "$D/b-done" && echo PUBLIC > "$STUB/visibility" && rm -f "$STUB/visibility-asked" \
-    && jq -cn --arg r "$r" --arg a "$(jq -nr 'now - 3700 | floor | todate')" '{repo: $r, visibility: "private", at: $a}' > "$f" \
-    || fail "the fixture could not be made"
-  local w='#!/usr/bin/env bash\nif [ "$1 $2" = "repo view" ] && mkdir %q 2>/dev/null; then echo a > %q; read -r -t 60 _ <> %q; fi\nexec %q "$@"\n'
-  # stub: the shared stub cannot hold one ask: the first visibility ask (A's) tells the case and waits for go
-  printf "$w" "$D/held" "$D/a-in" "$D/go" "$g" > "$D/bin/gh" && chmod +x "$D/bin/gh" || fail "the gh wrapper could not be made"
+  local D=$T/$CASE/w ev='' bev='' ain go bdone pa pb asked
+  setup '[]'
+  # The first visibility ask (A's) tells the case and waits for go.
+  privheld "$D" "$D/bin"; mkfifo "$D/b-done" || fail "the case's fifo was not made"
   # Opened read-write, so no open of a FIFO here waits for its other end.
   exec {ain}<>"$D/a-in" {go}<>"$D/go" {bdone}<>"$D/b-done"
   ( PATH=$D/bin:$PATH la_eng privmode > "$D/a.out" 2>&1 ) & pa=$!
