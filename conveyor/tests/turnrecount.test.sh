@@ -3,7 +3,8 @@
 # timeout: 60
 # Engine cases: what the loop's turn (lib/run.sh) counts again after its count: a `land-branch` card started before
 # the pick commits (pickrun(), lib/pick.sh), the machine hold's look on a moved pin (turncount(), pinends()), the
-# counts loop.json says after the picks (turnpickstep()), and what a turn that asks GitHub for nothing does (turnask()).
+# counts loop.json says after the picks (turnpickstep()), what a turn that asks GitHub for nothing does (turnask()),
+# and a pause saved between two picks of one turn (turnpicks(), lib/pick.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -102,4 +103,19 @@ t_ghlimitask() {
     turnask; echo "asking=$asking waits=$waits"; sample 0 4 running > /dev/null'
   grep -qx 'asking= waits=1' "$T/$CASE/run.out" || fail "the turn did not wait for GitHub's limit: $(cat "$T/$CASE/run.out")"
   [ ! -e "$STUB/listed" ] || fail "before GitHub's limit resets, the turn or the sample asked GitHub for the open issues $(wc -l < "$STUB/listed") times: $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches: a pause saved in the middle of a turn did not stop the picks the turn still made. Here the turn has 3
+# issues to pick at cap 3, and `control pause` is saved after its first pick (in stdbkeeps(), which turnpicks() runs
+# between two picks): 1 card is picked, not 3.
+t_turnpausemid() {
+  setup "[$(issue 7 2026-01-01), $(issue 8 2026-01-02), $(issue 9 2026-01-03)]"; loop control cap 3 > /dev/null || fail "cap 3 was refused"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }; overlap() { OVL=$1; }
+    stdbkeeps() { [ -e "$STUB/paused" ] || { loop control pause > /dev/null && : >"$STUB/paused"; } || echo "control pause was refused"; }
+    declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ -e "$STUB/paused" ] && ! grep -q 'did not ask' <<<"$out" || fail "the turn did not reach its picks, or the pause was not saved after the first: $out"
+  [ "$(grep -c '^started: issue' <<<"$out")" = 1 ] || fail "a pause saved after the turn's first pick: the turn picked $(grep -c '^started: issue' <<<"$out") cards, not 1: $out"
 }

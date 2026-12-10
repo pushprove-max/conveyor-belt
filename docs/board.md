@@ -131,7 +131,10 @@ the note under **Pause all projects** say what the button does, at each width.
   The same actions as Pause and stop, Pause all projects, Push and tests and Needs you are on the actions tab of the
   `/units` pane in Claude Code ([The actions tab](units.md#the-actions-tab)).
   - **Pause and stop** has the loop's state (**This project**), **Pause <project> after current**, **Stop now and requeue N cards** and
-    the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The machine head has **Pause all projects**, and its
+    the **Weekly Claude limit used** bar, with "no automatic pause set" when no weekly pause is set. This is the one pause of a project. The pause is saved within seconds of your click, also while
+    a turn picks cards. After it is saved, the loop picks no more cards, also in a turn that started before it. Cards
+    that started before the pause go on to their end. A release that waits on its fix cards or its notes card still
+    starts them while the belt is paused ([Releases](releases.md)). The machine head has **Pause all projects**, and its
     tiles show today's landed count and cost.
     When today's spend reaches 90% of the daily limit (the rule `dayusd`), the state shows **Paused by daily limit**, on
     **Pause and stop** and on the project's row of **Projects and Foremen**. A line under it shows today's spend and the
