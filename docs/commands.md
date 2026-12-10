@@ -887,7 +887,15 @@ Plans:
   in the same way before each turn. `--usd` sets the cap of
   the plan in dollars. Without it, the plan has a cap of 5 dollars. A relative message file is read from the folder
   that you run the command in.
-- `plan step <id> <message file | ->` sends your next message and starts the next turn.
+- `plan step <id> <message file | ->` sends your next message and starts the next turn. The planner gives each
+  choice that you must make as a decision block in its answer: a fenced block that starts with three backticks and
+  the word `decision` and holds one JSON object. A block inside another fenced block is an example, and is not read.
+  When the turn ends with an answer, the plan keeps each block that has the form of a decision as the decision
+  `<id>`. A block of an id that the plan has replaces that decision, also when the decision has another name, and
+  your pick stays when the new block still has that option. A turn keeps 12 blocks at most, a plan keeps 20 decisions
+  at most, and a block over 16,384 bytes is not kept. For a block that is not kept, the talk gets a line with the
+  role `note` that names the block and the reason. The turn still ends done. The blocks of a `plan mockup` turn are
+  not read.
 - `plan mockup <id> <message file | ->` starts a turn as `plan step` does. When the turn ends with an answer, the
   answer is kept as the plan's mockup `mockup`, as `plan artifact <id> mockup mockup` keeps it. A `plan resume` of
   that turn keeps its answer as the mockup too.

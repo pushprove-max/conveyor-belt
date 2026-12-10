@@ -157,7 +157,7 @@ prvfreeze() {
 prvpacket() {
   local a s
   printf '## The talk of the plan, oldest first\n\n'
-  [ ! -f "$1/messages.jsonl" ] || jq -r '"### \(if .role == "user" then "The owner" else "The planner" end)\n\n\(.text)\n"' "$1/messages.jsonl"
+  [ ! -f "$1/messages.jsonl" ] || jq -r '"### \(if .role == "user" then "The owner" elif .role == "note" then "A note of the engine" else "The planner" end)\n\n\(.text)\n"' "$1/messages.jsonl"
   printf '## The decisions and mockups\n\n'
   while read -r a s; do printf '### %s (sha256 %s)\n\n%s\n\n' "$a" "$s" "$(<"$1/artifacts/$a")"; done < <(jq -r '.[] | "\(.artifact) \(.sha256)"' "$1/manifest.json")
 }

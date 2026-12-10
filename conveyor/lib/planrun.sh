@@ -13,10 +13,13 @@
 #                       done, stopped, failed or timed out), run (the number of its last run), pid and pstart (its live
 #                       runner), created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
 #                       there is one}.
-#   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant), text, time}.
+#   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant, or note: the engine's, as a
+#                       decision block of the answer not saved, plandecsave()), text, time}.
 #   <id>/events.jsonl   the runs' events, one a line, only ever added to: {run, kind: start, time, cli, model, effort}
 #                       (and sharedAccount: true when the run spends the cards' Claude account, plango()),
-#                       {run, kind: text, time, text} as the model writes, {run, kind: end, time, state, reason}. A
+#                       {run, kind: text, time, text} as the model writes, {run, kind: saved, time, artifact} and
+#                       {run, kind: note, time, level: error, text} for its decision blocks (plandecsave()),
+#                       {run, kind: end, time, state, reason}. A
 #                       reader keeps the count of lines it has read as its cursor and reads on from there.
 #   <id>/runs/<n>.out   run n's CLI output as it came, and <n>.err its errors; <n>.cap when the run was cut at the
 #                       plan's cap (planwatch()).
@@ -28,7 +31,13 @@ PLANS=$ST/plans
 PLANUSD0=5       # a plan's cap in dollars when its start gives no --usd
 PLANLIMIT=1800   # the seconds one run may take
 PLANTICK=5       # the seconds a quiet Codex run waits before its session file is read again (planwatch())
-PLANASK="You are the planner of this project. You and its owner make a plan of work together. This folder is a copy of the main branch: read what you need of it. Read only: change no file, run no command that writes, and file nothing. Answer the owner's last message below. The talk so far follows, oldest first, then the plan's saved decisions, if any."
+PLANASK="You are the planner of this project. You and its owner make a plan of work together. This folder is a copy of the main branch: read what you need of it. Read only: change no file, run no command that writes, and file nothing. Answer the owner's last message below. The talk so far follows, oldest first, then the plan's saved decisions, if any. When the work has a choice that the owner must make, give it as a decision: a fenced block that starts with three backticks and the word decision and holds one JSON object with id, title, summary, category, options (2 to 4, each with id A, B, C or D in order, name, summary, pros, cons), comparison (rows of a label and one cell for each option) and recommended (an option id). Give one block for each decision. To change a decision or add options to it, give its block again whole with the same id. Write the rest of your answer as Markdown."
+# The form of a decision and its blocks in an answer (jq/plandecision.jq), and the limits of the blocks a turn saves
+# (plandecsave()): the blocks read in one turn, the decisions of one plan, the bytes of one block.
+PLANDECJQ=$(<"$CODE/jq/plandecision.jq")
+PLANDECTURN=12
+PLANDECMAX=20
+PLANDECBYTES=16384
 # The text events of a run, from its CLI's output lines (TATEXT, lib/testaction.sh): Claude's, Codex's, OpenCode's and agy's.
 PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
 plandie() { echo "conveyor: $1" >&2; return "${2:-2}"; } # <why> [exit]
@@ -197,7 +206,7 @@ plandecnames() {
 planprompt() {
   local x hd=''
   printf '%s\n\n' "$PLANASK"
-  jq -r '"## \(if .role == "user" then "The owner" else "You" end)\n\n\(.text)\n"' "$PLANS/$1/messages.jsonl"
+  jq -r '"## \(if .role == "user" then "The owner" elif .role == "note" then "A note of the engine" else "You" end)\n\n\(.text)\n"' "$PLANS/$1/messages.jsonl"
   while IFS= read -r x; do
     [ -n "$hd" ] || { hd=1; printf '## The decisions of the plan as they are now\n\n'; }
     printf '### decision/%s\n\n%s\n\n' "$x" "$(<"$PLANS/$1/artifacts/decision/$x")"
@@ -252,8 +261,65 @@ planspend() {
   else u=null; fi
   jq -c --argjson usd "$usd" --argjson u "$u" '. + {usd: $usd, step: $u}' <<<"$1" >> "$PLANS/spend.jsonl"
 }
+# <id> <run> <why>: a note of the engine on run n: a note event and a note line in the talk, so the chat shows it after
+# a reload (plandecsave()).
+plandecnote() {
+  planevent "$1" "$(jq -cn --argjson n "$2" --arg now "$(clock)" --arg t "$3" '{run: $n, kind: "note", time: $now, level: "error", text: $t}')" \
+    && planline "$2" note "$3" >> "$PLANS/$1/messages.jsonl"
+}
+# <folder of a plan> <id of a decision>: the name of the decision saved with that id (the first, as `plan list` and the
+# Board read them), which may differ from the id (`plan artifact` saves a decision under any name); else the id itself,
+# when no decision has a name that is the id in any case (a volume that ignores case reads them as one file); else
+# nothing, exit 1.
+plandecfile() {
+  local x i taken=''
+  while IFS= read -r x; do
+    i=$(jq -Rr 'try (fromjson | .id | strings) catch empty' "$1/artifacts/decision/$x") || return 1
+    [ "$i" != "$2" ] || { printf '%s\n' "$x"; return 0; }
+    [ "${x,,}" != "${2,,}" ] || taken=1
+  done < <(plandecnames "$1")
+  [ -z "$taken" ] && printf '%s\n' "$2"
+}
+# <id> <run> <answer>: the decision blocks of a done turn's answer (decblocks, jq/plandecision.jq, of the answer as the
+# fence reader marks it: unfenced(), lib/issueform.sh), in order, each saved (prvput(), lib/planreview.sh) as the
+# decision of its id (plandecfile()), which it replaces, or as decision/<its id>, with the event saved. The stored
+# decision's chosen stays when the block still has that option: the choice is the owner's. A block not saved (past
+# PLANDECTURN of the turn, with no closing line, over PLANDECBYTES, not JSON or not of the form: decblock; an id that
+# names the file of another decision; or a new id when the plan has PLANDECMAX decisions) gets a note (plandecnote());
+# an answer the fence reader refuses gets one note that names its line, and none of its blocks is read. The turn still
+# ends done. The caller holds the plan's lock.
+plandecsave() {
+  local id=$1 n=$2 d=$PLANS/$1 k=0 b x why f o m
+  if ! m=$(unfenced 0 "" "$3" 1); then
+    m=$(unfenced 0 "" "$3")
+    plandecnote "$id" "$n" "the decision blocks of the answer were not read: the fence reader cannot read it (${m%%$'\n'*})"; return
+  fi
+  while IFS= read -r b; do
+    k=$((k + 1)) why=''
+    if [ "$k" -gt "$PLANDECTURN" ]; then why="a turn saves $PLANDECTURN decision blocks at most"
+    else
+      x=$(jq -c --argjson m "$PLANDECBYTES" "$PLANDECJQ"'decblock($m)' <<<"$b") && why=$(jq -r '.why // empty' <<<"$x") || return 1
+    fi
+    if [ -z "$why" ]; then
+      if f=$(plandecfile "$d" "$(jq -r .dec.id <<<"$x")"); then
+        f=$d/artifacts/decision/$f
+        [ -f "$f" ] || [ "$(plandecnames "$d" | wc -l)" -lt "$PLANDECMAX" ] || why="the plan has $PLANDECMAX decisions, the most it keeps"
+      else why="its id names the file of another decision"; fi
+    fi
+    if [ -n "$why" ]; then
+      plandecnote "$id" "$n" "decision block $k not saved: $why" || return 1
+      continue
+    fi
+    o=''; [ ! -f "$f" ] || o=$(<"$f")
+    x=$(jq -cn --argjson x "$x" --arg o "$o" '($o | try fromjson catch null) as $o | $x.dec
+      + (if ($o | type) == "object" and ($o.chosen | type) == "string" and any($x.dec.options[]; .id == $o.chosen) then {chosen: $o.chosen} else {} end)') \
+      && prvput "$id" decision "${f##*/}" "$x" > /dev/null \
+      && planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg a "decision/${f##*/}" '{run: $n, kind: "saved", time: $now, artifact: $a}')" || return 1
+  done < <(jq -Rsc "$PLANDECJQ"'decblocks[]' <<<"$m")
+}
 # <id> <run> <state> <reason, or "">: run n ended, once: its spend added to the ledger (planspend()), the answer of one that is done
-# added to the talk (and, for the run mockupRun names, saved as the plan's mockup `mockup`: prvput(), lib/planreview.sh),
+# added to the talk (and, for the run mockupRun names, saved as the plan's mockup `mockup`: prvput(), lib/planreview.sh;
+# for another run, its decision blocks saved as decisions: plandecsave()),
 # the end event added and then the record's state set, so a reader that sees the state sees the end event too. Nothing when the plan's run is no longer n or
 # no longer running (its runner or `plan stop` ended it already). The caller holds the plan's lock.
 planfinish() {
@@ -266,7 +332,8 @@ planfinish() {
     a=$(jq -Rrj "$TATEXT" "$o" 2>/dev/null)
     if [[ $a == *[![:space:]]* ]]; then
       planline "$n" assistant "$a" >> "$d/messages.jsonl" || return 1
-      if jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null; then prvput "$id" mockup mockup "$a" > /dev/null || return 1; fi
+      if jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null; then prvput "$id" mockup mockup "$a" > /dev/null || return 1
+      else plandecsave "$id" "$n" "$a" || return 1; fi
     else st=failed why="the model gave no answer"; fi
   fi
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg s "$st" --arg w "$why" '{run: $n, kind: "end", time: $now, state: $s, reason: (if $w == "" then null else $w end)}')" || return 1
@@ -405,11 +472,12 @@ planmockups() {
 }
 # <id>: its decisions as the Board's Decisions stage reads them (parts/plan-decisions.js decisionsOf), a JSON object
 # {decisions, names}: decisions the text of each decision (plandecnames()) by name, read as JSON, or null when it is
-# not JSON; names each one's <name>, in the same order (a review quotes a decision as decision/<name>).
+# not JSON or not of the form of a decision (decwhy, jq/plandecision.jq); names each one's <name>, in the same order (a
+# review quotes a decision as decision/<name>).
 plandecisions() {
   local x out=() names=()
   while IFS= read -r x; do
-    out+=("$(jq -Rsc 'try fromjson catch null' "$PLANS/$1/artifacts/decision/$x")") || return 1
+    out+=("$(jq -Rsc "$PLANDECJQ"'try (fromjson | if decwhy == null then . else null end) catch null' "$PLANS/$1/artifacts/decision/$x")") || return 1
     names+=("$x")
   done < <(plandecnames "$PLANS/$1")
   [ ${#out[@]} -gt 0 ] || { echo '{"decisions":[],"names":[]}'; return 0; }

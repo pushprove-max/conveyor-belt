@@ -221,6 +221,55 @@ t_planmockup() {
   pl_wait "$id" 'done'
   [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup" 2>/dev/null)" = 'plan from claude' ] && [ "$(loop plan list | jq -c '.[0].saved.mockup')" = true ] \
     || fail "the resumed mockup turn's answer is not the plan's mockup: $(ls -R "$ST/plans/$id/artifacts" 2>&1)"
+  # Bug it catches: a mockup turn's answer, a page, was read for decision blocks too and saved one as a decision.
+  pl_dec mk 2 > "$STUB/pl-answer" || fail "the answer could not be written"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
+  pl_wait "$id" 'done'
+  [ ! -e "$ST/plans/$id/artifacts/decision/mk" ] || fail "a mockup turn saved the decision block of its answer"
+}
+# <id> <options>: a decision block of that id with that many options (A, B, ...), as the planner gives one.
+pl_dec() {
+  printf '```decision\n'
+  jq -cn --arg id "$1" --argjson k "$2" '{id: $id, title: "Store", chosen: "A",
+    options: [["A", "B", "C", "D"][:$k][] | {id: ., name: "Option \(.)", pros: "p", cons: "c"}]}'
+  printf '```\n'
+}
+# pl_talknotes <id>: the text of each note line of the plan's talk, one a line.
+pl_talknotes() { jq -r 'select(.role == "note") | .text' "$ST/plans/$1/messages.jsonl"; }
+# Issue 3217. Bug it catches: nothing saved the planner's decisions, so the Board's Decisions stage was empty in each
+# real plan; a block again of a known id did not replace it, or dropped the owner's chosen; a bad block (not JSON, the
+# id batch, past 12 a turn) was saved, failed the turn, or left no note the chat could show after a reload.
+t_plandecsave() {
+  local id d i
+  pl_setup
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'
+  { echo 'Two ways to store it:'; pl_dec store 2; } > "$STUB/pl-answer" || fail "the answer could not be written"
+  loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" 'done'
+  d=$(loop plan list | jq -c '.[0].decisions')
+  [ "$(jq -c 'map({id, o: [.options[].id], chosen})' <<<"$d")" = '[{"id":"store","o":["A","B"],"chosen":null}]' ] \
+    || fail "the turn's decision block is not the plan's decision, with its options and no chosen of its own: $d"
+  jq -c '. + {chosen: "B"}' "$ST/plans/$id/artifacts/decision/store" > "$T/$CASE/chosen" && loop plan artifact "$id" decision store "$T/$CASE/chosen" > /dev/null \
+    || fail "the owner's choice could not be stored"
+  pl_dec store 4 > "$STUB/pl-answer" && loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" 'done'
+  d=$(loop plan list | jq -c '.[0].decisions')
+  [ "$(jq -c 'map({id, n: (.options | length), chosen})' <<<"$d")" = '[{"id":"store","n":4,"chosen":"B"}]' ] \
+    || fail "the block again with 4 options did not replace the decision, keeping the owner's chosen B: $d"
+  { printf '```decision\n{"id": "x", \n```\n'; pl_dec batch 2; } > "$STUB/pl-answer" && loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" 'done'
+  [ "$(ls "$ST/plans/$id/artifacts/decision")" = store ] || fail "a bad block was saved: $(ls "$ST/plans/$id/artifacts/decision")"
+  [ "$(pl_talknotes "$id")" = $'decision block 1 not saved: it is not JSON\ndecision block 2 not saved: its id may not be batch' ] \
+    || fail "the talk has no note of each block not saved, with its reason: $(cat "$ST/plans/$id/messages.jsonl")"
+  for i in $(seq 1 13); do pl_dec "b$i" 2; done > "$STUB/pl-answer" && loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" 'done'
+  [ "$(loop plan list | jq -c '.[0].decisionNames | length')" = 13 ] && [ -f "$ST/plans/$id/artifacts/decision/b12" ] \
+    && [ ! -e "$ST/plans/$id/artifacts/decision/b13" ] || fail "a turn of 13 blocks did not save the first 12 alone: $(ls "$ST/plans/$id/artifacts/decision")"
+  [ "$(pl_talknotes "$id" | tail -n 1)" = 'decision block 13 not saved: a turn saves 12 decision blocks at most' ] \
+    || fail "block 13 got no note: $(pl_talknotes "$id")"
+  [ "$(jq -sc '[.[] | select(.run == 5 and .kind == "saved")] | length' "$ST/plans/$id/events.jsonl")" = 12 ] \
+    || fail "the 12 blocks saved have no saved event each: $(cat "$ST/plans/$id/events.jsonl")"
 }
 # Bug it catches: a run that spent past its plan's --usd cap went on running (here it would hold until stopped), or
 # the plan could run again, so planning spend had no bound.

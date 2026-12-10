@@ -52,14 +52,15 @@ t_planputtemp() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded where fx_in runs it
   fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
-    mkdir -p "$PLANS/p1/artifacts/decision" "$PLANS/p1/filing" && echo "{\"id\": \"old\"}" > "$PLANS/p1/artifacts/decision/d1" \
+    mkdir -p "$PLANS/p1/artifacts/decision" "$PLANS/p1/filing" && echo "{\"id\": \"old\", \"title\": \"t\", \"options\": [{\"id\": \"A\", \"name\": \"a\"}, {\"id\": \"B\", \"name\": \"b\"}]}" > "$PLANS/p1/artifacts/decision/d1" \
       && : > "$PLANS/p1/messages.jsonl" && command chmod 775 "$PLANS/p1/filing" || exit 1
     jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"done\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
       > "$PLANS/p1/plan.json" || exit 1
     chmod() { local a=("$@"); [[ " $* " != *" -R "* ]] || a+=("$PLANS/p1/filing"); rm -rf "$PLANS/p1/filing"; command chmod "${a[@]}"; }
     mv() { [ -n "${seen:-}" ] || { seen=1; plancmd list | jq -c ".[] | {decisions, decisionNames}"; planprompt p1 | grep "^### "; }; command mv "$@"; }
-    prvput p1 decision d1 "{\"id\": \"new\"}"'
-  [ "$RC" = 0 ] && grep -qx '{"decisions":\[{"id":"old"}\],"decisionNames":\["d1"\]}' "$T/$CASE/run.out" \
+    prvput p1 decision d1 "{\"id\": \"new\", \"title\": \"t\", \"options\": [{\"id\": \"A\", \"name\": \"a\"}, {\"id\": \"B\", \"name\": \"b\"}]}"'
+  # Each decision has the whole form: plan list gives null for one that has not (plandecisions()).
+  [ "$RC" = 0 ] && grep -qxF '{"decisions":[{"id":"old","title":"t","options":[{"id":"A","name":"a"},{"id":"B","name":"b"}]}],"decisionNames":["d1"]}' "$T/$CASE/run.out" \
     && [ "$(grep -c '^### ' "$T/$CASE/run.out")" = 1 ] \
     || fail "a read made while a decision was being saved saw its unfinished file, or plan list failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
@@ -103,4 +104,41 @@ t_planwatchquiet() {
     [ ! -e "$PLANS/p1/runs/1.cap" ] || echo capped'
   grep -qx 'runner=143' "$T/$CASE/run.out" && grep -qx capped "$T/$CASE/run.out" \
     || fail "the quiet Codex run was not ended at the cap: $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 3217, reviews E1 to E4. Bugs it catches, in the decision blocks of one answer (plandecsave()): block 1 of the
+# id D-01, saved as decision/d1 by `plan artifact`, made decision/D-01 beside it, and lost the owner's chosen B; block
+# 2's id, batch and a line end, passed a regex's $ and named the filing's batch once the shell cut the line end; block
+# 3's Batch is batch on a volume that ignores case; block 4's comparison of null was saved, though the Board reads it
+# as no decision; block 5's D1 is the file d1 on such a volume, though d1 holds D-01; a decision block quoted in a
+# four-backtick fence, an example, was saved; and block 6, with no closing line, was saved.
+t_plandecshapes() {
+  local b='```decision' e='```' i
+  setup '[]'
+  { printf '%s\n' "$b"; jq -cn '{id: "D-01", title: "Store", options: [{id: "A", name: "a"}, {id: "B", name: "b"}, {id: "C", name: "c"}]}'; printf '%s\n' "$e"
+    for i in $'batch\n' Batch cmp D1; do
+      printf '%s\n' "$b"; jq -cn --arg i "$i" '{id: $i, title: "T", options: [{id: "A", name: "a"}, {id: "B", name: "b"}]} + if $i == "cmp" then {comparison: null} else {} end'; printf '%s\n' "$e"
+    done
+    printf '````md\n%s\n{"id": "ex", "title": "T", "options": [{"id": "A", "name": "a"}, {"id": "B", "name": "b"}]}\n%s\n````\n' "$b" "$e"
+    printf '%s\n{"id": "open", "title": "T", "options": [{"id": "A", "name": "a"}, {"id": "B", "name": "b"}]}\n' "$b"
+  } > "$T/$CASE/answer" || fail "the answer could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    mkdir -p "$PLANS/p1/artifacts/decision" && : > "$PLANS/p1/messages.jsonl" || exit 1
+    jq -cn "{id: \"D-01\", title: \"Old\", options: [{id: \"A\", name: \"a\"}, {id: \"B\", name: \"b\"}], chosen: \"B\"}" > "$PLANS/p1/artifacts/decision/d1" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    plandecsave p1 1 "$(<"$T/$CASE/answer")"; echo "rc=$?"
+    ls "$PLANS/p1/artifacts/decision"
+    jq -c "{id, n: (.options | length), chosen}" "$PLANS/p1/artifacts/decision/d1"
+    jq -r "select(.role == \"note\") | .text" "$PLANS/p1/messages.jsonl"'
+  [ "$(cat "$T/$CASE/run.out")" = 'rc=0
+d1
+{"id":"D-01","n":3,"chosen":"B"}
+decision block 2 not saved: its id is not 1 to 64 letters, digits, dots, dashes and underscores that start with a letter or digit
+decision block 3 not saved: its id may not be Batch
+decision block 4 not saved: its comparison is not rows of a label and one cell for each option
+decision block 5 not saved: its id names the file of another decision
+decision block 6 not saved: it has no closing line of three backticks' ] \
+    || fail "plandecsave of the answer in $T/$CASE/answer did not replace d1 alone, keeping chosen B, with a note for each bad block: $(cat "$T/$CASE/run.out")"
 }
