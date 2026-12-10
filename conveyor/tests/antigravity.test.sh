@@ -309,6 +309,8 @@ EOF
   # read it in its file too, and read the diff twice.
   grep -qxF '# The staged change (git diff --cached)' "$STUB/agy-judged" && ! grep -q 'Read it there' "$STUB/agy-judged" \
     || fail "the agy judge given the whole staged change in its message was not, or was told to read its file too: $(grep -n 'staged change\|Read it there' "$STUB/agy-judged")"
+  # Bug: dropping that read line with all of judgediffsay()'s lead also dropped agysay(), the searches its guard lets through.
+  [ "$(grep -c 'Your shell runs one read-only search a call' "$STUB/agy-judged")" = 1 ] || fail "the inline agy judge's prompt does not name its read-only searches (agysay()) once: $(grep -n 'Your shell' "$STUB/agy-judged")"
   [ "$(jf 7 .verdict)" = GO ] && [ "$(jf 7 '.judge.declined[0].reason')" = 'the proof needs a stub built to misbehave' ] && grep -q '^DECLINED: \[P1\] a.txt:2 wrong word' "$wt.review" \
     || fail "the agy review's finding, or the agy judge's decline of it, was not read as the other CLIs' are: $(jr 7) $(jf 7 .judge)"
   [ "$(jf 7 '.judge | [.model, .tokens, .usage, .stats.turns] | tojson')" = '["gem-2-0427",{"claude":47},{"input":40,"write":0,"write1h":0,"read":60,"output":7},1]' ] \
@@ -573,17 +575,24 @@ t_agyshellsay() {
   local d=$T/$CASE x
   command -v node >/dev/null || fail "node is needed for agyready(), as agy would run the guard hook"
   setup '[]'; fx_wt 'echo three >> a.txt' a.txt two
-  # stub: agy is not installed where the tests run, and a real one would call Google's API; it keeps each prompt
-  printf '%s\n' '#!/usr/bin/env bash' 'cat >> "$STUB/agy-asked"; echo "-- end --" >> "$STUB/agy-asked"' > "$STUB/agy"
+  # stub: agy is not installed where the tests run, and a real one would call Google's API; it keeps each prompt,
+  # and the last call's staged.diff (the judge's, as the caller removes <worktree>.rv when agy ends)
+  printf '%s\n' '#!/usr/bin/env bash' 'cat >> "$STUB/agy-asked"; echo "-- end --" >> "$STUB/agy-asked"' \
+    'p=; for a; do [ "$p" != --add-dir ] || cp "$a/staged.diff" "$STUB/agy-staged"; p=$a; done' > "$STUB/agy"
   mkdir -p "$d/on/conveyor/board-venv/bin" "$d/off" && chmod +x "$STUB/agy" || fail "the fixture was not made"
   printf '#!/bin/sh\necho 0.51.3\n' > "$d/on/conveyor/board-venv/bin/ast-grep"; chmod +x "$d/on/conveyor/board-venv/bin/ast-grep"
   for x in on off; do
-    rm -f "$STUB/agy-asked"
+    rm -f "$STUB/agy-asked" "$STUB/agy-staged"
     fx_in "export XDG_DATA_HOME='$d/$x'; antigravityreview \"\$FXWT\" brief instructions gem-1 '' > /dev/null; sec=\$SECONDS agyjudge \"\$FXWT\" i f gem-1 ''"
     [ "$(grep -c -- '-- end --' "$STUB/agy-asked" 2>/dev/null)" = 2 ] || fail "the agy review and judge (ast-grep $x) did not each run agy once: $(cat "$T/$CASE/run.out")"
     ! grep -q 'You have no shell' "$STUB/agy-asked" && [ "$(grep -c 'Your shell runs one read-only search a call, with no chain or pipe: rg, grep, find, ls, git diff' "$STUB/agy-asked")" = 2 ] \
       || fail "with ast-grep $x, the agy review's and judge's prompts do not each name the searches the guard lets through, or say there is no shell: $(grep -i 'shell' "$STUB/agy-asked")"
     [ "$(grep -c 'Read it there' "$STUB/agy-asked")" = 2 ] || fail "with ast-grep $x, the agy review's and judge's prompts do not each name the file of the change: $(grep -i 'Read it' "$STUB/agy-asked")"
+    # Bug: with JUDGEINLINE unset, the judge (its prompt follows the review's first "-- end --") lost or changed the
+    # sentence that names its staged.diff, or that file did not hold the staged change, so it judged without the change.
+    sed '1,/^-- end --$/d' "$STUB/agy-asked" | grep -F ": the staged change (\`git diff --cached\`) is the file $FXWT.rv/staged.diff. Read it there, in parts if it is large." > /dev/null \
+      && git -C "$FXWT" diff --cached | cmp -s - "$STUB/agy-staged" \
+      || fail "with ast-grep $x and JUDGEINLINE unset, the agy judge's prompt does not name $FXWT.rv/staged.diff in the exact sentence, or that file is not the staged change: $(sed '1,/^-- end --$/d' "$STUB/agy-asked" | grep -i 'staged')"
     if [ $x = on ]; then [ "$(grep -c "cb-ast run -p '<pattern>' -l <language>" "$STUB/agy-asked")" = 2 ] \
       || fail "with ast-grep installed, the agy review's and judge's prompts do not each name cb-ast run: $(grep -i 'cb-ast' "$STUB/agy-asked")"
     else ! grep -q 'cb-ast' "$STUB/agy-asked" || fail "with no ast-grep, a prompt names cb-ast: $(grep -i 'cb-ast' "$STUB/agy-asked")"; fi
