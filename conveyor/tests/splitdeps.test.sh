@@ -236,3 +236,24 @@ t_splitdepslabelszero() {
   [ "$RC" = 0 ] && jq -e --arg c "$c" 'any(.cards[]; .card == $c and (.labels | index("area:engine")))' "$ST/testactions/cards.json" > /dev/null \
     || fail "retry 05 --fresh of closed umbrella #5 did not put its blocked part's entry back with #5's label area:engine (exit $RC): $(cat "$T/$CASE/run.out" "$ST/testactions/cards.json" 2>&1)"
 }
+
+# Bug caught: the split judge got the issue's body alone, never the owner's decisions on it, so it ordered the parts
+# against the numbered steps of the newest decision (replay first, the value change last). #7 has an older answer
+# (replay first) and a newer one (value change first) kept by `retry` on its blocked line (saidbody(), lib/lane.sh),
+# and a decision kept for it (decidedpart(), lib/decision.sh). The judge's prompt (the stub keeps it) must hold the
+# order rule, and each decision, the newer answer after the older, between the body and the Done-when items.
+# The kept decision (00:03) is older than the newest answer (00:04) but comes after it in the prompt, so the rule must
+# name the newest by its time, not by its place (bug: "the last heading" sent the judge to the older order); and it
+# must make each later step's slice depend on the one before (bug: slices of other files were filed with no dependsOn).
+t_splitownerorder() {
+  slices shadow "$SPLIT2" "[$(big 7)]" # Shadow: the judge is asked, nothing is filed and the card goes on (exit 0)
+  jq -cn '{card: "c1-7", issue: 7, step: "blocked", time: "2026-11-01T00:01:00Z", result: "blocked", reason: "r",
+    ownerSaid: [{at: "2026-11-01T00:02:00Z", text: "1. replay\n2. value change"}, {at: "2026-11-01T00:04:00Z", text: "1. value change\n2. replay"}]}' > "$ST/retried.jsonl"
+  mkdir -p "$ST/decided" && printf '\n\n## Owner decisions\n\n### The owner'"'"'s decision of 2026-11-01T00:03:00Z\n\n> Keep the publish step second.\n' > "$ST/decided/7.md"
+  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") || exit 8; splitcheck "$c" 7'
+  local p; p=$(cat "$STUB/prompt" 2>/dev/null)
+  [ "$RC" = 0 ] && [ "$(judged)" = 1 ] && [[ $p == *'the slices follow that order (slice 1 does the first step)'*'the one with
+  the latest time, wherever it stands'*'the slice of each later step depends on the slice of the step before it, even when
+  they change different code'*'- third'*"of 2026-11-01T00:02:00Z"$'\n\n> 1. replay\n> 2. value change'*"of 2026-11-01T00:04:00Z"$'\n\n> 1. value change\n> 2. replay'*'> Keep the publish step second.'*'# Its Done-when items'* ]] \
+    || fail "splitcheck of #7, with the owner's numbered steps kept as answers and a kept decision, did not give the judge the order rule (newest decision by its time, later steps depend on earlier ones) and those decisions (exit $RC, judged $(judged)): $p $(cat "$T/$CASE/run.out")"
+}

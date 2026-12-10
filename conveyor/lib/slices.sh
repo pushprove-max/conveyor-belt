@@ -8,7 +8,7 @@
 # Code first: the issue's size (SPLITSIZE: the items of its Done when section, the file paths and area labels it names,
 # its characters) against the pack's split thresholds (split.doneWhen, split.files, split.areas, split.chars). An issue
 # under all of them is kept with no model call, unless a forced check (below) is made. One at or over one of them is given to the judge (the Rules tab's
-# Judge, the seat judgeseat() names), with no tools, once and SPLIT_TIMEOUT at most: its title and body, its Done-when
+# Judge, the seat judgeseat() names), with no tools, once and SPLIT_TIMEOUT at most: its title and body with the owner's decisions (splitprompt()), its Done-when
 # items numbered D1, D2 and so on, and the files it names as they are on main (the first SPLIT_FILE characters of each,
 # SPLIT_FILES files at most). The judge answers keep, or split into 2 to 6 slices (SPLITASK), told to keep each to the pack's split.partFiles files (no file count is checked). An answer is used only
 # when it holds to the rules (SPLITREAD): each slice has a title, Done-when items of its own and the parent's items it
@@ -76,6 +76,11 @@ The rules of a split:
 - Each Done-when item of the issue is covered by exactly one slice.
 - A slice that changes the same code as an earlier slice depends on it: give the numbers of the earlier slices it
   depends on (1 is the first slice).
+- When the issue gives an order for its work, the slices follow that order (slice 1 does the first step): the
+  numbered steps of the newest owner decision (of the headings "The owner'"'"'s decision of <time>" below, the one with
+  the latest time, wherever it stands), or else the "Depends on" between its items. A slice never comes before a step
+  it follows in that order, and the slice of each later step depends on the slice of the step before it, even when
+  they change different code.
 - Each slice changes at most <partFiles> files, documentation (*.md) left out.
 - 2 to 6 slices, never more.
 Keep the issue whole when its parts cannot each work on their own, or when a split does not make each part clearly
@@ -122,12 +127,16 @@ splitcall() { # <the control record> <prompt>
   ans=$(cat "$d/answer" 2>/dev/null); rm -rf "$d"
   [ "$rc" = 0 ] && [ -z "$s" ] || { ans="the judge call failed (${s:-exit $rc; 124 is the ${SPLIT_TIMEOUT}s timeout})"; return 1; }
 }
-# The judge's prompt: SPLITASK (with the pack's split.partFiles), the issue, its Done-when items and the files it names, as main has them.
+# The judge's prompt: SPLITASK (with the pack's split.partFiles), the issue with the owner's decisions as the brief has
+# them (the answers kept by `retry`, saidbody(), lib/lane.sh, and the decisions kept for it, decidedpart(), lib/decision.sh),
+# its Done-when items and the files it names, as main has them. Fails, with a line, when those decisions cannot be read:
+# bug: the judge never saw the owner's decision, so it put its numbered steps in the reverse order.
 splitprompt() { # <issue json> <size json> [<a forced check: splitforce()'s {reasons, dropped}>]
-  local f n=0 t p pf
+  local f n=0 t p pf i d
+  i=$(saidbody "$(jq -r .number <<<"$1")" "$1") && d=$(decidedpart "$1") || return 1
   packget split.partFiles pf || pf=split.partFiles
-  p=${SPLITASK//'<partFiles>'/$pf}$'\n\n'$(jq -r --argjson s "$2" '"# The issue: #\(.number) \(.title // "")\n\n\(.body // "")\n\n# Its Done-when items\n"
-    + ($s.doneWhen | to_entries | map("D\(.key + 1): \(.value)") | join("\n") | if . == "" then "(none)" else . end)' <<<"$1")
+  p=${SPLITASK//'<partFiles>'/$pf}$'\n\n'$(jq -r --argjson s "$2" --arg d "$d" '"# The issue: #\(.number) \(.title // "")\n\n\(.body // "")\($d)\n\n# Its Done-when items\n"
+    + ($s.doneWhen | to_entries | map("D\(.key + 1): \(.value)") | join("\n") | if . == "" then "(none)" else . end)' <<<"$i")
   p+=$'\n\n# The files it names, as they are on main'
   while IFS= read -r f && [ "$n" -lt "$SPLIT_FILES" ]; do
     t=$(git -C "$MAIN" show "refs/heads/$BRANCH:${f#./}" 2>/dev/null) || continue
@@ -214,8 +223,8 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   elif [ -z "$force" ] && jq -e --argjson t "[$t1,$t2,$t3,$t4]" '(.doneWhen | length) < $t[0] and (.files | length) < $t[1] and .areas < $t[2] and .chars < $t[3]' <<<"$size" >/dev/null; then
     v=$(jq -c '{verdict: "under", why: "under the pack'"'"'s split thresholds: \(.doneWhen | length) Done-when items, \(.files | length) files, \(.areas) areas, \(.chars) characters"}' <<<"$size")
   else
-    p=$(splitprompt "$issue" "$size" "$force")
-    if ! splitcall "$c" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}')
+    if ! p=$(splitprompt "$issue" "$size" "$force"); then v='{"verdict":"failed","why":"the owner'"'"'s decisions on the issue could not be read for the judge"}'
+    elif ! splitcall "$c" "$p"; then v=$(jq -cn --arg r "$ans" '{verdict: "failed", why: $r}')
     else v=$(jq -Rsc --argjson n "$(jq '.doneWhen | length' <<<"$size")" "$SPLITREAD" <<<"$ans" 2>/dev/null)
       [ -n "$v" ] || v=$(jq -cn --arg a "${ans:0:2000}" '{verdict: "invalid", why: "the answer held no JSON object", answer: $a}'); fi
   fi
