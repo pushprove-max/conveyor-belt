@@ -352,3 +352,18 @@ test('a plan whose start event has sharedAccount says under the planner that it 
   await open(other.id);
   assert.ok(!line(), 'the live start event of one plan shows no line on another');
 });
+
+// Review E4 of issue 3194. Bug it catches: the start event of run 2, kept from the live read, overrode the plan list's
+// sharedAccount of run 3 of the same plan (started since with `conveyor.sh plan step`, on an account of its own), so
+// the line said run 3 spends the cards' usage limit.
+test('a kept start event of an older run says nothing of a newer run of the same plan in the plan list', async () => {
+  const w = await page();
+  // The host as the Board reads it after the turn: run 2 (the turn sent here) started on the cards' account, and run
+  // 3 started since, with no sharedAccount.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 3, run: 3, sharedAccount: false }]) });
+  w.logReply = { events: [{ run: 2, kind: 'start', cli: 'claude', sharedAccount: true }, { run: 2, kind: 'text', text: 'Run two answer.' }], cursor: 2, more: false };
+  await chat(w, 'Second turn');
+  await settle(); await settle();
+  assert.match($(w, '#plan-chat-log').textContent, /Run two answer\./, 'run 2\'s log, with its start event, is read');
+  assert.ok(!$(w, '.plan-shared'), 'run 3 in the plan list, with no sharedAccount, shows no line');
+});
