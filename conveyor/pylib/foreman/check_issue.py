@@ -9,7 +9,8 @@ when the body has a `## What to build` section (issue_no_design), a `Benefit:` o
 a `## Done when` section with a bullet (issueform, lib/issueform.sh), and, in a body with a `Mockup lines:` line, an
 `## Controls` section whose actions the Done-when bullets operate (filing_actions.issue_no_actions), and, in a body with
 a `Mockup lines:` line or a `## Controls` section, a `## Data` section that names each writer, read in CONVEYOR_MAIN
-(filing_data.issue_no_data; with a build host, its test rule alone, as the filing hook reads it: filing_data.here). Each failed check prints the hook's refusal text,
+(filing_data.issue_no_data; with the host file's ssh target, in this checkout's record's main on the build host, as the
+filing hook reads it: _data_main). Each failed check prints the hook's refusal text,
 which names the section, on stderr; exit 1 when one fails, and when the fence reader refuses the body (its text names
 the line). The file is read by the hook's body_read: a path, or a link, that ends outside $TMPDIR (/tmp when it is not
 set) and the repository (CONVEYOR_MAIN) is refused, as is a file in a folder below them that is another user's or
@@ -19,7 +20,14 @@ import os
 import sys
 
 from .. import fences
-from . import common, filing_actions, filing_cause, filing_data, filing_donewhen
+from . import (
+    common,
+    filing_actions,
+    filing_cause,
+    filing_data,
+    filing_donewhen,
+    filing_target,
+)
 
 USAGE = "usage: conveyor.sh foreman check-issue <body-file> [--kind fix|feat]"
 
@@ -46,10 +54,25 @@ def check(body, kind):
     why = filing_actions.issue_no_actions(text)
     if why:
         out.append(why)
-    why = filing_data.issue_no_data(text, filing_data.here(os.environ.get("CONVEYOR_MAIN", "")))
+    why = filing_data.issue_no_data(text, _data_main())
     if why:
         out.append(why)
     return [w.removeprefix("Not run: ") for w in out]
+
+
+def _data_main():
+    """The main checkout the Data check reads: with the host file's ssh target, the main of the record that a
+    `gh issue create` run in this checkout files in, found as the filing hook finds it (filing_target.filing_checkout:
+    by this checkout's GitHub repository, so a record named apart from it is found too), read on the build host
+    (filing_data._writer); else, or when no record is found, CONVEYOR_MAIN."""
+    m = os.environ.get("CONVEYOR_MAIN", "")
+    if not common.host_ssh():
+        return m
+    try:
+        rec = filing_target.filing_checkout(m, common.records(quiet=True) or [])
+    except filing_target.Unknown:
+        rec = None
+    return rec[1] if rec and rec[1] else m
 
 
 def die(why):
@@ -73,7 +96,13 @@ def main(argv):
         body = filing_cause.body_read(p, main_)
     except filing_cause.Unread as e:
         return die(str(e))
-    bad = check(body, kind)
+    # The host file and the checkout, as common.init() sets them, for host_ssh and records (_data_main); put back after.
+    old = common.HOSTF, common.CONVEYOR_MAIN
+    common.HOSTF, common.CONVEYOR_MAIN = common.host_file(), main_
+    try:
+        bad = check(body, kind)
+    finally:
+        common.HOSTF, common.CONVEYOR_MAIN = old
     for why in bad:
         print(f"foreman check-issue: {p}: {why}", file=sys.stderr)
     return 1 if bad else 0

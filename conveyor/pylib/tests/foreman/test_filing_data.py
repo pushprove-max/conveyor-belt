@@ -9,6 +9,7 @@ Run by conveyor/unit/unit.sh when either file changes: PYTHONPATH=conveyor pytho
 # unit: conveyor/pylib/foreman/check_issue.py
 # unit: conveyor/pylib/foreman/filing.py
 import io
+import json
 import os
 import subprocess
 import tempfile
@@ -62,25 +63,68 @@ class Ask(unittest.TestCase):
         self.assertIn("a test is not a writer: `lib/store.test.sh`", err)
 
 
+def _checkout(tc):
+    """A git checkout in a new folder whose lib/store.sh, tracked, holds store_put: the build host's main checkout."""
+    d = tempfile.TemporaryDirectory()
+    tc.addCleanup(d.cleanup)
+    os.mkdir(d.name + "/lib")
+    with open(d.name + "/lib/store.sh", "w") as f:
+        f.write("store_put() { :; }\n")
+    subprocess.run(["git", "init", "-q", d.name], check=True)
+    subprocess.run(["git", "-C", d.name, "add", "lib/store.sh"], check=True)
+    return d.name
+
+
+def _ssh(tc, line):
+    """A folder for PATH with an `ssh` whose body is line. With `exec bash -c "${@: -1}"` (its last argument is the
+    command) it runs the real host-side read on a folder of this machine, with no ssh server."""
+    d = tempfile.TemporaryDirectory()
+    tc.addCleanup(d.cleanup)
+    with open(d.name + "/ssh", "w") as f:
+        f.write("#!/usr/bin/env bash\n" + line + "\n")
+    os.chmod(d.name + "/ssh", 0o755)
+    return d.name
+
+
+RUN = 'exec bash -c "${@: -1}"'
+
+
 class Hook(unittest.TestCase):
-    def test_the_hook_leaves_a_build_host_checkout_to_the_engine(self):
-        # Bug caught: with the host file's ssh target, a `gh issue create -R` filing in the project had its file writer
-        # read at the record's main, a path on the build host, here, and was denied. The Foreman's session and the
-        # filing the hook reads are the seams; the main named is no folder of this machine.
-        f = SimpleNamespace(card=False, ti=False, refuse="", text=common.unfenced(TWO.replace("<k>", "lib/store.sh:store_put")))
+    def setUp(self):
+        self.h = _checkout(self)
+
+    def data(self, k, line=RUN):
+        """The hook's _data of a `gh issue create -R` filing in a record whose main is on the build host "build", its
+        writer k; ssh is a stub of line. The Foreman's session and the filing the hook reads are the seams."""
+        f = SimpleNamespace(card=False, ti=False, refuse="", text=common.unfenced(TWO.replace("<k>", k)))
         with mock.patch.object(common, "foreman", return_value=True), \
                 mock.patch.object(filing, "filing_read", return_value=f), \
-                mock.patch.object(common, "host_ssh", return_value="build"):
-            self.assertEqual(filing._data([("example/alpha", "/srv/no-such-checkout")]), "")
-            f.text = f.text.replace("lib/store.sh", "lib/store.test.sh")
-            self.assertIn("a test is not a writer: `lib/store.test.sh`", filing._data([("example/alpha", "/srv/no-such-checkout")]))
+                mock.patch.object(common, "host_ssh", return_value="build"), \
+                mock.patch.dict(os.environ, {"PATH": _ssh(self, line) + ":" + os.environ["PATH"]}):
+            return filing._data([("example/alpha", self.h)])
+
+    def test_the_hook_reads_the_writer_on_the_build_host(self):
+        # Bug caught: with the host file's ssh target, the hook checked a writer's test rule alone, so a direct
+        # `gh issue create -R` filing (no issueform() runs on it) named a file the build host's checkout does not have.
+        self.assertIn("names `lib/no-writer.sh`, which is not a file of the main checkout",
+                      self.data("lib/no-writer.sh:store_put"))
+        self.assertIn("names `store_get`, which is not in `lib/store.sh`", self.data("lib/store.sh:store_get"))
+        self.assertIn("a test is not a writer: `lib/store.test.sh`", self.data("lib/store.test.sh:store_put"))
+        self.assertEqual(self.data("lib/store.sh:store_put"), "")
+
+    def test_a_build_host_that_does_not_answer_refuses(self):
+        # Bug caught: a writer that could not be read on the build host (ssh fails) was let through unchecked.
+        self.assertIn(f"the main checkout {self.h} could not be read on the build host build (ssh ended 255)",
+                      self.data("lib/store.sh:store_put", "exit 255"))
 
 
 class CheckIssue(unittest.TestCase):
     def test_check_issue_reports_the_data_refusal(self):
         # Bug caught: `conveyor.sh foreman check-issue` passed a body that the hook refuses for its Data section, so the
         # Foreman's check said yes to an issue that could not be filed. The writer is read in CONVEYOR_MAIN.
-        with tempfile.TemporaryDirectory() as m, mock.patch.dict(os.environ, {"CONVEYOR_MAIN": m}):
+        # check_issue.main reads the host file: XDG_CONFIG_HOME names a folder with none.
+        with tempfile.TemporaryDirectory() as m, mock.patch.dict(os.environ, {"CONVEYOR_MAIN": m, "XDG_CONFIG_HOME": m}), \
+                mock.patch.object(common, "HOSTF", ""), mock.patch.object(common, "CONVEYOR_MAIN", ""):
             os.mkdir(m + "/lib")
             with open(m + "/lib/store.sh", "w") as f:
                 f.write("store_put() { :; }\n")
@@ -94,6 +138,29 @@ class CheckIssue(unittest.TestCase):
             with redirect_stderr(io.StringIO()) as err:
                 self.assertEqual(check_issue.main([m + "/gone.md"]), 1, err.getvalue())
             self.assertIn("names `store_get`, which is not in `lib/store.sh`", err.getvalue())
+
+    def test_check_issue_reads_the_writer_on_the_build_host_as_the_hook_does(self):
+        # Bug caught: check-issue never read the host file, so with its ssh target it read the writer in this machine's
+        # checkout, not in the record's main on the build host as the hook does: it refused a writer the hook let
+        # file, and passed one the build host does not have. This checkout has no lib/store.sh; the host's has.
+        h = _checkout(self)
+        with tempfile.TemporaryDirectory() as m, mock.patch.object(common, "HOSTF", ""), \
+                mock.patch.object(common, "CONVEYOR_MAIN", ""), \
+                mock.patch.dict(os.environ, {"CONVEYOR_MAIN": m, "XDG_CONFIG_HOME": m,
+                                             "PATH": _ssh(self, RUN) + ":" + os.environ["PATH"]}):
+            subprocess.run(["git", "init", "-q", m], check=True)
+            subprocess.run(["git", "-C", m, "remote", "add", "origin", "https://example.com/example/alpha.git"], check=True)
+            os.mkdir(m + "/conveyor")
+            with open(m + "/conveyor/host.json", "w") as f:
+                f.write(json.dumps({"ssh": "build", "records": [{"repo": "alpha", "main": h}]}))
+            for name, k in (("good.md", "lib/store.sh:store_put"), ("gone.md", "lib/no-writer.sh:store_put")):
+                with open(f"{m}/{name}", "w") as f:
+                    f.write(TWO.replace("<k>", k))
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(check_issue.main([m + "/good.md"]), 0, err.getvalue())
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(check_issue.main([m + "/gone.md"]), 1, err.getvalue())
+            self.assertIn("names `lib/no-writer.sh`, which is not a file of the main checkout", err.getvalue())
 
 
 if __name__ == "__main__":

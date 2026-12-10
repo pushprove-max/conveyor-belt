@@ -141,8 +141,8 @@ def _plugin(pairs):
 
 def _data(pairs):
     """The Data check (filing_data.issue_no_data) of the issue a Foreman's `gh issue create` files in the one record of
-    pairs, read in that record's main checkout, not the Foreman's own (none with a build host, filing_data.here): ""
-    when it passes or is not this check's. An ask
+    pairs, read in that record's main checkout, not the Foreman's own (on the build host when the host file names
+    one: no engine runs there on this filing): "" when it passes or is not this check's. An ask
     that files (card, testissue) is checked by common_filing.ask, which it runs; a command filed in no record files in
     no project that runs Conveyor; a command filing_read refuses has had its refusal (_refused)."""
     if not common.foreman(run.SID) or len(pairs) != 1:
@@ -150,7 +150,7 @@ def _data(pairs):
     f = filing_read(run.IN)
     if f is None or f.card or f.ti or f.refuse:
         return ""
-    return filing_data.issue_no_data(f.text, filing_data.here(pairs[0][1])) or ""
+    return filing_data.issue_no_data(f.text, pairs[0][1]) or ""
 
 
 def _enter():
