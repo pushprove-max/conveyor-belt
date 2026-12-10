@@ -30,12 +30,23 @@ class PartsDone(unittest.TestCase):
         u = partsfx.parent([row(77, followups=[90]), row(78, followups=[91]), row(91)], closed=[], more=[90, 91])
         self.assertEqual((u["done"], u["notClosed"]), (1, 1))
 
-    # Bug it catches: the Board labelled a done part still open on GitHub "waiting" once Landed today dropped it, as the
+    # Bugs it catches: (#3111) with Land as pr, a part whose card landed stays open until its pull request is merged,
+    # and the parent counted only its closed parts: 3 of 9 done while 8 were built; the one on the belt (83) is not
+    # done. And the Board labelled a done part still open on GitHub "waiting" once Landed today dropped it, as the
     # snapshot gave the count but not which parts it counts. built names them: the open parts done counts, in the
     # record the snapshot writes (snapmain.out(), through partsfx.parent()), so a record that drops built fails here.
     def test_built_names_the_open_parts_done_counts(self):
         u = partsfx.nine()
-        self.assertEqual((u["done"], u["built"]), (8, ["#75", "#76", "#77", "#81", "#82"]))
+        self.assertEqual((u["done"], u["all"], u["notClosed"], u["inFlight"], u["built"]),
+                         (8, 9, 5, [83], ["#75", "#76", "#77", "#81", "#82"]))
+
+    # Bug it catches: a part whose card landed counted as done while a card of it was still open: its review follow-up
+    # card (75), or the follow-up issue its card filed (77). Once the follow-up card landed (76), the part is done.
+    def test_open_follow_up_keeps_the_part_not_done(self):
+        fus = [{"id": "t1", "card": "c-t1", "label": "Review follow-up of #75", "parent": 75},
+               {"id": "t2", "card": "c-t2", "label": "Review follow-up of #76", "parent": 76}]
+        u = partsfx.parent([row(75), row(76), row(77, followups=[90]), row(0, card="c-t2")], closed=[], more=[90], fus=fus)
+        self.assertEqual((u["done"], u["notClosed"]), (1, 1))
 
 
 if __name__ == "__main__":

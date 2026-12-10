@@ -17,7 +17,7 @@ its label the text it holds, each run of white space made one space; a select's 
 control with no text (an icon) has no label to check. The text of a `<script>` is read the same way, as a mockup often
 builds its views from template strings; there, the script can change a label when it runs (`${...}`, a `+`, a call
 such as `.replace()`), so the label it shows cannot be read and each such control, one with no text too, is refused
-whatever the bullets are; its label field is then empty."""
+whatever the bullets are; its label field is the text it holds in the source, empty for one with no text."""
 import html.parser
 import sys
 

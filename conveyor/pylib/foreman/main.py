@@ -25,7 +25,8 @@ setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main 
 launch [--new] (`conveyor.sh foreman`): runs `claude` in the main checkout with those settings and
   CONVEYOR_FOREMAN=1, resuming the marked session (`--resume <id>`) while its transcript exists; --new starts fresh.
   With --strict-mcp-config (when the claude's --help lists it), so no user MCP server loads, unless foreman.mcpConfig
-  of the host file is "inherit" (none) or a file's full path (with --mcp-config <path>), or the claude arguments before
+  of the host file is "inherit" (none) or a file's path (with --mcp-config <its full path>; a relative path is read
+  from the main checkout), or the claude arguments before
   a "--" name their own; a bad foreman.mcpConfig fails launch and setup, and setup then writes no file (_mcp_config).
 claim <session id> (/conveyor-belt:foreman, with the session's own id): makes that session the Foreman, one per
   project or group (common_claim.claim), says so in one line, then gives the session what start gives it. off

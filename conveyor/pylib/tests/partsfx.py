@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What the tests of a parent's parts count share (test_snapshot_partsdone.py, and hooks/units-needs-paths.test.mjs,
+"""What the tests of a parent's parts count share (test_snapshot_partsdone.py, its card rows test_snapshot_landedopen.py
+too, and hooks/units-needs-paths.test.mjs,
 which runs this file as a script): card rows, the snapshot's open.umbrellas entry of a parent (parent()), and the
 parent of 9 parts of the PICK ORDER bug (nine()); no cases of its own. A test file imports it as pylib.tests.partsfx;
 run as a script, it prints nine() as JSON."""
@@ -22,12 +23,15 @@ def row(n, step="landed", card=None, **x):
     return {**snapfix.card(card or f"c{n}", n, step, "2026-11-10T08:00:00Z", end, x=x), "result": "ok" if end else ""}
 
 
-def parent(rows, closed, more=()):
+def parent(rows, closed, more=(), fus=()):
     """open.umbrellas[0] of parent issue 74, as the snapshot's record (snapmain.out()) gives it, whose parts are the
-    issues the rows name (open) and closed (closed on GitHub), and more open issues that are no part."""
+    issues the rows name (open) and closed (closed on GitHub), more open issues that are no part, and the review
+    follow-up cards fus (testactions entries)."""
     nums = sorted({r["issue"] for r in rows if r["issue"] > 0} - set(more))
     ps = [{"number": n, "open": n not in closed, "ref": f"#{n}"} for n in sorted([*nums, *closed])]
     i = snapfix.inputs(rows, [])
+    if fus:  # with a queue, the snapshot reads the cross-repo and parent bodies as objects, as the real reader gives them
+        i["tt"]["queued"], i["cf"], i["cp"] = list(fus), {}, {}
     i["iss"] = [{"number": 74, "title": "the plan", "labels": [], "body": "", "parts": ps}]
     i["iss"] += [{"number": n, "title": f"t{n}", "labels": [], "body": ""} for n in [*nums, *more]]
     return snapmain.out(i)["open"]["umbrellas"][0]

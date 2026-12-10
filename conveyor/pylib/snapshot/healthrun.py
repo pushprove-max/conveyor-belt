@@ -4,6 +4,7 @@ health part is, made of the card lines (health.py, stuck.py), what the loop and 
 open issues' dependency cycles and the issues waiting for the owner's yes before their build (DEPS's cycles and SEE's
 before, lib/prompts.sh), then the plan of Record test times (timesadd(), timesplan.py)."""
 import datetime
+import functools
 import os
 import re
 import time
@@ -39,7 +40,7 @@ def section(body):
     e = next((k for k, y in enumerate(ls) if ENDS.search(y)), None)
     if e is None:
         z = next((k for k in range(len(ls) - 1, -1, -1) if re.search(r"\S", ls[k])), None)
-        ls = ls[:z] if z is not None and PLANLINE.search(ls[z]) else ls  # only the filing's own line, the body's last
+        ls = ls[:z] if z is not None and PLANLINE.search(ls[z]) else ls  # only the filing's own line, the last nonblank line left once the approval lines are out
     else:
         ls = ls[:e]
     t = "\n".join(ls)
@@ -184,14 +185,16 @@ class Machine:
         procs.snaphook(f, "health")
         self.free = procs.dfk(f.cards)
         pct = guard.get("pct") if guard else None
-        st = healthin.statenow(f, c, pct, self.free, spent)
+        # The all-projects limit, read at most once: it runs `conveyor.sh state-dir` for each other project.
+        mday = functools.cache(lambda: healthin.machinedaywhy(f, spent))
+        st = healthin.statenow(f, c, pct, self.free, spent, mday)
         why = "" if isinstance(c, dict) else f"{f.path('CONTROL')} is not a whole control record; nothing is picked while it stands"
         if st == "paused":
             why = c.get("signin") or ""
         elif st == "paused by daily limit":
             why = healthin.daywhy(c, spent()) or ""
         elif st == "paused by all-projects daily limit":
-            why = healthin.machinedaywhy(f, spent) or ""
+            why = mday() or ""
         elif st == "running":
             why = healthin.ghwait(f) or ""
         sy = self.says or {}
@@ -200,7 +203,7 @@ class Machine:
         self.state, self.why = st, why
         # The state a record of mode run gives, by the same checks (the Board's line for a Run the host took before
         # the next snapshot); None with no whole record.
-        self.runst = healthin.statenow(f, {**c, "mode": "run"}, pct, self.free, spent) if isinstance(c, dict) else None
+        self.runst = healthin.statenow(f, {**c, "mode": "run"}, pct, self.free, spent, mday) if isinstance(c, dict) else None
         self.gsaid = healthin.guardhold(st, (c or {}).get("guard") if isinstance(c, dict) else None, pct)
         self.commit = sy.get("commit") if self.loop and isinstance(sy.get("commit"), str) else None
         # The running loop is limited by --only (turnsay()'s only, lib/run.sh): it picks no fix card.
