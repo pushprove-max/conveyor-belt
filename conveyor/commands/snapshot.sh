@@ -67,12 +67,16 @@ esac
 # made the next build due.
 # The pack (M/project.json: its test.map, say), the map file the project keeps itself (KEPTMAP: the one the kept build
 # read, as snapkeep names it) and the release run's record (release/run.json, which `release-run stop` writes alone) count
-# too: each is edited in place, which dates no folder. KEPTMAP and KEPTRUNS are read with a builtin: no program more on a read.
+# too: each is edited in place, which dates no folder. So do the release hold (RELHOLD, lib/push.sh: relhold() writes
+# in place the version of the run that holds it, which relwait() reads) and the flaky-test record (FLAKY, lib/flaky.sh:
+# flakyreopened() writes it in a GitHub ask, only when it changed), which flakyput() replaces with a rename: that dates
+# only the state folder, which is no input. Both are named as SUITERUNS is. KEPTMAP and KEPTRUNS are read with a
+# builtin: no program more on a read.
 KEPTMAP=$KEPT.map KEPTRUNS=$KEPT.runs
 snapinputs() {
   local M=$MAIN/.conveyor ta=$TESTACTS sw=$ST/bench/swe mp='' own=() rw='' swd=()
   local f=("$STATE" "$RETRIED" "$CONTROL" "$ST/pushed" "$ST/limit.jsonl" "$ST/maintest.json" "$ST/loop.json" "$ISSUES" "$ISSUESREAD" "$CARDS" "$CARDS/mainrun" "$M"
-    "$HOST" "${STATE%/*}/suiteruns.jsonl" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
+    "$HOST" "${STATE%/*}/suiteruns.jsonl" "${STATE%/*}/flaky.json" "${STATE%/*}/release.hold" "$ta" "$M/project.json" "$CARDS/release/run.json" "$GHLIMIT" "$sw")
   { read -r mp < "$KEPTMAP"; } 2>/dev/null && [ -n "$mp" ] && f+=("$mp") && own=(-o -path "$mp")
   { read -r rw < "$KEPTRUNS"; } 2>/dev/null
   case $rw in
@@ -446,12 +450,18 @@ snapwriter() {
 }
 # The background writer's stderr (SNAPLOG, beside KEPT): what its builds and GitHub asks say (an adopt that ran out
 # of time among them), which no caller reads, as the writer keeps none of the caller's descriptors. Only its last
-# SNAPTIMESKEEP lines are kept: cut in place when the writer ends (bash alone, no program a build).
+# SNAPTIMESKEEP lines are kept: cut in place when the writer ends (bash alone, no program a build), and only while it
+# holds the build lock and the GitHub ask's lock, taken with no wait: a build or an ask that holds one writes to the log,
+# and a line it adds between the read and the rewrite here would be lost (an adopt that ran out of time, say). A lock
+# held: nothing is cut; the holder, or a later writer, cuts it as it ends.
 SNAPLOG=$KEPT.log
 snaplogkeep() {
-  local a=()
-  { mapfile -t a < "$SNAPLOG"; } 2>/dev/null || return 0
-  [ "${#a[@]}" -le "$SNAPTIMESKEEP" ] || printf '%s\n' "${a[@]: -$SNAPTIMESKEEP}" > "$SNAPLOG" 2>/dev/null || :
+  local a=() k g
+  { exec {k}>>"$KEPT.lock" {g}>>"$SNAPGH.lock"; } 2>/dev/null || return 0
+  if flock -n "$k" && flock -n "$g" && { mapfile -t a < "$SNAPLOG"; } 2>/dev/null; then
+    [ "${#a[@]}" -le "$SNAPTIMESKEEP" ] || printf '%s\n' "${a[@]: -$SNAPTIMESKEEP}" > "$SNAPLOG" 2>/dev/null || :
+  fi
+  exec {k}>&- {g}>&-
 }
 # The kept snapshot as a reader gets it: snapshotAt and snapshotAge (to the millisecond: the stream dates what a
 # snapshot read by it, watch.py) first, then recordsNewer, then the snapshot's own fields. recordsNewer is true when
@@ -831,7 +841,7 @@ recordsnow() { # <snapshotAt> [<counts>]
       if (p && e == "pushed" && lb[c] != "") { print lb[c]; lb[c] = "" }
       if (e == "blocked") lb[c] = p ? "" : $0; else if (e == "landed" || e == "closed") lb[c] = ""
       if (p) print }' "$STATE" \
-    | jq -cnR --slurpfile k "$KEPT" --argjson loop "$b" --argjson here "$here" --arg yes "$YES" --arg lintyes "$LINTYES" --rawfile ids <(LC_ALL=C grep -o '^{"card":"[^"]*"' "$STATE") \
+    | jq -cnR --slurpfile k "$KEPT" --argjson loop "$b" --argjson here "$here" --arg yes "$YES" --arg lintyes "$LINTYES" --arg priv "$PRIVSHUT" --rawfile ids <(LC_ALL=C grep -o '^{"card":"[^"]*"' "$STATE") \
       --rawfile ctl "$c" --slurpfile d "$HERE/lib/control-defaults.json" "$(sed -n '/^def filingfail:/,/;$/p' "$HERE/jq/rows.jq")"'
       ($ids | split("\n") | map(select(. != "") | .[9:-1]) | INDEX(.)) as $have
       | [inputs | fromjson? | objects | select((.card | type) == "string" and (.time | type) == "string")] as $new
@@ -873,7 +883,10 @@ recordsnow() { # <snapshotAt> [<counts>]
             elif $l.step == "test" then (if $l.result == "fail" then "fix" elif $l.result == "held" then "tests" elif $l.before == "review" then "review" else "landing" end)
             elif $l.result == "GO" then "tests" elif $l.result == "NO-GO" then "fix" else "review" end;
         def yes: (.reason | type) == "string" and (.reason | startswith($yes) or startswith($lintyes));
-        {blocked: [$all[] | select(yes | not)], waiting: [$all[] | select(yes) | . + {sentence: (.reason | if startswith($lintyes) then ltrimstr($lintyes) else ltrimstr($yes) end)}],
+        # Not blocked: a card blocked to be shut at once for a privacy hit (PRIVSHUT, privshut(), lib/cardland.sh), as
+        # health() leaves it out (lib/views.sh): the Foreman reads this list in place of health.blocked (pylib/foreman/common_wake.py).
+        def privshut: $priv != "" and ((.reason | strings | startswith($priv)) // false);
+        {blocked: [$all[] | select((yes or privshut) | not)], waiting: [$all[] | select(yes) | . + {sentence: (.reason | if startswith($lintyes) then ltrimstr($lintyes) else ltrimstr($yes) end)}],
          building: $loop.building, waitingCount: $loop.waiting, running: $loop.running,
          landed: ([$s.belt | arrays | .[] | objects | select(.landed == true and (.card | type) == "string" and $have[.card] != null and $ended[.card] == null) | .card]
            + (if $push == false then [] else [$ends[] | select(.step == "landed") | .card] end)

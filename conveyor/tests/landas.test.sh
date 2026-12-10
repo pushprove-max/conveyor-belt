@@ -372,17 +372,6 @@ t_prmergednow() {
     || fail "after push-now, cards 2 and 3 do not have one pushed line each naming pull request 7 (with card 1's one line): $(la_pushedof)"
 }
 
-# For `release` with Land as pr and Merge PR release: cutsetup's main (O) here and on conveyor/landing, origin's main one
-# commit behind it, and pull request #7 open from conveyor/landing. The stub's merge of #7 keeps the merge in $STUB/m
-# and puts origin's main back at the commit before it, as a fetch made before GitHub shows the merge reads it.
-la_relpr() {
-  cutsetup true; la_prstub; tune '.push.landAs = "pr" | .push.prMerge = "release"'
-  git -C "$R" push -q origin "$O:refs/heads/conveyor/landing" && git -C "$T/$CASE/origin" update-ref refs/heads/main "$O^" \
-    && jq -n '{number: 7, head: "conveyor/landing", base: "main", title: "T", body: "", state: "OPEN"}' > "$STUB/pr.7" \
-    || fail "the fixture could not be made"
-  # shellcheck disable=SC2016 # sourced by the stub's merge, which sets o (origin) and m (the merge)
-  printf '%s\n' 'echo "$m" > "$STUB/m"; git -C "$o" update-ref refs/heads/main "$m^1"' > "$STUB/merge-then"
-}
 # The stub's GitHub shows the merge of #7 on origin's main again from the next view of #7 on.
 la_relshow() {
   # shellcheck disable=SC2016 # sourced by the stub's view

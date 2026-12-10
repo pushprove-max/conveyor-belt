@@ -89,7 +89,7 @@ flakyreclosed() { # <issue>
 # card test step reads the issue (flakyoff()). With no closing time, the next close counts with none, as flakyoff()
 # then reads it. No closedAt in the record: no program runs (the snapshot's own step).
 flakyreopened() { # <file of the open issues>
-  local lock rec u e r=''
+  local lock rec r0 u e r=''
   { r=$(< "$FLAKY"); } 2>/dev/null; [[ $r == *'"closedAt"'* ]] && [ -s "$1" ] || return 0
   { exec {lock}>>"$FLAKY.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the flaky-test record could not be locked; a reopened issue's closing time is kept" >&2; return 1; }
   # u: [case, issue, ""] of each open one; e: [{case}] of each one to read again, as flakyclosed() takes added entries.
@@ -99,9 +99,12 @@ flakyreopened() { # <file of the open issues>
         | if .issue | IN($open[]) then [.case, .issue, ""]
           elif any($e[]; .case == $f.case and (.card == null or .note == null) and ((.time | strings) // "") > ($f.closedAt | tostring)) then {case}
           else empty end)' <<<"$rec") && e=$(jq -c 'map(objects)' <<<"$u") && u=$(jq -c 'map(arrays)' <<<"$u"); then
-    FLAKYGH=()
+    # r0: the record as read. One that reads the same again (a case kept off since its issue closed, whose closing is
+    # read at each ask) is not written: flaky.json is an input of the kept snapshot (snapinputs(), commands/snapshot.sh),
+    # and a write of the same record would make each ask's snapshot due.
+    FLAKYGH=(); r0=$rec
     { [ "$u" = '[]' ] || rec=$(flakysetat "$rec" "$u"); } && { [ "$e" = '[]' ] || { flakyclosed "$rec" "$e" && rec=$FLAKYREC; }; } \
-      && { [ "$u$e" = '[][]' ] || flakyput "$rec"; } \
+      && { [ "$rec" = "$r0" ] || flakyput "$rec"; } \
       || { exec {lock}>&-; echo "conveyor: the flaky-test record could not be written; a reopened issue's closing time is kept" >&2; return 1; }
   fi
   exec {lock}>&-

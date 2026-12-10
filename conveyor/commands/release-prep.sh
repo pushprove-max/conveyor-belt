@@ -733,7 +733,8 @@ release() { # <version>
     || { echo "conveyor: release: refused, nothing tagged or released: the checkout moved or changed while the suite ran (with notes saved, a $notes not in the commit is a change: move it out), or its status could not be read" >&2; return 1; }
   # Merge PR release: every check passed on the head of LANDING, so the pull request is merged now, main here brought
   # to the merge (exit 3: an issue or main not brought in line after it), and the release is made on the merge GitHub
-  # made (relatmerge(): refused when main here is still behind it), which must hold the files checked. Only $pr, the
+  # made, or on a commit after it that origin's main reached first (relatmerge(): refused when main here is still behind
+  # it), which must hold the files checked. Only $pr, the
   # one read above, is merged (exit 2 when another is open now), so the merge checked is the one made.
   if [ -n "$pr" ]; then
     out=$(prmerge release "$pr" 2>&1); rc=$?
@@ -757,7 +758,9 @@ release() { # <version>
     || { relundo; echo "conveyor: release: the release commits or the tag could not be made; they are undone, nothing pushed" >&2; return 1; }
   git push -q --atomic "$REMOTE" "HEAD:refs/heads/$BRANCH" "refs/tags/v$v" < /dev/null \
     || { relundo
-      if [ -n "$m" ]; then echo "conveyor: release: $BRANCH and v$v could not be pushed: this release's merge of pull request #$pr moved $REMOTE/$BRANCH to ${m:0:12}, and the release commits were made on that merge (did $REMOTE/$BRANCH move again since?); the release commits and the tag are undone, nothing released, and the pull request stays merged" >&2
+      # The base the release commits were made on ($sha): the merge, or a commit after it with the files checked.
+      if [ -n "$m" ]; then c='that merge'; [ "$sha" = "$m" ] || c="${sha:0:12}, a commit after that merge"
+        echo "conveyor: release: $BRANCH and v$v could not be pushed: this release's merge of pull request #$pr moved $REMOTE/$BRANCH to ${m:0:12}, and the release commits were made on $c (did $REMOTE/$BRANCH move again since?); the release commits and the tag are undone, nothing released, and the pull request stays merged" >&2
       else echo "conveyor: release: $BRANCH and v$v could not be pushed (did $REMOTE/$BRANCH move?); the release commits and the tag are undone, nothing released" >&2; fi; return 1; }
   # Pushed, the release is out: the record says it went over the failed suite, or passed over named commits, and who said so. Then the pack's release.after runs, once (lib/relafter.sh).
   [ ${#passed[@]} = 0 ] || relrec --arg by "$RELBY" --argjson c "$(printf '%s\n' "${passed[@]}" | jq -Rn '[inputs]')" '.allowed = {by: $by, commits: $c}'; relafter "$v" "$t" "${ran:-$sha}" "$(if [ -n "$RELSKIP" ]; then echo skipped; elif [ -z "$red" ]; then echo success; else echo failure; fi)"
