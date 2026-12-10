@@ -330,3 +330,18 @@ t_clisparallel() {
     || fail "with two hostclis fresh calls of one \$\$ (card A at its mv, card B with its report opened for writing), A's mv made CLIS an empty file: $(cat "$T/$CASE/published" 2>&1) $(cat "$T/$CASE/run.out")"
   jq -e '.clis == {claude: null}' "$ST/clis.json" > /dev/null || fail "after the two hostclis fresh calls, CLIS is not the host's report: $(cat "$ST/clis.json" 2>&1)"
 }
+
+# Bug it catches: `control judge light <model>` checked the model against the host's report as it stood, so a model
+# Codex took on since that report was refused until the report aged (`control card <n> judge` reads Codex afresh
+# first). Here the report lists gpt-a and gpt-b, then Codex lists gpt-new too: the light judge takes gpt-new, and
+# judgelight() gives it on Codex at medium.
+t_clisjudgelight() {
+  clisetup "[$(issue 7 2026-01-01)]"
+  export PATH; PATH=$(on claude codex)
+  [ "$(loop clis | jq -c .codex)" = '["gpt-a","gpt-b"]' ] || fail "the host's report does not list gpt-a and gpt-b: $(cat "$ST/clis.json" 2>&1)"
+  echo '{"models":[{"slug":"gpt-a","visibility":"list"},{"slug":"gpt-new","visibility":"list"}]}' > "$STUB/codex-models"
+  loop control judge light gpt-new > "$T/$CASE/out" 2>&1 || fail "control judge light gpt-new, a model Codex lists now, was refused: $(cat "$T/$CASE/out")"
+  fx_in 'judgelight'
+  [ "$(jq -cS . "$T/$CASE/run.out" 2>&1)" = '{"agent":"codex","effort":"medium","model":"gpt-new"}' ] \
+    || fail "the light judge set to gpt-new is not gpt-new on Codex at medium: $(cat "$T/$CASE/run.out")"
+}

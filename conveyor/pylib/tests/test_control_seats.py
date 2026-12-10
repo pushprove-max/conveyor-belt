@@ -418,7 +418,7 @@ done < "$S/actions"
 
 # The same engine, with lib/preset.sh too, the pack's models.claudeProxy read from S/proxy, envof() (conveyor.sh)
 # stubbed, GitHub's newest issue one higher at each read, and the settings file S/settings.json. Each line of S/lines
-# is a call of a helper run under CONVEYOR_PY_VERIFY=1 (pysame() and pyboth(), lib/control.sh), in a subshell of its
+# is a call of a helper run under CONVEYOR_PY_VERIFY=1 (pysame() and pyboth(), lib/pyverify.sh), in a subshell of its
 # own (no seat kept from a line before); each prints the line, its exit, verify's complaint and what pylib.control made.
 HELPERS = HARNESS.split("while IFS=")[0] + r'''
 eval "$(grep '^MODELS0=' "$R/lib/paths.sh")"; declare -gA CLIBIN=([antigravity]=agy)
@@ -470,7 +470,7 @@ class Parity(Base):
         preset action stayed on the shell's jq alone (pylib.control never made it, even when it asked pylib.control a
         lookup on the way), or, for acctenv() (lib/paths.sh) and the preset actions (lib/preset.sh), which keep their
         shell to check against, pylib.control's answer differs from the shell's own in its exit, its bytes or
-        control.json's, as when each side of a preset write read its own newest issue (pyonce(), lib/control.sh). One
+        control.json's, as when each side of a preset write read its own newest issue (pyonce(), lib/pyverify.sh). One
         bash for all the lines: the helpers are the engine's own shell functions, which only a bash runs."""
         self.put({"model": {"cli": "codex", "model": "gpt-x", "effort": "low"}, "cards": {"12": {"builder": {"model": "claude-b"}}},
                   "fix": {"model": "claude-a"}, "start": "held", "startHeld": [{"from": 3, "to": None}]})

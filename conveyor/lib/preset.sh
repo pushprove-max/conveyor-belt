@@ -111,7 +111,7 @@ presetsmine() {
 
 # pylib.control makes list, show, diff, apply, putback and undo (presets.py of pylib/control/: presetpy()); the
 # functions named *sh below are the shell's own, which CONVEYOR_PY_VERIFY checks it against (pysame() and pyboth(),
-# lib/control.sh).
+# lib/pyverify.sh).
 # Its preset <action> on the record at <file> (CONTROL, or a copy of it), each hold it drops logged to <hold log>:
 # what it prints, and its exit. An apply, putback or undo that opens or ends a New issues span reads the newest issue's
 # number (presetnewest()), one that moves startCollaborator from queue to held the open issues a collaborator opened
@@ -265,7 +265,7 @@ presetseen() { # <control record> <entries>
   p=$(presetcollab) || return 1
   jq -c --argjson c "$1" '[.[] | select($c.filing == null or . <= $c.filing)]' <<<"$p"
 }
-# Read once in a CONVEYOR_PY_VERIFY run (pyonce(), lib/control.sh): an issue that opens between its two sides' reads
+# Read once in a CONVEYOR_PY_VERIFY run (pyonce(), lib/pyverify.sh): an issue that opens between its two sides' reads
 # would make them differ.
 presetnewest() { pyonce newest presetnewestgh; }
 presetcollab() { pyonce collab presetcollabgh; }

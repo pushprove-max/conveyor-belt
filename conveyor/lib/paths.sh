@@ -331,7 +331,7 @@ ACCT=''; RACCT=''
 acctdir() { # <name>: that account's folder (~/ or a relative path is under the user's home, as the Board reads it, so the
   # guard and a session in a card's worktree read the same folder); fails for a name the host file does not list.
   # pylib.control finds it (folder() of pylib/control/routes.py: ctlask, lib/control.sh); acctdirjq() is the shell's
-  # own, which CONVEYOR_PY_VERIFY checks it against (pysame(), lib/control.sh).
+  # own, which CONVEYOR_PY_VERIFY checks it against (pysame(), lib/pyverify.sh).
   pysame 'acctdir()' acctdirpy acctdirjq "$1"
 }
 acctdirpy() { ctlask acctdir host="$HOST" name="$1" home="$HOME"; } # <name>

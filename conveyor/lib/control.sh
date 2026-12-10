@@ -324,23 +324,25 @@ seatpy() { # <models.allowed> <control record> <issue or "">
 # effort (an Antigravity judge, the record's with no effort or that first model: "", agy's default for the model, as
 # seatnow() gives an Antigravity seat). Nothing when there is none.
 # judgenow($c; $r) is that answer in jq, from models.allowed (its input), the control record $c and the reviewer's
-# seat $r, so the Board's settings (SETTINGS) name the same model.
-JUDGENOW='def judgenow($c; $r): okmodels("reviewer") as $all | ($all | del(.[$r.agent])) as $ok
-    | def of($x; $m): [$x | to_entries[] | select(.value | index($m)) | .key] | first;
-    ($c // {} | .judge // {}) as $o
-    | (if $o.model == null then null else $o.cli // of($all; $o.model) end) as $a
-    | if $a != null then {model: $o.model, effort: ($o.effort // (if $a == "antigravity" then "" else "medium" end)), agent: $a} | ocmark
-      else ([$ok[][]] | first) as $m | select($m != null) | of($ok; $m) as $g | {model: $m, effort: (if $g == "antigravity" then "" else "medium" end), agent: $g} end;'
+# seat $r, so the Board's settings (SETTINGS) name the same model. judgeat($all; $o) is its answer for a seat $o that
+# names a model ({model, effort, cli}): on its cli, else the CLI $all lists the model under; nothing when none does.
+JUDGENOW='def judgeof($x; $m): [$x | to_entries[] | select(.value | index($m)) | .key] | first;
+  def judgeat($all; $o): ($o.cli // judgeof($all; $o.model)) as $a | select($a != null)
+    | {model: $o.model, effort: ($o.effort // (if $a == "antigravity" then "" else "medium" end)), agent: $a} | ocmark;
+  def judgenow($c; $r): okmodels("reviewer") as $all | ($all | del(.[$r.agent])) as $ok
+    | ($c // {} | .judge // {}) as $o
+    | first(if $o.model == null then empty else judgeat($all; $o) end)
+      // (([$ok[][]] | first) as $m | select($m != null) | judgeof($ok; $m) as $g | {model: $m, effort: (if $g == "antigravity" then "" else "medium" end), agent: $g});'
 judgeseat() { seat judge; }
 # The light judge (the control record's judgeLight, `control judge light`) as {model, effort, agent}: its model on
 # the CLI the pack's models.allowed lists it under for the review, at its effort, else medium (an Antigravity one at
-# "", agy's default for the model), as judgenow() gives the record's judge. Nothing, and a failure, when the record
-# sets none, does not read, or names a model the pack no longer allows the review: the judge (judgeseat()) stands.
+# "", agy's default for the model), as judgenow() gives the record's judge (judgeat()). Nothing, and a failure, when
+# the record sets none, does not read, or names a model the pack no longer allows the review: the judge (judgeseat())
+# stands.
 judgelight() {
   local c a; c=$(ctl 2>/dev/null) && modelsallowed a 2>/dev/null || return 1
-  jq -ce --argjson c "$c" "$SEATNOW"'okmodels("reviewer") as $ok | $c.judgeLight // null | select(type == "object" and (.model | type == "string")) | .model as $m
-    | ([$ok | to_entries[] | select(.value | index($m)) | .key] | first) as $g | select($g != null)
-    | {model: $m, effort: (.effort // (if $g == "antigravity" then "" else "medium" end)), agent: $g} | ocmark' <<<"$a" 2>/dev/null
+  jq -ce --argjson c "$c" "$SEATNOW$JUDGENOW"'okmodels("reviewer") as $ok | $c.judgeLight // null | select(type == "object" and (.model | type == "string"))
+    | judgeat($ok; {model, effort})' <<<"$a" 2>/dev/null
 }
 # The finding kinds always accepted (a JSON array), when the control record's judge is on (`control judge on`).
 # Nothing, and a failure, when it is off or the record does not read.
@@ -2219,23 +2221,9 @@ ctlrun() { # <apply | preset | ask> [args]
 # pylib.control's answer to <question> (part 2 of its port: the seats, routes and accounts a session runs on, which the
 # helpers below and acctdir() and acctenv() of lib/paths.sh ask it), given what the shell has to work it out.
 ctlask() { ctlrun ask "$@"; } # <question> [<key>=<value>]...
-# The answer of a helper ported to pylib.control: <py>'s, run on the args. With CONVEYOR_PY_VERIFY set, <sh> (the
-# shell's own, kept as the reference until the port's cleanup) runs on them too: their exit codes and the bytes they
-# print must be the same. Else stderr names <what> and how they differ, never what they printed (it may be a key), and
-# it prints nothing and exits 1.
-pysame() { # <what> <py> <sh> [args]
-  [ -n "${CONVEYOR_PY_VERIFY:-}" ] || { "$2" "${@:4}"; return; }
-  local d rc jrc w=''
-  d=$(mktemp -d) || return 1
-  ( "$2" "${@:4}" ) > "$d/py" 2>/dev/null; rc=$?
-  ( "$3" "${@:4}" ) > "$d/sh"; jrc=$?
-  [ "$rc" = "$jrc" ] || w="exit $rc, not $jrc"
-  cmp -s "$d/py" "$d/sh" || w+="${w:+; }it printed $(wc -c < "$d/py") bytes that are not the shell's $(wc -c < "$d/sh")"
-  [ -n "$w" ] || cat "$d/sh"
-  rm -rf "$d"
-  [ -z "$w" ] || { echo "conveyor: CONVEYOR_PY_VERIFY: pylib.control's $1 is not the shell's: $w" >&2; return 1; }
-  return "$jrc"
-}
+# The answer of a helper ported to pylib.control (pysame()), and pylib.control's write beside the shell's (pyboth(),
+# pyonce()), as CONVEYOR_PY_VERIFY checks them.
+. "$HERE/lib/pyverify.sh" || return 1
 # pylib.control's write of control()'s action to <file> (CONTROL, or a copy of it), each hold it drops logged to
 # <hold log> as <by>'s. Prints the record as it now stands. It reads control()'s locals: a, p (relsums()'s sums for a
 # release or now, the area prefix for rules), o (now's open issues and the card ids of now that count, nowrefuse()),
@@ -2254,41 +2242,6 @@ ctlpy() { # <file> <hold log> <by> [args]
     cap0="$CAP0" nowmax="$NOWMAX" lanesmax="$LANESMAX" lanekinds="$LANEKINDS" cardidre="$CARDIDRE" serena="$SERENAROLES" \
     holdlog="$2" by="$3" clock="${CONVEYOR_NOW:-}" releaseby="${CONVEYOR_RELEASEBY:-}" unlabeled="${CONVEYOR_UNLABELED:-}" "${k[@]}" \
     -- "$a" "${@:4}"
-}
-# A write of the control record that pylib.control makes (<py>: <file> <hold log> [args]), and the shell's own
-# (<sh>: [args], on CONTROL), both made with CONVEYOR_PY_VERIFY set, on one clock (CONVEYOR_NOW, else this second)
-# and on one read of each outside fact (pyonce()): <py> on a copy of the record (its holds logged in the copy's
-# folder), then <sh> on the record. Their exit codes, the bytes they print and the files they leave must be the same;
-# else stderr says how they differ, naming <what> and the shell's <file>. Prints <sh>'s answer and exits with its
-# code; 3 when they differ and <sh> exited 0 (its write stands, and the caller ends its action, then exits 1), 1 when
-# they differ and it did not.
-pyboth() { # <what> <file> <py> <sh> [args]
-  local d n rc j jrc w=''
-  local -x CONVEYOR_NOW=${CONVEYOR_NOW:-$EPOCHSECONDS} PYBOTH_ONCE
-  d=$(mktemp -d) || return 1
-  PYBOTH_ONCE=$d/once; mkdir "$PYBOTH_ONCE" || { rm -rf "$d"; return 1; }
-  [ ! -e "$CONTROL" ] || cp -p "$CONTROL" "$d/control.json" || { rm -rf "$d"; return 1; }
-  # Each with a last "." that the substitution keeps, so a last newline is compared too.
-  n=$("$3" "$d/control.json" "$d/holds" "${@:5}" 2>/dev/null; r=$?; echo .; exit "$r"); rc=$?
-  j=$("$4" "${@:5}"; r=$?; echo .; exit "$r"); jrc=$?
-  [ "$rc" = "$jrc" ] || w="exit $rc, not $jrc"
-  [ "$n" = "$j" ] || w+="${w:+; }it printed ${n:0:300}, not ${j:0:300}"
-  { [ ! -e "$CONTROL" ] && [ ! -e "$d/control.json" ]; } || cmp -s "$CONTROL" "$d/control.json" \
-    || w+="${w:+; }its control.json is $(head -c 300 "$d/control.json" 2>&1), not $(head -c 300 "$CONTROL" 2>&1)"
-  rm -rf "$d"
-  printf '%s' "${j%.}"
-  [ -z "$w" ] || { echo "conveyor: CONVEYOR_PY_VERIFY: pylib.control's $1 is not $2's: $w" >&2; [ "$jrc" = 0 ] && return 3; return 1; }
-  return "$jrc"
-}
-# A read of a fact from outside the record (GitHub: presetnewest(), lib/preset.sh) by <command>: inside pyboth(), made
-# once, and its output, stderr and exit given back to each later read of the same <name>, so its two sides see one
-# answer, as they see one clock; outside it, <command> runs as it is.
-pyonce() { # <name> <command> [args]
-  local f=${PYBOTH_ONCE:+$PYBOTH_ONCE/$1}
-  [ -n "$f" ] || { "${@:2}"; return; }
-  [ -e "$f.rc" ] || { "${@:2}" > "$f.out" 2> "$f.err"; echo "$?" > "$f.rc"; }
-  cat "$f.out"; cat "$f.err" >&2
-  return "$(< "$f.rc")"
 }
 # The wake of the running loop: the process loop.json (SAYS) names, while it is that process, is sent URG, which ends
 # its turn's wait at once (run() and turnwait(), lib/run.sh). A loop on an engine before this one ignores URG, as its

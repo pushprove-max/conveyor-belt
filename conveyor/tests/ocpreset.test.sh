@@ -120,6 +120,15 @@ EOF
   [ "$rc" = 2 ] && grep -qF "$m has no effort medium on OpenCode." <<<"$out" && [ "$(cat "$ST/control.json")" = "$before" ] \
     && [ "$(cat "$STUB/oc-checks")" = "run --standalone --archived --format json -m $m#medium" ] \
     || fail "preset putback restored an OpenCode fix seat at an effort OpenCode refuses, or exited $rc: $out / $(jq -c .fix "$ST/control.json") / $(cat "$STUB/oc-checks" 2>&1)"
+  # F4. Bug: under CONVEYOR_PY_VERIFY=1 the write under the lock (pyboth(), lib/pyverify.sh) kept the outside reads in
+  # a folder of its own, not the apply's, so it listed the devboxes again after the check before the lock had.
+  # stub: devbox list, each call counted, with no wait: this part counts the calls alone.
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$STUB/devbox-calls"' '[ "$1" = list ] || exit 1' "echo '[{\"name\":\"box1\"}]'" > "$STUB/devbox"
+  loop preset save "Box" --set '{"suiteMachine":{"kind":"devbox","size":"4x8","box":"box1"}}' > "$T/$CASE/save" 2>&1 || fail "preset save of a named devbox failed: $(cat "$T/$CASE/save")"
+  jq '.suiteMachine = {kind: "local"}' "$ST/control.json" > "$T/$CASE/c" && mv "$T/$CASE/c" "$ST/control.json"; rm -f "$STUB/devbox-calls"
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset apply box 2>&1); rc=$?
+  [ "$rc" = 0 ] && [ "$(jq -r .suiteMachine.box "$ST/control.json")" = box1 ] && [ "$(cat "$STUB/devbox-calls")" = "list -o json" ] \
+    || fail "preset apply of a named devbox under CONVEYOR_PY_VERIFY=1 failed, or did not list the devboxes once, exit $rc: $out / $(cat "$STUB/devbox-calls" 2>&1)"
 }
 
 # Save and apply share one --version shape (PRESETVER, lib/preset.sh): 1 to 9 digits, no leading zero. Bug it

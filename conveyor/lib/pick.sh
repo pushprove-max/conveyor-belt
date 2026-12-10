@@ -524,13 +524,13 @@ nowredlane() { # <the control record>
 }
 pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
   # shellcheck disable=SC2034 # TCKEPT: set by pickread(), read by tckept() (lib/pickplan.sh) through testpick() (lib/testaction.sh)
-  local issues=${3:-} n card l again c u m f s ro='' RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT='' jd='' MAINRED=${MAINRED:-} PAUSEONLY=${PAUSEONLY:-}
+  local issues=${3:-} n card l again c u m='' f s ro='' RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT='' jd='' MAINRED=${MAINRED:-} PAUSEONLY=${PAUSEONLY:-}
   local -A ik=()
-  m=''
   check && c=$(ctl) || return 1
   # The loop's turn read <the control record> before its issues: what of its now they do not list has closed, unless `control now` asked for it since (adopted()). The plan saves these holds in a lockedfor step of its own, the places of kept texts read from GitHub before it (relrevs() read), and reads the record again, as the commit reads it; the commit then takes them as saved.
   [ -z "$issues" ] || [ "${PICKPASS:-}" = commit ] || if [ "${PICKPASS:-}" = plan ]; then relrevs "$issues" "$c" read; k=$(lockedfor pick fresh pickholds "$issues" "${4:-}" put) || return 1; [ "$k" != stale ] || { echo stale; return 0; }; c=$(ctl) || return 1; else pickholds "$issues" "${4:-}" || return 1; fi
   planstamp "$issues" "$c" || return 1 # the plan: what its commit checks each candidate against, read before its reads (lib/pickplan.sh)
+  [ "${PICKPASS:-}" != commit ] || planorder "$c" || { echo again; return 0; } # a `control order` since the plan: the plan is stale (lib/pickplan.sh)
   # The accounts changed since the loop read the record: its reading is another account's, and a paused pick (below) too
   # judges the guard with it; the next turn reads again. The same record is not read again: no jq for it (#1542).
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ "$(acctkey "$c")" = "$(acctkey "$4")" ] || { echo wait; return 0; }
@@ -596,7 +596,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # The commit checks each of the plan's issues against what it reads under the lock (planissue(), lib/pickplan.sh):
   # one picked, held, shut or changed since is passed over; once 3 candidates failed, it picks nothing and the pick
   # plans again. The fields are read before that check, so an issue whose fields do not read as JSON is skipped as
-  # above and is not counted as one of those 3. The queue it reads (pickq()) has no issue the turn took on the plan, so neither has `control order`.
+  # above and is not counted as one of those 3. The queue it reads (pickq()) has no issue the turn took (on any of its plans: plantook()), so neither has `control order`.
   n=''
   while read -r m; do
     [ -n "$m" ] || continue

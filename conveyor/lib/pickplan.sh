@@ -21,9 +21,13 @@
 # (testpick(), lib/testaction.sh), the commit may pick its entry again, and their lines move out after it, in a
 # lockedfor step of their own (tcback()). A caller that holds the lock (LOCKHELD: `locked pick`) runs the pick whole,
 # there.
-# The picks of one loop turn share a plan (PICKTURN, the turn's folder: turnpicks(), lib/pick.sh): a pick given the
-# same arguments and ONLY as the plan kept there commits on it at once, with no plan of its own; a commit that finds
-# the plan stale plans again, as above. A candidate an earlier commit of the turn took on the plan (plantook()) is
+# The picks of one loop turn share a plan (PICKTURN, the turn's folder: turnpicks(), lib/pick.sh), one for each set of
+# arguments and ONLY, kept side by side (the urgent pick's and the pick's below the cap: bug, each threw the other's
+# away and planned again): a pick given the same arguments and ONLY as a plan kept there commits on it at once, with
+# no plan of its own. The retried mode is no part of that set: a plan made for "" serves a `pick retried` too (bug:
+# `run <n>` planned again at its last card, `left` 0), whose commit takes only its retried issues (pickq()) and plans
+# again when it needs another reading of it (planget()); a plan made for retried does not serve "". A commit that
+# finds the plan stale (a candidate check, or a `control order` since: planorder()) plans again, as above. A candidate an earlier commit of the turn took, on any of its plans (plantook()), is
 # passed over, and counts as no failed candidate; nor does it queue its kind for the lanes (plankinds()). The open
 # issues count by their numbers only: the same-file check's `Depends on` line (overlap(), lib/pick.sh) changes a body
 # during the turn (its released sum moved with it: relkeep()), and the commit's check fails an issue whose body it was
@@ -33,10 +37,10 @@
 # still plans its own.
 pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
   [ -z "${LOCKHELD:-}" ] || { pickrun "$@"; return; }
-  local d r rc t=2 k='' kept=''
+  local d r rc t=2 k='' kept='' m
   : >> "$STATE" || return 1 # the card records, made as the lock makes them (lockedfor): the plan's check() reads them first
-  if [ -n "${PICKTURN:-}" ] && [ -d "$PICKTURN" ] && [ -z "${NOWONLY:-}${BEYOND:-}" ] && k=$(jq -c 'map(.number)' <<<"${3:-[]}" 2>/dev/null) && k=$(printf '%s\0' "${ONLY:-}" "${1:-}" "${2:-}" "${4:-}" "$k" | p_sha256) && [ -n "$k" ]; then
-    d=$PICKTURN/plan; [ ! -e "$d/key" ] || [ "$(cat "$d/key" 2>/dev/null)" != "$k" ] || kept=1
+  if [ -n "${PICKTURN:-}" ] && [ -d "$PICKTURN" ] && [ -z "${NOWONLY:-}${BEYOND:-}" ] && k=$(jq -c 'map(.number)' <<<"${3:-[]}" 2>/dev/null) && k=$(printf '%s\0' "${ONLY:-}" "${2:-}" "${4:-}" "$k" | p_sha256) && [ -n "$k" ]; then
+    d=$PICKTURN/plan.$k; [ ! -e "$d/key" ] || [ "$(cat "$d/key" 2>/dev/null)" != "$k" ] || ! { m=$(cat "$d/mode" 2>/dev/null) && { [ "$m" = "${1:-}" ] || [ -z "$m" ]; }; } || kept=1
     [ -n "$kept" ] || [ -z "${PLANONLY:-}" ] || return 0
     [ -n "$kept" ] || { rm -rf "$d" && mkdir "$d" && ghplan "$d"; } || { rm -rf "$d"; echo "conveyor: the pick's folder for its GitHub reads could not be made; nothing is picked" >&2; return 1; }
   else [ -z "${PLANONLY:-}" ] || [ -n "${NOWONLY:-}" ] || return 0
@@ -47,10 +51,10 @@ pick() { # [retried or ""] [the weekly limit reading's percent] [the open issues
     else
       t=$((t - 1)); rm -rf "$d/key" "$d/reads" && mkdir "$d/reads" || break
       r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=record PICKPASS=plan pickrun "$@") || { rm -rf "$d"; return 1; }
-      [ -z "$k" ] || [ "$r" != plan ] || printf '%s\n' "$k" > "$d/key" || :
+      [ -z "$k" ] || [ "$r" != plan ] || { printf '%s\n' "${1:-}" > "$d/mode" && printf '%s\n' "$k" > "$d/key"; } || :
     fi
     if [ "$r" = plan ]; then # DAYSPENT: the commit prices the day once, under the lock, not from the turn's reading (dayspent(), lib/records.sh)
-      r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=replay PICKPASS=commit PICKBACKF=$d/back DAYSPENT=$d/day lockedfor pick fresh pickrun "$@"); rc=$?
+      r=$(PATH=$d/bin:$PATH GHPLAN=$d GHPLANMODE=replay PICKPASS=commit PLANMODE=${1:-} PICKBACKF=$d/back DAYSPENT=$d/day lockedfor pick fresh pickrun "$@"); rc=$?
       [ ! -e "$d/missed" ] || { [ "$rc" = 0 ] && [ -n "$r" ] && [ "$r" != wait ]; } || { r=again rc=0; } # a read it lacked: what the commit chose without it is not the pick's
       [ ! -s "$d/back" ] || [ "$r" = stale ] || [ "$r" = again ] || lockedfor "the pick's give-backs" tcback "$(cat "$d/back")" "$(sed -n 3p "$d/reads/pick.tc" 2>/dev/null)" > /dev/null || : # only after a commit that asked for a card with no GitHub issue (testpick())
       if [ "$r" = again ] && [ -n "$k" ] && [ -n "${PLANONLY:-}" ]; then rm -f "$d/key"; return 0; fi # after a wake the turn's plan is not made again: stale, it ends the turn's picks
@@ -90,19 +94,22 @@ ghmissed() { [ "${GHPLANMODE:-}" = replay ] && [ -e "$GHPLAN/missed" ]; }
 # (pickonly()) and took (plantook()). planput keeps one in the plan alone.
 planput() { [ "${PICKPASS:-}" != plan ] || [ -z "${GHPLAN:-}" ] || printf '%s\n' "$2" > "$GHPLAN/reads/pick.$1"; } # <name> <text>
 # The commit's read of the plan's reading <name>. One the plan did not keep (the commit went another way than the plan)
-# fails as a gh call the plan did not make (ghmissed()): the pick plans again.
+# fails as a gh call the plan did not make (ghmissed()): the pick plans again. So does any reading but the queue (up)
+# of a turn's plan made for "" (mode) that a `pick retried` commits on (PLANMODE): those it reads hang on the mode.
 planget() { # <name>
+  [ "$1" = up ] || [ ! -e "$GHPLAN/mode" ] || [ "$(cat "$GHPLAN/mode" 2>/dev/null)" = "${PLANMODE-}" ] || { : > "$GHPLAN/missed"; echo "conveyor: the pick's plan was made for another mode, so its commit does not read its reading $1; the pick plans again" >&2; return 1; }
   [ ! -e "$GHPLAN/reads/pick.$1" ] || { cat "$GHPLAN/reads/pick.$1"; return; }
   : > "$GHPLAN/missed"; echo "conveyor: the pick's plan did not keep its reading $1, so its commit under the card records' lock does not read it; the pick plans again" >&2; return 1
 }
 # The queue (upnext(), lib/pick.sh) and the pick of a card with no GitHub issue (testpick(), lib/testaction.sh): in the
-# pick's commit, the plan's (planget() up, of the same issues and retried mode, less the issues the turn took on it:
-# plantook(); tcplanned()), never read again.
+# pick's commit, the plan's (planget() up, of the same issues, less the issues the turn took on it: plantook();
+# tcplanned()), never read again. Asked in the retried mode, only its retried issues (again), as upnext() gives them in
+# that mode: a turn's plan made for "" serves its `pick retried` too (pick(): `run <n>` at its last card).
 pickq() { # <upnext()'s arguments>
   local u
   if [ "${PICKPASS:-}" != commit ]; then upnext "$@"; return; fi
   u=$(planget up) || return 1
-  jq -c --arg t "$(cat "$GHPLAN/reads/pick.took" 2>/dev/null)" '($t | split("\n")) as $t | map(select(.number | tostring | IN($t[]) | not))' <<<"$u"
+  jq -c --arg t "$(cat "$(plantookf)" 2>/dev/null)" --arg m "${2:-}" '($t | split("\n")) as $t | map(select(.number | tostring | IN($t[]) | not) | select($m != "retried" or .again))' <<<"$u"
 }
 tcq() { if [ "${PICKPASS:-}" = commit ]; then tcplanned "$@"; else testpick "$@"; fi; } # <testpick()'s arguments>
 # A run limited by --only (ONLY) that picks nothing hears `wait` (pickrun()) when an issue of its list is held, waits or
@@ -116,20 +123,26 @@ pickonly() { # <open issues json> <retried or "">
 PLANSUM='def plansum: map([.card, .step, .time]) | sort;'
 # In the plan, before its reads: the control record it reads (ctl), <the open issues> (issues), and what the card
 # records say (lines) of each of them (by number) and of each card the record of the cards with no GitHub issue names
-# ("c:<card>").
+# ("c:<card>"), and of that card in the retried file ("r:<card>").
 planstamp() { # <the open issues json> <the control record>
-  local tc l
+  local tc l r
   [ "${PICKPASS:-}" = plan ] || return 0
   tc=$(jq -c '[.cards[]? | .card | strings]' "${TACARDS:-}" 2>/dev/null) || tc='[]'
-  planput ctl "$2" && planput issues "${1:-[]}" && l=$(stdb ask lines cards) && l=$(jq -Rcn --slurpfile i <(printf '%s' "${1:-[]}") --argjson tc "$tc" "$PLANSUM"'[inputs | fromjson? | objects] as $l
+  planput ctl "$2" && planput issues "${1:-[]}" && l=$(stdb ask lines cards) && r=$(stdb ask lines retried) && l=$(jq -Rcn --slurpfile i <(printf '%s' "${1:-[]}") --argjson tc "$tc" --rawfile r <(printf '%s' "$r") "$PLANSUM"'[inputs | fromjson? | objects] as $l
+    | [$r | split("\n")[] | fromjson? | objects] as $r
     | [$i[0][]?.number | tostring] as $n
     | ($l | map(select(.issue | tostring | IN($n[]))) | group_by(.issue) | map({key: (.[0].issue | tostring), value: plansum}) | from_entries)
-      + ($l | map(select(.card | IN($tc[]))) | group_by(.card) | map({key: "c:\(.[0].card)", value: plansum}) | from_entries)' <<<"$l") && planput lines "$l"
+      + ($l | map(select(.card | IN($tc[]))) | group_by(.card) | map({key: "c:\(.[0].card)", value: plansum}) | from_entries)
+      + ($r | map(select(.card | IN($tc[]))) | group_by(.card) | map({key: "r:\(.[0].card)", value: plansum}) | from_entries)' <<<"$l") && planput lines "$l"
 }
 # A candidate this commit took (<issue>, or c:<entry id> of a card with no GitHub issue): a later commit on the same plan
-# (the turn's next pick) passes it over, as one no failed check.
-plantook() { [ "${PICKPASS:-}" != commit ] || [ -z "$1" ] || [ "$1" = c: ] || printf '%s\n' "$1" >> "$GHPLAN/reads/pick.took"; } # <issue, or c:<entry id>>
-plantaken() { [ -n "${GHPLAN:-}" ] && [ -n "$1" ] && [ "$1" != c: ] && grep -qxF "$1" "$GHPLAN/reads/pick.took" 2>/dev/null; } # <issue, or c:<entry id>>: true when a commit on this plan took it (plantook())
+# (the turn's next pick) passes it over, as one no failed check. In a loop's turn (PICKTURN) the list is the turn's,
+# so a later commit on any plan of the turn passes it over too: one a now pick (NOWONLY, its own plan) or the urgent
+# pick took is no failed candidate of the plan the turn's other picks share. Bug: each such card counted as one, and 3
+# of them ended the turn's picks (after a wake) with a card of the plan still ready.
+plantookf() { if [ -n "${PICKTURN:-}" ] && [ -d "$PICKTURN" ]; then printf '%s\n' "$PICKTURN/took"; else printf '%s\n' "$GHPLAN/reads/pick.took"; fi; } # the file of that list
+plantook() { [ "${PICKPASS:-}" != commit ] || [ -z "$1" ] || [ "$1" = c: ] || printf '%s\n' "$1" >> "$(plantookf)"; } # <issue, or c:<entry id>>
+plantaken() { [ -n "${GHPLAN:-}" ] && [ -n "$1" ] && [ "$1" != c: ] && grep -qxF "$1" "$(plantookf)" 2>/dev/null; } # <issue, or c:<entry id>>: true when a commit on this plan, or of this turn, took it (plantook())
 # The kinds queued for the lanes (lanequeue(), lib/cardlanes.sh) of <the plan's lines: "<candidate> <kind>", the
 # candidate an issue, c:<entry id> or - for none>, one a line: those of the candidates the turn took on this plan
 # (plantaken()) left out, so a lane kept for a kind no longer queued starts another.
@@ -138,6 +151,7 @@ plankinds() { local c x; while read -r c x; do [ -z "$x" ] || plantaken "$c" || 
 # again).
 planfail() { # <the candidate: what changed>
   local n
+  [ -z "${TCPROBE:-}" ] || return 1 # the empty-queue look (tcplanned()) only asks; it counts and says nothing
   echo "conveyor: $1 since the pick's plan; it is passed over" >&2
   printf '%s\n' "$1" >> "$GHPLAN/failed" && n=$(wc -l < "$GHPLAN/failed") && [ "$n" -lt 3 ] && return 1
   echo "conveyor: 3 of the pick's planned candidates were picked, held or shut since its plan; nothing is picked, and the pick plans again" >&2; return 2
@@ -181,7 +195,7 @@ planissueas() { # <issue> <the open issues json>
 # parts' entries too, its card's lines in the card
 # records, when it has a card, as the plan read them, and planctl(). Else false, as planissue().
 plancard() { # <the plan's record> <index> <the record> <the control record>
-  local e id j w='' k l
+  local e id j w='' k
   e=$(jq -c --argjson i "$2" '.[$i] | objects | del(.pdeps, .punread, .far)' <<<"$1") && [ -n "$e" ] || { planfail "the plan's card $2: its entry could not be read"; return; }
   id=$(jq -r '.id | strings' <<<"$e")
   [ -z "$id" ] || ! plantaken "c:$id" || return 1
@@ -195,13 +209,39 @@ plancard() { # <the plan's record> <index> <the record> <the control record>
     | def parts($x): [$x[] | objects | select(.label == "Split part of #\($e.parent)") | del(.pdeps, .punread, .far)];
     if ($e.parent | type) == "number" and (($e.label | strings) // "" | startswith("Review follow-up of ")) then parts($p[0]) == parts($r) else true end' <<<"$3" > /dev/null 2>&1; then
     w='a split part of its issue was released, added or picked'
+  # Their cards' lines too: `retry` of a blocked part moves its lines to the retried file, from the card records or the
+  # ended list, and leaves its entry as it was (testcardact(), lib/testcardact.sh), and the part is ready again. Bug: the follow-up started beside it.
+  elif ! planpartsas "$e" "$3"; then w="a split part's card of its issue was given back or changed"
   else w=$(planctl "$4" 0 "$(jq -c '[.id, .card, (.was // [])[]] | map(strings)' <<<"$e")") || w='the control record could not be read'; fi
   if [ -z "$w" ] && k=$(jq -r '.card | strings' <<<"$e") && [ -n "$k" ]; then
-    l=$(stdb ask card "$k") && [ "$(jq -Rcn "$PLANSUM"'[inputs | fromjson? | objects] | plansum' <<<"$l")" = "$(jq -c --arg k "c:$k" '.[$k] // []' "$GHPLAN/reads/pick.lines" 2>/dev/null)" ] \
-      || w="its card's lines changed"
+    planlinesas "$k" || w="its card's lines changed"
   fi
   [ -z "$w" ] || { planfail "card ${id:-$2}: $w"; return; }
   echo "$j"
+}
+# True when the card records' lines of <card>, and its lines in the retried file, are the plan's reading of them (lines,
+# planstamp()). Bug: `retry` of a part shut and archived moves its lines from the ended list to the retried file, so
+# the card records' lines alone were as the plan read them (none) and a follow-up started beside the part.
+planlinesas() { # <card>
+  local l r
+  l=$(stdb ask card "$1") && r=$(stdb ask retriedcard "$1") \
+    && [ "$(jq -Rcn "$PLANSUM"'[inputs | fromjson? | objects] | plansum' <<<"$l")" = "$(jq -c --arg k "c:$1" '.[$k] // []' "$GHPLAN/reads/pick.lines" 2>/dev/null)" ] \
+    && [ "$(jq -Rcn --arg c "$1" "$PLANSUM"'[inputs | fromjson? | objects | select(.card == $c)] | plansum' <<<"$r")" = "$(jq -c --arg k "r:$1" '.[$k] // []' "$GHPLAN/reads/pick.lines" 2>/dev/null)" ]
+}
+# True when <entry>, a review follow-up of #N, has each card of a split part of #N in <the record> with its lines as
+# the plan read them (planlinesas()); true for any other entry.
+planpartsas() { # <entry> <the record>
+  local k
+  while read -r k; do [ -z "$k" ] || planlinesas "$k" || return 1; done < <(jq -r --slurpfile e <(printf '%s' "$1") '$e[0] as $e
+    | select(($e.parent | type) == "number" and (($e.label | strings) // "" | startswith("Review follow-up of ")))
+    | .[] | objects | select(.label == "Split part of #\($e.parent)") | .card | strings' <<<"$2" 2>/dev/null)
+}
+# The commit's check of the whole plan against <the control record> read under the lock: false, saying so, when its
+# order (`control order`) is not the plan's, as the plan's queue (pickq()) and the place of the cards with no GitHub
+# issue among its issues rest on it. Bug: a kept plan started cards in the order the owner had just changed.
+planorder() { # <the control record>
+  jq -e --slurpfile p "$GHPLAN/reads/pick.ctl" '(.order // []) == ($p[0].order // [])' <<<"$1" > /dev/null 2>&1 && return 0
+  echo "conveyor: the queue's order (control order) changed since the pick's plan; the pick plans again" >&2; return 1
 }
 # The pick of the card at <index> of <the record's cards json> of the cards with no GitHub issue (testpick(),
 # lib/testaction.sh, and tcplanned(), below), read under the record's lock (<lock>: its fd, closed here) and the card
@@ -227,7 +267,10 @@ tcplanned() { # <the open issues json> [the first ready issue]
   pickbackf && t=$(planget "tc${PAUSEONLY:+pause}") || return 1
   { read -r _; read -r ord; read -r prec; rows=$(cat); } <<<"$t"
   [ -n "$prec" ] && rows=$(tcready "$rows" "$prec" "$ord" "${2:-}") || return 0
-  [ -z "${TCPROBE:-}" ] || { while read -r i k; do [ -z "$i" ] || plantaken "c:$(jq -r --argjson i "$i" '.[$i].id // empty' <<<"$prec")" || echo "$k"; done <<<"$rows"; return 0; } # one the turn took is no longer queued
+  # With TCPROBE, one the turn took, or one the commit's check refuses (plancard(): held or shut since the plan), is no
+  # longer queued. Bug: a card held since the plan still counted, so the turn ended none, not empty (pickempty()).
+  [ -z "${TCPROBE:-}" ] || { rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'; c=$(ctl 2>/dev/null) || c=null
+    while read -r i k; do [ -z "$i" ] || ! plancard "$prec" "$i" "$rec" "$c" > /dev/null || echo "$k"; done <<<"$rows"; return 0; }
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && flock "$lock" || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards wait" >&2; return 1; }
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'; c=$(ctl 2>/dev/null) || c=null
   while read -r i k; do
