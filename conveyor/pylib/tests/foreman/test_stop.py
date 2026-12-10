@@ -21,6 +21,7 @@ if CODE not in sys.path:
 common = importlib.import_module("pylib.foreman.common")
 stop = importlib.import_module("pylib.foreman.stop")
 unreported = importlib.import_module("pylib.foreman.unreported")
+watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
 
 
 class Undone(unittest.TestCase):
@@ -173,6 +174,50 @@ class HostDown(unittest.TestCase):
     def test_a_snapshot_saved_before_the_wake_still_holds_the_card(self):
         # Bug caught: a fix that read any kept snapshot would drop a card that blocked after the snapshot was saved.
         self.assertIn(LINE, self.run_at(False))
+
+    def stop_reason(self, r, item):
+        """The reason the reply Stop hook gives for "Idle" to the wake watch_conveyor.wake() makes of one blocked item
+        of record r, with #7 still blocked and its block already in conveyor-reported.txt; "" when the stop passes."""
+        card = "c20261201T000000-acme-7"
+        for name, value in (("mine", [(r, "")]),
+                            ("blocked_now", {r: [{"ref": "#7", "card": card, "since": "2026-12-01T00:00:00Z",
+                                                  "why": "tests failed"}]})):
+            p = mock.patch.object(common, name, mock.Mock(return_value=value))
+            p.start()
+            self.addCleanup(p.stop)
+        wake = watch_conveyor.wake([f"{r}\tblocked:{card}\tblocked\t#7\t{item}"])
+        for name, text in (("last-wake.txt", wake), ("conveyor-reported.txt", f"{r}/blocked:{card}\n"),
+                           ("t.jsonl", json.dumps({"type": "user", "isMeta": True, "uuid": "u1",
+                                                   "message": {"content": wake}}) + "\n"
+                            + json.dumps({"type": "assistant", "message": {"content": [{"type": "text",
+                                                                                         "text": "Idle"}]}}) + "\n")):
+            with open(f"{self.t}/{name}", "w", encoding="utf-8") as f:
+                f.write(text)
+        hook = stop.Hook(json.dumps({"transcript_path": self.t + "/t.jsonl"}))
+        hook.block = mock.Mock(side_effect=SystemExit)
+        try:
+            stop.reply(hook)
+        except SystemExit:
+            return hook.block.call_args[0][0]
+        return ""
+
+    def test_a_blocked_wake_from_a_checkout_with_a_space_is_held(self):
+        # Bug caught: NYR, wake_lines() and Cards.cleared() read only [A-Za-z0-9._-] project names, so the line of a
+        # checkout named "Alpha Work" was dropped and Stop let "Idle" pass while #7 was still blocked.
+        self.assertIn("Alpha Work: not yet reported: blocked #7",
+                      self.stop_reason("Alpha Work", "#7 is blocked since 2026-12-01T00:00:00Z: tests failed"))
+
+    def test_a_not_yet_reported_line_from_a_checkout_with_a_space_is_held(self):
+        # Bug caught: NYR read only [A-Za-z0-9._-] project names, so the explicit form was dropped for "Alpha Work".
+        self.assertIn("Alpha Work: not yet reported: blocked #7",
+                      self.stop_reason("Alpha Work", "not yet reported: blocked #7"))
+
+    def test_a_checkout_name_holding_the_blocked_phrase_is_held(self):
+        # Bug caught: wake_lines() looked for " is blocked since " from the line's start, found it in the checkout's
+        # own name, before its ": ", and dropped the line, so Stop let "Idle" pass.
+        r = "Work is blocked since archive"
+        self.assertIn(f"{r}: not yet reported: blocked #7",
+                      self.stop_reason(r, "#7 is blocked since 2026-12-01T00:00:00Z: tests failed"))
 
 
 if __name__ == "__main__":

@@ -54,7 +54,7 @@ from ..snapshot.jqv import (
 )
 from . import common, common_wake
 
-NYR = re.compile(r"[A-Za-z0-9._-]+: not yet reported: blocked .+")
+NYR = re.compile(common_wake.WAKE_REPO + r": not yet reported: blocked .+")
 
 
 def wake_left(turn, w, repos):
@@ -74,7 +74,9 @@ def wake_lines():
     out, cut = [], " is blocked since "
     for x in common._read(common.FD + "/last-wake.txt").split("\n"):
         line, t = (x if NYR.fullmatch(x) else ""), ""
-        m, i = re.match(r"[A-Za-z0-9._-]+: ", x), x.find(cut)
+        # The phrase is looked for after the project's name alone: a checkout's own name can hold it.
+        m = re.match(common_wake.WAKE_REPO + ": ", x)
+        i = x.find(cut, m.end()) if m else -1
         tm = re.match(r"([0-9T:-]+Z): ", x[i + len(cut):]) if m and i > m.end() else None
         if m and tm:
             line = x[:m.end()] + "not yet reported: blocked " + x[m.end():i]
@@ -254,7 +256,7 @@ class Cards:
     def cleared(self, line, kept):
         """Whether the turn took a step on the card of the line: asked the owner about it, logged an act naming it
         or retried it since it blocked (blocked), or had the owner's answer naming it since it asked (asks)."""
-        m = re.fullmatch(r"([A-Za-z0-9._-]+): not yet reported: (blocked|asks) (.+)", line)
+        m = re.fullmatch(f"({common_wake.WAKE_REPO})" + r": not yet reported: (blocked|asks) (.+)", line)
         if not m:
             return True
         r, kind, ref = m.groups()
@@ -304,7 +306,7 @@ def unreported(turn, w):
             pass
     if not left:
         return ""
-    lrepos = sorted({x.split(":", 1)[0] for x in left})
+    lrepos = sorted({x.split(": ", 1)[0] for x in left})
     now = common.blocked_now(lrepos) if now is None else now
     # A record whose health does not read is judged by its kept snapshot when the host read that after the wake (its
     # health time): the card had blocked by then, so a snapshot that no longer holds it shows it moved (a retry in

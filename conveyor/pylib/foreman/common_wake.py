@@ -42,14 +42,16 @@ from .common import (
 
 # FRESH (lib.sh): the forms of a wake's card line, each with its kind.
 FRESH_YES = "needs the owner's yes"
+# The project name a wake's line starts with, up to its first ": ": a checkout's own name can hold a space or a colon.
+WAKE_REPO = r"(?:[^\t\n:]|:(?! ))+"
 FRESH_LINES = (
-    ((r"^(?<r>(?:[^\t\n:]|:(?! ))+): (?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner's yes "
+    ((rf"^(?<r>{WAKE_REPO}): (?<ref>(?:(?! is blocked since | has been blocked for ).)+?) needs the owner's yes "
       r"since (?<t>[0-9T:-]+Z): (?<why>.*)$"), FRESH_YES),
-    ((r"^(?<r>(?:[^\t\n:]|:(?! ))+): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? is blocked since (?<t>[0-9T:-]+Z): "
+    ((rf"^(?<r>{WAKE_REPO}): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? is blocked since (?<t>[0-9T:-]+Z): "
       r"(?<why>.*)$"), "blocked"),
-    ((r"^(?<r>(?:[^\t\n:]|:(?! ))+): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? has been blocked for [0-9hm]+ "
+    ((rf"^(?<r>{WAKE_REPO}): (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))? has been blocked for [0-9hm]+ "
       r"\(since (?<t>[0-9T:-]+Z)\): (?<why>.*)$"), "still blocked"),
-    (r"^(?<r>(?:[^\t\n:]|:(?! ))+): not yet reported: blocked (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))?$", None))
+    (rf"^(?<r>{WAKE_REPO}): not yet reported: blocked (?<ref>.+?)(?: \(card (?<id>[A-Za-z0-9._-]+)\))?$", None))
 
 
 def _fresh_same(c, i):
