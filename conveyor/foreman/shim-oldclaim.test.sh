@@ -76,25 +76,37 @@ t_hookclaim() {
 # engine with marks.sh while the older engine's words hook ran, the --check hook ran waiter.sh before that hook wrote
 # its mark and the shim kept the session's checked file, so the next --check hook ended with no waiter.sh run. The
 # older engine's foreman.sh stand-in holds at its mark (two FIFOs) while the real shim runs the --check hook.
+# Round ended: the --check ends before the claim does, so the claim must take away its checked file. Round held: the
+# waiter.sh stand-in holds (two more FIFOs) until the claim has ended, so the claim must take away its pending file;
+# a claim that leaves pending files lets that check write the checked file after it.
 t_claimrace() {
   CASE=claimrace T=$B/claimrace
-  local M=$T/main o=$T/data/conveyor/versions/$OLD bg
+  local M=$T/main o=$T/data/conveyor/versions/$OLD bg ck round
   ( export XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state HOME=$T/home CONVEYOR_TEST_SHM=$T/shm CLAUDE_PROJECT_DIR=$M
-    mkdir -p "$HOME" "$T/shm" "$o/conveyor/foreman" "$M/.conveyor" && git init -q "$M" && mkfifo "$T/at" "$T/go" \
+    mkdir -p "$HOME" "$T/shm" "$o/conveyor/foreman" "$M/.conveyor" && git init -q "$M" \
+      && mkfifo "$T/at" "$T/go" "$T/wat" "$T/wgo" \
       && jq -n --arg c "$OLD" '{plugin: {commit: $c}}' > "$M/.conveyor/project.json" \
-      && printf '#!/usr/bin/env bash\necho "$*" >> %q\n' "$T/runs" > "$o/conveyor/foreman/waiter.sh" \
+      && printf '#!/usr/bin/env bash\necho "$*" >> %q\n[ ! -e %q ] || { echo at > %q; read -r -t 10 _ < %q; }\n' \
+        "$T/runs" "$T/hold" "$T/wat" "$T/wgo" > "$o/conveyor/foreman/waiter.sh" \
       && printf '#!/usr/bin/env bash\ncat > /dev/null; echo at > %q; read -r -t 10 _ < %q\n' "$T/at" "$T/go" > "$o/conveyor/foreman/foreman.sh" \
       && chmod +x "$o/conveyor/foreman/waiter.sh" "$o/conveyor/foreman/foreman.sh" \
       || fail "the fixture was not made"
-    echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh words & bg=$!
-    read -r -t 10 _ < "$T/at" || fail "the older engine's words hook did not start"
-    : > "$o/conveyor/foreman/marks.sh"
-    echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
-    echo go > "$T/go"; wait "$bg" || fail "the words hook through the shim failed"
-    rm -f "$T/runs"
-    echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
-    [ "$(cat "$T/runs" 2>/dev/null)" = --check ] \
-      || fail "the shim ended the --check hook after an older engine's words hook marked the session during an earlier check"
+    for round in ended held; do
+      rm -f "$o/conveyor/foreman/marks.sh"
+      echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/foreman.sh words & bg=$!
+      read -r -t 10 _ < "$T/at" || fail "round $round: the older engine's words hook did not start"
+      : > "$o/conveyor/foreman/marks.sh"
+      [ "$round" = ended ] || : > "$T/hold"
+      echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check & ck=$!
+      [ "$round" = ended ] || read -r -t 10 _ < "$T/wat" || fail "round $round: the first --check did not run waiter.sh"
+      [ "$round" = held ] || wait "$ck" || fail "round $round: the first --check through the shim failed"
+      echo go > "$T/go"; wait "$bg" || fail "round $round: the words hook through the shim failed"
+      [ "$round" = ended ] || { echo go > "$T/wgo"; wait "$ck"; } || fail "round $round: the first --check through the shim failed"
+      rm -f "$T/runs" "$T/hold"
+      echo '{"session_id":"s1"}' | CONVEYOR_HOOK=1 bash "$ROOT/shim.sh" conveyor/foreman/waiter.sh --check
+      [ "$(cat "$T/runs" 2>/dev/null)" = --check ] \
+        || fail "round $round: the shim ended the --check hook after an older engine's words hook marked the session during an earlier check"
+    done
   ) || exit 1
 }
 
