@@ -302,7 +302,7 @@ def engrefused(f):
 
 
 def flaky(f, ht, issues, defs, refs, ctl):
-    """fl: each flaky case of the FLAKY_DAYS to the health time, its card count, issue and the files it counts for.
+    """fl: each flaky case of the FLAKY_DAYS to the health time or kept off, its card count, issue and the files it counts for.
     cards counts only the entries a card's test step added that the Tests page can fix (fixable(), panels/tests.js):
     not flakycard()'s (a note: the case's verdict is card), and none before the Test history start (ctl's testsFrom,
     as the Tests page counts its failures from it, fromstart())."""
@@ -313,7 +313,9 @@ def flaky(f, ht, issues, defs, refs, ctl):
     fd = [x for x in (v.get("filed") if isinstance(v.get("filed"), list) else []) if isinstance(x, dict)]
     es = [x for x in (v.get("entries") if isinstance(v.get("entries"), list) else []) if isinstance(x, dict) and isinstance(x.get("case"), str)]
     out = []
-    for c in sorted({x["case"] for x in es}):
+    # A filed case with no entry left counts too: flakyoff() (lib/flaky.sh) keeps it off while its issue is open, and
+    # Put back (putBack(), parts/tests-runs.js) must name each case its issue holds.
+    for c in sorted({x["case"] for x in es} | {x["case"] for x in fd if isinstance(x.get("case"), str)}):
         grp = [x for x in es if x["case"] == c]
         last = ([x for x in fd if x.get("case") == c] or [{}])[-1]
         n, at = last.get("issue"), last.get("closedAt") if isinstance(last.get("closedAt"), str) else None
