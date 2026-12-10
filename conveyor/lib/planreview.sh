@@ -24,7 +24,7 @@
 # A seat runs as a plan's run does (planexec()), read-only, in a detached worktree of the packet's commit, and its spend
 # goes to the planning ledger (planspend()). A round starts only when the plan has some of its cap left; its seats
 # are not cut at the cap. The filing gate (prvgate()) lets a plan through only on its latest round, done and not stale,
-# of the plan's planRev and artifacts now, with no failed seat and each P0 declined with a reason. Sourced by
+# of the plan's artifacts now (artifactManifestSha; a turn of talk alone leaves it valid), with no failed seat and each P0 declined with a reason. Sourced by
 # commands/plan.sh after lib/planrun.sh.
 PRVSEATS=6 # the most reviewer seats a round takes; the Judge is not one of them
 PRVSEV='["P0","P1","P2","P3"]'
@@ -408,19 +408,19 @@ prvset() {
     | {round: $n, finding: $f, severity, title, reason: $w, time: $now}' "$d/round.json" >> "$x" || return 1
   echo "conveyor: plan $id: finding $2 of review round $n: $3"
 }
-# <id>: exit 0 when the plan may be filed: its latest round is done and not stale, of the plan's planRev and artifacts
-# now, with no failed seat, and each P0 of it declined with a reason; it prints the round and each declined finding.
+# <id>: exit 0 when the plan may be filed: its latest round is done, of the plan's artifacts now (its key's
+# artifactManifestSha: a turn of talk alone, which raises planRev, leaves it valid; a change of an artifact is told as
+# such before the stale mark prvput() gave it) and not stale for another cause, with no failed seat, and each P0 of it declined with a reason; it prints the round and each declined finding.
 # Else exit 2 with why. A P0 deferred or accepted keeps the plan from being filed.
 prvgate() {
   local id=$1 d=$PLANS/$1 n r m why
   n=$(prvlast "$id")
   [ "$n" -gt 0 ] || { plandie "plan $id may not be filed: it has no review (plan review $id --seat ...)"; return; }
   r=$(<"$d/reviews/$n/round.json") && m=$(prvmanifest "$d/artifacts") || return 1
-  why=$(jq -r --argjson rev "$(jq .planRev "$d/plan.json")" --arg a "$(p_sha256 <<<"$m")" '
+  why=$(jq -r --arg a "$(p_sha256 <<<"$m")" '
     if .state != "done" then "review round \(.round) has not ended well: it is \(.state)"
-    elif .stale then "review round \(.round) is stale: \(.staleWhy)"
-    elif .key.planRev != $rev then "the plan changed after review round \(.round): planRev \(.key.planRev) then, \($rev) now"
     elif .key.artifactManifestSha != $a then "the decisions or mockups changed after review round \(.round)"
+    elif .stale then "review round \(.round) is stale: \(.staleWhy)"
     elif any(.seats[]; .status == "failed") then "seat \(first(.seats[] | select(.status == "failed")).seat) of review round \(.round) failed"
     else first(.findings[] | select(.severity == "P0" and .disposition.state != "decline")
       | "the P0 finding \(.id) of review round \($n) is \(.disposition.state // "open"): \(.title)") // empty end' --argjson n "$n" <<<"$r") || return 1

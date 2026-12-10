@@ -22,11 +22,12 @@ const ROUND = { round: 1, state: 'done', key: { commitSha: 'b'.repeat(40), planR
     verdict: 'valid', judgeWhy: null, consensus: { raised: 1, of: 3 }, disposition: null },
   { id: 'F2', seat: 1, severity: 'P1', title: 'The rail has no count', quotes: [{ artifact: 'mockup/v1', anchor: 'Stage 1 of 5', match: 'match' },
     { file: 'docs/board.md', line: 12, text: 'the rail', match: 'mismatch' }], quoteMatch: 'failed', verdict: 'valid', judgeWhy: null, consensus: { raised: 1, of: 3 }, disposition: null }] };
-// A plan record as `conveyor.sh plan list` gives it, with stages 1 to 3 saved (stage 4 open), a decision, a mockup,
+// A plan record as `conveyor.sh plan list` gives it, with stages 1 to 4 saved (ROUND is of its artifacts now, so
+// saved.review is true, as plansaved() gives it), a decision, a mockup,
 // the engine's cap of 6 reviewers (PRVSEATS), the host's review seat costs (planseatusd(): $0.30 a Codex seat at
 // medium, $1.20 a Claude Opus one at high, the Reviewer and Judge roles' first seats), and ROUND.
 const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 2,
-  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.6, saved: { decision: true, mockup: true, review: false, filed: false },
+  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.6, saved: { decision: true, mockup: true, review: true, filed: false },
   decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }, { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] }],
   mockups: [{ name: 'v1', sha256: SHA }], seatsMax: 6, round: ROUND,
   seatUsd: [{ cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium', usd: 0.3, n: 2 }, { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 1.2, n: 1 }] };

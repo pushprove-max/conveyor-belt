@@ -55,7 +55,9 @@ test('planStages: a stage past the last open is cut back to it, an invalid stage
 // Bug it catches: the Board's own copy of the reviewer cap (it arms more reviewers than `plan review` takes once the
 // engine's PRVSEATS changes), or a review called current after the plan's planRev moved past its round's (a planner
 // turn), which the filing gate refuses.
-test('plan review: the reviewer cap is the plan record\'s seatsMax, and a round of an older planRev is stale', () => {
+// Bug it catches (issue 3218): the Board compared the round's planRev, which a turn of talk alone raises, so it showed
+// a review stale that `plan list`'s saved.review and the filing gate still count; or it missed a real change.
+test('plan review: the reviewer cap is the plan record\'s seatsMax, and a round is stale only when saved.review is not true', () => {
   const st = { reviewers: [{ lens: 'general', seat: null }], judge: true, disp: {} };
   assert.equal(RV.capOf({ seatsMax: 2 }), 2);
   assert.ok(RV.addSeat(st, RV.capOf({ seatsMax: 2 })), 'a 2nd reviewer under a cap of 2');
@@ -63,8 +65,10 @@ test('plan review: the reviewer cap is the plan record\'s seatsMax, and a round 
   [{}, { seatsMax: 0 }, { seatsMax: '6' }, { seatsMax: 2.5 }, null].forEach((p) => assert.equal(RV.capOf(p), 0, `no cap read from ${JSON.stringify(p)}`));
   const round = (rev) => ({ round: 1, state: 'done', key: { planRev: rev }, seats: [], findings: [] });
   const r = RV.roundOf({ planRev: 4, round: round(3) }).round;
-  assert.equal(RV.staleOf(st, r, false, 4), 'the plan changed after review round 1: planRev 3 then, 4 now');
-  assert.equal(RV.staleOf(st, RV.roundOf({ round: round(4) }).round, false, 4), '', 'the round of the plan\'s planRev is current');
+  assert.equal(RV.staleOf(st, r, false, { review: true }), '', 'a round of an older planRev that saved.review counts is current');
+  assert.equal(RV.staleOf(st, r, false, { review: false }), 'the decisions or mockups changed after review round 1');
+  assert.equal(RV.staleOf(st, r, false, null), 'the decisions or mockups changed after review round 1', 'no saved record: not counted');
+  assert.equal(RV.staleOf(st, { ...r, state: 'running' }, false, { review: false }), '', 'a round still running is not stale');
   assert.match(RV.roundOf({ round: { ...round(1), key: {} } }).bad, /no planRev in its key/, 'a round with no planRev is not read');
 });
 

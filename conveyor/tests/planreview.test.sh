@@ -270,8 +270,31 @@ t_planreviewstale() {
   pr_gate || fail "the review of planRev 4 did not pass the gate: $(cat "$T/$CASE/gate")"
   echo 'two lanes' > "$T/$CASE/d"
   loop plan artifact "$PRID" decision lanes "$T/$CASE/d" > /dev/null && [ "$(jq .planRev "$ST/plans/$PRID/plan.json")" = 5 ] \
-    && [ "$(pr_round 2 .stale)" = true ] && ! pr_gate && grep -q 'review round 2 is stale: the decision lanes changed' "$T/$CASE/gate" \
+    && [ "$(pr_round 2 .stale)" = true ] && ! pr_gate && grep -q 'the decisions or mockups changed after review round 2' "$T/$CASE/gate" \
     || fail "a new decision did not bump planRev and make the review stale: $(pr_round 2 .) $(cat "$T/$CASE/gate")"
+}
+# Issue 3218. Bug it catches: the review tick (plansaved()) and the gate (prvgate()) compared planRev, which each turn
+# of talk raises, so one question after a review shut the filing until a new paid review; or a pick after the review
+# still let the plan through, or gave another reason than a change of the decisions.
+t_planreviewtalk() {
+  local rev
+  pr_setup
+  echo '{"id": "D-01", "title": "Store", "options": [{"id": "A", "name": "Files"}, {"id": "B", "name": "SQLite"}], "chosen": "A"}' > "$T/$CASE/d1"
+  loop plan artifact "$PRID" decision d1 "$T/$CASE/d1" > /dev/null || fail "the decision could not be stored"
+  pr_review '{"findings": []}'
+  rev=$(jq .planRev "$ST/plans/$PRID/plan.json")
+  echo 'Files keep it simple.' > "$STUB/pr-ans-judge" && echo 'why files?' > "$T/$CASE/msg" || fail "the turn's texts could not be written"
+  loop plan step "$PRID" "$T/$CASE/msg" > "$T/$CASE/out" 2>&1 || fail "plan step failed: $(cat "$T/$CASE/out")"
+  # The turn's runner is a process of its own that the real command leaves running; its end is seen only in the record.
+  wait_until "[ \"\$(jq -r .state '$ST/plans/$PRID/plan.json')\" = done ] && [ \"\$(jq .planRev '$ST/plans/$PRID/plan.json')\" -gt $rev ]" \
+    "cat '$ST/plans/$PRID/plan.json'" || fail "the plan step never ended with a higher planRev"
+  [ "$(loop plan list | jq -c '.[0].saved.review')" = true ] || fail "a turn of plain talk made the review stale: $(loop plan list | jq -c '.[0].saved')"
+  loop plan preflight "$PRID" > "$T/$CASE/pre" 2>&1
+  grep -q "plan $PRID may be filed: review round 1" "$T/$CASE/pre" || fail "the gate of the preflight refused after a turn of plain talk: $(cat "$T/$CASE/pre")"
+  loop plan pick "$PRID" d1 B > /dev/null || fail "the pick of B failed"
+  [ "$(loop plan list | jq -c '.[0].saved.review')" = false ] || fail "a pick after the review left it valid: $(loop plan list | jq -c '.[0].saved')"
+  ! loop plan preflight "$PRID" > "$T/$CASE/pre" 2>&1 && grep -q 'the decisions or mockups changed after review round 1' "$T/$CASE/pre" \
+    || fail "the preflight did not refuse a pick after the review as a change of the decisions: $(cat "$T/$CASE/pre")"
 }
 # Bug it catches: plan list gave the plan's record alone, so the Board's Plan stepper (parts/ct-shell-rules.js
 # planSaved) read no saved decision, mockup, review or filing and kept Decisions and each stage after it shut; or a

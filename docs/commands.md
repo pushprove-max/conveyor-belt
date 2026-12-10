@@ -952,7 +952,8 @@ Plans:
   `--decided <k>`, the command changes nothing when that count is not `k`, for example when someone else recorded the
   finding after you read the review.
 - `plan gate <id>` exits 0 when the plan can be filed, and prints each finding that you declined. It exits 2 with the
-  cause when there is no review, the last review is stale or did not end, the plan changed after it, a seat failed, or
+  cause when there is no review, the last review is stale or did not end, a decision or a mockup changed after it (a
+  turn of talk alone does not make it stale), a seat failed, or
   a P0 finding is open, deferred or accepted. A P0 stops the plan until a new review has no P0, or until you decline
   it with a reason.
 - `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with

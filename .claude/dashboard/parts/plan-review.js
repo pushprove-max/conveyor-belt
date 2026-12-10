@@ -143,12 +143,14 @@
     st.disp[f.id] = { state: how, reason: how === 'decline' ? why : '', over: writeOf(f) };
     return '';
   }
-  // Why the review is stale, or '': the round's own, a plan whose planRev (rev) is not the round's any more (a planner
-  // turn or a changed artifact, as the filing gate prvgate() in lib/planreview.sh reads it), a finding accepted on the
-  // Board (the plan must change and be reviewed again, as `plan decide` marks it), or a decision changed in stage 2.
-  function staleOf(st, r, decStale, rev) {
+  // Why the review is stale, or '': the round's own, a done round that the plan record's saved (`plan list`'s, whose
+  // review is true only while the round's artifactManifestSha is the plan's now, plansaved() in lib/planrun.sh, as the
+  // filing gate prvgate() in lib/planreview.sh reads it) does not count (a decision or mockup changed; a turn of talk
+  // alone, which raises planRev, does not), a finding accepted on the Board (the plan must change and be reviewed
+  // again, as `plan decide` marks it), or a decision changed in stage 2.
+  function staleOf(st, r, decStale, saved) {
     if (r && r.stale) return r.staleWhy || 'the plan changed since this review';
-    if (r && rev !== r.rev) return `the plan changed after review round ${r.n}: planRev ${r.rev} then, ${rev} now`;
+    if (r && r.state === 'done' && !(obj(saved) && saved.review === true)) return `the decisions or mockups changed after review round ${r.n}`;
     const acc = r ? r.findings.filter((f) => { const d = dispOf(st, f); return d && d.state === 'accept'; }) : [];
     if (acc.length) return `${acc.map((f) => f.id).join(', ')} accepted: change the plan, then review it again`;
     return decStale ? 'a decision changed since the last review' : '';
@@ -219,7 +221,7 @@
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-review'), st = stateOf(api.dr, api.plan.id), got = roundOf(api.plan), r = got.round;
     roundFor(st, r ? r.n : null);
-    const D = window.PLAN_DEC, decStale = D.stateOf(api.dr, api.plan.id).stale, why = staleOf(st, r, decStale, api.plan.planRev);
+    const D = window.PLAN_DEC, decStale = D.stateOf(api.dr, api.plan.id).stale, why = staleOf(st, r, decStale, api.plan.saved);
     sec.dataset.stage = '4';
     sec.append(h('h3', 'board-head', '4. Review plan'), h('p', 'board-from', 'Blind read-only reviewers, each with a lens, then a Judge who is not one of them.'));
     sec.append(seatsEl(h, ctx, api, st));

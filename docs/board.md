@@ -799,7 +799,7 @@ with reason** and **Defer**. **Decline with reason** opens a form below the find
 decline only when you type a reason. **Accept into plan** marks the review stale: change the plan, then review it
 again. So a review takes one accept: while one finding is accepted, **Accept into plan** of the other findings is
 off. Before you send it, reopen the accepted finding to accept another in its place. While **Send dispositions** runs,
-the buttons of each finding are off. The review is also stale when the plan changed after it, for example after a planner turn. A finding you
+the buttons of each finding are off. The review is also stale when a decision or a mockup changed after it. A planner turn that saves neither leaves the review valid. A finding you
 marked shows **not sent** until you send it, and **Reopen** opens it again. A finding with a recorded disposition
 also has **Reopen** while the review is not stale: it shows **reopened, not sent**, and you can mark it again before
 you send it. If another tab records a new disposition of that finding first, the stage shows the new one and does not

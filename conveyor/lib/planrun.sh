@@ -473,17 +473,18 @@ planstart() {
 # more of the form (plandecisions(): JSON that decwhy, jq/plandecision.jq, takes; the files batch and plan, in any
 # case, not counted) and each of them has a chosen, a mockup artifact
 # (or a decision batch that needs none: one the filing takes, pfbatch(), commands/plan-file.sh, that names no mockup
-# and has no `Mockup lines:` line outside fenced blocks, pfuiats()), a latest review round done, not stale and of the plan's planRev now (prvlast(),
-# lib/planreview.sh), and a filing journal done (commands/plan-file.sh).
+# and has no `Mockup lines:` line outside fenced blocks, pfuiats()), a latest review round done, not stale and of the plan's artifacts now
+# (its key's artifactManifestSha, prvmanifest(), lib/planreview.sh: a turn of talk alone, which raises planRev, leaves
+# it valid), and a filing journal done (commands/plan-file.sh).
 plansaved() {
-  local d=$PLANS/$1 f n b dec mk=false rv=false fl=false
+  local d=$PLANS/$1 f n b m dec mk=false rv=false fl=false
   dec=$(plandecisions "$1") && dec=$(jq '[.decisions, .names] | transpose | map(select(.[0] != null and (.[1] | ascii_downcase | IN("batch", "plan") | not)) | .[0])
     | length > 0 and all(.chosen | type == "string" and . != "")' <<<"$dec") || return 1
   for f in "$d"/artifacts/mockup/*; do if [ -f "$f" ]; then mk=true; break; fi; done
   if [ "$mk" = false ] && [ -f "$d/artifacts/decision/batch" ] && b=$(pfbatch "$d/artifacts/decision/batch") && [ -n "$b" ] \
     && jq -e '.mockup == null' <<<"$b" > /dev/null && [ "$(pfuiats "$b" 2> /dev/null)" = '[]' ]; then mk=true; fi
   n=$(prvlast "$1")
-  if [ "$n" -gt 0 ] && jq -e --argjson rev "$(jq '.planRev // null' "$d/plan.json")" '.state == "done" and .stale != true and .key.planRev == $rev' \
+  if [ "$n" -gt 0 ] && m=$(prvmanifest "$d/artifacts") && jq -e --arg a "$(p_sha256 <<<"$m")" '.state == "done" and .stale != true and .key.artifactManifestSha == $a' \
     "$d/reviews/$n/round.json" > /dev/null 2>&1; then rv=true; fi
   if jq -e '.state == "done"' "$d/filing/journal.json" > /dev/null 2>&1; then fl=true; fi
   jq -cn --argjson a "$dec" --argjson b "$mk" --argjson c "$rv" --argjson e "$fl" '{decision: $a, mockup: $b, review: $c, filed: $e}'
