@@ -28,31 +28,16 @@ board_cc_pid_() {
 # the systemd user unit), where its server keeps open.json beside time.json. One Board serves every project here, so
 # this is never the calling project's state folder. Named from the job's script and the overrides the job keeps, never
 # this session's: the job's CONVEYOR_DASHBOARD_DIR, else dashboard/ in the state folder of the job's CONVEYOR_MAIN, else
-# of the git common dir of the job's scripts folder. Prints nothing when it cannot be named. A copy of FEED_DIR in
-# hooks/units.tsx, which reads time.json from the same folder: keep the two in step. The Foreman's Conveyor watcher
-# reads the Board's idle.json from it too (conveyor/foreman/pollwait.sh).
-board_dir_() (
-  local j s h m d k v keys='CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME'
-  unset CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME
-  if [ "$(uname -s)" = Darwin ]; then
-    j=$HOME/Library/LaunchAgents/com.conveyor.dashboard.plist
-    s=$(plutil -extract ProgramArguments.1 raw -o - "$j" 2>/dev/null) || exit 0
-    for k in $keys; do v=$(plutil -extract "EnvironmentVariables.$k" raw -o - "$j" 2>/dev/null) && export "$k=$v"; done
-  else
-    j=$HOME/.config/systemd/user/dashboard.service
-    s=$(sed -n 's/^ExecStart="[^"]*" "\(.*\)" --loop$/\1/p' "$j" 2>/dev/null)
-    for k in $keys; do v=$(sed -n "s/^Environment=\"$k=\(.*\)\"\$/\1/p" "$j" 2>/dev/null) && [ -n "$v" ] && export "$k=$v"; done
-  fi
-  [ -z "${CONVEYOR_DASHBOARD_DIR:-}" ] || { printf '%s\n' "$CONVEYOR_DASHBOARD_DIR"; exit 0; }
-  case $s in /*/scripts/dashboard.sh) h=$(dirname "$s") ;; *) exit 0 ;; esac
-  m=${CONVEYOR_MAIN:-}
-  if [ -z "$m" ]; then
-    m=$(git -C "$h" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)
-    case $m in */.git) m=$(dirname "$m") ;; *) exit 0 ;; esac
-  fi
-  d=$(CONVEYOR_MAIN=$m bash "$(dirname "$(dirname "$h")")/conveyor/conveyor.sh" state-dir 2>/dev/null) && [ -n "$d" ] || exit 0
-  printf '%s/dashboard\n' "$d"
-)
+# of the git common dir of the job's scripts folder. Prints nothing when it cannot be named. It runs the FEED_DIR
+# script of hooks/units.tsx, which reads time.json from the same folder, taken from that file as
+# desktop/units-mcp/server.py feed_dir takes it, so the two never drift. The Foreman's Conveyor watcher reads the
+# Board's idle.json from it too (conveyor/foreman/pollwait.sh).
+board_dir_() {
+  local s
+  s=$(awk '/^`$/ && f { exit } f; /^const FEED_DIR = String\.raw`$/ { f = 1 }' "${BASH_SOURCE[0]%/*}/../../../hooks/units.tsx" 2>/dev/null) \
+    && [ -n "$s" ] && bash -c "$s" units-feed 2>/dev/null
+  return 0
+}
 # board_id_ <pid>: the process as "<pid> <start time>" (ps's lstart), so a pid the OS gives to a new process (after a
 # reboot, or once pids wrap) does not name the old one. Read in UTC, as ps gives lstart in the caller's TZ: starts in
 # other time zones must give one process the same id. board_live_ <id>: whether that same process still runs.

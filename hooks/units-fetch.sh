@@ -35,8 +35,10 @@
 # | act [--from <ssh target> <main>] <repo> <action> [<arg>...] | file <repo> <card> shot <name>]. act: one of the Board's actions, run on the
 # host (below). file: a picture of a card waiting for a yes, found or copied to read (below). foreman:
 # the Foreman's lines alone, nothing else read. map: as feed, but it ends after the testmap, maprec and maphost lines,
-# with no engine and no host line. /units runs the plugin's own fetch in this mode when the project's engine is older
-# and prints no maphost line (hooks/units.tsx mapOfOwn).
+# with no engine and no host line; the maprec and maphost lines only with the testmap line, or when the feed carries
+# the map, so a map read that fails (the build machine not reached) prints the paths line alone. /units runs the
+# plugin's own fetch in this mode when the project's engine is older and prints no maphost line (hooks/units.tsx
+# mapOfOwn): lines with no map there drop the older fetch's map.
 # feed: the Board's live feed, the file named, is fresh, so the board is the
 # feed's, with the test map (the testMap of the record the maprec line names, while its stream is live, in a feed of
 # the machine the maphost line names): only the lanes, the Foreman, the engine and, when the feed does not carry it
@@ -346,9 +348,10 @@ n=0; [ -z "$fd" ] || n=$(grep '^- ' "$fd/plugin-bugs.md" 2>/dev/null | grep -vci
 # names no ssh target, is one when the map comes over ssh), no maprec line is printed and the map is asked as with no
 # feed. Else a record there whose main is that one
 # (here, or one that is this same folder) is named by its main as the feed gives it, and when the feed's stream is live
-# (a stream that is down keeps an old snapshot) and that record's snapshot has a testMap, the map is not asked: /units
-# reads it in that snapshot. Else it is asked as with no feed.
-tmcmd='' mmain='' skip=0
+# (a stream that is down keeps an old snapshot), the record is not in its stream.rebuilding (a rebuild that timed out
+# keeps an old snapshot too) and that record's snapshot has a testMap, the map is not asked: /units reads it in that
+# snapshot. Else it is asked as with no feed.
+tmcmd='' mmain='' skip=0 mrl='' tml=''
 if [ -f .conveyor/project.json ] && [ "$ok" = 0 ]; then
   if [ "$remote" = 0 ]; then mmain=$here
   else mmain=$(jq -r --arg n "$name" 'first(.records[]? | select(.repo == $n) | .main) // empty' <<<"$got" 2>/dev/null); fi
@@ -361,22 +364,29 @@ if [ -f .conveyor/project.json ] && [ "$ok" = 0 ]; then
       [ "$m" = "$mmain" ] || { [ "$remote" = 0 ] && [ "$m" -ef "$here" ]; } || continue
       mmain=$m skip=$s; break
     done
-  } < <(jq -j '(.stream.live == true) as $l
+  } < <(jq -j '(.stream.live == true) as $l | [.stream.rebuilding[]? | objects | .repo] as $k
     | (if .local == true then 1 else 0 end), "\u0000", ([.ssh] | map(strings | select(test("^[^[:cntrl:]]+$"))) | first // ""), "\u0000",
       (.records[]? | select(.main | type == "string" and test("^/[^[:cntrl:]]*$"))
-      | .main, "\u0000", (if $l and (.snap.testMap | type) == "object" then 1 else 0 end), "\u0000")' "$feedf" 2>/dev/null)
-  [[ ! $mmain =~ ^/[^[:cntrl:]]*$ ]] || printf 'maprec\t%s\nmaphost\t%s\n' "$mmain" "$mssh"
+      | .main, "\u0000", (if $l and (.repo as $r | $k | index([$r]) | not) and (.snap.testMap | type) == "object" then 1 else 0 end), "\u0000")' "$feedf" 2>/dev/null)
+  [[ ! $mmain =~ ^/[^[:cntrl:]]*$ ]] || mrl=$(printf 'maprec\t%s\nmaphost\t%s' "$mmain" "$mssh")
+  # Map mode prints them below, once it knows whether it has the map.
+  [ -z "$mrl" ] || [ "$mode" = map ] || printf '%s\n' "$mrl"
 fi
 if [ "$skip" = 1 ]; then :
 elif [ -f .conveyor/project.json ] && [ "$remote" = 0 ]; then
   tm=$(CONVEYOR_MAIN=$here timeout -k 2 20 bash "${BASH_SOURCE[0]%/*}/../conveyor/conveyor.sh" testmap 2>/dev/null) \
-    && [[ $tm == '{'* ]] && printf 'testmap\t%s\n' "$tm"
+    && [[ $tm == '{'* ]] && tml=$(printf 'testmap\t%s' "$tm")
+  [ -z "$tml" ] || [ "$mode" = map ] || printf '%s\n' "$tml"
 elif [ -f .conveyor/project.json ]; then
   tmcmd=$(jq -j --arg e "$engine/conveyor/conveyor.sh" --arg n "$name" 'first(.records[] | select(.repo == $n))
     | "tm=$(CONVEYOR_MAIN=\(.main | @sh) bash \($e | @sh) testmap 2>/dev/null) && case $tm in \"{\"*) printf \"testmap\\t%s\\n\" \"$tm\" ;; esac; "' <<<"$got" 2>/dev/null)
 fi
 if [ "$mode" = map ]; then
-  [ -z "$tmcmd" ] || rssh 20 "$tmcmd" | grep -m1 '^testmap'$'\t'
+  [ -z "$tmcmd" ] || tml=$(rssh 20 "$tmcmd" | awk '/^testmap\t/ && !n++')
+  # The record and its machine with no map would drop the older fetch's map (units.tsx mapOfOwn): only when the feed
+  # carries the map (skip), or with the map read here.
+  [ -z "$mrl" ] || { [ "$skip" != 1 ] && [ -z "$tml" ]; } || printf '%s\n' "$mrl"
+  [ -z "$tml" ] || printf '%s\n' "$tml"
   exit 0
 fi
 # The project runs an old engine on this machine, where its hooks run (`conveyor.sh take stale`, lib/install.sh

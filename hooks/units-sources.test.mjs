@@ -60,6 +60,15 @@ test('a live feed board that says the test map is not shown clears the map a pol
   assert.match(OLD_MAP_FETCH, /v1\.12\.0 or later/, 'the note names no engine that prints the maphost line')
 })
 
+test("a live feed whose record rebuilds on its kept snapshot gives no test map, so the fetch's newer map stays", () => {
+  // Bug: a stream that came back with its rebuild timed out is live on its old snapshot (1 of 4); its board's map
+  // went over the map the fetch read while the stream was down (3 of 4), and /units showed the older one.
+  const feed = { host: 'buildbox', local: true, ssh: '', live: true, heardAt: NOW, error: '', rebuilding: [{ repo: 'bookstore', lag: 90 }],
+    records: [{ repo: 'bookstore', main: '/r/bookstore', json: { ...SNAP, testMap: { state: 'running', done: 1, of: 4 } } }] }
+  const b = boardOfFeed(feed, 'bookstore', '/r/bookstore', '', { ssh: '', main: '/r/bookstore' })
+  assert.ok(!('testMap' in b), `the kept snapshot's map is laid over the fetch's: ${JSON.stringify(b.testMap)}`)
+})
+
 test('a queue whose issues all wait says no issue can be picked, not nothing', () => {
   // Bug: with no card counted ready it said `nothing can be picked`, but the count missed a card with no GitHub
   // issue blocked for the first time, which the next pick retries (testpick(), lib/testaction.sh).

@@ -650,7 +650,7 @@ const REBUILDING = /^units: the (.+) snapshot is rebuilding \(\d+m behind; count
 // has a map (so the older fetch read none), a note says how to get a newer engine (OLD_MAP_FETCH: v1.12.0, the first
 // whose fetch prints maphost), and the board's testMap is null: laid over the state (units.tsx boardPart), it clears a
 // map a poll read while the stream was down, which the note says is not shown. With no such record, a feed of another machine, or
-// a feed whose stream is down (its snapshot is old), the board has no testMap: the fetch's testmap line gives the map
+// a feed whose stream is down or whose record is rebuilding (its snapshot is old), the board has no testMap: the fetch's testmap line gives the map
 // then, feed or not. ownAt: the fetch's ownat line; own is the board's only in a feed of that ssh target (empty: a feed
 // of one machine) whose record named own is on that main, as the actions go to that machine: a feed that comes, or
 // changes machine or main, between fetches is drawn with no fetch, so it is checked here on each build, not by the
@@ -681,7 +681,8 @@ export const boardOfFeed = (f: Feed, own: string, mapRec: string, mapHost: strin
     b.notes.push(OLD_MAP_FETCH)
     return { ...b, testMap: null }
   }
-  if (!r || !sameMachine(f, mapHost)) return b
+  // A record rebuilding on its kept snapshot (stream.rebuilding) has an old map, as a down stream's: the fetch reads it.
+  if (!r || !sameMachine(f, mapHost) || f.rebuilding?.some(x => x.repo === r.repo)) return b
   return { ...b, testMap: testMapFrom((r.json as any)?.testMap) }
 }
 

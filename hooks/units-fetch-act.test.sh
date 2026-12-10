@@ -101,6 +101,17 @@ snap=$(cd "$M/bakery" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.c
 same 'a fetch with no live feed: pushedCards keeps the open pull request rows, cut to card and pr, and stays small' \
   '131 c0 12 null null old1 small' \
   "$(jq -r '[(.pushedCards | length), .pushedCards[0].card, .pushedCards[0].pr, .pushedCards[0].landed, .pushedCards[0].issue, .pushedCards[-1].card] | map(tostring) | join(" ")' <<<"$snap" 2>&1) $([ "${#snap}" -lt 65536 ] && echo small || echo "big: ${#snap} bytes")" pushed-cards-cut
+# Map mode (hooks/units.tsx mapOfOwn) in a checkout named as the record bakery, served over ssh by lab, with lab's feed
+# down. Bug it catches: the maprec and maphost lines came before the map read over ssh, so a read that gave no map
+# printed them alone, and /units dropped the older fetch's map. A read that gives the map still prints all three.
+mkdir -p "$M/far/bakery/.conveyor" && echo '{}' > "$M/far/bakery/.conveyor/project.json"
+jq -n --arg b "$M/bakery" '{local: false, ssh: "lab", stream: {live: false}, records: [{repo: "bakery", main: $b, snap: {testMap: {state: "old"}}}]}' > "$T/feed.json"
+mapf() { (cd "$M/far/bakery" && HOME=$H XDG_CONFIG_HOME=$H/.config XDG_CACHE_HOME=$H/.cache XDG_DATA_HOME=$DATA PATH=$M/bin:$PATH \
+  bash "$FETCH" map "$T/feed.json" 2>/dev/null | cut -f1 | grep -E '^(maprec|maphost|testmap)$' | paste -sd' ' -); }
+printf '%s\n' '#!/usr/bin/env bash' 'exit 1' > "$M/clone/conveyor/conveyor.sh"
+same 'map mode whose map read over ssh gives no map: no maprec or maphost line' '' "$(mapf)" map-no-read-no-rec
+printf '%s\n' '#!/usr/bin/env bash' 'echo "{\"state\": \"running\"}"' > "$M/clone/conveyor/conveyor.sh"
+same 'map mode whose map read over ssh gives the map: maprec, maphost and testmap' 'maprec maphost testmap' "$(mapf)" map-read-rec
 # stamp keeps each record's state folder in its cache folder, so the next stamp asks the engine for none. Bug it
 # catches: with only the checkout's conveyor/host.json (no host file under XDG_CONFIG_HOME), the cache key failed, no
 # cache was kept, and every stamp ran `conveyor.sh state-dir` once for each record. The engine is this copy's (one

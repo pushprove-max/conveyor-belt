@@ -1698,7 +1698,7 @@ Each refusal says to name the cases or files instead; a run that names them is a
 
 A card's build or fix session has a test-time budget: the pack's `test.sessionBudget`, in CPU seconds (default
 3600). The command guard adds up, per session, the CPU time of the test commands it lets through: any `node --test`,
-`*.test.sh`, `pytest`, `vitest` or `jest` run, also as `python3 -m pytest` or `npx vitest`, a Python test file run
+`*.test.sh`, `pytest`, `vitest` or `jest` run, also as `python3 -m pytest`, `python3 -m unittest` or `npx vitest`, a Python test file run
 directly (`python3 x.test.py`, `python3 test_x.py`), and a package script named `test`, `test:*` or `test-*` (`npm test`,
 `npm run test:files`). It runs each one behind an
 EXIT trap that writes the call's CPU seconds (the user and system times of all it ran, as `times` gives them) to the

@@ -161,6 +161,23 @@ test("a stream that comes back before the plugin's map fetch shows its map, not 
   assert.deepEqual((await state())?.testMap, MAP2)
 })
 
+test("a stream that comes back after the plugin's map fetch shows its newer map, not the fetches' older one", async () => {
+  // Bug: both fetches read the down stream and printed its old map; the collector then published a newer map of the
+  // same machine before the poll read the feed again, and the poll put the fetch's older map over the feed's.
+  const files = { [`${FEED}/.named`]: { text: '' }, [`${FEED}/units-feed.json`]: { text: feedOf({ live: false, ssh: 'owner@lab', map: MAP1 }) } }
+  const { state } = await load({
+    files,
+    fetch: mode => {
+      if (mode.startsWith('map')) {
+        files[`${FEED}/units-feed.json`] = { text: feedOf({ live: true, ssh: 'owner@lab', map: MAP2 }) }
+        return `${PATHS}maprec\t${MAIN}\nmaphost\towner@lab\ntestmap\t${JSON.stringify(MAP1)}\n`
+      }
+      return mode.startsWith('feed') ? `${PATHS}testmap\t${JSON.stringify(MAP1)}\nmaprec\t${MAIN}\nhost\t\tfeed\t0\n` : null
+    },
+  })
+  assert.deepEqual((await state())?.testMap, MAP2)
+})
+
 test('a watcher the waiter gives up on redraws the Foreman row within the second', async () => {
   // Bug: the second's Foreman check watched session, waiter.pid and watchers.pid only; a give-up writes watchers.down
   // alone, so the row said the watcher listened until the minute's fetch.
@@ -195,5 +212,27 @@ test('with the pane off a named key fetches its own project fresh, not the kept 
   await hook('ui.key', { key: 'ctrl+x p' })($, {}, () => undefined)
   for (let i = 0; i < 5 && !toasts.length; i++) await flush()
   assert.ok(asked.includes('act bakery pause'), `Pause after current was not sent: fetches ${JSON.stringify(asked)}, toasts ${JSON.stringify(toasts)}`)
+  assert.deepEqual(toasts.filter(t => t.includes('not on the Actions tab')), [], 'the key refused Pause after current')
+})
+
+test('with the pane off a named key after the host file renames the record fetches the new name fresh', async () => {
+  // Bug: the key asked fresh for the name the last fetch gave (bakery); the host file had renamed the record to oven,
+  // so the fetch built no fresh snapshot, printed oven's kept one (paused), and the key refused Pause after current.
+  const kept = { ...SNAP, control: { mode: 'pause' } }, resumed = { ...SNAP, control: { mode: 'run' } }
+  const files = { [`${ROOT}/.claude/dashboard/actions.json`]: { text: readFileSync(new URL('../.claude/dashboard/actions.json', import.meta.url), 'utf8') },
+    [FETCH]: { text: 'if [ "$mode" = stamp ]; then\nif [ "$mode" = act ]; then' } }
+  let name = 'bakery'
+  // As units-fetch.sh does: the paths line names the record by the host file's name now, and only a record `fresh`
+  // names is built fresh.
+  const snapOf = mode => { const [m, ...repos] = mode.split(' '); return m === 'fresh' && repos.includes(name) ? resumed : kept }
+  const { asked, toasts, hook, $ } = await load({ files, options: { pane: 'off', unitsPauseAfterCurrent: 'ctrl+x p' },
+    fetch: mode => mode === 'stamp' ? `stamps\tlocal\n${name}\t1\n` : mode.startsWith('act') ? 'paused after current\n'
+      : `paths\t\t/home/u\t${name}\nhost\tbox\tlocal\t0\n${name}\t${JSON.stringify(snapOf(mode))}\n` })
+  const press = async () => { toasts.length = 0; await hook('ui.key', { key: 'ctrl+x p' })($, {}, () => undefined); for (let i = 0; i < 5 && !toasts.length; i++) await flush() }
+  await press()
+  assert.ok(asked.includes('act bakery pause'), `the first press sent no Pause after current: ${JSON.stringify(asked)}`)
+  name = 'oven'
+  await press()
+  assert.ok(asked.includes('act oven pause'), `Pause after current was not sent: fetches ${JSON.stringify(asked)}, toasts ${JSON.stringify(toasts)}`)
   assert.deepEqual(toasts.filter(t => t.includes('not on the Actions tab')), [], 'the key refused Pause after current')
 })

@@ -1551,15 +1551,15 @@ Instead: write the command's words after env without -S." >&2; exit 2; }
       continue
     fi
     # A test command, whose time counts to the session's test budget (below): node --test, a *.test.sh, pytest,
-    # vitest or jest, also as `python3 -m pytest` or `npx vitest`, a Python test file (`python3 x.test.py`,
-    # `python3 test_x.py`), and a package script named test or test:*/test-* (`npm test`, `npm run test:files`,
+    # vitest or jest, also as `python3 -m pytest`, `python3 -m unittest` or `npx vitest`, a Python test file
+    # (`python3 x.test.py`, `python3 test_x.py`), and a package script named test or test:*/test-* (`npm test`, `npm run test:files`,
     # `yarn test:files`). WR_PLAIN: one of them, or one of the pack's own test commands (WR_PACKRUN), not run through
     # testbrief.sh.
     WR_ST=$WR_TESTS; WR_TESTS=0
     case "${WR_HEAD##*/}" in
       *.test.sh|pytest|vitest|jest) WR_TESTS=1 ;;
       node) word_match '^--test$' "${WR_W[@]}" && WR_TESTS=1 ;;
-      python|python3) case "${WR_ARGS[0]:-}" in pytest|*.test.py|test_*.py|*/test_*.py) WR_TESTS=1 ;; esac ;;
+      python|python3) case "${WR_ARGS[0]:-}" in pytest|unittest|*.test.py|test_*.py|*/test_*.py) WR_TESTS=1 ;; esac ;;
       npx|pnpx|bunx) case "${WR_ARGS[0]:-}" in pytest|vitest|jest) WR_TESTS=1 ;; esac ;;
       npm|yarn|pnpm|bun)
         WR_X=${WR_ARGS[0]:-}; case "$WR_X" in run|run-script) WR_X=${WR_ARGS[1]:-} ;; esac

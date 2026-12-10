@@ -97,7 +97,8 @@ const mapOfOwn = async ($: EngineInterface, cwd: string, f: Fetched) => {
 // that the engine beside the Board's files (`conveyor.sh state-dir`) gives for the Board's primary checkout: the job's
 // CONVEYOR_MAIN, else the git common dir of the Board's scripts folder. Not this session's checkout: a Board run from
 // the plugin's checkout keeps its feed in that checkout's state folder. Prints the folder; exits 4 when it cannot be named.
-// Keep in step with dashboard.sh's PP_MAIN, OUT and install, and with board_dir_ in .claude/hooks/lib/board-open.sh.
+// Keep in step with dashboard.sh's PP_MAIN, OUT and install. board_dir_ in .claude/hooks/lib/board-open.sh and
+// feed_dir in desktop/units-mcp/server.py run this script, taken from this file: keep its first and last lines.
 const FEED_DIR = String.raw`
 unset CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME
 keys='CONVEYOR_DASHBOARD_DIR CONVEYOR_MAIN XDG_CONFIG_HOME XDG_DATA_HOME'
@@ -208,7 +209,7 @@ const readTime = async ($: EngineInterface) => {
 let dataOver: string | null = null
 // testMap: the feed's board carries the test map when the fetch named its record (mapRec, boardOfFeed) and the feed is
 // of the machine the fetch's maphost line names; a host's board, and a feed's with no mapRec, of another machine or
-// with its stream down, has none: the fetch's testmap line gives it then, and a feed's
+// with its stream down or the record rebuilding, has none: the fetch's testmap line gives it then, and a feed's
 // board laid over the state keeps it. A feed's board with OLD_MAP_FETCH has a null one: laid over the state, it clears
 // the map, as the note says it is not shown.
 type Board = Pick<State, 'snap' | 'note' | 'notes' | 'host'> & Partial<Pick<State, 'testMap'>>
@@ -376,11 +377,12 @@ const collect = async ($: EngineInterface, cwd: string): Promise<{ st: State; fe
     // The fetch reads the Foreman's folder; whether this session is the one it names is the session's own id.
     foreman: f ? foremanOf(f.foreman, await $.session.id().catch(() => '')) : null,
     pluginBugs: f ? f.pluginBugs : null,
-    // The fetch's testmap line, when it read the map; with the feed live, of the machine the fetch reads the map at, and
-    // its record of this checkout carrying the map, the fetch reads none and the feed's board gives it. A board with no
-    // map (the host's, or a feed's of another machine, whose stream is down or with no record of this checkout) leaves
-    // the fetch's.
-    testMap: f ? (f.testMap ?? board.testMap ?? firstMap ?? null) : null,
+    // The feed's board's map, when it gives one: the feed live, of the machine the fetch reads the map at, and its
+    // record of this checkout carrying the map and not rebuilding. That feed was read after the fetch, so its map is
+    // newer than a testmap line the fetch read while the stream was down. A board with no map (the host's, or a feed's
+    // of another machine, whose stream is down, whose record is rebuilding on a kept snapshot, or with no record of
+    // this checkout) leaves the fetch's.
+    testMap: f ? (board.testMap ?? f.testMap ?? firstMap ?? null) : null,
     engine: f ? f.engine : null,
     boardUrl: await nameBoardUrl($, cwd),
   }
@@ -676,12 +678,18 @@ const ensureBegun = ($: EngineInterface) => (begun ??= (async () => {
 // The fetch a named action or the right-click menu asks for. With the pane off no short check runs (checkTick), so no
 // record is marked fresh and a plain fetch can print the kept snapshot, older than the record (a resume not yet built
 // into it), and refuse an action now on the Actions tab: the own project's snapshot is then built fresh, after one
-// plain fetch that names own when no fetch has yet.
+// plain fetch that names own when no fetch has yet. own is the name the last fetch gave: when this fetch names it anew
+// (the host file renamed the record), the snapshot it built fresh was the old name's, so the new name is asked fresh.
 const askedTick = async ($: EngineInterface) => {
   if (anyWanted()) return tick($)
   if (!own) await tick($)
-  if (own) freshFor.add(own)
-  return tick($)
+  const asked = own
+  if (asked) freshFor.add(asked)
+  await tick($)
+  if (asked && own && own !== asked) {
+    freshFor.add(own)
+    await tick($)
+  }
 }
 // What the named actions and the right-click menu need of this load (units-actions.tsx Load); board: the one the pane draws, null before the first.
 const loadOf = ($: EngineInterface): Load => ({ begin: async () => (await ensureBegun($), !!main), polled: anyWanted, fetch: () => askedTick($), open: () => paneOn($, true), board: () => read($, state).then(s => s && drawnAt($, s as State).then(d => (d.snap ? { snap: d.snap, now: d.now, ctx: ctxOf($) } : null))), readAt: async () => ((await read($, state)) as State | null)?.now ?? null })
