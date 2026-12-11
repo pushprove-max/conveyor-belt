@@ -3128,10 +3128,13 @@ path that the scanned head commit does not have, becomes `closed`: `closedReason
 the project" (one line, at most 200 characters) and `closedAt` is the time. Then a proposed pattern that the scan
 does not give again, and that a `GONE` line of the scan names, becomes `closed` with the reason of that line. A scan
 sets `writtenAt` to its time on each pattern it writes. A proposed pattern that has no `writtenAt` gets the end time
-of the newest done scan that gave it, or the time of the scan when no scan record gives it. Last, after a scan with no
+of the newest done scan that gave it, or the time of the scan when no scan record gives it. Then, after a scan with no
 `--diff`, no `--area` and no `--source commits` or `--source selfheals`, whose reply has no part that the scan cannot read
 (such as a comment), a proposed pattern that the scan does not give
-again, and whose `writtenAt` is 14 days or more before the scan, becomes `closed` with the reason "not found again by the scan of <date>". The store
+again, and whose `writtenAt` is 14 days or more before the scan, becomes `closed` with the reason "not found again by the scan of <date>".
+Last, after a done scan with no `--diff` and no `--area`, of any source, a proposed pattern that the scan's prompt named as
+known and that the scan does not give again, with a card the scan can read, also becomes `closed`, with the reason
+"the newest scan did not find it again". The store
 keeps a closed pattern. A later scan that gives a closed pattern again, with a card, sets it `proposed` again, and
 clears `closedReason` and `closedAt`. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
 `--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
