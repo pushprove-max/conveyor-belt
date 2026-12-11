@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: Apache-2.0
+# Case helpers of plan.test.sh, the planner: its file sources this file.
+
+# The setup of a plan case: a main with no issue, and one stand-in for the four CLIs (claude, codex, opencode, agy),
+# which keeps each run's name and arguments ($STUB/pl-args), folder ($STUB/pl-dirs) and prompt ($STUB/pl-prompt), and
+# notes in pl-args a write it could make in its folder, and in $STUB/pl-env the Claude config folder it ran with. With
+# the FIFO $STUB/pl-gate it waits for a line on it first. With $STUB/pl-spend a Claude run first writes an answer that
+# spent $STUB/pl-tokens input tokens. With $STUB/pl-hold it starts a child and waits for it, the pids of both in
+# $STUB/pl-tree, until it is stopped; with $STUB/pl-fail it ends with exit 1 and an error, printing nothing; else it
+# answers "plan from <name>" (the text of $STUB/pl-answer when there) in its CLI's output form, with $STUB/pl-tokens
+# input tokens (100 when not there). With $STUB/pl-cxlive Codex first opens its thread, adds a running total of
+# $STUB/pl-tokens input tokens to its session file and prints an item, as its turn goes on, before any hold. agy
+# lists one model, gemini-4-neon at the effort high alone (with $STUB/pl-nolist its list fails). The host file has one Claude account, plan-acct, which no
+# card uses, as a Claude plan runs on no account whose usage limit holds the cards back.
+pl_setup() {
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg a "$T/$CASE/plan-acct" '{accounts: [{name: "plan-acct", configDir: $a}]}' \
+    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
+  setup '[]'
+  # stub: one stand-in for the four CLIs that can hold until a plan stop ends it; the shared stubs have no agy and cannot hold
+  cat > "$STUB/pl-cli" <<'EOF'
+#!/usr/bin/env bash
+c=${0##*/}
+case "$c:$*" in
+  claude:--help) echo 'Usage: claude [options] [command] [prompt]'; exit 0 ;;
+  'codex:exec --help' | 'codex:features list' | 'codex:debug models') exit 0 ;;
+  opencode:--version) echo 'opencode v2.4.4'; exit 0 ;;
+  opencode:models) echo 'prov/mod-1'; exit 0 ;;
+  agy:models) [ ! -f "$STUB/pl-nolist" ] || exit 1; echo 'gemini-4-neon-high  Gemini 4 Neon (high)'; exit 0 ;;
+  'opencode:run --help') printf '%s\n' '  --standalone  run without the shared service' '  --archived  archive the session when it ends'; exit 0 ;;
+esac
+printf '%s %s\n' "$c" "$*" >> "$STUB/pl-args"; echo "$PWD" >> "$STUB/pl-dirs"; cat > "$STUB/pl-prompt"
+echo "${CLAUDE_CONFIG_DIR:-default}" > "$STUB/pl-env"
+{ echo x > pl-wrote; } 2> /dev/null && echo "wrote in $PWD" >> "$STUB/pl-args"
+[ ! -p "$STUB/pl-gate" ] || read -r _ < "$STUB/pl-gate"
+if [ "$c" = codex ] && [ -f "$STUB/pl-cxlive" ]; then
+  echo '{"type": "thread.started", "thread_id": "th-live"}'
+  s=${CODEX_HOME:-$HOME/.codex}/sessions/2026; mkdir -p "$s"
+  jq -cn --argjson i "$(cat "$STUB/pl-tokens")" \
+    '{type: "event_msg", payload: {type: "token_count", info: {total_token_usage: {input_tokens: $i, cached_input_tokens: 0, output_tokens: 10}}}}' \
+    >> "$s/rollout-2026-01-01T00-00-00-th-live.jsonl"
+  echo '{"type": "item.completed", "item": {"type": "reasoning", "text": "thinking"}}'
+fi
+if [ -f "$STUB/pl-hold" ]; then tail -f /dev/null & echo "$$ $!" > "$STUB/pl-tree"; fi
+[ ! -f "$STUB/pl-spend" ] || jq -cn --argjson i "$(cat "$STUB/pl-tokens")" \
+  '{type: "assistant", message: {id: "m1", model: "claude-sonnet-5-5", content: [{type: "text", text: "a long plan"}], usage: {input_tokens: $i, output_tokens: 10}}}'
+[ ! -f "$STUB/pl-hold" ] || wait
+[ ! -f "$STUB/pl-fail" ] || { echo 'the model service is down' >&2; exit 1; }
+t="plan from $c" i=$(cat "$STUB/pl-tokens" 2>/dev/null || echo 100)
+[ ! -f "$STUB/pl-answer" ] || t=$(cat "$STUB/pl-answer")
+case $c in
+  claude) printf '%s' "$t" | jq -Rsc '{type: "assistant", message: {content: [{type: "text", text: .}]}}'
+    jq -cn --argjson i "$i" '{type: "result", is_error: false, result: "x", num_turns: 1, usage: {input_tokens: $i, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 10}}' ;;
+  codex) jq -cn --arg t "$t" '{type: "item.completed", item: {type: "agent_message", text: $t}}'
+    jq -cn --argjson i "$i" '{type: "turn.completed", usage: {input_tokens: $i, cached_input_tokens: 0, output_tokens: 10}}' ;;
+  opencode) jq -cn '{type: "step_start", timestamp: 1, sessionID: "s1", part: {type: "step-start"}}'
+    jq -cn --arg t "$t" '{type: "text", timestamp: 2, sessionID: "s1", part: {type: "text", text: $t}}'
+    jq -cn --argjson i "$i" '{type: "step_finish", timestamp: 3, sessionID: "s1", part: {type: "step-finish", cost: 0.01, tokens: {input: $i, output: 10, reasoning: 0, cache: {read: 0, write: 0}}}}' ;;
+  agy) jq -cn --arg t "$t" --argjson i "$i" '{event: "result", result: {status: "SUCCESS", response: $t, num_turns: 1, usage: {input_tokens: $i, output_tokens: 10}}}' ;;
+esac
+EOF
+  chmod +x "$STUB/pl-cli" && for c in claude codex opencode agy; do ln -sf pl-cli "$STUB/$c" || return 1; done || fail "the stand-in CLIs could not be made"
+  echo 'what next?' > "$STUB/pl-msg"
+}

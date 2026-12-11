@@ -45,6 +45,8 @@ PLANDECMAX=20
 PLANDECBYTES=16384
 PLANMOCKUPS=10           # the mockup versions a plan keeps (planmocksave())
 PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole (planprompt())
+PLANPINS=200             # the most pins and boxes `plan pins` keeps (planpinsput())
+PLANPINSB=262144         # the most bytes of the pins file `plan pins` takes (planpinsput())
 # The owner's message of a draft turn (`plan draft`, plancmd() and plango()), whose answer the engine saves as the plan and its batch.
 PLANDRAFT='Write the plan and its issues from the decisions as chosen and the newest mockup. Answer with one fenced block that starts with three backticks and the word plan and holds the plan as Markdown, and one fenced block that starts with three backticks and the word issues and holds a JSON array of 2 to 40 objects with title and body: first the parent issue, then its parts in the order they land. Each body has the sections Cause, What to build, Design and Done when as level 2 headings, and a line that starts with Benefit: or Guards:. A part that builds a region of the mockup has a line that starts with Mockup lines: and gives the line ranges as M<a>-<b>.'
 # The text events of a run, from its CLI's output lines (TATEXT, lib/testaction.sh): Claude's, Codex's, OpenCode's and agy's.
@@ -104,6 +106,28 @@ planrunusd() {
   jq -sc --arg p "$1" '[.[] | objects | select(.plan == $p and .run != null and (.usd | type) == "number" and .usd >= 0) | .usd]
     | if length == 0 then null else add / length end' "$PLANS/spend.jsonl"
 }
+# <id> <file | ->: the pins and boxes of the plan's Mockup lab (the Board's), kept as pins.json in its folder: one JSON
+# array of PLANPINS entries at most, each an object, from a file of PLANPINSB bytes at most; exit 2 with nothing
+# changed on any other. Not an artifact: it changes no planRev and makes no review stale.
+planpinsput() {
+  local m n
+  m=$(prvread "$2" "the pins file") || return
+  n=$(printf '%s' "$m" | wc -c) || return 1
+  [ "$((n))" -le "$PLANPINSB" ] || { plandie "the pins file $2 is over $PLANPINSB bytes; nothing changed"; return; }
+  m=$(jq -sce --argjson k "$PLANPINS" 'if length == 1 and (.[0] | type == "array" and length <= $k and all(.[]; type == "object"))
+    then .[0] else error("no pins") end' <<<"$m" 2> /dev/null) \
+    || { plandie "the pins file $2 is not one JSON array of $PLANPINS objects at most; nothing changed"; return; }
+  planlocked "$1" planpinsw "$1" "$m"
+}
+# <id> <pins json>: pins.json written, by way of .pins.json.<pid> so a reader never sees half of it. The caller holds
+# the plan's lock.
+planpinsw() {
+  local f=$PLANS/$1/pins.json t=$PLANS/$1/.pins.json.$BASHPID
+  printf '%s\n' "$2" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
+  echo "conveyor: plan $1: $(jq length <<<"$2") pins stored; planRev unchanged"
+}
+# <id>: the plan's pins (planpinsput()), [] when it has none.
+planpins() { if [ -f "$PLANS/$1/pins.json" ]; then cat "$PLANS/$1/pins.json"; else echo '[]'; fi; }
 # <cli> <model> <effort>: 0 when a plan may run on them, else why not (exit 2). The CLI one of CLINAMES and installed
 # here (hostclis(), MISSING); a Claude or Codex model one of MODELS0; an OpenCode one opencode:<provider>/<model>; an
 # Antigravity one an agy slug; the effort one that model takes (modeleffs(): an Antigravity model's are those the
@@ -768,7 +792,7 @@ plantitle() {
 # The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()),
 # mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
 # review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
-# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
+# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()), pins (planpins()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
 # bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
 # The reads hold the index lock shared, and each writer of a plan holds it (planlocked()), so each value of a plan is
 # of one state of it. Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
@@ -783,9 +807,9 @@ planlist() {
       [ -f "$f" ] || continue
       id=${f%/plan.json}; id=${id##*/}
       b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" && planshared "$id" \
-        && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id") \
-        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 12 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
-          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11]} else error("not 12 values") end' <<<"$b")") \
+        && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id" && planpins "$id") \
+        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 13 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
+          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11], pins: .[12]} else error("not 13 values") end' <<<"$b")") \
         || exit 1
     done
     [ ${#out[@]} -gt 0 ] || { echo '[]'; exit 0; }
@@ -801,7 +825,7 @@ plancmd() {
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
-    step:2 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-4] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | decide:[3-8] | gate:1 | preflight:1 | file:[1-3])
+    step:2 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-4] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-3])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run>]`.
       [ "$c" != stop ] || { m=' [<run>]'; (($# % 2)) || run=${!#}; }
@@ -819,11 +843,12 @@ plancmd() {
         pick) planlocked "$1" planat "$1" "${5:-}" planpick "$1" "$2" "$3" ;;
         review) prvreview "$@" ;;
         artifact) prvartifact "$@" ;;
+        pins) planpinsput "$@" ;;
         decide) prvdecide "$@" ;;
         gate) prvgate "$1" ;;
         preflight) pfpreflight "$1" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

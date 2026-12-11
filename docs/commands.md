@@ -963,7 +963,12 @@ Plans:
   (`hold`, `missing` or `ok`): the batch that a filing froze, or else the decision `batch` when a filing can read it.
   It is `"refused"` for a decision `batch` that a filing does not take, and `null` when there is neither. Its `filing`
   gives the `state` and `reason` of the filing journal, `running` (whether its filing command still runs), and the
-  state of each issue: `null` before a filing.
+  state of each issue: `null` before a filing. Its `pins` gives the pins and boxes of the plan's Mockup lab, as
+  `plan pins` keeps them, or `[]` when the plan has none.
+- `plan pins <id> <file | ->` keeps the pins and boxes of the plan's Mockup lab, as `pins.json` in its folder. The
+  file holds one JSON array of 200 entries at most, each a JSON object, and is 262,144 bytes at most. The command
+  changes nothing and exits 2 for any other file. The pins are not an artifact: they do not change the plan's
+  `planRev` and do not make the last review stale.
 - `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
   `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
   text again changes nothing.
