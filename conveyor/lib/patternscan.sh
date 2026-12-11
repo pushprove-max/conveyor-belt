@@ -23,7 +23,7 @@ PSTIERS='["LINT", "AREA-RULE", "BRIEF-HINT", "TEST-INVARIANT", "REFACTOR", "RULE
 PSMAXPATTERNS=25 PSMAXCARDS=15 PSMAXKNOWN=100 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=1600
 # The patterns store: {watermarkSha, lastScanId, lastScanAt, patterns: [{id, tier, severity, summary, target,
 # signature, match, matchGlob (a LINT pattern's MATCH that its test matched, psmatches()), area, baselinePerWeek,
-# status (proposed, filed, landed, dismissed or closed), dismissReason, closedReason, closedAt (pslost()), filedIssue, filedIssues, filedEvidence: [{ref, signature, match, matchGlob, baselinePerWeek,
+# status (proposed, filed, landed, dismissed or closed), dismissReason, closedReason, closedAt (pslost()), writtenAt (the time a scan last wrote a proposed one, psstore()), filedIssue, filedIssues, filedEvidence: [{ref, signature, match, matchGlob, baselinePerWeek,
 # healIds, area}], landedSha, afterPerWeek (the old rate, which no scan writes now), before, after
 # ({hits, exposed}), outcome, signatureKnown (true for a matched match), healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
 # its lock (psstore()). PSSTOREOK, of the file read whole (jq -s): the store when it reads, one object whose patterns
@@ -534,7 +534,7 @@ psprivate() { # <title> <text>
 }
 
 # A scan's end (tarun()): its proposals (psparse()), and, when it ended done, its patterns kept in the store
-# (psstore()), with closed, the patterns it closed ([{id, reason}], pslost() and its GONE lines; [] when it did not end done, and no
+# (psstore()), with closed, the patterns it closed ([{id, reason}], pslost(), its GONE lines and the stale ones; [] when it did not end done, and no
 # closed at all, so the record keeps its null, when a stop came while its text was read and the text reads). A scan that ended another way keeps what its text gives, or none when it does not read. A done one
 # whose text does not read, or whose store cannot be written, prints why and fails: tarun() fails it, and the
 # watermark does not pass commits that no scan read. tarun() runs it in its own shell, so a stop (its TERM trap sets
@@ -568,15 +568,24 @@ psend() { # <text file> <the record> <state>
 # (false when the dossier counts no commits of its signature: none, or one no scan counts, which no later scan
 # measures, so the Board shows it Not measured, not Waiting for commits; true when it counts them), and its
 # baselineHealsPerWeek and afterHealsPerWeek (the self-heals a week on the files of its healIds, before and after
-# landedSha; null for one with none). Each proposed pattern that pslost() finds gone, then each that a GONE line of
-# the scan names (its reason; not one the scan gives again), is set closed, with closedReason
+# landedSha; null for one with none). A pattern the scan writes takes writtenAt, this write's time; a proposed one with
+# no writtenAt that reads as a time takes the end of the newest done scan record ($TESTACTS/*.json) that gives its id,
+# or this write's time when none does. Each
+# proposed pattern that pslost() finds gone, then each that a GONE line of the scan names (its reason), then, after a
+# history scan of every file (no --area, no --diff) of both sources (not --source commits or selfheals), each whose writtenAt is 14 days or
+# more before (reason "not found again by the scan of <date>"), each not one the scan gives
+# again, is set closed, with closedReason
 # and closedAt this write's time (a filed, landed or dismissed one keeps its status), and psstore() prints what it
 # closed, [{id, reason}]. A store that does not read (PSSTOREOK) is left as it is, and nothing is written (return 1).
 psstore() { # <the record> <its proposals>
-  local id f=$TESTACTS/$PSSTORE lock cur new head rng from='' old adv='' eff lost said rc=1
+  local id f=$TESTACTS/$PSSTORE lock cur new head rng from='' old adv='' eff lost said stale seen now scope rc=1
   id=$(jq -r '.id | strings' <<<"$1") || return 1
+  now=$(clock)
   head=$(jq -r '.headSha | strings' "$TESTACTS/$id.facts" 2>/dev/null) rng=$(jq -r '.range | strings' "$TESTACTS/$id.facts" 2>/dev/null)
-  if jq -e '.mode == "history" and .area == null' <<<"$1" > /dev/null 2>&1 && [[ $head =~ ^[0-9a-f]{40,64}$ ]]; then
+  # history: a history scan of every file (no --area, no --diff); all: one not of a single source too (--source both,
+  # which pattern-scan sets when no --source is given); empty: any other scan.
+  scope=$(jq -r 'if .mode == "history" and .area == null then (if .source | IN("commits", "selfheals") then "history" else "all" end) else "" end' <<<"$1" 2>/dev/null)
+  if [ -n "$scope" ] && [[ $head =~ ^[0-9a-f]{40,64}$ ]]; then
     if [ "$rng" = all ]; then adv=$head; elif [[ $rng == *"..$head" && ${rng%..*} =~ ^[0-9a-f]{40,64}$ ]]; then adv=$head from=${rng%..*}; fi
   fi
   { exec {lock}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$lock" || return 1
@@ -595,12 +604,31 @@ psstore() { # <the record> <its proposals>
     said=$(jq -c --argjson p "$2" --argjson l "$lost" '[$p.patterns[]?.id] as $own | [.patterns[] | select(.status == "proposed") | .id] as $pr
       | $l + [$p.gone | arrays | .[] | objects | select((.id | type) == "string" and (.reason | type) == "string")
         | select((.id | IN($pr[])) and (.id | IN($own[]) | not) and (.id | IN($l[].id) | not)) | {id, reason: .reason[:200]}]' <<<"$cur" 2>/dev/null) && [ -n "$said" ] && lost=$said
+    # A proposed pattern's writtenAt is only ever the time a done scan wrote it. One with none that reads as a time (a
+    # store an older scan wrote) takes the end of the newest done scan record that gives its id, or this write's time
+    # when no record does, so its 14 days start now.
+    if jq -e 'any(.patterns[]; .status == "proposed" and ((.writtenAt | strings | fromdateiso8601?) // null) == null)' <<<"$cur" > /dev/null 2>&1; then
+      seen=$(cat "$TESTACTS"/*.json 2>/dev/null | jq -cR 'fromjson? | objects | select(.action == "pattern-scan" and .state == "done")
+        | (.end | strings) as $e | ($e | fromdateiso8601?) as $n | .patterns | arrays | .[] | objects | .id | strings | {id: ., e: $e, n: $n}' \
+        | jq -cs 'group_by(.id) | map(max_by(.n) | {(.id): .e}) | add // {}') && [ -n "$seen" ] || seen='{}'
+      seen=$(jq -c --argjson s "$seen" --arg t "$now" '.patterns |= map(if .status == "proposed"
+        and ((.writtenAt | strings | fromdateiso8601?) // null) == null then .writtenAt = ($s[.id] // $t) else . end)' <<<"$cur") && cur=$seen
+    fi
+    # Last, after a history scan of every file (no --area, no --diff) of both sources (not --source commits or
+    # selfheals: a scan of one source cannot give again a pattern the other one shows): each proposed pattern that the scan does not give again
+    # and that no check above closed, whose writtenAt is 14 days or more before this scan.
+    if [ "$scope" = all ]; then
+      stale=$(jq -c --argjson p "$2" --argjson l "$lost" --arg t "$now" '($t | fromdateiso8601) as $n | [$p.patterns[]?.id] as $own
+        | $l + [.patterns[] | select(.status == "proposed" and (.id | IN($own[]) | not) and (.id | IN($l[].id) | not))
+          | select(((.writtenAt | strings | fromdateiso8601?) // null) as $w | $w != null and $n - $w >= 14 * 86400)
+          | {id, reason: "not found again by the scan of \($t[:10])"}]' <<<"$cur" 2>/dev/null) && [ -n "$stale" ] && lost=$stale
+    fi
     # A measure is kept only on a pattern that is still landed at the commit it was measured from (a pattern landed again
     # while the scan ran keeps its own).
-    new=$(jq -c --argjson p "$2" --arg id "$id" --arg t "$(clock)" --arg w "$adv" --argjson eff "$eff" --argjson lost "$lost" --argjson area "$(jq -c '.area | if type == "string" then . else null end' <<<"$1" 2>/dev/null || echo null)" \
+    new=$(jq -c --argjson p "$2" --arg id "$id" --arg t "$now" --arg w "$adv" --argjson eff "$eff" --argjson lost "$lost" --argjson area "$(jq -c '.area | if type == "string" then . else null end' <<<"$1" 2>/dev/null || echo null)" \
       "$PSENTRY"'.lastScanId = $id | .lastScanAt = $t | (if $w != "" then .watermarkSha = $w else . end)
       | reduce $p.patterns[] as $n (.; (.patterns | map(.id) | index($n.id)) as $i
-          | ($n | psentry($area)) as $x
+          | ($n | psentry($area) | .writtenAt = $t) as $x
           | if $i == null then .patterns += [$x] elif .patterns[$i].status | IN("proposed", "closed") then .patterns |= (del(.[$i]) + [$x]) else . end)
       | reduce $eff[] as $e (.; .patterns |= map(if .id == $e.id and .status == "landed" and .landedSha == $e.landedSha then .before = $e.before | .after = $e.after
         | .outcome = $e.outcome | .signatureKnown = (($e.outcome | type) == "string") | .baselineHealsPerWeek = $e.baselineHealsPerWeek | .afterHealsPerWeek = $e.afterHealsPerWeek else . end))

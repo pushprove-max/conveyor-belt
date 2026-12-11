@@ -120,3 +120,26 @@ t_patternstoregone() {
   [ "$RC" = 0 ] && [ "$out" = '"proposed"' ] && jq -e '.closed == [] and any(.skipped[]; .line == 2 and (.why | startswith("GONE: the fence reader")))' "$T/$CASE/run.out" > /dev/null \
     || fail "a GONE line in a comment the fence reader refuses closed w-topic, or was not skipped (exit $RC, w-topic $out): $(cat "$T/$CASE/run.out")"
 }
+
+# Bug it catches (issue 3258): a proposed pattern that no scan gave again for weeks stayed proposed for good. The scans
+# end as a real one does (psend() with the state done), at a fixed clock (CONVEYOR_NOW). s15, last written 15 days
+# before, must stay proposed after a scan with --diff and one with --area, and be closed by the history scan of every
+# file, with the reason "not found again by the scan of <date>", and listed in its closed; s13, last written 13 days
+# before, stays proposed; o1, with no time the store wrote it, stays proposed and takes this scan's time; f1, filed
+# 15 days before, keeps its status.
+t_patternstorestale() {
+  setup '[]'
+  local ta=$ST/testactions now=1765497600 out
+  mkdir -p "$ta" && echo '{}' > "$ta/0000000000c7.facts" && : > "$ta/0000000000c7.txt" || fail "the scan could not be written"
+  jq -n --argjson n "$now" '($n - 15 * 86400 | todate) as $a | ($n - 13 * 86400 | todate) as $b
+    | {watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "s15", status: "proposed", writtenAt: $a},
+      {id: "s13", status: "proposed", writtenAt: $b}, {id: "o1", status: "proposed"}, {id: "f1", status: "filed", writtenAt: $a}]}' > "$ta/patterns.json" \
+    || fail "the store could not be written"
+  fx_in 'export CONVEYOR_NOW='"$now"'; for r in "{\"mode\": \"diff\"}" "{\"mode\": \"history\", \"area\": \"mx\"}" "{\"mode\": \"history\"}"; do
+      psend "$TESTACTS/0000000000c7.txt" "$(jq -c ". + {id: \"0000000000c7\"}" <<<"$r")" done | jq -c .closed || exit 1; done'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'[]\n[]\n[{"id":"s15","reason":"not found again by the scan of 2025-12-12"}]' ] \
+    || fail "the scans with --diff and --area did not leave s15, or the full history scan did not list s15 alone in closed (exit $RC): $(cat "$T/$CASE/run.out")"
+  out=$(jq -c '[.patterns[] | [.id, .status, .closedReason, .writtenAt]]' "$ta/patterns.json")
+  [ "$out" = '[["s15","closed","not found again by the scan of 2025-12-12","2025-11-27T00:00:00Z"],["s13","proposed",null,"2025-11-29T00:00:00Z"],["o1","proposed",null,"2025-12-12T00:00:00Z"],["f1","filed",null,"2025-11-27T00:00:00Z"]]' ] \
+    || fail "the full history scan did not close s15 alone, or o1 did not take the scan's time: $out"
+}

@@ -3121,12 +3121,16 @@ text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is no
 
 A scan that ended done writes its patterns to `testactions/patterns.json`: `watermarkSha`, `lastScanId`,
 `lastScanAt` and `patterns` (`[{id, tier, severity, summary, target, signature, match, matchGlob, area,
-baselinePerWeek, status, dismissReason, closedReason, closedAt, filedIssue, filedIssues, filedEvidence, landedSha, before, after, outcome,
+baselinePerWeek, status, dismissReason, closedReason, closedAt, writtenAt, filedIssue, filedIssues, filedEvidence, landedSha, before, after, outcome,
 signatureKnown, healIds, baselineHealsPerWeek, afterHealsPerWeek}]`). A matched pattern has `signatureKnown` true. A store that an older scan wrote can also hold `afterPerWeek`, an old rate a week. A new pattern is `proposed`. A pattern that is filed, landed or
 dismissed keeps its status. A proposed pattern that the scan does not give again, and whose `target` is a
 path that the scanned head commit does not have, becomes `closed`: `closedReason` is "its target <path> is no longer in
 the project" (one line, at most 200 characters) and `closedAt` is the time. Then a proposed pattern that the scan
-does not give again, and that a `GONE` line of the scan names, becomes `closed` with the reason of that line. The store
+does not give again, and that a `GONE` line of the scan names, becomes `closed` with the reason of that line. A scan
+sets `writtenAt` to its time on each pattern it writes. A proposed pattern that has no `writtenAt` gets the end time
+of the newest done scan that gave it, or the time of the scan when no scan record gives it. Last, after a scan with no
+`--diff`, no `--area` and no `--source commits` or `--source selfheals`, a proposed pattern that the scan does not give
+again, and whose `writtenAt` is 14 days or more before the scan, becomes `closed` with the reason "not found again by the scan of <date>". The store
 keeps a closed pattern. A later scan that gives a closed pattern again, with a card, sets it `proposed` again, and
 clears `closedReason` and `closedAt`. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
 `--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
