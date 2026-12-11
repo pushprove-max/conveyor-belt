@@ -119,16 +119,16 @@ run_part(PARTS[0])
 
 # List prices in $ per million tokens: (input, output, cache read). Cache writes
 # are 1.25x input for the 5-minute TTL and 2x for 1 hour. Source:
-# https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-10.
+# https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-11.
 # The ":fast" Claude rows are that page's "Fast mode pricing" table, read
-# 2026-12-10; the cache multipliers stack on the fast input price. The gpt-*
+# 2026-12-11; the cache multipliers stack on the fast input price. The gpt-*
 # rows are Codex's models, from the Standard and Fast tables of
-# https://developers.openai.com/api/docs/pricing, read 2026-12-10 (a cache
+# https://developers.openai.com/api/docs/pricing, read 2026-12-11 (a cache
 # write is 1.25x input there too; "priority" in a Codex log is its fast mode).
 # The gemini-* rows are the Gemini models antigravity (agy) runs, as its model
 # page https://antigravity.google/docs/models lists them, read 2026-11-29, at
 # the Standard paid tier of https://aistudio.google.com/docs/pricing, read
-# 2026-12-10 (gemini-3.1-pro is that page's gemini-3.1-pro-preview). That
+# 2026-12-11 (gemini-3.1-pro is that page's gemini-3.1-pro-preview). That
 # page doubles Gemini 4 Argon and Gemini 4 Carbon from 2026-12-01, and Gemini
 # 3.8 Flash and Gemini 3.6 Flash from 2027-01-01 (PRICES_FROM). agy's Gemini
 # 3.7 Flash has no price there, so it stays unpriced. An agy slug names its

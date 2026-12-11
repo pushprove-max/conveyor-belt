@@ -160,13 +160,33 @@ t_h22realfile() {
   # The machine as the run finds it: no Git setting of this runner's (lib.sh), the home and a PATH folder outside
   # /tmp, and its own tracer build. The tracer env of the run that runs this file goes first, and the state daemon of
   # this case's slot Zygote (zyg_stdb()): with the sh-accel builtins unset, the inner engine has no stdb_rpc to ask it.
+  # For the failure message alone (the release suite of 1.42.0 failed here and no local run did): cardstore() removes
+  # the run's manifests, so a copy of them is saved before the real cardstore() runs, and cachedeps() (whose reason
+  # cardtrace() drops) is asked again after the run.
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB GIT_CONFIG_NOSYSTEM GIT_ATTR_NOSYSTEM GIT_CONFIG_GLOBAL XDG_CONFIG_HOME \
       BASH_ENV CONVEYOR_SH_ACCEL_SO CONVEYOR_SH_ACCEL_CACHED_ONLY CONVEYOR_STDB_SOCK CONVEYOR_ZYGOTE
     export HOME=/nonexistent-conveyor-home XDG_CACHE_HOME='"${T@Q}/${CASE@Q}"'/cache PATH=/nonexistent-conveyor-bin:$PATH
-    tests "$FXWT"; echo "rc $?"; echo "stored $(cut -f1 "$FXWT.deps/.stored" | paste -sd, -)"'
+    s='"${T@Q}/${CASE@Q}"'/deps.seen; eval "h22_$(declare -f cardstore)"
+    cardstore() { [ -z "${2:-}" ] || [ ! -d "$1.deps" ] || { rm -rf "$s" && cp -R "$1.deps" "$s"; }; h22_cardstore "$@"; }
+    tests "$FXWT"; echo "rc $?"; echo "stored $(cut -f1 "$FXWT.deps/.stored" | paste -sd, -)"
+    echo "cachedeps: $(cachedeps 2>&1 > /dev/null; echo "rc $?")"'
   grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx 'stored conveyor/tests/cardorigin.test.sh' "$T/$CASE/run.out" \
-    || fail "the card's run did not keep the pass of a real engine case file under the real tracer: $(cat "$T/$CASE/run.out" 2>&1; grep -h '^X ' "$FXWT".deps/* 2>/dev/null | sort -u | head -20; tail -20 "$FXWT.test" 2>&1 | sed 's/^/  | /')"
+    || fail "$(h22why "$T/$CASE")
+the card's run did not keep the pass of a real engine case file under the real tracer: $(cat "$T/$CASE/run.out" 2>&1; tail -20 "$FXWT.test" 2>&1 | sed 's/^/  | /')"
+}
+# Why t_h22realfile's run (<case folder>) kept no pass, on one line: the release keeps only a case's FAIL line, cut to
+# 200 characters (testfails(), lib/testrun.sh), so this goes first on it: the run's rc, cachedeps() asked again, and
+# what the saved manifests show: that no traced run reached cardstore() (cardtrace() or cachedeps() failed), that no
+# manifest was written, or their X lines. The copy is taken before fullstore() drops the X lines it ignores (such as
+# the host file's), so those show here too.
+h22why() { # <case folder>
+  local m=() s
+  s="no keep: $(grep -x 'rc [0-9]*' "$1/run.out" 2>/dev/null | paste -sd, -); $(grep '^cachedeps: ' "$1/run.out" 2>/dev/null | paste -sd, -);"
+  if [ ! -d "$1/deps.seen" ]; then echo "$s no traced run reached cardstore()"; return 0; fi
+  m=("$1/deps.seen"/*)
+  if [ ! -e "${m[0]}" ]; then echo "$s no manifest was written"; return 0; fi
+  echo "$s ${#m[@]} manifest(s), X: $(grep -h '^X ' "${m[@]}" | sort -u | head -40 | cut -c3- | paste -sd' ' -)"
 }
 
 # Bugs it catches, in the env a traced file's command gets (fileeach()): HOME moved to a folder of the run's own hid the
