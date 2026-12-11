@@ -565,9 +565,11 @@ FROMLINE='From: %s, who opened the issue this follows up.'
 HELDLINE='Filed held: it names %s. It starts once the owner releases it.'
 # jq: the one line a finding or a reason is kept as on the self-heals list, which healsunput() (lib/review.sh) matches,
 # and as the snapshot's reviewerrates() (one() of pylib/snapshot/declined.py) matches a review's finding to its declined
-# line. Here, as every command loads this file first.
+# line. Here, as every command loads this file first. The gsub runs only on a text with white space that is not one
+# space: jq's gsub takes time for each match, so on a long text that is one line already it was most of the time a
+# match of the self-heals list took (issue 3234), and there it changes nothing.
 # shellcheck disable=SC2034 # read by lib/followups.sh, lib/declinedadd.sh, lib/healslist.sh, lib/heals.sh, lib/review.sh and lib/donewhen.sh
-HEALSONE='def one: gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");'
+HEALSONE='def one: (if test("(?! )[[:space:]]|[[:space:]]{2}") then gsub("[[:space:]]+"; " ") else . end) | sub("^ "; "") | sub(" $"; "");'
 # That line for open issue <n> (its follow-up's or split part's), or nothing: fromof() of the issue in the open issues
 # the last pick asked GitHub for (ISSUES, asked(): the issue json a card holds has no author). Nothing for the owner's
 # issue, one not in that list, or no list. followups() (lib/followups.sh), splitfile() and splitcards() (lib/slices.sh) call it.
