@@ -743,6 +743,11 @@ revision, and the build machine refuses them if a run started after that read. A
 shows. If a newer run of the plan started since, the stop stops nothing and the bar tells you why. Only an admin can
 start, run again or stop a plan.
 
+While you can see the Plan page, it reads the plan list again by itself. It reads the list every 5 seconds while a
+plan, a review or a filing runs, and every 30 seconds when nothing runs. It also reads the list when a run ends, so
+the state, the stage ticks and a new decision show at once. When you go back to the page, it reads the list at once.
+If you open the page while a plan in view runs, the chat shows the answer of that run as the planner writes it.
+
 **Decisions** is the second stage. The list on the left has the plan's decisions, with a tick on each decision that
 has an option picked. The decision you are on has 2 to 4 option cards, each with a small picture of its layout and its pros and cons, and a table that
 compares the options. Click a card, or press `Alt+1` to `Alt+4`, to pick an option. The keys use the place of the

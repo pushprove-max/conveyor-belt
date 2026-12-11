@@ -2,7 +2,7 @@
 // Control Tower v2's Plan destination (parts/plan-page.js): the plan the stepper shows once Start plan is taken.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, $ } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, advance, seen, $ } from './dashboard-view.helpers.mjs';
 import { v2, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -155,4 +155,63 @@ test('a new snapshot redraws the record menu while Plan stays open, and keeps th
   await settle(); await settle();
   assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent), ['Choose a record…', '#42 Flaky lock test'], 'issue 41 closed, 42 opened');
   assert.equal($(w, '#plan-brief').value, 'Half a brief');
+});
+
+// ---- the plan list read again by the page itself ----
+// The page on Plan with the plan list w.listNow (list, which the test changes as the host would); w.plansAsks lists
+// the reads of it and w.logAsks the reads of a run's log (the shared fake server's).
+async function onPlan(list) {
+  const d = full();
+  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
+  const w = v2({ query: '?tab=plan' });
+  w.listNow = list;
+  w.plansReply = () => reply(w.listNow)();
+  deliver(w, d);
+  await settle(); await settle();
+  return w;
+}
+const reads = (w) => w.plansAsks.length;
+const RUNNING = { ...PLAN, state: 'running', run: 2, decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }] };
+
+// Bug it catches: a run's end event drew the page from the list it had and did not read it again, so the plan's state,
+// its stages and a decision the run saved stayed old until a draw of the Board read the list, up to 45 seconds later.
+test('the end event of a run reads the plan list again, and stage 2 shows the decision that read holds', async () => {
+  const w = await onPlan([RUNNING]);
+  $(w, '#plan-stage-2').click();
+  assert.doesNotMatch($(w, '.plan-decisions').textContent, /Pager/);
+  w.listNow = [{ ...RUNNING, state: 'done', planRev: 2, decisions: [...RUNNING.decisions, { id: 'D-02', title: 'Pager', options: [{ id: 'A', name: 'Pages' }, { id: 'B', name: 'Scroll' }] }] }];
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 4, more: false };
+  const n = reads(w);
+  advance(w, 2000);  // the log's next read (LOG_MS), which holds the end event; the list's own timer is not due yet
+  await settle(); await settle(); await settle();
+  assert.equal(reads(w) - n, 1, 'the end event makes one more read of api/plans');
+  assert.match($(w, '.plan-decisions').textContent, /Pager/, 'the decision the read holds is shown');
+});
+
+// Bug it catches: the page had no timer of its own, so a running plan, review or filing showed old data for 30 to 45
+// seconds; or a timer that read every 5 seconds once each had ended, or read the list while the document was hidden.
+test('the plan list is read every 5 s while a plan runs, every 30 s once none does, and not while hidden', async () => {
+  const w = await onPlan([RUNNING]);
+  w.listNow = [PLAN, OLDER];  // the run ends: the next read holds no plan running
+  let n = reads(w);
+  advance(w, 5000); await settle(); await settle();
+  assert.equal(reads(w) - n, 1, 'a plan runs: 5 s make 1 read');
+  n = reads(w);
+  advance(w, 5000); await settle(); await settle();
+  assert.equal(reads(w) - n, 0, 'each plan done: 5 s make 0 reads');
+  advance(w, 25000); await settle(); await settle();
+  assert.equal(reads(w) - n, 1, 'each plan done: 30 s make 1 read');
+  seen(w, false);
+  n = reads(w);
+  advance(w, 60000); await settle(); await settle();
+  assert.equal(reads(w) - n, 0, 'hidden: 60 s make 0 reads');
+  seen(w, true); await settle(); await settle();
+  assert.equal(reads(w) - n, 1, 'visible again: one read at once');
+});
+
+// Bug it catches: follow() was called from a send alone, so a page opened (or reloaded) on a plan that runs showed no
+// answer of that run and no Stop beside it.
+test('a page that opens on a running plan reads that run\'s log from cursor 0', async () => {
+  const w = await onPlan([RUNNING]);
+  assert.deepEqual(w.logAsks, [`api/plans/${PLAN.id}/log?repo=sample&cursor=0`]);
 });

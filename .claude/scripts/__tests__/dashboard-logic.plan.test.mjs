@@ -52,6 +52,17 @@ test('planStages: a stage past the last open is cut back to it, an invalid stage
   [0, -1, 6, 2.5, '3', 'x', null, undefined, NaN].forEach((n) => assert.equal(CT.planStages(all, n).at, 1, `stage ${String(n)}`));
 });
 
+// Bug it catches: the Plan page read the list only every 30 seconds while a review round or a filing ran (they have no
+// log to follow, so the list is all that shows their seats and journal), or every 5 seconds once each had ended.
+test('planBusy: a running plan, review round or filing command makes the list busy, and nothing else does', () => {
+  const done = { id: 'a', state: 'done', round: { state: 'done' }, filing: { state: 'done', running: false } };
+  assert.equal(CT.planBusy([done, { ...done, state: 'running' }]), true, 'a plan runs');
+  assert.equal(CT.planBusy([{ ...done, round: { state: 'running' } }]), true, 'a review round runs');
+  assert.equal(CT.planBusy([{ ...done, filing: { state: 'filing', running: true } }]), true, 'a filing runs');
+  assert.equal(CT.planBusy([{ ...done, filing: { state: 'filing', running: false } }]), false, 'a filing whose command ended runs no more');
+  [[done], [], null, 'x', [null, 'running']].forEach((list) => assert.equal(CT.planBusy(list), false, JSON.stringify(list)));
+});
+
 // Bug it catches: the Board's own copy of the reviewer cap (it arms more reviewers than `plan review` takes once the
 // engine's PRVSEATS changes), or a review called current after the plan's planRev moved past its round's (a planner
 // turn), which the filing gate refuses.

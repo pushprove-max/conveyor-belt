@@ -477,6 +477,11 @@
   // The run a stop of plan record p names: the run of p whose answer the chat follows (live, {id, run}), never one of
   // another plan; with none, the run the plan list says runs; else null (no run of p runs).
   const planStopRun = (live, p) => (obj(live) && obj(p) && live.id === p.id ? live.run : obj(p) && p.state === 'running' ? p.run : null);
+  // Whether something of the plan list (GET api/plans) runs now: a plan in the state running, a review round in the
+  // state running (its round), or a filing whose command runs (its filing journal). The Plan page reads the list again
+  // more often while one does. A list of another shape, or none, runs nothing.
+  const planBusy = (list) => (Array.isArray(list) ? list : []).some((p) => obj(p) && (p.state === 'running'
+    || (obj(p.round) && p.round.state === 'running') || (obj(p.filing) && p.filing.state === 'filing' && p.filing.running === true)));
   // The saved talk of plan id (GET api/plans/<id>/talk, its messages.jsonl, lib/planrun.sh: [{run, role: user or
   // assistant or note, text}]) as its chat lines, oldest first, each with its run: the owner's 'you', the planner's on
   // seat (in words), and the engine's note (a decision block not kept: plandecnote()) as an 'error' of conveyor plan.
@@ -509,6 +514,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planBusy, planTalk, planChat,
     planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();

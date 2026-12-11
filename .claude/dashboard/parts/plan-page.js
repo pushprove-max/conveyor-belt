@@ -29,11 +29,13 @@
 // its commands and the page's buttons go through one dispatcher (run()), so a command arms the same confirmation as
 // its button. Other text is a planner turn (POST api/plans/<id>/step) sent at once, whose answer is read into the
 // chat as it is written (GET api/plans/<id>/log), with Stop. A plan's chat starts with its saved talk (GET
-// api/plans/<id>/talk).
+// api/plans/<id>/talk). While Plan is in view, the page reads the plan list again on a timer of its own (tick()), and
+// follows a run that the list says is live (followLive()).
 // Every text is set by textContent or .value.
 (() => {
   'use strict';
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
+  const FAST_MS = 5000, SLOW_MS = 30000;  // the page's own timer reads it this often while something runs (CT_SHELL.planBusy), else
   const LOG_MS = 2000;  // a planner turn's log is read again this often while it has no end
   // repo -> the project's own draft: {stage, open, wait (the id a start returned, until a list read holds it:
   // CT_SHELL.planInView), source, record, brief, planner, reviewer, judge, armed, note, busy,
@@ -46,7 +48,8 @@
   const CT = () => window.CT_SHELL;
   const OTHER = '*other';  // the model menu's Other…: a name it does not list, typed in (no model starts with *)
   const SEATS = [['planner', 'Planner', 'builder'], ['reviewer', 'Reviewer', 'reviewer'], ['judge', 'Judge', 'judge']];  // [seat, name, its Rules role]
-  // talk (by plan id, its saved talk as last read: readTalk()) is the draft's too.
+  // talk (by plan id, its saved talk as last read: readTalk()) is the draft's too, as are cursor (by plan id, where its
+  // log was last read), shared and ran (by plan id, the run last followed: follow()).
   const draftOf = (repo) => {
     if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, wait: null, source: 'prompt', record: '', brief: '', planner: null, reviewer: null, judge: null, armed: null, note: null, busy: false, chat: [], lines: {}, live: null, dec: {}, talk: {} });
     return drafts.get(repo);
@@ -95,7 +98,8 @@
       .finally(() => { r.at = Date.now(); });
   }
   // The project's plan list, read when it has none or is READ_MS old; the page is drawn again once it comes, if it
-  // still shows that project's stepper. A read asked for again while one runs (after a start) runs once it ends.
+  // still shows that project's stepper, a run live in it is followed (followLive()), and the page's timer is set again
+  // from the list read (tick()). A read asked for again while one runs (after a start) runs once it ends.
   function load(repo) {
     const r = readOf(repo);
     if (r.busy) return;
@@ -104,9 +108,48 @@
     readNow(repo).finally(() => {
       r.busy = false;
       if (r.again) { r.again = false; r.at = 0; load(repo); } else (r.waits || []).splice(0).forEach((fn) => fn());
+      followLive(repo);
       redraw(repo);
+      if (!r.busy) tick();
     });
   }
+  // ---- the page's own timer: the plan list read again while Plan is in view ----
+  // Plan is in view: its page is on the Board, the shell shows the Plan destination (or no shell names one), and the
+  // document is visible.
+  const inView = () => {
+    const dest = document.documentElement.dataset.ctDest;
+    return Boolean(view && view.el.isConnected && !document.hidden && !(dest && dest !== 'plan'));
+  };
+  let gen = 0, timer = null, ticking = false;  // gen: each set or stop of the timer; a timer of an older one does nothing
+  function halt() {
+    gen += 1; ticking = false;
+    if (timer !== null) window.clearTimeout(timer);
+    timer = null;
+  }
+  // The timer set again: the list of the project in view read FAST_MS after the last read ended while something of it
+  // runs (a plan, a review round or a filing: CT_SHELL.planBusy), else SLOW_MS after (a project with no plan too). A
+  // read in flight is not started again: its end sets the timer (load()). Out of view, the timer stops.
+  function tick() {
+    halt();
+    if (!inView() || typeof window.fetch !== 'function') return;
+    const g = gen, { repo } = view, r = readOf(repo), every = CT().planBusy(r.list) ? FAST_MS : SLOW_MS;
+    ticking = true;
+    timer = window.setTimeout(() => {
+      if (g !== gen) return;
+      timer = null;
+      if (!inView() || view.repo !== repo || Date.now() - r.at < every) return tick();
+      if (!r.busy) { r.at = 0; load(repo); }
+    }, Math.max(0, every - (Date.now() - r.at)));
+  }
+  // Plan left, or the document hidden: the timer stops. Plan in view again: one read now, whose end sets the timer.
+  function seenAgain() {
+    if (!inView()) return halt();
+    if (ticking) return;
+    const r = readOf(view.repo);
+    if (!r.busy) { r.at = 0; load(view.repo); }
+  }
+  document.addEventListener('visibilitychange', seenAgain);
+  if (typeof window.MutationObserver === 'function') new window.MutationObserver(seenAgain).observe(document.documentElement, { attributes: true, attributeFilter: ['data-ct-dest'] });
   // The plan list read now, not at its next READ_MS: after a start, a resume, a stop or a pick. A promise that ends
   // once a read started after this call ends (a read in flight now may hold the list from before), or at once with no
   // fetch.
@@ -365,7 +408,8 @@
   }
   // ---- a planner turn's answer, read into the chat as it is written ----
   // Run n of plan id followed: a planner line of the chat, filled from the run's text events (GET
-  // api/plans/<id>/log, from the cursor of the plan's last read), read again LOG_MS later until the run's end event.
+  // api/plans/<id>/log, from the cursor of the plan's last read), read again LOG_MS later until the run's end event,
+  // which reads the plan list again (reread()): the state, the stages and a new decision show once it comes.
   // The line is run n's answer, so it gives way to the answer saved once the saved talk has it (CT_SHELL.planChat).
   function follow(repo, id, n) {
     const dr = draftOf(repo), p = plansIn(readOf(repo)).find((x) => x.id === id), seat = p ? seatWords(p) : '';
@@ -374,10 +418,23 @@
     dr.chat.push(m);
     if (!dr.cursor) dr.cursor = {};
     dr.live = { id, run: n, m, cursor: dr.cursor[id] || 0 };
+    (dr.ran = dr.ran || {})[id] = n;
     readLog(repo, dr.live);
   }
+  // A run live in the plan list and not followed here (the page opened on it, or it was started from the CLI): when the
+  // plan in view has the state running, the page follows no log for it, and it has not followed that run before (dr.ran,
+  // so a run whose end event was read, while the list still says it runs, is not read again with no end to come), its
+  // answer is read into the chat as a turn's is, from the plan's cursor (0 when the page has read none of its log).
+  // A log followed for another plan gives way to it; that plan's run is no longer marked as followed, so it is followed
+  // again from its cursor when it is back in view.
+  function followLive(repo) {
+    const dr = draftOf(repo), p = planOf(repo);
+    if (!p || p.state !== 'running' || !Number.isInteger(p.run) || p.run < 1 || (dr.live && dr.live.id === p.id) || (dr.ran && dr.ran[p.id] === p.run)) return;
+    if (dr.live && dr.ran) delete dr.ran[dr.live.id];
+    follow(repo, p.id, p.run);
+  }
   function readLog(repo, live) {
-    const dr = draftOf(repo), stop = (text) => { live.m.live = false; dr.live = null; if (text) say(repo, 'error', text, live.id); redraw(repo); };
+    const dr = draftOf(repo), stop = (text) => { live.m.live = false; dr.live = null; if (text) say(repo, 'error', text, live.id); redraw(repo); reread(repo); };
     if (dr.live !== live || typeof window.fetch !== 'function') return;
     window.fetch(`api/plans/${encodeURIComponent(live.id)}/log?repo=${encodeURIComponent(repo)}&cursor=${live.cursor}`)
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`the server answered ${res.status}`))))
@@ -802,6 +859,7 @@
     const drawn = view && view.el === el && view.repo === repo ? view.recs : null;
     view = { el, ctx, repo, d, recs: drawn };
     load(repo);
+    if (!readOf(repo).busy) tick();  // a read started here sets the timer as it ends
     if (!shows(el, repo) || JSON.stringify(recsOf(draftOf(repo))) !== drawn) paint();
   }
   window.DASH_APP.panel({

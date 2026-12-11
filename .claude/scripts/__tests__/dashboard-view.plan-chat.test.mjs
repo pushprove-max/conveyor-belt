@@ -4,7 +4,7 @@
 // listed seat, other text is a planner turn read into the chat with Stop, and Alt+1 to Alt+4 (by e.code) pick an
 // option as a click does. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, settle, later, full, cases, $ } from './dashboard-view.helpers.mjs';
+import { deliver, settle, later, advance, full, cases, $ } from './dashboard-view.helpers.mjs';
 import { v2, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -444,4 +444,16 @@ test('Send choices sends the choices the plan saved as one planner turn, and no 
   await settle(); await settle(); await settle();
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/step`]);
   assert.match(w.planPosts[0].body.message, /D-02 \(Layout\): Option B, changed: keep two tabs/);
+});
+
+// Bug it catches: a running plan opened with Resume plan while the page followed another plan's run was never followed,
+// as the page followed a live run only when it followed no log at all.
+test('a running plan opened while another plan\'s run is followed has its own log read', async () => {
+  const newer = { ...PLAN, state: 'running', run: 2 }, older = { ...PLAN, id: 'fedcba987654', state: 'running', run: 3, created: '2026-12-08T04:00:00Z' };
+  const w = await page([newer, older]);
+  assert.deepEqual(w.logAsks, [`api/plans/${PLAN.id}/log?repo=sample&cursor=0`], 'the newer plan is in view and followed');
+  if ($(w, '#plan-prev')) $(w, '#plan-prev').click();
+  $(w, `#plan-resume-${older.id}`).click(); await settle(); await settle();
+  advance(w, 5000); await settle(); await settle();  // the page's own 5 s list read, while a plan runs
+  assert.ok(w.logAsks.includes(`api/plans/${older.id}/log?repo=sample&cursor=0`), w.logAsks.join('\n'));
 });
