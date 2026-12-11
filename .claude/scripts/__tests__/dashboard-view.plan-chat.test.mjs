@@ -123,6 +123,25 @@ test('plain text is a planner turn sent at once, its answer read into the chat a
   assert.ok(!$(w, '#plan-chat-stop'), 'Stop goes once the run ends');
 });
 
+// Issue 3221. Bug it catches: the page joined a live turn's text events with a line break, where the engine joins them
+// with nothing (planfinish(), lib/planrun.sh), so a list item cut by its events showed in pieces; and a fenced block
+// still being written drawn as half a block. Events come in two reads, as the chat reads the log again.
+test('a live answer joins its text events with nothing, and shows "writing a block" for a block not yet closed', async () => {
+  const w = await page();
+  w.logReply = { events: [{ run: 2, kind: 'text', text: '1. Fi' }, { run: 2, kind: 'text', text: 'rst it' }], cursor: 9, more: false };
+  await chat(w, 'Show me.');
+  w.logReply = { events: [{ run: 2, kind: 'text', text: 'em\n\n```plan\n- a' }], cursor: 10, more: false };
+  later(w); await settle(); await settle();
+  const body = () => lastLine(w).querySelector('.cli-msg-body');
+  assert.deepEqual(Array.from(body().querySelectorAll('li'), (li) => li.textContent), ['First item'], 'one item, whole');
+  assert.ok(!body().querySelector('pre') && !/- a/.test(body().textContent), 'the open block is not drawn');
+  assert.equal(body().querySelector('.board-from').textContent, 'writing a block');
+  w.logReply = { events: [{ run: 2, kind: 'text', text: '\n```' }], cursor: 11, more: false };
+  later(w); await settle(); await settle();
+  assert.equal(body().querySelector('pre').textContent, '- a', 'the closed block shows');
+  assert.ok(!/writing a block/.test(body().textContent));
+});
+
 // Bug it catches: the Stop beside an answer armed on the newest plan, not on the older plan that writes the answer (a
 // plan run again): the Board then says no run is active, or stops another plan's run. And a Stop beside run 2's answer
 // that arms and sends run 3, started since in another session, once the list the Board reads holds run 3 before the

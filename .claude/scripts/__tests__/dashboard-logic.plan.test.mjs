@@ -296,3 +296,32 @@ test('planStopRun: the run the chat follows of this plan, else the run the list 
   assert.equal(CT.planStopRun(null, p), 2);
   assert.equal(CT.planStopRun(null, { ...p, state: 'done' }), null, 'no run of a plan that is not running');
 });
+
+// Plan's Markdown part (parts/plan-md.js, window.PLAN_MD), drawn with an element maker of plain objects. Its inline
+// pattern is built from the shared text part's code span pattern; these answers hold no code span, so a pattern that
+// never matches stands in for it.
+const mdCtx = { window: { DASH_APP: { text: { CODE: /(?!)/, unpad: (c) => c } } } };
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-md.js', import.meta.url), 'utf8'), mdCtx);
+const mdH = (tag, cls, text) => {
+  const kids = text == null ? [] : [String(text)];
+  return { tag, cls: cls || null, kids, append: (...xs) => { kids.push(...xs); } };
+};
+const mdText = (n) => (typeof n === 'string' ? n : n.kids.map(mdText).join(''));
+const mdTags = (n) => (typeof n === 'string' ? [] : [n.cls === 'board-from' ? `${n.tag}.board-from` : n.tag, ...n.kids.flatMap(mdTags)]);
+const live = (s) => mdCtx.window.PLAN_MD.el(mdH, s, null, true);
+
+// Bug it catches: the live check of an open block read fences at any indent, where the drawing reads them only at an
+// indent of 0 to 3: a closer indented 4 spaces ended the block early and showed half of it as code, and a line
+// indented 4 spaces that starts with backticks hid the text after it. And the check cut the answer at the open block
+// before the length limit was read, so an answer over the limit was drawn as Markdown.
+test('PLAN_MD.el live: an open block is read as the drawing reads fences, and the length limit holds', () => {
+  const open = live('# Run\n```\npwd\n    ```');
+  assert.deepEqual(mdTags(open), ['div', 'h1', 'p.board-from'], 'a closer indented 4 spaces does not close the block');
+  assert.equal(mdText(open), 'Runwriting a block');
+  const shut = live('# Run\n```\npwd\n    ```\n```\n\n    ```not a fence\nafter');
+  assert.deepEqual(mdTags(shut), ['div', 'h1', 'pre', 'code', 'p'], 'an indented line is no opener');
+  assert.match(mdText(shut), /after$/);
+  const long = live(`# Run\n\`\`\`\n${'x'.repeat(200001)}`);
+  assert.deepEqual(mdTags(long), ['div'], 'over the limit the whole answer is plain text');
+  assert.match(mdText(long), /^# Run\n```\nx/);
+});

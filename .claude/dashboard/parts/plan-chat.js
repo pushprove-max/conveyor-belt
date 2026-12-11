@@ -71,8 +71,9 @@
     }
     const body = h('div', 'cli-msg-body');
     // The planner's answer as Markdown (parts/plan-md.js); a line of the user, an error or a note as a reason is drawn.
+    // A live answer shows a fenced block that is not closed yet as the line "writing a block".
     if (!m.text) body.textContent = 'No text yet.';
-    else if (m.role === 'planner') body.append(window.PLAN_MD.el(h, m.text, to));
+    else if (m.role === 'planner') body.append(window.PLAN_MD.el(h, m.text, to, !!m.live));
     else ctx.text.fill(body, m.text, '', new Set(), 'why');
     box.append(meta, body);
     return box;

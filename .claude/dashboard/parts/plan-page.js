@@ -473,8 +473,10 @@
         if (!reading()) return;
         if (!j || !Array.isArray(j.events) || !Number.isInteger(j.cursor) || j.cursor < live.cursor) throw new Error('the server gave no log of the shape the Board reads');
         const mine = j.events.filter((e) => e && typeof e === 'object' && e.run === live.run);
-        const said = mine.filter((e) => e.kind === 'text' && typeof e.text === 'string').map((e) => e.text).join('\n');
-        if (said) live.m.text = live.m.text ? `${live.m.text}\n${said}` : said;
+        // The text events joined with nothing between them, as the engine joins them for the talk (planfinish(),
+        // lib/planrun.sh): an event can end in the middle of a line.
+        const said = mine.filter((e) => e.kind === 'text' && typeof e.text === 'string').map((e) => e.text).join('');
+        if (said) live.m.text += said;
         live.cursor = j.cursor; dr.cursor[live.id] = j.cursor;
         // The newest start event read says whether the plan spends the cards' Claude account (sharedAccount, lib/planrun.sh
         // plango()), kept with its run: sharedEl() says so under the planner.

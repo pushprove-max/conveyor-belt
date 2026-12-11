@@ -94,6 +94,7 @@
     let k = j;
     while (k < lines.length && (!lines[k].trim() || ind(lines[k]) >= it.col)) k++;
     const [b, n] = blockEl(h, lines.slice(j, k).map((x) => x.slice(it.col)), 0, to, seen);
+    if (!seen.closed && k === lines.length) seen.open = j;
     for (let x = j; x < j + n; x++) seen.fenced.add(x);
     it.text.push(b);
     return n;
@@ -155,9 +156,10 @@
   // plandecision.jq fenceblocks: three backticks and the word) that the engine saved from this answer (to.kind) shows
   // as one line in its place: of a talk turn, a decision block that no note names; of a draft turn, the plan and issues
   // blocks. seen.decisions: the decision blocks of the answer so far, as the engine counts them in its note ("decision
-  // block <k> not saved"); seen.fenced gets the lines of the block.
+  // block <k> not saved"); seen.fenced gets the lines of the block; seen.closed: whether a fence closes this block.
   function blockEl(h, lines, i, to, seen) {
     const w = BLOCK.exec(lines[i]), got = fence(h, lines, i), j = got[1], kind = to ? to.kind : null;
+    seen.closed = got[2];
     if (w && w[1] === 'decision') seen.decisions++;
     if (!w || !kind || !got[2]) return [got[0], j];
     const body = lines.slice(i + 1, j - 1).join('\n');
@@ -196,14 +198,25 @@
   // mockup(name): stage 3 on it}. A move that is null (its stage is shut) leaves its line as plain text.
   // An answer with a line outside a block that the engine's fence reader may read in another way than this part does
   // (ODD) shows no block as saved: the engine's count of its blocks, which its notes name, may differ from this part's.
-  function el(h, text, to) {
+  // live: the answer is still being written (parts/plan-chat.js msgEl()): a fenced block that no fence closes and that
+  // runs to the end of the text, as this part reads its fences, shows as the line "writing a block" in its place.
+  function el(h, text, to, live) {
     const s = String(text ?? '');
     if (s.length > MAX) return h('div', 'plan-md', s);
-    const lines = s.replace(/\r\n?/g, '\n').split('\n'), seen = { decisions: 0, fenced: new Set() }, box = draw(h, lines, to, seen);
-    if (!to || !to.kind || !lines.some((x, n) => !seen.fenced.has(n) && ODD.test(x))) return box;
-    return draw(h, lines, { ...to, kind: null }, { decisions: 0, fenced: new Set() });
+    const lines = s.replace(/\r\n?/g, '\n').split('\n');
+    let seen = { decisions: 0, fenced: new Set() }, box = draw(h, lines, to, seen);
+    if (to && to.kind && lines.some((x, n) => !seen.fenced.has(n) && ODD.test(x))) {
+      to = { ...to, kind: null };
+      seen = { decisions: 0, fenced: new Set() };
+      box = draw(h, lines, to, seen);
+    }
+    if (!live || seen.open === undefined) return box;
+    box = draw(h, lines.slice(0, seen.open), to, { decisions: 0, fenced: new Set() });
+    box.append(h('p', 'board-from', 'writing a block'));
+    return box;
   }
-  // The lines of an answer drawn into one element (el()'s; seen: blockEl()'s).
+  // The lines of an answer drawn into one element (el()'s; seen: blockEl()'s, and open: the first line of a fenced
+  // block that no fence closes and that runs to the end of lines).
   function draw(h, lines, to, seen) {
     const box = h('div', 'plan-md');
     let i = 0;
@@ -213,6 +226,7 @@
       if (!line.trim()) { i++; continue; }
       if (FENCE.test(line)) {
         got = blockEl(h, lines, i, to, seen);
+        if (!seen.closed) seen.open = i;
         for (let x = i; x < got[1]; x++) seen.fenced.add(x);
       }
       else if (HEAD.test(line)) { const m = HEAD.exec(line); got = [inline(h, h(`h${m[1].length}`, 'plan-md-h'), m[2]), i + 1]; }
