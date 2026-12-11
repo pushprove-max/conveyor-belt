@@ -20,8 +20,9 @@
   const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
   const ITEM = /^( *)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
   const SEP = /^ *\|? *:?-+:? *(?:\| *:?-+:? *)*\|? *$/;
-  // A line that opens or closes an HTML tag, or a comment: a block of its own, drawn as written.
-  const HTML = /^ {0,3}(?:<\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$)|<!--)/;
+  // A line that opens or closes an HTML tag, or a comment, a declaration (<!DOCTYPE ...>), a CDATA section or a
+  // processing instruction (<?xml ...?>): a block of its own, drawn as written.
+  const HTML = /^ {0,3}(?:<\/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$)|<!--|<![A-Za-z]|<!\[CDATA\[|<\?)/;
   // Code span (the shared text parts' CODE, DASH_APP.text in parts/app-text.js, as its groups 1 and 2); bold (** or
   // __); italic (* or _, an _ not inside a word); link [text](address). Made at the first draw, when app-text.js is in.
   let INLINE = null;
@@ -45,7 +46,9 @@
   const cells = (line) => line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
   const isTable = (lines, i) => lines[i].includes('|') && i + 1 < lines.length && SEP.test(lines[i + 1])
     && lines[i + 1].includes('|') && cells(lines[i + 1]).length === cells(lines[i]).length;
-  const starts = (lines, i) => FENCE.test(lines[i]) || HEAD.test(lines[i]) || RULE.test(lines[i]) || ITEM.test(lines[i]) || HTML.test(lines[i]) || isTable(lines, i);
+  // Whether lines[i] starts a block other than a table; starts() also counts a table's header row.
+  const opens = (lines, i) => FENCE.test(lines[i]) || HEAD.test(lines[i]) || RULE.test(lines[i]) || ITEM.test(lines[i]) || HTML.test(lines[i]);
+  const starts = (lines, i) => opens(lines, i) || isTable(lines, i);
 
   // The fenced block at lines[i]: [pre, the line after its closing fence (or the end, when none closes it), whether a
   // fence closes it].
@@ -62,8 +65,11 @@
     head.forEach((c) => hr.append(inline(h, h('th'), c)));
     thead.append(hr);
     let j = i + 2;
-    // A row holds a bar; a line that starts another block (a heading "## A | B") ends the table.
-    for (; j < lines.length && lines[j].trim() && lines[j].includes('|') && !starts(lines, j); j++) {
+    // A row holds a bar; a line that starts another block (a heading "## A | B") ends the table, as does the header of
+    // a table of another count of columns. A row followed by a row of dashes ("| - | - |") as many as the table's
+    // columns is a body row, not the header of a new table.
+    const ends = (k) => opens(lines, k) || (isTable(lines, k) && cells(lines[k]).length !== head.length);
+    for (; j < lines.length && lines[j].trim() && lines[j].includes('|') && !ends(j); j++) {
       const row = cells(lines[j]), tr = h('tr');
       head.forEach((_, k) => tr.append(inline(h, h('td'), row[k] ?? '')));
       tbody.append(tr);
@@ -99,9 +105,25 @@
     it.text.push(b);
     return n;
   }
+  // The item a line indented ind spaces under the last of items goes to: the last item of the list inside it, when that
+  // list is the item's last part and ind reaches that item's text (any ind for text, which may run on lazily), else
+  // that item.
+  const under = (items, ind = Infinity) => {
+    const it = items[items.length - 1], last = it.text[it.text.length - 1];
+    const sub = last && last.nested === true ? last.items[last.items.length - 1] : null;
+    return sub && ind >= sub.col ? sub : it;
+  };
+  // Item m (ITEM's match) inside item it. A switch from bullets to numbers (or back), or a part of the item after the
+  // list inside (a rule), starts a list of its own. The list is a part of the item's text, so it is drawn in its place.
+  const nestItem = (it, m) => {
+    const text = it.text, kind = /\d/.test(m[2]);
+    let sub = text[text.length - 1];
+    if (!sub || sub.nested !== true || sub.ordered !== kind) text.push(sub = { nested: true, ordered: kind, items: [] });
+    sub.items.push({ text: [m[3]], n: parseInt(m[2], 10), col: m[0].length - m[3].length });
+  };
   // The list at lines[i]: items of its kind (bullet or numbered) at its own indent, each with the items indented 2 or
   // more spaces under it as 1 level inside it (a list a run of one kind), and lines indented under an item as more of
-  // its text. A blank line ends it unless an item comes next; a rule ends it. A fence on a later line of an item,
+  // its text. A blank line ends it unless an item comes next; a rule at its indent ends it. A fence on a later line of an item,
   // indented at least as far as the item's text, is a block in the item (blockEl()), up to its closing fence or a line
   // indented less, as the engine's fence reader reads it (pylib/fences.py); to and seen are blockEl()'s.
   function list(h, lines, i, to, seen) {
@@ -115,30 +137,30 @@
         if (k < lines.length && ITEM.test(lines[k]) && ITEM.exec(lines[k])[1].length >= base) continue;
         break;
       }
-      if (RULE.test(line)) break;  // "- - -" is a rule, not an item
+      if (RULE.test(line)) {  // "- - -" is a rule, not an item
+        // At the list's indent it ends the list; indented under an item's text it is a rule in that item: in the item
+        // inside, when it reaches that item's text, else after the list inside.
+        const ind = /^ */.exec(line)[0].length;
+        if (ind < base + 2) break;
+        under(items, ind).text.push(h('hr'));
+        continue;
+      }
       if (m && m[1].length < base + 2) {
         if (/\d/.test(m[2]) !== ordered || m[1].length < base) break;
-        items.push({ text: [m[3]], n: parseInt(m[2], 10), subs: [], col: m[0].length - m[3].length });
+        items.push({ text: [m[3]], n: parseInt(m[2], 10), col: m[0].length - m[3].length });
       } else if (m && items.length) {
-        // An item inside: a switch from bullets to numbers (or back) starts a list of its own kind.
-        const subs = items[items.length - 1].subs, kind = /\d/.test(m[2]);
-        if (!subs.length || subs[subs.length - 1].ordered !== kind) subs.push({ ordered: kind, items: [] });
-        subs[subs.length - 1].items.push({ text: [m[3]], n: parseInt(m[2], 10), col: m[0].length - m[3].length });
+        nestItem(items[items.length - 1], m);
       } else if (/^ {2,}\S/.test(line) && items.length) {
-        const subs = items[items.length - 1].subs, last = subs[subs.length - 1];
-        j += itemLine(h, lines, j, last ? last.items[last.items.length - 1] : items[items.length - 1], to, seen) - 1;
+        j += itemLine(h, lines, j, under(items), to, seen) - 1;
       } else break;
     }
     const el = listEl(h, ordered, items[0].n);
-    items.forEach((it) => {
-      const li = itemEl(h, it.text);
-      it.subs.forEach((s) => {
-        const sub = listEl(h, s.ordered, s.items[0].n);
-        s.items.forEach((x) => sub.append(itemEl(h, x.text)));
-        li.append(sub);
-      });
-      el.append(li);
-    });
+    const subEl = (s) => {
+      const sub = listEl(h, s.ordered, s.items[0].n);
+      s.items.forEach((x) => sub.append(itemEl(h, x.text)));
+      return sub;
+    };
+    items.forEach((it) => el.append(itemEl(h, it.text.map((x) => (x && x.nested === true ? subEl(x) : x)))));
     return [el, j];
   }
   const json = (s) => { try { return JSON.parse(s); } catch { return undefined; } };

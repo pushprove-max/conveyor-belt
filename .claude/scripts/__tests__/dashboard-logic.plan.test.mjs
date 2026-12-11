@@ -325,3 +325,31 @@ test('PLAN_MD.el live: an open block is read as the drawing reads fences, and th
   assert.deepEqual(mdTags(long), ['div'], 'over the limit the whole answer is plain text');
   assert.match(mdText(long), /^# Run\n```\nx/);
 });
+
+const saved = (s) => mdCtx.window.PLAN_MD.el(mdH, s, null, false);
+// Bug it catches: the HTML check missed a declaration (<!DOCTYPE ...>), so the line went to the inline parser and its
+// asterisks showed as bold, where a line of HTML shows as text.
+test('PLAN_MD.el: an HTML declaration line shows as text, its asterisks kept', () => {
+  const d = saved('<!DOCTYPE html SYSTEM "**draft**">');
+  assert.deepEqual(mdTags(d), ['div', 'p']);
+  assert.equal(mdText(d), '<!DOCTYPE html SYSTEM "**draft**">');
+});
+
+// Bug it catches: a body row followed by a row of dashes was read as a new header and separator, so the table split in
+// two with no body rows.
+test('PLAN_MD.el: a table body row of dashes only stays a body row of the same table', () => {
+  const t = saved('| Task | Owner |\n| --- | --- |\n| Back up | Ops |\n| - | - |');
+  assert.deepEqual(mdTags(t), ['div', 'table', 'thead', 'tr', 'th', 'th', 'tbody', 'tr', 'td', 'td', 'tr', 'td', 'td']);
+  assert.equal(mdText(t), 'TaskOwnerBack upOps--');
+});
+
+// Bug it catches: a rule indented under a list item ended the outer list, so the rule showed at the top level and the
+// next nested item started a top-level list of its own.
+test('PLAN_MD.el: a rule inside a list item stays in the item and keeps the nested list under it', () => {
+  const kidTags = (n) => n.kids.map((k) => (typeof k === 'string' ? 'text' : k.tag));
+  const l = saved('- Back up\n  - - -\n  - Restore');
+  assert.deepEqual(kidTags(l), ['ul'], 'one top-level list, no top-level rule');
+  assert.deepEqual(kidTags(l.kids[0].kids[0]), ['text', 'hr', 'ul'], 'the rule and the nested list are in the item');
+  assert.equal(mdText(l), 'Back upRestore');
+  assert.deepEqual(kidTags(saved('- Back up\n- - -\n- Restore')), ['ul', 'hr', 'ul'], 'a rule at the list\'s indent still ends it');
+});
