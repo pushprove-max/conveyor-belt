@@ -112,6 +112,17 @@ test('plan review: each seat is estimated by its own model, and accepts are reco
     [{ id: 'F2', how: 'decline', round: 1, reason: 'why' }, { id: 'F3', how: 'defer', round: 1 }, { id: 'F1', how: 'accept', round: 1 }]);
 });
 
+// Bug it catches: an OpenCode seat with "no estimate" after a paid review on its model, in Start plan and Review plan:
+// the spend ledger keeps the model as sent (opencode:<provider>/<model>), the draft seat keeps it bare, and seatUsd
+// compared the two texts as they are.
+test('plan review: an OpenCode seat is estimated from the spend recorded on its model', () => {
+  const m = 'openrouter/deepseek/deepseek-v4.1-flash-1017';
+  const p = { seatUsd: [{ cli: 'opencode', model: `opencode:${m}`, effort: 'high', usd: 0.04, n: 2 }] };
+  const s = { cli: 'opencode', model: m, effort: 'high' };
+  assert.equal(RV.seatUsd(p, s), 0.04, 'the bare draft model matches its sent form in the ledger');
+  assert.deepEqual(plain(RV.estimate(p, [s], s)), { reviewers: 0.04, judge: 0.04 });
+});
+
 // Bug it catches: a disposition sent with no round, so `plan decide` recorded a decline made on round 1's F1 on round
 // 2's F1, another finding; or a recorded decline that could not be reopened (Reopen refused, or the open never sent),
 // so it stayed in the filing gate's exceptions; or a draft left from before another tab recorded a disposition sent

@@ -184,10 +184,12 @@
   const liveNames = (names, r, rev) => (r && r.names ? r.names : r && r.rev === rev ? names : new Map());
   // The cost of one review seat ({cli, model, effort}) on plan record p's host: the mean of its seatUsd line (`plan
   // list`, planseatusd() in lib/planrun.sh) of that CLI, model and effort, else of that CLI and model at any effort
-  // (each line by its count of seats); null when the host has reviewed on neither.
+  // (each line by its count of seats); null when the host has reviewed on neither. Both models are compared as sent
+  // (CT_SHELL.sentModel()): the ledger keeps an OpenCode model as opencode:<provider>/<model>, a draft seat bare.
   function seatUsd(p, s) {
     const all = obj(p) && Array.isArray(p.seatUsd) ? p.seatUsd.filter((x) => obj(x) && typeof x.usd === 'number' && x.usd >= 0 && nat(x.n, 1)) : [];
-    const same = s ? all.filter((x) => x.cli === s.cli && x.model === s.model) : [], exact = same.find((x) => x.effort === s.effort);
+    const sent = window.CT_SHELL.sentModel, m = s ? sent(s.cli, s.model) : null;
+    const same = s ? all.filter((x) => x.cli === s.cli && sent(x.cli, x.model) === m) : [], exact = same.find((x) => x.effort === s.effort);
     if (exact) return exact.usd;
     const n = same.reduce((a, x) => a + x.n, 0);
     return n ? same.reduce((a, x) => a + x.usd * x.n, 0) / n : null;
