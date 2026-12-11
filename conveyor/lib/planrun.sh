@@ -56,13 +56,22 @@ PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole 
 PLANPINS=200             # the most pins and boxes `plan pins` keeps (planpinsput())
 PLANPINSB=262144         # the most bytes of the pins file `plan pins` takes (planpinsput())
 # The owner's message of a draft turn (`plan draft`, plancmd() and plango()), whose answer the engine saves as the plan
-# and its batch. It names each rule of the filing's checks that the draft step makes too (pfdraftcheck(),
-# commands/plan-file.sh; planissues and heldcheck(), commands/parts.sh). Bug: it named neither the items nor the
-# Controls bullets, so a draft that followed it failed the preflight.
-PLANDRAFT='Write the plan and its issues from the decisions as chosen and the newest mockup. Answer with one fenced block that starts with three backticks and the word plan and holds the plan as Markdown, and one fenced block that starts with three backticks and the word issues and holds a JSON array of 2 to 40 objects with title and body: first the parent issue, then its parts in the order they land. Each body has the sections Cause, What to build, Design and Done when as level 2 headings, and a line that starts with Benefit: or Guards:. Each item of the plan (a line outside fenced blocks that starts with "- ", "* " or a number and a dot) is in the body of an issue word for word; an item that no issue builds is given again, with the same text, as a bullet of a "## Not filed" section of the plan. A part that builds a region of the mockup has a line that starts with Mockup lines: and gives the line ranges as M<a>-<b>. Such a part has a "## Controls" section with a bullet - "<label>": <what it sends or changes, and what the user then sees> for each control that the mockup draws in its ranges. Each mockup line that draws a control is in the ranges of a part, or on a line of the plan that starts with Mockup not built:. The parent issue has no Mockup lines: line. A part that needs an earlier issue of the array to land first has a line Depends on: @<k>, k the place of that issue in the array from 1.'
+# and its batch: the form of the answer. The rules of form that the filing's checks apply (pfdraftcheck(),
+# commands/plan-file.sh; planissues and heldcheck(), commands/parts.sh) are in PLANFORM, which plandraftmsg() puts
+# after it. Bug: the message named some of those rules only, so each draft that followed it met the next check.
+PLANDRAFT='Write the plan and its issues from the decisions as chosen and the newest mockup. Answer with one fenced block that starts with three backticks and the word plan and holds the plan as Markdown, and one fenced block that starts with three backticks and the word issues and holds a JSON array of 2 to 40 objects with title and body: first the parent issue, then its parts in the order they land. The plan and each body follow the rules below.'
+PLANFORM=$HERE/lib/plan-issue-form.md # the rules of form of a plan and its issues, the one text of them a planner gets
 # The text events of a run, from its CLI's output lines (TATEXT, lib/testaction.sh): Claude's, Codex's, OpenCode's and agy's.
 PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
 plandie() { echo "conveyor: $1" >&2; return "${2:-2}"; } # <why> [exit]
+# The message of a draft turn: PLANDRAFT, a blank line, then the text of PLANFORM. Exit 2 when that file is missing or
+# holds no text, as a draft without its rules fails the filing's checks.
+plandraftmsg() {
+  local f
+  f=$(cat -- "$PLANFORM" 2>/dev/null) && [ -n "${f//[[:space:]]/}" ] \
+    || { plandie "the rules of form of a plan's issues, $PLANFORM, are missing or empty: install the plugin again (/plugin install conveyor-belt@conveyor-belt); no draft started"; return; }
+  printf '%s\n\n%s' "$PLANDRAFT" "$f"
+}
 planok() { [[ ${1:-} =~ ^[0-9a-f]{12}$ ]] && [ -f "$PLANS/$1/plan.json" ]; } # <id>: a plan of this host
 # The plans folder made, it and each folder and file under it open to its owner alone (an older one made with the umask
 # too, at each plan command: plancmd()): the talks are private, and only the planner may change a record or the ledger.
@@ -220,7 +229,7 @@ planline() {
 # keeps it for the plan's later runs; a refused run keeps the plan's seat. Bug: the Board's /model on an open plan
 # could not move its next turn off the plan's first seat.
 plango() {
-  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli model effort left mk=${3:-} df='' dv='' why=''
+  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli model effort left mk=${3:-} df='' dv='' why='' dm lt
   r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps run n planusd cap cli cli model model effort effort || return 1
   [ -n "$2" ] || mk=$(jq -r --argjson n "$n" 'if .mockupRun == $n then "mockup" elif .draftRun == $n then "draft" else "" end' <<<"$r") || return 1
   [ "$state" != running ] || ! p_alive "$pid" "$ps" || { plandie "plan $id has a live run, $n; nothing started"; return; }
@@ -236,6 +245,8 @@ plango() {
   if [ "$mk" = draft ]; then
     s=$(plandecticked "$id") || return 1
     [ "$s" = true ] || { plandie "each decision needs a choice first: plan $id has no decision, or one with no choice (plan pick); nothing started"; return; }
+    # Each draft turn, a resume too, needs the rules of form (plandraftmsg()); a resume after a failed check sends them.
+    dm=$(plandraftmsg) || return
     # What the draft is given, taken under the lock before its prompt is read: an artifact saved while it runs makes
     # its batch stale (draftOf), and its batch names this mockup. Bug: the save hashed and named the artifacts as they
     # were at its end, so a mockup stored during the turn gave a fresh batch of a version the planner never read.
@@ -259,7 +270,12 @@ plango() {
     planline "$((n + 1))" user "$why$2" >> "$d/messages.jsonl" || return 1
   else
     [ "$last" = user ] || { plandie "the last turn of plan $id has its answer: send a new message (plan step $id <message file>); nothing started"; return; }
-    [ -z "$why" ] || planline "$((n + 1))" user "$why$PLANDRAFT" >> "$d/messages.jsonl" || return 1
+    # A resumed draft turn whose last message does not end with the rules of form as they are now (one stored before
+    # an upgrade, or before the file changed) is sent them again. Bug: a draft stopped before the upgrade resumed with
+    # its stored message and no rules.
+    lt=$(tail -n 1 "$d/messages.jsonl" | jq -r '.text // empty') || return 1
+    [ "$mk" != draft ] || { [ -z "$why" ] && [[ $lt == *"$dm" ]]; } \
+      || planline "$((n + 1))" user "$why$dm" >> "$d/messages.jsonl" || return 1
   fi
   n=$((n + 1)); mkdir -p "$d/runs" || return 1
   # The run's prompt, made here under the lock with draftOf's hash (above), not by the runner: an artifact replaced
@@ -955,7 +971,7 @@ plancmd() {
       case $c in
         step) m=$(planmsg "${!#}") || return; planlocked "$1" plango "$1" "$m" "" "" "${3:-}" "${5:-}" "${7:-}" ;;
         mockup) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" mockup ;;
-        draft) planlocked "$1" planat "$1" "${3:-}" plango "$1" "$PLANDRAFT" draft ;;
+        draft) m=$(plandraftmsg) || return; planlocked "$1" planat "$1" "${3:-}" plango "$1" "$m" draft ;;
         resume) planlocked "$1" planat "$1" "${3:-}" plango "$1" "" ;;
         stop) planstop "$1" "$run" "${3:-}" "$rnd" ;;
         pick) planlocked "$1" planat "$1" "${5:-}" planpick "$1" "$2" "$3" ;;

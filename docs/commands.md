@@ -949,7 +949,10 @@ Plans:
   each item of the plan is in a body, each control of the mockup is in a `Mockup lines:` range and on a `## Controls`
   bullet, the sections and lines of each body, and the size of each issue under the split settings (`split-limits`).
   When GitHub cannot be read, the size check counts each `Depends on: @<k>` as the shortest issue number, and
-  `plan preflight` counts it again. The message of the turn names the item and Controls rules. Else the turn ends failed with the reason, after "the draft fails a check of its filing:" for a check of
+  `plan preflight` counts it again. The message of the turn gives, after the form of the answer, the rules of form that these checks apply, with an
+  example of each. These rules come with the plugin. When the message of a draft does not end with the rules as they
+  are now, for example a draft that started before an update, `plan resume` sends the message again with them. When they are missing, `plan draft` and a `plan resume` of a
+  draft start no turn, exit 2 and say so. Else the turn ends failed with the reason, after "the draft fails a check of its filing:" for a check of
   `plan preflight`, and the plan keeps neither. A draft keeps
   no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too. When the
   last draft failed a check of its filing, the next `plan draft` or `plan resume` gives the planner that reason
