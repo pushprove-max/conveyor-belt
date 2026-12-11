@@ -170,7 +170,7 @@ t_h22realfile() {
     s='"${T@Q}/${CASE@Q}"'/deps.seen; eval "h22_$(declare -f cardstore)"
     cardstore() { [ -z "${2:-}" ] || [ ! -d "$1.deps" ] || { rm -rf "$s" && cp -R "$1.deps" "$s"; }; h22_cardstore "$@"; }
     tests "$FXWT"; echo "rc $?"; echo "stored $(cut -f1 "$FXWT.deps/.stored" | paste -sd, -)"
-    echo "cachedeps: $(cachedeps 2>&1 > /dev/null; echo "rc $?")"'
+    { cachedeps 2>&1 > /dev/null; echo "rc $?"; } > '"${T@Q}/${CASE@Q}"'/deps.out'
   grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx 'stored conveyor/tests/cardorigin.test.sh' "$T/$CASE/run.out" \
     || fail "$(h22why "$T/$CASE")
 the card's run did not keep the pass of a real engine case file under the real tracer: $(cat "$T/$CASE/run.out" 2>&1; tail -20 "$FXWT.test" 2>&1 | sed 's/^/  | /')"
@@ -179,14 +179,53 @@ the card's run did not keep the pass of a real engine case file under the real t
 # 200 characters (testfails(), lib/testrun.sh), so this goes first on it: the run's rc, cachedeps() asked again, and
 # what the saved manifests show: that no traced run reached cardstore() (cardtrace() or cachedeps() failed), that no
 # manifest was written, or their X lines. The copy is taken before fullstore() drops the X lines it ignores (such as
-# the host file's), so those show here too.
+# the host file's), so those show here too. cachedeps()'s answer is all of deps.out, its own file, so none of its lines
+# (a compiler's or mkdir's error can take more than one) is taken for the run's or lost: they are joined, with its rc
+# (deps.out's last line) first. The cause comes last on a compiler's line, after its paths (the file it names and the
+# place at the line's start), so each path is cut to its file name, and the place and the `cachedeps: ` of each line
+# dropped, to keep the cause in those 200.
 h22why() { # <case folder>
-  local m=() s
-  s="no keep: $(grep -x 'rc [0-9]*' "$1/run.out" 2>/dev/null | paste -sd, -); $(grep '^cachedeps: ' "$1/run.out" 2>/dev/null | paste -sd, -);"
+  local m=() s rc dep=()
+  rc=$(grep -x 'rc [0-9]*' "$1/run.out" 2>/dev/null | paste -sd, -)
+  mapfile -t dep < "$1/deps.out" 2>/dev/null
+  if [ "${#dep[@]}" -gt 0 ] && [[ ${dep[-1]} =~ ^rc\ ([0-9]+)$ ]]; then
+    unset 'dep[-1]'; dep=("rc ${BASH_REMATCH[1]}${dep[0]:+:}" "${dep[@]}")
+  fi
+  [ "${#dep[@]}" -gt 0 ] || dep=(none)
+  s="no keep: $rc; cachedeps $(printf '%s\n' "${dep[@]}" | sed -E 's#^cachedeps: ##; s#^/[^ ]*: ##; s#(/[^/ :]+)+/##g' | paste -sd' ' -);"
   if [ ! -d "$1/deps.seen" ]; then echo "$s no traced run reached cardstore()"; return 0; fi
   m=("$1/deps.seen"/*)
   if [ ! -e "${m[0]}" ]; then echo "$s no manifest was written"; return 0; fi
   echo "$s ${#m[@]} manifest(s), X: $(grep -h '^X ' "${m[@]}" | sort -u | head -40 | cut -c3- | paste -sd' ' -)"
+}
+# Bug it catches: h22why() kept only the first line of a multiline gcc error from cachedeps() (the release share full
+# while GCC writes the tracer) and took the tracer's `rc 1` for the card run's rc, so the FAIL line, cut to 200
+# characters by testfails(), lost the cause; and, with gcc's paths whole (a TMPDIR of .conveyor/test-file.sh, gcc's
+# place at each line's start), the cause was still past the 200 characters testfails() keeps (CUTJQ, lib/failat.sh).
+t_h22whymulti() {
+  local w kept
+  mkdir -p "$T/$CASE/w" && printf '%s\n' 'rc 0' 'stored ' > "$T/$CASE/w/run.out" && printf '%s\n' \
+    "cachedeps: the read-manifest tracer did not build: /tmp/test-file.ABCDEFGHIJ/f/ccAbCdEf.s: Assembler messages:" \
+    "/tmp/test-file.ABCDEFGHIJ/f/ccAbCdEf.s: Fatal error: can't create /tmp/test-file.ABCDEFGHIJ/f/ccGhIjKl.o: No space left on device" \
+    'rc 1' > "$T/$CASE/w/deps.out" || fail "the run's output could not be written"
+  w="FAIL [h22realfile]: $(h22why "$T/$CASE/w")"
+  [[ $w == "FAIL [h22realfile]: no keep: rc 0; cachedeps rc 1: the read-manifest tracer did not build: ccAbCdEf.s: Assembler messages: Fatal error: can't create ccGhIjKl.o: No space left on device; no traced run reached cardstore()" ]] \
+    || fail "h22why() did not join cachedeps()'s multiline error with its rc first and its paths cut, after the run's rc 0 alone: $w"
+  kept=$(. "$SRC/lib/failat.sh" && jq -rn --arg l "$w" "$CUTJQ"' $l | cut')
+  [[ $kept == *'No space left on device'* ]] || fail "the cause is past what testfails() keeps of the FAIL line: $kept"
+}
+# Bug it catches: when cachedeps() cannot make its cache folder (the share full), mkdir's error comes before its own
+# `cachedeps: <dir> cannot be made` line; h22why() started cachedeps()'s answer at its last `cachedeps: ` line, so the
+# FAIL line lost mkdir's `No space left on device`.
+t_h22whymkdir() {
+  local w
+  mkdir -p "$T/$CASE/w" && printf '%s\n' 'rc 0' 'stored ' > "$T/$CASE/w/run.out" && printf '%s\n' \
+    "mkdir: cannot create directory '/tmp/test-file.ABCDEFGHIJ/h22realfile/cache/conveyor': No space left on device" \
+    "cachedeps: /tmp/test-file.ABCDEFGHIJ/h22realfile/cache/conveyor cannot be made" 'rc 1' > "$T/$CASE/w/deps.out" \
+    || fail "the run's output could not be written"
+  w=$(h22why "$T/$CASE/w")
+  [[ $w == "no keep: rc 0; cachedeps rc 1: mkdir: cannot create directory 'conveyor': No space left on device conveyor cannot be made; no traced run reached cardstore()" ]] \
+    || fail "h22why() did not keep mkdir's cause before cachedeps()'s own line, from deps.out of rc 1, mkdir's error and cachedeps()'s line: $w"
 }
 
 # Bugs it catches, in the env a traced file's command gets (fileeach()): HOME moved to a folder of the run's own hid the
