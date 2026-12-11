@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
 // mockup-diff.mjs <mockup.html> <page.html>: the differences between an approved mockup and a Board page, read in
-// jsdom with no browser. It reads the mockup inert (inert(): none of its code runs and it loads no file, as its HTML
-// is not trusted) and loads the page (its own scripts run, its local files only: it asks nothing of the network); it
-// prints, for each of the two in page order, the headings, the button and link labels,
-// the tab names, the panel titles (<summary>) and the text of each chip; then each item that is in one page and not
-// the other (`only in mockup: <kind> <text>`, `only in page: <kind> <text>`) and each item in both whose place in the
-// page order differs (`order: <kind> <text>`). When the mockup has a script or an event attribute (scripted()), a last
-// line (UNRUN) says that a control its scripts draw is not in the mockup's list.
+// jsdom with no browser. It runs the mockup's scripts in a locked-down child process (ran(): its HTML is not trusted,
+// so the child reads no host file but its own code and jsdom's, writes none and loads none) and loads the page (its own scripts run, its
+// local files only: it asks nothing of the network); it prints, for each of the two in page order, the headings, the
+// button and link labels, the tab names, the panel titles (<summary>) and the text of each chip; then each item that
+// is in one page and not the other (`only in mockup: <kind> <text>`, `only in page: <kind> <text>`) and each item in
+// both whose place in the page order differs (`order: <kind> <text>`). When the mockup has a <script src>, a last line
+// (UNLOADED) says that a control that file draws is not in the mockup's list.
 // Exit 0 with no difference, 1 with any, 2 when a file cannot be read.
 // The page argument may carry an address part, which the page reads as a browser would, to show one view
 // (`index.html?tab=rules&group=models`); --data <snapshot.json> gives the page that snapshot as its data.js, and the page
@@ -18,9 +18,11 @@
 // loading view with none: not data the card chose.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
 // layout: spacing, colours and wrapping are not compared.
-// mockup-diff.mjs --inert <mockup.html> <page.html>: the same report with the page read inert too: no script of
-// either page runs and no file or address is loaded, local files included. It takes no --data, as a page reads its
-// data only through its scripts: --inert with --data is refused with the command with no --inert.
+// mockup-diff.mjs --inert <mockup.html> <page.html>: the same report with both pages read inert (inert()): no script of
+// either page runs and no file or address is loaded, local files included. When the mockup has a script or an event
+// attribute (scripted()), a last line (UNRUN) says that a control its scripts draw is not in the mockup's list. It
+// takes no --data, as a page reads its data only through its scripts: --inert with --data is refused with the
+// command with no --inert.
 // mockup-diff.mjs --frames <mockup.html>: the mockup's <pre> frames (a terminal view drawn as fixed-width text) as
 // text, each under its heading and width line, each styled run kept as a mark `{<class>}...{/}` and what each class
 // means listed first under `## Styles` (frames()); nothing, and exit 0, for a mockup with no <pre>.
@@ -29,13 +31,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
 // The terminal-cell width rule /units counts with (frames()): it sets CONVEYOR_CELLS.
 import '../../hooks/cells.js';
 
 // jsdom, loaded at its first use, not on import: conveyor.sh shots imports address(), snapshot() and boardPage() alone,
 // from a plugin copy that may have no jsdom it can resolve. Bug: the import itself failed there on `Cannot find module`.
 let lib = null;
-const jsdom = () => lib || (lib = createRequire(import.meta.url)('jsdom'));
+export const jsdom = () => lib || (lib = createRequire(import.meta.url)('jsdom'));
 
 // The most a file may hold: the size a stored mockup may have, read from its one source, the line
 // `MOCKUP_MAX=$((<n> * <n> ...))` (or `MOCKUP_MAX=<n>`) of conveyor/commands/mockup.sh.
@@ -345,6 +348,55 @@ export function inert(arg, page = false) {
   return new JSDOM(html, { virtualConsole: new VirtualConsole() });
 }
 
+// The child that runs a mockup's scripts (ran()), and the files it may read: itself, this module and the cell rule it
+// imports. The folders of jsdom and its dependencies (pkgs()) are added at the call, as they are resolved.
+const RUN = fileURLToPath(new URL('mockup-run.mjs', import.meta.url));
+const RUN_READS = [RUN, fileURLToPath(import.meta.url), fileURLToPath(new URL('../../hooks/cells.js', import.meta.url))];
+
+// pkgs(name, from): the real folders of package name, as node finds it from folder from (each node_modules folder
+// up to the root), and of each of its dependencies and optional and peer dependencies that is installed, each once.
+// Bug: the child was granted the whole node_modules folder, so a mockup's code read any other package's files.
+function pkgs(name, from, seen = new Map()) {
+  for (let dir = from; ; dir = path.dirname(dir)) {
+    const at = path.join(dir, 'node_modules', name);
+    if (fs.existsSync(path.join(at, 'package.json'))) {
+      const real = fs.realpathSync(at);
+      if (seen.has(real)) return seen;
+      seen.set(real, at);
+      const pkg = JSON.parse(fs.readFileSync(path.join(real, 'package.json'), 'utf8'));
+      for (const dep of new Set(['dependencies', 'optionalDependencies', 'peerDependencies'].flatMap((k) => Object.keys(pkg[k] || {})))) {
+        pkgs(dep, real, seen);
+      }
+      return seen;
+    }
+    if (path.dirname(dir) === dir) return seen;
+  }
+}
+
+// ran(arg, wait): the items() of mockup argument arg (address(): the address part is left out) once its scripts ran,
+// so a control they draw is in the list. A stored mockup is untrusted HTML, so its scripts run only in a child node
+// (RUN) under the permission model: it may read RUN_READS and the folders of jsdom and its dependencies (pkgs()) alone,
+// write no file, start no process and no worker; its environment is empty, the HTML comes on stdin and it loads no
+// resource. Node's permission model does not limit the network. Throws as readCapped() does, when the child fails or
+// takes over wait ms (it is then killed with SIGKILL, which its code cannot catch), and when its output is not a list
+// of {kind, text} strings.
+export function ran(arg, wait = DATA_WAIT_MS) {
+  const html = readCapped(address(arg).file);
+  const mods = [...pkgs('jsdom', path.dirname(RUN))].flat();
+  const reads = [...RUN_READS.flatMap((f) => [f, fs.realpathSync(f)]), ...mods];
+  const r = spawnSync(process.execPath, ['--permission', ...reads.map((f) => `--allow-fs-read=${f}`), RUN],
+    { input: html, env: {}, timeout: wait, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' });
+  if (r.error && r.error.code === 'ETIMEDOUT') throw new Error(`its scripts did not finish in ${wait} ms`);
+  if (r.error) throw r.error;
+  if (r.status !== 0) throw new Error(`its scripts failed: ${(r.stderr || '').trim().split('\n').slice(-1)[0] || `exit ${r.status ?? r.signal}`}`);
+  let list;
+  try { list = JSON.parse(r.stdout); } catch { list = null; }
+  if (!Array.isArray(list) || !list.every((x) => x && typeof x.kind === 'string' && typeof x.text === 'string' && Object.keys(x).length === 2)) {
+    throw new Error('its run gave no list of controls');
+  }
+  return list;
+}
+
 // noBoard(arg, html): throws, with board set on the error, when html (of page argument arg) is the Board's page
 // (boardPage()), which with no snapshot draws whatever data.js lies beside it, or only its loading view with none.
 function noBoard(arg, html) {
@@ -359,9 +411,12 @@ export function scripted(doc) {
   return !!doc.querySelector('script') || [...doc.querySelectorAll('*')].some((el) => [...el.attributes].some((a) => /^on/i.test(a.name)));
 }
 
-// The line main() adds when the mockup is scripted(): a control its scripts draw is not in the mockup's list (it shows
-// as `only in page` when the page draws it, and nowhere with --inert, where the page's scripts do not run either).
+// The line main() adds with --inert when the mockup is scripted(): a control its scripts draw is not in the mockup's
+// list (nor in the page's, whose scripts do not run either).
 export const UNRUN = "note: the mockup's scripts did not run; a control they draw is not in the mockup's list: compare it with the mockup's source";
+// The line main() adds with no --inert when the mockup has a <script src>: ran() loads no file, so a control that
+// file draws is not in the mockup's list (it shows as `only in page` when the page draws it).
+export const UNLOADED = "note: the mockup's <script src> files did not load; a control they draw is not in the mockup's list: compare it with the mockup's source";
 
 // main(args): {code, out}; the command prints out and ends with code.
 export async function main(args) {
@@ -392,23 +447,28 @@ export async function main(args) {
   if (at >= 0) { try { ({ text: data, api } = snapshotOf(args[3])); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${e.message}` }; } }
   args = args.slice(0, 2);
   const lists = [];
-  let unrun = false;
+  let note = '';
   for (const [n, file] of args.entries()) {
     let dom;
-    // The mockup (n 0) is always read inert: a stored mockup is HTML from outside the repository, so none of its code runs.
+    // The mockup (n 0) is read inert, for its notes, and with no --inert its list is that of ran(): a stored mockup is
+    // HTML from outside the repository, so its code runs only in ran()'s locked-down child.
     // The page (n 1) with no --data is refused when it is the Board's page (noBoard(), in load() and inert()).
     try { dom = n === 0 ? inert(file) : isInert ? inert(file, true) : await load(file, data, DATA_WAIT_MS, api); } catch (e) {
       return { code: 2, out: e.board ? `mockup-diff: ${e.message}` : `mockup-diff: cannot read ${file}: ${e.message}` };
     }
     try {
-      lists.push(items(dom.window.document));
-      if (n === 0) unrun = scripted(dom.window.document);
+      const doc = dom.window.document;
+      if (n === 0 && isInert) note = scripted(doc) ? UNRUN : '';
+      else if (n === 0) note = doc.querySelector('script[src]') ? UNLOADED : '';
+      if (n === 0 && !isInert) {
+        try { lists.push(ran(file)); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
+      } else lists.push(items(doc));
     } finally { dom.window.close(); }
   }
   const [mock, page] = lists;
   const diff = compare(mock, page);
   const out = [`mockup ${args[0]}:`, ...mock.map((x) => `  ${key(x)}`), `page ${args[1]}:`, ...page.map((x) => `  ${key(x)}`), ...diff];
-  if (unrun) out.push(UNRUN);
+  if (note) out.push(note);
   return { code: diff.length ? 1 : 0, out: out.join('\n') };
 }
 

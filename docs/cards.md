@@ -267,9 +267,12 @@ card that blocks keeps its copy with its kept patch. A retried card that would l
 review first, with no build, when the mockup you stored since is not the one the kept review read.
 
 `node .claude/scripts/mockup-diff.mjs <mockup.html> <page.html>` lists the headings, buttons, links, tabs, panels and
-chips that are in one page only or in a different order. It runs no script of the mockup. When the mockup has a
-script, the output ends with `note: the mockup's scripts did not run`. A control that those scripts draw is not in the
-mockup's list. Compare those controls with the mockup's lines.
+chips that are in one page only or in a different order. It runs the mockup's scripts in a separate `node` process
+that cannot read your files, write a file, start a program or see your environment. That process can still reach the
+network. It loads no file that the mockup names: when the mockup has a `<script src>`, the output ends with
+`note: the mockup's <script src> files did not load`. A control that such a file draws is not in the mockup's list.
+Compare those controls with the mockup's lines. With `--inert`, no script of either page runs, and the output ends
+with `note: the mockup's scripts did not run` when the mockup has a script.
 
 To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. The snapshot can also have
 an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query, and
