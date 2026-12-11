@@ -313,9 +313,11 @@ t_splitdepslabelszero() {
 # Bug caught too (self-heals list h1c4ae8217ebe): splitprompt gave jq the kept decision as an argument, which other
 # local accounts read in the process list. A jq on PATH ahead of the real one, for splitcheck alone, keeps each call's
 # arguments: the decision's text and the comment's are in none of them.
+# Bug caught too: splitcheck gave jq the size json, which holds the Done-when item texts, as an argument when it recorded
+# the split, so the third item's token (tok-d9) must be in none of the arguments either.
 t_splitownerorder() {
   local p j a=$T/$CASE/args
-  slices shadow "$SPLIT2" "[$(big 7 | jq -c '.comments = [
+  slices shadow "$SPLIT2" "[$(big 7 | jq -c '.body |= sub("- third"; "- third tok-d9") | .comments = [
     {author: {login: "o"}, authorAssociation: "OWNER", createdAt: "2026-11-01T00:04:00Z", body: "1. value change\n2. replay"},
     {author: {login: "o"}, authorAssociation: "OWNER", createdAt: "2026-11-01T00:05:00Z", body: "tok-c5: publish last"},
     {author: {login: "m"}, authorAssociation: "MEMBER", createdAt: "2026-11-01T00:05:30Z", body: "tok-m8: publish with docs"},
@@ -324,9 +326,7 @@ t_splitownerorder() {
   jq -cn '{card: "c1-7", issue: 7, step: "blocked", time: "2026-11-01T00:01:00Z", result: "blocked", reason: "r",
     ownerSaid: [{at: "2026-11-01T00:02:00Z", text: "1. replay\n2. value change"}, {at: "2026-11-01T00:04:00Z", text: "1. value change\n2. replay"}]}' > "$ST/retried.jsonl"
   mkdir -p "$ST/decided" && printf '\n\n## Owner decisions\n\n### The owner'"'"'s decision of 2026-11-01T00:03:00Z\n\n> Keep the publish step second.\n' > "$ST/decided/7.md"
-  j=$(type -P jq) && [ -n "$j" ] && mkdir -p "$T/$CASE/bin" \
-    && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "$a" "$j" > "$T/$CASE/bin/jq" && chmod +x "$T/$CASE/bin/jq" \
-    || fail "the jq that keeps its arguments was not made"
+  argjq; j=$(type -P jq) || fail "no jq on PATH"
   local gh='#!/usr/bin/env bash\nif [ "$1 $2 $4" = "issue view --json" ]; then %q "$@" | %q -c --arg f "$5" %q; exit "${PIPESTATUS[0]}"; fi\nexec %q "$@"\n'
   # stub: the shared gh stub gives an open issue's every field; this one, ahead of it, gives `issue view <n> --json <fields>` those fields alone, as gh does, so a split that asks no comments gets none.
   printf "$gh" "$STUB/gh" "$j" '($f | split(",")) as $k | with_entries(select(.key | IN($k[])))' "$STUB/gh" > "$T/$CASE/bin/gh" && chmod +x "$T/$CASE/bin/gh" \
@@ -340,6 +340,6 @@ t_splitownerorder() {
   [[ $p == *"of 2026-11-01T00:05:00Z"$'\n\n> tok-c5: publish last'*"of 2026-11-01T00:05:30Z"$'\n\n> tok-m8: publish with docs'* && $p != *tok-x6* && $p != *tok-b7* ]] \
     && [ "$(grep -c 'of 2026-11-01T00:04:00Z' <<<"$p")" = 1 ] \
     || fail "splitcheck of #7 did not give the judge the owner's comments of 00:05 and of the signed-in account (00:05:30) as decisions, once the comment retry kept, and no outside or block comment: $p"
-  [ -s "$a" ] && ! grep -qF -e 'Keep the publish step second' -e tok-c5 "$a" \
-    || fail "splitcheck of #7 ran no jq, or gave jq the owner's decisions as an argument: $(grep -F -e 'Keep the publish step second' -e tok-c5 "$a" | cut -c1-300)"
+  [ -s "$a" ] && ! grep -qF -e 'Keep the publish step second' -e tok-c5 -e tok-d9 "$a" \
+    || fail "splitcheck of #7 ran no jq, or gave jq the owner's decisions or a Done-when item as an argument: $(grep -F -e 'Keep the publish step second' -e tok-c5 -e tok-d9 "$a" | cut -c1-300)"
 }

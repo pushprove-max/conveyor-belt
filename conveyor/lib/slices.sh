@@ -186,6 +186,8 @@ splitforce() { # <issue> <hash> <issue json>
 # (splitread()) and the judge call (SPLIT_TIMEOUT). Bugs: a card that waited or died in the judge
 # call could not be ended; `shut` during the read of the issue found no pid and changed nothing.
 splitpid() { local me=$BASHPID; RECSYNC=1 record "$1" "$2" start ok "$(jq -cn --argjson f "$(pidfields "$me")" '{of: "split"} + $f')"; }
+# The size json (size) holds the issue's Done-when item texts: splitcheck() gives it to jq as a file of a process
+# substitution, never as an argument, as splitprompt() does: the process list shows arguments to other local accounts.
 splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the card has ended (the issue was split, or the card blocked)
   local c=${CARDCTL:-} rule issue h size who t1 t2 t3 t4 p ans v model='' use='' nums x w split sf by res made old gone force=''
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
@@ -238,7 +240,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
     else v=$(jq -Rsc --argjson n "$(jq '.doneWhen | length' <<<"$size")" "$SPLITREAD" <<<"$ans" 2>/dev/null)
       [ -n "$v" ] || v=$(jq -cn --arg a "${ans:0:2000}" '{verdict: "invalid", why: "the answer held no JSON object", answer: $a}'); fi
   fi
-  [ -n "$res" ] || split=$(jq -c --arg m "$rule" --arg h "$h" --argjson s "$size" '{mode: $m, hash: $h, size: ($s | .doneWhen |= length | .files |= length)} + (if $f then {forced: true} else {} end) + .' --argjson f "$([ -n "$force" ] && echo true || echo false)" <<<"$v") || return 0
+  [ -n "$res" ] || split=$(jq -c --arg m "$rule" --arg h "$h" --rawfile s <(printf '%s' "$size") '($s | fromjson) as $s | {mode: $m, hash: $h, size: ($s | .doneWhen |= length | .files |= length)} + (if $f then {forced: true} else {} end) + .' --argjson f "$([ -n "$force" ] && echo true || echo false)" <<<"$v") || return 0
   [ -z "$gone" ] || split=$(jq -c --arg b "$old" --arg w "$gone" '. + {resumed: $b} | .why += $w' <<<"$split") || return 0
   [ -n "$res" ] || [ "$(jq -r '.rules.splitissues' <<<"$c" 2>/dev/null)" != false ] || sf=splitcards # Cards with no GitHub issue: Split parts On
   # On, a split is filed; one that cannot be filed is recorded as a split not filed, and the issue is built whole (the
@@ -279,7 +281,7 @@ splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the ca
   elif x=$(attachparts "$2" $(jq -r '.filed[]' <<<"$split")); then x='are its sub-issues and build it, and this issue is not built itself. It stays open and held until each of them is closed or lands'
   else echo "conveyor: card $1: #$2 was split; its slices could not all be made its sub-issues: $x" >&2
     x='build it, and this issue is not built itself. It stays open and held until each of them lands or is already done on main'; fi
-  x=$(jq -r --argjson s "$size" --arg w "$x" '"Conveyor split this issue under the rule Split large issues. Its follow-ups below \($w); then Conveyor closes it.\n\nEach Done-when item and the follow-up that covers it:\n"
+  x=$(jq -r --rawfile s <(printf '%s' "$size") --arg w "$x" '($s | fromjson) as $s | "Conveyor split this issue under the rule Split large issues. Its follow-ups below \($w); then Conveyor closes it.\n\nEach Done-when item and the follow-up that covers it:\n"
     + ([(.cards // (.filed | map("#\(.)"))) as $f | .slices | to_entries[] | .key as $k | .value.covers[] | {d: ., n: $f[$k]}] | sort_by(.d)
        | map("- D\(.d) (\($s.doneWhen[.d - 1] | .[0:160])): \(.n)") | join("\n"))' <<<"$split")
   gh_write issue comment "$2" --body "$x" >/dev/null 2>&1 || echo "conveyor: card $1: #$2 was split; no comment could be added to it" >&2
