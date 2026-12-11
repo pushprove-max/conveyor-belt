@@ -558,3 +558,87 @@ test('PLAN_CHAT.remember keeps the last 50 lines sent; recall steps inside them 
   assert.equal(PC.recall(['a', 'b'], null, 1), null, 'no line after the draft');
   assert.equal(PC.recall([], null, -1), null, 'no history');
 });
+
+// The Mockup lab's merge after a refused save, for the cases below. They are here because the Mockup lab's save cases
+// file is locked for this card; the lab's keepPins() PUTs through the window's fetch, answered at once, and its
+// one-second wait is a timer called by hand.
+const mkWin = { addEventListener() {} };
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-mockup.js', import.meta.url), 'utf8'), { window: mkWin });
+const MK = mkWin.PLAN_MOCKUP, mkApi = { plan: { id: 'p1' }, repo: 'r', paint() {} };
+const mkPin = (num) => ({ id: `pin-${num}`, num, digest: 'a'.repeat(64), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 10, y: 10,
+  w: 0, h: 0, note: `Note ${num}`, anchor: '', control: '', status: 'open', replies: [] });
+// keepPins()'s PUT of lab st, answered ok or refused: the pins it sent.
+const mkPut = async (st, ok) => {
+  const timers = [], sent = [];
+  Object.assign(mkWin, { setTimeout: (fn) => timers.push(fn), fetch: (url, o) => { sent.push(JSON.parse(o.body).pins);
+    return Promise.resolve({ ok, status: ok ? 200 : 400, text: () => Promise.resolve('over 200 pins') }); } });
+  MK.keepPins(st, mkApi);
+  timers.splice(0).forEach((fn) => fn());
+  await new Promise((done) => setImmediate(done));
+  delete mkWin.setTimeout; delete mkWin.fetch;
+  return sent[0];
+};
+// Tab A's lab of host list host, after the change made by edit and the host's refusal of it, then tab B's list theirs
+// read by tab A, and a change of tab A that the host takes (pin 201 deleted): the pin 1 that PUT sent, and tab A's
+// copy of pin 1 under the next free number (202) when tab B changed pin 1 too.
+const mkRound = async (host, edit, theirs) => {
+  const dr = {}, st = MK.stateOf(dr, { id: 'p1', pins: host });
+  st.pins = st.pins.concat(mkPin(200), mkPin(201));
+  edit(st.pins[0]);
+  await mkPut(st, false);                                       // the host refuses the 201 pins
+  MK.stateOf(dr, MK.listRead([{ id: 'p1', pins: theirs }], MK.mark())[0]);  // tab B's save; tab A reads it
+  st.pins = st.pins.filter((p) => p.num !== 201);
+  const sent = await mkPut(st, true), copy = sent.find((p) => p.id === 'pin-202');
+  assert.equal(sent.length, copy ? 201 : 200);
+  return [sent.find((p) => p.id === 'pin-1'), copy];
+};
+const mkHost = () => Array.from({ length: 199 }, (_, i) => mkPin(i + 1));
+
+// Review E1 of the Mockup lab's refused-save follow-up. Bug it catches: after the host refused tab A's pins, tab A's
+// edit of pin 1 replaced the whole of tab B's pin 1 in the merge, so tab A's next PUT dropped the reply tab B saved.
+test('mockup lab: after a refused save, an edit of a pin keeps the reply another tab saved to it', async () => {
+  const host = mkHost();
+  const [one, copy] = await mkRound(host, (p) => { p.note = 'Edited in tab A'; }, host.map((p, i) => (i === 0 ? { ...p, replies: ['Tab B reply'] } : p)));
+  assert.deepEqual([one.note, one.replies], ['Note 1', ['Tab B reply']], 'the PUT keeps tab B\'s pin 1 as tab B saved it');
+  assert.deepEqual([copy.note, copy.replies], ['Edited in tab A', []], 'and tab A\'s edit as a pin of its own');
+});
+
+// Review E2 of the same follow-up. Bug it catches: the merge put the reply tab A's Undo removed (in the save the host
+// refused) back in tab A's pin when tab B edited the same pin's note.
+test('mockup lab: after a refused save, a reply Undo removed does not come back in tab A\'s pin', async () => {
+  const host = mkHost().map((p, i) => (i === 0 ? { ...p, replies: ['Saved reply'] } : p));
+  const [one, copy] = await mkRound(host, (p) => { p.replies = []; }, host.map((p, i) => (i === 0 ? { ...p, note: 'Edited in tab B' } : p)));
+  assert.deepEqual([one.note, one.replies], ['Edited in tab B', ['Saved reply']], 'the PUT keeps tab B\'s pin 1 as tab B saved it');
+  assert.deepEqual([copy.note, copy.replies], ['Note 1', []], 'tab A\'s pin has no reply back');
+});
+
+// Review E3 of the same follow-up. Bug it catches: tab B deleted pin 1 and saved a new pin 1 at another spot; the
+// merge put tab A's edited note of the old pin 1 on tab B's new pin 1.
+test('mockup lab: after a refused save, an edit of a pin another tab deleted does not land on its new pin of that number', async () => {
+  const host = mkHost();
+  const [one, copy] = await mkRound(host, (p) => { p.note = 'Edited in tab A'; },
+    host.map((p, i) => (i === 0 ? { ...p, note: 'New pin of tab B', x: 60, y: 70 } : p)));
+  assert.deepEqual([one.note, one.x], ['New pin of tab B', 60], 'the PUT keeps tab B\'s new pin 1 whole');
+  assert.deepEqual([copy.note, copy.x], ['Edited in tab A', 10], 'and tab A\'s edited old pin as a pin of its own');
+});
+
+// Review E4 of the same follow-up. Bug it catches: with replies Yes, Why?, Yes and tab A's Undo of the last Yes, the
+// merge took away the first Yes, so tab A's pin had Why?, Yes.
+test('mockup lab: after a refused save, an Undo of a repeated reply keeps the replies in their order', async () => {
+  const host = mkHost().map((p, i) => (i === 0 ? { ...p, replies: ['Yes', 'Why?', 'Yes'] } : p));
+  const [, copy] = await mkRound(host, (p) => { p.replies.pop(); }, host.map((p, i) => (i === 0 ? { ...p, note: 'Edited in tab B' } : p)));
+  assert.deepEqual(copy.replies, ['Yes', 'Why?']);
+});
+
+// Review E5 of the same follow-up. Bug it catches: tab A's delete of pin 1 was refused; tab B deleted pin 1, saved, then
+// put it back with Undo. Tab A passed over the empty list (its own refused list), so the merge still held pin 1 as
+// in the base and as deleted in tab A, and tab A's next PUT erased the pin tab B put back.
+test('mockup lab: after a refused delete, a pin another tab deleted and put back stays on the host', async () => {
+  const dr = {}, st = MK.stateOf(dr, { id: 'p1', pins: [mkPin(1)] });
+  st.pins = [];                                                    // tab A deletes pin 1, offline
+  await mkPut(st, false);
+  MK.stateOf(dr, MK.listRead([{ id: 'p1', pins: [] }], MK.mark())[0]);         // tab B deletes pin 1; tab A reads it
+  MK.stateOf(dr, MK.listRead([{ id: 'p1', pins: [mkPin(1)] }], MK.mark())[0]);  // tab B's Undo; tab A reads it
+  st.pins = st.pins.concat(mkPin(2));                              // tab A adds a pin; the host takes it
+  assert.deepEqual((await mkPut(st, true)).map((p) => p.id), ['pin-1', 'pin-2']);
+});

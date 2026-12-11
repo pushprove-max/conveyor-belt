@@ -73,14 +73,16 @@
   // The draft's lab of plan record plan: the version, width, theme and tool in view, the pins (pinsOf(): the plan
   // list's when the lab is made, and again from each newer record: hostPins()), the open composer (draft) or reply, the
   // last change's Undo, the keyboard mark, Compare's pair and mode, the record the pins were last held to (seen), and
-  // the PUT of the pins (put: keepPins()), with put.took the mark() of the read of the last record taken (hostPins()).
+  // the PUT of the pins (put: keepPins()), with put.took the mark() of the read of the last record taken (hostPins()),
+  // and put.base the host's pins as last known: those of the last newer record read (also one with the list of a PUT,
+  // taken or refused) or of the last PUT the host took, whichever came later (merge()).
   function stateOf(dr, plan) {
     if (!obj(dr.mock)) dr.mock = {};
     if (!dr.mock[plan.id]) {
       const pins = pinsOf(plan);
       dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
         draft: null, reply: null, undo: null, said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
-        seen: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], ended: 0, took: BEGAN.get(plan) || 0 } };
+        seen: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), ended: 0, took: BEGAN.get(plan) || 0 } };
     }
     hostPins(dr.mock[plan.id], plan);
     return dr.mock[plan.id];
@@ -92,22 +94,48 @@
   // the lab's last PUT or last record taken (the last of put.known) leaves the pins and Undo as they are. A record no
   // read gave (no mark) is held to put.known: the host list this lab last took, then each list it sent since; it gives
   // a list of put.known when it is that list or an older one, and the ones before that list can no longer come. Not
-  // while a change of this lab waits for its PUT or a composer or reply is open (the record is held to later), nor after
-  // the host refused this lab's pins (put.fail: they are sent at the next change, so the record is passed over).
+  // while a change of this lab waits for its PUT or a composer or reply is open (the record is held to later). After
+  // the host refused this lab's pins (put.fail: they are sent at the next change), a newer record is merged with them
+  // (merge()), so the next PUT keeps the pins another page saved. Each newer record a read gave is the host's list
+  // then, so it is the merge's base (put.base) even when it gives a list of put.known: else a pin another page deleted
+  // and put back would be held as still in the base, and a merge would drop it as deleted here.
   function hostPins(st, plan) {
     const put = st.put, began = BEGAN.get(plan);
     if (plan === st.seen || put.busy || put.waiting || put.again || st.draft || st.reply) return;
     st.seen = plan;
-    if (put.fail) return;
     if (began !== undefined) {
       if (began <= put.took || began <= put.ended) return;
       put.took = began; put.known = put.known.slice(-1);
     }
-    const pins = pinsOf(plan), text = canon(pins), at = put.known.indexOf(text);
+    const host = pinsOf(plan), text = canon(host), at = put.known.indexOf(text), base = put.base;
+    if (began !== undefined || at < 0) put.base = clone(host);  // a newer read gives the host's list now, also one this lab sent
     if (at >= 0) { put.known = put.known.slice(at); return; }
     put.known = [text];
+    const pins = put.fail ? merge(base, st.pins, host, st.seq) : host;
     Object.assign(st, { pins, seq: Math.max(st.seq, ...pins.map((p) => p.num)), undo: null });
     if (!pins.some((p) => p.id === st.active)) st.active = '';
+  }
+  // Host list theirs merged with lab pins mine, the host refused, made from host list base (put.base). The one rule: a
+  // pin of theirs is changed or removed only when it is still as base had it, and two copies of a pin are never mixed.
+  // So a pin theirs still has as in base is as mine has it (gone if mine deleted it); each other pin of theirs is as
+  // theirs has it; and a pin mine added or changed since base is kept whole: under its own number when theirs has no
+  // pin of that number, else (theirs changed that pin, or gave its number to a new pin) under the next number above
+  // seq and both lists, unless theirs has the same pin.
+  function merge(base, mine, theirs, seq) {
+    const key = (p) => canon([p]), was = new Map(base.map((p) => [p.id, key(p)])), ours = new Map(mine.map((p) => [p.id, p]));
+    const out = [], host = new Map(theirs.map((p) => [p.id, p]));
+    theirs.forEach((t) => {
+      if (key(t) !== was.get(t.id)) out.push(t);  // added or changed there
+      else if (ours.has(t.id)) out.push(ours.get(t.id));  // as in base there: as here, gone if deleted here
+    });
+    let next = Math.max(seq, ...theirs.map((p) => p.num), ...mine.map((p) => p.num));
+    mine.forEach((m) => {
+      const b = was.get(m.id), t = host.get(m.id);
+      if (key(m) === b) return;  // not changed here: as theirs has it, gone if deleted there
+      if (!t) out.push(m);  // added here, or changed here and deleted there
+      else if (key(t) !== b && key(t) !== key(m)) { next += 1; out.push(Object.assign({}, m, { num: next, id: `pin-${next}` })); }
+    });
+    return out;
   }
   // The pins of one (artifactDigest, viewport, theme): the only ones drawn on it.
   const pinsOn = (st, digest, viewport, theme) => st.pins.filter((p) => p.digest === digest && p.viewport === viewport && p.theme === theme);
@@ -244,6 +272,7 @@
         .catch((e) => (e && e.message) || String(e))
         .then((why) => {
           put.busy = false; put.ended = mark();
+          if (!why) put.base = pins;
           if (why) { st.said = put.fail = `The pins are not kept on the host: ${why}. They are kept at the next change.`; api.paint(); }
           else if (put.fail) { if (st.said === put.fail) st.said = ''; put.fail = ''; api.paint(); }
           if (put.again && !put.waiting) send();

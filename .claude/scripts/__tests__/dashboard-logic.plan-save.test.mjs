@@ -157,15 +157,33 @@ test('mockup lab: a pin deleted on the host after the lab\'s own save is gone, t
   assert.deepEqual(nums(st), []);
 });
 
-// Bug F2, and review E2 of the follow-up: after the host refused the lab's pins (a PUT keepPins() ran), a newer plan
-// list replaced the unsaved pins and cleared Undo, though the lab says they are kept at the next change.
-test('mockup lab: pins the host refused, and their Undo, stay when a newer plan list is read', async () => {
+// The host's 199 pins, and lab st of tab A made from them with two pins added (201, over the host's most) and refused
+// by the host (a PUT keepPins() ran), its Undo back to pin 200 alone.
+const refused = async () => {
   const host = pins(...Array.from({ length: 199 }, (_, i) => i + 1)), dr = {}, st = MK.stateOf(dr, rec(host));
-  st.pins = host.concat(pins(200, 201));                       // tab A adds two pins: 201, over the host's most
+  st.pins = host.concat(pins(200, 201));
   st.undo = { pins: host.concat(pins(200)), words: 'Pin 201 added' };
   await kept(st, { ok: false, status: 400, text: () => Promise.resolve('over 200 pins') });
   assert.match(st.said, /not kept on the host: over 200 pins/);
+  return { host, dr, st };
+};
+
+// Bug F2, and review E2 of the follow-up: after the host refused the lab's pins, a newer plan list replaced the unsaved
+// pins, though the lab says they are kept at the next change.
+test('mockup lab: pins the host refused stay when a newer plan list is read', async () => {
+  const { host, dr, st } = await refused();
   MK.stateOf(dr, readAt(host.concat(pin(200)), st.put.ended + 1));  // tab B's one new pin, saved, read by tab A
   assert.equal(st.pins.length, 201);
-  assert.equal(st.undo && st.undo.words, 'Pin 201 added');
+});
+
+// Review F1 of the second follow-up. Bug it catches: the lab passed over each newer plan list while the host refused
+// its pins, so its Undo (or any change) PUT a list with its own pin #200 in place of the pin #200 tab B saved.
+test('mockup lab: after a refused save, a pin another tab saved is kept, and no Undo goes back past it', async () => {
+  const { host, dr, st } = await refused();
+  const theirs = Object.assign(pin(200), { note: 'Tab B' });
+  MK.stateOf(dr, readAt(host.concat(theirs), st.put.ended + 1));  // tab B saved its pin 200; tab A reads it
+  assert.equal(st.undo, null, 'an Undo back to the list before tab B\'s pin would PUT that pin away');
+  assert.equal(st.pins.find((p) => p.id === 'pin-200').note, 'Tab B', 'tab B\'s pin 200 is in the list tab A sends next');
+  assert.deepEqual(Array.from(st.pins.filter((p) => p.note !== 'Tab B').slice(199), (p) => [p.num, p.note]),[[202, 'Note 200'], [201, 'Note 201']],
+    'tab A\'s refused pins stay, its pin 200 under the next free number');
 });
