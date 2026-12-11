@@ -143,14 +143,14 @@ askholdwhy() { # <question> <option>
 # follow-up on the owner's ASKHELDREL, asks again on any other answer but ASKHELDKEEP (an ASKHELDREL not the owner's
 # too), and closes the item once the follow-up is no longer held or was released since it was asked.
 # Each one filed is noted, by the sha256 of card, question, option, title and body (two follow-ups can share a
-# title), in the file filed beside the card's kept question (askkept()), and one noted there is not filed again: the
-# same option chosen again (a retry, a
-# second ask) files nothing more, and is named in the output too. Prints {"filed": [<issue number>, ...]}, each
+# title), in the file filed beside the card's kept question (askkept()), and one noted there, or beside the kept
+# question of another card of the same work under that card's own key (askwork()), is not filed again: the same option
+# chosen again (a retry's card, a second ask) files nothing more, and is named in the output too. Prints {"filed": [<issue number>, ...]}, each
 # follow-up's issue in the list's order (decidekept() names them; the card's filed line reads the list, askedfiled()). A line on stderr
 # (the log) for each one filed. Fails at the first that is not filed or not held, the cause first and then its title
 # on stdout; those filed before it stay.
 askfiled() { # <card> <option> <question> <follow-ups json>
-  local f k t b i n e out id a p o=${2//[[:cntrl:]]/ } why l=() ids=()
+  local f k t b i n e out id a p c g kc cs o=${2//[[:cntrl:]]/ } why l=() ids=()
   f=$(askkept "$1"); f=${f%/*}/filed
   # onpipeline() and heldlist() (lib/followups.sh, which loads lib/standing.sh), loaded here, outside askholdwhy()'s
   # subshell: a command such as decide may not have them.
@@ -166,13 +166,23 @@ askfiled() { # <card> <option> <question> <follow-ups json>
       && jq -e '.labels | arrays' <<<"$out" >/dev/null 2>&1 \
       || { e=${out//[[:cntrl:]]/ }; echo "the labels of #$p, the issue of card $1, could not be read: ${e:0:200}; so no follow-up of the chosen option was filed"; return 1; }
   fi
+  # The cards of the same work (askwork()): a follow-up one of them filed is not filed again. Bug it stops: a retry's
+  # card, whose id is in the key, filed again the follow-ups that a filing which failed part way had filed.
+  cs=$(askwork "$1" "${1##*-}") || { echo "$cs; so no follow-up of the chosen option was filed"; return 1; }
   n=$(jq 'length' <<<"$4") || n=0
   for ((i = 0; i < n; i++)); do
     t=$(jq -r --argjson i "$i" '.[$i].title' <<<"$4") && b=$(jq -r --argjson i "$i" '.[$i].body' <<<"$4") \
-      && k=$(printf '%s\n%s\n%s\n%s\n%s' "$1" "$3" "$2" "$t" "$b" | p_sha256) && [ -n "$k" ] \
-      || { echo "follow-up $((i + 1)) of the chosen option could not be read, or got no sha256 key; so it was not filed"; return 1; }
-    [ ! -e "$f" ] || [ -r "$f" ] || { echo "the list of the follow-ups filed, $f, cannot be read; so the follow-up \"$t\" was not filed"; return 1; }
-    id=$(grep -m 1 "^$k"$'\t' "$f" 2>/dev/null) && { id=${id#*$'\t'}; ids+=("${id#\#}"); continue; } # k: hex digits alone
+      || { echo "follow-up $((i + 1)) of the chosen option could not be read; so it was not filed"; return 1; }
+    id=''
+    while IFS= read -r c; do
+      g=$(askkept "$c"); g=${g%/*}/filed
+      kc=$(printf '%s\n%s\n%s\n%s\n%s' "$c" "$3" "$2" "$t" "$b" | p_sha256) && [ -n "$kc" ] \
+        || { echo "follow-up $((i + 1)) of the chosen option got no sha256 key; so it was not filed"; return 1; }
+      [ "$c" != "$1" ] || k=$kc
+      [ ! -e "$g" ] || [ -r "$g" ] || { echo "the list of the follow-ups filed, $g, cannot be read; so the follow-up \"$t\" was not filed"; return 1; }
+      [ -n "$id" ] || id=$(grep -m 1 "^$kc"$'\t' "$g" 2>/dev/null) || id='' # kc: hex digits alone
+    done <<<"$cs"
+    [ -z "$id" ] || { id=${id#*$'\t'}; ids+=("${id#\#}"); continue; }
     b+=$'\n\n'"Follow-up of card $1: the owner chose \`$o\`"$'\n'"${HELDLINE/\%s/$why}"
     a=(--label "$FOLLOWUP"); for e in "${l[@]}"; do [ "$e" = "$FOLLOWUP" ] || a+=(--label "$e"); done
     [ -n "$p" ] || { { declare -F cardarea >/dev/null || . "$HERE/lib/areas.sh"; } && e=$(cardarea "$t" "$b" 2>/dev/null) && [ -n "$e" ] && a+=(--label "$e"); } || :
@@ -193,20 +203,14 @@ askfiled() { # <card> <option> <question> <follow-ups json>
 }
 # The held issues that the FILE options chosen for <card> filed (askfiled(): the list filed beside each kept
 # question), as a JSON array of their numbers in the order filed, [] for none, for the card's filed line (asked,
-# landfile(), lib/cardland.sh). With them those of the earlier cards of the same work, as an answer that decide keeps for
+# landfile(), lib/cardland.sh; wontclose()). With them those of the earlier cards of the same work (askwork()), as an answer that decide keeps for
 # a blocked card files them on that card: for a card of GitHub issue <issue>, each card of the issue since another card
 # of it landed (a retry gives the issue a new card); for a card with no GitHub issue, each card its entry of TACARDS
 # was (tcentry(), lib/partwait.sh). Bug it stops: the card's record named none of the issues filed. Fails, with the
 # cause on stdout, when the records or a list cannot be read, or a list has a line of another shape (named).
 askedfiled() { # <card> <issue>
   local c f l cs ids=()
-  if [ "$2" != 0 ]; then
-    cs=$(set -o pipefail; stdb ask issue cards "$2" | jq -rs --arg c "$1" '(map(.step == "landed" and .card != $c) | rindex(true) // -1) as $k
-      | [.[$k + 1:][] | .card | strings] + [$c] | unique[]') || { echo "the records of issue #$2 could not be read"; return 1; }
-  else
-    cs=$(tcentry "$1" "$(jq -c '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')" | jq -r --arg c "$1" '[$c, (objects | .card, (.was // [])[])] | map(strings) | unique[]') \
-      || { echo "the entry of card $1 in $TACARDS could not be read"; return 1; }
-  fi
+  cs=$(askwork "$1" "$2") || { echo "$cs"; return 1; }
   while IFS= read -r c; do
     f=$(askkept "$c"); f=${f%/*}/filed
     [ -n "$c" ] && [ -e "$f" ] || continue
@@ -215,6 +219,18 @@ askedfiled() { # <card> <issue>
     mapfile -t -O "${#ids[@]}" ids < <(cut -f 2 "$f" | tr -d '#')
   done <<<"$cs"
   jq -cn '$ARGS.positional | map(tonumber)' --args "${ids[@]}"
+}
+# The cards of the same work as <card> of GitHub issue <issue> (0 for none), <card> with them, one a line: for an issue,
+# each card of it since another card of it landed; else each card its entry of TACARDS was (tcentry(), lib/partwait.sh).
+# For askedfiled() and askfiled(). Fails, with the cause on stdout, when the records do not read.
+askwork() { # <card> <issue>
+  if [ "$2" != 0 ]; then
+    (set -o pipefail; stdb ask issue cards "$2" | jq -rs --arg c "$1" '(map(.step == "landed" and .card != $c) | rindex(true) // -1) as $k
+      | [.[$k + 1:][] | .card | strings] + [$c] | unique[]') || { echo "the records of issue #$2 could not be read"; return 1; }
+  else
+    tcentry "$1" "$(jq -c '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')" | jq -r --arg c "$1" '[$c, (objects | .card, (.was // [])[])] | map(strings) | unique[]' \
+      || { echo "the entry of card $1 in $TACARDS could not be read"; return 1; }
+  fi
 }
 # One build session of <card> (each one cardbuild(), lib/card.sh, runs): session() with ASKOK, then askall(). Prints
 # the fields of the step's line; fails with the reason the card is blocked with. Given <plan> (planneed(),
@@ -247,7 +263,8 @@ askall() { # <card> <issue> <worktree> <fields>
 # not on a line yet, so the dollar limits read it as one more build line (SPENTMORE, spent(), lib/records.sh) before
 # the resumed session starts. Prints the resumed session's fields, the asking session's
 # folded in as its first try (BOTHTRIES, lib/review.sh), so the build line prices both. Before the resume, the answer
-# (who chose which option, a won't-fix one too) is kept for the card's review and fix sessions (answerkeep()). Fails, with
+# (who chose which option, a won't-fix one too) is kept for the card's review and fix sessions (answerkeep()), after
+# its filing (askfiling()): a filing that fails keeps no answer, so a retry asks again. Fails, with
 # the reason the card is blocked with, the file removed and the asking session's fields in <worktree>.spent
 # (askspent()), so the blocked line prices it: a request past ASKMAX, a file of another shape, a session that is not a
 # Claude build session (no id to resume: only a Claude Code build may ask, rules/card-core.md), an answer that could
@@ -285,12 +302,14 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
   o=$(jq -r --arg a "$a" '($a | tonumber? // 0) as $n | select($n >= 1) | .options[$n - 1] | strings' <<<"$q") && [ -n "$o" ] \
     || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "the answer to its decision, $(printf '%q' "${a:0:20}"), is not one of its options"; return 1; }
   if [[ $o == "$ASKWONTFIX"*[![:space:]]* ]]; then w="${w}option $a: $o"; else w=''; fi
+  # The filing first, then the keep: an answer kept before a filing that fails is built on by the retry's card, which
+  # files nothing, so the card could land without the issue its answer asked for.
+  f=$(askfiling "$c" "$o" "$(jq -r .question <<<"$q")" "$(jq -c --arg a "$a" '.filings[$a] // empty' <<<"$q")") || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "$f"; return 1; }
   # ch: who chose which option, in the resumed session's message and in the decision kept for the card's later sessions.
   ch=$(jq -rn --arg a "$a" --arg o "$o" --arg w "$who" '"\(if $w == "" then "The owner" else ($w | .[0:1] | ascii_upcase) + ($w | .[1:]) end) chose option \($a): \($o)"') \
     && f=$(answerkeep "$c" "$2" "$(jq -r '"The build session asked: \(.question)"' <<<"$q")"$'\n'"$ch" 2>&1) \
     || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "the answer to its decision could not be kept for its review and fix sessions: ${f:0:400}"; return 1; }
   t=$t$'\n'${f##*$'\n'}
-  f=$(askfiling "$c" "$o" "$(jq -r .question <<<"$q")" "$(jq -c --arg a "$a" '.filings[$a] // empty' <<<"$q")") || { rm -f "$wt.answered"; askspent "$wt" "$4"; echo "$f"; return 1; }
   # On stderr, the log's: what began() says (switchcode(): a card that takes a newer commit) is no part of the fields
   # this prints, which the build line is written from (dwfields(), lib/donewhen.sh). Its start line ends the decision
   # step, so the answered mark is no longer read. The issues a FILE option filed (askfiled()) go on the card's filed
@@ -316,8 +335,8 @@ askowner() { # <card> <issue> <worktree> <the asking session's fields>
 # entry of MAINRED (reddecide(), lib/redfix.sh), which redbrief() (lib/card.sh) reads before each session; any other
 # card's with no GitHub issue on its entry of TACARDS (tcanswer(), lib/testcardact.sh, as decide writes one), which the
 # entry's next card is built from (testcardissue()). Bug: the answer went only to the resumed build session, so a fix
-# round could follow a finding that asks for the option the answer did not pick; and a follow-up card that blocked
-# after the answer (askfiling()) was given back and asked the same question again. Prints the time it was kept, taken
+# round could follow a finding that asks for the option the answer did not pick. askowner() runs it only once the
+# answer's filing (askfiling()) is done: a card whose filing failed keeps no answer. Prints the time it was kept, taken
 # once the writer's lock is held. Bug: the time was taken before the lock, so a wait for it was not in the kept time.
 # Fails, with why on stderr, when it is not kept.
 answerkeep() { # <card> <issue> <decision>
@@ -358,14 +377,21 @@ wontfix() { # <card> <issue> <worktree>
 }
 # The closed line of <card>, its reason the answer, and its issue (none for issue 0) closed as not planned with that
 # answer as its comment. Each names the owner only for the owner's answer: one that starts ASKNOTOWNER (auto decide's,
-# a Foreman's) names it as such. Prints the reason when it fails.
+# a Foreman's) names it as such. The held issues that the card's FILE answers filed (askedfiled(): a WONT-FIX: FILE:
+# answer files them, and the card lands nothing, so landfile() never names them) go on a filed line of their own,
+# {asked: [...]}, just before the closed line, which stays the card's last line. Bug it stops: such a card's record
+# named no issue its answer filed. A list that cannot be read refuses the close. Prints the reason when it fails.
 wontclose() { # <card> <issue> <answer: [ASKNOTOWNER]option <n>: <text>>
-  local err l who='the owner' a=$3
+  local err l fa fl='' who='the owner' a=$3
   [[ $a != "$ASKNOTOWNER"* ]] || { who=$ASKNOTWHO; a=${a#"$ASKNOTOWNER"}; }
+  fa=$(askedfiled "$1" "$2") || { echo "$who chose to end the card with no change, but the engine could not read the held issues that the FILE answers filed, so it did not close the issue: $fa"; return 1; }
+  [ "$fa" = '[]' ] || fl=$(line "$1" "$2" filed ok "{\"asked\":$fa}") \
+    || { echo "$who chose to end the card with no change, but the engine cannot make the filed line that names the held issues $fa, so it did not close the issue"; return 1; }
   l=$(line "$1" "$2" closed ok "$(jq -cn --arg r "Won't fix: $who chose to end the card with no change, $a" --argjson e "$(ending)" --argjson w "$(waited)" '{reason:$r} + $e + $w')") \
     || { echo "$who chose to end the card with no change, but the engine cannot make the closed line, so it did not close the issue"; return 1; }
   [ "$2" = 0 ] || err=$(gh_write issue close "$2" --reason "not planned" --comment "Conveyor card $1 changed nothing: $who chose to leave this issue as it is, $a" 2>&1 >/dev/null) \
     || { echo "$who chose to end the card with no change. The engine could not close the issue:${err:0:400}"; return 1; }
+  [ -z "$fl" ] || append "$fl" || { echo "the engine closed the issue, but it could not write the filed line that names the held issues $fa"; return 1; }
   append "$l" || { echo "the engine closed the issue, but it could not write the closed line"; return 1; }
 }
 # The start line's answer times after a decision (askowner()), from <times>: three lines, when decide took the answer
@@ -457,9 +483,10 @@ decideanswer() { # <card> <option number> [--asked <time>]
 # carddecide() (lib/testcardact.sh), on a card of a GitHub issue by decideissue(); `retry` then starts a new build with
 # it in its brief, and no session is resumed. Exit 2 and a line, nothing changed, for a number that is no option (it
 # names how many there are), a kept file of another shape (named), a blank decision, and an answer that is not the
-# owner's (CONVEYOR_DECIDEBY: the decision is kept as the owner's). Else the keeper's own exit and lines; then, for a
-# kept option (or words) that starts ASKFILING, askfiling()'s follow-ups of an option number (askfiled()), else its
-# item, exit 1 and a line when one is not filed or added; a line that names the held issues filed.
+# owner's (CONVEYOR_DECIDEBY: the decision is kept as the owner's), and a card whose keeper would refuse (decidefresh()).
+# Then, for an option (or words) that starts ASKFILING, askfiling()'s follow-ups of an option number (askfiled()), else
+# its item, exit 1 and a line, no decision kept, when one is not filed or added; a line that names the held issues
+# filed. Then the keeper's own exit and lines.
 decidekept() { # <card> <option number | decision>
   local q o=$2 e
   if [[ $2 =~ ^[0-9]+$ ]]; then
@@ -472,12 +499,15 @@ decidekept() { # <card> <option number | decision>
   fi
   [[ -n ${o//[[:space:]]/} ]] || { echo "usage: conveyor.sh decide <card id> <decision>" >&2; return 2; }
   [ -z "${CONVEYOR_DECIDEBY:-}" ] || { echo "conveyor: an answer to the question card $1 kept is kept as the owner's decision for its next build, so it is the owner's alone, not one of CONVEYOR_DECIDEBY $(printf '%q' "$CONVEYOR_DECIDEBY"); nothing changed" >&2; return 2; }
-  # carddecide() takes the records' lock itself for a card with no GitHub issue: a second flock on it waits for ever.
-  if [[ $1 =~ -0$ ]]; then carddecide "$1" "$o"; else locked decideissue "$1" "$o"; fi || return
-  # The follow-ups of a number's option alone: words have none, so they get the Needs-you item.
+  # The follow-ups of a number's option alone: words have none, so they get the Needs-you item. Filed before the
+  # decision is kept: a decision kept before a filing that fails is built on by the retry's card, which files nothing.
+  # A card whose keeper would refuse the decision (decidefresh(): stale, in flight, landed, closed) files nothing either.
+  decidefresh "$1" || return
   e=$(askfiling "$1" "$o" "${q:+$(jq -r .question <<<"$q")}" "$([[ ! $2 =~ ^[0-9]+$ ]] || jq -c --arg a "$2" '.filings[$a] // empty' <<<"$q")") \
-    || { echo "conveyor: card $1 keeps the decision, but $e" >&2; return 1; }
+    || { echo "conveyor: card $1 keeps no decision, as $e" >&2; return 1; }
   [ -z "$e" ] || jq -r --arg c "$1" '.filed | select(length > 0) | "conveyor: card \($c): the chosen option filed \(map("#\(.)") | join(", ")), held until a release"' <<<"$e" 2>/dev/null || :
+  # carddecide() takes the records' lock itself for a card with no GitHub issue: a second flock on it waits for ever.
+  if [[ $1 =~ -0$ ]]; then carddecide "$1" "$o"; else locked decideissue "$1" "$o"; fi
 }
 # The owner's decision <decision> on <card> of a GitHub issue, whose build on another CLI asked (decidekept()), under
 # the lock: added to the issue's kept decisions (issuedecided()), under DECIDEHEAD with the scope line
@@ -486,7 +516,16 @@ decidekept() { # <card> <option number | decision>
 # card or the issue's last card is in flight, landed or closed: no card then builds with it. Exit 2 and a line when
 # refused; 1 when a record does not read or is not written. Nothing changes then.
 decideissue() { # <card> <decision>
-  local n at why c
+  local n at
+  n=$(decideissuefresh "$1") || return
+  at=$(clock)
+  issuedecide "$n" "$at" "$2" || return 1
+  echo "conveyor: issue #$n keeps the owner's decision of $at: its next card is built and reviewed with it (give the blocked card back with \`conveyor.sh retry $n\`)"
+}
+# Prints the GitHub issue of <card>, or refuses as decideissue() does (exit 2 and a line on stderr) when the card or the
+# issue's last card is in flight, landed or closed (tcfixed()); 1 when a record does not read. Read only.
+decideissuefresh() { # <card>
+  local n why c
   n=$(cardall "$1" | jq -rs 'map(select(.step == "picked")) | first | .issue | numbers') && [[ $n =~ ^[1-9][0-9]*$ ]] \
     || { echo "conveyor: the GitHub issue of card $1 could not be read from its lines; nothing changed" >&2; return 1; }
   for c in "$1" "$(stdb ask issue cards "$n" 2>/dev/null | jq -rs 'map(.card | strings) | last // ""')"; do
@@ -494,9 +533,24 @@ decideissue() { # <card> <decision>
     why=$(tcfixed "$c") || { echo "conveyor: the lines of card $c could not be read; nothing changed" >&2; return 1; }
     [ -z "$why" ] || { echo "conveyor: card $c of issue #$n $why, so no next card would build with the decision; nothing changed" >&2; return 2; }
   done
-  at=$(clock)
-  issuedecide "$n" "$at" "$2" || return 1
-  echo "conveyor: issue #$n keeps the owner's decision of $at: its next card is built and reviewed with it (give the blocked card back with \`conveyor.sh retry $n\`)"
+  echo "$n"
+}
+# The keepers' refusals of a decision on <card> (decidekept()), read before its FILE answer's filing: the card, else the
+# newest card of its issue (decideissuefresh()) or of its entry of TACARDS (carddecideentry(), lib/testcardact.sh), in
+# flight, landed or closed, or the card no longer its entry's card. Exit 2 and a line on stderr, as the keeper refuses;
+# 1 when a record does not read. Bug it stops: decide filed the held issues of a card whose retry's card was in flight,
+# then the keeper refused the answer. The keeper checks again under its lock: a card picked between the two files its
+# issues with no decision kept, as a filing that fails leaves its issues filed.
+decidefresh() { # <card>
+  local why rec
+  why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
+  [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
+  [[ $1 =~ -0$ ]] || { locked decideissuefresh "$1" > /dev/null; return; }
+  if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
+    || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
+  # No entry: a main-red fix card, or a land-branch card that its keeper gives one; tcfixed() above is their check.
+  rec=$(tcentry "$1" "$rec") || return 1
+  [ "$rec" = null ] || carddecideentry "$1" "$rec"
 }
 # Decision <decision> of time <time> added to the kept decisions of GitHub issue <issue> (issuedecided()), under
 # DECIDEHEAD with the scope line DECIDECARD, each line quoted (DECIDEJQ). For decideissue() and askowner(), under the

@@ -490,27 +490,35 @@ t_askfilingrefusals() {
 }
 
 
-# #3045 D1 and D2. Bug it catches: answerkeep() kept the answer of a card with no GitHub issue nowhere, so a follow-up
-# whose chosen FILE: option's follow-up could not be filed blocked, was given back, and its next card asked the same
-# question again. The card blocks with askfiling()'s reason, its entry holds the question and the option, and the
-# brief of the entry's next card holds them as the owner's decision, after DECIDENOTE.
+# Review follow-up of #3231, F2. Bug it catches: askowner() kept the answer before its filing, so a FILE: option whose
+# follow-up GitHub refused (gh_write() refuses a body with no Done-when item, which askread() takes) left a kept answer,
+# and the retry's card built on it with nothing filed. The card blocks with askfiling()'s reason, its entry holds no
+# answer, and the brief of the entry's next card holds no answer either.
 t_answerkeepfile() {
-  dkfollow; local out c2
-  echo 'echo "gh: refused" >&2; exit 1' > "$STUB/create-cmd" # stub: GitHub refuses the follow-up issue, so the card blocks
+  local out c2 DKFILE=$DKFILE; DKFILE=$(jq -c '.filings["3"][0].body = "Move half of a.txt."' <<<"$DKFILE"); dkfollow
   dkanswer 3; out=$(cat "$T/$CASE/run.out")
   [ "$(tail -n 1 <<<"$out")" = 'ask: 1' ] && [[ $out == *'GitHub did not file it'*'follow-up "Split a.txt" was not filed'* ]] \
-    || fail "askowner() of $DKC answered FILE: with a follow-up GitHub refuses did not block with askfiling()'s reason: $out"
-  rm -f "$STUB/create-cmd"
+    || fail "askowner() of $DKC answered FILE: with a follow-up of no Done-when item did not block with askfiling()'s reason: $out"
   out=$(dkentry "$DKC")
-  [[ $out == *"Fix the long line."*"> The build session asked: Split the change?"*"> The owner chose option 3: FILE: three separate cards"* ]] \
-    || fail "the entry of $DKC does not hold the question and the chosen option after the blocked answer: $out"
+  [[ $out == *"Fix the long line."* && $out != *"The owner chose option 3"* ]] \
+    || fail "the entry of $DKC holds the chosen option although its filing failed: $out"
   jq -cn --arg c "$DKC" '{card: $c, issue: 0, step: "blocked", time: "2026-11-01T00:01:00Z", tokens: {claude: 0, codex: 0}, result: "blocked", sha: "", reason: "build: nothing filed"}' >> "$ST/cards.jsonl"
   out=$(loop retry "$DKC" 2>&1) || fail "retry $DKC failed: $out"
   fx_in 'locked pick "" "" "[]"'; c2=$(cut -d' ' -f1 "$T/$CASE/run.out")
   [ "$RC" = 0 ] && [ -n "$c2" ] && [ "$c2" != "$DKC" ] || fail "the pick after retry $DKC took no new card: $(cat "$T/$CASE/run.out")"
   fx_in 'brief "'"$c2"'" "$(testcardissue "'"$c2"'")" header; . "$HERE/lib/testcardact.sh" && printf "%s\n" "$DECIDENOTE"'; out=$(cat "$T/$CASE/run.out")
-  [ "$RC" = 0 ] && [[ $out == *"## Owner decisions"*"$(tail -n 1 <<<"$out")"*"> The owner chose option 3: FILE: three separate cards"* ]] \
-    || fail "the brief of $c2, the next card of the entry of $DKC, does not hold the answer after DECIDENOTE: $out"
+  [ "$RC" = 0 ] && [[ $out == *"Fix the long line."* && $out != *"The owner chose option 3"* ]] \
+    || fail "the brief of $c2, the next card of the entry of $DKC, holds the answer whose filing failed: $out"
+}
+
+# Review follow-up of #3231, F2, through decide. Bug it catches: decidekept() kept the option as the decision before
+# its filing, so a kept FILE: option whose follow-up GitHub refused (no Done-when item) still reached the retry's
+# build. decide 3 exits 1 with askfiling()'s reason, and the card's entry holds no decision.
+t_decidekeptfilefail() {
+  DKASK=$(jq -c '.filings["3"][0].body = "Move half of a.txt."' <<<"$DKFILE") dkask; local out rc
+  out=$(loop decide "$DKC" 3 2>&1); rc=$?
+  [ "$rc" = 1 ] && [[ $out == *"keeps no decision, as GitHub did not file it"* ]] && [[ $(dkentry "$DKC") != *"three separate cards"* ]] \
+    || fail "decide $DKC 3 of a FILE: option whose follow-up GitHub refuses (exit $rc) kept the decision or gave no reason: $out $(dkentry "$DKC")"
 }
 
 # #3045 D3. Bug it catches: the answer of a card with no GitHub issue and an option with no FILE: mark was kept

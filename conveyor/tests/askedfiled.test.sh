@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the held issues that the owner's FILE answers filed (askfiled(), lib/decision.sh) are named on the
-# filed line of the card that lands (askedfiled(); landfile(), lib/cardland.sh).
+# filed line of the card that lands (askedfiled(); landfile(), lib/cardland.sh), or that a won't-fix answer closes
+# (wontclose()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -42,4 +43,22 @@ t_askedfiledcap() {
   l=$(st "select(.card == \"$c\" and .step == \"filed\") | [.asked, .followups]" | jq -sc .)
   [ "$RC" = 0 ] && [ "$l" = '[[[100101],[]]]' ] \
     || fail "landfile() of $c at the depth cap did not write one filed line naming #100101 (exit $RC): $l $(cat "$T/$CASE/run.out")"
+}
+
+# Review follow-up of #3231, F1. Bug it catches: a card that a WONT-FIX: FILE: answer closed with no change wrote no
+# filed line, as only landfile() names the issues its FILE answer filed, so its record named none. The card of #7 has a
+# build line with that answer and an untouched worktree; its answer filed #100101. wontfix() closes it, and its records
+# end with a filed line that names #100101, then the closed line.
+t_askedfiledwontfix() {
+  local c=c20261101T000000-belt-7 l
+  setup "[$(issue 7 2026-01-01 'type: bug' 'area: engine')]"
+  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
+  jq -cn --arg c "$c" '{card: $c, issue: 7, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", reason: "", sha: ""}
+    | (. + {step: "picked"}), (. + {step: "build", wontfix: "option 2: WONT-FIX: FILE: split it"})' >> "$ST/cards.jsonl"
+  git init -q "$T/$CASE/cards/$c" || fail "the worktree of $c could not be made"
+  fx_in 'askfiled '"$c"' "WONT-FIX: FILE: split it" "Split a.txt?" "[{\"title\": \"Split a.txt\", \"body\": \"## Done when\\n- a.txt is split\"}]" || exit 1
+    wontfix '"$c"' 7 "$CARDS/'"$c"'"'
+  l=$(st "select(.card == \"$c\") | [.step, .asked]" | jq -sc '.[-2:]')
+  [ "$RC" = 0 ] && [ "$l" = '[["filed",[100101]],["closed",null]]' ] \
+    || fail "wontfix() of $c, whose WONT-FIX: FILE: answer filed #100101, did not end its records with a filed line naming it, then the closed line (exit $RC): $l $(cat "$T/$CASE/run.out")"
 }

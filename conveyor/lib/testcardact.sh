@@ -371,7 +371,7 @@ decideissuekept() { # <card id> <"<issue> <newest card>" the first check printed
 }
 
 carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
-  local rec ent why cur at
+  local rec ent why at
   if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
   ent=$(tcentry "$1" "$rec") || return 1
@@ -386,19 +386,27 @@ carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
     why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
     [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
   fi
+  carddecideentry "$1" "$ent" || return
+  at=$(clock)
+  tcdecidewrite "$1" "$rec" "$ent" "$2" "$at" || return 1
+  decidesaid "$1" "$at"
+}
+# Refuses a decision on <card> by its entry <entry> of TACARDS (null for none): exit 2 and a line on stderr when the
+# card has no entry, is no longer its entry's card (a retry gave the entry a new one), or the entry's card is in flight,
+# landed or closed (tcfixed()); 1 when a record does not read. Read only: carddecideon() under the lock, and
+# decidefresh() (lib/decision.sh) before a FILE answer's filing, so a stale card files nothing.
+carddecideentry() { # <card id> <entry>
+  local why cur
   why=$(jq -r --arg c "$1" 'if . == null then "is in no entry of the record of the cards with no GitHub issue"
     elif $c != .id and $c != .card then "is no longer the card of its entry: its card is \(.card); decide on that card"
     elif (.id | type) != "string" or (.body | type) != "string" then "has an entry with no id or no body"
-    else "" end' <<<"$ent") || return 1
+    else "" end' <<<"$2") || return 1
   [ -z "$why" ] || { echo "conveyor: card $1 $why; nothing changed" >&2; return 2; }
-  cur=$(jq -r '.card // "" | strings' <<<"$ent")
+  cur=$(jq -r '.card // "" | strings' <<<"$2")
   if [ -n "$cur" ]; then
     why=$(tcfixed "$cur") || { echo "conveyor: the lines of card $cur could not be read; nothing changed" >&2; return 1; }
     [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
   fi
-  at=$(clock)
-  tcdecidewrite "$1" "$rec" "$ent" "$2" "$at" || return 1
-  decidesaid "$1" "$at"
 }
 # The answer to the question a build session of <card>, a card with no GitHub issue and no main-red fix card, asked
 # (askowner(), answerkeep(), lib/decision.sh), as <decision> at <time>, at the end of the body of its entry, as decide

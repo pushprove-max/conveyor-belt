@@ -638,11 +638,16 @@ issue that the card follows up. Your choice is the yes, so you do not file them 
 Each one starts held (below). The body of each one has the line "Follow-up of card <card id>: the owner chose
 `<option>`", and the log has a line for each one. When the card lands, its `filed` line has `asked`: the numbers of
 the issues that your answers filed. This includes the issues filed for an earlier card of the same issue or part that
-did not land. The same option chosen again files no follow-up a second time.
+did not land. When a `WONT-FIX: FILE: ` answer closes the card with no change, a `filed` line with `asked` comes
+just before its `closed` line. The same option chosen again files no follow-up a second time, also when a later card
+of the same issue or part chooses it.
 When a follow-up cannot be filed or held, or the labels cannot be read, the card is blocked: the reason gives the
-cause first, then the title. The follow-ups filed before it stay. For a card that was blocked already,
-`decide <card id> <option number>` files them in the same way, prints their numbers, and exits with status 1 when one
-cannot be filed.
+cause first, then the title. The follow-ups filed before it stay. Your answer is not kept, so the card's next build
+can ask again. For a card that was blocked already, `decide <card id> <option number>` files them in the same way,
+prints their numbers, and keeps your decision only when all of them are filed. When one cannot be filed, it keeps no
+decision and exits with status 1. When `decide` cannot keep a decision for the card (a later card of its part took its
+place, a later card of its issue or part is in flight, or the card landed or closed), it files nothing and exits with
+status 2.
 
 Each follow-up starts held. Conveyor files it and holds it, as `control hold <id>` does, and the belt does not pick it
 until you or the Foreman release it. The body of each issue ends with the line "Filed held: it names <what>. It
@@ -662,7 +667,7 @@ Two answers get no follow-ups: a decision in your own words that starts with `FI
 that an older Conveyor kept with no `filings`. For these, Needs you shows an open decision `file-<card id>-<number>`,
 one for each marked option you choose. It names the card, the question and the option, so that you can file the issue
 yourself. `auto decide` leaves it to you. When Conveyor cannot add that decision, the answer blocks the card, and the
-reason names the option. For a card that was blocked already, `decide` keeps your decision, names the option and exits
+reason names the option. For a card that was blocked already, `decide` keeps no decision, names the option and exits
 with status 1.
 `conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
 session's Edit, Write or MultiEdit of a `<card id>.decided` file. These guards do not stop a session's shell command
