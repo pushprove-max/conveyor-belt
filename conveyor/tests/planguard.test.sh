@@ -3,7 +3,8 @@
 # timeout: 240
 # Engine cases: the guards of the planner (lib/planrun.sh), called in the engine with no planning run: the plans folder
 # kept to its owner (plancmd()), what a stop prints (planstop()), the reads made while a decision is saved (prvput()),
-# the seat a start checks once (planstart()) and the cap of a Codex run read while its output is quiet (planwatch()).
+# the seat a start checks once (planstart()), the cap of a Codex run read while its output is quiet (planwatch()) and
+# the mockup field of a talk line (planline()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -290,4 +291,15 @@ t_planpicklist() {
     jq -e --argjson r "$r" ".[0] | .planRev == \$r and .saved.decision and (.decisions | map(.chosen)) == [\"B\", \"A\"]" "$T/$CASE/list" > /dev/null \
       && jq -e "has(\"chosen\") | not" "$PLANS/$p/artifacts/decision/D-01" > /dev/null'
   [ "$RC" = 0 ] || fail "plan list let the pick of D-01 none write between its reads, or gave a planRev, tick and decisions not all of the state before it (exit $RC): $(cat "$T/$CASE/run.out" "$T/$CASE/list")"
+}
+# Review E3 of issue 3221's follow-up. Bug it catches: a planner's talk line other than a mockup turn's had no mockup
+# field, like every line saved before the field, so the Board could not tell an older mockup turn (read by its text)
+# from a talk answer that ends with "[mockup v2 saved]", and drew the decisions of one of them wrongly.
+t_planlinemockup() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" && { planline 1 user "Decide."; planline 1 assistant $'"'"'Done.\n\n[mockup v2 saved]'"'"'
+    planline 1 note "decision block 1 not saved: why"; planline 2 assistant "Here." "{\"mockup\": \"v2\"}"; } | jq -sc "map(if has(\"mockup\") then .mockup else \"none\" end)"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["none",null,"none","v2"]' ] \
+    || fail "planline of a user line, a talk answer, a note and a mockup turn's line v2 did not give mockup none, null, none and v2 (exit $RC): $(cat "$T/$CASE/run.out")"
 }

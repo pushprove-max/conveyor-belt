@@ -24,11 +24,13 @@ const SAVED = { decision: true, filed: false, mockup: true, review: false };
 const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1,
   created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: SAVED, mockups: MOCKUPS };
 // The page on Plan's stage 3. A GET of plan/mockup is answered with DOCS (kept in w.mockAsks); a prompt, alert or
-// confirm dialog is kept in w.blocking. The pin layer is 1000 by 500 at (100, 50), as jsdom lays nothing out.
-async function page() {
+// confirm dialog is kept in w.blocking. The pin layer is 1000 by 500 at (100, 50), as jsdom lays nothing out. talk:
+// the plan's saved talk, {messages}, when it has one.
+async function page(talk) {
   const d = full();
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([PLAN]) });
+  if (talk) w.talkReply = () => talk;
   w.mockAsks = [];
   // The sha256 of each version's file on the server now: a test changes it to save a version again before the plan
   // list is read again.
@@ -326,4 +328,26 @@ test('a version restored to its sha256 is read again once the plan list is read 
   await settle(); await settle();
   const rows = Array.from(w.document.querySelectorAll('.mock-diff-row'), (r) => r.textContent);
   assert.deepEqual(rows, ['Removedbutton "Cancel"', 'Removeda "Help"', 'Addedbutton "Delete"'], 'worked out from the restored v1');
+});
+
+// Review F3 of issue 3221. Bug it catches: the chat's link to a mockup version changed the version in view but kept
+// the edit of a saved pin open, so Save over v2's lab changed the v3 pin. The link closes the composer, as the
+// version picker does.
+test('the chat\'s Mockup v2 link closes the edit of a v3 pin, which keeps its saved text', async () => {
+  const w = await page({ messages: [{ run: 1, role: 'user', text: 'Mock it up.' },
+    { run: 1, role: 'assistant', text: 'Here it is.\n\n[mockup v2 saved]', mockup: 'v2' }] });
+  assert.equal($(w, '#plan-mock-ver').value, 'v3', 'the lab opens on the newest version');
+  await pin(w, 350, 300, 'Make the header shorter');
+  $(w, '#plan-pin-edit-pin-1').click();
+  typeIn(w, '#plan-pin-text', 'Edited on v3');
+  Array.from(w.document.querySelectorAll('#plan-chat-log button')).find((b) => b.textContent === 'Mockup v2').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-mock-ver').value, 'v2');
+  assert.equal($(w, '#plan-pin-composer'), null, 'the edit opened on v3 is closed, so it cannot be saved over v2');
+  const ver = $(w, '#plan-mock-ver');
+  ver.value = 'v3'; ver.dispatchEvent(new w.Event('change'));
+  await settle();
+  assert.deepEqual(pins(w), ['1']);
+  assert.match(cards(w)[0], /Make the header shorter/, 'the v3 pin keeps its saved text');
+  assert.doesNotMatch(cards(w)[0], /Edited on v3/);
 });

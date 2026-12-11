@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan's save rules, called with plain data: the Mockup lab's Save of a new pin or box (parts/plan-mockup.js,
 // window.PLAN_MOCKUP.saveNew), and Review plan's marks while Send dispositions runs and the decision a quote of a saved
-// name links (parts/plan-review.js, window.PLAN_REVIEW). Their own files' cases are locked as this card's proved tests.
+// name links (parts/plan-review.js, window.PLAN_REVIEW), and the chat's read of the blocks the engine saved from an
+// answer (parts/plan-md.js and parts/plan-chat.js, window.PLAN_MD and PLAN_CHAT). Their own files' cases are locked as
+// this card's proved tests.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,6 +12,11 @@ import vm from 'node:vm';
 const load = (file, win) => { const ctx = { window: win }; vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8'), ctx); return ctx.window; };
 const MK = load('plan-mockup.js', { addEventListener() {} }).PLAN_MOCKUP;  // its load adds a resize listener alone
 const RV = load('plan-review.js', { CT_SHELL: {} }).PLAN_REVIEW;
+const CT = load('ct-shell-rules.js', { DASH_BENCH_PAGES: [] }).CT_SHELL;  // the Benchmarks views come before it
+// The chat's parts share one window, as plan-chat.js reads window.PLAN_MD. The answers hold no code span, so a pattern
+// that never matches stands in for the shared text part's.
+const chatWin = { DASH_APP: { text: { CODE: /(?!)/, unpad: (c) => c } } };
+load('plan-md.js', chatWin); load('plan-chat.js', chatWin);
 
 // The text Save shows for a pin put on a good frame of v3 (served and its frame's check pass) when Save's read of v3
 // now answers check: '' (kept) or frameCheck()'s {why, status}.
@@ -47,4 +54,29 @@ test('plan review: a quote of a saved name links the decision the round reviewed
   assert.deepEqual(JSON.parse(JSON.stringify(RV.linksOf(f, ['D-01', 'D-02'], [], RV.liveNames(now, r, 4)).decisions)), ['D-01'], 'D-01, at a newer planRev too');
   assert.deepEqual(JSON.parse(JSON.stringify(RV.linksOf(f, ['D-01', 'D-02'], [], RV.liveNames(now, r, 3)).decisions)), ['D-01'], 'not D-02, at the same planRev');
   assert.deepEqual(JSON.parse(JSON.stringify(RV.linksOf(f, ['D-02'], [], RV.liveNames(now, r, 3)).decisions)), [], 'no link once the plan has no D-01');
+});
+
+// An element maker of plain objects (app.js h()'s shape, with a click hook), and the labels of the buttons drawn.
+const mdH = (tag, cls, text) => {
+  const kids = text == null ? [] : [String(text)];
+  return { tag, kids, append: (...xs) => { kids.push(...xs); }, addEventListener() {} };
+};
+const mdText = (n) => (typeof n === 'string' ? n : n.kids.map(mdText).join(''));
+const buttons = (n) => (typeof n === 'string' ? [] : [...(n.tag === 'button' ? [mdText(n)] : []), ...n.kids.flatMap(buttons)]);
+
+// Bug it catches (review E1, E2 and E3 of issue 3221's follow-up, and its F2): the chat drew as code a decision block
+// the engine saved from a talk answer: under "- ```git status```" (a code span, which opens no fence in the engine);
+// at the margin after "- <details>" (the dedent ends that HTML block in the engine); and in an answer that quotes
+// "[mockup v2 saved]" last, in a plan whose engine marks each planner line (mockup: null). In a talk saved before the
+// mark, such an answer is a mockup turn's, whose decision blocks the engine did not save: they stay code.
+test('plan chat: the decision blocks the engine saved from a talk answer are buttons', () => {
+  const dec = `\`\`\`decision\n${JSON.stringify({ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] })}\n\`\`\``;
+  const answers = [`- \`\`\`git status\`\`\`\n  ${dec.replace(/\n/g, '\n  ')}`, `- <details>\n${dec}`, `${dec}\n\nThe lab says:\n\n[mockup v2 saved]`];
+  const talk = (mark) => CT.planTalk(answers.flatMap((a, k) => [{ run: k + 1, role: 'user', text: 'Decide.' },
+    { run: k + 1, role: 'assistant', text: a, ...mark }]), 'p1', 'seat');
+  const drawn = (chat) => chat.filter((m) => m.role === 'planner').map((m) => buttons(chatWin.PLAN_MD.el(mdH, m.text,
+    { decisions: new Map([['D-01', 'Store']]), decision: () => {}, ...chatWin.PLAN_CHAT.savedAs(chat, m, undefined) })));
+  const one = ['Decision D-01: Store'];
+  assert.deepEqual(drawn(talk({ mockup: null })), [one, one, one]);
+  assert.deepEqual(drawn(talk({})), [one, one, []], 'in a talk saved before the mark, the last answer is a mockup turn');
 });

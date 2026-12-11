@@ -230,6 +230,10 @@ t_planmockup() {
     || fail "the first mockup turn did not save v1 as its HTML document alone, from the doctype to </html>: $(cat "$ST/plans/$id/artifacts/mockup/v1" 2>&1)"
   [ "$(tail -n 1 "$ST/plans/$id/messages.jsonl" | jq -r .text)" = $'Here is the page.\n\nTell me what to change.\n\n[mockup v1 saved]' ] \
     || fail "the talk line of the mockup turn is not the text outside the page, then the saved version: $(tail -n 1 "$ST/plans/$id/messages.jsonl")"
+  # Review F2 of issue 3221. Bug it catches: the talk line did not name the version, so the Board took a talk answer
+  # that ends with the same line for a mockup turn and showed its saved decisions as code. A talk line names none.
+  [ "$(jq -sc 'map(.mockup)' "$ST/plans/$id/messages.jsonl")" = '[null,null,null,"v1"]' ] \
+    || fail "only the mockup turn's talk line names its version v1: $(jq -sc 'map(.mockup)' "$ST/plans/$id/messages.jsonl")"
   # Bug it catches: v1 alone, with no older `mockup` beside it, did not tick Mockup lab (saved.mockup checked above).
   loop plan artifact "$id" mockup mockup "$T/$CASE/old" > /dev/null || fail "the old mockup could not be stored"
   printf 'A second page.\n<html><p>two</p></html>\nIs it better?' > "$STUB/pl-answer"

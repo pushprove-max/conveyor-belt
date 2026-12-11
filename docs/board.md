@@ -899,12 +899,19 @@ The blocks that `conveyor plan` saves from an answer show as one line each:
   blocks show as code.
 - The plan block of a draft turn shows as Markdown under the line **Plan draft**.
 - The issues block of a draft turn shows as the button **Issues draft: \<n\> issues**. It opens **File held issues**.
-- The line `[mockup v<n> saved]` shows as the button **Mockup v\<n\>**. It opens **Mockup lab** at that version. A
-  version that the plan no longer keeps shows as plain text.
+- The line `[mockup v<n> saved]` shows as the button **Mockup v\<n\>**. It opens **Mockup lab** at that version. If a
+  pin form is open on another version, the form closes and keeps no pin. A version that the plan no longer keeps
+  shows as plain text.
 
-While the stage that a button opens is shut, its line shows as plain text. An answer with HTML, a block in a quote,
-or a block after a list marker on the same line shows all its blocks as code, as the chat cannot tell which of them
-`conveyor plan` saved.
+While the stage that a button opens is shut, its line shows as plain text. A block that starts after a list marker on
+the same line shows as code, because `conveyor plan` does not save it. After some lines, all the blocks below show as
+code, because the chat cannot tell which of them `conveyor plan` saved. The blocks above such a line keep their
+buttons:
+
+- A block in a quote.
+- An HTML line, when a line from it to the next blank line has three backticks or tildes. After a list marker, a
+  line that starts left of the HTML ends this check too.
+- A comment, `<pre>`, `<script>`, `<style>` or `<textarea>` in HTML.
 
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
 it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that

@@ -670,14 +670,20 @@
   }
   // The chat's links of plan (PLAN_MD.el's to, and draftRun: its last draft turn, plan-chat.js savedAs()): its
   // decisions and mockup versions, and the stages they open; none with no plan. A mockup link opens stage 3 on that
-  // version, as a pick of it in the lab's list does. A stage the stepper keeps shut (CT_SHELL.planStages: a stage
-  // before it has no artifact) gives no move, so its link is plain text and never opens another stage.
+  // version, as a pick of it in the lab's list does: a change of version closes the composer, which holds the pin of
+  // the version it was opened on. A stage the stepper keeps shut (CT_SHELL.planStages: a stage before it has no
+  // artifact) gives no move, so its link is plain text and never opens another stage.
   function chatTo(plan) {
     if (!plan) return undefined;
     const st = () => window.PLAN_MOCKUP.stateOf(draftOf(view.repo), plan.id), open = (n) => CT().planStages(CT().planSaved(plan), n).at === n;
+    const toVersion = (name) => {
+      const s = st();
+      if (s.version !== name) Object.assign(s, { version: name, draft: null, reply: null, active: '' });
+      pick(3);
+    };
     return { draftRun: plan.draftRun, decisions: new Map(window.PLAN_DEC.decisionsOf(plan).list.map((d) => [d.id, d.title])),
       decision: open(2) ? toDecision : null, issues: open(5) ? () => pick(5) : null,
-      mockups: new Set(window.PLAN_MOCKUP.versionsOf(plan).list.map((v) => v.name)), mockup: open(3) ? (name) => { st().version = name; pick(3); } : null };
+      mockups: new Set(window.PLAN_MOCKUP.versionsOf(plan).list.map((v) => v.name)), mockup: open(3) ? toVersion : null };
   }
   // ---- stage 5, File held issues (parts/plan-file.js) ----
   // Preflight: `plan preflight` of the plan in view, sent at once (it files nothing, so it is not armed). Its answer is

@@ -17,7 +17,8 @@
 #                       read, plango()) and draftOf (draftFrom's of, when a draft saved its batch, plandraftsave())}.
 #   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant, or note: the engine's, as a
 #                       decision block of the answer not saved, plandecsave()), text, time}, and on an assistant line
-#                       usd (the run's spend, planfinish(); none on a line written before it was added).
+#                       usd (the run's spend, planfinish(); none on a line written before it was added) and mockup:
+#                       the version its mockup turn saved, or null (planline()).
 #   <id>/events.jsonl   the runs' events, one a line, only ever added to: {run, kind: start, time, cli, model, effort}
 #                       (and sharedAccount: true when the run spends the cards' Claude account, plango()),
 #                       {run, kind: text, time, text} as the model writes, {run, kind: saved, time, artifact} and
@@ -135,13 +136,16 @@ planmsg() {
   [[ $m == *[![:space:]]* ]] || { plandie "the message is empty; nothing started"; return; }
   printf '%s' "$m"
 }
-# <run> <role> <text> [<JSON object of more fields>]: the talk's line of a message, {run, role, text, time} and those
-# fields. The text goes to jq on stdin: Linux starts
-# no program with one argument over 128 KiB, and a planner's mockup page can be larger (bug: its answer was never kept).
+# <run> <role> <text> [<JSON object of more fields>]: the talk's line of a message, {run, role, text, time}, mockup null
+# on an assistant's line, and those fields: mockup, the version a mockup turn saved (planmocksave()): the Board reads a
+# mockup turn by it, not by its text, and an assistant's line with no mockup (saved before it was written) by its text.
+# The text goes to jq on stdin: Linux starts no program with one argument over 128 KiB, and a planner's mockup page can
+# be larger (bug: its answer was never kept).
 planline() {
   local x=${4:-}
   [ -n "$x" ] || x='{}'
-  printf '%s' "$3" | jq -Rsc --argjson n "$1" --arg r "$2" --arg now "$(clock)" --argjson x "$x" '{run: $n, role: $r, text: ., time: $now} + $x'
+  printf '%s' "$3" | jq -Rsc --argjson n "$1" --arg r "$2" --arg now "$(clock)" --argjson x "$x" \
+    '{run: $n, role: $r, text: ., time: $now} + (if $r == "assistant" then {mockup: null} else {} end) + $x'
 }
 # <id> <message, or "" to run the last one again>: the next run of the plan started, in the background. The caller
 # holds the plan's lock. Refused (exit 2) while a run lives, when the plan has spent its cap or a run's spend has no
@@ -262,7 +266,7 @@ planmockvs() {
 # <id> <run> <answer> <usd of the run, JSON>: the HTML document of a mockup turn's answer, from its first `<!doctype html` or `<html` (any
 # case) to its last `</html>`, saved (prvput(), lib/planreview.sh) as mockup/v<n>, n one more than the plan's highest
 # version, and the lowest versions removed past PLANMOCKUPS; then the talk line: the text outside the document and
-# "[mockup v<n> saved]", with that usd. An artifact of another name (`mockup`, from before the versions) is left as it is. Exit 3,
+# "[mockup v<n> saved]", with that usd and mockup v<n> (planline()). An artifact of another name (`mockup`, from before the versions) is left as it is. Exit 3,
 # with nothing saved, when the answer has no such document. The caller holds the plan's lock.
 planmocksave() {
   local d=$PLANS/$1 h=() vs v t k
@@ -280,7 +284,7 @@ if e:
   prvput "$1" mockup "v$v" "${h[0]}" > /dev/null || return 1
   for ((k = 0; k < ${#vs[@]} + 1 - PLANMOCKUPS; k++)); do rm -f "$d/artifacts/mockup/v${vs[k]}" || return 1; done
   t=${h[1]}; [ -z "$t" ] || t+=$'\n\n'
-  planline "$2" assistant "${t}[mockup v$v saved]" "{\"usd\": $4}" >> "$d/messages.jsonl"
+  planline "$2" assistant "${t}[mockup v$v saved]" "{\"usd\": $4, \"mockup\": \"v$v\"}" >> "$d/messages.jsonl"
 }
 # <id> <run> <answer> <usd of the run, JSON>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
 # jq/plandecision.jq, of the answer as planmarked() marks it) as decision/plan, and {plan: "plan", mockup: the mockup

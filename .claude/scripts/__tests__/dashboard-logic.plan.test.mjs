@@ -353,3 +353,48 @@ test('PLAN_MD.el: a rule inside a list item stays in the item and keeps the nest
   assert.equal(mdText(l), 'Back upRestore');
   assert.deepEqual(kidTags(saved('- Back up\n- - -\n- Restore')), ['ul', 'hr', 'ul'], 'a rule at the list\'s indent still ends it');
 });
+
+// The element maker with a click hook, for the lines of saved blocks (buttons); the texts of the nodes of one tag.
+const linkH = (tag, cls, text) => Object.assign(mdH(tag, cls, text), { addEventListener() {} });
+const mdAll = (n, tag) => (typeof n === 'string' ? [] : [...(n.tag === tag ? [mdText(n)] : []), ...n.kids.flatMap((k) => mdAll(k, tag))]);
+const fenced = (w, body) => `\`\`\`${w}\n${body}\n\`\`\``;
+const decJson = (id) => JSON.stringify({ id, title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] });
+const talkTo = { kind: 'talk', notSaved: new Set(), decisions: new Map([['D-01', 'Store'], ['D-02', 'Store']]), decision: () => {} };
+
+// Review F1 of issue 3221. Bug it catches: one line that the chat's fence read might read apart from the engine's (an
+// HTML line, a fence after a list marker) made every block of the answer show as code, so the blocks the engine saved
+// had no button. An HTML block that holds a fence line, or one that runs to an end mark of its own, still shows no
+// block as saved, as the engine reads no fence in it.
+test('PLAN_MD.el: an HTML line or a fence after a list marker leaves the saved blocks of the answer as their lines', () => {
+  // t_plandraft's resumed draft (conveyor/tests/plan.test.sh pl_draft, pl_dec mk 2, then the line <html>a page</html>).
+  const issues = JSON.stringify([{ title: 'a' }, { title: 'b' }, { title: 'c' }]);
+  const draft = `The plan and its issues.\n${fenced('plan', '# Plan')}\n\n${fenced('issues', issues)}\n${fenced('decision', decJson('mk'))}\n<html>a page</html>`;
+  const d = mdCtx.window.PLAN_MD.el(linkH, draft, { kind: 'draft', issues: () => {} });
+  assert.deepEqual(mdAll(d, 'button'), ['Issues draft: 3 issues'], 'the saved issues block is its button');
+  assert.match(mdText(d), /^The plan and its issues\.Plan draft/, 'the saved plan block is drawn under Plan draft');
+  // D-01 the engine saves. D-02 opens after "- " on its line: the engine reads it as a block but saves none, as its
+  // marked opener keeps the marker (fenceblocks, jq/plandecision.jq), so it is code and is no count of the notes.
+  const item = fenced('decision', decJson('D-02')).replace(/\n/g, '\n  ');
+  const talk = mdCtx.window.PLAN_MD.el(linkH, `${fenced('decision', decJson('D-01'))}\n\nAlso:\n- ${item}\n- next`, talkTo);
+  assert.deepEqual(mdAll(talk, 'button'), ['Decision D-01: Store'], 'the saved block is its button');
+  assert.match(mdAll(talk, 'pre')[0], /^\{"id":"D-02"/, 'the block after a list marker is code');
+  for (const s of [`<div>\n${fenced('decision', decJson('D-01'))}`, `<pre>\n\n${fenced('decision', decJson('D-01'))}\n</pre>`]) {
+    assert.deepEqual(mdAll(mdCtx.window.PLAN_MD.el(linkH, s, talkTo), 'button'), [], `a fence in an HTML block is no saved block: ${s}`);
+  }
+});
+
+// The chat's rules (parts/plan-chat.js, window.PLAN_CHAT), with the Markdown part they draw with.
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-chat.js', import.meta.url), 'utf8'), mdCtx);
+
+// Review F2 of issue 3221. Bug it catches: a turn read as a mockup turn from its answer's last line, so a talk answer
+// that quotes "[mockup v2 saved]" on its last line had the decisions planfinish() saved from it drawn as code. A mockup
+// turn is the one whose saved talk line names its version (planmocksave(), lib/planrun.sh), as planTalk() reads it.
+test('PLAN_CHAT.savedAs: a talk answer that ends with a mockup line is a talk turn; a saved mockup line is a mockup turn', () => {
+  const ask = { run: 2, role: 'user', text: 'Decide.' }, said = `${fenced('decision', decJson('D-01'))}\n\nThe lab says:\n\n[mockup v2 saved]`;
+  const chat = CT.planTalk([ask, { run: 2, role: 'assistant', text: said }, { run: 3, role: 'user', text: 'Mock it up.' },
+    { run: 3, role: 'assistant', text: 'Here it is.\n\n[mockup v3 saved]', mockup: 'v3' }], 'p1', 's');
+  const SA = (m) => mdCtx.window.PLAN_CHAT.savedAs(chat, m, undefined).kind;
+  assert.deepEqual([SA(chat[1]), SA(chat[3])], ['talk', null]);
+  const d = mdCtx.window.PLAN_MD.el(linkH, said, { ...talkTo, ...mdCtx.window.PLAN_CHAT.savedAs(chat, chat[1], undefined) });
+  assert.deepEqual(mdAll(d, 'button'), ['Decision D-01: Store'], 'the talk turn\'s saved decision is its button');
+});

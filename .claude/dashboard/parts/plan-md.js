@@ -9,13 +9,32 @@
 (() => {
   'use strict';
   const MAX = 200000;  // a longer answer is drawn as plain text, with its line breaks
-  const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+  // An opener of backticks has no backtick after them, as the engine reads one (pylib/fences.py): "```x```" is a code
+  // span. Bug: such a line in a list item opened a block that swallowed a saved decision under it.
+  const FENCE = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
   const BLOCK = /^ {0,3}```(decision|plan|issues)[ \t]*$/;  // a block the engine reads (jq/plandecision.jq fenceblocks)
   const MOCKUP = /^\[mockup (v[1-9]\d*) saved\]$/;  // the engine's line of a mockup saved (lib/planrun.sh planmocksave())
   // A line that the engine's fence reader (pylib/fences.py, its loose read) may read in another way than this part:
-  // after its indent and list markers, a fence (also in a quote, where the engine reads none) or the start of an HTML
-  // block (in which it reads none); or a tab in its indent.
-  const ODD = /^ *\t|^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:(?:>[ \t]?)*(?:`{3}|~{3})|<(?:[!?]|\/?[A-Za-z]))/;
+  // after its indent and list markers, a fence (also in a quote, where the engine reads none); or a tab in its indent.
+  const ODD = /^ *\t|^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:>[ \t]?)*(?:`{3,}[^`]*$|~{3})/;
+  // After its indent and list markers, the start of an HTML block, in which the engine reads no fence (group 1: from
+  // its <); SHUT: one that runs to an end mark of its own (a comment, <?, <!X, <![CDATA[, script, pre, style,
+  // textarea), past blank lines.
+  const HTMLAT = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(<(?:[!?]|\/?[A-Za-z]).*)$/;
+  const SHUT = /^<(?:[!?]|\/?(?:script|pre|style|textarea)\b)/i;
+  // Whether lines[n] is ODD, or starts an HTML block that may hold a line this part reads as a fence: one of SHUT, or
+  // one with three backticks or tildes on a line from it up to where the engine ends it: the next blank line, or, after
+  // list markers, a line indented less than the item's text (its <). Bug: the dedent did not end it, so a decision
+  // fence at the margin under `- <details>` showed as code, though the engine saved it.
+  function odd(lines, n) {
+    if (ODD.test(lines[n])) return true;
+    const m = HTMLAT.exec(lines[n]);
+    if (!m) return false;
+    if (SHUT.test(m[1])) return true;
+    const at = ITEM.test(lines[n]) ? lines[n].length - m[1].length : 0;
+    for (let k = n; k < lines.length && lines[k].trim() && (k === n || ind(lines[k]) >= at); k++) if (/`{3}|~{3}/.test(lines[k])) return true;
+    return false;
+  }
   const HEAD = /^ {0,3}(#{1,4})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
   const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
   const ITEM = /^( *)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
@@ -94,12 +113,14 @@
   // Line lines[j], indented under item it ({text, col: the column of its text}), added to it: as text, or, when it
   // opens a fence at col or further in, the block (blockEl()) of it and the lines after it that are blank or indented
   // to col. Gives the count of lines it took.
+  const ind = (x) => /^ */.exec(x)[0].length;
+  // to (el()'s) for a block that opens on line n of the answer: with no kind (no block saved) from line to.cut on.
+  const upTo = (to, n) => (to && Number.isInteger(to.cut) && n >= to.cut ? { ...to, kind: null } : to);
   function itemLine(h, lines, j, it, to, seen) {
-    const ind = (x) => /^ */.exec(x)[0].length;
     if (ind(lines[j]) < it.col || !FENCE.test(lines[j].slice(it.col))) { it.text.push(lines[j].trim()); return 1; }
     let k = j;
     while (k < lines.length && (!lines[k].trim() || ind(lines[k]) >= it.col)) k++;
-    const [b, n] = blockEl(h, lines.slice(j, k).map((x) => x.slice(it.col)), 0, to, seen);
+    const [b, n] = blockEl(h, lines.slice(j, k).map((x) => x.slice(it.col)), 0, upTo(to, j), seen);
     if (!seen.closed && k === lines.length) seen.open = j;
     for (let x = j; x < j + n; x++) seen.fenced.add(x);
     it.text.push(b);
@@ -113,19 +134,38 @@
     const sub = last && last.nested === true ? last.items[last.items.length - 1] : null;
     return sub && ind >= sub.col ? sub : it;
   };
-  // Item m (ITEM's match) inside item it. A switch from bullets to numbers (or back), or a part of the item after the
-  // list inside (a rule), starts a list of its own. The list is a part of the item's text, so it is drawn in its place.
+  // Item m (ITEM's match) inside item it, which it gives. A switch from bullets to numbers (or back), or a part of the
+  // item after the list inside (a rule), starts a list of its own. The list is a part of the item's text, so it is drawn
+  // in its place.
   const nestItem = (it, m) => {
     const text = it.text, kind = /\d/.test(m[2]);
     let sub = text[text.length - 1];
     if (!sub || sub.nested !== true || sub.ordered !== kind) text.push(sub = { nested: true, ordered: kind, items: [] });
-    sub.items.push({ text: [m[3]], n: parseInt(m[2], 10), col: m[0].length - m[3].length });
+    const item = { text: [m[3]], n: parseInt(m[2], 10), col: m[0].length - m[3].length };
+    sub.items.push(item);
+    return item;
   };
+  // The first line lines[j] of item it (m: its ITEM match), when it opens a fence after a bullet marker and 1 to 4
+  // spaces: the block, as code, of it and the lines after it that are blank or indented to col (as itemLine() reads
+  // one), in place of the item's text. The engine reads such a block but saves none, as its marked opener keeps the
+  // marker (fenceblocks, jq/plandecision.jq): it is no block of to and no count of seen.decisions. Gives the count of
+  // lines it took: 1 for another line.
+  function markFence(h, lines, j, it, m, seen) {
+    if (!/^[-*+]$/.test(m[2]) || !/^ {1,4}$/.test(lines[j].slice(m[1].length + 1, it.col)) || !FENCE.test(m[3])) return 1;
+    let k = j + 1;
+    while (k < lines.length && (!lines[k].trim() || ind(lines[k]) >= it.col)) k++;
+    const [pre, n, closed] = fence(h, lines.slice(j, k).map((x) => x.slice(it.col)), 0);
+    if (!closed && k === lines.length) seen.open = j;
+    for (let x = j; x < j + n; x++) seen.fenced.add(x);
+    it.text = [pre];
+    return n;
+  }
   // The list at lines[i]: items of its kind (bullet or numbered) at its own indent, each with the items indented 2 or
   // more spaces under it as 1 level inside it (a list a run of one kind), and lines indented under an item as more of
   // its text. A blank line ends it unless an item comes next; a rule at its indent ends it. A fence on a later line of an item,
   // indented at least as far as the item's text, is a block in the item (blockEl()), up to its closing fence or a line
-  // indented less, as the engine's fence reader reads it (pylib/fences.py); to and seen are blockEl()'s.
+  // indented less, as the engine's fence reader reads it (pylib/fences.py); a fence on an item's first line is code
+  // (markFence()); to and seen are blockEl()'s.
   function list(h, lines, i, to, seen) {
     const top = ITEM.exec(lines[i]), base = top[1].length, ordered = /\d/.test(top[2]), items = [];
     let j = i;
@@ -148,8 +188,9 @@
       if (m && m[1].length < base + 2) {
         if (/\d/.test(m[2]) !== ordered || m[1].length < base) break;
         items.push({ text: [m[3]], n: parseInt(m[2], 10), col: m[0].length - m[3].length });
+        j += markFence(h, lines, j, items[items.length - 1], m, seen) - 1;
       } else if (m && items.length) {
-        nestItem(items[items.length - 1], m);
+        j += markFence(h, lines, j, nestItem(items[items.length - 1], m), m, seen) - 1;
       } else if (/^ {2,}\S/.test(line) && items.length) {
         j += itemLine(h, lines, j, under(items), to, seen) - 1;
       } else break;
@@ -218,8 +259,10 @@
   // talk, a Set of the numbers of the decision blocks the engine's notes name; decisions: a Map of the plan's decisions,
   // id to title; decision(id): stage 2 on it; issues(): stage 5; mockups: a Set of the plan's mockup versions;
   // mockup(name): stage 3 on it}. A move that is null (its stage is shut) leaves its line as plain text.
-  // An answer with a line outside a block that the engine's fence reader may read in another way than this part does
-  // (ODD) shows no block as saved: the engine's count of its blocks, which its notes name, may differ from this part's.
+  // From the first line outside a block that the engine's fence reader may read in another way than this part does
+  // (odd()), no block shows as saved: from there the engine's blocks, and its count of them, which its notes name, may
+  // differ from this part's. The blocks before that line are read alike, so they keep their lines. Bug: one such line
+  // after the last block (a closing "<!-- end -->", a fence after "1. ") made every block of the answer code.
   // live: the answer is still being written (parts/plan-chat.js msgEl()): a fenced block that no fence closes and that
   // runs to the end of the text, as this part reads its fences, shows as the line "writing a block" in its place.
   function el(h, text, to, live) {
@@ -227,8 +270,9 @@
     if (s.length > MAX) return h('div', 'plan-md', s);
     const lines = s.replace(/\r\n?/g, '\n').split('\n');
     let seen = { decisions: 0, fenced: new Set() }, box = draw(h, lines, to, seen);
-    if (to && to.kind && lines.some((x, n) => !seen.fenced.has(n) && ODD.test(x))) {
-      to = { ...to, kind: null };
+    const cut = to && to.kind ? lines.findIndex((x, n) => !seen.fenced.has(n) && odd(lines, n)) : -1;
+    if (cut >= 0) {
+      to = { ...to, cut };
       seen = { decisions: 0, fenced: new Set() };
       box = draw(h, lines, to, seen);
     }
@@ -247,7 +291,7 @@
       let got;
       if (!line.trim()) { i++; continue; }
       if (FENCE.test(line)) {
-        got = blockEl(h, lines, i, to, seen);
+        got = blockEl(h, lines, i, upTo(to, i), seen);
         if (!seen.closed) seen.open = i;
         for (let x = i; x < got[1]; x++) seen.fenced.add(x);
       }
@@ -266,7 +310,8 @@
     }
     return box;
   }
-  // Whether answer s is a mockup turn's as the engine saves it: its last line is its line of the mockup saved.
+  // Whether answer s is a mockup turn's as the engine saved it before its lines named the version (planline(), lib/
+  // planrun.sh): its last line is its line of the mockup saved.
   const mockupTurn = (s) => MOCKUP.test(String(s ?? '').split('\n').pop());
   window.PLAN_MD = { el, mockupTurn };
 })();

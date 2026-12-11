@@ -48,10 +48,14 @@
   // What the engine saved from planner line m (planfinish(), lib/planrun.sh), as PLAN_MD.el's to gives it: kind 'talk',
   // its decision blocks but those that its notes of the same run name (notSaved: "decision block <k> not saved: why",
   // plandecnote()); 'draft', its plan and issues blocks (plandraftsave()); or null, no block: a live answer (saved only
-  // at its end) or a mockup turn's (planmocksave()). A draft turn is run draftRun (the plan's last, plango()) or one whose
-  // prompt is that run's (the owner's line of the run, or the last one before it, as a resumed turn has none).
+  // at its end) or a mockup turn's (planmocksave(): its saved line names the version, mockup, as CT_SHELL.planTalk()
+  // reads it, and null on another turn's line, whose text is no sign, as a talk answer can end with the same line; in
+  // a talk saved before the engine wrote mockup, where no line has it, a line is a mockup turn's when its text ends
+  // with that line). A draft turn is run draftRun (the plan's last, plango()) or one whose prompt is that run's (the
+  // owner's line of the run, or the last one before it, as a resumed turn has none).
   function savedAs(chat, m, draftRun) {
-    if (!m.saved || window.PLAN_MD.mockupTurn(m.text)) return { kind: null };
+    const old = m.mockup === undefined && !chat.some((x) => x.mockup !== undefined);
+    if (!m.saved || m.mockup || (old && window.PLAN_MD.mockupTurn(m.text))) return { kind: null };
     const ask = (n) => chat.filter((x) => x.role === 'you' && x.saved && x.run <= n).pop(), a = ask(m.run);
     const d = Number.isInteger(draftRun) ? ask(draftRun) : undefined;
     if (m.run === draftRun || (a && d && a.text === d.text)) return { kind: 'draft' };
@@ -118,5 +122,5 @@
     sec.append(head, logEl(h, ctx, api.chat, api.stop, api.to), quick, form);
     return sec;
   }
-  window.PLAN_CHAT = { HELP, parse, el, logEl };
+  window.PLAN_CHAT = { HELP, parse, savedAs, el, logEl };
 })();
