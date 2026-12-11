@@ -12,16 +12,10 @@
 # pl_setup: a main with no issue and the stand-in for the four CLIs.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
 
-pl_rec() { jq -r "$2" "$ST/plans/$1/plan.json" 2>/dev/null; } # <id> <jq filter>: of the plan's record
 # <pid> <name>: a process of that name runs under the pid, at any depth.
 pl_under() { local c; pgrep -x "$2" -P "$1" > /dev/null && return 0; for c in $(pgrep -P "$1"); do pl_under "$c" "$2" && return 0; done; return 1; }
 # <id>: a `plan stop <id>` waits for the runner to end (taend()'s sleep runs under it).
 pl_stopwaits() { local p; for p in $(pgrep -f "conveyor.sh plan stop $1"); do pl_under "$p" sleep && return 0; done; return 1; }
-# <id> <state>: waits until the plan's record says the state. The runner is a process of its own that the real command
-# leaves running when it ends, and its end is seen only in the record it writes.
-pl_wait() {
-  wait_until "[ \"\$(pl_rec $1 .state)\" = '$2' ]" "pl_rec $1 . ; cat $ST/plans/$1/runs/*.err" || fail "plan $1 never came to $2"
-}
 # <cli> <model> <effort> <text the argument line must hold>...: a plan started on them runs that CLI once, with the
 # model, effort and read-only flags asked, in a detached worktree of main it cannot write, which is gone at its end;
 # its answer is the talk's second message, and the events say start, text, end.
@@ -310,10 +304,6 @@ t_planpick() {
   loop plan pick "$id" D-01 none > /dev/null || fail "plan pick D-01 none failed"
   [ "$(loop plan list | jq -c '.[0] | [(.decisions | map(.chosen)), .saved.decision]')" = '[[null,"A"],false]' ] \
     || fail "none did not take D-01's choice away: $(loop plan list)"
-}
-# <issues json>: a draft answer, a plan block of pf_bodies' plan.md and an issues block of the JSON, as the planner gives them.
-pl_draft() {
-  { printf 'The plan and its issues.\n```plan\n'; cat "$T/$CASE/plan.md"; printf '```\n\n```issues\n%s\n```\n' "$1"; } > "$STUB/pl-answer" || fail "the answer could not be written"
 }
 # Issue 3219. Bug it catches: no turn wrote the plan's batch, so the filing had none in each real run (only `plan
 # artifact` wrote it); a draft with a decision not chosen ran; a batch the filing refuses (1 issue) was saved, or its

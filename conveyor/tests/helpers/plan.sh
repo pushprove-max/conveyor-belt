@@ -1,5 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers of plan.test.sh, the planner: its file sources this file.
+# Case helpers of plan.test.sh, the planner, and of planchain.test.sh, its whole chain: each file sources this file.
+
+pl_rec() { jq -r "$2" "$ST/plans/$1/plan.json" 2>/dev/null; } # <id> <jq filter>: of the plan's record
+# <id> <state>: waits until the plan's record says the state. The runner is a process of its own that the real command
+# leaves running when it ends, and its end is seen only in the record it writes.
+pl_wait() {
+  wait_until "[ \"\$(pl_rec $1 .state)\" = '$2' ]" "pl_rec $1 . ; cat $ST/plans/$1/runs/*.err" || fail "plan $1 never came to $2"
+}
+# <issues json> [<file>]: a draft answer, a plan block of pf_bodies' plan.md and an issues block of the JSON, as the
+# planner gives them, in the file ($STUB/pl-answer when not given).
+pl_draft() {
+  { printf 'The plan and its issues.\n```plan\n'; cat "$T/$CASE/plan.md"; printf '```\n\n```issues\n%s\n```\n' "$1"; } > "${2:-$STUB/pl-answer}" || fail "the answer could not be written"
+}
 
 # The setup of a plan case: a main with no issue, and one stand-in for the four CLIs (claude, codex, opencode, agy),
 # which keeps each run's name and arguments ($STUB/pl-args), folder ($STUB/pl-dirs) and prompt ($STUB/pl-prompt), and
@@ -7,7 +19,8 @@
 # the FIFO $STUB/pl-gate it waits for a line on it first. With $STUB/pl-spend a Claude run first writes an answer that
 # spent $STUB/pl-tokens input tokens. With $STUB/pl-hold it starts a child and waits for it, the pids of both in
 # $STUB/pl-tree, until it is stopped; with $STUB/pl-fail it ends with exit 1 and an error, printing nothing; else it
-# answers "plan from <name>" (the text of $STUB/pl-answer when there) in its CLI's output form, with $STUB/pl-tokens
+# answers "plan from <name>" (the text of $STUB/pl-answer when there; what the program $STUB/pl-answerer prints from
+# the run's prompt on its stdin, when that is there) in its CLI's output form, with $STUB/pl-tokens
 # input tokens (100 when not there). With $STUB/pl-cxlive Codex first opens its thread, adds a running total of
 # $STUB/pl-tokens input tokens to its session file and prints an item, as its turn goes on, before any hold. agy
 # lists one model, gemini-4-neon at the effort high alone (with $STUB/pl-nolist its list fails). The host file has one Claude account, plan-acct, which no
@@ -47,6 +60,7 @@ if [ -f "$STUB/pl-hold" ]; then tail -f /dev/null & echo "$$ $!" > "$STUB/pl-tre
 [ ! -f "$STUB/pl-fail" ] || { echo 'the model service is down' >&2; exit 1; }
 t="plan from $c" i=$(cat "$STUB/pl-tokens" 2>/dev/null || echo 100)
 [ ! -f "$STUB/pl-answer" ] || t=$(cat "$STUB/pl-answer")
+[ ! -x "$STUB/pl-answerer" ] || t=$("$STUB/pl-answerer" < "$STUB/pl-prompt")
 case $c in
   claude) printf '%s' "$t" | jq -Rsc '{type: "assistant", message: {content: [{type: "text", text: .}]}}'
     jq -cn --argjson i "$i" '{type: "result", is_error: false, result: "x", num_turns: 1, usage: {input_tokens: $i, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 10}}' ;;
