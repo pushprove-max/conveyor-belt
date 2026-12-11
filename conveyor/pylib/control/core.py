@@ -397,7 +397,8 @@ def nowlist(c, v, o):
 
 
 def release(c, a, args, o):
-    """release <issue>..., and now <issue>: the owner's (no releaseby) dated (dated()); each issue unheld and seen.
+    """release <issue>..., and now <issue>: the owner's (no releaseby) dated (dated()); each issue unheld and seen,
+    but o's umbrellas, which the split still holds (lib/control.sh: control() releases their parts).
     now <card id> (a card with no GitHub issue: cardidre, ending in -0) only joins now."""
     if a == "now" and len(args) == 1 and "\n" not in args[0] and re.search(o["cardidre"], args[0]) and args[0].endswith("-0"):
         nowlist(c, args, o)
@@ -407,7 +408,8 @@ def release(c, a, args, o):
         bad(a, args)
     if not o.get("releaseby"):
         dated(c, v, o)
-    c["held"] = [x for x in c["held"] if x not in v]
+    keep = o.get("umbrellas") or []
+    c["held"] = [x for x in c["held"] if x not in v or x in keep]
     c["startSeen"] = sorted({*c["startSeen"], *v})
     if a == "now":
         nowlist(c, v, o)

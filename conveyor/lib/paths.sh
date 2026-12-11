@@ -818,6 +818,15 @@ TADONE='(.step == "landed" or (.step == "closed" and ((.reason // "") | IN($shut
 # shellcheck disable=SC2034 # read by lib/testaction.sh and lib/partwait.sh
 TALANDED='def talanded($l; $off): ($off | split("\n") | map(select(. != "")) | INDEX(.)) as $offc
   | $l | map(select('"$TADONE"' and ((.step == "landed" and $offc[(.sha | strings) // ""] != null) | not)) | .card) | INDEX(.);'
+# taentlanded($l; $landed): the entries of the cards $landed (talanded()) holds, by the entry their picked line names.
+# <dep> | tadeplanded($r; $landed; $entrylanded): whether the card a `Depends on:` line names (an entry's id, card or
+# was in the record $r) is done: the card of its entry is in $landed; an id no entry names (an older engine trimmed a
+# landed split part) is done when it or a card picked with it as its entry is. The one reading of a done dependency of
+# testpick() (lib/testaction.sh) and umbrellaparts() (lib/testcardact.sh), so a release says what the pick does.
+# shellcheck disable=SC2034 # read by lib/testaction.sh and lib/testcardact.sh
+TADEPLANDED='def taentlanded($l; $landed): [$l[] | select(.step == "picked" and (.entry | type) == "string" and $landed[.card // ""] != null) | .entry] | INDEX(.);
+  def tadeplanded($r; $landed; $entrylanded): . as $d | ((first($r[] | . as $e | select($d | IN($e.id, $e.card, ($e.was // [])[]))) | [.card // $d]) // null) as $k
+    | if $k != null then $landed[$k[0]] != null else $landed[$d] != null or $entrylanded[$d] != null end;'
 # The follow-up depth cap (fudepth(), lib/fufile.sh), MAX_DEPTH, the depth past which no follow-up is filed: the
 # rule Follow-up depth, rules.followupdepth of the control record (a whole number from 1 to FUDEPTHMAX,
 # `conveyor.sh control rules followupdepth=<n>`), 3 when the record has none or cannot be read. fudepthcap() sets

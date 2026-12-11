@@ -415,7 +415,7 @@
       if (!you && !holds.length && !pendingMove(x.issue)) return;
       const rest = others.filter((r) => r.kind !== 'label');
       // A split umbrella (its held entry's umbrella: its slices, or sliceCards: its slices that are cards with no GitHub
-      // issue, whose umbrella is []) is never picked: the engine refuses a release of its hold (splitrefuse), so it has no
+      // issue, whose umbrella is []) is never picked: the engine never drops its hold on a release (splitrefuse), so it has no
       // Queue here either (as on the Board's Held column, splitHold).
       const umbrella = list(x.umbrella).some((n) => num(n) !== null) || list(x.sliceCards).some((c) => c && typeof c.card === 'string');
       const how = umbrella ? null : holds.length ? (rest.length ? null : 'unlabel') : 'release';

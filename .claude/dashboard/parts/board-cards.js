@@ -50,7 +50,7 @@
       parent: 'Waits for its parent card to land', approve: 'Approve before build (Needs you)', other: 'Skipped by a rule',
     }[r.kind]));
   }
-  // An umbrella is never picked: the engine refuses a release of its hold (splitrefuse, lib/control.sh), so it has no Queue. A card that
+  // An umbrella is never picked: the engine never drops its hold on a release (splitrefuse, lib/control.sh), so it has no Queue. A card that
   // waits on another issue is not in the pick order: it can be held, not moved. One held only by that wait is in Held
   // and can still be held by you, so it is not picked once the issue it waits on closes. Under a sort (sorted(),
   // board-filters.js) the Queue does not show the pick order, so it moves a card only in Column order.

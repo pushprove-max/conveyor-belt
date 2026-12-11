@@ -1712,7 +1712,7 @@ occheck() { # <the host's OpenCode models, a JSON list, or null> <model> [effort
 # ctlsaid: that one line, also printed by commands/control.sh for a hold or release of card ids and issue numbers.
 ctlsaid() { local IFS=' '; printf 'conveyor: control %s: saved\n' "$*"; } # <action> [arguments]
 control() { # [action [arguments]]
-  local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' open='' hc='' ma='' pw='' lw=() rl=()
+  local c a=${1:-} f=. new x o ag es bx sz by said top=0 p='' open='' hc='' ma='' pw='' um='' lw=() rl=() ul=()
   c=$(ctl) || return 1
   setupkept "$c" || return 1
   undokept "$@" || return
@@ -1932,8 +1932,13 @@ control() { # [action [arguments]]
         said=$(ctlsaid "$a" --plain ${x:+--at "$x"} "$@"); }
       [ $# != 0 ] && nums "$@" || { bad; return; }
       # The owner's release (no CONVEYOR_RELEASEBY) of an umbrella a split holds is refused (splitrefuse()), whatever
-      # the Board showed when Queue was pressed: the umbrella is never queued; its slices are.
-      [ -n "${CONVEYOR_RELEASEBY:-}" ] || splitrefuse "$c" "$@" || return
+      # the Board showed when Queue was pressed: the umbrella is never queued; its slices are. The release of one whose
+      # slices are cards with no GitHub issue (um, splitrefuse --cards) is saved on it, dated in released, but it stays
+      # held (pylib.control's umbrellas key); after the write, its parts held by its hold are released (umbrellaparts()).
+      if [ -z "${CONVEYOR_RELEASEBY:-}" ] && [ "$a" = release ]; then um=$(splitrefuse --cards "$c" "$@") || return
+        [ -z "$um" ] || declare -F umbrellaparts >/dev/null \
+          || { echo "conveyor: the release of an umbrella needs umbrellaparts() (lib/testcardact.sh), which this command did not load; nothing changed" >&2; return 1; }
+      elif [ -z "${CONVEYOR_RELEASEBY:-}" ]; then splitrefuse "$c" "$@" || return; fi
       f='.held -= ($v | map(tonumber)) | .startSeen = (.startSeen + ($v | map(tonumber)) | unique)'
       [ -n "${CONVEYOR_RELEASEBY:-}" ] || { p=$(relsums "$c" "$@") || return 1
         f='((($ENV.CONVEYOR_NOW // "" | tonumber?) // now) | todate) as $t | .held as $h | ($p | fromjson) as $s
@@ -2177,8 +2182,11 @@ control() { # [action [arguments]]
   fi
   # A release (a now too) dates only the issues the record held; an adopt, or the filing hooks' Queue, only those it held now.
   case $a in hold) movedlocked movedhold hold "$new" "$@" ;; adopt | start | filing) x=$(jq -r --argjson c "$c" '.held - $c.held | .[]' <<<"$new")
-    [ -z "$x" ] || movedlocked movedhold hold "$new" $x ;; release | now) x=$(jq -r '.held as $h | $ARGS.positional[] | select(tonumber? // "" | IN($h[]))' --args "$@" <<<"$c")
+    [ -z "$x" ] || movedlocked movedhold hold "$new" $x ;; release | now) x=$(jq -r --argjson u "${um:-[]}" '.held as $h | $ARGS.positional[] | select(tonumber? // "" | IN($h[]) and (IN($u[]) | not))' --args "$@" <<<"$c")
     [ -z "$x" ] || movedlocked movedhold release "$new" $x ;; esac
+  # The parts of each umbrella released (um, above), once the release is saved on it: a failure here leaves held
+  # parts that a rerun of the same release releases.
+  [ -z "$um" ] || [ "$um" = '[]' ] || { mapfile -t ul < <(jq -r '.[]' <<<"$um") && umbrellaparts "${ul[@]}"; } || return 1
   # A resume, and the owner's release (not the engine's: CONVEYOR_RELEASEBY), set the count of the cards blocked in a
   # row back to none (blockclear(), lib/blockrun.sh), so the loop's picks go on at its next turn.
   if [ "$a" = resume ] || { [ "$a" = release ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; }; then blockclear || return 1; fi
@@ -2248,12 +2256,13 @@ ctlask() { ctlrun ask "$@"; } # <question> [<key>=<value>]...
 . "$HERE/lib/pyverify.sh" || return 1
 # pylib.control's write of control()'s action to <file> (CONTROL, or a copy of it), each hold it drops logged to
 # <hold log> as <by>'s. Prints the record as it now stands. It reads control()'s locals: a, p (relsums()'s sums for a
-# release or now, the area prefix for rules), o (now's open issues and the card ids of now that count, nowrefuse()),
+# release or now, the area prefix for rules), um (a release's umbrellas that stay held), o (now's open issues and the
+# card ids of now that count, nowrefuse()),
 # hc (the host's report, hostclis(), for a seat set to a CLI) and ma (the models.allowed in force, modelsallowed(), for
 # a card's seat, the light judge or a Self-heals step set to a model).
 ctlpy() { # <file> <hold log> <by> [args]
   local k=() rv
-  case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o") ;;
+  case $a in release | now) [ -z "$p" ] || k=("sums=$p"); [ "$a" != now ] || k+=("open=$o"); [ -z "${um:-}" ] || k+=("umbrellas=$um") ;;
     # The pack's review.maxReviews and minReviews, as reviewrules() reads them, for a rules command that sets reviewsmax or reviewsmin (rules.reviewsbad(): one that does not read refuses it).
     rules) k=("prefix=$p"); [[ ! " ${*:4} " =~ \ reviewsm(ax|in)= ]] || ! rv=$(reviewrules '{"rules": {}}') || k+=("reviews=${rv% *}") ;;
     hold) [[ ! ${CONVEYOR_HOLDBY:-} =~ ^(split|ask)$ ]] || k=("holdby=$CONVEYOR_HOLDBY") ;;
@@ -2807,10 +2816,11 @@ relsums() { # <control record> <issue>...
   printf '%s\n' "$out"
 }
 # The issues given that the control record holds and a split holds too (splitcheck(), lib/slices.sh: the umbrella,
-# held with `control hold` once its slices were filed or made), one "<issue>\t<card of the split>" a line: the last
-# split line of the issue in the card records (the ended list first, as umbrellas() reads them) names slices. An
-# owner's release of one is refused (control release): the Board's Queue sent from a snapshot read before the split
-# took the hold would clear it. A split line of a shape not read here (its split not an object, its filed or cards
+# held with `control hold` once its slices were filed or made), one "<issue>\t<card of the split>\t<cards | filed>" a
+# line: the last split line of the issue in the card records (the ended list first, as umbrellas() reads them) names
+# slices, cards with no GitHub issue (cards) or GitHub issues, some or all (filed). An owner's release of one never
+# clears its hold (control release): the Board's Queue sent from a snapshot read before the split took the hold would
+# clear it. A split line of a shape not read here (its split not an object, its filed or cards
 # neither absent nor a list), or card records that cannot be read, fail with the line named: nothing is released.
 splitholds() { # <control record> <issue>...
   local d cs x
@@ -2820,7 +2830,7 @@ splitholds() { # <control record> <issue>...
   [[ $cs == *'"split"'* ]] || return 0
   x=$(jq -Rrn --argjson d "$d" 'reduce (inputs | fromjson? | objects | select(.step == "split" and (.issue | IN($d[])))) as $l ({}; .[$l.issue | tostring] = $l)
     | .[] | if (.split | type) != "object" or any(.split.filed, .split.cards; . != null and type != "array")
-      then "bad\tthe split line of card \(.card) at \(.time) for #\(.issue)" elif (.split.filed // []) + (.split.cards // []) != [] then "\(.issue)\t\(.card)" else empty end' <<<"$cs") \
+      then "bad\tthe split line of card \(.card) at \(.time) for #\(.issue)" elif (.split.filed // []) + (.split.cards // []) != [] then "\(.issue)\t\(.card)\t\(if (.split.filed // []) == [] then "cards" else "filed" end)" else empty end' <<<"$cs") \
     || { echo "conveyor: cannot read the split lines of the card records, so whether a split holds the issues is not known; nothing changed" >&2; return 1; }
   [[ $x != bad$'\t'* && $x != *$'\n'bad$'\t'* ]] || { echo "conveyor: $(grep -m1 '^bad' <<<"$x" | cut -f2) is not one this release reads (its split is not an object, or its filed or cards not a list); nothing changed" >&2; return 1; }
   [ -z "$x" ] || printf '%s\n' "$x"
@@ -2831,14 +2841,22 @@ splitholds() { # <control record> <issue>...
 # (lib/issues.sh) runs it too, with the issue as held whether it is held now or not, before it moves any line: an
 # umbrella's retry is refused (2). Bug: revive() blocked a card stopped after its split line, and the Board's Retry
 # moved that line to the retried file, so umbrellas() never closed the issue once its slices landed.
-splitrefuse() { # <control record> <issue>...
-  local x p ag
+# With --cards (the owner's control release), an umbrella whose slices are all cards with no GitHub issue is not
+# refused: its numbers are printed as a JSON list (none: nothing), for control() to save the release on it while it
+# stays held, and to release its parts (umbrellaparts(), lib/testcardact.sh). Bug: the release of such an umbrella
+# was refused, so its parts kept the hold they were made with, and the loop went idle with the released work not built.
+splitrefuse() { # [--cards] <control record> <issue>...
+  local x p ag k cards='' um=() bad=''
+  [ "${1:-}" != --cards ] || { cards=1; shift; }
   x=$(splitholds "$@") || return 1
   [ -n "$x" ] || return 0
-  while IFS=$'\t' read -r p ag; do
+  while IFS=$'\t' read -r p ag k; do
+    if [ -n "$cards" ] && [ "$k" = cards ]; then um+=("$p"); continue; fi
     echo "conveyor: #$p is the umbrella of the split of card $ag: the split holds it until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land), and then Conveyor closes it; queue its slices instead; nothing changed" >&2
+    bad=1
   done <<<"$x"
-  return 2
+  [ -z "$bad" ] || return 2
+  jq -cn '$ARGS.positional | map(tonumber)' --args "${um[@]}"
 }
 # What landedissues reads of each line of the card records (linesum(), lib/records.sh): the issue of a landed line.
 LANDEDLINE='fromjson? | objects | select(.step == "landed") | .issue'

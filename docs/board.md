@@ -2137,8 +2137,11 @@ a drag to Queue does not release it: queue its slices, which keep their own **Qu
 for <card ids>" in place of **Held by you**, and has no **Queue**. Each card id is a chip. The card ids are the slices that the umbrella
 waits for: a slice whose current card you shut with a plain `conveyor.sh shut <card id>` is not in the list. A slice
 that a grown slice was cut into stays in the list until it lands, and so does a slice whose card Conveyor shut. While the split holds the umbrella,
-`conveyor.sh control release <umbrella issue>` refuses it and changes nothing, as does a **Queue** pressed on the Board
-before it showed the split, and a release that names the umbrella with card ids: it says "#<umbrella issue> is the umbrella of the split of card <card id>", and you queue its slices instead. A shut slice that the umbrella still waits for has "(shut)" after its id. Its card is
+`conveyor.sh control release <umbrella issue>` of a split into GitHub issues refuses it and changes nothing, as does a **Queue** pressed on the Board
+before it showed the split, and a release that names the umbrella with card ids: it says "#<umbrella issue> is the umbrella of the split of card <card id>", and you queue its slices instead.
+When the slices are cards with no GitHub issue, the same release saves your release on the umbrella, which stays held, and releases each slice
+that the umbrella's hold held: it prints one line for each slice with its card id. A slice that waits on another slice that has not landed stays held by that wait,
+and its line says so: it is picked after that slice lands. A slice that has a hold of its own, or whose card waits for your yes to a visible change, stays as it is, and its line says why. A shut slice that the umbrella still waits for has "(shut)" after its id. Its card is
 in the group of its closed card, not in **Held by you**, and All open issues does not list it as held by you. When each
 slice has landed, it says "each slice landed; the loop closes it at its next turn", or "each slice landed or was shut"
 when you shut one.

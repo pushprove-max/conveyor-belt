@@ -510,7 +510,7 @@
     allLab.append(allBox, h('span', null, `Select all shown (${shown.length})`));
     acts.append(allLab, h('span', 'board-from', `${picked.length} selected`), ...(all.length ? [h('p', 'board-from help-line', 'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.')] : []));  // help: open issues only
     // Held by you is the record's hold, whatever state shows first (a blocked or building issue may be held too). A
-    // split umbrella is never queued (openIssues, split), and `control release` refuses one (splitholds(), lib/control.sh).
+    // split umbrella is never queued (openIssues, split), and `control release` keeps its hold (splitholds(), lib/control.sh).
     const group = {
       hold: picked.filter((x) => !x.mine), release: picked.filter((x) => x.mine && !x.split),
       order: picked.filter((x) => x.state !== 'building'), retry: picked.filter((x) => x.state === 'blocked'),

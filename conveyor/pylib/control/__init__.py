@@ -23,6 +23,8 @@ The keys, each a value the caller has (the daemon has not the caller's environme
                                                        (CONVEYOR_HOLDBY=ask); either keeps its released entry
   sums                                                 for the owner's release and now (no releaseby): relsums()'s
                                                        JSON object
+  umbrellas                                            for the owner's release: the umbrellas of splits into cards
+                                                       (splitrefuse --cards), a JSON list: dated, and still held
   open                                                 for now: the open issues' numbers and the card ids of now
                                                        that count (nowrefuse()), a JSON list
   prefix                                               for rules: the pack's area prefix (labels.areaPrefix)
@@ -83,7 +85,8 @@ NEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "serena", "hold
 PRESETNEEDED = ("cap0", "nowmax", "lanesmax", "lanekinds", "cardidre", "holdlog", "presets0", "presets", "presettop",
                 "presetrules", "efforts", "clinames", "missing", "host", "suitetag")
 KEYS = (*NEEDED, "clock", "releaseby", "unlabeled", "holdby", "sums", "open", "prefix", "reviews", "clinames", "efforts", "clis", "allowed", "host", "ctlheld",
-        "presets0", "presets", "presettop", "presetrules", "missing", "top", "collab", "suitetag", "member", "boxes")
+        "presets0", "presets", "presettop", "presetrules", "missing", "top", "collab", "suitetag", "member", "boxes",
+        "umbrellas")
 USAGE = ("usage: python3 -S -m pylib.control <state folder> apply|preset <control file> <defaults file> <key>=<value>... "
          "-- <action> [<arg>...] | ask <question> <key>=<value>...")
 
@@ -96,7 +99,7 @@ def value(k, v):
         return v if v == "1" else None
     if k == "holdby":
         return v if v in ("split", "ask") else None
-    if k in ("lanekinds", "sums", "open", "efforts", "clis", "presettop", "presetrules", "collab", "boxes"):
+    if k in ("lanekinds", "sums", "open", "efforts", "clis", "presettop", "presetrules", "collab", "boxes", "umbrellas"):
         try:
             x = json.loads(v)
         except ValueError:
@@ -107,7 +110,8 @@ def value(k, v):
                                                      for i, s in x.items()),
               "efforts": lambda: type(x) is dict and all(type(e) is list and all(type(i) is str for i in e) for e in x.values()),
               "clis": lambda: type(x) is dict,
-              "collab": lambda: type(x) is list and all(type(i) is int for i in x)}.get(k, lambda: type(x) is list and all(type(i) is str for i in x))()
+              "collab": lambda: type(x) is list and all(type(i) is int for i in x),
+              "umbrellas": lambda: type(x) is list and all(type(i) is int for i in x)}.get(k, lambda: type(x) is list and all(type(i) is str for i in x))()
         return x if ok else None
     if k == "reviews":
         m = re.fullmatch("([1-9][0-9]{0,8}) ([1-9][0-9]{0,8})", v)

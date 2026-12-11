@@ -28,7 +28,10 @@
   number above every open issue stays: that issue can be newer than the list. If you hold or release an issue after
   Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
   comes back held, if Conveyor read the open issues while it was closed. If Conveyor did not read them in that time,
-  an issue you released stays released. Release a held issue again to build it.
+  an issue you released stays released. Release a held issue again to build it. A release of an issue that Split
+  large issues cut into part cards keeps the issue held as their umbrella, and releases each part that the issue's
+  hold held, with one line for each part. A part held for another reason (a wait on another part, a hold of its
+  own, or a wait for your yes to a visible change) stays held, and its line says why.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
   ready issue of `now` after a main-red fix card that a free lane starts, and before the queue order, with no lane or same-file check. When all slots are full, its card takes

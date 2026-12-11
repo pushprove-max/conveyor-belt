@@ -94,6 +94,51 @@ testcardact() { # <hold | release | shut> <card id>...
     esac
   done
 }
+# The owner's `control release <issue>` of the umbrella of a split into cards with no GitHub issue, once control()
+# (lib/control.sh) saved the release on the issue, which stays held as the umbrella: each part of the split (an entry
+# labelled "Split part of #<issue>" with that parent, as splitcards() and growparts() make them) held by the hold it
+# was made with (filedheld: the issue was held then) loses that hold (testcardact()), so it is picked in its turn. One
+# line a part on stderr: each part released, and each part that stays held for another reason: a wait on the cards
+# its `Depends on:` lines name that are not done (by testpick()'s reading: TALANDED, TADEPLANDED, lib/paths.sh), a
+# hold of its own (`control hold <card id>`), or its card's block for your yes to a visible change. A part held by the
+# issue's hold that also waits loses that hold, as the pick takes it once the cards it waits on are done. With no such
+# part, one line says so. The record and the lines go to jq on its input and in files: Linux refuses an argument of
+# 128 KiB or more. Bug: the parts kept the issue's hold, and the release of the issue stopped at the umbrella, so the
+# loop went idle.
+umbrellaparts() { # <issue>...
+  local rec ls off x t id n w ids=() out=()
+  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'
+  # names: the owner's yes stop (YES, yesforms(), lib/records.sh), which a `control release` from the shell has not read yet.
+  names && [ -n "${YES:-}" ] && ls=$(stdb ask issue cards 0 && echo && endedrecs) \
+    || { echo "conveyor: the pack or the card records could not be read, so the held parts of #$* were not released; run the release again" >&2; return 1; }
+  off=$(offlanded <<<"$ls") || off='' # the landings off main, as testpick() reads them: main unread, each landed line is done
+  # Fields split by a unit separator, not a tab: read joins tabs in a row, so an empty field would shift the next.
+  x=$(printf '%s\n%s\n' "$rec" "$ls" | jq -Rrn --rawfile off <(printf '%s' "$off") --arg yes "$YES" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" \
+    "$DEPS$TALANDED$TADEPLANDED"'input | fromjson as $r | [inputs | fromjson? | objects] as $l
+    | talanded($l; $off) as $landed | taentlanded($l; $landed) as $entrylanded
+    | def ended($k): [$l[] | select(.card == $k and (.step | IN("landed", "closed", "blocked")))] | last;
+    $ARGS.positional[] | tonumber as $n | [$r[] | select(.parent == $n and .label == "Split part of #\($n)")
+      | ([.body = (.body // "") + "\n" + (.pdeps // "") | carddeps[] | select(tadeplanded($r; $landed; $entrylanded) | not)] | join(", ")) as $w
+      | if .held == true and .filedheld == true then "\(if $w == "" then "rel" else "relwait" end)\u001f\(.id)\u001f\($n)\u001f\($w)"
+        elif .held == true then "own\u001f\(.id)\u001f\($n)\u001f"
+        elif (.card | type) == "string" and (ended(.card) | .step == "blocked" and ((.reason | strings) // "" | startswith($yes)))
+        then "yes\u001f\(.id)\u001f\($n)\u001f\(.card)"
+        elif .card == null and $w != "" then "wait\u001f\(.id)\u001f\($n)\u001f\($w)" else empty end] as $p
+      | if $p == [] then "none\u001f\u001f\($n)\u001f" else $p[] end' --args "$@") \
+    || { echo "conveyor: the parts of #$* could not be read, so none was released; run the release again" >&2; return 1; }
+  while IFS=$'\x1f' read -r t id n w; do
+    case $t in
+      rel) ids+=("$id"); out+=("conveyor: card $id, a part of #$n, is released: it is picked in its turn") ;;
+      relwait) ids+=("$id"); out+=("conveyor: card $id, a part of #$n, is released from the hold of #$n but stays held: it waits on card $w, which has not landed; it is picked in its turn once that card lands") ;;
+      wait) out+=("conveyor: card $id, a part of #$n, stays held: it waits on card $w, which has not landed; it is picked in its turn once that card lands") ;;
+      own) out+=("conveyor: card $id, a part of #$n, stays held: it has a hold of its own; release it with \`conveyor.sh control release $id\`") ;;
+      yes) out+=("conveyor: card $id, a part of #$n, stays held: its card $w waits for your yes to a visible change; answer it in Needs you on the Board") ;;
+      none) out+=("conveyor: #$n is the umbrella of a split: none of its parts is held by its hold, so no part was released") ;;
+    esac
+  done <<<"$x"
+  [ ${#ids[@]} = 0 ] || testcardact release "${ids[@]}" >/dev/null || return 1
+  printf '%s\n' "${out[@]}" >&2
+}
 # `conveyor.sh cardyes <card id> <line>`: the Board's Approve or Decline of a card with no GitHub issue that waits for
 # the owner's yes to a visible change (YES) or to a lint policy change (LINTYES, cardready(), lib/cardland.sh; its yes
 # is the same approval line, lintyes(), lib/lint.sh) (control_script(), dashboard_server_control.py). The line, `Visible change

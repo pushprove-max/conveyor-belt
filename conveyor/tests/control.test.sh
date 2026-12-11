@@ -560,8 +560,9 @@ t_controlreleasenothing() {
 }
 # Bug: the Board's Queue, sent from a snapshot read before a split took the hold of its umbrella, released it, as
 # `control release` cleared the hold with no look at the split. An owner's release of an umbrella whose last split
-# line names slices (cards, or filed issues) is refused and changes nothing; one whose last split line kept the issue
-# whole, and the engine's own release (CONVEYOR_RELEASEBY), still release; a split line of another shape is refused.
+# line names filed issues is refused and changes nothing (one of a split into cards keeps its hold:
+# umbrellarelease.test.sh); one whose last split line kept the issue whole, and the engine's own release
+# (CONVEYOR_RELEASEBY), still release; a split line of another shape is refused.
 # The split of #8 is in the ended list (archive/ended.jsonl), where the archive run moves a finished card's lines.
 t_controlreleasesplit() {
   controlsetup "$(jq -cs . <(issue 7 2026-01-01) <(issue 8 2026-02-01) <(issue 9 2026-03-01))"
@@ -571,7 +572,7 @@ t_controlreleasesplit() {
     spl 9 c2-9 '{"verdict":"kept"}'; } > "$ST/cards.jsonl"
   mkdir -p "$ST/archive" && spl 8 c1-8 '{"verdict":"split","filed":[101,102]}' > "$ST/archive/ended.jsonl" || fail "the ended list"
   before=$(cat "$C")
-  for a in '7 c1-7' '8 c1-8' '9 7 c1-7'; do rc=0; err=$(loop control release ${a% *} 2>&1 >/dev/null) || rc=$? # one issue number a word
+  for a in '8 c1-8' '9 8 c1-8'; do rc=0; err=$(loop control release ${a% *} 2>&1 >/dev/null) || rc=$? # one issue number a word
     n=${a% *}; n=${n##* }
     [ "$rc" = 2 ] && [ "$err" = "conveyor: #$n is the umbrella of the split of card ${a##* }: the split holds it until each of its slices lands, is done on main or has its current card shut by you (a slice cut from a grown slice must land), and then Conveyor closes it; queue its slices instead; nothing changed" ] \
       || fail "control release ${a% *}, a split holding #$n, exited $rc: $err"
