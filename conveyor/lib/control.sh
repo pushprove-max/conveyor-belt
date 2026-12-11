@@ -21,6 +21,8 @@
 # the owner's new issues start, queue or held (startCollaborator, held by default, is where a collaborator's start:
 # openedby, lib/paths.sh; an outside issue always starts held), startHeld the spans it was held ({from, to}: the newest issue number at each switch;
 # to is null for the one in force, the last), startSeen the issues this setting has had its say on: held by adopt(), or released.
+# handHeld (absent when none) is the held issues of startSeen the owner held with `control hold`, so not held by the
+# start rule: the Board does not call them new (handheld(), pylib/control/core.py). It keeps only issues held still.
 # released is when the owner last released each issue the record or a label held (`control release`, the Board's
 # Queue, its "Remove the label and queue it"), keyed
 # by its number: foreman status shows it, so the Foreman takes the hold gone for the owner's release, not a fault. A
@@ -124,6 +126,7 @@ ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whol
       and (.order | type == "array" and all(type == "number" or (type == "string" and test($cid))))
       and (.pushCheck == null or (.pushCheck | type == "boolean"))
       and (.start | IN("queue", "held")) and (.startCollaborator | IN("queue", "held")) and (.startSeen | type == "array" and all(type == "number"))
+      and (.handHeld == null or (.handHeld | type == "array" and all(type == "number")))
       and (.filing == null or (.filing | type == "number"))
       and (.startHeld | type == "array" and all(type == "object" and keys == ["from", "to"] and (.from | type == "number") and (.to == null or (.to | type == "number"))))
       and ((.start == "held") == (.startHeld | length > 0 and (last.to == null)))
@@ -2445,6 +2448,12 @@ ctlwrite() { # ctlput()'s write, under the control record's lock: <the record as
   m=$(jq -rn --slurpfile o "$CONTROL" --argjson a "$1" --argjson n "$2" \
     '$o[0].mode | strings | select(. != $a.mode and $n.mode == $a.mode)' 2>/dev/null) || m=''
   [ -z "$m" ] || new=$(jq -c --arg m "$m" '.mode = $m' <<<"$2") || return 1
+  # handHeld keeps only the issues held still, as handheld() (pylib/control/core.py) does: a writer that drops a hold
+  # (adopted()'s closed issue, splitplace()) drops it there too.
+  [[ $new != *'"handHeld"'* ]] \
+    || new=$(jq -c '(.held // []) as $h | if .handHeld | type != "array" then . else .handHeld |= map(select(IN($h[])))
+      | if .handHeld == [] then del(.handHeld) else . end end' <<<"$new") \
+    || return 1
   set -- "$1" "$new" "${@:3}"
   d=$(jq -rn --slurpfile o "$CONTROL" --argjson n "$2" --argjson d "$CTL0" "\$o[0] as \$o | $f" 2>/dev/null) \
     || d=$(jq -rn --argjson o "$1" --argjson n "$2" --argjson d "$CTL0" "$f" 2>/dev/null) || d=$'[]\ntrue'

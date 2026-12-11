@@ -266,6 +266,8 @@ def write(path, old, rec, held, log, err, lockheld=False):
     Returns the record printed; Refused when it cannot be written, and the record is then unchanged.
     The write is made under the control record's own lock (ctllocked(), lib/control.sh; not taken again when the
     caller holds it: lockheld, the key ctlheld, as the daemon has not the caller's CTLHELD), and keeps the mode on disk as ctlput() does (keepmode())."""
+    if isinstance(rec, dict) and "handHeld" in rec:
+        handheld(rec)
     new = dump(rec)
     if new == old:
         return new
@@ -390,10 +392,30 @@ def guard(c, a, args, o):
 def hold(c, a, args, o):
     """The issues held; their entries of released go, unless a split holds them as its umbrella (o's holdby is split)
     or a card's question does (ask): the entry keeps the sum of the text the owner said yes to, which the split's parts,
-    and the card given back after the answer, read (relbody(), lib/pick.sh)."""
-    c["held"] = sorted({*c["held"], *issues(a, args)})
+    and the card given back after the answer, read (relbody(), lib/pick.sh). Of the owner's hold (not a split's or a
+    question's), each one startSeen has joins handHeld (handheld()), held already or not: a hold again corrects a
+    record from before handHeld."""
+    v = issues(a, args)
+    hand = []
+    c["held"] = sorted({*c["held"], *v})
     if o.get("holdby") not in ("split", "ask"):
         c["released"] = {k: x for k, x in c["released"].items() if k not in args}
+        hand = [n for n in v if n in c["startSeen"]]
+    handheld(c, hand)
+
+
+def handheld(c, add=()):
+    """handHeld (the comment at the head of lib/control.sh): the held issues of startSeen the owner held with `control
+    hold`, so not a hold of the start rule, which holds an issue only at its first sight. Bug: an issue released before the
+    pick first saw it (no hold dropped, so no line in the hold log) and then held showed as "New, not released" on the
+    Board (yourhold(), pylib/snapshot/snapopen.py). Kept to the issues c still holds, with add; the key is left out
+    when none is left, so a record with no such hold is written as before. write() runs it on each record, and
+    ctlwrite(), lib/control.sh, does the same: a writer that drops a hold (a closed issue, a split) drops it here too."""
+    h = sorted({*(c.get("handHeld") or []), *add} & set(c.get("held") or []))
+    if h:
+        c["handHeld"] = h
+    else:
+        c.pop("handHeld", None)
 
 
 def dated(c, v, o):
@@ -436,6 +458,7 @@ def release(c, a, args, o):
     keep = o.get("umbrellas") or []
     c["held"] = [x for x in c["held"] if x not in v or x in keep]
     c["startSeen"] = sorted({*c["startSeen"], *v})
+    handheld(c)
     if a == "now":
         nowlist(c, v, o)
 

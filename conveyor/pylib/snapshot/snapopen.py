@@ -57,9 +57,11 @@ def yourhold(s, x, rel):
     # new: the start rule held it at its first sight (adopted(), lib/control.sh, puts it in held and startSeen at
     # the pick) and it was never released, so the Board says "New, not released", not a hold you made. A release
     # also puts an issue in startSeen, and `control hold` takes its released entry out again, so never released is
-    # no drop of its hold in the hold log (i's hd: parts.dropped()). An outside one keeps its own reason (outside) alone.
+    # no drop of its hold in the hold log (i's hd: parts.dropped()). A release of an issue not held yet drops no hold, so
+    # a `control hold` after it is told by handHeld (handheld(), pylib/control/core.py). An outside one keeps its own
+    # reason (outside) alone.
     elif (rel is None and "outside" not in y and jin(x.get("number"), alt(g(alt(s.ctl, {}), "startSeen"), []))
-          and not jin(x.get("number"), alt(s.i.get("hd"), []))):
+          and not jin(x.get("number"), alt(s.i.get("hd"), [])) and not jin(x.get("number"), alt(g(alt(s.ctl, {}), "handHeld"), []))):
         y["new"] = True
     return y
 

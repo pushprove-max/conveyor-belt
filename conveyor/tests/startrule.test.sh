@@ -47,6 +47,12 @@ t_startheld() {
   # Its hold says it is new and not released (the Board's "New, not released"), not a hold the owner made.
   [ "$(jq -c '[.open.held[] | select(.issue == 6) | .reasons[] | select(.kind == "you") | .new]' <<<"$out")" = '[true]' ] \
     || fail "the new issue's hold does not say new, not released: $(jq -c '.open.held' <<<"$out")"
+  # Bug: the owner's `control hold 10` of #10, released before it was first seen (no hold dropped), showed as "New, not
+  # released", not "Held by you". Released again after, so the pick below still takes it.
+  ctl hold 10 >/dev/null && out=$(loop snapshot --fresh) || fail "control hold 10, then snapshot, exited non-zero"
+  [ "$(jq -c '[.open.held[] | select(.issue == 10) | .reasons[] | select(.kind == "you")]' <<<"$out")" = '[{"kind":"you"}]' ] \
+    || fail "the owner's hold of #10, released before first seen, is not shown as theirs: $(jq -c '.open.held' <<<"$out")"
+  ctl release 10 >/dev/null
   loop run >/dev/null 2>&1; [ "$(picks)" = "5 7 10 " ] || fail "picks under Held: $(picks)"
 }
 # The last part of t_start, from where t_startheld ends: Held since #5, #6 held when first seen, #10 released, and
