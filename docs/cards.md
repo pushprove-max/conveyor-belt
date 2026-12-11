@@ -280,6 +280,14 @@ its value is the JSON that the page gets for that path. For example, `{"api/plan
 (`index.html?tab=plan`) with one plan. The page gets nothing for any other path. `--inert` runs no script of the page,
 so it takes no `--data`. When you give both, the command names the same command with no `--inert`.
 
+Some views open only on a click, such as a stage of the Plan page after stage 1. To compare such a view, add
+`--mockup-click <label>` and `--page-click <label>` after the two pages. You can give each flag more than one time.
+The command clicks the button, link or tab with that text in the mockup or the page, in the order you give, and
+compares the views after the clicks. The label is the control's text as the output lists it after the kind, for
+example `--page-click '✓ Review plan 1 findings · 1 open'`. The command stops with exit 2 when no shown control has
+that text, when two or more have it, when that control is off, or when the control is a link to another page. To
+compare that other page, give it as the argument. `--inert` takes no click.
+
 A mockup can draw a terminal view as fixed-width text in `<pre>` elements. Then the card also gets
 `<worktree>.mockup.frames.txt` beside the copy. It holds the text of each `<pre>`, with tags removed and entities
 decoded. Above each frame are a line `## <the nearest heading before it>` and a line `width <the longest line's

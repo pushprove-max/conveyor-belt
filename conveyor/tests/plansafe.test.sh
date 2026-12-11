@@ -100,3 +100,43 @@ t_mockupdiffplanlist() {
   [ "$rc" = 2 ] && grep -qF "run mockup-diff.mjs $d/mock.html $b --data $d/snap.json (with no --inert)" <<<"$out" \
     || fail "mockup-diff.mjs --inert with --data did not name the command with no --inert (rc $rc): $out"
 }
+
+# Bug it catches (F1 of #3223's follow-up): the approved mockup and the Board's Plan page both open on stage 1 and draw
+# the Review controls (stage 4) only on a click, and mockup-diff.mjs could not click, so no run compared them: the
+# evidence showed the Start plan stage. --mockup-click and --page-click open stage 4 in each, so its Accept, Decline
+# and Defer buttons are in both lists. The real Board page is read: its stage buttons and their clicks are the page's.
+# Two CLI runs: main() reads the flags and the mockup's clicks run in ran()'s child; the second clicks a disabled control.
+t_mockupdiffclick() {
+  command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
+  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs b=$SRC/../.claude/dashboard/index.html out rc mine page
+  node -e 'require.resolve("jsdom", { paths: [process.argv[1]] })' "${md%/*}" 2>/dev/null \
+    || { echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2; return 0; }
+  printf '%s\n' '{"panels": {"rules": {"error": null, "data": {"repo": "sample", "repos": ["sample"]}}},' \
+    '"api": {"api/plans": [{"id": "0123456789ab", "planRev": 3, "cli": "claude", "model": "claude-opus-5-5", "effort": "high",' \
+    '"state": "done", "run": 2, "created": "2026-12-08T05:00:00Z", "decisions": [],' \
+    '"saved": {"decision": true, "mockup": true, "review": true, "filed": false},' \
+    '"mockups": [{"name": "v1", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],' \
+    '"round": {"round": 1, "state": "done", "stale": false, "key": {"commitSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",' \
+    '"planRev": 3, "artifactManifestSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},' \
+    '"seats": [{"seat": 1, "role": "reviewer", "cli": "codex", "model": "gpt-6.1-sol", "effort": "low", "lens": "architecture", "status": "ok", "reason": null}],' \
+    '"findings": [{"id": "F1", "seat": 1, "severity": "P0", "title": "Decline keeps no reason", "quotes": [], "quoteMatch": "none",' \
+    '"verdict": "valid", "consensus": {"raised": 1, "of": 1}, "disposition": null}]}}]}}' > "$d/snap.json" \
+    && printf '%s' '<body><script>let open = false, stage = 1; const draw = () => { document.body.innerHTML = stage === 4' \
+      ' ? `<h2>4. Review plan</h2><button>Accept into plan</button><button>Decline with reason</button><button>Defer</button>`' \
+      ' : `<h2>1. Start plan</h2><button>Open example</button><button ${open ? "" : "disabled"}>4 Review plan</button>`; };' \
+      ' document.addEventListener("click", (e) => { const t = e.target.textContent;' \
+      ' if (t === "Open example") open = true; if (t === "4 Review plan") stage = 4; draw(); }); draw();</script>' > "$d/mock.html" \
+    || fail "the case's files"
+  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --mockup-click 'Open example' \
+    --mockup-click '4 Review plan' --page-click '✓ Review plan 1 findings · 1 open' 2>&1) || rc=$?
+  [ "$rc" = 1 ] || fail "mockup-diff.mjs with clicks of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
+  mine=$(sed -n '1,/^page /p' <<<"$out") page=$(sed -n '/^page /,$p' <<<"$out")
+  for f in 'heading 4. Review plan' 'button Accept into plan' 'button Decline with reason' 'button Defer'; do
+    grep -qx "  $f" <<<"$mine" && grep -qx "  $f" <<<"$page" || fail "the clicks did not open stage 4's $f in both lists: $out"
+  done
+  ! grep -E '^(only in mockup|order):' <<<"$out" || fail "the clicked mockup's Review controls were not matched in the page: $out"
+  # A label that names no control it can click (here one still disabled with no Open example click) is refused, never skipped.
+  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --mockup-click '4 Review plan' 2>&1) || rc=$?
+  [ "$rc" = 2 ] && grep -qF -- '--mockup-click "4 Review plan": only a disabled control of the mockup' <<<"$out" \
+    || fail "mockup-diff.mjs did not refuse a click on a disabled control (rc $rc): $out"
+}

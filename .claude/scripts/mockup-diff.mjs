@@ -16,6 +16,11 @@
 // the local files it asks for: a data.js beside it too, which it then draws. The Board's page (one that loads app.js, boardPage()) is then refused with
 // exit 2 (load(); inert() with --inert), as with no snapshot it draws whatever data.js lies beside it, or only its
 // loading view with none: not data the card chose.
+// --mockup-click <label> and --page-click <label> (each any number of times, after the two pages, as --data is) click
+// in that page, in their order, the button, link or tab whose text is label, as the list prints it after the kind,
+// once the page drew and each after the last click drew (click()): a view that a page opens on a click alone (the
+// Plan page's stage 4) is then compared. A label that names no shown control, two, a disabled one or a link to
+// another page exits 2.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
 // layout: spacing, colours and wrapping are not compared.
 // mockup-diff.mjs --inert <mockup.html> <page.html>: the same report with both pages read inert (inert()): no script of
@@ -85,21 +90,54 @@ function kindOf(el) {
   return '';
 }
 
-// items(document): [{kind, text}] in page order, of the shown part of the body. An item with no text uses its
+// found(document): [{kind, text, el}] in page order, of the shown part of the body. An item with no text uses its
 // aria-label; one with neither is left out.
-export function items(doc) {
+function found(doc) {
   const out = [];
   const walk = (el) => {
     if (!shown(el)) return;
     const kind = kindOf(el);
     if (kind) {
       const text = flat(el.tagName === 'INPUT' ? el.value : textOf(el)) || flat(el.getAttribute('aria-label') || '');
-      if (text) out.push({ kind, text });
+      if (text) out.push({ kind, text, el });
     }
     for (const c of el.children) walk(c);
   };
   if (doc.body) walk(doc.body);
   return out;
+}
+
+// items(document): found()'s [{kind, text}], the list main() prints and compares.
+export const items = (doc) => found(doc).map(({ kind, text }) => ({ kind, text }));
+
+// frame(w): resolves once window w drew its next frame and the draw's own promises ran.
+export const frame = (w) => new Promise((res) => w.requestAnimationFrame(() => setImmediate(res)));
+
+// The kinds of item a click (click()) may name.
+const CLICKED = new Set(['button', 'link', 'tab']);
+// click(w, labels, flag, name): clicks in window w, in order, the control (found(): a button, link or tab) whose text
+// is each label, and waits for the frame() after each. Throws, naming flag, the label and page name, when a label
+// names no shown control of those kinds, two or more, or a disabled one (disabled, in a disabled fieldset, or under
+// aria-disabled="true", which the Board uses for a control that ignores a click): the click would open no view, or
+// one not chosen. Throws too when the click follows a link to another document, which jsdom does not open: the list
+// would be the old page's.
+export async function click(w, labels, flag, name) {
+  const noDoc = (u) => u.split('#')[0];
+  for (const label of labels) {
+    const hit = found(w.document).filter((x) => CLICKED.has(x.kind) && x.text === label);
+    const off = (el) => el.matches(':disabled') || !!el.closest('[aria-disabled="true"]');
+    const why = !hit.length ? 'no shown button, link or tab' : hit.length > 1 ? `${hit.length} controls` : off(hit[0].el) ? 'only a disabled control' : '';
+    if (why) {
+      throw new Error(`${flag} ${JSON.stringify(label)}: ${why} of ${name} has that text once the clicks before it ran: give a button, link or tab text as the list prints it after the kind`);
+    }
+    const el = hit[0].el, from = w.location.href;
+    const go = el.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true, view: w }));
+    const a = el.closest('a[href]');
+    if (go && a && !/^javascript:/i.test(a.href) && noDoc(a.href) !== noDoc(from)) {
+      throw new Error(`${flag} ${JSON.stringify(label)}: the link of ${name} opens another page (${a.getAttribute('href')}), which this command does not follow: give that page as the argument, or click a control that draws its view in place`);
+    }
+    await frame(w);
+  }
 }
 
 const key = (x) => `${x.kind} ${x.text}`;
@@ -331,7 +369,7 @@ export async function load(arg, data = null, wait = DATA_WAIT_MS, api = {}) {
     clearTimeout(timer);
     if (got === 'late') { w.close(); throw new Error(`${file} did not read data.js in ${wait} ms`); }
     // The draw's own promises and the next frame run before the page is read.
-    await new Promise((res) => w.requestAnimationFrame(() => setImmediate(res)));
+    await frame(w);
   }
   return dom;
 }
@@ -351,6 +389,8 @@ export function inert(arg, page = false) {
 // The child that runs a mockup's scripts (ran()), and the files it may read: itself, this module and the cell rule it
 // imports. The folders of jsdom and its dependencies (pkgs()) are added at the call, as they are resolved.
 const RUN = fileURLToPath(new URL('mockup-run.mjs', import.meta.url));
+// The child's exit when click() refused a --mockup-click label: its last stderr line is click()'s message.
+export const CLICK_EXIT = 3;
 const RUN_READS = [RUN, fileURLToPath(import.meta.url), fileURLToPath(new URL('../../hooks/cells.js', import.meta.url))];
 
 // pkgs(name, from): the real folders of package name, as node finds it from folder from (each node_modules folder
@@ -373,21 +413,23 @@ function pkgs(name, from, seen = new Map()) {
   }
 }
 
-// ran(arg, wait): the items() of mockup argument arg (address(): the address part is left out) once its scripts ran,
-// so a control they draw is in the list. A stored mockup is untrusted HTML, so its scripts run only in a child node
+// ran(arg, wait, clicks): the items() of mockup argument arg (address(): the address part is left out) once its scripts
+// ran and the child made clicks, the labels of --mockup-click (click(), with the labels as its arguments), so a control
+// they draw is in the list. A stored mockup is untrusted HTML, so its scripts run only in a child node
 // (RUN) under the permission model: it may read RUN_READS and the folders of jsdom and its dependencies (pkgs()) alone,
 // write no file, start no process and no worker; its environment is empty, the HTML comes on stdin and it loads no
 // resource. Node's permission model does not limit the network. Throws as readCapped() does, when the child fails or
 // takes over wait ms (it is then killed with SIGKILL, which its code cannot catch), and when its output is not a list
-// of {kind, text} strings.
-export function ran(arg, wait = DATA_WAIT_MS) {
+// of {kind, text} strings. A click the child refuses (its exit CLICK_EXIT) throws its message, with click set.
+export function ran(arg, wait = DATA_WAIT_MS, clicks = []) {
   const html = readCapped(address(arg).file);
   const mods = [...pkgs('jsdom', path.dirname(RUN))].flat();
   const reads = [...RUN_READS.flatMap((f) => [f, fs.realpathSync(f)]), ...mods];
-  const r = spawnSync(process.execPath, ['--permission', ...reads.map((f) => `--allow-fs-read=${f}`), RUN],
+  const r = spawnSync(process.execPath, ['--permission', ...reads.map((f) => `--allow-fs-read=${f}`), RUN, ...clicks],
     { input: html, env: {}, timeout: wait, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' });
   if (r.error && r.error.code === 'ETIMEDOUT') throw new Error(`its scripts did not finish in ${wait} ms`);
   if (r.error) throw r.error;
+  if (r.status === CLICK_EXIT) throw Object.assign(new Error((r.stderr || '').trim().split('\n').slice(-1)[0]), { click: true });
   if (r.status !== 0) throw new Error(`its scripts failed: ${(r.stderr || '').trim().split('\n').slice(-1)[0] || `exit ${r.status ?? r.signal}`}`);
   let list;
   try { list = JSON.parse(r.stdout); } catch { list = null; }
@@ -420,7 +462,7 @@ export const UNLOADED = "note: the mockup's <script src> files did not load; a c
 
 // main(args): {code, out}; the command prints out and ends with code.
 export async function main(args) {
-  const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] | --inert <mockup.html> <page.html> | --frames [--plain] <mockup.html>' };
+  const usage = { code: 2, out: 'usage: mockup-diff.mjs <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] [--mockup-click <label>]... [--page-click <label>]... | --inert <mockup.html> <page.html> | --frames [--plain] <mockup.html>' };
   // --inert comes first and takes the two pages alone: no --data, --frames or --plain with it.
   const isInert = args[0] === '--inert';
   if (isInert) {
@@ -440,11 +482,18 @@ export async function main(args) {
     return { code: 0, out: frames(html, plain) };
   }
   if (args.includes('--plain')) return usage;
-  const at = args.indexOf('--data');
-  if (at >= 0 && (at !== 2 || args.length !== 4)) return usage;
-  if (at < 0 && args.length !== 2) return usage;
+  // After the two pages, flag and value pairs alone: --data once, --mockup-click and --page-click any number of times.
+  // With --inert there are none (its args are the two pages alone).
+  if (args.length < 2 || args.slice(0, 2).some((a) => a.startsWith('--')) || args.length % 2) return usage;
+  let snap = null;
+  const clicks = { '--mockup-click': [], '--page-click': [] };
+  for (let i = 2; i < args.length; i += 2) {
+    if (args[i] === '--data' && snap === null) snap = args[i + 1];
+    else if (Object.hasOwn(clicks, args[i])) clicks[args[i]].push(args[i + 1]);
+    else return usage;
+  }
   let data = null, api = {};
-  if (at >= 0) { try { ({ text: data, api } = snapshotOf(args[3])); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${e.message}` }; } }
+  if (snap !== null) { try { ({ text: data, api } = snapshotOf(snap)); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${e.message}` }; } }
   args = args.slice(0, 2);
   const lists = [];
   let note = '';
@@ -461,8 +510,15 @@ export async function main(args) {
       if (n === 0 && isInert) note = scripted(doc) ? UNRUN : '';
       else if (n === 0) note = doc.querySelector('script[src]') ? UNLOADED : '';
       if (n === 0 && !isInert) {
-        try { lists.push(ran(file)); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${file}: ${e.message}` }; }
-      } else lists.push(items(doc));
+        try { lists.push(ran(file, DATA_WAIT_MS, clicks['--mockup-click'])); } catch (e) {
+          return { code: 2, out: e.click ? `mockup-diff: ${e.message}` : `mockup-diff: cannot read ${file}: ${e.message}` };
+        }
+      } else {
+        if (!isInert) {
+          try { await click(dom.window, clicks['--page-click'], '--page-click', file); } catch (e) { return { code: 2, out: `mockup-diff: ${e.message}` }; }
+        }
+        lists.push(items(doc));
+      }
     } finally { dom.window.close(); }
   }
   const [mock, page] = lists;
