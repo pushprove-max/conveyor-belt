@@ -47,12 +47,17 @@ share_init() {
   SPACE=$(df -Pk "$1" 2>/dev/null | awk 'NR == 2 { print $NF }'); SPACE=${SPACE:-$1}
   # The shares folder (share_others): shares/ in the machine's test slots' folder (conveyor/lib/slots.sh,
   # the library CONVEYOR_TEST_SLOTS names, else the checkout's), found here, as a serial suite reads no slots; empty
-  # when the library cannot be read.
+  # when the library cannot be read. A run under the read-manifest tracer is given it in CONVEYOR_TEST_SHARES
+  # (fileeach(), conveyor/lib/fileeach.sh), set and maybe empty, and loads the checkout's library, not the engine's
+  # outside it. A shares folder is used only once a library is loaded: share_room() and share_others() need its
+  # slot_held, and with none every share looked held by no process, so another file's live share was removed.
+  local lib=${CONVEYOR_TEST_SLOTS:-conveyor/lib/slots.sh}
+  [ -z "${CONVEYOR_TEST_SHARES+set}" ] || lib=conveyor/lib/slots.sh
   SHARE_DIR=''
   # shellcheck source=/dev/null
-  if . "${CONVEYOR_TEST_SLOTS:-conveyor/lib/slots.sh}" 2>/dev/null; then
-    SHARE_DIR=$(slot_pool > /dev/null 2>&1 && echo "$SLOT_DIR/shares")
-  fi
+  . "$lib" 2>/dev/null || return 0
+  if [ -n "${CONVEYOR_TEST_SHARES+set}" ]; then SHARE_DIR=$CONVEYOR_TEST_SHARES
+  else SHARE_DIR=$(slot_pool > /dev/null 2>&1 && echo "$SLOT_DIR/shares"); fi
   return 0
 }
 

@@ -4,8 +4,10 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # The cases' own sed -i and flock are GNU calls: on macOS they run Homebrew's, as the engine's do (portable.sh). The
 # cases' processes ask glibc for huge pages where the host lets them (p_hugetlb; CONVEYOR_TEST_HUGETLB=0 turns it off;
-# CONVEYOR_TEST_HOSTROOT: a case's fixture host, whose /sys is read in place of the host's).
-. "$SRC/lib/portable.sh"; p_tools; P_HOSTROOT=${CONVEYOR_TEST_HOSTROOT:-} p_hugetlb
+# CONVEYOR_TEST_HOSTROOT: a case's fixture host, whose /sys is read in place of the host's). Under the read-manifest
+# tracer (CONVEYOR_DEPS_OUT, lib/fileeach.sh) the host's mode is not read: the read would keep the pass out of the
+# test cache, and the mode changes only how fast the cases run.
+. "$SRC/lib/portable.sh"; p_tools; [ -n "${CONVEYOR_DEPS_OUT:-}" ] || P_HOSTROOT=${CONVEYOR_TEST_HOSTROOT:-} p_hugetlb
 # AGYUSE (lib/agy.sh): the jq agyuse that watch() splices in, for the cases that take watch() alone from lib/session.sh.
 eval "$(grep '^AGYUSE=' "$SRC/lib/agy.sh")"
 # CPDEFS (lib/claudelast.sh): the jq compaction tests that go before jq/sessionread.jq and jq/codexread.jq, for the
@@ -19,6 +21,16 @@ case ${TMPDIR:-/tmp}/ in "$HOME"/*) T=$(mktemp -d /tmp/tmp.XXXXXXXXXX) ;; *) T=$
 # u+w: the installs are read-only. The slots' Zygotes (zyg_up) are told to end first; one the trap misses ends by itself
 # within a second of the runner.
 trap 'kill $(cat "$T"/zyg/*.pid 2>/dev/null) 2>/dev/null; chmod -R u+w "$T"; rm -rf "$T"' EXIT
+# The cases read no file of the user's home or of the system's Git config (the owner's choice): under the read-manifest
+# tracer each such read keeps the case file's pass out of the test cache. Git reads no system config or attributes,
+# and as its global config a file of this run's own with the fast settings of a test run (testgit(), lib/testgit.sh:
+# no disk flush, no automatic gc), which includes no file of the user's. HOME is a folder of the run's own (jq looks
+# for ~/.jq at each call); XDG_CONFIG_HOME and XDG_CACHE_HOME stay the machine's (the cases get their own
+# XDG_CONFIG_HOME below), so the runner's test slots (slot_pool, below) are still the machine's host file's, and the
+# sh-accel builtins are built once a machine.
+export GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config} XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
+export HOME=$T/home; mkdir -p "$HOME"
+export GIT_CONFIG_GLOBAL=/dev/null; . "$SRC/lib/testgit.sh"; testgit "$T/gitconfig" || { echo "lib.sh: the cases' git config $T/gitconfig could not be made" >&2; exit 1; }
 # Git reaches only the scratch folder's repos (lib/gitfence.sh): under the GIT_DIR `git bisect run` exports, the
 # fixture's `git -C "$R" init`, `commit -qm init` and `git init --bare .../origin` (fixture(), below) worked on the
 # checkout the run was started in. Each case starts in its own folder, $T/$CASE (case_keep). With no fence (gitfence()
@@ -57,8 +69,9 @@ CASE_RED=${CONVEYOR_TEST_RED:-}; unset CONVEYOR_TEST_RED
 # TEST_STILL, TEST_PACKONLY, TEST_HARD, TEST_GIVEN, PACK and MUT_RUN are the engine's own settings. An engine before
 # testonce() cleared them passed them to every test file it started: a case's own engine then ran the loop's check,
 # found its fixture's main red and ran no test (mainredreplaced.test.sh failed in every pre-review run).
+# CONVEYOR_TEST_SHARES is the shares folder a traced run of this file was given (fileeach()): a case's runner finds its own.
 unset CARDCTL CONVEYOR_CARD_SETTINGS CONVEYOR_OPENCODE_PLUGIN CONVEYOR_CODEX_GUARD CONVEYOR_CARD_RULES CONVEYOR_CARD CONVEYOR_FOREMAN CLAUDE_CODE_SESSION_ID CONVEYOR_TEST_SLOTS \
-  CONVEYOR_MAIN CONVEYOR_FOREMAN_DIR CLAUDE_PROJECT_DIR CONVEYOR_CARDS TEST_STILL TEST_PACKONLY TEST_HARD TEST_GIVEN PACK MUT_RUN
+  CONVEYOR_TEST_SHARES CONVEYOR_MAIN CONVEYOR_FOREMAN_DIR CLAUDE_PROJECT_DIR CONVEYOR_CARDS TEST_STILL TEST_PACKONLY TEST_HARD TEST_GIVEN PACK MUT_RUN
 # `release-run ... --machine local` exports CONVEYOR_RELEASE_MACHINE to the suite it runs, this one included: a case
 # that reads the suiteMachine rule (hostrule) would take this machine, whatever its fixture's rule says. A case that
 # wants it passes `--machine local` to the engine.
@@ -581,7 +594,9 @@ run_case() {
   # `grep | head` whose grep is to end on the closed pipe would write an error and go on. Each is as this worker has
   # it.
   local CASE_REAP=''
-  [ "$(uname -s)" != Linux ] || ! enable subreaper 2>/dev/null || CASE_REAP=1
+  # type, not enable: an enable of a builtin not loaded looks for a file of that name in each BASH_LOADABLES_PATH
+  # folder (bash 5.2), each a read the tracer records.
+  [ "$(uname -s)" != Linux ] || [ "$(type -t subreaper)" != builtin ] || CASE_REAP=1
   [ "$(uname -s)" != Linux ] || [ -n "$CASE_REAP" ] || sub=(python3 -I -c 'import ctypes, os, signal, sys
 if ctypes.CDLL(None).prctl(36, 1): sys.exit(1)  # PR_SET_CHILD_SUBREAPER
 ign = int(next(l for l in open("/proc/%s/status" % sys.argv[1]) if l.startswith("SigIgn")).split()[1], 16)

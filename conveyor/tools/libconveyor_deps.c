@@ -10,7 +10,9 @@
 //   X <abspath>  a path outside the repository and outside the allowed folders that was read or looked for: the run is
 //                not hermetic
 // A path in $TMPDIR or in a .git/objects folder is not recorded (the deeper of $TMPDIR and the repository wins when
-// one holds the other). The allowed folders: /usr, /lib, /etc/ld.so*, /proc, /dev (and /dev/shm), /tmp. A write-only
+// one holds the other). The allowed folders: /usr, /lib, /etc/ld.so*, /proc, /dev (and /dev/shm), /tmp; and the system
+// files the owner allowed: /bin/sh (git runs it for a push to a local origin), /etc/ssl, /etc/ubuntu-fips and
+// /var/lib/crypto-config (libssl reads them as python starts its hash module). A write-only
 // open is not a read and is not recorded; a folder only looked at (stat) is not recorded. A path with a newline in it
 // is recorded as an X line with the newline written as \n, so the run is never kept as hermetic. Paths are made
 // absolute and cut of . and .. by their text, not by following links: a link counts as its own path, F even when it
@@ -95,7 +97,9 @@ static size_t under(const char *p, const char *dir) {
 
 static int allowed(const char *p) {
   return under(p, "/usr") || under(p, "/lib") || strncmp(p, "/etc/ld.so", 10) == 0 || under(p, "/proc")
-         || under(p, "/dev") || under(p, "/tmp"); // /dev holds /dev/shm
+         || under(p, "/dev") || under(p, "/tmp") // /dev holds /dev/shm
+         || strcmp(p, "/bin/sh") == 0 || under(p, "/etc/ssl") || strcmp(p, "/etc/ubuntu-fips") == 0
+         || under(p, "/var/lib/crypto-config");
 }
 
 static void emit(char kind, const char *p) {
