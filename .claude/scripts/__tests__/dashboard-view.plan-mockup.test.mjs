@@ -181,6 +181,23 @@ test('a fresh Mockup lab is on Fit, and Fit scales a 1280px stage inside a 660px
   assert.ok(1280 * scale <= 660, `the right edge ${1280 * scale} is inside 660px`);
 });
 
+// Issue 3267. Bug it catches: a Fit button whose label or stage class does not follow its clicks (M1944), and a lab
+// with no Back to decisions (M2428), so the owner had to find stage 2 in the stepper.
+test('Fit: on toggles to Exact px and back with the stage class, and Back to decisions opens stage 2', async () => {
+  const w = await page();
+  const fitBtn = () => $(w, '#plan-mock-fit'), fitOn = () => $(w, '.plan-mockup .mock-stage').classList.contains('fit');
+  assert.equal(fitBtn().textContent, 'Fit: on');
+  fitBtn().click(); await settle();
+  assert.deepEqual([fitBtn().textContent, fitOn()], ['Exact px', false], 'one click: Exact px, no fit class');
+  fitBtn().click(); await settle();
+  assert.deepEqual([fitBtn().textContent, fitOn()], ['Fit: on', true], 'a second click switches it back');
+  const back = $(w, '#plan-mock-back');
+  assert.equal(back.textContent, 'Back to decisions');
+  back.click(); await settle();
+  assert.equal($(w, '.plan-stepper [aria-current="step"]').id, 'plan-stage-2');
+  assert.ok($(w, '.plan-decisions'), 'Decisions is drawn');
+});
+
 // Bug it catches: a click on Mockup lab while it is shut (no decision saved) moving the page off the stage it was on.
 // It starts on Start plan: from Decisions, the last open stage, an enabled button's ask is cut back to Decisions
 // (planStages), so the page would stay put even if the button let the click through.

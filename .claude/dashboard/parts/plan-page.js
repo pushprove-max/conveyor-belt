@@ -17,7 +17,7 @@
 // and the reviewer rows (the one seat state Review plan shows too: PLAN_REVIEW.seatsOf), each seat from its Rules
 // role's CLIs and efforts and the models a plan runs (CT_SHELL.planRoster, the Rules part's planModels), and the budget
 // cap, drawn by parts/plan-start.js; Start plan (POST api/plans, a new plan, then stage 2 once the list holds it).
-// Saved plans has Resume plan for each plan, which opens it in the stepper and sends nothing, and Run turn again
+// Recent saved plans has Resume plan for each plan, which opens it in the stepper and sends nothing, and Run turn again
 // (POST api/plans/<id>/resume) of each one whose last turn has no answer (CT_SHELL.planResumable). The bar above the
 // stage has Stop run (POST api/plans/<id>/stop, with the run it names) for each running plan. Each of the three that
 // send arms the bar first, bound to the plan's planRev (CT_SHELL.planArmedLive): Confirm and run reads the plan list
@@ -790,7 +790,7 @@
     const cli = select(h, `plan-${key}-cli`, `${name} CLI`, [['', 'Pick a CLI']].concat(ro.clis.map((c) => [c, c]),
       seat.cli && !on ? [[seat.cli, `${seat.cli} (not installed)`]] : []), seat.cli);
     cli.addEventListener('change', () => move({ cli: cli.value }));
-    const model = select(h, `plan-${key}-model`, `${name} model`, [['', 'Pick a model']].concat(ro.models.map((m) => [m, m]),
+    const model = select(h, `plan-${key}-model`, `${name} model`, [['', 'Pick a model']].concat(ro.models.map((m) => [m, ctx.modelName(m, view.repo)]),
       ro.unlisted ? [[seat.model, `${seat.model} (not listed)`]] : [], on && ro.typed ? [[OTHER, 'Other…']] : []), ro.other ? OTHER : seat.model);
     model.disabled = !seat.cli;
     model.addEventListener('change', () => move(model.value === OTHER ? { other: true, model: '' } : { other: false, model: model.value }));
@@ -841,18 +841,24 @@
     const b = got.body;
     arm({ act: 'start', id: null, rev: CT().planRevOf(list, null), words: revWords(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b });
   }
-  // The saved plans, each with Resume plan, which opens it in the stepper and sends nothing (the mockup's M1905-1907;
-  // the plan in view says so in its place), and Run turn again while its last turn has no answer (none once it
-  // answered, or while it runs): that runs the turn again, a paid run, with no new plan.
-  function resumeEl(h, ctx, dr, r, plan) {
-    const sec = h('section', 'plan-stage plan-resume'), list = plansIn(r);
-    sec.append(h('h3', 'board-head', 'Saved plans'));
+  // The saved plans (M1836-1845), each with its title ("Plan <id>" with none), its id chip and its spend, and Resume
+  // plan on every row, the plan in view's too (M1845), which opens it in the stepper and sends nothing (the mockup's
+  // M1905-1907), and Run turn again while its last turn has no answer (none once it answered, or while it runs): that runs
+  // the turn again, a paid run, with no new plan.
+  function resumeEl(h, ctx, dr, r) {
+    const sec = h('section', 'plan-stage plan-resume'), list = plansIn(r), head = h('div', 'plan-resume-head'), where = h('span', 'board-from');
+    where.append('Host folder: ', h('code', null, '$ST/plans/'));
+    const name = h('strong', 'board-head', 'Recent saved plans (Resume without re-grounding)');
+    // A named region, not a heading: the mockup draws this line as no heading (M1836), and a screen reader still
+    // reaches the saved plans by landmark.
+    name.id = 'plan-resume-name'; sec.setAttribute('aria-labelledby', name.id);
+    head.append(name, where);
+    sec.append(head);
     if (!list.length) sec.append(h('p', 'board-from', Array.isArray(r.list) ? 'No saved plan yet.' : r.failed ? 'The Board could not read the plans.' : 'Reading the plans'));
     list.forEach((p) => {
-      const row = h('div', 'plan-resume-row');
-      row.append(h('strong', null, `Plan ${p.id}`), ctx.chip(`rev ${p.planRev}`, 'info'), ctx.chip(typeof p.state === 'string' && p.state ? p.state : 'saved', p.state === 'running' ? 'info' : null));
-      if (plan && plan.id === p.id) row.append(ctx.chip('in view', 'ok'));
-      else row.append(button(h, 'Resume plan', 'btn btn-primary', `plan-resume-${p.id}`, false, () => openPlan(p.id)));
+      const row = h('div', 'plan-resume-row'), title = typeof p.title === 'string' && p.title.trim() ? p.title : `Plan ${p.id}`;
+      row.append(ctx.text.fill(h('strong'), title, '', new Set(), 'title'), ctx.chip(p.id, 'quiet'), h('span', 'board-from', Number.isFinite(p.spent) ? `${ctx.money(p.spent)} spent` : 'not priced'));
+      row.append(button(h, 'Resume plan', 'btn btn-sm btn-primary', `plan-resume-${p.id}`, false, () => openPlan(p.id)));
       if (CT().planResumable(p)) row.append(button(h, 'Run turn again', 'btn', `plan-rerun-${p.id}`, dr.busy, () => armOn('resume', p, r.list, `Run the last turn of plan ${p.id} again`)));
       sec.append(row);
     });
@@ -860,7 +866,7 @@
   }
   // Plan id opened in the stepper: its stages show from its own saved artifacts. Nothing is sent, so nothing is spent.
   // The stepper goes to Decisions, as the mockup's onOpened does (M1906, M2564): a saved plan has its plan artifact,
-  // which opens Decisions (CT_SHELL.planStages). Previous stage goes back to Saved plans.
+  // which opens Decisions (CT_SHELL.planStages). Previous stage goes back to Recent saved plans.
   function openPlan(id) {
     draftOf(view.repo).open = id;
     pick(2);
@@ -869,12 +875,12 @@
     const s = st.stages[st.at - 1], next = st.stages[st.at], dr = draftOf(view.repo);
     const foot = h('div', 'onboard-foot plan-foot'), right = h('div', 'onboard-work');
     let body;
-    if (s.n === 1) body = [startEl(h, ctx, dr), resumeEl(h, ctx, dr, r, plan)];
+    if (s.n === 1) body = [startEl(h, ctx, dr), resumeEl(h, ctx, dr, r)];
     else if (s.n === 2) {
       body = [window.PLAN_DEC.el(h, ctx, { plan, dr, busy: dr.busy, talk: (dr.talk[plan.id] || {}).messages, labOpen: CT().planStages(window.PLAN_MOCKUP.savedOf(plan), 3).at === 3, run: (name) => run(name, false), pick: decide,
         custom: customize, send: sendChoices, stage: pick, go: (id) => { window.PLAN_DEC.stateOf(dr, plan.id).active = id; paint(); } })];
     } else if (s.n === 3) {
-      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), iterate: pinsTurn, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
+      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), iterate: pinsTurn, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
     } else if (s.n === 4) {
       body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy: dr.busy, seat: seatFor,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),

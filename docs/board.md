@@ -741,7 +741,8 @@ estimate. **+ Add reviewer** adds a row, up
 to the most reviewers a review takes (6). These are the same reviewers and Judge that **Review plan** shows: a change
 in one stage shows in the other. For Claude and Codex, the list has only the models that a plan can run on. For another CLI, the list
 has the models of the CLI from the Rules tab, then **Other…** to type a name. A model that the list does not have
-shows "(not listed)". A seat that cannot start shows **Cannot start** and the reason, for example a Claude or Codex
+shows "(not listed)". Each model shows the name that the project's model prices give it. When they give none, it
+shows the name that the model prices of another project on the Board give it, or its id when no project names it. A seat that cannot start shows **Cannot start** and the reason, for example a Claude or Codex
 model that a plan does not run on. When you change the CLI, the seat keeps its effort if the new CLI takes it. The
 **Planner** seat runs the plan. A Claude planner uses the default login, or an account in the host file's `accounts`,
 that the cards do not use. If the cards use each of them, the planner uses the default login, and the plan shows "This plan spends the same
@@ -757,10 +758,12 @@ plan has the default cap of the build machine.
 **Start plan** makes a new plan. It refuses a blank brief, a source with no record picked, a cap that is not a number
 of dollars from 0.0001, and a brief that is too long when the source's line is added to it. The refusal tells you how many
 characters to cut. After a start, the brief is empty again, unless you changed it while the start was sent: then it keeps your text. The stages show no plan until the Board reads the plan
-list again, and then they show the new plan on the **Decisions** stage. **Saved plans** lists the project's plans. The stages show
+list again, and then they show the new plan on the **Decisions** stage. **Recent saved plans** lists the project's plans, with
+the folder of the host that keeps them. Each plan shows its title (**Plan** and its id when it has none), its id and
+what it has spent ("not priced" when a run of it has no price). The stages show
 the newest plan until you click
 **Resume plan** on another one. **Resume plan** opens that plan on the **Decisions** stage and costs nothing.
-**Previous stage** goes back to **Saved plans**. The plan that the stages show says **in view**. **Run turn again**
+**Previous stage** goes back to **Recent saved plans**. **Run turn again**
 shows only for a plan whose last run stopped or failed before it answered. It runs that turn again, which costs
 money, makes no new plan, and shows that plan in the stages. The bar above the stage has **Stop run**
 for each plan that runs, and **Stop review** for each plan whose review round runs. After a stop of a review, the
@@ -807,7 +810,7 @@ shown, for example one whose file is not JSON, and the stage tells you how many 
 **Mockup lab** is the third stage. A mockup version is one HTML page of the mockup. The planner writes it in a mockup
 turn, and the engine saves it as the plan's next version: `v1`, then `v2`, and so on. The stage shows the plan's mockup in a frame that runs no script and cannot read the
 Board. Pick the version, the width (**1280px**, **390px**, or **768px (preview)**) and the theme (**Dark** or
-**Light**). **Fit: on** makes the mockup smaller to fit the page, and is on when you first open the lab for a plan. The lab keeps your choice for that plan. **Exact px** shows the mockup at its own size. With
+**Light**). **Fit: on** makes the mockup smaller to fit the page, and is on when you first open the lab for a plan. The lab keeps your choice for that plan. **Exact px** shows the mockup at its own size. **Back to decisions**, beside the pins, opens the **Decisions** stage. With
 **Pin (Click)**, click the mockup to put a pin there. With **Box (Drag)**, drag to put a box. **Browse** lets you use
 the mockup with no pin. You can also click the mockup, move the mark with the arrow keys (`Shift` moves it more), and
 press `Enter`. A form opens below the toolbar. Type the change and click **Save**, or **Cancel**. While the form holds

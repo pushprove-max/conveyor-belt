@@ -330,7 +330,7 @@ button, input { font: inherit; color: inherit; }
 .plan-seat, .plan-resume-row, .plan-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .plan-seat-name { min-width: 6rem; }
 .plan-seat .field.plan-seat-other { flex: 1 1 14ch; }
-.plan-start-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.plan-start-foot, .plan-resume-head, .mock-pins-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .plan-bar { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1.5px solid var(--warn);
   border-radius: var(--radius-sm); background: var(--warn-bg); }
 .plan-bar-what { flex: 1 1 20ch; min-width: 0; overflow-wrap: anywhere; }

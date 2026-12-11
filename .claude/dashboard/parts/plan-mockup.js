@@ -491,8 +491,8 @@
     return bar;
   }
   // Stage 3 drawn from api: {plan, repo, dr, busy, paint() (the page drawn again, the focus kept on the control of
-  // its id), iterate(message, count) (a planner turn armed in the bar), read() (the plan list read again: a promise of
-  // the read, {list, failed}, once it ends)} (plan-page.js's).
+  // its id), iterate(message, count) (a planner turn armed in the bar), pick(n) (stage n opened: Back to decisions),
+  // read() (the plan list read again: a promise of the read, {list, failed}, once it ends)} (plan-page.js's).
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
     sec.dataset.stage = '3';
@@ -513,7 +513,9 @@
     if (vp[3] && doc.failed) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), `The Board could not read ${v.name} (${doc.failed}): it may have been saved again. No pin or box can be put on it until the Board reads the plan again.`, '', new Set(), 'why'));
     const grid = h('div', 'mock-grid'), side = h('div', 'mock-pins');
     grid.append(canvas(h, ctx, st, api, v, vp, tool, here), side);
-    side.append(h('strong', null, `Pins on ${v.name} (${vp[1]}, ${st.theme})`));
+    const head = h('div', 'mock-pins-head');
+    head.append(h('strong', null, `Pins on ${v.name} (${vp[1]}, ${st.theme})`), btn(h, 'Back to decisions', 'btn btn-sm btn-quiet', 'plan-mock-back', () => api.pick(2)));
+    side.append(head);
     if (!vp[3]) side.append(h('p', 'board-from', '768px is a preview: pins are kept at 1280px and 390px.'));
     else if (!here.length) side.append(h('p', 'board-from', 'No pins on this version, width and theme.'));
     here.forEach((p) => side.append(pinCard(h, ctx, st, api, p)));
