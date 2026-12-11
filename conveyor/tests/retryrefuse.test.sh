@@ -55,6 +55,34 @@ t_retryusdblockedpartial() {
   grep -qF 'is not known' "$T/$CASE/retry.out" || fail "retry 7 --usd 5 was refused, but not for the spend not known: $(cat "$T/$CASE/retry.out")"
 }
 
+# Bug it catches: block() took away the card's partial <worktree>.spent before it wrote the blocked line, so a loop
+# that stopped between the two (record() exits 3 here at the blocked line) lost the only record of that spend, and
+# `retry 7 --usd 5` kept the raise. The file stays until the line is written.
+t_retryusdblockstop() {
+  ckpt after_build
+  printf '{"step":"build","tokens":{"claude":300000,"codex":0},"model":"claude-op' > "$FXWT.spent" || fail "the .spent fixture could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'eval "$(declare -f record | sed "1s/record/realrecord/")"; record() { [ "$3" != blocked ] || exit 3; realrecord "$@"; }
+    block c7 7 "$FXWT" "conveyor: the loop stopped and this card was found running"'
+  [ "$RC" = 3 ] && [ -s "$FXWT.spent" ] || fail "block() did not stop at its blocked line with its .spent kept (exit $RC; 3 is that stop): .spent $([ -e "$FXWT.spent" ] && echo kept || echo gone)$(cat "$T/$CASE/run.out")"
+  loop retry 7 --usd 5 > "$T/$CASE/retry.out" 2>&1 && fail "retry 7 --usd 5 kept a raise over a spend nobody knew: $(cat "$T/$CASE/retry.out")"
+  grep -qF 'is not known' "$T/$CASE/retry.out" || fail "retry 7 --usd 5 was refused, but not for the spend not known: $(cat "$T/$CASE/retry.out")"
+}
+
+# Bug it catches: a loop that stopped after block() wrote the blocked line, and before it took the .spent away, left
+# the $6 the session spent in both; the raise's check counted it twice ($12), and refused `retry 7 --usd 10`.
+t_retryusdspentonce() {
+  ckpt after_build
+  jq -cn '{step: "build", tokens: {claude: 300000, codex: 0}, model: "claude-opus-5-5", usage: {input: 0, write: 0, write1h: 0, read: 0, output: 300000}}' > "$FXWT.spent" \
+    || fail "the .spent fixture could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cp "$FXWT.spent" "$FXWT.kept" && block c7 7 "$FXWT" "conveyor: the loop stopped and this card was found running" && mv "$FXWT.kept" "$FXWT.spent"'
+  [ "$RC" = 0 ] && [ -n "$(st 'select(.card == "c7" and .step == "blocked") | .spent | objects')" ] && [ -s "$FXWT.spent" ] \
+    || fail "the fixture is not a blocked line with its spend and the .spent beside it (exit $RC): $(cat "$T/$CASE/run.out")"
+  loop retry 7 --usd 10 > "$T/$CASE/retry.out" 2>&1 \
+    || fail "retry 7 --usd 10 was refused, though the card spent \$6 once: $(cat "$T/$CASE/retry.out")"
+}
+
 # Bug it catches: on the Foreman's `retry 7 --fresh` of a card an engine before ASKHELD gave back already (the owner
 # answered its question in a comment), saidback() wrote ownerSaid on the card's retried line, then retry() refused for
 # no card to give back and said nothing changed. The fixture is that engine's state, as for t_retryoldsaid.

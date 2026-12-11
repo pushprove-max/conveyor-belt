@@ -516,7 +516,8 @@ its reply ends with one of two lines:
   line names, as `#<n> comment <id>` or by its link (`.../issues/<n>#issuecomment-<id>`), Conveyor reads the comment
   from GitHub at the review, and the reviewer sees its author, its time and its text cut at 4000 characters. A comment
   that GitHub does not give shows as "GitHub did not give this comment.", and the review goes on. A comment that is
-  on a different issue than the line names shows the issue it is on, and not its text. The reviewer sees
+  on a different issue than the line names shows the issue it is on, and not its text. So does a comment whose link
+  names a different repository than the one GitHub gives the comment in. The reviewer sees
   at most 10 comments, and the evidence says how many more the line named. The reviewer sees each state file that
   the line names cut at 4000 bytes, and at most 40000 characters in all. The files that the line names come first,
   then its folders; in a folder, the files that the session changed come first, the smallest first. A file that the
@@ -1648,7 +1649,10 @@ A fitting session can end with no change against main. Main can already hold the
 another card landed the same change. Conveyor then checks the card's own proof on main's code as the session left it.
 Each test file of its own that the card's change adds or changes must be on main, hold each line that the card adds
 to it, and pass there, each file alone through `test.fileCommand`. A shared helper or stub in a test folder is not
-such a file. When the card has Done-when items, the `D<n>` lines of the card's last reply that passed the Done-when
+such a file. Main's copy of each page (`.md` or `.rst`) that the card's change adds or changes must hold that change,
+under the same heading, with the lines between the heading and the change, and the line after the change, as the card
+left them. So a line that the card deletes must be gone from main too. A change on main to another section of the
+page, or to the later lines of the change's section, does not count. When the card has Done-when items, the `D<n>` lines of the card's last reply that passed the Done-when
 check must pass that check again. When all of these pass, the card ends as `closed`, and its issue is closed. The
 reason starts with "Main already holds the card's change" and names the test files that passed. When one of them
 fails, the card is blocked with the reason "fix: the session that brought the card's change onto main lost the
@@ -1767,7 +1771,8 @@ A push that fails is one of three kinds:
   commit. The Foreman's wake says that the push ran out of time, with the host load when the line gives it. The wake does
   not say whether the push runs again. While the loop runs, it asks you for nothing. When no loop runs, the Foreman's
   no-loop item asks you to start the loop. After the third time-out in a row on one commit, the wake says once that the machine is too busy for the push checks. When another check is named as failed,
-  the push is a `check` failure, as above.
+  the push is a `check` failure, as above. It names that check, not the check that the hook stopped, and its fix card
+  is for that check.
 
 With the rule Land as set to `pr`, Conveyor reads the branch `conveyor/landing` on the remote after `git push` and before
 it opens or updates the pull request. When that branch is not at the pushed commit, for example when a `pushurl` sends

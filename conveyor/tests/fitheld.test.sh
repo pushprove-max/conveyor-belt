@@ -14,12 +14,14 @@
 # conflicts with the card's change at line 1. Each test file runs as itself (test.fileCommand runs $STUB/test-cmd).
 # The card's build reply, kept for issue 7 as checked() keeps it (dwsave()), says D1 met with n.test.sh. The fitting
 # session (session(), a stand-in: no model) takes main's c.txt, so the worktree has no change against main. Then
-# settle() runs for <issue> as claim() runs it, its exit in run.out.
+# settle() runs for <issue> as claim() runs it, its exit in run.out. Main holds the page docs.md too (FHDOC), which no
+# case changes but fhpage's.
+FHDOC=$'# Cards\n\n## Outcome\nOld text.\n\nLater text.\n\n## Other\nOther text.'
 fitheld() { # <main's c.txt> <issue> <test file> <main's test file> [<commands before settle>]
   local i
   setup '[]'
   echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/test-cmd"
-  fx_wt 'printf "one\ncard\nthree\n" > c.txt; mkdir -p "$(dirname "'"$3"'")"; echo "grep -qx card c.txt" > "'"$3"'"' c.txt $'one\ntwo\nthree'
+  fx_wt 'printf "one\ncard\nthree\n" > c.txt; mkdir -p "$(dirname "'"$3"'")"; echo "grep -qx card c.txt" > "'"$3"'"' c.txt $'one\ntwo\nthree' docs.md "$FHDOC"
   mkdir -p "$R/$(dirname "$3")" && printf '%s\n' "$1" > "$R/c.txt" && printf '%s\n' "$4" > "$R/$3" && git -C "$R" add c.txt "$3" \
     && git -C "$R" commit -qm "main holds $3 and changes c.txt" || fail "main could not move"
   i=$(jq -cn '{number: 7, title: "title 7", body: "## Done when\n- n.test.sh passes on main"}')
@@ -52,6 +54,52 @@ t_fitheldlost() {
   [[ $(st 'select(.card == "c7" and .step == "blocked") | .reason') == "fix: the session that brought the card's change onto main lost the change"*n.test.sh* ]] \
     && [ -z "$(st 'select(.card == "c7" and .step == "closed")')" ] && [ ! -e "$STUB/closed" ] \
     || fail "settle on c7 (no change after the fit; n.test.sh fails on main) did not block it as the change lost, or closed it: $(cat "$T/$CASE/run.out") $(fhlines)"
+}
+
+# The card also changes the first paragraph of docs.md's Outcome section, "Old text.", to "The card text."; then main's
+# docs.md gets <Outcome>, <Later> and <Other> as the text of the Outcome section's two paragraphs and of the Other
+# section, and the fitting session takes main's docs.md too. Main holds the rest of the card's change (n.test.sh
+# passes, and its saved Done-when reply cites it).
+fhpage() { # <main's Outcome text> <main's Later text> <main's Other text>
+  fitheld $'ONE\ncard\nthree' 7 n.test.sh 'grep -qx card c.txt' 'printf "%s\n" "# Cards" "" "## Outcome" "The card text." "" "Later text." "" "## Other" "Other text." > "$FXWT/docs.md" && git -C "$FXWT" add docs.md \
+      && printf "%s\n" "# Cards" "" "## Outcome" "'"$1"'" "" "'"$2"'" "" "## Other" "'"$3"'" > docs.md && git add docs.md && git commit -qm "main changes docs.md" || exit 8
+    session() { git -C "$1" show HEAD:c.txt > "$1/c.txt"; git -C "$1" show HEAD:docs.md > "$1/docs.md"; echo "{}"; }'
+}
+
+# Bug it catches: another card landed the fix and its test, with its own paragraph in place of the card's in docs.md;
+# the passing test file and the saved Done-when reply closed the card, though main does not hold its page change. It is
+# blocked as lost, naming docs.md, and not closed.
+t_fitheldpagelost() {
+  fhpage 'Main text of its own.' 'Later text.' 'Other text.'
+  [[ $(st 'select(.card == "c7" and .step == "blocked") | .reason') == "fix: the session that brought the card's change onto main lost the change"*"its page docs.md does not hold the card's change"* ]] \
+    && [ -z "$(st 'select(.card == "c7" and .step == "closed")')" ] && [ ! -e "$STUB/closed" ] \
+    || fail "settle on c7 (main's docs.md has its own Outcome text, not the card's) did not block it as the change lost, naming docs.md, or closed it: $(cat "$T/$CASE/run.out") $(fhlines)"
+}
+
+# Bug it catches: the page check read the whole page, so main's change of another section (Other) blocked a card whose
+# Outcome section main holds as the card left it. It closes as already done.
+t_fitheldpageheld() {
+  fhpage 'The card text.' 'Later text.' 'Other text, changed on main.'
+  [[ $(st 'select(.card == "c7" and .step == "closed") | .reason') == "Main already holds the card's change:"* ]] && [ -z "$(st 'select(.card == "c7" and .step == "blocked")')" ] \
+    || fail "settle on c7 (main's docs.md holds the card's Outcome section, and changes Other) did not close it: $(cat "$T/$CASE/run.out") $(fhlines)"
+}
+
+# Bug it catches: the page check read the whole section, to the next heading, so main's change of a later paragraph
+# under the same heading (Later) blocked a card whose own paragraph main holds. It closes as already done.
+t_fitheldpagelater() {
+  fhpage 'The card text.' 'Later text, changed on main.' 'Other text.'
+  [[ $(st 'select(.card == "c7" and .step == "closed") | .reason') == "Main already holds the card's change:"* ]] && [ -z "$(st 'select(.card == "c7" and .step == "blocked")')" ] \
+    || fail "settle on c7 (main's docs.md holds the card's paragraph, and changes the later one under Outcome) did not close it: $(cat "$T/$CASE/run.out") $(fhlines)"
+}
+
+# Bug it catches: the page check cut the section right after the card's last changed line, so it never read the line
+# after it; main that holds "The card text." but still has "Old text.", the line the card deletes, after it passed the
+# check, and the card closed. It is blocked as lost, naming docs.md, and not closed.
+t_fitheldpagekept() {
+  fhpage $'The card text.\nOld text.' 'Later text.' 'Other text.'
+  [[ $(st 'select(.card == "c7" and .step == "blocked") | .reason') == "fix: the session that brought the card's change onto main lost the change"*"its page docs.md does not hold the card's change"* ]] \
+    && [ -z "$(st 'select(.card == "c7" and .step == "closed")')" ] && [ ! -e "$STUB/closed" ] \
+    || fail "settle on c7 (main's docs.md keeps the line Old text. that the card deletes) did not block it as the change lost, naming docs.md, or closed it: $(cat "$T/$CASE/run.out") $(fhlines)"
 }
 
 # Bug it catches: main moved after the card's test file passed and before the locked close, by a commit that drops the

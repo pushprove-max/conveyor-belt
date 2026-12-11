@@ -281,12 +281,26 @@ failexcerpt() { # <output> <{all, failed} json>
 hooktimedout() { # <trace2 event file> <the hook's output>
   local c
   c=$(hookcode "$1") || c=''
-  printf '%s' "$2" | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\000\r' | jq -Rse --arg c "$c" '
-    def names: [scan("(?:^|[^A-Za-z0-9_])(?:FAILED|RED):?[ \t]+(\\S+)")[0] | select(test("=") | not)];
+  printf '%s' "$2" | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\000\r' | jq -Rse --arg c "$c" "$HOOKKILLJQ"'
     split("\n") as $o
-    | ([$o | to_entries[] | select(.value | test("(^|: )over budget: killed at [0-9]+s")) | .key] | first) as $b
-    | ($b != null or $c == "124") and (($o[:($b // ($o | length))] | map(select(test("\\S"))) | last // "" | names | last) as $x
-        | all($o[] | names[]; . == $x))' >/dev/null 2>&1
+    | (($o | overat) != null or $c == "124") and (($o | killed) as $x | all($o[] | names[]; . == $x))' >/dev/null 2>&1
+}
+# jq definitions on a hook's output (hooktimedout(), hookcheck()): names, the checks a line names failed; overat, of
+# the output's lines, the index of the over-budget line, or null; killed, the check the kill stopped (the last name on
+# the last line with text before that line, else before the output's end).
+HOOKKILLJQ='def names: [scan("(?:^|[^A-Za-z0-9_])(?:FAILED|RED):?[ \t]+(\\S+)")[0] | select(test("=") | not)];
+  def overat: [to_entries[] | select(.value | test("(^|: )over budget: killed at [0-9]+s")) | .key] | first;
+  def killed: . as $o | overat as $b | $o[:($b // ($o | length))] | map(select(test("\\S"))) | last // "" | names | last;'
+# The check a failed pre-push hook names, for pushone()'s push line and its fix card (pushred(), lib/mainred.sh): the
+# last `FAILED <name>` of the end of <the hook's output>, but the check its time budget killed when it ended at that
+# budget (killed, as hooktimedout() reads it): that one did not fail on its own. Else the pre-push hook. Bug: when a
+# check failed on its own and the budget then killed another, the killed one got the fix card.
+hookcheck() { # <trace2 event file> <the hook's output>
+  local c
+  c=$(hookcode "$1") || c=''
+  tail -c 20000 <<<"$2" | tr -d '\000' | jq -Rrs --arg c "$c" "$HOOKKILLJQ"'split("\n") as $o
+    | (if ($o | overat) != null or $c == "124" then $o | killed else null end) as $k
+    | [scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\S+)")[0] | select(. != $k)] | last // "the pre-push hook" | .[0:100]'
 }
 # Why a push that git ended with <exit> failed, for pushone() (lib/push.sh; docs/cards.md, Push), in its a and tmo:
 # check when the pre-push hook exited non-zero, not for git push's own time limit (124, or 137 for its kill); else

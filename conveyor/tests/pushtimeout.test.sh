@@ -54,6 +54,17 @@ t_pushtimeoutred() {
     || fail "hooktimedout read a hook whose check lint failed before the budget killed secret-scan as a time-out: $(cat "$T/$CASE/push.out")"
 }
 
+# Bug it catches: when typecheck-web failed on its own and the budget then killed secret-scan, the hook printed FAILED
+# for each, and the push named the last one, secret-scan, so the fix card was for the check that did not fail. The push
+# is a failed check, typecheck-web, and its main-red entry names typecheck-web.
+t_pushtimeoutmixed() {
+  pfix; printf '%s\n' 'push-checks: FAILED typecheck-web' "$KILLED" > "$STUB/hook-says"; pnow
+  [ "$(st 'select(.step == "push") | "\(.kind) \(.check)"')" = "check typecheck-web" ] \
+    || fail "a hook whose typecheck-web failed before the budget killed secret-scan did not name typecheck-web: $(st 'select(.step == "push")') $(cat "$T/$CASE/push.out")"
+  [ "$(jq -c '[.reds[] | .push.check]' "$ST/mainred.json" 2>&1)" = '["typecheck-web"]' ] \
+    || fail "the fix card's main-red entry is not for typecheck-web: $(cat "$ST/mainred.json" 2>&1)"
+}
+
 # Done when 3 (its health part; the wake is test_watch_pushtimeout.py's). Bug it catches: health did not count the
 # time-outs in a row on one commit, so the Foreman's wake could not say the machine is too busy for the push checks.
 # A time-out on another commit before them is not counted.

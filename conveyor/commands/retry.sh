@@ -216,11 +216,13 @@ ownerdecided() { # <issue | card id>
 # card's blocked line (lib/push.sh) when unstick() ends the card: it counts as that line, dated now. One that holds no
 # single JSON object (a write cut short) leaves the spend not known, and the refusal names it. Bugs: the check
 # before unstick() left it out, so unstick() blocked the card and the check under the lock refused the raise; then a
-# partial object counted as no spend, block() dropped it as null, and the raise was kept.
+# partial object counted as no spend, block() dropped it as null, and the raise was kept. A card with its blocked line
+# has that spend on the line: a .spent still beside it (block() takes it away only after the line is written, and the
+# loop stopped in between) is not counted again.
 usdcheck() { # <issue> <dollars>
   local l s f c
   l=$({ stdb ask issue cards "$1" && stdb ask issue retried "$1" && endedrecs; } 2>/dev/null) \
-    && for c in $(stdb ask issue cards "$1" 2>/dev/null | jq -r '.card' 2>/dev/null | sort -u); do
+    && for c in $(stdb ask issue cards "$1" 2>/dev/null | jq -rs 'group_by(.card)[] | select(all(.step != "blocked")) | .[0].card' 2>/dev/null); do
       [ ! -e "$CARDS/$c.spent" ] || l+=$'\n'$(jq -ces --arg c "$c" --argjson n "$1" --arg repo "$REPO" \
         'if length == 1 and (.[0] | type) == "object" then {card: $c, issue: $n, repo: $repo, step: "blocked", time: (now | todate), spent: .[0]} else error end' "$CARDS/$c.spent" 2>/dev/null) \
         || { echo "conveyor: what card $c spent is not known: $CARDS/$c.spent does not hold one JSON object (a write cut short?), so the raise cannot be checked; nothing changed" >&2; return 1; }

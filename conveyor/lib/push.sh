@@ -219,11 +219,11 @@ pushone() { # <card> <issue> [<commit>]
   # Why it failed (docs/cards.md, Push): check, the pre-push hook exited non-zero (it fails the same way on the same
   # commit, so the loop does not push again until main moves: checkheld()), or transport, anything else (git, the
   # network, the remote, the timeout), which a later try may get past. A failed check gets its fix card (pushred(), lib/mainred.sh).
-  # A failed check names the test the output names failed (its last "FAILED <name>"), else the pre-push hook (pcheck,
+  # A failed check names the test the output names failed (hookcheck(), lib/pushrun.sh), else the pre-push hook (pcheck,
   # for pushlast()); the push line names the push's log too. A check failure's reason ends with where the hook's tests failed (failat(), lib/failat.sh: the
   # push worktree's files, read from the commit), one line each; its excerpt is the failed test files' part of the hook's output (hookexcerpt(), lib/pushrun.sh), which health's pushError and the Foreman's push blocked wake and status show.
-  [ $rc = 0 ] || { pushkind $rc "$wt.trace" "$out"; rm -f "$wt.trace"
-    [ $a != check ] || pcheck=$(tail -c 20000 <<<"$out" | tr -d '\000' | jq -Rrs '[scan("(?:^|[^A-Za-z0-9_])FAILED:?[ \t]+(\\S+)")] | last[0] // "the pre-push hook" | .[0:100]')
+  [ $rc = 0 ] || { pushkind $rc "$wt.trace" "$out"
+    [ $a != check ] || pcheck=$(hookcheck "$wt.trace" "$out"); rm -f "$wt.trace"
     m=''; [ "$a" != check ] || m=$(failat "$wt" "$sha" <<<"$out" | sed 's/^/conveyor: a test of the hook failed at /')
     record "$1" "$2" push fail "$(jq -cn --arg s "$([[ $sha =~ ^[0-9a-f]{40,64}$ ]] && echo "$sha")" --argjson t "$took" --arg k "$a" --arg c "$pcheck" --arg l "${plog:-}" --argjson tmo "$tmo" \
     --arg x "$([ $a != check ] || hookexcerpt "$out")" --arg r "exit $rc (124 is the ${plim:-$PUSH_TIMEOUT}s timeout): $(tail -c 1200 <<<"${out:-$sha}" | tr -d '\000')${m:+$'\n'$m}" '{sha:$s,reason:$r,sec:$t,kind:$k}
@@ -353,14 +353,18 @@ pushcards() { # <commit> <not...>
 # commit the remote's default branch holds, as last fetched, and the last push that worked (pushed()) does not gets a
 # pushed line with no push: {sha, head: that branch's commit (no push's head)}, with Land as pr the pull request from
 # LANDING that merged it (pr): of GitHub's merged ones, the first merged whose merge commit holds the card's commit, not
-# the one $LANDPR names (a push that failed at the pull request left it naming an older one); no pr when none does. None
-# when pushed() names no commit. Fails, writing none, when GitHub's merged pull requests cannot be read. Run under
+# the one $LANDPR names (a push that failed at the pull request left it naming an older one); no pr when none does.
+# When pushed() names no commit (no push to that remote and branch has worked yet), each such card in that branch's history is owed one: bug, the
+# cards of a first push that failed at the pull request got no line, and Push now refused. Fails, writing none, when
+# GitHub's merged pull requests cannot be read. Run under
 # $PUSHED.lock (pushfirst(), pushfillnow()), as each writer of pushed lines is, so no card gets two. Prints how many it wrote.
 pushfill() { # <Land as>
-  local p r pr m='' q o a c n s k=0 got=()
-  p=$(pushed) && p=$(git rev-parse -q --verify "$p^{commit}" 2>/dev/null) && r=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" 2>/dev/null) \
-    && [ -n "$(git rev-list -n 1 "$r" --not "$p" 2>/dev/null)" ] || { echo 0; return 0; }
-  mapfile -t got < <(pushcards "$r" "$p")
+  local p='' r pr m='' q o a c n s k=0 got=()
+  r=$(git rev-parse -q --verify "refs/remotes/$REMOTE/$BRANCH^{commit}" 2>/dev/null) || { echo 0; return 0; }
+  if p=$(pushed); then
+    p=$(git rev-parse -q --verify "$p^{commit}" 2>/dev/null) && [ -n "$(git rev-list -n 1 "$r" --not "$p" 2>/dev/null)" ] || { echo 0; return 0; }
+  fi
+  mapfile -t got < <(pushcards "$r" ${p:+"$p"})
   [ ${#got[@]} != 0 ] || { echo 0; return 0; }
   if [ "$1" = pr ]; then
     m=$(timeout 20 gh pr list --head "$LANDING" --base "$BRANCH" --state merged --limit "$PRLIST" --json number,mergedAt,mergeCommit,isCrossRepository 2>/dev/null) \
@@ -1420,12 +1424,17 @@ keptsync() { stdb sync "$1/$2.patch" && stdb sync "$1/$2.base" && stdb sync "$1"
 # True when <worktree>.linted is the pass that lintpassed() (lib/lint.sh) last wrote in this engine process
 # (LINTEDAS): a session can write the file, not the engine's memory. block() keeps the file only then, as a retry that
 # lands on the owner's yes lets its review gate take that pass (resumeplan(), lib/card.sh): a pass a session wrote
-# after the last lint run, or with Lint check off, is not kept.
-lintedown() { [ -n "${LINTEDAS:-}" ] && [ "$LINTEDAS" = "$1"$'\t'"$(cat "$1.linted" 2>/dev/null)" ]; } # <worktree>
+# after the last lint run, or with Lint check off, is not kept. Nor is a symbolic link, which lintpassed() never writes:
+# read here through its target beside the worktree, once moved its relative target is read in the kept folder, where a
+# session can put a forged pass (bug: the link was kept, and the retry's review gate took the forged pass).
+lintedown() { [ -n "${LINTEDAS:-}" ] && [ -f "$1.linted" ] && [ ! -L "$1.linted" ] && [ "$LINTEDAS" = "$1"$'\t'"$(cat "$1.linted" 2>/dev/null)" ]; } # <worktree>
 # What the failed session spent, for block()'s line: <worktree>.spent's object, null with no file. A file that holds no
 # single JSON object (a write cut short by a power cut) is a spend not known (unread), so its cost is unpriced and
 # `retry --usd` refuses a raise (usdcheck(), commands/retry.sh). Its step is the one the cut text starts with (each
 # writer puts step first), else build. Bug: it was dropped as null, and the raise counted that session as free.
+# block() takes the file away only once its blocked line is written: till then it is the only record of that spend.
+# Bug: it went first, so a loop that stopped in between lost it (the next revive() blocks the card again), and
+# `retry --usd` counted the session as free.
 blockspent() { # <worktree>
   [ -e "$1.spent" ] || { echo null; return; }
   jq -ces 'if length == 1 and (.[0] | type) == "object" then .[0] else error end' "$1.spent" 2>/dev/null \
@@ -1517,13 +1526,13 @@ block() { # <card> <issue> <worktree> <reason> [post the reason on the issue wha
   done
   [ -z "$left" ] || { [ -n "$patch" ] || kept=''; reason="${reason:0:1200} [evidence not moved to $k: it is still at $3.out, .out.first, .out.first-2 and on, .outerr.first and on, .err, .dwerr, .events.first, .err.first and on, .review, .test, .testlog, .withdrawn, .body, .trailers, .rounds, .rerun, .keptat, .bugproved, .covered, .outside, .effects, .stabilised, .assumed]"; }
   # The session or review that failed: what it spent is on this line (spent, and its tokens), so it is priced; its .out.unpriced goes here, once for each branch below.
-  sp=$(blockspent "$3") || sp=null; rm -f "$3.spent" "$3.out.unpriced"; hb=null; ! declare -F hiddenblocked >/dev/null || hb=$(hiddenblocked "$1" "$3") # hb: the hidden record with seen true, when a session named the store after the card's last Test step (lib/hidden.sh)
+  sp=$(blockspent "$3") || sp=null; rm -f "$3.out.unpriced"; hb=null; ! declare -F hiddenblocked >/dev/null || hb=$(hiddenblocked "$1" "$3") # hb: the hidden record with seen true, when a session named the store after the card's last Test step (lib/hidden.sh)
   reading fresh >/dev/null 2>&1
   # The tail comes on stdin: it can be more than one argument can hold. The line is on disk (RECSYNC: a failed sync ends this process in record(), the worktree kept) before the worktree goes, as the kept patch and base are (stdb sync, above): bug, a power cut kept the removal and lost the line or the kept work.
   RECSYNC=1 record "$1" "$2" blocked blocked "$(printf '%s' "$tail" | jq -cRs --arg r "$reason" --arg k "${kept:+kept/$1}" --argjson d "$size" --argjson e "$(ending)" --argjson sp "$sp" --argjson p "${named:-null}" --arg sc "${SPEEDCHECKED:-}" --argjson ws "$ws" --arg bc "${BLOCKCLASS:-}" --arg bf "${BLOCKFILING:-}" --argjson hb "$hb" '. as $t | {reason:$r,kept:$k} + (if $t == "" then {} else {tail: $t} end)
     + (if $sc == "" then {} else {speedcheck: ($sc | tonumber)} end) + (if $bc == "" then {} else {class: $bc} end) + (if $bf == "" then {} else {filing: true} end) + (if $ws == null then {} else {waitSec: $ws} end) + (if $d == null then {} else {diff: $d} end) + (if $p == null then {} else {paths: $p} end) + (if $hb == null then {} else {hidden: $hb} end) + $e
     + (if $sp == null then {} else {spent: $sp, tokens: {claude: ($sp.tokens.claude // 0), codex: ($sp.tokens.codex // 0)}} end)
-    + (if ($sp.stalls // 0) > 0 then {stalls: $sp.stalls} else {} end) + (if ($sp.resumed // 0) > 0 then {resumed: $sp.resumed} else {} end)')"
+    + (if ($sp.stalls // 0) > 0 then {stalls: $sp.stalls} else {} end) + (if ($sp.resumed // 0) > 0 then {resumed: $sp.resumed} else {} end)')" && rm -f "$3.spent"
   [ -z "$stay$hold" ] || { cxlastpurge "$3"; mutclear "$3"; }; if [ -n "$hold" ]; then git worktree remove --force "$3" 2>/dev/null; rm -rf "$3".briefs "$3".deps "$3".excerpts "$3".ochome; rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait # cxlastpurge: the Codex session file the record names, before the record goes (tidy() does it for its own)
   elif [ -z "$stay" ]; then tidy "$3" ${left:+keep}; else rm -f "$3".events "$3".firsttry "$3".firsttry.new "$3".reviewed "$3".index "$3".msg "$3".review.new "$3".trust "$3".carried "$3".live "$3".live.tmp "$3".live.act "$3".live.act.tmp "$3".live.act.r "$3".live.judge "$3".idle "$3".nocap "$3".capheld "$3".claim "$3".claim.new "$3".cpatch "$3".cpatch.new "$3".stack "$3".settings "$3".opencode.json "$3".mcp.json "$3".donewhen "$3".assumed.new "$3".unfixed "$3".stalled "$3".claudelast "$3".claudelast.new "$3".mockup.html "$3".mockup.frames.txt "$3".before "$3".fastfit "$3".gitconfig "$3".turnwait; rm -rf "$3".ochome; fi
   [ -z "$bl" ] || { rm -f "$CARDS/$1.block"; exec {bl}>&-; }; [[ $reason != "$YES"* ]] || [ "$d" != 1 ] || [ -z "$patch" ] || [ ! -e "$k/shots/shots.json" ] || beforeshots "$3" "$k" "$1"

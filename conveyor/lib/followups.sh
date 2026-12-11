@@ -777,7 +777,9 @@ nochange() { # <card> <issue> <worktree> <brief>
 # be read says so. Each issue comment it names (outsidecomments(), the first 10, the count of the rest given) as GitHub
 # gives it, read from this repository's remote: its author, time and body cut to 4000 characters, under the issue it is
 # on, the card's own too (#3160); "GitHub did not give this comment." when it cannot be read; with no text, the issue
-# GitHub gives it on when that is not the issue the line names it under (its `issue_url`). Each issue ends with its hold, as the snapshot's held list gives it, read once at the review (outsidesnap(), outsideholds()); "hold not read" when no snapshot read, and the review goes on. Each line of an issue's text or a file is quoted (`> `; bug: one forged a `Conveyor:` hold line and an issue heading).
+# GitHub gives it on when that is not the issue the line names it under (its `issue_url`), or, for a link, when that
+# issue is not in the link's owner and repository (bug: a link to another repository's issue of the same number showed
+# this repository's comment). Each issue ends with its hold, as the snapshot's held list gives it, read once at the review (outsidesnap(), outsideholds()); "hold not read" when no snapshot read, and the review goes on. Each line of an issue's text or a file is quoted (`> `; bug: one forged a `Conveyor:` hold line and an issue heading).
 outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start, epoch seconds>]
   local w i j f p s m o='' left=40000 more ns hs h q nm cs c k
   ns=$(outsidenums "$1")
@@ -803,12 +805,14 @@ outsidefacts() { # <DONE-OUTSIDE line> <the card's issue> [<the session's start,
     | while IFS= read -r w; do p=$ST/${w#conveyor/state/}; s=1; [[ $w == *..* ]] || [ ! -f "${p%/}" ] || s=0; echo "$s $w"; done \
     | LC_ALL=C sort -s -k1,1n | cut -d' ' -f2-)
   cs=$(outsidecomments "$1"); k=0
-  while IFS=$'\t' read -r i c; do
+  while IFS=$'\t' read -r i c rp; do
     [ -n "$c" ] || continue; k=$((k + 1)); [ "$k" -le 10 ] || continue
     # The gh call ends its line at the ), the one REST read shape the privacy scan (t_ghwrite) accepts.
     j=$(</dev/null timeout 20 gh api "repos/{owner}/{repo}/issues/comments/$c" 2>/dev/null) \
-      && j=$(jq -er --arg i "$i" 'objects | select(.id) | (.issue_url // "" | strings | capture("/issues/(?<n>[0-9]+)$").n // "") as $on
+      && j=$(jq -er --arg i "$i" --arg rp "$rp" 'objects | select(.id) | (.issue_url // "" | strings | capture("/repos/(?<r>[^/]+/[^/]+)/issues/(?<n>[0-9]+)$") // {r: "", n: ""}) as $u
+        | ($u.n // "") as $on | ($u.r // "") as $or
         | if $on != $i then "GitHub gives this comment on \(if $on == "" then "no issue it names" else "issue #\($on)" end), not on issue #\($i): its text is not shown."
+          elif $rp != "" and ($or | ascii_downcase) != ($rp | ascii_downcase) then "GitHub gives this comment on \(if $or == "" then "no repository it names" else "\($or)#\($on)" end), not on \($rp)#\($i), which the link names: its text is not shown."
           else "By \(.user.login // "an unknown author") at \(.created_at // "an unknown time"):\n\(.body // "" | .[0:4000])" | [splits("\r\n|\r|\n") | "> " + .] | join("\n") end' 2>/dev/null <<<"$j") \
       || j="GitHub did not give this comment."
     o+=$'\n\n## Comment '"$c on issue #$i"$'\n'"$j"
@@ -857,11 +861,39 @@ closed() { # <card> <issue> <worktree> <ALREADY-DONE line> [<how>]
   append "$l" || { echo "the engine closed the issue, but it could not write the closed line"; return 1; }
 }
 
+# The diff on stdin (git diff -W -U0) with each hunk cut after its last changed line, then the line that follows the
+# change in the card's copy of the page (<file>) put after it as context, when the page has one: the context from the
+# section's start to the change and one line after it stay, and the rest of the section goes, its counts and starts in
+# the hunk line made to match. A hunk with no line after it is at the end of the page, and a check without
+# --unidiff-zero holds it there. Bugs: the whole section stayed, so main's change to a later paragraph of that section
+# failed mainholds()'s reverse apply, though main held the card's change; and with no line after the change, a line the
+# card deletes at the end of the hunk could stay on main and the check still passed.
+pagetrim() { # <the card's copy of the page> < diff
+  awk 'function flush(  i, j, k, o, w) {
+      if (!h) return
+      k = 0; for (i = 1; i <= n; i++) if (b[i] ~ /^[-+]/) k = i
+      j = k; while (j < n && b[j + 1] ~ /^\\/) j++
+      o = 0; w = 0; for (i = 1; i <= j; i++) { if (b[i] ~ /^[ -]/) o++; if (b[i] ~ /^[ +]/) w++ }
+      if (!oc) os++; if (!nc) ns++
+      if (ns + w <= fn) { b[++j] = " " F[ns + w]; o++; w++ }
+      if (!o) os--; if (!w) ns--
+      printf "@@ -%d,%d +%d,%d @@\n", os, o, ns, w
+      for (i = 1; i <= j; i++) print b[i]
+      h = 0; n = 0 }
+    FILENAME == ARGV[1] { F[++fn] = $0; next }
+    /^@@ / { flush(); m = split(substr($2, 2), x, ","); os = x[1]; oc = m > 1 ? x[2] : 1
+      m = split(substr($3, 2), x, ","); ns = x[1]; nc = m > 1 ? x[2] : 1; h = 1; next }
+    h && /^[-+ \\]/ { b[++n] = $0; next }
+    { flush(); print }
+    END { flush() }' "$1" -
+}
+
 # The session that brought a card's change onto main (claim.sh settle()) left no change, and the card is no main-red fix
 # card (redfix.sh rednochange() did not take it): main may already hold the change (another card landed it), or the
 # session lost it. The card's own proof decides, on main's code as the session left the worktree (issue 3193): each test
 # file of its own that its patch (<worktree>.patch, made against <commit>) adds or changes is on main, holds each line
-# the patch adds to it, and passes there, each alone through test.fileCommand (testlist.sh bugrun()); and the Done-when
+# the patch adds to it, and passes there, each alone through test.fileCommand (testlist.sh bugrun()); main's copy of
+# each page (.md, .rst) the patch adds or changes holds the card's change to it in its section; and the Done-when
 # check (donewhen(), with any) of the reply kept for <issue json> (dwsaved()), when it has an item, meets every item,
 # with no failure and no note. When both hold, the card closes as already done (closed()), its reason saying main
 # already holds its change and what showed it. Else it is blocked saying the session lost the change, and why. Returns
@@ -883,6 +915,20 @@ mainholds() { # <card> <issue> <worktree> <issue json> <commit>
       elif miss=$(awk 'h && /^\+/ {print substr($0, 2)} /^@@/ {h = 1}' <<<"$a" | grep -vxF -f "$wt/$f"); [ -n "$miss" ]; then
         miss=${miss%%$'\n'*}; why+=" main's copy of its test file $f lacks a line the card adds to it: ${miss:0:200};"; fi
     done
+    # No test shows a page holds the card's text: main's copy of each page the patch adds or changes (.md or .rst)
+    # must hold the card's change to it whole, under the same heading, with each line between as the card left it (-W
+    # -U0: from the start of its section, by Markdown headings for .md, git's markdown diff driver, to the change's
+    # end and the card's line after it, pagetrim() cutting the rest of the section), as a reverse apply of that diff
+    # checks; a change to another section of the page, or after that line in its section, does not count. Bug: another
+    # card that landed the fix with its own paragraph in place of the card's let a saved Done-when citation close the card.
+    printf '%s\n' '*.md diff=markdown' '*.MD diff=markdown' > "$d/attr"
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      GIT_INDEX_FILE=$d/index git -C "$wt" show ":$f" > "$d/page" 2>/dev/null \
+        && a=$(GIT_INDEX_FILE=$d/index git -C "$wt" -c core.attributesFile="$d/attr" diff --cached --text --no-ext-diff --no-color --no-renames -W -U0 "$5" -- ":(literal)$f" 2>/dev/null | pagetrim "$d/page") \
+        && [ -n "$a" ] && git -C "$wt" apply -R --check <<<"$a" 2>/dev/null \
+        || why+=" main's copy of its page $f does not hold the card's change to it, with the section around it as the card left it;"
+    done < <(GIT_INDEX_FILE=$d/index git -C "$wt" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM "$5" -- ':(icase)*.md' ':(icase)*.rst' 2>/dev/null)
   else why+=" the card's test files could not be read from its patch;"; fi
   [ -z "$d" ] || rm -rf -- "$d"
   t=$(printf '%s, ' "${fs[@]}"); t=${t%, }
