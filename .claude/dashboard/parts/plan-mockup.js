@@ -77,7 +77,8 @@
   function listRead(list, began) { list.forEach((p) => { if (obj(p)) BEGAN.set(p, began); }); return list; }
   // The draft's lab of plan record plan: the version, width, theme and tool in view, the pins (pinsOf(): the plan
   // list's when the lab is made, and again from each newer record: hostPins()), the open composer (draft) or reply, the
-  // last change's Undo, the keyboard mark, Compare's pair and mode, the record the pins were last held to (seen), and
+  // last change's Undo, the keyboard mark, Compare's pair and mode, the record the pins were last held to (seen), the
+  // newest record given (held: hostPins()), and
   // the PUT of the pins (put: keepPins()), with put.took the mark() of the read of the last record taken (hostPins()),
   // and put.base the host's pins as last known: those of the last newer record read (also one with the list of a PUT,
   // taken or refused) or of the last PUT the host took, whichever came later (merge()).
@@ -87,7 +88,7 @@
       const pins = pinsOf(plan);
       dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
         draft: null, reply: null, undo: null, said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
-        seen: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), ended: 0, took: BEGAN.get(plan) || 0 } };
+        seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), ended: 0, took: BEGAN.get(plan) || 0 } };
     }
     hostPins(dr.mock[plan.id], plan);
     return dr.mock[plan.id];
@@ -99,15 +100,19 @@
   // the lab's last PUT or last record taken (the last of put.known) leaves the pins and Undo as they are. A record no
   // read gave (no mark) is held to put.known: the host list this lab last took, then each list it sent since; it gives
   // a list of put.known when it is that list or an older one, and the ones before that list can no longer come. Not
-  // while a change of this lab waits for its PUT or a composer or reply is open (the record is held to later, or to
-  // Undo: undo()). After the host refused this lab's pins (put.fail: they are sent at the next change), a newer record is merged with them
-  // (merge()), so the next PUT keeps the pins another page saved. Each newer record a read gave is the host's list
-  // then, so it is the merge's base (put.base) even when it gives a list of put.known: else a pin another page deleted
-  // and put back would be held as still in the base, and a merge would drop it as deleted here. With unsent, the lab's
-  // pins have changes not yet sent (Undo of a change that waited: undo()), so a newer record is merged with them too.
-  function hostPins(st, plan, unsent = false) {
-    const put = st.put, began = BEGAN.get(plan);
-    if (plan === st.seen || put.busy || put.waiting || put.again || st.draft || st.reply) return;
+  // while a PUT of this lab is in flight or waits, or a composer or reply is open: then the newest record given (held:
+  // the one of the latest read) is kept for later, and taken at the next change (mine: change()), at Undo (undo()) and
+  // before each PUT (keepPins()). After the host refused this lab's pins (put.fail: they are sent at the next change),
+  // or with mine (this lab's pins may hold a change not yet sent, as after Undo of a change that waited: undo()), a
+  // newer record is merged with them (merge()), so the next PUT keeps the pins another page saved; an edit or reply
+  // open on a pin the merge drops is closed, its text said. Each newer record a read gave is the host's list then, so
+  // it is the merge's base (put.base) even when it gives a list of put.known: else a pin another page deleted and put
+  // back would be held as still in the base, and a merge would drop it as deleted here.
+  function hostPins(st, plan, mine = false) {
+    if (!(BEGAN.get(st.held) > BEGAN.get(plan))) st.held = plan;
+    plan = st.held;
+    const put = st.put, began = BEGAN.get(plan), old = st.pins;
+    if (plan === st.seen || (!mine && (put.busy || put.waiting || put.again || st.draft || st.reply))) return;
     st.seen = plan;
     if (began !== undefined) {
       if (began <= put.took || began <= put.ended) return;
@@ -117,9 +122,22 @@
     if (began !== undefined || at < 0) put.base = clone(host);  // a newer read gives the host's list now, also one this lab sent
     if (at >= 0) { put.known = put.known.slice(at); return; }
     put.known = [text];
-    const pins = put.fail || unsent ? merge(base, st.pins, host, st.seq) : host;
+    const pins = put.fail || mine ? merge(base, st.pins, host, st.seq) : host;
     Object.assign(st, { pins, seq: Math.max(st.seq, ...pins.map((p) => p.num)), undo: null });
     if (!pins.some((p) => p.id === st.active)) st.active = '';
+    closeGone(st, old);
+  }
+  // The edit (draft) and reply of lab st open on a pin its new pins no longer have (deleted in another tab), closed,
+  // the text typed in them said; old, the pins before, give the pin's number.
+  function closeGone(st, old) {
+    const gone = (id, what, text) => {
+      if (st.pins.some((p) => p.id === id)) return false;
+      const p = old.find((x) => x.id === id), t = String(text || '').trim();
+      st.said = `Pin #${p ? p.num : id} was deleted in another tab, so your ${what} of it is closed${t ? `: ${t}` : '.'}`;
+      return true;
+    };
+    if (st.draft && st.draft.editId && gone(st.draft.editId, 'edit', st.draft.text)) st.draft = null;
+    if (st.reply && gone(st.reply.id, 'reply', st.reply.text)) st.reply = null;
   }
   // Host list theirs merged with lab pins mine, the host refused, made from host list base (put.base). The one rule: a
   // pin of theirs is changed or removed only when it is still as base had it, and two copies of a pin are never mixed.
@@ -258,11 +276,14 @@
     return b;
   };
   const clone = (pins) => pins.map((p) => Object.assign({}, p, { replies: p.replies.slice() }));
-  // A change of the pins, with Undo back to them as they were, kept on the host (keepPins()).
-  function change(st, api, words, fn) { st.undo = { pins: clone(st.pins), words }; fn(); keepPins(st, api); }
+  // A change of the pins, with Undo back to them as they were, kept on the host (keepPins()). A newer plan record held
+  // (st.held: also one given after api, as while Save checks a new pin's frame) is merged with the change before it is
+  // sent, and ends its Undo (hostPins()). Bugs: the change and its Undo were put on the list from before it, also while
+  // a PUT waited, and their PUT erased a pin another page saved.
+  function change(st, api, words, fn) { st.undo = { pins: clone(st.pins), words }; fn(); hostPins(st, st.held, true); keepPins(st, api); }
   // Undo of lab st's last change (its Undo button): the composer and reply are closed, then a newer plan record held
-  // while they were open is taken (hostPins()), which ends Undo; only an Undo still there puts its pins back and sends
-  // them. Bug: Undo with a reply open PUT the list from before a pin another page saved since, and erased that pin.
+  // (while they were open or a PUT waited) is merged with the pins (hostPins()), which ends Undo; only an Undo still
+  // there puts its pins back and sends them. Bug: Undo PUT the list from before a pin another page saved since.
   // A change that still waits for its PUT is never sent: its pins are put back first and its wait ends, so a newer
   // record held while it waited is taken too, merged with the pins put back (merge(): they may hold earlier changes
   // that waited for the same PUT), and the result is sent. Bugs: Undo before the wait ended passed over that record and
@@ -272,10 +293,10 @@
     st.draft = null; st.reply = null;
     if (put.waiting && st.undo) {
       put.gen += 1; put.waiting = false; st.pins = st.undo.pins; st.undo = null;
-      hostPins(st, api.plan, true); keepPins(st, api);
+      hostPins(st, st.held, true); keepPins(st, api);
       return;
     }
-    hostPins(st, api.plan);
+    hostPins(st, st.held, true);
     if (!st.undo) return;
     st.pins = st.undo.pins; st.undo = null; keepPins(st, api);
   }
@@ -283,13 +304,17 @@
   // The pins of lab st sent to the host (PUT api/plans/<id>/pins) KEEP_MS after the last change: a change made before
   // then puts the send off again (gen; waiting while a change's wait runs). One PUT at a time: a send due while one is in
   // flight is made once it ends, with the pins as they are then, so no change is lost to a PUT that ends after it; if a
-  // newer change waits then, its own timer sends. A refusal is said in the lab until a later PUT is taken. The mark() of
-  // each PUT's end is kept (put.ended: hostPins()).
+  // newer change waits then, its own timer sends. A newer plan record held while the PUT waited is merged with the pins
+  // first (hostPins()), so the PUT keeps a pin another page saved then. A refusal is said in the lab until a later PUT
+  // is taken. The mark() of each PUT's end is kept (put.ended: hostPins()).
   function keepPins(st, api) {
     if (typeof window.fetch !== 'function') return;
     const put = st.put, gen = ++put.gen, id = api.plan.id, repo = api.repo;
     const send = () => {
       if (put.busy) { put.again = true; return; }
+      const was = st.pins;
+      hostPins(st, st.held, true);
+      if (st.pins !== was) api.paint();
       put.busy = true; put.again = false;
       const pins = clone(st.pins);
       put.known = put.known.concat(canon(pins)).slice(-KNOWN);

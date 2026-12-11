@@ -187,3 +187,35 @@ test('mockup lab: after a refused save, a pin another tab saved is kept, and no 
   assert.deepEqual(Array.from(st.pins.filter((p) => p.note !== 'Tab B').slice(199), (p) => [p.num, p.note]),[[202, 'Note 200'], [201, 'Note 201']],
     'tab A\'s refused pins stay, its pin 200 under the next free number');
 });
+
+// Review E1 and E2 of the fourth follow-up. Bug it catches: a plan list read while a change's PUT waited its one second
+// (or while Save checked a new pin's frame) was passed over by the next change, by Undo and by the PUT, which then
+// sent the list from before it, erasing the pin 3 another tab saved.
+test('mockup lab: a PUT that waited while another tab saved a pin sends that pin too', async () => {
+  const dr = {}, st = MK.stateOf(dr, rec(pins(1, 2))), timers = [], sent = [];
+  Object.assign(MKW, { setTimeout: (fn) => timers.push(fn),
+    fetch: (url, opt) => { sent.push(JSON.parse(opt.body).pins); return Promise.resolve({ ok: true, status: 200 }); } });
+  try {
+    st.pins[1].status = 'addressed';                            // tab A marks pin 2 addressed: its PUT waits
+    MK.keepPins(st, { plan: { id: 'p1' }, repo: 'r', paint() {} });
+    MK.stateOf(dr, readAt(pins(1, 2, 3), MK.mark()));           // tab B saved pin 3; tab A reads it while the PUT waits
+    timers.splice(0).forEach((fn) => fn());
+    await new Promise((done) => setImmediate(done));
+  } finally { delete MKW.setTimeout; delete MKW.fetch; }
+  assert.deepEqual(sent.map((l) => l.map((p) => [p.num, p.status])), [[[1, 'open'], [2, 'addressed'], [3, 'open']]]);
+});
+
+// Review E3 of the fourth follow-up. Bug it catches: a merge that dropped pin 1 (deleted in another tab) left its open
+// edit and reply on it: the composer said "New pin" and its Save failed, and the reply's text was lost unsaid.
+test('mockup lab: an edit and a reply open on a pin another tab deleted are closed, the reply\'s text said', async () => {
+  const dr = {}, st = MK.stateOf(dr, rec(pins(1, 2)));
+  st.draft = { kind: 'pin', editId: 'pin-1', text: 'Note 1', anchor: '', why: '' };
+  st.reply = { id: 'pin-1', text: 'Make it red' };
+  MK.stateOf(dr, readAt(pins(2), MK.mark()));                   // tab B deleted pin 1: held while they are open
+  assert.deepEqual(nums(st), [1, 2]);
+  await kept(st, { ok: true, status: 200 });                    // a change's PUT takes the held list
+  assert.deepEqual(Array.from(nums(st)), [2]);                 // merge() made the list in the lab's own realm
+  assert.equal(st.draft, null, 'no edit left on the deleted pin 1');
+  assert.equal(st.reply, null, 'no reply left on the deleted pin 1');
+  assert.equal(st.said, 'Pin #1 was deleted in another tab, so your reply of it is closed: Make it red');
+});

@@ -647,3 +647,30 @@ test('Undo clicked before a change is sent keeps the pin another tab saved in th
   assert.deepEqual(puts.map((p) => [p.length, status(p, 2), status(p, 3)]), [[200, 'addressed', 'open']],
     'one PUT keeps tab B\'s pin 200 and pin 2 addressed, with pin 3 open');
 });
+
+// Bug it catches: a change made with a reply open was put on the list from before the newer plan record held then,
+// and its Undo, clicked within 1 s while that change's PUT waited, PUT those old 199 pins and erased tab B's pin #200.
+test('a change made with a reply open keeps the pin another tab saved, and leaves no Undo back past it', async () => {
+  const at = (num, note) => ({ id: `pin-${num}`, num, digest: sha('c'), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 30, y: 40,
+    w: 0, h: 0, note, anchor: '', control: '', status: 'open', replies: [] });
+  const host = Array.from({ length: 199 }, (_, i) => at(i + 1, `Host ${i + 1}`));
+  const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    puts.push(JSON.parse(opt.body).pins);
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('') });
+  };
+  $(w, '#plan-pin-reply-pin-1').click();                                    // tab A opens a reply
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: host.concat(at(200, 'Tab B 200')) }]) });
+  w.clock += 60000;
+  next(w, full());                                                          // tab A's poll reads tab B's pin 200
+  await settle(); await settle();
+  $(w, '#plan-pin-stat-pin-2').click();                                     // tab A marks pin 2 addressed
+  const undo = $(w, '#plan-pin-undo');
+  if (undo) undo.click();                                                   // and clicks Undo within 1 s
+  advance(w, 1000); await settle(); await settle();
+  assert.equal(puts.length, 1, 'tab A sends one list');
+  assert.ok(puts[0].some((x) => x.note === 'Tab B 200'), 'the PUT keeps tab B\'s pin 200');
+  assert.equal(undo, null, 'no Undo goes back past tab B\'s pin 200');
+  assert.equal(puts[0].find((x) => x.id === 'pin-2').status, 'addressed', 'the PUT keeps tab A\'s change');
+});
