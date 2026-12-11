@@ -359,6 +359,13 @@ t_plandraft() {
   pl_wait "$id" failed
   grep -qF 'Write the plan and its issues from the decisions as chosen and the newest mockup.' "$STUB/pl-prompt" \
     || fail "the draft turn was not sent the draft's message: $(cat "$STUB/pl-prompt")"
+  # Bug it catches: the draft asked for mockup ranges as M<a>-M<b>, which the filing's reader (mockupranges()) refuses.
+  # The form the prompt sent asks for, filled in as lines 1 to 5, must be read by that reader as 1 to 5.
+  n=$(grep -m 1 -oE 'gives the line ranges as [^ ]+\.' "$STUB/pl-prompt") n=${n#gives the line ranges as } n=${n%.}
+  n=${n//<a>/1} n=${n//<b>/5}
+  # parts.sh runs its command when sourced, so the subshell loads only the reader's definition from it.
+  out=$( (eval "$(sed -n '/^mockupranges() {/,/^}/p' "$SRC/commands/parts.sh")" && mockupranges draft 9 "Mockup lines: $n") 2>&1) \
+    && [ "$out" = '1 5' ] || fail "the draft prompt asked for mockup ranges as \"$n\" for lines 1 to 5, which filing does not read as 1 to 5: $out"
   [[ $(pl_rec "$id" .reason) == 'the batch of the draft is not one JSON object '*' with 2 to 40 issues' ]] \
     && [ ! -e "$ST/plans/$id/artifacts/decision/batch" ] && [ ! -e "$ST/plans/$id/artifacts/decision/plan" ] \
     || fail "a draft of 1 issue did not fail with the filing reader's reason, or saved its batch or plan: $(pl_rec "$id" .reason); $(ls "$ST/plans/$id/artifacts/decision")"
