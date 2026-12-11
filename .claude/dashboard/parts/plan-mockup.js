@@ -2,7 +2,8 @@
 // Plan's stage 3, Mockup lab (parts/plan-page.js draws it): the plan's mockup (GET plan/mockup, which the server
 // serves with its own CSP and a sandbox, dashboard_server_plans.py) in an <iframe sandbox=""> (no allow-scripts, no
 // allow-same-origin) of a fixed height in a scroll box of the page's own, at 1280px or 390px, or 768px as a preview
-// only (no pins), at its own size or scaled to fit. Pins and boxes are kept in the project's draft, each on one
+// only (no pins), at its own size or scaled to fit. Pins and boxes are kept in the project's draft and on the host
+// (PUT api/plans/<id>/pins 1 s after a change, read back from the plan list's pins when the lab is made), each on one
 // (artifactDigest, viewport, theme): one shows only on the version (by its sha256, not its name), the width and the
 // theme it was put on. A click (Pin), a drag (Box), or Enter on the mockup after the arrow keys moved its mark opens
 // an inline composer (no prompt dialog) with Save and Cancel; each pin has Edit, Delete, Reply and Mark addressed, and
@@ -41,15 +42,51 @@
     });
     return { list, bad: raw.length - list.length };
   }
-  // The draft's lab of plan id: the version, width, theme and tool in view, the pins, the open composer (draft) or
-  // reply, the last change's Undo, the keyboard mark and Compare's pair and mode.
-  function stateOf(dr, id) {
+  // Whether p is a pin or box as the lab writes it (keep() in composer()): a pin of the plan list of any other shape is
+  // left out, never drawn.
+  const KINDS = ['pin', 'box'], STATUSES = ['open', 'addressed'];
+  const inPct = (n) => typeof n === 'number' && n >= 0 && n <= 100;
+  const pinOk = (p) => !!obj(p) && Number.isInteger(p.num) && p.num >= 1 && p.id === `pin-${p.num}` && typeof p.digest === 'string' && SHA.test(p.digest)
+    && VIEWPORTS.some(([k, , , kept]) => kept && k === p.viewport) && THEMES.some(([k]) => k === p.theme) && KINDS.includes(p.kind)
+    && [p.x, p.y, p.w, p.h].every(inPct) && typeof p.note === 'string' && p.note.trim() !== '' && typeof p.anchor === 'string'
+    && typeof p.control === 'string' && STATUSES.includes(p.status) && Array.isArray(p.replies) && p.replies.every((r) => typeof r === 'string');
+  // The pins of plan record p: its pins (`plan list` gives them, as PUT api/plans/<id>/pins kept them: keepPins()),
+  // each of the lab's shape, a second one of a number left out.
+  function pinsOf(p) {
+    const seen = new Set();
+    return (obj(p) && Array.isArray(p.pins) ? p.pins : []).filter((x) => pinOk(x) && !seen.has(x.num) && seen.add(x.num))
+      .map((x) => Object.assign({}, x, { replies: x.replies.slice() }));
+  }
+  // A list of pins as text, its keys in one order: two lists of the same pins give the same text.
+  const canon = (pins) => JSON.stringify(pins.map((p) => Object.keys(p).sort().map((k) => [k, p[k]])));
+  const KNOWN = 20;  // the lists of pins the lab sent that a plan list read late may still give
+  // The draft's lab of plan record plan: the version, width, theme and tool in view, the pins (pinsOf(): the plan
+  // list's when the lab is made, and again from each newer record: hostPins()), the open composer (draft) or reply, the
+  // last change's Undo, the keyboard mark, Compare's pair and mode, the record the pins were last held to (seen), and
+  // the PUT of the pins (put: keepPins()).
+  function stateOf(dr, plan) {
     if (!obj(dr.mock)) dr.mock = {};
-    if (!dr.mock[id]) {
-      dr.mock[id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins: [], seq: 0, draft: null, reply: null,
-        undo: null, said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 } };
+    if (!dr.mock[plan.id]) {
+      const pins = pinsOf(plan);
+      dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
+        draft: null, reply: null, undo: null, said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
+        seen: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)] } };
     }
-    return dr.mock[id];
+    hostPins(dr.mock[plan.id], plan);
+    return dr.mock[plan.id];
+  }
+  // The pins of a newer plan record put in lab st (another page kept them on the host), with no Undo back past them.
+  // Not while a change of this lab waits for its PUT or a composer or reply is open (the record is held to later), nor
+  // when the record gives a list this lab sent (put.known): a read that began before a PUT ended gives the list before it.
+  function hostPins(st, plan) {
+    const put = st.put;
+    if (plan === st.seen || put.busy || put.waiting || put.again || st.draft || st.reply) return;
+    st.seen = plan;
+    const pins = pinsOf(plan), text = canon(pins);
+    if (put.known.includes(text)) return;
+    put.known = put.known.concat(text).slice(-KNOWN);
+    Object.assign(st, { pins, seq: Math.max(st.seq, ...pins.map((p) => p.num)), undo: null });
+    if (!pins.some((p) => p.id === st.active)) st.active = '';
   }
   // The pins of one (artifactDigest, viewport, theme): the only ones drawn on it.
   const pinsOn = (st, digest, viewport, theme) => st.pins.filter((p) => p.digest === digest && p.viewport === viewport && p.theme === theme);
@@ -165,13 +202,39 @@
     return b;
   };
   const clone = (pins) => pins.map((p) => Object.assign({}, p, { replies: p.replies.slice() }));
-  // A change of the pins, with Undo back to them as they were.
-  function change(st, words, fn) { st.undo = { pins: clone(st.pins), words }; fn(); }
+  // A change of the pins, with Undo back to them as they were, kept on the host (keepPins()).
+  function change(st, api, words, fn) { st.undo = { pins: clone(st.pins), words }; fn(); keepPins(st, api); }
+  const KEEP_MS = 1000;  // the pins go to the host this long after their last change
+  // The pins of lab st sent to the host (PUT api/plans/<id>/pins) KEEP_MS after the last change: a change made before
+  // then puts the send off again (gen; waiting while a change's wait runs). One PUT at a time: a send due while one is in
+  // flight is made once it ends, with the pins as they are then, so no change is lost to a PUT that ends after it; if a
+  // newer change waits then, its own timer sends. A refusal is said in the lab until a later PUT is taken.
+  function keepPins(st, api) {
+    if (typeof window.fetch !== 'function') return;
+    const put = st.put, gen = ++put.gen, id = api.plan.id, repo = api.repo;
+    const send = () => {
+      if (put.busy) { put.again = true; return; }
+      put.busy = true; put.again = false;
+      const pins = clone(st.pins);
+      put.known = put.known.concat(canon(pins)).slice(-KNOWN);
+      window.fetch(`api/plans/${encodeURIComponent(id)}/pins`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo, pins }) })
+        .then((res) => (res.ok ? '' : res.text().then((t) => String(t).trim() || `the server answered ${res.status}`)))
+        .catch((e) => (e && e.message) || String(e))
+        .then((why) => {
+          put.busy = false;
+          if (why) { st.said = put.fail = `The pins are not kept on the host: ${why}. They are kept at the next change.`; api.paint(); }
+          else if (put.fail) { if (st.said === put.fail) st.said = ''; put.fail = ''; api.paint(); }
+          if (put.again && !put.waiting) send();
+        });
+    };
+    put.waiting = true;
+    window.setTimeout(() => { if (gen === put.gen) { put.waiting = false; send(); } }, KEEP_MS);
+  }
   const where = (p) => p.anchor || `${p.kind} (${Math.round(p.x)}%, ${Math.round(p.y)}%)`;
   // Stage 3 drawn from api: {plan, repo, dr, busy, paint() (the page drawn again, the focus kept on the control of
   // its id), iterate(message, count) (a planner turn armed in the bar)} (plan-page.js's).
   function el(h, ctx, api) {
-    const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan.id);
+    const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
     sec.dataset.stage = '3';
     sec.append(h('h3', 'board-head', '3. Mockup lab'));
     if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
@@ -207,7 +270,7 @@
     if (st.undo) {
       const row = h('div', 'plan-bar-row mock-undo');
       row.append(h('span', 'plan-bar-what', st.undo.words), btn(h, 'Undo', 'btn btn-quiet', 'plan-pin-undo', () => {
-        st.pins = st.undo.pins; st.undo = null; st.draft = null; st.reply = null; api.paint(); quiet('plan-mock-layer');
+        st.pins = st.undo.pins; st.undo = null; st.draft = null; st.reply = null; keepPins(st, api); api.paint(); quiet('plan-mock-layer');
       }));
       side.append(row);
     }
@@ -328,10 +391,10 @@
     const cancel = () => { st.draft = null; api.paint(); quiet(was ? `plan-pin-edit-${was.id}` : 'plan-mock-layer'); };
     const keep = (note, controls) => {
       const got = anchorOf(controls, d.anchor);
-      if (was) change(st, `Edited pin #${was.num}.`, () => Object.assign(was, { note, anchor: got.anchor, control: got.control }));
+      if (was) change(st, api, `Edited pin #${was.num}.`, () => Object.assign(was, { note, anchor: got.anchor, control: got.control }));
       else {
         const num = st.seq + 1;
-        change(st, `Added pin #${num}.`, () => {
+        change(st, api, `Added pin #${num}.`, () => {
           st.seq = num;
           st.pins.push({ id: `pin-${num}`, num, digest: v.digest, viewport: st.viewport, theme: st.theme, kind: d.kind, x: d.x, y: d.y, w: d.w, h: d.h, note, anchor: got.anchor, control: got.control, status: 'open', replies: [] });
         });
@@ -371,12 +434,12 @@
       st.draft = { kind: p.kind, x: p.x, y: p.y, w: p.w, h: p.h, editId: p.id, text: p.note, anchor: p.control, why: '' };
       st.reply = null; api.paint(); quiet('plan-pin-text');
     }), btn(h, 'Delete', 'btn btn-quiet', `plan-pin-del-${p.id}`, () => {
-      change(st, `Deleted pin #${p.num}.`, () => { st.pins = st.pins.filter((x) => x.id !== p.id); });
+      change(st, api, `Deleted pin #${p.num}.`, () => { st.pins = st.pins.filter((x) => x.id !== p.id); });
       if (st.draft && st.draft.editId === p.id) st.draft = null;
       api.paint(); quiet('plan-pin-undo');
     }), btn(h, 'Reply', 'btn btn-quiet', `plan-pin-reply-${p.id}`, () => { st.reply = { id: p.id, text: '' }; api.paint(); quiet('plan-reply-text'); }),
     btn(h, p.status === 'open' ? 'Mark addressed' : 'Reopen', 'btn btn-quiet', `plan-pin-stat-${p.id}`, () => {
-      change(st, `${p.status === 'open' ? 'Marked addressed' : 'Reopened'} pin #${p.num}.`, () => { st.pins.find((x) => x.id === p.id).status = p.status === 'open' ? 'addressed' : 'open'; });
+      change(st, api, `${p.status === 'open' ? 'Marked addressed' : 'Reopened'} pin #${p.num}.`, () => { st.pins.find((x) => x.id === p.id).status = p.status === 'open' ? 'addressed' : 'open'; });
       api.paint();
     }));
     card.append(row);
@@ -391,7 +454,7 @@
     const save = () => {
       const text = r.text.trim();
       if (!text) return;
-      change(st, `Replied to pin #${p.num}.`, () => { st.pins.find((x) => x.id === p.id).replies.push(text); });
+      change(st, api, `Replied to pin #${p.num}.`, () => { st.pins.find((x) => x.id === p.id).replies.push(text); });
       st.reply = null; api.paint(); quiet(`plan-pin-reply-${p.id}`);
     };
     t.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } });
@@ -402,7 +465,7 @@
   }
   // ---- Compare: a modal of CT_OVERLAYS, drawn anew for each pair and mode picked ----
   function compare(h, ctx, api) {
-    const OV = window.CT_OVERLAYS, { list } = versionsOf(api.plan), st = stateOf(api.dr, api.plan.id), c = st.cmp;
+    const OV = window.CT_OVERLAYS, { list } = versionsOf(api.plan), st = stateOf(api.dr, api.plan), c = st.cmp;
     if (!OV || list.length < 2) return;
     const was = byId('plan-compare-modal');
     if (was) was.remove();

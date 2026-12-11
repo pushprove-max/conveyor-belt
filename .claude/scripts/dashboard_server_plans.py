@@ -2,7 +2,7 @@
 # A part of dashboard_server.py, run in its namespace (run_part()) after the pages part, not a module of its own: the
 # planner's routes, `conveyor.sh plan` (commands/plan.sh) of one record of conveyor/host.json, run on the Conveyor host
 # over ssh, or here on one machine. Handler (dashboard_server_handler.py) takes them from Plans. Every route needs a
-# login (401 with none). A POST is taken from the Board's own page only (own_page(), 403), and only from an admin (403
+# login (401 with none). A POST or PUT is taken from the Board's own page only (own_page(), 403), and only from an admin (403
 # for a member): each starts a model's run or a review, stops one, stores a pick, records a finding's disposition or files cards. A GET (the list, a run's log by its cursor, the
 # saved talk, a mockup) is any logged-in user's, and needs no own_page(): a browser sends it with no JSON type.
 #   GET  /api/plans?repo=<repo>                          the plans, newest first (`plan list`)
@@ -23,6 +23,9 @@
 #   POST /api/plans/<id>/decide {repo, finding, how, round[, decided][, reason]}   `plan decide ... --round <round>
 #                                                        [--decided <decided>]`, the reason on stdin
 #   POST /api/plans/<id>/pick {repo, decision, option, rev}   `plan pick <id> <decision> <option> --rev <rev>`
+#   PUT  /api/plans/<id>/pins {repo, pins}               `plan pins <id> -`, the pins (a JSON array of objects) on stdin:
+#                                                        the Mockup lab's pins and boxes (plan-mockup.js), with the checks
+#                                                        of a POST (plans_post())
 #   GET  /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>
 #                                                        the plan's mockup <name> (`plan artifact <id> mockup`) while
 #                                                        its sha256 is <sha256>, for the page's iframe: rewritten by
@@ -53,6 +56,7 @@ PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, 
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
 PLAN_TALK = re.compile(r'/api/plans/([^/]*)/talk')
 PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|draft|resume|stop|preflight|file|review|decide|pick)')
+PLAN_PINS = re.compile(r'/api/plans/([^/]*)/(pins)')  # the one PUT route: a POST of pins is no route (404)
 PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, mockup, draft, resume or review may take on the host: under the handler's timeout of 30
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
 PLAN_LENS = re.compile(r'[a-z][a-z0-9-]{0,31}')  # a reviewer's lens, as prvseats() (lib/planreview.sh) takes it
@@ -74,16 +78,19 @@ PLAN_MOCKUP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:
                    "connect-src 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'self'; sandbox")
 PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
 PLAN_BODY = 4 * PLAN_MESSAGE_MAX  # a message's characters may be up to 3 bytes each, with the rest of the body
+# The most bytes of a pins PUT's body read: a bound of the transport alone, above the host's own limit of the pins file
+# (PLANPINSB, lib/planrun.sh), whose refusal names it.
+PLAN_PINS_BODY = 1 << 20
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, set()),
              'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run'}),
              'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()), 'file': ({'repo'}, set()),
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
-             'pick': ({'repo', 'decision', 'option', 'rev'}, set())}
+             'pick': ({'repo', 'decision', 'option', 'rev'}, set()), 'pins': ({'repo', 'pins'}, set())}
 PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume|draft --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'mockup': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
                'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
-               'decide': PLAN_READ_LIMIT, 'pick': PLAN_READ_LIMIT}
-PLAN_ANSWERS = ('stop', 'preflight', 'file', 'decide', 'pick')  # the acts whose reply is the host's answer, with no run started
+               'decide': PLAN_READ_LIMIT, 'pick': PLAN_READ_LIMIT, 'pins': PLAN_READ_LIMIT}
+PLAN_ANSWERS = ('stop', 'preflight', 'file', 'decide', 'pick', 'pins')  # the acts whose reply is the host's answer, with no run started
 PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of a review of the {repo, reviewer, judge} form (plan_review_body())
 PLAN_RUN_MAX = 999999999  # the most a run's number may be, as plancmd() (lib/planrun.sh) takes a stop's run
 
@@ -132,6 +139,8 @@ def plan_body_ok(act, body):
         return (isinstance(f, str) and PLAN_FINDING.fullmatch(f) is not None and how in ('accept', 'defer', 'decline', 'open')
                 and type(n) is int and 1 <= n <= PLAN_ROUND_MAX and type(k) is int and 0 <= k <= PLAN_ROUND_MAX
                 and (why is None if how != 'decline' else plan_message_ok(why)))
+    if act == 'pins':  # an array of objects; their count and bytes are the host's to check (planpinsput())
+        return isinstance(body['pins'], list) and all(isinstance(x, dict) for x in body['pins'])
     if act == 'pick':  # a decision's saved name, and an option of the Board's (parts/plan-decisions.js LETTERS)
         d = body['decision']
         return isinstance(d, str) and PLAN_ARTIFACT.fullmatch(d) is not None and body['option'] in ('A', 'B', 'C', 'D')
@@ -154,6 +163,8 @@ def plan_script(act, conv, plan, body):
     if act == 'decide':
         return (f'{conv} plan decide {q(plan)} {q(body["finding"])} {q(body["how"])}{" -" if "reason" in body else ""} --round {body["round"]}'
                 + (f' --decided {body["decided"]}' if 'decided' in body else ''))
+    if act == 'pins':
+        return f'{conv} plan pins {q(plan)} -'
     if act == 'pick':
         return f'{conv} plan pick {q(plan)} {q(body["decision"])} {q(body["option"])} --rev {int(body["rev"])}'
     if act == 'review':
@@ -588,6 +599,12 @@ class Plans:
             return self.plans_post(path)
         return self.send_error(403)
 
+    def do_PUT(self):
+        path = urllib.parse.urlsplit(self.path).path
+        if PLAN_PINS.fullmatch(path):
+            return self.plans_post(path, put=True)
+        return self.send_error(404)
+
     def plan_record(self, repo):
         """(host, ssh target, the record's conveyor.sh command, the host's Conveyor checkout) for repo, or None when the
         reply has been sent."""
@@ -700,9 +717,9 @@ class Plans:
             return self.reply(404, 'that frame was not served its version')
         return self.json_reply(200, {'served': True}, {'Cache-Control': 'no-store'})
 
-    def plans_post(self, path):
-        """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|draft|resume|stop|preflight|file|review|decide|pick>: an admin's,
-        from the Board's page."""
+    def plans_post(self, path, put=False):
+        """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|draft|resume|stop|preflight|file|review|decide|pick>,
+        and with put, PUT /api/plans/<id>/pins: an admin's, from the Board's page."""
         if not self.own_page():
             return self.send_error(403)
         user = self.authed()
@@ -710,13 +727,13 @@ class Plans:
             return self.reply(401, 'log in to plan')
         if not globals()['is_admin'](user):  # the auth part's
             return self.reply(403, 'only an admin starts, stops or files a plan')
-        m = None if path == '/api/plans' else PLAN_ACT.fullmatch(path)
+        m = PLAN_PINS.fullmatch(path) if put else None if path == '/api/plans' else PLAN_ACT.fullmatch(path)
         if path != '/api/plans' and not m:
             return self.send_error(404)
         act, plan = (m.group(2), m.group(1)) if m else ('start', None)
         if plan is not None and not PLAN_ID.fullmatch(plan):
             return self.reply(400, 'no plan id of the shape the Board names')
-        body = self.json_body(PLAN_BODY)
+        body = self.json_body(PLAN_PINS_BODY if put else PLAN_BODY)
         if body is None:
             return None
         body = plan_review_body(act, body)
@@ -736,7 +753,8 @@ class Plans:
         if rec is None:
             return None
         print(f'dashboard: plan {act} {plan or "new"} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
-        run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body), PLAN_LIMITS[act], body.get('message', body.get('reason')))
+        given = json.dumps(body['pins'], separators=(',', ':'), ensure_ascii=False) if act == 'pins' else body.get('message', body.get('reason'))
+        run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body), PLAN_LIMITS[act], given)
         if run is None:
             return None
         if act in PLAN_ANSWERS:

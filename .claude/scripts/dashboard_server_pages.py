@@ -174,9 +174,9 @@ class Pages:
     def end_headers(self):
         self.send_header('Cache-Control', 'no-cache')
         self.send_header('Vary', 'Accept-Encoding')
-        # A POST can be answered before its body is read (a refused write, /restart's body that is never read): the
+        # A POST or PUT can be answered before its body is read (a refused write, /restart's body that is never read): the
         # rest of the body must not be read as the next request, so the connection ends with the reply.
-        if self.command == 'POST' and not self.close_connection:
+        if self.command in ('POST', 'PUT') and not self.close_connection:
             self.send_header('Connection', 'close')
         tag, self.tag = getattr(self, 'tag', None), None
         if tag:

@@ -810,7 +810,10 @@ also keeps a pin or a box only if the frame you put it on showed that version, n
 the Board restarted after you put the pin. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
 **Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. Its
-answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). The pins stay in this browser tab only.
+answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
+change of a pin or a box, the Board keeps the pins on the build host (`conveyor.sh plan pins`). When you open the plan
+again, also after a reload or in another browser, the lab shows them. If the build host refuses them, the stage tells
+you why, and the Board sends them again at your next change.
 
 **Compare** opens a window with two versions: pick the version before and the version after. **Side by side** shows
 the two. **Curtain slider** shows the version before on the left of the slider and the version after on the right.

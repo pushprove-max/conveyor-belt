@@ -224,7 +224,7 @@
     if (r.state !== 'done') return sec;
     if (got.left) sec.append(h('p', 'board-from', `${got.left} finding${got.left === 1 ? '' : 's'} of the round could not be read, so ${got.left === 1 ? 'it is' : 'they are'} not shown.`));
     const M = window.PLAN_MOCKUP, n = returned(r), decs = D.decisionsOf(api.plan), decIds = decs.list.map((d) => d.id);
-    const pins = livePins(M.stateOf(api.dr, api.plan.id).pins, M.versionsOf(api.plan).list);
+    const pins = livePins(M.stateOf(api.dr, api.plan).pins, M.versionsOf(api.plan).list);
     const g = h('div', 'rules-seg');
     g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Findings shown');
     FILTERS.forEach(([k, label]) => {

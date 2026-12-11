@@ -39,6 +39,7 @@ case $2 in
     echo $$ >> "F/runner-pid"; exec sleep 30 ;;
   decide) [ "$6" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: finding $4 of review round 1: $5" ;;
   pick) echo "conveyor: plan $3: the decision $4 stored; planRev $(($7 + 1))" ;;
+  pins) [ "$4" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: pins stored; planRev unchanged" ;;
   stop) echo "conveyor: plan $3: run 1 stopped" ;;
   preflight) [ ! -e "F/preflight-refuse" ] || { echo "conveyor: mockup line 3: <button>Start</button>" >&2; echo "conveyor: planissues: 1 line(s) of the mockup ui draw a control" >&2; exit 1; }
     echo "conveyor: plan $3 passes each check of its filing; nothing filed" ;;
@@ -352,6 +353,29 @@ class PlanRoutes(unittest.TestCase):
             r = dh.post(path, body, self.adm)
             self.assertEqual(r.status, 400, f'bad_body_refused: POST {path} {body} answered {r!r}')
         self.assert_nothing_ran('bad_body_runs_nothing')
+
+    def test_a_pins_put_runs_plan_pins_with_the_checks_of_a_post(self):
+        # Bug it catches: the Mockup lab's pins kept nowhere (no PUT route), or kept from a member, another site's page
+        # or a body of another shape.
+        pins = {'repo': 'sample', 'pins': [{'id': 'pin-1', 'note': 'Bigger Save, «green»'}]}
+        put = f'/api/plans/{ID}/pins'
+        dh.cli_add('ana', PW2)
+        ana = dh.login(user='ana', password=PW2)[1]
+        refused = ((dh.page(), ana, pins, 403), (dh.page(origin='https://evil.example.com'), self.adm, pins, 403),
+                   (dh.page(), self.adm, {'repo': 'sample', 'pins': [1]}, 400), (dh.page(), self.adm, {'repo': 'sample', 'pins': {}}, 400),
+                   (dh.page(), self.adm, dict(pins, rev=1), 400), (dh.page(), self.adm, {'repo': '../x', 'pins': []}, 400))
+        for head, jar, body, status in refused:
+            r = dh.call('PUT', put, body, head, jar)
+            self.assertEqual(r.status, status, f'pins_refused: PUT {put} {body} with {head} answered {r!r}')
+            # A refusal can come before the body is read: the rest of it must not be read as the next request.
+            self.assertEqual(r.headers.get('Connection'), 'close', f'pins_refused_closes: PUT {put} {body} with {head} answered {r!r}')
+        r = dh.post(put, pins, self.adm)
+        self.assertEqual(r.status, 404, f'pins_post_no_route: POST {put} answered {r!r}')
+        self.assert_nothing_ran('pins_refused_runs_nothing')
+        r = dh.call('PUT', put, pins, dh.page(), self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: pins stored; planRev unchanged'), f'pins_put: PUT {put} {pins} answered {r!r}')
+        self.assertEqual(calls().split(' ', 1)[1], f'plan pins {ID} -', f'pins_put_command: PUT {put} asked the host {calls()!r}')
+        self.assertEqual(json.loads(dh.read(os.path.join(F, 'plan-stdin'))), pins['pins'], f'pins_on_stdin: PUT {put} gave the host another array')
 
     def test_an_admin_made_a_member_mid_request_runs_nothing(self):
         # Bug it catches: is_admin() read only before the body, so a user on a trusted device (whose cookie a role change

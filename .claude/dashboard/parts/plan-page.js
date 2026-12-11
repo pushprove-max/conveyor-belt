@@ -196,7 +196,7 @@
   function countsOf(plan, dr) {
     if (!plan) return null;
     const M = window.PLAN_MOCKUP, D = window.PLAN_DEC, dec = D.decisionsOf(plan).list;
-    const { v, open: pins } = M.inView(M.versionsOf(plan).list, M.stateOf(dr, plan.id)), round = window.PLAN_REVIEW.roundOf(plan).round;
+    const { v, open: pins } = M.inView(M.versionsOf(plan).list, M.stateOf(dr, plan)), round = window.PLAN_REVIEW.roundOf(plan).round;
     const found = round ? round.findings : [];
     return { decided: D.decidedOf(dec, D.revisitOf(plan)), decisions: dec.length, version: v ? v.name : '', pins: pins.length,
       findings: found.length, open: found.filter((f) => !window.PLAN_REVIEW.dispOf(f)).length, issues: window.PLAN_FILE.batchOf(plan).list.length };
@@ -697,7 +697,7 @@
   function toPin(pin) {
     const p = planOf(view.repo), M = window.PLAN_MOCKUP;
     if (!p) return;
-    const st = M.stateOf(draftOf(view.repo), p.id), v = M.versionsOf(p).list.find((x) => x.digest === pin.digest);
+    const st = M.stateOf(draftOf(view.repo), p), v = M.versionsOf(p).list.find((x) => x.digest === pin.digest);
     if (v) st.version = v.name;
     Object.assign(st, { viewport: pin.viewport, theme: pin.theme, active: pin.id, draft: null, reply: null });
     pick(3);
@@ -709,7 +709,7 @@
   // artifact) gives no move, so its link is plain text and never opens another stage.
   function chatTo(plan) {
     if (!plan) return undefined;
-    const st = () => window.PLAN_MOCKUP.stateOf(draftOf(view.repo), plan.id), open = (n) => CT().planStages(CT().planSaved(plan), n).at === n;
+    const st = () => window.PLAN_MOCKUP.stateOf(draftOf(view.repo), plan), open = (n) => CT().planStages(CT().planSaved(plan), n).at === n;
     const toVersion = (name) => {
       const s = st();
       if (s.version !== name) Object.assign(s, { version: name, draft: null, reply: null, active: '' });

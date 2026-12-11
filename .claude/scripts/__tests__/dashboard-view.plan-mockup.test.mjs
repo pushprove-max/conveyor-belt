@@ -5,7 +5,7 @@
 // picked, and moves the focus with the page left where it is. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, cssAt } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, cssAt, advance } from './dashboard-view.helpers.mjs';
 import { v2, key, $, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -436,4 +436,36 @@ test('Decisions with an open decision: Open Mockup lab is shut, the cost is runU
     assert.equal(w.getComputedStyle(row).justifyContent, 'space-between', 'the status at the right edge of the row');
     assert.equal(w.getComputedStyle(row.parentElement, '::before').content, 'none', 'no CSS ring beside the row\'s own mark');
   } finally { s.remove(); }
+});
+
+// Bug it catches: pins kept in the page's memory alone (a reload lost them), a PUT per change or none, and a change
+// made while the PUT before it is in flight never sent.
+test('a new pin is PUT once 1 s later, and a pin put while that PUT is in flight is sent after it', async () => {
+  const w = await page(), fetch = w.fetch, puts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    return new Promise((done) => puts.push({ url, body: JSON.parse(opt.body), end: () => done({ ok: true, status: 200, text: () => Promise.resolve('stored') }) }));
+  };
+  await pin(w, 400, 300, 'Bigger Save'); await settle();
+  advance(w, 999); await settle();
+  assert.equal(puts.length, 0, 'no PUT before 1 s');
+  advance(w, 1); await settle();
+  const repo = new URLSearchParams(w.mockAsks[0].split('?')[1]).get('repo');  // the project the lab reads its mockup of
+  assert.deepEqual(puts.map((p) => [p.url, p.body.repo, p.body.pins.map((x) => x.note)]), [[`api/plans/${PLAN.id}/pins`, repo, ['Bigger Save']]]);
+  await pin(w, 600, 300, 'Smaller Cancel'); await settle();
+  advance(w, 1000); await settle();
+  assert.equal(puts.length, 1, 'no second PUT while the first is in flight');
+  puts[0].end(); await settle(); await settle();
+  assert.deepEqual(puts.map((p) => p.body.pins.map((x) => x.note)), [['Bigger Save'], ['Bigger Save', 'Smaller Cancel']], 'the second change is sent once the first PUT ends');
+  advance(w, 5000); await settle();
+  assert.equal(puts.length, 2, 'one PUT for each change, none more');
+});
+
+// Bug it catches: a plan opened in a new page showing none of the pins the host keeps for it.
+test('a plan whose list has 2 pins draws 2 pins, and an entry of another shape is not drawn', async () => {
+  const one = { id: 'pin-1', num: 1, digest: sha('c'), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 30, y: 40, w: 0, h: 0,
+    note: 'Bigger Save', anchor: '', control: '', status: 'open', replies: [] };
+  const w = await page(undefined, { ...PLAN, pins: [one, { ...one, id: 'pin-2', num: 2, kind: 'box', w: 20, h: 10, note: 'Move this' }, { id: 'pin-3', num: 3 }] });
+  assert.deepEqual(pins(w), ['1', '2']);
+  assert.match(cards(w)[1], /Move this/);
 });
