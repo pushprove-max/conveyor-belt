@@ -271,12 +271,13 @@ t_planpicknull() {
 # most likely ran after the list and passed. Each flock call of the pick tries the lock first with -n; the first one
 # refused (the list holds only the index lock, shared) writes `lock` to a FIFO before it waits, and the pick's end
 # writes `end`: the list is let go only after the first line, which must be `lock`. A pick with no lock, or one that
-# takes only the plan's own lock, is never refused and writes `end` first.
+# takes only the plan's own lock, is never refused and writes `end` first. The case holds k open read-write: a read
+# that opened k again while the pick had not yet closed its `lock` write got no line, and its `end` then had no reader.
 t_planpicklist() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded where fx_in runs it
   fx_in "$PGPICK"'plancmd pick "$p" D-01 B > /dev/null && plancmd pick "$p" D-02 A > /dev/null || exit 1
-    r=$(jq .planRev "$PLANS/$p/plan.json") && mkfifo "$T/$CASE/at" "$T/$CASE/go" "$T/$CASE/k" || exit 1
+    r=$(jq .planRev "$PLANS/$p/plan.json") && mkfifo "$T/$CASE/at" "$T/$CASE/go" "$T/$CASE/k" && exec {kr}<> "$T/$CASE/k" || exit 1
     eval "$(declare -f planmockups | sed "1s/planmockups/planmockups0/")"
     planmockups() { echo > "$T/$CASE/at"; read -r _ < "$T/$CASE/go"; planmockups0 "$@"; }
     planlist > "$T/$CASE/list" & l=$!
@@ -284,9 +285,9 @@ t_planpicklist() {
     free=$(flock -n "$PLANS/index.lock" true && echo yes)
     (flock() { [ -z "${PGK:-}" ] && ! command flock -n "$@" && { PGK=1; echo lock > "$T/$CASE/k"; }; command flock "$@"; }
       plancmd pick "$p" D-01 none; echo end > "$T/$CASE/k") > "$T/$CASE/pick" 2>&1 & k=$!
-    read -r s < "$T/$CASE/k"
+    read -r -u "$kr" s
     echo > "$T/$CASE/go"
-    [ "$s" != lock ] || read -r _ < "$T/$CASE/k"
+    [ "$s" != lock ] || read -r -u "$kr" _
     wait "$l" && wait "$k" && [ -z "$free" ] && [ "$s" = lock ] || { echo "free: $free; first from the pick: $s; pick: $(cat "$T/$CASE/pick")"; exit 1; }
     jq -e --argjson r "$r" ".[0] | .planRev == \$r and .saved.decision and (.decisions | map(.chosen)) == [\"B\", \"A\"]" "$T/$CASE/list" > /dev/null \
       && jq -e "has(\"chosen\") | not" "$PLANS/$p/artifacts/decision/D-01" > /dev/null'
@@ -351,7 +352,9 @@ decision block 3 not saved: it is not JSON' ] \
 # Issue 3253. Bug it catches: the planner's instructions (PLANASK) and the form of a decision (decwhy) disagreed, so a
 # block written from the instructions was refused. A decision is built from the option fields PLANASK names, one option
 # for each visual name it gives, and decwhy must take it. A field whose whole description is not one of the phrases
-# read here fails the case (a type added to one, as "or a list of texts", too), so a new type in PLANASK is checked. decwhy takes any text as a visual, and the Board draws only the keys of MINI
+# read here fails the case (a type added to one, as "or a list of texts", too), so a new type in PLANASK is checked. A
+# field not written as "<name>, <type>" fails it too (a jq capture with no match gives nothing, and once dropped the
+# field): the case runs PLANASK with pros written as "pros: a list of texts" and wants that field named in the error. decwhy takes any text as a visual, and the Board draws only the keys of MINI
 # (any other as a grid): the names are checked against those keys, read from the source, as no engine code reads them.
 t_planaskform() {
   local mini
@@ -359,8 +362,8 @@ t_planaskform() {
   mini=$(sed -n '/const MINI = {/,/};/s/^ *\([a-z]*\): \[.*/\1/p' "$SRC/../.claude/dashboard/parts/plan-decisions.js" | paste -sd ' ')
   # shellcheck disable=SC2016 # expanded where fx_in runs it
   fx_in '. "$HERE/lib/planrun.sh" || exit 1
-    jq -nr --arg a "$PLANASK" "$PLANDECJQ"'\''($a | capture("each an object of the fields: (?<f>[^)]*)\\)").f | split("; ")
-        | map(capture("\\A(?<k>[a-z]+), (?<d>.*)\\z")
+    p='\''($a | capture("each an object of the fields: (?<f>[^)]*)\\)").f | split("; ")
+        | map((capture("\\A(?<k>[a-z]+), (?<d>.*)\\z") // error("PLANASK field: no name and type read in \"\(.)\""))
           | . + {t: (.d | if . == "the letter A, B, C or D in order" then "id"
               elif test("\\Aone text(, several points apart with semicolons)?\\z") then "text"
               elif test("\\Aone of [a-z]+(, [a-z]+)* or [a-z]+, the layout that fits the option best\\z") then "visual"
@@ -368,10 +371,15 @@ t_planaskform() {
       | [$fs[] | select(.t == "visual") | .d | capture("\\Aone of (?<v>[a-z]+(, [a-z]+)* or [a-z]+),").v | splits(", | or ")] as $v
       | {id: "d1", title: "T", options: [$v | to_entries[] | .key as $i | .value as $n
           | reduce $fs[] as $f ({}; . + {($f.k): (if $f.t == "id" then "ABCD"[$i:$i + 1] elif $f.t == "text" then "x" else $n end)})]}
-      | (decwhy // "ok"), ($v | join(" "))'\'''
+      | (decwhy // "ok"), ($v | join(" "))'\''
+    jq -nr --arg a "$PLANASK" "$PLANDECJQ$p" || exit 1
+    jq -nr --arg a "${PLANASK/pros, one text, several points apart with semicolons/pros: a list of texts}" "$PLANDECJQ$p"
+    echo "proof exit $?"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "ok
-$mini" ] && [ -n "$mini" ] \
-    || fail "a decision built from the option fields of PLANASK was refused by decwhy, or its visual names are not the MINI keys ($mini) of plan-decisions.js (exit $RC): $(cat "$T/$CASE/run.out")"
+$mini
+jq: error (at <unknown>): PLANASK field: no name and type read in \"pros: a list of texts\"
+proof exit 5" ] && [ -n "$mini" ] \
+    || fail "a decision built from the option fields of PLANASK was refused by decwhy, its visual names are not the MINI keys ($mini) of plan-decisions.js, or a field written as 'pros: a list of texts' was not refused (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # Issue 3254. Bug it catches: the planner's instructions gave the form of a decision in words alone, and no check gave
