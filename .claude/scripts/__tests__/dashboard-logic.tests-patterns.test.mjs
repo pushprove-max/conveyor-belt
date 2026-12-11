@@ -9,11 +9,13 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 let api = null;
+// The store's patterns that tests() gives: none, unless a case sets them.
+let storePatterns = [];
 // num, obj, list and plural as panels/tests.js gives them to the part; tests(), field(), button(), filedOf() (no card
-// filed) and editor() as stubs, with no pattern in the store, for patternRow().
+// filed) and editor() as stubs, with the patterns of storePatterns in the store, for patternRow().
 const shared = {
   S: {}, ACTS: {},
-  tests: () => ({ patternScan: { patterns: [] } }),
+  tests: () => ({ patternScan: { patterns: storePatterns } }),
   field: () => ({}), button: () => ({}), filedOf: () => null, editor: () => ({ cls: 'editor' }),
   plural: (k, one, many) => `${k} ${k === 1 ? one : many}`,
   num: (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null),
@@ -119,4 +121,33 @@ test('patternRow: a card\'s similar-rule note shows under its title, a card with
     ['tests-patterns-title', '1. Lint sed'], ['board-from', 'Proof:'], ['why-code', SHA.slice(0, 7)],
     ['tests-fact tests-patterns-note', NOTE]]);
   assert.equal(at(two, 'tests-fact tests-patterns-note'), -1);
+});
+
+// Bug it catches (issue 3258): a card of a pattern that a scan closed could be checked and edited, and so sent in the
+// filing request, which the build machine refuses (psheld(), lib/patternscan.sh); and the row did not say why. The
+// row of a closed pattern must show Closed with its reason, no Dismiss row, and a card with its box off and no editor;
+// the same card of a proposed pattern can be chosen and edited.
+test('patternRow: a card of a closed pattern can be neither chosen nor edited, and the row shows Closed with the reason', () => {
+  shared.S.ctx = { h: node, chip: (chip, tone) => ({ chip, tone }), textRows: (s, cls) => node('div', cls, s),
+    text: { fill: (el, s) => { el.text = s; return el; } } };
+  const WHY = 'its target gone/a.sh is no longer in the project';
+  const draw = () => api.patternRow({ id: 's' }, { id: 'p', severity: 'P2', target: 'gone/a.sh', summary: 's' },
+    [{ n: 1, title: 'Lint it', pattern: 'p', proof: [], body: 'B', note: null }],
+    { why: new Map(), edits: new Map(), cards: new Set([1]) }, '');
+  const card = (row) => row.kids.find((k) => k && k.cls === 'tests-list tests-patterns-cards').kids[0];
+  const has = (xs, cls) => xs.some((k) => k && k.cls === cls);
+  try {
+    storePatterns = [{ id: 'p', status: 'closed', closedReason: WHY }];
+    const shut = draw(), box = card(shut).kids.find((k) => k && k.tag === 'input');
+    assert.equal(box.disabled, true);
+    assert.equal(box.checked, false);
+    assert.equal(has(card(shut).kids, 'editor'), false);
+    assert.equal(has(shut.kids, 'tests-act-row tests-patterns-dismiss'), false);
+    assert.deepEqual(shut.kids.filter((k) => k && (k.chip === 'Closed' || k.cls === 'tests-patterns-why')).map((k) => k.chip || k.text),
+      ['Closed', WHY]);
+    storePatterns = [{ id: 'p', status: 'proposed', closedReason: null }];
+    const open = draw();
+    assert.equal(card(open).kids.find((k) => k && k.tag === 'input').disabled, false);
+    assert.equal(has(card(open).kids, 'editor'), true);
+  } finally { storePatterns = []; }
 });

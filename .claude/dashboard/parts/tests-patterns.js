@@ -62,9 +62,10 @@
   // The tracked entries the Board reads (pssnap()): a count with its outcome, or the old rates a week as an estimate.
   const tracked = () => list(ps().tracked).filter((t) => obj(t) && typeof t.id === 'string'
     && (typeof t.outcome === 'string' || (obj(t.estimate) && num(t.estimate.baselinePerWeek) !== null && num(t.estimate.afterPerWeek) !== null)));
-  // A pattern's entry in the store (proposed, filed, landed or dismissed); null when the store has none.
+  // A pattern's entry in the store (proposed, filed, landed, dismissed or closed); null when the store has none.
   const stored = (id) => list(ps().patterns).find((x) => obj(x) && x.id === id) || null;
-  const gone = (id) => (stored(id) || {}).status === 'dismissed';
+  // A dismissed or closed pattern, whose cards the build machine refuses to file (psheld(), lib/patternscan.sh).
+  const gone = (id) => ['dismissed', 'closed'].includes((stored(id) || {}).status);
   // The choices made in the drawer of scan l: the cards checked (at first, each card not filed (l.filed, as the Suite
   // speed box reads a plan's: filedOf()) of a pattern still proposed), the texts typed and the reasons to dismiss, kept
   // until another scan is the newest.
@@ -218,7 +219,7 @@
   }
   // A card: its checkbox, title, proof, its note under them (a RULE like a rule the project has: psnotes(),
   // lib/patternscan.sh; drawn as Run scan's refusal line is), text (as fill draws it), and its editor; a card filed (filedOf()) or of a
-  // dismissed pattern can be neither chosen nor edited, as the build machine refuses to file it again.
+  // dismissed or closed pattern (gone()) can be neither chosen nor edited, as the build machine refuses to file it.
   function cardRow(l, c, pk, repo) {
     const h = S.ctx.h, li = h('li', 'tests-patterns-card'), box = h('input'), filed = filedOf(l, c.n), no = gone(c.pattern) || !!filed;
     const cur = pk.edits.get(c.n) || c;
@@ -237,15 +238,16 @@
     if (!no) li.append(editor(c, pk, { cls: 'tests-patterns', act: 'pattern-card', max: BODY_MAX }));
     return li;
   }
-  // A pattern's state in the store, as a chip: filed (with its issue or card), landed or dismissed (with the reason, as
-  // fill draws it: its code spans as code).
+  // A pattern's state in the store, as a chip: filed (with its issue or card), landed, dismissed or closed (with the
+  // reason, as fill draws it: its code spans as code).
   function statusEls(p, repo) {
     const s = stored(p.id), st = s ? s.status : 'proposed';
     if (st === 'filed') return [S.ctx.chip(s.filedIssue === null || s.filedIssue === undefined ? 'Filed' : `Filed as ${typeof s.filedIssue === 'number' ? `#${s.filedIssue}` : s.filedIssue}`, 'info')];
     if (st === 'landed') return [S.ctx.chip('Landed', 'ok')];
-    if (st !== 'dismissed') return [];
-    const why = typeof s.dismissReason === 'string' && s.dismissReason.trim() ? S.ctx.text.fill(S.ctx.h('span', 'tests-patterns-why'), s.dismissReason, repo, new Set(), 'notes') : null;
-    return [S.ctx.chip('Dismissed', 'quiet'), ...(why ? [' ', why] : [])];
+    if (st !== 'dismissed' && st !== 'closed') return [];
+    const r = st === 'closed' ? s.closedReason : s.dismissReason;
+    const why = typeof r === 'string' && r.trim() ? S.ctx.text.fill(S.ctx.h('span', 'tests-patterns-why'), r, repo, new Set(), 'notes') : null;
+    return [S.ctx.chip(st === 'closed' ? 'Closed' : 'Dismissed', 'quiet'), ...(why ? [' ', why] : [])];
   }
   // Dismiss: the pattern is an accepted limit, with a reason of one line; a reason typed sends nothing.
   function dismissRow(l, p, pk) {

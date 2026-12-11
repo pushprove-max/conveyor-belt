@@ -44,15 +44,15 @@ WILLCHECK_RULES='{"test": "every test the change adds", "docs": "tests and words
 # The patterns store ($TESTACTS/$PSSTORE, psstore(), lib/patternscan.sh), read whole (jq -s) with $names: the
 # lines of up to WILLCHECK_PATTERNS_TOP active patterns (status proposed or filed) whose target is a named file, or whose
 # area is a named path or a folder of one, most severe first, each cut at 180 characters. It reads only one object
-# with a list of patterns (PSSTOREONE) whose patterns are objects, each with a string id and a status of proposed, filed, landed or dismissed, and an active
+# with a list of patterns (PSSTOREONE) whose patterns are objects, each with a string id and a status of proposed, filed, landed, dismissed or closed, and an active
 # one with a severity P0 to P3, a summary that is not blank, a target and an area that is a path or null; any other
 # shape fails, with an error that names the pattern (its id, or its place when it has none).
 WILLCHECK_PATTERNS_TOP=2
 WILLCHECK_PATTERNS='['"$PSSTOREONE"'] | if . == [] then error("it is not one object with a list of patterns") else .[0].patterns end
   | [to_entries[] | .key as $i | .value
     | if type != "object" or (.id | type) != "string" then error("pattern \($i + 1) is not an object with a string id")
-      elif (.status | IN("proposed", "filed", "landed", "dismissed") | not) then error("pattern \(.id) has the status \(.status | tojson), not proposed, filed, landed or dismissed")
-      elif .status == "landed" or .status == "dismissed" then empty
+      elif (.status | IN("proposed", "filed", "landed", "dismissed", "closed") | not) then error("pattern \(.id) has the status \(.status | tojson), not proposed, filed, landed, dismissed or closed")
+      elif .status | IN("landed", "dismissed", "closed") then empty
       elif (.severity | type) != "string" or (.severity | test("^P[0-3]$") | not) then error("pattern \(.id) has the severity \(.severity | tojson), not P0 to P3")
       elif (.summary | type) != "string" or (.summary | test("\\S") | not) then error("pattern \(.id) has no summary")
       elif (.target | type) != "string" or (.target | test("\\S") | not) then error("pattern \(.id) has no target")

@@ -50,3 +50,35 @@ t_patternstorestop() {
   [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = stopped ] && [ ! -e "$ta/patterns.json" ] \
     || fail "the scan stopped while its text was read did not end stopped with no patterns kept (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$ta/patterns.json" 2>&1)"
 }
+
+# Bug it catches (issue 3258): a proposed pattern stayed proposed for good, though its target file was gone from main,
+# and `pattern-scan file` still filed its card. The scan ends through the real tarun() (its session a stand-in,
+# ocrun(), that gives no text): the store's proposed g1, whose target main's head lacks, must be closed with the reason
+# that names the path and listed in the record's closed; p1, whose target main has, stays proposed; f1, filed with a
+# gone target, keeps its status. Then `pattern-scan file` of a scan with a card for g1 must refuse it with the reason.
+t_patternstoreclosed() {
+  setup '[]'
+  local ta=$ST/testactions head here out r='{"id": "0000000000c4", "action": "pattern-scan", "cli": "opencode", "model": "m", "effort": "low", "mode": "diff", "state": "running"}'
+  mkdir -p "$ta" "$T/$CASE/wt" || fail "the test actions' folder could not be made"
+  head=$(git -C "$R" rev-parse HEAD) here=$(git -C "$R" ls-files | sed -n 1p)
+  [ -n "$here" ] || fail "main has no file"
+  jq -n --arg h "$here" '{watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "g1", status: "proposed", target: "gone/lint.sh"},
+    {id: "p1", status: "proposed", target: $h, severity: "P2", summary: "p one", area: null}, {id: "f1", status: "filed", target: "gone/rule.md", severity: "P2", summary: "f one", area: null}]}' > "$ta/patterns.json" || fail "the store could not be written"
+  jq -n --arg h "$head" '{headSha: $h, range: "x"}' > "$ta/0000000000c4.facts" || fail "the dossier could not be written"
+  fx_in 'ocrun() { cat > /dev/null; }; tarun '"$(printf '%q' "$r")"' "'"$T/$CASE/wt"'" prompt; jq -c "{state, closed}" "$TESTACTS/0000000000c4.json"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out")" = '{"state":"done","closed":[{"id":"g1","reason":"its target gone/lint.sh is no longer in the project"}]}' ] \
+    || fail "the scan's record does not list g1 in closed (exit $RC): $(cat "$T/$CASE/run.out")"
+  out=$(jq -c '[.patterns[] | {id, status, closedReason, at: (.closedAt | type)}]' "$ta/patterns.json")
+  [ "$out" = '[{"id":"g1","status":"closed","closedReason":"its target gone/lint.sh is no longer in the project","at":"string"},{"id":"p1","status":"proposed","closedReason":null,"at":"null"},{"id":"f1","status":"filed","closedReason":null,"at":"null"}]' ] \
+    || fail "the store did not close g1 alone: $out"
+  # The build brief's pattern warnings (willcheck()) read a store with a closed pattern, which is not active: before,
+  # the status closed failed willcheck(), so each build was blocked.
+  fx_in 'willcheck c1 "{\"title\": \"t\", \"body\": \"gone/lint.sh '"$here"'\"}"'
+  [ "$RC" = 0 ] && grep -q 'Pattern \[p1\]' "$T/$CASE/run.out" && ! grep -q 'Pattern \[g1\]' "$T/$CASE/run.out" \
+    || fail "willcheck() did not warn of p1 alone with g1 closed (exit $RC): $(cat "$T/$CASE/run.out")"
+  jq -n '{id: "0000000000c5", action: "pattern-scan", state: "done", patterns: [{id: "g1"}], cards: [{n: 1, title: "Lint it", pattern: "g1", tier: "LINT",
+    target: "gone/lint.sh", proof: [], rule: null, body: "Lint it.\n\n## Done when\n- it is linted", note: null}]}' > "$ta/0000000000c5.json" || fail "the scan could not be written"
+  out=$(loop pattern-scan file 0000000000c5 2>&1) && fail "pattern-scan file filed a card of the closed pattern g1: $out"
+  [[ $out == *"its target gone/lint.sh is no longer in the project"* ]] || fail "pattern-scan file did not give g1's closed reason: $out"
+  jq -e '.patterns[0].status == "closed"' "$ta/patterns.json" > /dev/null || fail "pattern-scan file changed g1's status: $(cat "$ta/patterns.json")"
+}

@@ -3105,7 +3105,8 @@ one.
 When the session ends, its record (`action` pattern-scan, `file` null) holds `mode` (`history`, or `diff` with
 `--diff`), `since`, `area`, `diffSpec`, `diffs`, `source`, `patterns`, `cards` (`[{n, title, pattern, tier, target,
 proof, rule, body, note}]`, `rule` and `note` null when there is none), `skipped` (`[{line, why}]`), `promoteHarm` (`[{id, severity, reason}]`), `dropStale` (`[{id, kind,
-reason}]`) and `clusterBatches` (`[{id, area, count, ids, cause}]`). Each pattern has `healIds`: the self-heal ids
+reason}]`), `clusterBatches` (`[{id, area, count, ids, cause}]`) and `closed` (`[{id, reason}]`, the patterns
+that the scan closed). Each pattern has `healIds`: the self-heal ids
 that its cards cite. A line or block that cannot be read goes in `skipped`, with its line in the
 text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is not kept when:
 
@@ -3120,9 +3121,11 @@ text and the reason. A scan keeps at most 25 patterns and 15 cards. A card is no
 
 A scan that ended done writes its patterns to `testactions/patterns.json`: `watermarkSha`, `lastScanId`,
 `lastScanAt` and `patterns` (`[{id, tier, severity, summary, target, signature, match, matchGlob, area,
-baselinePerWeek, status, dismissReason, filedIssue, filedIssues, filedEvidence, landedSha, before, after, outcome,
+baselinePerWeek, status, dismissReason, closedReason, closedAt, filedIssue, filedIssues, filedEvidence, landedSha, before, after, outcome,
 signatureKnown, healIds, baselineHealsPerWeek, afterHealsPerWeek}]`). A matched pattern has `signatureKnown` true. A store that an older scan wrote can also hold `afterPerWeek`, an old rate a week. A new pattern is `proposed`. A pattern that is filed, landed or
-dismissed keeps its status. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
+dismissed keeps its status. A proposed pattern that the scan does not give again, and whose `target` is a
+path that the scanned head commit does not have, becomes `closed`: `closedReason` is "its target <path> is no longer in
+the project" (one line, at most 200 characters) and `closedAt` is the time. The store keeps a closed pattern. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
 `--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
 commit. A scan with `--since <N>d`, or from a newer commit, or from a commit when the store has no `watermarkSha`,
 leaves it. When the store cannot be written, the scan ends failed.
@@ -3177,9 +3180,9 @@ card id of a card with no GitHub issue. `filedIssues` keeps each card filed for 
 out. `filedEvidence` keeps the `signature`, `match`, `matchGlob`, `baselinePerWeek`, `healIds` and `area` of the scan
 of each filed card.
 When a card lands, the pattern takes the values of that card, and its counts measure that card in that area. A `landed` or `dismissed` pattern keeps its status. When the owner dismisses a
-pattern while the command files the cards before its card, that card and the cards after it are not filed (exit 1). A card with no GitHub
+pattern, or a scan closes it, while the command files the cards before its card, that card and the cards after it are not filed (exit 1), and the cards filed before it stay filed. A scan that ends while a card is filed waits until its pattern is set `filed`, and then keeps that status. A card with no GitHub
 issue is shown as Pattern scan. The command refuses (exit 2), and files nothing, when a card is for a pattern
-already dismissed when the command checks the dismissals, after it reads the scan and plans the filing (a dismissal during the filing stops it at that card, as above), or when an edited title or text names a person, an email, a link or a handle, or holds an item that the
+that a scan closed, with the reason it was closed, or for a pattern already dismissed, when the command checks them after it reads the scan and plans the filing (a dismissal or a closing during the filing stops it at that card, as above), or when an edited title or text names a person, an email, a link or a handle, or holds an item that the
 privacy check refuses.
 
 `conveyor.sh pattern-scan dismiss <id> <pattern id> --why <reason>` marks a pattern of the scan `<id>` as an accepted

@@ -2883,7 +2883,8 @@ When a scan is done, its drawer opens in the box. When you close the drawer, it 
 view and come back. The patterns are in groups by tier: Lint checks, Test invariants,
 Area rules, Brief hints, Refactors and Ignored rules. Each tier shows, and a tier with no pattern says "No patterns in
 this tier." Each pattern shows its severity, how many times a week it comes
-back, and its status when it is filed, landed or dismissed, with the reason of a dismissal. A `LINT` pattern with no
+back, and its status when it is filed, landed, dismissed or closed, with the reason of a dismissal or a closing. You
+cannot choose or edit a card of a dismissed or closed pattern. A `LINT` pattern with no
 signature can have a match: a line `MATCH: <glob> | <regular expression>` under its PATTERN line, which the scan
 tests on the commits that the pattern's cards cite. A fix shows the pattern when the match finds a line that the fix
 removed and no line that it added. Another commit shows it when the match finds a line that the commit added and no

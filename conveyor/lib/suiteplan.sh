@@ -192,11 +192,12 @@ spstopok() { # <id> <plan | other>
 # pattern scan's cards the same way, with spact set to pattern-scan: a card's wave is its tier's place in PSTIERS
 # (cheapest to hold first), no card depends on another, a card with no GitHub issue is shown as Pattern scan, and each
 # card filed sets its pattern filed in the patterns store (psmark()). Refused too, with nothing filed: a card of a
-# pattern the owner dismissed before the filing (exit 2), an edited card whose title or text psprivate() refuses (exit
-# 2), a store that does not read (exit 1). A pattern dismissed during the filing is one that cannot be filed: the run
-# stops at its card (exit 1), and the cards filed before it stay filed.
+# pattern the owner dismissed, or that a scan closed (psclosed(): named with its reason), before the filing (exit 2), an edited card whose title or text psprivate() refuses (exit
+# 2), a store that does not read (exit 1). A pattern dismissed or closed during the filing is one that cannot be filed:
+# the run stops at its card (exit 1), and the cards filed before it stay filed. Each card is checked and filed under
+# the store's lock, so a scan that ends while the card is filed waits for it and keeps the pattern filed.
 spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
-  local id=${2:-} sel='' ed='{}' f rec plan todo=() c k n w ref body out rc u a lock fm why nocard r=0 act=${spact:-suite-plan} what
+  local id=${2:-} sel='' ed='{}' f rec plan todo=() c k n w ref body out rc u a lock fm why nocard r=0 act=${spact:-suite-plan} what pslockfd=''
   what=${act/-/ }
   [ "${1:-}" = file ] && [[ $id =~ ^[0-9a-f]{12}$ ]] && shift 2 || set -- bad
   # --cards once; --edit once a card, with a title of one line and a text, each with a character that is not a space.
@@ -235,10 +236,10 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
         | if $why != [] then {error: ($why | join("; "))} else {todo: ($todo | sort_by(.wave, .n)), before: [$s[] | tostring | select($f[.] != null) | "Card \(.): filed before as \($f[.])"]} end end end' <<<"$rec") \
     || { echo "conveyor: the cards of the $what $id do not read; nothing filed" >&2; exec {lock}>&-; return 1; }
   jq -e 'has("error") | not' <<<"$plan" > /dev/null || { echo "conveyor: $(jq -r .error <<<"$plan"); nothing filed" >&2; exec {lock}>&-; return 2; }
-  # A pattern scan's card of a pattern the owner dismissed (psgone()) is not filed: the dismissal stands.
+  # A pattern scan's card of a pattern the owner dismissed, or that a scan closed, is not filed (psheld()): the
+  # dismissal stands, and a closed pattern no longer holds.
   if [ "$act" = pattern-scan ]; then
-    out=$(psgone) || { echo "conveyor: the patterns store $TESTACTS/$PSSTORE does not read; nothing filed" >&2; exec {lock}>&-; return 1; }
-    out=$(jq -r --argjson g "$out" '[.todo[] | select(.pattern | IN($g[])) | "card \(.n) is for the pattern \(.pattern), which the owner dismissed"] | join("; ")' <<<"$plan")
+    out=$(psheld "$(jq -c .todo <<<"$plan")") || { echo "conveyor: the patterns store $TESTACTS/$PSSTORE does not read; nothing filed" >&2; exec {lock}>&-; return 1; }
     [ -z "$out" ] || { echo "conveyor: $out; nothing filed" >&2; exec {lock}>&-; return 2; }
   fi
   mapfile -t todo < <(jq -c '.todo[]' <<<"$plan")
@@ -266,9 +267,8 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
   taheld "$c"
   for k in "${todo[@]}"; do
     n=$(jq -r .n <<<"$k") w=$(jq -r .wave <<<"$k")
-    # A dismissal made while the cards before this one were filed stands too: the store is read again for each card.
-    [ "$act" != pattern-scan ] || { out=$(psgone) && jq -e --argjson g "$out" '.pattern | IN($g[]) | not' <<<"$k" > /dev/null; } \
-      || { echo "conveyor: card $n of the $what $id is for the pattern $(jq -r .pattern <<<"$k"), which the owner dismissed, or $TESTACTS/$PSSTORE does not read: it and the cards after it were not filed" >&2; r=1; break; }
+    # A dismissal, or a closing, made while the cards before this one were filed stands too (pscardok(), under the store's lock).
+    [ "$act" != pattern-scan ] || pscardok "$k" "$what $id" || { r=1; break; }
     # The `Depends on:` lines go before its `## Done when` section, as a split's slices have them (splitfile(), lib/slices.sh), else at its end.
     body=$(jq -r --argjson f "$(jq -c '.filed // {}' "$f")" '(.depends | map("Depends on: " + $f[tostring]) | join("\n")) as $d | (.body | split("\n")) as $l
       | (first($l | to_entries[] | select(.value | test("^\\s*##\\s+Done when\\s*$"; "i")) | .key) // null) as $i
@@ -292,6 +292,7 @@ spfile() { # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
     [ "$act" != pattern-scan ] || psmark "$id" "$(jq -r .pattern <<<"$k")" filed "$ref" \
       || { echo "conveyor: card $n of the $what $id is filed as $ref, but its pattern could not be set filed in $TESTACTS/$PSSTORE: the cards after it were not filed" >&2; r=1; break; }
   done
+  [ -z "$pslockfd" ] || exec {pslockfd}>&-
   exec {lock}>&-
   return "$r"
 }

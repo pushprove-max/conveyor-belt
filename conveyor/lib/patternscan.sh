@@ -23,7 +23,7 @@ PSTIERS='["LINT", "AREA-RULE", "BRIEF-HINT", "TEST-INVARIANT", "REFACTOR", "RULE
 PSMAXPATTERNS=25 PSMAXCARDS=15 PSMAXKNOWN=100 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=1600
 # The patterns store: {watermarkSha, lastScanId, lastScanAt, patterns: [{id, tier, severity, summary, target,
 # signature, match, matchGlob (a LINT pattern's MATCH that its test matched, psmatches()), area, baselinePerWeek,
-# status, dismissReason, filedIssue, filedIssues, filedEvidence: [{ref, signature, match, matchGlob, baselinePerWeek,
+# status (proposed, filed, landed, dismissed or closed), dismissReason, closedReason, closedAt (pslost()), filedIssue, filedIssues, filedEvidence: [{ref, signature, match, matchGlob, baselinePerWeek,
 # healIds, area}], landedSha, afterPerWeek (the old rate, which no scan writes now), before, after
 # ({hits, exposed}), outcome, signatureKnown (true for a matched match), healIds, baselineHealsPerWeek, afterHealsPerWeek}]}, written whole under
 # its lock (psstore()). PSSTOREOK, of the file read whole (jq -s): the store when it reads, one object whose patterns
@@ -34,7 +34,7 @@ PSSTOREONE='if length == 1 then .[0] else null end | objects | select(.patterns 
 PSSTOREOK="$PSSTOREONE"' | select(.patterns | all(.[]; type == "object" and (.id | type) == "string"))'
 # The store before any scan wrote it; a pattern of a scan's proposals as the store first keeps it, proposed.
 PSEMPTY='{"watermarkSha": null, "lastScanId": null, "lastScanAt": null, "patterns": []}'
-PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, match: ((.match | strings) // null), matchGlob: ((.matchGlob | strings) // null), area: $area, baselinePerWeek, status: "proposed", dismissReason: null, filedIssue: null, filedIssues: [], filedEvidence: [], landedSha: null, afterPerWeek: null, signatureKnown: (if (.match | type) == "string" then true else null end),
+PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, match: ((.match | strings) // null), matchGlob: ((.matchGlob | strings) // null), area: $area, baselinePerWeek, status: "proposed", dismissReason: null, closedReason: null, closedAt: null, filedIssue: null, filedIssues: [], filedEvidence: [], landedSha: null, afterPerWeek: null, signatureKnown: (if (.match | type) == "string" then true else null end),
   healIds: ((.healIds | arrays) // []), baselineHealsPerWeek: null, afterHealsPerWeek: null};'
 
 # What the session is asked. The proposals are read from its PATTERN lines and CARD blocks (psparse()).
@@ -120,7 +120,7 @@ patternscan() { # [<flag> <value>]...
     --argjson q "${EPOCHREALTIME/[.,]/}" --arg h "$sha" --arg s "$since" --arg a "${area%/}" --arg d "$diff" --arg ds "${diffs:-hotspots}" --arg src "$src" 'def opt: if . == "" then null else . end;
     {id: $id, action: "pattern-scan", file: null, project: $p, commit: $h, start: $t, end: null, state: "queued", asked: $q, cli: $c, model: $m, effort: $e,
       limit: $l, verdict: null, mode: (if $d == "" then "history" else "diff" end), since: ($s | opt), area: ($a | opt), diffSpec: ($d | opt), diffs: $ds,
-      source: $src, patterns: null, cards: null, skipped: null, promoteHarm: null, dropStale: null, clusterBatches: null}')" \
+      source: $src, patterns: null, cards: null, skipped: null, promoteHarm: null, dropStale: null, clusterBatches: null, closed: null}')" \
     || { echo "conveyor: the record of the test action could not be written; no session started" >&2; return 1; }
   taask "$id"
 }
@@ -178,10 +178,43 @@ psfacts() { # <id>
   p+=$'\n\n'"The dossier:"$'\n'"$(cat "$f.facts")"
 }
 # The ids of the store's dismissed patterns, a JSON list ([] when there is no store); fails when the store does not
-# read (PSSTOREOK). psfacts(), psparse() and `pattern-scan file` (spfile(), lib/suiteplan.sh) read them so.
+# read (PSSTOREOK). psfacts(), psparse() and `pattern-scan file` (psheld()) read them so.
 psgone() {
   [ -e "$TESTACTS/$PSSTORE" ] || { echo '[]'; return 0; }
   jq -cse "$PSSTOREOK"' | [.patterns[] | select(.status == "dismissed") | .id] | unique' "$TESTACTS/$PSSTORE" 2>/dev/null
+}
+# The store's closed patterns (pslost()), {<id>: <closedReason>} ({} when there is no store); fails when the store does
+# not read (PSSTOREOK). psheld() reads them so.
+psclosed() {
+  [ -e "$TESTACTS/$PSSTORE" ] || { echo '{}'; return 0; }
+  jq -cse "$PSSTOREOK"' | [.patterns[] | select(.status == "closed") | {key: .id, value: ((.closedReason | strings) // "no reason given")}] | from_entries' "$TESTACTS/$PSSTORE" 2>/dev/null
+}
+# Why the cards <cards> (a JSON list of a scan's cards, each {n, pattern}) may not be filed, joined by "; ": the
+# pattern of a card the owner dismissed (psgone()), or a scan closed (psclosed(), with its reason); nothing when each
+# may. Fails when the store does not read. `pattern-scan file` (spfile(), lib/suiteplan.sh) checks the cards to file
+# so before it files any, and each card again just before it files it.
+psheld() { # <cards>
+  local g c
+  g=$(psgone) && c=$(psclosed) && [ -n "$g" ] && [ -n "$c" ] || return 1
+  jq -r --argjson g "$g" --argjson c "$c" '[.[] | (.pattern | tostring) as $p
+    | if $p | IN($g[]) then "card \(.n) is for the pattern \($p), which the owner dismissed"
+      elif $c[$p] != null then "card \(.n) is for the pattern \($p), which a scan closed: \($c[$p])" else empty end] | join("; ")' <<<"$1"
+}
+# The check of one card <card> of `pattern-scan file` just before it is filed (spfile(), lib/suiteplan.sh, of <what>,
+# such as "pattern scan <id>"): the store's lock taken on the caller's pslockfd, which closes the one of the card
+# before, and held until the next card's check or the caller's end; then psheld() of the card. So no scan closes its
+# pattern (psstore()) and no dismissal is written (psmark()) between this check and psmark() setting it filed, and
+# psmark() takes the lock no second time. Fails, with why on stderr, when the card may not be filed or the store's lock
+# cannot be taken or its store does not read. Not run in a subshell: the lock is held on the caller's descriptor.
+pscardok() { # <card> <what>
+  local out=''
+  [ -z "$pslockfd" ] || exec {pslockfd}>&-
+  pslockfd=''
+  { exec {pslockfd}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$pslockfd" || out="the lock of $TESTACTS/$PSSTORE could not be taken"
+  [ -n "$out" ] || out=$(psheld "[$1]") || out="$TESTACTS/$PSSTORE does not read, so card $(jq -r .n <<<"$1") cannot be checked"
+  [ -n "$out" ] || return 0
+  echo "conveyor: the $2: $out: it and the cards after it were not filed" >&2
+  return 1
 }
 # Each filed pattern whose card landed, set landed in the store under its lock, as psmark() writes it: landedSha is the
 # SHA of the newest landed line (by its time, then its card: step landed, result ok, a full SHA) of the card records of any of its filedIssues (or
@@ -481,21 +514,22 @@ psprivate() { # <title> <text>
 }
 
 # A scan's end (tarun()): its proposals (psparse()), and, when it ended done, its patterns kept in the store
-# (psstore()). A scan that ended another way keeps what its text gives, or none when it does not read. A done one
+# (psstore()), with closed, the patterns it closed ([{id, reason}], pslost(); [] when it did not end done, and no
+# closed at all, so the record keeps its null, when a stop came while its text was read and the text reads). A scan that ended another way keeps what its text gives, or none when it does not read. A done one
 # whose text does not read, or whose store cannot be written, prints why and fails: tarun() fails it, and the
 # watermark does not pass commits that no scan read. tarun() runs it in its own shell, so a stop (its TERM trap sets
 # its stopped) that came while psparse() read and counted the text is seen before the store is written: then nothing
 # is kept, and it prints what the text gives (none when it does not read) and returns 3, so tarun() saves the scan stopped.
 psend() { # <text file> <the record> <state>
-  local hv ok=1 none='{"patterns": [], "cards": [], "skipped": [], "promoteHarm": [], "dropStale": [], "clusterBatches": []}'
+  local hv ok=1 cl='[]' none='{"patterns": [], "cards": [], "skipped": [], "promoteHarm": [], "dropStale": [], "clusterBatches": [], "closed": []}'
   hv=$(psparse "$1" "$2") || ok=''
   [ -z "${stopped:-}" ] || { printf '%s\n' "${ok:+$hv}${ok:-$none}"; return 3; }
   if [ -z "$ok" ]; then
     [ "$3" = "done" ] || { echo "$none"; return 0; }
     echo "the text of the scan could not be read"; return 1
   fi
-  [ "$3" != "done" ] || psstore "$2" "$hv" || { echo "the patterns of the scan could not be kept in $TESTACTS/$PSSTORE"; return 1; }
-  printf '%s\n' "$hv"
+  [ "$3" != "done" ] || cl=$(psstore "$2" "$hv") || { echo "the patterns of the scan could not be kept in $TESTACTS/$PSSTORE"; return 1; }
+  jq -c --argjson c "$cl" '. + {closed: $c}' <<<"$hv"
 }
 
 # The store ($TESTACTS/patterns.json), read and written whole under its lock ($TESTACTS/patterns.lock), so two scans
@@ -513,9 +547,11 @@ psend() { # <text file> <the record> <state>
 # (false when the dossier counts no commits of its signature: none, or one no scan counts, which no later scan
 # measures, so the Board shows it Not measured, not Waiting for commits; true when it counts them), and its
 # baselineHealsPerWeek and afterHealsPerWeek (the self-heals a week on the files of its healIds, before and after
-# landedSha; null for one with none). A store that does not read (PSSTOREOK) is left as it is, and nothing is written (return 1).
+# landedSha; null for one with none). Each proposed pattern that pslost() finds gone is set closed, with closedReason
+# and closedAt this write's time (a filed, landed or dismissed one keeps its status), and psstore() prints what it
+# closed, [{id, reason}]. A store that does not read (PSSTOREOK) is left as it is, and nothing is written (return 1).
 psstore() { # <the record> <its proposals>
-  local id f=$TESTACTS/$PSSTORE lock cur new head rng from='' old adv='' eff rc=1
+  local id f=$TESTACTS/$PSSTORE lock cur new head rng from='' old adv='' eff lost rc=1
   id=$(jq -r '.id | strings' <<<"$1") || return 1
   head=$(jq -r '.headSha | strings' "$TESTACTS/$id.facts" 2>/dev/null) rng=$(jq -r '.range | strings' "$TESTACTS/$id.facts" 2>/dev/null)
   if jq -e '.mode == "history" and .area == null' <<<"$1" > /dev/null 2>&1 && [[ $head =~ ^[0-9a-f]{40,64}$ ]]; then
@@ -531,19 +567,40 @@ psstore() { # <the record> <its proposals>
     old=$(jq -r '.watermarkSha | strings' <<<"$cur")
     [ -z "$from" ] || { [ -n "$old" ] && git -C "$MAIN" merge-base --is-ancestor "$from" "$old" 2>/dev/null; } || adv=''
     [ -z "$adv" ] || [ -z "$old" ] || ! git -C "$MAIN" cat-file -e "$old^{commit}" 2>/dev/null || git -C "$MAIN" merge-base --is-ancestor "$old" "$adv" 2>/dev/null || adv=''
+    lost=$(pslost "$head" "$cur" "$2") && [ -n "$lost" ] || lost='[]'
     # A measure is kept only on a pattern that is still landed at the commit it was measured from (a pattern landed again
     # while the scan ran keeps its own).
-    new=$(jq -c --argjson p "$2" --arg id "$id" --arg t "$(clock)" --arg w "$adv" --argjson eff "$eff" --argjson area "$(jq -c '.area | if type == "string" then . else null end' <<<"$1" 2>/dev/null || echo null)" \
+    new=$(jq -c --argjson p "$2" --arg id "$id" --arg t "$(clock)" --arg w "$adv" --argjson eff "$eff" --argjson lost "$lost" --argjson area "$(jq -c '.area | if type == "string" then . else null end' <<<"$1" 2>/dev/null || echo null)" \
       "$PSENTRY"'.lastScanId = $id | .lastScanAt = $t | (if $w != "" then .watermarkSha = $w else . end)
       | reduce $p.patterns[] as $n (.; (.patterns | map(.id) | index($n.id)) as $i
           | ($n | psentry($area)) as $x
           | if $i == null then .patterns += [$x] elif .patterns[$i].status == "proposed" then .patterns |= (del(.[$i]) + [$x]) else . end)
       | reduce $eff[] as $e (.; .patterns |= map(if .id == $e.id and .status == "landed" and .landedSha == $e.landedSha then .before = $e.before | .after = $e.after
-        | .outcome = $e.outcome | .signatureKnown = (($e.outcome | type) == "string") | .baselineHealsPerWeek = $e.baselineHealsPerWeek | .afterHealsPerWeek = $e.afterHealsPerWeek else . end))' <<<"$cur") \
+        | .outcome = $e.outcome | .signatureKnown = (($e.outcome | type) == "string") | .baselineHealsPerWeek = $e.baselineHealsPerWeek | .afterHealsPerWeek = $e.afterHealsPerWeek else . end))
+      | .patterns |= map(.id as $i | (first($lost[] | select(.id == $i)) // null) as $l
+          | if $l == null or .status != "proposed" then . else .status = "closed" | .closedReason = $l.reason | .closedAt = $t end)' <<<"$cur") \
       && taput "$f" "$new" && rc=0
   fi
   exec {lock}>&-
+  [ "$rc" != 0 ] || printf '%s\n' "$lost"
   return "$rc"
+}
+
+# The proposed patterns of the store <store> (read under its lock, psstore()) that the scan's proposals <proposals> do
+# not give again, whose target is a path that the scan's head commit <head> (its dossier's headSha) does not have:
+# [{id, reason}], the reason "its target <path> is no longer in the project", cut at 200 characters. A target that is
+# no string, or not one line, is not read. A head that is not a commit of main, or a check that does not read (an answer
+# line for each target), gives none: no target is known to be gone.
+pslost() { # <head> <store> <proposals>
+  local ps out
+  [[ $1 =~ ^[0-9a-f]{40,64}$ ]] && git -C "$MAIN" cat-file -e "$1^{commit}" 2>/dev/null || { echo '[]'; return 0; }
+  ps=$(jq -c --argjson p "$3" '[$p.patterns[]?.id] as $own | [.patterns[] | select(.status == "proposed" and (.id | IN($own[]) | not)
+    and (.target | type) == "string" and (.target | test("^[^\\n\\r]+$"))) | {id, target}]' <<<"$2" 2>/dev/null) || { echo '[]'; return 0; }
+  [ "$ps" != '[]' ] || { echo '[]'; return 0; }
+  out=$(jq -r --arg h "$1" '.[] | "\($h):\(.target)"' <<<"$ps" | git -C "$MAIN" cat-file --batch-check 2>/dev/null) || { echo '[]'; return 0; }
+  jq -c --rawfile o <(printf '%s' "$out") '($o | split("\n")) as $o | if ($o | length) != length then [] else
+    [to_entries[] | select($o[.key] | endswith(" missing")) | .value | {id, reason: ("its target \(.target) is no longer in the project" | .[:200])}] end' <<<"$ps" 2>/dev/null \
+    || echo '[]'
 }
 
 # The kind check of `testaction pattern-scan stop <id>` (commands/testaction.sh), before tastop(): it stops a pattern
@@ -561,10 +618,12 @@ psstopok() { # <id>
 # dismissed, with dismissReason. A pattern the store lacks is added from the record of the scan <id>, and a proposed
 # one set filed takes that record's entry (a later scan's proposal held there would drop this card's evidence). A
 # store that does not read is left as it is, and so is one that lacks the pattern when the scan has none (return 1).
+# Under spfile() (lib/suiteplan.sh), which holds the store's lock on its pslockfd while it files a card, it takes the
+# lock no second time: a second open of the lock file would wait for that one for good.
 psmark() { # <id> <pattern id> filed|dismissed <ref | reason>
-  local f=$TESTACTS/$PSSTORE lock cur p new rc=1
+  local f=$TESTACTS/$PSSTORE lock='' cur p new rc=1
   p=$(jq -c --arg p "$2" '(.area | if type == "string" then . else null end) as $a | first(.patterns | arrays | .[] | objects | select(.id == $p) | {p: ., a: $a}) // null' "$TESTACTS/$1.json" 2>/dev/null) && [ -n "$p" ] || p=null
-  { exec {lock}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$lock" || return 1
+  [ -n "${pslockfd:-}" ] || { { exec {lock}>>"$TESTACTS/$PSLOCK"; } 2>/dev/null && flock "$lock"; } || return 1
   if [ ! -e "$f" ]; then cur=$PSEMPTY; else cur=$(jq -cse "$PSSTOREOK" "$f" 2>/dev/null) || cur=''; fi
   if [ -n "$cur" ] && new=$(jq -ce --arg id "$2" --arg s "$3" --arg v "$4" --argjson p "$p" "$PSENTRY"'
     any(.patterns[]; .id == $id) as $had
@@ -580,16 +639,16 @@ psmark() { # <id> <pattern id> filed|dismissed <ref | reason>
         | .filedIssue = $r end)' <<<"$cur"); then
     taput "$f" "$new" && rc=0
   fi
-  exec {lock}>&-
+  [ -z "$lock" ] || exec {lock}>&-
   return "$rc"
 }
 
 # `conveyor.sh pattern-scan file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...` (README.md, Test actions):
 # files the cards of the pattern scan <id>, a record that ended done, as `suite-plan file` files a suite plan's (spfile(),
 # lib/suiteplan.sh), in wave order (the order of PSTIERS, then n), and sets each filed card's pattern filed in the store
-# (psmark()). A card of a pattern dismissed before the filing starts (psgone()), or an edited one that psprivate()
-# refuses, is refused before any card is filed. A dismissal made during the filing stops it at that pattern's card
-# (exit 1): the cards filed before it stay filed.
+# (psmark()). A card of a pattern dismissed (psgone()) or closed (psclosed(), with its reason) before the filing starts, or an edited one that psprivate()
+# refuses, is refused before any card is filed. A dismissal or a closing made during the filing stops it at that
+# pattern's card (exit 1): the cards filed before it stay filed.
 # shellcheck disable=SC2034 # spact: read by spfile()
 psfile() { local spact=pattern-scan; spfile "$@"; } # file <id> [--cards <n>[,<n>...]] [--edit <n> <title> <body>]...
 
