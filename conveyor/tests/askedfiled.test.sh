@@ -9,6 +9,26 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# #3235 slice 1. Bug it catches: a card with no GitHub issue whose FILE answer became a follow-up card landed and then
+# ended blocked, as askedfiled() read only "#<issue>" lines and its kept filed list had the follow-up's card id. c7, at
+# the ready-to-land checkpoint, lands as a card with no GitHub issue (n=0) through the real cardland(), with the kept
+# list the filing step before #3231 wrote for such a card (`printf '%s\t%s\n' "$k" "$id"`, $id the follow-up card's
+# id; askfiled() now writes only "#<issue>" lines). It must end landed (go=landed, a landed line, no blocked line) with
+# a filed line whose asked names that card id.
+t_askedfiledcard() {
+  ckpt ready_to_land
+  local fu=c20261101T000001-main-0 l
+  # The list beside the kept question (askkept(): $ST/kept/<card>/decision.json).
+  mkdir -p "$ST/kept/c7" && printf '%s\t%s\n' "$(printf '%064d' 0 | tr 0 a)" "$fu" > "$ST/kept/c7/filed" || fail "the kept filed list could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 3
+    c=c7 n=0 br="" wt=$FXWT rc=0 own="" sec=1 issue="" go=end last="" fileup="" dec="" left="" yesfrom="" ro="[]" cwaived="" tskip="" cmsg=$(jq -r .msg "$FXWT.ready") redt="" redout=""
+    cardland; echo "go=$go"'
+  l=$(st 'select(.card == "c7" and (.step == "landed" or .step == "filed" or .step == "blocked")) | [.step, .asked, .reason]' | jq -sc .)
+  grep -qx 'go=landed' "$T/$CASE/run.out" && [ "$l" = "[[\"landed\",null,\"\"],[\"filed\",[\"$fu\"],\"\"]]" ] \
+    || fail "cardland() of c7 (no GitHub issue), whose kept filed list names the follow-up card $fu, did not end landed with a filed line naming it (exit $RC): $l $(cat "$T/$CASE/run.out")"
+}
+
 # #3231 D3, review E1. Bug it catches: the card's record named no issue that a FILE answer filed: the answer to a
 # blocked card (decide) printed the numbers alone, and its issue's next card, after a retry, is another card. Issue 7
 # has card c0, landed, then c1, blocked, then c2, landed; a FILE answer filed one held issue for each (#100101 to

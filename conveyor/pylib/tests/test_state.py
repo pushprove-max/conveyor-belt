@@ -101,7 +101,7 @@ GOOD = [
     line("bugproof", speed={"file": "a", "before": 1, "after": None, "fix": "split", "into": ["b"]}),
     line("bugproof", "wide", wide={"command": "c", "given": 1, "ran": 9}),
     line("bugproof", "skipped"),
-    line("filed", outside=[{"finding": "f", "issue": 12}, {"finding": "g", "issue": "c2"}], stop="go", rounds=1, followups=[3], asked=[5],
+    line("filed", outside=[{"finding": "f", "issue": 12}, {"finding": "g", "issue": "c2"}], stop="go", rounds=1, followups=[3], asked=[5, "c2"],
          **{"pass": 1}),
     line("pushed", flaky={"files": ["a"], "issues": []}, pr=4, kind="check", check="c", log="l"),
     line("blocked", "fail", waitsOn="c0", retriedAt=T, retriedWhy="w", speedcheck=2, **{"class": "build"}),

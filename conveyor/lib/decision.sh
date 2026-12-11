@@ -81,6 +81,18 @@ ASKHELDREL='Release it' ASKHELDKEEP='Leave it held'
 # What a follow-up of a FILE option filed held names when its question and option name no pipeline file and no
 # reserved word (askfiled(), askholdwhy()): every one starts held.
 ASKHELDWHY='work the owner has not released yet'
+# askfiledre(): the one shape of a line of the list filed beside a kept question (askfiled(), askedfiled()): the
+# filing's sha256 key, a tab, then what it became, in the form followups() notes its follow-ups in (<card>.fucards,
+# lib/fufile.sh): #<issue number> for a GitHub issue, the card id for a card with no GitHub issue (askfiled() writes
+# only issues; the engine before #3231 wrote card ids, kept for a card in flight over that change). Bug it stops: a
+# FILE answer whose filing became a follow-up card wrote its card id, the reader knew only issue numbers, and the
+# card that landed ended blocked. The card id's form is CARDIDRE's (lib/control.sh), narrowed to issue 0: askedfiled()
+# builds the pattern when it runs, so it reads CARDIDRE whatever order the files were sourced in.
+askfiledre() {
+  local id=${CARDIDRE:?CARDIDRE (lib/control.sh) is not loaded}
+  id=${id#^}; id=${id%'[0-9]+$'}
+  printf '%s' $'[0-9a-f]+\t(#[1-9][0-9]*|'"${id}0)"
+}
 # Bug it fixes: an owner's chosen option that promised to file an issue or a card landed with nothing filed and
 # nothing said, as a card session has no step that files one. The engine reads no promise from an option's words (a
 # word list misses "open a ticket" and takes "do not file an issue"): the asking session marks such an option with
@@ -143,7 +155,8 @@ askholdwhy() { # <question> <option>
 # follow-up on the owner's ASKHELDREL, asks again on any other answer but ASKHELDKEEP (an ASKHELDREL not the owner's
 # too), and closes the item once the follow-up is no longer held or was released since it was asked.
 # Each one filed is noted, by the sha256 of card, question, option, title and body (two follow-ups can share a
-# title), in the file filed beside the card's kept question (askkept()), and one noted there, or beside the kept
+# title), in the file filed beside the card's kept question (askkept()), a line of the shape askfiledre() (this step
+# writes an issue's line; a line with a card id is a follow-up card an earlier engine made), and one noted there, or beside the kept
 # question of another card of the same work under that card's own key (askwork()), is not filed again: the same option
 # chosen again (a retry's card, a second ask) files nothing more, and is named in the output too. Prints {"filed": [<issue number>, ...]}, each
 # follow-up's issue in the list's order (decidekept() names them; the card's filed line reads the list, askedfiled()). A line on stderr
@@ -202,23 +215,25 @@ askfiled() { # <card> <option> <question> <follow-ups json>
   jq -cn '{filed: ($ARGS.positional | map(tonumber? // empty))}' --args "${ids[@]}"
 }
 # The held issues that the FILE options chosen for <card> filed (askfiled(): the list filed beside each kept
-# question), as a JSON array of their numbers in the order filed, [] for none, for the card's filed line (asked,
+# question), as a JSON array in the order filed, [] for none: an issue's number, or the card id of a filing that
+# became a card with no GitHub issue (askfiledre()), as the filed line's outside names them; for the card's filed line (asked,
 # landfile(), lib/cardland.sh; wontclose()). With them those of the earlier cards of the same work (askwork()), as an answer that decide keeps for
 # a blocked card files them on that card: for a card of GitHub issue <issue>, each card of the issue since another card
 # of it landed (a retry gives the issue a new card); for a card with no GitHub issue, each card its entry of TACARDS
 # was (tcentry(), lib/partwait.sh). Bug it stops: the card's record named none of the issues filed. Fails, with the
 # cause on stdout, when the records or a list cannot be read, or a list has a line of another shape (named).
 askedfiled() { # <card> <issue>
-  local c f l cs ids=()
+  local c f l cs re ids=()
+  re=$(askfiledre 2>&1) || { echo "the shape of a filed list's line is unknown: $re"; return 1; }
   cs=$(askwork "$1" "$2") || { echo "$cs"; return 1; }
   while IFS= read -r c; do
     f=$(askkept "$c"); f=${f%/*}/filed
     [ -n "$c" ] && [ -e "$f" ] || continue
-    l=$(grep -m 1 -nvxE $'[0-9a-f]+\t#[1-9][0-9]*' "$f" 2>&1)
+    l=$(grep -m 1 -nvxE "$re" "$f" 2>&1)
     [ -r "$f" ] && [ -z "$l" ] || { echo "the list of the held issues filed for card $c, $f, cannot be read or has a line of another shape: ${l:0:200}"; return 1; }
-    mapfile -t -O "${#ids[@]}" ids < <(cut -f 2 "$f" | tr -d '#')
+    mapfile -t -O "${#ids[@]}" ids < <(cut -f 2 "$f")
   done <<<"$cs"
-  jq -cn '$ARGS.positional | map(tonumber)' --args "${ids[@]}"
+  jq -cn '$ARGS.positional | map(if startswith("#") then .[1:] | tonumber else . end)' --args "${ids[@]}"
 }
 # The cards of the same work as <card> of GitHub issue <issue> (0 for none), <card> with them, one a line: for an issue,
 # each card of it since another card of it landed; else each card its entry of TACARDS was (tcentry(), lib/partwait.sh).
@@ -379,7 +394,7 @@ wontfix() { # <card> <issue> <worktree>
 # answer as its comment. Each names the owner only for the owner's answer: one that starts ASKNOTOWNER (auto decide's,
 # a Foreman's) names it as such. The held issues that the card's FILE answers filed (askedfiled(): a WONT-FIX: FILE:
 # answer files them, and the card lands nothing, so landfile() never names them) go on a filed line of their own,
-# {asked: [...]}, just before the closed line, which stays the card's last line. Bug it stops: such a card's record
+# {asked: [...]}, each an issue number or the card id of a follow-up card an earlier engine made, just before the closed line, which stays the card's last line. Bug it stops: such a card's record
 # named no issue its answer filed. A list that cannot be read refuses the close. Prints the reason when it fails.
 wontclose() { # <card> <issue> <answer: [ASKNOTOWNER]option <n>: <text>>
   local err l fa fl='' who='the owner' a=$3

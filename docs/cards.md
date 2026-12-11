@@ -637,7 +637,8 @@ the follow-up label and the labels of the card's issue. For a card with no GitHu
 issue that the card follows up. Your choice is the yes, so you do not file them and Needs you does not ask you to.
 Each one starts held (below). The body of each one has the line "Follow-up of card <card id>: the owner chose
 `<option>`", and the log has a line for each one. When the card lands, its `filed` line has `asked`: the numbers of
-the issues that your answers filed. This includes the issues filed for an earlier card of the same issue or part that
+the issues that your answers filed. A card that an older Conveyor filed for such an answer is named there by its card
+ID. This includes the issues filed for an earlier card of the same issue or part that
 did not land. When a `WONT-FIX: FILE: ` answer closes the card with no change, a `filed` line with `asked` comes
 just before its `closed` line. The same option chosen again files no follow-up a second time, also when a later card
 of the same issue or part chooses it.

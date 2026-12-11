@@ -680,7 +680,8 @@ cardland() {
 # P1 its own card, its GitHub issues on a filed line (capheals(), dec). Bug: filed before land(), a landing by another card meanwhile refused it as STALE,
 # so it withdrew them and filed them again. A failed step leaves the landing (landfail()): the card ends blocked, its
 # review kept, or, with a follow-up not withdrawn, landed with its filing open; 1. The held issues the owner's FILE
-# answers filed (askedfiled(), lib/decision.sh) go on its filed line as asked; with neither filing, on a filed line of
+# answers filed (askedfiled(), lib/decision.sh: each an issue number, or the card id of a follow-up card that an
+# earlier engine made) go on its filed line as asked; with neither filing, on a filed line of
 # their own. A list that cannot be read is a failed step too.
 landfile() {
   local fa up=$fileup$dec
