@@ -3,7 +3,8 @@
 // (its issue stays open until its slices land). Its part: {day, cards, count, byRepo} (count: the day's landings, every
 // card of the day but a split's umbrella, the head's tile, and byRepo each project's, the count of the project the page
 // filters to; cards: the newest each snapshot keeps); a card is
-// {repo, card, issue, title, url, parent, step, time, start, tookSec, earlier, usd, reviews, followups, pushed, rounds, fixes, track, batch, rollout, split}:
+// {repo, card, issue, title, url, parent, step, time, start, tookSec, earlier, usd, reviews, followups, asked, pushed, rounds, fixes, track, batch, rollout, split}:
+// asked is what the owner's FILE answers filed (an issue number or a follow-up card's id);
 // rollout is its rollout actions ({action, fails, place} each: a step an operator takes to deploy it, no finding);
 // rounds is its reviews in order (round, verdict, counts by level), fixes its fix rounds, track its six steps, start when its
 // work was first picked up and tookSec its overall time from then to the landing (a card resumed from a kept patch
@@ -40,7 +41,11 @@ const REPO_COUNT = (d, repo, cs) => {
 // as a card with no GitHub issue is still kept, which the snapshot shows by giving its body, a string: `cardissue`
 // files from that record, and refuses a card whose record was dropped (an old record's body is not given either).
 const committed = (c) => c.step === 'landed' && typeof c.sha === 'string' && c.sha !== '';
-window.DASH_LANDED_RULES = { committed, fileable: (c) => committed(c) && typeof c.body === 'string' };
+// What its meta line names as its follow-ups: the issues its review filed, then what the owner's FILE answers filed
+// (asked: an issue number, or the card id of a follow-up card, named as it is, with no #).
+const followNames = (c) => [...(Array.isArray(c.followups) ? c.followups : []), ...(Array.isArray(c.asked) ? c.asked : [])]
+  .flatMap((n) => (Number.isInteger(n) && n > 0 ? [`#${n}`] : typeof n === 'string' && n !== '' ? [n] : []));
+window.DASH_LANDED_RULES = { committed, fileable: (c) => committed(c) && typeof c.body === 'string', followNames };
 window.DASH_APP.panel({
   id: 'landed',
   title: 'Landed today',
@@ -203,7 +208,8 @@ window.DASH_APP.panel({
       // When it was picked up and its overall time to the landing; then when it landed.
       meta.append(ctx.tag(c.repo),h('span', null, c.start ? `started ${ctx.when(c.start)}` : 'start not read'), took ? ctx.earlierTip(h('span', null, `${took} overall`), c.earlier) : h('span', null, 'overall time not read'),
         h('span', null, `landed ${ctx.clock(c.time)}`), h('span', null, `${c.reviews} ${c.reviews === 1 ? 'review' : 'reviews'}`), h('span', 'num row-cost', ctx.money(c.usd, c.estimate === true)));
-      if (Array.isArray(c.followups) && c.followups.length) meta.append(h('span', null, `follow-ups ${c.followups.map((n) => `#${n}`).join(' ')}`));
+      const ups = window.DASH_LANDED_RULES.followNames(c);
+      if (ups.length) meta.append(h('span', null, `follow-ups ${ups.join(' ')}`));
       parts.push(head, meta);
       // A card with no issue always has its record: its body can be missing (an old record dropped), and then says no text.
       if (c.issue === 0) parts.push(record(c));

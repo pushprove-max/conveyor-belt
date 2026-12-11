@@ -371,7 +371,7 @@ LOG = [(k, lambda x, c, k=k: x.get(k)) for k in ("step", "of", "result", "time",
     ("failed", lambda x, c: g(x.get("spent"), "step") if _step(x) == "blocked" else None),
     # The CLI the seat ran the line's session, review or judge on (a blocked line's: its spent session's), for the track's records.
     ("cli", lambda x, c: g(x.get("spent"), "cli") if _step(x) == "blocked" else x.get("cli")),
-    ("n", lambda x, c: jlen(x.get("followups")) if _step(x) == "filed" else None),
+    ("n", lambda x, c: jlen(x.get("followups")) + jlen(x.get("asked")) if _step(x) == "filed" else None),
     ("reason", _when(_reasonkept, "reason")),
     ("gate", lambda x, c: g(x.get("lint"), "gate") if _step(x) == "lint" else None),
     ("lintCommands", lambda x, c: g(x.get("lint"), "commands") if _step(x) == "lint" else None),
@@ -548,6 +548,9 @@ def fold(s, x, consts):
     # gives that landed line its follow-ups. A landed line that names its own (written before that order) keeps them.
     if step == "filed" and isinstance(s.get("lc"), dict) and s["lc"].get("step") == "landed" and s["lc"].get("followups") is None:
         s["lc"] = {**s["lc"], "followups": x.get("followups")}
+    # So too its asked: what the owner's FILE answers filed (landfile(), lib/cardland.sh), each an issue number or a card id.
+    if step == "filed" and isinstance(s.get("lc"), dict) and s["lc"].get("step") == "landed" and s["lc"].get("asked") is None:
+        s["lc"] = {**s["lc"], "asked": x.get("asked")}
     if step == "blocked":
         s["lb"] = x.get("time")
     if not _is(*MARKS)(x):
@@ -605,7 +608,7 @@ def _x(s, at, end, consts):
             "endAt": alt(g(end, "time"), None), "retriedAt": alt(g(end, "retriedAt"), None), "retriedWhy": alt(g(end, "retriedWhy"), None),
             "waitsOn": g(end, "waitsOn") if g(end, "step") == "blocked" and isinstance(g(end, "waitsOn"), str) else None,
             "open": len(end["open"]) if g(end, "step") == "landed" and isinstance(g(end, "open"), list) and end["open"] else None,
-            "blockedAt": s.get("lb") if closed else None, "followups": alt(g(end, "followups"), []), "rollout": alt(g(end, "rollout"), []),
+            "blockedAt": s.get("lb") if closed else None, "followups": alt(g(end, "followups"), []), "asked": alt(g(end, "asked"), []), "rollout": alt(g(end, "rollout"), []),
             "branch": alt(g(f, "branch"), None), "base": alt(g(f, "base"), None),
             **{k: alt(g(end, k), None) for k in ("diff", "paths", "batch")}, "depth": s.get("dep"), "from": _from(wt),
             "accounts": None if wt is None else {k: alt(g(wt, k), None) for k in ("account", "reviewAccount")},

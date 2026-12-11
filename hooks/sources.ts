@@ -136,8 +136,9 @@ export type Deploy = Ref & { since: number | null }
 // waits: what it waits for while no step of it runs (its track's label with at null: with push off, "Landed, waiting
 // for Push landed"), else null. split: the umbrella of a split, closed on its split line (splitRoot), which landed
 // nothing, so no landing count counts it; closed is true for it too. notBuilt: such an umbrella whose parts were filed
-// (issues or cards with no issue), which still have to land: not already fixed (splitNotBuilt).
-export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; notBuilt: boolean; at: number | null; reviews: number; rounds: Review[]; followups: number[]; pushed: boolean | null; issueOpen: boolean; parent: number | null; push: Step['state'] | null; waits: string | null; metrics: Metrics | null }
+// (issues or cards with no issue), which still have to land: not already fixed (splitNotBuilt). asked: what the
+// owner's FILE answers filed, each an issue number or the card id of a follow-up card.
+export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; notBuilt: boolean; at: number | null; reviews: number; rounds: Review[]; followups: number[]; asked: (number | string)[]; pushed: boolean | null; issueOpen: boolean; parent: number | null; push: Step['state'] | null; waits: string | null; metrics: Metrics | null }
 // queue is null when no record's queue was read (gh did not list the issues); queueMore: a record gave its full ten,
 // so more may wait behind them; readyMore: a record's pick order has an issue pick may take whose parent (or itself) its ten do not list. todayUsd is the dollars of today's priced steps, todayLeftOut how many
 // steps of today it leaves out for having no price and todayEstimate how many of it are priced as an estimate; todayUsd is null when a record was not read or its price table
@@ -558,7 +559,8 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
       return {
         ...card(x), ...timesOf(x), closed: x.step === 'closed', split: splitRoot(x), notBuilt: splitNotBuilt(x), at: time(x.time), ...pricedOf(x), reviews: num(x.reviews) ?? 0, rounds: reviewsOf(x.rounds),
         issueOpen: t?.steps[5].state === 'failed' && (t.reason ?? '').startsWith('GitHub did not close the issue'), push: t ? t.steps[5].state : null, waits: t && t.at === null && t.label ? t.label : null, parent: parentOf(x),
-        followups: Array.isArray(x.followups) ? x.followups.filter((n: unknown): n is number => num(n) !== null) : [], pushed: typeof x.pushed === 'boolean' ? x.pushed : null,
+        followups: Array.isArray(x.followups) ? x.followups.filter((n: unknown): n is number => num(n) !== null) : [],
+        asked: Array.isArray(x.asked) ? x.asked.filter((n: unknown): n is number | string => num(n) !== null || (typeof n === 'string' && n !== '')) : [], pushed: typeof x.pushed === 'boolean' ? x.pushed : null,
         metrics: metricsOf(x.metrics),
       }
     }),
@@ -1735,10 +1737,19 @@ export const landedModel = (s: State, snap: Snap, w: number, short: boolean): Li
       const right = landedRight(l, verdict, state, cols(plain(lead)) + cols(refText(l)), w)
       const gap = state || right.at(-1)?.t === cost(l).t ? [] : gapLine(l, pad.length, w)
       const all = overallOf(l, s.now)
-      const under = [...(l.start !== null ? [`started ${whenOf(l.start, s.now)}`] : []), ...(all !== null ? [`${fmtSec(all)} overall`] : []),
-        ...(l.followups.length ? [`↳ ${count(l.followups.length, 'follow-up')}: ${l.followups.map(n => `#${n}`).join(' ')}`] : []),
-        ...(!short && judgeText(l.rounds) ? [judgeText(l.rounds)] : [])]
-      return [titled(l, lead, right, w, false), ...gap, ...(under.length ? wrapParts(under, w, pad) : [])]
+      // Its follow-ups: those its review filed, then those the owner's FILE answers filed; a card id has no #.
+      const ups = [...l.followups, ...l.asked].map(n => typeof n === 'number' ? `#${n}` : n)
+      const upHead = `↳ ${count(ups.length, 'follow-up')}:`, upText = `${upHead} ${ups.join(' ')}`
+      // A list too wide for one line gets lines of its own, indented less where a card id needs it, so no id is
+      // broken across lines (one wider than the whole line still is).
+      const upFits = !ups.length || cols(`${pad}  ${upText}`) <= w
+      const upLead = ' '.repeat(Math.max(0, Math.min(pad.length, w - 2 - Math.max(...ups.map(cols)))))
+      const before = [...(l.start !== null ? [`started ${whenOf(l.start, s.now)}`] : []), ...(all !== null ? [`${fmtSec(all)} overall`] : []),
+        ...(ups.length && upFits ? [upText] : [])]
+      const judge = !short && judgeText(l.rounds) ? [judgeText(l.rounds)] : []
+      const under = upFits ? [...before, ...judge] : before
+      return [titled(l, lead, right, w, false), ...gap, ...(under.length ? wrapParts(under, w, pad) : []),
+        ...(upFits ? [] : [...wrapParts([upHead, ...ups], w, upLead, ' '), ...(judge.length ? wrapParts(judge, w, pad) : [])])]
     }),
     ...moreLanded(snap, shown),
   ]

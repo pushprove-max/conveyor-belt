@@ -302,6 +302,22 @@ class Rows(unittest.TestCase):
             r = json.loads(subprocess.run(jqargs, input="\n".join(lines) + "\n", capture_output=True, text=True, check=True).stdout)[0]
             self.assertEqual([r["step"], r["reason"], r["kept"]], want, f"rows.jq's row of the lines {lines[2:]}")
 
+    def test_a_landed_cards_asked_follow_ups_reach_its_row_and_track(self):
+        """Bug caught: a card that landed, then filed only what the owner's FILE answers asked (a filed line
+        {asked: [...]}, landfile(), lib/cardland.sh), lost them: its row kept no asked, so the Board and /units named
+        no follow-up card id, and its filed log entry counted 0 follow-ups. rows.jq gives the same."""
+        up = "c20261211T013310-conveyor-belt-0"
+        lines = [line("picked", time="2026-11-01T06:00:00Z", title="t"), line("landed", time="2026-11-01T06:01:00Z", sha="abc"),
+                 line("filed", time="2026-11-01T06:02:00Z", asked=[up, 12])]
+        jqargs = ["jq", "-cs", "--argjson", "max", ROWARGS[0], *[a for n, v in zip(("nodeps", "yes", "lintyes", "shut", "ownshut", "engshut"), ROWARGS[1:])
+                                                                for a in ("--arg", n, v)], "-f", os.path.join(CONVEYOR, "jq", "rows.jq")]
+        code, out, err = run("rows", *ROWARGS, data="\n".join(lines) + "\n")
+        self.assertEqual((code, err), (0, ""))
+        rj = json.loads(subprocess.run(jqargs, input="\n".join(lines) + "\n", capture_output=True, text=True, check=True).stdout)[0]
+        for name, r in (("rowsview.py", json.loads(out)[0]), ("rows.jq", rj)):
+            self.assertEqual([r["step"], r["x"]["asked"], r["x"]["followups"]], ["landed", [up, 12], []], f"{name}'s row of a filed line of asked alone")
+            self.assertEqual([x.get("n") for x in r["x"]["log"] if x["step"] == "filed"], [2], f"{name}'s filed log entry's count")
+
     def test_warm_bar_ends_at_pinged_at_in_the_python_snapshot(self):
         """Bug caught: a keep-warm ping that ended at :40 (pingedAt) and whose line warmstop() wrote at :50, after the
         judge, was drawn as ending at :50: rowsview.py did not keep pingedAt on the log, or track.py did not read it. A

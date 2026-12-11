@@ -447,6 +447,17 @@ class Record(unittest.TestCase):
         empty = snapmain.out(inputs([], []))
         self.assertEqual([empty["belt"], empty["landed"], empty["landedCount"]], [[], [], 0])
 
+    def test_landed_row_keeps_what_the_file_answers_filed(self):
+        """Bug caught: Landed today's row left out its row's asked (what the owner's FILE answers filed, a follow-up
+        card's id here), so the Board and /units named no follow-up of a card whose filed line held only asked. A row
+        with none gives no asked, so a landed row without it stays as it was."""
+        up = "c20261211T013310-conveyor-belt-0"
+        runs = [dict(c, x={**c["x"], "asked": [up]}) if c["card"] == "r2" else c for c in snapfix.RUNS]
+        cs, ws = metrics.cardruns(runs, snapfix.NOW, snapfix.SAMPLES, 60, "needs yes:")
+        self.assertEqual([c.get("asked") for c in snapmain.out(inputs(cs, ws))["landed"]], [[up]])
+        cs, ws = metrics.cardruns(snapfix.RUNS, snapfix.NOW, snapfix.SAMPLES, 60, "needs yes:")
+        self.assertEqual(["asked" in c for c in snapmain.out(inputs(cs, ws))["landed"]], [False])
+
     def test_first_go_counted(self):
         """Bug caught: cost.firstGoCount left at 0 (or firstGoOf not counting the reviewed landings), so Cost shows 0%
         GO on the first review for every Python snapshot with reviewed landings. Two landed today: g1 GO at its first

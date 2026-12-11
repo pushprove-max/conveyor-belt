@@ -213,7 +213,7 @@ def archjoin(arch, live):
         if v is not None:
             r = {**r, **{k: v.get(k) for k in ("step", "result", "sha", "reason", "tail", "kept")}}
             x = {**(r.get("x") or {}), **{k: g(v, "x", k) for k in ("endAt", "retriedAt", "retriedWhy", "blockedAt", "followups",
-                                                                    "rollout", "diff", "paths", "batch")}}
+                                                                    "asked", "rollout", "diff", "paths", "batch")}}
             x["log"] = (x.get("log") or []) + alt(g(v, "x", "log"), [])
             r["x"] = x
         out.append(r)

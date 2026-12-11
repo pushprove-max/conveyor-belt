@@ -120,6 +120,18 @@ test('an issue held for a bad Depends on line with no issue number has no Waitin
   assert.match(rows[0], /#9\b/)
 })
 
+test('a landed card names the follow-up card id its FILE answer filed (asked), whole at 40 columns', () => {
+  // Bugs: LANDED TODAY read only followups, so a card whose filed line held only asked named no follow-up; and at the
+  // 40-column width the 32-column id was broken across two lines, so no line held an id to copy.
+  const id = 'c20261211T013310-conveyor-belt-0'
+  const landed = [{ card: 'c20261208T170000-bakery-5', issue: 5, title: 'Landed', step: 'landed', time: ago(5), asked: [id] }]
+  const s = state({ landed })
+  const lines = landedModel(s, s.snap, 40, false).map(plain)
+  assert.match(lines.join('\n'), /↳ 1 follow-up:/)
+  assert.ok(lines.some(l => l.includes(id)), lines.join('\n'))
+  assert.ok(lines.every(l => cols(l) <= 40), lines.join('\n'))
+})
+
 test('a landed card whose last review has no verdict says `no verdict`', () => {
   // Bug this pins (sources.ts landedVerdict): an empty verdict would draw an empty run beside the round.
   const landed = [{ card: 'c20261208T170000-bakery-5', issue: 5, title: 'Landed', step: 'landed', time: ago(5), rounds: [{ round: 1, verdict: '' }] }]

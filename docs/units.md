@@ -203,7 +203,9 @@ right-aligned and the title is what gives way.
   recent cards, and `+N more` for the rest. Per card the time it landed, `✓`, the issue and short
   title, the last verdict and its round (`NO-GO r3`), and its cost (`pushing` while the push runs, `Landed, waiting for Push landed` with that rule Off, `not pushed`,
   `issue open` when GitHub did not close it); beneath, when it was picked up, its overall time to the landing and the
-  follow-ups it filed (`↳ 3 follow-ups: #13 #14 #15`). A cost with a gap that has no room on its line shows as
+  follow-ups it filed, with those a `FILE: ` answer filed last. A follow-up card with no GitHub issue shows as its card
+  ID (`↳ 3 follow-ups: #13 #14 c20261208T171000-bookstore-0`). A list too wide for one line goes on lines of its own,
+  so a card ID is never broken across lines. A cost with a gap that has no room on its line shows as
   `$4.10+`, with the dollars and the gap on a line under it. A text in place of the cost (such as
   `Landed, waiting for Push landed`) that has no room beside the issue is left out, so the issue stays on its row.
 - **The measurements of a card**, in `/units` under each card that needs you, the same fields as the Board's per-card

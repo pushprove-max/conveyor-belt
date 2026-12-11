@@ -27,3 +27,12 @@ test('committed: only a landed line with a commit', () => {
   assert.equal(committed({ ...landed, step: 'closed' }), false, 'already fixed');
   assert.equal(fileable({ ...landed, sha: '', body: 'x' }), false, 'a kept record with no commit');
 });
+
+// Bug it catches: a landed card whose filed line held only asked (what the owner's FILE answers filed) named no
+// follow-up on its meta line, so the follow-up card's id was never shown; a card id has no #.
+test('followNames: the review follow-ups, then the asked issue numbers and card ids', () => {
+  const { followNames } = win.DASH_LANDED_RULES;
+  // A copy: the panel's array is of the vm's realm, which deepEqual tells apart.
+  assert.deepEqual([...followNames({ ...landed, asked: ['c20261211T013310-conveyor-belt-0'] })], ['c20261211T013310-conveyor-belt-0']);
+  assert.deepEqual([...followNames({ ...landed, followups: [12], asked: [13, 'c20261211T013310-conveyor-belt-0'] })], ['#12', '#13', 'c20261211T013310-conveyor-belt-0']);
+});

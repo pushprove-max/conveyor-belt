@@ -64,7 +64,7 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
              open: ([$end | select(.step == "landed") | .open | arrays | select(. != []) | length] | first),
              # When a card whose issue was closed while it was blocked, or that the owner shut (shut()), was blocked,
              # else null: from then to its end it waited on the owner, and none of that time is a landing's.
-             blockedAt: (if $end.step == "closed" and ($end.reason | IN($shut, $ownshut, $engshut)) then $s.lb else null end), followups: ($end.followups // []), rollout: ($end.rollout // []), branch: ($f.branch // null), base: ($f.base // null),
+             blockedAt: (if $end.step == "closed" and ($end.reason | IN($shut, $ownshut, $engshut)) then $s.lb else null end), followups: ($end.followups // []), asked: ($end.asked // []), rollout: ($end.rollout // []), branch: ($f.branch // null), base: ($f.base // null),
              diff: ($end.diff // null), paths: ($end.paths // null), batch: ($end.batch // null), depth: $s.dep,
              # The blocked card whose kept patch this card resumes (named by its first worktree line), else null.
              from: ($s.wt | .reason // "" | select(test("built from nothing") | not)
@@ -96,7 +96,7 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
              pick: $s.pk,
              log: $s.log}};
 # The log entry of a line: $i its place in the card's lines, $pt the time of the line before it.
-def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step | IN("pushed", "fit", "judge", "warm") then .sec else null end), judgedAt: (if .step == "judge" then .judgedAt else null end), pingedAt: (if .step == "warm" then .pingedAt else null end), model: (if .step == "warm" then .model else null end),pr: (if .step == "pushed" then .pr else null end), flaky: (if .step == "pushed" then .flaky else null end), failed: (if .step == "blocked" then .spent.step else null end), cli: (if .step == "blocked" then .spent.cli else .cli end), n: (if .step == "filed" then .followups | length else null end),
+def logline($i; $pt): {step, of, result, time, counts, created, sec: (if .step | IN("pushed", "fit", "judge", "warm") then .sec else null end), judgedAt: (if .step == "judge" then .judgedAt else null end), pingedAt: (if .step == "warm" then .pingedAt else null end), model: (if .step == "warm" then .model else null end),pr: (if .step == "pushed" then .pr else null end), flaky: (if .step == "pushed" then .flaky else null end), failed: (if .step == "blocked" then .spent.step else null end), cli: (if .step == "blocked" then .spent.cli else .cli end), n: (if .step == "filed" then (.followups | length) + (.asked | length) else null end),
                # An issue line, a test line and a review that failed, a blocked line (its sentence), a fix line (what started it), a worktree line (how it took up a kept patch) and a lint line (its commands' results) keep their reason; a blocked line and a failed test line their output and a NO-GO review its findings (tail); a failed test line its failing files (failures).
                reason: (if (.step == "issue" and .result != "ok") or (.step == "test" and .result != "pass") or (.step == "review" and (.result | IN("fail", "stopped"))) or (.step == "judge" and .result == "failed")
                  or .step == "blocked" or .step == "fix" or .step == "worktree" or .step == "lint" then .reason else null end),
@@ -246,7 +246,9 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
       | if $x.step | IN("landed", "closed") then .lc = ($x | endline) else . end
       # A card files its follow-ups after it lands (cardland(), lib/cardland.sh): a filed line after its landed line
       # gives that landed line its follow-ups. A landed line that names its own (written before that order) keeps them.
+      # So too its asked: what the owner's FILE answers filed (landfile(), lib/cardland.sh), each an issue number or a card id.
       | if $x.step == "filed" and .lc.step == "landed" and .lc.followups == null then .lc.followups = $x.followups else . end
+      | if $x.step == "filed" and .lc.step == "landed" and .lc.asked == null then .lc.asked = $x.asked else . end
       | if $x.step == "blocked" then .lb = $x.time else . end
       | if $mark then . else
           # A whole line can be a card's first line (whole-<parent>, a parent with no card: wrrun(), lib/whole.sh): it is
