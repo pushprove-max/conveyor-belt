@@ -3125,7 +3125,10 @@ baselinePerWeek, status, dismissReason, closedReason, closedAt, filedIssue, file
 signatureKnown, healIds, baselineHealsPerWeek, afterHealsPerWeek}]`). A matched pattern has `signatureKnown` true. A store that an older scan wrote can also hold `afterPerWeek`, an old rate a week. A new pattern is `proposed`. A pattern that is filed, landed or
 dismissed keeps its status. A proposed pattern that the scan does not give again, and whose `target` is a
 path that the scanned head commit does not have, becomes `closed`: `closedReason` is "its target <path> is no longer in
-the project" (one line, at most 200 characters) and `closedAt` is the time. The store keeps a closed pattern. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
+the project" (one line, at most 200 characters) and `closedAt` is the time. Then a proposed pattern that the scan
+does not give again, and that a `GONE` line of the scan names, becomes `closed` with the reason of that line. The store
+keeps a closed pattern. A later scan that gives a closed pattern again, with a card, sets it `proposed` again, and
+clears `closedReason` and `closedAt`. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
 `--diff` and no `--area` that read each commit after it: `--since all`, or `--since` the `watermarkSha` or an older
 commit. A scan with `--since <N>d`, or from a newer commit, or from a commit when the store has no `watermarkSha`,
 leaves it. When the store cannot be written, the scan ends failed.
@@ -3148,8 +3151,13 @@ and `commitsSinceWatermark` are `null`. When the store does not read, each key b
 The scan gives `commitaudit.py` the ids of the dismissed patterns, and its prompt tells the model not to propose them
 again. When the model proposes one again, the scan leaves out that `PATTERN` line and its cards, and names the line in
 `skipped`. The prompt also lists the `proposed` and `filed` patterns of the store, the 100 that scans wrote
-last, each with its id, tier, target and summary, and tells the model to use the same id for the same topic. A
-pattern of an id that the store has is written again while it is `proposed`, with the new summary and counts. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
+last, each with its id, tier, target and summary, and tells the model to use the same id for the same topic. After
+that list, the prompt asks for a line `GONE: <id> | <reason>`, outside a card, for each known pattern that no longer
+holds. The reason is cut to 200 characters. A `GONE` line that does not read, or a second one of an id, goes in
+`skipped`. A `GONE` line of a pattern that is not `proposed` changes nothing. A `GONE` line inside a card is part of
+the card's text, and closes nothing. When the scan's text has a block that the fence reader cannot read, such as a
+comment, each `GONE` line goes in `skipped`. A
+pattern of an id that the store has is written again while it is `proposed` or `closed`, with the new summary and counts. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
 of that landing. A scan with no `--diff` also counts each `landed` pattern. The after side is the commits after
 `landedSha` up to the head. The before side is the same number of commits before `landedSha`, or fewer when the
 history is shorter. `landedSha` is on neither side. When the card's `filedEvidence` keeps an area, both sides count

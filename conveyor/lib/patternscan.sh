@@ -173,7 +173,8 @@ psfacts() { # <id>
   [ -z "$st" ] || known=$(jq -r --argjson n "$PSMAXKNOWN" '[.patterns[] | select(.status | IN("proposed", "filed"))
     | select(.id | test("^[a-z0-9][a-z0-9-]{0,63}$"))] | .[-$n:][]
     | [.id, .tier, .target, .summary] | map(strings // "" | gsub("\\s+"; " ")) | join(" | ")' <<<"$st" 2>/dev/null) || known=''
-  [ -z "$known" ] || p+=$'\n\n'"These patterns are known. For the same topic, use the same id. Do not give a new id to a topic of this list. Each is <id> | <tier> | <target> | <summary>:"$'\n'"$known"
+  # Then the ask for a GONE line for each known pattern that no longer holds (issue 3258), which psstore() closes.
+  [ -z "$known" ] || p+=$'\n\n'"These patterns are known. For the same topic, use the same id. Do not give a new id to a topic of this list. Each is <id> | <tier> | <target> | <summary>:"$'\n'"$known"$'\n'"For each known pattern that no longer holds (its target is gone, the part of the product it is for is turned off, or its counts are no longer true), give a line of its own, outside a CARD block: GONE: <id> | <one-line reason>"
   [ "$src" = commits ] || p+=$'\n\n'"$PSASKHEALS"$'\n'"The escalation radar (selfHeals.escalationRadar): $(jq -c '.selfHeals.escalationRadar // null' "$f.facts" 2>/dev/null || echo null)"
   p+=$'\n\n'"The dossier:"$'\n'"$(cat "$f.facts")"
 }
@@ -298,7 +299,9 @@ psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | 
 # marks of a list, quote, heading or emphasis. A MATCH line (`MATCH: <glob> | <regular expression>`, cut at its first |)
 # reads on the line under a kept PATTERN line (blank lines between) of the tier LINT with no signature, one a pattern;
 # one under another tier or a signature is skipped with why, and its pattern keeps what it has. Its match is tested
-# then (psmatches()).
+# then (psmatches()). A GONE line (`GONE: <id> | <reason>`, outside a CARD block, where it is the card's text; one of an id; none
+# from a text the fence reader refuses) adds {id, reason} to
+# gone, the reason cut at 200 characters; psstore() reads it, and psend() leaves it out of the record.
 PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "");
   def skip($l; $w): .skipped += [{line: $l, why: $w}];
   def trimmed: until(length == 0 or (.[0] | test("\\S")); .[1:]) | until(length == 0 or (.[-1] | test("\\S")); .[:-1]);
@@ -379,8 +382,24 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
       elif $k == "PROMOTE-HARM" then (if any(.promoteHarm[]; .id == $f[0]) then skip($l; "a second PROMOTE-HARM \($f[0])") else .promoteHarm += [{id: $f[0], severity: $f[1], reason: $f[2]}] end)
       elif any(.dropStale[]; .id == $f[0]) then skip($l; "a second DROP-STALE \($f[0])")
       else .dropStale += [{id: $f[0], kind: $f[1], reason: $f[2]}] end;
+  # A GONE line (`GONE: <id> | <reason>`, the reason as given, | and all, cut at 200 characters): a known pattern that
+  # the scan says no longer holds, which psstore() closes when the store holds it as proposed. It is read from the raw
+  # line less its leading marks (tag would cut a closing backtick of the reason), and less the closing marks that
+  # mirror the * ` _ marks just before GONE (`**GONE: ...**`) when the backticks left pair up. A text that the fence
+  # reader refuses keeps no GONE line: one in a block that reader cannot read (a comment) may be an example.
+  def goneline($r; $l):
+    ($r | sub("\\s+$"; "")) as $t | ([$t | capture("^[\\s*`_>#-]*?(?<p>[*`_]*)GONE:")][0].p // "" | explode | reverse | implode) as $q
+    | ($t | lead) as $u
+    | (if $q != "" and ($u | endswith($q)) and (($u[:-($q | length)] | [scan("`")] | length) % 2 == 0)
+       then $u[:-($q | length)] | sub("\\s+$"; "") else $u end) as $s
+    | if $fr != "" then skip($l; "GONE: the fence reader cannot read the text of the scan (\($fr))") else
+    ([$s | capture("^GONE:\\s*(?<id>[^|]*?)\\s*\\|\\s*(?<reason>.*?)\\s*$")][0] | if . == null then null else .id |= gsub("`"; "") end) as $m
+    | if $m == null or $m.id == "" or $m.reason == "" then skip($l; "GONE does not read as GONE: <id> | <reason>")
+      elif ($m.id | test("^[a-z0-9][a-z0-9-]{0,63}$") | not) then skip($l; "GONE id \"\($m.id)\" is not lower-case letters, digits and hyphens")
+      elif any(.gone[]; .id == $m.id) then skip($l; "a second GONE \($m.id)")
+      else .gone += [{id: $m.id, reason: $m.reason[:200]}] end end;
   [inputs] | to_entries
-  | reduce .[] as {key: $i, value: $mk} ({patterns: [], cards: [], skipped: [], promoteHarm: [], dropStale: [], clusterBatches: [], cur: null, n: 0, last: null};
+  | reduce .[] as {key: $i, value: $mk} ({patterns: [], cards: [], skipped: [], promoteHarm: [], dropStale: [], clusterBatches: [], gone: [], cur: null, n: 0, last: null};
       ($i + 1) as $l | ($mk | test("^[\u0001\u0002]")) as $in | ($mk | sub("^[\u0001\u0002]"; "")) as $raw | ($raw | tag) as $s | (.patterns | length) as $np
       | if .cur != null and ($in | not) and ($s | test("^(CARD|PATTERN|PROMOTE-HARM|DROP-STALE|CLUSTER-BATCH):")) then unended else . end
       | if .cur != null then (if ($in | not) and ($s | test("^END CARD$"; "i")) then ended else field($s; $l; $raw; $in) end)
@@ -388,6 +407,7 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
         elif ($s | startswith("PATTERN:")) then pattern($s; $l)
         elif ($s | startswith("MATCH:")) then match($raw; $l)
         elif ($s | test("^(PROMOTE-HARM|DROP-STALE|CLUSTER-BATCH):")) then triage($s; $l)
+        elif ($s | startswith("GONE:")) then goneline($raw; $l)
         elif ($s | startswith("CARD:")) then .n += 1 | .cur = {n: .n, line: $l, title: ($s | sub("^CARD:\\s*"; "")), for: null, proof: null, proofLine: null, rule: null, body: [], bad: null}
         elif ($s | test("^(FOR|PROOF|RULE):")) or ($s | test("^END CARD$"; "i")) then skip($l; "\($s | sub(":.*"; "")) is outside a CARD block")
         else . end
@@ -408,7 +428,7 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
         elif $k < $min then skip($c.proofLine; "CARD \($c.n) cites \($ok | length | count("commit"))\(if $hs == [] then "" else " and \($hs | length | count("self-heal"))" end) of the scanned range in PROOF, fewer than \($min)")
         elif ($p.target | ascii_downcase) == ($core | ascii_downcase) and (($ccw | type) != "number" or $ccw >= $coremax) then skip($c.line; "CARD \($c.n) adds to \($core), which has \($ccw // "an unknown number of") words: \($coremax) or more")
         else .cards += [$c | {n, line, title, pattern: $p.id, tier: $p.tier, target: $p.target, proof: ($ok + $hs), rule, body}] end)
-  | {patterns, cards, skipped, promoteHarm, dropStale, clusterBatches}'
+  | {patterns, cards, skipped, promoteHarm, dropStale, clusterBatches, gone}'
 psparse() { # <text file> <the record>
   local id f plan ccw gone heals areas sigs n t b why x bad='{}' mk fr
   id=$(jq -r '.id | strings' <<<"$2") && [[ $id =~ ^[0-9a-f]{12}$ ]] || return 1
@@ -514,7 +534,7 @@ psprivate() { # <title> <text>
 }
 
 # A scan's end (tarun()): its proposals (psparse()), and, when it ended done, its patterns kept in the store
-# (psstore()), with closed, the patterns it closed ([{id, reason}], pslost(); [] when it did not end done, and no
+# (psstore()), with closed, the patterns it closed ([{id, reason}], pslost() and its GONE lines; [] when it did not end done, and no
 # closed at all, so the record keeps its null, when a stop came while its text was read and the text reads). A scan that ended another way keeps what its text gives, or none when it does not read. A done one
 # whose text does not read, or whose store cannot be written, prints why and fails: tarun() fails it, and the
 # watermark does not pass commits that no scan read. tarun() runs it in its own shell, so a stop (its TERM trap sets
@@ -523,19 +543,20 @@ psprivate() { # <title> <text>
 psend() { # <text file> <the record> <state>
   local hv ok=1 cl='[]' none='{"patterns": [], "cards": [], "skipped": [], "promoteHarm": [], "dropStale": [], "clusterBatches": [], "closed": []}'
   hv=$(psparse "$1" "$2") || ok=''
-  [ -z "${stopped:-}" ] || { printf '%s\n' "${ok:+$hv}${ok:-$none}"; return 3; }
+  [ -z "${stopped:-}" ] || { if [ -n "$ok" ]; then jq -c 'del(.gone)' <<<"$hv"; else echo "$none"; fi; return 3; }
   if [ -z "$ok" ]; then
     [ "$3" = "done" ] || { echo "$none"; return 0; }
     echo "the text of the scan could not be read"; return 1
   fi
   [ "$3" != "done" ] || cl=$(psstore "$2" "$hv") || { echo "the patterns of the scan could not be kept in $TESTACTS/$PSSTORE"; return 1; }
-  jq -c --argjson c "$cl" '. + {closed: $c}' <<<"$hv"
+  jq -c --argjson c "$cl" '. + {closed: $c} | del(.gone)' <<<"$hv"
 }
 
 # The store ($TESTACTS/patterns.json), read and written whole under its lock ($TESTACTS/patterns.lock), so two scans
 # that end at once, or a scan and a later command that changes a pattern's status, never write over what the other
 # kept: lastScanId and lastScanAt are this scan's; a pattern of a new id is added as proposed, and one of an id the
-# store has is written again only while it is proposed (a filed, landed or dismissed one keeps its own), and moves to
+# store has is written again only while it is proposed or closed (a closed one is proposed again, with no closedReason
+# or closedAt; a filed, landed or dismissed one keeps its own), and moves to
 # the end of the list, so the list is in the order the scans last wrote its patterns (psfacts() names the newest). watermarkSha
 # moves to the dossier's headSha only after a history scan of every file (no --area) that read each commit no scan had
 # read: its dossier's range is all, or <from>..<head> where from is the watermark or a commit before it (a range of
@@ -547,11 +568,12 @@ psend() { # <text file> <the record> <state>
 # (false when the dossier counts no commits of its signature: none, or one no scan counts, which no later scan
 # measures, so the Board shows it Not measured, not Waiting for commits; true when it counts them), and its
 # baselineHealsPerWeek and afterHealsPerWeek (the self-heals a week on the files of its healIds, before and after
-# landedSha; null for one with none). Each proposed pattern that pslost() finds gone is set closed, with closedReason
+# landedSha; null for one with none). Each proposed pattern that pslost() finds gone, then each that a GONE line of
+# the scan names (its reason; not one the scan gives again), is set closed, with closedReason
 # and closedAt this write's time (a filed, landed or dismissed one keeps its status), and psstore() prints what it
 # closed, [{id, reason}]. A store that does not read (PSSTOREOK) is left as it is, and nothing is written (return 1).
 psstore() { # <the record> <its proposals>
-  local id f=$TESTACTS/$PSSTORE lock cur new head rng from='' old adv='' eff lost rc=1
+  local id f=$TESTACTS/$PSSTORE lock cur new head rng from='' old adv='' eff lost said rc=1
   id=$(jq -r '.id | strings' <<<"$1") || return 1
   head=$(jq -r '.headSha | strings' "$TESTACTS/$id.facts" 2>/dev/null) rng=$(jq -r '.range | strings' "$TESTACTS/$id.facts" 2>/dev/null)
   if jq -e '.mode == "history" and .area == null' <<<"$1" > /dev/null 2>&1 && [[ $head =~ ^[0-9a-f]{40,64}$ ]]; then
@@ -568,13 +590,18 @@ psstore() { # <the record> <its proposals>
     [ -z "$from" ] || { [ -n "$old" ] && git -C "$MAIN" merge-base --is-ancestor "$from" "$old" 2>/dev/null; } || adv=''
     [ -z "$adv" ] || [ -z "$old" ] || ! git -C "$MAIN" cat-file -e "$old^{commit}" 2>/dev/null || git -C "$MAIN" merge-base --is-ancestor "$old" "$adv" 2>/dev/null || adv=''
     lost=$(pslost "$head" "$cur" "$2") && [ -n "$lost" ] || lost='[]'
+    # Then the scan's GONE lines (psparse()), after the target check: each of an id the store holds as proposed, that
+    # the scan does not give again and the target check did not close. A list that does not read closes none of them.
+    said=$(jq -c --argjson p "$2" --argjson l "$lost" '[$p.patterns[]?.id] as $own | [.patterns[] | select(.status == "proposed") | .id] as $pr
+      | $l + [$p.gone | arrays | .[] | objects | select((.id | type) == "string" and (.reason | type) == "string")
+        | select((.id | IN($pr[])) and (.id | IN($own[]) | not) and (.id | IN($l[].id) | not)) | {id, reason: .reason[:200]}]' <<<"$cur" 2>/dev/null) && [ -n "$said" ] && lost=$said
     # A measure is kept only on a pattern that is still landed at the commit it was measured from (a pattern landed again
     # while the scan ran keeps its own).
     new=$(jq -c --argjson p "$2" --arg id "$id" --arg t "$(clock)" --arg w "$adv" --argjson eff "$eff" --argjson lost "$lost" --argjson area "$(jq -c '.area | if type == "string" then . else null end' <<<"$1" 2>/dev/null || echo null)" \
       "$PSENTRY"'.lastScanId = $id | .lastScanAt = $t | (if $w != "" then .watermarkSha = $w else . end)
       | reduce $p.patterns[] as $n (.; (.patterns | map(.id) | index($n.id)) as $i
           | ($n | psentry($area)) as $x
-          | if $i == null then .patterns += [$x] elif .patterns[$i].status == "proposed" then .patterns |= (del(.[$i]) + [$x]) else . end)
+          | if $i == null then .patterns += [$x] elif .patterns[$i].status | IN("proposed", "closed") then .patterns |= (del(.[$i]) + [$x]) else . end)
       | reduce $eff[] as $e (.; .patterns |= map(if .id == $e.id and .status == "landed" and .landedSha == $e.landedSha then .before = $e.before | .after = $e.after
         | .outcome = $e.outcome | .signatureKnown = (($e.outcome | type) == "string") | .baselineHealsPerWeek = $e.baselineHealsPerWeek | .afterHealsPerWeek = $e.afterHealsPerWeek else . end))
       | .patterns |= map(.id as $i | (first($lost[] | select(.id == $i)) // null) as $l

@@ -204,6 +204,9 @@ t_patternnocard() {
   [ "$RC" = 0 ] && grep -qxF 'x-topic | LINT | mx/a.sh | old summary' "$T/$CASE/run.out" \
     && grep -qF 'These patterns are known. For the same topic, use the same id.' "$T/$CASE/run.out" \
     || fail "the new scan's prompt did not name the proposed x-topic with its summary (exit $RC): $(head -c 3000 "$T/$CASE/run.out")"
+  # Issue 3258: after the list of known patterns, the prompt asks for a GONE line for each that no longer holds.
+  out=$(grep -A1 -xF 'x-topic | LINT | mx/a.sh | old summary' "$T/$CASE/run.out" | tail -n 1)
+  [[ $out == *'GONE: <id> | <one-line reason>'* ]] || fail "the prompt did not ask for GONE lines after the known patterns: $(head -c 3000 "$T/$CASE/run.out")"
   # That scan gives x-topic again with a new summary: the store writes its one entry again, still proposed. A later
   # proposed y-topic is in the store first: the entry written again moves after it (review E1: it was replaced in
   # place, so a prompt of the newest PSMAXKNOWN left out the pattern the store had just written).

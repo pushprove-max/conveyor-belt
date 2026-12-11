@@ -82,3 +82,41 @@ t_patternstoreclosed() {
   [[ $out == *"its target gone/lint.sh is no longer in the project"* ]] || fail "pattern-scan file did not give g1's closed reason: $out"
   jq -e '.patterns[0].status == "closed"' "$ta/patterns.json" > /dev/null || fail "pattern-scan file changed g1's status: $(cat "$ta/patterns.json")"
 }
+
+# Bugs it catches (issue 3258): a scan's model could not say a known pattern no longer holds, so x-topic, for a gate
+# the owner turned off, stayed proposed for good; and a closed pattern that a later scan gave again stayed closed. The
+# scans end as a real one does (psend() with the state done). The first gives `GONE: x-topic | ...`: x-topic must be
+# closed with that reason and listed in the record's closed; the GONE of y-topic, which that scan gives again, and of
+# f1, which is filed, close neither. The GONE of x-topic is in bold: the closing ** is not part of its reason. The
+# GONE of v-topic keeps the backtick that ends its reason. The GONE in the text of y-topic's card stays the card's
+# text, so the card is kept and w-topic stays proposed. The second gives x-topic again with a card: it must be
+# proposed, with no reason. The third has a GONE of w-topic in a comment, which the fence reader refuses: w-topic
+# stays proposed, and skipped names that GONE line.
+t_patternstoregone() {
+  setup '[]'
+  local ta=$ST/testactions a b out
+  a=$(printf 'a%.0s' {1..40}) b=$(printf 'b%.0s' {1..40})
+  mkdir -p "$ta" || fail "the test actions' folder could not be made"
+  printf '%s\n' "$a" "$b" > "$ta/0000000000c6.shas" && echo '{}' > "$ta/0000000000c6.facts" || fail "the dossier could not be written"
+  jq -n '{watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "x-topic", status: "proposed", target: "mx/a.sh"},
+    {id: "y-topic", status: "proposed", target: "mx/b.sh"}, {id: "f1", status: "filed", target: "mx/c.sh"},
+    {id: "v-topic", status: "proposed", target: "mx/v.sh"}, {id: "w-topic", status: "proposed", target: "mx/w.sh"}]}' > "$ta/patterns.json" || fail "the store could not be written"
+  pscard() { printf '%s\n' "PATTERN: $1 | LINT | P2 | mx/a.sh | none | 1 | $1 again" 'CARD: Lint it' "FOR: $1" "PROOF: $a, $b" 'Add a lint.' ${2:+"$2"} '## Done when' '- The lint fails it.' 'END CARD'; }
+  { pscard y-topic 'GONE: w-topic | an example in a card'
+    printf '%s\n' '**GONE: x-topic | the gate is turned off**' 'GONE: y-topic | gone too' 'GONE: f1 | filed and gone' 'GONE: v-topic | the project removed `mx/v.sh`'; } > "$ta/0000000000c6.txt"
+  fx_in 'psend "$TESTACTS/0000000000c6.txt" "{\"id\": \"0000000000c6\", \"mode\": \"history\"}" done'
+  [ "$RC" = 0 ] && [ "$(jq -c '[.closed, (.cards | length)]' "$T/$CASE/run.out")" = '[[{"id":"x-topic","reason":"the gate is turned off"},{"id":"v-topic","reason":"the project removed `mx/v.sh`"}],1]' ] \
+    || fail "the scan's record does not list x-topic and v-topic alone in closed, with y-topic's card kept (exit $RC): $(cat "$T/$CASE/run.out")"
+  out=$(jq -c '[.patterns[] | [.id, .status, .closedReason, (.closedAt | type)]] | sort' "$ta/patterns.json")
+  [ "$out" = '[["f1","filed",null,"null"],["v-topic","closed","the project removed `mx/v.sh`","string"],["w-topic","proposed",null,"null"],["x-topic","closed","the gate is turned off","string"],["y-topic","proposed",null,"null"]]' ] \
+    || fail "the store did not close x-topic and v-topic alone with the reasons of their GONE lines: $out"
+  pscard x-topic > "$ta/0000000000c6.txt"; unset -f pscard
+  fx_in 'psend "$TESTACTS/0000000000c6.txt" "{\"id\": \"0000000000c6\", \"mode\": \"history\"}" done > /dev/null'
+  out=$(jq -c '.patterns[] | select(.id == "x-topic") | [.status, .closedReason, .closedAt]' "$ta/patterns.json")
+  [ "$RC" = 0 ] && [ "$out" = '["proposed",null,null]' ] || fail "the scan that gave x-topic again did not set it proposed with no reason (exit $RC): $out"
+  printf '%s\n' '<!--' 'GONE: w-topic | hidden in a comment' '-->' > "$ta/0000000000c6.txt"
+  fx_in 'psend "$TESTACTS/0000000000c6.txt" "{\"id\": \"0000000000c6\", \"mode\": \"history\"}" done'
+  out=$(jq -c '.patterns[] | select(.id == "w-topic") | .status' "$ta/patterns.json")
+  [ "$RC" = 0 ] && [ "$out" = '"proposed"' ] && jq -e '.closed == [] and any(.skipped[]; .line == 2 and (.why | startswith("GONE: the fence reader")))' "$T/$CASE/run.out" > /dev/null \
+    || fail "a GONE line in a comment the fence reader refuses closed w-topic, or was not skipped (exit $RC, w-topic $out): $(cat "$T/$CASE/run.out")"
+}
