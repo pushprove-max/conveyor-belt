@@ -909,7 +909,9 @@ Plans:
   the word `decision` and holds one JSON object. A block inside another fenced block, or in a quote, is an example, and is not read.
   When the turn ends with an answer, the plan keeps each block that has the form of a decision as the decision
   `<id>`. An option's `pros` or `cons` can be a list of texts: the plan keeps it as one text, with "; " between the
-  items. A list with an item that is not text is not kept. A block of an id that the plan has replaces that decision, also when the decision has another name, and
+  items. A list with an item that is not text is not kept. A `comparison` row can be an object of a text `label` and a
+  list of texts `cells`, with one cell for each option: the plan keeps it as one list, the label and then the cells.
+  A block with a row of more or fewer cells than it has options is not kept. A block of an id that the plan has replaces that decision, also when the decision has another name, and
   your pick stays when the new block still has that option. A turn keeps 12 blocks at most, a plan keeps 20 decisions
   at most, and a block over 16,384 bytes is not kept. For a block that is not kept, the talk gets a line with the
   role `note` that names the block and the reason. The turn still ends done. The blocks of a `plan mockup` turn are

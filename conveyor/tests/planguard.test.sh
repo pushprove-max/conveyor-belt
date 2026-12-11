@@ -373,3 +373,45 @@ t_planaskform() {
 $mini" ] && [ -n "$mini" ] \
     || fail "a decision built from the option fields of PLANASK was refused by decwhy, or its visual names are not the MINI keys ($mini) of plan-decisions.js (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Issue 3254. Bug it catches: the planner's instructions gave the form of a decision in words alone, and no check gave
+# decwhy a block as the instructions show it. The example (PLANDECEXAMPLE) must pass decwhy, with 3 options and 2
+# comparison rows and no chosen, and the prompt of a turn (planprompt()) must hold it in a decision fence.
+t_plandecexample() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    jq -nc --argjson d "$PLANDECEXAMPLE" "$PLANDECJQ"'\''$d | [(decwhy // "ok"), (.options | length), (.comparison | length), has("chosen")]'\'' || exit 2
+    mkdir -p "$PLANS/p1/artifacts/decision" && : > "$PLANS/p1/messages.jsonl" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"done\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    planprompt p1 > "$T/$CASE/prompt" || exit 3
+    grep -B1 -A1 -xF "$PLANDECEXAMPLE" "$T/$CASE/prompt" | sed -n "1p;3p"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["ok",3,2,false]
+```decision
+```' ] \
+    || fail "PLANDECEXAMPLE was refused by decwhy or is not 3 options and 2 rows with no chosen, or the prompt in $T/$CASE/prompt does not hold it in a decision fence (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 3254. Bug it catches: a real planner wrote each comparison row as an object {label, cells}, and the end of its
+# turn (planfinish(), plandecsave()) refused every block. Block 1 has one such row and one row as a list: plan list
+# gives both as one list of texts. Block 2 has a number in its cells: it stays refused, with its note in the events.
+t_plandecrows() {
+  local b='```decision' e='```'
+  setup '[]'
+  { printf '%s\n' "$b"; jq -cn '{id: "store", title: "Store", options: [{id: "A", name: "Files"}, {id: "B", name: "SQLite"}], comparison: [{label: "Locks", cells: ["no", "yes"]}, ["Server", "none", "none"]]}'; printf '%s\n' "$e"
+    printf '%s\n' "$b"; jq -cn '{id: "bad", title: "T", options: [{id: "A", name: "a"}, {id: "B", name: "b"}], comparison: [{label: "Size", cells: ["1", 2]}]}'; printf '%s\n' "$e"
+  } > "$T/$CASE/answer" || fail "the answer could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    mkdir -p "$PLANS/p1/artifacts/decision" "$PLANS/p1/runs" && : > "$PLANS/p1/messages.jsonl" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    jq -cn --rawfile a "$T/$CASE/answer" "{type: \"assistant\", message: {content: [{type: \"text\", text: \$a}]}}" > "$PLANS/p1/runs/1.out" || exit 1
+    planfinish p1 1 done "" || exit 2
+    plancmd list | jq -c ".[0].decisions[] | [.id, .comparison]"
+    jq -r "select(.kind == \"note\") | .text" "$PLANS/p1/events.jsonl"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["store",[["Locks","no","yes"],["Server","none","none"]]]
+decision block 2 not saved: its comparison is not rows of a label and one cell for each option' ] \
+    || fail "planfinish of the answer in $T/$CASE/answer did not save store with its row objects as lists of texts, and refuse block 2 with its note (exit $RC): $(cat "$T/$CASE/run.out")"
+}
