@@ -407,6 +407,12 @@ seconds again:
   nothing to pick". `foreman status` shows the same line. This line wakes the Foreman also after an idle wake, and
   again when the count changes. It is checked again in the same way as the idle line: if the belt runs again, or the
   count is not the same, the Foreman does not get the old line.
+  When a split part is still held after you released its issue (see `released but held` below), the idle line says
+  "Conveyor is idle, but <n> released card(s) are held: <card ids>" in place of "nothing to pick". While the belt is
+  paused, the paused line ends ", and <n> released card(s) are held: <card ids>". A part filed as a
+  GitHub issue is named as `#M`. A part held for its own reason (a change that waits for your yes, a wait on another
+  card, or your hold on that card after the release) is not counted. When only such parts are held, the idle line does
+  not change. This line wakes the Foreman also after an idle wake, and again when the cards it names change.
 
 On a wake for a waiting card, the Foreman does more than report it. It finds why the card waits: it reads the log of
 the card it waits on, the main-red record and the test log. Then it fixes the cause. If the belt is blocked and your

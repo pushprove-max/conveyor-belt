@@ -456,6 +456,66 @@ class Idle(unittest.TestCase):
         self.assertEqual(got, [watch_conveyor.wake(row)], "reidle()'s idle wake named a blocked card not yet reported")
 
 
+class ReleasedHeldIdle(unittest.TestCase):
+    """The idle row of acme, idle, with split part PART of #7 filed held at 18:27 and #7 released at 23:00 (relheld.py:
+    the owner's release did not reach the part, #3233)."""
+    PART = "c20261210T182707-acme-0"
+    HELDLINE = "Conveyor is idle, but 1 released card(s) are held: c20261210T182707-acme-0"
+
+    def setUp(self):
+        from pylib.foreman import common, relheld
+        self.watch_conveyor = watcher(self)
+        self.waiting, self.snap = [], snap()
+        part = {"id": self.PART, "held": True, "filedheld": True, "label": "Split part of #7", "parent": 7,
+                "time": "2026-12-10T18:27:07Z"}
+        for m, name, value in ((common, "recmain", lambda repo: "/m"),
+                               (common, "blocked_now", lambda repos, both=False: {"waiting": {"acme": self.waiting}}),
+                               (relheld, "hostread", lambda main: {"cards": {"cards": [part]}, "moved": None, "splits": [],
+                                                                   "ctl": {"released": {"7": "2026-12-10T23:00:00Z"}}}),
+                               (relheld, "freshwaits", lambda repo, main: None),
+                               (watch_record, "ask", lambda repo, main, *a, **k: (0, self.snap) if a[:1] == ("snapshot",) else (1, ""))):
+            p = mock.patch.object(m, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_the_poll_names_the_part_and_a_part_held_for_its_own_reason_keeps_todays_line(self):
+        # Bug it catches: the idle wake said "nothing to pick" while the released part sat held for hours (#3233 D4);
+        # and a part that waits for the owner's yes to a visible change is not counted, so the wake keeps today's line.
+        for waiting, want in [([], [f"idle:held:{self.PART}\tidle\t\t{self.HELDLINE}"]),
+                              ([{"ref": "Slice 1", "card": self.PART, "why": "Visible change"}], [f"idle\tidle\t\t{idle.IDLETEXT}"])]:
+            self.waiting = waiting
+            r = watch_record.Record("acme", "/m", NOW, "[]")
+            with self.subTest(waiting=waiting):
+                self.assertEqual(r.readsnap("45"), 0, "readsnap() exit")
+                self.assertEqual([x for x in r.cur if x.startswith("idle")], want, f"rows {r.cur}")
+
+    def test_idle_fresh_and_reidle_keep_the_held_line(self):
+        # Bug it catches: idle_fresh.py's check before delivery, and reidle()'s read again, made the idle line without
+        # the held parts, so the held line read as stale and was taken out of the wake before the Foreman saw it.
+        from pylib.foreman import common, idle_fresh
+        with mock.patch.object(common, "ask", lambda repo, main, *a, **k: (0, snap())):
+            self.assertEqual(idle_fresh.busy("acme", set()), (1, self.HELDLINE), "idle_fresh.busy()")
+        row, got = [f"acme\tidle:held:{self.PART}\tidle\t\t{self.HELDLINE}"], []
+        p = self.watch_conveyor.Poll(NOW)
+        p.cur = list(row)
+        with mock.patch.object(p, "putnow", lambda rows: got.append(rows) or 0):
+            self.assertEqual(p.reidle(), 0, "reidle() exit")
+        self.assertEqual(got, [row], "rows woken by reidle()")
+
+    def test_the_paused_line_names_the_part(self):
+        # Bug it catches: with the belt paused and a released card that waits on the pause, the idle wake said
+        # "paused: 1 released card(s) wait" alone and left out the part that stays held after the resume too.
+        from pylib.foreman import idle_fresh
+        self.snap = snap(control={"mode": "pause"}, queue={"next": [], "order": [],
+                                                           "cards": [{"card": "r1", "held": False, "rule": None, "waitsFor": []}]})
+        line = f"paused: 1 released card(s) wait, and 1 released card(s) are held: {self.PART}"
+        r = watch_record.Record("acme", "/m", NOW, "[]")
+        self.assertEqual(r.readsnap("45"), 0, "readsnap() exit")
+        self.assertEqual([x for x in r.cur if x.startswith("idle")], [f"idle:paused:1:held:{self.PART}\tidle\t\t{line}"],
+                         f"rows {r.cur}")
+        self.assertEqual(idle_fresh.lineof("acme: " + line), ("acme", line), "IDLERE of the paused held line")
+
+
 # The pack of the fixture main of RedRelease.
 PACK = {"owner": {"name": "ex-owner"}, "remote": "origin", "defaultBranch": "main", "productPaths": ["src/"], "linkFromMain": [],
         "labels": {"built": "built", "followup": "follow-up", "type": "bug", "priorities": ["P0", "P1", "P2"], "areaPrefix": "area:",

@@ -75,7 +75,8 @@ STUCKROW = r'''def cont: ([.pids | arrays | .[] | numbers] | if . == [] then nul
 # tree (pids), as one sent to it alone leaves those under it, the builder among them, stopped.
 # Its arguments: push, now, poll, await, hist (a slurped file, or [null]), kinds (dashboard_needs.json, slurped), idle
 # (whether the snapshot has an idle row, idle.py idlerow()), idlekey and idletext (that row's key and text: "idle"
-# and IDLETEXT, or while the belt is paused and released cards wait on it, "idle:paused:<n>" and PAUSED), and, named,
+# and IDLETEXT, or while the belt is paused and released cards wait on it, "idle:paused:<n>" and PAUSED; while
+# released-but-held parts are there, the key ends ":held:<names>" and the text is HELD or PAUSEDHELD), and, named,
 # kept and owed. OWED comes between ONE and this (problems()).
 PROBLEMS_BODY = r'''
   # $idle: the idle test of the snapshot (idle.py), which reidle() makes again, a record at a time, and a record still

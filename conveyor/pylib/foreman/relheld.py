@@ -149,26 +149,40 @@ def freshwaits(repo, main):
             if isinstance(hs, list) else {}}
 
 
+def found(r):
+    """released_held()'s [(part, issue)] of project r, [] when its record does not read. A part that health lists as
+    waiting for the owner's yes, or that a fresh snapshot shows waiting on another card or issue (freshwaits()), is
+    left out; both are read only for a project with such a part."""
+    m = common.recmain(r)
+    h = hostread(m) if m else None
+    if h is None:
+        return []
+    out = released_held(h["cards"], h["ctl"], (), h["moved"], h["splits"])
+    if out:
+        w = (common.blocked_now([r], both=True) or {}).get("waiting")
+        rows = w.get(r) if isinstance(w, dict) else None
+        ids = {y for x in rows if isinstance(x, dict) for y in (x.get("card"), x.get("ref"))} if isinstance(rows, list) else set()
+        out = released_held(h["cards"], h["ctl"], ids, h["moved"], h["splits"], freshwaits(r, m))
+    return out
+
+
+def name(c):
+    """A part's name in a line: its card id, or "#<s>" for a part filed as GitHub issue s."""
+    return c if isinstance(c, str) else f"#{c}"
+
+
+def names(r):
+    """The names (name()) of the released-but-held parts of project r (found()), in order: the idle row's (idle.py
+    idlerow())."""
+    return [name(c) for c, _ in found(r)]
+
+
 def lines(repos):
     """("<repo>: not yet reported: released but held <part> (issue #<n>)", repo, card id, s) of each released-but-held
-    part of the projects repos, in order: card id "" and s its number for a part filed as GitHub issue s ("#<s>" in the
-    line), s "" for a card. A part that health lists as waiting for the owner's yes, or that a fresh snapshot shows
-    waiting on another card or issue (freshwaits()), is left out; both are read only for a project with such a part."""
-    out = []
-    for r in repos:
-        m = common.recmain(r)
-        h = hostread(m) if m else None
-        if h is None:
-            continue
-        found = released_held(h["cards"], h["ctl"], (), h["moved"], h["splits"])
-        if found:
-            w = (common.blocked_now([r], both=True) or {}).get("waiting")
-            rows = w.get(r) if isinstance(w, dict) else None
-            ids = {y for x in rows if isinstance(x, dict) for y in (x.get("card"), x.get("ref"))} if isinstance(rows, list) else set()
-            found = released_held(h["cards"], h["ctl"], ids, h["moved"], h["splits"], freshwaits(r, m))
-        out += [(f"{r}: not yet reported: released but held {c if isinstance(c, str) else f'#{c}'} (issue #{n})", r,
-                 c if isinstance(c, str) else "", "" if isinstance(c, str) else str(c)) for c, n in found]
-    return out
+    part of the projects repos (found()), in order: card id "" and s its number for a part filed as GitHub issue s
+    ("#<s>" in the line), s "" for a card."""
+    return [(f"{r}: not yet reported: released but held {name(c)} (issue #{n})", r,
+             c if isinstance(c, str) else "", "" if isinstance(c, str) else str(c)) for r in repos for c, n in found(r)]
 
 
 def refusal(left):
