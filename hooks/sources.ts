@@ -174,9 +174,10 @@ export type Loop = { repo: string; state: string; reason: string; loop: boolean 
 // when not read and for a full test: when Release without tests is offered (parts/release-skip.js) reads both, and
 // closing: the run ended but still holds the release lock as it gives back its box (false from an older engine).
 // suiteStarted: when a release's tests started (null before, and from an older engine); reusedWhole: a release that
-// reused a pass of every file (its reused.ran is empty), so no test ran.
+// reused a pass of every file (its reused.ran is empty), so no test ran. waited: a release-prep of an older engine
+// that waited on its notes card (its record's notes.card, relnoteswait(), kept when it is stopped): that run ran no test.
 export type Suite = { repo: string; kind: string; version: string; step: string; tag: string; sha: string; since: number | null; ended: number | null; state: string; done: number | null; failed: number | null
-  coverage: string; suiteResult: string; closing: boolean; suiteStarted: number | null; reusedWhole: boolean
+  coverage: string; suiteResult: string; closing: boolean; suiteStarted: number | null; reusedWhole: boolean; waited: boolean
   machine: { kind: string; name: string; step: string; given: boolean } | null
   rerun: { pass: number; of: number | null; done: number | null; failed: number; at: number | null } | null }
 // A project's release notes drafts in the state folder (the snapshot's release.drafts: each version with a draft, kept
@@ -587,6 +588,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
       .map((x: any): Suite => ({ repo, kind: one(x.kind), version: one(x.version), step: one(x.step), tag: x.kind === 'release' ? one(j.release?.tag) : '', sha: one(x.sha), since: time(x.since), ended: time(x.ended), state: one(x.state), done: num(x.done), failed: num(x.failed),
         coverage: one(x.coverage), suiteResult: one(x.suiteResult), closing: x.closing === true, suiteStarted: time(x.suiteStarted),
         reusedWhole: !!x.reused && typeof x.reused === 'object' && Array.isArray(x.reused.ran) && x.reused.ran.length === 0,
+        waited: !!x.notes && typeof x.notes === 'object' && typeof x.notes.card === 'string' && x.notes.card !== '',
         machine: x.machine && typeof x.machine === 'object' && (x.machine.kind === 'ssh' || x.machine.kind === 'devbox') && one(x.machine.name)
           ? { kind: x.machine.kind, name: one(x.machine.name), step: one(x.machine.step), given: x.machine.kind === 'devbox' && one(x.machine.step) === 'done' && one(x.machine.lease) !== '' } : null,
         rerun: x.rerun && typeof x.rerun === 'object' && num(x.rerun.round) !== null ? { pass: x.rerun.round, of: num(x.rerun.of), done: num(x.rerun.files?.done),

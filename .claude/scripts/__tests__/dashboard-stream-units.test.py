@@ -36,6 +36,13 @@ class UnitsSnap(unittest.TestCase):
         merged = {**lp, "merged": "2026-01-02T03:04:05Z"}
         self.assertEqual(ds.units_snap({"pushedCards": rows, "health": {"landingPr": merged}})["pushedCards"], [])
 
+    def test_full_test_keeps_runs(self):
+        # Bug it catches: fullTest was cut to command and running, so /units took every engine for one that writes no
+        # suiteStarted (hooks/sources.ts suiteStarts), and Actions showed a release stopped before its tests started
+        # in place of the older full test result.
+        snap = {"fullTest": {"command": True, "running": None, "runs": [], "other": 1}}
+        self.assertEqual(ds.units_snap(snap)["fullTest"], {"command": True, "running": None, "runs": []})
+
 
 class StreamDoc(unittest.TestCase):
     def test_rebuilding_names_when_the_kept_snapshot_was_made(self):

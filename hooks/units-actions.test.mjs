@@ -169,6 +169,18 @@ test('the full test suite line ranks a published kept pass by the start of its s
   assert.equal(await fullTail([fullAgo(1), rel], null), 'failed 24h 0m ago')
   assert.equal(await fullTail([FULL_7D, { ...rel, ended: null }], null), 'passed · release 1.2.0')
 })
+// Catches a published kept pass aged from the publish time: a release-prep pass of 1.2.0, published a day later with
+// no suite run, showed `passed 1m ago`. Its record keeps the pass's since and suiteResult, no suiteStarted.
+test('the full test suite line ages a published kept pass from its suite, not from the publish time', async () => {
+  const rel = relRec('1.2.0', 60 / 86_400, { since: at(1), suiteResult: 'passed' })
+  assert.equal(await fullTail([FULL_7D, rel]), 'passed 24h 0m ago · release 1.2.0')
+})
+// Catches a release suite stopped on an older engine dropped for the older failure: the stop leaves state stopped and
+// an end, but no suiteResult, and that engine writes no suiteStarted.
+test('the full test suite line shows a release suite stopped on an older engine', async () => {
+  const rel = relRec('1.3.0', 0.01, { step: 'release-prep', state: 'stopped', since: at(0.1) })
+  assert.equal(await fullTail([FULL_7D, rel], null), 'stopped 14m ago · release 1.3.0')
+})
 // Catches a newer release that ran no suite shown as the last suite run: Release without tests drops suiteResult and
 // has no suiteStarted; a pass reused whole (reused.ran empty) keeps suiteResult passed but ran no test.
 test('the full test suite line skips a newer release that ran no suite', async () => {

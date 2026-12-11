@@ -228,7 +228,8 @@ def figures_only(old, new):
 # is the Board's alone and grows with the Tests page's history. `declined` and `declinedRest` are cut to the judge's
 # lines, by id, who and time; `open` to the two lists /units reads; `control` to its order, the pins that put the
 # follow-up cards to build next in pick order, and its mode, which gives the pane's Actions tab Pause, Resume and Stop
-# now; `fullTest` to its command and running, which give it Push landed and Run full test suite; `release` to its tag, for
+# now; `fullTest` to its command and running, which give it Push landed and Run full test suite, and runs, whose presence
+# tells it the engine writes a release record's suiteStarted (hooks/sources.ts suiteStarts); `release` to its tag, for
 # Release without tests, and drafts, the release notes drafts that give it Release notes <version>; `recordsNow` to its building and waitingCount, the
 # loop's counts now that /units gives while the snapshot is behind (the snapshot carries recordsNow then); `testMap` to the test map's
 # state (conveyor/lib/testmap.sh mapstate()), which /units shows from the feed while its stream is live and has a
@@ -241,7 +242,7 @@ UNITS_SUBPARTS = {
     'testMap': TEST_MAP_PARTS,
     'open': ('umbrellas', 'held'),
     'control': ('order', 'mode'),
-    'fullTest': ('command', 'running'),
+    'fullTest': ('command', 'running', 'runs'),
     'release': ('tag', 'drafts'),
 }
 

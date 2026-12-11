@@ -137,14 +137,22 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
     // A release record counts only for a suite it ran, as the record itself says: a suiteResult of its own (not a pass
     // reused whole, where no test ran), or a suiteStarted (its tests started: a stop by the owner drops the
     // suiteResult). Release without tests has neither. An older engine writes no suiteStarted (full.suiteStarts not
-    // true): there a release under way with no suiteResult yet counts as running. A release under way whose suite has
-    // its result (a kept pass it publishes) shows the result with no age: its record keeps no end of that suite.
+    // true): there a release with no suiteResult counts while under way or stopped (relsuite() drops a kept suiteResult
+    // as its suite starts, and a stop writes none), unless it waited on its notes card (waited): that run ran no test,
+    // and a stop of the wait marks it stopped too. A release under way whose suite has its result (a kept pass it publishes) shows the result with no age: its record keeps no end of that suite.
+    // A result ages from the record's end only when the record shows that its own suite made it: a suiteStarted, or
+    // state failed, which only its own suite writes. Else a release's (step release) result is kept: it ages from its
+    // since, the start of the suite it kept, never from its end, which is when it published. An older engine's release
+    // whose own suite passed shows no sign of it, so it too ages from its since: at most its suite's time too old.
     const ago = (t: number) => `${fmtSec(Math.max(0, Math.round((now - t) / 1000)))} ago`
+    const old = loop.full?.suiteStarts !== true
     const runs = (snap.suites ?? []).filter(x => recOf(x.repo) === own).flatMap(x => {
       const at = x.since ?? x.ended ?? 0
       if (x.kind !== 'release') return [{ at, text: x.ended === null ? 'running' : `${x.suiteResult || x.state} ${ago(x.ended)}` }]
-      const ran = x.suiteResult !== '' ? !x.reusedWhole : x.suiteStarted !== null || (x.ended === null && loop.full?.suiteStarts !== true)
-      const text = x.ended === null ? x.suiteResult || 'running' : `${x.suiteResult || x.state || 'state not read'} ${ago(x.ended)}`
+      const ran = x.suiteResult !== '' ? !x.reusedWhole
+        : x.suiteStarted !== null || (old && !x.waited && (x.ended === null || x.state === 'stopped'))
+      const kept = x.step === 'release' && x.suiteResult !== '' && x.suiteStarted === null && x.state !== 'failed'
+      const text = x.ended === null ? x.suiteResult || 'running' : `${x.suiteResult || x.state || 'state not read'} ${ago(kept ? x.since ?? x.ended : x.ended)}`
       return ran ? [{ at, text: `${text} · release ${x.version}` }] : []
     })
     const result = runs.sort((a, b) => b.at - a.at)[0]?.text ?? 'no run yet'
