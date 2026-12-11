@@ -691,12 +691,13 @@ case_keep() {
     || { echo "the keeper could not be made the case's subreaper: the subreaper builtin is not loaded in its bash or failed" >&2; exit 1; }
   # Told to end, it ends what the case left in its slot's Zygote too (zyg_end), once the case's own processes are
   # gone, so the case starts no call after it.
-  trap 'trap "" TERM INT HUP; [ -z "$p" ] || case_end "$p"; zyg_end; [ -z "$guard" ] || { kill -USR1 "$guard"; wait "$guard"; } 2>/dev/null; exit 143' TERM INT HUP
-  # The watch's, timer's and guard's clock below: `read -t` on a FIFO no one writes (tick), which waits as a sleep does
-  # with no process of its own (#1700). Each once waited on a background sleep and, told to end, ended it in its trap
-  # by `kill $(jobs -p); wait`: one, told TERM so, spun at full CPU with no child, and the keeper's wait for it held a
-  # case that passed past its file's time limit, until the guard's. Now the watch ends at once (KILL), and leaves
-  # nothing for case_end. The keeper makes the FIFO, so neither starts a process a TERM could leave.
+  trap 'trap "" TERM INT HUP; [ -z "$p" ] || case_end "$p"; zyg_end; case_guardoff; exit 143' TERM INT HUP
+  # The watch's, timer's and guard's clock below: `read -t` on a FIFO that only this keeper writes (tick), and only to
+  # end its guard (case_guardoff), which waits as a sleep does with no process of its own (#1700). Each once waited on
+  # a background sleep and, told to end, ended it in its trap by `kill $(jobs -p); wait`: one, told TERM so, spun at
+  # full CPU with no child, and the keeper's wait for it held a case that passed past its file's time limit, until the
+  # guard's. Now the watch ends at once (KILL), and leaves nothing for case_end. The keeper makes the FIFO, so neither
+  # starts a process a TERM could leave.
   { mkfifo "$T/$CASE.tick" && exec {tick}<> "$T/$CASE.tick" && rm -f "$T/$CASE.tick"; } \
     || { echo "FAIL [$CASE]: its keeper could not make its clock, the FIFO $T/$CASE.tick" >> "$T/$CASE.out"; echo 1 > "$T/$CASE.rc"; exit 0; }
   ( while kill -0 "$CASE_WORKER" 2>/dev/null; do
@@ -734,25 +735,37 @@ case_keep() {
   # 3 s grace says so in the case's output, stops this keeper, kills every child of it (wait_end) and the case's
   # group, and kills the keeper: the case keeps the status it wrote, and the run goes on. The guard is no process the
   # case left (case_kids). It ignores TERM: the runner, told to end, tells this keeper's whole group to
-  # (run_case), and waits for this keeper, which may be the one that does not end. Only this keeper ends it (USR1),
-  # and once it acts it ignores that too, so it never leaves this keeper stopped. A keeper gone before then (its parent
-  # is no longer this one) is not looked for: its pid may be another process's. It waits on the keeper's clock (tick,
-  # above), so its USR1 trap has no sleep to end and runs no `wait` (#1700): this keeper's `wait "$guard"` never hangs.
-  [ -z "${CASE_LIMIT:-}" ] || { ( trap '' TERM; trap 'exit 0' USR1
-      read -rt $((CASE_LIMIT + 3)) -u "$tick" # the keeper's time to end what the case left
-      trap '' USR1; local g=$BASHPID k
+  # (run_case), and waits for this keeper, which may be the one that does not end. Only this keeper ends it, with a
+  # line on the keeper's clock (tick, above; case_guardoff), and once it acts it reads no more, so it never leaves this
+  # keeper stopped. A keeper gone before then (its parent is no longer this one) is not looked for: its pid may be
+  # another process's. It has no sleep and runs no `wait` (#1700): this keeper's `wait "$guard"` never hangs.
+  [ -z "${CASE_LIMIT:-}" ] || { ( trap '' TERM
+      ! read -rt $((CASE_LIMIT + 3)) -u "$tick" || exit 0 # the keeper's time to end; a line: it ended in time
+      local g=$BASHPID k
       [ "$(ps -o ppid= -p "$g" | tr -d ' ')" = $$ ] || exit 0
       echo "note [$CASE]: the case's keeper had not ended $((CASE_LIMIT + 3)) s after the case ended (its time limit and 3 s); it and its subshells were killed" >> "$T/$CASE.out"
       kill -STOP $$; for k in $(case_kids "$g"); do wait_end "$k"; done
       kill -KILL -- "-$p" 2>/dev/null; kill -KILL $$ ) > /dev/null 2>&1 & guard=$!; }
-  kill -KILL "$watch" 2>/dev/null; wait "$watch" 2>/dev/null # KILL, as the timer's above: a TERM to it can be lost
+  kill -KILL "$watch" 2>/dev/null; wait "$watch" 2>/dev/null; watch='' # KILL, as the timer's above: a TERM to it can be lost
   # What the case left in its slot's Zygote is ended first (zyg_end), as case_end ends the rest.
   zyg_end
   # Nothing left (case_none): no look for what the case left, and the slot's watcher is told so on its pipe (w,
   # run_case), so it ends with no look either (slot_watch). A watcher already gone does not end this keeper (PIPE).
   if case_none; then trap '' PIPE; { echo "$SLOT_NONE_LEFT" >&"$w"; } 2>/dev/null; else case_end "$p"; fi
-  [ -z "$guard" ] || { kill -USR1 "$guard" 2>/dev/null; wait "$guard" 2>/dev/null; }
+  case_guardoff
   exit 0
+}
+# The end of the keeper's guard (case_keep), at the keeper's own end or as it is told to end: a line on the keeper's
+# clock (tick) ends the guard's read, and the keeper waits for the guard. The watch, the only other reader of that clock
+# by then (the timer ended before the guard began), is ended first where it may still run (the keeper told to end just
+# after the guard began). Bug (#3229): the keeper ended the guard with USR1, and one that came after the guard's last
+# look for traps but before its read began was not acted on until that read timed out: the keeper, its case's slot and
+# its file waited the case's time limit and 3 s more after the case had passed, and a file was stopped at its own limit
+# with no case failed. A line written before the read begins waits in the FIFO for it.
+case_guardoff() {
+  [ -n "${guard:-}" ] || return 0
+  [ -z "${watch:-}" ] || { kill -KILL "$watch"; wait "$watch"; } 2>/dev/null
+  { echo >&"$tick"; wait "$guard"; } 2>/dev/null
 }
 # True when the case left no process, read in this keeper with no process started: on Linux the keeper is the
 # subreaper of all the case started (run_case), so a process the case left is a child of the keeper or under one,
