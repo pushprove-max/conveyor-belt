@@ -29,6 +29,78 @@ t_askedfiledcard() {
     || fail "cardland() of c7 (no GitHub issue), whose kept filed list names the follow-up card $fu, did not end landed with a filed line naming it (exit $RC): $l $(cat "$T/$CASE/run.out")"
 }
 
+# #3235 slice 2. Bug it catches: a card that landed and was then blocked only as its filed list could not be read could
+# not be ended: `retry` gave it back to be built and landed again (or, once pushed, refused it as landed). c7, the card
+# of #7, lands through the real cardland() with the kept list of t_askedfiledcard (a hex<TAB>card-id line), read by the
+# reader before slice 1 (askfiledre() of "#<issue>" lines alone), so it ends blocked as the card of the incident did.
+# A retry while the list has a line of another shape is refused, c7 still blocked. Then, the list put back,
+# `retry 7` (the command's form for a card of a GitHub issue; c7 is no card id it takes), with the reader of now,
+# must end it landed: one picked, one build and one landed line, then a filed line naming the follow-up card, no blocked
+# line left in the records, and that blocked line in the retried file. Review E1, E3, E4 and E5 are checked on the way.
+t_askedfiledretryland() {
+  ckpt ready_to_land
+  local fu=c20261101T000001-main-0 l
+  mkdir -p "$ST/kept/c7" && printf '%s\t%s\n' "$(printf '%064d' 0 | tr 0 a)" "$fu" > "$ST/kept/c7/filed" || fail "the kept filed list could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 3
+    askfiledre() { printf "%s" "[0-9a-f]+$(printf "\t")#[1-9][0-9]*"; }
+    c=c7 n=7 br="" wt=$FXWT rc=0 own="" sec=1 issue="" go=end last="" fileup="" dec="" left="" yesfrom="" ro="[]" cwaived="" tskip="" cmsg=$(jq -r .msg "$FXWT.ready") redt="" redout=""
+    cardland; echo "go=$go"'
+  l=$(st 'select(.card == "c7" and .step == "blocked") | .filing' | jq -sc .)
+  [ "$l" = '[true]' ] || fail "cardland() of c7 under the reader before slice 1 did not block its filing (exit $RC): $l $(cat "$T/$CASE/run.out")"
+  # A list that still cannot be read refuses the retry and leaves c7 blocked, not given back to be built again.
+  cp "$ST/kept/c7/filed" "$T/$CASE/filed" && echo 'not a line' >> "$ST/kept/c7/filed" || fail "the kept filed list could not be spoiled"
+  ! loop retry 7 > "$T/$CASE/retry.out" 2>&1 && grep -q 'its filing step failed again: .*not a line; nothing changed' "$T/$CASE/retry.out" \
+    && [ "$(st 'select(.card == "c7" and .step == "blocked") | .filing' | jq -sc .)" = '[true]' ] \
+    || fail "retry 7 with a filed list that still cannot be read did not refuse and leave c7 blocked: $(cat "$T/$CASE/retry.out")"
+  mv -f "$T/$CASE/filed" "$ST/kept/c7/filed" || fail "the kept filed list could not be put back"
+  # Review E5. Bug: `retry 7 --fresh` said it succeeded and dropped the option. It is refused, c7 still blocked.
+  ! loop retry 7 --fresh > "$T/$CASE/retry.out" 2>&1 && grep -q 'do not apply; retry it without them; nothing changed' "$T/$CASE/retry.out" \
+    && [ "$(st 'select(.card == "c7" and .step == "blocked") | .filing' | jq -sc .)" = '[true]' ] \
+    || fail "retry 7 --fresh of c7, landed and blocked on its filed list, was not refused with c7 left blocked: $(cat "$T/$CASE/retry.out")"
+  # Review E1. Bug: findings outside its change, moved to its kept folder by block(), were left unfiled as the retry
+  # ended c7 landed. With them kept, the retry is refused, naming that file, and c7 stays blocked with no filed line.
+  echo '[P3] a.txt:1 wrong word' > "$ST/kept/c7/outside" || fail "the kept outside findings could not be written"
+  ! loop retry 7 > "$T/$CASE/retry.out" 2>&1 && grep -qF "outside its change in $ST/kept/c7/outside were not filed" "$T/$CASE/retry.out" \
+    && [ "$(st 'select(.card == "c7" and (.step | IN("filed", "blocked"))) | [.step]' | jq -sc .)" = '[["blocked"]]' ] \
+    || fail "retry 7 of c7 with findings outside its change kept was not refused with c7 left blocked: $(cat "$T/$CASE/retry.out")"
+  rm -f "$ST/kept/c7/outside"
+  loop retry 7 > "$T/$CASE/retry.out" 2>&1 || fail "retry 7 failed: $(cat "$T/$CASE/retry.out")"
+  l=$(st 'select(.card == "c7" and (.step | IN("picked", "build", "landed", "filed", "blocked"))) | [.step, .asked]' | jq -sc .)
+  [ "$l" = "[[\"picked\",null],[\"build\",null],[\"landed\",null],[\"filed\",[\"$fu\"]]]" ] \
+    && jq -e 'select(.card == "c7" and .step == "blocked" and (.retriedAt | type) == "string")' "$ST/retried.jsonl" > /dev/null \
+    || fail "retry 7 did not end c7 landed, with no build or landing again and a filed line naming $fu: $l $(cat "$T/$CASE/retry.out")"
+  # Review E3. Bug: the snapshot listed c7 twice, its landed row and its moved blocked line as a retried row. The real
+  # snapshot is built, as the rows it lists come from the live and the retried records together (assemble.py).
+  loop snapshot --fresh > "$T/$CASE/snap.json" || fail "the snapshot failed"
+  l=$(jq -c '[.metrics.cards[] | select(.card == "c7") | .state]' "$T/$CASE/snap.json")
+  [ "$l" = '["landed"]' ] || fail "the snapshot after the retry did not list c7 once, as landed: $l"
+  # Review E4. Bug: a retry whose blocked line was not moved (its move failed) wrote the same filed line again the next
+  # time. The blocked line is put back in the records, and a second retry writes no second filed line.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'jq -c "select(.card == \"c7\" and .step == \"blocked\") | del(.retriedAt, .retriedBy)" "$ST/retried.jsonl" | stdb append cards sync'
+  loop retry 7 > "$T/$CASE/retry.out" 2>&1 || fail "the second retry 7 failed: $(cat "$T/$CASE/retry.out")"
+  l=$(st 'select(.card == "c7" and (.step | IN("filed", "blocked"))) | [.step]' | jq -sc .)
+  [ "$l" = '[["filed"]]' ] || fail "a second retry 7 of c7, its blocked line put back, did not leave one filed line and no blocked line: $l"
+}
+
+# Review E2. Bug: `retry 0` ended a card with no GitHub issue landed, though the command takes such a card by its card id
+# alone. c7 lands as a card with no GitHub issue under the reader before slice 1 and ends blocked; `retry 0` is refused,
+# naming how to retry it, and c7 stays blocked with no filed line.
+t_askedfiledretryzero() {
+  ckpt ready_to_land
+  mkdir -p "$ST/kept/c7" && printf '%s\t%s\n' "$(printf '%064d' 0 | tr 0 a)" c20261101T000001-main-0 > "$ST/kept/c7/filed" || fail "the kept filed list could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 3
+    askfiledre() { printf "%s" "[0-9a-f]+$(printf "\t")#[1-9][0-9]*"; }
+    c=c7 n=0 br="" wt=$FXWT rc=0 own="" sec=1 issue="" go=end last="" fileup="" dec="" left="" yesfrom="" ro="[]" cwaived="" tskip="" cmsg=$(jq -r .msg "$FXWT.ready") redt="" redout=""
+    cardland'
+  [ "$(st 'select(.card == "c7" and .step == "blocked") | .filing' | jq -sc .)" = '[true]' ] || fail "cardland() of c7 did not block its filing: $(cat "$T/$CASE/run.out")"
+  ! loop retry 0 > "$T/$CASE/retry.out" 2>&1 && grep -q 'no issue is #0' "$T/$CASE/retry.out" \
+    && [ "$(st 'select(.card == "c7" and (.step | IN("filed", "blocked"))) | [.step]' | jq -sc .)" = '[["blocked"]]' ] \
+    || fail "retry 0 was not refused with c7 left blocked: $(cat "$T/$CASE/retry.out")"
+}
+
 # #3231 D3, review E1. Bug it catches: the card's record named no issue that a FILE answer filed: the answer to a
 # blocked card (decide) printed the numbers alone, and its issue's next card, after a retry, is another card. Issue 7
 # has card c0, landed, then c1, blocked, then c2, landed; a FILE answer filed one held issue for each (#100101 to

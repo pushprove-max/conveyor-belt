@@ -6,7 +6,8 @@
 # keeps a raised dollar limit for that issue (usdraise(), below) and gives its card back. `retry <umbrella>` of a split
 # into cards with no GitHub issue gives back each of its slices that is blocked, shut or gone from the queue
 # (umbrellaback(), lib/partwait.sh). A card blocked on the owner's question is given back only with a decision kept
-# since it blocked, or with `--no-decision` (ownerdecided(), below).
+# since it blocked, or with `--no-decision` (ownerdecided(), below). A card that landed and was blocked only as its
+# filed list could not be read runs that filing step again and ends landed, not given back (refiling(), below).
 . "$HERE/lib/prompts.sh" || exit 1
 # What health() reads (the test-slot pool), for the stuck cards whose own process is alive (stuckalive(), below).
 . "$HERE/lib/slots.sh" || exit 1
@@ -29,6 +30,8 @@
 # The record of the cards with no GitHub issue, which a land-branch card given back joins (branchback(), lib/lane.sh).
 . "$HERE/lib/testaction.sh" || exit 1
 . "$HERE/lib/lane.sh" || exit 1
+# The filed list's reader (askedfiled()) and the reason of its failure (ASKEDUNREAD), for refiling() below.
+. "$HERE/lib/decision.sh" || exit 1
 # --usd <dollars>: the issue's raised dollar limit, a whole number from 1 to 100000 (the range of cardusd), of an issue
 # named by its number of up to 9 digits (the keys ctlcheck(), lib/control.sh, reads: a longer one would make the control
 # record unreadable); USDRAISE holds it for retryagain(), FRESH the --fresh of the other form, and NODECISION its
@@ -330,6 +333,40 @@ retryheld() { # <issue | card id>
   [[ ! $1 =~ ^[0-9]+$ ]] && [ -s "$TACARDS" ] \
     && tcentry "$1" "$(jq -c '.cards | arrays' "$TACARDS" 2> /dev/null)" | jq -e '.held == true' > /dev/null 2>&1
 }
+# Under the lock: a card of <issue | card id> that landed and was then blocked only as the engine could not read the held
+# issues its FILE answers filed (ASKEDUNREAD, landfile(), lib/cardland.sh) runs that filing step again (askedfiled(),
+# lib/decision.sh): its filed line is written, as landfile() writes it, and its blocked line moves to the retried file,
+# so the card ends landed, with no build and no second landing. Not a card whose landing left more to file (filing or
+# leftover on its landed line); not issue 0, which retry() refuses with the card ids to name. One with findings outside
+# its change in <card>.outside, or in its kept folder once block() moved it there (capheals() of them never ran either),
+# is refused, naming that file, as are --fresh and --usd for such a card: there is no card to give back. 2 when there is
+# no such card; 1, the cause said, when the read fails again, the card or an option is refused or a write fails. A
+# filed line of the same asked list that an earlier retry wrote (its blocked line not moved then) is not written again.
+# Bug: retry gave such a card back to be built again, or, once it was pushed, refused it as landed, so it stayed
+# blocked for good.
+refiling() { # <issue | card id>
+  local l c n fa o
+  [[ ! $1 =~ ^0+$ ]] || return 2
+  if [[ $1 =~ ^[0-9]+$ ]]; then l=$(stdb ask issue cards "$1"); else l=$(stdb ask card "$1"); fi \
+    || { echo "conveyor: the card records of $1 could not be read; nothing changed" >&2; return 1; }
+  IFS=$'\t' read -r c n < <(jq -rs --arg r "$ASKEDUNREAD" 'map(select(.step | IN("landed", "closed", "blocked"))) | group_by(.card)[]
+    | select((last | .step == "blocked" and .filing == true and (.reason | strings | startswith($r)))
+      and (map(select(.step == "landed")) | length == 1 and all(.filing != true and .leftover != true)))
+    | [.[0].card, (last | .issue)] | @tsv' <<<"$l" 2>/dev/null | tail -n 1)
+  [ -n "${c:-}" ] || return 2
+  for o in "$CARDS/$c.outside" "$ST/kept/$c/outside"; do
+    [ ! -s "$o" ] || { echo "conveyor: card $c landed, but the findings outside its change in $o were not filed either, so retry does not end it; file them by hand, remove that file and retry it again; nothing changed" >&2; return 1; }
+  done
+  [ -z "$FRESH$USDRAISE" ] || { echo "conveyor: card $c landed and is blocked only as its filed list could not be read, so there is no card to give back: --fresh and --usd do not apply; retry it without them; nothing changed" >&2; return 1; }
+  fa=$(askedfiled "$c" "$n") || { echo "conveyor: card $c landed, and its filing step failed again: $fa; nothing changed" >&2; return 1; }
+  [ "$fa" = '[]' ] || jq -se --arg c "$c" --argjson a "$fa" 'any(.[]; .card == $c and .step == "filed" and .asked == $a)' <<<"$l" > /dev/null 2>&1 \
+    || { l=$(line "$c" "$n" filed ok "{\"asked\":$fa}") && append "$l"; } \
+    || { echo "conveyor: card $c landed, but its filed line could not be written; nothing changed" >&2; return 1; }
+  MOVETAG='if .retriedAt == null then . + {retriedAt: $at} + (if $by == "" then {} else {retriedBy: $by} end) else . end' \
+    moveout '.card == $c and .step == "blocked"' --arg c "$c" --arg by "${RETRYREC:-${RETRYBY:-}}" \
+    || { echo "conveyor: card $c landed and its filed line is written, but its blocked line could not be moved to $RETRIED, so it is still blocked" >&2; return 1; }
+  echo "conveyor: card $c landed, and its filing step ran again$([ "$fa" = '[]' ] || echo ", its filed line naming $(jq -r 'map(if type == "number" then "#\(.)" else . end) | join(", ")' <<<"$fa")"): it ends landed, with no build and no second landing; its blocked line is in $RETRIED"
+}
 # A held issue (setup holds every open one) would stay off the belt once its card is given back: the owner's retry
 # releases it too, under the same lock, once the retry is done. A refused retry leaves the hold as it was. Its name is
 # not again(): lib/donewhen.sh, which this command loads, has an again() that card.sh calls (tools/fnclash.sh).
@@ -534,6 +571,9 @@ DEPSHOLD=$(jq -r "$DEPS"'cardbaddeps | badrule // empty' <<<"$GHISSUE" 2>/dev/nu
 # GitHub here, before the lock, and of the issue read above for an umbrella: never under the lock (partlabels()).
 # shellcheck disable=SC2034 # read by partrestore() (lib/partwait.sh)
 PARTLABELS=$(partlabels "$2" "$GHISSUE")
-locked retryagain "$2" ${FRESH:+fresh}; rc=$?; rm -f "$SAIDFILE"
+# A landed card blocked only by the filed list's read runs that step again, and is not given back (refiling()).
+locked refiling "$2"; rc=$?
+[ "$rc" != 2 ] || { locked retryagain "$2" ${FRESH:+fresh}; rc=$?; }
+rm -f "$SAIDFILE"
 [ "$rc" != 0 ] || [ -z "$DEPSHOLD" ] || echo "conveyor: issue #$2 waits on $DEPSHOLD; the pick does not take it while that line stands"
 exit "$rc"

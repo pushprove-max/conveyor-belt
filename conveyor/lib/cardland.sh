@@ -682,10 +682,11 @@ cardland() {
 # review kept, or, with a follow-up not withdrawn, landed with its filing open; 1. The held issues the owner's FILE
 # answers filed (askedfiled(), lib/decision.sh: each an issue number, or the card id of a follow-up card that an
 # earlier engine made) go on its filed line as asked; with neither filing, on a filed line of
-# their own. A list that cannot be read is a failed step too.
+# their own. A list that cannot be read is a failed step too (ASKEDUNREAD), which `retry <card>` runs again (refiling(),
+# commands/retry.sh).
 landfile() {
   local fa up=$fileup$dec
-  fa=$(askedfiled "$c" "$n") || { landfail "the card landed, but the engine could not read the held issues that the owner's FILE answers filed, so no filed line names them: $fa"; return 1; }
+  fa=$(askedfiled "$c" "$n") || { landfail "$ASKEDUNREAD: $fa"; return 1; }
   if [ -n "$fileup" ]; then
     fileup=''; ups=$(followups "$c" "$issue" "$wt.review") \
       || { landfail "the card landed, but the engine could not file its follow-ups. The findings are in the kept review: $ups"; return 1; }

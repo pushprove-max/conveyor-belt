@@ -222,6 +222,10 @@ askfiled() { # <card> <option> <question> <follow-ups json>
 # of it landed (a retry gives the issue a new card); for a card with no GitHub issue, each card its entry of TACARDS
 # was (tcentry(), lib/partwait.sh). Bug it stops: the card's record named none of the issues filed. Fails, with the
 # cause on stdout, when the records or a list cannot be read, or a list has a line of another shape (named).
+# ASKEDUNREAD: the reason of the block of a landed card whose failure was this read (landfile(), lib/cardland.sh),
+# which `retry` reads to run that step again (refiling(), commands/retry.sh).
+# shellcheck disable=SC2034 # read by landfile() (lib/cardland.sh) and refiling() (commands/retry.sh)
+ASKEDUNREAD="the card landed, but the engine could not read the held issues that the owner's FILE answers filed, so no filed line names them"
 askedfiled() { # <card> <issue>
   local c f l cs re ids=()
   re=$(askfiledre 2>&1) || { echo "the shape of a filed list's line is unknown: $re"; return 1; }

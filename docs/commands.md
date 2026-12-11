@@ -98,6 +98,11 @@
   work. An issue closed while its card was blocked is picked again on its own once it is opened again. A card that
   stopped for your yes to a visible change is the exception: if the issue's `## What customers or staff will see`
   section changed after the card stopped, the issue asks for a different change, and the next card builds from nothing.
+  A card that landed and then blocked only because Conveyor could not read the list of held issues that your FILE
+  answers filed is not built again: `retry <issue>`, or `retry <card id>` for a card with no GitHub issue, reads that
+  list again, writes the card's `filed` line and ends the card as landed. If the list still cannot be read, `retry`
+  says why and changes nothing. It also changes nothing with `--fresh` or `--usd`, or when the card has review findings
+  outside its change that were not filed: `retry` names their file, which you file by hand and remove before you retry.
   If the issue is held, `retry` also releases it. A retry by the Foreman, by the standing kind `review-retry`, or by
   an answer to a decision that you did not give (on the Board, or with `decision.sh answer ... --by owner`), does not: the issue stays held, and `retry` says so. One hold is not yours: Conveyor holds an issue
   when its card stops on a question to you. After you answer in the issue, such a retry releases that hold too, unless
