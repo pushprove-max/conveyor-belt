@@ -112,7 +112,10 @@
   // back would be held as still in the base, and a merge would drop it as deleted here. A read passed over that began
   // after the one taken but not after the lab's last PUT ended may hold pins another page saved after that PUT: its list
   // cannot tell, so the lab's next PUT reads the plan list again first (put.stale: keepPins()). Bug: Undo or the next
-  // PUT then sent the list from before, and erased a pin another page saved while the PUT was in flight.
+  // PUT then sent the list from before, and erased a pin another page saved while the PUT was in flight. A read begun
+  // while a PUT is in flight (put.ended is Infinity until it ends) is passed over the same way, also at a change or
+  // Undo. Bug: such a read taken at a change or Undo became the base, the PUT's answer set the base back to the list it
+  // sent, and the host refused the queued PUT.
   function hostPins(st, plan, mine = false) {
     if (!(BEGAN.get(st.held) > BEGAN.get(plan))) st.held = plan;
     plan = st.held;
@@ -316,7 +319,8 @@
   // first (hostPins()), so the PUT keeps a pin another page saved then. Each PUT has the base put.at, so the host
   // refuses it when another page saved pins this lab has not read yet (they are merged at the next read: put.fail).
   // Bug: a PUT sent before that read (also Undo's) replaced the host's list and erased those pins. A refusal is said in
-  // the lab until a later PUT is taken. The mark() of each PUT's end is kept (put.ended: hostPins()). After a read passed
+  // the lab until a later PUT is taken. The mark() of each PUT's end is kept (put.ended: hostPins(); Infinity while it
+  // is in flight). After a read passed
   // over as one that may be from before that end (put.stale), the plan list is read again (api.read()) and its record
   // taken first, so the PUT keeps a pin another page saved while the last PUT was in flight; a failed read is said as a
   // refusal.
@@ -345,7 +349,7 @@
         });
         return;
       }
-      put.busy = true; put.again = false;
+      put.busy = true; put.again = false; put.ended = Infinity;  // not ended: a read begun now may be from before it
       const pins = clone(st.pins), base = put.at;
       put.known = put.known.concat(canon(pins)).slice(-KNOWN);
       window.fetch(`api/plans/${encodeURIComponent(id)}/pins`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo, pins, base }) })

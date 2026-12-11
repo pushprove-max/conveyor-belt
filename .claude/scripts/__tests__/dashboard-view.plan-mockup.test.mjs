@@ -5,6 +5,7 @@
 // picked, and moves the focus with the page left where it is. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { deliver, next, settle, full, cases, cssAt, advance } from './dashboard-view.helpers.mjs';
 import { v2, key, $, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
@@ -748,6 +749,54 @@ test('Undo clicked while a PUT is in flight keeps the pin and reply another tab 
   assert.equal(puts[1].find((x) => x.id === 'pin-2').status, 'addressed', 'the PUT keeps pin 2 addressed');
   assert.equal(puts[1].find((x) => x.id === 'pin-3').status, 'open', 'the PUT has pin 3 open again');
   assert.equal(puts[1].length, 200, 'no pin is put twice');
+});
+
+// A lab whose first PUT (pin 2 addressed) is in flight when its poll answers with tab B's pin #200 and reply to pin 2,
+// both saved after that PUT was stored; act(w) is what tab A does then. The PUT stub refuses a base that is not the
+// host's list, as planpinsw() does. Returns the PUTs the host stored and the lab's text once the queued send ends.
+async function inFlightPoll(act) {
+  const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
+  const stored = host.map((p) => (p.num === 2 ? { ...p, status: 'addressed', replies: ['Tab B reply'] } : p)).concat(at(200, 'Tab B 200'));
+  let answer = null, kept = host;
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    const { pins, base } = JSON.parse(opt.body), first = !answer;
+    if (!isDeepStrictEqual(base, first ? host : kept)) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('the pins on the host changed') });
+    puts.push(pins); kept = pins;
+    const ok = { ok: true, status: 200, text: () => Promise.resolve('') };
+    if (!first) return Promise.resolve(ok);
+    kept = stored;                                                          // tab B saves after the host stores it
+    return new Promise((done) => { answer = () => done(ok); });
+  };
+  $(w, '#plan-pin-stat-pin-2').click();                                     // tab A marks pin 2 addressed
+  advance(w, 1000); await settle();                                         // its PUT is sent; its answer waits
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: stored }]) });
+  w.clock += 60000;
+  await act(w, async () => { next(w, full()); await settle(); await settle(); });  // the poll's answer comes
+  answer(); await settle(); await settle();                                 // then the first PUT's, before the queued send
+  advance(w, 1000); await settle(); await settle(); await settle();
+  return { puts, text: $(w, '.plan-mockup').textContent };
+}
+const keptBoth = ({ puts, text }, pin3) => {
+  assert.doesNotMatch(text, /not kept on the host/, 'the host takes the queued PUT');
+  assert.equal(puts.length, 2, 'the host stores the first list, then the queued one');
+  assert.ok(puts[1].some((x) => x.note === 'Tab B 200'), 'the queued PUT keeps tab B\'s pin 200');
+  assert.deepEqual(puts[1].find((x) => x.id === 'pin-2').replies, ['Tab B reply'], 'and tab B\'s reply to pin 2');
+  assert.equal(puts[1].find((x) => x.id === 'pin-3').status, pin3, 'and tab A\'s pin 3 as it left it');
+};
+
+// Review F1 of the sixth follow-up. Bug it catches: a change made after the poll answered while the first PUT was in
+// flight took the poll's 200 pins as base; the first PUT's answer set the base back to its 199 pins, so the host
+// refused the queued PUT and tab A's change was not stored.
+test('a change made after a poll that answered while a PUT was in flight is stored', async () => {
+  keptBoth(await inFlightPoll(async (w, poll) => { await poll(); $(w, '#plan-pin-stat-pin-3').click(); }), 'addressed');
+});
+
+// Review F2 of the sixth follow-up. Bug it catches: Undo clicked after the poll answered while the first PUT was in
+// flight took the poll's 200 pins as base; the first PUT's answer set the base back to its 199 pins, so the host
+// refused the queued PUT of Undo.
+test('Undo clicked after a poll that answered while a PUT was in flight is stored', async () => {
+  keptBoth(await inFlightPoll(async (w, poll) => { $(w, '#plan-pin-stat-pin-3').click(); await poll(); $(w, '#plan-pin-undo').click(); }), 'open');
 });
 
 // Review E2 of the fifth follow-up. Bug it catches: a PUT that changed no pin made a poll begun while it was in flight
