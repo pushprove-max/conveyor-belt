@@ -11,7 +11,7 @@ const test = cases(import.meta.url);
 const DEFAULTS = JSON.parse(readFileSync(new URL('../../../conveyor/lib/control-defaults.json', import.meta.url), 'utf8'));
 const box = (w) => w.document.getElementById('onboard');
 const CAREFUL = { id: 'careful', name: 'Careful', from: null, version: 1, set: { cap: 2, landAs: 'pr', judgeOn: false, rules: { P3: false, push: true } } };
-// Factory default holds each of the three landing settings at the Pack's setting (null), as conveyor/lib/presets.json has it.
+// A test preset named Factory default that holds each of the three landing settings at the Pack's setting (null).
 const FACTORY = { id: 'factory', name: 'Factory default', from: null, version: 1, set: { cap: 6, pushCheck: null, landAs: null, prMerge: null } };
 // sample, not set up, its record control-defaults.json with control over it, the pack's push.check on, push.landAs
 // main and push.prMerge button, the presets

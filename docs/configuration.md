@@ -2100,6 +2100,22 @@ The built-in presets are Solo, Factory default, Full belt, Careful, Low spend, O
 Solo sets Cards at once to one, the rule Test step to `Off with 1 card`, Only the Test step runs tests to Off, Test
 before a push to On and Push after a combined test run to Off. No built-in preset sets a model.
 
+Factory default (version 2) holds the rules that Conveyor recommends for a new project. It sets Cards at once (`cap`) to `8`.
+It sets 8 lanes: lanes 1 and 2 take `release`, `issue`, `followup`, `test`; lanes 3 and 4 take `release`, `issue`,
+`followup`, `heal`, `test`; lanes 5 and 6 take `release`, `followup`, `heal`, `test`, `issue`; lane 7 takes `red`,
+`hand`, `followup`, `issue`; lane 8 takes `followup`, `issue`, `heal`. Lanes do not lend themselves. The weekly pause is
+off. Test files at once is 8, in parallel, on this machine (`suiteMachine` `local`). New issues start held, and a
+collaborator's new issues start in the queue. Test before a push, push, the judge and the dependency guard are on. It clears both judge lists: the levels the
+judge can decline as rare (`judgeRare`) and the kinds it always accepts (`judgeAlways`). Land
+as is `pr` and Merge PR is `release`. Fix session is `fresh`. The rules: P0 to P3 and follow-ups on, visible changes
+off, Split large issues on, Pick settings off, lint on, Test step on, Stop a card's tests at the first failure off, Only the Test step runs
+tests off, Skip the Test step off, Push after a combined test run off (after 2 landings, linked tests). Of the rules of
+Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry is 90 days, Batch card size 10,
+follow-up depth 3, `blockrun` 3, the dollar limits 20 a card, 50 an issue and none a day. `flakyheld`, `docsweeps`,
+`harmbatch` and `healbatch` are off, `mutwhen` is `off` with `mutmin` 70, `serena` and Never build are empty, and
+reviews are 3 to 4. Factory default sets no seat, model, CLI or account. A rule that a control record does not hold
+keeps the value Conveyor gives it: Factory default changes a project only when you apply it. A project that applied version 1 keeps its values and shows "version 2 is ready".
+
 A preset can set Cards at once, the weekly pause, Test files at once, the release suite mode, the test rules, Test
 before a push, the combined test run, the builder, reviewer, judge and Tests seats, the judge's settings, the
 priorities and follow-ups, where new issues start, the dependency guard, Split large issues, Pick settings, the dollar
@@ -2110,7 +2126,7 @@ Review account (`account`, `reviewAccount`), the fix and test fix seats (`fix`, 
 issues start (`startCollaborator`), Release suite runs on (`suiteMachine`), and the rules `blockrun`, `dayusd`,
 `batchsize` (Batch card size), `docsweeps`, `harmbatch`, `healbatch`, `flakyheld`, `followupdepth`, `mutwhen`, `mutmin`, `never` (Never build),
 `serena`, `reviewsmax`, `reviewsmin` and `minorstop`. A preset saved from a project holds each of these at the project's value.
-Factory default sets the three review rules to the pack's setting. A preset never holds the per-card settings
+A preset never holds the per-card settings
 (`cards`), `filing`, `pickBack`, `testsFrom`, the held, released, forced or pinned issues, or the host file's settings.
 It never holds the time a devbox last ran its setup (`setupAt`).
 

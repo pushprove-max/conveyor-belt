@@ -100,11 +100,14 @@ class Preset(unittest.TestCase):
 
     def test_factory_default_puts_back_the_batch_size(self):
         """Bug caught (self-heals list): the built-in Factory default had no batchsize, so after `control rules
-        batchsize=5` its apply left 5 in force, where it puts back every other rule a new project has."""
+        batchsize=5` its apply left 5 in force, where the preset sets Batch card size to the value control-defaults.json gives it."""
         with open(DEFAULTS, encoding="utf-8") as f:
             d = json.load(f)
         self.put({"rules": {"batchsize": 5}}, self.path)
-        rc, _, err = self.run_("apply", "factory-default", rules=[*RULES, "batchsize"])
+        # top=: Factory default holds new issues (start held), which opens a span at the newest issue. The skips: its
+        # lanes name kinds that this case's lanekinds= leaves out, and its review rules need the pack's (no reviews= here).
+        rc, _, err = self.run_("apply", "factory-default", "--skip", "lanes", "--skip", "reviewsmin", "--skip", "reviewsmax",
+                               rules=[*RULES, "batchsize"], top=7)
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.record()["rules"]["batchsize"], d["rules"]["batchsize"])
 
