@@ -937,7 +937,8 @@ Plans:
   plan does not have, an option the decision does not have, or while a turn runs: pick again when it ends.
 - With `--rev`, `plan draft`, `plan resume`, `plan stop` and `plan pick` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
-- `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `saved` tells
+- `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `title` is
+  the first line of the first message you sent to the plan, 80 characters at most. Its `saved` tells
   if the plan has 1 decision or more and each has a choice (`plan pick`; a decision saved as `plan` does not count), a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
   decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name
@@ -1029,7 +1030,9 @@ Plans:
   the whole talk each turn, then the plan's decisions as they are when the turn starts (`plan artifact <id> decision`),
   but not the decisions `batch` and `plan` of a filing. One turn runs at a time in a plan. The plans are in the folder `plans/` of the state
   folder: `plan.json` (the plan's record), `messages.jsonl` (the talk), `events.jsonl` (the text as the model writes
-  it, one event a line) and `runs/` (the output of each turn). `plans/spend.jsonl` holds what each turn spent. When
+  it, one event a line) and `runs/` (the output of each turn). `plans/spend.jsonl` holds what each turn spent. The
+  planner's line in `messages.jsonl` and the end event of a turn have `usd`, the cost of that turn. Lines and events
+  that a turn wrote before this field was added have no `usd`. When
   the plan has spent its cap, or the cost of a turn is not known, `step` and `resume` exit 2 and start nothing. A
   turn stops when its cost gets to the part of the cap that is left. A Codex turn reads its cost from the session
   file Codex keeps as it runs. A CLI that gives its cost only at the end of a turn stops there. Only the user that

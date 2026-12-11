@@ -16,12 +16,13 @@
 #                       mockup: the newest mockup version or null}, at the start of that turn, before its prompt is
 #                       read, plango()) and draftOf (draftFrom's of, when a draft saved its batch, plandraftsave())}.
 #   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant, or note: the engine's, as a
-#                       decision block of the answer not saved, plandecsave()), text, time}.
+#                       decision block of the answer not saved, plandecsave()), text, time}, and on an assistant line
+#                       usd (the run's spend, planfinish(); none on a line written before it was added).
 #   <id>/events.jsonl   the runs' events, one a line, only ever added to: {run, kind: start, time, cli, model, effort}
 #                       (and sharedAccount: true when the run spends the cards' Claude account, plango()),
 #                       {run, kind: text, time, text} as the model writes, {run, kind: saved, time, artifact} and
 #                       {run, kind: note, time, level: error, text} for its decision blocks (plandecsave()),
-#                       {run, kind: end, time, state, reason}. A
+#                       {run, kind: end, time, state, reason, usd} (no usd on an event written before it was added). A
 #                       reader keeps the count of lines it has read as its cursor and reads on from there.
 #   <id>/runs/<n>.out   run n's CLI output as it came, and <n>.err its errors; <n>.cap when the run was cut at the
 #                       plan's cap (planwatch()); <n>.prompt its prompt from its start (plango()) until it ends.
@@ -33,6 +34,7 @@ PLANS=$ST/plans
 PLANUSD0=5       # a plan's cap in dollars when its start gives no --usd
 PLANLIMIT=1800   # the seconds one run may take
 PLANTICK=5       # the seconds a quiet Codex run waits before its session file is read again (planwatch())
+PLANTITLE=80     # the most characters of a plan's title in plan list (plantitle())
 PLANASK="You are the planner of this project. You and its owner make a plan of work together. This folder is a copy of the main branch: read what you need of it. Read only: change no file, run no command that writes, and file nothing. Answer the owner's last message below. The talk so far follows, oldest first, then the plan's saved decisions, if any. When the work has a choice that the owner must make, give it as a decision: a fenced block that starts with three backticks and the word decision and holds one JSON object with id, title, summary, category, options (2 to 4, each with id A, B, C or D in order, name, summary, pros, cons), comparison (rows of a label and one cell for each option) and recommended (an option id). Give one block for each decision. To change a decision or add options to it, give its block again whole with the same id. Write the rest of your answer as Markdown."
 # The form of a decision and its blocks in an answer (jq/plandecision.jq), and the limits of the blocks a turn saves
 # (plandecsave()): the blocks read in one turn, the decisions of one plan, the bytes of one block.
@@ -133,9 +135,14 @@ planmsg() {
   [[ $m == *[![:space:]]* ]] || { plandie "the message is empty; nothing started"; return; }
   printf '%s' "$m"
 }
-# <run> <role> <text>: the talk's line of a message, {run, role, text, time}. The text goes to jq on stdin: Linux starts
+# <run> <role> <text> [<JSON object of more fields>]: the talk's line of a message, {run, role, text, time} and those
+# fields. The text goes to jq on stdin: Linux starts
 # no program with one argument over 128 KiB, and a planner's mockup page can be larger (bug: its answer was never kept).
-planline() { printf '%s' "$3" | jq -Rsc --argjson n "$1" --arg r "$2" --arg now "$(clock)" '{run: $n, role: $r, text: ., time: $now}'; }
+planline() {
+  local x=${4:-}
+  [ -n "$x" ] || x='{}'
+  printf '%s' "$3" | jq -Rsc --argjson n "$1" --arg r "$2" --arg now "$(clock)" --argjson x "$x" '{run: $n, role: $r, text: ., time: $now} + $x'
+}
 # <id> <message, or "" to run the last one again>: the next run of the plan started, in the background. The caller
 # holds the plan's lock. Refused (exit 2) while a run lives, when the plan has spent its cap or a run's spend has no
 # price, when the host no longer offers the plan's seat (planseat(): a Claude plan on the cards' account while the
@@ -252,10 +259,10 @@ planmockvs() {
     [[ -f $f && ${f##*/} =~ ^v[1-9][0-9]*$ ]] && printf '%s\n' "${f##*/v}"
   done | sort -n
 }
-# <id> <run> <answer>: the HTML document of a mockup turn's answer, from its first `<!doctype html` or `<html` (any
+# <id> <run> <answer> <usd of the run, JSON>: the HTML document of a mockup turn's answer, from its first `<!doctype html` or `<html` (any
 # case) to its last `</html>`, saved (prvput(), lib/planreview.sh) as mockup/v<n>, n one more than the plan's highest
 # version, and the lowest versions removed past PLANMOCKUPS; then the talk line: the text outside the document and
-# "[mockup v<n> saved]". An artifact of another name (`mockup`, from before the versions) is left as it is. Exit 3,
+# "[mockup v<n> saved]", with that usd. An artifact of another name (`mockup`, from before the versions) is left as it is. Exit 3,
 # with nothing saved, when the answer has no such document. The caller holds the plan's lock.
 planmocksave() {
   local d=$PLANS/$1 h=() vs v t k
@@ -273,13 +280,13 @@ if e:
   prvput "$1" mockup "v$v" "${h[0]}" > /dev/null || return 1
   for ((k = 0; k < ${#vs[@]} + 1 - PLANMOCKUPS; k++)); do rm -f "$d/artifacts/mockup/v${vs[k]}" || return 1; done
   t=${h[1]}; [ -z "$t" ] || t+=$'\n\n'
-  planline "$2" assistant "${t}[mockup v$v saved]" >> "$d/messages.jsonl"
+  planline "$2" assistant "${t}[mockup v$v saved]" "{\"usd\": $4}" >> "$d/messages.jsonl"
 }
-# <id> <run> <answer>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
+# <id> <run> <answer> <usd of the run, JSON>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
 # jq/plandecision.jq, of the answer as planmarked() marks it) as decision/plan, and {plan: "plan", mockup: the mockup
 # version the turn was given (the record's draftFrom, plango()) or null, issues: its one issues block} as
 # decision/batch, but only when the filing's reader takes it (pfbatch(), commands/plan-file.sh); then draftOf (draftFrom's
-# of, the artifacts as the turn started) in the record and the answer in the talk. Its decision blocks and any page are
+# of, the artifacts as the turn started) in the record and the answer in the talk, with that usd. Its decision blocks and any page are
 # not saved. Exit 3, with the reason printed and nothing saved (no talk line either, so `plan resume` runs the draft
 # again), when the record has no draftFrom, a block is missing, given twice or not closed, the issues are not JSON, or
 # pfbatch() refuses the batch. The caller holds the plan's lock.
@@ -302,7 +309,7 @@ plandraftsave() {
   b=$(pfbatch <(printf '%s\n' "$b")) || b=''
   [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
   prvput "$1" decision plan "$(jq -r .plan <<<"$x")" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
-    && plansave "$1" '. + {draftOf: $h}' --arg h "$o" && planline "$2" assistant "$3" >> "$d/messages.jsonl"
+    && plansave "$1" '. + {draftOf: $h}' --arg h "$o" && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl"
 }
 # <id>: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and
 # decision/plan, the two a draft writes: the state of the decisions and mockups a batch was drafted from (draftOf).
@@ -362,14 +369,14 @@ planuse() {
 }
 # <ledger line json> <cli> <model> <effort> <output>: the line, with the usd and step of the run's output, added to
 # the ledger: an output with no JSON event reached no model and costs 0; else its usage is priced, null when it has no
-# price. A plan's runs (planfinish()) and its review seats (lib/planreview.sh) write it.
+# price. A plan's runs (planfinish()) and its review seats (lib/planreview.sh) write it. The usd written is printed.
 planspend() {
   local u usd=0
   if jq -Rne 'any(inputs; fromjson? | objects)' "$5" > /dev/null 2>&1; then
     u=$(planuse "$2" "$3" "$4" "$5") && [ -n "$u" ] || u=$(jq -cn --arg m "$3" --arg c "$2" '{step: "plan", model: $m, cli: $c, unread: "the usage reader failed"}')
     usd=$(printf '[%s]' "$u" | stepsusd)
   else u=null; fi
-  jq -c --argjson usd "$usd" --argjson u "$u" '. + {usd: $usd, step: $u}' <<<"$1" >> "$PLANS/spend.jsonl"
+  jq -c --argjson usd "$usd" --argjson u "$u" '. + {usd: $usd, step: $u}' <<<"$1" >> "$PLANS/spend.jsonl" && printf '%s\n' "$usd"
 }
 # <id> <run> <why>: a note of the engine on run n: a note event and a note line in the talk, so the chat shows it after
 # a reload (plandecsave()).
@@ -441,28 +448,30 @@ plandecsave() {
 # document saved as the next mockup version and the text outside it added to the talk (planmocksave()), or, with no
 # document, the run failed with nothing saved and no talk line, so `plan resume` runs the mockup turn again; for the
 # run draftRun names, its plan and batch saved (plandraftsave()), or the run failed with its reason and nothing saved;
-# the end event added and then the record's state set, so a reader that sees the state sees the end event too. Nothing when the plan's run is no longer n or
+# the end event added and then the record's state set, so a reader that sees the state sees the end event too. The
+# assistant line and the end event have usd, the run's spend as the ledger has it (null when it has no price), for the
+# cost the chat shows. Nothing when the plan's run is no longer n or
 # no longer running (its runner or `plan stop` ended it already). The caller holds the plan's lock.
 planfinish() {
-  local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out a rc
+  local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out a rc usd
   r=$(<"$d/plan.json") && jq -e --argjson n "$n" '.state == "running" and .run == $n' <<<"$r" > /dev/null || return 0
   jqget "$r" cli cli model model effort effort || return 1
-  planspend "$(jq -cn --arg p "$id" --argjson n "$n" --arg now "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" \
-    '{plan: $p, run: $n, time: $now, cli: $c, model: $m, effort: $e}')" "$cli" "$model" "$effort" "$o" || return 1
+  usd=$(planspend "$(jq -cn --arg p "$id" --argjson n "$n" --arg now "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" \
+    '{plan: $p, run: $n, time: $now, cli: $c, model: $m, effort: $e}')" "$cli" "$model" "$effort" "$o") && [ -n "$usd" ] || return 1
   if [ "$st" = 'done' ]; then
     a=$(jq -Rrj "$TATEXT" "$o" 2>/dev/null)
     if [[ $a != *[![:space:]]* ]]; then st=failed why="the model gave no answer"
     elif jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null; then
-      rc=0; planmocksave "$id" "$n" "$a" || rc=$?
+      rc=0; planmocksave "$id" "$n" "$a" "$usd" || rc=$?
       [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
       [ "$rc" = 0 ] || st=failed why="the answer has no HTML document"
     elif jq -e --argjson n "$n" '.draftRun == $n' <<<"$r" > /dev/null; then
-      rc=0; why=$(plandraftsave "$id" "$n" "$a") || rc=$?
+      rc=0; why=$(plandraftsave "$id" "$n" "$a" "$usd") || rc=$?
       [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
       [ "$rc" = 0 ] || st=failed
-    else planline "$n" assistant "$a" >> "$d/messages.jsonl" && plandecsave "$id" "$n" "$a" || return 1; fi
+    else planline "$n" assistant "$a" "{\"usd\": $usd}" >> "$d/messages.jsonl" && plandecsave "$id" "$n" "$a" || return 1; fi
   fi
-  planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg s "$st" --arg w "$why" '{run: $n, kind: "end", time: $now, state: $s, reason: (if $w == "" then null else $w end)}')" || return 1
+  planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg s "$st" --arg w "$why" --argjson u "$usd" '{run: $n, kind: "end", time: $now, state: $s, reason: (if $w == "" then null else $w end), usd: $u}')" || return 1
   plansave "$id" '. + {state: $s, pid: null, pstart: null, reason: (if $w == "" then null else $w end)}' --arg s "$st" --arg w "$why"
 }
 # <id> <run> <cli> <model> <effort> <dollars left of the cap> <runner pid>: the run's output, a line at a time from
@@ -727,10 +736,19 @@ planshared() {
   [ -f "$e" ] || { echo false; return 0; }
   jq -Rs 'split("\n") | map(fromjson? | select(type == "object" and .kind == "start")) | last | .sharedAccount == true' "$e"
 }
+# <id>: the plan's title as JSON, the first line of the first user message of its talk (no CR of a CRLF ending),
+# PLANTITLE characters at most;
+# null when the talk has no user message. A line that is not JSON is skipped, as planshared() does.
+plantitle() {
+  local m=$PLANS/$1/messages.jsonl
+  [ -f "$m" ] || { echo null; return 0; }
+  jq -Rn --argjson k "$PLANTITLE" 'first(inputs | fromjson? | select(type == "object" and .role == "user") | .text | strings) // null
+    | if . == null then . else split("\n")[0] | rtrimstr("\r") | .[0:$k] end' "$m"
+}
 # The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()),
 # mockups (planmockups()), decisions and decisionNames (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
 # review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
-# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
+# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
 # bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
 # The reads hold the index lock shared, and each writer of a plan holds it (planlocked()), so each value of a plan is
 # of one state of it. Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
@@ -745,9 +763,9 @@ planlist() {
       [ -f "$f" ] || continue
       id=${f%/plan.json}; id=${id##*/}
       b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" && planshared "$id" \
-        && planbatchfresh "$id") \
-        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 10 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, round: .[5],
-          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9]} else error("not 10 values") end' <<<"$b")") \
+        && planbatchfresh "$id" && plantitle "$id") \
+        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 11 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, round: .[5],
+          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10]} else error("not 11 values") end' <<<"$b")") \
         || exit 1
     done
     [ ${#out[@]} -gt 0 ] || { echo '[]'; exit 0; }

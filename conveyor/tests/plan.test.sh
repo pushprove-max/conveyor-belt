@@ -176,10 +176,13 @@ t_planagynolist() {
 }
 # Bug it catches: step ran no next turn or sent the model no talk so far; resume ran again a turn that has its answer;
 # planRev went back or stood still; a relative message file was read from main, where conveyor.sh runs, not from the
-# folder the command was called in.
+# folder the command was called in. And (issue 3222): the assistant line of the step's turn and its end event had no
+# usd, the amount the ledger has for that run, so the chat could show no cost; plan list gave no title, the first line
+# of the first message cut to 80 characters.
 t_planstep() {
-  local id out rc rev
+  local id out rc rev u
   pl_setup
+  { printf 'T%.0s' {1..85}; printf '\nthe rest of the brief\n'; } > "$STUB/pl-msg"
   id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
   pl_wait "$id" 'done'; rev=$(pl_rec "$id" .planRev)
   out=$(loop plan resume "$id" 2>&1); rc=$?
@@ -190,6 +193,13 @@ t_planstep() {
   [ "$(pl_rec "$id" .run)" = 2 ] && [ "$(wc -l < "$ST/plans/$id/messages.jsonl")" = 4 ] || fail "step ran no second turn: $(cat "$ST/plans/$id/messages.jsonl")"
   grep -q 'plan from claude' "$STUB/pl-prompt" && grep -q 'and then?' "$STUB/pl-prompt" || fail "the second run was not sent the talk: $(cat "$STUB/pl-prompt")"
   [ "$(pl_rec "$id" .planRev)" -gt "$rev" ] || fail "planRev did not rise: $rev, then $(pl_rec "$id" .planRev)"
+  u=$(jq -s --arg p "$id" 'map(select(.plan == $p and .run == 2)) | if length == 1 and (.[0].usd | type) == "number" and .[0].usd > 0 then .[0].usd else error("no one priced ledger line of run 2") end' "$ST/plans/spend.jsonl") \
+    || fail "the ledger has no priced line of run 2: $(cat "$ST/plans/spend.jsonl")"
+  jq -se --argjson u "$u" 'map(select(.run == 2 and .role == "assistant")) | length == 1 and .[0].usd == $u' "$ST/plans/$id/messages.jsonl" > /dev/null \
+    || fail "the talk's assistant line of run 2 does not have usd $u: $(cat "$ST/plans/$id/messages.jsonl")"
+  jq -se --argjson u "$u" 'map(select(.run == 2 and .kind == "end")) | length == 1 and .[0].usd == $u' "$ST/plans/$id/events.jsonl" > /dev/null \
+    || fail "the end event of run 2 does not have usd $u: $(cat "$ST/plans/$id/events.jsonl")"
+  [ "$(loop plan list | jq -r '.[0].title')" = "$(printf 'T%.0s' {1..80})" ] || fail "plan list did not give the first line of the first message, cut to 80, as title: $(loop plan list | jq -c '.[0].title')"
 }
 # Bug it catches: the Board's /mockup confirmed a planner turn whose answer was never saved, so the plan had no
 # mockup (Mockup lab never ticked); a plain turn saved one; or a mockup turn that failed saved one, or its resume saved
