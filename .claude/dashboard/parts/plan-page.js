@@ -907,6 +907,9 @@
     const st = stagesOf(repo, dr.stage);
     dr.stage = st.at; view.recs = JSON.stringify(recsOf(dr));
     const was = el.contains(document.activeElement) && document.activeElement.id ? document.activeElement.id : null;
+    // A text field keeps its caret too, when it is drawn again with the same text: a list read or a log turn redraws
+    // the page while the brief or a chat line is typed.
+    const a = document.activeElement, caret = was && typeof a.selectionStart === 'number' ? [a.value, a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
     const studio = h('div', 'onboard-studio plan-studio');
     studio.dataset.repo = repo;
     studio.append(rail(h, st), work(h, ctx, st, plan, r));
@@ -915,7 +918,10 @@
     kept();
     const log = document.getElementById('plan-chat-log');
     if (log) log.scrollTop = log.scrollHeight;
-    if (was && document.getElementById(was)) ctx.focusQuiet(document.getElementById(was));
+    const b = was ? document.getElementById(was) : null;
+    if (!b) return;
+    ctx.focusQuiet(b);
+    if (caret && typeof b.selectionStart === 'number' && b.value === caret[0]) b.setSelectionRange(caret[1], caret[2], caret[3]);
   }
   // A draw, of a new Rules part or of the same one again (same: a snapshot that changed nothing, or the tab opened
   // again, or of a new Health part): the plan list is read again when it is READ_MS old, and the stepper drawn

@@ -495,3 +495,21 @@ test('a running plan opened while another plan\'s run is followed has its own lo
   advance(w, 5000); await settle(); await settle();  // the page's own 5 s list read, while a plan runs
   assert.ok(w.logAsks.includes(`api/plans/${older.id}/log?repo=sample&cursor=0`), w.logAsks.join('\n'));
 });
+
+// Bug it catches: the page's timed list read drew the stepper again and gave the focus back to the Start plan brief
+// or the chat draft with its caret at the end, so a key typed after it went to the end of the text, not where the
+// caret was.
+test('a timed list read keeps the caret where it was in the brief and in the chat draft', async () => {
+  const w = await page([{ ...PLAN, state: 'running', run: 2 }]);
+  for (const id of ['#plan-brief', '#plan-chat-input']) {
+    const f = $(w, id);
+    assert.ok(f, `${id} is on the page`);
+    f.value = 'keep the queue'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+    f.focus(); f.setSelectionRange(5, 8);
+    advance(w, 5000); await settle(); await settle();  // the page's own 5 s list read, while a plan runs
+    const g = $(w, id);
+    assert.notEqual(g, f, `${id}: the read drew the field again`);
+    assert.equal(w.document.activeElement, g, id);
+    assert.deepEqual([g.value, g.selectionStart, g.selectionEnd], ['keep the queue', 5, 8], id);
+  }
+});
