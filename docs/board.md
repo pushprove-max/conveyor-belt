@@ -799,8 +799,12 @@ now. A seat on a model that this host has not used for a review yet has no estim
 confirm in the bar, then runs `plan review` on these seats. The reviewers on Claude, OpenCode and Antigravity run
 together. Then the reviewers on Codex run one at a time, so each Codex reviewer makes the review take longer. The bar shows the number of the review round that
 started. A change to the seats clears the confirmation, so press **Review plan** again. `plan review` does not start
-until the plan has a draft of its issues for the decisions and mockups as they are now: run
-`conveyor.sh plan draft <id>` first, and again after you change a choice. A batch that you keep with
+until the plan has a draft of its issues for the decisions and mockups as they are now. When the plan has no such
+draft, **Review plan** makes one first (`conveyor.sh plan draft <id>`). The confirmation then gives the cost of the
+review and what is left of the plan's dollar cap for the draft. The draft has no estimate. It stops when the cost that
+its planner reports gets to the cap, so a planner that reports its cost late can spend more. The chat shows the draft as it is
+written. When the draft ends done, the review starts. When the draft fails, no review starts, and the chat tells you
+why. A batch that you keep with
 `conveyor.sh plan artifact <id> decision batch <file>`, on a plan that no draft has kept a batch for, also lets the
 review start.
 

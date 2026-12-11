@@ -176,7 +176,8 @@ test('a quick command keeps the text typed in the chat', async () => {
 // answer the engine saves as the plan's mockup; or /file armed past the gate that keeps File off (parts/plan-file.js
 // gate: here, a plan with no batch).
 test('more options, /review, /mockup and /file arm the same revision-bound confirmation as the buttons, and go to their routes', async () => {
-  const w = await page([{ ...PLAN, saved: { ...NONE, decision: true, mockup: true } }]);  // Review plan is open: /review arms
+  // Review plan is open: /review arms; batchFresh, so the review goes with no draft first
+  const w = await page([{ ...PLAN, saved: { ...NONE, decision: true, mockup: true }, batchFresh: true }]);
   await chat(w, '/review');  // the Reviewer's role runs gpt-6.1-sol, which page() lists for no plan
   assert.match(lastLine(w).textContent, /Reviewer 1 cannot start: a plan runs codex on gpt-6\.2-sol, not gpt-6\.1-sol/);
   const m = $(w, '#plan-reviewer-model');

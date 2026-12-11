@@ -23,7 +23,8 @@
 // checks (`plan stop|resume --rev`), so a run started after that read is not the one acted on.
 // Stage 2, Decisions, is parts/plan-decisions.js's, stage 3, Mockup lab, parts/plan-mockup.js's, stage 4, Review
 // plan, parts/plan-review.js's (each reviewer's seat its own, the Judge's Start plan's): its Review plan arms `plan
-// review` (POST api/plans/<id>/review), and Send dispositions records each with `plan decide` (POST
+// review` (POST api/plans/<id>/review, after a draft of the batch, POST api/plans/<id>/draft, that ends done when
+// the batch is not fresh), and Send dispositions records each with `plan decide` (POST
 // api/plans/<id>/decide), and stage 5, File held issues, parts/plan-file.js's: File, from its button or /file, is
 // armed only while its gate holds. Each stage has the chat console of parts/plan-chat.js below it:
 // its commands and the page's buttons go through one dispatcher (run()), so a command arms the same confirmation as
@@ -40,7 +41,8 @@
   // repo -> the project's own draft: {stage, open, wait (the id a start returned, until a list read holds it:
   // CT_SHELL.planInView), source, record, brief, planner, reviewer, judge, armed, note, busy,
   // chat (the chat log, each line with the id of its plan), lines (by plan id, '' with no plan: the chat text typed and
-  // not sent), live (the turn whose answer is read now), dec (stage 2's, by plan: parts/plan-decisions.js stateOf), rev
+  // not sent), live (the turn whose answer is read now), then (by plan id, {run, a}: the action a sent when that run
+  // ends done: send(), readLog()), dec (stage 2's, by plan: parts/plan-decisions.js stateOf), rev
   // (stage 4's, by plan: parts/plan-review.js stateOf)}
   const drafts = new Map();
   const reads = new Map();  // repo -> {list, failed, busy, again, at}: its plan list as last read
@@ -291,15 +293,18 @@
       send(repo, a);
     });
   }
-  // What the bar says of a launch the server took (start, resume, step: each a run of the planner), and its word.
-  const SAID = { start: 'Started', resume: 'Resumed', step: 'Sent a turn to', mockup: 'Asked for the mockup of' };
+  // What the bar says of a launch the server took (start, resume, step, mockup, draft: each a run of the planner), and its word.
+  const SAID = { start: 'Started', resume: 'Resumed', step: 'Sent a turn to', mockup: 'Asked for the mockup of', draft: 'Started the draft of the issues of' };
   const WORD = { stop: 'stopped', file: 'filed', step: 'sent', mockup: 'sent' };
-  // Action a ({act: start, resume, step, mockup, stop, file or review; id, the plan's (none for a start); body; chat, true
-  // for a chat turn, whose answer is told in the chat and not the bar}) sent to the server for project repo. A start that the
-  // server takes clears the brief and the record (the next plan starts from a fresh draft), and opens the plan it
-  // started, so the stepper shows the new plan. A launch's answer is read into the chat (follow()); a review's, the
-  // host's line of its round, goes to the bar.
+  // Action a ({act: start, resume, step, mockup, draft, stop, file or review; id, the plan's (none for a start); body;
+  // chat, true for a chat turn, whose answer is told in the chat and not the bar}) sent to the server for project repo. A
+  // start that the server takes clears the brief and the record (the next plan starts from a fresh draft), and opens the
+  // plan it started, so the stepper shows the new plan. A launch's answer is read into the chat (follow()); a review's,
+  // the host's line of its round, goes to the bar. A review armed with draft (armReview()) sends the draft route on
+  // that planRev first, and the review (a.then) waits in dr.then, under the plan's id, for the end of the draft's run
+  // (readLog()).
   function send(repo, a) {
+    if (a.act === 'review' && Number.isInteger(a.draft)) return send(repo, { act: 'draft', id: a.id, body: { rev: a.draft }, then: { act: 'review', id: a.id, body: a.body } });
     const { ctx } = view, dr = draftOf(repo);
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
     const tell = (word, tone, text) => { if (a.chat) say(repo, tone === 'bad' ? 'error' : 'system', text, a.id || null); else dr.note = { word, tone, text }; };
@@ -311,14 +316,10 @@
         if (!ok) { tell('refused', 'bad', t || `The server answered ${status}.`); return; }
         let j;
         try { j = JSON.parse(t); } catch { j = null; }
-        // The stepper goes to the plan the start made, by the id the server returned: the list's newest can be another
-        // plan, as two plans started in one second tie on created.
-        // Until a list read holds it (dr.wait), the stepper shows no plan, not the list's newest, an older one.
-        if (a.act === 'start') { dr.brief = ''; dr.record = ''; dr.open = j && typeof j.plan === 'string' ? j.plan : null; dr.wait = dr.open; }
-        // Run turn again opens the plan it runs, so its answer and its Stop show in that plan's chat (chatOf()).
-        else if (a.act === 'resume' && j && typeof j.plan === 'string') dr.open = j.plan;
+        openTaken(dr, a.act, j);
         const run = j && typeof j.plan === 'string' && Number.isInteger(j.run) && SAID[a.act];
         if (run && a.you) a.you.run = j.run;  // the line typed is the prompt of this run (CT_SHELL.planChat)
+        if (run && a.then) (dr.then = dr.then || {})[j.plan] = { run: j.run, a: a.then };
         if (run) follow(repo, j.plan, j.run);
         if (!a.chat) dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: run ? `${SAID[a.act]} plan ${j.plan}, run ${j.run}.` : t || 'Done.' };
       }, (e) => { tell('not sent', 'bad', `The Board could not reach the server: ${(e && e.message) || e}`); })
@@ -327,6 +328,16 @@
         reread(repo);
         redraw(repo);
       });
+  }
+  // The plan the stepper opens after the server took act, from its answer j (null when not JSON).
+  function openTaken(dr, act, j) {
+    const id = j && typeof j.plan === 'string' ? j.plan : null;
+    // The stepper goes to the plan the start made, by the id the server returned: the list's newest can be another
+    // plan, as two plans started in one second tie on created.
+    // Until a list read holds it (dr.wait), the stepper shows no plan, not the list's newest, an older one.
+    if (act === 'start') { dr.brief = ''; dr.record = ''; dr.open = id; dr.wait = dr.open; }
+    // Run turn again opens the plan it runs, so its answer and its Stop show in that plan's chat (chatOf()).
+    else if (act === 'resume' && id) dr.open = id;
   }
   // ---- the one dispatcher of the page's actions: a button and its chat command arm the same confirmation ----
   // Each action on the plan in view: the route Confirm and run sends (act, dashboard_server_plans.py), a planner turn's
@@ -367,7 +378,7 @@
       const st = stagesOf(repo, 4), shut = st.at !== 4 && st.stages.find((s) => s.n < 4 && !s.done);
       if (shut) return fail(`Review plan is locked: ${shut.name} is not done yet.`);
       const x = window.PLAN_REVIEW.armOf({ plan: p, dr, seat: seatFor });
-      return x.cannot ? fail(x.cannot) : armNewest('review', x.body, x.label);
+      return x.cannot ? fail(x.cannot) : armReview(x);
     }
     const spec = ACTS[name], d = name === 'more' ? D.activeOf(D.stateOf(dr, p.id), D.decisionsOf(p).list) : null;
     if (name === 'more' && !d) return fail('The plan has no decision to give more options for.');
@@ -426,20 +437,38 @@
   // so a run whose end event was read, while the list still says it runs, is not read again with no end to come), its
   // answer is read into the chat as a turn's is, from the plan's cursor (0 when the page has read none of its log).
   // A log followed for another plan gives way to it; that plan's run is no longer marked as followed, so it is followed
-  // again from its cursor when it is back in view.
+  // again from its cursor when it is back in view. A run with an action that waits for its end (dr.then: a confirmed
+  // review after its draft) stays marked: its log is still read to its end (readLog()), so it is not followed twice.
   function followLive(repo) {
     const dr = draftOf(repo), p = planOf(repo);
     if (!p || p.state !== 'running' || !Number.isInteger(p.run) || p.run < 1 || (dr.live && dr.live.id === p.id) || (dr.ran && dr.ran[p.id] === p.run)) return;
-    if (dr.live && dr.ran) delete dr.ran[dr.live.id];
+    if (dr.live && dr.ran && !waits(dr, dr.live)) delete dr.ran[dr.live.id];
     follow(repo, p.id, p.run);
   }
+  // Whether an action waits for the end of the run of live (dr.then, by its plan's id).
+  function waits(dr, live) {
+    const w = dr.then && dr.then[live.id];
+    return Boolean(w && w.run === live.run);
+  }
+  // The end of the run followed (text: why it did not end done; none when it did) sends the action that waits for that
+  // run (dr.then, a review after its draft) only when the run ended done; else the chat says that it was not sent.
+  // A log that waits so is read on to its end after another log takes dr.live (followLive(), follow()), else the action
+  // would never be sent.
   function readLog(repo, live) {
-    const dr = draftOf(repo), stop = (text) => { live.m.live = false; dr.live = null; if (text) say(repo, 'error', text, live.id); redraw(repo); reread(repo); };
-    if (dr.live !== live || typeof window.fetch !== 'function') return;
+    const dr = draftOf(repo), reading = () => dr.live === live || waits(dr, live), stop = (text) => {
+      const next = waits(dr, live) ? dr.then[live.id].a : null;
+      if (next) delete dr.then[live.id];
+      live.m.live = false;
+      if (dr.live === live) dr.live = null;
+      if (text) say(repo, 'error', next ? `${text} The review was not sent.` : text, live.id);
+      redraw(repo); reread(repo);
+      if (next && !text) send(repo, next);
+    };
+    if (!reading() || typeof window.fetch !== 'function') return;
     window.fetch(`api/plans/${encodeURIComponent(live.id)}/log?repo=${encodeURIComponent(repo)}&cursor=${live.cursor}`)
       .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`the server answered ${res.status}`))))
       .then((j) => {
-        if (dr.live !== live) return;
+        if (!reading()) return;
         if (!j || !Array.isArray(j.events) || !Number.isInteger(j.cursor) || j.cursor < live.cursor) throw new Error('the server gave no log of the shape the Board reads');
         const mine = j.events.filter((e) => e && typeof e === 'object' && e.run === live.run);
         const said = mine.filter((e) => e.kind === 'text' && typeof e.text === 'string').map((e) => e.text).join('\n');
@@ -456,7 +485,7 @@
         window.setTimeout(() => readLog(repo, live), j.more ? 0 : LOG_MS);
         if (was !== ((dr.shared[live.id] || {}).on === true)) redraw(repo); else relog(repo);
       })
-      .catch((e) => { if (dr.live === live) stop(`The Board could not read the planner's answer: ${(e && e.message) || e}`); });
+      .catch((e) => { if (reading()) stop(`The Board could not read the planner's answer: ${(e && e.message) || e}`); });
   }
   // The saved talk of plan (GET api/plans/<id>/talk), asked for when its chat is drawn and the plan record has changed
   // (its planRev or state) since the last good read, and kept as the plan's talk in place of the one read before
@@ -549,11 +578,28 @@
     say(view.repo, 'you', `Send choices:\n${said}`); turn(`The choices made on the Board:\n${said}`);
   }
   // ---- stage 3, Mockup lab (parts/plan-mockup.js), and stage 4, Review plan (parts/plan-review.js) ----
-  // Action act with body, armed in the bar with label on the planRev of the plan in view.
-  function armNewest(act, body, label) {
+  // Action act with body, armed in the bar with label on the planRev of the plan in view; more: other keys of the action.
+  function armNewest(act, body, label, more = {}) {
     const r = readOf(view.repo), p = planOf(view.repo);
     if (!p) return;
-    arm({ act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label, body });
+    arm({ ...more, act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label, body });
+  }
+  // Review plan x (PLAN_REVIEW.armOf) armed as one confirmation with its cost: the reviewers' and the Judge's estimates
+  // (PLAN_REVIEW.estimate). A plan whose batch is not drafted from its decisions and mockups as they are (batchFresh not
+  // true, which `plan review` refuses) is drafted first (draft: the planRev to draft on, send()). The draft is a planner
+  // run that the engine stops once the cost it has reported reaches the plan's cap (planwatch(), lib/planrun.sh), so
+  // what is left of that cap is no limit: a planner that reports its cost late can spend more.
+  function armReview(x) {
+    const p = planOf(view.repo), ctx = view.ctx;
+    if (!p) return;
+    const est = window.PLAN_REVIEW.estimate(p, x.rvs.map((s) => s.seat), x.judge), money = (v) => window.PLAN_REVIEW.estWords(ctx, v);
+    const review = `reviewers ${money(est.reviewers)}, Judge ${money(est.judge)}`;
+    if (p.batchFresh === true) return armNewest('review', x.body, `${x.label} (${review})`);
+    const left = typeof p.planusd === 'number' && typeof p.spent === 'number'
+      ? `no estimate; the plan's cap has ${ctx.money(Math.max(0, p.planusd - p.spent))} left, and the draft stops when its reported cost gets to it, so it can cost more`
+      : 'no estimate';
+    armNewest('review', x.body, `Draft the issues of plan ${p.id} from its decisions and mockups first (${left}), then ${x.label.charAt(0).toLowerCase()}${x.label.slice(1)} (${review})`,
+      { draft: p.planRev });
   }
   // Update mockup from the n open pins: a mockup turn, whose answer the engine saves as the plan's mockup.
   function pinsTurn(message, n) {
@@ -794,7 +840,7 @@
     } else if (s.n === 4) {
       body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy: dr.busy, seat: seatFor,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
-        paint: () => redraw(view.repo), review: (b, label) => armNewest('review', b, label), send: sendDispositions, decision: toDecision, pin: toPin })];
+        paint: () => redraw(view.repo), review: armReview, send: sendDispositions, decision: toDecision, pin: toPin })];
     } else if (s.n === 5) {
       body = [];
     } else {

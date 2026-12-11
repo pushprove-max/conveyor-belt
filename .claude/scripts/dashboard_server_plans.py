@@ -11,6 +11,7 @@
 #   POST /api/plans {repo, cli, model, effort, message[, usd]}   `plan start`, the message on stdin
 #   POST /api/plans/<id>/step {repo, message}            `plan step`, the message on stdin
 #   POST /api/plans/<id>/mockup {repo, message}          `plan mockup`: a step whose answer is saved as the mockup
+#   POST /api/plans/<id>/draft {repo, rev}               `plan draft --rev <rev>`: the batch of issues drafted again
 #   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
 #   POST /api/plans/<id>/stop {repo, rev[, run]}         `plan stop --rev <rev>`, of that run only when run is given
 #   POST /api/plans/<id>/preflight {repo}                `plan preflight`: each check of a filing, nothing filed
@@ -32,7 +33,7 @@
 #                                                        was served the version, before a restart of the Board too, 404
 #                                                        if not (or not yet), for Save of a pin or box put on that
 #                                                        frame (plan-mockup.js)
-# A start, step, mockup or resume starts the run in the background on the host and returns: the reply is 202 {plan, run,
+# A start, step, mockup, draft or resume starts the run in the background on the host and returns: the reply is 202 {plan, run,
 # runId} once the host has the run, within PLAN_LAUNCH_LIMIT, before the handler's own timeout. The page then reads
 # the run's output by its log route, from the cursor each reply gives.
 import html  # the mockup's text and attribute values escaped again (mockup_clean())
@@ -51,8 +52,8 @@ PLAN_CURSOR = re.compile(r'0|[1-9][0-9]{0,8}')  # the count of events.jsonl line
 PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, as planstart() takes --usd
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
 PLAN_TALK = re.compile(r'/api/plans/([^/]*)/talk')
-PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|resume|stop|preflight|file|review|decide|pick)')
-PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, mockup, resume or review may take on the host: under the handler's timeout of 30
+PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|draft|resume|stop|preflight|file|review|decide|pick)')
+PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, mockup, draft, resume or review may take on the host: under the handler's timeout of 30
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
 PLAN_LENS = re.compile(r'[a-z][a-z0-9-]{0,31}')  # a reviewer's lens, as prvseats() (lib/planreview.sh) takes it
 PLAN_FINDING = re.compile(r'F[1-9][0-9]{0,5}')  # a finding's id, as prvreview() names it
@@ -75,12 +76,12 @@ PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
 PLAN_BODY = 4 * PLAN_MESSAGE_MAX  # a message's characters may be up to 3 bytes each, with the rest of the body
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, set()),
              'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run'}),
-             'preflight': ({'repo'}, set()), 'file': ({'repo'}, set()),
+             'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()), 'file': ({'repo'}, set()),
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
              'pick': ({'repo', 'decision', 'option', 'rev'}, set())}
-PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume --rev` takes (plancmd(), lib/planrun.sh)
+PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume|draft --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'mockup': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
-               'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
+               'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
                'decide': PLAN_READ_LIMIT, 'pick': PLAN_READ_LIMIT}
 PLAN_ANSWERS = ('stop', 'preflight', 'file', 'decide', 'pick')  # the acts whose reply is the host's answer, with no run started
 PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of a review of the {repo, reviewer, judge} form (plan_review_body())
@@ -143,7 +144,7 @@ def plan_body_ok(act, body):
 
 def plan_script(act, conv, plan, body):
     """The host's command for a checked act of the plan (None for a start). conv is the record's conveyor.sh. A start,
-    step, mockup or resume then prints the plan's id and the number of the run it started, from the plan's record in the
+    step, mockup, draft or resume then prints the plan's id and the number of the run it started, from the plan's record in the
     state folder (`conveyor.sh state-dir`, lib/planrun.sh's PLANS)."""
     q = shlex.quote
     if act == 'stop':
@@ -700,7 +701,7 @@ class Plans:
         return self.json_reply(200, {'served': True}, {'Cache-Control': 'no-store'})
 
     def plans_post(self, path):
-        """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|resume|stop|preflight|file|review|decide>: an admin's,
+        """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|draft|resume|stop|preflight|file|review|decide|pick>: an admin's,
         from the Board's page."""
         if not self.own_page():
             return self.send_error(403)
@@ -728,7 +729,7 @@ class Plans:
         return self.plan_act(act, plan, body, user)
 
     def plan_act(self, act, plan, body, user):
-        """The checked act run on the host: a launch's (a start's, a step's, a mockup's or a resume's) 202 {plan, run,
+        """The checked act run on the host: a launch's (a start's, a step's, a mockup's, a draft's or a resume's) 202 {plan, run,
         runId}; a review's 202 with the host's line of its round; a stop's, a preflight's, a decision's or a filing's 200
         with the host's answer."""
         rec = self.plan_record(body['repo'])

@@ -6,7 +6,7 @@
 // finding's links to its Decision (stage 2) and Mockup pin (stage 3). Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, settle, full, cases } from './dashboard-view.helpers.mjs';
+import { deliver, settle, advance, full, cases } from './dashboard-view.helpers.mjs';
 import { v2, $, key, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -23,15 +23,16 @@ const ROUND = { round: 1, state: 'done', key: { commitSha: 'b'.repeat(40), planR
   { id: 'F2', seat: 1, severity: 'P1', title: 'The rail has no count', quotes: [{ artifact: 'mockup/v1', anchor: 'Stage 1 of 5', match: 'match' },
     { file: 'docs/board.md', line: 12, text: 'the rail', match: 'mismatch' }], quoteMatch: 'failed', verdict: 'valid', judgeWhy: null, consensus: { raised: 1, of: 3 }, disposition: null }] };
 // A plan record as `conveyor.sh plan list` gives it, with stages 1 to 4 saved (ROUND is of its artifacts now, so
-// saved.review is true, as plansaved() gives it), a decision, a mockup,
-// the engine's cap of 6 reviewers (PRVSEATS), the host's review seat costs (planseatusd(): $0.30 a Codex seat at
-// medium, $1.20 a Claude Opus one at high, the Reviewer and Judge roles' first seats), and ROUND.
+// saved.review is true, as plansaved() gives it), a decision, a mockup, a batch drafted from them as they are
+// (batchFresh, planbatchfresh()), the engine's cap of 6 reviewers (PRVSEATS), the host's review seat costs
+// (planseatusd(): $0.30 a Codex seat at medium, $1.20 a Claude Opus one at high, the Reviewer and Judge roles' first
+// seats), and ROUND.
 const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 2,
   created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.6, saved: { decision: true, mockup: true, review: true, filed: false },
   decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }, { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] }],
-  mockups: [{ name: 'v1', sha256: SHA }], seatsMax: 6, round: ROUND,
+  mockups: [{ name: 'v1', sha256: SHA }], seatsMax: 6, round: ROUND, batchFresh: true,
   seatUsd: [{ cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium', usd: 0.3, n: 2 }, { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 1.2, n: 1 }] };
-// The page on Plan's stage 4 (or the stage named; 0: none clicked) of plan record plan (PLAN), with the models a plan runs (the Reviewer and Judge seats' own). A POST to api/plans… is
+// The page on Plan's stage 4 (or the stage named; 0: none clicked) of plan record plan (PLAN; or a list of records), with the models a plan runs (the Reviewer and Judge seats' own). A POST to api/plans… is
 // kept in w.planPosts and answered as the server does: a review's 202 with the host's line, a decision's 200 (a 409
 // for the finding named in w.refuse), else a launch's 202; a GET of plan/mockup gets a page with a Save button, so a
 // GET of plan/mockup-seen finds each lab frame served (frameSeen()); the pin layer is 1000 by 500 at (0, 0), as jsdom
@@ -40,7 +41,7 @@ async function page(stage = 4, plan = PLAN) {
   const d = full();
   d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.1-sol'] };
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(Array.isArray(plan) ? plan : [plan]) });
   w.planPosts = [];
   const answer = (ok, status, t) => Promise.resolve({ ok, status, text: () => Promise.resolve(t) });
   const seen = frameSeen(w, () => 200);
@@ -355,4 +356,62 @@ test('/review on a plan whose Review plan is locked arms nothing and says why', 
   assert.ok(!$(w, '#plan-confirm'), 'no review is armed');
   assert.match($(w, '#plan-chat-log').textContent, /Review plan is locked: Mockup lab is not done yet/);
   assert.deepEqual(w.planPosts, []);
+});
+
+// A plan whose batch is not drafted from its decisions and mockups as they are (`plan review` refuses it), on stage 4,
+// with Review plan clicked and confirmed (in list, PLAN with no fresh batch and the plans after it): its draft run
+// (run 3) is read first with its start event alone (the engine writes it before the draft runs).
+async function confirmDraft(list = [{ ...PLAN, batchFresh: false }]) {
+  const w = await page(4, list);
+  w.logReply = { events: [{ run: 3, kind: 'start', cli: 'claude' }], cursor: 1, more: false };
+  $(w, '#plan-rv-run').click();
+  await settle();
+  const bar = $(w, '#plan-bar').textContent;
+  $(w, '#plan-confirm').click();
+  await settle(); await settle(); await settle();
+  return { w, bar };
+}
+// The draft's end event, of state end, read at the next read of its log (LOG_MS later).
+async function endDraft(w, end) {
+  w.logReply = { events: [{ run: 3, kind: 'end', state: end, reason: end === 'done' ? null : 'the batch block is not closed' }], cursor: 2, more: false };
+  advance(w, 2000); await settle(); await settle(); await settle();
+  return w.planPosts.map((p) => p.url);
+}
+async function draftThenReview(end) {
+  const { w, bar } = await confirmDraft();
+  const before = w.planPosts.map((p) => p.url);
+  return { w, bar, before, urls: await endDraft(w, end) };
+}
+
+// Bug it catches: Review plan on a plan whose batch is stale sent `plan review` at once, which the engine refuses
+// ("run plan draft"), so the owner had to draft from the CLI; a review sent while the draft still runs (before its end
+// event); or a confirmation that hid the draft's cost or called what is left of the cap its most.
+test('Review plan with no fresh batch drafts it first and sends the review once the draft ends done', async () => {
+  const { w, bar, before, urls } = await draftThenReview('done');
+  assert.match(bar, /Draft the issues of plan 0123456789ab .*\(no estimate; the plan's cap has \$4\.40 left, and the draft stops when its reported cost gets to it, so it can cost more\), then run plan review .*\(reviewers ~\$\d+\.\d\d, Judge ~\$\d+\.\d\d\)/,
+    'one confirmation gives the cost of the draft and of the review');
+  assert.deepEqual(before, [`api/plans/${PLAN.id}/draft`], 'no review while the draft has only its start event');
+  assert.deepEqual(urls, [`api/plans/${PLAN.id}/draft`, `api/plans/${PLAN.id}/review`], 'the draft, then the review after its end event');
+  assert.deepEqual(w.planPosts[0].body, { repo: 'sample', rev: PLAN.planRev }, 'the draft on the planRev confirmed');
+  assert.ok(w.logAsks.includes(`api/plans/${PLAN.id}/log?repo=sample&cursor=0`), 'the page follows the draft\'s log');
+});
+
+// Bug it catches: a review sent after a draft that failed (the engine refuses it, or reviews a batch of other choices),
+// or a failed draft that leaves the chat silent.
+test('Review plan whose draft ends failed sends no review and the chat says why', async () => {
+  const { w, urls } = await draftThenReview('failed');
+  assert.deepEqual(urls, [`api/plans/${PLAN.id}/draft`], 'no review after a failed draft');
+  assert.match($(w, '#plan-chat-log').textContent, /The run ended failed: the batch block is not closed\. The review was not sent\./);
+});
+
+// Bug it catches: a running plan opened from Saved plans while a draft runs took the page's one log reader, so the
+// draft's end event was never read and the confirmed review was never sent.
+test('a confirmed review still goes when another running plan is opened before its draft ends', async () => {
+  const other = { ...PLAN, id: 'fedcba987654', state: 'running', run: 5, batchFresh: true, created: '2026-12-08T04:00:00Z' };
+  const { w } = await confirmDraft([{ ...PLAN, batchFresh: false }, other]);
+  $(w, '#plan-stage-1').click(); await settle();
+  $(w, `#plan-resume-${other.id}`).click(); await settle(); await settle();
+  advance(w, 5000); await settle(); await settle();  // the page's own 5 s list read, which follows the run in view
+  assert.ok(w.logAsks.includes(`api/plans/${other.id}/log?repo=sample&cursor=0`), 'the opened plan\'s run is followed');
+  assert.deepEqual(await endDraft(w, 'done'), [`api/plans/${PLAN.id}/draft`, `api/plans/${PLAN.id}/review`]);
 });

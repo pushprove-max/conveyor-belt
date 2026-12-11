@@ -186,6 +186,10 @@
     const n = same.reduce((a, x) => a + x.n, 0);
     return n ? same.reduce((a, x) => a + x.usd * x.n, 0) / n : null;
   }
+  // The words of estimate v (one of estimate()'s): about its dollars (ctx.money), or "no estimate" when it is null.
+  function estWords(ctx, v) {
+    return v === null ? 'no estimate' : ctx.money(v, true);
+  }
   // The estimates of the next round, each a dollar figure or null: reviewers (the sum of seats, each seatUsd's; null when
   // one has none) and judge (the Judge seat's; 0 with no Judge).
   function estimate(p, seats, judge) {
@@ -306,7 +310,7 @@
     jrow.append(lab, h('span', 'board-from', 'Not one of the reviewers: it reads their findings with no seat named.'));
     box.append(jrow);
     if (judge) box.append(api.seatEl(h, ctx, 'rvjudge', 'Judge', api.dr, 'judge', 'judge'));
-    const money = (v) => (v === null ? 'no estimate' : ctx.money(v, true));
+    const money = (v) => estWords(ctx, v);
     const cost = h('div', 'plan-seat'), a = h('span', 'chip chip-info', `Reviewers ${money(est.reviewers)}`), b = h('span', 'chip chip-info', `Judge ${money(est.judge)}`);
     a.id = 'plan-rv-est-reviewers'; b.id = 'plan-rv-est-judge';
     cost.append(a, b, h('span', 'board-from', est.reviewers === null || est.judge === null
@@ -314,7 +318,7 @@
     box.append(cost);
     const run = h('div', 'plan-start-foot');
     run.append(h('span', 'board-from', cannot || 'Review plan arms the review in the bar above; Confirm and run starts it.'),
-      btn(h, 'Review plan', 'btn btn-primary', 'plan-rv-run', () => { const a = armOf(api); if (!a.cannot) api.review(a.body, a.label); }, api.busy || Boolean(cannot)));
+      btn(h, 'Review plan', 'btn btn-primary', 'plan-rv-run', () => { const a = armOf(api); if (!a.cannot) api.review(a); }, api.busy || Boolean(cannot)));
     box.append(run);
     return box;
   }
@@ -404,5 +408,5 @@
     return box;
   }
   window.PLAN_REVIEW = { capOf, LENSES, roundOf, statusOf, returned, stateOf, roundFor, addSeat, dropSeat, dispOf, acceptOf, dispose, staleOf, linksOf, livePins, liveNames,
-    seatUsd, estimate, reviewBody, armOf, dispositions, el };
+    seatUsd, estimate, estWords, reviewBody, armOf, dispositions, el };
 })();
