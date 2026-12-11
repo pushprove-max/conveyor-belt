@@ -175,3 +175,10 @@ test('earlierOf: the store\'s proposed, filed and dismissed patterns the newest 
     'newest scan gives kept; the store also holds legacy-a, legacy-b (proposed), old-filed, no (dismissed), shut (closed), done (landed)');
   assert.deepEqual(api.earlierOf(null, xs).map((x) => x.id), ['legacy-b', 'no', 'old-filed', 'kept', 'legacy-a'], 'no scan ended done');
 });
+
+// The bug: psstore() keeps a landed status when a new scan gives the same id again, and openOf() kept that pattern in
+// its tier, so the drawer showed it in its tier and in the Landed patterns table both.
+test('openOf: a landed pattern that a new scan gives again is in no tier', () => {
+  const xs = [{ id: 'l', status: 'landed' }, { id: 'f', status: 'filed' }];
+  assert.deepEqual(api.openOf([{ id: 'l' }, { id: 'f' }, { id: 'n' }], xs).map((x) => x.id), ['f', 'n'], 'scan patterns l (landed), f (filed) and n (not stored)');
+});

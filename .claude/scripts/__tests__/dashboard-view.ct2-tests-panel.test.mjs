@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Tests tab (index.html, panels/tests.js): what a Tests panel keeps across a reply, a project
 // switch and a part with no card run: the note a setting's answer is said in, Run scan's Started box, a closed scan
-// drawer after a second scan, a closed pattern out of its tier and in the Closed patterns fold, and a file row's issue link.
+// drawer after a second scan, a closed pattern out of its tier and in the Closed patterns fold, a checked card of a
+// pattern a refresh landed out of File selected cards, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, cases, P, TA, T0 } from './dashboard-view.helpers.mjs';
@@ -145,6 +146,29 @@ test('Commit patterns: a closed pattern is not in its tier, the Closed patterns 
   const row = fold.querySelector('[data-item="closed:c1"]');
   assert.match(row ? row.textContent : '', /Closed .*: its target lib\/a\.sh is no longer in the project/, `${input}: c1's row has no reason`);
   assert.equal(fold.querySelectorAll('input, button').length, 0, `${input}: a closed pattern's row has a checkbox or a button`);
+});
+
+// Bugs it catches: after a refresh put the proposed p1 in the store as landed and c1 as closed, the button still
+// filed p1's card checked before (File 1 selected card) though its checkbox was gone, and the drawer said the scan
+// found no pattern that comes back though it found two.
+test('Commit patterns: a refresh that lands a pattern drops its checked card from File selected cards', async () => {
+  const w = closedScan([{ id: 'p1', status: 'proposed' }, { id: 'c1', status: 'proposed' }]), d = snap();
+  const pt = (n) => ({ id: n, tier: 'LINT', severity: 'P2', summary: `${n} comes back`, target: 'lib/a.sh', baselinePerWeek: 1 });
+  const at = new Date(T0).toISOString(), input = 'scan of p1 and c1 with p1\'s card 1 checked, then a store of p1 landed and c1 closed';
+  const scan = { id: 'scan-2', start: new Date(T0 - 90000000).toISOString(), end: new Date(T0 - 3500000).toISOString(),
+    patterns: [pt('p1'), pt('c1')], cards: [{ n: 1, title: 'A check for p1', body: 'Add the check.', pattern: 'p1' }] };
+  const fileBtn = () => Array.from(tp(w).querySelectorAll('.tests-patterns-drawer button')).find((b) => /^File \d+ selected/.test(b.textContent));
+  d.panels.tests.data.tests.patternScan = { latest: scan, patterns: [{ id: 'p1', status: 'proposed' }, { id: 'c1', status: 'proposed' }] };
+  next(w, d); await settle();
+  assert.equal(fileBtn().textContent, 'File 1 selected card', `${input}: card 1 is not checked at first`);
+  d.panels.tests.data.tests.patternScan = { latest: scan, patterns: [{ id: 'p1', status: 'landed', summary: 'p1 comes back' },
+    { id: 'c1', status: 'closed', tier: 'LINT', severity: 'P2', summary: 'c1 comes back', closedReason: 'gone', closedAt: at }] };
+  next(w, d); await settle();
+  assert.equal(fileBtn().textContent, 'File 0 selected cards', `${input}: the button still files the card of the landed p1`);
+  assert.equal(fileBtn().disabled, true, `${input}: the button is not disabled`);
+  const dr = tp(w).querySelector('.tests-patterns-drawer');
+  assert.doesNotMatch(dr.textContent, /found no pattern that comes back/, `${input}: the drawer says the scan found no pattern`);
+  assert.match(dr.textContent, /Each pattern the scan found is closed or landed/, `${input}: the drawer does not say its patterns are closed or landed`);
 });
 
 // Bug it catches (issue 3259): a Closed patterns fold drawn for a store with no closed pattern.

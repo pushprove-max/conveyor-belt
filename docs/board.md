@@ -2883,8 +2883,8 @@ When a scan is done, its drawer opens in the box. When you close the drawer, it 
 view and come back. The summary line of the drawer gives the day the scan started: "The counts in each pattern are of
 <date>." The scan read the counts in each pattern on that day. They are not counts of today. The patterns are in groups by tier: Lint checks, Test invariants,
 Area rules, Brief hints, Refactors and Ignored rules. Each tier shows, and a tier with no pattern says "No patterns in
-this tier." A closed pattern is not in a tier, and the summary line does not count it. Each pattern shows its severity, how many times a week it comes
-back, and its status when it is filed, landed or dismissed, with the reason of a dismissal. You
+this tier." A closed or landed pattern is not in a tier, and the summary line does not count it. When each pattern of the scan is closed or landed, the drawer says so. The **Landed patterns** table lists a landed pattern. Each pattern shows its severity, how many times a week it comes
+back, and its status when it is filed or dismissed, with the reason of a dismissal. You
 cannot choose or edit a card of a dismissed or closed pattern. A `LINT` pattern with no
 signature can have a match: a line `MATCH: <glob> | <regular expression>` under its PATTERN line, which the scan
 tests on the commits that the pattern's cards cite. A fix shows the pattern when the match finds a line that the fix
@@ -2905,7 +2905,7 @@ or more of the sentence's content words are in one rule, the card shows a note u
 `REFACTOR` card, the note also says "If this check replaces that rule, say so in the card's text before you file it."
 The note changes nothing: you decide. A card with no `RULE` line, a `RULE` of fewer than 5 content words and a
 `RULE-AUDIT` card get no note. **File N selected cards** files the
-cards that you checked, with your edits (`conveyor.sh pattern-scan file`). The build machine checks all the cards
+cards that you checked and that show in a tier, with your edits (`conveyor.sh pattern-scan file`). The build machine checks all the cards
 before it files one: if it refuses one card, it files none. A card that is filed shows "Filed as" and
 its issue or card. You cannot check it or edit it again. To dismiss a pattern, type a reason of one line, then click **Dismiss**
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
@@ -2956,7 +2956,7 @@ When the scan read the self-heals, its drawer has four more parts:
   entry on the same file and line. A duplicate names the newer entry that stays. **Drop N stale/duplicate** takes
   the entries that you checked off the list (`conveyor.sh heals drop`). Click it, then click it again.
 - **Root-cause clusters**: the groups of self-heals that the scan finds to have one root cause, with their area (or
-  many areas), their ids and the cause. When a card of the scan cites an entry of the group in its proof, **File
+  many areas), their ids and the cause. When a card of a pattern in a tier cites an entry of the group in its proof, **File
   prevention card** files that card. Otherwise, **Batch-fix cluster** files batch cards of the entries
   (`conveyor.sh heals batch`). Click it, then click it again. A large group gets more than one batch card.
 - **Escalation radar**: how many self-heals were moved up to harm before, by area, by file and by kind of defect. The

@@ -17,7 +17,8 @@
 // scan runs, the box shows a bar of its time used, its text as it comes, Stop (pattern-scan [stop, <id>]) and Copy.
 // The newest scan that ended done (latest) opens in a drawer (one the reader closed stays closed: drawer()), whose
 // summary says the counts in each pattern are of the day the scan started: its patterns by tier (not one the store holds as
-// closed: the Closed patterns fold under it lists those with their reason, closedPart(); the Earlier patterns fold
+// closed: the Closed patterns fold under it lists those with their reason, closedPart(); nor one it holds as landed:
+// the Landed patterns table lists those, landed(); the Earlier patterns fold
 // lists each proposed, filed or dismissed pattern of the store that the scan does not give, earlierPart()), each with its severity, how often
 // it recurs a week, its status in the store, Matches <n> of <m> proof commits when its MATCH line was matched
 // (matchText()) and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
@@ -35,7 +36,7 @@
 // give shows the dossier's fields, such as the keptId of a duplicate, under the line's), whose Drop N stale/duplicate
 // sends heals [drop, <id>...], each in requests of at most the ids the build machine takes (DASH_APP.healsMax,
 // parts/heals-page.js); Root-cause clusters (CLUSTER-BATCH),
-// each with File prevention card (pattern-scan-file of the scan's cards whose PROOF cites an entry of it) or, with no
+// each with File prevention card (pattern-scan-file of the scan's cards of a tier's pattern whose PROOF cites an entry of it) or, with no
 // such card, Batch-fix cluster (heals [batch, <area, or - for multi>, <id>...]: one batch card or more); the move, the
 // drop and the batch each act on a second click (ctx.twice, app.js; data-arm names the entries, so a change of them
 // asks again); and Escalation radar (the entries moved
@@ -69,10 +70,24 @@
   const stored = (id) => list(ps().patterns).find((x) => obj(x) && x.id === id) || null;
   // A dismissed or closed pattern, whose cards the build machine refuses to file (psheld(), lib/patternscan.sh).
   const gone = (id) => ['dismissed', 'closed'].includes((stored(id) || {}).status);
-  // The patterns pats of a scan that its drawer shows in their tiers: each but those the store xs holds as closed.
+  // The patterns pats of a scan that its drawer shows in their tiers: each but those the store xs holds as closed or
+  // landed (the Landed patterns table lists a landed one, whose status psstore() keeps when a new scan gives it again).
   function openOf(pats, xs) {
-    const shut = new Set(list(xs).filter((x) => obj(x) && x.status === 'closed').map((x) => x.id));
+    const shut = new Set(list(xs).filter((x) => obj(x) && ['closed', 'landed'].includes(x.status)).map((x) => x.id));
     return pats.filter((p) => !shut.has(p.id));
+  }
+  // The drawer's line when its tiers are empty: all, the scan's patterns, and open, those openOf() keeps. A scan whose
+  // patterns are all closed or landed found patterns, so the line does not say it found none. Null when open has one.
+  function noneText(all, open) {
+    if (open.length) return null;
+    return all.length ? 'Each pattern the scan found is closed or landed: the Closed patterns fold or the Landed patterns table lists it.'
+      : 'The scan found no pattern that comes back.';
+  }
+  // The cards of scan l that File selected cards files: of the cards cs, each of a pattern in pats (the drawer's
+  // tiers, openOf()), so a card whose checkbox is not drawn is never filed; not dismissed (gone()), not filed, and
+  // in chosen (the cards checked).
+  function toFile(l, cs, pats, chosen) {
+    return cs.filter((c) => pats.some((p) => p.id === c.pattern) && !gone(c.pattern) && !filedOf(l, c.n) && chosen.has(c.n));
   }
   // The closed patterns of the store xs, of every scan, for the Closed patterns fold: each of them, newest closedAt
   // first (one with no closedAt that reads as a time last).
@@ -410,7 +425,7 @@
     ul.append(li);
     return ul;
   }
-  // Root-cause clusters: each CLUSTER-BATCH line, with File prevention card (the scan's cards not filed whose PROOF
+  // Root-cause clusters: each CLUSTER-BATCH line, with File prevention card (the cards cs, of the tiers, not filed whose PROOF
   // cites an entry of it) or else Batch-fix cluster, on a second click (batch cards of its entries, in its area, - for
   // multi: heals batch puts at most rules.batchsize entries in a card, healsbatchmax() in lib/heals.sh, so a large cluster files more than one).
   function clusterPart(l, cs, pk, repo) {
@@ -466,7 +481,8 @@
   }
   function drawer(l) {
     const h = S.ctx.h, d = h('details', 'tests-patterns-drawer'), pk = picks(l);
-    // A pattern the store holds as closed is in no tier and not counted: the Closed patterns fold lists it (closedPart()).
+    // A pattern the store holds as closed or landed is in no tier and not counted: the Closed patterns fold
+    // (closedPart()) or the Landed patterns table (landed()) lists it.
     const pats = openOf(patternsOf(l), ps().patterns), cs = cardsOf(l), repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
     const shown = cs.filter((c) => pats.some((p) => p.id === c.pattern)), day = dayOf(l.start || l.end);
     // Closed by the reader stays closed (S.psShut, by project and scan), whatever view is drawn between: the drawer of
@@ -478,7 +494,8 @@
     // The summary of each pattern is the scan model's text, with the counts the engine read as the scan started (its
     // dossier, before the model runs): the line says the day of start, not of end, for a scan that ran past midnight.
     d.append(h('summary', null, `Scan of ${S.ctx.when(l.end || l.start)}: ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.${day ? ` The counts in each pattern are of ${day}.` : ''}`));
-    if (!pats.length) d.append(h('p', 'board-from', 'The scan found no pattern that comes back.'));
+    const none = noneText(patternsOf(l), pats);
+    if (none) d.append(h('p', 'board-from', none));
     // Each of the six tiers shows, a tier with no pattern with a line that says so.
     TIERS.forEach(([tier, words]) => {
       const xs = pats.filter((p) => p.tier === tier);
@@ -489,11 +506,12 @@
       xs.forEach((p) => ul.append(patternRow(l, p, cs, pk, repo)));
       d.append(ul);
     });
-    const sel = cs.filter((c) => !gone(c.pattern) && !filedOf(l, c.n) && pk.cards.has(c.n));
+    const sel = toFile(l, cs, pats, pk.cards);
     const file = button(`File ${sel.length} selected ${sel.length === 1 ? 'card' : 'cards'}`, 'btn-primary', 'pattern-file', `File the ${sel.length} cards selected`,
       () => fileCards(l, pk, sel, 'pattern-scan-file'));
     file.disabled = !sel.length;
-    d.append(file, ...triage(l, cs, pk, repo));
+    // The clusters' File prevention card files only cards of the tiers' patterns (shown), as File selected cards does.
+    d.append(file, ...triage(l, shown, pk, repo));
     return d;
   }
   // The Recurrence text and the Outcome chip {rate, word, tone} of the landed pattern x of the store, from its tracked
@@ -606,6 +624,6 @@
       modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
     Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psShut: new Set(), psFold: new Set() });
-    return { patternsPart, landedRow, effLine, patternRow, openOf, closedOf, earlierOf };
+    return { patternsPart, landedRow, effLine, patternRow, openOf, closedOf, earlierOf, noneText, toFile };
   });
 })();
