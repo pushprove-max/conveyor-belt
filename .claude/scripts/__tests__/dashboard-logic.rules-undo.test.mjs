@@ -99,3 +99,18 @@ test('words: the Undo of Order first says what it held again, not its step name'
   assert.equal(words('hold-back', [T1, '7']), 'held #7 again');
   assert.equal(words('hold-back', [T1, '7', '8']), 'held 2 issues again');
 });
+
+// Bug it catches: Undo of Order first held #7 back while another tab had held and queued #7 again; the host left #7
+// queued, and the line after Undo said so, but Last change here said "held #7 again", as undoRun() took its words from
+// the step asked before the host answered. The host's answer (orderBack()'s kept) now sets those words (keptWhat()).
+test('keptWhat: Last change here of an Undo of Order first names only the issues the host held again', () => {
+  const { keptWhat } = part('rules-moves', ['parts/rules-moves.js'])({ ROWCOPY: { batchsize: ['Batch size'], harmbatch: ['Harm batch'], healbatch: ['Heals batch'] }, list, S: {} });
+  const notes = [], kept = [], back = [['hold-back', [T1, '7', '8']]];
+  const sent = produce({ mode: 'run', held: [] }, {}).orderBack(back, notes, kept);
+  sent[0][2]({ said: `conveyor: control hold --released ${T1} 8: saved` });  // the host held #8 alone
+  assert.deepEqual(plain(kept), ['7']);
+  assert.equal(keptWhat('held 2 issues again', back, kept), 'held #8 again; #7 stayed queued');
+  assert.equal(keptWhat('held #7 again', [['hold-back', [T1, '7']]], ['7']), 'held no issue again: #7 stayed queued');
+  assert.equal(keptWhat('undid: pinned order #7', [['order-back', ['[]', '["7"]']], ['hold-back', [T1, '7']]], ['7']), 'undid: pinned order #7; #7 stayed queued');
+  assert.equal(keptWhat('held #7 again', [['hold-back', [T1, '7']]], []), 'held #7 again');
+});

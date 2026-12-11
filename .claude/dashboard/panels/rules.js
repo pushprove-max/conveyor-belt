@@ -325,8 +325,8 @@
   // project was picked goes to the project the change was made in, never to the one picked since. A whole order is
   // built from the pins shown: while a change from the Board to the same project is out, it and an unpin wait (DASH_APP.control). again: the Undo the line keeps when the host refuses a step (an Undo refused as the pins changed since, to click again). told(rec): the line when all are done, from the host's last record (null: none), in place of the forecast one when it gives one (Order first: how many pins are still held).
   function run(steps, what, done, undo, to, again, told) {
-    const notes = [];  // an Undo of Order first: which issues its holds left queued (orderBack), the line when all are done
-    if (!(steps = orderBack(steps, notes))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
+    const notes = [], kept = [], asked = steps;  // an Undo of Order first: which issues its holds left queued (orderBack), the line when all are done
+    if (!(steps = orderBack(steps, notes, kept))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
     const repo = to || S.d.repo;
     if (S.out.has(repo) || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out; asked from the setup, each action goes with setup: true (post()).
@@ -426,6 +426,7 @@
     return next().then((ok) => {
       if (ok) {
         if (rule && repo === OB.repo) onbSet(rule);
+        what = keptWhat(what, asked, kept);  // an issue the host left queued is not named as held again
         undo = lanesFrom(undo, left); const held = lanesLeft(undo, left), of = undoesOf(steps), at = lastWrite(what, undo || null, repo, held, of, !!left);
         const u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => undoRun(undo, what, repo, u, of, at, !!left)), repo) : null;
         if (done && repo === S.d.repo) done();
@@ -790,7 +791,7 @@
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
-  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, undoSkips, undoLabel, undoAsk, guarded,
+  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, keptWhat, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, orderUndoOld, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,

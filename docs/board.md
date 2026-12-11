@@ -1729,7 +1729,7 @@ stays even when it comes back while **Order first** is still queueing issues. Th
 after **Order first** says how many of the pinned issues are still held. **Undo** of that **Order first** holds again
 the issues that it queued, then puts back the pins. It does not hold an issue that you queued in another tab while
 **Order first** was still queueing issues. It also does not hold an issue that you held or queued again in another tab
-after **Order first** queued it: the line after **Undo** names each issue that stays queued. An **Order first** that
+after **Order first** queued it: the line after **Undo** and **Last change here** name each issue that **Undo** did not hold again. An **Order first** that
 an older Board saved in **Last change here** has no **Undo**, as that **Undo** cannot do this check. The tag **Pinned, still held** on a row of **All open issues** and
 on a card of **Held and queued issues** shows an issue that has a pin and that you still hold. Conveyor does not build
 it until you queue it.
@@ -3789,7 +3789,8 @@ filed". It reads the list again. A list from before the filing can still show th
 list from a snapshot that the build machine began after the Board answered. Until then, the note says that it is
 waiting. Then the note says what the sheet finds. The note also shows on the Docs tab and when the list is empty:
 
-- No kept entry left the list: the note says that nothing was filed.
+- No kept entry left the list: the note says that the build machine can still have made a GitHub issue for them.
+  Look for that issue on GitHub before you file the entries again.
 - A batch card holds each kept entry, or a batch card that already ended took the entry off the list: the sheet
   closes, and the note on the page says that they were filed and gives the number of cards that hold them. An entry
   that left the list because a different card fixed it does not count as filed.

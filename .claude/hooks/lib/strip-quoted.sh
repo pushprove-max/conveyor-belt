@@ -94,7 +94,9 @@ strip_quoted() {
   [ -z "$BODY" ] || MODE=dq
   # TAG, DASH and TQ (its end word was quoted) are the here-document whose body is read now; QT, QD and QQ hold the
   # ones opened after it on its line, whose bodies follow it in order, as bash reads them. HB is an unquoted body.
-  local -a STACK=() QT=() QD=() QQ=()
+  # BSTACK holds, with each STACK entry, the BQ of the double-quoted text the `$(` opened in: a `"` inside the
+  # substitution starts a text of its own with no backtick pair open, and `)` gives the outer text its own BQ back.
+  local -a STACK=() BSTACK=() QT=() QD=() QQ=()
   for ((I=0; I<${#TEXT}; I++)); do
     # Data up to the next character its mode acts on is taken in one step: a step a character made a 45 KB quoted
     # argument take minutes, past the hook's time limit. The character it stops at is read below as before.
@@ -116,7 +118,7 @@ strip_quoted() {
         elif [ "$CHAR" = '$' ] && [ "$NEXT" = '(' ]; then
           # `$((` runs inside double quotes as well; code mode never sees its first bracket, so its span is found here.
           [ "${TEXT:I+2:1}" != '(' ] || [ "$I" -lt "$AEND" ] || _strip_arith_end "$((I+1))"
-          _strip_keep_span; STACK+=("$DEPTH"); DEPTH=0; MODE=code; OUT+='$('; I=$((I+1))
+          _strip_keep_span; STACK+=("$DEPTH"); BSTACK+=("$BQ"); DEPTH=0; MODE=code; OUT+='$('; I=$((I+1))
         # BQ: a backtick pair is open. The span inside it keeps its word; the spans before and after it are GLUE.
         elif [ "$CHAR" = '`' ] && [ -n "$BQ" ]; then _strip_keep_span; BQ=""; GLUE=1; OUT+=$CHAR
         elif [ "$CHAR" = '`' ]; then GLUE=1; _strip_keep_span; BQ=1; OUT+=$CHAR
@@ -157,7 +159,7 @@ strip_quoted() {
           $'\n') OUT+=$CHAR; if [ -n "$TAG" ]; then MODE=heredoc; LINE=""; fi ;;
           '(') DEPTH=$((DEPTH+1)); OUT+=$CHAR ;;
           ')') if [ "$DEPTH" -gt 0 ]; then DEPTH=$((DEPTH-1)); OUT+=$CHAR
-               elif [ "${#STACK[@]}" -gt 0 ]; then DEPTH=${STACK[-1]}; unset 'STACK[-1]'; OUT+=$CHAR; MODE=dq
+               elif [ "${#STACK[@]}" -gt 0 ]; then DEPTH=${STACK[-1]}; BQ=${BSTACK[-1]}; unset 'STACK[-1]' 'BSTACK[-1]'; OUT+=$CHAR; MODE=dq
                else OUT+=$CHAR; fi ;;
           *) OUT+=$CHAR ;;
         esac ;;

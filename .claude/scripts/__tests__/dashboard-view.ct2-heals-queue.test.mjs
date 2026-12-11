@@ -187,12 +187,16 @@ test('Batch sheet: no answer, and the list read again is from before the answer:
   assert.match(pageNote(w), /^Filed: .*3 kept entries left it, filed in 1 card\./);
 });
 
-// Bug it catches (issue 3139): with no answer and every kept entry still on the list, the note must say that nothing
-// was filed, not leave the reader to guess.
-test('Batch sheet: no answer, and the list read again still has all kept entries: the note says nothing was filed', async () => {
+// Bug it catches: with no answer and every kept entry still on the list, the note said "Nothing was filed" and to try
+// again, though the build machine can have made the GitHub issue and stopped before it marked the entries
+// (healsbatchone(), conveyor/lib/heals.sh): a second filing then made a second issue. The note says that it is not known,
+// and to look for the issue before filing again.
+test('Batch sheet: no answer, and the list read again still has all kept entries: the note says to look for an issue first', async () => {
   const w = await fileUnanswered(['bug1', 'bug2', 'cln']);
   const t = w.document.querySelector('.sh-sheet .sh-note').textContent;
-  assert.match(t, /^Nothing was filed: .*3 kept entries are still on the list/, t);
+  assert.ok(!t.includes('Nothing was filed'), t);
+  assert.match(t, /3 kept entries are still on the list/, t);
+  assert.match(t, /look for that issue on GitHub before you file again/, t);
 });
 
 // Bug it catches (issue 3139): with no answer and only some kept entries gone, the sheet must give both numbers and

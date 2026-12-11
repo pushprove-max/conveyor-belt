@@ -98,9 +98,21 @@ LANESMAX=100
 # The most issues the record's now list keeps (`control now`, nowrefuse()), and so the most cards of it that run beyond
 # the cap at once (nowroom()).
 NOWMAX=3
-ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit non-zero
+ctlcheck() { # [--names] [<file>]: the record on the input, or in the file, whole, or exit non-zero
+  # --names: in place of the record, the line notwhole() adds of the entries to fix (none: no line). An entry whose
+  # removal alone makes the record whole is named; when none is, each entry that is not whole over the defaults, alone
+  # or with any one other entry of the record (a pair that is whole only together, as start and startHeld, is not named).
+  local o=(-ce) main='($d * .) | .rules = ($d.rules * .rules) | select(whole)'
+  [ "${1:-}" != --names ] || { shift; o=(-r); main='def ok: try (($d * .) | .rules = ($d.rules * .rules) | whole) catch false;
+    if type != "object" then "it is not a JSON object" else . as $r
+      | ([keys_unsorted[] | select(. != "rules" or ($r.rules | type) != "object") | [.]] + [$r.rules | objects | keys_unsorted[] | ["rules", .]]) as $ps
+      | [$ps[] | . as $p | select($r | delpaths([$p]) | ok)] as $one
+      | (if $one != [] then $one else [$ps[] | . as $p
+          | select(any($ps[]; reduce ($p, .) as $q ({}; setpath($q; $r | getpath($q))) | ok) | not)] end)
+      | map(join(".") | gsub("[^A-Za-z0-9_.-]"; "?")) | select(length > 0)
+      | "check \(if length == 1 then "the entry" else "the entries" end) \(.[:5] | join(", "))\(if length > 5 then ", and more" else "" end)" end'; }
   # The cap's most (`.cap ... . <= 100`) is LANESMAX's number: a lane for each card at once.
-  jq -ce --argjson d "$CTL0" --arg cid "$CARDIDRE" --argjson lk "$LANEKINDS" --argjson lm "$LANESMAX" --argjson nm "$NOWMAX" '($d * .) | .rules = ($d.rules * .rules) | select((.mode | IN("run", "pause", "stop")) and (.cap == null or (.cap | type == "number" and . >= 1 and . <= 100 and . == floor))
+  jq "${o[@]}" --argjson d "$CTL0" --arg cid "$CARDIDRE" --argjson lk "$LANEKINDS" --argjson lm "$LANESMAX" --argjson nm "$NOWMAX" 'def whole: (.mode | IN("run", "pause", "stop")) and (.cap == null or (.cap | type == "number" and . >= 1 and . <= 100 and . == floor))
       and (.lanes == null or (.lanes | type == "array" and length <= $lm and all(type == "array" and all(IN($lk[])) and length == (unique | length))))
       and (.laneLend == null or (.laneLend | type == "boolean"))
       and (.usdraise == null or (.usdraise | type == "object" and all(to_entries[]; (.key | test("^[1-9][0-9]{0,8}$")) and (.value | type == "number" and . >= 1 and . <= 100000 and . == floor))))
@@ -164,10 +176,14 @@ ctlcheck() { # [<file>]: the record on the input, or in the file, whole, or exit
         and (.target | type == "string" and test("^[A-Za-z0-9._][A-Za-z0-9._@-]*$")) and (.dir | type == "string" and test("^(~$|~/|/)") and (contains("\n") | not)) end)
       and (.preset == null or (.preset | type == "object" and (keys - ["was"]) == ["at", "id", "set", "version"] and (.id | type == "string") and (.version | type == "number")
         and (.at | type == "string") and (.set | type == "object") and (.was == null or (.was | type == "object"))))
-      and ([.account, .reviewAccount] | all(. == null or (type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")))))' \
+      and ([.account, .reviewAccount] | all(. == null or (type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"))));'"$main" \
     "$@" 2>/dev/null
 }
-notwhole() { echo "$CONTROL is not a whole control record; nothing is picked while it stands"; }
+# Why the record is not whole, for the operator: the file, and the entries to fix (ctlcheck --names) when it names any.
+notwhole() {
+  local e; e=$([ ! -s "$CONTROL" ] || ctlcheck --names "$CONTROL")
+  echo "$CONTROL is not a whole control record${e:+ ($e)}; nothing is picked while it stands"
+}
 # The newest Claude weekly limit reading, as {time, pct}, or nothing when there is none younger than LIMIT_OLD.
 # It first asks for a new one when the last asking is LIMIT_TTL old; one asker at a time, and never under the card
 # records' lock (the question goes over the network). A question that fails leaves no line. With fresh (the after

@@ -209,12 +209,11 @@
   function say(text, undo, where = S.from, repo = S.d && S.d.repo) {
     if (S.d && repo !== S.d.repo && S.said && S.said.repo === S.d.repo && (S.said.undo || S.busy)) return;
     S.said = { text, undo: undo || null, where, repo };
-    const line = (id) => (id !== where ? [] : [undo ? S.ctx.undoLine(text, undo) : typeof text === 'string' ? window.DASH_APP.text.fill(document.createElement('span'), text, null, new Set(), 'notes') : text]);
     S.at.forEach(({ el }, id) => {
       const n = el.querySelector('.board-note');
-      if (n) n.replaceChildren(...line(id));
+      if (n) n.replaceChildren(...saidParts(id));
     });
-    document.querySelectorAll('.board-foot > .board-note').forEach((n) => n.replaceChildren(...line(n.dataset.where)));
+    document.querySelectorAll('.board-foot > .board-note').forEach((n) => n.replaceChildren(...saidParts(n.dataset.where)));
   }
   // A change refused while another is out: its Wait keeps the Undo that line had, as nothing was undone.
   const wait = () => {
@@ -222,8 +221,15 @@
     say('Wait: the build machine did not answer the last change yet.', u, S.from, u ? S.said.repo : undefined);
     return Promise.resolve(false);
   };
-  // A panel's line, empty until an action there says something.
-  const noteLine = () => { const n = S.ctx.h('p', 'board-note'); n.setAttribute('aria-live', 'polite'); return n; };
+  // The parts of the line of the panel with that id: S.said when it is that panel's, else none.
+  function saidParts(id) {
+    const s = S.said;
+    if (!s || s.where !== id) return [];
+    return [s.undo ? S.ctx.undoLine(s.text, s.undo) : typeof s.text === 'string' ? window.DASH_APP.text.fill(document.createElement('span'), s.text, null, new Set(), 'notes') : s.text];
+  }
+  // A panel's line (id: the panel's), with what an action there said last (S.said): a panel built again after its
+  // loading state keeps an answer that came while it loaded.
+  const noteLine = (id) => { const n = S.ctx.h('p', 'board-note'); n.setAttribute('aria-live', 'polite'); n.append(...saidParts(id)); return n; };
   const doneText = (action, said, args, here) => (action === 'merge-pr' && said ? said : action === 'now' && here ? nowSaid(args[0]) : 'Done. The Board shows it in about a minute.');  // an ok action's line: a Merge shows the build machine's own reply (merged, or merged already), Start now what still stops it in the project on screen (nowSaid)
   // One action to the page's host. A control action's answer is the record as it now stands. One at a time for each
   // project: while an action is out for it (S.out), its controls are off and no other is sent to it, so a second click
@@ -659,11 +665,11 @@
       parent: a.closest('.board-parent') && a.closest('.board-parent').dataset.issue, part: a.closest('.board-part') && a.closest('.board-part').dataset.part, link: a.matches('.board-parent > summary a.issue'), node: a } : null) || S.keep;
     S.keep = null;
     if (top) {
-      if (!top.querySelector('.board-top')) top.replaceChildren(h('div', 'board-top'), noteLine());
+      if (!top.querySelector('.board-top')) top.replaceChildren(h('div', 'board-top'), noteLine(LOOP));
       rows(top.querySelector('.board-top'), [bar()]);
     }
     if (pushes) {
-      if (!pushes.querySelector('.board-pushes')) pushes.replaceChildren(h('div', 'board-pushes'), noteLine(), h('div', 'board-check'));
+      if (!pushes.querySelector('.board-pushes')) pushes.replaceChildren(h('div', 'board-pushes'), noteLine(PUSH), h('div', 'board-check'));
       rows(pushes.querySelector('.board-pushes'), pushTests(S.raw && S.raw[0], window.DASH_APP.tab === 'overview' && !pushes.closest('[data-ct-off]')));
       rows(pushes.querySelector('.board-check'), checkTiles());
     }
@@ -693,7 +699,7 @@
       const board = h('div', 'board');
       COLS.forEach(([k, t]) => board.append(column(k, t)));
       const view = h('div', 'board-view'); view.append(h('div', 'board-viewbar'));
-      el.replaceChildren(view, h('div', 'board-counts'), h('div', 'board-parents'), noteLine(), board,
+      el.replaceChildren(view, h('div', 'board-counts'), h('div', 'board-parents'), noteLine(PART), board,
         h('p', 'foot', 'Drag a card between Held and Queue, or, in Column order, onto a queued card to put it before that card. On a card, the arrow keys do the same.'));
     }
     const before = boxes(el, motion), fu = followups();

@@ -383,13 +383,15 @@
   // The list read again (x, from a snapshot begun after the filing got no answer), for the kept entries of v: one a
   // batch card holds now, or that a batch card that ended took to the dropped record, was filed (in that card: now.held,
   // listNow()); one still on the list was not. All filed: as a
-  // filing that answered. Some: the sheet keeps the others. None left: nothing was filed. No such list: not known.
+  // filing that answered. Some: the sheet keeps the others. None left: not known whether a GitHub issue was made. No such list: not known.
   function judgeList(v, x, say) {
     const { sh } = v, ctx = S.ctx, m = v.kept.length, now = listNow(x, sh);
     S.busy = false;
     if (now === null) { say(NOT_KNOWN); ctx.redraw(); return; }
     const j = judgeFiling(v.kept.map((r) => r.e.id), now), gone = v.kept.filter((r) => j.gone.includes(r.e.id)), filed = j.filed, k = j.still;
-    if (!gone.length) { say(`Nothing was filed: the build machine did not answer, and the ${plural(m, 'kept entry is', 'kept entries are')} still on the list. Make sure that it is on. Then try again.`); ctx.redraw(); return; }
+    // None left the list: the build machine can still have made the GitHub issue and stopped before it marked the
+    // entries (healsbatchone(), conveyor/lib/heals.sh), so the note does not say that nothing was filed.
+    if (!gone.length) { say(`The build machine did not answer, and the ${plural(m, 'kept entry is', 'kept entries are')} still on the list. It can still have made a GitHub issue for ${m === 1 ? 'it' : 'them'} before it stopped: look for that issue on GitHub before you file again.`); ctx.redraw(); return; }
     const cards = plural(j.cards, 'card', 'cards'), other = gone.length - filed.length;
     gone.forEach((r) => { S.gone.add(r.key); S.checked.delete(r.key); sh.keep.delete(r.key); });
     sh.keys = sh.keys.filter((key) => !gone.some((r) => r.key === key));

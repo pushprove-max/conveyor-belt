@@ -59,7 +59,8 @@ test('bulk order: Undo does not hold again an issue another tab queued between t
   assert.deepEqual(plain(second.map((s) => s.slice(0, 2))), [['release', ['--plain', '51']]]);
   // The other tab's Queue took #51 first: this release released none, and the host's line names none.
   assert.deepEqual(plain(second[0][2]({ rec: { mode: 'run', held: [] }, said: plainSaid([]) })), []);
-  const holds = plain(back.filter((s) => s[0] === 'hold-back'));
+  // A plain hold too: orderBack() sends it to the host as it is, so it would hold #51 again.
+  const holds = plain(back.filter((s) => s[0] === 'hold-back' || s[0] === 'hold'));
   assert.deepEqual(holds, [['hold-back', [T1, ...nums(1, 50)]]], `the Undo holds ${JSON.stringify(holds)}`);
 });
 
@@ -73,19 +74,20 @@ test('bulk order: Undo does not hold again an issue another tab held and queued 
   // The record read after the first release: the other tab held #1 again in between.
   const second = first[0][2]({ rec: { mode: 'run', held: [1, 51], released: stamps(nums(2, 50), T1) }, said: plainSaid(nums(1, 50), T1) });
   second[0][2]({ rec: { mode: 'run', held: [], released: Object.assign(stamps(nums(2, 50), T1), { 1: T2, 51: T2 }) }, said: plainSaid(['51'], T2) });
-  const holds = plain(back.filter((s) => s[0] === 'hold-back'));
+  const holds = plain(back.filter((s) => s[0] === 'hold-back' || s[0] === 'hold'));  // a plain hold of #1 would hold it again
   assert.deepEqual(holds, [['hold-back', [T1, ...nums(2, 50)]], ['hold-back', [T2, '51']]],
     `the Undo holds ${JSON.stringify(holds)}`);
 });
 
 // Bug it catches: the other tab queued #2 after the record read, so only the host can tell. The Undo's hold of #2 and
-// #3 is answered with a line that names #3 alone; the line after Undo said Done and nothing of #2, which stays queued.
-test('orderBack: the Undo of Order first says which issues stayed queued', () => {
+// #3 is answered with a line that names #3 alone; the line after Undo said Done and nothing of #2, which it left as is.
+test('orderBack: the Undo of Order first says which issues it did not change', () => {
   const { orderBack } = orderFirst([]), notes = [];
   const sent = orderBack([['hold-back', [T1, '2', '3']]], notes);
   assert.deepEqual(plain(sent.map((s) => s.slice(0, 2))), [['hold', ['--released', T1, '2', '3']]]);
   sent[0][2]({ said: `conveyor: control hold --released ${T1} 3: saved` });
-  assert.deepEqual(plain(notes), ['Done. #2 stays queued: it was held or queued again after Order first, so Undo did not hold it again.']);
+  // Not "stays queued": the host also skips #2 when another tab held it again, and its line does not say which.
+  assert.deepEqual(plain(notes), ['Done. #2 was held or queued again after Order first, so Undo did not change it.']);
   // A hold-back with no time it can read is refused whole: nothing is sent.
   assert.equal(orderBack([['hold-back', ['soon', '2']]], []), null);
   // An older page's hold --released, its time from the record read after the release, is refused too.

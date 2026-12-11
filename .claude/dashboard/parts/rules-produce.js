@@ -561,7 +561,8 @@
   // line names those. Each one it leaves out (held or queued again since, in another tab) goes in notes, as the line
   // after the Undo. A hold-back of any other shape is refused, and so is a hold --released (an older page's Undo,
   // orderUndoOld): nothing is sent, null.
-  function orderBack(steps, notes = []) {
+  // kept gets those issues too, for Last change here (keptWhat(), parts/rules-moves.js).
+  function orderBack(steps, notes = [], kept = []) {
     const ids = (t) => { try { const v = JSON.parse(t); return Array.isArray(v) && v.every((n) => typeof n === 'string' && /^[\w.-]+$/.test(n)) ? v : null; } catch { return null; } };
     const out = [];
     for (const s of steps) {
@@ -570,10 +571,11 @@
         const [t, ...ns] = s[1];
         if (!RELEASED_AT.test(t || '') || !ns.length || !ns.every((n) => /^[1-9][0-9]{0,8}$/.test(n))) { say(`Not done: this Undo cannot be read: ${JSON.stringify(s)}.`); return null; }
         out.push(['hold', ['--released', t].concat(ns), (res) => {
-          const got = hostNamed(`hold --released ${t}`, res.said), kept = got ? ns.filter((n) => !got.includes(n)) : [];
-          if (kept.length) {
-            const it = kept.length === 1 ? 'it' : 'them';
-            notes.push(`Done. ${kept.map((n) => `#${n}`).join(', ')} ${kept.length === 1 ? 'stays' : 'stay'} queued: ${kept.length === 1 ? 'it was' : 'they were'} held or queued again after Order first, so Undo did not hold ${it} again.`);
+          const got = hostNamed(`hold --released ${t}`, res.said), stay = got ? ns.filter((n) => !got.includes(n)) : [];
+          if (stay.length) {
+            const it = stay.length === 1 ? 'it' : 'them';
+            kept.push(...stay);
+            notes.push(`Done. ${stay.map((n) => `#${n}`).join(', ')} ${stay.length === 1 ? 'was' : 'were'} held or queued again after Order first, so Undo did not change ${it}.`);
           }
           return null;
         }]);

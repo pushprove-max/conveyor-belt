@@ -133,6 +133,17 @@
     const a = list(args);
     return own(WORDS, action) ? WORDS[action](a, action) : action;
   }
+  // The words of an Undo of Order first for Last change here once the host answered (run(), panels/rules.js): what,
+  // those worked out before the answer; steps, the Undo's steps as sent to run(); kept, the issues its hold-backs left
+  // queued, which the host did not hold again (orderBack(), parts/rules-produce.js). An Undo that is one hold-back
+  // names only the issues held again.
+  function keptWhat(what, steps, kept) {
+    if (!kept.length) return what;
+    const stayed = `${kept.map((n) => `#${n}`).join(', ')} stayed queued`;
+    if (steps.length !== 1 || steps[0][0] !== 'hold-back') return `${what}; ${stayed}`;
+    const [t, ...ns] = list(steps[0][1]), back = ns.filter((n) => !kept.includes(n));
+    return back.length ? `${words('hold-back', [t, ...back])}; ${stayed}` : `held no issue again: ${stayed}`;
+  }
 
   // What each action that is one setting changes in the record r (guessed), from its args a, and the row it is in.
   const seatGuess = (r, action, a) => {
@@ -621,7 +632,7 @@
       PRMERGE, undoOf, say, run, button, priceWords, splitShown, draw, HEALS, healsOf, healsChoices, seatMenus, seatEfforts } = shared);
     // The change's words name each row by its one name (ROWCOPY, panels/rules.js).
     ['batchsize', 'harmbatch', 'healbatch'].forEach((k) => { RULE_WORDS[k] = ROWCOPY[k][0]; });
-    return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, guessed, tabLine, post, send, undoSkips,
+    return { MOVES, moveOf, moveMark, readOf, moveJudge, moveNote, words, keptWhat, guessed, tabLine, post, send, undoSkips,
       undoLabel, undoAsk, guarded, choice, seg, judgeRare, pickList, stepper, ROWKEYS, row, wouldSkip, skipWords, fieldLabel, areaWould,
       held, arm, rulesStart, rulesFollowupDepth, rulesHeals, rulesHealsModels, rulesDollars, rulesSplitLimits, usdCtl, usdShut, USD_STEPS };
   });

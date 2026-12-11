@@ -144,6 +144,9 @@
       },
       "conveyor/tests/healsbatchcount.test.sh": {
         "noCache": true
+      },
+      "conveyor/tests/controlplainsec.test.sh": {
+        "noCache": true
       }
     },
     "cardFiles": 5,
@@ -177,7 +180,7 @@
     "node_modules"
   ],
   "worktree": {
-    "setup": "[ -e node_modules ] || npm ci --no-audit --no-fund"
+    "setup": "if [ -f .conveyor/deps-fresh.sh ]; then bash .conveyor/deps-fresh.sh || { { [ ! -L node_modules ] || rm node_modules; } && npm ci --no-audit --no-fund; }; else [ -e node_modules ] || npm ci --no-audit --no-fund; fi"
   },
   "push": {
     "env": {},
