@@ -1666,7 +1666,10 @@ A fitting session can end with no change against main. Main can already hold the
 another card landed the same change. Conveyor then checks the card's own proof on main's code as the session left it.
 Each test file of its own that the card's change adds or changes must be on main, hold each line that the card adds
 to it, and pass there, each file alone through `test.fileCommand`. A shared helper or stub in a test folder is not
-such a file. Main's copy of each page (`.md` or `.rst`) that the card's change adds or changes must hold that change,
+such a file. When Conveyor can name the cases that the card adds or changes in a file, only those cases run: shell
+`t_<case>` functions, Python `def test` functions, and JavaScript or TypeScript `it(` or `test(` cases. A file whose
+run skips all of those cases, or finds none of them, does not count as a pass. A file with no case that Conveyor can
+name runs whole. Main's copy of each page (`.md` or `.rst`) that the card's change adds or changes must hold that change,
 under the same heading, with the lines between the heading and the change, and the line after the change, as the card
 left them. So a line that the card deletes must be gone from main too. A change on main to another section of the
 page, or to the later lines of the change's section, does not count. When the card has Done-when items, the `D<n>` lines of the card's last reply that passed the Done-when

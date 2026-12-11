@@ -20,7 +20,14 @@ FHDOC=$'# Cards\n\n## Outcome\nOld text.\n\nLater text.\n\n## Other\nOther text.
 fitheld() { # <main's c.txt> <issue> <test file> <main's test file> [<commands before settle>]
   local i
   setup '[]'
-  echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/test-cmd"
+  # A .py or .mjs file runs through this project's own one-file runner, .conveyor/test-file.sh, copied into main: only
+  # the cases the run's list names of it run, by the names mainholds() gives them, so a name the runner cannot match
+  # (a Python <class>::<name>, a JavaScript name cut at an escaped quote) runs none, as on a real host. A copy of the
+  # runner's filter here would match what the stub matches, not what the runner does.
+  # shellcheck disable=SC2016 # expanded when the stub runs
+  printf '%s\n' 'case $CONVEYOR_TEST_FILE in' '  *.py|*.mjs) PYTHONDONTWRITEBYTECODE=1 bash .conveyor/test-file.sh "$CONVEYOR_TEST_FILE" 2>&1 ;;' \
+    '  *) bash "$CONVEYOR_TEST_FILE" ;;' 'esac' > "$STUB/test-cmd"
+  for i in .conveyor/test-file.sh .conveyor/test-share.sh; do cp "$SRC/../$i" "$R/$i" && git -C "$R" add -f "$i" || fail "$i could not be copied into main"; done
   fx_wt 'printf "one\ncard\nthree\n" > c.txt; mkdir -p "$(dirname "'"$3"'")"; echo "grep -qx card c.txt" > "'"$3"'"' c.txt $'one\ntwo\nthree' docs.md "$FHDOC"
   mkdir -p "$R/$(dirname "$3")" && printf '%s\n' "$1" > "$R/c.txt" && printf '%s\n' "$4" > "$R/$3" && git -C "$R" add c.txt "$3" \
     && git -C "$R" commit -qm "main holds $3 and changes c.txt" || fail "main could not move"
@@ -132,6 +139,54 @@ t_fitheldnodw() {
   [[ $(st 'select(.card == "c7" and .step == "blocked") | .reason') == "fix: the session that brought the card's change onto main lost the change"*"Done-when check does not hold"*gone.txt* ]] \
     && [ -z "$(st 'select(.card == "c7" and .step == "closed")')" ] && [ ! -e "$STUB/closed" ] \
     || fail "settle on c7 (n.test.sh passes on main; the reply cites gone.txt, not on main) did not block it as the change lost, or closed it: $(cat "$T/$CASE/run.out") $(fhlines)"
+}
+
+# The card also adds test_n.py, whose class Pid holds its case test_card (passes when c.txt has a line "card") under
+# the line <deco>; main holds that file with the class Other after it, whose case test_other is under the line <other>.
+# Each ends in unittest.main(), which the runner's `python3 <file>` needs.
+fhpy() { # <deco> <other>
+  local card main pid end
+  pid=$(printf '%s\n' 'import unittest' '' '' 'class Pid(unittest.TestCase):' "    $1" '    def test_card(self):' \
+    '        self.assertIn("card", open("c.txt").read().split())')
+  end=$(printf '%s\n' '' '' 'if __name__ == "__main__":' '    unittest.main()')
+  card="$pid$end"
+  main=$(printf '%s\n' "$pid" '' '' 'class Other(unittest.TestCase):' "    $2" '    def test_other(self):' '        pass')$end
+  fitheld $'ONE\ncard\nthree' 7 n.test.sh 'grep -qx card c.txt' "printf '%s\n' $(printf %q "$card") > \"\$FXWT/test_n.py\" && git -C \"\$FXWT\" add test_n.py \
+    && printf '%s\n' $(printf %q "$main") > test_n.py && git add test_n.py && git commit -qm 'main adds test_n.py' || exit 8"
+}
+
+# Done when 1. Bug it catches: the card's case Pid.test_card was skipped on this host (as a class that needs
+# os.pidfd_open is on macOS), and the whole file passed on Other.test_other, so the card closed as already done with
+# its regression never run. Only the card's case runs, it runs none, and the card is blocked naming test_n.py.
+t_fitheldskipped() {
+  fhpy '@unittest.skipUnless(hasattr(unittest, "no_such_name"), "not on this host")' '# runs on each host'
+  [[ $(st 'select(.card == "c7" and .step == "blocked") | .reason') == "fix: the session that brought the card's change onto main lost the change"*"test_n.py ran none of the card's own cases"* ]] \
+    && [ -z "$(st 'select(.card == "c7" and .step == "closed")')" ] && [ ! -e "$STUB/closed" ] \
+    || fail "settle on c7 (test_n.py passes on main, but its case Pid.test_card is skipped there) did not block it naming test_n.py, or closed it: $(cat "$T/$CASE/run.out") $(fhlines)"
+}
+
+# Done when 2. Bug it catches: a refusal of any skip would block a card whose own case ran and passed on main because
+# an unrelated case of the same file (Other.test_other) is skipped there. It closes as already done.
+t_fitheldskipother() {
+  fhpy '# runs on each host' '@unittest.skip("not on this host")'
+  [[ $(st 'select(.card == "c7" and .step == "closed") | .reason') == "Main already holds the card's change:"*test_n.py* ]] \
+    && [ -z "$(st 'select(.card == "c7" and .step == "blocked")')" ] && grep -qx 7 "$STUB/closed" \
+    || fail "settle on c7 (test_n.py's case Pid.test_card runs and passes on main; Other.test_other is skipped) did not close it: $(cat "$T/$CASE/run.out") $(fhlines)"
+}
+
+# Bug it catches: the card's JavaScript case test('the owner\'s case') was named "the owner\" (the name cut at its
+# escaped quote), so the runner's exact name filter ran no case on main and the card was blocked, though its case
+# passes there. Main holds n.test.mjs with another case; the card's case runs by its whole name, and the card closes.
+t_fitheldjsquote() {
+  local card main
+  card=$(printf '%s\n' "import test from 'node:test';" "import assert from 'node:assert';" "import fs from 'node:fs';" '' \
+    "test('the owner\\'s case', () => assert.ok(fs.readFileSync('c.txt', 'utf8').split('\\n').includes('card')));")
+  main=$(printf '%s\n' "$card" "test('another case', () => assert.fail('only the card\\'s case runs'));")
+  fitheld $'ONE\ncard\nthree' 7 n.test.sh 'grep -qx card c.txt' "printf '%s\n' $(printf %q "$card") > \"\$FXWT/n.test.mjs\" && git -C \"\$FXWT\" add n.test.mjs \
+    && printf '%s\n' $(printf %q "$main") > n.test.mjs && git add n.test.mjs && git commit -qm 'main adds n.test.mjs' || exit 8"
+  [[ $(st 'select(.card == "c7" and .step == "closed") | .reason') == "Main already holds the card's change:"*n.test.mjs* ]] \
+    && [ -z "$(st 'select(.card == "c7" and .step == "blocked")')" ] && grep -qx 7 "$STUB/closed" \
+    || fail "settle on c7 (n.test.mjs's case \"the owner's case\" passes on main) did not close it: $(cat "$T/$CASE/run.out") $(fhlines)"
 }
 
 # Bug it catches: a card whose only test file is a shared stub (tests/stubs/, which runs no case of its own) closed on

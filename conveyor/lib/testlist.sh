@@ -295,7 +295,8 @@ wideeach() { # <worktree> [read]
   [ $rc = 0 ] || echo "$k"; return $rc
 }
 # One run of the bug-card check in <worktree>: the files <file>... each alone through test.fileCommand, each a `fail`
-# line of the run's list (CONVEYOR_TEST_RERUN), its stdin from /dev/null (fileeach()). A file that runs past its own
+# line of the run's list (CONVEYOR_TEST_RERUN), its stdin from /dev/null (fileeach()); a `<file><TAB><case>` in place
+# of a file runs that case of it alone (followups.sh mainholds()), as its `fail` line names it. A file that runs past its own
 # time limit (its `# timeout:` line: filecmd()) is stopped, and the output says so; one still running when the run's
 # own limit (the testTimeout setting) stops the run is named by the run's clock (testclock(), TEST_LATE), and the output
 # ends with a line saying the run's limit stopped it. Each file a limit stopped is named in <worktree>.late, a line
