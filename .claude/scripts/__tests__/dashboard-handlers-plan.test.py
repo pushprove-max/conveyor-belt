@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import signal
+import threading
 import unittest
 from unittest import mock
 
@@ -468,6 +469,55 @@ class PlanRoutes(unittest.TestCase):
         for bad in (old + '&frame=' + 'A' * 32, old + '&frame=x', '/plan/mockup-seen?frame=x', '/plan/mockup-seen'):
             r = dh.get(bad, self.adm)
             self.assertEqual(r.status, 400, f'frame_bad_shape: GET {bad} answered {r!r}')
+
+    def test_mockup_seen_waits_for_a_frame_still_served(self):
+        # Bug it catches: GET plan/mockup-seen answered 404 for a frame whose page was written but whose token was not
+        # yet noted (the frame's load, or a Save on a frame that still loads, asked first), so the Board marked a good
+        # frame bad and drew it new, back at the top. The frame's GET is held just before it notes its token, and
+        # plan/mockup-seen is asked then from another thread, as a second request of the server. The frame's GET goes on
+        # only once plan/mockup-seen is blocked on the frame's event (the server's real wait) or has answered: with no
+        # wait it answers while the token is still not noted, so the case fails every run, not by the threads' order.
+        dh.write(MOCKUP, '<p>slow</p>')
+        token = 'd' * 32
+        at_note, go, asked, out = threading.Event(), threading.Event(), threading.Event(), {}
+        real_note, real_threading = ds.plan_frame_note, ds.threading
+
+        def held_note(user, t):
+            at_note.set()
+            go.wait(10)
+            real_note(user, t)
+
+        class SpyEvent(threading.Event):
+            def wait(self, timeout=None):
+                if threading.current_thread() is asker:
+                    asked.set()  # plan/mockup-seen is blocked on the frame's event: the frame's GET may go on
+                return super().wait(timeout)
+
+        class SpyThreading:  # the server's threading, with each Event it makes a SpyEvent
+            Event = SpyEvent
+
+            def __getattr__(self, name):
+                return getattr(real_threading, name)
+
+        def seen():
+            out['seen'] = dh.get('/plan/mockup-seen?frame=' + token, self.adm)
+            asked.set()  # it answered with no wait
+
+        url = mockup_get('<p>slow</p>') + '&frame=' + token
+        asker = threading.Thread(target=seen)
+        with mock.patch.object(ds, 'plan_frame_note', held_note), mock.patch.object(ds, 'threading', SpyThreading()):
+            frame = threading.Thread(target=lambda: out.__setitem__('frame', dh.get(url, self.adm)))
+            frame.start()
+            self.assertTrue(at_note.wait(10), f'frame_held: GET {url} never came to note its token')
+            asker.start()
+            asked.wait(10)
+            go.set()
+            frame.join(10)
+            asker.join(10)
+        self.assertEqual(out['frame'].status, 200, f'frame_served: GET {url} answered {out["frame"]!r}')
+        r = out.get('seen')
+        self.assertEqual(r and (r.status, r.text), (200, '{"served": true}'),
+                         f'seen_while_noting: GET plan/mockup-seen?frame={token} while the frame\'s GET noted its token answered {r!r}')
 
     def test_mockup_frame_token_outlives_a_restart(self):
         # Bug it catches: the frames served were noted in the server's memory alone, so after `dashboard.sh --restart`

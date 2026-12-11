@@ -249,13 +249,15 @@
     });
   }
   // Whether the server served the lab frame of token its version (GET plan/mockup-seen): a promise of '' if it did,
-  // or of why not. Only this tells what the frame got: a read of v apart from it can find v back at its sha256 after
-  // the frame got the 409 of another version.
+  // of why not (a string: the server said it did not), or of {now: why} if the Board could not ask (a network
+  // failure, another answer), which says nothing of the frame. Only this tells what the frame got: a read of v apart
+  // from it can find v back at its sha256 after the frame got the 409 of another version.
   function frameServed(token, v) {
-    if (typeof window.fetch !== 'function') return Promise.resolve('this browser cannot ask');
+    if (typeof window.fetch !== 'function') return Promise.resolve({ now: 'this browser cannot ask' });
     return window.fetch(`plan/mockup-seen?frame=${token}`)
-      .then((res) => (res.ok ? '' : res.status === 404 ? `the frame was not served ${v.name}` : `the server answered ${res.status}`), failure);
+      .then((res) => (res.ok ? '' : res.status === 404 ? `the frame was not served ${v.name}` : { now: `the server answered ${res.status}` }), (e) => ({ now: failure(e) }));
   }
+  const notServed = (why) => typeof why === 'string' && why !== '';
   // ---- the lab ----
   function seg(h, label, opts, on, id, pick, off = () => false) {
     const g = h('div', 'rules-seg');
@@ -391,8 +393,10 @@
     st.frame = kept;
     if (!kept.bad && kept.plan !== api.plan) {
       // A kept frame under a new plan record: the server is asked what it served it, as a frame can get the error page
-      // of v saved again while its own check reads v.
-      if (kept.plan) frameServed(kept.token, v).then((why) => { if (why && st.frame === kept && !kept.bad) { kept.bad = true; kept.plan = null; api.paint(); } });
+      // of v saved again while its own check reads v. It is asked once the frame has loaded, as the server notes a
+      // frame only once it has written its page (it waits for a page it still writes: plan_frame_wait()). Bug: asked
+      // while the frame loaded, it got 404 and was drawn new.
+      if (kept.plan) kept.loaded.then(() => frameServed(kept.token, v)).then((why) => { if (notServed(why) && st.frame === kept && !kept.bad) { kept.bad = true; kept.plan = null; api.paint(); } });
       kept.plan = api.plan;
     }
     return { was, kept };
@@ -402,9 +406,9 @@
   // while they show the same page: the version (docKey()), width, theme and fit. Then only the layer is drawn again, and
   // a mock-scroll-hold stands in the new draw where swap() keeps the box. A read of v that fails or ends well does not
   // draw a new frame: only a frame the Board found may not show v (bad: its own check failed, or the server said it
-  // was not served v, at Save or at the first draw under a new plan record) is drawn new, once the plan list is read
-  // again (a new plan record, kept.plan the last one it was drawn under before), as v is read again then and may be
-  // served again. Bug: each draw, as a pin's open or save, made a new box and frame, so the mockup loaded again and
+  // was not served v, at Save or, once the frame has loaded, at its first draw under a new plan record) is drawn new,
+  // once the plan list is read again (a new plan record, kept.plan the last one it was drawn under before), as v is
+  // read again then and may be served again. Bug: each draw, as a pin's open or save, made a new box and frame, so the mockup loaded again and
   // its box went back to the top.
   function canvas(h, ctx, st, api, v, vp, tool, here) {
     const { was, kept } = keptFrame(h, st, api, v, vp);
@@ -436,7 +440,9 @@
     } else {
       const stage = h('div', 'mock-stage');
       stage.dataset.vp = vp[0]; stage.dataset.px = String(vp[2]);
-      stage.append(frame(h, mockUrl(api.repo, api.plan.id, v, kept.token), `Mockup ${v.name}, ${vp[1]}, sandboxed`, st.theme), layer);
+      const f = frame(h, mockUrl(api.repo, api.plan.id, v, kept.token), `Mockup ${v.name}, ${vp[1]}, sandboxed`, st.theme);
+      kept.loaded = new Promise((done) => f.addEventListener('load', done, { once: true }));
+      stage.append(f, layer);
       if (st.fit) { stage.classList.add('fit'); after(() => fit(stage)); }
       scroll.append(stage);
     }
@@ -520,8 +526,9 @@
   // Save of the new pin or box d of version v: kept (keep()) once the check of the frame it was put on ends, and then
   // served(): the server's word on what that frame got (frameServed()), then check(): a check of v now (frameCheck()),
   // with the note as it is then: a Save clicked again while they run keeps nothing more. Not kept (refuse(why)) if the
-  // frame's check or served() fails (its points may be of the page the server gave in place of v), or check() alone
-  // fails (its {why, status}: a 409 is v replaced since it was put, any other a read that did not end, as a timeout),
+  // frame's check or served() fails (its points may be of the page the server gave in place of v), or served() could
+  // not ask or check() fails ({now} or {why, status}: a 409 is v replaced since it was put, any other a read that did
+  // not end, as a timeout),
   // or if it was put on another sha256 of v (the plan list read again since); empty() if the note is empty by then.
   // Bugs: the frame's check alone was read, which could read v before the frame got the 409 of v saved again; then a
   // second read of v alone, which v restored to its sha256 passed too; then a v replaced after a good frame was said
@@ -569,8 +576,10 @@
     // v's controls as last read when the pin is kept, not doc's of this draw: Save's own read of v (frameCheck()) may
     // have ended since, as after a read that timed out, whose doc had no controls.
     const controls = () => (docs.get(docKey(api.repo, api.plan.id, v)) || doc).controls;
-    // A frame the server did not say it served v is drawn new once the plan list is read again (canvas()).
-    const served = () => frameServed(d.frame, v).then((why) => { if (why && st.frame && st.frame.token === d.frame) st.frame.bad = true; return why; });
+    // A frame the server said it did not serve v is drawn new once the plan list is read again (canvas()); one the
+    // Board could not ask about is kept, and Save is refused as a read that did not end. Bug: a network failure marked
+    // a good frame bad.
+    const served = () => frameServed(d.frame, v).then((why) => { if (notServed(why) && st.frame && st.frame.token === d.frame) st.frame.bad = true; return why; });
     const save = () => {
       if (!d.text.trim()) empty();
       else if (was) keep(d.text.trim(), controls());

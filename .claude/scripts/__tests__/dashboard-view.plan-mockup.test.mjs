@@ -618,6 +618,45 @@ test('a frame the server did not serve its version is drawn new once the plan li
   assert.equal(cards(w).length, 1, 'the pin on the new frame is saved');
 });
 
+// Bug it catches: a plan list read while the frame still loaded asked plan/mockup-seen before the server noted the
+// frame (it notes a token once it has written the page), got 404 and drew the frame new, back at the top; and a Save
+// whose plan/mockup-seen failed on the network marked a good frame bad, so the next plan list read drew it new. A
+// frame the server answers 404 for once it has loaded is still drawn new.
+test('a frame still loading at a plan list read, or after a Save that could not ask the server, is kept', async () => {
+  const w = await page(), fetch = w.fetch;
+  w.fetch = (url, opt) => (w.down && /^plan\/mockup-seen\?/.test(url) ? Promise.reject(new Error('network down')) : fetch(url, opt));
+  const frame = () => $(w, '.plan-mockup iframe'), box = () => $(w, '.plan-mockup .mock-scroll');
+  const reread = async () => {
+    w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(JSON.stringify([PLAN]))) });
+    w.clock += 60000;
+    next(w, full());
+    await settle(); await settle();
+  };
+  const was = frame(), token = new URLSearchParams(was.getAttribute('src').split('?')[1]).get('frame'), got = w.frameGot[token];
+  box().scrollTop = 400;
+  delete w.frameGot[token];  // the server has not yet written the page: plan/mockup-seen answers 404
+  await reread();
+  w.frameGot[token] = got;  // the page written and its token noted, then the frame loads
+  was.dispatchEvent(new w.Event('load'));
+  await settle(); await settle();
+  assert.equal(frame(), was, 'a plan list read while the frame loads keeps the frame');
+  assert.equal(box().scrollTop, 400, 'and its scroll');
+  w.down = true;
+  await pin(w, 350, 300, 'Make the header shorter');
+  await settle();
+  assert.match($(w, '#plan-pin-composer').textContent, /not saved: v3 could not be read again to check it \(network down\)/, 'Save cannot ask');
+  w.down = false;
+  $(w, '#plan-pin-cancel').click();
+  await reread();
+  assert.equal(frame(), was, 'a Save that could not ask the server keeps the frame at the next plan list read');
+  assert.equal(box().scrollTop, 400, 'and its scroll');
+  delete w.frameGot[token];  // as a frame that got the 409 page of v3: never noted
+  await reread();
+  was.dispatchEvent(new w.Event('load'));
+  await settle(); await settle();
+  assert.notEqual(frame(), was, 'a frame not served v3 once loaded is drawn new');
+});
+
 // Bug it catches: Undo clicked while a change still waited for its PUT (the 1 s delay) passed over the newer plan list
 // the poll read with tab B's pin #200, as put.waiting held it, and sent the 199 pins from before: pin #200 was erased.
 // Review E1: Undo of the last of two changes that waited for one PUT then took tab B's list in place of the pins put

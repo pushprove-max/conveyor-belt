@@ -39,6 +39,7 @@
 # A start, step, mockup, draft or resume starts the run in the background on the host and returns: the reply is 202 {plan, run,
 # runId} once the host has the run, within PLAN_LAUNCH_LIMIT, before the handler's own timeout. The page then reads
 # the run's output by its log route, from the cursor each reply gives.
+import contextlib  # plan_frame_busy()
 import html  # the mockup's text and attribute values escaped again (mockup_clean())
 import html.parser
 import json  # already in the namespace run_part() gives; named here so ruff finds the names the code below uses
@@ -71,6 +72,7 @@ PLAN_ARTIFACT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')  # an artifact's 
 PLAN_SHA = re.compile(r'[0-9a-f]{64}')  # a mockup version's sha256, as planmockups() (lib/planrun.sh) gives it
 PLAN_FRAME = re.compile(r'[0-9a-f]{32}')  # a lab frame's token, as plan-mockup.js makes one for each frame it draws
 PLAN_FRAMES, PLAN_FRAMES_LOCK, PLAN_FRAMES_MAX = {}, threading.Lock(), 4096  # (user, token) of each frame served, oldest first
+PLAN_FRAMES_BUSY = {}  # (user, token) -> a threading.Event for each GET plan/mockup of that frame not yet ended
 # Each frame served as a [user, token] JSON line (mode 0600), beside the login store, so a restart of the Board keeps
 # them: a pin put on a frame served before `dashboard.sh --restart` is still saved (plan_frame_seen()).
 PLAN_FRAMES_FILE = os.path.join(os.path.dirname(globals()['AUTH']), 'dashboard-frames.jsonl')
@@ -542,6 +544,33 @@ def plan_frame_note(user, token):
             print(f'dashboard: {PLAN_FRAMES_FILE}: {e}; a restart of the Board forgets this frame', file=sys.stderr)
 
 
+@contextlib.contextmanager
+def plan_frame_busy(user, token):
+    """While user's GET plan/mockup of the frame of token runs: plan_frame_wait() waits for it to end, noted or not."""
+    done = threading.Event()
+    with PLAN_FRAMES_LOCK:
+        PLAN_FRAMES_BUSY.setdefault((user, token), []).append(done)
+    try:
+        yield
+    finally:
+        with PLAN_FRAMES_LOCK:
+            busy = PLAN_FRAMES_BUSY.get((user, token), [])
+            busy.remove(done)
+            if not busy:
+                del PLAN_FRAMES_BUSY[(user, token)]
+        done.set()
+
+
+def plan_frame_wait(user, token):
+    """Wait, up to PLAN_READ_LIMIT seconds each, for each GET plan/mockup of user's frame of token that runs now. The
+    browser has the whole page before that GET notes the frame (plan_frame_note()), so a frame's load, or a Save on a
+    frame that still loads, could ask plan/mockup-seen first. Bug: it then got 404 and the Board drew a good frame new."""
+    with PLAN_FRAMES_LOCK:
+        busy = list(PLAN_FRAMES_BUSY.get((user, token), ()))
+    for done in busy:
+        done.wait(PLAN_READ_LIMIT)
+
+
 def plan_frame_seen(user, token):
     """Whether user's lab frame of token was served its version: noted in PLAN_FRAMES, or on a line of
     PLAN_FRAMES_FILE (noted before a restart). Only a [user, token] line counts: a line of any other shape is
@@ -687,12 +716,17 @@ class Plans:
         if not (globals()['REPO'].fullmatch(repo) and PLAN_ID.fullmatch(plan) and PLAN_ARTIFACT.fullmatch(name)
                 and PLAN_SHA.fullmatch(sha) and (frame is None or len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0]))):
             return self.reply(400, 'no repo, plan id, mockup name, sha256 or frame token of the shape the Board names')
+        with plan_frame_busy(user, frame[0]) if frame else contextlib.nullcontext():
+            self.plan_mockup_serve(user, repo, plan, name, sha, frame)
+
+    def plan_mockup_serve(self, user, repo, plan, name, sha, frame):
+        """plan_mockup() once its query is checked: the page of the version, and then the frame's token noted."""
         rec = self.plan_record(repo)
         if rec is None:
-            return None
+            return
         run = self.plan_host(rec[0], rec[1], plan_mockup_script(rec[2], rec[3], plan, name, sha), PLAN_READ_LIMIT)
         if run is None:
-            return None
+            return
         body = mockup_clean(run.stdout).encode()
         self.send_response(200)
         for k, v in (('Content-Type', 'text/html; charset=utf-8'), ('Content-Length', str(len(body))),
@@ -706,7 +740,7 @@ class Plans:
 
     def plan_mockup_seen(self):
         """GET /plan/mockup-seen?frame=<token>: 200 when this user's lab frame of that token was served its version
-        (plan_mockup()), 404 when not or not yet. The Board cannot read a sandboxed frame, and a read of the version
+        (plan_mockup()), 404 when not; a GET plan/mockup of it that still runs is waited for (plan_frame_wait()). The Board cannot read a sandboxed frame, and a read of the version
         apart from it can see the version back at its sha256 after the frame got the 409 of another; so Save of a pin
         asks this of the frame the pin was put on. Bug: Save kept a pin put on the 409 page."""
         user = self.authed()
@@ -715,6 +749,7 @@ class Plans:
         frame = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get('frame')
         if not (frame and len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0])):
             return self.reply(400, 'no frame token of the shape the Board names')
+        plan_frame_wait(user, frame[0])
         if not plan_frame_seen(user, frame[0]):
             return self.reply(404, 'that frame was not served its version')
         return self.json_reply(200, {'served': True}, {'Cache-Control': 'no-store'})
