@@ -3049,6 +3049,8 @@ of the repository with no `.` or `..` part, no `//` and no `/` at its end. The s
 diff signature that the dossier gives. Then a block for each card: a
 `CARD: <title>` line, `FOR: <pattern id>`, `PROOF: <sha>, <sha>...`, `RULE: <one sentence>`, the text of the issue and
 an `END CARD` line. The `RULE` line says what the card makes sessions do or not do. It is not part of the issue's text.
+The model gives a pattern only when it can propose a card that prevents it. A `PATTERN` that no kept card names in its
+`FOR` line is left out and goes in `skipped` with the reason `PATTERN <id> has no card`.
 
 When the session ends, `conveyor/tools/commitaudit.py --similar` compares each card's `RULE` with each paragraph and
 list item of the core card rules, `.conveyor/card-rules.md` and the area rule files of the pack's `areas`. An area rule
@@ -3142,7 +3144,9 @@ and `commitsSinceWatermark` are `null`. When the store does not read, each key b
 
 The scan gives `commitaudit.py` the ids of the dismissed patterns, and its prompt tells the model not to propose them
 again. When the model proposes one again, the scan leaves out that `PATTERN` line and its cards, and names the line in
-`skipped`. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
+`skipped`. The prompt also lists the `proposed` and `filed` patterns of the store, the 100 that scans wrote
+last, each with its id, tier, target and summary, and tells the model to use the same id for the same topic. A
+pattern of an id that the store has is written again while it is `proposed`, with the new summary and counts. When a scan starts, each `filed` pattern whose card landed becomes `landed`, and `landedSha` is the commit
 of that landing. A scan with no `--diff` also counts each `landed` pattern. The after side is the commits after
 `landedSha` up to the head. The before side is the same number of commits before `landedSha`, or fewer when the
 history is shorter. `landedSha` is on neither side. When the card's `filedEvidence` keeps an area, both sides count

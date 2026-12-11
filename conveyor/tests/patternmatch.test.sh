@@ -37,6 +37,9 @@ t_patternmatchline() {
       'PATTERN: slow | LINT | P2 | mx/s.sh | none | 1 | a match that never ends' 'MATCH: *.sh | ^(a|aa)+$'
     for i in date-calls weak; do printf '%s\n' "CARD: Lint $i" "FOR: $i" "PROOF: $a, $b" 'Add a lint.' '## Done when' '- The lint fails the call.' 'END CARD'; done
     printf '%s\n' 'CARD: Lint slow' 'FOR: slow' "PROOF: $c, $a" 'Add a lint.' '## Done when' '- The lint fails the line.' 'END CARD'
+    # A pattern with no card is left out (issue 3257), so inv and fixed each get one; fixed's cites c and b, not a.
+    printf '%s\n' 'CARD: Hold inv' 'FOR: inv' "PROOF: $a, $b" 'Add a test.' '## Done when' '- The test fails the call.' 'END CARD'
+    printf '%s\n' 'CARD: Lint fixed' 'FOR: fixed' "PROOF: $c, $b" 'Add a lint.' '## Done when' '- The lint fails the call.' 'END CARD'
   } > "$ta/0000000000d1.txt"
   fx_in 'out=$(psend "$TESTACTS/0000000000d1.txt" "{\"id\": \"0000000000d1\", \"mode\": \"history\"}" done) && printf "%s\n" "$out" \
     && jq "{id: \"0000000000d1\", action: \"pattern-scan\", area: null, patterns}" <<<"$out" > "$TESTACTS/0000000000d1.json" \
@@ -50,14 +53,14 @@ t_patternmatchline() {
       {id: "fixed", signature: "gnu-only-call", match: null, matchGlob: null, matchProof: null},
       {id: "slow", signature: null, match: null, matchGlob: null, matchProof: null}]' <<<"$out" > /dev/null \
     || fail "the MATCH lines were not read so (date-calls matched with its whole expression, the others none, fixed keeping its signature): $out"
-  [ "$(jq -c '[.cards[].pattern]' <<<"$out")" = '["date-calls","weak","slow"]' ] || fail "a card of a pattern whose match was not matched was dropped: $out"
+  [ "$(jq -c '[.cards[].pattern]' <<<"$out")" = '["date-calls","weak","slow","inv","fixed"]' ] || fail "a card of a pattern whose match was not matched was dropped: $out"
   # Bug (issue 3093): the record had no alsoFits, so the drawer could not show what a detector fits beyond its proof
   # commits. Of the 5 commits (setup's 2, c, a, b), date-calls (matched) reads the 3 that are not its proofs a and b,
-  # and fits none; fixed (the signature gnu-only-call, with no card and so no proof) reads all 5 and fits a's
+  # and fits none; fixed (the signature gnu-only-call, whose card cites c and b) reads the other 3 and fits a's
   # `date -d` line; the others have no detector.
   jq -e --arg h "$b" --arg a "$a" '[.patterns[] | [.id, (.alsoFits | if . then {hits, commits, head, partial, s: [.sample[].sha]} else . end)]] == [
       ["date-calls", {hits: 0, commits: 3, head: $h, partial: false, s: []}], ["weak", null], ["inv", null],
-      ["fixed", {hits: 1, commits: 5, head: $h, partial: false, s: [$a]}], ["slow", null]]' <<<"$out" > /dev/null \
+      ["fixed", {hits: 1, commits: 3, head: $h, partial: false, s: [$a]}], ["slow", null]]' <<<"$out" > /dev/null \
     || fail "the record's alsoFits was not the pass of each pattern's detector (null with none): $(jq -c '[.patterns[] | {id, alsoFits}]' <<<"$out")"
   jq -e '.skipped == [{line: 4, why: "MATCH of PATTERN weak is not matched: shows in 0 of 2 proof commits"},
       {line: 6, why: "MATCH of PATTERN inv is skipped: only a LINT pattern takes one, not one of the tier TEST-INVARIANT"},
@@ -138,9 +141,11 @@ t_patternfence() {
       'Add a lint.' '````' '```' 'RULE: <one sentence>' 'END CARD' 'CARD: <title>' '````' '## Done when' '- [ ] The lint fails a test that names no bug.' 'END CARD'
   } > "$ta/0000000000e2.txt"
   fx_in 'psparse "$TESTACTS/0000000000e2.txt" "{\"id\": \"0000000000e2\", \"mode\": \"diff\"}"'
-  out=$(jq -c '[.patterns[].id], [.cards[] | {title, rule, body}]' "$T/$CASE/run.out" 2>&1)
+  # skipped is held too: a fenced PATTERN read as a line would be left out for having no card (issue 3257), and only
+  # skipped would show it was read (review E2).
+  out=$(jq -c '[.patterns[].id], [.cards[] | {title, rule, body}], .skipped' "$T/$CASE/run.out" 2>&1)
   [ "$RC" = 0 ] && [ "$out" = "$(jq -cn '["test-names"], [{title: "Lint test names", rule: "Each test names the bug it catches.",
-      body: "Add a lint.\n````\n```\nRULE: <one sentence>\nEND CARD\nCARD: <title>\n````\n## Done when\n- [ ] The lint fails a test that names no bug."}]')" ] \
+      body: "Add a lint.\n````\n```\nRULE: <one sentence>\nEND CARD\nCARD: <title>\n````\n## Done when\n- [ ] The lint fails a test that names no bug."}], []')" ] \
     || fail "the card with RULE:, END CARD and CARD: examples after a \`\`\` line in a \`\`\`\` block was not kept whole, or a fenced PATTERN example was kept (exit $RC): $out $(jq -c .skipped "$T/$CASE/run.out" 2>&1)"
 }
 
@@ -172,4 +177,47 @@ t_patternbatcharea() {
   [ "$RC" = 0 ] && [ "$out" = "$(jq -cn '[],
       [{line: 1, why: "CLUSTER-BATCH eng has the area area:engine, not multi or an area of the dossier'"'"'s self-heals"}]')" ] \
     || fail "the area:engine batch read with a dossier that names only area:board was kept, or skipped with no area in the reason (exit $RC): $out"
+}
+
+# Bugs (issue 3257): a scan kept a PATTERN that no CARD names (no-card), so the page offered nothing to file for it; and
+# the prompt did not name the store's proposed patterns, so a scan gave a known topic a new id and the store kept one
+# entry a scan. Each scan ends as a real one does (psend() with the state done), and the prompt is psfacts()'s own.
+# The proof commits are two SHAs of the range file alone.
+t_patternnocard() {
+  setup '[]'
+  local ta=$ST/testactions a b i out
+  a=$(printf 'a%.0s' {1..40}) b=$(printf 'b%.0s' {1..40})
+  mkdir -p "$ta" || fail "the test actions' folder could not be made"
+  for i in f1 f3; do printf '%s\n' "$a" "$b" > "$ta/0000000000$i.shas" && echo '{}' > "$ta/0000000000$i.facts" || fail "the dossier $i"; done
+  printf '%s\n' 'PATTERN: x-topic | LINT | P2 | mx/a.sh | none | 1 | old summary' 'PATTERN: no-card | AREA-RULE | P3 | mx/b.sh | none | 1 | many findings, no prevention' \
+    'CARD: Lint x' 'FOR: x-topic' "PROOF: $a, $b" 'Add a lint.' '## Done when' '- The lint fails it.' 'END CARD' > "$ta/0000000000f1.txt"
+  fx_in 'psend "$TESTACTS/0000000000f1.txt" "{\"id\": \"0000000000f1\", \"mode\": \"history\"}" done'
+  out=$(jq -c '[.patterns[].id], [.cards[].pattern], .skipped' "$T/$CASE/run.out" 2>&1)
+  [ "$RC" = 0 ] && [ "$out" = "$(jq -cn '["x-topic"], ["x-topic"], [{line: 2, why: "PATTERN no-card has no card"}]')" ] \
+    || fail "the scan kept the pattern with no card, or did not name it in skipped (exit $RC): $out"
+  [ "$(jq -c '[.patterns[] | [.id, .status]]' "$ta/patterns.json")" = '[["x-topic","proposed"]]' ] \
+    || fail "the store did not keep x-topic alone, proposed: $(jq -c . "$ta/patterns.json")"
+  # A new scan's prompt names the proposed x-topic with its summary. psfacts() runs under tastart()'s queue lock
+  # (TALOCK), whose descriptor it keeps from commitaudit.py: one is opened.
+  fx_in 'r="{\"since\": \"all\", \"area\": null, \"diffSpec\": null, \"diffs\": \"none\", \"commit\": \"'"$(git -C "$R" rev-parse HEAD)"'\", \"source\": \"commits\"}"
+    exec {TALOCK}>>"$TESTACTS/queue.lock" && psfacts 0000000000f2 && printf "%s\n" "$p"'
+  [ "$RC" = 0 ] && grep -qxF 'x-topic | LINT | mx/a.sh | old summary' "$T/$CASE/run.out" \
+    && grep -qF 'These patterns are known. For the same topic, use the same id.' "$T/$CASE/run.out" \
+    || fail "the new scan's prompt did not name the proposed x-topic with its summary (exit $RC): $(head -c 3000 "$T/$CASE/run.out")"
+  # That scan gives x-topic again with a new summary: the store writes its one entry again, still proposed. A later
+  # proposed y-topic is in the store first: the entry written again moves after it (review E1: it was replaced in
+  # place, so a prompt of the newest PSMAXKNOWN left out the pattern the store had just written).
+  out=$(jq '.patterns += [.patterns[0] | .id = "y-topic" | .summary = "y summary"]' "$ta/patterns.json") \
+    && printf '%s\n' "$out" > "$ta/patterns.json" || fail "the store's y-topic could not be written"
+  printf '%s\n' 'PATTERN: x-topic | LINT | P1 | mx/a.sh | none | 2 | new summary' \
+    'CARD: Lint x again' 'FOR: x-topic' "PROOF: $a, $b" 'Add a lint.' '## Done when' '- The lint fails it.' 'END CARD' > "$ta/0000000000f3.txt"
+  fx_in 'psend "$TESTACTS/0000000000f3.txt" "{\"id\": \"0000000000f3\", \"mode\": \"history\"}" done > /dev/null'
+  out=$(jq -c '[.patterns[] | [.id, .summary, .status]]' "$ta/patterns.json" 2>&1)
+  [ "$RC" = 0 ] && [ "$out" = '[["y-topic","y summary","proposed"],["x-topic","new summary","proposed"]]' ] \
+    || fail "the store did not hold one x-topic with the new summary, proposed, after y-topic (exit $RC): $out"
+  # With room for one known pattern, the next prompt names x-topic, the one the store wrote last, not y-topic.
+  fx_in 'r="{\"since\": \"all\", \"area\": null, \"diffSpec\": null, \"diffs\": \"none\", \"commit\": \"'"$(git -C "$R" rev-parse HEAD)"'\", \"source\": \"commits\"}"
+    PSMAXKNOWN=1; exec {TALOCK}>>"$TESTACTS/queue.lock" && psfacts 0000000000f4 && printf "%s\n" "$p"'
+  [ "$RC" = 0 ] && grep -qxF 'x-topic | LINT | mx/a.sh | new summary' "$T/$CASE/run.out" && ! grep -qF 'y-topic' "$T/$CASE/run.out" \
+    || fail "the prompt with room for one known pattern did not name the x-topic the store wrote last (exit $RC): $(head -c 3000 "$T/$CASE/run.out")"
 }

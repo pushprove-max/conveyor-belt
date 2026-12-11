@@ -19,8 +19,8 @@
 
 # The six tiers of a prevention, cheapest to hold first.
 PSTIERS='["LINT", "AREA-RULE", "BRIEF-HINT", "TEST-INVARIANT", "REFACTOR", "RULE-AUDIT"]'
-# The most patterns and cards one scan keeps; the word cap of the core card rules a card may not add to.
-PSMAXPATTERNS=25 PSMAXCARDS=15 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=1600
+# The most patterns and cards one scan keeps; the most known patterns of the store its prompt names (psfacts()); the word cap of the core card rules a card may not add to.
+PSMAXPATTERNS=25 PSMAXCARDS=15 PSMAXKNOWN=100 PSCARDCORE=conveyor/rules/card-core.md PSCARDCOREMAX=1600
 # The patterns store: {watermarkSha, lastScanId, lastScanAt, patterns: [{id, tier, severity, summary, target,
 # signature, match, matchGlob (a LINT pattern's MATCH that its test matched, psmatches()), area, baselinePerWeek,
 # status, dismissReason, filedIssue, filedIssues, filedEvidence: [{ref, signature, match, matchGlob, baselinePerWeek,
@@ -38,11 +38,11 @@ PSENTRY='def psentry($area): {id, tier, severity, summary, target, signature, ma
   healIds: ((.healIds | arrays) // []), baselineHealsPerWeek: null, afterHealsPerWeek: null};'
 
 # What the session is asked. The proposals are read from its PATTERN lines and CARD blocks (psparse()).
-PSASK="You find the classes of bugs that come back in this project, and propose how to stop each one. Below is the dossier of the commits you scan, read from the git history (no test was run): the review findings and their severity, the files where findings come in bursts (cascades), the diff signatures that bug commits share, the hotspot files and the rules and lint commands the project has now (defenses). Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Give your answer in two parts. First, each pattern on a line of its own:
+PSASK="You find the classes of bugs that come back in this project, and propose how to stop each one. Below is the dossier of the commits you scan, read from the git history (no test was run): the review findings and their severity, the files where findings come in bursts (cascades), the diff signatures that bug commits share, the hotspot files and the rules and lint commands the project has now (defenses). Read the repository as you need. Change nothing: do not write or edit a file, do not file an issue, do not change any state. Give a pattern only when you can propose a card that prevents it, and give one card or more for each pattern. A file that only has many findings, with no prevention to propose, is not a pattern. Give your answer in two parts. First, each pattern on a line of its own:
 PATTERN: <id> | <tier> | <severity> | <target> | <signature> | <per week> | <one-line summary>
 The id is lower-case letters, digits and hyphens. The tier is one of LINT (a lint rule), AREA-RULE (a rule of one area), BRIEF-HINT (a hint in the build brief), TEST-INVARIANT (a test that holds an invariant), REFACTOR (a change of the code that removes the cause) or RULE-AUDIT (a rule to change or remove). The severity is P0, P1, P2 or P3. The target is the path in the repository of the file that the prevention changes. The signature is the id of the diff signature of the dossier that finds it, or none. The per week is how many bug commits of the pattern come each week, a number. The fields hold no |. Give at most 25 patterns. On the line under a PATTERN line of the tier LINT whose signature is none, you may give the code that the lint must find:
 MATCH: <a file glob, or *> | <a Python regular expression>
-The line is cut at its first |, so the expression may hold |. It is at most 200 characters. It is tested on the commits that the pattern's cards cite in PROOF: it must fit a line that a fix commit removed, or a line that another commit added, in 2 or more of them, and 5% or less of the lines of its files now. Files under a folder named fixtures, and test files (unless the glob fits only test files), are not read. Then each card that adds a prevention, as a block of its own lines:
+The line is cut at its first |, so the expression may hold |. It is at most 200 characters. It is tested on the commits that the pattern's cards cite in PROOF: it must fit a line that a fix commit removed, or a line that another commit added, in 2 or more of them, and 5% or less of the lines of its files now. Files under a folder named fixtures, and test files (unless the glob fits only test files), are not read. Then each card that adds a prevention, as a block of its own lines (a pattern that no card names is left out):
 CARD: <the title, one line>
 FOR: <the id of its pattern>
 PROOF: <the SHAs of the commits of the range that show the pattern, comma-separated>
@@ -127,13 +127,13 @@ patternscan() { # [<flag> <value>]...
 
 # A pattern scan's start (tastart(), which holds the queue's lock: commitaudit.py holds no descriptor of it): the
 # dossier in $TESTACTS/<id>.facts and the commits it read (its --shas) in $TESTACTS/<id>.shas, and tastart()'s p (the
-# prompt, which names the dismissed patterns, and, for a scan of the self-heals, PSASKHEALS and the dossier's
+# prompt, which names the dismissed patterns and the store's proposed and filed ones, and, for a scan of the self-heals, PSASKHEALS and the dossier's
 # selfHeals.escalationRadar). commitaudit.py reads the record's source (commits for a record with none) and the state
 # folder (--state), read only. The store's landed patterns, with their healIds, go to $TESTACTS/<id>.landed
 # (commitaudit.py --landed). A dossier that cannot be made fails the action, with why (return 1).
 # shellcheck disable=SC2034,SC2154 # p: tastart()'s prompt, which it gives tarun(); r: tastart()'s record
 psfacts() { # <id>
-  local f=$TESTACTS/$1 since area diff diffs head src args=() rng out st dis
+  local f=$TESTACTS/$1 since area diff diffs head src args=() rng out st dis known=''
   jqget "$r" since since area area diffSpec diff diffs diffs commit head source src || { tafail "$1" "the record of the scan does not read"; return 1; }
   # A history scan reads up to the record's commit, the one its read-only copy of main holds (tastart()).
   [ "$diff" = null ] && args=(--since "$since" --head "$head") || args=(--diff "$diff")
@@ -166,6 +166,14 @@ psfacts() { # <id>
   # may cite self-heal ids too. Bug: both were told, two rules that conflict.
   [ "$src" != commits ] || p+=" Cite in PROOF only commits of the scanned range."
   [ -z "$dis" ] || p+=" The owner dismissed these patterns as accepted limits: do not propose them, or a card for them, again: ${dis//,/, }."
+  # The store's proposed and filed patterns (the newest PSMAXKNOWN in the store's order: psstore() adds a new id, and
+  # moves one it writes again, to its end),
+  # so a scan that finds a known topic again uses its id, and psstore() writes that entry again (issue 3257: each scan
+  # gave a known topic a new id, and the store kept one entry a scan). A store that does not read gives none.
+  [ -z "$st" ] || known=$(jq -r --argjson n "$PSMAXKNOWN" '[.patterns[] | select(.status | IN("proposed", "filed"))
+    | select(.id | test("^[a-z0-9][a-z0-9-]{0,63}$"))] | .[-$n:][]
+    | [.id, .tier, .target, .summary] | map(strings // "" | gsub("\\s+"; " ")) | join(" | ")' <<<"$st" 2>/dev/null) || known=''
+  [ -z "$known" ] || p+=$'\n\n'"These patterns are known. For the same topic, use the same id. Do not give a new id to a topic of this list. Each is <id> | <tier> | <target> | <summary>:"$'\n'"$known"
   [ "$src" = commits ] || p+=$'\n\n'"$PSASKHEALS"$'\n'"The escalation radar (selfHeals.escalationRadar): $(jq -c '.selfHeals.escalationRadar // null' "$f.facts" 2>/dev/null || echo null)"
   p+=$'\n\n'"The dossier:"$'\n'"$(cat "$f.facts")"
 }
@@ -240,7 +248,8 @@ psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | 
 # repository in its one spelling (no . or .. part, no // and no / at its end), the id of a diff signature that the
 # dossier gives (its diffSignatures: one it does not give, such as a misspelling, is never measured once landed) or
 # none (null), a number
-# per week and a summary; the first PSMAXPATTERNS that read are kept. A CARD block (numbered from 1 in the order of its
+# per week and a summary; the first PSMAXPATTERNS that read are kept, and of them only those that a kept card names
+# (each other is skipped, "PATTERN <id> has no card", psparse()). A CARD block (numbered from 1 in the order of its
 # CARD lines) reads when it ends with END CARD and has a title, one FOR line that names a kept pattern (whose tier and
 # target it takes), one PROOF line of commit SHAs and self-heal ids of which at least psmin() are commits of the range
 # ($TESTACTS/<id>.shas; a SHA of none, or of more than one, does not count) or known self-heal ids (an id of PSHEALID
@@ -300,7 +309,7 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
       elif any(.patterns[]; .id == $m.id) then skip($l; "a second PATTERN \($m.id)")
       elif (.patterns | length) >= $maxp then skip($l; "PATTERN \($m.id) is over the limit of \($maxp) patterns a scan")
       else .patterns += [{id: $m.id, tier: $m.tier, severity: $m.severity, summary: $m.summary, target: $m.target,
-        signature: (if $m.signature == "none" then null else $m.signature end), baselinePerWeek: ($m.per | tonumber)}] end;
+        signature: (if $m.signature == "none" then null else $m.signature end), baselinePerWeek: ($m.per | tonumber), line: $l}] end;
   # A MATCH line, read from the raw line less its leading marks (tag would cut a regular expression that ends in * or
   # _), cut at its first |; .last is the id of the pattern of the PATTERN line above it, false when that line was not
   # kept, null when there is none.
@@ -402,10 +411,15 @@ psparse() { # <text file> <the record>
     bad=$(jq -c --arg n "$n" --argjson l "$x" --arg w "$why" '.[$n] = {line: $l, why: $w}' <<<"$bad")
   done < <(jq -r '.cards[] | "\(.n)\t\(.line)\t\(.title | tojson)\t\(.body | tojson)\t\(.rule // "" | tojson)"' <<<"$plan")
   # Each pattern keeps the self-heal ids that its kept cards cite (healIds), whose rate psstore() keeps once it lands.
+  # A pattern that no kept card names is left out, named by its PATTERN line (issue 3257: such a pattern offered
+  # nothing to file, and the store kept it).
   plan=$(jq -c --argjson bad "$bad" --argjson maxc "$PSMAXCARDS" --arg hid "$PSHEALID" '.skipped += [.cards[] | $bad[.n | tostring] // empty]
     | .cards |= map(select($bad[.n | tostring] == null))
     | .skipped += [.cards[$maxc:][] | {line, why: "CARD \(.n) is over the limit of \($maxc) cards a scan"}]
-    | .cards |= (.[:$maxc] | map(del(.line))) | .skipped |= sort_by(.line)
+    | .cards |= (.[:$maxc] | map(del(.line)))
+    | [.cards[].pattern] as $named
+    | .skipped += [.patterns[] | select(.id | IN($named[]) | not) | {line, why: "PATTERN \(.id) has no card"}]
+    | .patterns |= map(select(.id | IN($named[])) | del(.line)) | .skipped |= sort_by(.line)
     | .cards as $cs | .patterns |= map(.id as $p | .healIds = ([$cs[] | select(.pattern == $p) | .proof[] | select(test($hid))] | unique))' <<<"$plan") || return
   plan=$(psnotes "$plan") || return
   psmatches "$plan" "$f"
@@ -487,7 +501,8 @@ psend() { # <text file> <the record> <state>
 # The store ($TESTACTS/patterns.json), read and written whole under its lock ($TESTACTS/patterns.lock), so two scans
 # that end at once, or a scan and a later command that changes a pattern's status, never write over what the other
 # kept: lastScanId and lastScanAt are this scan's; a pattern of a new id is added as proposed, and one of an id the
-# store has is written again only while it is proposed (a filed, landed or dismissed one keeps its own). watermarkSha
+# store has is written again only while it is proposed (a filed, landed or dismissed one keeps its own), and moves to
+# the end of the list, so the list is in the order the scans last wrote its patterns (psfacts() names the newest). watermarkSha
 # moves to the dossier's headSha only after a history scan of every file (no --area) that read each commit no scan had
 # read: its dossier's range is all, or <from>..<head> where from is the watermark or a commit before it (a range of
 # the last N days, or from a later commit, or one from a commit with no watermark to hold it to, leaves it). And only
@@ -522,7 +537,7 @@ psstore() { # <the record> <its proposals>
       "$PSENTRY"'.lastScanId = $id | .lastScanAt = $t | (if $w != "" then .watermarkSha = $w else . end)
       | reduce $p.patterns[] as $n (.; (.patterns | map(.id) | index($n.id)) as $i
           | ($n | psentry($area)) as $x
-          | if $i == null then .patterns += [$x] elif .patterns[$i].status == "proposed" then .patterns[$i] = $x else . end)
+          | if $i == null then .patterns += [$x] elif .patterns[$i].status == "proposed" then .patterns |= (del(.[$i]) + [$x]) else . end)
       | reduce $eff[] as $e (.; .patterns |= map(if .id == $e.id and .status == "landed" and .landedSha == $e.landedSha then .before = $e.before | .after = $e.after
         | .outcome = $e.outcome | .signatureKnown = (($e.outcome | type) == "string") | .baselineHealsPerWeek = $e.baselineHealsPerWeek | .afterHealsPerWeek = $e.afterHealsPerWeek else . end))' <<<"$cur") \
       && taput "$f" "$new" && rc=0
