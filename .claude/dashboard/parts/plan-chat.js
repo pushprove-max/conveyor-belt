@@ -10,7 +10,9 @@
   // The commands that arm an action (plan-page.js ACTS), by what is typed.
   const ACTS = { 'more options': 'more', '/review': 'review', '/mockup': 'mockup', '/file': 'file', '/stop': 'stop' };
   const USAGE = 'Type /model <cli> <model> <effort>, for example /model codex gpt-6.2-sol low.';
-  const HELP = 'Commands: `Option A` to `Option D` | `more options` | `/model <cli> <model> <effort>` | `/review` | `/mockup` | `/file` | `/stop` | `/help`. Other text goes to the planner.';
+  const HELP = 'Commands: `Option A` to `Option D` | `more options` | `/model <cli> <model> <effort>` | `/review` | `/mockup` | `/file` | `/stop` | `/accept F<n>` | `/decline F<n> <reason>` | `/defer F<n>` | `/help`. Other text goes to the planner.';
+  // The dispositions of a finding of the newest review round, by what is typed (PLAN_REVIEW.decideOf's how).
+  const DISPOSE = { '/accept': 'accept', '/decline': 'decline', '/defer': 'defer' };
   const QUICK = ['/help', 'more options', '/review', '/mockup', '/file', '/stop'];
   const HISTORY_MAX = 50;  // the most lines sent from the page that ArrowUp walks back through
   const list = (a) => (a.length ? a.join(', ') : 'none');
@@ -68,9 +70,21 @@
     if (ro.cannot) return { error: `The Planner cannot start: ${ro.cannot}.` };
     return { seat: { cli, model: m, effort, other: false } };
   }
+  // /accept F<n>, /defer F<n> or /decline F<n> <reason> (words: the line split at its spaces; t: the line trimmed):
+  // {how, id, reason}, or {error} for an id that is not F<n>, a /decline with no reason, or more words after the id
+  // of /accept or /defer. Whether the round has that finding is the page's (plan-page.js chatDecide()).
+  function dispose(words, t) {
+    const cmd = words[0].toLowerCase(), how = DISPOSE[cmd], id = (words[1] || '').toUpperCase();
+    const usage = how === 'decline' ? `${cmd} F<n> <reason>` : `${cmd} F<n>`;
+    if (!/^F[1-9]\d*$/.test(id)) return { error: `Type ${usage}, for example ${usage.replace('F<n>', 'F1')}.` };
+    const reason = t.slice(words[0].length).trim().slice(words[1].length).trim();
+    if (how === 'decline' && !reason) return { error: `Declining ${id} needs a reason: /decline ${id} <reason>.` };
+    if (how !== 'decline' && reason) return { error: `Type ${usage}: ${cmd} takes no text after the id.` };
+    return { how, id, reason };
+  }
   // What line asks for: {kind: 'none'} (blank), 'help', 'act' {act}, 'option' {id} (Option A to D), 'model' {seat},
-  // 'turn' {text} (any other text, for the planner), or 'error' {text} (a /model that is not whole, or a slash command
-  // that is not one of the list).
+  // 'decide' {how, id, reason} (/accept, /decline or /defer of finding id), 'turn' {text} (any other text, for the
+  // planner), or 'error' {text} (a /model or disposition that is not whole, or a slash command not in the list).
   function parse(line, role, planModels) {
     const t = typeof line === 'string' ? line.trim() : '', low = t.toLowerCase(), words = t.split(/\s+/);
     if (!t) return { kind: 'none' };
@@ -81,6 +95,10 @@
     if (words[0].toLowerCase() === '/model') {
       const got = model(words, role, planModels);
       return got.error ? { kind: 'error', text: got.error } : { kind: 'model', seat: got.seat };
+    }
+    if (Object.hasOwn(DISPOSE, words[0].toLowerCase())) {
+      const got = dispose(words, t);
+      return got.error ? { kind: 'error', text: got.error } : Object.assign({ kind: 'decide' }, got);
     }
     if (t.startsWith('/')) return { kind: 'error', text: `Unknown command ${words[0]}. Type /help for the commands.` };
     return { kind: 'turn', text: t };

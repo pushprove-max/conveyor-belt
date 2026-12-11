@@ -259,6 +259,43 @@ test('a refused decide keeps the finding\'s state and the chat says why', async 
   assert.match($(w, '#plan-chat-log').textContent, /F1 was not recorded: review round 1 of plan 0123456789ab is stale/);
 });
 
+// Bug it catches: the chat's /accept, /decline and /defer answered "Unknown command" (the mockup settles a finding
+// from the chat); a /decline with no reason, or an id the newest round does not have, sent to `plan decide`; a
+// refusal of the route that the chat does not show; a disposition sent on the round an accept made stale (`plan
+// decide` refuses it); or /help that does not list the 3 commands.
+test('/accept, /decline and /defer in the chat send the decide of that finding of the newest round', async () => {
+  const w = await page();
+  recording(w);
+  const say = async (v) => {
+    typeIn(w, '#plan-chat-input', v);
+    key(w, 'Enter', $(w, '#plan-chat-input'));
+    await settle(); await settle();
+    return Array.from(w.document.querySelectorAll('#plan-chat-log .cli-msg')).pop();
+  };
+  let line = await say('/decline F2');
+  assert.ok(line.classList.contains('error'), '/decline with no reason is an error line');
+  assert.match(line.textContent, /Declining F2 needs a reason: \/decline F2 <reason>/);
+  line = await say('/accept F9');
+  assert.ok(line.classList.contains('error'), 'an id the round does not have is an error line');
+  assert.match(line.textContent, /Review round 1 has no finding F9/);
+  assert.deepEqual(w.planPosts, [], 'neither sends a request of any kind');
+  w.refuse = 'F1';
+  line = await say('/defer f1');
+  assert.deepEqual(decides(w), [['F1', 'defer', 1, 0, undefined]]);
+  assert.match(line.textContent, /F1 was not recorded: review round 1 of plan 0123456789ab is stale/, 'the refusal shows its reason');
+  w.refuse = undefined;
+  await say('/decline F1 Out of scope here');
+  assert.deepEqual(decides(w).at(-1), ['F1', 'decline', 1, 0, 'Out of scope here'], 'the reason is the rest of the line');
+  await say('/accept F2');
+  assert.deepEqual(decides(w).at(-1), ['F2', 'accept', 1, 0, undefined], '/accept F2 sends the decide of F2');
+  const sent = w.planPosts.length;
+  line = await say('/defer F1');
+  assert.ok(line.classList.contains('error') && /is stale/.test(line.textContent), 'the round the accept made stale takes no more');
+  assert.equal(w.planPosts.length, sent, 'and nothing is sent');
+  line = await say('/help');
+  for (const c of ['/accept F<n>', '/decline F<n> <reason>', '/defer F<n>']) assert.ok(line.textContent.includes(c), `/help lists ${c}`);
+});
+
 // Bug it catches: an open Decline form of F1 in one round carried over to the F1 of the next round, which `plan
 // review` numbers from F1 again: a decline of the new finding with the old reason.
 test('a new round drops the Decline form of the last one', async () => {

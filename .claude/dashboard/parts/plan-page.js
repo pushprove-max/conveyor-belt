@@ -432,6 +432,7 @@
     if (got.kind === 'act') run(got.act, true);
     else if (got.kind === 'turn') turn(got.text, you);
     else if (got.kind === 'option') option(got.id);
+    else if (got.kind === 'decide') chatDecide(got);
     else {
       if (got.kind === 'help') say(repo, 'system', window.PLAN_CHAT.HELP);
       else if (got.kind === 'error') say(repo, 'error', got.text);
@@ -685,6 +686,20 @@
         ok = true;
       }), (e) => fail(`the Board could not reach the server: ${(e && e.message) || e}`))
       .finally(() => reread(repo).then(() => { dr.busy = false; const then = done(ok); redraw(repo); if (typeof then === 'function') then(); }));
+  }
+  // The chat's /accept, /decline or /defer (PLAN_CHAT.parse()'s {how, id, reason}) of finding id of the plan's newest
+  // review round, sent as its button does (decideFinding). No plan, no round, an id the round does not have, a busy
+  // page or a disposition decideOf refuses is an error line of the chat, and nothing is sent.
+  function chatDecide(got) {
+    const { repo } = view, dr = draftOf(repo), p = planOf(repo), RV = window.PLAN_REVIEW;
+    const r = p ? RV.roundOf(p).round : null, f = r ? r.findings.find((x) => x.id === got.id) : null;
+    const d = f && !dr.busy ? RV.decideOf(r, f, got.how, got.reason) : null;
+    const no = !p ? 'Start or resume a plan first: a disposition is of a finding of its review.'
+      : !r ? `Plan ${p.id} has no review round yet.`
+        : !f ? `Review round ${r.n} has no finding ${got.id}.`
+          : dr.busy ? 'The Board is still sending an action: wait for its answer.' : d.cannot;
+    if (no) { say(repo, 'error', no); return paint(); }
+    decideFinding(d.body, () => {});
   }
   // A finding's link to decision id: stage 2, with that decision in view.
   function toDecision(id) {

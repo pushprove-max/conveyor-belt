@@ -470,6 +470,20 @@ test('PLAN_CHAT.sentLine: a quick command that drops the oldest of 50 lines keep
   assert.equal(C.walkTo(dr, 'p1', 1, 'line 2'), 'line 3', 'ArrowDown from the dropped line gives the oldest line kept');
   assert.equal(C.walkTo(dr, 'p1', 1, 'line 3'), 'line 4');
 });
+// Bug it catches: /accept, /decline or /defer read as "Unknown command"; a /decline with no reason, an id that is not
+// F<n>, or text after the id of /accept or /defer taken as a whole command (so the page sends a decide for it); or the
+// reason cut at its first word, or the id kept in it.
+test('PLAN_CHAT.parse: /accept, /decline and /defer give the finding id, the disposition and the reason', () => {
+  const P = (line) => JSON.parse(JSON.stringify(mdCtx.window.PLAN_CHAT.parse(line, {}, {})));
+  assert.deepEqual(P('/accept F2'), { kind: 'decide', how: 'accept', id: 'F2', reason: '' });
+  assert.deepEqual(P('/DEFER f12'), { kind: 'decide', how: 'defer', id: 'F12', reason: '' });
+  assert.deepEqual(P('/decline F1  Out of  scope '), { kind: 'decide', how: 'decline', id: 'F1', reason: 'Out of  scope' });
+  assert.deepEqual(P('/decline F2'), { kind: 'error', text: 'Declining F2 needs a reason: /decline F2 <reason>.' });
+  assert.deepEqual(P('/accept'), { kind: 'error', text: 'Type /accept F<n>, for example /accept F1.' });
+  assert.deepEqual(P('/decline D-01 why'), { kind: 'error', text: 'Type /decline F<n> <reason>, for example /decline F1 <reason>.' });
+  assert.deepEqual(P('/defer F0'), { kind: 'error', text: 'Type /defer F<n>, for example /defer F1.' });
+  assert.deepEqual(P('/accept F2 now'), { kind: 'error', text: 'Type /accept F<n>: /accept takes no text after the id.' });
+});
 // Reviews E2 and E3 of issue 3221's second follow-up. The engine (pylib/fences.py) saves no block from each answer
 // here, so D-01 has no button. Bugs it catches: E3, a tab in the gap after "-" counted one column, so "- \t  Example"
 // (five columns, the text one past the marker) put a fence indented six spaces in the item; E2, "2." after a line of

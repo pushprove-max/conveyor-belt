@@ -913,6 +913,10 @@ see them. A command button below the chat keeps the text that you typed and did 
 - `/model <cli> <model> <effort>` sets the **Planner** seat that **Start plan** uses. The CLI, model and effort must
   each be one that the seat's lists have, in full. Otherwise the chat says what is wrong and changes nothing. A new
   seat cancels the action that waits for you to confirm it.
+- `/accept F<n>`, `/decline F<n> <reason>` and `/defer F<n>` record the disposition of that finding of the newest
+  review round at once, as **Accept into plan**, **Record decline** and **Defer** do. `/decline` needs a reason. If
+  the reason is missing, the round has no finding with that id, or the server refuses the disposition, the chat tells
+  you why and the finding keeps its state.
 
 The chat refuses a command that starts with `/` and is not in this list, and sends nothing.
 
