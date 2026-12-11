@@ -319,3 +319,57 @@ t_planfinishsave() {
   [ "$RC" = 0 ] && grep -qxF "[\"failed\",\"its answer could not be saved in the plan's folder\"]" "$T/$CASE/run.out" && [ "$(tail -n 1 "$T/$CASE/run.out")" = '[1,2]' ] \
     || fail "a run whose answer could not be saved stayed running, or a stop priced a run twice (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Issue 3253. Bug it catches: a real planner wrote each option's pros and cons as lists of texts, with no visual, and
+# the end of its turn (planfinish(), plandecsave()) refused every block, so the plan saved 0 decisions. Block 1 is that
+# form: plan list gives it with pros and cons as one text each. Block 2 has a number in a pros list: it stays refused,
+# with its note in the plan's events. Block 3, of PLANDECBYTES bytes and not JSON, is refused as not JSON: the lists'
+# join once checked the size of jq's parse error, which holds the block, and named it over the bytes.
+t_plandeclists() {
+  local b='```decision' e='```'
+  setup '[]'
+  { printf '%s\n' "$b"; jq -cn '{id: "store", title: "Store", options: [{id: "A", name: "Files", pros: ["simple", "no server"], cons: ["no locks"]}, {id: "B", name: "SQLite", pros: ["WAL"], cons: []}]}'; printf '%s\n' "$e"
+    printf '%s\n' "$b"; jq -cn '{id: "bad", title: "T", options: [{id: "A", name: "a", pros: ["fast", 3]}, {id: "B", name: "b"}]}'; printf '%s\n' "$e"
+  } > "$T/$CASE/answer" || fail "the answer could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    { printf "%s\n" "\`\`\`decision"; jq -nr --argjson m "$PLANDECBYTES" --arg p "{\"id\":\"big\",\"title\":\"" --arg s "\",}" \
+        "\$p + (\"x\" * (\$m - (\$p | length) - (\$s | length))) + \$s"; printf "%s\n" "\`\`\`"; } >> "$T/$CASE/answer" || exit 1
+    mkdir -p "$PLANS/p1/artifacts/decision" "$PLANS/p1/runs" && : > "$PLANS/p1/messages.jsonl" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    jq -cn --rawfile a "$T/$CASE/answer" "{type: \"assistant\", message: {content: [{type: \"text\", text: \$a}]}}" > "$PLANS/p1/runs/1.out" || exit 1
+    planfinish p1 1 done "" || exit 2
+    plancmd list | jq -c ".[0].decisions[] | [.id, [.options[] | [.pros, .cons]]]"
+    jq -r "select(.kind == \"note\") | .text" "$PLANS/p1/events.jsonl"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["store",[["simple; no server","no locks"],["WAL",""]]]
+decision block 2 not saved: its options are not A, B, C and D in that order, each with a name, and summary, pros, cons and visual as text
+decision block 3 not saved: it is not JSON' ] \
+    || fail "planfinish of the answer in $T/$CASE/answer did not save store with its lists of pros and cons as one text each, and refuse block 2 and block 3 with their notes (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 3253. Bug it catches: the planner's instructions (PLANASK) and the form of a decision (decwhy) disagreed, so a
+# block written from the instructions was refused. A decision is built from the option fields PLANASK names, one option
+# for each visual name it gives, and decwhy must take it. A field whose whole description is not one of the phrases
+# read here fails the case (a type added to one, as "or a list of texts", too), so a new type in PLANASK is checked. decwhy takes any text as a visual, and the Board draws only the keys of MINI
+# (any other as a grid): the names are checked against those keys, read from the source, as no engine code reads them.
+t_planaskform() {
+  local mini
+  setup '[]'
+  mini=$(sed -n '/const MINI = {/,/};/s/^ *\([a-z]*\): \[.*/\1/p' "$SRC/../.claude/dashboard/parts/plan-decisions.js" | paste -sd ' ')
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" || exit 1
+    jq -nr --arg a "$PLANASK" "$PLANDECJQ"'\''($a | capture("each an object of the fields: (?<f>[^)]*)\\)").f | split("; ")
+        | map(capture("\\A(?<k>[a-z]+), (?<d>.*)\\z")
+          | . + {t: (.d | if . == "the letter A, B, C or D in order" then "id"
+              elif test("\\Aone text(, several points apart with semicolons)?\\z") then "text"
+              elif test("\\Aone of [a-z]+(, [a-z]+)* or [a-z]+, the layout that fits the option best\\z") then "visual"
+              else error("PLANASK field \(.k): no type read in \"\(.)\"") end)})) as $fs
+      | [$fs[] | select(.t == "visual") | .d | capture("\\Aone of (?<v>[a-z]+(, [a-z]+)* or [a-z]+),").v | splits(", | or ")] as $v
+      | {id: "d1", title: "T", options: [$v | to_entries[] | .key as $i | .value as $n
+          | reduce $fs[] as $f ({}; . + {($f.k): (if $f.t == "id" then "ABCD"[$i:$i + 1] elif $f.t == "text" then "x" else $n end)})]}
+      | (decwhy // "ok"), ($v | join(" "))'\'''
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "ok
+$mini" ] && [ -n "$mini" ] \
+    || fail "a decision built from the option fields of PLANASK was refused by decwhy, or its visual names are not the MINI keys ($mini) of plan-decisions.js (exit $RC): $(cat "$T/$CASE/run.out")"
+}

@@ -44,13 +44,14 @@ def fenceblocks($w):
   | .b + (if .c == null then [] else [null] end);
 def decblocks: fenceblocks("decision");
 # decblock($max): of a block's text (decblocks), {dec: the decision, its chosen dropped (the choice is the owner's)},
-# or {why: why it is not saved}: no closing line, over $max bytes, not JSON, or not of the form (decwhy).
+# or {why: why it is not saved}: no closing line, over $max bytes, not JSON, or not of the form (decwhy). decof: the
+# same of a block's parsed value, for the form alone.
+def decof:
+  (if type == "object" then del(.chosen) else . end) as $d
+  | ($d | decwhy) as $w | if $w == null then {dec: $d} else {why: $w} end;
 def decblock($max):
   if . == null then {why: "it has no closing line of three backticks"}
   elif utf8bytelength > $max then {why: "it is over \($max) bytes"}
   else (try {v: fromjson} catch null) as $p
-    | if $p == null then {why: "it is not JSON"}
-      else ($p.v | if type == "object" then del(.chosen) else . end) as $d
-        | ($d | decwhy) as $w | if $w == null then {dec: $d} else {why: $w} end
-      end
+    | if $p == null then {why: "it is not JSON"} else $p.v | decof end
   end;

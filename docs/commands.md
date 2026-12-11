@@ -908,7 +908,8 @@ Plans:
   choice that you must make as a decision block in its answer: a fenced block that starts with three backticks and
   the word `decision` and holds one JSON object. A block inside another fenced block, or in a quote, is an example, and is not read.
   When the turn ends with an answer, the plan keeps each block that has the form of a decision as the decision
-  `<id>`. A block of an id that the plan has replaces that decision, also when the decision has another name, and
+  `<id>`. An option's `pros` or `cons` can be a list of texts: the plan keeps it as one text, with "; " between the
+  items. A list with an item that is not text is not kept. A block of an id that the plan has replaces that decision, also when the decision has another name, and
   your pick stays when the new block still has that option. A turn keeps 12 blocks at most, a plan keeps 20 decisions
   at most, and a block over 16,384 bytes is not kept. For a block that is not kept, the talk gets a line with the
   role `note` that names the block and the reason. The turn still ends done. The blocks of a `plan mockup` turn are

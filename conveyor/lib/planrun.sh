@@ -37,7 +37,7 @@ PLANUSD0=5       # a plan's cap in dollars when its start gives no --usd
 PLANLIMIT=1800   # the seconds one run may take
 PLANTICK=5       # the seconds a quiet Codex run waits before its session file is read again (planwatch())
 PLANTITLE=80     # the most characters of a plan's title in plan list (plantitle())
-PLANASK="You are the planner of this project. You and its owner make a plan of work together. This folder is a copy of the main branch: read what you need of it. Read only: change no file, run no command that writes, and file nothing. Answer the owner's last message below. The talk so far follows, oldest first, then the plan's saved decisions, if any. When the work has a choice that the owner must make, give it as a decision: a fenced block that starts with three backticks and the word decision and holds one JSON object with id, title, summary, category, options (2 to 4, each with id A, B, C or D in order, name, summary, pros, cons), comparison (rows of a label and one cell for each option) and recommended (an option id). Give one block for each decision. To change a decision or add options to it, give its block again whole with the same id. Write the rest of your answer as Markdown."
+PLANASK="You are the planner of this project. You and its owner make a plan of work together. This folder is a copy of the main branch: read what you need of it. Read only: change no file, run no command that writes, and file nothing. Answer the owner's last message below. The talk so far follows, oldest first, then the plan's saved decisions, if any. When the work has a choice that the owner must make, give it as a decision: a fenced block that starts with three backticks and the word decision and holds one JSON object with id, title, summary, category, options (2 to 4, each an object of the fields: id, the letter A, B, C or D in order; name, one text; summary, one text; pros, one text, several points apart with semicolons; cons, one text, several points apart with semicolons; visual, one of split, table, swim or grid, the layout that fits the option best), comparison (rows of a label and one cell for each option) and recommended (an option id). Give one block for each decision. To change a decision or add options to it, give its block again whole with the same id. Write the rest of your answer as Markdown."
 # The form of a decision and its blocks in an answer (jq/plandecision.jq), and the limits of the blocks a turn saves
 # (plandecsave()): the blocks read in one turn, the decisions of one plan, the bytes of one block.
 PLANDECJQ=$(<"$CODE/jq/plandecision.jq")
@@ -500,6 +500,8 @@ sys.stdout.buffer.write(fences.unfenced(t, mark=True, loose=True).encode("utf-8"
 # decision's chosen stays when the block still has that option: the choice is the owner's. A block not saved (past
 # PLANDECTURN of the turn, with no closing line, over PLANDECBYTES, not JSON or not of the form: decblock; an id that
 # names the file of another decision; or a new id when the plan has PLANDECMAX decisions) gets a note (plandecnote()).
+# Before the check, an option's pros or cons that is a list of texts becomes one text, its items joined with "; ": a
+# planner writes them as lists, and the form (decwhy) takes text. A list with an item that is not text is refused.
 # Bug: the strict read refused an answer with a `<details>` block or a fence in a quote, so none of its blocks was
 # saved. The stored decision goes to jq as a file, as a decision saved by `plan artifact` can be over the 128 KiB of
 # one argument on Linux (planline()). The turn still ends done. The caller holds the plan's lock.
@@ -510,7 +512,12 @@ plandecsave() {
     k=$((k + 1)) why=''
     if [ "$k" -gt "$PLANDECTURN" ]; then why="a turn saves $PLANDECTURN decision blocks at most"
     else
-      x=$(jq -c --argjson m "$PLANDECBYTES" "$PLANDECJQ"'decblock($m)' <<<"$b") && why=$(jq -r '.why // empty' <<<"$x") || return 1
+      x=$(jq -c --argjson m "$PLANDECBYTES" "$PLANDECJQ"'(if . != null and utf8bytelength <= $m then try {v: fromjson} catch null
+          else null end) as $p
+        | if $p == null then decblock($m)
+          else $p.v | if type == "object" and (.options | type) == "array" then .options |= map(if type == "object" then with_entries(
+              if (.key == "pros" or .key == "cons") and (.value | type) == "array" and all(.value[]; type == "string") then .value |= join("; ") else . end)
+            else . end) else . end | decof end' <<<"$b") && why=$(jq -r '.why // empty' <<<"$x") || return 1
     fi
     if [ -z "$why" ]; then
       if f=$(plandecfile "$d" "$(jq -r .dec.id <<<"$x")"); then
