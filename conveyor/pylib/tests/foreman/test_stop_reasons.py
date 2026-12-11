@@ -71,6 +71,15 @@ class OtherReason(unittest.TestCase):
             with self.subTest(reply=r):
                 self.assertEqual(stop.undone_hit(r), "haven't sent")
 
+    def test_a_noun_that_ends_in_a_particle_word_is_one_thing_on_both_sides(self):
+        # Bug caught (self-heals list): _object() took "up" of the noun "write up" for a particle on the side with no
+        # particle before it, and "out" on the other, so a reason that names the same work and action, "sending the
+        # write up" for "sent out the write up", did not excuse it. A reason with a particle the deferral lacks
+        # ("sending out" for "sent") still does not: the rule above.
+        self.assertEqual(stop.undone_hit("I haven't sent out the write up since sending the write up needs your approval."), "")
+        self.assertEqual(stop.undone_hit("I haven't sent the write up since sending out the write up needs your approval."),
+                         "haven't sent")
+
 
 WAKE = "acme: #7 (card c20261201T000000-acme-7) is blocked since 2026-12-01T00:00:00Z: review failed"
 LINE = "acme: not yet reported: blocked #7 (card c20261201T000000-acme-7)"

@@ -152,6 +152,22 @@ t_packfilestub() {
     [ $? = 2 ] || fail "the one-file runner passed $x, a file of a kind it cannot run"
   done
 }
+# Self-heals entry hc9963d7c8827. Bug it catches: the one-file runner refused (exit 2) a JSON fixture of a tests
+# folder (conveyor/pylib/tests/steppills-card.fixture.json), which the default tests.patterns (tests/) take for a test
+# file, so the card that changed it failed its test step. It now passes with nothing run; a .json named as a test file
+# (*.test.json) is still refused. The runner is called directly: only its choice of kind is under test.
+t_packfilejson() {
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  fx_wt :
+  mkdir -p "$FXWT/t/tests" && printf '{}\n' > "$FXWT/t/tests/card.fixture.json" && printf '{}\n' > "$FXWT/t/tests/a.test.json" \
+    || fail "the JSON files could not be written"
+  local out
+  out=$(cd "$FXWT" && bash .conveyor/test-file.sh t/tests/card.fixture.json 2>&1) && [[ $out == *'nothing to run'* ]] \
+    || fail "the one-file runner failed on a JSON fixture of a tests folder: $out"
+  (cd "$FXWT" && bash .conveyor/test-file.sh t/tests/a.test.json) > /dev/null 2>&1
+  [ $? = 2 ] || fail "the one-file runner passed t/tests/a.test.json, a JSON file named as a test file"
+}
 # Bug it catches: the one-file runner started a card's test file with no share of the temp space, so a file started
 # when the space could not hold its share (the host file's testTmpMB), and wrote into what the belt needs. Here the
 # share is larger than any space and the host file's testTmpWaitSec is 0: the file does not start.

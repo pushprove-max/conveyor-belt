@@ -430,6 +430,14 @@ def _object(w):
     return (w[-1], w[:-1]) if len(w) > 1 and w[-1] in PARTICLE else (None, w)
 
 
+def _objects(w):
+    """Each way _object() may split the words w: its own, and, when it takes a PARTICLE from their end, w whole too, as
+    that word can end the noun ("the write up"). Bug: "sent out the write up since sending the write
+    up" read "up" as the reason's particle alone, so the reason did not excuse its own deferral."""
+    p = _object(w)
+    return [p, (None, w)] if p[0] is not None and w[0] not in PARTICLE else [p]
+
+
 def _clause_at(work, i):
     """Whether work[i] may start words that describe the head before it: a REL word, or an -ing word between other
     words. "testing" in "the release testing report" and "mentioning" in "the report mentioning notices" have the same
@@ -445,6 +453,13 @@ def _task(m, r):
     out the notice" or "I still need to send the notice out" is (("send", "out"), ["notice"]). A lead with no work
     after it ("The follow-up is not filed yet since ...") takes the clause's words before it, from its last comma, less
     the helping verbs at their end, as the work."""
+    verb, w = _lead(m, r)
+    part, w = _object(w)
+    return (verb, part), w
+
+
+def _lead(m, r):
+    """_task()'s action and the words after it, its particle not yet split off (_object())."""
     lead, w = m.group("lead").lower().split(), _words(m.group("work"))
     if not w:
         w = _words(r[:m.start("lead")].rsplit(",", 1)[-1])
@@ -453,8 +468,7 @@ def _task(m, r):
     verb = next((VERB[x] for x in reversed(lead) if x in VERB), None)
     if verb is None and w:
         verb, w = VERB.get(w[0], w[0]), w[1:]
-    part, w = _object(w)
-    return (verb, part), w
+    return verb, w
 
 
 def _names(obj, work):
@@ -492,9 +506,10 @@ def _excused(y, r):
             spans.append(m.span())
         m = SINCEWORK.match(r, lead.start())
         if m:
-            ((verb, part), work), (opart, obj) = _task(m, r), _object(_words(m.group("obj")))
-            same = VERB[m.group("ger").lower()] == verb and opart in (None, part)
-            if same and _names(obj, work):
+            verb, w = _lead(m, r)
+            if VERB[m.group("ger").lower()] == verb and any(
+                    opart in (None, part) and _names(obj, work)
+                    for part, work in _objects(w) for opart, obj in _objects(_words(m.group("obj")))):
                 spans.append(m.span())
     for s, e in spans:  # blanked in place, so spans that overlap keep their offsets
         y = y[:s] + " " * (e - s) + y[e:]

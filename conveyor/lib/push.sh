@@ -92,6 +92,10 @@ PUSHLAST=${STATE%/*}/pushlast
 # The result of the loop's own push job alone (by loop), written with $PUSHLAST, for pushended(): a Push now or a
 # full test run's refusal writes $PUSHLAST, never this one. pushturn() removes it as the job starts.
 PUSHLOOP=$PUSHLAST.loop
+# The result of a full test run's push alone (by full), written with $PUSHLAST, for fullpush() (lib/fulltest.sh): a
+# Push now refused while that push ran writes $PUSHLAST, never this one. Bug: fullpush() read $PUSHLAST, and a Push now
+# written between the push's end and that read hid the push's own why, so the card's old push failure was given.
+PUSHFULL=$PUSHLAST.full
 push() { # <card> <issue> [<commit>]
   local lk rc hk=$RELKEPT plog logs pwhy='' pcheck='' pproc=$BASHPID pstart=''
   plog=$PUSHLOGS/$(date -u +%Y%m%dT%H%M%SZ)-$BASHPID.log
@@ -120,7 +124,9 @@ push() { # <card> <issue> [<commit>]
 # them again from main, as a push by hand moves the remote: lib/views.sh), check (the failed check of a pre-push hook
 # that failed, else null), log}.
 pushlast() { # <card> <issue>
-  local st=false s='' ok=false a n=() ahead m
+  # The record is written first to a file of this process alone: a Push now refused while a full test run's push
+  # ends writes its own, so it cannot move this one away before it is copied to $PUSHFULL or $PUSHLOOP.
+  local st=false s='' ok=false a n=() ahead m nw=$PUSHLAST.new.$BASHPID
   [ "$(jq -r '.pid' "$PUSHING" 2>/dev/null)" != "$BASHPID" ] || { st=true; s=$(jq -r '.sha // ""' "$PUSHING"); }
   [ -z "$s" ] || ! atorigin "$s" || ok=true
   for a in "$(pushed)" "refs/remotes/$REMOTE/$BRANCH"; do
@@ -131,8 +137,9 @@ pushlast() { # <card> <issue>
   jq -cn --arg by "${PUSHBY:-loop}" --arg c "$1" --argjson i "${2:-0}" --argjson st "$st" --arg s "$s" --argjson ok "$ok" --argjson n "$ahead" \
     --arg k "$pcheck" --arg l "$plog" --arg w "$pwhy" --arg m "$m" \
     '{time: (now | todate), by: $by, card: $c, issue: $i, started: $st, why: (if $st or $w == "" then null else $w end), sha: (if $s == "" then null else $s end),
-      ok: $ok, main: (if $m == "" then null else $m end), ahead: $n, check: (if $k == "" then null else $k end), log: (if $l == "" then null else $l end)}' > "$PUSHLAST.new" 2>/dev/null \
-    && { [ -n "${PUSHBY:-}" ] || cp -f "$PUSHLAST.new" "$PUSHLOOP" 2>/dev/null || :; } && mv -f "$PUSHLAST.new" "$PUSHLAST" || :
+      ok: $ok, main: (if $m == "" then null else $m end), ahead: $n, check: (if $k == "" then null else $k end), log: (if $l == "" then null else $l end)}' > "$nw" 2>/dev/null \
+    && { [ -n "${PUSHBY:-}" ] || cp -f "$nw" "$PUSHLOOP" 2>/dev/null || :; } \
+    && { [ "${PUSHBY:-}" != full ] || cp -f "$nw" "$PUSHFULL" 2>/dev/null || :; } && mv -f "$nw" "$PUSHLAST" || rm -f "$nw"
   # The push record goes once the result is written, so a reader never finds neither.
   [ "$st" = false ] || rm -f "$PUSHING"
 }

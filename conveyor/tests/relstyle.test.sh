@@ -120,3 +120,21 @@ t_relstyleversion() {
   [ "$RC" = 1 ] && grep -qF 'Release 1.1.0 is huge;Compatible with 1.1.0;Shipped 1.1.0' "$T/$CASE/run.out" \
     || fail "a heading that is not the file's with a placeholder in place of the version was not refused (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entries h99c0a415987d and h189082914409. Bugs: the heading check (relheadsrefuse()) took the first letter
+# of a fixed word for a placeholder, so "# Compatible with 1.1.0" passed on the file's "Compatible with Ubuntu", and
+# "# Built for 1.1.0" on "Built for WIN_11" (its WIN, as "_" was taken for the word's end); and it replaced the release
+# number inside another, fixed version, so "# Release 1.1.0 for 11.1.0" was refused, though the file holds
+# "# Release VERSION for 11.1.0". The check is called alone on a draft of each heading.
+t_relstyleversionword() {
+  local RSTEXT='Start with # Release VERSION for 11.1.0 and replace VERSION with the release number. Old notes had # Compatible with Ubuntu and # Built for WIN_11.'
+  relsetup true nonotes; rsstyle ''
+  printf '# Release 1.1.0 for 11.1.0\n\n- **Hold**: a card can wait. [#5]\n' > "$T/$CASE/good.md" \
+    && printf '# Compatible with 1.1.0\n\n## Built for 1.1.0\n\n- **Hold**: a card can wait. [#5]\n' > "$T/$CASE/bad.md" \
+    || fail "the drafts could not be written"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in '. "$SRC/lib/relstyle.sh"; relheadsrefuse HEAD "$T/$CASE/good.md" 1.1.0 && echo good; relheadsrefuse HEAD "$T/$CASE/bad.md" 1.1.0 || echo bad'
+  grep -qx good "$T/$CASE/run.out" || fail "# Release 1.1.0 for 11.1.0 was refused on the file's # Release VERSION for 11.1.0: $(cat "$T/$CASE/run.out")"
+  grep -qx bad "$T/$CASE/run.out" && grep -qF 'Compatible with 1.1.0' "$T/$CASE/run.out" && grep -qF 'Built for 1.1.0' "$T/$CASE/run.out" \
+    || fail "# Compatible with 1.1.0 or # Built for 1.1.0 passed on the file's # Compatible with Ubuntu or # Built for WIN_11: $(cat "$T/$CASE/run.out")"
+}

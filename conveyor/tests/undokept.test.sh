@@ -8,6 +8,40 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+# Self-heals entry h9ed3536a0da0. What stays true: the Undo's check and its write are made under one hold of the card
+# records' lock, so a save from another tab waits for the Undo to end and is never written between them. Bug it
+# catches: a check made outside that lock let another save land after the check and under the Undo's value. The real
+# command is paused just after its check (undokept() removes its copies: an rm on PATH waits on a FIFO there); then
+# the lock must be held, and a second real `control rules` is started and goes as far as its own take of that lock (a
+# flock on its PATH says so on a FIFO) before the Undo goes on: it ends with its own value kept.
+t_undokeptlock() {
+  setup '[]'
+  local b=$T/$CASE/rmbin s=$T/$CASE/flockbin p=$T/$CASE/paused g=$T/$CASE/go w=$T/$CASE/waits first held=no
+  rul() { loop control | jq -c ".rules.$1"; }
+  loop control rules healsdays=45 > /dev/null && loop control rules healsdays=14 > /dev/null || fail "the setup's saves failed"
+  mkdir -p "$b" "$s" && mkfifo "$p" "$g" "$w" && printf '%s\n' '#!/usr/bin/env bash' \
+    "[ \"\${1:-}\" = -rf ] && [ -d \"\${2:-}/u\" ] && [ -d \"\${2:-}/r\" ] && { echo paused > '$p'; read -r _ < '$g'; }" \
+    "exec $(type -P rm) \"\$@\"" > "$b/rm" && chmod +x "$b/rm" || fail "the rm that pauses the Undo could not be made"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "[ \"\$*\" = 9 ] && [ /dev/fd/9 -ef '$ST/cards.jsonl' ] && [ ! -e '$s/said' ] && : > '$s/said' && echo waits > '$w'" \
+    "exec $(type -P flock) \"\$@\"" > "$s/flock" && chmod +x "$s/flock" || fail "the flock that says the save waits could not be made"
+  # ZYG_LOOP='': a process of its own, which takes the PATH that holds the pausing rm.
+  ( ZYG_LOOP='' PATH=$b:$PATH CONVEYOR_UNDOES='[["rules",["healsdays=14"]]]' loop control rules healsdays=45 > "$T/$CASE/undo.out" 2>&1
+    echo $? > "$T/$CASE/undo.rc"; echo end > "$p" ) &
+  read -r first < "$p"
+  [ "$first" = paused ] || fail "the Undo ended before it removed its copies: $(cat "$T/$CASE/undo.out")"
+  flock -n "$ST/cards.jsonl" true || held=yes
+  # ZYG_LOOP='': as above, with the PATH that holds the flock which says the save is at the records' lock.
+  ( ZYG_LOOP='' PATH=$s:$PATH loop control rules healsdays=60 > "$T/$CASE/save.out" 2>&1; echo $? > "$T/$CASE/save.rc"
+    [ -e "$s/said" ] || echo none > "$w" ) & local sp=$!
+  read -r first < "$w"
+  [ "$first" = waits ] || fail "the save ended without taking the card records' lock: $(cat "$T/$CASE/save.out")"
+  echo go > "$g"; read -r first < "$p"; wait "$sp"
+  [ "$held" = yes ] || fail "the card records' lock was free after the Undo's check, before its write"
+  [ "$(cat "$T/$CASE/undo.rc")" = 0 ] && [ "$(cat "$T/$CASE/save.rc")" = 0 ] && [ "$(rul healsdays)" = 60 ] \
+    || fail "the Undo or the save that came to the lock while the Undo held it failed, or the save's 60 was not kept: $(cat "$T/$CASE/undo.out" "$T/$CASE/save.out" 2>&1); healsdays $(rul healsdays)"
+}
+
 # Bug it catches: a Board Undo wrote its value over a newer save from another tab. Self-heals expiry 45 to 14 days,
 # its Undo (back to 45), 60 days saved in another tab, then the Undo of that Undo sent healsdays=14 over the 60. Also a
 # save that changed nothing (card limit 10 saved over 10), whose Undo wrote 10 over a later 20, and an Undo refused for

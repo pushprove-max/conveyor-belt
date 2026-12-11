@@ -386,8 +386,13 @@ cardopen() {
   err=$(deps "$wt") || { block "$c" "$n" "$wt" "$NODEPS: ${err:0:400}"; return; }
   record "$c" "$n" deps ok
   hdr=$(header "$vrule" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not read the project pack $PACK: ${hdr:0:400}"; return; }
-  [ -n "$issue" ] && b=$(brief "$c" "$issue" "$hdr") \
-    || { [ $? != 3 ] || ! ghback "$c" "$n" "$wt" "${b##*$'\n'}" || return 0; block "$c" "$n" "$wt" "brief: ${ierr:-the engine could not make the brief. There are three possible causes. gh issue view failed. Or the engine could not read the project pack. Or the rulings log of the pack is missing or has a line that does not parse}"; return; }
+  # The brief's stderr is kept to name, in the block's reason, the issue up the follow-up chain that could not be read
+  # (chainbrief(), lib/session.sh). Bug: the reason said only that the brief could not be made.
+  local berr brc=1
+  [ -z "$issue" ] || { b=$(brief "$c" "$issue" "$hdr" 2>"$wt.brieferr"); brc=$?; berr=$(cat -- "$wt.brieferr" 2>/dev/null); rm -f -- "$wt.brieferr"; [ -z "$berr" ] || printf '%s\n' "$berr" >&2; }
+  [ "$brc" = 0 ] \
+    || { [ "$brc" != 3 ] || ! ghback "$c" "$n" "$wt" "${b##*$'\n'}" || return 0; berr=$(grep -E '^conveyor: .*Chain' <<<"${berr:-}" | tail -n 1 | sed 's/^conveyor: //')
+      block "$c" "$n" "$wt" "brief: ${ierr:-${berr:-the engine could not make the brief. There are three possible causes. gh issue view failed. Or the engine could not read the project pack. Or the rulings log of the pack is missing or has a line that does not parse}}"; return; }
   rules=$(cardrules "$issue") || { block "$c" "$n" "$wt" "brief: ${rules:0:400}"; return; }
   err=$(cardsettings "$wt.settings" 2>&1) || { block "$c" "$n" "$wt" "brief: the engine could not make the card settings from $CARD_SETTINGS and the hooks.json of the pack: ${err:0:400}"; return; }
   [ -z "$br" ] || b+=$'\n\n# This card skipped the build\nIts change is the change of branch '"$br"$' against main. It is already in this worktree, staged: review that change, or fix what you are told to fix in it. Do not build it again.'

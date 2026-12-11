@@ -286,3 +286,19 @@ t_chainfollowup() {
   [ "$RC" = 1 ] && grep -qF 'issue #7, which this card follows up, could not be read' "$T/$CASE/run.out" \
     || fail "brief() of a follow-up whose parent #7 gh could not read did not fail (exit $RC) naming #7: $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entry h9c2eab120266. Bug it catches: when gh could not read the parent #4 (an HTTP 502, not GitHub's
+# limit), cardopen() blocked the follow-up #5 with the generic reason that the brief could not be made, as chainbrief()
+# said which issue failed on stderr alone. The block's reason now names #4. The steps before the brief that read other
+# state are stubbed, as in ghlimit.test.sh; brief() and chainbrief() are real.
+t_chainblockwhy() {
+  setup "[$(issue 5 2026-01-01)]"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'ghissue() { echo "HTTP 502" >&2; return 1; }
+    cardissueof() { echo "{\"number\": 5, \"title\": \"fu\", \"labels\": [], \"milestone\": null, \"body\": \"Follow-up to #4 (Conveyor card c1-4)\"}"; }
+    visplan() { :; }; slicepre() { :; }; inherit() { :; }; cardmockup() { :; }; resumeplan() { :; }; testlinks() { :; }; deps() { :; }; record() { :; }
+    block() { echo "block: $4"; }
+    c=c1-5 n=5 wt=$T/$CASE/nowt br="" tip="" vrule=on rv="" sf="" ib="" inh="" mline="" yfile="" note=""; cardopen'
+  grep -qx 'block: brief: issue #4, which this card follows up, could not be read to find its ## Chain section, so no brief is made' "$T/$CASE/run.out" \
+    || fail "the follow-up #5 whose parent #4 gh could not read was not blocked with a reason that names #4: $(cat "$T/$CASE/run.out")"
+}

@@ -213,7 +213,8 @@ approved() { # <open issues, a json list>
 # back with `retry` (under the lock) once a check session starts (startcheck()) on its seat's CLI and model as set now
 # (startnow(): a model changed since is the one checked; the issue's own seat when it has one), a login made since, say. Once
 # only (startonce()). So is each such card of issue 0 by its card id, as signinback() gives it: startonce() lets only a
-# main-red fix card through (bug: one was never read here, so a main-red fix the API refused at each try stayed
+# main-red fix card and a card with no GitHub issue (a Self-heals batch, a review follow-up) through, never a Tests
+# page card (bug: one was never read here, so a main-red fix the API refused at each try stayed
 # blocked once the API answered again). The checks start API_PAUSE after the block at the soonest, and at most once every API_PAUSE
 # ($ST/startcheck holds when the last ones ran), one for each CLI, model and account.
 startagain() { # <open issues, a json list>

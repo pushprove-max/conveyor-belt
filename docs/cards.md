@@ -583,19 +583,22 @@ control resume`. A session through a proxy or the API names that route and its b
 `build: the proxy at http://localhost:4141 refused the call`, with the proxy's answer below. The loop pauses at that first card, so the next cards do not fail in the same way. Cards that already
 started go on. The Board, `/units` and `conveyor.sh foreman status` show the pause with that reason. When you resume
 (`conveyor.sh control resume`, or Resume on the Board), each card that the sign-in stopped goes back to the queue,
-once for each issue, and once for each red main commit for the main-red fix cards of that commit. A Tests page card stays blocked: retry it yourself. When the role has a working fallback route through a proxy (`claudeProxy` or `codexProxy`), the
+once for each issue, once for each red main commit for the main-red fix cards of that commit, and once for the entry
+of a card with no GitHub issue, such as a Self-heals batch or a review follow-up: the next card of that entry does
+not go back again. A Tests page card stays blocked: retry it yourself. When the role has a working fallback route through a proxy (`claudeProxy` or `codexProxy`), the
 step runs again on that route and the loop does not pause.
 
 For any other cause, the loop runs a short check session on the same account, with the
 CLI and model the builder or reviewer is set to at that time, at most once every `tunables.apiPause` seconds (the
 pack, `.conveyor/project.json`). When the check session starts, for example after you set another model,
-the card goes back to the queue. This happens once for each issue, and once for each red main commit for the main-red
-fix cards of that commit. A Tests page card stays blocked: retry it yourself. A card that
-stops again in the same way stays on Needs you until you retry it.
+the card goes back to the queue. This happens once for each issue, once for each red main commit for the main-red
+fix cards of that commit, and once for the entry of a card with no GitHub issue, such as a Self-heals batch or a
+review follow-up. The loop's own first retry of such a card, which comes at once, does not count. A Tests page card stays
+blocked: retry it yourself. A card that stops again in the same way stays on Needs you until you retry it.
 
 A build or fix session that the model API refused at each of its tries, for example `fix: the model API refused (429)
 at each of 5 tries`, goes back to the queue in the same way when a check session on its seat starts, as the API then
-answers again. The same limits apply: once for each issue, or once for each red main commit.
+answers again. The same limits apply: once for each issue, red main commit or entry of a card with no GitHub issue.
 
 ### A decision the build asks you
 

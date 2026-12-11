@@ -364,14 +364,14 @@ fullowed() { # <commit>
 fullline() { jq -c --arg t "$(clock)" --arg i "$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')" '{time: $t, id: $i} + .' <<<"$1" >> "$FULLTEST"; } # <the line, without its time and id>
 # The push of <commit> (push()), as {ok, reason}: ok once origin holds it; else, when this push stopped before it
 # started (no push line: a release run, the lock, the rules, or pushfirst() when the missing pushed lines could not be
-# written), the why of its last push record ($PUSHLAST, pushlast(), lib/push.sh), not an older push line's reason;
+# written), the why of its last push record ($PUSHFULL, pushlast(), lib/push.sh), not an older push line's reason;
 # when a release run refused it (push() exit 3), that reason (RELNOPUSH); else the reason of the card's last push line.
 fullpush() { # <commit> <card> <issue>
   local rc t w
   t=$(date -u +%FT%TZ)
   PUSHBY=full push "$2" "$3" "$1" > /dev/null 2>&1; rc=$?
   if atorigin "$1"; then echo '{"ok":true,"reason":null}'
-  elif w=$(jq -er --arg c "$2" --arg t "$t" 'select(.by == "full" and .card == $c and .started == false and .time >= $t) | .why // empty' "$PUSHLAST" 2>/dev/null); then
+  elif w=$(jq -er --arg c "$2" --arg t "$t" 'select(.by == "full" and .card == $c and .started == false and .time >= $t) | .why // empty' "$PUSHFULL" 2>/dev/null); then
     jq -cn --arg r "$w" '{ok: false, reason: $r}'
   elif [ $rc = 3 ]; then jq -cn --arg r "$RELNOPUSH" '{ok: false, reason: $r}'
   else stdb ask card "$2" | jq -cs --arg c "$2" '{ok: false, reason: (map(select(.step == "push" and .card == $c and .result == "fail")) | last | .reason // "the push did not reach origin")}'; fi
@@ -612,18 +612,34 @@ relsections() { # <commit>
 # a word in capitals (VERSION, X.Y.Z) or a word in <> or {} (<version>, {version}). A word in small letters or a
 # number (another version) is the file's own text, not a placeholder; every other word of the heading must still be
 # the file's.
+# The extended regular expression a style file must match for the heading <heading> (relheadsrefuse()): each character
+# special in it escaped, and each place of <version> in it that is the version alone (no digit, nor a dot and a digit,
+# right before or after it) the placeholder <placeholder>. Where that place starts or ends the heading, the placeholder
+# must not be the start of a longer word of the file (a letter, digit or "_" after it). Bugs: "# Compatible with
+# 1.1.0" passed on the file's "Compatible with Ubuntu" (its U) and "Compatible with WIN_11" (its WIN), and "# Release
+# 1.1.0 for 11.1.0" was refused, as the 1.1.0 in 11.1.0 was replaced too.
+relheadpat() { # <heading> <version> <placeholder>
+  local l=$1 pre out='' esc='s/[].[\*^$+?(){}|]/\\&/g'
+  while [ -n "$2" ] && [[ $l == *"$2"* ]]; do
+    pre=${l%%"$2"*}; l=${l#*"$2"}
+    if [[ $pre =~ [0-9]\.?$ || $l =~ ^\.?[0-9] ]]; then out+=$(sed "$esc" <<<"$pre$2")
+    else
+      out+=$(sed "$esc" <<<"$pre")
+      [ -n "$out$pre" ] || out='(^|[^A-Za-z0-9_])'
+      out+=$3; [ -n "$l" ] || out+='([^A-Za-z0-9_]|$)'
+    fi
+  done
+  out+=$(sed "$esc" <<<"$l"); printf '%s\n' "$out"
+}
 relheadsrefuse() { # <commit> <file> <version>
-  local h s l k='' v e p='([A-Z][A-Z._-]*|<[A-Za-z._-]+>|\{[A-Za-z._-]+\})'
+  local h s l k='' p='([A-Z][A-Z._-]*|<[A-Za-z._-]+>|\{[A-Za-z._-]+\})'
   h=$(grep -E '^#' "$2" | grep -vxE "#[[:space:]]+${3//./\\.}[[:space:]]*" | sed -E 's/^#+[[:space:]]*(.*[^[:space:]])[[:space:]]*$/\1/' \
     | grep -vxFf <(relsections "$1") || [ $? = 1 ]) || { echo "the draft's headings could not be read"; return 1; }
   s=$(relstyle "$1") || { echo "$s"; return 1; }
   if [ -n "$s" ]; then
-    # The heading and the version with each character special in an extended regular expression escaped, so the
-    # version's place in the heading can be found in its pattern.
-    v=$(sed 's/[].[\*^$+?(){}|]/\\&/g' <<<"$3")
     while IFS= read -r l; do
       [ -z "$l" ] || grep -qF -- "$l" <<<"$s" \
-        || { [ -n "$3" ] && [[ $l == *"$3"* ]] && e=$(sed 's/[].[\*^$+?(){}|]/\\&/g' <<<"$l") && grep -qE -- "${e//"$v"/"$p"}" <<<"$s"; } \
+        || { [ -n "$3" ] && [[ $l == *"$3"* ]] && grep -qE -- "$(relheadpat "$l" "$3" "$p")" <<<"$s"; } \
         || k+=$l$'\n'
     done <<<"$h"
     h=${k%$'\n'}
