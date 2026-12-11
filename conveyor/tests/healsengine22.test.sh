@@ -139,7 +139,10 @@ t_h22gitrun() {
 # Bug it catches: a real engine case file, run by a card's run (tests()) under the real read-manifest tracer in the
 # card's linked worktree, read host files: Git's system config (/etc/gitconfig) and the user's (~/.gitconfig, through
 # the run's git config), jq's ~/.jq, the machine's host file, and each PATH folder outside /usr where a program was
-# looked for and missed. Each is an X line, so no pass of it was kept. The real tracer records no read under /tmp,
+# looked for and missed. And (the release suite of 1.43.0, whose runner had no XDG_DATA_HOME) the cases' engine
+# looked for the machine's versions folder (VERSIONS, lib/paths.sh) under the XDG_DATA_HOME the traced run is given
+# (fileeach()), as lib.sh let it through to the cases: its cd read the home, which is not there. Each is an X line,
+# so no pass of it was kept. The real tracer records no read under /tmp,
 # where the fixture is: the machine's home here, and a PATH folder first on PATH, are paths outside /tmp that do not
 # exist, so each lookup in them is recorded. The engine is a copy (a link would be read through to this checkout), with
 # one real case file, cardorigin.test.sh: its lib.sh runs git and jq.
@@ -158,13 +161,13 @@ t_h22realfile() {
   git -C "$R" add -f .conveyor "${fs[@]}" || fail "main's engine could not be added"
   fx_wt 'echo "# a change of the card" >> conveyor/tests/cardorigin.test.sh'
   # The machine as the run finds it: no Git setting of this runner's (lib.sh), the home and a PATH folder outside
-  # /tmp, and its own tracer build. The tracer env of the run that runs this file goes first, and the state daemon of
+  # /tmp, no XDG_DATA_HOME (so the traced run's is under that home), and its own tracer build. The tracer env of the run that runs this file goes first, and the state daemon of
   # this case's slot Zygote (zyg_stdb()): with the sh-accel builtins unset, the inner engine has no stdb_rpc to ask it.
   # For the failure message alone (the release suite of 1.42.0 failed here and no local run did): cardstore() removes
   # the run's manifests, so a copy of them is saved before the real cardstore() runs, and cachedeps() (whose reason
   # cardtrace() drops) is asked again after the run.
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB GIT_CONFIG_NOSYSTEM GIT_ATTR_NOSYSTEM GIT_CONFIG_GLOBAL XDG_CONFIG_HOME \
+  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB GIT_CONFIG_NOSYSTEM GIT_ATTR_NOSYSTEM GIT_CONFIG_GLOBAL XDG_CONFIG_HOME XDG_DATA_HOME \
       BASH_ENV CONVEYOR_SH_ACCEL_SO CONVEYOR_SH_ACCEL_CACHED_ONLY CONVEYOR_STDB_SOCK CONVEYOR_ZYGOTE
     export HOME=/nonexistent-conveyor-home XDG_CACHE_HOME='"${T@Q}/${CASE@Q}"'/cache PATH=/nonexistent-conveyor-bin:$PATH
     s='"${T@Q}/${CASE@Q}"'/deps.seen; eval "h22_$(declare -f cardstore)"

@@ -142,8 +142,8 @@ t_planchaindraftcheck() {
   pl_setup; pf_bodies
   pc_draftbad "${PFB2/Store the plan batch./it is not kept.}" "$PFB3" \
     'the draft fails a check of its filing: plan line 7: '*'Store the plan batch.; planissues: 1 item(s) of the plan '*' are in no body'* 'with a plan item in no body'
-  grep -qF 'Each item of the plan (a line outside fenced blocks that starts with "- ", "* " or a number and a dot) is in the body of an issue word for word' "$STUB/pl-prompt" \
-    && grep -qF 'Such a part has a "## Controls" section' "$STUB/pl-prompt" || fail "the draft's message did not name the item and Controls rules: $(cat "$STUB/pl-prompt")"
+  grep -qF 'The text of each item is in the body of an issue, word for word.' "$STUB/pl-prompt" \
+    && grep -qF 'A body with a `Mockup lines:` line has one `## Controls` section.' "$STUB/pl-prompt" || fail "the draft's message did not name the item and Controls rules: $(cat "$STUB/pl-prompt")"
 }
 # Issue 3241, W1. Bug it catches: a draft that has each plan item but whose UI child labels the mockup's Start button
 # "Open" in its `## Controls` bullet was saved, and only the preflight's mockup Controls check refused it.
@@ -158,6 +158,67 @@ t_planchaindraftsize() {
   pl_setup; pf_bodies
   pc_draftbad "${PFB2/'- The batch is kept.'/$'- The batch is kept.\n- It is read again.\n- It is shown.\n- It is removed.'}" "$PFB3" \
     'the draft fails a check of its filing: plan '*': issue @2 has 4 Done-when items, '*"at or over one of the pack's split thresholds (split.doneWhen 4, "* 'with a child at split.doneWhen'
+}
+# Issue 3262. Bug it catches: `plan resume` of a draft that failed a check of its filing ran the turn again with the
+# same message and no reason, so the planner made the same fault again (the talk kept no message for the new run).
+# The resumed turn's message, a user line of run 3, gives the reason before the draft's message; the planner's next
+# answer passes the check, and the draft ends done.
+t_planchaindraftwhy() {
+  local w t
+  pl_setup; pf_bodies
+  pc_draftbad "${PFB2/Store the plan batch./it is not kept.}" "$PFB3" 'the draft fails a check of its filing: '* 'with a plan item in no body'
+  w=$(pl_rec "$PCID" .reason)
+  pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$PFB2" --arg c "$PFB3" '[{title: "Plan stepper", body: $a}, {title: "Plan batch store", body: $b}, {title: "Start button", body: $c}]')"
+  loop plan resume "$PCID" || fail "plan resume failed"
+  pl_wait "$PCID" 'done'
+  t=$(jq -r 'select(.run == 3 and .role == "user") | .text' "$ST/plans/$PCID/messages.jsonl")
+  [[ $t == "Your last draft failed this check: ${w%.}. Write the plan and its issues again so that this check passes."$'\n\nWrite the plan and its issues from the decisions'* ]] \
+    || fail "the resumed draft's talk line did not give the failed run's reason before the draft's message: $t"
+  grep -qF "Your last draft failed this check: ${w%.}." "$STUB/pl-prompt" || fail "the planner was not given the reason: $(cat "$STUB/pl-prompt")"
+  [ -f "$ST/plans/$PCID/artifacts/decision/batch" ] || fail "the draft after the reason did not save its batch: $(pl_rec "$PCID" .)"
+}
+# <issue 3 body> [plan or resume]: a draft answer of PFB1, PFB2 and that body, then `plan draft` (or `plan resume`), and
+# waits for the turn's end, failed or done.
+pc_formturn() {
+  pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$PFB2" --arg c "$1" '[{title: "Plan stepper", body: $a}, {title: "Plan batch store", body: $b}, {title: "Start button", body: $c}]')"
+  loop plan "${2:-draft}" "$PCID" || fail "plan ${2:-draft} failed"
+  # Polled: the turn runs in plango()'s detached background runner, which the case cannot join; a direct call cannot
+  # show the filing check's verdict on the runner's saved answer, which is what this case reads.
+  wait_until "[ \"\$(pl_rec $PCID .state)\" != running ]" "pl_rec $PCID ." || fail "the draft turn never ended"
+}
+# Issue 3265. Bug it catches: the draft's message gave few of the filing checks' rules of form, so each draft met the
+# next check (a live plan failed 6 drafts in a row). The mockup draws the heading "Saved plans" and the button "Start".
+# The draft's prompt must hold the text of lib/plan-issue-form.md after the draft's message. A draft with each of 5
+# faults in turn (plan draft, then plan resume after each failure, as a planner meets them) must end failed with a
+# reason in the words of a rule that the file gives too. Last, a draft whose UI part is the file's example ends done.
+t_planchainform() {
+  local form ex b3 f k p
+  local -a bad=() says=()
+  pl_setup; pf_bodies
+  form=$(<"$SRC/lib/plan-issue-form.md") && [ "${#form}" -le 6000 ] || fail "the rules of form could not be read, or are over 6,000 characters: ${#form}"
+  printf '%s\n' '<html>' '<body>' '<h1>Saved plans</h1>' '<button>Start</button>' '<p>a plan</p>' '</body></html>' > "$T/$CASE/ui.html" || fail "the mockup could not be written"
+  pc_picked
+  # The UI part's form lines are the file's own example, taken from it.
+  ex=$(sed -n '/^## Example of a part/,$p' <<<"$form" | sed -n '/^```text$/,/^```$/{/^```/d;p}')
+  [[ $ex == *'Mockup lines:'* ]] || fail "the rules of form have no example of a part: $ex"
+  b3=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\n'"$ex"
+  bad=("$b3" "${b3/'Mockup lines: M1-6'/'Mockup lines: M1-M6'}" "${b3/$'- "Saved plans": no action\n'/}"
+    "${b3/'A test clicks "Start" and sees'/'A test sees "Start" and'}" "${b3/$'## Data\n- the plan batch (M3-M4): written by part 2; read again: page load only\n'/}")
+  says=('names no item of the plan by its exact text' 'M<a>-<b> or M<a>' 'is the label of no "## Controls" bullet' 'no "## Done when" bullet operates it' 'names no writer')
+  # Fault 1 is in the plan: a "## Not filed" bullet that is no item of it.
+  cp "$T/$CASE/plan.md" "$T/$CASE/plan.good" && printf '\n## Not filed\n- Export the plans as CSV.\n' >> "$T/$CASE/plan.md" || fail "the plan could not be written"
+  for k in 0 1 2 3 4; do
+    p=draft; [ "$k" = 0 ] || p=resume
+    pc_formturn "${bad[k]}" "$p"
+    [ "$k" != 0 ] || { cp "$T/$CASE/plan.good" "$T/$CASE/plan.md" || fail "the plan could not be put back"
+      [[ $(<"$STUB/pl-prompt") == *'from the decisions as chosen'*$'\n\n'"$form"* ]] || fail "the draft's prompt did not hold the rules of form after its message: $(cat "$STUB/pl-prompt")"; }
+    f=$(pl_rec "$PCID" .reason)
+    [ "$(pl_rec "$PCID" .state)" = failed ] && [[ $f == 'the draft fails a check of its filing: '*"${says[k]}"* && $form == *"${says[k]}"* ]] \
+      || fail "draft $((k + 1)) did not fail with a reason that says \"${says[k]}\", or the rules of form do not say it: $(pl_rec "$PCID" .)"
+  done
+  pc_formturn "$b3" resume
+  [ "$(pl_rec "$PCID" .state)" = 'done' ] && [ -f "$ST/plans/$PCID/artifacts/decision/batch" ] \
+    || fail "a draft written by the example of the rules of form did not pass the filing's checks: $(pl_rec "$PCID" .)"
 }
 # Issue 3241, W4. Bug it catches: Update mockup from the open pins of v1 (the Board's message, parts/plan-mockup.js),
 # with v2 saved, gave the planner v2's page, so it updated a page the pins were not put on.
