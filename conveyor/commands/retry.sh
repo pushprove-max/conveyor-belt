@@ -134,15 +134,14 @@ ownbodysec() { # <versions json> <logins json>
 ownersaid() { # <issue>
   local h c w v b r=null
   names && h=$(relhist "$1") && c=$(timeout 60 gh issue view "$1" --json comments) || return 1
-  w=$(jq -c --argjson ow "${PACKOWNERS:-[]}" '[.data.viewer.login?, .data.repository.owner.login? | strings] + [$ow[]? | strings]' <<<"$h") \
+  w=$(jq -c --argjson ow "${PACKOWNERS:-[]}" "$OWNCOMMENTS"'ownwho($ow)' <<<"$h") \
     && v=$(jq -c --arg k "i$1" "$RELVJQ"'.data.repository[$k]? as $i | relv($i) // []
       | map(if .at == "" then .at = ($i.createdAt | if type == "string" then . else error("no createdAt") end) else . end)' <<<"$h") || return 1
   if b=$(ownbodysec "$v" "$w"); then :; elif [[ $b == refused:* ]]; then r=$(printf %s "${b#refused: }" | jq -Rs .) && b='[]' || return 1; else return 1; fi
   # The history, the comments and the body's answer go to jq on its input, never as arguments: the process list shows
   # arguments to other local accounts, and a private issue's text is not theirs to read.
-  printf '%s\n' "$h" "$c" "$b" "$r" | jq -cen --argjson who "$w" --arg k "i$1" 'input as $h | input as $c | input as $b | input as $r
-    | [($c.comments? // [])[] | objects | select(.authorAssociation == "OWNER" or (.author.login? | IN($who[])))
-        | select(.body | strings | startswith("**Blocked: ") | not) | {at: (.createdAt | strings), text: .body}] as $cm
+  printf '%s\n' "$h" "$c" "$b" "$r" | jq -cen --argjson who "$w" --arg k "i$1" "$OWNCOMMENTS"'input as $h | input as $c | input as $b | input as $r
+    | ($c | owncomments($who)) as $cm
     | [($h.data.repository[$k].userContentEdits.nodes? // [])[] | select(.editor.login? | IN($who[])) | .editedAt | strings] as $ed
     | {at: ($ed + [$cm[].at]), edited: $ed, said: ([$cm[] | select(.text | test("\\S"))] + $b)}
     + if $r != null then {refused: $r} else {} end'

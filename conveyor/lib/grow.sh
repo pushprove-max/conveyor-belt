@@ -30,7 +30,8 @@ BODYLINES='def bodylines: if has("ownbody") then .ownbody elif (.body // "" | te
     then error("bodylines: issue #\(.number) has a slice note and was not read by ownbodied() (lib/grow.sh)") else "" end
   | split("\n") | map(rtrimstr("\r") | sub("\\s+$"; "") | select(test("^\\s*>") | not));'
 # ownbodied <issues json>: the issues, each whose body has a slice note ("Follow-up of #", the line each reader of
-# BODYLINES finds) with ownbody, its text without its fenced code blocks and indented code as the one fence reader (unfenced(),
+# BODYLINES finds) or the line HELDLINE writes (filedheld, OPENEDBY, lib/paths.sh: bug, that line in a fence opened
+# and never closed held the issue) with ownbody, its text without its fenced code blocks and indented code as the one fence reader (unfenced(),
 # lib/issueform.sh) reads them. Bug: a reader of its own took a fence it did not know (a ~~~ line in a ``` block, or a
 # fence after a list marker) as text, and a slice note the owner quoted in that block as the issue's own. A body the
 # reader refuses (HTML, a lone CR) is read by its loose read (code 2, pylib/fences.py), which reads an HTML block as
@@ -38,7 +39,7 @@ BODYLINES='def bodylines: if has("ownbody") then .ownbody elif (.body // "" | te
 . "${BASH_SOURCE[0]%/*}/issueform.sh" || return 1 # unfenced(), the one fence reader
 ownbodied() { # <issues json>
   local ts m
-  ts=$(jq -c '.[] | .body | if type == "string" and test("Follow-up of #") then . else null end' <<<"$1") || return 1
+  ts=$(jq -c '.[] | .body | if type == "string" and test("Follow-up of #|Filed held: it names ") then . else null end' <<<"$1") || return 1
   [[ $ts == *'"'* ]] || { printf '%s\n' "$1"; return 0; } # no issue with a slice note: the list as it is
   m=$(ownunfenced <<<"$ts") || return 1
   jq -c --slurpfile m <(printf '%s\n' "$m") '[., $m] | transpose | map(.[0] + if .[1] == null then {} else {ownbody: .[1]} end)' <<<"$1"
@@ -52,7 +53,7 @@ ownunfenced() {
     if [ "$t" != null ]; then
       t=$(jq -r . <<<"$t") || return 1
       if u=$(unfenced 0 "" "$t" 0 1); then t=$u
-      elif [ $? = 2 ]; then printf 'conveyor: an issue with a slice note is read loose: %s\n' "$u" >&2
+      elif [ $? = 2 ]; then printf 'conveyor: an issue with a slice note or a held line is read loose: %s\n' "$u" >&2
         t=$(unfenced 0 "" "$t" 0 2) || return 1
       else return 1; fi
       t=$(printf '%s' "$t" | jq -Rs .) || return 1

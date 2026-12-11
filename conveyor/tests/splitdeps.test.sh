@@ -304,15 +304,42 @@ t_splitdepslabelszero() {
 # The kept decision (00:03) is older than the newest answer (00:04) but comes after it in the prompt, so the rule must
 # name the newest by its time, not by its place (bug: "the last heading" sent the judge to the older order); and it
 # must make each later step's slice depend on the one before (bug: slices of other files were filed with no dependsOn).
+# Bug caught too (self-heals list h7d3aac6a33bd): the split read no comment of the issue, so an owner's comment posted
+# before the first split (00:05, tok-c5) never reached the judge. The owner's comment of 00:04, which `retry` kept as
+# the answer of 00:04, is in the prompt once; an outside account's comment (tok-x6) and the engine's own block comment
+# (tok-b7) are none of the owner's decisions. The comment of the account gh is signed in as (the stub's viewer m), of
+# the MEMBER association and in no pack owners list (tok-m8), is the owner's, as `retry` reads it (ownersaid()): bug,
+# the split gave the comment filter the pack's owners alone, so it never reached the judge.
+# Bug caught too (self-heals list h1c4ae8217ebe): splitprompt gave jq the kept decision as an argument, which other
+# local accounts read in the process list. A jq on PATH ahead of the real one, for splitcheck alone, keeps each call's
+# arguments: the decision's text and the comment's are in none of them.
 t_splitownerorder() {
-  slices shadow "$SPLIT2" "[$(big 7)]" # Shadow: the judge is asked, nothing is filed and the card goes on (exit 0)
+  local p j a=$T/$CASE/args
+  slices shadow "$SPLIT2" "[$(big 7 | jq -c '.comments = [
+    {author: {login: "o"}, authorAssociation: "OWNER", createdAt: "2026-11-01T00:04:00Z", body: "1. value change\n2. replay"},
+    {author: {login: "o"}, authorAssociation: "OWNER", createdAt: "2026-11-01T00:05:00Z", body: "tok-c5: publish last"},
+    {author: {login: "m"}, authorAssociation: "MEMBER", createdAt: "2026-11-01T00:05:30Z", body: "tok-m8: publish with docs"},
+    {author: {login: "x"}, authorAssociation: "CONTRIBUTOR", createdAt: "2026-11-01T00:06:00Z", body: "tok-x6: replay first"},
+    {author: {login: "o"}, authorAssociation: "OWNER", createdAt: "2026-11-01T00:07:00Z", body: "**Blocked: tok-b7**"}]')]" # Shadow: the judge is asked, nothing is filed and the card goes on (exit 0)
   jq -cn '{card: "c1-7", issue: 7, step: "blocked", time: "2026-11-01T00:01:00Z", result: "blocked", reason: "r",
     ownerSaid: [{at: "2026-11-01T00:02:00Z", text: "1. replay\n2. value change"}, {at: "2026-11-01T00:04:00Z", text: "1. value change\n2. replay"}]}' > "$ST/retried.jsonl"
   mkdir -p "$ST/decided" && printf '\n\n## Owner decisions\n\n### The owner'"'"'s decision of 2026-11-01T00:03:00Z\n\n> Keep the publish step second.\n' > "$ST/decided/7.md"
-  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") || exit 8; splitcheck "$c" 7'
-  local p; p=$(cat "$STUB/prompt" 2>/dev/null)
+  j=$(type -P jq) && [ -n "$j" ] && mkdir -p "$T/$CASE/bin" \
+    && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "$a" "$j" > "$T/$CASE/bin/jq" && chmod +x "$T/$CASE/bin/jq" \
+    || fail "the jq that keeps its arguments was not made"
+  local gh='#!/usr/bin/env bash\nif [ "$1 $2 $4" = "issue view --json" ]; then %q "$@" | %q -c --arg f "$5" %q; exit "${PIPESTATUS[0]}"; fi\nexec %q "$@"\n'
+  # stub: the shared gh stub gives an open issue's every field; this one, ahead of it, gives `issue view <n> --json <fields>` those fields alone, as gh does, so a split that asks no comments gets none.
+  printf "$gh" "$STUB/gh" "$j" '($f | split(",")) as $k | with_entries(select(.key | IN($k[])))' "$STUB/gh" > "$T/$CASE/bin/gh" && chmod +x "$T/$CASE/bin/gh" \
+    || fail "the gh that gives the fields asked was not made"
+  fx_in 'read -r c _ < <(locked pick "" "" "$(cat "$STUB/issues.json")") || exit 8; PATH='"$(printf %q "$T/$CASE/bin")"':$PATH; splitcheck "$c" 7'
+  p=$(cat "$STUB/prompt" 2>/dev/null)
   [ "$RC" = 0 ] && [ "$(judged)" = 1 ] && [[ $p == *'the slices follow that order (slice 1 does the first step)'*'the one with
   the latest time, wherever it stands'*'the slice of each later step depends on the slice of the step before it, even when
   they change different code'*'- third'*"of 2026-11-01T00:02:00Z"$'\n\n> 1. replay\n> 2. value change'*"of 2026-11-01T00:04:00Z"$'\n\n> 1. value change\n> 2. replay'*'> Keep the publish step second.'*'# Its Done-when items'* ]] \
     || fail "splitcheck of #7, with the owner's numbered steps kept as answers and a kept decision, did not give the judge the order rule (newest decision by its time, later steps depend on earlier ones) and those decisions (exit $RC, judged $(judged)): $p $(cat "$T/$CASE/run.out")"
+  [[ $p == *"of 2026-11-01T00:05:00Z"$'\n\n> tok-c5: publish last'*"of 2026-11-01T00:05:30Z"$'\n\n> tok-m8: publish with docs'* && $p != *tok-x6* && $p != *tok-b7* ]] \
+    && [ "$(grep -c 'of 2026-11-01T00:04:00Z' <<<"$p")" = 1 ] \
+    || fail "splitcheck of #7 did not give the judge the owner's comments of 00:05 and of the signed-in account (00:05:30) as decisions, once the comment retry kept, and no outside or block comment: $p"
+  [ -s "$a" ] && ! grep -qF -e 'Keep the publish step second' -e tok-c5 "$a" \
+    || fail "splitcheck of #7 ran no jq, or gave jq the owner's decisions as an argument: $(grep -F -e 'Keep the publish step second' -e tok-c5 "$a" | cut -c1-300)"
 }

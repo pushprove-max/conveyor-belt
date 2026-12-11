@@ -242,5 +242,20 @@ class Cli(unittest.TestCase):
                 self.assertEqual(upnext.ownlines(text), want.rstrip("\n").split("\n"), f"ownlines({text!r})")
 
 
+class HeldLine(unittest.TestCase):
+    def test_open_fence(self):
+        # Bug it catches (review E3 of self-heals list hf5a089b89a28): the Board's filedheld read the body's last line
+        # with no fence reader, so a follow-up whose last line is the held line inside a fence never closed (GitHub
+        # shows it as code) was marked held. The same line outside a fence, as askfiled() files it, still holds.
+        line = "Filed held: it names the path conveyor/lib/. It starts once the owner releases it."
+        fu = [{"name": "follow-up"}]
+        xs = [{"number": 1, "title": "a", "body": f"Fix a.txt, as:\n```\n{line}", "labels": fu, "authorAssociation": "OWNER"},
+              {"number": 2, "title": "b", "body": f"Split it\n\n{line}\n", "labels": fu, "authorAssociation": "OWNER"}]
+        o = {"mode": "", "all": "all", "ctl": {}, "sh": 99, "ow": [], "fu": "follow-up", "prio": ["P0", "P1", "P2"], "area": "area:", "np": [],
+             "guarded": [], "nobenefit": "benefit", "built": "built", "now": 1794312000, "shuts": ["closed by hand"]}
+        got = upnext.upnext(xs, [], [], o)
+        self.assertEqual([[x["number"], x["hold"]] for x in got], [[1, False], [2, True]])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -36,3 +36,13 @@ ftnow() {
   ftland
 }
 ftended() { wait_until "[ \"\$(ftlines)\" = $1 ] && [ ! -e \"\$ST/fulltest.jsonl.running\" ]" 'cat "$ST/fulltest.jsonl.log" "$ST/fulltest.jsonl" 2>&1'; } # <lines>: the run or push asked for has ended
+# A test.full whose whole run fails the case flips of flaky.test, which passes when run again (CONVEYOR_TEST_RERUN),
+# and does not start skip.test (`-- notrun`, as the suite runner logs a file with no room): testfails() names it in notRun.
+ftflakynotrun() {
+  tune '.test.full = ". \"$STUB/full-cmd\""'
+  printf '%s\n' 'rr=${CONVEYOR_TEST_RERUN:-}; log=$CONVEYOR_TEST_LOG/run.log' \
+    '[ -n "$rr" ] || printf "%s\n" "== skip.test" "-- notrun skip.test" >> "$log"' \
+    'echo "== flaky.test" | tee -a "$log"' \
+    'if [ -n "$rr" ]; then echo "ok flips"; echo "-- ok flaky.test" >> "$log"; exit 0; fi' \
+    'echo "FAIL [flips]: at random"; echo "-- FAIL flaky.test" >> "$log"; exit 1' > "$STUB/full-cmd" || fail "the suite command could not be written"
+}

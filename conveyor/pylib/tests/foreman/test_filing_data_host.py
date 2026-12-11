@@ -5,6 +5,7 @@ check-issue reads the record the hook files in. An `ssh` stub on PATH runs the r
 machine. Run by conveyor/unit/unit.sh when a file it names changes: PYTHONPATH=conveyor python3 -S -m unittest."""
 # unit: conveyor/pylib/foreman/filing_data.py
 # unit: conveyor/pylib/foreman/check_issue.py
+import importlib
 import io
 import json
 import os
@@ -16,7 +17,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from pylib import nofollow
-from pylib.foreman import check_issue, common, filing
+from pylib.foreman import check_issue, common, filing, filing_data
 
 BODY = ('## Cause\nThe panel shows no plan.\nBenefit: the owner decides.\nMockup lines: M1-2\n## Controls\n'
         '- "Plan": no action\n## Data\n- the plan (M1-M2): written by <k>; read again: page load only\n## Done when\n'
@@ -66,6 +67,10 @@ class Host(unittest.TestCase):
         # Bug caught: the host's read was sent this machine's nofollow.NO as a number, so a macOS Foreman's flags, which
         # hold no Linux O_NOFOLLOW, let a Linux host follow a tracked link lib/link.sh to a file outside the checkout
         # and pass it as the writer. Here NO is set to flags with no O_NOFOLLOW; the host must still refuse the link.
+        # filing_data is loaded again under that patch (self-heals list he60c1e8c64fc): a value it took from
+        # nofollow.NO when first imported was taken before the patch, so the test passed with this machine's flags
+        # sent to the host. The module is loaded once more after the test, with the real flags.
+        self.addCleanup(importlib.reload, filing_data)
         with open(self.h + "/../outside.sh", "w") as f:
             f.write("store_put() { :; }\n")
         os.symlink("../../outside.sh", self.h + "/lib/link.sh")
@@ -76,6 +81,7 @@ class Host(unittest.TestCase):
                 mock.patch.object(common, "host_ssh", return_value="build"), \
                 mock.patch.object(nofollow, "NO", os.O_RDONLY | os.O_NONBLOCK), \
                 mock.patch.dict(os.environ, {"PATH": self.path}):
+            importlib.reload(filing_data)
             why = filing._data([("example/alpha", self.h)])
         self.assertIn("names `lib/link.sh`, which is not a file of the main checkout", why)
 

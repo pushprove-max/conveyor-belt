@@ -128,14 +128,18 @@ splitcall() { # <the control record> <prompt>
   [ "$rc" = 0 ] && [ -z "$s" ] || { ans="the judge call failed (${s:-exit $rc; 124 is the ${SPLIT_TIMEOUT}s timeout})"; return 1; }
 }
 # The judge's prompt: SPLITASK (with the pack's split.partFiles), the issue with the owner's decisions as the brief has
-# them (the answers kept by `retry`, saidbody(), lib/lane.sh, and the decisions kept for it, decidedpart(), lib/decision.sh),
-# its Done-when items and the files it names, as main has them. Fails, with a line, when those decisions cannot be read:
-# bug: the judge never saw the owner's decision, so it put its numbered steps in the reverse order.
+# them (the answers kept by `retry` and the owner's comments on it, which splitread() reads: saidbody(), lib/lane.sh,
+# and the decisions kept for it, decidedpart(), lib/decision.sh), its Done-when items and the files it names, as main
+# has them. Fails, with a line, when those decisions cannot be read: bug: the judge never saw the owner's decision, so
+# it put its numbered steps in the reverse order. The decisions and the Done-when items go to jq as files of a process
+# substitution, never as arguments: the process list shows arguments to other local accounts, and a private issue's
+# decisions are not theirs to read.
 splitprompt() { # <issue json> <size json> [<a forced check: splitforce()'s {reasons, dropped}>]
   local f n=0 t p pf i d
-  i=$(saidbody "$(jq -r .number <<<"$1")" "$1") && d=$(decidedpart "$1") || return 1
+  i=$(saidbody "$(jq -r .number <<<"$1")" "$1" "${who:-}") && d=$(decidedpart "$1") || return 1
   packget split.partFiles pf || pf=split.partFiles
-  p=${SPLITASK//'<partFiles>'/$pf}$'\n\n'$(jq -r --argjson s "$2" --arg d "$d" '"# The issue: #\(.number) \(.title // "")\n\n\(.body // "")\($d)\n\n# Its Done-when items\n"
+  p=${SPLITASK//'<partFiles>'/$pf}$'\n\n'$(jq -r --rawfile s <(printf '%s' "$2") --rawfile d <(printf '%s' "$d") '($s | fromjson) as $s
+    | "# The issue: #\(.number) \(.title // "")\n\n\(.body // "")\($d)\n\n# Its Done-when items\n"
     + ($s.doneWhen | to_entries | map("D\(.key + 1): \(.value)") | join("\n") | if . == "" then "(none)" else . end)' <<<"$i")
   p+=$'\n\n# The files it names, as they are on main'
   while IFS= read -r f && [ "$n" -lt "$SPLIT_FILES" ]; do
@@ -147,9 +151,15 @@ splitprompt() { # <issue json> <size json> [<a forced check: splitforce()'s {rea
   [ "$(jq -r '.dropped' <<<"${3:-null}")" != true ] || p+=$'\n\nThe work of these blocked cards was dropped by a fresh retry: it is on no branch and in no worktree. Each slice names only files as they are on main and what that slice builds itself. Use the reasons above only to learn why each card stopped.'
   printf '%s' "$p"
 }
-# Reads <issue> into splitcheck()'s issue, size and h. Fails with 1 when it cannot be read, 2 when it is not split (relbody(), a follow-up, or no size or hash).
+# Reads <issue> into splitcheck()'s issue, size, h and who. Fails with 1 when it cannot be read, 2 when it is not split (relbody(), a follow-up, or no size or hash).
+# Its comments too, for the owner's among them (saidbody()): bug, an owner's comment that gave the order of the steps
+# before the first split never reached the judge, as only the answers `retry` kept did. who: the owner's logins as
+# `retry` reads them (ownwho(), lib/paths.sh), read only when the issue has a comment.
 splitread() { # <issue>
-  issue=$(gh issue view "$1" --json number,title,body,labels,milestone 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 1
+  local r
+  issue=$(gh issue view "$1" --json number,title,body,labels,milestone,comments 2>/dev/null) && jq -e 'objects | .number' <<<"$issue" >/dev/null 2>&1 || return 1
+  who=${PACKOWNERS:-[]}
+  ! jq -e '.comments | arrays | length > 0' <<<"$issue" >/dev/null 2>&1 || { r=$(relhist "$1") && who=$(jq -c --argjson ow "$who" "$OWNCOMMENTS"'ownwho($ow)' <<<"$r"); } || return 1
   issue=$(relbody "$1" "$issue") && ! jq -e --arg fu "$FOLLOWUP" 'any(.labels[]?; .name == $fu)' <<<"$issue" >/dev/null 2>&1 && size=$(jq -c --arg area "$AREA" "$SPLITSIZE" <<<"$issue") \
     && h=$(jq -j '.title // "", "\n", .body // ""' <<<"$issue" | git hash-object --stdin) && [ -n "$h" ] || return 2
 }
@@ -177,7 +187,7 @@ splitforce() { # <issue> <hash> <issue json>
 # call could not be ended; `shut` during the read of the issue found no pid and changed nothing.
 splitpid() { local me=$BASHPID; RECSYNC=1 record "$1" "$2" start ok "$(jq -cn --argjson f "$(pidfields "$me")" '{of: "split"} + $f')"; }
 splitcheck() { # <card> <issue>: 0 when the card goes on to build; 1 when the card has ended (the issue was split, or the card blocked)
-  local c=${CARDCTL:-} rule issue h size t1 t2 t3 t4 p ans v model='' use='' nums x w split sf by res made old gone force=''
+  local c=${CARDCTL:-} rule issue h size who t1 t2 t3 t4 p ans v model='' use='' nums x w split sf by res made old gone force=''
   [ -n "$c" ] || c=$(ctl 2>/dev/null) || return 0
   rule=$(jq -r '.rules.split // "off"' <<<"$c" 2>/dev/null)
   # A grown filing that a card of the issue stopped in (growresume()), under each rule; one not finished blocks the card.

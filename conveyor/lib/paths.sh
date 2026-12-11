@@ -544,8 +544,12 @@ FIELDS=number,title,body,labels,milestone,createdAt,authorAssociation,stateReaso
 # known. fromline is the login a follow-up or split part names as its parent's author (the line FROMLINE writes), else
 # null; fromof($owners) is the login a follow-up of the issue names: its author's, when the issue is not the owner's,
 # else the issue's own fromline (a follow-up of a follow-up keeps it). filedheld($fu) is true for an issue with the
-# label <fu> (FOLLOWUP) whose body has the line HELDLINE writes: a follow-up of a FILE option filed held (askfiled(),
-# lib/decision.sh), held until the owner releases it (startSeen), also before its control hold is saved.
+# label <fu> (FOLLOWUP) whose body ends with the line HELDLINE writes (white space after it allowed): a follow-up of a
+# FILE option filed held (askfiled(), lib/decision.sh, writes it as the body's last line), held until the owner releases
+# it (startSeen), also before its control hold is saved. Bug: the line read anywhere held an issue that quoted it in a
+# fenced example. It reads the body's ownbody when the issue has one (ownbodied(), lib/grow.sh: the text without its
+# code, as the one fence reader reads it), as the pick's issues have. Bug: a fence opened and never closed, which
+# GitHub shows to the body's end as code, held an issue whose last line quoted the line.
 # shellcheck disable=SC2034 # read by lib/pick.sh, lib/control.sh, lib/followups.sh and lib/snapshot.sh, sourced beside this file
 OPENEDBY='def openedby($owners): .authorAssociation as $a | ((.author.login? | strings) // null) as $l
     | (if $a == "OWNER" or (($a | type) == "string" and $l != null and ($l | IN($owners[]))) then "you"
@@ -555,7 +559,18 @@ OPENEDBY='def openedby($owners): .authorAssociation as $a | ((.author.login? | s
   def ownstart($owners): (.authorAssociation | type) != "string" or openedby($owners).role != "collaborator";
   def fromline: (.body // "" | capture("(?m)^From: (?<l>[A-Za-z0-9][A-Za-z0-9-]*(\\[bot\\])?), who opened the issue this follows up\\.$").l) // null;
   def fromof($owners): openedby($owners) as $b | if $b.role != "you" then $b.login else fromline end;
-  def filedheld($fu): ([.labels[]?.name] | index($fu)) != null and (.body // "" | test("(?m)^Filed held: it names "));'
+  def filedheld($fu): ([.labels[]?.name] | index($fu)) != null
+    and (if has("ownbody") then .ownbody else .body // "" end | test("(?:^|\n)Filed held: it names [^\n]*\\s*\\z"));'
+# jq: owncomments($who), the owner's comments of an issue json (its comments, as gh issue view --json comments gives
+# them), [{at, text}] in GitHub's order: each of the OWNER association or by a login of <who>, but the engine's own
+# block comment ("**Blocked: ", blockcomment(), lib/push.sh), which the same account can post. ownersaid()
+# (commands/retry.sh) and saidbody() (lib/lane.sh) read them. ownwho($ow), of an answer of relhist() (lib/relfix.sh),
+# the owner's logins: the account gh is signed in as (GitHub's viewer), the repository's owner and each of <ow> (the
+# pack's owners, PACKOWNERS); ownersaid() and splitread() (lib/slices.sh) give it to them.
+# shellcheck disable=SC2034 # read by lib/lane.sh, lib/slices.sh and commands/retry.sh, sourced beside this file
+OWNCOMMENTS='def owncomments($who): [(.comments? // [])[] | objects | select(.authorAssociation == "OWNER" or (.author.login? | IN($who[])))
+    | select(.body | strings | startswith("**Blocked: ") | not) | {at: (.createdAt | strings), text: .body}];
+  def ownwho($ow): [.data.viewer.login?, .data.repository.owner.login? | strings] + [$ow[]? | strings];'
 # The line a follow-up or a split part of an issue not the owner's holds (%s: the login fromof() gives for its
 # parent), so the snapshot names whose text it grew from (fromline) once the parent is closed too.
 FROMLINE='From: %s, who opened the issue this follows up.'

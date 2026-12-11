@@ -5,11 +5,12 @@
 # the commit the suite would run on (relhead(), lib/push.sh: here the remote's main) does not hold a landed fix's
 # commit yet: the hold the release record keeps (held) and the line the loop's log prints. And the kind of run the
 # restart starts: a full release-run again when a full one (its record's full) failed, else release-run prep. A record
-# whose wait the owner stopped is read only while a listed fix can still land.
+# whose wait the owner stopped is read only while a listed fix can still land. And when a red suite fails release prep.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/fulltest.sh"
 
 # Bug (issue 3122): a look of the loop that held the restart of release-prep 1.1.0 for fix #20's commit, which the
 # remote did not have yet, wrote no hold and printed nothing, so nobody could tell why the run did not start or that it
@@ -120,4 +121,17 @@ t_relfullrec() {
     && jq -e '.step == "release-prep" and .state == "failed" and .full == true' "$run" > /dev/null || fail "release-run 9.9.9 wrote no full: true in its record: $(cat "$run" "$T/$CASE/out" "${run%/*}/run.log" 2>/dev/null)"
   loop release-run prep 9.9.9 > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
     && jq -e '.step == "release-prep" and has("full") == false' "$run" > /dev/null || fail "release-run prep 9.9.9 wrote a full key in its record: $(cat "$run" "$T/$CASE/out" 2>/dev/null)"
+}
+
+# Review E2 of self-heals list h15e6b5edc48d. Bug it catches: release prep passed a suite when every failed case was
+# judged flaky, though a file of the run never started (skip.test, `-- notrun`). Its record is failed.
+t_relprepnotrun() {
+  setup '[]'
+  local run=$T/$CASE/cards/release/run.json lock=$T/$CASE/cards/release/lock
+  ftflakynotrun
+  # The real command, as t_relfullrec runs it: release prep goes on detached, holding the release lock to its end, so
+  # taking the lock is the barrier for the end of the run, whose record it writes.
+  loop release-run prep 9.9.9 > "$T/$CASE/out" 2>&1 && flock -w 120 "$lock" true \
+    && jq -e '.step == "release-prep" and .state == "failed" and .suiteResult == "failed"' "$run" > /dev/null \
+    || fail "release prep with skip.test not run and its only failed case flaky did not fail: $(cat "$run" "$T/$CASE/out" "${run%/*}/run.log" 2>/dev/null)"
 }

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the reason full-test push (fullpush(), lib/fulltest.sh) gives when its push stops before it starts,
-# called alone in the engine's shell.
+# called alone in the engine's shell; and a red run of Push landed that pushes nothing.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -37,4 +37,18 @@ t_fullpushnowwhy() {
     fullpush '"$(ftmain)"' c0-7 7; echo "last by $(jq -r .by "$PUSHLAST")"' 2>&1)
   grep -qx 'last by now' <<<"$out" && jq -e '.ok == false and (.reason | test("could not be read: HTTP 502"))' <<<"$(grep -m 1 '^{' <<<"$out")" > /dev/null \
     || fail "full-test push did not give its own push's why after a Push now refusal was written over the last push record: $out"
+}
+
+# Review E2 of self-heals list h15e6b5edc48d. Bug it catches: Push landed pushed main when every failed case was judged
+# flaky, though a file of the run never started (skip.test, `-- notrun`), so its tests proved nothing. The run is
+# failed and main is not pushed.
+t_fullpushnotrun() {
+  local A
+  setup "[$(issue 7 2026-01-01)]"
+  ftflakynotrun; ftland; A=$(ftmain)
+  # The real command: the judge and the push decision run in the background run that `loop full-test push` starts
+  # (lib/fulltest.sh), and only its line of the record shows its end (ftended).
+  loop full-test push > /dev/null || fail "push landed did not start"; ftended 1
+  [ "$(ftl '[.state, [.cases[] | [.case, .verdict]]]')" = '["failed",[["flaky.test: flips","flaky"]]]' ] && [ "$(ftorigin)" != "$A" ] \
+    || fail "a Push landed run with skip.test not run and its only failed case flaky pushed main, or is not failed: origin $(ftorigin), main $A, $(cat "$ST/fulltest.jsonl" "$ST/fulltest.jsonl.log" 2>&1)"
 }

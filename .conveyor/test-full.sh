@@ -3,7 +3,8 @@
 # This project's full test suite (the pack's test.full, .conveyor/project.json): every test file git lists but the
 # engine's runner (below), each run whole, in the checkout it is started in. release-prep, release and
 # the Board's full test suite run it. Exit 1 if any file fails; each file's output begins with a line `== <file>`, and
-# its result is a line `-- ok <file>` or `-- FAIL <file>`.
+# its result is a line `-- ok <file>` or `-- FAIL <file>`, or `-- notrun <file>` for a file not started for want of room
+# in the temp space (notstarted, below): not a failed file, but the run exits 1.
 # With the engine's test log folder (CONVEYOR_TEST_LOG), a file whose runner named none of its cases as ended there
 # (cases/ok, cases/failed) is named there itself, its path's slashes as colons, so a whole-suite run's progress (on the
 # Board and in /units) counts it and its failure.
@@ -181,8 +182,15 @@ OUTKB=
 # Why a file, or the pool's files (poolrun), cannot start, printed: the space has no room for its share (share_noroom)
 # and no file of another run holds a share there, for share_run to wait for. Fails when it can start.
 nostart() { share_noroom "$tmp" 0 && [ "$(share_others "$tmp")" = 0 ]; }
+# notstarted <folder> <exit>: whether share_run, with temp folder <folder> and exit <exit>, did not start its command:
+# the exit SHARE_NOSTART, or its <folder>.noroom note (no room for its share after its wait). Such a file, as one
+# nostart refuses, is printed `-- notrun <file>`, not `-- FAIL <file>`: a problem of the host, not a failed test, so
+# it is no red file of main and gets no fix card; the run still exits 1, so it does not pass. Bug: it was printed
+# failed, and a whole-suite run counted it as a red file.
+notstarted() { [ "$2" = "$SHARE_NOSTART" ] || [ -s "$1.noroom" ]; }
+# runone exits 0 when the file passed, 2 when it did not start (`-- notrun <file>`), else 1.
 runone() { # <test file> <n>
-  local t=$1 stamp=$tmp/$2.stamp tt=$tmp/$2.times c n st s e r why a ef ct='' x
+  local t=$1 stamp=$tmp/$2.stamp tt=$tmp/$2.times c n st s e r why a ef ct='' x ns=''
   case $t in
     *.mjs) mapfile -t c < <(nodecases "$t"); c=(node --max-old-space-size=4096 --test "${c[@]}" "$t") ;;
     *.py) c=(python3 "$t") ;;
@@ -198,7 +206,7 @@ runone() { # <test file> <n>
   [ -z "$DEPSDIR" ] || c=(env LD_PRELOAD="$DEPSLIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$DEPSDIR/${t//\//:}" "$(type -P "${c[0]}" || echo "${c[0]}")" "${c[@]:1}")
   n=$(marks); touch "$stamp"; echo "== $t"
   if why=$(nostart); then
-    echo "test-full: $t did not start: $why"; st=1
+    echo "test-full: $t did not start: $why"; st=1 ns=1
   else
     times > "$tt"; s=${EPOCHREALTIME/,/.}
     # The size limit is the awk's alone: the file's own lines below still fit after its output is cut. The awk the
@@ -207,16 +215,18 @@ runone() { # <test file> <n>
     # The awk ignores a TERM (the run's stop) and ends with its input, so what the file prints on that TERM is kept.
     ef=2; [ -z "$OUTKB" ] || ef=1
     { [ -z "$ct" ] || export CONVEYOR_TEST_TIMES=$ct; share_run "test-full: $t" "$tmp/$2.tmp" "${c[@]}"; } < /dev/null 2>&"$ef" \
-      | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; trap '' TERM; awk '!/^(TESTRUN (cases|files)=|TESTRUN sec\t|-- (ok|FAIL) )/ { print; fflush() }'; }
+      | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; trap '' TERM; awk '!/^(TESTRUN (cases|files)=|TESTRUN sec\t|-- (ok|FAIL|notrun) )/ { print; fflush() }'; }
     st=${PIPESTATUS[0]} a=${PIPESTATUS[1]}; e=${EPOCHREALTIME/,/.}; times >> "$tt"
+    ! notstarted "$tmp/$2.tmp" "$st" || ns=1
     [ -z "$OUTKB" ] || [ "$a" = 0 ] \
       || { echo "test-full: $t printed $OUTKB KB or more, or its output could not be written, and its output's share of the space under $SPACE is $OUTKB KB (the host file's testTmpMB, $SHARE MB): its output is cut there, and it fails"; st=1; }
     # The runner's line of the file, only in the form case_times() writes; else (no line: a case not timed) the shell's.
     x=; [ -z "$ct" ] || x=$(share_casetime "$t" "$ct")
-    if [ -n "$x" ]; then printf 'TESTRUN sec\t%s\t%s\n' "$t" "$x"; else
+    if [ -n "$ns" ]; then :; elif [ -n "$x" ]; then printf 'TESTRUN sec\t%s\t%s\n' "$t" "$x"; else
     awk -v f="$t" -v a="$s" -v b="$e" 'function c(x, a) { sub(/s$/, "", x); split(x, a, "m"); return a[1] * 60 + a[2] } { gsub(/,/, ".") }
       NR == 2 || NR == 4 { n[NR] = c($1) + c($2) } END { printf "TESTRUN sec\t%s\t%.1f\t%.1f\n", f, b - a, n[4] - n[2] }' "$tt"; fi
   fi
+  [ -z "$ns" ] || { echo "-- notrun $t"; return 2; }
   if [ "$st" = 0 ]; then echo "-- ok $t"; r=ok; else echo "-- FAIL $t"; r=failed; fi
   [ ! -d "$LOG" ] || [ "$(marks)" != "$n" ] || [ "$(marks -newer "$stamp")" != 0 ] || { mkdir -p "$LOG/cases/$r" && : > "$LOG/cases/$r/${t//\//:}"; }
   [ "$st" = 0 ]
@@ -247,21 +257,23 @@ batch() {
 # The run of PFR, as runone's of one file: one share of the temp space, its output cut at OUTKB, its runner's
 # `TESTRUN cases=|files=` lines and the `TESTRUN sec` and `-- ok|FAIL` lines of no file of PFR left out, and what the
 # runner prints on a TERM (a stopped case's output: conveyor/tests/lib.sh) kept. A file the
-# runner printed no result line for is printed failed (a run that did not start, was cut or was stopped). A file whose
+# runner printed no result line for is printed failed (a run that was cut or was stopped); when the runner did not
+# start (nostart, notstarted), each file is printed `-- notrun <file>`, there and in the run's log. A file whose
 # line says ok is failed in the run's log when the runner failed and no file did, as the pool's are (poolrun). With the
 # engine's test log folder, each file is named there by its result when the runner named no case. The run's log lines
-# of the files go to $tmp/<n>.runlog, for its caller to add (serial loop, reap). Exit 1 when a file failed.
+# of the files go to $tmp/<n>.runlog, for its caller to add (serial loop, reap). Exit 1 when a file failed or did not run.
 runpfr() { # <n>
-  local stamp=$tmp/$1.stamp res=$tmp/$1.res n st=1 a why ef f r none bad=0 ord=()
+  local stamp=$tmp/$1.stamp res=$tmp/$1.res n st=1 a why ef f r none bad=0 ord=() ns=''
   local -A seen=()
   n=$(marks); touch "$stamp"; : > "$res"; : > "$tmp/$1.runlog"
   if why=$(nostart); then
-    echo "test-full: the engine's case files did not start: $why"
+    echo "test-full: the engine's case files did not start: $why"; ns=1
   else
     ef=2; [ -z "$OUTKB" ] || ef=1
     share_run "test-full: the engine's case files" "$tmp/$1.tmp" bash conveyor/conveyor.test.sh --per-file-report "${PFR[@]}" < /dev/null 2>&"$ef" \
       | { [ -z "$OUTKB" ] || ulimit -f "$OUTKB"; ownlines "$res" "${PFR[@]}"; }
     st=${PIPESTATUS[0]} a=${PIPESTATUS[1]}
+    ! notstarted "$tmp/$1.tmp" "$st" || ns=1
     [ -z "$OUTKB" ] || [ "$a" = 0 ] \
       || { echo "test-full: the engine's case files printed $OUTKB KB or more, or their output could not be written, and their output's share of the space under $SPACE is $OUTKB KB (the host file's testTmpMB, $SHARE MB): their output is cut there, and they fail"; st=1; }
   fi
@@ -271,6 +283,7 @@ runpfr() { # <n>
   mapfile -t ord < <(sed 's/^-- [^ ]* //' "$res"; printf '%s\n' "${PFR[@]}")
   for f in "${ord[@]}"; do
     [[ -z ${seen[$f]} ]] || continue; seen[$f]=1
+    [ -z "$ns" ] || { printf '== %s\n-- notrun %s\n' "$f" "$f"; printf '== %s\n-- notrun %s\n' "$f" "$f" >> "$tmp/$1.runlog"; bad=1; continue; }
     grep -qxF -e "-- ok $f" -e "-- FAIL $f" "$res" || printf '== %s\n-- FAIL %s\n' "$f" "$f"
     if grep -qxF -- "-- ok $f" "$res" && { [ "$st" = 0 ] || grep -q '^-- FAIL ' "$res"; }; then r=ok; else r=failed; bad=1; fi
     if [ $r = ok ]; then printf '== %s\n-- ok %s\n' "$f" "$f"; else printf '== %s\n-- FAIL %s\n' "$f" "$f"; fi >> "$tmp/$1.runlog"
@@ -285,7 +298,9 @@ runpfr() { # <n>
 # (share_run): its temp folder in $tmp, not started while there is no room (nostart), and stopped at its share. Each
 # file is named in the run's log, and with the engine's test log folder, there as a case of its own: the workers are
 # given no log folder, so they name none. A file that failed sets rc to 1, and so does each file when the pool did not
-# start or failed with no file failed (its share). A file the pool printed no result line for is printed failed.
+# start or failed with no file failed (its share). A file the pool printed no result line for is printed failed; when
+# the pool did not start (nostart, notstarted), each file is printed `-- notrun <file>`, there and in the run's log,
+# and named in no test log folder.
 poolgo() { # <file>...: the pool's files through fileeach(), in share_run's subshell
   # shellcheck source=conveyor/lib/fileeach.sh
   . conveyor/lib/fileeach.sh || exit 1
@@ -298,7 +313,7 @@ poolgo() { # <file>...: the pool's files through fileeach(), in share_run's subs
   CONVEYOR_TEST_POOLCMD=$POOL CONVEYOR_TEST_POOLMAX=$AT fileeach side '' "${FILELIMIT:-}" "${LOADSCALE:-}" "$tmp/pool/log/files" "$@"
 }
 poolrun() {
-  local pooled=() rest=() t r why st=1
+  local pooled=() rest=() t r why st=1 ns=''
   [ -n "$POOL" ] || return 0
   # shellcheck disable=SC2053 # PMATCH is a shell pattern, matched as one
   for t in "${files[@]}"; do if [[ $t == $PMATCH ]]; then pooled+=("$t"); else rest+=("$t"); fi; done
@@ -306,12 +321,14 @@ poolrun() {
   files=("${rest[@]}")
   mkdir -p "$tmp/pool/log" || { rc=1; return 1; }
   if why=$(nostart); then
-    echo "test-full: the pool's files did not start: $why"
+    echo "test-full: the pool's files did not start: $why"; ns=1
   else
     share_run "test-full: the pool's files" "$tmp/pool/tmp" poolgo "${pooled[@]}" < /dev/null 2>&1 | ownlines '' "${pooled[@]}"
     st=${PIPESTATUS[0]}
+    ! notstarted "$tmp/pool/tmp" "$st" || ns=1
   fi
   for t in "${pooled[@]}"; do
+    [ -z "$ns" ] || { printf '== %s\n-- notrun %s\n' "$t" "$t"; rc=1; runlog "== $t" "-- notrun $t"; continue; }
     grep -qxF -e "-- ok $t" -e "-- FAIL $t" "$tmp/pool/log/files" 2>/dev/null || printf '== %s\n-- FAIL %s\n' "$t" "$t"
     # A file's ok counts when the pool passed, or when its failed exit has a file's own failure (FAIL, or timeout: 124).
     if grep -qxF -- "-- ok $t" "$tmp/pool/log/files" 2>/dev/null && { [ "$st" = 0 ] || grep -qE '^-- (FAIL|timeout) ' "$tmp/pool/log/files"; }; then
@@ -362,7 +379,7 @@ if [ "$MODE" = serial ]; then
   poolrun; [ -n "$DEPSDIR$YIELD" ] || batch
   i=0; for t in "${files[@]}"; do i=$((i + 1)); giveway
     if [ "$t" = "$PFRT" ]; then runpfr "$i" || rc=1; cat "$tmp/$i.runlog" >> "$RUNLOG"; continue; fi
-    runlog "== $t"; if runone "$t" "$i"; then runlog "-- ok $t"; else rc=1; runlog "-- FAIL $t"; fi; done
+    runlog "== $t"; runone "$t" "$i"; case $? in 0) runlog "-- ok $t" ;; 2) rc=1; runlog "-- notrun $t" ;; *) rc=1; runlog "-- FAIL $t" ;; esac; done
   ended
 fi
 # Parallel: at most AT files at once, and never more than the pool has slots. A file that is no engine runner holds a slot while it
@@ -419,17 +436,19 @@ reap() { # one file that ended: its output printed, its result counted
     rm -f "$tmp/${job[$p]}.out"; unset "job[$p]"; return
   fi
   # A worker that ended before its file ran (no core to pin it to: slot_mine) printed no result line of it.
-  [ "$st" = 0 ] || grep -qxF -e "-- FAIL $t" -e "-- ok $t" "$tmp/${job[$p]}.out" || echo "-- FAIL $t"
-  # Its lines in the run's log once it ended, as its output is printed only then.
-  if [ "$st" = 0 ]; then runlog "== $t" "-- ok $t"; else runlog "== $t" "-- FAIL $t"; fi
+  [ "$st" = 0 ] || grep -qxF -e "-- FAIL $t" -e "-- ok $t" -e "-- notrun $t" "$tmp/${job[$p]}.out" || echo "-- FAIL $t"
+  # Its lines in the run's log once it ended, as its output is printed only then; a file runone did not start is not run.
+  if [ "$st" = 0 ]; then runlog "== $t" "-- ok $t"
+  elif grep -qxF -- "-- notrun $t" "$tmp/${job[$p]}.out"; then runlog "== $t" "-- notrun $t"
+  else runlog "== $t" "-- FAIL $t"; fi
   rm -f "$tmp/${job[$p]}.out"; unset "job[$p]"
 }
 poolrun; [ -n "$DEPSDIR$YIELD" ] || batch
 i=0
 for t in "${files[@]}"; do
   # A file waits for one that runs to end while the space cannot hold its share (share_noroom); with none running, it
-  # starts, and runone waits while files of other runs hold their shares, then fails it with the reason when there is
-  # still no room.
+  # starts, and runone waits while files of other runs hold their shares, then gives it as not run (`-- notrun`) with
+  # the reason when there is still no room.
   while [ ${#job[@]} -ge "$AT" ] || { [ ${#job[@]} -gt 0 ] && share_noroom "$tmp" ${#job[@]} > /dev/null; }; do reap; done
   giveway; i=$((i + 1)); own=''
   case $t in conveyor/conveyor.test.sh | "$PFRT" | conveyor/tests/*.test.sh) own=1 ;; *.sh) ! grep -q '^\. .*slot_pool' "$t" || own=1 ;; esac
