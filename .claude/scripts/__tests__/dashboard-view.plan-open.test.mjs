@@ -188,6 +188,28 @@ test('the end event of a run reads the plan list again, and stage 2 shows the de
   assert.match($(w, '.plan-decisions').textContent, /Pager/, 'the decision the read holds is shown');
 });
 
+// Bug it catches: the page kept the plan of a failed list read after a pick as one id, so a pick on a second plan
+// whose read also failed (a 504 from the host) took its place, and Send choices on the first plan sent the planner its
+// old option A, though the engine held B.
+test('a failed list read after a pick on a second plan keeps Send choices held on the first', async () => {
+  const dec = { decisions: [{ ...RUNNING.decisions[0], chosen: 'A' }], decisionNames: ['d1'] };
+  const w = await onPlan([{ ...PLAN, ...dec }, { ...OLDER, ...dec }]), fetch = w.fetch, posts = [];
+  w.fetch = (url, opt) => {  // a pick the host stores, or a turn it starts; the list read stays the shared fake's
+    if (!opt) return fetch(url, opt);
+    posts.push(url);
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('conveyor: plan: the decision stored') });
+  };
+  const pickB = async () => { $(w, '#plan-stage-2').click(); $(w, '#plan-opt-B').click(); await settle(); await settle(); };
+  const open = (id) => { $(w, '#plan-prev').click(); $(w, `#plan-resume-${id}`).click(); };  // Saved plans, then plan id
+  w.plansReply = () => ({ ok: false, status: 504, text: () => Promise.resolve('') });
+  await pickB();  // PLAN, the newest, is in view on the first draw
+  open(OLDER.id); await pickB();
+  assert.deepEqual(posts, [`api/plans/${PLAN.id}/pick`, `api/plans/${OLDER.id}/pick`], 'B is stored on each plan');
+  open(PLAN.id); $(w, '#plan-stage-2').click(); $(w, '#plan-dec-next').click(); await settle();
+  assert.deepEqual(posts.filter((u) => /\/step$/.test(u)), [], 'no turn naming the first plan\'s old option A');
+  assert.match($(w, '#plan-chat-log').textContent, /Choices not sent: the plan list read after the last pick failed/);
+});
+
 // Bug it catches: the page had no timer of its own, so a running plan, review or filing showed old data for 30 to 45
 // seconds; or a timer that read every 5 seconds once each had ended, or read the list while the document was hidden.
 test('the plan list is read every 5 s while a plan runs, every 30 s once none does, and not while hidden', async () => {

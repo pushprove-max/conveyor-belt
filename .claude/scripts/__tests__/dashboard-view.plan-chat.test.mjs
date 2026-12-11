@@ -304,6 +304,43 @@ test('a click on the option shown as chosen is sent when the list read again hol
   assert.match(w.planPosts.filter((p) => /\/step$/.test(p.url)).map((p) => p.body.message).join('\n'), /D-02 \(Layout\): Option B/);
 });
 
+// Bugs it catches: the list read after a stored pick fails (a 504 from the host), the page keeps the list from before
+// it, and (1) Send choices sends the planner the old option A, or (2) a click on A, still shown as chosen, trusts that
+// old list and sends nothing with no word. Once a read succeeds, Send choices works again.
+test('a failed list read after a pick holds Send choices and says so on a click of the option shown as chosen', async () => {
+  const one = { ...PLAN, decisions: [{ ...DECISIONS[1], chosen: 'A' }], decisionNames: ['d1'] }, w = await page([one]);
+  const steps = () => w.planPosts.filter((p) => /\/step$/.test(p.url));
+  $(w, '#plan-stage-2').click();
+  w.plansReply = () => ({ ok: false, status: 504, text: () => Promise.resolve('') });
+  $(w, '#plan-opt-B').click();
+  await settle(); await settle();
+  assert.deepEqual([picks(w), pressed(w)], [[['d1', 'B', 1]], ['A']], 'B is stored, and the list kept from before shows A');
+  $(w, '#plan-dec-next').click();
+  await settle();
+  assert.deepEqual(steps(), [], 'no turn naming the old option');
+  assert.match(lastLine(w).textContent, /Choices not sent: the plan list read after the last pick failed \(the server answered 504\)/);
+  $(w, '#plan-opt-A').click();
+  await settle(); await settle();
+  assert.equal(picks(w).length, 1, 'no pick on the old list');
+  assert.match(lastLine(w).textContent, /D-02: Option A was not stored: the Board could not read the plan list again to check it: the server answered 504/);
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...one, planRev: 2, decisions: [{ ...DECISIONS[1], chosen: 'B' }] }]) });
+  $(w, '#plan-opt-A').click();  // a read that succeeds: the engine holds B, so A is sent
+  await settle(); await settle();
+  assert.deepEqual(picks(w).slice(1), [['d1', 'A', 2]]);
+});
+
+// Bug it catches: a click on the chosen card of the newest plan (none opened) read the list again and retried on the
+// plan in view then, so a newer plan started in another tab, whose D-01 has A not chosen, got the pick.
+test('a click on the chosen card never sends a pick to a newer plan the read puts in view', async () => {
+  const w = await page();
+  const newer = { ...PLAN, id: 'fedcba987654', created: '2026-12-08T06:00:00Z', decisions: [{ ...DECISIONS[0], chosen: null }, DECISIONS[1], null] };
+  $(w, '#plan-stage-2').click();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([newer, PLAN]) });
+  $(w, '#plan-opt-A').click();
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts.filter((p) => /\/pick$/.test(p.url)).map((p) => p.url), [], 'the plan clicked holds A already; the newer plan is not changed');
+});
+
 // Bug it catches: a change typed to the option picked that leaves the last review shown as current.
 test('a change typed to a decision marks the review stale', async () => {
   const w = await page();

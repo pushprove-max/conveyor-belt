@@ -51,9 +51,10 @@
   const OTHER = '*other';  // the model menu's Other…: a name it does not list, typed in (no model starts with *)
   const SEATS = [['planner', 'Planner', 'builder'], ['reviewer', 'Reviewer', 'reviewer'], ['judge', 'Judge', 'judge']];  // [seat, name, its Rules role]
   // talk (by plan id, its saved talk as last read: readTalk()) is the draft's too, as are cursor (by plan id, where its
-  // log was last read), shared and ran (by plan id, the run last followed: follow()).
+  // log was last read), shared and ran (by plan id, the run last followed: follow()), and unread (by plan id, true for
+  // each plan whose list read after a pick failed, till a read succeeds: decide()).
   const draftOf = (repo) => {
-    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, wait: null, source: 'prompt', record: '', brief: '', planner: null, reviewer: null, judge: null, armed: null, note: null, busy: false, chat: [], lines: {}, live: null, dec: {}, talk: {} });
+    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, wait: null, source: 'prompt', record: '', brief: '', planner: null, reviewer: null, judge: null, armed: null, note: null, busy: false, unread: {}, chat: [], lines: {}, live: null, dec: {}, talk: {} });
     return drafts.get(repo);
   };
   const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0 }); return reads.get(repo); };
@@ -95,6 +96,7 @@
       .then((list) => {
         r.list = Array.isArray(list) ? list : []; r.failed = null;
         const dr = draftOf(repo);
+        dr.unread = {};  // the list holds each pick sent before this read (decide())
         if (dr.wait && r.list.some((x) => x && x.id === dr.wait)) dr.wait = null;  // the started plan is read: no more wait
       }, (e) => { r.failed = (e && e.message) || String(e); })
       .finally(() => { r.at = Date.now(); });
@@ -520,9 +522,11 @@
     log.scrollTop = log.scrollHeight;
   }
   // ---- stage 2, Decisions (parts/plan-decisions.js) ----
-  // The decision id of the plan in view, its state in the draft and the decisions read: null with no plan.
-  function decOf(id) {
-    const D = window.PLAN_DEC, dr = draftOf(view.repo), p = planOf(view.repo);
+  // The decision id of the plan in view (of plan pid in the plan list, with pid), its state in the draft and the
+  // decisions read: null with no plan.
+  function decOf(id, pid) {
+    const D = window.PLAN_DEC, dr = draftOf(view.repo);
+    const p = pid ? plansIn(readOf(view.repo)).find((x) => x.id === pid) || null : planOf(view.repo);
     if (!p) return null;
     const list = D.decisionsOf(p).list;
     return { D, dr, p, list, st: D.stateOf(dr, p.id), d: list.find((x) => x.id === id) || null };
@@ -532,21 +536,35 @@
   // Chosen from that list alone: the page keeps no pick of its own. A refusal (the host's rev check, a decision with no
   // saved name) is an error line of the chat, and the card does not change. A pick the engine stored marks the review
   // stale, and an action armed on the plan as it was goes. The page stays busy (Send choices off) until a list read
-  // started after the pick ends, so a turn never sends the choice from before it. When the list shows o chosen
-  // already, it is read again first (fresh is then true): the engine may hold a newer pick, and o is sent if it does.
+  // started after the pick ends, so a turn never sends the choice from before it; when that read fails, the list may
+  // lack the pick (dr.unread[the plan's id] is then true: a pick on another plan keeps it) and Send choices waits for a read that succeeds. When the list shows o
+  // chosen already, it is read again first (fresh is then the plan's id): the engine may hold a newer pick, and o is
+  // sent to that same plan if it does, never to another plan the read puts in view; a failed read sends nothing.
   function decide(id, o, fresh) {
-    const x = decOf(id);
+    const x = decOf(id, fresh);
+    if ((!x || !x.d) && fresh) { say(view.repo, 'error', `${id}: Option ${o} was not stored: plan ${fresh} is not in the plan list now.`, fresh); paint(); }
     if (!x || !x.d) return;
     const { repo, ctx } = view, { dr, p, st } = x, got = x.D.pickOf(p, id, o);
     const fail = (why) => { say(repo, 'error', `${id}: Option ${o} was not stored: ${why}`, p.id); };
-    const done = () => reread(repo).then(() => { dr.busy = false; redraw(repo); });
+    const done = () => reread(repo).then(() => {
+      const bad = readOf(repo).failed;
+      if (bad) dr.unread[p.id] = true;
+      dr.busy = false; redraw(repo);
+      return bad;
+    });
     st.active = id;
     if (got.cannot) fail(got.cannot);
     else if (dr.busy) fail('the Board is still sending an action: wait for its answer, then pick again.');
     if (got.cannot || dr.busy || (got.none && fresh)) return paint();
     dr.busy = true; dr.note = null;
     paint();
-    if (got.none) return void done().then(() => decide(id, o, true));
+    if (got.none) {
+      return void done().then((bad) => {
+        if (!bad) return decide(id, o, p.id);
+        fail(`the Board could not read the plan list again to check it: ${bad}`);
+        paint();
+      });
+    }
     ctx.post(`api/plans/${encodeURIComponent(p.id)}/pick`, Object.assign({ repo }, got.body))
       .then((res) => res.text().then((t) => {
         if (!res.ok) return fail(String(t || '').trim() || `the server answered ${res.status}`);
@@ -575,6 +593,10 @@
   function sendChoices() {
     const x = decOf(null), said = x ? x.D.choices(x.st, x.list) : '';
     if (!said || x.dr.busy) return;
+    if (x.dr.unread[x.p.id]) {
+      say(view.repo, 'error', `Choices not sent: the plan list read after the last pick failed (${readOf(view.repo).failed || 'no answer'}), so the choices shown can be old. Wait for the next read of the plan list, then send them again.`, x.p.id);
+      return paint();
+    }
     say(view.repo, 'you', `Send choices:\n${said}`); turn(`The choices made on the Board:\n${said}`);
   }
   // ---- stage 3, Mockup lab (parts/plan-mockup.js), and stage 4, Review plan (parts/plan-review.js) ----
