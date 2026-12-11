@@ -44,6 +44,12 @@ once with no GitHub issue. Its record is only in Conveyor. The five kinds:
   files the follow-up only after its parent card lands. While Conveyor files the follow-ups of a card, the Board
   shows each follow-up card as held. When all of them are filed, Conveyor releases each one that does not wait for your yes. A follow-up inherits the
   yes that the owner gave to its parent for a visible change.
+- **Parts of a parent issue**: the GitHub sub-issues of an issue. Each part is built as its own card. When the last
+  open part of a parent with 2 parts or more lands, Conveyor runs one review of the whole feature before it closes
+  the parent. That review reads the text of the parent and of each part, and the main tree. Each finding that the
+  judge keeps becomes a follow-up of the parent, and the parent stays open until each of these follow-ups has landed
+  or is shut. If the review does not run, the parent closes and Needs you shows "The whole-feature review of
+  #<parent> did not run: <reason>". [The whole-feature review](../conveyor/README.md#the-whole-feature-review) says more.
 - **Release fix cards**: the fix card for a red test file of a release suite. Its text has the line
   `Release fix: <version>`, which Conveyor reads as it reads the line of an issue. Once each fix card has landed
   and its change is in the commit the suite tests, the release suite starts again ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)). The Board
@@ -181,6 +187,13 @@ same prompt start up to the line `Conveyor card`. A new session reads the shared
 write them to it again. A fix that continues its session from the cache gets only its new part, not the
 card prompt again.
 
+When the issue has a `## Chain` section, the brief has a `# Chain tests` section after the card record, with the text
+of `conveyor/rules/chain.md`: each Chain bullet is one test case that calls the real command or route. The review
+reads the same brief, so a Chain case that writes its own data is a finding. A review follow-up of such an issue gets
+the section too, and so does a follow-up of that follow-up. A `## Chain` heading inside a fenced block or an HTML
+block such as `<pre>` does not count. When GitHub's limit stops the read of the issue that a follow-up follows, the
+card goes back to the queue. When `gh` cannot read that issue for another cause, the card blocks.
+
 ### The lean build start
 
 The key `buildPrompt` of the control record chooses how a Claude Code build session starts: `full` or `lean`
@@ -257,6 +270,12 @@ review first, with no build, when the mockup you stored since is not the one the
 chips that are in one page only or in a different order. It runs no script of the mockup. When the mockup has a
 script, the output ends with `note: the mockup's scripts did not run`. A control that those scripts draw is not in the
 mockup's list. Compare those controls with the mockup's lines.
+
+To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. The snapshot can also have
+an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query, and
+its value is the JSON that the page gets for that path. For example, `{"api/plans": [<a plan>]}` shows the Plan page
+(`index.html?tab=plan`) with one plan. The page gets nothing for any other path. `--inert` runs no script of the page,
+so it takes no `--data`. When you give both, the command names the same command with no `--inert`.
 
 A mockup can draw a terminal view as fixed-width text in `<pre>` elements. Then the card also gets
 `<worktree>.mockup.frames.txt` beside the copy. It holds the text of each `<pre>`, with tags removed and entities
@@ -503,7 +522,8 @@ its reply ends with one of two lines:
   line names, as `#<n> comment <id>` or by its link (`.../issues/<n>#issuecomment-<id>`), Conveyor reads the comment
   from GitHub at the review, and the reviewer sees its author, its time and its text cut at 4000 characters. A comment
   that GitHub does not give shows as "GitHub did not give this comment.", and the review goes on. A comment that is
-  on a different issue than the line names shows the issue it is on, and not its text. The reviewer sees
+  on a different issue than the line names shows the issue it is on, and not its text. So does a comment whose link
+  names a different repository than the one GitHub gives the comment in. The reviewer sees
   at most 10 comments, and the evidence says how many more the line named. The reviewer sees each state file that
   the line names cut at 4000 bytes, and at most 40000 characters in all. The files that the line names come first,
   then its folders; in a folder, the files that the session changed come first, the smallest first. A file that the
@@ -570,19 +590,22 @@ control resume`. A session through a proxy or the API names that route and its b
 `build: the proxy at http://localhost:4141 refused the call`, with the proxy's answer below. The loop pauses at that first card, so the next cards do not fail in the same way. Cards that already
 started go on. The Board, `/units` and `conveyor.sh foreman status` show the pause with that reason. When you resume
 (`conveyor.sh control resume`, or Resume on the Board), each card that the sign-in stopped goes back to the queue,
-once for each issue, and once for each red main commit for the main-red fix cards of that commit. A Tests page card stays blocked: retry it yourself. When the role has a working fallback route through a proxy (`claudeProxy` or `codexProxy`), the
+once for each issue, once for each red main commit for the main-red fix cards of that commit, and once for the entry
+of a card with no GitHub issue, such as a Self-heals batch or a review follow-up: the next card of that entry does
+not go back again. A Tests page card stays blocked: retry it yourself. When the role has a working fallback route through a proxy (`claudeProxy` or `codexProxy`), the
 step runs again on that route and the loop does not pause.
 
 For any other cause, the loop runs a short check session on the same account, with the
 CLI and model the builder or reviewer is set to at that time, at most once every `tunables.apiPause` seconds (the
 pack, `.conveyor/project.json`). When the check session starts, for example after you set another model,
-the card goes back to the queue. This happens once for each issue, and once for each red main commit for the main-red
-fix cards of that commit. A Tests page card stays blocked: retry it yourself. A card that
-stops again in the same way stays on Needs you until you retry it.
+the card goes back to the queue. This happens once for each issue, once for each red main commit for the main-red
+fix cards of that commit, and once for the entry of a card with no GitHub issue, such as a Self-heals batch or a
+review follow-up. The loop's own first retry of such a card, which comes at once, does not count. A Tests page card stays
+blocked: retry it yourself. A card that stops again in the same way stays on Needs you until you retry it.
 
 A build or fix session that the model API refused at each of its tries, for example `fix: the model API refused (429)
 at each of 5 tries`, goes back to the queue in the same way when a check session on its seat starts, as the API then
-answers again. The same limits apply: once for each issue, or once for each red main commit.
+answers again. The same limits apply: once for each issue, red main commit or entry of a card with no GitHub issue.
 
 ### A decision the build asks you
 
@@ -615,33 +638,44 @@ The session marks an option that asks for an issue or a card to be filed: the op
 `filings` holds the follow-ups of each marked option, by option number: 1 to 5 for each, each with a `title` of up
 to 120 characters and a `body` of up to 6,000. Conveyor refuses a question with a marked option that has no follow-ups,
 and the card is blocked with a reason that names `filings`. When you choose a marked option by its number, Conveyor
-files its follow-ups, in their order: as GitHub issues with the follow-up label, or, with the rule `followupissues`
-off, as cards with no GitHub issue. Your choice is the yes, so you do not file them and Needs you does not ask you to.
-Each one starts at once, but for a follow-up that starts held (below). The body of each one ends with the line "Follow-up of card <card id>: the owner chose
-`<option>`", and the log has a line for each one. The same option chosen again files no follow-up a second time.
-When a follow-up cannot be filed, the card is blocked: the reason gives the cause first, then the title. The
-follow-ups filed before it stay. For a card that was blocked already, `decide <card id> <option number>` files them in
-the same way, and exits with status 1 when one cannot be filed.
+files its follow-ups, in their order, as GitHub issues in the project's repository. It does this for every kind of
+card (a card of an issue, a split part, a review follow-up) and whatever the rule `followupissues` is. Each issue gets
+the follow-up label and the labels of the card's issue. For a card with no GitHub issue, it gets the labels of the
+issue that the card follows up. Your choice is the yes, so you do not file them and Needs you does not ask you to.
+Each one starts held (below). The body of each one has the line "Follow-up of card <card id>: the owner chose
+`<option>`", and the log has a line for each one. When the card lands, its `filed` line has `asked`: the numbers of
+the issues that your answers filed. A card that an older Conveyor filed for such an answer is named there by its card
+ID. This includes the issues filed for an earlier card of the same issue or part that
+did not land. When a `WONT-FIX: FILE: ` answer closes the card with no change, a `filed` line with `asked` comes
+just before its `closed` line. The same option chosen again files no follow-up a second time, also when a later card
+of the same issue or part chooses it.
+When a follow-up cannot be filed or held, or the labels cannot be read, the card is blocked: the reason gives the
+cause first, then the title. The follow-ups filed before it stay. Your answer is not kept, so the card's next build
+can ask again. For a card that was blocked already, `decide <card id> <option number>` files them in the same way,
+prints their numbers, and keeps your decision only when all of them are filed. When one cannot be filed, it keeps no
+decision and exits with status 1. When `decide` cannot keep a decision for the card (a later card of its part took its
+place, a later card of its issue or part is in flight, or the card landed or closed), it files nothing and exits with
+status 2.
 
-A follow-up starts held when the question or the chosen option names a path of the pack's `pipelineFiles`, or a word
-that `conveyor.sh auto reserved` prints (a whole word, in any case). Conveyor files it and holds it, as
-`control hold <id>` does, and the belt does not pick it. The body of a held issue ends with the line "Filed held: it
-names <the path or word>. It starts once the owner releases it." Its log line and an open decision
-`filedheld-<card id>-<key>` in Needs you say "filed held: it names <the path or word>; release it with control release
+Each follow-up starts held. Conveyor files it and holds it, as `control hold <id>` does, and the belt does not pick it
+until you or the Foreman release it. The body of each issue ends with the line "Filed held: it names <what>. It
+starts once the owner releases it." Here <what> is a path of the pack's `pipelineFiles` or a word that
+`conveyor.sh auto reserved` prints, when the question or the chosen option names one (a whole word, in any case).
+Else it is "work the owner has not released yet". Its log line and an open decision
+`filedheld-<card id>-<key>` in Needs you say "filed held: it names <what>; release it with control release
 <id>". Run that command to start it, or answer the decision "Release it" yourself, on the Board or with `--by owner`:
 the loop then releases the follow-up. "Leave it held" keeps it held. Any other answer, or a "Release it" that auto or
 the Foreman gives, releases nothing, so Needs you asks again. Needs you closes the decision once the follow-up is no
 longer held. It closes it too when you release the follow-up issue yourself, even if you hold it again before the loop
 looks: that new hold is yours, and an older "Release it" does not release it. A follow-up card that an older version
 of the belt held does not get released by your "Release it". Needs you asks again, and your next "Release it" releases
-it. A follow-up with a `Release fix:` line is never held by this rule. A follow-up that names neither starts
-at once.
+it. A follow-up with a `Release fix:` line is held too.
 
 Two answers get no follow-ups: a decision in your own words that starts with `FILE: `, and an option of a question
 that an older Conveyor kept with no `filings`. For these, Needs you shows an open decision `file-<card id>-<number>`,
 one for each marked option you choose. It names the card, the question and the option, so that you can file the issue
 yourself. `auto decide` leaves it to you. When Conveyor cannot add that decision, the answer blocks the card, and the
-reason names the option. For a card that was blocked already, `decide` keeps your decision, names the option and exits
+reason names the option. For a card that was blocked already, `decide` keeps no decision, names the option and exits
 with status 1.
 `conveyor.sh decide` refuses to run inside a card's own process, and the `decided-write-guard.sh` hook refuses a card
 session's Edit, Write or MultiEdit of a `<card id>.decided` file. These guards do not stop a session's shell command
@@ -1621,7 +1655,10 @@ A fitting session can end with no change against main. Main can already hold the
 another card landed the same change. Conveyor then checks the card's own proof on main's code as the session left it.
 Each test file of its own that the card's change adds or changes must be on main, hold each line that the card adds
 to it, and pass there, each file alone through `test.fileCommand`. A shared helper or stub in a test folder is not
-such a file. When the card has Done-when items, the `D<n>` lines of the card's last reply that passed the Done-when
+such a file. Main's copy of each page (`.md` or `.rst`) that the card's change adds or changes must hold that change,
+under the same heading, with the lines between the heading and the change, and the line after the change, as the card
+left them. So a line that the card deletes must be gone from main too. A change on main to another section of the
+page, or to the later lines of the change's section, does not count. When the card has Done-when items, the `D<n>` lines of the card's last reply that passed the Done-when
 check must pass that check again. When all of these pass, the card ends as `closed`, and its issue is closed. The
 reason starts with "Main already holds the card's change" and names the test files that passed. When one of them
 fails, the card is blocked with the reason "fix: the session that brought the card's change onto main lost the
@@ -1740,7 +1777,8 @@ A push that fails is one of three kinds:
   commit. The Foreman's wake says that the push ran out of time, with the host load when the line gives it. The wake does
   not say whether the push runs again. While the loop runs, it asks you for nothing. When no loop runs, the Foreman's
   no-loop item asks you to start the loop. After the third time-out in a row on one commit, the wake says once that the machine is too busy for the push checks. When another check is named as failed,
-  the push is a `check` failure, as above.
+  the push is a `check` failure, as above. It names that check, not the check that the hook stopped, and its fix card
+  is for that check.
 
 With the rule Land as set to `pr`, Conveyor reads the branch `conveyor/landing` on the remote after `git push` and before
 it opens or updates the pull request. When that branch is not at the pushed commit, for example when a `pushurl` sends

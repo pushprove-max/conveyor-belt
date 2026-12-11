@@ -157,6 +157,8 @@ TESTACTS=${STATE%/*}/testactions # the Tests page's sessions, cards and patterns
 REPLAYS=${STATE%/*}/replays.jsonl # each judge replay study the owner ran: its result and its own usage (replay())
 # shellcheck disable=SC2034 # read by commands/mockup.sh and lib/mockup.sh, which conveyor.sh sources beside this file
 MOCKUPS=$ST/mockups # each issue's approved mockup, <issue>.html (mockupput(), commands/mockup.sh; cardmockup(), lib/mockup.sh)
+# shellcheck disable=SC2034 # read by lib/whole.sh, which lib/slices.sh sources; the snapshot reads it too (wholefailed(), pylib/snapshot/parts.py)
+WHOLE=${STATE%/*}/whole.jsonl # each parent's whole-feature review, a line once it has ended (wrlocked(), lib/whole.sh)
 # The card records' lines the record check refused, set aside (quarantine(), views.sh): {line, field, time, record}.
 # shellcheck disable=SC2034 # read by lib/views.sh, which conveyor.sh sources beside this file
 QUARANTINE=${STATE%/*}/quarantined.jsonl
@@ -563,9 +565,11 @@ FROMLINE='From: %s, who opened the issue this follows up.'
 HELDLINE='Filed held: it names %s. It starts once the owner releases it.'
 # jq: the one line a finding or a reason is kept as on the self-heals list, which healsunput() (lib/review.sh) matches,
 # and as the snapshot's reviewerrates() (one() of pylib/snapshot/declined.py) matches a review's finding to its declined
-# line. Here, as every command loads this file first.
+# line. Here, as every command loads this file first. The gsub runs only on a text with white space that is not one
+# space: jq's gsub takes time for each match, so on a long text that is one line already it was most of the time a
+# match of the self-heals list took (issue 3234), and there it changes nothing.
 # shellcheck disable=SC2034 # read by lib/followups.sh, lib/declinedadd.sh, lib/healslist.sh, lib/heals.sh, lib/review.sh and lib/donewhen.sh
-HEALSONE='def one: gsub("[[:space:]]+"; " ") | sub("^ "; "") | sub(" $"; "");'
+HEALSONE='def one: (if test("(?! )[[:space:]]|[[:space:]]{2}") then gsub("[[:space:]]+"; " ") else . end) | sub("^ "; "") | sub(" $"; "");'
 # That line for open issue <n> (its follow-up's or split part's), or nothing: fromof() of the issue in the open issues
 # the last pick asked GitHub for (ISSUES, asked(): the issue json a card holds has no author). Nothing for the owner's
 # issue, one not in that list, or no list. followups() (lib/followups.sh), splitfile() and splitcards() (lib/slices.sh) call it.
@@ -659,7 +663,11 @@ wasfiled() { # <parent number> <follow-up issue number> <follow-up card>
 }
 # Issue <n> as the owner approved its text (sliceget(), above, says how): fails when it cannot be read or is refused.
 ownedget() { # <issue number>
-  local v c a; v=$(ghissue "$1" fresh 2>/dev/null) && v=$(relbody "$1" "$v" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && c=$(ctl) \
+  local v; v=$(ghissue "$1" fresh 2>/dev/null) && ownedtext "$1" "$v"
+}
+# <issue json> of issue <n>, read already, as the owner approved its text (sliceget() says how): fails when it is refused.
+ownedtext() { # <issue number> <issue json>
+  local v c a; v=$(relbody "$1" "$2" 2>/dev/null) && jq -e '.title | strings' <<<"$v" >/dev/null 2>&1 && c=$(ctl) \
     && { jq -e --arg k "$1" '.released[$k] | objects | .sum | strings' <<<"$c" >/dev/null 2>&1 \
       || { a=$(relissue "$1" 2>/dev/null) && jq -e --argjson ow "${PACKOWNERS:-[]}" "$OPENEDBY"'openedby($ow).role == "you"' <<<"$a" >/dev/null 2>&1; }; } \
     && printf '%s\n' "$v"
@@ -706,6 +714,10 @@ RULES=${CONVEYOR_CARD_RULES:-$CODE/rules/card-core.md}
 # leanprompt(), lib/buildprompt.sh). A missing or empty file fails the session.
 # shellcheck disable=SC2034 # read by leanprompt() (lib/buildprompt.sh)
 LEANRULES=$CODE/rules/card-lean.md
+# The paragraph the brief of a card whose issue has a `## Chain` section gets (chainbrief(), lib/session.sh), in a file
+# of its own so the core rules stay under their word limit. A missing or empty file fails that card's brief.
+# shellcheck disable=SC2034 # read by chainbrief() (lib/session.sh)
+CHAINRULE=$CODE/rules/chain.md
 # The system prompt a Claude build or fix session gets with the rule Build prompt lean, in place of Claude Code's own
 # (leansystem(), lib/buildprompt.sh). A missing or empty file fails the session.
 # shellcheck disable=SC2034 # read by leansystem() (lib/buildprompt.sh)
@@ -812,6 +824,15 @@ TADONE='(.step == "landed" or (.step == "closed" and ((.reason // "") | IN($shut
 # shellcheck disable=SC2034 # read by lib/testaction.sh and lib/partwait.sh
 TALANDED='def talanded($l; $off): ($off | split("\n") | map(select(. != "")) | INDEX(.)) as $offc
   | $l | map(select('"$TADONE"' and ((.step == "landed" and $offc[(.sha | strings) // ""] != null) | not)) | .card) | INDEX(.);'
+# taentlanded($l; $landed): the entries of the cards $landed (talanded()) holds, by the entry their picked line names.
+# <dep> | tadeplanded($r; $landed; $entrylanded): whether the card a `Depends on:` line names (an entry's id, card or
+# was in the record $r) is done: the card of its entry is in $landed; an id no entry names (an older engine trimmed a
+# landed split part) is done when it or a card picked with it as its entry is. The one reading of a done dependency of
+# testpick() (lib/testaction.sh) and umbrellaparts() (lib/testcardact.sh), so a release says what the pick does.
+# shellcheck disable=SC2034 # read by lib/testaction.sh and lib/testcardact.sh
+TADEPLANDED='def taentlanded($l; $landed): [$l[] | select(.step == "picked" and (.entry | type) == "string" and $landed[.card // ""] != null) | .entry] | INDEX(.);
+  def tadeplanded($r; $landed; $entrylanded): . as $d | ((first($r[] | . as $e | select($d | IN($e.id, $e.card, ($e.was // [])[]))) | [.card // $d]) // null) as $k
+    | if $k != null then $landed[$k[0]] != null else $landed[$d] != null or $entrylanded[$d] != null end;'
 # The follow-up depth cap (fudepth(), lib/fufile.sh), MAX_DEPTH, the depth past which no follow-up is filed: the
 # rule Follow-up depth, rules.followupdepth of the control record (a whole number from 1 to FUDEPTHMAX,
 # `conveyor.sh control rules followupdepth=<n>`), 3 when the record has none or cannot be read. fudepthcap() sets

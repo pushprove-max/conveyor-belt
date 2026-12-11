@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import signal
+import threading
 import unittest
 from unittest import mock
 
@@ -24,8 +25,8 @@ PLAN_STUB = r'''#!/usr/bin/env bash
 printf '%s %s\n' "CONVEYOR_MAIN=$CONVEYOR_MAIN" "$*" >> "F/conveyor-calls"
 [ "$1" != state-dir ] || { echo "F/state"; exit 0; }
 case $2 in
-  start|step|mockup|resume)
-    [ "$2" = resume ] || cat > "F/plan-stdin"
+  start|step|mockup|draft|resume)
+    [ "$2" = resume ] || [ "$2" = draft ] || cat > "F/plan-stdin"
     [ ! -e "F/plan-hang" ] || exec sleep 30
     if [ "$2" = start ]; then id=0123456789ab; rm -f "F/state/plans/$id/plan.json"; else id=$3; fi
     p="F/state/plans/$id"; mkdir -p "$p"
@@ -38,6 +39,8 @@ case $2 in
     r="F/state/plans/$3/reviews/1"; mkdir -p "$r"; echo "{\"round\":1,\"state\":\"running\",\"pid\":$$}" > "$r/round.json"
     echo $$ >> "F/runner-pid"; exec sleep 30 ;;
   decide) [ "$6" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: finding $4 of review round 1: $5" ;;
+  pick) echo "conveyor: plan $3: the decision $4 stored; planRev $(($7 + 1))" ;;
+  pins) [ "$4" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: pins stored; planRev unchanged" ;;
   stop) echo "conveyor: plan $3: run 1 stopped" ;;
   preflight) [ ! -e "F/preflight-refuse" ] || { echo "conveyor: mockup line 3: <button>Start</button>" >&2; echo "conveyor: planissues: 1 line(s) of the mockup ui draw a control" >&2; exit 1; }
     echo "conveyor: plan $3 passes each check of its filing; nothing filed" ;;
@@ -49,7 +52,7 @@ START = {'repo': 'sample', 'cli': 'claude', 'model': 'claude-opus-5-5', 'effort'
 POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 'message': 'And the logout.'}),
          (f'/api/plans/{ID}/mockup', {'repo': 'sample', 'message': 'Draw it.'}), (f'/api/plans/{ID}/resume', {'repo': 'sample', 'rev': 3}),
          (f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 2}), (f'/api/plans/{ID}/preflight', {'repo': 'sample'}),
-         (f'/api/plans/{ID}/file', {'repo': 'sample'}))
+         (f'/api/plans/{ID}/file', {'repo': 'sample', 'rev': 3}))
 SEAT = {'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
 REVIEW = {'repo': 'sample', 'seats': [dict(SEAT, lens='security'), dict(SEAT, model='claude-sonnet-5-5', lens='ux')], 'judge': dict(SEAT, effort='max')}
 DECLINE = {'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'reason': 'Out of scope: the logout is its own issue.', 'round': 1}
@@ -156,6 +159,33 @@ class PlanRoutes(unittest.TestCase):
         self.end_runner()
         for want in (f'plan stop {ID} --rev 7', f'plan resume {ID} --rev 8'):
             self.assertIn(f'CONVEYOR_MAIN={HM} {want}\n', calls(), f'rev_sent: the host was not asked {want!r}')
+
+    def test_file_names_the_confirmed_rev_to_the_host(self):
+        # Bug it catches: File sent only the plan's id, so a batch that another session drafted again and had reviewed
+        # after the owner's preflight and Confirm was filed in its place: the host is given --rev, which `plan file`
+        # checks under the plan's lock, and a body with no rev, or one of another shape, runs nothing.
+        path = f'/api/plans/{ID}/file'
+        for body in ({'repo': 'sample'}, {'repo': 'sample', 'rev': '3'}, {'repo': 'sample', 'rev': -1}):
+            r = dh.post(path, body, self.adm)
+            self.assertEqual(r.status, 400, f'file_rev_refused: POST {path} {body} answered {r!r}')
+        self.assert_nothing_ran('file_bad_rev_runs_nothing')
+        r = dh.post(path, {'repo': 'sample', 'rev': 9}, self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} is filed'), f'file_rev: POST {path} with rev 9 answered {r!r}')
+        self.assertIn(f'CONVEYOR_MAIN={HM} plan file {ID} --rev 9', calls().splitlines(), f'file_rev_sent: the host was asked {calls()!r}')
+
+    def test_stop_of_a_review_round_names_the_round_to_the_host(self):
+        # Bug it catches: Stop review confirmed on round 1 named no round, so a round 2 started since (same planRev) was
+        # the one stopped: the host is given --round, which `plan stop` checks; a round with a run, or of another shape,
+        # runs nothing.
+        path = f'/api/plans/{ID}/stop'
+        for body in ({'repo': 'sample', 'rev': 3, 'round': 1, 'run': 1}, {'repo': 'sample', 'rev': 3, 'round': 0},
+                     {'repo': 'sample', 'rev': 3, 'round': '1'}, {'repo': 'sample', 'rev': 3, 'round': True}):
+            r = dh.post(path, body, self.adm)
+            self.assertEqual(r.status, 400, f'round_refused: POST {path} {body} answered {r!r}')
+        self.assert_nothing_ran('bad_round_runs_nothing')
+        r = dh.post(path, {'repo': 'sample', 'rev': 3, 'round': 2}, self.adm)
+        self.assertEqual(r.status, 200, f'stop_round: POST stop with round 2 answered {r!r}')
+        self.assertIn(f'CONVEYOR_MAIN={HM} plan stop {ID} --rev 3 --round 2', calls().splitlines(), f'round_sent: the host was asked {calls()!r}')
 
     def test_preflight_answers_with_the_validators_own_refusal(self):
         # Bug it catches: Stage 5's preflight (parts/plan-file.js) shown a pass for a refused batch, or a refusal with
@@ -295,6 +325,35 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.text), (409, f'conveyor: plan {ID} has a live run: review it when the run ends; nothing started'),
                          f'review_refused: POST review on a host that refuses it answered {r!r}')
 
+    def test_a_pick_runs_plan_pick_on_its_rev(self):
+        # Review follow-ups of 3218, F2 and F3. Bug it catches: the Board had no route to store a pick, so Send choices
+        # only sent a planner turn and the Decisions tick stayed off. A pick runs `plan pick` on the rev the Board
+        # showed; an option or decision name of another shape runs nothing.
+        pick = {'repo': 'sample', 'decision': 'd1', 'option': 'B', 'rev': 3}
+        r = dh.post(f'/api/plans/{ID}/pick', pick, self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: the decision d1 stored; planRev 4'), f'pick_200: POST pick {pick} answered {r!r}')
+        self.assertIn(f'plan pick {ID} d1 B --rev 3', calls(), f'pick_command: POST pick {pick} ran {calls()!r}')
+        dh.write(os.path.join(F, 'conveyor-calls'), '')
+        for body in (dict(pick, option='none'), dict(pick, option='E'), dict(pick, decision='-x'), dict(pick, decision='a b'),
+                     dict(pick, rev='3'), {k: v for k, v in pick.items() if k != 'rev'}):
+            r = dh.post(f'/api/plans/{ID}/pick', body, self.adm)
+            self.assertEqual(r.status, 400, f'bad_pick_refused: POST pick {body} answered {r!r}')
+        self.assert_nothing_ran('bad_pick_runs_nothing')
+
+    def test_a_draft_runs_plan_draft_on_its_rev_and_answers_as_a_step(self):
+        # Bug it catches: Review plan on a batch that is not fresh had no route to draft it first, so the review was
+        # refused (prvfreeze(): "run plan draft"); a draft that answers with no run the page can follow; a draft on a
+        # rev that is not a number reaching the host.
+        draft = {'repo': 'sample', 'rev': 3}
+        r = dh.post(f'/api/plans/{ID}/draft', draft, self.adm)
+        self.assertEqual((r.status, r.json()), (202, {'plan': ID, 'run': 2, 'runId': f'{ID}.2'}), f'draft_202: POST draft {draft} answered {r!r}')
+        self.assertIn(f'CONVEYOR_MAIN={HM} plan draft {ID} --rev 3\n', calls(), f'draft_command: POST draft {draft} ran {calls()!r}')
+        dh.write(os.path.join(F, 'conveyor-calls'), '')
+        for body in (dict(draft, rev='3'), dict(draft, rev=1.5), {'repo': 'sample'}, dict(draft, message='Draft it.')):
+            r = dh.post(f'/api/plans/{ID}/draft', body, self.adm)
+            self.assertEqual(r.status, 400, f'bad_draft_refused: POST draft {body} answered {r!r}')
+        self.assert_nothing_ran('bad_draft_runs_nothing')
+
     def test_a_decision_runs_plan_decide_with_its_reason_on_stdin(self):
         # Bug it catches: a decline kept only on the Board (the filing gate still sees the P0 open), its reason lost on
         # its way to `plan decide`, or a body of another shape (a decline with no reason, a seat with a comma) run.
@@ -322,6 +381,32 @@ class PlanRoutes(unittest.TestCase):
             r = dh.post(path, body, self.adm)
             self.assertEqual(r.status, 400, f'bad_body_refused: POST {path} {body} answered {r!r}')
         self.assert_nothing_ran('bad_body_runs_nothing')
+
+    def test_a_pins_put_runs_plan_pins_with_the_checks_of_a_post(self):
+        # Bug it catches: the Mockup lab's pins kept nowhere (no PUT route), or kept from a member, another site's page
+        # or a body of another shape; or kept with no base (the list the lab last read), so a tab that had not read
+        # another tab's pin erased it.
+        pins = {'repo': 'sample', 'pins': [{'id': 'pin-1', 'note': 'Bigger Save, «green»'}], 'base': [{'id': 'pin-2'}]}
+        put = f'/api/plans/{ID}/pins'
+        dh.cli_add('ana', PW2)
+        ana = dh.login(user='ana', password=PW2)[1]
+        refused = ((dh.page(), ana, pins, 403), (dh.page(origin='https://evil.example.com'), self.adm, pins, 403),
+                   (dh.page(), self.adm, dict(pins, pins=[1]), 400), (dh.page(), self.adm, dict(pins, pins={}), 400),
+                   (dh.page(), self.adm, dict(pins, rev=1), 400), (dh.page(), self.adm, dict(pins, repo='../x'), 400),
+                   (dh.page(), self.adm, {'repo': 'sample', 'pins': []}, 400), (dh.page(), self.adm, dict(pins, base=[1]), 400))
+        for head, jar, body, status in refused:
+            r = dh.call('PUT', put, body, head, jar)
+            self.assertEqual(r.status, status, f'pins_refused: PUT {put} {body} with {head} answered {r!r}')
+            # A refusal can come before the body is read: the rest of it must not be read as the next request.
+            self.assertEqual(r.headers.get('Connection'), 'close', f'pins_refused_closes: PUT {put} {body} with {head} answered {r!r}')
+        r = dh.post(put, pins, self.adm)
+        self.assertEqual(r.status, 404, f'pins_post_no_route: POST {put} answered {r!r}')
+        self.assert_nothing_ran('pins_refused_runs_nothing')
+        r = dh.call('PUT', put, pins, dh.page(), self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: pins stored; planRev unchanged'), f'pins_put: PUT {put} {pins} answered {r!r}')
+        self.assertEqual(calls().split(' ', 1)[1], f'plan pins {ID} -', f'pins_put_command: PUT {put} asked the host {calls()!r}')
+        self.assertEqual(json.loads(dh.read(os.path.join(F, 'plan-stdin'))), {'pins': pins['pins'], 'base': pins['base']},
+                         f'pins_on_stdin: PUT {put} gave the host another body')
 
     def test_an_admin_made_a_member_mid_request_runs_nothing(self):
         # Bug it catches: is_admin() read only before the body, so a user on a trusted device (whose cookie a role change
@@ -401,6 +486,55 @@ class PlanRoutes(unittest.TestCase):
         for bad in (old + '&frame=' + 'A' * 32, old + '&frame=x', '/plan/mockup-seen?frame=x', '/plan/mockup-seen'):
             r = dh.get(bad, self.adm)
             self.assertEqual(r.status, 400, f'frame_bad_shape: GET {bad} answered {r!r}')
+
+    def test_mockup_seen_waits_for_a_frame_still_served(self):
+        # Bug it catches: GET plan/mockup-seen answered 404 for a frame whose page was written but whose token was not
+        # yet noted (the frame's load, or a Save on a frame that still loads, asked first), so the Board marked a good
+        # frame bad and drew it new, back at the top. The frame's GET is held just before it notes its token, and
+        # plan/mockup-seen is asked then from another thread, as a second request of the server. The frame's GET goes on
+        # only once plan/mockup-seen is blocked on the frame's event (the server's real wait) or has answered: with no
+        # wait it answers while the token is still not noted, so the case fails every run, not by the threads' order.
+        dh.write(MOCKUP, '<p>slow</p>')
+        token = 'd' * 32
+        at_note, go, asked, out = threading.Event(), threading.Event(), threading.Event(), {}
+        real_note, real_threading = ds.plan_frame_note, ds.threading
+
+        def held_note(user, t):
+            at_note.set()
+            go.wait(10)
+            real_note(user, t)
+
+        class SpyEvent(threading.Event):
+            def wait(self, timeout=None):
+                if threading.current_thread() is asker:
+                    asked.set()  # plan/mockup-seen is blocked on the frame's event: the frame's GET may go on
+                return super().wait(timeout)
+
+        class SpyThreading:  # the server's threading, with each Event it makes a SpyEvent
+            Event = SpyEvent
+
+            def __getattr__(self, name):
+                return getattr(real_threading, name)
+
+        def seen():
+            out['seen'] = dh.get('/plan/mockup-seen?frame=' + token, self.adm)
+            asked.set()  # it answered with no wait
+
+        url = mockup_get('<p>slow</p>') + '&frame=' + token
+        asker = threading.Thread(target=seen)
+        with mock.patch.object(ds, 'plan_frame_note', held_note), mock.patch.object(ds, 'threading', SpyThreading()):
+            frame = threading.Thread(target=lambda: out.__setitem__('frame', dh.get(url, self.adm)))
+            frame.start()
+            self.assertTrue(at_note.wait(10), f'frame_held: GET {url} never came to note its token')
+            asker.start()
+            asked.wait(10)
+            go.set()
+            frame.join(10)
+            asker.join(10)
+        self.assertEqual(out['frame'].status, 200, f'frame_served: GET {url} answered {out["frame"]!r}')
+        r = out.get('seen')
+        self.assertEqual(r and (r.status, r.text), (200, '{"served": true}'),
+                         f'seen_while_noting: GET plan/mockup-seen?frame={token} while the frame\'s GET noted its token answered {r!r}')
 
     def test_mockup_frame_token_outlives_a_restart(self):
         # Bug it catches: the frames served were noted in the server's memory alone, so after `dashboard.sh --restart`

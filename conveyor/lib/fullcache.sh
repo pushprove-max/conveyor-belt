@@ -104,8 +104,12 @@ fullresult() { fullresults "$1" | grep -xF -- "$2"$'\tok' > /dev/null; } # <work
 # the X lines of the worktree's own Git folders (#3157, the owner's answer): its Git folder (a linked worktree's
 # <common>/worktrees/<name>) and the common Git folder that git reads for it (its config and refs), but not the
 # common folder's worktrees/, which holds the other worktrees' folders. Both are git's absolute paths (rev-parse); when
-# git gives none, no line goes. An X line of any other path (a PATH lookup that finds nothing, a home file, a path
-# that only starts with one of these folders' names) still keeps the pass out. Sets FS_STORED: "<file>\t<the name
+# git gives none, no line goes. So do, by the owner's choice, the X lines of the machine's host file
+# (${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json: the test runner reads where and how a file runs from it, not
+# its result) and of a sh-accel builtins library in its cache folder (conveyor/builtins-*.so under
+# ${XDG_CACHE_HOME:-$HOME/.cache}, tools/sh-accel/load.sh: a build of the repository's own source, named by its hash).
+# An X line of any other path (a PATH lookup that finds nothing, a home file, a path that only starts with one of
+# these folders' names) still keeps the pass out. Sets FS_STORED: "<file>\t<the name
 # tc_store() kept its pass under>", a line for each pass kept. The cache is pruned (tc_prune()) once, after the last
 # file, when any pass was kept, not after each one.
 fullstore() { # <worktree> [<file never kept>...]
@@ -118,9 +122,11 @@ fullstore() { # <worktree> [<file never kept>...]
   while IFS=$'\t' read -r f r; do
     m=$1.deps/${f//\//:}
     [ "$r" = ok ] && [ -f "$m" ] && [ -z "${no[$f]:-}" ] || continue
-    P=$1.testlog G=$g C=$c awk 'function at(d) { return d != "" && (p == d || substr(p, 1, length(d) + 1) == d "/") }
+    P=$1.testlog G=$g C=$c H=${XDG_CONFIG_HOME:-$HOME/.config}/conveyor/host.json B=${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins- awk 'function at(d) { return d != "" && (p == d || substr(p, 1, length(d) + 1) == d "/") }
+      function so(b, n) { n = substr(p, length(b) + 1); return substr(p, 1, length(b)) == b && n ~ /^[^\/]+\.so$/ }
       { p = substr($0, 3) }
-      substr($0, 1, 2) == "X " && (at(ENVIRON["P"]) || at(ENVIRON["G"]) || at(ENVIRON["C"]) && !at(ENVIRON["C"] "/worktrees")) { next }
+      substr($0, 1, 2) == "X " && (at(ENVIRON["P"]) || at(ENVIRON["G"]) || at(ENVIRON["C"]) && !at(ENVIRON["C"] "/worktrees") \
+        || p == ENVIRON["H"] || so(ENVIRON["B"])) { next }
       { print }' "$m" > "$m.own" \
       && mv -f "$m.own" "$m" || { rm -f "$m.own"; echo "conveyor: the pass of $f is not kept in the test cache"; continue; }
     TC_NOPRUNE=1 tc_store "$1" "$f" "$m" 0 2>&1 || echo "conveyor: the pass of $f is not kept in the test cache"

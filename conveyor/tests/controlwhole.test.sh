@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# timeout: 60
+# Engine case: the refusal of a control record that is not whole (ctlread() and notwhole(), lib/control.sh) names the
+# entry to fix.
+# The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
+# file runs its own cases through the runner.
+[ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
+  CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+
+# Bug it catches: with {"rules":{"healbatch":"on"}} in control.json, `conveyor.sh control` refused the record but named
+# only the file, so the operator could not tell which entry to fix. It names rules.healbatch, and with a second bad
+# entry (cap 0) beside it, both; a file that is not a JSON object says so.
+t_controlwholeentry() {
+  local out c
+  setup '[]'
+  c=$ST/control.json
+  echo '{"rules":{"healbatch":"on"}}' > "$c"
+  out=$(loop control pause 2>&1) && fail "control pause took a record with rules.healbatch \"on\": $out"
+  [[ $out == *"$c is not a whole control record"*"rules.healbatch"* ]] || fail "the refusal of rules.healbatch \"on\" did not name that entry: $out"
+  echo '{"cap":0,"rules":{"healbatch":"on"}}' > "$c"
+  out=$(loop control pause 2>&1) && fail "control pause took a record with cap 0: $out"
+  [[ $out == *"cap"*"rules.healbatch"* ]] || fail "the refusal of cap 0 and rules.healbatch \"on\" did not name both entries: $out"
+  echo '[1]' > "$c"
+  out=$(loop control pause 2>&1) && fail "control pause took a record that is a JSON array: $out"
+  [[ $out == *"$c is not a whole control record"*"not a JSON object"* ]] || fail "the refusal of a JSON array did not say that it is not a JSON object: $out"
+  # Bug it catches: with a valid saved start/startHeld pair (`control start held`) and two bad entries, the refusal
+  # also named start and startHeld, as each of them alone over the defaults is not whole, so the operator was told to
+  # fix settings that were right.
+  rm -f "$c"
+  loop control start held >/dev/null 2>&1 || fail "control start held failed on a whole record"
+  jq '.cap = 0 | .rules.healbatch = "on"' "$c" > "$c.new" && mv "$c.new" "$c"
+  out=$(loop control pause 2>&1) && fail "control pause took a record with cap 0 and rules.healbatch \"on\": $out"
+  [[ $out == *"cap"*"rules.healbatch"* ]] || fail "the refusal after control start held did not name cap and rules.healbatch: $out"
+  [[ $out != *" start"* ]] || fail "the refusal after control start held named the valid start/startHeld pair: $out"
+}

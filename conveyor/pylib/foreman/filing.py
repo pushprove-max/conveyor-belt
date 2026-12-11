@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 
 from ..snapshot.jqv import JqError, each, g, gsub, jin, opt, tostring
-from . import common, plugin_issue, run
+from . import common, filing_data, plugin_issue, run
 from . import common_filing as cf
 from .common_filing import ask, last_line
 from .filing_cause import decision, files, filing_read
@@ -139,6 +139,20 @@ def _plugin(pairs):
     return plugin_issue.refusal(pairs[0][0], pairs[0][1], f.repo, f.title + "\n" + f.dw)
 
 
+def _data(pairs):
+    """The Data check (filing_data.issue_no_data) of the issue a Foreman's `gh issue create` files in the one record of
+    pairs, read in that record's main checkout, not the Foreman's own (on the build host when the host file names
+    one: no engine runs there on this filing): "" when it passes or is not this check's. An ask
+    that files (card, testissue) is checked by common_filing.ask, which it runs; a command filed in no record files in
+    no project that runs Conveyor; a command filing_read refuses has had its refusal (_refused)."""
+    if not common.foreman(run.SID) or len(pairs) != 1:
+        return ""
+    f = filing_read(run.IN)
+    if f is None or f.card or f.ti or f.refuse:
+        return ""
+    return filing_data.issue_no_data(f.text, pairs[0][1]) or ""
+
+
 def _enter():
     """The shared lock, held, once this filing's line is in $SF/in; None once the call is refused for want of it."""
     sf, sl = cf.SF, None
@@ -210,7 +224,8 @@ def _set_held(repo, main, bad, kept):
 def filing():
     """Before a Bash call that files an issue: the filing checks (_cause), then the records the command files
     in (filing-target.sh targets), where a `gh issue create` about Conveyor itself in a host project is refused
-    (_plugin: plugin_issue.refusal), then each record is marked and set to start new issues held, so an issue is held
+    (_plugin: plugin_issue.refusal), as is one that draws data and names no writer in that project's checkout (_data),
+    then each record is marked and set to start new issues held, so an issue is held
     from its first sight, however long the command runs on; when a record cannot be set, or the command is to run in the background, the
     command is refused, naming each record, its main and why (filing_bad)."""
     bad, kept = [], []
@@ -220,6 +235,7 @@ def filing():
     if recs is None:
         return 0
     why, note = _plugin(_pairs(recs))
+    why = why or _data(_pairs(recs))
     if why:
         deny(why)
         return 0
@@ -396,6 +412,8 @@ def _hold(gh, nums, pairs, bad, lists):
                    f"{common.HOSTF} to its main checkout on this machine, or run conveyor.sh setup in that checkout")
         return
     repo, main = rec
+    # Noted before the adopt, as the pick may hold them first: the watcher's wake of new held issues leaves them out.
+    common.filed_put(repo, nums)
     rc, c = ask(repo, main, "control", "adopt", *nums, capture=True, merge=True)
     # An engine before `control adopt` (a record's pack pins its own) refuses it as a usage error (2): hold them.
     if rc == 2 and "usage: conveyor.sh control" in c:

@@ -679,18 +679,25 @@ cardland() {
 # line written after its landed line; or its P2 and P3 findings at the depth cap go on the self-heals list, each P0 or
 # P1 its own card, its GitHub issues on a filed line (capheals(), dec). Bug: filed before land(), a landing by another card meanwhile refused it as STALE,
 # so it withdrew them and filed them again. A failed step leaves the landing (landfail()): the card ends blocked, its
-# review kept, or, with a follow-up not withdrawn, landed with its filing open; 1.
+# review kept, or, with a follow-up not withdrawn, landed with its filing open; 1. The held issues the owner's FILE
+# answers filed (askedfiled(), lib/decision.sh: each an issue number, or the card id of a follow-up card that an
+# earlier engine made) go on its filed line as asked; with neither filing, on a filed line of
+# their own. A list that cannot be read is a failed step too (ASKEDUNREAD), which `retry <card>` runs again (refiling(),
+# commands/retry.sh).
 landfile() {
+  local fa up=$fileup$dec
+  fa=$(askedfiled "$c" "$n") || { landfail "$ASKEDUNREAD: $fa"; return 1; }
   if [ -n "$fileup" ]; then
     fileup=''; ups=$(followups "$c" "$issue" "$wt.review") \
       || { landfail "the card landed, but the engine could not file its follow-ups. The findings are in the kept review: $ups"; return 1; }
     # Its filed line says why the loop whose findings it files ended: after a GO on a port, the earlier loop's;
     # outside: the outside findings filed, {finding, issue}; commitonly: those no card can fix, none filed (commitonly(), lib/followups.sh).
     fe=$ended; [ "$res" != GO ] || [ -z "$earlyend" ] || fe=$earlyend
-    record "$c" "$n" filed ok "$(jq -c --argjson u "$ups" --slurpfile o <(cat "$wt.outfiled" 2>/dev/null) --arg cm "$(cat "$wt.commitonly" 2>/dev/null)" '. + {followups: $u} + (if $o == [] then {} else {outside: $o} end) + (if $cm == "" then {} else {commitonly: ($cm | split("\n"))} end)' <<<"${fe:-"{}"}")"
+    record "$c" "$n" filed ok "$(jq -c --argjson u "$ups" --argjson a "$fa" --slurpfile o <(cat "$wt.outfiled" 2>/dev/null) --arg cm "$(cat "$wt.commitonly" 2>/dev/null)" '. + {followups: $u} + (if $o == [] then {} else {outside: $o} end) + (if $cm == "" then {} else {commitonly: ($cm | split("\n"))} end) + (if $a == [] then {} else {asked: $a} end)' <<<"${fe:-"{}"}")"
   fi
-  [ -z "$dec" ] || capheals "$c" "$n" "$issue" <<<"$dec" \
+  [ -z "$dec" ] || capheals "$c" "$n" "$issue" "$fa" <<<"$dec" \
     || { landfail "the card landed, but the engine could not write its leftover findings to the self-heals list, or file a P0 or P1 of them as its own card. The findings are in the kept review"; return 1; }
+  [ -n "$up" ] || [ "$fa" = '[]' ] || record "$c" "$n" filed ok "{\"asked\":$fa}"
 }
 # landfile()'s failed filing: each follow-up it filed is withdrawn (unfile(), lib/followups.sh; a pending line too, as
 # when GitHub made an issue whose reply was lost), then the card is blocked with <reason>. One that is not withdrawn

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """idle-fresh.sh -- run by waiter.sh deliver, after lib.sh pending_fresh, before it relays the pending wakes. A wake's
-idle line ("<repo>: Conveyor is idle: ...", or "<repo>: paused: <n> released card(s) wait", watch-conveyor.sh, idle.py
-idlerow()) whose record's snapshot (`conveyor.sh snapshot`), read now, shows it busy, or gives its idle row another text
+idle line ("<repo>: Conveyor is idle: ...", "<repo>: Conveyor is idle, but <n> released card(s) are held: ...", or
+"<repo>: paused: <n> released card(s) wait", watch-conveyor.sh, idle.py idlerow()) whose record's snapshot (`conveyor.sh snapshot`), read now, shows it busy, or gives its idle row another text
 (a pause, a resume or a new count since), is taken out, and "idle" with it from that repo's part of the wake's
 first line; a wake left with no other line is removed. A wake can wait in pending through a whole turn (the held
 waiter) and a /restart, and a `control release` or a `shut --done` in that time makes an issue ready to pick: relayed
@@ -35,13 +35,13 @@ import time
 
 from ..rowsview import g
 from ..snapshot.facts import writeatomic
-from . import common
+from . import common, relheld
 from .flaky_fresh import split
-from .idle import IDLERE, idleline, jq_e
+from .idle import IDLERE, hasrow, idleline, jq_e
 from .watch_conveyor import wake
 
 REPO = re.compile(r"[A-Za-z0-9._-]+")
-# An idle line of either form (idle.py idlerow()): its repo, then IDLERE.
+# An idle line of any form (idle.py idlerow()): its repo, then IDLERE.
 LINE = re.compile(f"(?P<repo>{REPO.pattern})" + IDLERE)
 
 
@@ -85,7 +85,8 @@ def fresh_ok(v):
 
 def busy(repo, held):
     """(code, text): code 0 when its snapshot, built after the last change, has no idle row by the watcher's idle test
-    (idle.py idleline()); 1 when it has one, text that row's text now (IDLETEXT, or the paused line with its count);
+    (idle.py idleline()); 1 when it has one, text that row's text now (IDLETEXT, the paused line with its count, or
+    the held line with the released-but-held parts, relheld.names());
     2 when no snapshot reads; 3 when the one that reads is not shown built after the last change and no fresh one
     reads, or when none reads and the repo's line was held back before. text is None with each code but 1."""
     unread = (3 if repo in held else 2), None
@@ -99,7 +100,7 @@ def busy(repo, held):
         rc, snap = common.ask(repo, main_, "snapshot", "--fresh")
         if rc != 0 or not jq_e(snap, fresh_ok):
             return 3, None
-    t = idleline(snap)
+    t = idleline(snap, relheld.names(repo) if hasrow(snap) else ())
     return (0, None) if t is None else (1, t)
 
 

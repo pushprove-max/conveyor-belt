@@ -5,9 +5,13 @@ when stop.py or unreported.py changes: PYTHONPATH=conveyor python3 -S -m unittes
 python3 conveyor/pylib/tests/foreman/test_stop.py."""
 # unit: conveyor/pylib/foreman/stop.py
 # unit: conveyor/pylib/foreman/unreported.py
+# unit: conveyor/pylib/foreman/relheld.py
+# unit: conveyor/pylib/foreman/watch_conveyor.py
 import importlib
+import io
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -21,6 +25,8 @@ if CODE not in sys.path:
 common = importlib.import_module("pylib.foreman.common")
 stop = importlib.import_module("pylib.foreman.stop")
 unreported = importlib.import_module("pylib.foreman.unreported")
+relheld = importlib.import_module("pylib.foreman.relheld")
+HOSTREAD, FRESHWAITS = relheld.hostread, relheld.freshwaits  # the real readers, for a case whose setUp mocks them
 watch_conveyor = importlib.import_module("pylib.foreman.watch_conveyor")
 MINE = common.mine  # the real reader, for a case whose setUp mocks it
 
@@ -275,6 +281,214 @@ class HostDown(unittest.TestCase):
                                         "recordsNow": {"blocked": [], "waiting": []}, "recordsReadAt": read,
                                         "health": {"time": "2026-11-30T23:55:00Z", "blocked": []}}) + "\n")
                 self.assertEqual(LINE in self.run_at(True), held, read)
+
+
+PART = "c20261210T182707-acme-0"
+RELLINE = f"acme: not yet reported: released but held {PART} (issue #7)"
+
+
+class ReleasedHeld(unittest.TestCase):
+    """unreported() with split part PART of #7 filed held at 2026-12-10T18:27:07Z, and #7 released at 23:00 (the
+    owner's release of #7 did not reach its part, #3230): the reply is refused until a step on the part."""
+
+    def setUp(self):
+        self.t = os.path.realpath(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.t, True)
+        self.part = {"id": PART, "card": None, "title": "Slice 1", "body": "Follow-up of #7: slice 1 of 3.",
+                     "held": True, "filedheld": True, "label": "Split part of #7", "parent": 7,
+                     "time": "2026-12-10T18:27:07Z"}
+        self.waiting = []
+        for name, value in (("FD", self.t), ("PENDING", self.t + "/pending")):
+            p = mock.patch.object(common, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        for name, value in (("mine", mock.Mock(return_value=[("acme", "")])), ("recmain", mock.Mock(return_value="/m")),
+                            ("filing_now", mock.Mock(return_value=1796083200)), ("host_ssh", mock.Mock(return_value=None)),
+                            ("repo_slug", mock.Mock(return_value="example/acme")),
+                            ("blocked_now", lambda repos, both=False: {"blocked": {}, "waiting": {"acme": self.waiting}}
+                             if both else {})):
+            p = mock.patch.object(common, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        self.ctl, self.moved, self.splits, self.waits = {"released": {"7": "2026-12-10T23:00:00Z"}}, None, [], None
+        for name, value in (("hostread", lambda main: {"cards": {"cards": [self.part]}, "ctl": self.ctl,
+                                                       "moved": self.moved, "splits": self.splits}),
+                            ("freshwaits", lambda repo, main: self.waits)):
+            p = mock.patch.object(relheld, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def reason(self, asks=()):
+        return unreported.unreported({"meta": False, "opening": "", "asks": list(asks)}, "")
+
+    def test_the_reply_is_refused_naming_the_part(self):
+        # Bug caught (#3233 D1): no check read held parts, so "Idle" passed while the owner's release of #7 left its
+        # part held for hours. The Stop hook now refuses the reply and names the card id.
+        with open(self.t + "/t.jsonl", "w", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "user", "uuid": "u1", "message": {"content": "status?"}}) + "\n"
+                    + json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Idle"}]}}) + "\n")
+        hook = stop.Hook(json.dumps({"transcript_path": self.t + "/t.jsonl"}))
+        hook.block = mock.Mock(side_effect=SystemExit)
+        with self.assertRaises(SystemExit):
+            stop.reply(hook)
+        self.assertIn(RELLINE, hook.block.call_args[0][0])
+
+    def test_a_step_on_the_part_lets_the_reply_pass(self):
+        # Bug it catches (#3233 D2, D3): a check that kept refusing after the Foreman's step would block every turn.
+        # The release takes held away; the owner's new hold stamps heldat after the release; the question names it.
+        was = dict(self.part)
+        for name, part, asks in (("released", {k: v for k, v in was.items() if k not in ("held", "filedheld")}, ()),
+                                 ("held again", {**was, "heldat": "2026-12-10T23:30:00Z"}, ()),
+                                 ("asked", was, (f"Hold or release {PART}?",))):
+            with self.subTest(name):
+                self.part = part
+                self.assertEqual(self.reason(asks), "")
+        # A question that names another card id is no step on this one.
+        self.part = was
+        self.assertIn(RELLINE, self.reason(("Hold or release c20261210T182707-acme-01?",)))
+
+    def test_a_part_held_for_its_own_reason_does_not_refuse(self):
+        # Bug it catches (#3233 D5): a part whose card waits for the owner's yes to a visible change, or that waits on
+        # another card, is held for its own reason; refusing on it would ask the Foreman to release what must wait.
+        self.waiting = [{"ref": "Slice 1", "card": PART, "since": "2026-12-10T23:10:00Z", "why": "Visible change"}]
+        self.assertEqual(self.reason(), "")
+        self.waiting = []
+        self.part["body"] = "Follow-up of #7: slice 1 of 3.\nDepends on: c20261210T182707-acme-1"
+        self.waits = {"cards": {PART: ["c20261210T182707-acme-1"]}, "issues": {}}
+        self.assertEqual(self.reason(), "")
+        # Bug it catches (review E1): a wait read from the part's own `Depends on:` line outlived the card it named.
+        # The fresh snapshot is the one source: where it names no wait, or is not built, the part is named.
+        for waits in ({"cards": {PART: []}, "issues": {}}, None):
+            with self.subTest(waits=waits):
+                self.waits = waits
+                self.assertIn(RELLINE, self.reason())
+
+    def test_freshwaits_reads_a_snapshot_built_after_the_ask(self):
+        # Bug it catches (review E7): the kept snapshot's waits, built before `control depends 12 remove 11`, still
+        # kept #12 out. The waits come from `snapshot --fresh`; one that fails or does not read gives no waits.
+        snap = {"queue": {"cards": [{"card": PART, "waitsFor": ["c20261210T182707-acme-1"]}, {"card": None}],
+                          "holding": [{"issue": 12, "waitsFor": [11]}, {"issue": 13, "waitsFor": []}]}}
+        got = []
+
+        def ask(repo, main, *args, **kw):
+            got.append(args)
+            return 0, json.dumps(snap)
+        with mock.patch.object(common, "ask", ask):
+            self.assertEqual(FRESHWAITS("acme", "/m"), {"cards": {PART: ["c20261210T182707-acme-1"]},
+                                                         "issues": {"12": [11], "13": []}})
+            self.assertEqual(got, [("snapshot", "--fresh")])
+        # Bug it catches (review E9): after `control dep-guard off` and `control force 12` the snapshot keeps #12's
+        # waitsFor with forced: true, but the pick no longer waits on #11, so #12 must count as waiting on nothing.
+        snap = {"queue": {"cards": [{"card": PART, "forced": True, "waitsFor": ["c20261210T182707-acme-1"]}],
+                          "holding": [{"issue": 12, "forced": True, "waitsFor": [11]}]}}
+        with mock.patch.object(common, "ask", mock.Mock(return_value=(0, json.dumps(snap)))):
+            self.assertEqual(FRESHWAITS("acme", "/m"), {"cards": {PART: []}, "issues": {"12": []}})
+        for rc, out in ((124, json.dumps(snap)), (0, "not json"), (0, "[]"), (0, '{"queue": null}')):
+            with self.subTest(rc=rc, out=out), mock.patch.object(common, "ask", mock.Mock(return_value=(rc, out))):
+                self.assertIsNone(FRESHWAITS("acme", "/m"))
+
+    def test_a_part_filed_as_a_github_issue_is_released_held(self):
+        # Bug it catches (review E2): with rules.splitissues on, a split part is GitHub issue #12 that the control
+        # record holds (splitplace()), not a card; a check of the cards alone never named it.
+        self.part = {}
+        self.ctl = {"held": [12], "released": {"7": "2026-12-10T23:00:00Z"}}
+        self.splits = [{"issue": 7, "filed": [11, 12]}]
+        self.moved = {"12": {"col": "held", "at": "2026-12-10T18:27:07Z", "seen": "2026-12-10T23:50:00Z"}}
+        line = "acme: not yet reported: released but held #12 (issue #7)"
+        self.assertIn(line, self.reason())
+        # Bug it catches (review E6): a question that names a bare #12, or #12 of another project, is no step on acme's
+        # #12; one that names it with its project or repository is.
+        for ask in ("Hold or release #12?", "Should I release beta #12?", "Release other/acme#12?"):
+            with self.subTest(ask):
+                self.assertIn(line, self.reason((ask,)))
+        for ask in ("Should I release acme #12?", "Release example/acme#12?"):
+            with self.subTest(ask):
+                self.assertEqual(self.reason((ask,)), "")
+        # Released and held again by the owner after #7's release: its time in Held is the new hold's.
+        self.moved = {"12": {"col": "held", "at": "2026-12-10T23:30:00Z"}}
+        self.assertEqual(self.reason(), "")
+        # Bug it catches (review E5): `control hold 12` of #12 held already keeps its time in Held; the owner's hold
+        # is dated in its entry's owned (movedhold()).
+        self.moved = {"12": {"col": "held", "at": "2026-12-10T18:27:07Z", "owned": "2026-12-10T23:30:00Z"}}
+        self.assertEqual(self.reason(), "")
+        self.moved = {"12": {"col": "held", "at": "2026-12-10T18:27:07Z", "owned": "2026-12-10T22:00:00Z"}}
+        self.assertIn(line, self.reason())
+        # Held for its own reason: it waits on #11, or on the owner's yes to a visible change.
+        self.moved = {"12": {"col": "held", "at": "2026-12-10T18:27:07Z"}}
+        self.waits = {"cards": {}, "issues": {"12": [11]}}
+        self.assertEqual(self.reason(), "")
+        self.waits, self.waiting = None, [{"ref": "#12", "card": None, "since": "2026-12-10T23:10:00Z", "why": "Visible change"}]
+        self.assertEqual(self.reason(), "")
+
+    def test_foreman_status_names_the_part_above_the_held_list(self):
+        # Bug it catches (#3233 D3): `foreman status` named the part only in its long "held cards" list, with nothing
+        # to say the owner's release of #7 had not reached it, so it sat held for hours. Run through status_needs(),
+        # the status's real caller of the line.
+        watch_record = importlib.import_module("pylib.foreman.watch_record")
+        watch_jq = importlib.import_module("pylib.foreman.watch_jq")
+        for k, v in (("SEEN", self.t + "/conveyor-reported.txt"), ("PROBLEMS", watch_jq.problems()),
+                     ("KINDS", CODE + "/../.claude/scripts/dashboard_needs.json")):
+            p = mock.patch.object(watch_record, k, v)
+            p.start()
+            self.addCleanup(p.stop)
+        h = {"loop": True, "gh": True, "time": "2026-12-10T23:30:00Z", "pushFailingSince": None, "state": "running",
+             "blocked": [], "waiting": [], "stuck": []}
+        q = [{"card": PART, "kind": "Split part of #7", "cardKind": "issue", "created": "2026-12-10T18:27:07Z",
+              "held": True, "waitsFor": [], "rule": None}]
+        snap = json.dumps({"snapshotAt": "2026-12-10T23:30:00Z", "health": h, "belt": [], "queue": {"cards": q},
+                           "open": {"held": []}})
+
+        def status():
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as o:
+                watch_conveyor.status_needs("acme", snap, 1796083200)
+            return [x for x in o.getvalue().splitlines() if x.startswith("acme ")]
+        got = status()
+        self.assertEqual(got[0], f"acme released but held: {PART}", got)
+        self.assertTrue(got[1].startswith(f"acme held cards: {PART} "), got)
+        # Bug it catches (slice D2): a part held for its own reason (here: it waits for the owner's yes to a visible
+        # change) on the line would ask the owner to release what must wait; it stays in the held list alone.
+        self.waiting = [{"ref": "Slice 1", "card": PART, "since": "2026-12-10T23:10:00Z", "why": "Visible change"}]
+        got = status()
+        self.assertEqual([x for x in got if "released but held" in x], [], got)
+        self.assertTrue(got[0].startswith(f"acme held cards: {PART} "), got)
+
+    def test_a_release_before_the_hold_or_none_is_not_released_held(self):
+        # Bug it catches: a part filed held after its issue's release (held for another cause), or an issue never
+        # released, has no release that failed to reach it.
+        self.assertEqual(relheld.released_held({"cards": [self.part]}, {"released": {"7": {"at": "2026-12-10T18:00:00Z"}}}), [])
+        self.assertEqual(relheld.released_held({"cards": [self.part]}, {"released": {}}), [])
+        self.assertEqual(relheld.released_held({"cards": [self.part]}, {"released": {"7": {"at": "2026-12-10T19:00:00Z"}}}),
+                         [(PART, 7)])
+
+    def test_hostread_reads_the_records_of_the_state_folder(self):
+        # Bug it catches: a record read in the wrong order, or from the wrong folder, would find no part ever; a split
+        # line older than the last one of its issue, or one a line that does not read hides, would name the wrong
+        # parts. It runs the real shell command against a stub engine that only answers state-dir.
+        m, st = self.t + "/main", self.t + "/state"
+        os.makedirs(m + "/.conveyor")
+        os.makedirs(m + "/conveyor")
+        os.makedirs(st + "/testactions")
+        os.makedirs(st + "/archive")
+        files = {"/control.json": json.dumps(self.ctl), "/testactions/cards.json": json.dumps({"cards": [self.part]}),
+                 "/moved.json": json.dumps({"12": {"col": "held", "at": "2026-12-10T18:27:07Z"}}),
+                 "/archive/ended.jsonl": "\n".join(json.dumps(x) for x in (
+                     {"card": "c0", "step": "picked", "issue": 11, "entry": "c20261210T182707-acme-1"},
+                     {"card": "c1", "step": "split", "issue": 7, "split": {"filed": [9]}},
+                     {"card": "c0", "step": "landed", "issue": 11})) + "\nnot json\n",
+                 "/cards.jsonl": "\n".join(json.dumps(x) for x in (
+                     {"card": "c1", "step": "picked", "issue": 7},
+                     {"card": "c2", "step": "split", "issue": 7, "split": {"filed": [11, 12]}})) + "\n"}
+        for k, v in files.items():
+            with open(st + k, "w", encoding="utf-8") as f:
+                f.write(v)
+        with open(m + "/.conveyor/project.json", "w", encoding="utf-8") as f:
+            f.write("{}")
+        with open(m + "/conveyor/conveyor.sh", "w", encoding="utf-8") as f:
+            f.write(f'[ "$1" = state-dir ] && echo {shlex.quote(st)}\n')
+        with mock.patch.object(common, "host_ssh", mock.Mock(return_value=None)):
+            self.assertEqual(HOSTREAD(m), {"ctl": self.ctl, "cards": {"cards": [self.part]},
+                                           "moved": {"12": {"col": "held", "at": "2026-12-10T18:27:07Z"}},
+                                           "splits": [{"issue": 7, "filed": [11, 12]}]})
 
 
 if __name__ == "__main__":

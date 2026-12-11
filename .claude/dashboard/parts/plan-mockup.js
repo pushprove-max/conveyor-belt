@@ -2,7 +2,8 @@
 // Plan's stage 3, Mockup lab (parts/plan-page.js draws it): the plan's mockup (GET plan/mockup, which the server
 // serves with its own CSP and a sandbox, dashboard_server_plans.py) in an <iframe sandbox=""> (no allow-scripts, no
 // allow-same-origin) of a fixed height in a scroll box of the page's own, at 1280px or 390px, or 768px as a preview
-// only (no pins), at its own size or scaled to fit. Pins and boxes are kept in the project's draft, each on one
+// only (no pins), at its own size or scaled to fit. Pins and boxes are kept in the project's draft and on the host
+// (PUT api/plans/<id>/pins 1 s after a change, read back from the plan list's pins when the lab is made), each on one
 // (artifactDigest, viewport, theme): one shows only on the version (by its sha256, not its name), the width and the
 // theme it was put on. A click (Pin), a drag (Box), or Enter on the mockup after the arrow keys moved its mark opens
 // an inline composer (no prompt dialog) with Save and Cancel; each pin has Edit, Delete, Reply and Mark addressed, and
@@ -41,18 +42,157 @@
     });
     return { list, bad: raw.length - list.length };
   }
-  // The draft's lab of plan id: the version, width, theme and tool in view, the pins, the open composer (draft) or
-  // reply, the last change's Undo, the keyboard mark and Compare's pair and mode.
-  function stateOf(dr, id) {
+  // The saved artifacts of plan record p (CT_SHELL.planSaved), and version: p lists a mockup version (versionsOf), which
+  // opens stage 3 while a decision has no pick (CT_SHELL.planStages), and batch: p has a stored batch, of any shape
+  // (`plan list`'s batch: null with none) of a plan record, which opens stage 5, where PLAN_FILE.batchOf reads it or
+  // says why not.
+  function savedOf(p) {
+    const s = window.CT_SHELL.planSaved(p);
+    return { ...s, version: versionsOf(p).list.length > 0, batch: s.plan && p.batch !== null && p.batch !== undefined };
+  }
+  // Whether p is a pin or box as the lab writes it (keep() in composer()): a pin of the plan list of any other shape is
+  // left out, never drawn.
+  const KINDS = ['pin', 'box'], STATUSES = ['open', 'addressed'];
+  const inPct = (n) => typeof n === 'number' && n >= 0 && n <= 100;
+  const pinOk = (p) => !!obj(p) && Number.isInteger(p.num) && p.num >= 1 && p.id === `pin-${p.num}` && typeof p.digest === 'string' && SHA.test(p.digest)
+    && VIEWPORTS.some(([k, , , kept]) => kept && k === p.viewport) && THEMES.some(([k]) => k === p.theme) && KINDS.includes(p.kind)
+    && [p.x, p.y, p.w, p.h].every(inPct) && typeof p.note === 'string' && p.note.trim() !== '' && typeof p.anchor === 'string'
+    && typeof p.control === 'string' && STATUSES.includes(p.status) && Array.isArray(p.replies) && p.replies.every((r) => typeof r === 'string');
+  // The pins of plan record p: its pins (`plan list` gives them, as PUT api/plans/<id>/pins kept them: keepPins()),
+  // each of the lab's shape, a second one of a number left out.
+  function pinsOf(p) {
+    const seen = new Set();
+    return (obj(p) && Array.isArray(p.pins) ? p.pins : []).filter((x) => pinOk(x) && !seen.has(x.num) && seen.add(x.num))
+      .map((x) => Object.assign({}, x, { replies: x.replies.slice() }));
+  }
+  // A list of pins as text, its keys in one order: two lists of the same pins give the same text.
+  const canon = (pins) => JSON.stringify(pins.map((p) => Object.keys(p).sort().map((k) => [k, p[k]])));
+  const KNOWN = 20;  // the most lists of pins a plan list read late may still give (put.known, hostPins())
+  // The order of the plan list reads begun (plan-page.js readNow()) and the PUTs of pins ended (keepPins()): each takes
+  // the next number, so a read numbered above a PUT began after the host kept that PUT's pins.
+  let clock = 0;
+  const mark = () => ++clock;
+  const BEGAN = new WeakMap();  // plan record -> the mark() of the plan list read that gave it (listRead())
+  // List, the records a plan list read begun at mark() began gave, with that mark kept for each (BEGAN: hostPins()).
+  function listRead(list, began) { list.forEach((p) => { if (obj(p)) BEGAN.set(p, began); }); return list; }
+  // The draft's lab of plan record plan: the version, width, theme and tool in view, the pins (pinsOf(): the plan
+  // list's when the lab is made, and again from each newer record: hostPins()), the open composer (draft) or reply, the
+  // last change's Undo, the keyboard mark, Compare's pair and mode, the record the pins were last held to (seen), the
+  // newest record given (held: hostPins()), and
+  // the PUT of the pins (put: keepPins()), with put.took the mark() of the read of the last record taken (hostPins()),
+  // and put.base the host's pins as last known: those of the last newer record read (also one with the list of a PUT,
+  // taken or refused) or of the last PUT the host took, whichever came later (merge()); put.at, the same list as the
+  // host gave or took it (rawPins()), is each PUT's base: the host keeps the PUT only while its pins are still that list.
+  // put.made counts the changes and Undos sent on (keepPins()), and put.kept is put.made as it was when the last PUT the
+  // host took was sent: a change numbered up to put.kept reached the host. put.lost holds put.made as it was when each PUT
+  // whose answer was lost was sent while the browser was online: that PUT may have taken its last change, numbered so,
+  // to the host (a change that an Undo undid before a PUT was sent is not in it). st.undid holds, by pin id, each pin an Undo put back:
+  // {to, made}, the copy it put back (canon()) and the number of the change it undid (undo(), merge()).
+  const rawPins = (p) => (obj(p) && Array.isArray(p.pins) ? p.pins : []);
+  function stateOf(dr, plan) {
     if (!obj(dr.mock)) dr.mock = {};
-    if (!dr.mock[id]) {
-      dr.mock[id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins: [], seq: 0, draft: null, reply: null,
-        undo: null, said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 } };
+    if (!dr.mock[plan.id]) {
+      const pins = pinsOf(plan);
+      dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
+        draft: null, reply: null, undo: null, undid: new Map(), said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
+        seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), at: rawPins(plan), ended: 0, took: BEGAN.get(plan) || 0, stale: false, made: 0, kept: 0, lost: new Set() } };
     }
-    return dr.mock[id];
+    hostPins(dr.mock[plan.id], plan);
+    return dr.mock[plan.id];
+  }
+  // The pins of a newer plan record put in lab st (another page kept them on the host), with no Undo back past them.
+  // A record a read gave is newer only when that read began after both the read of the record the lab last took
+  // (put.took) and the end of its last PUT (put.ended): a read that began before gives a list from before, the host's
+  // own or this lab's, and is passed over even when it ends after a newer read. A newer record that gives the list of
+  // the lab's last PUT or last record taken (the last of put.known) leaves the pins and Undo as they are. A record no
+  // read gave (no mark) is held to put.known: the host list this lab last took, then each list it sent since; it gives
+  // a list of put.known when it is that list or an older one, and the ones before that list can no longer come. Not
+  // while a PUT of this lab is in flight or waits, or a composer or reply is open: then the newest record given (held:
+  // the one of the latest read) is kept for later, and taken at the next change (mine: change()), at Undo (undo()) and
+  // before each PUT (keepPins()). After the host refused this lab's pins (put.fail: they are sent at the next change),
+  // or with mine (this lab's pins may hold a change not yet sent, as after Undo of a change that waited: undo()), a
+  // newer record is merged with them (merge()), so the next PUT keeps the pins another page saved; an edit or reply
+  // open on a pin the merge drops is closed, its text said. Each newer record a read gave is the host's list then, so
+  // it is the merge's base (put.base) even when it gives a list of put.known: else a pin another page deleted and put
+  // back would be held as still in the base, and a merge would drop it as deleted here. A read passed over that began
+  // after the one taken but not after the lab's last PUT ended may hold pins another page saved after that PUT: its list
+  // cannot tell, so the lab's next PUT reads the plan list again first (put.stale: keepPins()). Bug: Undo or the next
+  // PUT then sent the list from before, and erased a pin another page saved while the PUT was in flight. A read begun
+  // while a PUT is in flight (put.ended is Infinity until it ends) is passed over the same way, also at a change or
+  // Undo. Bug: such a read taken at a change or Undo became the base, the PUT's answer set the base back to the list it
+  // sent, and the host refused the queued PUT.
+  function hostPins(st, plan, mine = false) {
+    if (!(BEGAN.get(st.held) > BEGAN.get(plan))) st.held = plan;
+    plan = st.held;
+    const put = st.put, began = BEGAN.get(plan), old = st.pins;
+    if (plan === st.seen || (!mine && (put.busy || put.waiting || put.again || st.draft || st.reply))) return;
+    st.seen = plan;
+    if (began !== undefined) {
+      if (began <= put.took) return;
+      if (began <= put.ended) { put.stale = true; return; }
+      put.took = began; put.known = put.known.slice(-1); put.stale = false;
+    }
+    const host = pinsOf(plan), text = canon(host), at = put.known.indexOf(text), base = put.base;
+    if (began !== undefined || at < 0) { put.base = clone(host); put.at = rawPins(plan); }  // a newer read gives the host's list now, also one this lab sent
+    if (at >= 0) { put.known = put.known.slice(at); return; }
+    put.known = [text];
+    const undone = (m) => { const u = st.undid.get(m.id); return !!u && u.to === canon([m]) && (u.made <= put.kept || put.lost.has(u.made)); };
+    const pins = put.fail || mine ? merge(base, st.pins, host, st.seq, undone) : host;
+    Object.assign(st, { pins, seq: Math.max(st.seq, ...pins.map((p) => p.num)), undo: null });
+    if (!pins.some((p) => p.id === st.active)) st.active = '';
+    closeGone(st, old);
+  }
+  // The edit (draft) and reply of lab st open on a pin its new pins no longer have (deleted in another tab), closed,
+  // the text typed in them said; old, the pins before, give the pin's number.
+  function closeGone(st, old) {
+    const gone = (id, what, text) => {
+      if (st.pins.some((p) => p.id === id)) return false;
+      const p = old.find((x) => x.id === id), t = String(text || '').trim();
+      st.said = `Pin #${p ? p.num : id} was deleted in another tab, so your ${what} of it is closed${t ? `: ${t}` : '.'}`;
+      return true;
+    };
+    if (st.draft && st.draft.editId && gone(st.draft.editId, 'edit', st.draft.text)) st.draft = null;
+    if (st.reply && gone(st.reply.id, 'reply', st.reply.text)) st.reply = null;
+  }
+  // Host list theirs merged with lab pins mine, the host refused, made from host list base (put.base). The one rule: a
+  // pin of theirs is changed or removed only when it is still as base had it, and two copies of a pin are never mixed.
+  // So a pin theirs still has as in base is as mine has it (gone if mine deleted it); each other pin of theirs is as
+  // theirs has it; and a pin mine added or changed since base is kept whole: under its own number when theirs has no
+  // pin of that number, else (theirs changed that pin, or gave its number to a new pin) under the next number above
+  // seq and both lists, unless theirs has the same pin. A pin of mine that Undo put back after the host took the change
+  // it undid (undone(m): st.undid, put.kept, put.lost) is no new change of mine but the Undo of one base holds: it gives way where
+  // theirs deleted or changed that pin. Bug: Undo (also a second one) before the PUT of its change answered put back a
+  // pin another tab deleted or replied to since, or kept it again under a new number. A change that a PUT sent online
+  // took, whose answer was lost, counts as taken here, as the host may have kept it (keepPins()): if it did not, the Undo
+  // gives way there too. A pin Undo put back of a change the host refused or was never sent (also one sent offline, or
+  // only in a lost PUT sent after the Undo), and a pin changed again after Undo, are changes of mine as any other. Bug:
+  // with each change up to a lost PUT's number counted as taken, the merge dropped a reply the host never got.
+  function merge(base, mine, theirs, seq, undone) {
+    const key = (p) => canon([p]), was = new Map(base.map((p) => [p.id, key(p)])), ours = new Map(mine.map((p) => [p.id, p]));
+    const out = [], host = new Map(theirs.map((p) => [p.id, p]));
+    theirs.forEach((t) => {
+      if (key(t) !== was.get(t.id)) out.push(t);  // added or changed there
+      else if (ours.has(t.id)) out.push(ours.get(t.id));  // as in base there: as here, gone if deleted here
+    });
+    let next = Math.max(seq, ...theirs.map((p) => p.num), ...mine.map((p) => p.num));
+    mine.forEach((m) => {
+      const b = was.get(m.id), t = host.get(m.id);
+      if (key(m) === b || (b !== undefined && undone(m))) return;  // not changed here, or Undo of a change the host took
+      if (!t) out.push(m);  // added here, or changed here and deleted there
+      else if (key(t) !== b && key(t) !== key(m)) { next += 1; out.push(Object.assign({}, m, { num: next, id: `pin-${next}` })); }
+    });
+    return out;
   }
   // The pins of one (artifactDigest, viewport, theme): the only ones drawn on it.
   const pinsOn = (st, digest, viewport, theme) => st.pins.filter((p) => p.digest === digest && p.viewport === viewport && p.theme === theme);
+  // What lab st shows of the versions list (versionsOf()): v, the version picked, else the newest (null with none);
+  // vp, its width; here, the pins drawn on v at that width and theme (none at a width that takes no pins); open, those
+  // still open. The lab draws them and the stepper's Mockup lab button counts them (plan-page.js countsOf()).
+  function inView(list, st) {
+    const v = list.find((x) => x.name === st.version) || list[list.length - 1] || null, vp = vpOf(st.viewport);
+    const here = v && vp[3] ? pinsOn(st, v.digest, vp[0], st.theme) : [];
+    return { v, vp, here, open: here.filter((p) => p.status === 'open') };
+  }
   // Version v's page, asked for by its name and digest: the server gives it only while the file has that digest, so a
   // frame or a Control diff never shows other text under v's pins (a version saved again before the plan list is read).
   // A lab frame's URL has frame, a token of its own, which the server notes once it serves the frame its version.
@@ -118,8 +258,9 @@
       .finally(() => { r.busy = false; done(); });
     return r;
   }
-  // The check of a lab frame of version v of api.plan, just drawn: a frame asks the server for v on each draw, and the
-  // Board cannot see what it got, so it reads v again at once, kept as readDoc's. A promise of '' if the server still
+  // The check of a lab frame of version v of api.plan, just drawn: a frame asks the server for v once, when it is drawn
+  // new (canvas() keeps a frame and its check across draws), and the Board cannot see what it got, so it reads v again
+  // at once, kept as readDoc's. A promise of '' if the server still
   // serves v by its digest, or of why not (whole: of {why, status}, the server's answer, 409 for v saved again); on a
   // failure the lab is drawn again, and its layer then takes no pin or box.
   function frameCheck(api, v, whole) {
@@ -130,13 +271,15 @@
     });
   }
   // Whether the server served the lab frame of token its version (GET plan/mockup-seen): a promise of '' if it did,
-  // or of why not. Only this tells what the frame got: a read of v apart from it can find v back at its sha256 after
-  // the frame got the 409 of another version.
+  // of why not (a string: the server said it did not), or of {now: why} if the Board could not ask (a network
+  // failure, another answer), which says nothing of the frame. Only this tells what the frame got: a read of v apart
+  // from it can find v back at its sha256 after the frame got the 409 of another version.
   function frameServed(token, v) {
-    if (typeof window.fetch !== 'function') return Promise.resolve('this browser cannot ask');
+    if (typeof window.fetch !== 'function') return Promise.resolve({ now: 'this browser cannot ask' });
     return window.fetch(`plan/mockup-seen?frame=${token}`)
-      .then((res) => (res.ok ? '' : res.status === 404 ? `the frame was not served ${v.name}` : `the server answered ${res.status}`), failure);
+      .then((res) => (res.ok ? '' : res.status === 404 ? `the frame was not served ${v.name}` : { now: `the server answered ${res.status}` }), (e) => ({ now: failure(e) }));
   }
+  const notServed = (why) => typeof why === 'string' && why !== '';
   // ---- the lab ----
   function seg(h, label, opts, on, id, pick, off = () => false) {
     const g = h('div', 'rules-seg');
@@ -157,23 +300,126 @@
     return b;
   };
   const clone = (pins) => pins.map((p) => Object.assign({}, p, { replies: p.replies.slice() }));
-  // A change of the pins, with Undo back to them as they were.
-  function change(st, words, fn) { st.undo = { pins: clone(st.pins), words }; fn(); }
+  // A change of the pins, with Undo back to them as they were, kept on the host (keepPins()). A newer plan record held
+  // (st.held: also one given after api, as while Save checks a new pin's frame) is merged with the change before it is
+  // sent, and ends its Undo (hostPins()). Bugs: the change and its Undo were put on the list from before it, also while
+  // a PUT waited, and their PUT erased a pin another page saved. Its Undo keeps the marks of Undo (st.undid) as they
+  // were; a pin the change changes is no longer one Undo put back.
+  function change(st, api, words, fn) {
+    const was = new Map(st.pins.map((p) => [p.id, canon([p])]));
+    st.undo = { pins: clone(st.pins), words, undid: new Map(st.undid) }; fn();
+    st.pins.forEach((p) => { if (was.get(p.id) !== canon([p])) st.undid.delete(p.id); });
+    hostPins(st, st.held, true); keepPins(st, api);
+  }
+  // The pins of lab st's Undo put back, with the marks of Undo kept with them, and each pin they change marked as put
+  // back by Undo of the last change (st.undid: merge()), whose number is put.made (keepPins() was last called for it),
+  // unless a mark kept already names that copy (an earlier Undo). An Undo with no marks kept (not made by change())
+  // leaves the marks as they are.
+  function putBack(st) {
+    const u = st.undo, now = new Map(st.pins.map((p) => [p.id, canon([p])]));
+    if (u.undid) st.undid = u.undid;
+    u.pins.forEach((p) => {
+      const k = canon([p]), had = st.undid.get(p.id);
+      if (now.get(p.id) !== k && !(had && had.to === k)) st.undid.set(p.id, { to: k, made: st.put.made });
+    });
+    st.pins = u.pins; st.undo = null;
+  }
+  // Undo of lab st's last change (its Undo button): the composer and reply are closed, then a newer plan record held
+  // (while they were open or a PUT waited) is merged with the pins (hostPins()), which ends Undo; only an Undo still
+  // there puts its pins back and sends them. Bug: Undo PUT the list from before a pin another page saved since.
+  // A change that still waits for its PUT is never sent: its pins are put back first and its wait ends, so a newer
+  // record held while it waited is taken too, merged with the pins put back (merge(): they may hold earlier changes
+  // that waited for the same PUT), and the result is sent. Bugs: Undo before the wait ended passed over that record and
+  // PUT the list from before the other page's pin; and, when it took that record, it lost those earlier changes.
+  function undo(st, api) {
+    const put = st.put;
+    st.draft = null; st.reply = null;
+    if (put.waiting && st.undo) {
+      put.gen += 1; put.waiting = false; putBack(st);
+      hostPins(st, st.held, true); keepPins(st, api);
+      return;
+    }
+    hostPins(st, st.held, true);
+    if (!st.undo) return;
+    putBack(st); keepPins(st, api);
+  }
+  const KEEP_MS = 1000;  // the pins go to the host this long after their last change
+  // The pins of lab st sent to the host (PUT api/plans/<id>/pins) KEEP_MS after the last change: a change made before
+  // then puts the send off again (gen; waiting while a change's wait runs). One PUT at a time: a send due while one is in
+  // flight is made once it ends, with the pins as they are then, so no change is lost to a PUT that ends after it; if a
+  // newer change waits then, its own timer sends. A newer plan record held while the PUT waited is merged with the pins
+  // first (hostPins()), so the PUT keeps a pin another page saved then. Each PUT has the base put.at, so the host
+  // refuses it when another page saved pins this lab has not read yet (they are merged at the next read: put.fail).
+  // Bug: a PUT sent before that read (also Undo's) replaced the host's list and erased those pins. A refusal is said in
+  // the lab until a later PUT is taken. The mark() of each PUT's end is kept (put.ended: hostPins(); Infinity while it
+  // is in flight). After a read passed
+  // over as one that may be from before that end (put.stale), the plan list is read again (api.read()) and its record
+  // taken first, so the PUT keeps a pin another page saved while the last PUT was in flight; a failed read is said as a
+  // refusal. Each call takes the next number (put.made: a change, or an Undo), and a PUT the host took sets put.kept to
+  // the number as it was when that PUT was sent. A PUT sent online whose answer was lost (the fetch failed) adds that
+  // number to put.lost, as the host may have kept it; one sent while the browser said it was offline (navigator.onLine)
+  // never left it. Bug: Undo after such a PUT put back a pin another tab deleted since, and the next PUT stored it again.
+  function keepPins(st, api) {
+    st.put.made += 1;
+    if (typeof window.fetch !== 'function') return;
+    const put = st.put, gen = ++put.gen, id = api.plan.id, repo = api.repo;
+    const refused = (why) => { st.said = put.fail = `The pins are not kept on the host: ${why}. They are kept at the next change.`; api.paint(); };
+    const send = () => {
+      if (put.busy) { put.again = true; return; }
+      const was = st.pins;
+      hostPins(st, st.held, true);
+      if (st.pins !== was) api.paint();
+      if (put.stale) {
+        put.busy = true; put.again = false;
+        api.read().then((r) => {
+          const plan = (Array.isArray(r.list) ? r.list : []).find((p) => obj(p) && p.id === id);
+          if (r.failed || !plan) return r.failed || `the plan list has no plan ${id}`;
+          const was = st.pins;
+          hostPins(st, plan, true); put.stale = false;  // the read began after the last PUT ended: its record is taken
+          if (st.pins !== was) api.paint();
+          return '';
+        }, failure).then((why) => {
+          put.busy = false;
+          if (why) refused(why);
+          if (!put.waiting && (!why || put.again)) send();
+        });
+        return;
+      }
+      put.busy = true; put.again = false; put.ended = Infinity;  // not ended: a read begun now may be from before it
+      const pins = clone(st.pins), base = put.at, made = put.made;
+      const online = !(window.navigator && window.navigator.onLine === false);  // offline, the PUT never leaves the browser
+      let lost = false;  // no answer came (the fetch failed): the host may have kept the PUT
+      put.known = put.known.concat(canon(pins)).slice(-KNOWN);
+      window.fetch(`api/plans/${encodeURIComponent(id)}/pins`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo, pins, base }) })
+        .then((res) => (res.ok ? '' : res.text().then((t) => String(t).trim() || `the server answered ${res.status}`)), (e) => { lost = true; return failure(e); })
+        .catch(failure)
+        .then((why) => {
+          put.busy = false; put.ended = mark();
+          if (!why) { put.base = pins; put.at = pins; put.kept = made; }
+          if (lost && online) put.lost.add(made);  // for Undo alone (merge()): the base stays, as the host may not have the PUT
+          if (why) refused(why);
+          else if (put.fail) { if (st.said === put.fail) st.said = ''; put.fail = ''; api.paint(); }
+          if (put.again && !put.waiting) send();
+        });
+    };
+    put.waiting = true;
+    window.setTimeout(() => { if (gen === put.gen) { put.waiting = false; send(); } }, KEEP_MS);
+  }
   const where = (p) => p.anchor || `${p.kind} (${Math.round(p.x)}%, ${Math.round(p.y)}%)`;
   // Stage 3 drawn from api: {plan, repo, dr, busy, paint() (the page drawn again, the focus kept on the control of
-  // its id), iterate(message, count) (a planner turn armed in the bar)} (plan-page.js's).
+  // its id), iterate(message, count) (a planner turn armed in the bar), read() (the plan list read again: a promise of
+  // the read, {list, failed}, once it ends)} (plan-page.js's).
   function el(h, ctx, api) {
-    const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan.id);
+    const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
     sec.dataset.stage = '3';
     sec.append(h('h3', 'board-head', '3. Mockup lab'));
     if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
-    const v = list.find((x) => x.name === st.version) || list[list.length - 1];
+    const { v, vp, here, open } = inView(list, st);
     if (!v) { sec.append(h('p', 'board-from', 'The plan has no mockup to show yet. Ask the planner in the chat below.')); return sec; }
     st.version = v.name;
     // A version the server refused (saved again since the plan list was read) takes no pin or box: its frame shows
     // the server's error page, not the text of v.digest.
-    const vp = vpOf(st.viewport), doc = readDoc(api.repo, api.plan, v, api.paint), pinnable = vp[3] && !doc.failed, tool = pinnable ? st.tool : 'browse';
-    const here = vp[3] ? pinsOn(st, v.digest, vp[0], st.theme) : [], open = here.filter((p) => p.status === 'open');
+    const doc = readDoc(api.repo, api.plan, v, api.paint), pinnable = vp[3] && !doc.failed, tool = pinnable ? st.tool : 'browse';
     // A change of version, width or theme closes the composer: what it holds is of the one it was opened on.
     const scope = (fn) => () => { fn(); st.draft = null; st.reply = null; st.active = ''; api.paint(); };
     const bar = h('div', 'mock-toolbar'), pick = h('div', 'mock-pick');
@@ -200,7 +446,7 @@
     if (st.undo) {
       const row = h('div', 'plan-bar-row mock-undo');
       row.append(h('span', 'plan-bar-what', st.undo.words), btn(h, 'Undo', 'btn btn-quiet', 'plan-pin-undo', () => {
-        st.pins = st.undo.pins; st.undo = null; st.draft = null; st.reply = null; api.paint(); quiet('plan-mock-layer');
+        undo(st, api); api.paint(); quiet('plan-mock-layer');
       }));
       side.append(row);
     }
@@ -210,10 +456,35 @@
     sec.append(grid);
     return sec;
   }
+  // The frame canvas() draws, st.frame: {was, the frame kept from the draw before, or null; kept, that frame or a new
+  // one}, by the rule above canvas().
+  function keptFrame(h, st, api, v, vp) {
+    const key = [docKey(api.repo, api.plan.id, v), vp[0], st.theme, st.fit].join('\n'), f = st.frame;
+    const was = f && f.key === key && f.scroll.isConnected && !(f.bad && f.plan !== api.plan) ? f : null;
+    const kept = was || { key, token: frameToken(), seen: null, bad: false, plan: null, scroll: h('div', `mock-scroll${st.fit ? ' fit' : ''}`) };
+    st.frame = kept;
+    if (!kept.bad && kept.plan !== api.plan) {
+      // A kept frame under a new plan record: the server is asked what it served it, as a frame can get the error page
+      // of v saved again while its own check reads v. It is asked once the frame has loaded, as the server notes a
+      // frame only once it has written its page (it waits for a page it still writes: plan_frame_wait()). Bug: asked
+      // while the frame loaded, it got 404 and was drawn new.
+      if (kept.plan) kept.loaded.then(() => frameServed(kept.token, v)).then((why) => { if (notServed(why) && st.frame === kept && !kept.bad) { kept.bad = true; kept.plan = null; api.paint(); } });
+      kept.plan = api.plan;
+    }
+    return { was, kept };
+  }
   // The mockup in its scroll box, with the layer the pins are put on over it.
+  // The scroll box, its stage and its frame (with the frame's token and check, st.frame) are kept from the draw before
+  // while they show the same page: the version (docKey()), width, theme and fit. Then only the layer is drawn again, and
+  // a mock-scroll-hold stands in the new draw where swap() keeps the box. A read of v that fails or ends well does not
+  // draw a new frame: only a frame the Board found may not show v (bad: its own check failed, or the server said it
+  // was not served v, at Save or, once the frame has loaded, at its first draw under a new plan record) is drawn new,
+  // once the plan list is read again (a new plan record, kept.plan the last one it was drawn under before), as v is
+  // read again then and may be served again. Bug: each draw, as a pin's open or save, made a new box and frame, so the mockup loaded again and
+  // its box went back to the top.
   function canvas(h, ctx, st, api, v, vp, tool, here) {
-    const box = h('div', 'mock-canvas'), scroll = h('div', `mock-scroll${st.fit ? ' fit' : ''}`), stage = h('div', 'mock-stage'), layer = h('div', 'mock-layer');
-    stage.dataset.vp = vp[0]; stage.dataset.px = String(vp[2]);
+    const { was, kept } = keptFrame(h, st, api, v, vp);
+    const box = h('div', 'mock-canvas'), layer = h('div', 'mock-layer');
     layer.id = 'plan-mock-layer'; layer.dataset.tool = tool;
     if (tool !== 'browse') {
       layer.tabIndex = 0;
@@ -231,17 +502,56 @@
     const mark = h('span', 'mock-mark');
     mark.style.left = `${st.mark.x}%`; mark.style.top = `${st.mark.y}%`;
     layer.append(mark);
-    const token = frameToken();
-    placing(layer, mark, st, api, tool, v.digest, tool === 'browse' ? null : frameCheck(api, v), token);
-    stage.append(frame(h, mockUrl(api.repo, api.plan.id, v, token), `Mockup ${v.name}, ${vp[1]}, sandboxed`, st.theme), layer);
-    if (st.fit) { stage.classList.add('fit'); after(() => fit(stage)); }
-    scroll.append(stage);
+    if (tool !== 'browse' && !kept.seen) kept.seen = frameCheck(api, v).then((why) => { if (why) kept.bad = true; return why; });
+    placing(layer, mark, st, api, tool, v.digest, tool === 'browse' ? null : kept.seen, kept.token);
+    let scroll = kept.scroll;
+    if (was) {
+      scroll.querySelector('.mock-layer').replaceWith(layer);
+      scroll = h('div', 'mock-scroll-hold');
+      scroll.keep = kept.scroll;
+    } else {
+      const stage = h('div', 'mock-stage');
+      stage.dataset.vp = vp[0]; stage.dataset.px = String(vp[2]);
+      const f = frame(h, mockUrl(api.repo, api.plan.id, v, kept.token), `Mockup ${v.name}, ${vp[1]}, sandboxed`, st.theme);
+      kept.loaded = new Promise((done) => f.addEventListener('load', done, { once: true }));
+      stage.append(f, layer);
+      if (st.fit) { stage.classList.add('fit'); after(() => fit(stage)); }
+      scroll.append(stage);
+    }
     const foot = h('div', 'mock-foot');
     foot.append(ctx.text.fill(h('span', 'board-from'), `Isolated \`<iframe sandbox="">\` · ${v.name} · ${vp[1]} · ${st.theme} · ${here.length} pin${here.length === 1 ? '' : 's'} of this version, width and theme.`, '', new Set(), 'why'),
       h('span', 'board-from', !vp[3] ? 'Preview only: no pins at this width.' : tool === 'browse' ? 'Browse: neither Enter nor a click puts a pin or box.'
         : 'Keyboard: focus the mockup, move the mark with the arrow keys, Enter to put it there.'));
     box.append(scroll, foot);
     return box;
+  }
+  // Root shows studio, a new draw of the Plan page, in place of its old draw. Where studio keeps the lab's scroll box
+  // (canvas(): its mock-scroll-hold), the box never leaves the page, as a frame taken out of the page (even moved by
+  // insertBefore) loads again and its box goes back to the top: the old draw's elements that hold the box take the
+  // new draw's attributes and children in place, and the new draw's elements on that line, which hold no listener,
+  // are dropped. If the old draw does not hold the box on the same line of elements, the box moves to the hold. The
+  // attributes are written with ctx.setAttr (only a value that differs).
+  function swap(root, studio, ctx) {
+    const hold = studio.querySelector('.mock-scroll-hold'), box = hold && hold.keep;
+    if (!box) { root.replaceChildren(studio); return; }
+    const line = (n, top) => { const a = [n]; while (a[0] !== top && a[0].parentNode) a.unshift(a[0].parentNode); return a[0] === top ? a : null; };
+    const fresh = line(hold, studio), old = line(box, root);
+    if (!old || old.length !== fresh.length + 1 || fresh.some((n, i) => n.tagName !== old[i + 1].tagName)) {
+      root.replaceChildren(studio); hold.replaceWith(box); return;
+    }
+    Array.from(root.childNodes).forEach((n) => { if (n !== old[1]) n.remove(); });
+    for (let i = 0; i < fresh.length - 1; i++) {
+      const was = old[i + 1], now = fresh[i], keep = old[i + 2], skip = fresh[i + 1];
+      Array.from(was.attributes).forEach((a) => { if (!now.hasAttribute(a.name)) ctx.setAttr(was, a.name, null); });
+      Array.from(now.attributes).forEach((a) => ctx.setAttr(was, a.name, a.value));
+      Array.from(was.childNodes).forEach((n) => { if (n !== keep) n.remove(); });
+      let before = true;
+      Array.from(now.childNodes).forEach((n) => {
+        if (n === skip) before = false;
+        else if (before) was.insertBefore(n, keep);
+        else was.append(n);
+      });
+    }
   }
   // The layer's ways to open a composer with tool: a click (pin), a drag (box), or Enter at the mark the arrow keys move.
   // The draft keeps digest, the sha256 of the version the frame was asked for, seen, the frameCheck() of the frame it
@@ -288,8 +598,9 @@
   // Save of the new pin or box d of version v: kept (keep()) once the check of the frame it was put on ends, and then
   // served(): the server's word on what that frame got (frameServed()), then check(): a check of v now (frameCheck()),
   // with the note as it is then: a Save clicked again while they run keeps nothing more. Not kept (refuse(why)) if the
-  // frame's check or served() fails (its points may be of the page the server gave in place of v), or check() alone
-  // fails (its {why, status}: a 409 is v replaced since it was put, any other a read that did not end, as a timeout),
+  // frame's check or served() fails (its points may be of the page the server gave in place of v), or served() could
+  // not ask or check() fails ({now} or {why, status}: a 409 is v replaced since it was put, any other a read that did
+  // not end, as a timeout),
   // or if it was put on another sha256 of v (the plan list read again since); empty() if the note is empty by then.
   // Bugs: the frame's check alone was read, which could read v before the frame got the 409 of v saved again; then a
   // second read of v alone, which v restored to its sha256 passed too; then a v replaced after a good frame was said
@@ -321,10 +632,10 @@
     const cancel = () => { st.draft = null; api.paint(); quiet(was ? `plan-pin-edit-${was.id}` : 'plan-mock-layer'); };
     const keep = (note, controls) => {
       const got = anchorOf(controls, d.anchor);
-      if (was) change(st, `Edited pin #${was.num}.`, () => Object.assign(was, { note, anchor: got.anchor, control: got.control }));
+      if (was) change(st, api, `Edited pin #${was.num}.`, () => Object.assign(was, { note, anchor: got.anchor, control: got.control }));
       else {
         const num = st.seq + 1;
-        change(st, `Added pin #${num}.`, () => {
+        change(st, api, `Added pin #${num}.`, () => {
           st.seq = num;
           st.pins.push({ id: `pin-${num}`, num, digest: v.digest, viewport: st.viewport, theme: st.theme, kind: d.kind, x: d.x, y: d.y, w: d.w, h: d.h, note, anchor: got.anchor, control: got.control, status: 'open', replies: [] });
         });
@@ -337,10 +648,14 @@
     // v's controls as last read when the pin is kept, not doc's of this draw: Save's own read of v (frameCheck()) may
     // have ended since, as after a read that timed out, whose doc had no controls.
     const controls = () => (docs.get(docKey(api.repo, api.plan.id, v)) || doc).controls;
+    // A frame the server said it did not serve v is drawn new once the plan list is read again (canvas()); one the
+    // Board could not ask about is kept, and Save is refused as a read that did not end. Bug: a network failure marked
+    // a good frame bad.
+    const served = () => frameServed(d.frame, v).then((why) => { if (notServed(why) && st.frame && st.frame.token === d.frame) st.frame.bad = true; return why; });
     const save = () => {
       if (!d.text.trim()) empty();
       else if (was) keep(d.text.trim(), controls());
-      else saveNew(st, d, v, () => frameServed(d.frame, v), () => frameCheck(api, v, true), () => keep(d.text.trim(), controls()), refuse, empty);
+      else saveNew(st, d, v, served, () => frameCheck(api, v, true), () => keep(d.text.trim(), controls()), refuse, empty);
     };
     [t, a].forEach((f) => f.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
@@ -364,12 +679,12 @@
       st.draft = { kind: p.kind, x: p.x, y: p.y, w: p.w, h: p.h, editId: p.id, text: p.note, anchor: p.control, why: '' };
       st.reply = null; api.paint(); quiet('plan-pin-text');
     }), btn(h, 'Delete', 'btn btn-quiet', `plan-pin-del-${p.id}`, () => {
-      change(st, `Deleted pin #${p.num}.`, () => { st.pins = st.pins.filter((x) => x.id !== p.id); });
+      change(st, api, `Deleted pin #${p.num}.`, () => { st.pins = st.pins.filter((x) => x.id !== p.id); });
       if (st.draft && st.draft.editId === p.id) st.draft = null;
       api.paint(); quiet('plan-pin-undo');
     }), btn(h, 'Reply', 'btn btn-quiet', `plan-pin-reply-${p.id}`, () => { st.reply = { id: p.id, text: '' }; api.paint(); quiet('plan-reply-text'); }),
     btn(h, p.status === 'open' ? 'Mark addressed' : 'Reopen', 'btn btn-quiet', `plan-pin-stat-${p.id}`, () => {
-      change(st, `${p.status === 'open' ? 'Marked addressed' : 'Reopened'} pin #${p.num}.`, () => { st.pins.find((x) => x.id === p.id).status = p.status === 'open' ? 'addressed' : 'open'; });
+      change(st, api, `${p.status === 'open' ? 'Marked addressed' : 'Reopened'} pin #${p.num}.`, () => { st.pins.find((x) => x.id === p.id).status = p.status === 'open' ? 'addressed' : 'open'; });
       api.paint();
     }));
     card.append(row);
@@ -384,7 +699,7 @@
     const save = () => {
       const text = r.text.trim();
       if (!text) return;
-      change(st, `Replied to pin #${p.num}.`, () => { st.pins.find((x) => x.id === p.id).replies.push(text); });
+      change(st, api, `Replied to pin #${p.num}.`, () => { st.pins.find((x) => x.id === p.id).replies.push(text); });
       st.reply = null; api.paint(); quiet(`plan-pin-reply-${p.id}`);
     };
     t.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } });
@@ -395,7 +710,7 @@
   }
   // ---- Compare: a modal of CT_OVERLAYS, drawn anew for each pair and mode picked ----
   function compare(h, ctx, api) {
-    const OV = window.CT_OVERLAYS, { list } = versionsOf(api.plan), st = stateOf(api.dr, api.plan.id), c = st.cmp;
+    const OV = window.CT_OVERLAYS, { list } = versionsOf(api.plan), st = stateOf(api.dr, api.plan), c = st.cmp;
     if (!OV || list.length < 2) return;
     const was = byId('plan-compare-modal');
     if (was) was.remove();
@@ -476,5 +791,5 @@
     });
     return box;
   }
-  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, stateOf, pinsOn, controlsOf, controlDiff, anchorOf, saveNew, el };
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, change, undo, pinsOn, inView,controlsOf, controlDiff, anchorOf, saveNew, el, swap };
 })();

@@ -558,7 +558,7 @@ stepsusd() {
 ARCHLESS='def archless($a): ($a | map("\(.card)\t\(.step)\t\(.time)") | INDEX(.)) as $k | map(select($k["\(.card)\t\(.step)\t\(.time)"] == null));'
 # shellcheck disable=SC2034 # SPENTSTEPS is read by repeatcount() in lib/repeats.sh
 SPENTSTEPS='[foreach (.[] | objects) as $x ({j: {}}; .t = (if $x.step == "review" then .j[$x.card | tostring] else null end) | .j |= (del(.[$x.card | tostring]) | if $x.step == "judge" and $x.of == "review" then .[$x.card | tostring] = $x.time else . end); .t as $jt | $x | .time as $t
-  | (if (.step | IN("seats", "build", "review", "fix", "rebase")) or ((.step | IN("warm", "grown", "fit")) and (.usage | type) == "object") or ((.step | IN("grown", "fit")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
+  | (if (.step | IN("seats", "build", "review", "fix", "rebase", "whole")) or ((.step | IN("warm", "grown", "fit")) and (.usage | type) == "object") or ((.step | IN("grown", "fit")) and (.unread | type) == "string") then . elif .step == "blocked" and (.spent | type) == "object" then {time: $t} + .spent else empty end)
   | ., (.judge | objects | select(has("sec")) | {step: "judge", model, usage, tokens, time: ($jt // $t)}))]'
 # The views of the card records (pylib/views.py, the module pylib.views: its usage names each view and its args): the
 # card lines on stdin, the view's JSON on stdout (one array, or for health a line of each card line). A line with a known field not of its type fails the view, the

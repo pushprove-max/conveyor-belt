@@ -790,12 +790,18 @@ These test files always run:
 
 - a file whose entry in `test.files` sets `"noCache": true` (the default is `false`);
 - a file that reads or looks for a path outside your checkout, outside `$TMPDIR` and outside the system folders
-  (`/usr`, `/lib`, `/proc`, `/dev` and `/tmp`). Conveyor cannot see a change there, so it keeps no pass of that file.
+  (`/usr`, `/lib`, `/proc`, `/dev` and `/tmp`) and system files (`/bin/sh`, `/etc/ssl`, `/etc/ubuntu-fips` and
+  `/var/lib/crypto-config`). Conveyor cannot see a change there, so it keeps no pass of that file.
   The run's own log folder does not count: Conveyor empties it for each run. The Git folders of a card's own
   worktree also do not count: its folder under the common Git folder's `worktrees/`, and the common Git folder
-  outside `worktrees/`. A read in the folder of another worktree still counts.
-  A program that you start by its name looks for itself in each `PATH` folder. If a `PATH` folder is in your home
-  folder, start the program by its full path;
+  outside `worktrees/`. A read in the folder of another worktree still counts. The machine's host file and the shell
+  test accelerator's build in your cache folder also do not count: they set where and how a test runs, not its
+  result.
+  A program that you start by its name looks for itself in each `PATH` folder. A test file that runs through
+  `test.fileCommand` under the tracer gets a `PATH` that finds the same programs with no lookup in your home folder,
+  and an empty `HOME` of its own. Your config, cache and data folders (`XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and
+  `XDG_DATA_HOME`) stay the same. With `test.fullPerFile: true`, if a `PATH` folder is in your home folder,
+  start the program by its full path;
 - each file of a run of failed cases alone.
 
 With `"manifest"`, a suite run does not use the passes of an earlier suite run. Thus a file that always runs is not
@@ -1981,6 +1987,8 @@ Conveyor puts each open issue in one of three groups, by who opened it:
 Each group has its own start rule:
 
 - Your new issues start where `start` says: `conveyor.sh control start queue` or `conveyor.sh control start held`.
+  With `held`, the pick holds each new issue that has no release, also one filed outside the Foreman's session. The
+  Board shows it in Held with **New, not released**.
 - A collaborator's new issues start where `startCollaborator` says: `conveyor.sh control start collaborator queue` or
   `conveyor.sh control start collaborator held`. It is `held` by default. Any other word changes nothing. `start`
   does not hold a collaborator's issue. When you set `startCollaborator` to `held`, a collaborator's issues that are

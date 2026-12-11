@@ -465,7 +465,7 @@ class Grown(Shape):
 
 Step = Literal["picked", "split", "worktree", "deps", "brief", "start", "build", "review", "test", "fix", "rebase", "filed",
                "landed", "closed", "blocked", "push", "pushed", "issue", "bugproof", "grown", "lint", "seats", "judge",
-               "amend", "decision", "warm", "land", "fit", "loopend"]
+               "amend", "decision", "warm", "land", "fit", "loopend", "whole"]
 STEPS = get_args(Step)
 # A land refused line's reason (landrefused(), lib/claim.sh) and a fit line's fitKind (fitrec(), lib/claim.sh).
 REFUSALS = ("stale", "passed", "release", "turn", "contract")
@@ -496,6 +496,7 @@ class CardRecord(Shape):
     pass_: Any = key("pass", ABSENT)
     rounds: Any = ABSENT
     followups: ANums = ABSENT
+    asked: Annotated[list[float | str], ALT] = ABSENT  # what the owner's FILE answers filed (askedfiled(), lib/decision.sh; landfile(), lib/cardland.sh): an issue's number, a follow-up card's id
     outside: Annotated[list[Outside], nonempty] | None = ABSENT
     commitonly: Annotated[Strs, nonempty] | None = ABSENT  # findings only about the landed commit's message, never filed (commitonly(), lib/followups.sh)
     sec: ANum = ABSENT
@@ -690,7 +691,7 @@ def card_rules(r):
         step != "landed" or (len(g("sha")) > 0 and isinstance(g("product"), bool) and g("done") is None)
         or (g("done") == "main" and g("sha") == "" and g("product") is None),
         all(g(k) is None or step == "landed" for k in ("done", "zeroTests")),
-        all(g(k) is None or step == "filed" for k in ("outside", "commitonly")),
+        all(g(k) is None or step == "filed" for k in ("outside", "commitonly", "asked")),
         g("offService") is None or step == "worktree" or (step == "start" and of == "split"),
         g("rollout") is None or step == "review" or (step == "landed" and len(g("rollout")) > 0),
         all(g(k) is None or step == "picked" for k in ("tip", "testFile", "noIssue")),

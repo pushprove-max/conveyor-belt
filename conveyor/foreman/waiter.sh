@@ -87,7 +87,7 @@ AFTER=''
 [ -n "$MODE" ] || AFTER=$(jq -r '.stop_hook_active | booleans' <<<"$IN" 2>/dev/null)
 SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/waiter.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh" || exit 0
-# IDLERE: idle.py's pattern of the end of an idle line, either form (idle-fresh.sh --text), for pending_run, which --check never runs. Read here at the
+# IDLERE: idle.py's pattern of the end of an idle line, any form (idle-fresh.sh --text), for pending_run, which --check never runs. Read here at the
 # start, not at a relay: the install can be removed while the waiter runs, and its WATCHER DOWN wake must still go.
 # exec 7>&- first in the $(...) subshell: a --held waiter holds waiter.lock on fd 7, and neither the subshell nor the
 # read may hold it on past a TERM to the waiter (the next hook would find the lock held and start no waiter).

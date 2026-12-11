@@ -208,8 +208,9 @@
     const v = Object.prototype.hasOwnProperty.call(lastAll(), repo) ? lastAll()[repo] : null;
     if (!(v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo)) return null;
     // One kept with no steps of its change (of: one an older page saved) has no Undo: sent, it would not be checked.
-    // An Undo of Order first an older page saved, with a hold step (orderUndoOld): kept with no Undo.
-    const undo = isUndo(v.undo) && !orderUndoOld(v.what, v.undo) && Array.isArray(v.of) && v.of.every(isStep) ? v.undo : null;
+    // An Undo of Order first an older page saved, with a hold step (orderUndoOld): kept with no Undo. One of a lower
+    // cap an older page saved as two steps goes as one (capOne, parts/rules-lanes.js).
+    const undo = isUndo(v.undo) && !orderUndoOld(v.what, v.undo) && Array.isArray(v.of) && v.of.every(isStep) ? capOne(v.undo) : null;
     return Object.assign({}, v, { undo, of: undo ? v.of : null });
   }
   const lastPut = (all) => { try { window.localStorage.setItem(LAST_KEY, JSON.stringify(all)); } catch { /* it then shows for no later visit */ } };
@@ -325,8 +326,8 @@
   // project was picked goes to the project the change was made in, never to the one picked since. A whole order is
   // built from the pins shown: while a change from the Board to the same project is out, it and an unpin wait (DASH_APP.control). again: the Undo the line keeps when the host refuses a step (an Undo refused as the pins changed since, to click again). told(rec): the line when all are done, from the host's last record (null: none), in place of the forecast one when it gives one (Order first: how many pins are still held).
   function run(steps, what, done, undo, to, again, told) {
-    const notes = [];  // an Undo of Order first: which issues its holds left queued (orderBack), the line when all are done
-    if (!(steps = orderBack(steps, notes))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
+    const notes = [], kept = [], asked = steps;  // an Undo of Order first: which issues its holds left queued (orderBack), the line when all are done
+    if (!(steps = orderBack(steps, notes, kept))) return Promise.resolve(false);  // an Undo of Order first, from the newest pins
     const repo = to || S.d.repo;
     if (S.out.has(repo) || (steps.some((x) => x[0] === 'order' || x[0] === 'unpin') && window.DASH_APP.control.out(repo))) return wait();  // refused: its Wait keeps the Undo that line had, as nothing was undone
     // Its answer shows in the panel it was asked from, whatever panel is clicked while it is out; asked from the setup, each action goes with setup: true (post()).
@@ -426,6 +427,7 @@
     return next().then((ok) => {
       if (ok) {
         if (rule && repo === OB.repo) onbSet(rule);
+        what = keptWhat(what, asked, kept);  // an issue the host did not hold again is not named as held again
         undo = lanesFrom(undo, left); const held = lanesLeft(undo, left), of = undoesOf(steps), at = lastWrite(what, undo || null, repo, held, of, !!left);
         const u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => undoRun(undo, what, repo, u, of, at, !!left)), repo) : null;
         if (done && repo === S.d.repo) done();
@@ -509,7 +511,7 @@
     allLab.append(allBox, h('span', null, `Select all shown (${shown.length})`));
     acts.append(allLab, h('span', 'board-from', `${picked.length} selected`), ...(all.length ? [h('p', 'board-from help-line', 'Select issues. Hold stops them. Queue lets Conveyor pick them. Order first builds them first.')] : []));  // help: open issues only
     // Held by you is the record's hold, whatever state shows first (a blocked or building issue may be held too). A
-    // split umbrella is never queued (openIssues, split), and `control release` refuses one (splitholds(), lib/control.sh).
+    // split umbrella is never queued (openIssues, split), and `control release` keeps its hold (splitholds(), lib/control.sh).
     const group = {
       hold: picked.filter((x) => !x.mine), release: picked.filter((x) => x.mine && !x.split),
       order: picked.filter((x) => x.state !== 'building'), retry: picked.filter((x) => x.state === 'blocked'),
@@ -571,7 +573,8 @@
   }
   // An Undo's steps u sent, from the line Last change here or from the line that says the change u undoes (what) was
   // done: the Undo of one setting is that setting's change, with its own Undo read from the record shown (as send's),
-  // so the value undone can be put back; of a preset write, or of many steps, "undid: <what>", with none. repo: the
+  // so the value undone can be put back; of a preset write, of many steps, or of a lower cap with the lanes it cut
+  // (capEdit, parts/rules-lanes.js: a cap read back alone would not cut them again), "undid: <what>", with none. repo: the
   // project of the change (undoAsk sends it only while that project shows); again: the Undo a refused one keeps.
   // of: the change's steps of settings (undoesOf); at: its time in Last change here (lastWrite). Each step of a setting
   // goes with them (undoes, post()), and the engine, under the lock of its write, refuses it when that change, made
@@ -584,7 +587,7 @@
     const steps = u.map((s) => (check && UNDO_CHECKED.has(s[0]) ? [s[0], s[1], s[2], check] : s));
     // rec: the record the Undo's own Undo is read from (undoOf): the one read first, else the one shown.
     const send = (rec) => {
-      if (u.length !== 1 || u[0][0] === 'preset') return run(steps, `undid: ${what}`, null, null, to, again);
+      if (u.length !== 1 || u[0][0] === 'preset' || capEdit(u[0])) return run(steps, `undid: ${what}`, null, null, to, again);
       const [action, args] = u[0], back = undoOf(rec, action, list(args));
       return run(steps, words(action, args), null, back ? [back] : null, to, again);
     };
@@ -790,11 +793,11 @@
   Object.assign(shared, window.DASH_APP.use('rules-rows', shared));
   Object.assign(shared, window.DASH_APP.use('rules-produce', shared));
   Object.assign(shared, window.DASH_APP.use('rules-setup', shared));
-  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, undoSkips, undoLabel, undoAsk, guarded,
+  const { MOVES, moveMark, readOf, moveJudge, guessed, tabLine, post: postTo, words, keptWhat, undoSkips, undoLabel, undoAsk, guarded,
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, orderUndoOld, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
-    presetsPanel, presetHeard, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
+    presetsPanel, presetHeard, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
 
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part, then the Tests part's Card Spine (spineKey, rules-spine.js).
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);

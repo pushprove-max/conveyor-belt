@@ -29,6 +29,25 @@ test('Board: a card moved by an answer that came while another project was shown
   assert.deepEqual(inCol(w, 'held'), [76, 20, 23]);
 });
 
+// Bug it catches: Pause answered 504 while the panel showed its loading state (another project picked, its data not
+// in yet: app-feed.js puts a skeleton in the panel body), so the failure had no line to go in; the next draw built an
+// empty line in place of the failure kept for that panel.
+test('Board: a Pause failure that comes while the panel is loading shows when the panel is drawn again', async () => {
+  const d = full();
+  const w = v2({ query: '?tab=overview&view=board&project=sample' }); next(w, d);
+  const loop = panel(w, 'board-loop');
+  let answer;
+  w.reply = new Promise((r) => { answer = r; });
+  act(loop, 'pause').click(); await settle();
+  loop.querySelector('.panel-body').replaceChildren(w.document.createElement('div'));  // the loading state's skeleton
+  answer({ ok: false, status: 504, text: () => Promise.resolve('devbox did not finish in time; the change may or may not have been made') });
+  await settle(); await settle();
+  next(w, clone(d)); await settle();
+  const line = loop.querySelector('.board-note');
+  assert.ok(line, 'the Pause and stop panel has its line again');
+  assert.match(line.textContent, /^Not done: .*did not finish in time/, line.textContent);
+});
+
 // Bug it catches: a Hold answer that carried `pause` (a pause made on the build machine before it) against a Running
 // snapshot was held as a Pause answer is, so a resume made after it on the build machine showed as Paused, with Resume
 // offered, until the hold ran out.

@@ -27,7 +27,7 @@ from decimal import Decimal
 from .. import locks, tables
 from ..cardruns import epoch
 from ..schema import SchemaError, load_control
-from .checks import isnum, unwhole
+from .checks import isnum, lanes, unwhole
 
 # The most a number of the record may be, either way: past it jq compares two numbers as the same double.
 BIG = 2**53
@@ -266,6 +266,8 @@ def write(path, old, rec, held, log, err, lockheld=False):
     Returns the record printed; Refused when it cannot be written, and the record is then unchanged.
     The write is made under the control record's own lock (ctllocked(), lib/control.sh; not taken again when the
     caller holds it: lockheld, the key ctlheld, as the daemon has not the caller's CTLHELD), and keeps the mode on disk as ctlput() does (keepmode())."""
+    if isinstance(rec, dict) and "handHeld" in rec:
+        handheld(rec)
     new = dump(rec)
     if new == old:
         return new
@@ -342,18 +344,45 @@ def mode(c, a, args, o):
         c["signin"] = None
 
 
+def lanelist(text, o, edit):
+    """text as a list of lanes, as `control lanes` takes one (at most lanesmax, each a list of lanekinds with none
+    twice); with edit, as `control lanes edit` takes one (1 to lanesmax items, each such a lane or null). None when it
+    is not one."""
+    try:
+        v = json.loads(text)
+    except ValueError:
+        return None
+    shape = type(v) is list and (bool(v) or not edit) and all((edit and x is None) or (type(x) is list and all(type(k) is str for k in x)) for x in v)
+    # The kinds, each once, and the length: checks.lanes(), each null (an edit's lane kept) as an empty lane.
+    return v if shape and lanes([x or [] for x in v], o) else None
+
+
 def cap(c, a, args, o):
     """cap <1-100|off> [keep]: a lower cap drops the lanes past it; with keep, a cap that would drop a lane with kinds
-    is refused."""
-    if len(args) not in (1, 2) or args[1:] not in ([], ["keep"]) or not PERCENT.fullmatch(args[0]):
+    is refused. cap <n> keep edit <lanes> from <lanes> (the Board's Undo of a lower cap) also makes `lanes edit <lanes>
+    from <lanes>` (lib/control.sh) in the same write, as `cap <n> keep` then that edit: refused whole when the record's
+    lanes are not the from list, or when the cap with keep is refused, so a save made since never leaves one of the two
+    made alone. The edit is not cut to the cap: a lane saved past it before the cap was lowered comes back with it."""
+    six = len(args) == 6 and args[1:3] == ["keep", "edit"] and args[4] == "from"
+    if not (six or (len(args) in (1, 2) and args[1:] in ([], ["keep"]))) or not PERCENT.fullmatch(args[0]):
         bad(a, args)
     n = o["cap0"] if args[0] == "off" else int(args[0])
-    cut = [f"Card {i + 1}" for i, lane in enumerate(c.get("lanes") or []) if i >= n and lane]
+    ls = c.get("lanes")
+    # keep reads the lanes in force, before the edit (`cap <n> keep` runs first).
+    cut = [f"Card {i + 1}" for i, lane in enumerate(ls or []) if i >= n and lane]
+    if six:
+        e, w = lanelist(args[3], o, True), lanelist(args[5], o, False)
+        if e is None or w is None:
+            bad(a, args)
+        if (ls or []) != w:
+            raise Refused(f"conveyor: control cap {args[0]} keep edit: the lanes are {dump(ls or [])} now, not {args[5]}: they changed since; nothing changed", 2)
+        r = ls or []
+        ls = [x if x is not None else r[i] if i < len(r) else [] for i, x in enumerate(e)] + r[len(e):]
     if args[1:] and cut:
         raise Refused(f"conveyor: control cap {args[0]} keep: it would cut the kinds of {', '.join(cut)} (control lanes); nothing changed", 2)
     c["cap"] = None if args[0] == "off" else n
-    if c.get("lanes") is not None:
-        c["lanes"] = c["lanes"][:n]
+    if ls is not None:
+        c["lanes"] = ls if six else ls[:n]
 
 
 def guard(c, a, args, o):
@@ -365,10 +394,30 @@ def guard(c, a, args, o):
 def hold(c, a, args, o):
     """The issues held; their entries of released go, unless a split holds them as its umbrella (o's holdby is split)
     or a card's question does (ask): the entry keeps the sum of the text the owner said yes to, which the split's parts,
-    and the card given back after the answer, read (relbody(), lib/pick.sh)."""
-    c["held"] = sorted({*c["held"], *issues(a, args)})
+    and the card given back after the answer, read (relbody(), lib/pick.sh). Of the owner's hold (not a split's or a
+    question's), each one startSeen has joins handHeld (handheld()), held already or not: a hold again corrects a
+    record from before handHeld."""
+    v = issues(a, args)
+    hand = []
+    c["held"] = sorted({*c["held"], *v})
     if o.get("holdby") not in ("split", "ask"):
         c["released"] = {k: x for k, x in c["released"].items() if k not in args}
+        hand = [n for n in v if n in c["startSeen"]]
+    handheld(c, hand)
+
+
+def handheld(c, add=()):
+    """handHeld (the comment at the head of lib/control.sh): the held issues of startSeen the owner held with `control
+    hold`, so not a hold of the start rule, which holds an issue only at its first sight. Bug: an issue released before the
+    pick first saw it (no hold dropped, so no line in the hold log) and then held showed as "New, not released" on the
+    Board (yourhold(), pylib/snapshot/snapopen.py). Kept to the issues c still holds, with add; the key is left out
+    when none is left, so a record with no such hold is written as before. write() runs it on each record, and
+    ctlwrite(), lib/control.sh, does the same: a writer that drops a hold (a closed issue, a split) drops it here too."""
+    h = sorted({*(c.get("handHeld") or []), *add} & set(c.get("held") or []))
+    if h:
+        c["handHeld"] = h
+    else:
+        c.pop("handHeld", None)
 
 
 def dated(c, v, o):
@@ -397,7 +446,8 @@ def nowlist(c, v, o):
 
 
 def release(c, a, args, o):
-    """release <issue>..., and now <issue>: the owner's (no releaseby) dated (dated()); each issue unheld and seen.
+    """release <issue>..., and now <issue>: the owner's (no releaseby) dated (dated()); each issue unheld and seen,
+    but o's umbrellas, which the split still holds (lib/control.sh: control() releases their parts).
     now <card id> (a card with no GitHub issue: cardidre, ending in -0) only joins now."""
     if a == "now" and len(args) == 1 and "\n" not in args[0] and re.search(o["cardidre"], args[0]) and args[0].endswith("-0"):
         nowlist(c, args, o)
@@ -407,8 +457,10 @@ def release(c, a, args, o):
         bad(a, args)
     if not o.get("releaseby"):
         dated(c, v, o)
-    c["held"] = [x for x in c["held"] if x not in v]
+    keep = o.get("umbrellas") or []
+    c["held"] = [x for x in c["held"] if x not in v or x in keep]
     c["startSeen"] = sorted({*c["startSeen"], *v})
+    handheld(c)
     if a == "now":
         nowlist(c, v, o)
 

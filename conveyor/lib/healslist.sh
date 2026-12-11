@@ -22,17 +22,22 @@
 # finding the sort stored, as healsitems() (lib/heals.sh) reads that text). A sighting names the entries that are as close to its
 # finding as any are (tier): with its own text (exk) first, then with its text but for the level marks, backticks and the colon
 # after a place (its line numbers kept: lkey), then with its text but for the line numbers (key); the entries of a nearer tier hide those of a farther one.
-HEALSSAME="$HEALSONE"'def exk: one | sub("(?i)[.:;]* (- how|proof):.*$"; "");
-  def rno: first(exk | capture("^(?<r>R[0-9]+) ") | .r) // null;
+# HEALSKEYS has the text forms (key and rno of an exk), and healskeys those of a finding (exk, key, rno), worked out once for each entry
+# of a call (healsmany()) and kept beside it: HEALSSAME's same() and tier() take an entry so kept ({e: <the entry>, k:
+# its healskeys}) and compare $lk, the healskeys of $l's finding. lkey alone is worked out when a tier needs it: on a long
+# finding its regex takes far longer than the others.
+HEALSKEYS="$HEALSONE"'def exk: one | sub("(?i)[.:;]* (- how|proof):.*$"; "");
+  def rno: first(capture("^(?<r>R[0-9]+) ") | .r) // null;
   def lkey: exk | sub("^R[0-9]+ "; "") | sub("^(\\[[^\\]]*\\] ?)+"; "") | gsub("`"; "")
     | gsub("(?<p>[A-Za-z0-9_./-]+:[0-9]+(-[0-9]+)?):"; "\(.p)") | sub("[.:;]+$"; "");
-  def key: exk | sub("^R[0-9]+ "; "") | sub("^(\\[[^\\]]*\\] ?)+"; "") | gsub("`"; "")
+  def key: sub("^R[0-9]+ "; "") | sub("^(\\[[^\\]]*\\] ?)+"; "") | gsub("`"; "")
     | gsub("(?<f>[A-Za-z0-9_./-]+):[0-9]+(-[0-9]+)?(?![0-9A-Za-z]):?"; "\(.f)") | sub("[.:;]+$"; "");
-  def same($d): type == "object" and (.id == $id or ($l.effect != "docs drift" and .batched == null and ($l.effect == null or $d or .card != $l.card or (.finding | exk) == ($l.finding | exk)) and (.finding | key) == ($l.finding | key)
-    and ((.finding | rno) as $a | ($l.finding | rno) as $b | $a == null or $b == null or $a == $b)
+  def healskeys: exk | {exk: ., key: key, rno: rno};'
+HEALSSAME='def same($d): .k as $k | .e | type == "object" and (.id == $id or ($l.effect != "docs drift" and .batched == null and ($l.effect == null or $d or .card != $l.card or $k.exk == $lk.exk) and $k.key == $lk.key
+    and ($k.rno == null or $lk.rno == null or $k.rno == $lk.rno)
     and (.repo // $l.repo) == $l.repo and ($l.from != "sort" or (.from == "sort" and .issue == $l.issue))));
   def same: same(false);
-  def tier($x): if $x == 2 then (.finding | exk) == ($l.finding | exk) elif $x == 1 then (.finding | lkey) == ($l.finding | lkey) else true end;
+  def tier($x): if $x == 2 then .k.exk == $lk.exk elif $x == 1 then (.e.finding | lkey) == ($l.finding | lkey) else true end;
   def again: .seen = $t | .sightings = (.sightings // 0) + 1 | (if .check.verdict? == "fixed-unchanged" then del(.check) else . end) | if .batched == null then .card = $l.card | (if .from == "review" then .issue = $l.issue else . end)
     | (if (.area // "") == "" and ($l.area // "") != "" then .area = $l.area else . end)
     | (if $l.effect then .effect = $l.effect | .why = $l.why | (if $l.heal then .heal = $l.heal else del(.heal) end) | (if .from == "sort" and $l.from != "sort" then . else .finding = $l.finding end) else . end) else . end;'
@@ -52,14 +57,44 @@ HEALSBACK='def healswas: ["card", "issue", "area", "effect", "why", "heal", "fin
   def healsback: (.keptdrop != null) as $kd | (if $kd then .keptdrop else .expired end) as $m | ($m.was // null) as $w
     | .dropped = ($m | del(.was)) | (if $kd then del(.keptdrop) else del(.expired) end)
     | if $w == null then . else reduce healswas[] as $k (.; if $w | has($k) then .[$k] = $w[$k] else del(.[$k]) end) end;'
-# The id of the first entry of <list> that a sighting names (HEALSSAME; <dropped> true for the record of expired entries)
-# and that is of <tier> or nearer: 2, its finding text as the sighting has it (its Proof and How aside, its line numbers
-# kept: exk), 1, the same but for the level marks, backticks and the colon after a place (lkey), 0, the same but for the line numbers too (key). Fails when none.
-healspick() { # <list> <id | ""> <the sighting: JSON> <dropped: true | false> <tier: 0 | 1 | 2>
-  jq -sre --arg id "$2" --argjson l "$3" --argjson d "$4" --argjson x "$5" "$HEALSSAME"'first(.[] | select(same($d) and tier($x)) | .id)' "$1" 2>/dev/null
+# jq, on {f: <list's entries>, d: <HEALSDROPPED's>, fw, dw, rids}: the sightings of $ls ([{id, l}], each a sighting $l
+# with the id $id its entry would have, HEALSSAME) at time $t, in order, each on the entries as the ones before it left
+# them (healsagain() says what one does; $all: no listing, $sd: the list is the self-heals list). A sighting names the
+# first entry of the nearest tier that has one: 2, its finding text as the sighting has it (its Proof and How aside, its
+# line numbers kept: exk), 1, the same but for the level marks, backticks and the colon after a place (lkey), 0, the
+# same but for the line numbers too (key). fw and dw say which list changed; rids gets the id each sighting names, or "".
+HEALSMANY="$HEALSKEYS$HEALSBACK"'def kept: {e: ., k: (if type == "object" then .finding | healskeys else null end)};
+  .f |= map(kept) | .d |= map(kept)
+  | reduce $ls[] as {id: $id, l: $l} (.; ($l.finding | healskeys) as $lk | '"$HEALSSAME"'
+  .f as $fs | .d as $ds
+  | (first(range(2; -1; -1) as $x | (first($fs[] | select(same(false) and tier($x)) | .e.id) // null) as $rid
+      | (if $sd and ($all or $rid == null) then first($ds[] | select(same(true) and tier($x)) | .e.id) // null else null end) as $drid
+      | select($rid != null or $drid != null) | {$x, $rid, $drid}) // {x: 0, rid: null, drid: null}) as {x: $x, rid: $rid, drid: $drid}
+  | (if $rid == null then . else .fw = true | .f |= map(if (if $all then same and tier($x) else .e.id == $rid end) then .e | again | kept else . end) end)
+  | (if $drid == null then . elif $all then .dw = true | .d |= map(if same(true) and tier($x) then .e |= (.seen = $t | .sightings = (.sightings // 0) + 1) else . end)
+    else .fw = true | .dw = true | .f += [.d[] | .e | select(type == "object" and .id == $drid) | healskeep | again | kept] | .d |= map(select(.e | type != "object" or .id != $drid)) end)
+  | .rids += [$rid // $drid // ""])
+  | .f |= map(.e) | .d |= map(.e)'
+# The sightings <sightings> (JSON [{id, l}], HEALSMANY) at time <time> of findings of entries of <list>, with the caller
+# holding the list's lock: one read of the list and of HEALSDROPPED for all of them, and one write of each that changed,
+# so the time under the lock does not grow with the sightings times the list's size (issue 3234). A list that is missing
+# has no entries. Prints the id each sighting names, one a line, an empty line for one that names none. Fails when a
+# file cannot be read (a line that is no JSON too) or written.
+healsmany() { # <list> <time> <restore: 1 | 0> <sightings: JSON>
+  local f=$1 o=$1.many fl=/dev/null dl=/dev/null sd=false r w=()
+  [ ! -e "$f" ] || fl=$f
+  [ "$f" != "$SELFHEALS" ] || { sd=true; [ ! -e "$HEALSDROPPED" ] || dl=$HEALSDROPPED; }
+  jq -cn --slurpfile f "$fl" --slurpfile d "$dl" --arg t "$2" --argjson all "$([ "$3" = 0 ] && echo true || echo false)" --argjson sd "$sd" \
+    'input as $ls | {f: $f, d: $d, fw: false, dw: false, rids: []} | '"$HEALSMANY" <<<"$4" > "$o" && r=$(jq -r '.fw, .dw, .rids[], "."' "$o") && mapfile -t w <<<"$r" \
+    && [ "${#w[@]}" -ge 3 ] && unset 'w[-1]' || { rm -f "$o"; return 1; } # the "." keeps the empty lines of the last rids
+  if [ "${w[0]}" = true ]; then jq -c '.f[]' "$o" > "$f.new" || { rm -f "$o" "$f.new"; return 1; }; fi
+  if [ "${w[1]}" = true ]; then jq -c '.d[]' "$o" > "$HEALSDROPPED.new" || { rm -f "$o" "$f.new" "$HEALSDROPPED.new"; return 1; }; fi
+  rm -f "$o"
+  { [ "${w[0]}" != true ] || mv -f "$f.new" "$f"; } && { [ "${w[1]}" != true ] || mv -f "$HEALSDROPPED.new" "$HEALSDROPPED"; } || { rm -f "$f.new" "$HEALSDROPPED.new"; return 1; }
+  [ "${#w[@]}" = 2 ] || printf '%s\n' "${w[@]:2}"
 }
-# A sighting at time <time> of the finding of an entry of <list>, with the caller holding the list's lock. It names the
-# entries of the nearest tier (healspick()) that has one, in the list and in HEALSDROPPED. A listing (<restore> 1) names
+# A sighting at time <time> of the finding of an entry of <list>, with the caller holding the list's lock (healsmany()).
+# It names the entries of the nearest tier (HEALSMANY) that has one, in the list and in HEALSDROPPED. A listing (<restore> 1) names
 # one entry, the first of: one of the list of that tier, one of HEALSDROPPED of it (a finding that is listed live and in
 # the record with only its line numbers apart is two findings; the entry it names starts its days to expire over, and no
 # other entry changes). A sighting that is no listing (<restore> 0, the logs showed the finding) starts the days over of
@@ -71,27 +106,8 @@ healspick() { # <list> <id | ""> <the sighting: JSON> <dropped: true | false> <t
 # finding came back), whether or not a live entry of the list is named too: its finding is filed another way. Prints the
 # id of the entry. Returns 3 when no entry is named, and fails when a file cannot be written.
 healsagain() { # <list> <id | ""> <the sighting: JSON> <time> <restore: 1 | 0>
-  local f=$1 rid='' drid='' sd=false x=3
-  [ "$f" != "$SELFHEALS" ] || sd=true
-  while [ $x -gt 0 ] && [ -z "$rid$drid" ]; do
-    x=$((x - 1))
-    rid=$(healspick "$f" "$2" "$3" false $x) || rid=''
-    if [ "$sd" = true ] && { [ "$5" = 0 ] || [ -z "$rid" ]; }; then drid=$(healspick "$HEALSDROPPED" "$2" "$3" true $x) || drid=''; fi
-  done
-  if [ -n "$rid" ]; then
-    jq -c --arg id "$2" --arg rid "$rid" --argjson l "$3" --arg t "$4" --argjson all "$([ "$5" = 0 ] && echo true || echo false)" --argjson x "$x" "$HEALSSAME"'if (if $all then same and tier($x) else .id == $rid end) then again else . end' "$f" > "$f.new" \
-      && mv -f "$f.new" "$f" || { rm -f "$f.new"; return 1; }
-  fi
-  if [ -n "$drid" ]; then
-    if [ "$5" = 0 ]; then
-      jq -c --arg id "$2" --argjson l "$3" --arg t "$4" --argjson x "$x" "$HEALSSAME"'if same(true) and tier($x) then .seen = $t | .sightings = (.sightings // 0) + 1 else . end' "$HEALSDROPPED" > "$HEALSDROPPED.new" \
-        && mv -f "$HEALSDROPPED.new" "$HEALSDROPPED" || { rm -f "$HEALSDROPPED.new"; return 1; }
-    else
-      jq -ce --arg id "$2" --arg rid "$drid" --argjson l "$3" --arg t "$4" "$HEALSSAME$HEALSBACK"'first(select(type == "object" and .id == $rid) | healskeep | again)' "$HEALSDROPPED" >> "$f" \
-        && jq -c --arg rid "$drid" 'select(type != "object" or .id != $rid)' "$HEALSDROPPED" > "$HEALSDROPPED.new" && mv -f "$HEALSDROPPED.new" "$HEALSDROPPED" || { rm -f "$HEALSDROPPED.new"; return 1; }
-    fi
-    [ -n "$rid" ] || rid=$drid
-  fi
+  local s rid
+  s=$(jq -cn --arg id "$2" --argjson l "$3" '[{id: $id, l: $l}]') && rid=$(healsmany "$1" "$4" "$5" "$s") || return 1
   [ -n "$rid" ] || return 3
   printf '%s\n' "$rid"
 }
@@ -101,14 +117,12 @@ healsagain() { # <list> <id | ""> <the sighting: JSON> <time> <restore: 1 | 0>
 # such a finding is filed as a follow-up or fixed in the card, so it is not listed a second time. judged() (lib/review.sh)
 # and healsapply() (lib/heals.sh) call it, as such a finding goes to no list. Fails when the list cannot be written.
 healsseen() { # <card> <issue> <finding>...
-  local l t f rc
+  local ls t
   [[ $2 =~ ^[0-9]+$ && $1 == *[![:space:]]* ]] || return 2
   [ -s "$SELFHEALS" ] || [ -s "$HEALSDROPPED" ] || return 0
+  [ $# -gt 2 ] || return 0
   t=$(clock) || return 1
+  ls=$(jq -cn --arg c "$1" --argjson n "$2" --arg repo "$REPO" '[$ARGS.positional[] | {id: "", l: {card: $c, issue: $n, repo: $repo, finding: ., effect: null, from: null}}]' --args "${@:3}") || return 1
   ( flock 9 || exit 1
-    for f in "${@:3}"; do
-      l=$(jq -cn --arg c "$1" --argjson n "$2" --arg f "$f" --arg repo "$REPO" '{card: $c, issue: $n, repo: $repo, finding: $f, effect: null, from: null}') || exit 1
-      healsagain "$SELFHEALS" '' "$l" "$t" 0 >/dev/null; rc=$?
-      [ $rc = 0 ] || [ $rc = 3 ] || exit 1
-    done ) 9>>"$SELFHEALS.lock"
+    healsmany "$SELFHEALS" "$t" 0 "$ls" >/dev/null ) 9>>"$SELFHEALS.lock"
 }

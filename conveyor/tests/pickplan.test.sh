@@ -347,12 +347,14 @@ t_pickplanending() {
   printf '%s\n' 'cA 2026-11-01T00:00:01Z' 'cB 2026-11-01T00:00:02Z' | ppcards
   fx_in 'mkfifo "$STUB/hold"; { read -r _ < "$STUB/hold"; } & p=$!; s=$(p_started "$p") || exit 4
     ppback cA "{\"pid\":$p,\"started\":\"$s\"}" cB "{\"pid\":$p,\"started\":\"Mon Jan  1 00:00:00 2001\"}"
-    cardrun() { echo "$2" >> "$T/$CASE/started"; }
+    cardrun() { echo "$1" >> "$T/$CASE/started"; }
     asking=1 urgent="" red="" building=0 cap=1 left=5 pct="" running=0 serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=$(cat "$STUB/issues.json")
     declare -A mine=()
     turnpick; echo "turn: $?"; for c in cA cB; do echo "$c lines left: $(stdb ask card "$c" | wc -l)"; done; kill "$p"; wait'
   local out; out=$(cat "$T/$CASE/run.out")
+  # cB's entry names the card started (the started count alone passed an entry whose card was null).
   [ "$(wc -l < "$T/$CASE/started" 2>/dev/null)" = 1 ] && [ "$(jq -c '[.cards[] | [.id, (.card == .id), .was]]' "$ST/testactions/cards.json")" = '[["cA",true,null],["cB",false,["cB"]]]' ] \
+    && [ "$(jq -r '.cards[] | select(.id == "cB") | .card' "$ST/testactions/cards.json")" = "$(cat "$T/$CASE/started")" ] \
     || fail "with cA blocked once and its process still ending, and cB blocked once on that pid used again, the turn did not pick cB's entry alone under a new card: started $(cat "$T/$CASE/started" 2>&1), $(jq -c . "$ST/testactions/cards.json"): $out"
   grep -q '^cA lines left: 3$' <<<"$out" && grep -q '^cB lines left: 0$' <<<"$out" || fail "with cA's process still ending, cA's lines did not stay in the card records, or cB's were not given back: $out"
 }

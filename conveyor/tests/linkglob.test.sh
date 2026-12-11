@@ -26,6 +26,21 @@ t_linkanydepth() {
   ! grep -qx t/flat.test.sh "$T/$CASE/card" "$T/$CASE/push" || fail "src/x/* matched src/x/a/b.ts: $(cat "$T/$CASE/card" "$T/$CASE/push")"
 }
 
+# Bug it catches (self-heals list): mainlinks(), the tests a card's run again adds once main moved, looked a main: key
+# up as the changed path alone, so main:src/x/** gave src/x/a/b.ts no test. The exact key main:src/y.ts still links.
+t_linkmainglob() {
+  setup '[]'
+  linkset '{"main:src/x/**": ["t/deep.test.sh"], "main:src/y.ts": ["t/flat.test.sh"]}'
+  mkdir -p "$R/src/x/a" "$R/t" && printf '# deep\n' > "$R/t/deep.test.sh" && printf '# flat\n' > "$R/t/flat.test.sh" \
+    && git -C "$R" add t && git -C "$R" commit -qm tests && git -C "$R" rev-parse HEAD > "$T/$CASE/from" \
+    && echo one > "$R/src/x/a/b.ts" && echo one > "$R/src/y.ts" && git -C "$R" add src && git -C "$R" commit -qm main \
+    || fail "main's commits could not be made"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'mainlinks "$CONVEYOR_MAIN" "$(cat "$T/$CASE/from")" > "$T/$CASE/got"'
+  [ "$(paste -sd ' ' - < "$T/$CASE/got")" = 't/deep.test.sh t/flat.test.sh' ] \
+    || fail "after main changed src/x/a/b.ts and src/y.ts, mainlinks() did not give t/deep.test.sh (main:src/x/**) and t/flat.test.sh (main:src/y.ts): $(cat "$T/$CASE/got" "$T/$CASE/run.out")"
+}
+
 # Bug it catches: linkslive() dropped src/x/**'s link to t/deep.test.sh once t/deep.test.sh had a pass on record, so a
 # file added in a new subtree under src/x, which no pass read, got no linked test. A literal key's link to the same
 # test with the same pass is still dropped (#1829), so the glob key is the cause.
@@ -56,14 +71,18 @@ t_linkbadkey() {
 
 # Bug it catches: brokeby() (lib/mainred.sh) weighs a landing that changed only documents by testdocs(), which dropped
 # a link key ending in ** (docs/**) as no document, and gave README.md/**/** to git's glob, which leaves out README.md
-# that the links match; so the landing that changed a linked document was not found to have broken the test.
+# that the links match; so the landing that changed a linked document was not found to have broken the test. Bug it
+# catches too (self-heals list): guide/**/*.*d/** gives the glob guide/**/*.*d, which alone matches guide/intro.md, and
+# testdocs() dropped it, as it ends in neither * nor a document's extension.
 t_linkdocspecs() {
   setup '[]'
-  mkdir -p "$R/docs" "$R/t" && printf 'one\n' > "$R/docs/configuration.md" && printf 'one\n' > "$R/README.md" \
-    && printf '# a\n' > "$R/t/a.test.sh" && git -C "$R" add docs README.md t || fail "main's files could not be staged"
-  linkset '{"README.md/**/**": ["t/a.test.sh"], "docs/**": ["t/a.test.sh"]}'
+  mkdir -p "$R/docs" "$R/guide" "$R/t" && printf 'one\n' > "$R/docs/configuration.md" && printf 'one\n' > "$R/README.md" \
+    && printf 'one\n' > "$R/guide/intro.md" && printf '# a\n' > "$R/t/a.test.sh" && git -C "$R" add docs guide README.md t \
+    || fail "main's files could not be staged"
+  linkset '{"README.md/**/**": ["t/a.test.sh"], "docs/**": ["t/a.test.sh"], "guide/**/*.*d/**": ["t/a.test.sh"]}'
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'cd "$CONVEYOR_MAIN" && mapfile -t d < <(testdocs t/a.test.sh HEAD "") && git ls-files -- "${d[@]}" > "$T/$CASE/docs"'
   grep -qx docs/configuration.md "$T/$CASE/docs" || fail "testdocs() left out docs/configuration.md, linked by docs/**: $(cat "$T/$CASE/docs" "$T/$CASE/run.out")"
   grep -qx README.md "$T/$CASE/docs" || fail "testdocs() left out README.md, linked by README.md/**/**: $(cat "$T/$CASE/docs" "$T/$CASE/run.out")"
+  grep -qx guide/intro.md "$T/$CASE/docs" || fail "testdocs() left out guide/intro.md, linked by guide/**/*.*d/**: $(cat "$T/$CASE/docs" "$T/$CASE/run.out")"
 }

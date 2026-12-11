@@ -7,77 +7,15 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+# The filing's case helpers: pf_bodies (a good plan, mockup and bodies) and pf_round, for the draft turn's case.
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
+# pl_setup: a main with no issue and the stand-in for the four CLIs.
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
 
-# The setup of a plan case: a main with no issue, and one stand-in for the four CLIs (claude, codex, opencode, agy),
-# which keeps each run's name and arguments ($STUB/pl-args), folder ($STUB/pl-dirs) and prompt ($STUB/pl-prompt), and
-# notes in pl-args a write it could make in its folder, and in $STUB/pl-env the Claude config folder it ran with. With
-# the FIFO $STUB/pl-gate it waits for a line on it first. With $STUB/pl-spend a Claude run first writes an answer that
-# spent $STUB/pl-tokens input tokens. With $STUB/pl-hold it starts a child and waits for it, the pids of both in
-# $STUB/pl-tree, until it is stopped; with $STUB/pl-fail it ends with exit 1 and an error, printing nothing; else it
-# answers "plan from <name>" (the text of $STUB/pl-answer when there) in its CLI's output form, with $STUB/pl-tokens
-# input tokens (100 when not there). With $STUB/pl-cxlive Codex first opens its thread, adds a running total of
-# $STUB/pl-tokens input tokens to its session file and prints an item, as its turn goes on, before any hold. agy
-# lists one model, gemini-4-neon at the effort high alone (with $STUB/pl-nolist its list fails). The host file has one Claude account, plan-acct, which no
-# card uses, as a Claude plan runs on no account whose usage limit holds the cards back.
-pl_setup() {
-  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg a "$T/$CASE/plan-acct" '{accounts: [{name: "plan-acct", configDir: $a}]}' \
-    > "$XDG_CONFIG_HOME/conveyor/host.json" || fail "the host file could not be written"
-  setup '[]'
-  # stub: one stand-in for the four CLIs that can hold until a plan stop ends it; the shared stubs have no agy and cannot hold
-  cat > "$STUB/pl-cli" <<'EOF'
-#!/usr/bin/env bash
-c=${0##*/}
-case "$c:$*" in
-  claude:--help) echo 'Usage: claude [options] [command] [prompt]'; exit 0 ;;
-  'codex:exec --help' | 'codex:features list' | 'codex:debug models') exit 0 ;;
-  opencode:--version) echo 'opencode v2.4.4'; exit 0 ;;
-  opencode:models) echo 'prov/mod-1'; exit 0 ;;
-  agy:models) [ ! -f "$STUB/pl-nolist" ] || exit 1; echo 'gemini-4-neon-high  Gemini 4 Neon (high)'; exit 0 ;;
-  'opencode:run --help') printf '%s\n' '  --standalone  run without the shared service' '  --archived  archive the session when it ends'; exit 0 ;;
-esac
-printf '%s %s\n' "$c" "$*" >> "$STUB/pl-args"; echo "$PWD" >> "$STUB/pl-dirs"; cat > "$STUB/pl-prompt"
-echo "${CLAUDE_CONFIG_DIR:-default}" > "$STUB/pl-env"
-{ echo x > pl-wrote; } 2> /dev/null && echo "wrote in $PWD" >> "$STUB/pl-args"
-[ ! -p "$STUB/pl-gate" ] || read -r _ < "$STUB/pl-gate"
-if [ "$c" = codex ] && [ -f "$STUB/pl-cxlive" ]; then
-  echo '{"type": "thread.started", "thread_id": "th-live"}'
-  s=${CODEX_HOME:-$HOME/.codex}/sessions/2026; mkdir -p "$s"
-  jq -cn --argjson i "$(cat "$STUB/pl-tokens")" \
-    '{type: "event_msg", payload: {type: "token_count", info: {total_token_usage: {input_tokens: $i, cached_input_tokens: 0, output_tokens: 10}}}}' \
-    >> "$s/rollout-2026-01-01T00-00-00-th-live.jsonl"
-  echo '{"type": "item.completed", "item": {"type": "reasoning", "text": "thinking"}}'
-fi
-if [ -f "$STUB/pl-hold" ]; then tail -f /dev/null & echo "$$ $!" > "$STUB/pl-tree"; fi
-[ ! -f "$STUB/pl-spend" ] || jq -cn --argjson i "$(cat "$STUB/pl-tokens")" \
-  '{type: "assistant", message: {id: "m1", model: "claude-sonnet-5-5", content: [{type: "text", text: "a long plan"}], usage: {input_tokens: $i, output_tokens: 10}}}'
-[ ! -f "$STUB/pl-hold" ] || wait
-[ ! -f "$STUB/pl-fail" ] || { echo 'the model service is down' >&2; exit 1; }
-t="plan from $c" i=$(cat "$STUB/pl-tokens" 2>/dev/null || echo 100)
-[ ! -f "$STUB/pl-answer" ] || t=$(cat "$STUB/pl-answer")
-case $c in
-  claude) printf '%s' "$t" | jq -Rsc '{type: "assistant", message: {content: [{type: "text", text: .}]}}'
-    jq -cn --argjson i "$i" '{type: "result", is_error: false, result: "x", num_turns: 1, usage: {input_tokens: $i, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 10}}' ;;
-  codex) jq -cn --arg t "$t" '{type: "item.completed", item: {type: "agent_message", text: $t}}'
-    jq -cn --argjson i "$i" '{type: "turn.completed", usage: {input_tokens: $i, cached_input_tokens: 0, output_tokens: 10}}' ;;
-  opencode) jq -cn '{type: "step_start", timestamp: 1, sessionID: "s1", part: {type: "step-start"}}'
-    jq -cn --arg t "$t" '{type: "text", timestamp: 2, sessionID: "s1", part: {type: "text", text: $t}}'
-    jq -cn --argjson i "$i" '{type: "step_finish", timestamp: 3, sessionID: "s1", part: {type: "step-finish", cost: 0.01, tokens: {input: $i, output: 10, reasoning: 0, cache: {read: 0, write: 0}}}}' ;;
-  agy) jq -cn --arg t "$t" --argjson i "$i" '{event: "result", result: {status: "SUCCESS", response: $t, num_turns: 1, usage: {input_tokens: $i, output_tokens: 10}}}' ;;
-esac
-EOF
-  chmod +x "$STUB/pl-cli" && for c in claude codex opencode agy; do ln -sf pl-cli "$STUB/$c" || return 1; done || fail "the stand-in CLIs could not be made"
-  echo 'what next?' > "$STUB/pl-msg"
-}
-pl_rec() { jq -r "$2" "$ST/plans/$1/plan.json" 2>/dev/null; } # <id> <jq filter>: of the plan's record
 # <pid> <name>: a process of that name runs under the pid, at any depth.
 pl_under() { local c; pgrep -x "$2" -P "$1" > /dev/null && return 0; for c in $(pgrep -P "$1"); do pl_under "$c" "$2" && return 0; done; return 1; }
 # <id>: a `plan stop <id>` waits for the runner to end (taend()'s sleep runs under it).
 pl_stopwaits() { local p; for p in $(pgrep -f "conveyor.sh plan stop $1"); do pl_under "$p" sleep && return 0; done; return 1; }
-# <id> <state>: waits until the plan's record says the state. The runner is a process of its own that the real command
-# leaves running when it ends, and its end is seen only in the record it writes.
-pl_wait() {
-  wait_until "[ \"\$(pl_rec $1 .state)\" = '$2' ]" "pl_rec $1 . ; cat $ST/plans/$1/runs/*.err" || fail "plan $1 never came to $2"
-}
 # <cli> <model> <effort> <text the argument line must hold>...: a plan started on them runs that CLI once, with the
 # model, effort and read-only flags asked, in a detached worktree of main it cannot write, which is gone at its end;
 # its answer is the talk's second message, and the events say start, text, end.
@@ -174,10 +112,13 @@ t_planagynolist() {
 }
 # Bug it catches: step ran no next turn or sent the model no talk so far; resume ran again a turn that has its answer;
 # planRev went back or stood still; a relative message file was read from main, where conveyor.sh runs, not from the
-# folder the command was called in.
+# folder the command was called in. And (issue 3222): the assistant line of the step's turn and its end event had no
+# usd, the amount the ledger has for that run, so the chat could show no cost; plan list gave no title, the first line
+# of the first message cut to 80 characters.
 t_planstep() {
-  local id out rc rev
+  local id out rc rev u
   pl_setup
+  { printf 'T%.0s' {1..85}; printf '\nthe rest of the brief\n'; } > "$STUB/pl-msg"
   id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
   pl_wait "$id" 'done'; rev=$(pl_rec "$id" .planRev)
   out=$(loop plan resume "$id" 2>&1); rc=$?
@@ -188,39 +129,233 @@ t_planstep() {
   [ "$(pl_rec "$id" .run)" = 2 ] && [ "$(wc -l < "$ST/plans/$id/messages.jsonl")" = 4 ] || fail "step ran no second turn: $(cat "$ST/plans/$id/messages.jsonl")"
   grep -q 'plan from claude' "$STUB/pl-prompt" && grep -q 'and then?' "$STUB/pl-prompt" || fail "the second run was not sent the talk: $(cat "$STUB/pl-prompt")"
   [ "$(pl_rec "$id" .planRev)" -gt "$rev" ] || fail "planRev did not rise: $rev, then $(pl_rec "$id" .planRev)"
+  u=$(jq -s --arg p "$id" 'map(select(.plan == $p and .run == 2)) | if length == 1 and (.[0].usd | type) == "number" and .[0].usd > 0 then .[0].usd else error("no one priced ledger line of run 2") end' "$ST/plans/spend.jsonl") \
+    || fail "the ledger has no priced line of run 2: $(cat "$ST/plans/spend.jsonl")"
+  jq -se --argjson u "$u" 'map(select(.run == 2 and .role == "assistant")) | length == 1 and .[0].usd == $u' "$ST/plans/$id/messages.jsonl" > /dev/null \
+    || fail "the talk's assistant line of run 2 does not have usd $u: $(cat "$ST/plans/$id/messages.jsonl")"
+  jq -se --argjson u "$u" 'map(select(.run == 2 and .kind == "end")) | length == 1 and .[0].usd == $u' "$ST/plans/$id/events.jsonl" > /dev/null \
+    || fail "the end event of run 2 does not have usd $u: $(cat "$ST/plans/$id/events.jsonl")"
+  [ "$(loop plan list | jq -r '.[0].title')" = "$(printf 'T%.0s' {1..80})" ] || fail "plan list did not give the first line of the first message, cut to 80, as title: $(loop plan list | jq -c '.[0].title')"
 }
 # Bug it catches: the Board's /mockup confirmed a planner turn whose answer was never saved, so the plan had no
 # mockup (Mockup lab never ticked); a plain turn saved one; or a mockup turn that failed saved one, or its resume saved
-# none; or the mockup turn was sent the talk alone, not the decisions saved with `plan artifact`.
+# none; or the mockup turn was sent the talk alone, not the decisions saved with `plan artifact`. And: each mockup
+# turn saved its whole answer, the sentences around the page too, as the one artifact `mockup`, so the plan had one
+# version and Compare no pair; an answer with no page was kept as a mockup; the next turn was not sent the newest
+# mockup; the talk held the page.
 t_planmockup() {
-  local id
+  local id doc
   pl_setup
   id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
   pl_wait "$id" 'done'
-  [ ! -e "$ST/plans/$id/artifacts/mockup/mockup" ] || fail "a plain planner turn saved a mockup"
+  [ -z "$(ls -A "$ST/plans/$id/artifacts/mockup" 2>/dev/null)" ] || fail "a plain planner turn saved a mockup"
   # A decision saved after the last turn: the mockup turn writes the mockup from the decisions as they are now, so
-  # its prompt must hold it. The filing's decision batch is no decision of the plan and is not sent.
-  echo 'Use a strict CSP: no inline script.' > "$T/$CASE/dec" && echo '{"issues": []}' > "$T/$CASE/batch"
+  # its prompt must hold it. The filing's decision batch is no decision of the plan and is not sent. A mockup saved
+  # by hand as `mockup` stays as it is through the next version's save.
+  echo 'Use a strict CSP: no inline script.' > "$T/$CASE/dec" && echo '{"issues": []}' > "$T/$CASE/batch" && echo old > "$T/$CASE/old"
   loop plan artifact "$id" decision csp "$T/$CASE/dec" > /dev/null && loop plan artifact "$id" decision batch "$T/$CASE/batch" > /dev/null \
     || fail "the decisions could not be stored"
+  doc=$'<!DOCTYPE html>\n<html><body><p>one</p></body></HTML>'
+  printf 'Here is the page.\n%s\nTell me what to change.' "$doc" > "$STUB/pl-answer"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
   pl_wait "$id" 'done'
   grep -qF 'Use a strict CSP: no inline script.' "$STUB/pl-prompt" && grep -qF '### decision/csp' "$STUB/pl-prompt" \
     || fail "the mockup turn was not sent the decision saved after the last turn: $(cat "$STUB/pl-prompt")"
   ! grep -qF '"issues"' "$STUB/pl-prompt" || fail "the mockup turn was sent the filing's decision batch: $(cat "$STUB/pl-prompt")"
-  [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup" 2>/dev/null)" = 'plan from claude' ] && [ "$(loop plan list | jq -c '.[0].saved.mockup')" = true ] \
-    || fail "a mockup turn that answered on its first try saved no mockup: $(ls -R "$ST/plans/$id/artifacts" 2>&1)"
-  # The next turn fails, then resumes: without the first turn's file, only that resume can save the mockup again.
-  rm -f "$ST/plans/$id/artifacts/mockup/mockup"
+  [ "$(cat "$ST/plans/$id/artifacts/mockup/v1" 2>/dev/null)" = "$doc" ] && [ "$(loop plan list | jq -c '.[0].saved.mockup')" = true ] \
+    || fail "the first mockup turn did not save v1 as its HTML document alone, from the doctype to </html>: $(cat "$ST/plans/$id/artifacts/mockup/v1" 2>&1)"
+  [ "$(tail -n 1 "$ST/plans/$id/messages.jsonl" | jq -r .text)" = $'Here is the page.\n\nTell me what to change.\n\n[mockup v1 saved]' ] \
+    || fail "the talk line of the mockup turn is not the text outside the page, then the saved version: $(tail -n 1 "$ST/plans/$id/messages.jsonl")"
+  # Review F2 of issue 3221. Bug it catches: the talk line did not name the version, so the Board took a talk answer
+  # that ends with the same line for a mockup turn and showed its saved decisions as code. A talk line names none.
+  [ "$(jq -sc 'map(.mockup)' "$ST/plans/$id/messages.jsonl")" = '[null,null,null,"v1"]' ] \
+    || fail "only the mockup turn's talk line names its version v1: $(jq -sc 'map(.mockup)' "$ST/plans/$id/messages.jsonl")"
+  # Bug it catches: v1 alone, with no older `mockup` beside it, did not tick Mockup lab (saved.mockup checked above).
+  loop plan artifact "$id" mockup mockup "$T/$CASE/old" > /dev/null || fail "the old mockup could not be stored"
+  printf 'A second page.\n<html><p>two</p></html>\nIs it better?' > "$STUB/pl-answer"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
+  pl_wait "$id" 'done'
+  [[ $(cat "$STUB/pl-prompt") == *$'## The newest mockup of the plan\n\n### mockup/v1\n\n'"$doc" ]] \
+    || fail "the second mockup turn was not sent the newest mockup, v1: $(cat "$STUB/pl-prompt")"
+  [ "$(loop plan list | jq -c '.[0].mockups | map(.name) | sort')" = '["mockup","v1","v2"]' ] && [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup")" = old ] \
+    && [ "$(cat "$ST/plans/$id/artifacts/mockup/v2")" = '<html><p>two</p></html>' ] \
+    || fail "two mockup turns did not give v1 and v2, each its page alone, beside the old mockup: $(loop plan list | jq -c '.[0].mockups')"
+  # A turn that fails, then a resume whose answer has no page: neither saves a version; the next resume does.
   touch "$STUB/pl-fail"
   loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
   pl_wait "$id" failed
-  [ ! -e "$ST/plans/$id/artifacts/mockup/mockup" ] || fail "a mockup turn that failed saved a mockup"
-  rm -f "$STUB/pl-fail"
+  rm -f "$STUB/pl-fail" && echo 'No page this time.' > "$STUB/pl-answer"
+  loop plan resume "$id" || fail "the resume of the mockup turn failed"
+  pl_wait "$id" failed
+  [ "$(pl_rec "$id" .reason)" = 'the answer has no HTML document' ] && [ "$(loop plan list | jq -c '.[0].mockups | map(.name) | sort')" = '["mockup","v1","v2"]' ] \
+    || fail "a mockup answer with no HTML document did not end failed with its reason, or saved a version: $(pl_rec "$id" .reason) $(ls "$ST/plans/$id/artifacts/mockup")"
+  echo '<html>three</html>' > "$STUB/pl-answer"
   loop plan resume "$id" || fail "the resume of the mockup turn failed"
   pl_wait "$id" 'done'
-  [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup" 2>/dev/null)" = 'plan from claude' ] && [ "$(loop plan list | jq -c '.[0].saved.mockup')" = true ] \
-    || fail "the resumed mockup turn's answer is not the plan's mockup: $(ls -R "$ST/plans/$id/artifacts" 2>&1)"
+  [ "$(cat "$ST/plans/$id/artifacts/mockup/v3" 2>/dev/null)" = '<html>three</html>' ] || fail "the resumed mockup turn's page is not v3: $(ls "$ST/plans/$id/artifacts/mockup")"
+  # Bug it catches: a mockup turn's answer, a page, was read for decision blocks too and saved one as a decision.
+  { pl_dec mk 2; echo '<html>four</html>'; } > "$STUB/pl-answer" || fail "the answer could not be written"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
+  pl_wait "$id" 'done'
+  [ ! -e "$ST/plans/$id/artifacts/decision/mk" ] || fail "a mockup turn saved the decision block of its answer"
+  # The plan keeps 10 versions: v5 to v10 stored by hand, the 11th turn's save removes v1, the lowest.
+  for doc in 5 6 7 8 9 10; do loop plan artifact "$id" mockup "v$doc" "$STUB/pl-answer" > /dev/null || fail "mockup v$doc could not be stored"; done
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
+  pl_wait "$id" 'done'
+  [ "$(loop plan list | jq -c '.[0].mockups | map(.name) | sort')" = '["mockup","v10","v11","v2","v3","v4","v5","v6","v7","v8","v9"]' ] \
+    || fail "an 11th mockup version did not leave v2 to v11: $(ls "$ST/plans/$id/artifacts/mockup")"
+}
+# <id> <options>: a decision block of that id with that many options (A, B, ...), as the planner gives one.
+pl_dec() {
+  printf '```decision\n'
+  jq -cn --arg id "$1" --argjson k "$2" '{id: $id, title: "Store", chosen: "A",
+    options: [["A", "B", "C", "D"][:$k][] | {id: ., name: "Option \(.)", pros: "p", cons: "c"}]}'
+  printf '```\n'
+}
+# pl_talknotes <id>: the text of each note line of the plan's talk, one a line.
+pl_talknotes() { jq -r 'select(.role == "note") | .text' "$ST/plans/$1/messages.jsonl"; }
+# Issue 3217. Bug it catches: nothing saved the planner's decisions, so the Board's Decisions stage was empty in each
+# real plan; a block again of a known id did not replace it, or dropped the owner's chosen; a bad block (not JSON, the
+# id batch, past 12 a turn) was saved, failed the turn, or left no note the chat could show after a reload.
+t_plandecsave() {
+  local id d i
+  pl_setup
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'
+  { echo 'Two ways to store it:'; pl_dec store 2; } > "$STUB/pl-answer" || fail "the answer could not be written"
+  loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" 'done'
+  d=$(loop plan list | jq -c '.[0].decisions')
+  [ "$(jq -c 'map({id, o: [.options[].id], chosen})' <<<"$d")" = '[{"id":"store","o":["A","B"],"chosen":null}]' ] \
+    || fail "the turn's decision block is not the plan's decision, with its options and no chosen of its own: $d"
+  jq -c '. + {chosen: "B"}' "$ST/plans/$id/artifacts/decision/store" > "$T/$CASE/chosen" && loop plan artifact "$id" decision store "$T/$CASE/chosen" > /dev/null \
+    || fail "the owner's choice could not be stored"
+  pl_dec store 4 > "$STUB/pl-answer" && loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" 'done'
+  d=$(loop plan list | jq -c '.[0].decisions')
+  [ "$(jq -c 'map({id, n: (.options | length), chosen})' <<<"$d")" = '[{"id":"store","n":4,"chosen":"B"}]' ] \
+    || fail "the block again with 4 options did not replace the decision, keeping the owner's chosen B: $d"
+  { printf '```decision\n{"id": "x", \n```\n'; pl_dec batch 2; } > "$STUB/pl-answer" && loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" 'done'
+  [ "$(ls "$ST/plans/$id/artifacts/decision")" = store ] || fail "a bad block was saved: $(ls "$ST/plans/$id/artifacts/decision")"
+  [ "$(pl_talknotes "$id")" = $'decision block 1 not saved: it is not JSON\ndecision block 2 not saved: its id may not be batch' ] \
+    || fail "the talk has no note of each block not saved, with its reason: $(cat "$ST/plans/$id/messages.jsonl")"
+  for i in $(seq 1 13); do pl_dec "b$i" 2; done > "$STUB/pl-answer" && loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" 'done'
+  [ "$(loop plan list | jq -c '.[0].decisionNames | length')" = 13 ] && [ -f "$ST/plans/$id/artifacts/decision/b12" ] \
+    && [ ! -e "$ST/plans/$id/artifacts/decision/b13" ] || fail "a turn of 13 blocks did not save the first 12 alone: $(ls "$ST/plans/$id/artifacts/decision")"
+  [ "$(pl_talknotes "$id" | tail -n 1)" = 'decision block 13 not saved: a turn saves 12 decision blocks at most' ] \
+    || fail "block 13 got no note: $(pl_talknotes "$id")"
+  [ "$(jq -sc '[.[] | select(.run == 5 and .kind == "saved")] | length' "$ST/plans/$id/events.jsonl")" = 12 ] \
+    || fail "the 12 blocks saved have no saved event each: $(cat "$ST/plans/$id/events.jsonl")"
+}
+# Bug it catches (review E3 of self-heals entry haf7f9f6346bb): plandecfile() read a saved decision by its form, so
+# {"id":"D-01","chosen":"B"}, saved by `plan artifact` under d1 with no title or options, had no id: a turn's valid
+# D-01 block made decision/D-01 beside it, without the owner's choice, in place of repairing d1 and keeping chosen B.
+t_plandecrepair() {
+  local b='```decision' e='```'
+  setup '[]'
+  { printf '%s\n' "$b"; jq -cn '{id: "D-01", title: "Store", options: [{id: "A", name: "a"}, {id: "B", name: "b"}]}'; printf '%s\n' "$e"; } \
+    > "$T/$CASE/answer" || fail "the answer could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    mkdir -p "$PLANS/p1/artifacts/decision" && : > "$PLANS/p1/messages.jsonl" && echo "{\"id\":\"D-01\",\"chosen\":\"B\"}" > "$PLANS/p1/artifacts/decision/d1" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    plandecsave p1 1 "$(<"$T/$CASE/answer")"; echo "rc=$?"
+    ls "$PLANS/p1/artifacts/decision"
+    jq -c "{id, n: (.options | length), chosen}" "$PLANS/p1/artifacts/decision/d1"'
+  [ "$(cat "$T/$CASE/run.out")" = 'rc=0
+d1
+{"id":"D-01","n":2,"chosen":"B"}' ] \
+    || fail "plandecsave of D-01 did not repair d1, saved with fields missing, keeping chosen B: $(cat "$T/$CASE/run.out")"
+}
+# Issue 3218. Bug it catches: no command stored the owner's pick, so a reload lost it and the planner read none; the
+# Decisions tick was true while a decision had no choice; a pick of an option or a decision the plan does not have, at
+# an old planRev, or while a turn runs (its end saves decisions too) changed the plan. The plan is written by hand, in
+# the state each step needs: no turn is run.
+t_planpick() {
+  local id=0123456789ab d l out rc a
+  setup '[]'
+  mkdir -p "$ST/plans/$id" && jq -cn --arg id "$id" '{id: $id, planRev: 0, cli: "claude", model: "claude-sonnet-5-5", effort: "high", planusd: 5,
+    state: "done", run: 1, pid: null, pstart: null, created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", reason: null}' > "$ST/plans/$id/plan.json" \
+    || fail "the plan could not be written"
+  for d in D-01 D-02; do
+    jq -cn --arg id "$d" '{id: $id, title: "Store", options: [{id: "A", name: "Files"}, {id: "B", name: "SQLite"}]}' > "$T/$CASE/$d" \
+      && loop plan artifact "$id" decision "$d" "$T/$CASE/$d" > /dev/null || fail "the decision $d could not be stored"
+  done
+  loop plan pick "$id" D-01 B > "$T/$CASE/out" 2>&1 || fail "plan pick D-01 B failed: $(cat "$T/$CASE/out")"
+  l=$(loop plan list)
+  [ "$(jq -c '.[0] | [(.decisions | map(.chosen)), .saved.decision]' <<<"$l")" = '[["B",null],false]' ] \
+    || fail "the pick was not stored as D-01's chosen B, or the tick was true with D-02 not chosen: $l"
+  for a in 'D-01 E' 'D-09 A' 'D-02 A --rev 0'; do
+    # shellcheck disable=SC2086 # each word of $a is one argument of the pick
+    out=$(loop plan pick "$id" $a 2>&1); rc=$?
+    [ "$rc" = 2 ] && [[ $out == *"nothing changed"* ]] && [ "$(loop plan list)" = "$l" ] || fail "plan pick $id $a was not refused, or changed the plan (exit $rc): $out"
+  done
+  jq -c '.state = "running"' "$ST/plans/$id/plan.json" > "$T/$CASE/run.json" && cp "$T/$CASE/run.json" "$ST/plans/$id/plan.json" || fail "the plan could not be set running"
+  l=$(loop plan list)
+  out=$(loop plan pick "$id" D-02 A 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"a turn is running: pick again when it ends"* ]] && [ "$(loop plan list)" = "$l" ] \
+    || fail "a pick while a turn runs was not refused, or changed the plan (exit $rc): $out"
+  jq -c '.state = "done"' "$ST/plans/$id/plan.json" > "$T/$CASE/run.json" && cp "$T/$CASE/run.json" "$ST/plans/$id/plan.json" || fail "the plan could not be set done"
+  loop plan pick "$id" D-02 A --rev "$(pl_rec "$id" .planRev)" > /dev/null || fail "plan pick D-02 A at the plan's planRev failed"
+  [ "$(loop plan list | jq -c '.[0].saved.decision')" = true ] || fail "the tick was not true with each decision chosen: $(loop plan list)"
+  loop plan pick "$id" D-01 none > /dev/null || fail "plan pick D-01 none failed"
+  [ "$(loop plan list | jq -c '.[0] | [(.decisions | map(.chosen)), .saved.decision]')" = '[[null,"A"],false]' ] \
+    || fail "none did not take D-01's choice away: $(loop plan list)"
+}
+# Issue 3219. Bug it catches: no turn wrote the plan's batch, so the filing had none in each real run (only `plan
+# artifact` wrote it); a draft with a decision not chosen ran; a batch the filing refuses (1 issue) was saved, or its
+# plan was; a review started on a batch drafted before the owner picked another option. The draft's runs are real
+# runs, waited on in the record (pl_wait): the save is the runner's end of the run (planfinish()).
+t_plandraft() {
+  local id out rc n
+  pl_setup; pf_bodies
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'
+  jq -cn '{id: "D-01", title: "Store", options: [{id: "A", name: "Files"}, {id: "B", name: "SQLite"}]}' > "$T/$CASE/d" \
+    && loop plan artifact "$id" decision D-01 "$T/$CASE/d" > /dev/null && loop plan artifact "$id" mockup v1 "$T/$CASE/ui.html" > /dev/null \
+    || fail "the decision and the mockup could not be stored"
+  out=$(loop plan draft "$id" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"each decision needs a choice first"* ]] && [ "$(pl_rec "$id" .run)" = 1 ] \
+    || fail "a draft on a plan whose decision has no choice was not refused, or ran (exit $rc): $out"
+  loop plan pick "$id" D-01 A > /dev/null || fail "plan pick D-01 A failed"
+  pl_draft "$(jq -cn --arg b "$PFB1" '[{title: "Plan stepper", body: $b}]')"
+  loop plan draft "$id" || fail "plan draft failed"
+  pl_wait "$id" failed
+  grep -qF 'Write the plan and its issues from the decisions as chosen and the newest mockup.' "$STUB/pl-prompt" \
+    || fail "the draft turn was not sent the draft's message: $(cat "$STUB/pl-prompt")"
+  # Bug it catches: the draft asked for mockup ranges as M<a>-M<b>, which the filing's reader (mockupranges()) refuses.
+  # The form the prompt sent asks for, filled in as lines 1 to 5, must be read by that reader as 1 to 5.
+  n=$(grep -m 1 -oE 'gives the line ranges as [^ ]+\.' "$STUB/pl-prompt") n=${n#gives the line ranges as } n=${n%.}
+  n=${n//<a>/1} n=${n//<b>/5}
+  # parts.sh runs its command when sourced, so the subshell loads only the reader's definition from it.
+  out=$( (eval "$(sed -n '/^mockupranges() {/,/^}/p' "$SRC/commands/parts.sh")" && mockupranges draft 9 "Mockup lines: $n") 2>&1) \
+    && [ "$out" = '1 5' ] || fail "the draft prompt asked for mockup ranges as \"$n\" for lines 1 to 5, which filing does not read as 1 to 5: $out"
+  [[ $(pl_rec "$id" .reason) == 'the batch of the draft is not one JSON object '*' with 2 to 40 issues' ]] \
+    && [ ! -e "$ST/plans/$id/artifacts/decision/batch" ] && [ ! -e "$ST/plans/$id/artifacts/decision/plan" ] \
+    || fail "a draft of 1 issue did not fail with the filing reader's reason, or saved its batch or plan: $(pl_rec "$id" .reason); $(ls "$ST/plans/$id/artifacts/decision")"
+  # The resume of the failed draft is a draft turn too. The decision block and the page of its answer are not saved.
+  pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$PFB2" --arg c "$PFB3" '[{title: "Plan stepper", body: $a}, {title: "Plan batch store", body: $b}, {title: "Start button", body: $c}]')"
+  { pl_dec mk 2; echo '<html>a page</html>'; } >> "$STUB/pl-answer" || fail "the answer could not be written"
+  loop plan resume "$id" || fail "the resume of the draft failed"
+  pl_wait "$id" 'done'
+  [ "$(jq -c '[.plan, .mockup, (.issues | length)]' "$ST/plans/$id/artifacts/decision/batch" 2>&1)" = '["plan","v1",3]' ] \
+    && cmp -s "$T/$CASE/plan.md" "$ST/plans/$id/artifacts/decision/plan" \
+    || fail "the draft did not save its plan block as decision/plan and its 3 issues as decision/batch of the newest mockup: $(cat "$ST/plans/$id/artifacts/decision/batch" 2>&1)"
+  [ "$(loop plan list | jq -c '.[0] | [.batchFresh, .decisionNames, (.mockups | map(.name))]')" = '[true,["D-01"],["v1"]]' ] \
+    || fail "after the draft the list did not give batchFresh true, with plan no decision and no mockup saved: $(loop plan list | jq -c '.[0] | [.batchFresh, .decisionNames, .mockups]')"
+  PFID=$id pf_round '[]'
+  loop plan preflight "$id" > "$T/$CASE/out" 2>&1 && grep -qF "plan $id passes each check of its filing" "$T/$CASE/out" \
+    || fail "the filing's preflight did not take the drafted batch of 3 issues: $(cat "$T/$CASE/out")"
+  loop plan pick "$id" D-01 B > /dev/null || fail "plan pick D-01 B failed"
+  [ "$(loop plan list | jq -c '.[0].batchFresh')" = false ] || fail "a pick after the draft left batchFresh true"
+  n=$(wc -l < "$STUB/pl-args")
+  out=$(loop plan review "$id" --seat claude,claude-sonnet-5-5,high,arch 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"the plan has no draft of its issues for the decisions as they are: run plan draft $id"* ]] \
+    && [ ! -e "$ST/plans/$id/reviews/2" ] && [ "$(wc -l < "$STUB/pl-args")" = "$n" ] \
+    || fail "plan review on a stale batch was not refused with the text that names plan draft, or started a round (exit $rc): $out"
 }
 # Bug it catches: a run that spent past its plan's --usd cap went on running (here it would hold until stopped), or
 # the plan could run again, so planning spend had no bound.
@@ -283,12 +418,25 @@ t_planbig() {
   pl_setup
   id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
   pl_wait "$id" 'done'
-  head -c 140000 /dev/zero | tr '\0' a > "$STUB/pl-answer" && head -c 140000 /dev/zero | tr '\0' m > "$STUB/pl-big" || fail "the large texts could not be made"
+  { printf 'A page.<html>'; head -c 140000 /dev/zero | tr '\0' a; printf '</html>'; } > "$STUB/pl-answer" && head -c 140000 /dev/zero | tr '\0' m > "$STUB/pl-big" || fail "the large texts could not be made"
   BASH_ENV='' loop plan mockup "$id" "$STUB/pl-big" || fail "plan mockup with a message of 140000 bytes failed"
   pl_wait "$id" 'done'
-  [ "$(cat "$ST/plans/$id/artifacts/mockup/mockup" 2>/dev/null)" = "$(cat "$STUB/pl-answer")" ] || fail "the 140000-byte answer was not kept as the mockup"
-  [ "$(jq -sc 'map(.text | length) | .[2:]' "$ST/plans/$id/messages.jsonl")" = '[140000,140000]' ] \
-    || fail "the large message and answer are not in the talk: $(jq -sc 'map(.text | length)' "$ST/plans/$id/messages.jsonl")"
+  [ "$(cat "$ST/plans/$id/artifacts/mockup/v1" 2>/dev/null)" = "$(cut -c8- "$STUB/pl-answer")" ] || fail "the 140000-byte page was not kept as the mockup v1"
+  [ "$(jq -sc 'map(.text) | .[2:] | [(.[0] | length), .[1]]' "$ST/plans/$id/messages.jsonl")" = '[140000,"A page.\n\n[mockup v1 saved]"]' ] \
+    || fail "the large message and the answer outside the page are not in the talk: $(jq -sc 'map(.text | length)' "$ST/plans/$id/messages.jsonl")"
+  # A newest mockup of exactly the 300,000 bytes a prompt gives whole goes in the next prompt whole: bug it catches,
+  # the newline the save adds after the page was counted, so this page was called too large.
+  head -c 300000 /dev/zero | tr '\0' b > "$T/$CASE/huge" && loop plan artifact "$id" mockup v2 "$T/$CASE/huge" > /dev/null || fail "mockup v2 could not be stored"
+  BASH_ENV='' loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" 'done'
+  [[ $(cat "$STUB/pl-prompt") == *$'### mockup/v2\n\n'"$(<"$T/$CASE/huge")" ]] \
+    || fail "the next prompt did not give the newest mockup of 300000 bytes whole: $(tail -c 300 "$STUB/pl-prompt")"
+  # One byte over is named in the next prompt by one line, not sent: bug it catches, a page of any size sent with each turn.
+  printf b >> "$T/$CASE/huge" && loop plan artifact "$id" mockup v3 "$T/$CASE/huge" > /dev/null || fail "mockup v3 could not be stored"
+  BASH_ENV='' loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" 'done'
+  [[ $(cat "$STUB/pl-prompt") == *$'### mockup/v3\n\nIt is 300001 bytes, over the 300000 a prompt gives: too large to give.' ]] && ! grep -q bbbb "$STUB/pl-prompt" \
+    || fail "the next prompt did not name the too large newest mockup in one line: $(tail -c 300 "$STUB/pl-prompt")"
 }
 # Bug it catches: plan stop left the run's CLI or a child of it running, or took away the plan's earlier files; a
 # stopped turn could not be run again.
@@ -373,4 +521,49 @@ t_planerror() {
   [ "$(jq -r .usd "$ST/plans/spend.jsonl")" = 0 ] || fail "a run that printed nothing was not priced at 0: $(cat "$ST/plans/spend.jsonl")"
   [ "$(cd "$ST" && find . -path ./plans -prune -o -type f -print0 | sort -z | xargs -0 md5sum)" = "$before" ] \
     || fail "a planning run changed the belt's state: $(diff <(echo "$before") <(cd "$ST" && find . -path ./plans -prune -o -type f -print0 | sort -z | xargs -0 md5sum))"
+}
+# Bug it catches: the Mockup lab's pins and boxes had no place on the host, so a reload lost them; or keeping them
+# changed the planRev or made the review stale, as an artifact does; or a list of 201 pins, one over 262,144 bytes,
+# or one with an entry that is not an object was kept.
+t_planpins() {
+  local rev r rc x
+  pf_setup
+  rev=$(pl_rec "$PFID" .planRev)
+  r=$(loop plan list | jq -c '.[0].pins')
+  [ "$r" = '[]' ] || fail "a plan with no pins did not list pins as []: $r"
+  printf '%s\n' '[{"x": 10, "y": 20, "note": "a"}, {"x": 1, "y": 2, "w": 30, "h": 40}]' > "$T/$CASE/pins"
+  loop plan pins "$PFID" "$T/$CASE/pins" > /dev/null || fail "plan pins with 2 pins failed"
+  r=$(loop plan list | jq -c '.[0] | [.pins, .planRev, .round.stale]')
+  [ "$r" = "[[{\"x\":10,\"y\":20,\"note\":\"a\"},{\"x\":1,\"y\":2,\"w\":30,\"h\":40}],$rev,false]" ] \
+    || fail "plan list did not give the 2 pins with planRev $rev and a review that is not stale: $r"
+  jq -nc '[range(201) | {x: .}]' > "$T/$CASE/p201"
+  jq -nc '[{note: ("x" * 262144)}]' > "$T/$CASE/pbig"
+  printf '%s\n' '[{"x": 1}, 2]' > "$T/$CASE/pnum"
+  for x in p201 pbig pnum; do
+    r=$(loop plan pins "$PFID" "$T/$CASE/$x" 2>&1); rc=$?
+    [ "$rc" = 2 ] && [[ $r == *"nothing changed"* ]] || fail "plan pins of $x was not refused (exit $rc): $r"
+  done
+  [ "$(loop plan list | jq -c '.[0].pins | length')" = 2 ] || fail "a refused list of pins changed the kept pins: $(cat "$ST/plans/$PFID/pins.json")"
+}
+
+# Bug it catches (F1 of the fifth Mockup lab follow-up): `plan pins` replaced the whole list with no check of the
+# list the sender last read, so a tab that had not read the pin another tab saved (its Undo sent before its next
+# read) erased that pin. With a base, the pins are kept only while the host's pins are still that base.
+t_planpinsbase() {
+  local r rc
+  pf_setup
+  printf '%s\n' '{"pins": [{"num": 1}], "base": []}' > "$T/$CASE/a"
+  loop plan pins "$PFID" "$T/$CASE/a" > /dev/null || fail "plan pins with the base [] on a plan with no pins failed"
+  printf '%s\n' '[{"num": 1}, {"num": 200}]' > "$T/$CASE/b"                       # tab B saves pin 200
+  loop plan pins "$PFID" "$T/$CASE/b" > /dev/null || fail "plan pins of tab B failed"
+  printf '%s\n' '{"pins": [], "base": [{"num": 1}]}' > "$T/$CASE/stale"           # tab A's Undo, from its read of pin 1
+  r=$(loop plan pins "$PFID" - < "$T/$CASE/stale" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $r == *"changed since they were read"*"nothing changed"* ]] || fail "plan pins on a stale base was not refused (exit $rc): $r"
+  [ "$(loop plan list | jq -c '.[0].pins')" = '[{"num":1},{"num":200}]' ] || fail "a stale base changed the kept pins: $(cat "$ST/plans/$PFID/pins.json")"
+  printf '%s\n' '{"pins": [], "base": [{"num": 1}, {"num": 200}], "x": 1}' > "$T/$CASE/odd"
+  r=$(loop plan pins "$PFID" "$T/$CASE/odd" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $r == *"exactly pins and base"* ]] || fail "plan pins of an object with another key was not refused (exit $rc): $r"
+  printf '%s\n' '{"base": [{"num": 1}, {"num": 200}], "pins": []}' > "$T/$CASE/now"
+  loop plan pins "$PFID" "$T/$CASE/now" > /dev/null || fail "plan pins on the base the host holds failed"
+  [ "$(loop plan list | jq -c '.[0].pins')" = '[]' ] || fail "plan pins on the base the host holds was not kept: $(cat "$ST/plans/$PFID/pins.json")"
 }

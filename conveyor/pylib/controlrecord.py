@@ -196,6 +196,7 @@ class ControlRecord(Shape):
     start: Literal["queue", "held"] = ABSENT
     startHeld: list[HeldSpan] = ABSENT
     startSeen: list[float] = ABSENT
+    handHeld: list[float] | None = ABSENT
     startCollaborator: Literal["queue", "held"] = ABSENT
     filing: float | None = ABSENT
     depGuard: bool = ABSENT

@@ -89,3 +89,105 @@ t_askheldold() {
   [ "$(jq -sr --arg i "$id" 'map(select(.id == $i)) | last | .answer' "$CONVEYOR_LEDGER")" = 'Closed: the follow-up is no longer held' ] \
     || fail "the item of the released card is not closed: $(cat "$CONVEYOR_LEDGER")"
 }
+
+# Split part $c of #7, filed held, then the owner's `control hold $c` and `control release $c`.
+# Bug it catches (#3233): a hold of a card held already saved nothing, so the Foreman's released-but-held check
+# (pylib/foreman/relheld.py) could not tell the owner's new hold from the hold the part took from #7, and refused each
+# reply after it. Each hold stamps heldat with the clock; a release takes it away with held.
+t_askheldat() {
+  setup "[$(issue 7 2026-01-01)]"
+  local c=c20261210T182707-belt-0 out
+  mkdir -p "$ST/testactions" && jq -cn --arg c "$c" '{cards: [{id: $c, title: "Slice 1", body: "b", held: true, filedheld: true,
+    label: "Split part of #7", parent: 7, time: "2026-01-01T00:00:00Z"}]}' > "$ST/testactions/cards.json" || fail "the held part could not be written"
+  CONVEYOR_NOW=1796083200 loop control hold "$c" > "$T/$CASE/hold.out" 2>&1 || fail "control hold $c failed: $(cat "$T/$CASE/hold.out")"
+  out=$(jq -c '.cards[0] | [.held, .filedheld, .heldat]' "$ST/testactions/cards.json")
+  [ "$out" = '[true,true,"2026-12-01T00:00:00Z"]' ] || fail "control hold $c of the held part did not stamp heldat: $out"
+  loop control release "$c" > "$T/$CASE/release.out" 2>&1 || fail "control release $c failed: $(cat "$T/$CASE/release.out")"
+  out=$(jq -c '.cards[0] | [.held, .filedheld, .heldat]' "$ST/testactions/cards.json")
+  [ "$out" = '[null,null,null]' ] || fail "control release $c left the hold or its heldat: $out"
+}
+
+# relstop: the refusal the Foreman's stop hook gives (unreported(), pylib/foreman/unreported.py) for this case's record,
+# read on its host by the real reader (relheld.hostread() and the engine's state-dir): only what lies outside the record
+# is stubbed (the records the Foreman watches, its health call, where the engine is), in an empty Foreman folder.
+relstop() {
+  mkdir -p "$T/$CASE/fd" && PYTHONPATH=$SRC python3 -S -c 'import sys
+from pylib.foreman import common, unreported as u
+common.FD, common.PENDING = sys.argv[1], sys.argv[1] + "/pending"
+common.mine = lambda quiet=False, own_only=False: [("belt", "")]
+common.recmain = lambda r: sys.argv[2]
+common.engine_at = lambda m: "cd " + m + " && e=" + sys.argv[3]
+common.blocked_now = lambda repos, both=False: {"blocked": {}, "waiting": {}} if both else {}
+print(u.unreported({"uuid": "u", "opening": "", "meta": False, "owner": False, "asks": [], "reply": "Idle."}, ""))' \
+    "$T/$CASE/fd" "$R" "$SRC/conveyor.sh"
+}
+
+# #3233 D1 and D2 from the default host file and pack: split part $c of #7 filed held under #7's hold, then the owner's
+# `control release 7`, which does not reach the part. Bug it catches: no check read held parts, so the Foreman's "Idle."
+# passed while the part stayed held for hours; after `control release $c` the reply passes.
+t_askheldrelstop() {
+  setup "[$(issue 7 2026-01-01)]"
+  local c=c20261201T000000-belt-0 out
+  CONVEYOR_NOW=1796083200 loop control hold 7 > "$T/$CASE/hold.out" 2>&1 || fail "control hold 7 failed: $(cat "$T/$CASE/hold.out")"
+  mkdir -p "$ST/testactions" && jq -cn --arg c "$c" '{cards: [{id: $c, title: "Slice 1", body: "b", held: true, filedheld: true,
+    label: "Split part of #7", parent: 7, time: "2026-12-01T00:00:00Z"}]}' > "$ST/testactions/cards.json" || fail "the held part could not be written"
+  CONVEYOR_NOW=1796086800 loop control release 7 > "$T/$CASE/rel7.out" 2>&1 || fail "control release 7 failed: $(cat "$T/$CASE/rel7.out")"
+  out=$(relstop 2>&1)
+  [[ $out == *"belt: not yet reported: released but held $c (issue #7)"* ]] || fail "the stop hook did not refuse on the held part $c: $out"
+  loop control release "$c" > "$T/$CASE/release.out" 2>&1 || fail "control release $c failed: $(cat "$T/$CASE/release.out")"
+  out=$(relstop 2>&1)
+  [ -z "$out" ] || fail "after control release $c the stop hook still refuses: $out"
+}
+
+# #3233 from the default host file and pack, with the split part filed as GitHub issue #12 (rules.splitissues): #12
+# held by the split's hold, then the owner's `control release 7`. Bug it catches (review E5): the owner's `control hold
+# 12` of #12 held already saved no time (moved.json keeps its time in Held), so the stop hook kept refusing on the hold
+# #12 took from #7. The owner's hold now dates owned in its entry.
+t_askheldissuestop() {
+  setup "[$(issue 7 2026-01-01),$(issue 12 2026-01-01)]"
+  local out x
+  for x in 7 "12 split"; do
+    CONVEYOR_NOW=1796083200 CONVEYOR_HOLDBY=${x#* } loop control hold "${x% *}" > "$T/$CASE/hold.out" 2>&1 \
+      || fail "control hold ${x% *} failed: $(cat "$T/$CASE/hold.out")"
+  done
+  # The split line comes after the release: `control release` refuses an umbrella that a split line names.
+  CONVEYOR_NOW=1796086800 loop control release 7 > "$T/$CASE/rel7.out" 2>&1 || fail "control release 7 failed: $(cat "$T/$CASE/rel7.out")"
+  jq -cn '{card: "c20261201T000000-belt-7", issue: 7, step: "split", result: "split", split: {filed: [12]}}' >> "$ST/cards.jsonl" \
+    || fail "the split line could not be written"
+  out=$(relstop 2>&1)
+  [[ $out == *"belt: not yet reported: released but held #12 (issue #7)"* ]] || fail "the stop hook did not refuse on the held part #12: $out"
+  CONVEYOR_NOW=1796090400 loop control hold 12 > "$T/$CASE/hold.out" 2>&1 || fail "control hold 12 failed: $(cat "$T/$CASE/hold.out")"
+  out=$(jq -c '."12" | [.at, .owned]' "$ST/moved.json")
+  [ "$out" = '["2026-12-01T00:00:00Z","2026-12-01T02:00:00Z"]' ] || fail "control hold 12 of #12 held already did not date owned: $out"
+  out=$(relstop 2>&1)
+  [ -z "$out" ] || fail "after the owner's control hold 12 the stop hook still refuses: $out"
+}
+
+# #3233's exception for a wait, from the default host file and pack: split part #12, released-but-held under #7, whose
+# body says `Depends on: #11`. relstop builds the snapshot for real (`snapshot --fresh`), so the wait is the pick's own.
+# Bugs it catches (review E7, E8): the hook read the waits of the kept snapshot, so a wait taken off on GitHub after that
+# snapshot still hid the part; and it took any closed line of #11's card as the end of the wait, so a shut card whose
+# issue is still open, which the pick still waits on, made the hook refuse.
+t_askheldwaitstop() {
+  setup "[$(issue 7 2026-01-01),$(issue 11 2026-01-01),$(issue 12 2026-01-01 | jq -c '.body = "Depends on: #11"')]"
+  local out x
+  for x in 7 "12 split"; do
+    CONVEYOR_NOW=1796083200 CONVEYOR_HOLDBY=${x#* } loop control hold "${x% *}" > "$T/$CASE/hold.out" 2>&1 \
+      || fail "control hold ${x% *} failed: $(cat "$T/$CASE/hold.out")"
+  done
+  CONVEYOR_NOW=1796086800 loop control release 7 > "$T/$CASE/rel7.out" 2>&1 || fail "control release 7 failed: $(cat "$T/$CASE/rel7.out")"
+  # The split line of #7, then #11's card shut by the owner with #11 left open: the pick still waits on #11.
+  fx_in 'append "$(line c20261201T000000-belt-7 7 split split "{\"split\":{\"mode\":\"on\",\"hash\":\"h\",\"size\":{\"areas\":1,\"chars\":10,\"doneWhen\":3,\"files\":1},\"verdict\":\"split\",\"why\":\"w\",\"cards\":[],\"filed\":[12]}}")" && append "$(line c1-11 11 picked ok)" \
+    && append "$(line c1-11 11 closed ok "$(jq -cn --arg r "$OWNSHUT" "{reason: \$r}")")"'
+  [ "$RC" = 0 ] || fail "the split line or the shut card of #11 could not be written: $(cat "$T/$CASE/run.out")"
+  out=$(relstop 2>&1)
+  [ -z "$out" ] || fail "the stop hook refused on #12, which still waits on open #11 after its card was shut: $out"
+  [ -s "$ST/snapshot.json" ] || fail "relstop kept no snapshot, so the next step does not test a stale one"
+  # What GitHub holds after `control depends 12 remove 11` (the gh stub reads this file): #12 waits on nothing now,
+  # while the kept snapshot still shows it waiting on #11.
+  jq -c 'map(if .number == 12 then .body = "b" else . end)' "$STUB/issues.json" > "$STUB/issues.json.new" \
+    && mv -f "$STUB/issues.json.new" "$STUB/issues.json" || fail "#12's dependency could not be taken off"
+  out=$(relstop 2>&1)
+  [[ $out == *"belt: not yet reported: released but held #12 (issue #7)"* ]] \
+    || fail "the stop hook kept #12 out by a wait the kept snapshot showed and GitHub no longer has: $out"
+}

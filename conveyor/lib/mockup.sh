@@ -9,7 +9,9 @@
 # gets that of issue N. Up that chain (a follow-up of a follow-up, of a slice), the first issue with a stored mockup
 # gives it, at most FUDEPTHMAX (lib/paths.sh) steps back; each step past the first reads that issue (ghissue(),
 # lib/ghlimit.sh; a slice's parent is the read cardopen() made, SLICEJ, bug: a second read that GitHub's limit refused
-# sent the slice back to the queue), and none is read when no mockup is stored. An issue up the chain that cannot be read gives no mockup
+# sent the slice back to the queue; one that read did not get is read again and kept only as the owner approved its
+# text, ownedtext(), lib/paths.sh, so a parent held after the yes, or never released and not the owner's, gives no
+# mockup), and none is read when no mockup is stored. An issue up the chain that cannot be read gives no mockup
 # (said on stderr), as before the chain was read; one GitHub's limit refused fails with 3, printing that issue's number,
 # so cardopen() (lib/card.sh) gives the card back and names it. Any other card of issue 0 gets none. A copy left from an earlier start is removed first.
 # Sourced by lib/card.sh.
@@ -33,6 +35,7 @@ cardmockup() { # <worktree> <issue number> <issue json>
     [ ! -f "$MOCKUPS/$n.html" ] || break
     i=$((i + 1)); [ "$i" -lt "$FUDEPTHMAX" ] || return 0
     if [ -n "${SLICEP:-}" ] && [ "$n" = "$SLICEP" ] && [ -n "${SLICEJ:-}" ]; then j=$SLICEJ rc=0; else j=$(ghissue "$n"); rc=$?; fi # SLICEP, SLICEJ: the slice's parent, read as the card started (slicepre(), lib/paths.sh), not read again; a parent that read did not get (SLICEJ "") is read as any issue up the chain is (bug: its mockup search stopped there)
+    [ "$rc" != 0 ] || [ "$n" != "${SLICEP:-}" ] || [ -n "${SLICEJ:-}" ] || j=$(ownedtext "$n" "$j") || rc=1 # as the owner approved its text (ownedtext(), lib/paths.sh), as sliceget() reads it: one held after the yes, or never released and not the owner's, is refused. Bug: its text now, which the owner never approved, chose the mockup
     [ "$rc" != 3 ] || { echo "conveyor: GitHub's limit refused the read of issue #$n, which this card follows up, to find its approved mockup" >&2; printf '%s\n' "$n"; return 3; }
     [ "$rc" = 0 ] && [ -n "$j" ] || { echo "conveyor: issue #$n, which this card follows up, could not be read, so the card has no mockup from it" >&2; return 0; }
     n=''

@@ -15,11 +15,13 @@ outsidenums() { # <DONE-OUTSIDE line>
 OUTSIDESTATEPATH='conveyor/state/[^[:space:]`"'"'"',;:)]*'
 # A comment link a DONE-OUTSIDE line can name: https://github.com/<owner>/<repo>/issues/<n>#issuecomment-<id>.
 OUTSIDECOMMENTLINK='https://github\.com/[^/[:space:]]+/[^/[:space:]]+/issues/[0-9]+#issuecomment-[0-9]+'
-# Prints `<issue> TAB <comment id>` for each issue comment <line> names, as `#<n> comment <id>` or by its link
-# (OUTSIDECOMMENTLINK), in order, once each id (#3160: the review of a card whose work was a comment could not read it).
+# Prints `<issue> TAB <comment id> TAB <owner>/<repo>` for each issue comment <line> names, as `#<n> comment <id>` (no
+# owner and repository: the card's own) or by its link (OUTSIDECOMMENTLINK), in order, once each id (#3160: the review
+# of a card whose work was a comment could not read it). Bug: a link's owner and repository were dropped, so a link to
+# another repository's issue of the same number showed this repository's comment as its evidence.
 outsidecomments() { # <DONE-OUTSIDE line>
   grep -oE "#[0-9]+ +comment +[0-9]+|$OUTSIDECOMMENTLINK" <<<"$1" \
-    | sed -E 's/^#([0-9]+) +comment +([0-9]+)$/\1\t\2/; s/^.*\/issues\/([0-9]+)#issuecomment-([0-9]+)$/\1\t\2/' \
+    | sed -E 's/^#([0-9]+) +comment +([0-9]+)$/\1\t\2\t/; s/^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/([0-9]+)#issuecomment-([0-9]+)$/\2\t\3\t\1/' \
     | awk -F'\t' '!s[$2]++'
 }
 

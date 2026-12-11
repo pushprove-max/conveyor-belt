@@ -65,6 +65,13 @@ test('groupOf and chipsOf: a landed card open for unmet items is a Held group of
   assert.deepEqual(Array.from(chipsOf(done)), ['Card landed']);
 });
 
+// Bug it catches: a new issue the pick held because no one released it (the snapshot's you reason with new) showed
+// "Held by you", as a hold the owner made. Your own hold keeps its chip.
+test('chipsOf: a new issue held at the pick says New, not released; your own hold says Held by you', () => {
+  assert.deepEqual(Array.from(chipsOf({ issue: 7, reasons: [{ kind: 'you', new: true }] })), ['New, not released']);
+  assert.deepEqual(Array.from(chipsOf({ issue: 8, reasons: [{ kind: 'you' }] })), ['Held by you']);
+});
+
 // The part's Start now line and pick state on a project's data (d) and the control record the host just answered (ctl).
 function picking(d, ctl) {
   const S = { d, ctl, ctx: { machineState: () => 'running', pausedSaid: (st) => (st === 'running' ? null : `${st}.`) } };

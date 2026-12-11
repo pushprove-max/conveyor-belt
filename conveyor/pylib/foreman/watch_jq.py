@@ -75,7 +75,8 @@ STUCKROW = r'''def cont: ([.pids | arrays | .[] | numbers] | if . == [] then nul
 # tree (pids), as one sent to it alone leaves those under it, the builder among them, stopped.
 # Its arguments: push, now, poll, await, hist (a slurped file, or [null]), kinds (dashboard_needs.json, slurped), idle
 # (whether the snapshot has an idle row, idle.py idlerow()), idlekey and idletext (that row's key and text: "idle"
-# and IDLETEXT, or while the belt is paused and released cards wait on it, "idle:paused:<n>" and PAUSED), and, named,
+# and IDLETEXT, or while the belt is paused and released cards wait on it, "idle:paused:<n>" and PAUSED; while
+# released-but-held parts are there, the key ends ":held:<names>" and the text is HELD or PAUSEDHELD), and, named,
 # kept and owed. OWED comes between ONE and this (problems()).
 PROBLEMS_BODY = r'''
   # $idle: the idle test of the snapshot (idle.py), which reidle() makes again, a record at a time, and a record still
@@ -95,6 +96,14 @@ PROBLEMS_BODY = r'''
     (.before | arrays | .[] | objects | select(.issue | numbers)
       | ["before:\(.issue)", "needs the owner's yes", "#\(.issue)", "#\(.issue) needs the owner's yes before its build since \(.since): \(.title | one)"]),
     ($snap.open.held | arrays | .[] | objects | select(.issue | numbers) | .issue as $i | .reasons | arrays | .[] | objects | select(.kind == "standing") | ["benefit:\($i)", "needs the owner's yes", "#\($i)", "#\($i) waits for the owner's yes on its benefit: \(.rule // "no live benefit" | tostring | gsub("\\s+"; " "))"]), # an issue the benefit hold keeps (open.held, a standing reason: NOBENEFIT, lib/pick.sh), with what it lacks and the line that releases it: the rule whole, not cut by one, as the text of the engine ends with who may add the "Benefit approved:" line
+    # An issue the start rule held at its first sight and nobody released (open.held, a you reason with new: snapopen.py
+    # yourhold()) that the Foreman did not file ($ARGS.named.filed: common.filed_of(), as Record.readsnap() and
+    # status_needs() pass it): one row each, so the issues one poll finds share one wake, and the reported key names
+    # each in a wake once (keepkeys() keeps it always).
+    (($ARGS.named.filed // []) as $filed | $snap.open.held | arrays | .[] | objects | select(.issue | numbers) | .issue as $i
+      | select((IN($filed[]; $i) | not) and any(.reasons | arrays | .[]; objects | .kind == "you" and .new == true))
+      | ["newheld:\($i)", "new, not released", "#\($i)",
+        "#\($i) is held as new, not released, and the Foreman did not file it: \(.title | one) (opened by @\((.by | objects | .login | strings) // "unknown")); ask the owner, then conveyor.sh control release \($i) in its record builds it"]),
     (.blocked[] | ["blocked:\(.card)", "blocked", ref, "\(who) is blocked since \(.since): \(.reason | one)\($asof)"]),
     # A stopped engine is one item, idle or not, naming the cards it holds; a card under it is not listed again.
     # A held card whose own process is stopped too names that one as well: resuming the engine leaves it stopped.

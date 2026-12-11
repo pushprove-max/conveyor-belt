@@ -102,8 +102,9 @@ def control_ok(body):
     # record: the record as it is now; it changes nothing (control_script())
     if a in ('pause', 'resume', 'stop', 'record', 'heals-check', 'heals-check-stop', 'heals-fix', 'heals-fix-stop'):  # the Self-heals tab's "Check which are fixed" and "Fix comments", and their stops of the run the first click confirmed (healscheckstart()'s and healsfixstart()'s id: 12 hex digits)
         return n == 0 if a not in ('heals-check-stop', 'heals-fix-stop') else n == 1 and re.fullmatch(r'[0-9a-f]{12}', v[0]) is not None
-    if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next)
-        return (n == 1 or (n == 2 and v[1] == 'keep')) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
+    if a == 'cap':  # cap <n|off> [keep]: keep refuses a cap that would cut a lane with kinds (the setup's Next); cap <n> keep edit <lanes> from <lanes>: the Undo of a lower cap, its lanes in the same write
+        six = n == 6 and v[1:3] == ['keep', 'edit'] and v[4] == 'from' and lanes_ok(v[3], edit=True) and lanes_ok(v[5])
+        return (n == 1 or (n == 2 and v[1] == 'keep') or six) and re.fullmatch(r'100|[1-9][0-9]?|off', v[0]) is not None
     if a == 'lanes':  # control lanes <json array> [from <the lanes held>], lanes edit <json array, null for a lane kept> [from <the lanes held>] (a Board edit, and its Undo), or lanes lend on|off
         return v in (['lend', 'on'], ['lend', 'off']) or (n == 1 and lanes_ok(v[0])) or (n == 3 and v[1] == 'from' and lanes_ok(v[0]) and lanes_ok(v[2])) or (n in (2, 4) and v[0] == 'edit' and lanes_ok(v[1], edit=True) and (n == 2 or (v[2] == 'from' and lanes_ok(v[3]))))
     if a == 'guard':

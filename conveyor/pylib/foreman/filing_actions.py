@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""issue_no_actions: the mockup issue's Controls check, the last of the filing checks' verdict chain
-(filing_cause.verdict for the filing hook, check_issue.check for `foreman check-issue`, common_filing._bodies for an
-ask's bodies: `parts` and `planissues` too).
+"""issue_no_actions: the mockup issue's Controls check, in the filing checks' verdict chain before the Data check
+(filing_data), as in filing_cause.verdict for the filing hook, check_issue.check for `foreman check-issue` and
+common_filing._bodies for an ask's bodies: `parts` and `planissues` too.
 
 It applies to a body that, with its fenced code out, has a line that starts `Mockup lines:`. Such a body must have one
 section `## Controls` with at least one bullet, each of the form `- "<label>": <text>` (<label> the control's visible
@@ -27,9 +27,14 @@ NO_ACTIONS = ('Not run: this issue builds mockup lines, and has no "## Controls"
 NO_OPERATE = ('Not run: the "## Controls" section names "<label>", and no "## Done when" bullet operates it. Add a bullet '
               'with "<label>" and one of clicks, presses, types, selects, submits, and the result the test checks. Then '
               'file it again.')
-_ITEM = re.compile(r"[ \t]*(?:[-*+]|[0-9]+[.)])(?:[ \t]|$)")  # a list item line of any marker or indent
+ITEM = re.compile(r"[ \t]*(?:[-*+]|[0-9]+[.)])(?:[ \t]|$)")  # a list item line of any marker or indent (filing_data too)
 _ACTION = re.compile(r'-[ \t]+"([^"]+)":[ \t]+(.*[^ \t])[ \t]*')  # a Controls bullet: - "<label>": <text>
 _OPERATE = re.compile(r"\b(?:clicks|presses|types|selects|submits)\b")
+
+
+def mockup_lined(text):
+    """Whether text (a body with its fenced code out) has a line that starts `Mockup lines:` (filing_data too)."""
+    return any(ln.startswith("Mockup lines:") for ln in text.split("\n"))
 
 
 def _controls(text):
@@ -38,7 +43,7 @@ def _controls(text):
     acts = [ls for n, ls in common.sections(text) if n == "Controls"]
     if len(acts) != 1:
         return None
-    items = [ln for ln in acts[0] if _ITEM.match(ln)]
+    items = [ln for ln in acts[0] if ITEM.match(ln)]
     got = [m for m in map(_ACTION.fullmatch, items) if m]
     return got if got and len(got) == len(items) else None
 
@@ -46,7 +51,7 @@ def _controls(text):
 def issue_no_actions(text):
     """The refusal text of text (a body with its fenced code out, common.unfenced), NO_ACTIONS or NO_OPERATE with its
     label; None when it passes, or builds no mockup lines."""
-    if not any(ln.startswith("Mockup lines:") for ln in text.split("\n")):
+    if not mockup_lined(text):
         return None
     got = _controls(text)
     if got is None:

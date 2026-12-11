@@ -170,7 +170,13 @@ def record_of(slug, recs):
     else host_slug, read on the host its belt runs on); else the one named <name> (so a record whose main cannot be read
     either way is still found by its name), unless its main has another repository: that is another project. Letter
     case aside, as GitHub prints a repository's name in its own case. None when none is."""
-    n, other = slug.lower(), set()
+    return record_find(slug, recs)[0]
+
+
+def record_find(slug, recs):
+    """(record_of, [the records of recs whose main was read neither here nor on the host file's ssh target]): with
+    the record None and such a record listed, that record may hold the repository (as one named apart from it does)."""
+    n, other, unread = slug.lower(), set(), []
     for rec, main in recs:
         if not main:
             continue
@@ -178,12 +184,15 @@ def record_of(slug, recs):
         s = repo_slug(main) if os.path.exists(os.path.join(main, ".git")) else None
         s = s or host_slug(main)
         if not s:
+            if host_ssh():
+                unread.append(rec)
             continue
         if s == n:
-            return rec, main
+            return (rec, main), []
         other.add(rec)
     name = n.split("/", 1)[-1]
-    return next(((rec, main) for rec, main in recs if rec.lower() == name and rec not in other), None)
+    found = next(((rec, main) for rec, main in recs if rec.lower() == name and rec not in other), None)
+    return found, ([] if found else unread)
 
 
 # The Markdown section reader of the filing checks (filing_cause, filing_exceptions, filing_donewhen, check_issue;
@@ -568,6 +577,30 @@ def pending_put(text):
                 pass
         return False
     return True
+
+
+def filed_put(repo, nums):
+    """Notes in filed.txt, "<record> <issue>" a line, each issue nums names that the Foreman filed in the record repo
+    (its filing hook: filing.py _hold(); `foreman.sh ask`: common_filing.askfiling()), so the Conveyor watcher names no
+    such issue as a new held one it did not file (filed_of()). Nothing is said when it cannot be written: that issue then wakes as one the Foreman did not file."""
+    if not FD or not nums:
+        return
+    try:
+        with open(FD + "/filed.txt", "a", encoding="utf-8", errors="surrogateescape") as f:
+            f.write("".join(f"{repo} {n}\n" for n in nums))
+    except OSError:
+        pass
+
+
+def filed_of(repo):
+    """The issue numbers filed.txt notes for the record repo (filed_put()), a list of ints; a line of another shape is
+    not read. The number is the last word: a record's name can hold a space (a checkout folder's name)."""
+    out = []
+    for x in _read(FD + "/filed.txt", whole=True).split("\n"):
+        w = x.rsplit(" ", 1)
+        if len(w) == 2 and w[0] == repo and re.fullmatch(r"[1-9][0-9]*", w[1]):
+            out.append(int(w[1]))
+    return out
 
 
 def recmain(repo):

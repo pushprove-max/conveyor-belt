@@ -41,3 +41,29 @@ t_ocstartnowmainred() {
   [ "$(grep '^retried' "$T/$CASE/run.out")" = 'retried c20261209T010321-p-0' ] && [ "$(jq -sc 'map(.seat)' "$T/$CASE/checks" 2>/dev/null)" = '["fix"]' ] \
     || fail "startagain() with main-red fix card c20261209T010321-p-0 blocked on the fix seat did not put it back alone after one check: $(cat "$T/$CASE/checks" "$T/$CASE/run.out" 2>&1)"
 }
+
+# Self-heals entry hb259a0d3ffaf. Bug it catches: startonce() let only a main-red fix card of issue 0 through, so a
+# Self-heals batch card (noIssue) the API refused at each try stayed blocked once a check session started. Each card
+# below is the second of its entry: the first card of entry e1 was given back by testpick()'s own first retry
+# (TCRETRY), which is no such put-back, so e1's card goes back; the first card of entry e2 was put back so already
+# (a blocked line with the seat, no TCRETRY), so e2's card stays blocked.
+t_ocstartnowheals() {
+  setup '[]'
+  local tc
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'echo "$TCRETRY"'; tc=$(<"$T/$CASE/run.out") && [ -n "$tc" ] || fail "the engine's TCRETRY could not be read"
+  jq -cn --arg tc "$tc" '{start: {seat: "fix", cli: "claude", model: "m"}} as $s | (now - 7200 | todate) as $t
+    | ["c20261209T010000-p-0", "e1", $tc], ["c20261209T010001-p-0", "e2", null] | . as [$c, $e, $w]
+    | {card: $c, issue: 0, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", noIssue: "Self-heals batch: area:engine", entry: $e},
+      {card: $c, issue: 0, step: "blocked", time: $t, tokens: {claude: 0, codex: 0}, result: "failed", sha: "", reason: "api", spent: $s} + if $w then {retriedWhy: $w} else {} end' \
+    >> "$ST/retried.jsonl" || fail "the first cards of e1 and e2 could not be written"
+  jq -cn '{start: {seat: "fix", cli: "claude", model: "m"}} as $s | (now - 3600 | todate) as $t
+    | ["c20261209T020000-p-0", "e1"], ["c20261209T020001-p-0", "e2"] | . as [$c, $e]
+    | {card: $c, issue: 0, step: "picked", time: $t, tokens: {claude: 0, codex: 0}, result: "ok", sha: "", reason: "", noIssue: "Self-heals batch: area:engine", entry: $e},
+      {card: $c, issue: 0, step: "blocked", time: $t, tokens: {claude: 0, codex: 0}, result: "failed", sha: "", reason: "api", spent: $s}' >> "$ST/cards.jsonl"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'startcheck() { printf "%s\n" "$1" >> "$T/$CASE/checks"; }; retry() { echo "retried $1"; }
+    startagain "[{\"number\": 7}]"'
+  [ "$(grep '^retried' "$T/$CASE/run.out")" = 'retried c20261209T020000-p-0' ] \
+    || fail "startagain() did not put back e1's Self-heals batch card alone (e2's was put back once already): $(cat "$T/$CASE/run.out")"
+}

@@ -300,20 +300,34 @@ productchange() { # <worktree>
 # Whether <path>, a changed file of <worktree> that is no test file, is a test helper beside the changed test files
 # <tests> (one a line): it is in the folder of one of them that names it by its name without its extension, as a word
 # (as an import does, testreaders()), and no tracked file but a test file, the pack and itself names it so
-# (hooks/units-load.helpers.mjs beside hooks/units-lines.test.mjs). A product file beside its test is named by the
-# code or the settings that use it, so it stays product code; so does a path that cannot be read.
+# (hooks/units-load.helpers.mjs beside hooks/units-lines.test.mjs). A line that is a comment (TESTSIDENOTE) names it in
+# no file: bug, this comment's own example made that helper product code. A helper the change deletes is read as HEAD
+# has it, with its tests and the files that named it: bug, a deleted helper was product code. A product file beside
+# its test is named by the code or the settings that use it, so it stays product code; so does a path that cannot be read.
 testside() { # <worktree> <path> <tests>
-  local s=${2##*/} d n x
-  s=${s%.*}; [ -n "$s" ] && [ -f "$1/$2" ] || return 1
+  local s=${2##*/} d n x l at=''
+  s=${s%.*}; [ -n "$s" ] || return 1
+  [ -f "$1/$2" ] || { git -C "$1" cat-file -e "HEAD:$2" 2>/dev/null && at=HEAD; } || return 1
   d=$(dirname "$2")
   while IFS= read -r x; do
-    [ -n "$x" ] && [ "$(dirname "$x")" = "$d" ] && [ -f "$1/$x" ] && grep -qwF -e "$s" "$1/$x" && n=1 && break
+    [ -n "$x" ] && [ "$(dirname "$x")" = "$d" ] || continue
+    grep -qwF -e "$s" < <(if [ -n "$at" ]; then git -C "$1" show "HEAD:$x"; else cat "$1/$x"; fi 2>/dev/null) && n=1 && break
   done <<<"$3"
   [ -n "${n:-}" ] || return 1
-  n=$(git -C "$1" -c core.quotePath=false grep -lwF -e "$s" 2>/dev/null; [ $? -le 1 ]) || return 1
+  n=$(git -C "$1" -c core.quotePath=false grep -lwF -e "$s" ${at:+"$at"} 2>/dev/null; [ $? -le 1 ]) || return 1
+  # Of those files (HEAD:<path> with HEAD), each with a line that names it and is no comment. A binary file that
+  # matches says so on a line of its own, no comment, and a file that cannot be read is kept: each is product code.
+  n=$(while IFS= read -r x; do
+      x=${x#"${at:+$at:}"}; [ -n "$x" ] || continue
+      l=$(git -C "$1" grep -h -wF -e "$s" ${at:+"$at"} -- ":(literal)$x" 2>/dev/null; [ $? -le 1 ]) || { printf '%s\n' "$x"; continue; }
+      ! jq -Rse --arg c "$TESTSIDENOTE" 'split("\n") | any(.[]; . != "" and (test($c) | not))' <<<"$l" >/dev/null || printf '%s\n' "$x"
+    done <<<"$n")
   n=$({ grep -vxF -e "$2" -e "${PACK#"$MAIN"/}" <<<"$n" || [ $? = 1 ]; } | testpaths -v) || return 1
   [ -z "$n" ]
 }
+# A line that is a comment for testside(): one that starts, after blanks, with #, //, /*, *, <!--, -- or ;, but no
+# #include or #import, which C and Objective-C files load a file with.
+TESTSIDENOTE='^\s*(#(?!\s*(include|import)\b)|//|/\*|\*|<!--|--|;)'
 bugproof() { # <card> <worktree> <issue json>
   local mwt=$CARDS/mainrun/$1.unfixed fs=() tf=() ta=() ins=() iks=() nf=() f k out rc fx held='' sha='' why nr='' sh='' stop='' cn pg=''
   rm -f "$2.unfixed"; BUGWHY=$UNFIXED; buglock "$2"; bugkeep "$2"

@@ -29,5 +29,10 @@ EOF')"
 check "the same body under a quoted end word stays data" none "$(read_as "cat <<${Q}EOF${Q}
 \$(./deploy.sh)
 EOF")"
+# Bug: a double quote inside a substitution inside a backtick pair of a body cleared the reader's open-pair mark, so the
+# literal deploy.sh after the pair's end read as the next backtick command. Bash prints okdeploy.shok and runs nothing.
+check "literal text after a backtick pair with a quoted substitution stays data" none "$(read_as 'cat <<EOF
+`echo $(printf "%s" ok)`deploy.sh`printf ok`
+EOF')"
 
 echo; echo "$PASS passed, $FAIL failed"; [ "$FAIL" -eq 0 ]

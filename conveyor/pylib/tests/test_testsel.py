@@ -330,6 +330,12 @@ class Links(unittest.TestCase):
         self.assertEqual(sl.change_links(pairs, ["t/d.test.sh"]), ["t/c.test.sh"])
         self.assertEqual(sl.main_links(LINKS, ["src/m.sh", "src/none.sh"], HAVE.__contains__), ["t/a.test.sh"])
 
+    def test_main_links_match_a_glob_key(self):
+        # Catches main_links() looking a main: key up as the changed path alone (self-heals list): main:src/x/** gave
+        # src/x/a/b.ts no test, while main:src/x/* still stays in one folder.
+        links = {"main:src/x/**": ["t/a.test.sh"], "main:src/y/*": ["t/c.test.sh"]}
+        self.assertEqual(sl.main_links(links, ["src/x/a/b.ts", "src/y/a/b.ts"], HAVE.__contains__), ["t/a.test.sh"])
+
 
 FS = ["l1", "l2", "l3"]
 

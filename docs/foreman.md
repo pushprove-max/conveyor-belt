@@ -242,6 +242,10 @@ see only that project. It shows:
   `<state folder>/holds-dropped.jsonl`: each line gives the time, the issue and who or what took the hold off
   (`owner` for your release). The file has only the holds of the control record. A hold that only a label made, and
   that **Remove the label and queue it** took off, has no line there.
+- the split parts that are still held after you released their issue, on one line above the held cards, as `alpha
+  released but held: c20261210T182707-alpha-0, #12`. A part filed as a GitHub issue shows as its number. These are
+  the parts that the Foreman must report before it ends a turn (see `not yet reported: released but held` below). A
+  part held for its own reason is not on this line. The line is not there when no such part exists.
 - the held cards with no GitHub issue that are not on the belt, one line for each card, oldest first, as `alpha held
   cards: c20261202T035803-alpha-0 (followup, held 3 d, its file changed on main 2026-12-03)`. The status names 20 cards
   at most, then one line `alpha held cards: and <n> more`. The part `its file changed on main <date>` shows on a held
@@ -309,6 +313,12 @@ seconds again:
   gives no wake when it lands, unless the Foreman adds the issue to the list again.
 - An issue that an owed-check line of `state.md` names lands: the wake is `a check is owed for #<n>: <the line>`,
   one time for each line and issue.
+- In a project whose issues start held, the pick holds a new issue that nobody released, and the Foreman did not
+  file it: another session, the web page or your phone filed it. The wake names the number, title and author of
+  each such issue: `#<n> is held as new, not released, and the Foreman did not file it: <title> (opened by
+  @<login>)`. The issues that one read finds share one wake, and the watcher names each issue in one wake only. The
+  Foreman asks you about them, and `conveyor.sh control release <issue>` lets the loop build the ones you say yes to.
+  An issue that the Foreman filed, with `gh issue create` or with `foreman.sh ask`, is not in this wake.
 - The file of a held review follow-up card changed on main after the card was made (the part `its file changed on
   main <date>` of the `held cards:` line of `foreman status`): the wake is `check owed: the file of the held follow-up
   <card> changed on main (<commit>) after the card was made: see if its finding still holds, then release or shut
@@ -397,6 +407,12 @@ seconds again:
   nothing to pick". `foreman status` shows the same line. This line wakes the Foreman also after an idle wake, and
   again when the count changes. It is checked again in the same way as the idle line: if the belt runs again, or the
   count is not the same, the Foreman does not get the old line.
+  When a split part is still held after you released its issue (see `released but held` below), the idle line says
+  "Conveyor is idle, but <n> released card(s) are held: <card ids>" in place of "nothing to pick". While the belt is
+  paused, the paused line ends ", and <n> released card(s) are held: <card ids>". A part filed as a
+  GitHub issue is named as `#M`. A part held for its own reason (a change that waits for your yes, a wait on another
+  card, or your hold on that card after the release) is not counted. When only such parts are held, the idle line does
+  not change. This line wakes the Foreman also after an idle wake, and again when the cards it names change.
 
 On a wake for a waiting card, the Foreman does more than report it. It finds why the card waits: it reads the log of
 the card it waits on, the main-red record and the test log. Then it fixes the cause. If the belt is blocked and your
@@ -451,8 +467,8 @@ section counts as a second `Done when` heading. A code block in the `## Done whe
 refused too, and the refusal names the line: a `#` or `##` line in it before a bullet, or a bullet in it at the indent of the section's own bullets. The command names each part that is missing: a `## Cause` section in
 a fix issue (with `--kind fix`, or with a `## What happens now` section), a `## Design` section when the body has a
 `## What to build` section, a `Benefit:` or `Guards:` line, a `## Done when` section with a bullet, and, when the
-body has a `Mockup lines:` line, the `## Controls` section and the Done-when bullets that operate its controls (see
-below). It refuses a file outside the temporary folder (`$TMPDIR`) and the
+body has a `Mockup lines:` line, the `## Controls` section and the Done-when bullets that operate its controls, and,
+when the body has a `Mockup lines:` line or a `## Controls` section, the `## Data` section (see below). It refuses a file outside the temporary folder (`$TMPDIR`) and the
 repository, also when a symlink points out of them, and a file larger than 262,144 bytes. It also refuses a file in a
 folder below the temporary folder or the repository that is not yours, or that your group can write to, also when it
 is your own group (`id -g`): another user can be in it. It also refuses the file when its path names a different file
@@ -526,9 +542,66 @@ and what the user then sees. A control that only shows something has the text `n
 form is refused. For each bullet that is not `no action`, a top-level bullet of the `## Done when` section must hold
 the same `"<label>"`, in the same letter case, and one of the words `clicks`, `presses`, `types`, `selects` or `submits`. If
 the section is missing, the filing command does not run, and the Foreman is told to add it. If a label has no such
-Done-when bullet, the Foreman is told the label. This is the last check. It covers the same commands as the Done-when
-check and `conveyor.sh foreman check-issue`. A body with no `Mockup lines:` line, or with one only in a fenced code
-block, does not get this check.
+Done-when bullet, the Foreman is told the label. It covers the same commands as the Done-when check and
+`conveyor.sh foreman check-issue`. A body with no `Mockup lines:` line, or with one only in a fenced code block, does
+not get this check.
+
+An issue that draws data has a `Mockup lines:` line or a `## Controls` section, outside a fenced code block. Such an
+issue also needs one `## Data` section that says what writes each piece of data in a real run. Each bullet has one of
+these forms:
+
+- `- <data name>: written by <file>:<function>`. The file is a file that git tracks in the main checkout of the project
+  that the issue is filed in, named from its top folder. A file in `.git`, an ignored file or a new file is not one. The file must contain the function's name. A test file, or a file under a `tests` or `__tests__` folder, is not a
+  writer.
+- `- <data name>: written by #<issue number>`.
+- `- <data name>: written by part <k>`, only in `parts <parent> --new` and `planissues`. The number is that of another
+  part of the same command.
+- `- none: this part draws no data`, as the only bullet.
+
+If the section is missing, the filing command does not run, and the Foreman is told to add it. A bullet in another
+form, or a file or function that the checkout does not have, is refused, and the reason names the bullet. This is the
+last check of each body. It covers the same commands as the Controls check. Conveyor itself also makes this check on each issue
+that it files: `conveyor.sh parts <parent> --new`, `conveyor.sh plan preflight`, `conveyor.sh plan file` and a card.
+A body with no `Mockup lines:` line and no `## Controls` section does not get this check.
+
+An issue with a `Mockup lines:` line also says, on each bullet except the `none` bullet, which mockup lines show the
+data and what makes the live page read it again. The bullet has the form
+`- <data name> (M<a>-M<b>): written by <writer>; read again: <trigger>`, with one of the writers above. The range must
+be inside one range of the `Mockup lines:` line. The issue has one `Mockup lines:` line, with ranges in the form
+`M<a>-<b>` or `M<a>`, as `conveyor.sh plan file` reads it. This is also true with the `none` bullet. The trigger is one of these:
+
+- `timer <n> s`, with a whole number of seconds from 1 to 60.
+- `end of <event>`, with the event in the issue's words.
+- `click "<label>"`, with the label of a bullet of the `## Controls` section.
+- `page load only`. The check accepts it, and the owner reads that choice in the issue.
+
+For each bullet with a `timer` or an `end of` trigger, a top-level bullet of the `## Done when` section must hold the
+same data name and the word `again`. If a bullet has no trigger, the reason names the data. A range outside the
+`Mockup lines:` line, a trigger in another form, a label that is not in `## Controls`, or a missing Done-when bullet is
+refused too. An issue with no `Mockup lines:` line is not asked for a range or a trigger. When `conveyor.sh plan file`
+goes on after a stop, it does not make the Data check again. The plan's issues are frozen when its filing starts, and
+they passed the check then.
+
+When a `## Data` bullet of any part says `- <data name>: written by part <k>`, the last part of the command needs one
+`## Chain` section. It has one bullet for each such data name, in this form:
+`- <data name>: <the engine command or the server route the test calls> -> <what the reader then holds or shows>`.
+Each bullet is a test in the last part that joins the part that writes the data to the part that reads it. If a data
+name has no Chain bullet, `parts <parent> --new` and `planissues` file nothing (`conveyor.sh plan preflight` and
+`conveyor.sh plan file` too). The reason is "no test joins <data name> from part <k> to part <j>". Add the bullet to the
+last part and run the command again. This check comes after the Data check of each body, so a filing that passes the
+Data check can still be refused here. A `plan file` that goes on after a stop does not make this check again. A
+`## Chain` heading in a fenced code block does not count. A command with no `written by part <k>` bullet needs no
+`## Chain` section.
+
+When the host file sets `ssh`, the checkout is on the build machine. Then `foreman.sh ask` checks the file and the
+function there, when the issue is filed. The filing check of a `gh issue create` that the Foreman runs itself, and
+`conveyor.sh foreman check-issue`, read the file and the function in that checkout over ssh. `check-issue` reads the
+checkout of the record that a `gh issue create` in your checkout files in: the record of its GitHub repository. When the build machine does not answer, the issue
+is refused. This is also true when the hook cannot find the record of the issue's repository because a record's
+checkout is on the build machine. File it again when the machine answers, or name the writer as `#<issue number>`.
+
+A refusal shows each issue link in a bullet with a `#` before the issue number, for example
+`/issues/#7`.
 
 In a project that is not the plugin's own repository, the Foreman does not file an issue about Conveyor itself there.
 This covers `gh issue create`, the issues that the research lane files, and `foreman.sh ask <project> card`,
@@ -713,6 +786,15 @@ session asked is named too, as `not yet reported: asks #N (card <id>)`, on any t
 until it asks you about that card, you answer a question that names the card, or the card leaves its decision step.
 With auto on in full, a card whose question `auto decide` lists under `## Waiting for the owner` in the auto log
 also lets the turn end: the question waits for you. The auto log on the build host that has the card counts too.
+A split part that is still held after you released its issue is named too, as `not yet reported: released but held
+<card id> (issue #N)`, on any turn. A part filed as a GitHub issue is named by its number, as `released but held #M
+(issue #N)`. This shows that your release did not reach the part. The Foreman cannot end the turn until it runs
+`control release <card id>` (or `control release M`) on the part, holds it again because you said so (`control
+hold <card id>` or `control hold M`), or asks you a question that names the card. A question names `#M` with its
+project, as `alpha #M`, or with its repository, as `example/alpha#M`: a bare `#M` can be an issue of another project.
+A part held for its own reason is not named: it waits for your yes to a visible change, it waits on another card or
+issue (a part that `control force` lets past that wait does not count), or you held it after the release. To find a wait, the check makes a new snapshot when the turn ends, so the
+wait is the same one the pick sees at that time. When that snapshot cannot be made, the part is named.
 An act logged with `auto act`, or an answer you void, does not count for such a card. The act or the question
 names the card by its id. A card that the wake names by its issue can also be named by its project and issue
 together, as `alpha #7`, or by the project's GitHub repository and the issue, as `example/alpha#7` or the issue's

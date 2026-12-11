@@ -35,6 +35,18 @@ t_h12widefixture() {
   [ ! -e "$FXWT.wide" ] || fail "a run given 1 file whose output printed report lines of fixture files was found wide: $(cat "$FXWT.wide" "$T/$CASE/run.out" 2>&1)"
 }
 
+# Self-heals entry hba3ae20bf502. Bug it catches: with no tests.patterns in the pack, testprogress() counted only the
+# worktree's *.test.* files, but a card's run selects by the default patterns (tests/, test_*.py), so two such files
+# that ran (`-- ok tests/test_a.py`, `-- ok tests/test_b.py`) counted as none, and a run given 1 file was not found wide.
+t_h12widepattern() {
+  setup '[]'; fx_wt 'mkdir -p tests && touch tests/test_a.py tests/test_b.py' b.txt one
+  mkdir -p "$FXWT.testlog" && printf '%s\n' 'TESTRUN files=1' '== tests/test_a.py' '-- ok tests/test_a.py' > "$FXWT.testlog/files" || fail "the run's log"
+  printf '%s\n' '== tests/test_a.py' '-- ok tests/test_a.py' '-- ok tests/test_b.py' > "$T/$CASE/out"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'TEST_GIVEN=1; true & watch $! "$T/$CASE/out" "$FXWT.live" test; :'
+  [ "$(cat "$FXWT.wide" 2>/dev/null)" = 2 ] || fail "a run given 1 file that reported 2 test files the default patterns select was not found wide: $(cat "$FXWT.wide" "$T/$CASE/run.out" 2>&1)"
+}
+
 # Bug it catches (#3165): the count of a narrow run kept to the worktree's test files must still stop a file command
 # that really runs a second test file of the worktree. The card changes a.test.sh alone; test.fileCommand (run2.sh)
 # runs it and then b.test.sh, and reports both: the card's test run stops with the reason that names a.test.sh.

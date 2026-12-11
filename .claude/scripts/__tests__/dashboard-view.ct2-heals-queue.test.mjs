@@ -187,19 +187,27 @@ test('Batch sheet: no answer, and the list read again is from before the answer:
   assert.match(pageNote(w), /^Filed: .*3 kept entries left it, filed in 1 card\./);
 });
 
-// Bug it catches (issue 3139): with no answer and every kept entry still on the list, the note must say that nothing
-// was filed, not leave the reader to guess.
-test('Batch sheet: no answer, and the list read again still has all kept entries: the note says nothing was filed', async () => {
+// Bug it catches: with no answer and every kept entry still on the list, the note said "Nothing was filed" and to try
+// again, though the build machine can have made the GitHub issue and stopped before it marked the entries
+// (healsbatchone(), conveyor/lib/heals.sh): a second filing then made a second issue. The note says that it is not known,
+// and to look for the issue before filing again.
+test('Batch sheet: no answer, and the list read again still has all kept entries: the note says to look for an issue first', async () => {
   const w = await fileUnanswered(['bug1', 'bug2', 'cln']);
   const t = w.document.querySelector('.sh-sheet .sh-note').textContent;
-  assert.match(t, /^Nothing was filed: .*3 kept entries are still on the list/, t);
+  assert.ok(!t.includes('Nothing was filed'), t);
+  assert.match(t, /3 kept entries are still on the list/, t);
+  assert.match(t, /look for that issue on GitHub before you file again/, t);
 });
 
 // Bug it catches (issue 3139): with no answer and only some kept entries gone, the sheet must give both numbers and
 // keep only the entries that stayed, so a second filing does not send the filed ones again.
 test('Batch sheet: no answer, and the list read again has one kept entry: the note gives 2 of 3 and the sheet keeps that entry', async () => {
   const w = await fileUnanswered(['cln'], { bug1: 101, bug2: 101 });
-  assert.match(w.document.querySelector('.sh-sheet .sh-note').textContent, /^2 of 3 entries were filed; 1 is still on the list\. The filed ones are in 1 card\./);
+  const t = w.document.querySelector('.sh-sheet .sh-note').textContent;
+  assert.match(t, /^2 of 3 entries were filed; 1 is still on the list\. The filed ones are in 1 card\./);
+  // Bug it catches too: the build machine can have made the GitHub issue of the entry still on the list and stopped
+  // before it marked it (healsbatchone(), conveyor/lib/heals.sh); with no warning, a second filing made a second issue.
+  assert.match(t, /look for that issue on GitHub before you file it again/, t);
   assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-sheet-row'), (li) => li.dataset.key), ['sample:cln']);
 });
 

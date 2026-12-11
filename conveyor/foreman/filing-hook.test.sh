@@ -62,6 +62,9 @@ grep -qx 'conveyor/foreman/foreman.sh filed' "$T/marks" || fail "the filed line 
 grep -qx 'alpha control adopt 41' "$T/calls" || fail "the issue filed is not held: $(cat "$T/calls")"
 [ "$(tail -n 1 "$T/calls")" = 'alpha control start queue filed' ] || fail "new issues are not set back to the queue once the filed one is held: $(cat "$T/calls")"
 jq -e '.hookSpecificOutput.additionalContext | test("Held in Conveyor \\(alpha: 41\\)")' <<<"$out" >/dev/null || fail "filed did not say the issue is held: $out"
+# Bug caught: the watcher's wake of new held issues the Foreman did not file named the Foreman's own filing too, as
+# nothing noted which issues its filing hook filed (filed.txt, read by common.filed_of()).
+grep -qx 'alpha 41' "$T/fd/filed.txt" 2>/dev/null || fail "filed did not note issue 41 of alpha as the Foreman's own: $(cat "$T/fd/filed.txt" 2>&1)"
 out=$(run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_input: {command: $c, run_in_background: true}}')")
 jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "a filing command run in the background was not refused: $out"
 }
@@ -234,7 +237,7 @@ passes "foreman.sh ask alpha card Feature '$FEAT'" "ask card of a feature body a
 passes "foreman.sh ask alpha card Fix '$FIX'" "ask card of a fix body after the session read a plan"
 }
 
-# The mockup Controls check (pylib/foreman/filing_actions.py), last of the filing checks, through the plugin's hook line.
+# The mockup Controls check (pylib/foreman/filing_actions.py), before the Data check, through the plugin's hook line.
 # Bug caught: an issue that builds mockup lines passed every check with no word on what its buttons do and Done-when
 # lines that only test what the Board shows, so a card built buttons that called the wrong thing or nothing.
 # refuses <file> <text>: the filing of the body file in M is denied with exactly that reason.
@@ -251,7 +254,8 @@ local base=$'## Cause\nThe plan panel has no buttons.\nBenefit: the owner review
 act=$'## Controls\n- "Review plan": starts a review round; the panel shows its status.\n- "Plan": no action\n'
 printf '%sMockup lines: M3-M9\n## Done when\n- The panel shows.\n' "$base" > "$M/none.md" \
   && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review Plan" and sees the round.\n- The panel shows "Review plan".\n' "$base" "$act" > "$M/nowork.md" \
-  && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "$act" > "$M/good.md" \
+  && printf '%sMockup lines: M3-9\n%s## Data\n- none: this part draws no data\n## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "$act" > "$M/good.md" \
+  && sed 's/^Mockup lines: M3-9$/Mockup lines: M3-M9/' "$M/good.md" > "$M/nonemform.md" \
   && printf '%sMockup lines: M3-M9\n%s## Done when\n- The panel shows.\n  - A test clicks "Review plan" and sees the review round start.\n' "$base" "$act" > "$M/nested.md" \
   && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "${act/- \"Review/* \"Review}" > "$M/star.md" \
   && printf '%sMockup lines: M3-M9\n%s## Done when\n- A test clicks "Review plan" and sees the review round start.\n' "$base" "${act/- \"Plan/1. \"Plan}" > "$M/numbered.md" \
@@ -268,11 +272,112 @@ refuses nested.md "$nowork"
 refuses star.md "$none"
 refuses numbered.md "$none"
 passes "gh issue create -R example/alpha --title Panel --body-file good.md" "a mockup issue whose Done when operates each action ($(cat "$M/good.md"))"
+# Bug caught: the none bullet passed good.md with `Mockup lines: M3-M9`, a line planissues --mockup refuses.
+refuses nonemform.md 'Not run: the line "Mockup lines: M3-M9" is not a comma-separated list of `M<a>-<b>` or `M<a>`, each line 1 or later and the first line first: write it so. Then file it again.'
 passes "gh issue create -R example/alpha --title Panel --body-file fenced.md" "an issue with Mockup lines only in a fence ($(cat "$M/fenced.md"))"
-passes "gh issue create -R example/alpha --title Panel --body-file plain.md" "an issue with no Mockup lines ($(cat "$M/plain.md"))"
+# No `Mockup lines:` line and no `## Controls` section: it draws no data, so it needs no `## Data` section either.
+passes "gh issue create -R example/alpha --title Panel --body-file plain.md" "an issue with no Mockup lines, no Controls and no Data section ($(cat "$M/plain.md"))"
 }
 
-cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset filedmoved plangateoff actions)
+# The Data check (pylib/foreman/filing_data.py), after the Controls check, through the plugin's hook line, read in the
+# main checkout of the record the command files in (alpha's, M). Bug caught: a part that draws data passed each check
+# with no word on what writes that data in a real run, so its tests wrote the data themselves and the user saw an
+# empty stage. CONVEYOR_MAIN names another checkout ($T/other, as the Foreman's launch checkout), which has lib/gone.sh and no
+# lib/store.sh: a hook that reads it in place of the target's refuses good.md and passes gone.md. The bodies are in
+# $T/other, as the hook reads a body file only in CONVEYOR_MAIN or the temp folder.
+# denies <file> <text>: the filing of the body file in $T/other is denied with a reason that holds the text.
+denies() {
+  local c="gh issue create -R example/alpha --title Panel --body-file $T/other/$1" out
+  out=$(gate "$c")
+  [ "$(jq -r '.hookSpecificOutput.permissionDecision' <<<"$out")" = deny ] \
+    && [[ $(jq -r '.hookSpecificOutput.permissionDecisionReason' <<<"$out") == *"$2"* ]] \
+    || fail "the filing was not refused with a reason that holds: $2; command: $c; body: $(cat "$T/other/$1"); output: $out"
+}
+# The bodies have a `## Controls` section and no `Mockup lines:` line: they draw data, and (D5 of #3213) are asked for
+# no mockup range and no `read again:` trigger, so good.md passes with the plain writer form (t_refresh has the rest).
+t_data() {
+plancase data
+local body f o
+body=$'## Cause\nThe plan panel shows no decisions.\nBenefit: the owner decides.\n## Controls\n- "Plan": no action\n## Done when\n- The panel shows the decisions.\n'
+mkdir -p "$M/lib" "$M/tests" && printf 'store_put() { :; }\n' > "$M/lib/store.sh" && printf 'store_put\n' > "$M/lib/store.test.sh" \
+  && printf 'store_put\n' > "$M/tests/fill.sh" && printf 'store_put\n' > "$T/outside.sh" && ln -s "$T/outside.sh" "$M/lib/link.sh" \
+  && git -C "$M" add lib tests || fail "the checkout files were not made"
+o=$T/other
+mkdir -p "$o/lib" && printf 'store_put\n' > "$o/lib/gone.sh" && export CONVEYOR_MAIN=$o || fail "the other checkout was not made"
+for f in nodata:'' test:'lib/store.test.sh:store_put' testdir:'tests/fill.sh:store_put' gone:'lib/gone.sh:store_put' \
+  nofunc:'lib/store.sh:store_get' out:'../alpha/lib/store.sh:store_put' link:'lib/link.sh:store_put' good:'lib/store.sh:store_put' issue:'#12' \
+  gitmeta:'.git/config:repositoryformatversion'; do
+  if [ -n "${f#*:}" ]; then printf '%s## Data\n- decisions: written by %s\n' "$body" "${f#*:}"; else printf '%s' "$body"; fi > "$o/${f%%:*}.md" \
+    || fail "the body ${f%%:*} was not made"
+done
+printf '%s## Data\n- none: this part draws no data\n' "$body" > "$o/none.md" || fail "the none body was not made"
+local gh="gh issue create -R example/alpha --title Panel --body-file $o"
+denies nodata.md 'the issue draws data and names no writer: add a `## Data` section with `- <data name>: written by <file>:<function>` for each piece'
+denies test.md 'a test is not a writer: `lib/store.test.sh`'
+denies testdir.md 'a test is not a writer: `tests/fill.sh`'
+denies gone.md 'names `lib/gone.sh`, which is not a file of the main checkout'
+# A path with a `..` part is no file of the checkout, even when it comes back in; nor is a link to a file outside it.
+denies out.md 'names `../alpha/lib/store.sh`, which is not a file of the main checkout'
+denies link.md 'names `lib/link.sh`, which is not a file of the main checkout'
+# Bug caught: git's own config, in the checkout's folder and holding the text, was taken as a writer; git tracks no file
+# of .git, so it is none.
+denies gitmeta.md 'names `.git/config`, which is not a file of the main checkout'
+denies nofunc.md 'names `store_get`, which is not in `lib/store.sh`'
+passes "$gh/good.md" "a writer that is a file and function of the checkout ($(cat "$o/good.md"))"
+passes "$gh/issue.md" "a writer that is an issue ($(cat "$o/issue.md"))"
+# none.md has a `## Controls` section and no Mockup lines: it draws data, and the none bullet passes it.
+passes "$gh/none.md" "the none bullet ($(cat "$o/none.md"))"
+}
+
+# The refresh part of the Data check (filing_data._refresh, _no_again) of a body with a `Mockup lines:` line, through
+# the plugin's hook line. Bug caught (#3213): an issue built from a mockup that holds its own sample data said nothing on
+# when the live page reads each piece again, so the cards built the look and the page showed old data with no sign.
+# The writer is an issue (#12), so no checkout file is read; the bodies are in $T/other, which CONVEYOR_MAIN names.
+t_refresh() {
+plancase refresh
+local o=$T/other base f gh l=$'Mockup lines: M3-9\n' m=$'Mockup lines: M3-M9\n' two=$'Mockup lines: M3-5\nMockup lines: M7-9\n'
+local dw=$'## Done when\n- A test clicks "Reload" and sees the decisions.\n'
+mkdir -p "$o" && export CONVEYOR_MAIN=$o || fail "the other checkout was not made"
+base=$'## Cause\nThe plan panel shows old decisions.\nBenefit: the owner sees each new decision.\n'"$l"$'## Controls\n- "Plan": no action\n- "Reload": reads the decisions again; the panel shows them.\n## Data\n'
+for f in outside:'decisions (M2-M9): written by #12; read again: page load only' \
+  timer0:'decisions (M3-M9): written by #12; read again: timer 0 s' timer61:'decisions (M3-M9): written by #12; read again: timer 61 s' \
+  nolabel:'decisions (M3-M9): written by #12; read again: click "Refresh"' timer2:'decisions (M3-M9): written by #12; read again: timer 2 s'; do
+  printf '%s- %s\n%s' "$base" "${f#*:}" "$dw" > "$o/${f%%:*}.md" || fail "the body ${f%%:*} was not made"
+done
+# notrigger is the body of D1 of #3213, with `Mockup lines: M3-M9`. mform has that line and a good bullet: `M3-M9` is
+# not a range planissues --mockup reads (mockupranges(), commands/parts.sh), nor are two lines (twolines), so the hook
+# refuses both. nodata has no Data section: its refusal must give the bullet form of a mockup issue, not the plain one.
+printf '%s- decisions (M3-M9): written by #12\n%s' "${base/"$l"/"$m"}" "$dw" > "$o/notrigger.md" \
+  && printf '%s- decisions (M3-M9): written by #12; read again: page load only\n%s' "${base/"$l"/"$m"}" "$dw" > "$o/mform.md" \
+  && printf '%s- decisions (M7-M9): written by #12; read again: page load only\n%s' "${base/"$l"/"$two"}" "$dw" > "$o/twolines.md" \
+  && printf '%s%s' "${base%$'## Data\n'}" "$dw" > "$o/nodata.md" || fail "the bodies of the Mockup lines line were not made"
+printf '%s- decisions (M3-M9): written by #12; read again: timer 2 s\n%s- A test adds a decision and the panel shows the decisions again.\n' "$base" "$dw" > "$o/timer2dw.md" \
+  && printf '%s- decisions (M3-M9): written by #12; read again: page load only\n- rounds (M4-M5): written by #13; read again: page load only\n%s' "$base" "$dw" > "$o/loadonly.md" \
+  || fail "the passing bodies were not made"
+# plain: a writer bullet with neither range nor trigger must still get the missing-trigger reason that names the data.
+# gaindw: the name `gain` sits inside the word `again`; a check that cut the name out of the bullet lost the word.
+printf '%s- decisions: written by #12\n%s' "$base" "$dw" > "$o/plain.md" \
+  && printf '%s- gain (M3-M9): written by #12; read again: timer 2 s\n%s- The chart shows the gain again.\n' "$base" "$dw" > "$o/gaindw.md" \
+  || fail "the plain and gain bodies were not made"
+gh="gh issue create -R example/alpha --title Panel --body-file $o"
+denies notrigger.md 'decisions does not say when the page reads it again: add `; read again:` with a timer, an end of an event, a click or `page load only`'
+denies mform.md 'the line "Mockup lines: M3-M9" is not a comma-separated list of `M<a>-<b>` or `M<a>`'
+denies twolines.md 'the issue has more than one `Mockup lines:` line'
+denies nodata.md 'add a `## Data` section with `- <data name> (M<a>-M<b>): written by <file>:<function>; read again: <trigger>` for each piece'
+denies outside.md 'names mockup lines that are not inside one range of the issue'\''s `Mockup lines:` line'
+# A timer is a whole number of seconds from 1 to 60: 0 and 61 are refused.
+denies timer0.md '"- decisions (M3-M9): written by #12; read again: timer 0 s" has a `read again:` that is not one of'
+denies timer61.md '"- decisions (M3-M9): written by #12; read again: timer 61 s" has a `read again:` that is not one of'
+denies nolabel.md 'names the click of "Refresh", which is not a label of the `## Controls` section'
+# A timer needs a Done-when bullet that holds the data name and "again"; with one, the same bullet passes.
+denies timer2.md 'no `## Done when` bullet holds "decisions" and the word again'
+passes "$gh/timer2dw.md" "a timer bullet with a Done-when bullet that sees the data again ($(cat "$o/timer2dw.md"))"
+denies plain.md 'decisions does not say when the page reads it again'
+passes "$gh/gaindw.md" "a Done-when bullet whose word again holds the data name gain ($(cat "$o/gaindw.md"))"
+passes "$gh/loadonly.md" "page load only on each bullet ($(cat "$o/loadonly.md"))"
+}
+
+cases=(quiet files stderr testissue failed helpout failedfiled refusedold refusednew refusedlegacy refusedlegacynew refusedlegacyreset filedmoved plangateoff actions data refresh)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

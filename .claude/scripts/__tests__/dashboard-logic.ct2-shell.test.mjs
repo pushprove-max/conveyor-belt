@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's shell rules that use no page (parts/ct-shell-rules.js, window.CT_SHELL), called with plain data:
 // the destination each key opens, the Action Dock's fold on Plan, the Plan record's saved artifacts, and Start plan's
-// seats, body and armed confirmation. The stepper's stages (planStages) are in dashboard-logic.plan.test.mjs.
+// seats, body and armed confirmation. The stepper's stages (planStages) are in dashboard-logic.plan.test.mjs, but for
+// stage 3 from a record's mockup versions (PLAN_MOCKUP.savedOf), beside planSaved.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -16,10 +17,11 @@ const plain = (x) => JSON.parse(JSON.stringify(x));
 const PLAN = { id: '0123456789ab', planRev: 3, state: 'done' };
 const SAVED = (o = {}) => ({ decision: false, mockup: false, review: false, filed: false, ...o });
 
-// Bug it catches: Plan put in the middle of DESTS moves a shortcut, 9 opens nothing, or 0 and other keys open one.
-test('destByKey: 1 to 8 keep their destinations, 9 is Plan, any other key none', () => {
+// Bug it catches: DESTS out of the owner's order moves a shortcut (4 not Plan, 9 not Benchmarks), or 0 and other keys
+// open one.
+test('destByKey: 1 to 9 in the owner\'s order, 4 is Plan, 9 is Benchmarks, any other key none', () => {
   assert.deepEqual(['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((k) => CT.destByKey(k)[0]),
-    ['live', 'queue', 'belt3d', 'tests', 'selfheals', 'benchmarks', 'telemetry', 'rules', 'plan']);
+    ['live', 'queue', 'belt3d', 'plan', 'rules', 'tests', 'selfheals', 'telemetry', 'benchmarks']);
   ['0', '10', 'n', '', null].forEach((k) => assert.equal(CT.destByKey(k), null, `key ${k}`));
 });
 
@@ -64,6 +66,20 @@ test('planSaved: the record\'s saved flags, only of the shape plansaved() gives'
   assert.deepEqual(plain(CT.planSaved({ ...PLAN, saved: { ...SAVED({ decision: true }), more: true } })), off);
   assert.deepEqual(plain(CT.planSaved({ id: 'nope', saved: SAVED({ decision: true }) })), { ...off, plan: false });
   assert.deepEqual(plain(CT.planSaved(null)), { ...off, plan: false });
+});
+
+// Bug it catches (review E1 of the Open Mockup lab fix): a batch that needs no mockup saves mockup: true with no
+// version, and with D-02 cleared the stage button and Next stage opened a Mockup lab with no version to show; while a
+// plan that lists mockup v1 must still open it with D-02 unpicked.
+test('PLAN_MOCKUP.savedOf: stage 3 opens before every pick only on a listed mockup version', () => {
+  // Its rules reach no page until el() draws; it adds a window listener as it loads.
+  const mctx = { window: { CT_SHELL: CT, addEventListener: () => {} } };
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-mockup.js', import.meta.url), 'utf8'), mctx);
+  const rec = (mockups) => ({ ...PLAN, saved: SAVED({ mockup: true, review: true }), mockups });  // D-02 unpicked
+  const open3 = (mockups) => CT.planStages(mctx.window.PLAN_MOCKUP.savedOf(rec(mockups)), 3).at === 3;
+  assert.equal(open3([{ name: 'v1', sha256: 'c'.repeat(64) }]), true, 'mockup v1 opens stage 3');
+  assert.equal(open3([]), false, 'no version: stage 3 stays shut');
+  assert.equal(open3([{ name: 'v1', sha256: 'not-a-sha' }]), false, 'a version the lab cannot read: stage 3 stays shut');
 });
 
 // A Rules role as the Rules part gives it (modelSettings.<role>): Claude lists no models (the pack's allowed does).

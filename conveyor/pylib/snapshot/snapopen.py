@@ -47,17 +47,29 @@ def lastcard(s, n, f=lambda c: True):
     return ks[-1] if ks else None
 
 
+def yourhold(s, x, rel):
+    """The you reason of held issue x (rel: its entry of the control record's released, None for none)."""
+    y = {"kind": "you"}
+    if isinstance(x.get("authorAssociation"), str) and openedby(x, s.i["ow"])["role"] == "outside":
+        y["outside"] = True
+    if isinstance(rel, dict) and rel.get("changed") is not None:
+        y["changed"] = rel["changed"]
+    # new: the start rule held it at its first sight (adopted(), lib/control.sh, puts it in held and startSeen at
+    # the pick) and it was never released, so the Board says "New, not released", not a hold you made. A release
+    # also puts an issue in startSeen, and `control hold` takes its released entry out again, so never released is
+    # no drop of its hold in the hold log (i's hd: parts.dropped()). A release of an issue not held yet drops no hold, so
+    # a `control hold` after it is told by handHeld (handheld(), pylib/control/core.py). An outside one keeps its own
+    # reason (outside) alone.
+    elif (rel is None and "outside" not in y and jin(x.get("number"), alt(g(alt(s.ctl, {}), "startSeen"), []))
+          and not jin(x.get("number"), alt(s.i.get("hd"), [])) and not jin(x.get("number"), alt(g(alt(s.ctl, {}), "handHeld"), []))):
+        y["new"] = True
+    return y
+
+
 def reasons(s, x, e, rel, mine):
     i, n, ls = s.i, x.get("number"), labels(x)
-    why = []
-    if jin(n, mine):
-        y = {"kind": "you"}
-        if isinstance(x.get("authorAssociation"), str) and openedby(x, i["ow"])["role"] == "outside":
-            y["outside"] = True
-        if isinstance(rel, dict) and rel.get("changed") is not None:
-            y["changed"] = rel["changed"]
-        why.append(y)
-    why += [{"kind": "label", "label": y} for y in ls if y == i["builtl"]]
+    why = [yourhold(s, x, rel)] if jin(n, mine) else []
+    why +=[{"kind": "label", "label": y} for y in ls if y == i["builtl"]]
     r = g(e, "rule")
     if r == i["nobenefit"]:
         why.append({"kind": "standing", "rule": r})

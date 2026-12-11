@@ -137,13 +137,21 @@ slotturn() { # <running> [asking]
 # The machine's yes to one more card of this project, for <issue>: 0 and its slot taken, or 1 with why on stdout
 # (kept in ROOMF for health and the Board). The order: the machine paused, a restart that waits (restarting()), the cap, then the turn: among the
 # projects with a card waiting for a slot, the one that got its last slot longest ago goes first. No host file holds
-# nothing back.
+# nothing back. Once the slot is taken, the control record's mode is read again: one that is not the mode the pick
+# read (PICKMODE, pickrun()) fails, with nothing on stdout. A `control pause` or stop takes the control record's lock
+# alone, so it can be saved while this waits up to 30 s for the machine's lock; the next turn reads it. Bug: a pick
+# that waited for another project's hold of that lock claimed a card after the pause was saved.
 room() { # <issue>
   local h; [ -n "$RUNNING" ] && ! nohost || { rm -f "$ROOMF"; return 0; }
   h=$(mhost); [ -n "$h" ] || h='{"cap":null,"paused":false}'
   # The machine's lock not taken: no gate was read, so no card starts.
   local why; why=$(mlocked roomed "$h") || why=${why:-"waiting for a machine slot: the machine's lock could not be taken"}
-  if [ -z "$why" ]; then rm -f "$ROOMF"; return 0; fi
+  if [ -z "$why" ]; then
+    rm -f "$ROOMF"
+    [ -z "${PICKMODE:-}" ] || [ "$(ctl 2>/dev/null | jq -r '.mode // "run"' 2>/dev/null)" = "$PICKMODE" ] \
+      || { echo "conveyor: the control record's mode changed while the pick waited for a machine slot; nothing is picked" >&2; return 1; }
+    return 0
+  fi
   jq -cn --argjson n "$1" --arg r "$why" --slurpfile o <(cat "$ROOMF" 2>/dev/null) \
     '{issue: $n, reason: $r, since: (($o[0] // {}) | if .issue == $n then .since else null end // (now | todate))}' > "$ROOMF.new" 2>/dev/null && mv -f "$ROOMF.new" "$ROOMF"
   echo "$why"; return 1
@@ -519,6 +527,24 @@ pickbeyond() { # <retried or ""> <the open issues, as asked() gives them>; in pi
   local n
   [ "${PICKPASS:-}" != plan ] || { [ -z "${1:-}" ] || return 0; [ -z "${REDFILES:-}" ] || [ ! -s "${TACARDS:-}" ] || { planput tc "$(TCKEEP=1 testpick "$2")"; echo plan; return 0; }; [ -z "${REDONLY:-}" ] || [ -n "$ONLY" ] || [ ! -s "${MAINRED:-}" ] || echo plan; return 0; };[ -z "${1:-}" ] && [ -n "${REDFILES:-}" ] && [ -s "${TACARDS:-}" ] && n=$(tcq "$2") && [ -n "$n" ] && echo "$n"; return 0
 }
+# The issues the split lines name as filed (split.filed), of the card records, the retried file and the ended list
+# (endedrecs(), lib/records.sh: a split card the archive moved), as a JSON list for cardorigin($fu; $filed)
+# (lib/cardlanes.sh); read only when <issue> of <the open issues> opens with a slice's first line and has no follow-up
+# label, so a slice whose label an owner took off keeps its origin (split-slice). [] for any other issue.
+pickslices() { # <issue> <the open issues>
+  jq -e --argjson n "$1" --arg fu "$FOLLOWUP" "$GROWSLICE"'map(select(.number == $n))[0] | ((.labels // []) | map(if type == "object" then .name else . end) | index($fu)) == null
+    and (.body // "" | tostring | split("\n")[0:1] | sliceby("[0-9]+")) != null' <<<"$2" >/dev/null 2>&1 || { echo '[]'; return 0; }
+  { endedrecs; recs; olds; } 2>/dev/null | jq -cRn '[inputs | fromjson? | objects | select(.step == "split") | .split.filed? | arrays | .[] | numbers] | unique'
+}
+# The fields of <issue>'s picked line (pickrun()), from <the open issues>: its title, created time, origin
+# (cardorigin(), with the slices pickslices() reads), what it depends on, beyond the cap why (BEYOND), and with the
+# lanes (LANEOF) its kind and lane. Fails when they do not read as JSON.
+pickfields() { # <issue> <the open issues>
+  local sp
+  sp=$(pickslices "$1" "$2") || sp='[]'
+  jq -c --argjson n "$1" --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" --argjson sp "${sp:-[]}" "$DEPS$CARDKIND"'map(select(.number == $n))[0] | cardkind($fu) as $k
+    | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu; $sp), dependsOn: ('"$DEPSON"' | unique)} + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$2" 2>/dev/null
+}
 pickjudged() { # <issue> <the control record>
   [ -z "${JUDGED:-}" ] || jq -e --argjson n "$1" --argjson q "$JUDGED" '(.now // []) as $w | $n | IN($q[]) or IN($w[])' <<<"$2" > /dev/null 2>&1 \
     || { echo "conveyor: #$1 was not among the issues the same-file check judged (a hold or an order changed after it); nothing is picked, and the next turn checks again" >&2; return 1; }
@@ -546,7 +572,7 @@ nowredlane() { # <the control record>
 }
 pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open issues, as asked() gives them] [the control record the reading was taken for]
   # shellcheck disable=SC2034 # TCKEPT: set by pickread(), read by tckept() (lib/pickplan.sh) through testpick() (lib/testaction.sh)
-  local issues=${3:-} n card l again c u m='' f s ro='' RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT='' jd='' MAINRED=${MAINRED:-} PAUSEONLY=${PAUSEONLY:-}
+  local issues=${3:-} n card l again c u m='' f s ro='' PICKMODE RELONLY LANEON='' LANEOF='' LANETAKE='' UPKINDS='' k UPKEPT='' UPKEY='' TCKEPT='' jd='' MAINRED=${MAINRED:-} PAUSEONLY=${PAUSEONLY:-}
   local -A ik=()
   check && c=$(ctl) || return 1
   # The loop's turn read <the control record> before its issues: what of its now they do not list has closed, unless `control now` asked for it since (adopted()). The plan saves these holds in a lockedfor step of its own, the places of kept texts read from GitHub before it (relrevs() read), and reads the record again, as the commit reads it; the commit then takes them as saved.
@@ -557,6 +583,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
   # judges the guard with it; the next turn reads again. The same record is not read again: no jq for it (#1542).
   [ -z "${4:-}" ] || [ "$c" = "$4" ] || [ "$(acctkey "$c")" = "$(acctkey "$4")" ] || { echo wait; return 0; }
   pickcap "$c" "${4:-}" || { echo wait; return 0; } # the cap, read again (above)
+  PICKMODE=$(jq -r '.mode // "run"' <<<"$c") || return 1 # the mode on disk as read, a pause pickstate() lifts too (room(), above, reads it again)
   pickstate "${2:-}" "${1:-}"; [ "$s" = running ] || { relpaused; [ "$s" != paused ] || [ -n "${NOWONLY:-}" ] || [ -n "$(blocknow "$c")" ] || ghwait > /dev/null || pausepick "$c" "${2:-}" "${1:-}"; return; } # a pause lets the release's notes card alone through (pausepick(), lib/relfix.sh), never by the now pick (NOWONLY: it has no lanes), nor while the pause after cards blocked in a row stands (blocknow(), below), nor before GitHub's limit for the account resets (ghwait(), below)
   [ -n "$issues" ] || { echo wait; return 0; } # no list: the loop asked for none, the record not saying running a moment ago. It asks at its next turn.
   ! ghwait > /dev/null && ! nowjoined "$c" && [ -z "$(blocknow "$c")" ] || { echo wait; return 0; } # GitHub's limit for the account used up (lib/ghlimit.sh): no card before it resets, nor while an issue joined now after the loop's turn read the record (nowjoined(), lib/control.sh), nor while the pause after cards blocked in a row stands, read again here under the records' lock (lib/blockrun.sh: a card that wrote its block after the turn read the count, blockhold(), holds this pick too); the next turn asks again
@@ -624,9 +651,7 @@ pickrun() { # [retried or ""] [the weekly limit reading's percent] [the open iss
     [ -n "$m" ] || continue
     [ -z "$LANEON" ] || [[ $LANETAKE == *" ${ik[${m% *}]:-issue} "* ]] || continue
     [[ ${m% *} =~ ^[0-9]+$ ]] || { echo "conveyor: the pick step read #${m% *}, which is no issue number; #${m% *} is skipped, and the next ready issue is picked" >&2; continue; }
-    f=$(jq -c --argjson n "${m% *}" --arg fu "$FOLLOWUP" --argjson of "${LANEOF:-null}" --arg b "${BEYOND:-}" "$DEPS$CARDKIND"'map(select(.number == $n))[0] | cardkind($fu) as $k
-      | {title: (.title // "")[0:200], created: (.createdAt // "" | tostring), origin: cardorigin($fu), dependsOn: ('"$DEPSON"' | unique)} + (if $b == "" then {} else {beyond: $b} end) + if $of == null then {} else {cardKind: $k} + ($of[$k] // null | if . == null then {} else {lane: .} end) end' <<<"$issues" 2>/dev/null) \
-      || { echo "conveyor: the pick step could not read the title and created time of #${m% *} as JSON; #${m% *} is skipped, and the next ready issue is picked" >&2; continue; }
+    f=$(pickfields "${m% *}" "$issues") || { echo "conveyor: the pick step could not read the title and created time of #${m% *} as JSON; #${m% *} is skipped, and the next ready issue is picked" >&2; continue; }
     if [ "${PICKPASS:-}" = commit ]; then planissue "${m% *}" "$c" "$issues"; k=$?; [ "$k" = 0 ] || { [ "$k" = 1 ] || { echo again; return 0; }; u=$(grep -vxF -- "$m" <<<"$u") || u=''; continue; }; fi # one passed over is no ready issue for pickempty() either
     n=$m; break
   done <<<"$u"

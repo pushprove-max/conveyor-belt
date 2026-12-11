@@ -87,8 +87,8 @@ test('Preflight shows the batch validator\'s own refusal, and File stays off unt
 
 // Bug it catches: the host's answer kept on the rev the page showed when Preflight was clicked, though another session
 // stored a change first, so the host checked a later rev: its refusal (of a review the change made stale) shown as the
-// old rev's; or a refusal that comes back after another session's Accept made the review stale (with no new rev),
-// kept only for stage 5, which that shuts, so no part of the page shows it.
+// old rev's; or a refusal that comes back after another session's Accept made the review stale (with no new rev)
+// shown in no part of the page (stage 5 stays open on the plan's batch, and shows it).
 test('a preflight answer of a plan that changed while it ran is not kept on the rev shown', async () => {
   const w = await page(PLAN);
   // Another session stores a decision artifact: the host is at rev 4, the page still shows rev 3.
@@ -100,14 +100,13 @@ test('a preflight answer of a plan that changed while it ran is not kept on the 
   // `plan decide <id> <finding> accept` in another session: the review is stale, the rev is still 4.
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 4, saved: { ...PLAN.saved, review: false } }]) });
   await preflight(w, 409, 'conveyor: plan 0123456789ab: its last review is stale');
-  assert.ok(!$(w, '#plan-file-preview'), 'stage 5 is shut');
-  assert.match($(w, '#plan-bar').textContent, /Stage 5 is shut, as a stage before it is no longer done\. Preflight said: conveyor: plan 0123456789ab: its last review is stale/);
+  assert.ok($(w, '#plan-file-preview'), 'stage 5 stays open on the plan\'s batch');
+  assert.match($(w, '.plan-file-refusal').textContent, /conveyor: plan 0123456789ab: its last review is stale/);
 });
 
-// Bug it catches: with File armed, a refused preflight after another session's Accept shut stage 5 (no new rev) had
-// its validator's line said in the bar, then the redraw's drop of File put its own line in its place, so no part of
-// the page showed the validator's words.
-test('a refused preflight that drops an armed File keeps the validator\'s line in the bar', async () => {
+// Bug it catches: with File armed, a refused preflight after another session's Accept made the review stale (no new
+// rev) dropped File with no line of why, or no part of the page showed the validator's words.
+test('a refused preflight that drops an armed File keeps the validator\'s line in view', async () => {
   const w = await page(PLAN);
   await preflight(w, 200, 'passes');
   $(w, '#plan-file-yes-2').click();
@@ -118,9 +117,25 @@ test('a refused preflight that drops an armed File keeps the validator\'s line i
   const stale = `conveyor: plan ${ID} may not be filed: review round 1 is stale: the finding F1 was accepted: the plan must change and be reviewed again; review it again (plan review), or decline each P0 with a reason (plan decide)`;
   await preflight(w, 409, stale);
   assert.ok(!$(w, '#plan-confirm'), 'File is no longer armed');
-  const bar = $(w, '#plan-bar').textContent;
-  assert.match(bar, /File is no longer armed/);
-  assert.ok(bar.includes(`Preflight said: ${stale}`), `the validator's line is in the bar: ${bar}`);
+  assert.match($(w, '#plan-bar').textContent, /File is no longer armed/);
+  const shown = $(w, '.plan-file-refusal').textContent;
+  assert.ok(shown.includes(stale), `the validator's line is in stage 5, which stays open on the batch: ${shown}`);
+});
+
+// Bug it catches (review F1 of #3216): a batch the preflight refused, with its decisions and mockup unchanged, is
+// fresh, so Review plan drafts it no more, and a chat turn cannot store a batch: the Board had no way to draft it
+// again. The refusal offers a draft turn, armed in the bar, that Confirm sends to the draft route on the rev shown.
+test('a refused preflight offers Draft the issues again, sent on its rev', async () => {
+  const w = await page(PLAN);
+  assert.ok(!$(w, '#plan-file-draft'), 'no draft before a refusal');
+  await preflight(w, 409, 'conveyor: issue 2: the wording of its Done when names no check');
+  $(w, '#plan-file-draft').click();
+  assert.equal($(w, '#plan-bar .plan-bar-what').textContent,
+    `Draft the issues of plan ${ID} again from its decisions, its newest mockup and what you said in the chat`);
+  const posts = w.planPosts.length;
+  $(w, '#plan-confirm').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(w.planPosts.slice(posts), [{ url: `api/plans/${ID}/draft`, body: { repo: 'sample', rev: 3 } }]);
 });
 
 // Bug it catches: a yes to a visible change kept by issue alone, so new wording of `## What customers or staff will
@@ -165,7 +180,8 @@ test('a change of the visible wording cancels its yes, and File stays off until 
   assert.equal(armed(), `File the held issues of plan ${ID}`, 'the button arms the same File');
   $(w, '#plan-confirm').click();
   await settle(); await settle(); await settle();
-  assert.deepEqual(w.planPosts.slice(posts), [{ url: `api/plans/${ID}/file`, body: { repo: 'sample' } }], 'Confirm sends File to the filing route');
+  // Review F3 of #3216: File named no rev, so a batch another session drafted again after this Confirm was filed.
+  assert.deepEqual(w.planPosts.slice(posts), [{ url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 4 } }], 'Confirm sends File, on the rev confirmed, to the filing route');
   // The plan list read again holds the filed journal: File is off.
   assert.ok(fileOff(w), 'File is off once the batch is filed');
   assert.equal(why(w), 'The batch is filed.');

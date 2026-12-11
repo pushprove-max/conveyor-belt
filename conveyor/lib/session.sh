@@ -1,9 +1,51 @@
 # SPDX-License-Identifier: Apache-2.0
-# The brief is generated: the fixed header, the issue (with a split slice's parent issue), the card's record, and the rulings naming the issue's areas,
+# The brief is generated: the fixed header, the issue (with a split slice's parent issue), the card's record, the Chain paragraph (chainbrief()), and the rulings naming the issue's areas,
 # from the ruling log the pack names (rulings.log; ~/ is the user's home); a pack that names none gives no rulings.
 # The brief's issue part, up to its card record, with the owner's decisions kept for a GitHub issue (decidedpart(), lib/decision.sh) and the withdrawn Done-when items after the body (withdrawnpart(), lib/dwgone.sh) and <parent> (parentbrief(), lib/paths.sh) after them when given (card() puts a main-red fix card's grown entry in its place).
 issuepart() { # <issue json> [<parent>]
   local w d; w=$(withdrawnpart "$1") && d=$(decidedpart "$1") || return 1; jq -r --arg w "$w" --arg d "$d" --arg p "${2:-}" "$ISSUEHEAD"' + "\($d)\($w)\n" + (if $p == "" then "" else "\n" + $p + "\n" end) + "\n# Card record"' <<<"$1"
+}
+# The section `# Chain tests` with CHAINRULE's paragraph (lib/paths.sh), after the card record, when the issue's body
+# has a `## Chain` heading outside fenced blocks (chained() below), or, for a review follow-up (its body opens
+# "Follow-up to #N (Conveyor card ", fuparent(), lib/paths.sh), when issue N's body has one, up that chain (a follow-up
+# of a follow-up) at most FUDEPTHMAX (lib/paths.sh) reads back (ghissue(), lib/ghlimit.sh), as cardmockup() reads it.
+# The review is given the card's prompt, so it holds the paragraph too, and a Chain case that writes its data itself
+# is a finding. The brief is made only when each issue up the chain was read: one GitHub's limit refused fails with 3,
+# its number printed last, so cardopen() (lib/card.sh) gives the card back; one gh could not read (an HTTP 502) fails
+# (1), said on stderr, so the card blocks with that reason (cardopen()). Bug: such a read gave a brief with no paragraph. gh's empty answer is no such
+# issue: no paragraph from it. Nothing for any other issue.
+# Fails (1) also when a body cannot be read for its headings, or when the paragraph is due and CHAINRULE is missing or empty.
+chainbrief() { # <issue json>
+  local j=$1 b p i=0 r rc
+  while :; do
+    b=$(jq -r '.body // "" | strings' <<<"$j" 2>/dev/null) || b=''
+    chained "$b"; rc=$?
+    [ "$rc" != 0 ] || break
+    [ "$rc" = 1 ] || { echo "conveyor: the body of issue #$(jq -r '.number // 0' <<<"$j" 2>/dev/null) could not be read for a ## Chain section" >&2; return 1; }
+    p=$(fuparent "$j"); [ -n "$p" ] || return 0
+    i=$((i + 1)); [ "$i" -le "$FUDEPTHMAX" ] || return 0
+    j=$(ghissue "$p"); rc=$?
+    [ "$rc" != 3 ] || { echo "conveyor: GitHub's limit refused the read of issue #$p, which this card follows up, to find its ## Chain section" >&2; printf '%s\n' "$p"; return 3; }
+    [ "$rc" = 0 ] || { echo "conveyor: issue #$p, which this card follows up, could not be read to find its ## Chain section, so no brief is made" >&2; return 1; }
+    [ -n "$j" ] || return 0
+  done
+  r=$(cat -- "$CHAINRULE" 2>/dev/null) && [ -n "${r//[[:space:]]/}" ] || { echo "conveyor: the Chain paragraph file $CHAINRULE is missing or empty" >&2; return 1; }
+  printf '\n# Chain tests\n%s\n' "$r"
+}
+# <body>: exit 0 when it has a `## Chain` heading as the filing checks read one (has_heading(), pylib/foreman/common.py),
+# its fenced blocks, indented code and HTML blocks out by the fence reader's loose read (pylib/fences.py, html False),
+# which refuses no body, so a fence after an HTML block (`<details>`) is still a fence, and a line in an HTML block
+# (`<pre>`), which GitHub shows as no heading, is no heading. 1 when it has none, 2 when the reader failed.
+chained() {
+  local r=0
+  printf '%s' "$1" | PYTHONPATH=${FENCES_PY%/pylib/*} python3 -S -c 'import sys
+if sys.path[:1] == [""]: del sys.path[0]
+from pylib.fences import unfenced
+from pylib.foreman.common import has_heading
+sys.exit(0 if has_heading(unfenced(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"), code=True, loose=True, html=False), "Chain") else 3)' || r=$?
+  [ "$r" = 0 ] && return 0
+  [ "$r" = 3 ] && return 1
+  return 2
 }
 brief() { # <card> <issue json> <header>
   local log
@@ -12,6 +54,7 @@ brief() { # <card> <issue json> <header>
   printf 'Conveyor card %s. %s\n\n' "$1" "$3"
   issuepart "$2" "$(parentbrief "$2" "$1")" || return 1 # parentbrief(): a split slice's parent issue, inside the request (lib/paths.sh)
   stdb ask card "$1" || return 1
+  chainbrief "$2" || return # 3: GitHub's limit refused an issue up the follow-up chain, its number the last line
   [ -n "$log" ] || return 0
   printf '\n# Decision records for this area\n'
   jq -cR --argjson a "$(jq -c --arg p "$AREA" '[.labels[].name | select(startswith($p)) | ltrimstr($p)]' <<<"$2")" \
@@ -58,13 +101,15 @@ endall() { # <pid>
 # began that no `-- ok|FAIL <file>` line ended (or none); run is never above of: a run that ran more test files than it selected has over too, how many more.
 # Each test file counts once, by its name (a file run again, or named in two logs, or in a log and the output, is one). A runner that prints both a `-- ok|FAIL <file>` line and vitest's line for each file names it in two ways (web/src/a.test.ts and src/a.test.ts, #360): of a file whose `-- ok|FAIL` lines name its test files, the vitest lines are left out.
 # With -w <worktree> (a card's run given TEST_GIVEN files: watch(), wideeach()), a `-- ok|FAIL <file>` line counts only
-# when it names a test file of that worktree's index (testtracked(), lib/issues.sh), by its path or by the full path
+# when it names a test file of that worktree's index (testtracked(), lib/issues.sh, and each indexed file the test
+# patterns take, testpaths(), as a card's run selects by them: bug, with no tests.patterns in the pack a passed
+# conveyor/pylib/tests/foreman/test_common.py was not counted), by its path or by the full path
 # under the worktree; no file is opened. A self-test of a runner that prints its report lines for fixture files
 # elsewhere, or for names of no test file, ran no other test file (#3165). A worktree whose test files cannot be
 # listed counts each name, as with no -w.
 testprogress() { # [-w <worktree>] <output file> [log...]
   local f x o i=1 w='' tl=''; [ "${1:-}" != -w ] || { w=$2; shift 2; }; f=$1; shift
-  [ -z "$w" ] || tl=$(testtracked "$w" 2>/dev/null) || w=''
+  [ -z "$w" ] || tl=$(set -o pipefail; testtracked "$w" && git -C "$w" -c core.quotePath=false ls-files | testpaths) 2>/dev/null || w=''
   # Each file is read after a line of one \036, so the awk tells the output (n 1) and each log (n 2, ...) apart; then, after a line `\037 <n> <k>`, the output a run on slots still holds of log n's k-th begun file (<log>.out/<k>, fileeach()): its `TESTRUN cases=` lines count while the output, read first, has no `== ` line of that file, so a file's count shows while it runs, and once. The group ends with `:`: a log with no held output (test-changed.log has no .out) ends its loop on a false test, and with pipefail (conveyor.sh) that failed the call, so watch() kept no live record.
   { for x in "$f" "$@"; do printf '\n\036\n'; sed 's/\x1b\[[0-9;]*m//g' "$x" 2>/dev/null; done
     for x in "$@"; do i=$((i + 1)); for o in "$x".out/*; do [[ ${o##*/} =~ ^[0-9]+$ ]] && [ -f "$o" ] && printf '\n\037 %d %s\n' "$i" "${o##*/}" && sed 's/\x1b\[[0-9;]*m//g' "$o" 2>/dev/null; done; done; :; } | TPTESTS=$tl awk -v logs="$#" -v wt="${w%/}" '
@@ -340,7 +385,7 @@ OPENCODEANSWER='[inputs | fromjson? // empty | objects | select(.type == "step_s
 # a line of its step, result stopped (its model the one the live file names, else, with no live file, the one the tries saved so far name (<worktree>.spent, or a review's first attempt), else the one its output names; an Antigravity one's the model its output's init event names first, as agystopped() in lib/agy.sh reads it, else those; its seconds from its start line), so
 # it is priced and counted when the card's lines move to the retried file. Called by the loop before the worktree
 # goes; a line that cannot be written is said, and the stop goes on. A Claude build, fix or rebase gets its prompt-cache misses from its transcript (cachemisses(), lib/claudelast.sh), as a session's own line does, with those of the step's tries before the running one (<worktree>.out.tried, session1(): their misses, requests and readBands) added. A build, fix or rebase whose output holds no usage yet is read from its transcript (transcribed()), unless the running try is a fix that resumed the card's last session warm (<worktree>.out.resumed warm: its transcript holds the answers of the step that ran it; bug: a warm fix stopped before its first answer counted the build's requests), on the account its worktree line names (the loop's own ACCT is the default), and one still with no price keeps its output (outkeep()), as a session's line does; a review still with no price keeps its events and err (reviewkeep()), and one stopped before its first event (its first attempt or one that runs again) keeps them when its err holds anything (clean() removes them next). A line with no usage read still names the model when the live file or its output names one, so the Board can price it at that model's median (estimate_rest()); when neither names one, the line has no model (an empty one is dropped). A review that got the security check (its <worktree>.trust, trustreview() in lib/trust.sh) has "trust": true, as its card's review line would.
-stopped() { # <card> <issue>
+stopuse() { # <card> <issue>
   local wt=$CARDS/$1 last of o f m e s x y rs tx roll run='' kn='' cl='' sc ft=$CARDS/$1.firsttry # cl: the session is Claude Code's; sc: the CLI its seat ran it on (the live record's seatCli, watch()), the line's cli
   last=$(stdb ask last "$1" 2>/dev/null)
   [ "$(jq -r '.step' <<<"${last:-null}" 2>/dev/null)" = start ] || return 0
@@ -384,6 +429,18 @@ stopped() { # <card> <issue>
   [ "$of" != review ] || { { ! x=$(jq -ce objects "$ft" 2>/dev/null) || f=$(jq -c --argjson f "$x" "$BOTHTRIES" <<<"$f"); }; [ -n "$kn" ] || [ ! -e "$wt.events" ] || ! jq -e "$UNPRICED" <<<"$f" >/dev/null 2>&1 || kn=$(reviewkeep "$wt" ""); }
   f=$(line "$1" "$2" "$of" stopped "$(jq -c --arg k "$kn" --arg sc "$sc" --arg tr "$([ "$of" != review ] || [ ! -e "$wt.trust" ] || echo y)" '. + {reason: ("stopped by control stop while it ran" + $k)} + (if $tr == "y" then {trust: true} else {} end) + (if $sc == "" then {} else {cli: $sc} end)' <<<"$f")") && locked append "$f" && { outkeep "$1" "$of" "$f" || :; } \
     || echo "conveyor: card $1 was stopped, but what its $of used could not be written to the card records" >&2
+}
+# A card that `control stop` ended: the line of what its running session or review used (stopuse()), then a warm line
+# for each keep-warm ping that ended before the stop and is still in <worktree>.warm (warmrec(), lib/claudelast.sh),
+# after that line, as stopuse() reads a review's usage only while its start is the card's last line. The card's shell,
+# which held the ping's handle (kwp), is gone, so no warmoff() records them. Bug: clean() removed <worktree>.warm, and
+# the pings' tokens and price were on no line.
+stopped() { # <card> <issue>
+  stopuse "$1" "$2"
+  [ -s "$CARDS/$1.warm" ] || return 0
+  # shellcheck disable=SC2034 # PICK and PICKCARD are read by line() in lib/records.sh
+  local PICK='' PICKCARD=''; heldpick "$1" # each warm line carries the card's pick, as the stopped line does
+  warmrec "$1" "$2" "$CARDS/$1"
 }
 # One headless session with the safety hooks only and no subagents; model and effort are read at each launch (seat(): the control record's).
 # Output goes to a file, not a pipe, so a killed session's children cannot hold the loop: the session's events, one
@@ -799,8 +856,8 @@ cliwords() { # <text>
 # the cause is the login (expired: its words say expired, refresh, revoked or refused; else not set), else empty.
 # NOSTART_SIGNIN, when the cause is the login: the sign-in failure (expired, was refused or is missing) and what to
 # run, for the pause (signinstop()); NOSTART_START then has signin: true, so a resume puts the card back
-# (signinback(), which alone puts back a main-red fix card of issue 0: no check session does; a Tests page card, with
-# no mainRed, stays blocked, as startonce() refuses it). Else empty.
+# (signinback(); a check session, startagain(), puts back a card of issue 0 blocked for any other cause; a Tests page
+# card stays blocked, as startonce() refuses it). Else empty.
 nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <model> <builder|reviewer|fix|testFix> <account, "" for the default login> <worktree>
   local raw words cause todo n p px c=${9##*/}
   NOSTART_LOGIN='' NOSTART_SIGNIN=''
@@ -845,7 +902,7 @@ nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <mode
   else cause="the $5 CLI stopped before any work"; todo="fix what its words below say"; fi
   # A card's worktree is named by its card id, c<time>-<project>-<issue> (pick()); a lane's preview is not a card.
   n=${c##*-}; [[ $n =~ ^[1-9][0-9]*$ ]] || n=$c
-  if ! startonce "$n" || { [ -z "$NOSTART_SIGNIN" ] && [ "$n" = "$c" ]; }; then [[ ! $c =~ ^c[0-9]{8}T[0-9]{6}- ]] || todo+=", then retry the card (conveyor.sh retry $n, or Retry on the Board)"
+  if ! startonce "$n"; then [[ ! $c =~ ^c[0-9]{8}T[0-9]{6}- ]] || todo+=", then retry the card (conveyor.sh retry $n, or Retry on the Board)"
   elif [ -n "$NOSTART_SIGNIN" ]; then todo+=". The card is put back once by itself on resume"
   else todo+=". The card is put back once by itself when a check session on the $7's CLI and model starts"; fi
   NOSTART_WHY="$cause ($(exitsaid "$1" 0)): $todo"$'\n'"${words:-(the $5 CLI wrote nothing)}"
@@ -856,10 +913,15 @@ nostart() { # <exit> <the step's fields> <output file> <stderr file> <cli> <mode
 # sign-in failure pauses the loop with the step and its reason (signinpause()), as every card would meet it.
 signinstop() { [ -z "$NOSTART_SIGNIN" ] || locked signinpause "$1: $NOSTART_SIGNIN" || true; } # <step>
 # Whether a card blocked by a session that never began its work (nostart()), or that the API refused at each try (apitries()), is still put back by itself (startagain(), signinback()): an issue none of whose cards was put back so,
-# or a main-red fix card (issue 0, by its id) none of whose cards for the same main commit (mainRed: redpick() gives each its own id) was put back so, nor the card itself; never another card of issue 0 (a Tests page card, whose retry testpick() limits).
-startonce() { # <issue, or the card id of a main-red fix card>
-  local n=$1 s=''; [[ $1 =~ ^[1-9][0-9]*$ ]] || { [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-.*-0$ ]] && n=0 && s=$(stdb ask card "$1" 2>/dev/null | jq -rs 'map(.mainRed? | strings) | first // empty' 2>/dev/null) && [ -n "$s" ]; } || return 1
-  ! stdb ask issue retried "$n" 2>/dev/null | jq -se --arg c "$1" --arg s "$s" 'group_by(.card)[] | select(.[0].issue != 0 or .[0].card == $c or any(.[]; .mainRed? == $s)) | .[] | select(.step == "blocked" and (.spent.start | type) == "object")' >/dev/null 2>&1
+# or a main-red fix card (issue 0, by its id) none of whose cards for the same main commit (mainRed: redpick() gives each its own id) was put back so, nor the card itself;
+# or a card with no GitHub issue (noIssue: a Self-heals batch, a review follow-up) none of whose cards of the same entry (entry) was put back so, nor the card itself. Bug: such a card the API
+# refused at each try stayed blocked once the API answered again. testpick()'s own first retry (TCRETRY, lib/partwait.sh) is not such a put-back: it is made at once, while the API may
+# still refuse. Never a Tests page card (testFile), whose retry testpick() limits.
+startonce() { # <issue, or the card id of a main-red fix card or of a card with no GitHub issue>
+  local n=$1 s=''; [[ $1 =~ ^[1-9][0-9]*$ ]] || { [[ $1 =~ ^c[0-9]{8}T[0-9]{6}-.*-0$ ]] && n=0 && s=$(stdb ask card "$1" 2>/dev/null | jq -cs '(map(.mainRed? | strings) | first) as $m
+    | (map(select(.noIssue? | strings) | .entry? | strings) | first) as $e | if $m then {k: "mainRed", v: $m} elif $e then {k: "entry", v: $e} else empty end' 2>/dev/null) && [ -n "$s" ]; } || return 1
+  ! stdb ask issue retried "$n" 2>/dev/null | jq -se --arg c "$1" --argjson s "${s:-null}" --arg tc "$TCRETRY" 'group_by(.card)[] | select(.[0].issue != 0 or .[0].card == $c or ($s != null and any(.[]; .[$s.k]? == $s.v)))
+    | .[] | select(.step == "blocked" and (.spent.start | type) == "object" and .retriedWhy != $tc)' >/dev/null 2>&1
 }
 # What a check session runs on (startcheck()) for a session that never began its work (nostart()): the CLI and model
 # its seat is set to now, so one the owner changed after the block is the one checked, on the account it ran on (none

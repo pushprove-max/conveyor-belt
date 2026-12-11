@@ -5,7 +5,8 @@
 // picked, and moves the focus with the page left where it is. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases } from './dashboard-view.helpers.mjs';
+import { isDeepStrictEqual } from 'node:util';
+import { deliver, next, settle, full, cases, cssAt, advance } from './dashboard-view.helpers.mjs';
 import { v2, key, $, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -24,11 +25,13 @@ const SAVED = { decision: true, filed: false, mockup: true, review: false };
 const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1,
   created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: SAVED, mockups: MOCKUPS };
 // The page on Plan's stage 3. A GET of plan/mockup is answered with DOCS (kept in w.mockAsks); a prompt, alert or
-// confirm dialog is kept in w.blocking. The pin layer is 1000 by 500 at (100, 50), as jsdom lays nothing out.
-async function page() {
+// confirm dialog is kept in w.blocking. The pin layer is 1000 by 500 at (100, 50), as jsdom lays nothing out. talk:
+// the plan's saved talk, {messages}, when it has one. plan: the record the plan list gives.
+async function page(talk, plan = PLAN) {
   const d = full();
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([PLAN]) });
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
+  if (talk) w.talkReply = () => talk;
   w.mockAsks = [];
   // The sha256 of each version's file on the server now: a test changes it to save a version again before the plan
   // list is read again.
@@ -87,6 +90,61 @@ const sandboxed = (list, where) => {
     assert.equal(m[2], MOCKUPS.find((v) => v.name === m[1]).sha256, `${where}: ${f.title} asks for its own version's sha256`);
   });
 };
+
+// Bug it catches: the stages drawn as a list down the left with each stage's fixed line, so no row of 5 stage buttons,
+// no tick on a done stage out of view and no decided count from the plan list; Mockup lab not opening the lab; and a
+// head with the plan's id in place of its title (the plan list's title) and its id and planner chips.
+test('the stages are one row of 5 buttons, and Decisions done shows a tick and 2/2 decided with Mockup lab in view', async () => {
+  const opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
+  const w = await page(undefined, { ...PLAN, title: 'Fix retries. Keep the queue.', decisions: [{ id: 'D-01', title: 'Store', options: opts, chosen: 'A' }, { id: 'D-02', title: 'Pager', options: opts, chosen: 'B' }] });
+  assert.deepEqual(Array.from($(w, '.plan-stepper .plan-head').children, (x) => x.textContent),
+    ['Fix retries. Keep the queue.', PLAN.id, 'claude · claude-opus-5-5 · high'], 'the title, then the chips of its id and its planner');
+  const rows = w.document.querySelectorAll('.plan-stepper .plan-steps');
+  // ct-shell.css at width (cssAt) in a style element while got(): jsdom lays nothing out, but it applies the rules.
+  const styled = (width, got) => {
+    const s = w.document.createElement('style');
+    s.textContent = cssAt(width); w.document.head.append(s);
+    try { return got(); } finally { s.remove(); }
+  };
+  const spans = $(w, '.plan-title').querySelectorAll('span');
+  assert.equal(spans.length, 2, 'the title has 2 sentences');
+  assert.deepEqual(styled(1440, () => Array.from(spans, (s) => w.getComputedStyle(s).display)), ['inline', 'inline'],
+    'a title of 2 sentences stays on one line, not a block per sentence');
+  assert.equal(rows.length, 1, 'one row holds the stage buttons');
+  assert.deepEqual(Array.from(rows[0].children, (b) => `${b.tagName} ${b.id}`), [1, 2, 3, 4, 5].map((n) => `BUTTON plan-stage-${n}`));
+  assert.ok($(w, '.plan-mockup'), 'the click on Mockup lab with stage 3 open shows the Mockup lab');
+  assert.equal($(w, '#plan-stage-3').getAttribute('aria-current'), 'step');
+  assert.equal($(w, '#plan-stage-2 .plan-step-num').textContent, '✓', 'Decisions is done and not in view');
+  assert.match($(w, '#plan-stage-2').textContent, /2\/2 decided/);
+  assert.equal($(w, '#plan-stage-3 .plan-step-num').textContent, '3', 'the stage in view shows its number, done or not');
+  assert.match($(w, '.plan-stepper').textContent, /3\/5 stages met/, 'the plan, its decisions and its mockup are saved');
+  const cols = (width) => styled(width, () => w.getComputedStyle(rows[0]).gridTemplateColumns);
+  assert.equal(cols(1440), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 on a wide window');
+  assert.equal(cols(700), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 at 700px: they wrap only under 700px');
+  assert.equal(cols(699), 'repeat(3, minmax(0px, 1fr))', 'under 700px the 5 buttons wrap to 2 rows');
+});
+
+// Bug it catches: a click on Mockup lab while it is shut (no decision saved) moving the page off the stage it was on.
+// It starts on Start plan: from Decisions, the last open stage, an enabled button's ask is cut back to Decisions
+// (planStages), so the page would stay put even if the button let the click through.
+test('Mockup lab clicked while stage 3 is shut leaves the page on Start plan', async () => {
+  const w = await page(undefined, { ...PLAN, saved: { ...SAVED, decision: false, mockup: false } });
+  $(w, '#plan-stage-1').click();
+  $(w, '#plan-stage-3').click();
+  await settle();
+  assert.equal($(w, '.plan-stepper [aria-current="step"]').id, 'plan-stage-1');
+  assert.ok($(w, '.plan-start') && !$(w, '.plan-decisions') && !$(w, '.plan-mockup'), 'Start plan stays in view');
+});
+
+// Bug it catches: the Mockup lab button counting the open pins of every width and theme of the version, so a pin put
+// at 1280px still shows as open at 390px, where the lab has none.
+test('the Mockup lab button counts the open pins of the width and theme in view', async () => {
+  const w = await page();
+  await pin(w, 350, 300, 'Make the header shorter');
+  assert.match($(w, '#plan-stage-3').textContent, /v3 · 1 open pins/);
+  $(w, '#plan-mock-vp-mobile').click();
+  assert.match($(w, '#plan-stage-3').textContent, /v3 · 0 open pins/);
+});
 
 // Bug it catches: a mockup frame let run its scripts or read the Board's origin (allow-scripts, allow-same-origin, or
 // no sandbox), and a CSP change beyond the frame-src the lab needs (the Board's own page let load more).
@@ -326,4 +384,444 @@ test('a version restored to its sha256 is read again once the plan list is read 
   await settle(); await settle();
   const rows = Array.from(w.document.querySelectorAll('.mock-diff-row'), (r) => r.textContent);
   assert.deepEqual(rows, ['Removedbutton "Cancel"', 'Removeda "Help"', 'Addedbutton "Delete"'], 'worked out from the restored v1');
+});
+
+// Review F3 of issue 3221. Bug it catches: the chat's link to a mockup version changed the version in view but kept
+// the edit of a saved pin open, so Save over v2's lab changed the v3 pin. The link closes the composer, as the
+// version picker does.
+test('the chat\'s Mockup v2 link closes the edit of a v3 pin, which keeps its saved text', async () => {
+  const w = await page({ messages: [{ run: 1, role: 'user', text: 'Mock it up.' },
+    { run: 1, role: 'assistant', text: 'Here it is.\n\n[mockup v2 saved]', mockup: 'v2' }] });
+  assert.equal($(w, '#plan-mock-ver').value, 'v3', 'the lab opens on the newest version');
+  await pin(w, 350, 300, 'Make the header shorter');
+  $(w, '#plan-pin-edit-pin-1').click();
+  typeIn(w, '#plan-pin-text', 'Edited on v3');
+  Array.from(w.document.querySelectorAll('#plan-chat-log button')).find((b) => b.textContent === 'Mockup v2').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-mock-ver').value, 'v2');
+  assert.equal($(w, '#plan-pin-composer'), null, 'the edit opened on v3 is closed, so it cannot be saved over v2');
+  const ver = $(w, '#plan-mock-ver');
+  ver.value = 'v3'; ver.dispatchEvent(new w.Event('change'));
+  await settle();
+  assert.deepEqual(pins(w), ['1']);
+  assert.match(cards(w)[0], /Make the header shorter/, 'the v3 pin keeps its saved text');
+  assert.doesNotMatch(cards(w)[0], /Edited on v3/);
+});
+
+// Issue 3223, review E1 to E6. Bugs it catches: Open Mockup lab was off on a plan with a saved mockup while D-02 had
+// no pick, so the mockup could not be opened; + More options took the talk's mean (0.50 here) in place of the ledger's runUsd; the rail's head and the stage
+// button counted D-01, in revisit, as decided; the category showed its backticks; a rail row had a second mark from the
+// CSS ring, or its status beside the label, not at the right edge.
+test('Decisions with an open decision: Open Mockup lab is live on a saved mockup, the cost is runUsd, a revisit row is not decided', async () => {
+  const opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
+  const plan = { ...PLAN, saved: { ...SAVED, decision: false }, runUsd: 0.08,
+    decisions: [{ id: 'D-01', title: 'Store', category: 'Data `store`', options: opts, chosen: 'A' }, { id: 'D-02', title: 'Pager', options: opts }],
+    decisionNames: ['d1', 'd2'], decisionShas: [sha('d'), sha('e')],
+    round: { round: 1, state: 'done', key: { planRev: 1 }, seats: [], decisionIds: { d1: 'D-01', d2: 'D-02' },
+      manifest: [{ artifact: 'decision/d1', sha256: sha('d') }],
+      findings: [{ id: 'F1', seat: 1, severity: 'P1', title: 'D-01 keeps no backup', disposition: { state: 'accept' } }] } };
+  const w = await page({ messages: [{ run: 1, role: 'assistant', text: 'Two decisions.', usd: 0.5 }] }, plan);
+  $(w, '#plan-stage-2').click(); await settle();
+  const sec = $(w, '.plan-decisions'), lab = $(w, '#plan-dec-lab'), row = $(w, '#plan-dec-1'), chip = sec.querySelector('.onboard-line .chip');
+  assert.deepEqual([lab.disabled, lab.title], [false, ''], 'stage 3 is open on the saved mockup while D-02 has no pick');
+  assert.equal($(w, '#plan-more').textContent, '+ More options (~$0.08)', 'the ledger\'s mean, not the talk\'s');
+  assert.equal(sec.querySelector('.plan-dec-rail strong').textContent, 'Decisions (0/2 decided)');
+  assert.match($(w, '#plan-stage-2').textContent, /0\/2 decided/);
+  assert.deepEqual([chip.textContent, chip.querySelector('code').textContent], ['Data store', 'store'], 'the chip draws the code span');
+  assert.deepEqual([row.firstChild.textContent, row.firstChild.querySelector('code').textContent, row.lastChild.textContent], ['! D-01 · Data store', 'store', 'revisit']);
+  // ct-shell.css in a style element: jsdom lays nothing out, but it applies the rules.
+  const s = w.document.createElement('style');
+  s.textContent = cssAt(1440); w.document.head.append(s);
+  try {
+    assert.equal(w.getComputedStyle(row).justifyContent, 'space-between', 'the status at the right edge of the row');
+    assert.equal(w.getComputedStyle(row.parentElement, '::before').content, 'none', 'no CSS ring beside the row\'s own mark');
+  } finally { s.remove(); }
+});
+
+// Bug it catches: pins kept in the page's memory alone (a reload lost them), a PUT per change or none, and a change
+// made while the PUT before it is in flight never sent.
+test('a new pin is PUT once 1 s later, and a pin put while that PUT is in flight is sent after it', async () => {
+  const w = await page(), fetch = w.fetch, puts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    return new Promise((done) => puts.push({ url, body: JSON.parse(opt.body), end: () => done({ ok: true, status: 200, text: () => Promise.resolve('stored') }) }));
+  };
+  await pin(w, 400, 300, 'Bigger Save'); await settle();
+  advance(w, 999); await settle();
+  assert.equal(puts.length, 0, 'no PUT before 1 s');
+  advance(w, 1); await settle();
+  const repo = new URLSearchParams(w.mockAsks[0].split('?')[1]).get('repo');  // the project the lab reads its mockup of
+  assert.deepEqual(puts.map((p) => [p.url, p.body.repo, p.body.pins.map((x) => x.note)]), [[`api/plans/${PLAN.id}/pins`, repo, ['Bigger Save']]]);
+  await pin(w, 600, 300, 'Smaller Cancel'); await settle();
+  advance(w, 1000); await settle();
+  assert.equal(puts.length, 1, 'no second PUT while the first is in flight');
+  puts[0].end(); await settle(); await settle();
+  assert.deepEqual(puts.map((p) => p.body.pins.map((x) => x.note)), [['Bigger Save'], ['Bigger Save', 'Smaller Cancel']], 'the second change is sent once the first PUT ends');
+  advance(w, 5000); await settle();
+  assert.equal(puts.length, 2, 'one PUT for each change, none more');
+});
+
+// Bug it catches: a plan opened in a new page showing none of the pins the host keeps for it.
+test('a plan whose list has 2 pins draws 2 pins, and an entry of another shape is not drawn', async () => {
+  const one = { id: 'pin-1', num: 1, digest: sha('c'), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 30, y: 40, w: 0, h: 0,
+    note: 'Bigger Save', anchor: '', control: '', status: 'open', replies: [] };
+  const w = await page(undefined, { ...PLAN, pins: [one, { ...one, id: 'pin-2', num: 2, kind: 'box', w: 20, h: 10, note: 'Move this' }, { id: 'pin-3', num: 3 }] });
+  assert.deepEqual(pins(w), ['1', '2']);
+  assert.match(cards(w)[1], /Move this/);
+});
+
+// Review E3 of the follow-up of #3223. Bug it catches: the poll's plan list read and Confirm and run's read ran at
+// once; the newer one gave the list with pin 1 deleted in another tab, and the older one, ending last, put pin 1 back
+// in the lab, whose next change PUT it to the host again.
+test('a plan list read that ends after a newer read does not bring back a pin deleted on the host', async () => {
+  const one = { id: 'pin-1', num: 1, digest: sha('c'), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 30, y: 40, w: 0, h: 0,
+    note: 'Bigger Save', anchor: '', control: '', status: 'open', replies: [] };
+  const w = await page(undefined, { ...PLAN, pins: [one] });
+  assert.deepEqual(pins(w), ['1']);
+  const reply = (got) => ({ ok: true, status: 200, json: () => got });
+  let poll = null;
+  w.plansReply = () => reply(new Promise((done) => { poll = () => done([{ ...PLAN, pins: [one] }]); }));
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  assert.ok(poll, 'the poll reads the plan list, and its answer waits');
+  w.plansReply = () => reply(Promise.resolve([{ ...PLAN, pins: [] }]));  // tab B deleted pin 1
+  $(w, '#plan-pins-send').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.deepEqual(pins(w), [], 'Confirm and run read the list with pin 1 deleted');
+  w.plansReply = () => reply(new Promise(() => {}));  // a read after the poll gives nothing: only the poll's answer is drawn
+  poll();
+  await settle(); await settle();
+  assert.deepEqual(pins(w), [], 'the poll began before that read: its list is passed over');
+});
+
+// Pin num of the host's list, open, with note; host, the 199 pins both tabs start with (one below the limit of 200).
+const at = (num, note) => ({ id: `pin-${num}`, num, digest: sha('c'), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 30, y: 40,
+  w: 0, h: 0, note, anchor: '', control: '', status: 'open', replies: [] });
+const host = Array.from({ length: 199 }, (_, i) => at(i + 1, `Host ${i + 1}`));
+
+// Review F1 of the third follow-up of #3223. Bug it catches: with a reply open the lab passed over each newer plan list
+// and kept Undo, so its Undo button went back past the pin #200 another tab saved, and its PUT put tab A's own pin #200
+// in its place on the host.
+test('Undo clicked with a reply open keeps the pin another tab saved', async () => {
+  const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    puts.push(JSON.parse(opt.body).pins);
+    return Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve('over 200 pins') });
+  };
+  await pin(w, 400, 300, 'Tab A 200'); await pin(w, 600, 300, 'Tab A 201');
+  advance(w, 1000); await settle(); await settle();
+  assert.deepEqual(puts.map((p) => p.length), [201], 'the host refused tab A\'s 201 pins');
+  $(w, '#plan-pin-reply-pin-1').click();                                    // tab A opens a reply
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: host.concat(at(200, 'Tab B 200')) }]) });
+  w.clock += 60000;
+  next(w, full());                                                          // tab A's poll reads tab B's pin 200
+  await settle(); await settle();
+  $(w, '#plan-pin-undo').click();
+  advance(w, 1000); await settle(); await settle();
+  assert.deepEqual(puts.slice(1).filter((p) => !p.some((x) => x.note === 'Tab B 200')), [], 'no PUT after Undo drops tab B\'s pin 200');
+  assert.ok(cards(w).some((c) => /Tab B 200/.test(c)), 'tab A shows tab B\'s pin 200');
+});
+
+// Bug it catches: each open or save of a pin drew the lab anew, with a new scroll box and frame, so the mockup was
+// loaded again and its 640px box went back to the top. A new version or width must still start at the top. The frame
+// must not leave the page either, not even for a move with insertBefore: a browser loads such a frame again (jsdom
+// loads no frame, so a MutationObserver sees the removal). A failed read must not drop the kept frame either: a Save
+// whose read of v3 times out, and the same Save again once it is read, each drew a new frame at the top.
+test('a pin\'s open and save keep the mockup box\'s scroll and frame; a new version or width starts at the top', async () => {
+  const w = await page(), fetch = w.fetch;
+  w.fetch = (url, opt) => (w.down && /^plan\/mockup\?/.test(url) ? Promise.resolve({ ok: false, status: 504, text: () => Promise.resolve('') }) : fetch(url, opt));
+  const box = () => $(w, '.plan-mockup .mock-scroll'), frame = () => $(w, '.plan-mockup iframe');
+  let was = frame();
+  box().scrollTop = 400;
+  // The frame and the elements that hold it before an action: none of them may be taken out of the page by it. The
+  // records are kept as the observer is called, as a Save's draw after an await hands them to the callback first.
+  let recs = [];
+  const seen = new w.MutationObserver((r) => { recs.push(...r); });
+  seen.observe(w.document, { childList: true, subtree: true });
+  let held;
+  const arm = () => { seen.takeRecords(); recs = []; held = new Set(); for (let n = was; n; n = n.parentNode) held.add(n); };
+  arm();
+  const same = (when) => {
+    assert.equal(box().scrollTop, 400, `${when}: the box keeps its scroll`);
+    assert.equal(frame(), was, `${when}: the frame is the same node, not loaded again`);
+    const out = recs.concat(seen.takeRecords()).flatMap((r) => Array.from(r.removedNodes)).filter((n) => held.has(n));
+    assert.deepEqual(out.map((n) => n.className), [], `${when}: the frame never left the page`);
+    arm();
+  };
+  clickAt(w, 350, 300);
+  assert.ok($(w, '#plan-pin-composer'), 'the click opened a composer');
+  same('a new pin opened');
+  typeIn(w, '#plan-pin-text', 'Make the footer shorter');
+  $(w, '#plan-pin-save').click();
+  await settle(); await settle();
+  assert.equal(cards(w).length, 1, 'the note is saved');
+  same('the note saved');
+  $(w, '#plan-mock-layer [data-pin="pin-1"]').click();
+  assert.match($(w, '.mock-pin-card.active').textContent, /Make the footer shorter/, 'the pin opened');
+  same('the saved pin opened');
+  clickAt(w, 350, 400);
+  typeIn(w, '#plan-pin-text', 'Make the logo smaller');
+  w.down = true;  // Save's own read of v3 times out
+  $(w, '#plan-pin-save').click();
+  await settle(); await settle();
+  assert.match($(w, '#plan-pin-composer').textContent, /could not be read again to check it \(the server answered 504\)/, 'Save timed out');
+  same('a Save that timed out');
+  w.down = false;
+  $(w, '#plan-pin-save').click();
+  await settle(); await settle();
+  assert.equal(cards(w).length, 2, 'the second note is saved');
+  same('the Save made again');
+  w.down = true;  // the read of v3 for a new frame times out: v3 takes no pin until the plan list is read again
+  $(w, '#plan-mock-fit').click(); await settle();
+  $(w, '#plan-mock-fit').click(); await settle();
+  w.down = false;
+  assert.match($(w, '.plan-mockup').textContent, /could not read v3/, 'the read of v3 failed');
+  was = frame(); box().scrollTop = 400; arm();
+  $(w, '#plan-mock-layer [data-pin="pin-1"]').click();
+  same('a saved pin opened after a failed read');
+  seen.disconnect();
+  const ver = $(w, '#plan-mock-ver');
+  ver.value = 'v2'; ver.dispatchEvent(new w.Event('change'));
+  assert.match(frame().getAttribute('src'), /&name=v2&/, 'v2 is drawn');
+  assert.equal(box().scrollTop, 0, 'a new version starts at the top');
+  const v2 = frame();
+  box().scrollTop = 400;
+  $(w, '#plan-mock-vp-mobile').click();
+  assert.notEqual(frame(), v2, 'a new width draws a new frame');
+  assert.equal(box().scrollTop, 0, 'a new width starts at the top');
+});
+
+// Bug it catches: a kept frame that got v3's 409 page while its own check read v3 was kept after the plan list was read
+// again, with its token the server never served v3, so each new pin on v3 at that width was refused until a new width
+// or version was picked. A frame the server did not serve v3 is drawn new under the next plan record.
+test('a frame the server did not serve its version is drawn new once the plan list is read again', async () => {
+  const w = await page();
+  $(w, '#plan-mock-vp-mobile').click();  // a new frame: its check reads v3 now, at the draw
+  w.served.v3 = sha('e');  // v3 saved again before the frame's own read
+  await settle();
+  w.served.v3 = sha('c');  // v3 restored under the same name
+  const bad = $(w, '.plan-mockup iframe');
+  await pin(w, 350, 300, 'Make the header shorter');
+  await settle();
+  assert.match($(w, '#plan-pin-composer').textContent, /the frame was not served v3/, 'the pin on the 409 page is refused');
+  $(w, '#plan-pin-cancel').click();
+  // The list read again, as the server's JSON gives it: new records of the same plan.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(JSON.stringify([PLAN]))) });
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  assert.notEqual($(w, '.plan-mockup iframe'), bad, 'a new frame, served v3, in place of the 409 page');
+  await pin(w, 350, 300, 'Make the header shorter');
+  await settle();
+  assert.equal(cards(w).length, 1, 'the pin on the new frame is saved');
+});
+
+// Bug it catches: a plan list read while the frame still loaded asked plan/mockup-seen before the server noted the
+// frame (it notes a token once it has written the page), got 404 and drew the frame new, back at the top; and a Save
+// whose plan/mockup-seen failed on the network marked a good frame bad, so the next plan list read drew it new. A
+// frame the server answers 404 for once it has loaded is still drawn new.
+test('a frame still loading at a plan list read, or after a Save that could not ask the server, is kept', async () => {
+  const w = await page(), fetch = w.fetch;
+  w.fetch = (url, opt) => (w.down && /^plan\/mockup-seen\?/.test(url) ? Promise.reject(new Error('network down')) : fetch(url, opt));
+  const frame = () => $(w, '.plan-mockup iframe'), box = () => $(w, '.plan-mockup .mock-scroll');
+  const reread = async () => {
+    w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(JSON.stringify([PLAN]))) });
+    w.clock += 60000;
+    next(w, full());
+    await settle(); await settle();
+  };
+  const was = frame(), token = new URLSearchParams(was.getAttribute('src').split('?')[1]).get('frame'), got = w.frameGot[token];
+  box().scrollTop = 400;
+  delete w.frameGot[token];  // the server has not yet written the page: plan/mockup-seen answers 404
+  await reread();
+  w.frameGot[token] = got;  // the page written and its token noted, then the frame loads
+  was.dispatchEvent(new w.Event('load'));
+  await settle(); await settle();
+  assert.equal(frame(), was, 'a plan list read while the frame loads keeps the frame');
+  assert.equal(box().scrollTop, 400, 'and its scroll');
+  w.down = true;
+  await pin(w, 350, 300, 'Make the header shorter');
+  await settle();
+  assert.match($(w, '#plan-pin-composer').textContent, /not saved: v3 could not be read again to check it \(network down\)/, 'Save cannot ask');
+  w.down = false;
+  $(w, '#plan-pin-cancel').click();
+  await reread();
+  assert.equal(frame(), was, 'a Save that could not ask the server keeps the frame at the next plan list read');
+  assert.equal(box().scrollTop, 400, 'and its scroll');
+  delete w.frameGot[token];  // as a frame that got the 409 page of v3: never noted
+  await reread();
+  was.dispatchEvent(new w.Event('load'));
+  await settle(); await settle();
+  assert.notEqual(frame(), was, 'a frame not served v3 once loaded is drawn new');
+});
+
+// Bug it catches: Undo clicked while a change still waited for its PUT (the 1 s delay) passed over the newer plan list
+// the poll read with tab B's pin #200, as put.waiting held it, and sent the 199 pins from before: pin #200 was erased.
+// Review E1: Undo of the last of two changes that waited for one PUT then took tab B's list in place of the pins put
+// back, so the earlier change (pin 2 addressed) was lost and never sent.
+test('Undo clicked before a change is sent keeps the pin another tab saved in the meantime', async () => {
+  const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    puts.push(JSON.parse(opt.body).pins);
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('stored') });
+  };
+  $(w, '#plan-pin-reply-pin-1').click();                                    // tab A opens a reply
+  $(w, '#plan-pin-stat-pin-2').click();                                     // and marks pin 2 addressed: its PUT waits 1 s
+  $(w, '#plan-pin-stat-pin-3').click();                                     // then pin 3, in the same wait
+  await settle();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: host.concat(at(200, 'Tab B 200')) }]) });
+  w.clock += 60000;
+  next(w, full());                                                          // tab A's poll reads tab B's pin 200
+  await settle(); await settle();
+  $(w, '#plan-pin-undo').click();                                           // before the 1 s ends: pin 3 open again
+  advance(w, 1000); await settle(); await settle();
+  assert.deepEqual(puts.filter((p) => !p.some((x) => x.note === 'Tab B 200')), [], 'no PUT drops tab B\'s pin 200');
+  assert.ok(cards(w).some((c) => /Tab B 200/.test(c)), 'tab A shows tab B\'s pin 200');
+  const status = (p, num) => p.find((x) => x.num === num).status;
+  assert.deepEqual([$(w, '#plan-pin-stat-pin-2').textContent, $(w, '#plan-pin-stat-pin-3').textContent], ['Reopen', 'Mark addressed'],
+    'tab A shows pin 2 still addressed and only pin 3 open again');
+  assert.deepEqual(puts.map((p) => [p.length, status(p, 2), status(p, 3)]), [[200, 'addressed', 'open']],
+    'one PUT keeps tab B\'s pin 200 and pin 2 addressed, with pin 3 open');
+});
+
+// Bug it catches: a change made with a reply open was put on the list from before the newer plan record held then,
+// and its Undo, clicked within 1 s while that change's PUT waited, PUT those old 199 pins and erased tab B's pin #200.
+test('a change made with a reply open keeps the pin another tab saved, and leaves no Undo back past it', async () => {
+  const at = (num, note) => ({ id: `pin-${num}`, num, digest: sha('c'), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 30, y: 40,
+    w: 0, h: 0, note, anchor: '', control: '', status: 'open', replies: [] });
+  const host = Array.from({ length: 199 }, (_, i) => at(i + 1, `Host ${i + 1}`));
+  const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    puts.push(JSON.parse(opt.body).pins);
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('') });
+  };
+  $(w, '#plan-pin-reply-pin-1').click();                                    // tab A opens a reply
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: host.concat(at(200, 'Tab B 200')) }]) });
+  w.clock += 60000;
+  next(w, full());                                                          // tab A's poll reads tab B's pin 200
+  await settle(); await settle();
+  $(w, '#plan-pin-stat-pin-2').click();                                     // tab A marks pin 2 addressed
+  const undo = $(w, '#plan-pin-undo');
+  if (undo) undo.click();                                                   // and clicks Undo within 1 s
+  advance(w, 1000); await settle(); await settle();
+  assert.equal(puts.length, 1, 'tab A sends one list');
+  assert.ok(puts[0].some((x) => x.note === 'Tab B 200'), 'the PUT keeps tab B\'s pin 200');
+  assert.equal(undo, null, 'no Undo goes back past tab B\'s pin 200');
+  assert.equal(puts[0].find((x) => x.id === 'pin-2').status, 'addressed', 'the PUT keeps tab A\'s change');
+});
+
+// Review F1, F2, E1 and E3 of the fifth follow-up. Bug it catches: a poll begun while tab A's first PUT was in flight
+// read tab B's pin #200 and tab B's reply to pin 2, both saved after that PUT was stored. Undo, clicked while that PUT
+// was still in flight, queued a send; once the PUT's answer came, the lab could not tell the poll from one read
+// before the PUT, passed over it, and the queued send PUT the 199 pins from before, which erased pin #200 and the reply.
+test('Undo clicked while a PUT is in flight keeps the pin and reply another tab saved meanwhile', async () => {
+  const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
+  let answer = null, poll = null;
+  const ok = { ok: true, status: 200, text: () => Promise.resolve('') };
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    puts.push(JSON.parse(opt.body).pins);
+    return puts.length > 1 ? Promise.resolve(ok) : new Promise((done) => { answer = () => done(ok); });
+  };
+  $(w, '#plan-pin-stat-pin-2').click();                                     // tab A marks pin 2 addressed
+  advance(w, 1000); await settle();                                         // its PUT is sent; the host stores it
+  const stored = host.map((p) => (p.num === 2 ? { ...p, status: 'addressed', replies: ['Tab B reply'] } : p)).concat(at(200, 'Tab B 200'));
+  const reply = (got) => ({ ok: true, status: 200, json: () => got });
+  w.plansReply = () => reply(new Promise((done) => { poll = () => done([{ ...PLAN, pins: stored }]); }));
+  w.clock += 60000;
+  next(w, full());                                                          // tab A's poll begins: tab B's saves are in
+  await settle(); await settle();
+  assert.ok(poll, 'the poll reads the plan list, and its answer waits');
+  w.plansReply = () => reply(Promise.resolve([{ ...PLAN, pins: stored }]));
+  $(w, '#plan-pin-stat-pin-3').click();                                     // pin 3 addressed: its PUT waits
+  $(w, '#plan-pin-undo').click();                                           // Undo while the first PUT is in flight
+  poll(); await settle(); await settle();                                   // the poll's answer comes
+  answer(); await settle(); await settle();                                 // then the first PUT's, before the queued send
+  advance(w, 1000); await settle(); await settle(); await settle();
+  assert.equal(puts.length, 2, 'tab A sends the first list, then one more');
+  assert.ok(puts[1].some((x) => x.note === 'Tab B 200'), 'the PUT after Undo keeps tab B\'s pin 200');
+  assert.deepEqual(puts[1].find((x) => x.id === 'pin-2').replies, ['Tab B reply'], 'the PUT keeps tab B\'s reply to pin 2');
+  assert.equal(puts[1].find((x) => x.id === 'pin-2').status, 'addressed', 'the PUT keeps pin 2 addressed');
+  assert.equal(puts[1].find((x) => x.id === 'pin-3').status, 'open', 'the PUT has pin 3 open again');
+  assert.equal(puts[1].length, 200, 'no pin is put twice');
+});
+
+// A lab whose first PUT (pin 2 addressed) is in flight when its poll answers with tab B's pin #200 and reply to pin 2,
+// both saved after that PUT was stored; act(w) is what tab A does then. The PUT stub refuses a base that is not the
+// host's list, as planpinsw() does. Returns the PUTs the host stored and the lab's text once the queued send ends.
+async function inFlightPoll(act) {
+  const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
+  const stored = host.map((p) => (p.num === 2 ? { ...p, status: 'addressed', replies: ['Tab B reply'] } : p)).concat(at(200, 'Tab B 200'));
+  let answer = null, kept = host;
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    const { pins, base } = JSON.parse(opt.body), first = !answer;
+    if (!isDeepStrictEqual(base, first ? host : kept)) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('the pins on the host changed') });
+    puts.push(pins); kept = pins;
+    const ok = { ok: true, status: 200, text: () => Promise.resolve('') };
+    if (!first) return Promise.resolve(ok);
+    kept = stored;                                                          // tab B saves after the host stores it
+    return new Promise((done) => { answer = () => done(ok); });
+  };
+  $(w, '#plan-pin-stat-pin-2').click();                                     // tab A marks pin 2 addressed
+  advance(w, 1000); await settle();                                         // its PUT is sent; its answer waits
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: stored }]) });
+  w.clock += 60000;
+  await act(w, async () => { next(w, full()); await settle(); await settle(); });  // the poll's answer comes
+  answer(); await settle(); await settle();                                 // then the first PUT's, before the queued send
+  advance(w, 1000); await settle(); await settle(); await settle();
+  return { puts, text: $(w, '.plan-mockup').textContent };
+}
+const keptBoth = ({ puts, text }, pin3) => {
+  assert.doesNotMatch(text, /not kept on the host/, 'the host takes the queued PUT');
+  assert.equal(puts.length, 2, 'the host stores the first list, then the queued one');
+  assert.ok(puts[1].some((x) => x.note === 'Tab B 200'), 'the queued PUT keeps tab B\'s pin 200');
+  assert.deepEqual(puts[1].find((x) => x.id === 'pin-2').replies, ['Tab B reply'], 'and tab B\'s reply to pin 2');
+  assert.equal(puts[1].find((x) => x.id === 'pin-3').status, pin3, 'and tab A\'s pin 3 as it left it');
+};
+
+// Review F1 of the sixth follow-up. Bug it catches: a change made after the poll answered while the first PUT was in
+// flight took the poll's 200 pins as base; the first PUT's answer set the base back to its 199 pins, so the host
+// refused the queued PUT and tab A's change was not stored.
+test('a change made after a poll that answered while a PUT was in flight is stored', async () => {
+  keptBoth(await inFlightPoll(async (w, poll) => { await poll(); $(w, '#plan-pin-stat-pin-3').click(); }), 'addressed');
+});
+
+// Review F2 of the sixth follow-up. Bug it catches: Undo clicked after the poll answered while the first PUT was in
+// flight took the poll's 200 pins as base; the first PUT's answer set the base back to its 199 pins, so the host
+// refused the queued PUT of Undo.
+test('Undo clicked after a poll that answered while a PUT was in flight is stored', async () => {
+  keptBoth(await inFlightPoll(async (w, poll) => { $(w, '#plan-pin-stat-pin-3').click(); await poll(); $(w, '#plan-pin-undo').click(); }), 'open');
+});
+
+// Review E2 of the fifth follow-up. Bug it catches: a PUT that changed no pin made a poll begun while it was in flight
+// count as read after it, so a pin #200 that poll read and tab B then deleted was sent back by tab A's next change.
+test('a pin another tab deleted after a PUT with no change stays deleted at the next change', async () => {
+  const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
+  let answer = null;
+  const ok = { ok: true, status: 200, text: () => Promise.resolve('') };
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    puts.push(JSON.parse(opt.body).pins);
+    return puts.length > 1 ? Promise.resolve(ok) : new Promise((done) => { answer = () => done(ok); });
+  };
+  $(w, '#plan-pin-stat-pin-2').click();                                     // tab A marks pin 2 addressed
+  $(w, '#plan-pin-undo').click();                                           // and clicks Undo before it is sent
+  advance(w, 1000); await settle();                                         // a PUT with no change is in flight
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: host.concat(at(200, 'Tab B 200')) }]) });
+  w.clock += 60000;
+  next(w, full());                                                          // tab A's poll reads tab B's pin 200
+  await settle(); await settle();
+  answer(); await settle(); await settle();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: host }]) });  // tab B deletes it
+  $(w, '#plan-pin-stat-pin-4').click();                                     // tab A's next change
+  advance(w, 1000); await settle(); await settle(); await settle();
+  assert.equal(puts.length, 2, 'tab A sends the empty change, then its next one');
+  assert.ok(!puts[1].some((x) => x.num === 200), 'the next PUT does not put back pin 200');
+  assert.equal(puts[1].find((x) => x.id === 'pin-4').status, 'addressed', 'the next PUT keeps tab A\'s change');
 });

@@ -5,8 +5,9 @@ made (recordsNewer, commands/snapshot.sh): its empty belt can leave out a card b
 control record did (controlNewer): its next can leave out an issue released since (#1961).
 The idle row (idlerow()) has a second form: paused (`control pause`), nothing on the belt, and released issues or
 cards that wait on the pause alone, PAUSED with their count, as a card is there to pick once the belt resumes. Its key
-holds the count, so a pause after an idle wake, or a new count, wakes again. IDLERE matches the end of a wake's line of
-either form, which the waiter (waiter.sh) reads at its start by `idle-fresh.sh --text` for pending_run (lib.sh).
+holds the count, so a pause after an idle wake, or a new count, wakes again. While released-but-held parts are there
+(relheld.py), HELD takes the place of IDLETEXT and PAUSEDHELD that of PAUSED, and names them. IDLERE matches the end of
+a wake's line of any form, which the waiter (waiter.sh) reads at its start by `idle-fresh.sh --text` for pending_run (lib.sh).
 conveyor/pylib/tests/foreman/test_idle.py runs it on each form of snapshot."""
 from ..rowsview import g
 from ..snapshot.acts import values
@@ -15,9 +16,15 @@ from ..snapshot.acts import values
 IDLETEXT = "Conveyor is idle: nothing in flight and nothing to pick"
 # The idle row's text while the belt is paused and released cards wait on the pause alone, their count in it.
 PAUSED = "paused: {} released card(s) wait"
-# The end of a wake's idle line ("<repo>: " and the text of either form), in a form both Python's re and `grep -E` read:
-# IDLETEXT has no character either reads as special, PAUSED its parentheses.
-IDLERE = ": (" + IDLETEXT + "|" + PAUSED.format("[0-9]+").replace("(", r"\(").replace(")", r"\)") + ")$"
+# The count and names of the released-but-held parts (relheld.py) in the idle row's text.
+HELDPART = "{} released card(s) are held: {}"
+# The idle row's text in place of IDLETEXT, and in place of PAUSED, while released-but-held parts are there.
+HELD = "Conveyor is idle, but " + HELDPART
+PAUSEDHELD = PAUSED + ", and " + HELDPART
+# The end of a wake's idle line ("<repo>: " and the text of any form), in a form both Python's re and `grep -E` read:
+# IDLETEXT has no character either reads as special, the others their parentheses.
+IDLERE = ": (" + "|".join([IDLETEXT] + [x.replace("(", r"\(").replace(")", r"\)") for x in (
+    PAUSED.format("[0-9]+"), HELD.format("[0-9]+", ".+"), PAUSEDHELD.format("[0-9]+", "[0-9]+", ".+"))]) + ")$"
 
 
 def jq_e(text, f):
@@ -82,14 +89,21 @@ def pausewaits(v):
                   and x.get("waitsFor") in (None, []) and x.get("release") is None and x.get("card") not in off))
 
 
-def idlerow(v):
+def idlerow(v, held=()):
     """(key, text) of the idle row of one snapshot value, None when it has none: ("idle:paused:<n>", PAUSED with n)
-    while n released issues or cards wait on the pause alone (pausewaits()), else ("idle", IDLETEXT) when it reads
-    idle (idle_of()). JqError where idle_of() gives one."""
+    while n released issues or cards wait on the pause alone (pausewaits()), else ("idle", IDLETEXT) when it reads idle
+    (idle_of()). While held, the names of the record's released-but-held parts (relheld.names()), is not empty, the key
+    ends ":held:<names, comma-joined>" and the text is PAUSEDHELD or HELD with them, so a new set wakes again. JqError
+    where idle_of() gives one."""
     n = pausewaits(v)
-    if n:
-        return f"idle:paused:{n}", PAUSED.format(n)
-    return ("idle", IDLETEXT) if idle_of(v) else None
+    if not n and not idle_of(v):
+        return None
+    key = f"idle:paused:{n}" if n else "idle"
+    if not held:
+        return key, PAUSED.format(n) if n else IDLETEXT
+    names = ", ".join(held)
+    return (f"{key}:held:{','.join(held)}",
+            PAUSEDHELD.format(n, len(held), names) if n else HELD.format(len(held), names))
 
 
 def iskey(k):
@@ -97,12 +111,18 @@ def iskey(k):
     return k == "idle" or k.startswith("idle:")
 
 
-def idleline(text):
-    """The idle row's text of a snapshot's text (idlerow() of its last value), as `jq -e` reads it (jq_e): None when a
-    value does not read or gives an error, or the last one has no idle row. The watcher's reidle() and idle_fresh.py
-    compare it with a line put before: a line whose text is not this one now is stale."""
+def idleline(text, held=()):
+    """The idle row's text of a snapshot's text (idlerow() of its last value, with held), as `jq -e` reads it (jq_e):
+    None when a value does not read or gives an error, or the last one has no idle row. The watcher's reidle() and
+    idle_fresh.py compare it with a line put before: a line whose text is not this one now is stale."""
     try:
-        out = [idlerow(v) for v in values(text)]
+        out = [idlerow(v, held) for v in values(text)]
     except ValueError:
         return None
     return out[-1][1] if out and out[-1] else None
+
+
+def hasrow(text):
+    """Whether a snapshot's text has an idle row of any form (idleline()): the reads that give the row its
+    released-but-held parts (relheld.names()) ask it first, as the parts are read only for such a snapshot."""
+    return idleline(text) is not None

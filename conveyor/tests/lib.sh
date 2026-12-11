@@ -4,8 +4,10 @@
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 # The cases' own sed -i and flock are GNU calls: on macOS they run Homebrew's, as the engine's do (portable.sh). The
 # cases' processes ask glibc for huge pages where the host lets them (p_hugetlb; CONVEYOR_TEST_HUGETLB=0 turns it off;
-# CONVEYOR_TEST_HOSTROOT: a case's fixture host, whose /sys is read in place of the host's).
-. "$SRC/lib/portable.sh"; p_tools; P_HOSTROOT=${CONVEYOR_TEST_HOSTROOT:-} p_hugetlb
+# CONVEYOR_TEST_HOSTROOT: a case's fixture host, whose /sys is read in place of the host's). Under the read-manifest
+# tracer (CONVEYOR_DEPS_OUT, lib/fileeach.sh) the host's mode is not read: the read would keep the pass out of the
+# test cache, and the mode changes only how fast the cases run.
+. "$SRC/lib/portable.sh"; p_tools; [ -n "${CONVEYOR_DEPS_OUT:-}" ] || P_HOSTROOT=${CONVEYOR_TEST_HOSTROOT:-} p_hugetlb
 # AGYUSE (lib/agy.sh): the jq agyuse that watch() splices in, for the cases that take watch() alone from lib/session.sh.
 eval "$(grep '^AGYUSE=' "$SRC/lib/agy.sh")"
 # CPDEFS (lib/claudelast.sh): the jq compaction tests that go before jq/sessionread.jq and jq/codexread.jq, for the
@@ -19,6 +21,16 @@ case ${TMPDIR:-/tmp}/ in "$HOME"/*) T=$(mktemp -d /tmp/tmp.XXXXXXXXXX) ;; *) T=$
 # u+w: the installs are read-only. The slots' Zygotes (zyg_up) are told to end first; one the trap misses ends by itself
 # within a second of the runner.
 trap 'kill $(cat "$T"/zyg/*.pid 2>/dev/null) 2>/dev/null; chmod -R u+w "$T"; rm -rf "$T"' EXIT
+# The cases read no file of the user's home or of the system's Git config (the owner's choice): under the read-manifest
+# tracer each such read keeps the case file's pass out of the test cache. Git reads no system config or attributes,
+# and as its global config a file of this run's own with the fast settings of a test run (testgit(), lib/testgit.sh:
+# no disk flush, no automatic gc), which includes no file of the user's. HOME is a folder of the run's own (jq looks
+# for ~/.jq at each call); XDG_CONFIG_HOME and XDG_CACHE_HOME stay the machine's (the cases get their own
+# XDG_CONFIG_HOME below), so the runner's test slots (slot_pool, below) are still the machine's host file's, and the
+# sh-accel builtins are built once a machine.
+export GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config} XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
+export HOME=$T/home; mkdir -p "$HOME"
+export GIT_CONFIG_GLOBAL=/dev/null; . "$SRC/lib/testgit.sh"; testgit "$T/gitconfig" || { echo "lib.sh: the cases' git config $T/gitconfig could not be made" >&2; exit 1; }
 # Git reaches only the scratch folder's repos (lib/gitfence.sh): under the GIT_DIR `git bisect run` exports, the
 # fixture's `git -C "$R" init`, `commit -qm init` and `git init --bare .../origin` (fixture(), below) worked on the
 # checkout the run was started in. Each case starts in its own folder, $T/$CASE (case_keep). With no fence (gitfence()
@@ -57,8 +69,9 @@ CASE_RED=${CONVEYOR_TEST_RED:-}; unset CONVEYOR_TEST_RED
 # TEST_STILL, TEST_PACKONLY, TEST_HARD, TEST_GIVEN, PACK and MUT_RUN are the engine's own settings. An engine before
 # testonce() cleared them passed them to every test file it started: a case's own engine then ran the loop's check,
 # found its fixture's main red and ran no test (mainredreplaced.test.sh failed in every pre-review run).
+# CONVEYOR_TEST_SHARES is the shares folder a traced run of this file was given (fileeach()): a case's runner finds its own.
 unset CARDCTL CONVEYOR_CARD_SETTINGS CONVEYOR_OPENCODE_PLUGIN CONVEYOR_CODEX_GUARD CONVEYOR_CARD_RULES CONVEYOR_CARD CONVEYOR_FOREMAN CLAUDE_CODE_SESSION_ID CONVEYOR_TEST_SLOTS \
-  CONVEYOR_MAIN CONVEYOR_FOREMAN_DIR CLAUDE_PROJECT_DIR CONVEYOR_CARDS TEST_STILL TEST_PACKONLY TEST_HARD TEST_GIVEN PACK MUT_RUN
+  CONVEYOR_TEST_SHARES CONVEYOR_MAIN CONVEYOR_FOREMAN_DIR CLAUDE_PROJECT_DIR CONVEYOR_CARDS TEST_STILL TEST_PACKONLY TEST_HARD TEST_GIVEN PACK MUT_RUN
 # `release-run ... --machine local` exports CONVEYOR_RELEASE_MACHINE to the suite it runs, this one included: a case
 # that reads the suiteMachine rule (hostrule) would take this machine, whatever its fixture's rule says. A case that
 # wants it passes `--machine local` to the engine.
@@ -581,7 +594,9 @@ run_case() {
   # `grep | head` whose grep is to end on the closed pipe would write an error and go on. Each is as this worker has
   # it.
   local CASE_REAP=''
-  [ "$(uname -s)" != Linux ] || ! enable subreaper 2>/dev/null || CASE_REAP=1
+  # type, not enable: an enable of a builtin not loaded looks for a file of that name in each BASH_LOADABLES_PATH
+  # folder (bash 5.2), each a read the tracer records.
+  [ "$(uname -s)" != Linux ] || [ "$(type -t subreaper)" != builtin ] || CASE_REAP=1
   [ "$(uname -s)" != Linux ] || [ -n "$CASE_REAP" ] || sub=(python3 -I -c 'import ctypes, os, signal, sys
 if ctypes.CDLL(None).prctl(36, 1): sys.exit(1)  # PR_SET_CHILD_SUBREAPER
 ign = int(next(l for l in open("/proc/%s/status" % sys.argv[1]) if l.startswith("SigIgn")).split()[1], 16)
@@ -676,12 +691,13 @@ case_keep() {
     || { echo "the keeper could not be made the case's subreaper: the subreaper builtin is not loaded in its bash or failed" >&2; exit 1; }
   # Told to end, it ends what the case left in its slot's Zygote too (zyg_end), once the case's own processes are
   # gone, so the case starts no call after it.
-  trap 'trap "" TERM INT HUP; [ -z "$p" ] || case_end "$p"; zyg_end; [ -z "$guard" ] || { kill -USR1 "$guard"; wait "$guard"; } 2>/dev/null; exit 143' TERM INT HUP
-  # The watch's, timer's and guard's clock below: `read -t` on a FIFO no one writes (tick), which waits as a sleep does
-  # with no process of its own (#1700). Each once waited on a background sleep and, told to end, ended it in its trap
-  # by `kill $(jobs -p); wait`: one, told TERM so, spun at full CPU with no child, and the keeper's wait for it held a
-  # case that passed past its file's time limit, until the guard's. Now the watch ends at once (KILL), and leaves
-  # nothing for case_end. The keeper makes the FIFO, so neither starts a process a TERM could leave.
+  trap 'trap "" TERM INT HUP; [ -z "$p" ] || case_end "$p"; zyg_end; case_guardoff; exit 143' TERM INT HUP
+  # The watch's, timer's and guard's clock below: `read -t` on a FIFO that only this keeper writes (tick), and only to
+  # end its guard (case_guardoff), which waits as a sleep does with no process of its own (#1700). Each once waited on
+  # a background sleep and, told to end, ended it in its trap by `kill $(jobs -p); wait`: one, told TERM so, spun at
+  # full CPU with no child, and the keeper's wait for it held a case that passed past its file's time limit, until the
+  # guard's. Now the watch ends at once (KILL), and leaves nothing for case_end. The keeper makes the FIFO, so neither
+  # starts a process a TERM could leave.
   { mkfifo "$T/$CASE.tick" && exec {tick}<> "$T/$CASE.tick" && rm -f "$T/$CASE.tick"; } \
     || { echo "FAIL [$CASE]: its keeper could not make its clock, the FIFO $T/$CASE.tick" >> "$T/$CASE.out"; echo 1 > "$T/$CASE.rc"; exit 0; }
   ( while kill -0 "$CASE_WORKER" 2>/dev/null; do
@@ -719,25 +735,37 @@ case_keep() {
   # 3 s grace says so in the case's output, stops this keeper, kills every child of it (wait_end) and the case's
   # group, and kills the keeper: the case keeps the status it wrote, and the run goes on. The guard is no process the
   # case left (case_kids). It ignores TERM: the runner, told to end, tells this keeper's whole group to
-  # (run_case), and waits for this keeper, which may be the one that does not end. Only this keeper ends it (USR1),
-  # and once it acts it ignores that too, so it never leaves this keeper stopped. A keeper gone before then (its parent
-  # is no longer this one) is not looked for: its pid may be another process's. It waits on the keeper's clock (tick,
-  # above), so its USR1 trap has no sleep to end and runs no `wait` (#1700): this keeper's `wait "$guard"` never hangs.
-  [ -z "${CASE_LIMIT:-}" ] || { ( trap '' TERM; trap 'exit 0' USR1
-      read -rt $((CASE_LIMIT + 3)) -u "$tick" # the keeper's time to end what the case left
-      trap '' USR1; local g=$BASHPID k
+  # (run_case), and waits for this keeper, which may be the one that does not end. Only this keeper ends it, with a
+  # line on the keeper's clock (tick, above; case_guardoff), and once it acts it reads no more, so it never leaves this
+  # keeper stopped. A keeper gone before then (its parent is no longer this one) is not looked for: its pid may be
+  # another process's. It has no sleep and runs no `wait` (#1700): this keeper's `wait "$guard"` never hangs.
+  [ -z "${CASE_LIMIT:-}" ] || { ( trap '' TERM
+      ! read -rt $((CASE_LIMIT + 3)) -u "$tick" || exit 0 # the keeper's time to end; a line: it ended in time
+      local g=$BASHPID k
       [ "$(ps -o ppid= -p "$g" | tr -d ' ')" = $$ ] || exit 0
       echo "note [$CASE]: the case's keeper had not ended $((CASE_LIMIT + 3)) s after the case ended (its time limit and 3 s); it and its subshells were killed" >> "$T/$CASE.out"
       kill -STOP $$; for k in $(case_kids "$g"); do wait_end "$k"; done
       kill -KILL -- "-$p" 2>/dev/null; kill -KILL $$ ) > /dev/null 2>&1 & guard=$!; }
-  kill -KILL "$watch" 2>/dev/null; wait "$watch" 2>/dev/null # KILL, as the timer's above: a TERM to it can be lost
+  kill -KILL "$watch" 2>/dev/null; wait "$watch" 2>/dev/null; watch='' # KILL, as the timer's above: a TERM to it can be lost
   # What the case left in its slot's Zygote is ended first (zyg_end), as case_end ends the rest.
   zyg_end
   # Nothing left (case_none): no look for what the case left, and the slot's watcher is told so on its pipe (w,
   # run_case), so it ends with no look either (slot_watch). A watcher already gone does not end this keeper (PIPE).
   if case_none; then trap '' PIPE; { echo "$SLOT_NONE_LEFT" >&"$w"; } 2>/dev/null; else case_end "$p"; fi
-  [ -z "$guard" ] || { kill -USR1 "$guard" 2>/dev/null; wait "$guard" 2>/dev/null; }
+  case_guardoff
   exit 0
+}
+# The end of the keeper's guard (case_keep), at the keeper's own end or as it is told to end: a line on the keeper's
+# clock (tick) ends the guard's read, and the keeper waits for the guard. The watch, the only other reader of that clock
+# by then (the timer ended before the guard began), is ended first where it may still run (the keeper told to end just
+# after the guard began). Bug (#3229): the keeper ended the guard with USR1, and one that came after the guard's last
+# look for traps but before its read began was not acted on until that read timed out: the keeper, its case's slot and
+# its file waited the case's time limit and 3 s more after the case had passed, and a file was stopped at its own limit
+# with no case failed. A line written before the read begins waits in the FIFO for it.
+case_guardoff() {
+  [ -n "${guard:-}" ] || return 0
+  [ -z "${watch:-}" ] || { kill -KILL "$watch"; wait "$watch"; } 2>/dev/null
+  { echo >&"$tick"; wait "$guard"; } 2>/dev/null
 }
 # True when the case left no process, read in this keeper with no process started: on Linux the keeper is the
 # subreaper of all the case started (run_case), so a process the case left is a child of the keeper or under one,

@@ -130,6 +130,24 @@ test('a Last push row greys Push landed and Push now while a push is under way',
   }
 });
 
+// Bug it catches (#3227): a Board the plugin installed drew the project's unpushed commits as its own code "Not
+// updated", with "Push main to origin/main by hand", though no push of the project updates it. A checkout's record
+// (error and ahead, no install) still draws as before.
+test('Dashboard code of an installed Board says Installed with no next step; a checkout record still says Not updated', () => {
+  const d = full();
+  health(d).update = { checkedAt: iso(T0), head: null, error: null, ahead: null, moved: null, install: '0123456789ab' };
+  let row = dd(page(d), 'Dashboard code');
+  assert.match(row.textContent, /Installed/);
+  assert.match(row.textContent, /The Board runs from the plugin's install 0123456789ab\./);
+  assert.doesNotMatch(row.textContent, /Not updated|origin\/main|Next|brought forward/, row.textContent);
+  assert.equal(row.querySelectorAll('button').length, 0, 'no Push landed or Push now pair');
+  health(d).update = { error: 'main has 2 commit(s) that origin/main does not; it is left as it is', ahead: 2, head: 'abc1234' };
+  row = dd(page(d), 'Dashboard code');
+  assert.match(row.textContent, /Not updated/);
+  assert.match(row.textContent, /main has 2 commits that origin\/main does not\. The Board updates itself after they are pushed\./);
+  assert.match(row.textContent, /Push main to origin\/main by hand/);
+});
+
 const dataRow = (w) => dd(w, 'Age of the data on this page');
 
 // Bug it catches: when alive.js brought another heard time between data, tick() drew the row again (dataRow) with a

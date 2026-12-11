@@ -213,7 +213,7 @@ def archjoin(arch, live):
         if v is not None:
             r = {**r, **{k: v.get(k) for k in ("step", "result", "sha", "reason", "tail", "kept")}}
             x = {**(r.get("x") or {}), **{k: g(v, "x", k) for k in ("endAt", "retriedAt", "retriedWhy", "blockedAt", "followups",
-                                                                    "rollout", "diff", "paths", "batch")}}
+                                                                    "asked", "rollout", "diff", "paths", "batch")}}
             x["log"] = (x.get("log") or []) + alt(g(v, "x", "log"), [])
             r["x"] = x
         out.append(r)
@@ -244,7 +244,7 @@ def livepart(v):
 
 def withlive(allrows, old, models, live, proof, away, capoff, red, movedout=""):
     """The jq of $d/all: each row with its live record (live), its proof run (proof), the card it gave way to,
-    whether it is off the cap and its main-red title; then the retried rows (x.retried); each with models, and
+    whether it is off the cap and its main-red title; then the retried rows (x.retried) of cards with no live row; each with models, and
     movedOut: true on a split part closed with the reason movedout (MOVEDOUT, lib/paths.sh: `shut <card id> --moved`),
     which metrics.landed() reads as not landed. Bug: the Board listed it in Landed today and counted it as landed."""
     named = {}
@@ -272,7 +272,12 @@ def withlive(allrows, old, models, live, proof, away, capoff, red, movedout=""):
         if isinstance(p, dict) and r.get("result") == "" and g(last, "step") != "start":
             r["proof"] = {k: p.get(k) for k in ("at", "files", "tests", "list", "action")}
         out.append(r)
+    # A card with live rows is not listed again by its retried lines: a landed card whose filing step `retry` ran again
+    # (refiling(), commands/retry.sh) moves its blocked line alone. Bug: the snapshot listed that card twice.
+    livec = {r["card"] for r in allrows if isinstance(r.get("card"), str)}
     for r in old:
+        if r.get("card") in livec:
+            continue
         x = dict(r.get("x") or {})
         x["retried"] = True
         out.append({**r, "x": x})

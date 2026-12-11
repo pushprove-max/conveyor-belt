@@ -22,9 +22,9 @@ ARCHEVERY=3600
 # The selection, of the card records' text (jq -n -R, each line an input; $off: the landed commits origin's default
 # branch does not hold, one a line; read only for a card pushed to a pull request): {left, cards: {<card>: <month>}, landed: [the landed list's lines]}. A line that is no
 # object with a card stays live. A card whose lines name a follow-up issue (followups) that has not ended stays live
-# too: the readers of the live records alone (the dependency checks of onlyreport(), lib/run.sh, of control's deps and
-# of the views) find a follow-up through its parent's lines, and its own follow-ups through its lines (ups(), DEPS in
-# lib/prompts.sh). A follow-up has ended once a card of it landed or was pushed, in the records or in $gone (the
+# too: the readers of the live records alone (the dependency checks of onlyreport(), lib/run.sh, and of the views)
+# find a follow-up through its parent's lines (control's deps reads the ended list too, as the pick does), and its own
+# follow-ups through its lines (ups(), DEPS in lib/prompts.sh). A follow-up has ended once a card of it landed or was pushed, in the records or in $gone (the
 # issues of the landed list and of the ended list's landed and pushed lines, one a line), or GitHub says its issue is
 # closed (archiverun() adds those to $gone), and none of its own follow-ups holds ($hold: the follow-ups not ended,
 # and the issues whose lines name one held, through the chain). One with no such card that is still open (no card
@@ -75,6 +75,19 @@ ARCHTAG='. as $l | ((fromjson? | objects | .card | strings) as $c | $m[0][$c]) /
 archsplit() { # <file> <map> <folder> [<tag filter>]
   mkdir -p "$3" && : > "$3/-" && jq -rR --slurpfile m "$2" "${4:-$ARCHTAG}" "$1" | LC_ALL=C awk -F'\t' -v d="$3" '{ t = $1; sub(/^[^\t]*\t/, ""); print > (d "/" t) }'
 }
+# Appends the output of <command> to <file>. When it fails (a full disk), <file> is cut back to its size before (dd
+# with no input cuts it at its seek, and needs no free space), or removed when it was new, so no part of a gzip member
+# or a line stays for the next run to append after. Fails when the command did; a file not cut back is said on stderr.
+# Bug: a failed append left a truncated gzip member, and the next run's member went after it.
+archappend() { # <file> <command> [args]
+  local f=$1 n=-1
+  shift
+  [ ! -e "$f" ] || { n=$(wc -c < "$f") && n=$((n)); } || return 1
+  "$@" >> "$f" && return 0
+  if [ "$n" -lt 0 ]; then rm -f -- "$f"; else dd if=/dev/null of="$f" bs=1 seek="$n" 2>/dev/null; fi \
+    || echo "conveyor: the archive run could not cut $f back to its size before a failed write" >&2
+  return 1
+}
 # The whole lines of <file> (none when it is missing) into <to>.
 archwhole() { # <file> <to>
   if [ -e "$1" ]; then head -n "$(wc -l < "$1")" "$1" > "$2"; else : > "$2"; fi
@@ -107,7 +120,7 @@ archturns() {
   else
     for f in "$d"/t/[0-9]*; do
       [ -e "$f" ] || break
-      gzip -c < "$f" >> "$ARCHIVE/turns-${f##*/}.jsonl.gz" || { echo "conveyor: the archive run could not write $ARCHIVE/turns-${f##*/}.jsonl.gz; $TURNLOG is kept whole" >&2; rm -rf "$d"; return 0; }
+      archappend "$ARCHIVE/turns-${f##*/}.jsonl.gz" gzip -c < "$f" || { echo "conveyor: the archive run could not write $ARCHIVE/turns-${f##*/}.jsonl.gz; $TURNLOG is kept whole" >&2; rm -rf "$d"; return 0; }
       moved=1
     done
     [ -z "$moved" ] || { cp "$d/t/-" "$TURNLOG.new" && mv -f "$TURNLOG.new" "$TURNLOG"; } || echo "conveyor: the archive run could not rewrite $TURNLOG" >&2
@@ -160,9 +173,9 @@ archwrite() { # <scratch folder> <inode read> <bytes read> <cksum of the last 4 
   [ "$ino" = "$2" ] && [ "$size" -ge "$3" ] && [ "$(tail -c +"$from" "$STATE" | head -c "$n" | cksum)" = "$4" ] || return 3
   tail -c +$(($3 + 1)) "$STATE" >> "$d/c/-" && archwhole "$RETRIED" "$d/old" && archsplit "$d/old" "$d/map" "$d/r" || return 1
   ( flock 5 || exit 1
-    for f in "$d"/z/[0-9]*; do [ ! -e "$f" ] || cat -- "$f" >> "$ARCHIVE/cards-${f##*/}.jsonl.gz" || exit 1; done
-    for f in "$d"/r/[0-9]*; do [ ! -e "$f" ] || gzip -c < "$f" >> "$ARCHIVE/retried-${f##*/}.jsonl.gz" || exit 1; done
-    jq -r '.landed[]' "$d/pick" >> "$LANDEDTSV" && { [ ! -s "$d/ended" ] || cat -- "$d/ended" >> "$ENDED"; } || exit 1
+    for f in "$d"/z/[0-9]*; do [ ! -e "$f" ] || archappend "$ARCHIVE/cards-${f##*/}.jsonl.gz" cat -- "$f" || exit 1; done
+    for f in "$d"/r/[0-9]*; do [ ! -e "$f" ] || archappend "$ARCHIVE/retried-${f##*/}.jsonl.gz" gzip -c < "$f" || exit 1; done
+    archappend "$LANDEDTSV" jq -r '.landed[]' "$d/pick" && { [ ! -s "$d/ended" ] || archappend "$ENDED" cat -- "$d/ended"; } || exit 1
     stdb rewrite retried < "$d/r/-" && stdb rewrite cards < "$d/c/-" || exit 1
     # The summaries kept of the records are made anew from them by their next reader, and the links of snapshots
     # that ended are removed (the copy of one still running is its own).

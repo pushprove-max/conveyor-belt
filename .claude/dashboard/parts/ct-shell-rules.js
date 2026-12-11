@@ -9,10 +9,10 @@
   const num = (v) => typeof v === 'number' && Number.isFinite(v);
   const obj = (v) => (v && typeof v === 'object' ? v : null);
   // Each destination: its key, its name and the app.js tab it shows (the server's PART_TABS name that tab's parts).
-  // The keys 1 to 9 open them in this order (destByKey): a new destination goes last, so no key moves.
-  const DESTS = [['live', 'Live Floor', 'overview'], ['queue', 'Queue', 'overview'], ['belt3d', '3D View', 'belt3d'], ['tests', 'Tests', 'tests'],
-    ['selfheals', 'Self-heals', 'selfheals'], ['benchmarks', 'Benchmarks', 'bench'], ['telemetry', 'Telemetry', 'overview'], ['rules', 'Rules', 'rules'],
-    ['plan', 'Plan', 'plan']];
+  // The strip draws them in this order and the keys 1 to 9 open them by position in it (destByKey).
+  const DESTS = [['live', 'Live Floor', 'overview'], ['queue', 'Queue', 'overview'], ['belt3d', '3D View', 'belt3d'], ['plan', 'Plan', 'plan'],
+    ['rules', 'Rules', 'rules'], ['tests', 'Tests', 'tests'], ['selfheals', 'Self-heals', 'selfheals'], ['telemetry', 'Telemetry', 'overview'],
+    ['benchmarks', 'Benchmarks', 'bench']];
   // The destination one key opens ('1' to '9', in DESTS' order), or null.
   const destByKey = (key) => (typeof key === 'string' && /^[1-9]$/.test(key) ? DESTS[Number(key) - 1] || null : null);
   // Each destination's views, its ?view=: [key, label, the panels it shows (null: each panel of its tab)]. Projects &
@@ -298,20 +298,36 @@
     [3, 'Mockup lab', 'Pin and compare', 'mockup'], [4, 'Review plan', 'Reviewers and judge', 'review'], [5, 'File held issues', 'Preflight and batch', 'filed']]);
   // The stages from saved ({artifact: true} for each artifact the plan has saved) at stage at: each {n, name, line,
   // done, open}. Done comes from the saved artifact alone, never from a click; a stage is open when each stage before it
-  // is done, so the way forward stays shut until the stage before has its artifact. Stage 5 is open too while the plan
-  // has a filing journal (saved.filing): a filing begun can go on, or wait for what GitHub holds, after its review went
-  // stale. at: the stage asked for, cut to the last open stage (an unknown one is 1). met: the count done.
+  // is done, so the way forward stays shut until the stage before has its artifact. Stage 3 is open too while the plan
+  // has a saved mockup (saved.mockup): a mockup version opens in the Mockup lab while a decision has no pick. A saved
+  // mockup with version false (no version listed, as a batch that needs none saves it: PLAN_MOCKUP.savedOf) does not
+  // open it, as the lab would have no version to show. Stage 5 is
+  // open too while the plan has a filing journal (saved.filing): a filing begun can go on, or wait for what GitHub
+  // holds, after its review went stale; and while it has a batch (saved.batch, PLAN_MOCKUP.savedOf): the drafted
+  // issues show while their review runs or after it fails (File stays gated by a preflight, which checks the review).
+  // at: the stage asked for, cut to the last open stage (an unknown one is 1). met: the count done.
   function planStages(saved, want) {
     const s = obj(saved) || {};
     let open = true;
     const stages = PLAN_STAGES.map(([n, name, line, art]) => {
-      const st = { n, name, line, done: s[art] === true, open: open || (art === 'filed' && s.filing === true) };
+      const kept = (art === 'mockup' && s.mockup === true && s.version !== false) || (art === 'filed' && (s.filing === true || s.batch === true));
+      const st = { n, name, line, done: s[art] === true, open: open || kept };
       open = open && st.done;
       return st;
     });
     const asked = Number.isInteger(want) && want >= 1 && want <= stages.length ? want : 1;
     const at = stages.filter((x) => x.open && x.n <= asked).pop().n;
     return { stages, at, met: stages.filter((x) => x.done).length };
+  }
+  // Stage s's button (the mockup's M2340-2347) with stage at in view: num, a tick when s is done and not in view, else
+  // its number; line, its count line from c, the plan in view's counts ({decided, decisions, version, pins, findings,
+  // open, issues}, of its plan list record), or s's own line with no plan (c null) and for Start plan.
+  function planStepLine(s, at, c) {
+    const num = s.done && s.n !== at ? '✓' : String(s.n);
+    if (!obj(c) || s.n === 1) return { num, line: s.line };
+    const lines = { 2: `${c.decided}/${c.decisions} decided`, 3: `${c.version || 'No version yet'} · ${c.pins} open pins`,
+      4: `${c.findings} findings · ${c.open} open`, 5: `${c.issues} issues` };
+    return { num, line: lines[s.n] || s.line };
   }
   // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;
   // decision, mockup, review and filed from its saved ({decision, mockup, review, filed}, lib/planrun.sh plansaved()),
@@ -329,6 +345,47 @@
   // brief in the message the planner gets.
   const PLAN_SOURCES = Object.freeze([['prompt', 'New prompt', null], ['issue', 'GitHub issue', 'open issue'],
     ['report', 'Research report', 'research report'], ['note', 'Foreman note', 'Foreman note']]);
+  // The badge of source key's card (the mockup's M1762-1766), from recs, its record list (planRecords): "Empty brief"
+  // for a new prompt, else the count of the list with the source's word; "not read" while the list is not read.
+  const BADGE_WORDS = { issue: 'open', report: 'reports', note: 'items' };
+  function planSourceBadge(key, recs) {
+    if (!Object.prototype.hasOwnProperty.call(BADGE_WORDS, key)) return 'Empty brief';
+    return Array.isArray(recs) ? `${recs.length} ${BADGE_WORDS[key]}` : 'not read';
+  }
+  // The model family of seat ({cli, model}), by the rule of the mockup's M539-549: by its model's name (claude, gpt,
+  // gemini, and the OpenCode families of the mockup's model list: deepseek, qwen), else by its CLI's own models
+  // (Claude's, Codex's); 'unknown' for any other.
+  const FAMILY_NAMES = [['claude', 'anthropic'], ['gpt', 'openai'], ['gemini', 'google'], ['deepseek', 'deepseek'], ['qwen', 'qwen']];
+  function seatFamily(seat) {
+    const s = obj(seat) || {}, m = typeof s.model === 'string' ? s.model.toLowerCase() : '';
+    const named = FAMILY_NAMES.find(([word]) => m.includes(word));
+    if (named) return named[1];
+    return s.cli === 'claude' ? 'anthropic' : s.cli === 'codex' ? 'openai' : 'unknown';
+  }
+  // A reviewer seat's family chip against the planner's (M549-554), {text, tone}: Unknown family when either family is
+  // unknown, Same family (a warning: a reviewer of the planner's family shares its blind spots), else Other family.
+  function planFamily(planner, seat) {
+    const pf = seatFamily(planner), rf = seatFamily(seat);
+    if (pf === 'unknown' || rf === 'unknown') return { text: 'Unknown family', tone: 'quiet' };
+    return pf === rf ? { text: 'Same family', tone: 'warn' } : { text: 'Other family', tone: 'ok' };
+  }
+  // A plan's cap in dollars as `plan start --usd` takes it: PLAN_USD of dashboard_server_plans.py, from PLAN_USD_MIN.
+  const PLAN_USD = /^[0-9]{1,6}(\.[0-9]{1,6})?$/;
+  // The least cap: the route checks Python's str() of the number sent, which is in e-notation below 0.0001 (1e-05).
+  const PLAN_USD_MIN = 0.0001;
+  // The cap typed (text), as {usd} (null when none is typed: the host's default) or {error}.
+  function planCap(text) {
+    const t = typeof text === 'string' ? text.trim() : '';
+    if (!t) return { usd: null };
+    const usd = Number(t);
+    return PLAN_USD.test(t) && usd >= PLAN_USD_MIN ? { usd } : { error: `A budget cap is a number of dollars from ${PLAN_USD_MIN}, up to 6 digits and 6 decimals, not ${t}.` };
+  }
+  // The dollars of cap usd (a planCap usd) as its chip shows them: the number sent, with 2 decimals at least ($7.50,
+  // $0.001), never rounded to cents. PLAN_USD_MIN keeps String() out of e-notation.
+  function planCapText(usd) {
+    const s = String(usd);
+    return `$${(s.split('.')[1] || '').length > 2 ? s : usd.toFixed(2)}`;
+  }
   const RECORD_LABEL = 160;  // the most characters of a record's text in its menu entry
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   const text = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -430,10 +487,11 @@
     s.effort = es.includes(s.effort) ? s.effort : es.includes('high') ? 'high' : es[es.length - 1] || '';
     return s;
   }
-  // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner}), the planner's role and
-  // planModels: {body: {cli, model, effort, message}}, or {error} when the brief is blank, a source's record is not
-  // named, the message with its source's prefix is over PLAN_MESSAGE_MAX, or the planner seat is not whole or cannot
-  // start. An OpenCode model is sent as opencode:<provider>/<model>.
+  // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner, cap}), the planner's role and
+  // planModels: {body: {cli, model, effort, message, usd?}}, or {error} when the brief is blank, a source's record is not
+  // named, the message with its source's prefix is over PLAN_MESSAGE_MAX, the cap typed is no cap (planCap), or the
+  // planner seat is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>. With no cap
+  // typed, the body has no usd: the host's default cap holds.
   function planStartBody(draft, role, planModels) {
     const d = obj(draft) || {}, src = PLAN_SOURCES.find(([k]) => k === d.source) || PLAN_SOURCES[0];
     const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
@@ -441,8 +499,10 @@
     if (src[2] && !rec) return { error: `Name the ${src[1]} before you start a plan.` };
     const message = src[2] ? `From ${src[1]} ${rec}:\n\n${brief}` : brief, over = Array.from(message).length - PLAN_MESSAGE_MAX;
     if (over > 0) return { error: `The brief with its source is over ${PLAN_MESSAGE_MAX} characters: cut ${over} before you start a plan.` };
+    const cap = planCap(d.cap);
+    if (cap.error) return cap;
     const got = planSeatSent(d.planner, role, planModels, 'Planner', 'start a plan');
-    return got.error ? got : { body: Object.assign(got.seat, { message }) };
+    return got.error ? got : { body: Object.assign(got.seat, { message }, cap.usd === null ? {} : { usd: cap.usd }) };
   }
   // The most characters of one message to the planner: PLAN_MESSAGE_MAX of dashboard_server_plans.py, which counts
   // them as Python's len does (code points, not UTF-16 units). Start plan's brief box takes no more.
@@ -477,17 +537,43 @@
   // The run a stop of plan record p names: the run of p whose answer the chat follows (live, {id, run}), never one of
   // another plan; with none, the run the plan list says runs; else null (no run of p runs).
   const planStopRun = (live, p) => (obj(live) && obj(p) && live.id === p.id ? live.run : obj(p) && p.state === 'running' ? p.run : null);
+  // The review round a stop of plan record p ends: its latest round, when that round runs, a planner turn of p live or
+  // not (`plan stop <id> --round <n>` stops that round alone, planstop() in lib/planrun.sh); else null.
+  const planStopRound = (p) => (obj(p) && obj(p.round) && p.round.state === 'running'
+    && Number.isInteger(p.round.round) && p.round.round > 0 ? p.round.round : null);
+  // The body of a stop of run n: {run: n} for a run of a positive whole number, else {} (no run named).
+  const planStopOf = (n) => (Number.isInteger(n) && n > 0 ? { run: n } : {});
+  // The stops the Plan page's bar offers for plan record p, one for its turn that runs and one for its review round that
+  // runs (a plan can have both): {what, word, id, body} each, where body names the run or the round, so the engine stops
+  // that one alone and refuses the stop when a newer one runs. A run of no number of the shape names none.
+  const planStops = (p) => {
+    const k = planStopRound(p), out = [];
+    if (obj(p) && p.state === 'running') out.push({ what: `run ${p.run}`, word: 'Stop run', id: `plan-stop-${p.id}`, body: planStopOf(p.run) });
+    if (k !== null) out.push({ what: `review round ${k}`, word: 'Stop review', id: `plan-stop-review-${p.id}`, body: { round: k } });
+    return out;
+  };
+  // Whether something of the plan list (GET api/plans) runs now: a plan in the state running, a review round in the
+  // state running (its round), or a filing whose command runs (its filing journal). The Plan page reads the list again
+  // more often while one does. A list of another shape, or none, runs nothing.
+  const planBusy = (list) => (Array.isArray(list) ? list : []).some((p) => obj(p) && (p.state === 'running'
+    || (obj(p.round) && p.round.state === 'running') || (obj(p.filing) && p.filing.state === 'filing' && p.filing.running === true)));
   // The saved talk of plan id (GET api/plans/<id>/talk, its messages.jsonl, lib/planrun.sh: [{run, role: user or
-  // assistant, text}]) as its chat lines, oldest first, each with its run: the owner's 'you', the planner's on seat (in
-  // words). A message of a run in skip, and a message of another shape, is left out.
+  // assistant or note, text}]) as its chat lines, oldest first, each with its run: the owner's 'you', the planner's on
+  // seat (in words), and the engine's note (a decision block not kept: plandecnote()) as an 'error' of conveyor plan.
+  // A planner's answer keeps mockup (planline()): the version its mockup turn saved (planmocksave()), or null for
+  // another turn; it has none when saved before the engine wrote it, or when it is of another shape. A line keeps its
+  // time (a text), and a planner's answer its usd (a number: its run's spend, planfinish()); a line saved before usd
+  // was written, or with one of another shape, has none. A message of a run in skip, and a message of another shape,
+  // is left out. Bug: a note was left out, so after a reload the owner was not told a block was not kept.
   function planTalk(messages, id, seat, skip) {
     const runs = Array.isArray(skip) ? skip : [];
+    const who = { user: ['you', 'you'], assistant: ['planner', seat || 'planner'], note: ['error', 'conveyor plan'] };
     return (Array.isArray(messages) ? messages : [])
-      .filter((m) => obj(m) && Number.isInteger(m.run) && ['user', 'assistant'].includes(m.role) && typeof m.text === 'string' && !runs.includes(m.run))
-      .map((m) => {
-        const you = m.role === 'user';
-        return { role: you ? 'you' : 'planner', actor: you ? 'you' : seat || 'planner', text: m.text, live: false, plan: id, run: m.run, saved: true };
-      });
+      .filter((m) => obj(m) && Number.isInteger(m.run) && Object.hasOwn(who, m.role) && typeof m.text === 'string' && !runs.includes(m.run))
+      .map((m) => ({ role: who[m.role][0], actor: who[m.role][1], text: m.text, live: false, plan: id, run: m.run, saved: true,
+        ...(typeof m.time === 'string' && m.time ? { time: m.time } : {}),
+        ...(m.role === 'assistant' && num(m.usd) && m.usd >= 0 ? { usd: m.usd } : {}),
+        ...(m.mockup === null || (typeof m.mockup === 'string' && /^v[1-9]\d*$/.test(m.mockup)) ? { mockup: m.mockup } : {}) }));
   }
   // The chat of plan id, in run order: its saved talk (messages, as planTalk() reads them, on seat) and the lines the
   // page said for it (local: a run's prompt or answer, {role: 'you' or 'planner', run}, or a note with at, the plan's
@@ -509,6 +595,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
     planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();

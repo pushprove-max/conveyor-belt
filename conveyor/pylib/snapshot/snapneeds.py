@@ -333,7 +333,9 @@ def needsyou(s, pg):
             "blocked": [blocked(s, c) for c in s.c if c.get("step") == "blocked" and not isyes(s, c)
                         and not privshut(c, i.get("privshut", ""))] + pushitem(s),
             "before": h.get("before"), "engine": i["eng"], "testRules": i["tr"], "prices": i["np"], "stopped": stopped(h), "pick": picks(s, pg),
-            "pipeline": pipeline(s), "farDeps": fardeps(s), "shutDeps": shutdeps(s), "nightly": nightly(s)}
+            "pipeline": pipeline(s), "farDeps": fardeps(s), "shutDeps": shutdeps(s), "nightly": nightly(s),
+            # The parents whose whole-feature review did not run (wholefailed(), parts.py).
+            "whole": alt(i.get("wh"), [])}
 
 
 def nightly(s):

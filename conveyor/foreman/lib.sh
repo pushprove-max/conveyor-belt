@@ -351,7 +351,7 @@ pending_put() { # stdin becomes one pending wake; nonzero when not written
 }
 # pending_run <ack file> [<checked>]: prints each pending wake whole, oldest first, lists each in <ack file>; 0 when any.
 # With <checked> (idle-fresh.sh's list, a wake a line), a wake with an idle line it does not name waits. An idle line
-# (either form: idle, or paused with released cards that wait) ends as $IDLERE, idle.py's ERE (`idle-fresh.sh --text`),
+# (any form: idle, or paused with released cards that wait, each with or without released cards held) ends as $IDLERE, idle.py's ERE (`idle-fresh.sh --text`),
 # which the caller reads at its start (waiter.sh); when it is empty, every wake waits (nonzero, nothing printed): no
 # wake can be told from an idle one.
 pending_run() {

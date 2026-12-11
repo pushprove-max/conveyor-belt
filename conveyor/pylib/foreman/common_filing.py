@@ -10,7 +10,7 @@ import sys
 import time
 
 from ..snapshot.jqv import todate
-from . import common, filing_actions, filing_plan, plugin_issue
+from . import common, filing_actions, filing_data, filing_plan, plugin_issue
 from .filing_donewhen import issueform
 
 SF: str = ""  # the folder of filings, beside the host file
@@ -61,39 +61,46 @@ def _limit(lim):
             return 45
 
 
-def _bodies(args):
+def _bodies(args, main):
     """The check of a filing ask's bodies: each must have a benefit line, pass issueform and then the mockup Controls
-    check (filing_actions.issue_no_actions; issueform has read the body's fences). The number of a split's
-    parts (`parts <parent> --new <title> <body>...`) or of a plan's issues (`planissues <plan file> <title> <body>...`),
-    0 for one issue; None, said on stderr, when one fails."""
+    check (filing_actions.issue_no_actions; issueform has read the body's fences) and the Data check
+    (filing_data.issue_no_data, read in the main checkout main, None when it is on the build host, filing_data.here; a body of `parts` or `planissues` may name another part
+    of the same ask as a writer). The number of a split's parts (`parts <parent> --new <title> <body>...`) or of a
+    plan's issues (`planissues <plan file> <title> <body>...`), 0 for one issue; None, said on stderr, when one fails."""
     if args[0] not in ("parts", "planissues"):
         if not benefit_line(args[-1]):
             return None
         ok, why, _ = issueform(args[-1])
-        why = why if not ok else filing_actions.issue_no_actions(common.unfenced(args[-1]))
+        why = why if not ok else _drawn(common.unfenced(args[-1]), main, 0, 0)
         if why:
             print(f"foreman: not filed: {why}", file=sys.stderr)
             return None
         return 0
     k, w = 0, "part" if args[0] == "parts" else "issue"
     # `planissues <plan file> --mockup <file> <title> <body>...`: the two words of the mockup come before the first title.
-    for b in args[4::2] if args[0] == "parts" else args[5::2] if args[2:3] == ("--mockup",) else args[3::2]:
+    bodies = args[4::2] if args[0] == "parts" else args[5::2] if args[2:3] == ("--mockup",) else args[3::2]
+    for b in bodies:
         if not benefit_line(b):
             return None
         k += 1
         ok, why, _ = issueform(b)
-        why = why if not ok else filing_actions.issue_no_actions(common.unfenced(b))
+        why = why if not ok else _drawn(common.unfenced(b), main, k, len(bodies))
         if why:
             print(f"foreman: not filed: {w} {k}: {why}", file=sys.stderr)
             return None
     return k
 
 
+def _drawn(text, main, part, parts):
+    """The refusal of the Controls check, else of the Data check, of a body with its fences out; None when both pass."""
+    return filing_actions.issue_no_actions(text) or filing_data.issue_no_data(text, main, part, parts)
+
+
 def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.INHERIT, envs=None):
     """lib.sh ask: one Conveyor command of a record, where the record is (common.ask), reading the file ASK_IN names
     (else nothing). Its stdout is this process's own, or comes back with capture (stderr with it with merge, else to
     err: this process's own by default). An issue it files (card, testissue, parts <parent> --new, planissues) is refused (exit
-    2, nothing filed) when a body has no benefit line (benefit_line) or does not pass issueform or the mockup Controls check, a planissues with no
+    2, nothing filed) when a body has no benefit line (benefit_line) or does not pass issueform, the mockup Controls check or the Data check (_bodies), a planissues with no
     `--mockup <file>` when the session has opened a mockup (filing_plan.mockup_left), and one about Conveyor itself in
     a host project (plugin_issue.refusal, of all its words after the command), then runs as askfiling. (exit,
     stdout)."""
@@ -106,7 +113,7 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     if not isinstance(lim, int):
         print(f"foreman: ask: ASK_LIMIT {lim} is not a whole number of seconds", file=sys.stderr)
         return 1, ""
-    k = _bodies(args)
+    k = _bodies(args, filing_data.here(main))
     if k is None:
         return 2, ""
     why = filing_plan.mockup_left(args)
@@ -149,11 +156,13 @@ def askfiling(repo, cmd, limit, parts, infile, plan=False):
     out = out.rstrip("\n")
     if out:
         print(out, flush=True)
+    links = [x for x in out.split("\n") if LINK.fullmatch(x)] if out else []
+    # Each issue it filed, ended well or not, is the Foreman's own: the watcher's wake of new held issues leaves it out.
+    common.filed_put(repo, [x.rsplit("/", 1)[1] for x in links])
     if rc == 0:
         return 0
     how = {124: f"was stopped at its {lim}-second limit", 137: f"was stopped at its {lim}-second limit",
            255: "lost its connection to the host"}.get(rc, f"ended {rc}")
-    links = [x for x in out.split("\n") if LINK.fullmatch(x)] if out else []
     u = " ".join("#" + x.rsplit("/", 1)[1] for x in links)  # the issues a split or a plan filed, "#<n>" each
     if parts and plan:
         return _planfailed(repo, how, rc, u)

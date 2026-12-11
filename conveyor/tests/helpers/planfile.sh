@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-# Case helpers of planfile.test.sh, the filing of a plan: the file that uses them sources this file.
+# Case helpers of planfile.test.sh, the filing of a plan, and of plan.test.sh's draft turn (pf_bodies, pf_round):
+# each file that uses them sources this file.
 # shellcheck disable=SC2034 # PFID and the PFB bodies are read by the case file that sources this file
 
 # The setup of a filing case: a main with no issue; a plan PFID (its record written here, as no case needs a planning
@@ -11,14 +12,21 @@ pf_setup() {
   mkdir -p "$ST/plans/$PFID" && jq -cn --arg id "$PFID" '{id: $id, planRev: 1, cli: "codex", model: "gpt-6.1-sol", effort: "low", planusd: 5,
     state: "done", run: 1, pid: null, pstart: null, created: "2026-12-01T00:00:00Z", updated: "2026-12-01T00:00:00Z", reason: null}' > "$ST/plans/$PFID/plan.json" \
     || fail "the plan could not be written"
-  printf '%s\n' '# Plan' 'Approved mockup: ui.html' '' '## Work items' '' '- Umbrella of the plan stepper.' '- Store the plan batch.' '- Draw the start button.' > "$T/$CASE/plan.md"
-  printf '%s\n' '<html>' '<body>' '<button>Start</button>' '<p>a plan</p>' '</body></html>' > "$T/$CASE/ui.html"
+  pf_bodies
   loop plan artifact "$PFID" decision plan "$T/$CASE/plan.md" > /dev/null && loop plan artifact "$PFID" mockup ui "$T/$CASE/ui.html" > /dev/null \
     || fail "the plan's artifacts could not be stored"
+  pf_batch "$PFB2" "$PFB3"
+}
+# A good plan and its batch: the plan $T/$CASE/plan.md (three items), the mockup $T/$CASE/ui.html (a button on line 3),
+# and the bodies PFB1 (the umbrella), PFB2, PFB3 (a UI child of lines M1-5 of the mockup) and PFB3N.
+pf_bodies() {
+  printf '%s\n' '# Plan' 'Approved mockup: ui.html' '' '## Work items' '' '- Umbrella of the plan stepper.' '- Store the plan batch.' '- Draw the start button.' > "$T/$CASE/plan.md"
+  printf '%s\n' '<html>' '<body>' '<button>Start</button>' '<p>a plan</p>' '</body></html>' > "$T/$CASE/ui.html"
   PFB1=$'## Cause\nThe plan needs one parent: Umbrella of the plan stepper.\n\nBenefit: one place to follow the plan.\n\n## Done when\n- Each child is a part of it.'
   PFB2=$'## Cause\nA batch is lost: Store the plan batch.\n\nBenefit: no batch is lost.\n\n## Done when\n- The batch is kept.'
-  PFB3=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-5\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n\n## Done when\n- The button shows.\n- A test clicks "Start" and sees the first step.'
-  pf_batch "$PFB2" "$PFB3"
+  PFB3=$'## Cause\nNo start: Draw the start button.\n\nBenefit: a plan can start.\n\nMockup lines: M1-5\n\n## Controls\n- "Start": starts the plan, and the stepper shows its first step.\n\n## Data\n- the plan batch (M1-M5): written by part 2; read again: page load only\n\n## Done when\n- The button shows.\n- A test clicks "Start" and sees the first step.\n\n## Chain\n- the plan batch: conveyor.sh plan start -> the stepper shows the batch\'s first step.'
+  # PFB3N: PFB3 with no `Mockup lines:` line, its Data bullet in the form of a body with no mockup (filing_data.py).
+  PFB3N=${PFB3/$'Mockup lines: M1-5\n\n'/} PFB3N=${PFB3N/' (M1-M5)'/} PFB3N=${PFB3N/'; read again: page load only'/}
 }
 # <body 2> <body 3> [<jq filter>]: the plan's batch, @1 with PFB1, given to the filter (each value it makes written, a
 # line each), stored as its decision batch, then a review round of the plan as it is now (pf_round).

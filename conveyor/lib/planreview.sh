@@ -8,7 +8,7 @@
 #                       the latest round stale (prvput()).
 #   reviews/<n>/packet/ round n's packet, read-only: plan.json, messages.jsonl, artifacts/, manifest.json (the sha256
 #                       of each artifact, prvmanifest()) and key.json {commitSha, planRev, artifactManifestSha}.
-#   reviews/<n>/round.json  {round, key, state (running, done or failed), pid and pstart (the review command while it
+#   reviews/<n>/round.json  {round, key, state (running, done, failed or stopped), pid and pstart (the review command while it
 #                       runs), stale, staleWhy, reason, seats: [{seat, role (reviewer or judge), cli, model, effort,
 #                       lens, status (running, ok, failed or skipped), reason}], consensus {of (each reviewer seat,
 #                       failed ones too), ok, failed}, findings: [{id, seat, severity, title, detail, quotes (each with
@@ -22,9 +22,10 @@
 #   reviews/exceptions.jsonl  a line for each finding the owner has declined, and not decided again since: {round,
 #                       finding, severity, title, reason, time}.
 # A seat runs as a plan's run does (planexec()), read-only, in a detached worktree of the packet's commit, and its spend
-# goes to the planning ledger (planspend()). A round starts only when the plan has some of its cap left; its seats
+# goes to the planning ledger (planspend()). A round starts only when the plan has some of its cap left and a batch
+# drafted from its decisions and mockups as they are (`plan draft`, planbatchfresh() of lib/planrun.sh); its seats
 # are not cut at the cap. The filing gate (prvgate()) lets a plan through only on its latest round, done and not stale,
-# of the plan's planRev and artifacts now, with no failed seat and each P0 declined with a reason. Sourced by
+# of the plan's artifacts now (artifactManifestSha; a turn of talk alone leaves it valid), with no failed seat and each P0 declined with a reason. Sourced by
 # commands/plan.sh after lib/planrun.sh.
 PRVSEATS=6 # the most reviewer seats a round takes; the Judge is not one of them
 PRVSEV='["P0","P1","P2","P3"]'
@@ -87,7 +88,7 @@ prvartifact() {
 }
 # <id> <kind> <name> <text>: the artifact written, then one more planRev and the latest round stale; nothing when its
 # text is as it was. The caller holds the plan's lock. The text is written first to .<name>.<pid>, a name the readers
-# that take no lock (`plan list`, a run's prompt: lib/planrun.sh) never glob and no artifact has, then renamed. Bug:
+# that take no lock (the Board's mockup read: .claude/scripts/dashboard_server_plans.py) never glob and no artifact has, then renamed. Bug:
 # written to <name>.<pid>, it was read as one more decision, or a half-written one.
 prvput() {
   local id=$1 f=$PLANS/$1/artifacts/$2/$3 t=$PLANS/$1/artifacts/$2/.$3.$BASHPID rev
@@ -126,12 +127,15 @@ prvseats() {
   printf '%s\n' "${out[@]}" | jq -cs .
 }
 # <id> <seats>: the next round's packet frozen, read-only, and its round.json written (running, this command's pid);
-# prints the round's number. Refused (exit 2) while a run of the plan or a round lives, or when the plan has spent its
-# cap or a run's spend has no price. The caller holds the plan's lock.
+# prints the round's number. Refused (exit 2) while a run of the plan or a round lives, when the plan has no batch or
+# one drafted from other decisions and mockups (planbatchfresh(), lib/planrun.sh), or when the plan has spent its
+# cap or a run's spend has no price. The caller holds the plan's lock, so no pick lands between the check and the packet.
 prvfreeze() {
   local id=$1 d=$PLANS/$1 r state pid ps cap s n sha p m key
   r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps planusd cap || return 1
   [ "$state" != running ] || ! p_alive "$pid" "$ps" || { plandie "plan $id has a live run: review it when the run ends; nothing started"; return; }
+  s=$(planbatchfresh "$id") || return 1
+  [ "$s" = true ] || { plandie "the plan has no draft of its issues for the decisions as they are: run plan draft $id; nothing started"; return; }
   n=$(prvlast "$id")
   if [ "$n" -gt 0 ]; then
     jqget "$(<"$d/reviews/$n/round.json")" state state pid pid pstart ps || return 1
@@ -157,7 +161,7 @@ prvfreeze() {
 prvpacket() {
   local a s
   printf '## The talk of the plan, oldest first\n\n'
-  [ ! -f "$1/messages.jsonl" ] || jq -r '"### \(if .role == "user" then "The owner" else "The planner" end)\n\n\(.text)\n"' "$1/messages.jsonl"
+  [ ! -f "$1/messages.jsonl" ] || jq -r '"### \(if .role == "user" then "The owner" elif .role == "note" then "A note of the engine" else "The planner" end)\n\n\(.text)\n"' "$1/messages.jsonl"
   printf '## The decisions and mockups\n\n'
   while read -r a s; do printf '### %s (sha256 %s)\n\n%s\n\n' "$a" "$s" "$(<"$1/artifacts/$a")"; done < <(jq -r '.[] | "\(.artifact) \(.sha256)"' "$1/manifest.json")
 }
@@ -186,6 +190,65 @@ prvanswer() {
 # <seats folder> <seat> <cli> <model> <effort> <worktree>: the seat's CLI run on its prompt (planexec(); a Codex seat
 # keeps a session file until prvspend() prices it), its output and errors where the caller sends them; the CLI's exit.
 prvexec() { ( planexec "$3" "$4" "$5" "$6" ) < "$1/$2.prompt"; }
+# prvexec()'s arguments: prvexec() run by a seat's own process, started in the background (prvblind(), prvjudge()),
+# in a child of its own (prvend()). A stop's TERM to the seat (prvcut()) ends that child, and a TERM that came before
+# the child was known is acted on once it is (bug: a TERM after the trap was set but before the CLI started let the
+# CLI run on). The seat ends once its CLI has, so its output is whole before it is priced, and with PRVCUT when its CLI
+# failed. A seat that had ended by itself keeps its own exit.
+prvseat() {
+  local cut='' w='' x y c=''
+  trap 'cut=1 w=1; [ -z "${c:-}" ] || prvend "$c"' TERM
+  prvexec "$@" & c=$!
+  [ -z "$cut" ] || prvend "$c"
+  wait "$c"; x=$?
+  # A wait the TERM cut short: the CLI's own exit is waited for again (127: it was waited for already).
+  while [ -n "$w" ]; do w=''; wait "$c"; y=$?; [ "$y" = 127 ] || x=$y; done
+  [ -z "$cut" ] || [ "$x" = 0 ] || x=$PRVCUT
+  return "$x"
+}
+# <pid>: true when the process is a child of this shell: a reaped child's pid can be another process's by now.
+prvmine() { [ "$(ps -o ppid= -p "$1" 2> /dev/null | tr -d ' ')" = "$BASHPID" ]; }
+# <pid>: a seat's run of prvexec(), a child of this shell (prvseat()), ended with each process under it: held (STOP)
+# so it starts no more, each process under it ended (taend()), then told to end (TERM). Never taend() on the child
+# itself, which stays a zombie until it is waited on. A pid that is not this shell's child is left alone.
+prvend() {
+  local p
+  prvmine "$1" || return 0
+  kill -STOP "$1" 2> /dev/null
+  for p in $(pgrep -P "$1" 2> /dev/null); do taend "$p"; done
+  kill -TERM "$1" 2> /dev/null; kill -CONT "$1" 2> /dev/null
+}
+# <seat pid>: the seat ended for a stop: the seat's process told (TERM), and it ends its CLI (prvseat()). A pid that is
+# not this shell's child is left alone (bug: a seat's reaped pid, taken by another process, was signalled).
+prvcut() {
+  ! prvmine "$1" || kill -TERM "$1" 2> /dev/null
+  return 0
+}
+# The TERM prvreview() traps (plan stop, prvhalt()): the round marked stopped, and each seat that runs (the caller's
+# prvlive, still this shell's child) ended here (prvcut()), not only by prvwait(): a TERM that came after prvwait() read
+# the mark but before its wait began does not cut that wait short (bug: the seat ran on, so the stop waited in vain and
+# its grace's taend() could end the review before it priced the seat).
+prvterm() {
+  local p
+  prvstopped=1
+  for p in "${prvlive[@]}"; do prvcut "$p"; done
+}
+# <seat pid>: waits for the seat (prvseat()), a child of this shell, and returns its exit, then takes it out of the
+# caller's prvlive. Once the review is stopped
+# (the TERM prvreview() traps, which cuts a wait short), the seat is ended (prvcut()) and waited on again. plan stop
+# (prvhalt()) signals the review command alone, so no process of the review that prices a seat or saves the round is
+# ended by it: the review ends its seats itself (bug: the stop's TERM to each process of the review ended the one that
+# wrote a seat's ledger row).
+prvwait() {
+  local rc p q=()
+  [ -z "${prvstopped:-}" ] || prvcut "$1"
+  wait "$1"; rc=$?
+  # Still this shell's child: the wait was cut short.
+  while [ -n "${prvstopped:-}" ] && prvmine "$1"; do prvcut "$1"; wait "$1"; rc=$?; done
+  for p in "${prvlive[@]}"; do [ "$p" = "$1" ] || q+=("$p"); done
+  prvlive=("${q[@]}")
+  return "$rc"
+}
 # <seats folder> <worktree> <reviewer seat json>...: the reviewers run at once (prvexec()), blind to each other: the
 # output and errors of each go to a temporary file deleted before any seat starts, and each seat holds no descriptor
 # but its own two, so no seat can open the work of another by a path, and the Judge after them neither. When each has
@@ -202,12 +265,14 @@ prvblind() {
       if [ "$f" = o ]; then wo[k]=$wfd ro[k]=$rfd; else we[k]=$wfd re[k]=$rfd; fi
     done
   done
+  # No seat starts after a stop; a seat that runs is ended by it (prvterm(), prvwait()).
   for x in "$@"; do
+    [ -z "${prvstopped:-}" ] || break
     jqget "$x" seat k cli c model m effort e || return 1
     ( for f in "${fds[@]}"; do [ "$f" = "${wo[k]}" ] || [ "$f" = "${we[k]}" ] || exec {f}>&-; done
-      prvexec "$s" "$k" "$c" "$m" "$e" "$wt" 1>&"${wo[k]}" 2>&"${we[k]}" ) & pids[k]=$!
+      prvseat "$s" "$k" "$c" "$m" "$e" "$wt" 1>&"${wo[k]}" 2>&"${we[k]}" ) & pids[k]=$!; prvlive+=("$!")
   done
-  for k in "${!pids[@]}"; do wait "${pids[k]}"; prvrc[k]=$?; done
+  for k in "${!pids[@]}"; do prvwait "${pids[k]}"; prvrc[k]=$?; done
   for k in "${!pids[@]}"; do prvo[k]=$(cat <&"${ro[k]}") && prve[k]=$(cat <&"${re[k]}") || return 1; done
   for f in "${fds[@]}"; do exec {f}>&-; done
 }
@@ -223,7 +288,7 @@ prvspend() {
   jqget "$3" seat k cli c model m effort e || return 1
   o=${4:-$PLANS/$1/reviews/$2/seats/$k.out}
   planspend "$(jq -cn --arg p "$1" --argjson n "$2" --argjson k "$k" --arg now "$(clock)" --arg c "$c" --arg m "$m" --arg e "$e" \
-    '{plan: $p, review: $n, seat: $k, time: $now, cli: $c, model: $m, effort: $e}')" "$c" "$m" "$e" "$o" || return 1
+    '{plan: $p, review: $n, seat: $k, time: $now, cli: $c, model: $m, effort: $e}')" "$c" "$m" "$e" "$o" > /dev/null || return 1
   [ "$c" != codex ] || rm -f "$(rollout "$o")"
 }
 # <id> <round> <worktree> <reviewer seat json>...: those reviewers run at once (prvblind()), then each one's spend
@@ -235,7 +300,9 @@ prvgroup() {
   shift 3
   prvblind "$PLANS/$id/reviews/$n/seats" "$wt" "$@" || return 1
   for x in "$@"; do
-    k=$(jq .seat <<<"$x") && y=$(mktemp "${TMPDIR:-/tmp}/conveyor-seat.XXXXXX") || return 1
+    k=$(jq .seat <<<"$x") || return 1
+    [ -n "${prvrc[k]+set}" ] || continue # a seat a stop kept from starting: it spent nothing
+    y=$(mktemp "${TMPDIR:-/tmp}/conveyor-seat.XXXXXX") || return 1
     printf '%s' "${prvo[k]}${prvo[k]:+$'\n'}" > "$y" && prvspend "$id" "$n" "$x" "$y" || { rm -f "$y"; return 1; }
     rm -f "$y"
   done
@@ -279,18 +346,24 @@ prvquotes() {
     | map(. + {quoteMatch: (if (.quotes | length) == 0 then "none" elif all(.quotes[]; .match == "match") then "verified" else "failed" end)})'
 }
 # <id> <round> <seats> <findings> <commit> <worktree>: the Judge's seat, if the round has one, run on the findings
-# with no seat named, after each reviewer has ended; prints {seats (the Judge's status set), verdicts}. A round with no
-# finding skips the Judge.
+# with no seat named, after each reviewer has ended; sets the caller's prvjv to {seats (the Judge's status set),
+# verdicts}. A round with no finding skips the Judge, and so does a round stopped before it. It runs in the caller's
+# shell, not a subshell, and waits for the Judge's seat there (prvwait()), so a stop (the TERM prvreview() traps) ends
+# the Judge's CLI and the caller prices it (bug: a subshell the TERM ended lost the Judge's spend). A Judge that a stop
+# ended says so as its reason.
 prvjudge() {
   local j k c m e s=$PLANS/$1/reviews/$2/seats why='' y vs='[]' seats=$3 rc
   j=$(jq -c 'first(.[] | select(.role == "judge")) // empty' <<<"$3") || return 1
   if [ -n "$j" ]; then
     jqget "$j" seat k cli c model m effort e || return 1
-    if [ "$(jq length <<<"$4")" = 0 ]; then why="skipped: no finding to judge"
+    if [ -n "${prvstopped:-}" ]; then why="skipped: the round was stopped"
+    elif [ "$(jq length <<<"$4")" = 0 ]; then why="skipped: no finding to judge"
     else
       prvjudgeask "$PLANS/$1/reviews/$2/packet" "$4" "$5" > "$s/$k.prompt" || return 1
-      prvexec "$s" "$k" "$c" "$m" "$e" "$6" > "$s/$k.out" 2> "$s/$k.err"; rc=$?
+      prvseat "$s" "$k" "$c" "$m" "$e" "$6" > "$s/$k.out" 2> "$s/$k.err" & rc=$!; prvlive+=("$rc")
+      prvwait "$rc"; rc=$?
       why=$(prvwhy "$rc" "$(cat "$s/$k.err" 2> /dev/null)")
+      [ -z "$why" ] || [ "$rc" != "$PRVCUT" ] || why="stopped by plan stop"
       if [ -z "$why" ]; then
         y=$(prvanswer "$s/$k.out" verdicts | jq -c --argjson ids "$(jq -c 'map(.id)' <<<"$4")" "$PRVOK"'if verdictsok($ids) then .verdicts else empty end') || return 1
         if [ -n "$y" ]; then vs=$y; else why="its answer does not end with a verdicts object of the form asked"; fi
@@ -298,7 +371,7 @@ prvjudge() {
     fi
     seats=$(prvstatus "$3" "$k" "$why") || return 1
   fi
-  jq -cn --argjson s "$seats" --argjson v "$vs" '{seats: $s, verdicts: $v}'
+  prvjv=$(jq -cn --argjson s "$seats" --argjson v "$vs" '{seats: $s, verdicts: $v}')
 }
 # The round's end, from $j ({seats, verdicts}, prvjudge()) and $f (the findings): each finding's verdict and why, and
 # its consensus: raised is the count of reviewer seats whose findings the Judge named the same flaw as it (its own
@@ -309,14 +382,25 @@ PRVEND='($j.seats | map(select(.role == "reviewer"))) as $r | ($r | length) as $
     consensus: {of: $of, ok: ($r | map(select(.status == "ok")) | length), failed: ($r | map(select(.status == "failed")) | length)},
     findings: ($f | map(.id as $i | ($v[$i] // {}) as $x | ([$i] + ($x.same // []) + [$j.verdicts[] | select((.same // []) | index($i)) | .finding]) as $g
       | . + {verdict: ($x.verdict // null), judgeWhy: ($x.why // null), consensus: {raised: ([$g[] | $by[.]] | unique | length), of: $of}, disposition: null, decided: 0}))}'
+# A round's end by plan stop (prvreview(), prvhalt()): stopped, and each seat that had not ended skipped.
+PRVSTOP='. + {state: "stopped", pid: null, pstart: null, reason: "stopped by plan stop",
+  seats: (.seats | map(if .status == "running" then . + {status: "skipped", reason: "the round was stopped"} else . end))}'
+# The exit of a seat that plan stop ended as its CLI ran (prvseat()): a TERM's, as the stop sends one.
+PRVCUT=143
 # <id> <seat option...>: one review round, run to its end by this command: its packet frozen (prvfreeze()), its
 # reviewers run in one read-only worktree of the packet's commit, each blind to the others (those on other CLIs at
 # once, then each Codex one alone), then the Judge
 # (prvjudge()); a seat whose CLI fails or whose answer is not of the form asked is failed. Prints the round's sum.
+# A TERM (plan stop, prvhalt()) stops the round: no seat starts after it, the seats that run are ended (prvterm()), the
+# seats that ran are priced once each, as only this command holds their outputs, and the round is saved stopped
+# (PRVSTOP), each seat that the stop kept from starting skipped; the command then ends with 143, as
+# a TERM it did not trap would end it. A seat that the stop ended (PRVCUT) says it was stopped; one that had ended by
+# itself keeps its own reason (bug: a seat that had timed out before the stop was saved as stopped by it).
 prvreview() {
-  local id=$1 seats n d s wt sha x y k l why ss=() cx=() prvo=() prve=() prvrc=() fs='[]'
+  local id=$1 seats n d s wt sha x y k l why ss=() cx=() prvo=() prve=() prvrc=() fs='[]' prvstopped='' prvjv='' prvlive=()
   shift
   seats=$(prvseats "$@") || return
+  trap prvterm TERM
   n=$(planlocked "$id" prvfreeze "$id" "$seats") || return
   d=$PLANS/$id/reviews/$n; s=$d/seats; wt=$CARDS/plans/$id.review$n
   sha=$(jq -r .key.commitSha "$d/round.json") || return 1
@@ -335,11 +419,13 @@ prvreview() {
   # The reviewers on other CLIs at once, then each Codex reviewer alone: a Codex seat's session file, which another
   # seat running then could read, is priced and removed before the next seat starts (prvgroup()).
   mapfile -t cx < <(printf '%s\n' "${ss[@]}" | jq -c 'select(.cli != "codex")')
-  [ "${#cx[@]}" = 0 ] || prvgroup "$id" "$n" "$wt" "${cx[@]}" || return 1
-  for x in "${ss[@]}"; do [ "$(jq -r .cli <<<"$x")" != codex ] || prvgroup "$id" "$n" "$wt" "$x" || return 1; done
+  [ "${#cx[@]}" = 0 ] || [ -n "$prvstopped" ] || prvgroup "$id" "$n" "$wt" "${cx[@]}" || return 1
+  for x in "${ss[@]}"; do [ -n "$prvstopped" ] || [ "$(jq -r .cli <<<"$x")" != codex ] || prvgroup "$id" "$n" "$wt" "$x" || return 1; done
   for x in "${ss[@]}"; do
     k=$(jq .seat <<<"$x") || return 1
+    [ -n "${prvrc[k]+set}" ] || continue # a seat a stop kept from starting stays running, then skipped (PRVSTOP)
     why=$(prvwhy "${prvrc[k]}" "${prve[k]}")
+    [ -z "$why" ] || [ -z "$prvstopped" ] || [ "${prvrc[k]}" != "$PRVCUT" ] || why="stopped by plan stop"
     if [ -z "$why" ]; then
       y=$(prvanswer <(printf '%s\n' "${prvo[k]}") findings | jq -c --argjson sev "$PRVSEV" --argjson k "$k" "$PRVOK"'if findingsok($sev)
         then .findings | map({seat: $k, severity, title, detail: (.detail // ""), quotes: (.quotes // [])}) else empty end') || return 1
@@ -349,21 +435,55 @@ prvreview() {
     seats=$(prvstatus "$seats" "$k" "$why") || return 1
   done
   fs=$(jq -c 'to_entries | map({id: "F\(.key + 1)"} + .value)' <<<"$fs") && fs=$(prvquotes "$d" "$sha" "$fs") || return 1
-  x=$(prvjudge "$id" "$n" "$seats" "$fs" "$sha" "$wt") || return 1
+  prvjudge "$id" "$n" "$seats" "$fs" "$sha" "$wt" && x=$prvjv || return 1
   [ ! -e "$wt" ] || tadrop "$wt"
   # Each seat has ended: the reviewers' work is written to the seats folder only now, then the Judge's spend (the
   # reviewers' is in the ledger already).
   for y in "${ss[@]}"; do
     k=$(jq .seat <<<"$y") || return 1
+    [ -n "${prvrc[k]+set}" ] || continue # a seat a stop kept from starting has no work (bug: its unset output ended the review)
     printf '%s' "${prvo[k]}${prvo[k]:+$'\n'}" > "$s/$k.out" && printf '%s' "${prve[k]}${prve[k]:+$'\n'}" > "$s/$k.err" || return 1
   done
   while IFS= read -r y; do
     k=$(jq .seat <<<"$y") && { [ ! -f "$s/$k.out" ] || prvspend "$id" "$n" "$y"; } || return 1
   done < <(jq -c '.[] | select(.role == "judge")' <<<"$seats")
+  if [ -n "$prvstopped" ]; then
+    planlocked "$id" prvsave "$id" "$n" '.seats = $j.seats | '"$PRVSTOP" --argjson j "$x" || return 1
+    echo "conveyor: plan $id: review round $n stopped"; return 143
+  fi
   planlocked "$id" prvsave "$id" "$n" "$PRVEND" --argjson j "$x" --argjson f "$fs" || return 1
   jq -r --arg id "$id" '"conveyor: plan \($id): review round \(.round): \(.consensus.ok) of \(.consensus.of) reviewer seats answered and \(.consensus.failed) failed"
     + ((first(.seats[] | select(.role == "judge")) | ", the Judge \(.status)") // "")
     + "; \(.findings | length) findings, \([.findings[] | select(.severity == "P0")] | length) of them P0" + (if .stale then "; stale: \(.staleWhy)" else "" end)' "$d/round.json"
+}
+# <id>: the number of its latest round when that round runs (its round.json says running), else nothing.
+prvrunning() {
+  local n
+  n=$(prvlast "$1")
+  [ "$n" -gt 0 ] || return 0
+  jq -e '.state == "running"' "$PLANS/$1/reviews/$n/round.json" > /dev/null 2>&1 && echo "$n"
+  return 0
+}
+# <id> <round>: the running round stopped: its review command alone is told (TERM, with no lock held, as the command
+# takes the plan's lock to save the round stopped), and it ends its seats, prices those that ran and saves the round
+# (prvreview()); this prices none, so each seat's spend is in the ledger once. No other process of the review is
+# signalled here (bug: a TERM to each ended the one that wrote a seat's ledger row). This waits for the command to
+# end; one still running 120 seconds on is ended with each process under it (taend()). A round still running after
+# that (its command was gone, or killed before its save) is saved stopped here, and its worktree removed. Prints the
+# state the round ended in.
+prvhalt() {
+  local id=$1 n=$2 f=$PLANS/$1/reviews/$2/round.json pid ps state i
+  jqget "$(<"$f")" pid pid pstart ps || return 1
+  if p_alive "$pid" "$ps"; then
+    kill -TERM "$pid" 2> /dev/null
+    for ((i = 0; i < 1200; i++)); do p_alive "$pid" "$ps" || break; sleep 0.1; done
+    ! p_alive "$pid" "$ps" || taend "$pid"
+  fi
+  [ ! -e "$CARDS/plans/$id.review$n" ] || tadrop "$CARDS/plans/$id.review$n"
+  planlocked "$id" prvsave "$id" "$n" 'if .state == "running" then '"$PRVSTOP"' else . end' || return 1
+  state=$(jq -r .state "$f") || return 1
+  if [ "$state" = stopped ]; then echo "conveyor: plan $id: review round $n stopped"
+  else echo "conveyor: plan $id: review round $n ended $state before the stop reached it; nothing stopped"; fi
 }
 # <id> <finding> accept|defer|decline|open [<reason file | ->] [--round <n> [--decided <k>]]: the owner's disposition
 # of a finding of the latest round (prvset()); open takes one back. A decline needs a reason with some text. With
@@ -408,19 +528,19 @@ prvset() {
     | {round: $n, finding: $f, severity, title, reason: $w, time: $now}' "$d/round.json" >> "$x" || return 1
   echo "conveyor: plan $id: finding $2 of review round $n: $3"
 }
-# <id>: exit 0 when the plan may be filed: its latest round is done and not stale, of the plan's planRev and artifacts
-# now, with no failed seat, and each P0 of it declined with a reason; it prints the round and each declined finding.
+# <id>: exit 0 when the plan may be filed: its latest round is done, of the plan's artifacts now (its key's
+# artifactManifestSha: a turn of talk alone, which raises planRev, leaves it valid; a change of an artifact is told as
+# such before the stale mark prvput() gave it) and not stale for another cause, with no failed seat, and each P0 of it declined with a reason; it prints the round and each declined finding.
 # Else exit 2 with why. A P0 deferred or accepted keeps the plan from being filed.
 prvgate() {
   local id=$1 d=$PLANS/$1 n r m why
   n=$(prvlast "$id")
   [ "$n" -gt 0 ] || { plandie "plan $id may not be filed: it has no review (plan review $id --seat ...)"; return; }
   r=$(<"$d/reviews/$n/round.json") && m=$(prvmanifest "$d/artifacts") || return 1
-  why=$(jq -r --argjson rev "$(jq .planRev "$d/plan.json")" --arg a "$(p_sha256 <<<"$m")" '
+  why=$(jq -r --arg a "$(p_sha256 <<<"$m")" '
     if .state != "done" then "review round \(.round) has not ended well: it is \(.state)"
-    elif .stale then "review round \(.round) is stale: \(.staleWhy)"
-    elif .key.planRev != $rev then "the plan changed after review round \(.round): planRev \(.key.planRev) then, \($rev) now"
     elif .key.artifactManifestSha != $a then "the decisions or mockups changed after review round \(.round)"
+    elif .stale then "review round \(.round) is stale: \(.staleWhy)"
     elif any(.seats[]; .status == "failed") then "seat \(first(.seats[] | select(.status == "failed")).seat) of review round \(.round) failed"
     else first(.findings[] | select(.severity == "P0" and .disposition.state != "decline")
       | "the P0 finding \(.id) of review round \($n) is \(.disposition.state // "open"): \(.title)") // empty end' --argjson n "$n" <<<"$r") || return 1

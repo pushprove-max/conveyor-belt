@@ -7,6 +7,8 @@ puts one wake in pending and exits; with two records or more, a card newly block
 at once, in a wake of its own, before another record or an idle record again is read (records()). The problems, each a
 record's own:
   a card waiting on the owner's yes       an issue waiting on the owner's yes before its build (health's before) or its benefit (open.held)
+  an issue the start rule held as new, not released (open.held, a you reason with new) that the Foreman did not
+    file (filed.txt: common.filed_put()), with its number, title and author; once an issue
   a card blocked; one blocked by its review, while the standing kind review-retry is on, the watcher retries itself
     and wakes nothing for, unless that retry fails, its reason holds a word of auto.reserved or an item of the
     owner's profile, `auto reserved` fails on the record's host (no retry runs then), or its card came after an
@@ -91,7 +93,7 @@ import time
 from ..snapshot.acts import Bad, lines, values
 from ..snapshot.facts import old_after, readtext, snapold
 from ..snapshot.jqv import fromdate_or
-from . import common, common_wake, idle, live, watch_jq
+from . import common, common_wake, idle, live, relheld, watch_jq
 from . import watch_record as R
 from .watch_record import f, key2, rm, write
 
@@ -329,7 +331,8 @@ class Poll:
         can the reads made here, in which a `control release` or a `shut --done` can make an issue ready to pick: a wake
         sent at the poll's end, after the other records were read again, was stale. Not idle when read again, or not
         read, the row leaves cur; so does a row whose text the snapshot read again does not give (idle.idleline()): a
-        pause, a resume or a new count of released cards that wait on the pause since. Read and not idle, its idle marker
+        pause, a resume or a new count of released cards that wait on the pause since, or a new set of released-but-held
+        parts (relheld.names()). Read and not idle, its idle marker
         (conveyor-idle-<repo>.txt, R.idlefile()) goes too, so a wake needs two idle polls in a row again (bug: the next
         poll that read it idle woke at once); else the marker stays. Returns as putnow()."""
         for repo, main in R.RECS:
@@ -338,7 +341,7 @@ class Poll:
             if not row:
                 continue
             rc, snap = R.ask(repo, main, "snapshot")
-            if rc == 0 and idle.idleline(snap) == f(row[0], 4):
+            if rc == 0 and idle.idleline(snap, relheld.names(repo) if idle.hasrow(snap) else ()) == f(row[0], 4):
                 r = self.putnow(row)
                 if r:
                     return r
@@ -609,18 +612,27 @@ def status_belt(repo, rec, now, kept):
 def status_lanes(repo, rec, now):
     """The status's "waits for a lane" lines (live.lanebusy(), from the snapshot's queue.laneBusy), after its "needs
     you" lines, where the owner's yes lines are: a queue that does not start while lanes are free is a wait, not a
-    fault. Then its "held cards" lines (live.heldcards()), as the live summary gives both. None for a snapshot that
-    does not parse: the status says that above."""
-    for v in common_wake.vals(rec) or []:
-        if isinstance(v, dict):
-            for x in live.lanebusy(repo, v) + live.heldcards(repo, v, now):
-                print(x)
+    fault. Then, above the held list, one line "<repo> released but held: <part>, ..." of the parts the Stop hook
+    refuses a reply for (relheld.lines(): a card id, or #<n> for a part filed as GitHub issue n; none with no such
+    part). Then its "held cards" lines (live.heldcards()), as the live summary gives both. None of the snapshot's lines
+    for a snapshot that does not parse: the status says that above."""
+    vs = [v for v in common_wake.vals(rec) or [] if isinstance(v, dict)]
+    for v in vs:
+        for x in live.lanebusy(repo, v):
+            print(x)
+    rel = [c or f"#{n}" for _, _, c, n in relheld.lines([repo])]
+    if rel:
+        print(f"{repo} released but held: {', '.join(rel)}")
+    for v in vs:
+        for x in live.heldcards(repo, v, now):
+            print(x)
 
 
 def status_needs(repo, rec, now):
     """The status's "needs you" lines of the snapshot, and its cards not yet reported."""
     rc, probs = R.problems(rec, "--argjson", "push", "-1", "--argjson", "now", str(now), "--argjson", "poll", str(R.POLL), "--argjson", "await",
-                           "[]", "--argjson", "hist", "[null]", "--slurpfile", "kinds", R.KINDS, nowblocked=True)
+                           "[]", "--argjson", "hist", "[null]", "--argjson", "filed", json.dumps(common.filed_of(repo)),
+                           "--slurpfile", "kinds", R.KINDS, nowblocked=True)
     if rc != 0:
         print("needs you: unknown, the snapshot holds no health record")
         status_lanes(repo, rec, now)
@@ -667,7 +679,8 @@ def status(want):
     that ended, a push block's fix card in flight (it asks for nothing) and each queued kind no lane takes left out
     (their lines are above), and a release-prep started again by its landed fixes (it needs no one), each "needs you:
     <text>", then each kind whose lanes are all busy (queue.laneBusy, status_lanes()), "<repo> waits for a lane: ...",
-    then the held cards with no GitHub issue, a line a card, "<repo> held cards: <card> (<kind>, held <n> d[, its file
+    then "<repo> released but held: <card id>, #<n>, ..." while a split part is held after its issue's release
+    (relheld.lines()), then the held cards with no GitHub issue, a line a card, "<repo> held cards: <card> (<kind>, held <n> d[, its file
     changed on main <date>])" (live.heldcards()), then each card unreported() names, "not yet reported: blocked #N (card <id>)" (or a card's name and id,
     who). A record that gives no snapshot is one line, "<repo>: no snapshot (<why>)", the why never empty and one line
     (the last the engine said: of a stack trace, its error); when one read before (keepsnap), "<repo>: the last

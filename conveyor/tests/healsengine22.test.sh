@@ -78,9 +78,11 @@ t_h22sharedown() {
 # cardstore() kept the X lines and tc_store() refused every such pass. The owner's answer: those two folders are
 # ignored; any other outside read still refuses. The tracer is a stand-in, as the tracer leaves out each read under
 # /tmp, where the fixture is; each manifest holds the X lines the tracer writes for a checkout outside it, the paths
-# git's own for the fixture's linked worktree. a.test.sh read only the two folders: kept. Each of b, c and d read one
-# more path that is not the card's own: another worktree's folder under worktrees/, a PATH lookup in the home folder
-# that found nothing, a path that only starts with the common folder's name. Each is refused.
+# git's own for the fixture's linked worktree. a.test.sh read only the two folders, and a sh-accel builtins library
+# in the machine's cache folder (also ignored: the real tracer records none under /tmp, so t_h22realfile cannot show
+# it): kept. Each of b, c and d read one more path that is not the card's own: another worktree's folder under
+# worktrees/, a PATH lookup in the home folder that found nothing, a path that only starts with the common folder's
+# name. Each is refused.
 t_h22owngit() {
   setup '[]'
   tune '.test.cache = "manifest" | .test.fileCommand = "true"'
@@ -91,6 +93,7 @@ t_h22owngit() {
     [[ $g == "$c"/worktrees/* ]] && mkdir -p "$wt.deps" "$wt.testlog" || exit 8
     for t in a b c d; do printf "%s\n" "== $t.test.sh" "-- ok $t.test.sh" >> "$wt.testlog/run.log"
       printf "%s\n" "F $t.test.sh" "X $g/HEAD" "X $g/commondir" "X $c/config" "X $c/packed-refs" "X $c/refs/heads/HEAD" > "$wt.deps/$t.test.sh"; done
+    printf "X %s\n" "${XDG_CACHE_HOME:-$HOME/.cache}/conveyor/builtins-x86_64-bash5.1-0123456789abcdef.so" >> "$wt.deps/a.test.sh"
     printf "X %s\n" "$c/worktrees/c8/HEAD" >> "$wt.deps/b.test.sh"; printf "X %s\n" "$HOME/.local/bin/git" >> "$wt.deps/c.test.sh"
     printf "X %s\n" "${c}x/config" >> "$wt.deps/d.test.sh"; printf "pass\t%s.test.sh\n" a b c d > "$wt.rerun" || exit 8
     cardstore "$wt" 1; echo "stored $(cut -f1 "$wt.deps/.stored" | paste -sd, -)"'
@@ -131,4 +134,78 @@ t_h22gitrun() {
   # this file as files it ran.
   grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx 'stored conveyor/tests/ga.test.sh' "$T/$CASE/run.out" \
     || fail "the card's run did not keep the pass of the case file that ran git in its own worktree alone: $(cat "$T/$CASE/run.out" "$FXWT.test" 2>&1 | sed 's/^/  | /')"
+}
+
+# Bug it catches: a real engine case file, run by a card's run (tests()) under the real read-manifest tracer in the
+# card's linked worktree, read host files: Git's system config (/etc/gitconfig) and the user's (~/.gitconfig, through
+# the run's git config), jq's ~/.jq, the machine's host file, and each PATH folder outside /usr where a program was
+# looked for and missed. Each is an X line, so no pass of it was kept. The real tracer records no read under /tmp,
+# where the fixture is: the machine's home here, and a PATH folder first on PATH, are paths outside /tmp that do not
+# exist, so each lookup in them is recorded. The engine is a copy (a link would be read through to this checkout), with
+# one real case file, cardorigin.test.sh: its lib.sh runs git and jq.
+t_h22realfile() {
+  [[ $OSTYPE == linux* ]] && command -v gcc > /dev/null || return 0 # the real tracer is Linux's, built with gcc (cachedeps())
+  local f fs=()
+  setup '[]'
+  tune --arg c 'bash .conveyor/test-file.sh' '.test.cache = "manifest" | .test.fileCommand = $c'
+  mkdir -p "$R/conveyor/tests" && cp "$SRC/../.conveyor/test-file.sh" "$SRC/../.conveyor/test-share.sh" "$R/.conveyor/" \
+    || fail "the one-file runner could not be copied into main"
+  for f in "$SRC"/*; do case ${f##*/} in tests | foreman | bench | unit | state) continue ;; esac; cp -R "$f" "$R/conveyor/" && fs+=("conveyor/${f##*/}") || fail "$f could not be copied"; done
+  for f in lib.sh wait.sh zygcall.sh zygote.sh casemarks.sh ckpt.sh stubs cardorigin.test.sh; do
+    cp -R "$SRC/tests/$f" "$R/conveyor/tests/" && fs+=("conveyor/tests/$f") || fail "$f could not be copied"
+  done
+  # The fixture's main ignores conveyor/ (its state folder): the engine's files are added with -f, as the engine's are tracked.
+  git -C "$R" add -f .conveyor "${fs[@]}" || fail "main's engine could not be added"
+  fx_wt 'echo "# a change of the card" >> conveyor/tests/cardorigin.test.sh'
+  # The machine as the run finds it: no Git setting of this runner's (lib.sh), the home and a PATH folder outside
+  # /tmp, and its own tracer build. The tracer env of the run that runs this file goes first, and the state daemon of
+  # this case's slot Zygote (zyg_stdb()): with the sh-accel builtins unset, the inner engine has no stdb_rpc to ask it.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'unset LD_PRELOAD CONVEYOR_DEPS_OUT CONVEYOR_DEPS_ROOT CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB GIT_CONFIG_NOSYSTEM GIT_ATTR_NOSYSTEM GIT_CONFIG_GLOBAL XDG_CONFIG_HOME \
+      BASH_ENV CONVEYOR_SH_ACCEL_SO CONVEYOR_SH_ACCEL_CACHED_ONLY CONVEYOR_STDB_SOCK CONVEYOR_ZYGOTE
+    export HOME=/nonexistent-conveyor-home XDG_CACHE_HOME='"${T@Q}/${CASE@Q}"'/cache PATH=/nonexistent-conveyor-bin:$PATH
+    tests "$FXWT"; echo "rc $?"; echo "stored $(cut -f1 "$FXWT.deps/.stored" | paste -sd, -)"'
+  grep -qx 'rc 0' "$T/$CASE/run.out" && grep -qx 'stored conveyor/tests/cardorigin.test.sh' "$T/$CASE/run.out" \
+    || fail "the card's run did not keep the pass of a real engine case file under the real tracer: $(cat "$T/$CASE/run.out" 2>&1; grep -h '^X ' "$FXWT".deps/* 2>/dev/null | sort -u | head -20; tail -20 "$FXWT.test" 2>&1 | sed 's/^/  | /')"
+}
+
+# Bugs it catches, in the env a traced file's command gets (fileeach()): HOME moved to a folder of the run's own hid the
+# Board's board-venv, which setup installs under ${XDG_DATA_HOME:-$HOME/.local/share}; the PATH folder and HOME were in
+# the run's TMPDIR, outside the TMPDIR each file's runner gets (share_run), so each lookup in them was an outside read;
+# and the file's runner loaded the engine's slots library, outside the checkout, to find its shares folder. The tracer
+# is a path that is not a library (the loader skips it), so the command runs with no tracer and writes what it got.
+t_h22traceenv() {
+  local e
+  setup '[]'
+  printf '%s\n' "slot_pool() { SLOT_DIR=${T@Q}/${CASE@Q}/slots; }" > "$T/$CASE/slots.sh" \
+    && printf '%s\n' 'printf "%s\n" "$XDG_DATA_HOME" "$HOME" "${PATH%%:*}" "$CONVEYOR_TEST_SHARES" > "$OUT"' > "$T/$CASE/show.sh" \
+    && mkdir -p "$T/$CASE/tmpfs" || fail "the stand-in slots library or command could not be made"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'unset XDG_DATA_HOME; export TMPDIR='"${T@Q}/${CASE@Q}"'/tmpfs OUT='"${T@Q}/${CASE@Q}"'/env CONVEYOR_TEST_SLOTS='"${T@Q}/${CASE@Q}"'/slots.sh \
+      CONVEYOR_DEPS_DIR='"${T@Q}/${CASE@Q}"' CONVEYOR_DEPS_LIB=/nonexistent-tracer.so
+    (cd "$R" && fileeach one "bash '"${T@Q}/${CASE@Q}"'/show.sh" "" "" '"${T@Q}/${CASE@Q}"'/files.log a.test.sh) 2> /dev/null; echo "data $HOME/.local/share"'
+  mapfile -t e < "$T/$CASE/env" || fail "the traced command did not run: $(cat "$T/$CASE/run.out")"
+  grep -qxF "data ${e[0]}" "$T/$CASE/run.out" || fail "the traced command's XDG_DATA_HOME is '${e[0]}', not the machine's: $(cat "$T/$CASE/run.out")"
+  [ "${e[3]}" = "$T/$CASE/slots/shares" ] || fail "the traced command was not given the shares folder of the slots library: '${e[3]}'"
+  local p
+  for p in "${e[2]}" "${e[1]}"; do
+    case $p/ in "$T/$CASE/tmpfs"/*) fail "the traced command's PATH folder or HOME $p is in the run's TMPDIR" ;; /tmp/*) ;; *) fail "the traced command's PATH folder or HOME $p is not in /tmp" ;; esac
+  done
+  [ ! -e "${e[2]}" ] || fail "the traced run's PATH folder ${e[2]} was left after the run"
+}
+
+# Bug it catches: a traced file's runner, given the shares folder in CONVEYOR_TEST_SHARES, loaded no slots library, so
+# slot_held was not defined; share_room() read that as a share no process holds and removed the share of another file
+# that still ran. The runner is the checkout's .conveyor/test-share.sh in a new bash, so no function of the engine
+# leaks in; the other file's share is held by an flock of this shell. testTmpWaitSec 0, so share_room() does not wait.
+t_h22tracedshare() {
+  local d=$T/$CASE/shares fd kept
+  mkdir -p "$d" "$T/$CASE/tmp" "$T/$CASE/cfg/conveyor" && printf '{"testTmpMB": 1, "testTmpWaitSec": 0}\n' > "$T/$CASE/cfg/conveyor/host.json" \
+    && printf '1\tother\t/other\n' > "$d/r.live" && exec {fd}>> "$d/r.live" && flock "$fd" || fail "the held share could not be made"
+  # shellcheck disable=SC2016 # expanded in the new bash
+  (cd "$SRC/.." && CONVEYOR_TEST_SHARES=$d XDG_CONFIG_HOME=$T/$CASE/cfg D=$T/$CASE/tmp bash -c \
+    '. .conveyor/test-share.sh && share_init "$D" && share_room "$D/f"' > "$T/$CASE/run.out" 2>&1)
+  [ -e "$d/r.live" ]; kept=$?
+  exec {fd}>&-
+  [ "$kept" = 0 ] || fail "the traced runner removed the share another file still holds: $(cat "$T/$CASE/run.out")"
 }

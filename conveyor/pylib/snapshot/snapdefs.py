@@ -248,6 +248,9 @@ class Snap:
              "pushed": None if c.get("step") == "closed" or c.get("sha") == "" else not jin(c.get("sha"), self.un), "metrics": c.get("metrics"),
              "doneWhen": x.get("doneWhen"), "split": x.get("split"), "seats": seatsof(c), "stalls": x.get("stalls"), "batch": x.get("batch"),
              "rollout": x.get("rollout"), **self.times(c)}
+        # What the owner's FILE answers filed (the row's asked: an issue number or a follow-up card's id), only when any.
+        if x.get("asked"):
+            r["asked"] = x["asked"]
         if c.get("issue") == 0:
             r.update(alt(self.tac.get(c.get("card")), {}))
         r.update(self.partof(c, c.get("name")))

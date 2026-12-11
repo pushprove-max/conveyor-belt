@@ -41,11 +41,11 @@ class Preset(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             f.write(v if isinstance(v, str) else json.dumps(v))
 
-    def run_(self, *args, top=None, collab=None, boxes=None, member=False):
+    def run_(self, *args, top=None, collab=None, boxes=None, member=False, rules=RULES):
         """pylib.control's preset <args>, in-process: (exit, stdout, stderr)."""
         keys = ["cap0=6", "nowmax=3", "lanesmax=100", 'lanekinds=["issue"]', "cardidre=^c[0-9]+$", f"holdlog={self.dir}/holds",
                 "clock=1767225600", f"presets0={PRESETS0}", f"presets={self.mine}", f"presettop={json.dumps(TOP)}",
-                f"presetrules={json.dumps(RULES)}", f"efforts={json.dumps(EFFORTS)}", "clinames=claude codex opencode antigravity",
+                f"presetrules={json.dumps(rules)}", f"efforts={json.dumps(EFFORTS)}", "clinames=claude codex opencode antigravity",
                 "missing=opencode", f"host={self.dir}/host.json", f"suitetag={TAG}", *([f"top={top}"] if top is not None else []),
                 *([f"collab={json.dumps(collab)}"] if collab is not None else []), *([f"boxes={json.dumps(boxes)}"] if boxes is not None else []),
                 *(["member=1"] if member else [])]
@@ -97,6 +97,16 @@ class Preset(unittest.TestCase):
         c = self.record()
         self.assertEqual((c["cap"], c["rules"]["P1"], c["rules"]["teststeponly"], c["preset"]), (d["cap"], d["rules"]["P1"], True, None))
         self.assertEqual(self.run_("apply", "mine", "--version", "1")[0], 2)
+
+    def test_factory_default_puts_back_the_batch_size(self):
+        """Bug caught (self-heals list): the built-in Factory default had no batchsize, so after `control rules
+        batchsize=5` its apply left 5 in force, where it puts back every other rule a new project has."""
+        with open(DEFAULTS, encoding="utf-8") as f:
+            d = json.load(f)
+        self.put({"rules": {"batchsize": 5}}, self.path)
+        rc, _, err = self.run_("apply", "factory-default", rules=[*RULES, "batchsize"])
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.record()["rules"]["batchsize"], d["rules"]["batchsize"])
 
     def test_a_span_of_new_issues_needs_the_newest_issue_first(self):
         """Bug caught: an apply that opens a New issues span wrote it with no newest issue's number (exit 3 asks the

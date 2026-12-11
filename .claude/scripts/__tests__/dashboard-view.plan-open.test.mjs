@@ -2,7 +2,7 @@
 // Control Tower v2's Plan destination (parts/plan-page.js): the plan the stepper shows once Start plan is taken.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, $ } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, advance, seen, $ } from './dashboard-view.helpers.mjs';
 import { v2, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -155,4 +155,122 @@ test('a new snapshot redraws the record menu while Plan stays open, and keeps th
   await settle(); await settle();
   assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent), ['Choose a record…', '#42 Flaky lock test'], 'issue 41 closed, 42 opened');
   assert.equal($(w, '#plan-brief').value, 'Half a brief');
+});
+
+// ---- the plan list read again by the page itself ----
+// The page on Plan with the plan list w.listNow (list, which the test changes as the host would); w.plansAsks lists
+// the reads of it and w.logAsks the reads of a run's log (the shared fake server's). talk: the saved talk, {messages}.
+async function onPlan(list, talk = null) {
+  const d = full();
+  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
+  const w = v2({ query: '?tab=plan' });
+  if (talk) w.talkReply = () => talk;
+  w.listNow = list;
+  w.plansReply = () => reply(w.listNow)();
+  deliver(w, d);
+  await settle(); await settle();
+  return w;
+}
+const reads = (w) => w.plansAsks.length;
+const RUNNING = { ...PLAN, state: 'running', run: 2, decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }] };
+
+// Bug it catches: a run's end event drew the page from the list it had and did not read it again, so the plan's state,
+// its stages and a decision the run saved stayed old until a draw of the Board read the list, up to 45 seconds later.
+test('the end event of a run reads the plan list again, and stage 2 shows the decision that read holds', async () => {
+  const w = await onPlan([RUNNING]);
+  $(w, '#plan-stage-2').click();
+  assert.doesNotMatch($(w, '.plan-decisions').textContent, /Pager/);
+  w.listNow = [{ ...RUNNING, state: 'done', planRev: 2, decisions: [...RUNNING.decisions, { id: 'D-02', title: 'Pager', options: [{ id: 'A', name: 'Pages' }, { id: 'B', name: 'Scroll' }] }] }];
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 4, more: false };
+  const n = reads(w);
+  advance(w, 2000);  // the log's next read (LOG_MS), which holds the end event; the list's own timer is not due yet
+  await settle(); await settle(); await settle();
+  assert.equal(reads(w) - n, 1, 'the end event makes one more read of api/plans');
+  assert.match($(w, '.plan-decisions').textContent, /Pager/, 'the decision the read holds is shown');
+});
+
+// Bug it catches: the page kept the plan of a failed list read after a pick as one id, so a pick on a second plan
+// whose read also failed (a 504 from the host) took its place, and Send choices on the first plan sent the planner its
+// old option A, though the engine held B.
+test('a failed list read after a pick on a second plan keeps Send choices held on the first', async () => {
+  const dec = { decisions: [{ ...RUNNING.decisions[0], chosen: 'A' }], decisionNames: ['d1'] };
+  const w = await onPlan([{ ...PLAN, ...dec }, { ...OLDER, ...dec }]), fetch = w.fetch, posts = [];
+  w.fetch = (url, opt) => {  // a pick the host stores, or a turn it starts; the list read stays the shared fake's
+    if (!opt) return fetch(url, opt);
+    posts.push(url);
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('conveyor: plan: the decision stored') });
+  };
+  const pickB = async () => { $(w, '#plan-stage-2').click(); $(w, '#plan-opt-B').click(); await settle(); await settle(); };
+  const open = (id) => { $(w, '#plan-prev').click(); $(w, `#plan-resume-${id}`).click(); };  // Saved plans, then plan id
+  w.plansReply = () => ({ ok: false, status: 504, text: () => Promise.resolve('') });
+  await pickB();  // PLAN, the newest, is in view on the first draw
+  open(OLDER.id); await pickB();
+  assert.deepEqual(posts, [`api/plans/${PLAN.id}/pick`, `api/plans/${OLDER.id}/pick`], 'B is stored on each plan');
+  open(PLAN.id); $(w, '#plan-stage-2').click(); $(w, '#plan-dec-next').click(); await settle();
+  assert.deepEqual(posts.filter((u) => /\/step$/.test(u)), [], 'no turn naming the first plan\'s old option A');
+  assert.match($(w, '#plan-chat-log').textContent, /Choices not sent: the plan list read after the last pick failed/);
+});
+
+// Bug it catches: the page had no timer of its own, so a running plan, review or filing showed old data for 30 to 45
+// seconds; or a timer that read every 5 seconds once each had ended, or read the list while the document was hidden.
+test('the plan list is read every 5 s while a plan runs, every 30 s once none does, and not while hidden', async () => {
+  const w = await onPlan([RUNNING]);
+  w.listNow = [PLAN, OLDER];  // the run ends: the next read holds no plan running
+  let n = reads(w);
+  advance(w, 5000); await settle(); await settle();
+  assert.equal(reads(w) - n, 1, 'a plan runs: 5 s make 1 read');
+  n = reads(w);
+  advance(w, 5000); await settle(); await settle();
+  assert.equal(reads(w) - n, 0, 'each plan done: 5 s make 0 reads');
+  advance(w, 25000); await settle(); await settle();
+  assert.equal(reads(w) - n, 1, 'each plan done: 30 s make 1 read');
+  seen(w, false);
+  n = reads(w);
+  advance(w, 60000); await settle(); await settle();
+  assert.equal(reads(w) - n, 0, 'hidden: 60 s make 0 reads');
+  seen(w, true); await settle(); await settle();
+  assert.equal(reads(w) - n, 1, 'visible again: one read at once');
+});
+
+// Bug it catches: follow() was called from a send alone, so a page opened (or reloaded) on a plan that runs showed no
+// answer of that run and no Stop beside it.
+test('a page that opens on a running plan reads that run\'s log from cursor 0', async () => {
+  const w = await onPlan([RUNNING]);
+  assert.deepEqual(w.logAsks, [`api/plans/${PLAN.id}/log?repo=sample&cursor=0`]);
+});
+
+// ---- stage 2's header, rail and buttons (issue 3223) ----
+const sha = (c) => c.repeat(64);
+// A plan of 2 decisions saved as d1 and d2, a mockup version, and a review round whose accepted F1 names D-01, of the
+// text d1 has now (the same sha256 in decisionShas and in the round's manifest). D-02 has no pick, so saved.decision
+// is false, as plansaved() gives it (lib/planrun.sh plandecticked()).
+const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, review: true }, mockups: [{ name: 'v1', sha256: sha('c') }],
+  decisions: [{ id: 'D-01', title: 'Store', category: 'Data', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Pager', category: 'Layout', options: [{ id: 'A', name: 'Pages' }, { id: 'B', name: 'Scroll' }] }],
+  decisionNames: ['d1', 'd2'], decisionShas: [sha('a'), sha('b')],
+  round: { round: 1, state: 'done', key: { planRev: 1 }, seats: [], decisionIds: { d1: 'D-01', d2: 'D-02' },
+    manifest: [{ artifact: 'decision/d1', sha256: sha('a') }, { artifact: 'decision/d2', sha256: sha('b') }],
+    findings: [{ id: 'F1', seat: 1, severity: 'P1', title: 'D-01 keeps no backup', disposition: { state: 'accept' } }] } };
+const TALK = { messages: [{ run: 1, role: 'user', text: 'Plan it.' }, { run: 1, role: 'assistant', text: 'Two decisions.', usd: 0.06 },
+  { run: 2, role: 'user', text: 'More.' }, { run: 2, role: 'assistant', text: 'Done.', usd: 0.10 }] };
+
+// Bug it catches: stage 2 drew no category chip and a rail row of the title, marked an accepted finding's decision
+// still decided (no "!" or "revisit"), showed + More options with no cost, or had no Open Mockup lab to stage 3.
+test('stage 2 shows the category chip, revisit and open rows, the cost of + More options, and Open Mockup lab', async () => {
+  const w = await onPlan([DECIDED], TALK);
+  $(w, '#plan-stage-2').click(); await settle();
+  const sec = $(w, '.plan-decisions'), rows = Array.from(sec.querySelectorAll('.plan-dec-rail li'), (li) => li.textContent);
+  assert.deepEqual(Array.from(sec.querySelectorAll('.onboard-line .chip'), (c) => c.textContent), ['Data'], 'D-01 in view: its category as a chip');
+  assert.deepEqual(rows, ['! D-01 · Data revisit', '○ D-02 · Layout open']);
+  assert.equal($(w, '#plan-more').textContent, '+ More options (~$0.08)', 'the mean of runs of 0.06 and 0.10');
+  $(w, '#plan-dec-2').click();
+  assert.deepEqual(Array.from($(w, '.plan-decisions').querySelectorAll('.onboard-line .chip'), (c) => c.textContent), ['Layout']);
+  $(w, '#plan-more').click();
+  assert.match($(w, '#plan-bar').textContent, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 2 more options of D-02/);
+  $(w, '#plan-cancel').click();
+  const fetch = w.fetch;  // the lab reads its version's page (GET plan/mockup) and asks whether its frame was served
+  w.fetch = (url, opt) => (!opt && /^plan\/mockup(-seen)?\?/.test(url) ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('<main></main>') }) : fetch(url, opt));
+  $(w, '#plan-dec-lab').click();
+  assert.equal($(w, '.plan-decisions'), null, 'stage 2 is gone');
+  assert.ok($(w, '.plan-stage[data-stage="3"]'), 'stage 3 is in view');
 });

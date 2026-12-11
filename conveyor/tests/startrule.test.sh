@@ -44,6 +44,15 @@ t_startheld() {
   out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
   [ "$(jq -c '[.control.start, .control.held, (.queue.holding | map(.issue)), (.queue.order | map(.issue) | sort), (.open.held | map(select(.issue != 4)) | map([.issue, (.reasons | map(.kind) | join(","))]))]' <<<"$out")" \
     = '["held",[6],[6],[5,7,10],[[6,"you"]]]' ] || fail "a new issue under Held is not shown held: $(jq -c '[.control, .queue, .open.held]' <<<"$out")"
+  # Its hold says it is new and not released (the Board's "New, not released"), not a hold the owner made.
+  [ "$(jq -c '[.open.held[] | select(.issue == 6) | .reasons[] | select(.kind == "you") | .new]' <<<"$out")" = '[true]' ] \
+    || fail "the new issue's hold does not say new, not released: $(jq -c '.open.held' <<<"$out")"
+  # Bug: the owner's `control hold 10` of #10, released before it was first seen (no hold dropped), showed as "New, not
+  # released", not "Held by you". Released again after, so the pick below still takes it.
+  ctl hold 10 >/dev/null && out=$(loop snapshot --fresh) || fail "control hold 10, then snapshot, exited non-zero"
+  [ "$(jq -c '[.open.held[] | select(.issue == 10) | .reasons[] | select(.kind == "you")]' <<<"$out")" = '[{"kind":"you"}]' ] \
+    || fail "the owner's hold of #10, released before first seen, is not shown as theirs: $(jq -c '.open.held' <<<"$out")"
+  ctl release 10 >/dev/null
   loop run >/dev/null 2>&1; [ "$(picks)" = "5 7 10 " ] || fail "picks under Held: $(picks)"
 }
 # The last part of t_start, from where t_startheld ends: Held since #5, #6 held when first seen, #10 released, and
@@ -65,6 +74,11 @@ t_startqueue() {
   ctl release 6 >/dev/null; readopen; drypicks; readopen
   [ "$p" = "6 " ] && [ "$(jq -c .held "$C")" = '[12]' ] || fail "a released issue: $p $(cat "$C")"
   # A hold that cannot be saved: #14 is not shown in the queue.
+  # #6, released and then held by the owner, is held by you, not "New, not released": `control hold` takes its
+  # released entry out and leaves it in startSeen, as the start rule's hold of a new issue does.
+  ctl hold 6 >/dev/null; out=$(loop snapshot --fresh) || fail "snapshot exited non-zero"
+  [ "$(jq -c '[.open.held[] | select(.issue == 6) | .reasons[] | select(.kind == "you")]' <<<"$out")" = '[{"kind":"you"}]' ] \
+    || fail "a released issue held again by the owner is not held by you: $(jq -c '.open.held' <<<"$out")"
   ctl start held >/dev/null; add "$(issue 14 "$t" P2)"; mkdir "$C.new"
   out=$(loop snapshot --fresh 2>/dev/null); rmdir "$C.new"
   [ "$(jq -c '[.queue.order // [] | .[].issue | select(. == 14)]' <<<"$out")" = '[]' ] || fail "an unsaved hold shown queued: $(jq -c .queue <<<"$out")"
@@ -110,7 +124,7 @@ t_startoutside() {
   add "$(out "$(issue 5 2000-01-01T00:00:00Z P2)" NONE n5),$(out "$(issue 6 2000-01-01T00:00:00Z P2)" CONTRIBUTOR n6),$(out "$(issue 7 2000-01-01T00:00:00Z P2)" MEMBER n7),$(out "$(issue 8 2000-01-01T00:00:00Z P2)" COLLABORATOR n8)"
   s=$(loop snapshot) || fail "snapshot exited non-zero"
   [ "$(jq -c '[.control.start, .control.startCollaborator, .control.held, (.queue.order | map(.issue) | sort), (.open.held | map([.issue, .reasons]))]' <<<"$s")" \
-    = '["queue","held",[5,6,7,8],[4],[[5,[{"kind":"you","outside":true}]],[6,[{"kind":"you","outside":true}]],[7,[{"kind":"you"}]],[8,[{"kind":"you"}]]]]' ] \
+    = '["queue","held",[5,6,7,8],[4],[[5,[{"kind":"you","outside":true}]],[6,[{"kind":"you","outside":true}]],[7,[{"kind":"you","new":true}]],[8,[{"kind":"you","new":true}]]]]' ] \
     || fail "an issue from outside the project or a collaborator's is queued, or not held as such: $(jq -c '[.control, .queue.order, .open.held]' <<<"$s")"
   [ "$(jq -c '[(.open.issues | map(.by)), (.open.held | map(.by.login)), (.queue.order | map(.by.role))]' <<<"$s")" \
     = '[[{"login":"o","role":"you","pastContributor":false},{"login":"n5","role":"outside","pastContributor":false},{"login":"n6","role":"outside","pastContributor":true},{"login":"n7","role":"collaborator","pastContributor":false},{"login":"n8","role":"collaborator","pastContributor":false}],["n5","n6","n7","n8"],["you"]]' ] \

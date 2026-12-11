@@ -11,15 +11,16 @@
 // Exit 0 with no difference, 1 with any, 2 when a file cannot be read.
 // The page argument may carry an address part, which the page reads as a browser would, to show one view
 // (`index.html?tab=rules&group=models`); --data <snapshot.json> gives the page that snapshot as its data.js, and the page
-// is read once it drew it. With no --data, the page is read as it loads, with the local files it asks for: a data.js
-// beside it too, which it then draws. The Board's page (one that loads app.js, boardPage()) is then refused with
+// is read once it drew it; the snapshot's api object answers the page's GET reads of the Board's host (snapshotOf(),
+// as {"api/plans": [<a plan>]} for the Plan page with one plan). With no --data, the page is read as it loads, with
+// the local files it asks for: a data.js beside it too, which it then draws. The Board's page (one that loads app.js, boardPage()) is then refused with
 // exit 2 (load(); inert() with --inert), as with no snapshot it draws whatever data.js lies beside it, or only its
 // loading view with none: not data the card chose.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
 // layout: spacing, colours and wrapping are not compared.
 // mockup-diff.mjs --inert <mockup.html> <page.html>: the same report with the page read inert too: no script of
 // either page runs and no file or address is loaded, local files included. It takes no --data, as a page reads its
-// data only through its scripts.
+// data only through its scripts: --inert with --data is refused with the command with no --inert.
 // mockup-diff.mjs --frames <mockup.html>: the mockup's <pre> frames (a terminal view drawn as fixed-width text) as
 // text, each under its heading and width line, each styled run kept as a mark `{<class>}...{/}` and what each class
 // means listed first under `## Styles` (frames()); nothing, and exit 0, for a mockup with no <pre>.
@@ -155,17 +156,30 @@ export function boardPage(html) {
 }
 
 // snapshot(file): the text of the data.js that sets the Board's data to the JSON object in file (a snapshot, as the
-// host's data.js holds it). Throws when the file cannot be read, is not JSON, is not an object, or has no panels
-// object: the page refuses such data (app-feed.js apply()) and draws nothing from it, so a report would compare its
-// empty view.
+// host's data.js holds it), with no api object (snapshotOf()). Throws as snapshotOf() does.
 export function snapshot(file) {
+  return snapshotOf(file).text;
+}
+// The shape of a key of a snapshot's api object: a path of the Board's host, with no query (`api/plans`).
+const API_KEY = /^api(\/[\w.-]+)+$/;
+// snapshotOf(file): {text: snapshot()'s, api: the snapshot's api object, or {}}. The api object holds the replies of
+// the Board's host to the page's GET reads (served()): each key a path (API_KEY), each value the JSON the host answers,
+// as `{"api/plans": [<a plan record>]}` for the Plan page's plan list. Throws when the file cannot be read, is not JSON,
+// is not an object, or has no panels object (the page refuses such data, app-feed.js apply(), and draws nothing from
+// it, so a report would compare its empty view), or when its api is not an object or has a key of another shape.
+export function snapshotOf(file) {
   let d;
   try { d = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new Error(`${file}: not a JSON snapshot: ${e.message}`); }
   if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error(`${file}: a snapshot is a JSON object`);
   if (!d.panels || typeof d.panels !== 'object' || Array.isArray(d.panels)) {
     throw new Error(`${file}: a snapshot has a panels object, as the Board's data.js does (the JSON of conveyor.sh snapshot has none)`);
   }
-  return `window.DASH = ${JSON.stringify(d)};`;
+  const { api = {}, ...dash } = d;
+  if (!api || typeof api !== 'object' || Array.isArray(api)) throw new Error(`${file}: the snapshot's api is an object of host paths, as {"api/plans": []}`);
+  for (const k of Object.keys(api)) {
+    if (!API_KEY.test(k)) throw new Error(`${file}: the snapshot's api key ${JSON.stringify(k)} is not a host path with no query, as api/plans`);
+  }
+  return { text: `window.DASH = ${JSON.stringify(dash)};`, api };
 }
 
 // A page given a snapshot is read at this address, as its host serves it (jsdom asks no interceptor for a file:
@@ -173,9 +187,10 @@ export function snapshot(file) {
 const HOST = 'http://board.invalid/';
 // served(file, data, opts, at): sets opts to read page file at HOST: each file of the page's folder from disk, data.js
 // as data, any other address (outside the folder, another host) a 404; window.fetch, which jsdom lacks and the Board
-// reads its host with, answers a 404 too. Returns a promise that ends once the page drew its data.js: the page draws
-// it in the load handler of that script, which removes the script first (app-feed.js).
-function served(file, data, opts, at) {
+// reads its host with, answers a GET of a path of api (snapshotOf()'s, at HOST, any query) with its JSON, and any
+// other read or a write a 404. Returns a promise that ends once the page drew its data.js: the page draws it in the
+// load handler of that script, which removes the script first (app-feed.js).
+function served(file, data, opts, at, api = {}) {
   const dir = path.dirname(path.resolve(file));
   const reply = (body, status = 200) => new Response(body, { status, headers: { 'content-type': 'text/javascript' } });
   opts.url = HOST + encodeURIComponent(path.basename(file)) + at;
@@ -192,7 +207,15 @@ function served(file, data, opts, at) {
   let read = null;
   const drawn = new Promise((res) => { read = res; });
   opts.beforeParse = (win) => {
-    win.fetch = () => Promise.resolve({ ok: false, status: 404, url: '', json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+    win.fetch = (url, opt) => {
+      let u = null;
+      try { u = new URL(String(url), win.location.href); } catch { /* an address that does not parse: a 404 */ }
+      const k = u && u.origin === new URL(HOST).origin ? u.pathname.slice(1) : '';
+      const get = !opt || !opt.method || String(opt.method).toUpperCase() === 'GET';
+      if (!get || !Object.hasOwn(api, k)) return Promise.resolve({ ok: false, status: 404, url: '', json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+      const body = JSON.stringify(api[k]);
+      return Promise.resolve({ ok: true, status: 200, url: u.href, json: () => Promise.resolve(JSON.parse(body)), text: () => Promise.resolve(body) });
+    };
     new win.MutationObserver((recs) => {
       if (recs.some((r) => Array.from(r.removedNodes).some((n) => n.tagName === 'SCRIPT' && (n.getAttribute('src') || '').split(/[?#]/)[0] === 'data.js'))) read();
     }).observe(win.document, { childList: true, subtree: true });
@@ -282,9 +305,10 @@ export function frames(html, plain = false) {
 }
 
 // load(arg, data): the document of page argument arg (a file, with an address part: address()) once its scripts ran;
-// with data (snapshot() text), once the page read it as its data.js and drew it. Throws when the file is missing, not
-// a file or too big, when a page given data does not read its data.js in wait ms, or as noBoard() does with no data.
-export async function load(arg, data = null, wait = DATA_WAIT_MS) {
+// with data (snapshot() text), once the page read it as its data.js and drew it, its GET reads of the host answered
+// from api (snapshotOf()'s, served()). Throws when the file is missing, not a file or too big, when a page given data
+// does not read its data.js in wait ms, or as noBoard() does with no data.
+export async function load(arg, data = null, wait = DATA_WAIT_MS, api = {}) {
   const { file, at } = address(arg);
   const html = readCapped(file);
   if (data === null) noBoard(arg, html);
@@ -292,7 +316,7 @@ export async function load(arg, data = null, wait = DATA_WAIT_MS) {
   const opts = { runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: new VirtualConsole() };
   let drawn = null;
   if (data === null) Object.assign(opts, { url: pathToFileURL(path.resolve(file)).href + at, resources: localOnly() });
-  else drawn = served(file, data, opts, at);
+  else drawn = served(file, data, opts, at, api);
   const dom = new JSDOM(html, opts);
   const w = dom.window;
   // The load event waits for the scripts a page adds while it starts too (the Board's boot.js adds its parts and panels).
@@ -345,6 +369,10 @@ export async function main(args) {
   // --inert comes first and takes the two pages alone: no --data, --frames or --plain with it.
   const isInert = args[0] === '--inert';
   if (isInert) {
+    // A page read with --inert runs no script, so it never reads a snapshot: name the command that does.
+    if (args.length === 5 && args[3] === '--data' && !args.slice(1, 3).some((a) => a.startsWith('--'))) {
+      return { code: 2, out: `mockup-diff: --inert runs no script of the page, so the page reads no --data snapshot: to compare the page drawn from it, run mockup-diff.mjs ${args.slice(1).join(' ')} (with no --inert)` };
+    }
     if (args.length !== 3 || args.slice(1).some((a) => a.startsWith('--'))) return usage;
     args = args.slice(1);
   } else if (args.includes('--inert')) return usage;
@@ -360,8 +388,8 @@ export async function main(args) {
   const at = args.indexOf('--data');
   if (at >= 0 && (at !== 2 || args.length !== 4)) return usage;
   if (at < 0 && args.length !== 2) return usage;
-  let data = null;
-  if (at >= 0) { try { data = snapshot(args[3]); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${e.message}` }; } }
+  let data = null, api = {};
+  if (at >= 0) { try { ({ text: data, api } = snapshotOf(args[3])); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${e.message}` }; } }
   args = args.slice(0, 2);
   const lists = [];
   let unrun = false;
@@ -369,7 +397,7 @@ export async function main(args) {
     let dom;
     // The mockup (n 0) is always read inert: a stored mockup is HTML from outside the repository, so none of its code runs.
     // The page (n 1) with no --data is refused when it is the Board's page (noBoard(), in load() and inert()).
-    try { dom = n === 0 ? inert(file) : isInert ? inert(file, true) : await load(file, data); } catch (e) {
+    try { dom = n === 0 ? inert(file) : isInert ? inert(file, true) : await load(file, data, DATA_WAIT_MS, api); } catch (e) {
       return { code: 2, out: e.board ? `mockup-diff: ${e.message}` : `mockup-diff: cannot read ${file}: ${e.message}` };
     }
     try {

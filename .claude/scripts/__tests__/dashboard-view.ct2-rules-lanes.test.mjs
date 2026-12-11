@@ -42,6 +42,8 @@ const lanesSent = (edit) => [{ action: 'lanes', args: ['edit', JSON.stringify(ed
 const undoSent = (edit, held) => [{ action: 'lanes', args: ['edit', JSON.stringify(edit), 'from', JSON.stringify(held)], repo: 'sample' }];
 // A starting shape sends every lane drawn, from the record's lanes as the snapshot has them: the same form.
 const shapeSent = undoSent;
+// The Undo of a lower cap sends the cap and the lanes it cut in one step (`cap <back> keep edit ... from`, capSend()).
+const capUndoSent = (back, edit, held) => [{ action: 'cap', args: [back, 'keep', 'edit', JSON.stringify(edit), 'from', JSON.stringify(held)], repo: 'sample' }];
 // Each lane's kinds as shown, in order, with their numbers: ["1 Test fixes", ...] a lane.
 const shown = (w) => Array.from(row(w).querySelectorAll('.lanes-lane'), (l) => Array.from(l.querySelectorAll('.lanes-body .lanes-tok'),
   (t) => `${t.querySelector('.lanes-rank').textContent} ${t.children[1].textContent}`));
@@ -158,21 +160,34 @@ test('Rules lanes: Undo of a lower cap puts back the lanes it dropped', async ()
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(2, [[], []]).panels.rules.data.control)) };
   assert.deepEqual(await sent(w, () => act(ruled(w), 'cards at once-down').click()), [{ action: 'cap', args: ['2'], repo: 'sample' }]);
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
-    [{ action: 'cap', args: ['3', 'keep'], repo: 'sample' }, ...undoSent([null, null, ['test', 'red']], [[], []])],
-    'Undo sends the cap, then the lane it cut, from the lanes the host answered with');
+    capUndoSent('3', [null, null, ['test', 'red']], [[], []]),
+    'Undo sends the cap with the lane it cut, from the lanes the host answered with, in one step');
 });
 
-// Bug this guards: at cap 3 with [[],[],["test"]], Cards at once lowered to 2, then `control lanes
-// '[[],[],[],["red"]]'` saved before the Board refreshed. The Undo's first step was a bare `cap 3`, which cut the
-// lanes to three and erased Card 4's Main-red fixes before the second step's `from` check refused. The cap now goes
-// with keep, so the host (t_capkeep, conveyor/tests/cardlanes.test.sh) refuses it and nothing more is sent.
-test('Rules lanes: Undo of a lower cap sends its cap with keep, and stops when the host refuses it', async () => {
+// Bug this guards (self-heals list): at cap 3 with [[],[],["test"]], Cards at once lowered to 2, then Card 1 edited in
+// another tab before the Board refreshed. The Undo sent the cap and its lanes as two steps; the host saved one, then
+// the `from` check refused the other, so a refused Undo left part of it saved. It now sends one step, which the host
+// (cap(), conveyor/pylib/control/core.py; t_undokeptcapedit) saves whole or refuses whole: nothing else is sent.
+test('Rules lanes: Undo of a lower cap sends one step, so a refusal leaves no part of it saved', async () => {
   const w = shownWith(3, [[], [], ['test']]);
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(2, [[], []]).panels.rules.data.control)) };
   assert.deepEqual(await sent(w, () => act(ruled(w), 'cards at once-down').click()), [{ action: 'cap', args: ['2'], repo: 'sample' }]);
-  w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: control cap 3 keep: it would cut the kinds of Card 4 (control lanes); nothing changed') };
-  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), [{ action: 'cap', args: ['3', 'keep'], repo: 'sample' }],
-    'Undo of cap 2 (from 3), after Card 4 got kinds: the cap goes with keep, and the lanes step is not sent once the host refuses it');
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: control cap 3 keep edit: the lanes are [["red"],[]] now, not [[],[]]: they changed since; nothing changed') };
+  assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()), capUndoSent('3', [null, null, ['test']], [[], []]),
+    'Undo of cap 2 (from 3), after Card 1 changed in another tab: one step, and nothing more once the host refuses it');
+});
+
+// Bug this guards: the older page kept the Undo of cap 3 lowered to 2 with [[],[],["test"]] in localStorage as two
+// steps (`cap 3 keep`, then `lanes edit ... from`). Read back after the update, it still went as two: once the lanes
+// changed in another tab, the host saved the cap and refused the lanes. It now goes as the one step capSend() saves.
+test('Rules lanes: an Undo of a lower cap an older page kept as two steps sends one step', async () => {
+  const old = { what: 'Cards at once 2', at: '2026-12-01T00:00:00.000Z', repo: 'sample', lanes: '[[],[]]', of: [['cap', ['2']]], rec: true,
+    undo: [['cap', ['3', 'keep']], ['lanes', ['edit', '[null,null,["test"]]', 'from', '[[],[]]']]] };
+  const w = v2({ query: '?tab=rules&view=lanes', store: { 'conveyor-board-rules-last': JSON.stringify({ sample: old }) } });  // LAST_KEY, panels/rules.js
+  deliver(w, data(2, [[], []]));
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: control cap 3 keep edit: the lanes are [["red"],[]] now, not [[],[]]: they changed since; nothing changed') };
+  assert.deepEqual(await sent(w, () => rulesP(w).querySelector('.rules-last [data-act="undo"]').click()), capUndoSent('3', [null, null, ['test']], [[], []]),
+    'the kept Undo, sent after `control lanes` changed Card 1: one step, which the host refuses whole');
 });
 
 // Bug this guards: at 100 lanes of every kind, the Undo of Cards at once lowered to 99 sent the 100 lanes and the 99
@@ -184,8 +199,8 @@ test('Rules lanes: at 100 lanes of every kind, the Undo of a lower cap sends the
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(99, lanes.slice(0, 99)).panels.rules.data.control)) };
   assert.deepEqual(await sent(w, () => act(ruled(w), 'cards at once-down').click()), [{ action: 'cap', args: ['99'], repo: 'sample' }]);
   const posts = await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click());
-  assert.deepEqual(posts, [{ action: 'cap', args: ['100', 'keep'], repo: 'sample' }, ...undoSent([...Array(99).fill(null), all], lanes.slice(0, 99))],
-    'Undo sends the cap, then Card 100 alone, from the 99 lanes the host answered with');
+  assert.deepEqual(posts, capUndoSent('100', [...Array(99).fill(null), all], lanes.slice(0, 99)),
+    'Undo sends the cap with Card 100 alone, from the 99 lanes the host answered with');
   posts.forEach((p) => assert.ok(Buffer.byteLength(JSON.stringify(p)) <= 8192, `the request is within 8192 bytes: ${Buffer.byteLength(JSON.stringify(p))}`));
 });
 
@@ -198,8 +213,8 @@ test('Rules lanes: at 100 cards at once, the Undo of Default puts back each of t
   w.reply = { ok: true, status: 200, text: () => Promise.resolve(JSON.stringify(data(null, lanes.slice(0, 6)).panels.rules.data.control)) };
   assert.deepEqual(await sent(w, () => act(ruled(w), 'cap-off').click()), [{ action: 'cap', args: ['off'], repo: 'sample' }]);
   assert.deepEqual(await sent(w, () => act(rulesP(w).querySelector('.rules-note'), 'undo').click()),
-    [{ action: 'cap', args: ['100', 'keep'], repo: 'sample' }, ...undoSent([...Array(6).fill(null), ...lanes.slice(6)], lanes.slice(0, 6))],
-    'Undo of Default (from 100) sends the cap, then Card 7 to Card 100 each with its kind, from the 6 lanes the host answered with');
+    capUndoSent('100', [...Array(6).fill(null), ...lanes.slice(6)], lanes.slice(0, 6)),
+    'Undo of Default (from 100) sends the cap with Card 7 to Card 100 each with its kind, from the 6 lanes the host answered with');
 });
 
 // Bug this guards: at cap 2 with more lanes saved (`control lanes`), an edit sent only the two lanes drawn, and

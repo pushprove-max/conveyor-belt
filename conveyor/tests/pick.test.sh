@@ -193,8 +193,9 @@ t_pickorder() {
   fx_in 'locked pick "" "" "$(cat "$STUB/issues.json")"'
   [[ $(cat "$T/$CASE/run.out") == c*-5\ 5\ false ]] \
     || fail "with #5 in the order list, the pick did not name #5 before the card with no issue: $(cat "$T/$CASE/run.out")"
-  # A hold of a card id with an issue number prints control()'s one saved line (ctlsaid()), the list as given.
-  out=$(loop control hold "$id" 5 2>&1) && [ "$out" = "conveyor: control hold $id 5: saved" ] \
+  # A hold of a card id with an issue number prints control()'s one saved line (ctlsaid()), the list as given, on
+  # stdout; #5's card picked above is in flight, which a line on stderr says (holdflight(), lib/control.sh).
+  out=$(loop control hold "$id" 5 2>/dev/null) && [ "$out" = "conveyor: control hold $id 5: saved" ] \
     || fail "control hold $id 5 did not print the one saved line: $out"
 }
 

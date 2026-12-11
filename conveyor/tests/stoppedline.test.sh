@@ -69,3 +69,17 @@ t_stoppedwaitcli() {
   [ "$RC" = 0 ] && [ "$(st 'select(.step == "build" and .result == "stopped") | [.cli, .model] | @json')" = '["opencode","opencode:p/m"]' ] \
     || fail "a build stopped in its wait after a refused OpenCode try has no cli on its stopped line (exit $RC): $(st 'select(.step == "build")') $(cat "$T/$CASE/run.out")"
 }
+
+# Self-heals entry h2064bd77f59c. Bug it catches: a keep-warm ping that ended before Review 1, its line still in
+# <worktree>.warm (warmon() leaves it there), was on no line once `control stop` ended the review: the stop wrote the
+# review's line and clean() removed <worktree>.warm, so the ping's tokens and price were lost. stopped() must write the
+# review's stopped line first (the review's start is then still the last line it reads), then the ping's warm line.
+t_stoppedwarmping() {
+  setup '[]'; fx_wt : b.txt one
+  echo '{"model":"claude-sonnet-5-5","seatCli":"claude"}' > "$FXWT.live"
+  echo '{"type":"system","subtype":"init","session_id":"s","model":"claude-sonnet-5-5"}' > "$FXWT.events"
+  echo '{"ok":true,"pingedAt":"2026-12-01T00:00:00Z","cli":"claude","model":"claude-sonnet-5-5","tokens":{"claude":5},"usage":{"input_tokens":5}}' > "$FXWT.warm"
+  fx_in 'record c7 7 start ok "{\"of\":\"review\"}" && stopped c7 7'
+  [ "$RC" = 0 ] && [ "$(st 'select(.step == "review" or .step == "warm") | "\(.step) \(.result) \(.tokens.claude // 0)"' | paste -sd ,)" = 'review stopped 0,warm ok 5' ] \
+    || fail "a review stopped with a finished ping in its .warm did not write the review's line and then the ping's (exit $RC): $(st 'select(.step == "review" or .step == "warm")') $(cat "$T/$CASE/run.out")"
+}

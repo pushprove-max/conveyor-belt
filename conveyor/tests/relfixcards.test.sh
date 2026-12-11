@@ -51,6 +51,50 @@ t_relfixcardsbundle() {
     && grep -qF 'x/a1.test.sh is named by an open fix card of 1.1.0: no card for it' "$T/$CASE/out2" \
     || fail "the second run, before GitHub's search finds the issues filed, filed a card for a file an open fix card names, or none for the new file: $(cat "$STUB/filed" "$T/$CASE/out2")"
 }
+# Self-heals entry h882705be3b25. Bug it catches: an outside contributor's issue (#52, never released, so the pick
+# holds it until the owner releases it), opened after the run ended and claiming x/a1.test.sh as a fix of 1.1.0, kept
+# x/a1.test.sh off a fix card, though no card of #52 can start. The command is run whole, as the Foreman runs it.
+t_relfixcardsheld() {
+  setup "$(jq -cn '[{number: 52, title: "claim", body: "File: x/a1.test.sh\n\nRelease fix: 1.1.0", createdAt: "2026-12-01T00:00:00Z", labels: [], authorAssociation: "NONE"}]')"
+  tune '.labels.areaPaths = {paths: {"x/": "area:x"}, other: "area:other"}'
+  local run=$T/$CASE/cards/release/run.json
+  mkdir -p "${run%/*}"
+  jq -n --arg s "$(git -C "$R" rev-parse HEAD)" '{kind: "release", step: "release-prep", version: "1.1.0", state: "failed", ended: "2026-11-30T10:00:00Z", sha: $s,
+    files: {failed: ["x/a1.test.sh"]}}' > "$run"
+  loop release-run fixcards 1.1.0 > "$T/$CASE/out" 2>&1 || fail "fixcards failed: $(cat "$T/$CASE/out")"
+  [ "$(jq -sc 'map(.title)' "$STUB/filed" 2>/dev/null)" = '["Release fix: 1 failed test files in area:x (1.1.0)"]' ] \
+    || fail "an outsider's issue the pick holds kept x/a1.test.sh off a fix card: $(cat "$STUB/filed" "$T/$CASE/out" 2>&1)"
+}
+# Bug it catches: a collaborator's fix (#53) seen while collaborators started queued (startSeen has it, held does not),
+# then collaborators switched to held. The pick reads the held list and runs #53, but fixcards judged #53 by the start
+# setting of now, held it, and filed a second fix card for x/a1.test.sh.
+t_relfixcardsseen() {
+  setup "$(jq -cn '[{number: 53, title: "claim", body: "File: x/a1.test.sh\n\nRelease fix: 1.1.0", createdAt: "2026-12-01T00:00:00Z", labels: [], authorAssociation: "COLLABORATOR", author: {login: "c1"}}]')"
+  tune '.labels.areaPaths = {paths: {"x/": "area:x"}, other: "area:other"}'
+  loop control start collaborator held > /dev/null && jq -c '.startSeen += [53]' "$ST/control.json" > "$STUB/c.new" \
+    && mv "$STUB/c.new" "$ST/control.json" || fail "the control fixture could not be made"
+  local run=$T/$CASE/cards/release/run.json
+  mkdir -p "${run%/*}"
+  jq -n --arg s "$(git -C "$R" rev-parse HEAD)" '{kind: "release", step: "release-prep", version: "1.1.0", state: "failed", ended: "2026-11-30T10:00:00Z", sha: $s,
+    files: {failed: ["x/a1.test.sh"]}}' > "$run"
+  loop release-run fixcards 1.1.0 > "$T/$CASE/out" 2>&1 || fail "fixcards failed: $(cat "$T/$CASE/out")"
+  [ ! -s "$STUB/filed" ] && grep -qF 'x/a1.test.sh is named by an open fix card of 1.1.0' "$T/$CASE/out" \
+    || fail "a queued collaborator's open fix the pick runs did not keep x/a1.test.sh off a second card: $(cat "$STUB/filed" "$T/$CASE/out" 2>&1)"
+}
+# Bug it catches: the owner's own fix (#54) that `control hold` holds kept x/a1.test.sh off a fix card, though the pick
+# holds every issue of the held list, whoever opened it, so no card of #54 starts.
+t_relfixcardsownheld() {
+  setup "$(jq -cn '[{number: 54, title: "claim", body: "File: x/a1.test.sh\n\nRelease fix: 1.1.0", createdAt: "2026-12-01T00:00:00Z", labels: [], authorAssociation: "OWNER"}]')"
+  tune '.labels.areaPaths = {paths: {"x/": "area:x"}, other: "area:other"}'
+  loop control hold 54 > /dev/null || fail "control hold 54 failed"
+  local run=$T/$CASE/cards/release/run.json
+  mkdir -p "${run%/*}"
+  jq -n --arg s "$(git -C "$R" rev-parse HEAD)" '{kind: "release", step: "release-prep", version: "1.1.0", state: "failed", ended: "2026-11-30T10:00:00Z", sha: $s,
+    files: {failed: ["x/a1.test.sh"]}}' > "$run"
+  loop release-run fixcards 1.1.0 > "$T/$CASE/out" 2>&1 || fail "fixcards failed: $(cat "$T/$CASE/out")"
+  [ "$(jq -sc 'map(.title)' "$STUB/filed" 2>/dev/null)" = '["Release fix: 1 failed test files in area:x (1.1.0)"]' ] \
+    || fail "the owner's fix the pick holds (control hold 54) kept x/a1.test.sh off a fix card: $(cat "$STUB/filed" "$T/$CASE/out" 2>&1)"
+}
 # Bug it catches (#3197): `conveyor.sh card` (cardnew(), lib/testaction.sh), the Foreman's order, filed every issue with
 # the pack's type label, so a cleanup was held to the bug-card check, which it cannot pass. A body with no
 # `## What happens now` section (one in a fenced block does not count) gets no type label; one with the section gets it;

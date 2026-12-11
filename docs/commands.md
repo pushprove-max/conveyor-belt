@@ -28,7 +28,12 @@
   number above every open issue stays: that issue can be newer than the list. If you hold or release an issue after
   Conveyor started that read, no number leaves until the next read. A closed issue that is opened again
   comes back held, if Conveyor read the open issues while it was closed. If Conveyor did not read them in that time,
-  an issue you released stays released. Release a held issue again to build it.
+  an issue you released stays released. Release a held issue again to build it. A release of an issue that Split
+  large issues cut into part cards keeps the issue held as their umbrella, and releases each part that the issue's
+  hold held, with one line for each part. A part held for another reason (a wait on another part, a hold of its
+  own, or a wait for your yes to a visible change) stays held, and its line says why. A hold of an issue that has a
+  card in flight does not stop that card: a line names the card and says that it runs on, and that the hold counts
+  for the split parts of that card and for the next card of the issue.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
   ready issue of `now` after a main-red fix card that a free lane starts, and before the queue order, with no lane or same-file check. When all slots are full, its card takes
@@ -93,6 +98,11 @@
   work. An issue closed while its card was blocked is picked again on its own once it is opened again. A card that
   stopped for your yes to a visible change is the exception: if the issue's `## What customers or staff will see`
   section changed after the card stopped, the issue asks for a different change, and the next card builds from nothing.
+  A card that landed and then blocked only because Conveyor could not read the list of held issues that your FILE
+  answers filed is not built again: `retry <issue>`, or `retry <card id>` for a card with no GitHub issue, reads that
+  list again, writes the card's `filed` line and ends the card as landed. If the list still cannot be read, `retry`
+  says why and changes nothing. It also changes nothing with `--fresh` or `--usd`, or when the card has review findings
+  outside its change that were not filed: `retry` names their file, which you file by hand and remove before you retry.
   If the issue is held, `retry` also releases it. A retry by the Foreman, by the standing kind `review-retry`, or by
   an answer to a decision that you did not give (on the Board, or with `decision.sh answer ... --by owner`), does not: the issue stays held, and `retry` says so. One hold is not yours: Conveyor holds an issue
   when its card stops on a question to you. After you answer in the issue, such a retry releases that hold too, unless
@@ -247,10 +257,11 @@
   entry for each parent with its parts done (closed, or landed and not pushed) of all and its parts on the belt.
 - `conveyor.sh control` with no action prints the control record. Its other actions (pause, cap, order, rules, models,
   the judge, accounts, the dependency guard, the push check) are in `conveyor/README.md`, Control. When an action
-  succeeds, it prints one line, `conveyor: control <action> <arguments>: saved`, and exits 0: for example,
+  succeeds, it prints one line on stdout, `conveyor: control <action> <arguments>: saved`, and exits 0: for example,
   `conveyor.sh control hold 12` prints `conveyor: control hold 12: saved`. A hold or release of card IDs alone prints a
-  line for each card instead. A list of issues and card IDs together prints the one line. Run `conveyor.sh control` after it to see the record. A refused action prints nothing on
-  stdout: its error is on stderr.
+  line for each card instead. A list of issues and card IDs together prints the one line. A note, such as the line
+  of a hold on an issue with a card in flight, goes to stderr. Run `conveyor.sh control` after it to see the record.
+  A refused action prints nothing on stdout: its error is on stderr.
   `control order <issue>...` sets the whole order list, in the order given: it replaces the list, so give every
   issue that is to stay on it. With no issue, it is refused. `control order --was <json list> <issue>...` changes
   the list only when it holds the pins in the JSON list (each a string) now; else it is refused and the list stays as
@@ -887,26 +898,68 @@ Plans:
   in the same way before each turn. `--usd` sets the cap of
   the plan in dollars. Without it, the plan has a cap of 5 dollars. A relative message file is read from the folder
   that you run the command in.
-- `plan step <id> <message file | ->` sends your next message and starts the next turn.
+- `plan step <id> <message file | ->` sends your next message and starts the next turn. The planner gives each
+  choice that you must make as a decision block in its answer: a fenced block that starts with three backticks and
+  the word `decision` and holds one JSON object. A block inside another fenced block, or in a quote, is an example, and is not read.
+  When the turn ends with an answer, the plan keeps each block that has the form of a decision as the decision
+  `<id>`. A block of an id that the plan has replaces that decision, also when the decision has another name, and
+  your pick stays when the new block still has that option. A turn keeps 12 blocks at most, a plan keeps 20 decisions
+  at most, and a block over 16,384 bytes is not kept. For a block that is not kept, the talk gets a line with the
+  role `note` that names the block and the reason. The turn still ends done. The blocks of a `plan mockup` turn are
+  not read.
 - `plan mockup <id> <message file | ->` starts a turn as `plan step` does. When the turn ends with an answer, the
-  answer is kept as the plan's mockup `mockup`, as `plan artifact <id> mockup mockup` keeps it. A `plan resume` of
-  that turn keeps its answer as the mockup too.
+  plan keeps the HTML page of the answer as the next mockup version, `v<n>`: the text from the first
+  `<!doctype html` or `<html` (any case) to the last `</html>`, with `n` one more than the highest version of the
+  plan. The plan keeps 10 versions: when it keeps an 11th, the lowest goes. A mockup that has another name, such as
+  `mockup`, stays as it is. The talk gets the text outside the page, then `[mockup v<n> saved]`. Its line in
+  `messages.jsonl` also has `mockup` set to `v<n>`, and each other line of the planner has `mockup` set to null, so
+  the Board can tell a mockup turn from an answer that only ends with that text. A line with no `mockup` was saved
+  before the plan wrote it. The Board takes such a line for a mockup turn when it ends with that text and its version
+  is higher than the version of each mockup turn before it. An answer with no
+  HTML page ends the turn failed with the reason "the answer has no HTML document", and the plan keeps nothing of
+  it. A `plan resume` of that turn keeps its page as the next version too. Each next turn of the plan gets the
+  newest version after the decisions, under "The newest mockup of the plan": the whole page when it is 300,000
+  bytes or less, else a line that says it is too large to give.
+- `plan draft <id> [--rev <planRev>]` starts a turn that asks the planner to write the plan and its issues from the
+  decisions as you chose them and the newest mockup: one fenced block that starts with three backticks and the word
+  `plan`, and one that starts with three backticks and the word `issues` and holds a JSON array of issues with
+  `title` and `body`. The command changes nothing and exits 2 while a decision has no choice, or the plan has no
+  decision: "each decision needs a choice first". When the turn ends with an answer, the plan keeps the plan block
+  as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
+  `batch`, with the newest mockup version when the turn started, or `null` when the plan had none. The batch is kept only when `plan file`
+  can read it (2 to 40 issues). Else the turn ends failed with the reason, and the plan keeps neither. A draft keeps
+  no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too.
 - `plan resume <id> [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
   failed or it timed out.
-- `plan stop <id> [--rev <planRev>] [<run>]` stops the turn that runs, with each process that it started. The
-  messages, the events and the output of the earlier turns stay. If the turn ended before the stop got to it, the
-  command says how it ended. With `<run>`, the command stops only that run: if another run of the plan runs, it stops
-  nothing and exits 2.
-- With `--rev`, `plan resume` and `plan stop` change nothing and exit 2 if the plan's `planRev` (in `plan list`) is
-  not that number, for example when a run started after you read it.
-- `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `saved` tells
-  if the plan has a decision, a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
+- `plan stop <id> [--rev <planRev>] [<run> | --round <n>]` stops the turn that runs, with each process that it
+  started. The messages, the events and the output of the earlier turns stay. If the turn ended before the stop got
+  to it, the command says how it ended. With `<run>`, the command stops only that run: if another run of the plan
+  runs, it stops nothing and exits 2. With no `<run>`, when the last review round of the plan runs, the command also
+  stops that round, before the turn: each seat stops, the round's worktree goes, and `round.json` says `stopped`. A
+  seat that ended before the stop keeps its own reason. The costs of the seats that ran, the Judge too, go into
+  `plans/spend.jsonl` once. With `--round <n>`, the command stops only review round `<n>` and no turn: if another
+  round of the plan runs, it stops nothing and exits 2.
+- `plan pick <id> <decision> <option | none> [--rev <planRev>]` keeps the option you pick, for example `B`, as the
+  `chosen` of the decision that the plan keeps as `<decision>`. `none` takes the choice away. A changed choice adds 1
+  to the plan's `planRev` and makes the last review stale. The command changes nothing and exits 2 for a decision the
+  plan does not have, an option the decision does not have, or while a turn runs: pick again when it ends.
+- With `--rev`, `plan draft`, `plan resume`, `plan stop` and `plan pick` change nothing and exit 2 if the plan's `planRev` (in
+  `plan list`) is not that number, for example when a run started after you read it.
+- `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `runUsd` is
+  the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
+  the first line of the first message you sent to the plan, 80 characters at most. Its `saved` tells
+  if the plan has 1 decision or more and each has a choice (`plan pick`; a decision saved as `plan` does not count), a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
   decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name
-  that each one was saved as, in the same order. The decision `batch` is not in either. Its `sharedAccount` is `true`
+  that each one was saved as, and its `decisionShas` the `sha256` of each one's text, in the same order. The decisions
+  `batch` and `plan` are not in them. Its `batchFresh`
+  is `true` when the plan has a decision `batch` that `plan draft` made from the decisions and mockups as they are
+  now, or one that you kept with `plan artifact` on a plan that no draft has kept a batch for. It is `false` when the plan has no
+  `batch`, or when a pick, a decision or a mockup changed after the draft turn started, while it ran too. Its `sharedAccount` is `true`
   when the plan's last run started on the cards' Claude account as the host has no other, else `false`. A run through
   a Claude proxy uses the builder's account and gives `false`.
-  Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. Its
+  Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. The
+  round's `manifest` gives the `artifact` and `sha256` of each decision and mockup that the round reviewed. Its
   `seatsMax` is the most reviewers that `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on
   this host for each CLI, model and effort, with `n`, the count of seats in the mean. A seat that reached no model is
   not counted. Its `batch` gives the `at`, `title` and `body` of each issue of the batch, in order, as `plan file`
@@ -914,7 +967,15 @@ Plans:
   (`hold`, `missing` or `ok`): the batch that a filing froze, or else the decision `batch` when a filing can read it.
   It is `"refused"` for a decision `batch` that a filing does not take, and `null` when there is neither. Its `filing`
   gives the `state` and `reason` of the filing journal, `running` (whether its filing command still runs), and the
-  state of each issue: `null` before a filing.
+  state of each issue: `null` before a filing. Its `pins` gives the pins and boxes of the plan's Mockup lab, as
+  `plan pins` keeps them, or `[]` when the plan has none.
+- `plan pins <id> <file | ->` keeps the pins and boxes of the plan's Mockup lab, as `pins.json` in its folder. The
+  file holds one JSON array of 200 entries at most, each a JSON object, and is 262,144 bytes at most. The command
+  changes nothing and exits 2 for any other file. The file can also hold one JSON object with exactly two keys:
+  `pins`, that array, and `base`, the pins as you last read them from `plan list`. Then the whole file is
+  524,352 bytes at most, and the command keeps the pins only when the plan's pins are still `base`. If they are not,
+  it changes nothing and exits 2: read `plan list` again and send your pins with its `pins` as `base`. The pins are not an artifact: they do not change the plan's
+  `planRev` and do not make the last review stale. The Board's Mockup lab sends its pins to this command.
 - `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
   `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same
   text again changes nothing.
@@ -927,7 +988,9 @@ Plans:
   checksum of the artifacts. The round is in `reviews/<n>/round.json`: each seat with its status, and each finding
   with three fields apart. `quoteMatch` says if its quotes are true for the commit and the copy of the artifacts,
   `verdict` is the Judge's and `disposition` is yours. The consensus of a finding counts each reviewer seat, the
-  failed ones too. A review does not start while a turn runs, or when the plan has spent its cap. Its seats are not
+  failed ones too. A review does not start while a turn runs, or when the plan has spent its cap. It also does not
+  start, and exits 2, when `batchFresh` in `plan list` is `false`: "the plan has no draft of its issues for the
+  decisions as they are: run plan draft <id>". Its seats are not
   stopped at the cap. Their costs go into `plans/spend.jsonl`. The costs of the reviewers go there before the Judge
   starts, so a stop while the Judge runs keeps them. A Claude or Codex seat keeps no session of its CLI, so no other
   seat can read its work there.
@@ -940,7 +1003,8 @@ Plans:
   `--decided <k>`, the command changes nothing when that count is not `k`, for example when someone else recorded the
   finding after you read the review.
 - `plan gate <id>` exits 0 when the plan can be filed, and prints each finding that you declined. It exits 2 with the
-  cause when there is no review, the last review is stale or did not end, the plan changed after it, a seat failed, or
+  cause when there is no review, the last review is stale or did not end, a decision or a mockup changed after it (a
+  turn of talk alone does not make it stale), a seat failed, or
   a P0 finding is open, deferred or accepted. A P0 stops the plan until a new review has no P0, or until you decline
   it with a reason.
 - `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
@@ -952,8 +1016,10 @@ Plans:
   `.conveyor/project.json`) as it is filed, with its plan line and each `Depends on: @<k>` counted as the number that
   the filing gives `@<k>` (the last issue number GitHub gave in the repository, deleted issues included, plus k), or a
   repository that `gh` files in and cannot read.
-- `plan file <id>` files the plan's batch. The batch is the plan's decision `batch` (`plan artifact <id> decision
-  batch <file>`), so the review reads it too. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
+- `plan file <id> [--rev <planRev>]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
+  artifact <id> decision batch <file>`), so the review reads it too. With `--rev`, the command files nothing when the
+  plan is at another revision: for example, when another session drafted the batch again after you checked it. The
+  Board's **File** gives the revision you confirmed. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
   "issues": [{"title": "...", "body": "..."}, ...]}`. `plan` names the decision that holds the plan's Markdown.
   `mockup` names the approved mockup, and can be left out. `issues` has 2 to 40 issues: `@1` is the umbrella, `@2`
   to the last are its children, in order. `@1` is not built, so it cannot have a `Mockup lines:` line outside a fenced code block. The command
@@ -983,9 +1049,11 @@ Plans:
 
   Each turn runs in a copy of the main branch that the model cannot change. The model can read the files. It gets
   the whole talk each turn, then the plan's decisions as they are when the turn starts (`plan artifact <id> decision`),
-  but not the decision batch of a filing. One turn runs at a time in a plan. The plans are in the folder `plans/` of the state
+  but not the decisions `batch` and `plan` of a filing. One turn runs at a time in a plan. The plans are in the folder `plans/` of the state
   folder: `plan.json` (the plan's record), `messages.jsonl` (the talk), `events.jsonl` (the text as the model writes
-  it, one event a line) and `runs/` (the output of each turn). `plans/spend.jsonl` holds what each turn spent. When
+  it, one event a line) and `runs/` (the output of each turn). `plans/spend.jsonl` holds what each turn spent. The
+  planner's line in `messages.jsonl` and the end event of a turn have `usd`, the cost of that turn. Lines and events
+  that a turn wrote before this field was added have no `usd`. When
   the plan has spent its cap, or the cost of a turn is not known, `step` and `resume` exit 2 and start nothing. A
   turn stops when its cost gets to the part of the cap that is left. A Codex turn reads its cost from the session
   file Codex keeps as it runs. A CLI that gives its cost only at the end of a turn stops there. Only the user that
@@ -1182,8 +1250,8 @@ GitHub and releases:
   `release-run atonce --machine local` prints that number for a run on this machine.
   Add `--machine local` at the end to run that one suite on this machine, whatever `control suite-machine` chose.
   `release-run fixcards <version>` files the fix cards of the failed test files of that version's failed run,
-  bundled by area. It files no card for a file that an open fix card filed after that run ended names
-  ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)).
+  bundled by area. It files no card for a file that an open fix card filed after that run ended names, unless that
+  card waits for your release ([Fix cards of a failed suite](releases.md#fix-cards-of-a-failed-suite)).
 - `release-scan dismiss <pattern id> <file> <line> --why <reason> [--sha <commit>] [--base <tag>]` marks one
   warning of the last diff scan of `release-prep` as a false hit. It keeps `{id, file, text, why, time}` in `release/scan-dismissed.json`
   in the cards folder, where `text` is that line at the commit the scan read (at the tag, for a pattern whose `side`

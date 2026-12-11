@@ -318,12 +318,14 @@ def change_cases(pairs: list[tuple[str, str]], nocase: Iterable[str] = ()) -> li
 
 
 def main_links(links: dict, changed: Iterable[str], exists: Callable[[str], bool]) -> list[str]:
-    """mainlinks(): the test files linked under `main:<file>` for each file main changed, those there, sorted."""
+    """mainlinks(): the test files linked under `main:<key>` for each file main changed, those there, sorted. <key>
+    matches as links_to() matches a key (link_rx(): main:src/x/** links each file under src/x)."""
+    pats = [(k[5:], v, link_rx(k[5:]) if "*" in k else None) for k, v in links.items() if k.startswith("main:") and isinstance(v, list)]
     out = set()
     for f in changed:
-        v = links.get("main:" + f)
-        if isinstance(v, list):
-            out.update(x for x in v if isinstance(x, str))
+        for p, v, rx in pats:
+            if p == f or (rx is not None and rx.fullmatch(f)):
+                out.update(x for x in v if isinstance(x, str))
     return sorted(x for x in out if exists(x))
 
 

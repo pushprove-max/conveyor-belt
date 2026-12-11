@@ -78,4 +78,15 @@ q '.panels.health.data.records[0].pushing' "$(jq -c . <<<"$PUSHING")" "Health's 
 UN='[{"card": "c1", "issue": 7, "sha": "abc1234def01", "since": "2026-12-09T11:00:00Z"}]'
 parts '{"limit": null}' "$(snap "{\"health\": {\"unpushed\": $UN}}")"
 q '.panels.board.data.unpushed | map(.sha)' '["abc1234def01"]' "the Board's unpushed carries each landing's sha"
+
+# Bug it catches (#3227): `conveyor.sh board` moved an installed Board to a new release, and the service published
+# Health before its first --update, so update.json's install named the release before as the one running. A record of
+# the install this Board runs from still shows.
+parts '{"limit": null}' "$(snap)"
+PP_MAIN=$T/project BOARD=$T/versions/$(printf 'b%.0s' {1..40})/.claude
+echo '{"checkedAt": "2026-12-09T11:00:00Z", "head": null, "error": null, "ahead": null, "moved": null, "install": "aaaaaaaaaaaa"}' > "$OUT/update.json"
+q '.panels.health.data.update' 'null' "a record of the install before is not this Board's"
+echo '{"checkedAt": "2026-12-09T11:00:00Z", "head": null, "error": null, "ahead": null, "moved": null, "install": "bbbbbbbbbbbb"}' > "$OUT/update.json"
+q '.panels.health.data.update.install' '"bbbbbbbbbbbb"' "a record of this Board's install shows"
+unset PP_MAIN BOARD
 echo "dashboard-panels: ok"

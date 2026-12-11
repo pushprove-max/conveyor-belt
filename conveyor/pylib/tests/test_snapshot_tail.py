@@ -228,6 +228,18 @@ class Moved(unittest.TestCase):
         self.assertEqual(sight, want)
         self.assertEqual(json.loads(moved), {**want, "2": MOVED["2"], "7": MOVED["7"]})
 
+    def test_owned_stays_while_the_issue_stays_in_held(self):
+        """Bug caught (#3233, review E5): the snapshot wrote each entry anew and dropped owned, the owner's last hold of
+        an issue held already (movedhold()), so the Foreman's released-but-held check refused again on the owner's
+        hold after the next snapshot. An issue seen out of Held (#3, in Queue) loses it; the sight never shows it."""
+        was = {k: {"col": "held", "at": "2026-11-01T00:00:00Z", "owned": "2026-11-02T00:00:00Z", "seen": "2026-11-02T00:00:00Z"}
+               for k in ("1", "3")}
+        sight, kept = self.run_moved(json.dumps(was), json.dumps({"held": [1]}))
+        want = fresh({"1": "2026-11-01T00:00:00Z"})
+        self.assertEqual(sight, want)
+        # #2, an alone hold the record no longer has, with no entry, is not written (test_sight).
+        self.assertEqual(json.loads(kept), {**{k: v for k, v in want.items() if k != "2"}, "1": {**want["1"], "owned": "2026-11-02T00:00:00Z"}})
+
     def test_unreadable_files(self):
         """Bug caught: a moved.json or control record that does not read stops the sight, or an entry that is not an
         object is written over: none reads as {}, a control record that does not read keeps no hold out, and a

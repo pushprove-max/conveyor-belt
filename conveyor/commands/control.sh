@@ -62,15 +62,18 @@ else case ${1:-}:${2:-} in model:* | reviewer:* | judge:* | tests:* | fix:* | te
     . "$HERE/lib/testaction.sh" || exit 1
     [[ ! ${2:-} =~ ^c[0-9]{8}T[0-9]{6}-[A-Za-z0-9._-]+-0$ ]] || . "$HERE/lib/testcardact.sh" || exit 1
   fi
+  # `release <issue>` of the umbrella of a split into cards releases its held parts (umbrellaparts(), control()).
+  if [ "$tcact" = release ] && [ ${#tcids[@]} = 0 ]; then . "$HERE/lib/testaction.sh" && . "$HERE/lib/testcardact.sh" || exit 1; fi
   if [ ${#tcids[@]} != 0 ]; then
     for tcx in "${tcnums[@]}"; do [[ $tcx =~ ^[1-9][0-9]{0,8}$ ]] || { echo "conveyor: control $tcact: \"$tcx\" is neither an issue number nor a card id of a card with no GitHub issue; nothing changed" >&2; exit 2; }; done
     . "$HERE/lib/testaction.sh" || exit 1
     . "$HERE/lib/testcardact.sh" || exit 1
-    # An owner's release of an umbrella a split holds is refused before a card is released, so nothing changes
-    # (splitrefuse(), lib/control.sh); control() checks it again under the lock.
+    # An owner's release of an umbrella a split into GitHub issues holds is refused before a card is released, so
+    # nothing changes (splitrefuse(), lib/control.sh); control() checks it again under the lock, and releases the
+    # parts of an umbrella of a split into cards.
     if [ "$tcact" = release ] && [ ${#tcnums[@]} != 0 ] && [ -z "${CONVEYOR_RELEASEBY:-}" ]; then
       tcc=$(ctl) || exit 1
-      splitrefuse "$tcc" "${tcnums[@]}" || exit $?
+      splitrefuse --cards "$tcc" "${tcnums[@]}" > /dev/null || exit $?
     fi
     # With issue numbers too, the cards' lines wait: a control that saves prints one line for the whole list, and one
     # that fails prints them, as the cards were changed.

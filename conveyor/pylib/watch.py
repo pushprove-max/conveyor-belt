@@ -118,7 +118,6 @@ STATE_FILES = {'cards.jsonl': 'record', 'retried.jsonl': 'record', 'pushed': 're
 MAP_FILES = ('test-map.run.json', 'test-map.json')
 # Asked for while another waits, the one that says more is kept: a refresh is the least, then GitHub's.
 RANK = {None: 0, 'refresh': 1, 'github': 2}
-GITHUB_URL = re.compile(r'github\.com[:/]([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(\.git)?$')
 
 
 # The leader of a snapshot's session: it runs the snapshot (argv[3:]) and holds the read end of a pipe (argv[1]) whose
@@ -477,12 +476,15 @@ class Stream:
 
     # ---- the pieces of a snapshot line that conveyor.sh snapshot does not give ----
     def origin(self):
+        """The GitHub link of the main checkout's origin, read by the engine's one parser of it (ghslug(),
+        lib/ghremote.sh); None for another URL. Bug: a parser of its own here gave None for a URL that ends in /."""
         try:
-            url = subprocess.run(['git', '-C', self.main, 'remote', 'get-url', 'origin'], capture_output=True, text=True, timeout=10).stdout.strip()
+            r = subprocess.run(['bash', '-c', '. "$1" && ghslug "$(git -C "$2" remote get-url origin 2>/dev/null)"', 'origin',
+                                os.path.join(HERE, 'lib', 'ghremote.sh'), self.main], capture_output=True, text=True, timeout=10, check=False)
         except (OSError, subprocess.TimeoutExpired):
             return None
-        m = GITHUB_URL.search(url)
-        return 'https://github.com/%s' % m.group(1) if m else None
+        slug = r.stdout.strip()
+        return f'https://github.com/{slug}' if r.returncode == 0 and slug else None
 
     def last_push(self):
         try:

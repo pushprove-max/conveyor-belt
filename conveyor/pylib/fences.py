@@ -24,8 +24,10 @@ is. With code a line of indented code outside a block is left out too: a line in
 the list items it is in, where no paragraph goes on (after a blank line, a heading or other indented code, or at the
 start of a list item); a line so indented just after paragraph text goes on that paragraph and is kept. The readers of
 a slice's note use it, so a note an issue pastes as code is not the issue's own. Only they use code 2, the loose read
-of a text the reader refuses: it refuses none of the shapes below. A line that starts an HTML block is kept, with the
-lines of its block (up to its end mark, or for a block tag or a whole tag alone the next blank line, or a line indented
+of a text the reader refuses: it refuses none of the shapes below. The reader of a planner's decision blocks
+(plandecsave() of lib/planrun.sh) calls unfenced() with mark and loose, in-process. A line that starts an HTML block is kept, with the
+lines of its block (with html False all are left out, as GitHub shows no Markdown heading in them: the Chain heading
+reader of a brief, chained() of lib/session.sh) (up to its end mark, or for a block tag or a whole tag alone the next blank line, or a line indented
 less than its list item, which ends the item; of a comment, `<?`, `<!X` or `<![CDATA[`, which a browser hides, only
 its first line), none read as a fence or as indented code, and no paragraph goes on after it; a whole tag alone after
 paragraph text is that paragraph's text, but not after a list marker; a code fence in a quote is text; a carriage
@@ -134,8 +136,9 @@ class Reader:
     outermost item is at LI; open, n and oq: the fence character, length and quote of the open block; fq: the quote
     the fence read last follows."""
 
-    def __init__(self, inline, quote, mark, code=False, loose=False):
+    def __init__(self, inline, quote, mark, code=False, loose=False, html=True):
         self.inline, self.bq, self.mark, self.code, self.loose = inline, quote, mark, code, loose
+        self.keephtml = html  # loose: the lines of an HTML block are kept (html())
         self.icode = False  # the line read last is indented code (para())
         self.inhtml = False  # loose: an HTML block is open (html())
         self.hend = None  # its end mark, None when a blank line ends it
@@ -273,9 +276,11 @@ class Reader:
         end: the line with its end mark (HEND), or else the next blank line, or before a line indented less than its list
         item (record()). Its lines are kept, but the later lines of a
         block a browser hides (a comment), none is read as a fence or as indented code, and no paragraph is open after
-        it. Bug: the lines of a comment left open on its first line were kept, so a note in it held the issue."""
+        it. Bug: the lines of a comment left open on its first line were kept, so a note in it held the issue. With html
+        False (keephtml) none of its lines is kept."""
         self.P = self.Q = self.icode = False
-        out.append(line)
+        if self.keephtml:
+            out.append(line)
         self.inhtml, self.hend, self.hide, self.hw = True, None, False, self.W
         for start, end, hide in HEND:
             if g := start.match(self.c):
@@ -351,7 +356,7 @@ class Reader:
             self.inhtml = False
         if self.inhtml:  # loose: a line of an open HTML block (html())
             self.inhtml = not (blank(rec) if self.hend is None else self.hend.search(rec))
-            if not self.hide:
+            if not self.hide and self.keephtml:
                 out.append(rec)
             return
         # A line indented less than the list item of an open fence ends the item, and its block with it.
@@ -362,10 +367,11 @@ class Reader:
             line = self.inside(line, out) if self.open else self.outside(no, rec, line, out)
 
 
-def unfenced(text, inline=False, quote="", mark=False, code=False, loose=False):
+def unfenced(text, inline=False, quote="", mark=False, code=False, loose=False, html=True):
     """The lines of text kept (see the module's text), each with a \\n after it: text is read as a line a \\n, and a
     last \\n ends its last line. With code, indented code is left out too. Raises Unparsed on a shape the reader does
-    not read; with loose (code only) it refuses none."""
+    not read; with loose (with code, or with mark: the decision blocks of a planner's answer, plandecsave() of
+    lib/planrun.sh) it refuses none."""
     if "\r" in text:
         if not loose:
             raise Unparsed(text[:text.index("\r")].count("\n") + 1, CR)
@@ -373,7 +379,7 @@ def unfenced(text, inline=False, quote="", mark=False, code=False, loose=False):
     recs = text.split("\n")
     if recs[-1] == "":
         recs.pop()
-    r, out = Reader(inline, quote, mark, code, loose and code), []
+    r, out = Reader(inline, quote, mark, code, loose and (code or mark), html), []
     for no, rec in enumerate(recs, 1):
         r.record(no, rec, out)
     return "".join(y + "\n" for y in out)

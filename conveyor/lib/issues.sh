@@ -213,7 +213,8 @@ approved() { # <open issues, a json list>
 # back with `retry` (under the lock) once a check session starts (startcheck()) on its seat's CLI and model as set now
 # (startnow(): a model changed since is the one checked; the issue's own seat when it has one), a login made since, say. Once
 # only (startonce()). So is each such card of issue 0 by its card id, as signinback() gives it: startonce() lets only a
-# main-red fix card through (bug: one was never read here, so a main-red fix the API refused at each try stayed
+# main-red fix card and a card with no GitHub issue (a Self-heals batch, a review follow-up) through, never a Tests
+# page card (bug: one was never read here, so a main-red fix the API refused at each try stayed
 # blocked once the API answered again). The checks start API_PAUSE after the block at the soonest, and at most once every API_PAUSE
 # ($ST/startcheck holds when the last ones ran), one for each CLI, model and account.
 startagain() { # <open issues, a json list>
@@ -543,7 +544,7 @@ PRIVROW='def row: [., ('"$UNESCAPE"')] | map(gsub("[\\n\\r]"; " ")) | join(" ");
 # host file that does not read, which may name one), posts nothing: the text is kept in <state>/privacy/, the reason
 # goes to stderr, and it returns 3. With private, the check does not run and the text is posted, with no warning.
 # Before that check, an `issue create` whose last --body, -b or
-# --body-file text fails issueform() posts nothing: it prints issueform()'s reason (ISSUEFORM_WHY, ISSUEFORM_TWICE for two Done-when headings, or ISSUEFORM_FENCED for a fenced line that changes the section's items) on stderr and returns 1; so does one about Conveyor itself in a host project (pluginissue(), lib/issueform.sh, given its --repo). The argument after
+# --body-file text fails issueform() posts nothing: it prints issueform()'s reason (ISSUEFORM_WHY, ISSUEFORM_TWICE for two Done-when headings, or ISSUEFORM_FENCED for a fenced line that changes the section's items, or the Data check's, read in MAIN, with ISSUEPART of ISSUEPARTS when heldissues() files a part, and none with ISSUEFROZEN) on stderr and returns 1; so does one about Conveyor itself in a host project (pluginissue(), lib/issueform.sh, given its --repo). The argument after
 # one of GHVALUE (a gh option that takes the next argument as its value) is that value, never a flag. GHVALUE holds the
 # options that take a value in every gh write command; ghvalue adds those whose name is a switch in another command (pr
 # review's --comment, -c, -a; pr merge's -m). A switch named as a value option would hide a real -F after it from the
@@ -622,7 +623,10 @@ gh_write() { # <gh arguments>; GHGATE: a command run after the privacy check, ju
       printf '%s' "$a" > "$h.body.$n" || return 3; args+=("$pre$h.body.$n")
     else ghnamed a "$a"; args+=("$a"); fi
     printf '%s\n' "$a" >> "$h"
-  done; if [[ $cmd == "issue create" || $cmd == "issue new" ]] && { ! issueform "$body" >&2 || ! pluginissue "$repo" "$h"; }; then rm -f "$h" "$h".body.*; return 1; fi
+  done
+  # ISSUEFROZEN (heldissues(), a plan's filing that goes on): the body is frozen, so issueform() makes no Data check.
+  local fa=("$MAIN" "${ISSUEPART:-0}" "${ISSUEPARTS:-0}"); [ -z "${ISSUEFROZEN:-}" ] || fa=()
+  if [[ $cmd == "issue create" || $cmd == "issue new" ]] && { ! issueform "$body" "${fa[@]}" >&2 || ! pluginissue "$repo" "$h"; }; then rm -f "$h" "$h".body.*; return 1; fi
   # GitHub decodes escapes in what it posts: JSON's in api's --input, then GraphQL's in a query, so "\/home" and
   # "\\u002fhome" post /home. The raw text alone misses that: each decoding, until none is left, is checked as well.
   jq -Rrs "$UNESCAPE" "$h" > "$h.body.dec" && cat "$h.body.dec" >> "$h" \

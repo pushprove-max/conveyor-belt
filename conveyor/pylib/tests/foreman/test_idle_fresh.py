@@ -139,15 +139,16 @@ class Paused(unittest.TestCase):
             with self.subTest(snapshot=name):
                 self.assertEqual((os.path.exists(w), n, later), (kept, 0 if kept else 1, []), f"{name}: gone {gone}")
 
-    def test_the_waiter_pattern_matches_both_forms(self):
+    def test_the_waiter_pattern_matches_each_form(self):
         # Issue 3131. Bug it catches: pending_run (lib.sh) reads IDLERE with grep -E; a pattern that grep does not
         # read as idle.py's re does would relay a paused line that no fresh check read, or hold back other wakes.
-        lines = ["acme: " + idle.IDLETEXT, "acme: " + idle.PAUSED.format(12), "acme: paused: x released card(s) wait",
-                 "acme: a card is ready"]
+        # The held line (#3233) too: unmatched, idle_fresh.py never checked it again and a release since was relayed as idle.
+        lines = ["acme: " + idle.IDLETEXT, "acme: " + idle.PAUSED.format(12), "acme: " + idle.HELD.format(2, "c1-acme-0, #12"),
+                 "acme: " + idle.PAUSEDHELD.format(3, 1, "#12"), "acme: paused: x released card(s) wait", "acme: a card is ready"]
         r = subprocess.run(["grep", "-E", "--", idle.IDLERE], input="".join(x + "\n" for x in lines), capture_output=True,
                            text=True, check=False)
-        self.assertEqual((r.stdout.splitlines(), r.stderr), (lines[:2], ""), f"grep -E {idle.IDLERE!r} of {lines}")
-        self.assertEqual([idle_fresh.lineof(x) for x in lines], [("acme", lines[0][6:]), ("acme", lines[1][6:]), None, None])
+        self.assertEqual((r.stdout.splitlines(), r.stderr), (lines[:4], ""), f"grep -E {idle.IDLERE!r} of {lines}")
+        self.assertEqual([idle_fresh.lineof(x) for x in lines], [("acme", x[6:]) for x in lines[:4]] + [None, None])
 
 
 class Unread(unittest.TestCase):

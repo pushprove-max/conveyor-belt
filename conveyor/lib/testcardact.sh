@@ -75,11 +75,15 @@ testcardact() { # <hold | release | shut> <card id>...
   # it, so a Needs-you item's old Release it does not release a hold set after the card was filed held (a card's
   # release has no HOLDLOG line). It is a mark, not a time: a clock set back would date a new hold before the item.
   # One held already keeps its reheld, or none. A release takes away filedheld too (tcput(), lib/testaction.sh): the
-  # hold the card was filed with is gone.
-  jq -c --argjson ids "$ids" --arg a "$act" --argjson g "$given" 'def named: (.id | IN($ids[])) or (.card | IN($ids[]));
+  # hold the card was filed with is gone. Each hold, of a card held already too, stamps heldat (clock()): the time of the
+  # owner's last hold of the card, which the Foreman's released-but-held check (pylib/foreman/relheld.py) takes as its
+  # own hold, not its issue's, when it is at or after the issue's release; a release takes it away with held.
+  x=''; [ "$act" != hold ] || x=$(clock) || { exec {lock}>&-; echo "conveyor: the clock could not be read; nothing changed" >&2; return 1; }
+  jq -c --argjson ids "$ids" --arg a "$act" --argjson g "$given" --arg t "$x" 'def named: (.id | IN($ids[])) or (.card | IN($ids[]));
     def mark: if has("foreman") then . else .foreman = (.held == true and (.file | type) == "string") end;
     {cards: (if $a == "shut" then map(select((named and (.card == null or (.card | IN($g[])))) | not))
-      else map(if named then mark | (if $a != "hold" then del(.held, .reheld, .filedheld) elif .held == true then . else .held = true | .reheld = true end)
+      else map(if named then mark | (if $a != "hold" then del(.held, .reheld, .filedheld, .heldat) elif .held == true then .heldat = $t
+        else .held = true | .reheld = true | .heldat = $t end)
         else . end) end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
     || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the record of the Tests page's cards could not be written; nothing changed" >&2; return 1; }
   exec {lock}>&-
@@ -93,6 +97,56 @@ testcardact() { # <hold | release | shut> <card id>...
         else echo "conveyor: card $x was shut before it was picked; it is taken off the record and never picked"; fi ;;
     esac
   done
+}
+# The owner's `control release <issue>` of the umbrella of a split into cards with no GitHub issue, once control()
+# (lib/control.sh) saved the release on the issue, which stays held as the umbrella: each part of the split (an entry
+# labelled "Split part of #<issue>" with that parent, as splitcards() and growparts() make them) held by the hold it
+# was made with (filedheld: the issue was held then) loses that hold (testcardact()), so it is picked in its turn. One
+# line a part on stderr: each part released, and each part that stays held for another reason: a wait on the cards
+# its `Depends on:` lines name that are not done (by testpick()'s reading: TALANDED, TADEPLANDED, lib/paths.sh), a
+# hold of its own (`control hold <card id>`), its card's block for your yes to a visible change, or its card's block on
+# a sibling shut without landing (waitsOn, partshut(), lib/partwait.sh: bug, such a part had no line); that line gives
+# no id to shut, as the part's entry id can name an older card of it. A part held by the
+# issue's hold that also waits loses that hold, as the pick takes it once the cards it waits on are done. With no such
+# part, one line says so. The record and the lines go to jq on its input and in files: Linux refuses an argument of
+# 128 KiB or more. Bug: the parts kept the issue's hold, and the release of the issue stopped at the umbrella, so the
+# loop went idle.
+umbrellaparts() { # <issue>...
+  local rec ls off x t id n w ids=() out=()
+  rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'
+  # names: the owner's yes stop (YES, yesforms(), lib/records.sh), which a `control release` from the shell has not read yet.
+  names && [ -n "${YES:-}" ] && ls=$(stdb ask issue cards 0 && echo && endedrecs) \
+    || { echo "conveyor: the pack or the card records could not be read, so the held parts of #$* were not released; run the release again" >&2; return 1; }
+  off=$(offlanded <<<"$ls") || off='' # the landings off main, as testpick() reads them: main unread, each landed line is done
+  # Fields split by a unit separator, not a tab: read joins tabs in a row, so an empty field would shift the next.
+  x=$(printf '%s\n%s\n' "$rec" "$ls" | jq -Rrn --rawfile off <(printf '%s' "$off") --arg yes "$YES" --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" \
+    "$DEPS$TALANDED$TADEPLANDED"'input | fromjson as $r | [inputs | fromjson? | objects] as $l
+    | talanded($l; $off) as $landed | taentlanded($l; $landed) as $entrylanded
+    | def ended($k): [$l[] | select(.card == $k and (.step | IN("landed", "closed", "blocked")))] | last;
+    $ARGS.positional[] | tonumber as $n | [$r[] | select(.parent == $n and .label == "Split part of #\($n)")
+      | ([.body = (.body // "") + "\n" + (.pdeps // "") | carddeps[] | select(tadeplanded($r; $landed; $entrylanded) | not)] | join(", ")) as $w
+      | if .held == true and .filedheld == true then "\(if $w == "" then "rel" else "relwait" end)\u001f\(.id)\u001f\($n)\u001f\($w)"
+        elif .held == true then "own\u001f\(.id)\u001f\($n)\u001f"
+        elif (.card | type) == "string" and (ended(.card) | .step == "blocked" and ((.reason | strings) // "" | startswith($yes)))
+        then "yes\u001f\(.id)\u001f\($n)\u001f\(.card)"
+        elif (.card | type) == "string" and $w != "" and (ended(.card) | .step == "blocked" and (.waitsOn | type) == "string")
+        then "shut\u001f\(.id)\u001f\($n)\u001f\(ended(.card).waitsOn)"
+        elif .card == null and $w != "" then "wait\u001f\(.id)\u001f\($n)\u001f\($w)" else empty end] as $p
+      | if $p == [] then "none\u001f\u001f\($n)\u001f" else $p[] end' --args "$@") \
+    || { echo "conveyor: the parts of #$* could not be read, so none was released; run the release again" >&2; return 1; }
+  while IFS=$'\x1f' read -r t id n w; do
+    case $t in
+      rel) ids+=("$id"); out+=("conveyor: card $id, a part of #$n, is released: it is picked in its turn") ;;
+      relwait) ids+=("$id"); out+=("conveyor: card $id, a part of #$n, is released from the hold of #$n but stays held: it waits on card $w, which has not landed; it is picked in its turn once that card lands") ;;
+      wait) out+=("conveyor: card $id, a part of #$n, stays held: it waits on card $w, which has not landed; it is picked in its turn once that card lands") ;;
+      own) out+=("conveyor: card $id, a part of #$n, stays held: it has a hold of its own; release it with \`conveyor.sh control release $id\`") ;;
+      shut) out+=("conveyor: card $id, a part of #$n, stays blocked: it waits on card $w, which was shut without landing; retry that card with \`conveyor.sh retry $w\`, or shut this part") ;;
+      yes) out+=("conveyor: card $id, a part of #$n, stays held: its card $w waits for your yes to a visible change; answer it in Needs you on the Board") ;;
+      none) out+=("conveyor: #$n is the umbrella of a split: none of its parts is held by its hold, so no part was released") ;;
+    esac
+  done <<<"$x"
+  [ ${#ids[@]} = 0 ] || testcardact release "${ids[@]}" >/dev/null || return 1
+  printf '%s\n' "${out[@]}" >&2
 }
 # `conveyor.sh cardyes <card id> <line>`: the Board's Approve or Decline of a card with no GitHub issue that waits for
 # the owner's yes to a visible change (YES) or to a lint policy change (LINTYES, cardready(), lib/cardland.sh; its yes
@@ -322,7 +376,7 @@ decideissuekept() { # <card id> <"<issue> <newest card>" the first check printed
 }
 
 carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
-  local rec ent why cur at
+  local rec ent why at
   if [ ! -e "$TACARDS" ]; then rec='[]'; else rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) \
     || { echo "conveyor: the record of the cards with no GitHub issue could not be read; nothing changed" >&2; return 1; }; fi
   ent=$(tcentry "$1" "$rec") || return 1
@@ -337,19 +391,27 @@ carddecideon() { # <card id> <decision>, under TACARDS.lock (carddecide())
     why=$(tcfixed "$1") || { echo "conveyor: the lines of card $1 could not be read; nothing changed" >&2; return 1; }
     [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
   fi
+  carddecideentry "$1" "$ent" || return
+  at=$(clock)
+  tcdecidewrite "$1" "$rec" "$ent" "$2" "$at" || return 1
+  decidesaid "$1" "$at"
+}
+# Refuses a decision on <card> by its entry <entry> of TACARDS (null for none): exit 2 and a line on stderr when the
+# card has no entry, is no longer its entry's card (a retry gave the entry a new one), or the entry's card is in flight,
+# landed or closed (tcfixed()); 1 when a record does not read. Read only: carddecideon() under the lock, and
+# decidefresh() (lib/decision.sh) before a FILE answer's filing, so a stale card files nothing.
+carddecideentry() { # <card id> <entry>
+  local why cur
   why=$(jq -r --arg c "$1" 'if . == null then "is in no entry of the record of the cards with no GitHub issue"
     elif $c != .id and $c != .card then "is no longer the card of its entry: its card is \(.card); decide on that card"
     elif (.id | type) != "string" or (.body | type) != "string" then "has an entry with no id or no body"
-    else "" end' <<<"$ent") || return 1
+    else "" end' <<<"$2") || return 1
   [ -z "$why" ] || { echo "conveyor: card $1 $why; nothing changed" >&2; return 2; }
-  cur=$(jq -r '.card // "" | strings' <<<"$ent")
+  cur=$(jq -r '.card // "" | strings' <<<"$2")
   if [ -n "$cur" ]; then
     why=$(tcfixed "$cur") || { echo "conveyor: the lines of card $cur could not be read; nothing changed" >&2; return 1; }
     [ -z "$why" ] || { echo "conveyor: card $1 $why; $DECIDEONLY; nothing changed" >&2; return 2; }
   fi
-  at=$(clock)
-  tcdecidewrite "$1" "$rec" "$ent" "$2" "$at" || return 1
-  decidesaid "$1" "$at"
 }
 # The answer to the question a build session of <card>, a card with no GitHub issue and no main-red fix card, asked
 # (askowner(), answerkeep(), lib/decision.sh), as <decision> at <time>, at the end of the body of its entry, as decide

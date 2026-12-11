@@ -152,6 +152,22 @@ t_packfilestub() {
     [ $? = 2 ] || fail "the one-file runner passed $x, a file of a kind it cannot run"
   done
 }
+# Self-heals entry hc9963d7c8827. Bug it catches: the one-file runner refused (exit 2) a JSON fixture of a tests
+# folder (conveyor/pylib/tests/steppills-card.fixture.json), which the default tests.patterns (tests/) take for a test
+# file, so the card that changed it failed its test step. It now passes with nothing run; a .json named as a test file
+# (*.test.json) is still refused. The runner is called directly: only its choice of kind is under test.
+t_packfilejson() {
+  setup '[]'
+  packcopy .conveyor/test-file.sh .conveyor/test-share.sh
+  fx_wt :
+  mkdir -p "$FXWT/t/tests" && printf '{}\n' > "$FXWT/t/tests/card.fixture.json" && printf '{}\n' > "$FXWT/t/tests/a.test.json" \
+    || fail "the JSON files could not be written"
+  local out
+  out=$(cd "$FXWT" && bash .conveyor/test-file.sh t/tests/card.fixture.json 2>&1) && [[ $out == *'nothing to run'* ]] \
+    || fail "the one-file runner failed on a JSON fixture of a tests folder: $out"
+  (cd "$FXWT" && bash .conveyor/test-file.sh t/tests/a.test.json) > /dev/null 2>&1
+  [ $? = 2 ] || fail "the one-file runner passed t/tests/a.test.json, a JSON file named as a test file"
+}
 # Bug it catches: the one-file runner started a card's test file with no share of the temp space, so a file started
 # when the space could not hold its share (the host file's testTmpMB), and wrote into what the belt needs. Here the
 # share is larger than any space and the host file's testTmpWaitSec is 0: the file does not start.
@@ -246,7 +262,7 @@ t_packkeepkill() {
     || fail "the runner of a case whose keeper's timer and watch do not end on TERM did not end in $lim s with the case passed (exit $rc): $(cat "$d/out")"
 }
 # The inner case of t_packkeepkill: with PACK_KEEPSTOP set, it stops every other child of its keeper (its timer and its
-# watch) and passes. Without it, as in a run of this file's cases, it does nothing.
+# watch) and passes. Without it, as in a run of this file's cases and in t_packguardwake, it does nothing.
 t_packkeepstop() {
   [ -n "${PACK_KEEPSTOP:-}" ] || return 0
   local me=$BASHPID c n=0 kids=()
@@ -255,6 +271,23 @@ t_packkeepstop() {
   until mapfile -t kids < <(case_kids "$me"); [ ${#kids[@]} -ge 2 ] || [ $((n += 1)) -gt 100 ]; do sleep 0.05; done # sleep: the keeper tells no one when its timer starts
   [ "$n" -le 100 ] || fail "the keeper $$ had not 2 other children (its watch and its timer) in 5 s: ${kids[*]}"
   for c in "${kids[@]}"; do kill -STOP "$c"; done
+}
+# Bug it catches (#3229): once a case ended, its keeper (case_keep, tests/lib.sh) ended its guard with USR1 and waited
+# for it. A USR1 that came after the guard's last look for traps and before its `read -t` began was not acted on until
+# that read timed out: the keeper, the case's slot and its file waited the case's time limit and 3 s more after the
+# case passed, and landas.test.sh and branch.test.sh, whose cases pass in about 100 s, were stopped at their own 300 s
+# limit. The keeper now wakes the guard with a line on its clock FIFO, which waits there for a read that begins later.
+# The lost USR1 is a race; here it is lost deterministically: the runner starts with USR1 ignored, which its keepers
+# and guards inherit and cannot trap. Its one case (packkeepstop, PACK_KEEPSTOP unset) passes at once, so its run must
+# end well before its guard's limit: this file's 120 s and 3 s, as tests/lib.sh sets the load factor to 1 for the
+# runner it starts.
+t_packguardwake() {
+  local d=$T/$CASE rc=0 lim
+  mkdir -p "$d"; lim=$(loadlimit 40) # under this file's limit, and under the time the unfixed guard reads for
+  ( trap '' USR1; CONVEYOR_SHELL_TEST_FILE=$SRC/tests/packrunners.test.sh CONVEYOR_SHELL_TEST_CASE=packkeepstop \
+    exec timeout "$lim" bash "$SRC/conveyor.test.sh" ) > "$d/out" 2>&1 || rc=$?
+  [ "$rc" = 0 ] && grep -q 'ok.*packkeepstop\|packkeepstop.*ok' "$d/out" \
+    || fail "the runner (started with USR1 ignored) of a case that passed at once did not end in $lim s with the case passed: its keeper waited for its guard (exit $rc): $(cat "$d/out")"
 }
 # Bug it would catch: a wait for room that moved the limit's end on for the cases' own time too, so a file whose cases
 # run past the limit after the wait never timed out. Here they sleep 30 s after an 8 s wait: exit 124, timed out.

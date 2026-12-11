@@ -72,9 +72,26 @@
 # each file's command runs with the tracer loaded, its read manifest CONVEYOR_DEPS_DIR/<its path, each / as :>, and
 # the two names unset, so a run of fileeach() that the file starts writes no manifest of its own in place of this
 # one's. The pool's workers (fe_pool) run many files in one process, so no manifest is made there.
+# Such a command also runs with no read of the user's home or a PATH folder the tracer would record (the owner's
+# choice): PATH a folder of links to the other folders' programs and the /usr folders (fe_tracepath, removed at the
+# run's end; each name finds the program it found before), so a program looked for is not missed in a home folder;
+# HOME that folder's name with .home after it, not made (jq looks for ~/.jq at each call). Both are in /tmp, a folder
+# the tracer does not record: the runner gives each file a TMPDIR of its own (share_run, .conveyor/test-share.sh), so a
+# folder in this run's TMPDIR is outside the file's. XDG_CONFIG_HOME, XDG_CACHE_HOME and XDG_DATA_HOME stay the
+# machine's, so the runner still reads the machine's host file and sh-accel cache (fullstore() drops those two reads)
+# and a test still finds what setup installed (the Board's board-venv, lib/paths.sh). The runner's shares folder
+# (share_init) is found here, with the tracer not loaded, and given as CONVEYOR_TEST_SHARES: the test slots' library
+# that CONVEYOR_TEST_SLOTS names is the engine's, outside the checkout, and a read of it would keep the pass out.
 fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file...]
-  local fc=$2 fl=$3 ls=$4 l=$5 o=$5.out f g n s i=0 nx=1 r=0 to='' sl='' ff='' fast='' red='' pc=''
-  [ -z "${CONVEYOR_DEPS_DIR:-}" ] || [ -z "${CONVEYOR_DEPS_LIB:-}" ] || fc='export LD_PRELOAD="$CONVEYOR_DEPS_LIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$CONVEYOR_DEPS_DIR/${CONVEYOR_TEST_FILE//\//:}"; unset CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB; '$fc
+  local fc=$2 fl=$3 ls=$4 l=$5 o=$5.out f g n s i=0 nx=1 r=0 to='' sl='' ff='' fast='' red='' pc='' he pd='' sd=''
+  if [ -n "${CONVEYOR_DEPS_DIR:-}" ] && [ -n "${CONVEYOR_DEPS_LIB:-}" ]; then
+    pd=$(mktemp -d /tmp/conveyor-path.XXXXXXXX) && he=$(fe_tracepath "$pd" "$PATH") || { echo "conveyor: the test run's PATH folder ${pd:-in /tmp} cannot be made" >&2; [ -z "$pd" ] || rm -rf "$pd"; exit 1; }
+    # shellcheck source=/dev/null
+    [ -z "${CONVEYOR_TEST_SLOTS:-}" ] || sd=$(. "$CONVEYOR_TEST_SLOTS" && slot_pool > /dev/null 2>&1 && echo "$SLOT_DIR/shares") || sd=''
+    printf -v he 'HOME=%q XDG_CONFIG_HOME=%q XDG_CACHE_HOME=%q XDG_DATA_HOME=%q PATH=%q CONVEYOR_TEST_SHARES=%q' "$pd.home" "${XDG_CONFIG_HOME:-$HOME/.config}" \
+      "${XDG_CACHE_HOME:-$HOME/.cache}" "${XDG_DATA_HOME:-$HOME/.local/share}" "$he" "$sd"
+    fc='export LD_PRELOAD="$CONVEYOR_DEPS_LIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$CONVEYOR_DEPS_DIR/${CONVEYOR_TEST_FILE//\//:}" '$he'; unset CONVEYOR_DEPS_DIR CONVEYOR_DEPS_LIB; '$fc
+  fi
   local -A job=() wp=() wi=() wt=() wl=() wd=() # wp to wd: fe_pool's workers, still read by fe_halt after it returns
   local -a fs=("${@:6}") ex=() fn=() fsec=() fgf=() # fgf: the load factor a file's limit grew by (fe_grow), when it grew
   local gf=${TMPDIR:-/tmp}/conveyor-grown.$$ # gf.<n>: file <n>'s grown limit and factor, as its clock (fe_clock) wrote them
@@ -122,7 +139,7 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
     local q x
     for q in "${!job[@]}"; do kill -TERM "$q" 2>/dev/null; done
     for q in "${!job[@]}"; do wait "$q"; x=$?; [ "$x" != 143 ] || x=K; fe_ended "$q" "$x"; done
-    fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out "$o"/w*.wait "$o"/w*.red; rmdir "$o" 2>/dev/null; exit 143
+    fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out "$o"/w*.wait "$o"/w*.red; rmdir "$o" 2>/dev/null; [ -z "$pd" ] || rm -rf "$pd"; exit 143
   }
   trap fe_stop TERM INT
   [ -z "$pc" ] || { fe_pool; fe_end; }
@@ -161,6 +178,28 @@ fileeach() { # <side|one> <test.fileCommand> <FILELIMIT> <LOADSCALE> <log> [file
 # fileeach()'s own parts, called by it alone (they read and set its variables), so filecmd() puts their text in its
 # command too. File <n>'s begin, logged (and printed, when the run prints as it goes), and its time limit read (fn,
 # fsec; n and s).
+# The PATH of a traced run, printed: <link folder>, made here, then the folders of <PATH> under /usr, in their order,
+# then the relative entries (an empty one: the current folder). The link folder holds a link to each program of the
+# other absolute folders that a lookup of <PATH> finds there, not in an earlier folder: each name still finds the
+# program it found. A program looked for and not found is then missed only in folders the tracer does not record. Exit
+# 1 when the folder or a link cannot be made.
+fe_tracepath() { # <link folder> <PATH>
+  local d f u all us=() rel=() new
+  IFS=: read -ra all <<<"$2:"
+  mkdir -p "$1" || return 1
+  for d in "${all[@]}"; do
+    case $d in /usr | /usr/*) us+=("$d"); continue ;; /*) ;; *) rel+=("$d"); continue ;; esac
+    new=()
+    for f in "$d"/*; do
+      [ -x "$f" ] && [ ! -d "$f" ] && [ ! -L "$1/${f##*/}" ] || continue
+      for u in "${us[@]}"; do [ ! -x "$u/${f##*/}" ] || continue 2; done
+      new+=("$f")
+    done
+    [ ${#new[@]} = 0 ] || ln -s -- "${new[@]}" "$1/" || return 1
+  done
+  all=("$1" "${us[@]}" "${rel[@]}")
+  (IFS=:; printf '%s\n' "${all[*]}")
+}
 fe_begin() { # <n> <file>
   [ "$1" = 1 ] || for g in "${l%/*}"/*; do [ ! -f "$g" ] || [ "$g" = "$l" ] || echo "=@ $(($(wc -c < "$g"))) ${g##*/}"; done >> "$l"
   echo "== $2" >> "$l"; [ -n "$sl$pc" ] || echo "== $2"
@@ -190,6 +229,7 @@ fe_shown() {
 fe_end() {
   [ -z "$ff" ] || fe_halt
   fe_shown; [ -z "$pc" ] || rm -f "$o"/w*.in "$o"/w*.out "$o"/w*.wait "$o"/w*.red; [ -z "$sl$pc" ] || rmdir "$o" 2>/dev/null
+  [ -z "$pd" ] || rm -rf "$pd" # the traced run's PATH folder (fe_tracepath)
   [ -z "$ff" ] || [ -n "$to" ] || r=1; exit "${to:-$r}" # a stopped run fails, though a marked file passed
 }
 # The seconds a file's runner of cases waited for test slots, and its runner for room in the temp space, in FE_W, read

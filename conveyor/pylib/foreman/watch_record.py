@@ -11,7 +11,7 @@ import time
 from ..rowsview import JqError
 from ..snapshot.facts import readtext
 from ..snapshot.jqv import fromdate_or
-from . import common, common_wake, idle, pushblock, watch_jq
+from . import common, common_wake, idle, pushblock, relheld, watch_jq
 
 # The poll's wait (POLL, s), the outage a record is unreachable after (DOWN_S), the longer read (SLOW_S) and the push
 # failing that wakes (PUSH_S): the bash watcher's numbers. GAP: the last wait between two polls (waitpoll(),
@@ -139,10 +139,11 @@ def ask(repo, main, *args, limit=None, err=None, merge=False, envs=None):
     return rc, out.rstrip("\n")
 
 
-def problems(text, *args, err=None, health=False, nowblocked=False):
+def problems(text, *args, err=None, health=False, nowblocked=False, held=()):
     """jq PROBLEMS of a snapshot's text, with args, each value's $idle whether it has an idle row (idle.idlerow(): idle,
     or paused with released cards that wait), $idlekey and $idletext that row's: (exit, rows). health:
-    of a health text, as {health: .}; nowblocked: NOWBLOCKED first (the status)."""
+    of a health text, as {health: .}; nowblocked: NOWBLOCKED first (the status); held: the record's released-but-held
+    parts, idlerow()'s."""
     prog = ("{health: .} | " if health else "") + PROBLEMS
     prog = (common_wake.NOWBLOCKED if nowblocked else "") + prog
     vs = common_wake.vals(text)
@@ -150,7 +151,7 @@ def problems(text, *args, err=None, health=False, nowblocked=False):
     out = []
     for t, v in [(text, (vs or [None])[0])] if one else [(json.dumps(v), v) for v in vs]:
         try:
-            row = idle.idlerow({"health": v} if health else v) if vs else None
+            row = idle.idlerow({"health": v} if health else v, held) if vs else None
         except JqError as x:
             if err is not None:
                 with open(err, "a", encoding="utf-8") as fh:
@@ -193,7 +194,8 @@ def _last(rec):
 
 
 def keepkeys(rec, hist=True):
-    """The reported keys that stay reported while the read cannot say whether their problem cleared: while gh did not
+    """The reported keys that stay reported while the read cannot say whether their problem cleared, and the new held
+    issues' keys always (each is named in one wake only, a closed and reopened one too): while gh did not
     list the open issues, health's before null (views.sh), the snapshot's open null (snapshot.sh); while the control
     record changed after the snapshot was made (controlNewer: idle.idle_of() calls no such snapshot idle) and the
     belt is still empty, the idle keys (a card on the belt ends the idle period: a kept key would hold the next idle
@@ -202,7 +204,9 @@ def keepkeys(rec, hist=True):
     again for the same check; while a follow-up is still in the queue (queue.cards), its file-change keys: a released
     card has no fileChanged (parts.fufiles() reads held cards only), so a hold again on the same commit woke again."""
     v = _last(rec)
-    keep = [] if hist else ["owed:"]
+    # A new held issue's key stays always: the engine keeps its hold while it is closed, so it reopened held as new
+    # and woke again.
+    keep = ["newheld:"] + ([] if hist else ["owed:"])
     if v is None:
         return "|".join(keep)
     h = v.get("health")
@@ -313,8 +317,11 @@ class Record:
             self.rec = common_wake.recheck(self.repo, self.main, self.rec, self.errf)
         self.histread = self.history(limit)
         kept = self.kept() if self.histread else "[]"
+        # The released-but-held parts are read only for a snapshot with an idle row, idle or paused: their names go in
+        # that row's text (idle.idlerow()).
+        held = relheld.names(self.repo) if idle.hasrow(self.rec) else []
         rc, self.cur = problems(self.rec, *self.args(), "--argjson", "await", self.awaited, "--argjson", "kept", kept,
-                                "--argjson", "owed", self.owed, "--slurpfile", "hist", self.histf, "--slurpfile", "kinds", KINDS, err=self.errf)
+                                "--argjson", "owed", self.owed, "--argjson", "filed", json.dumps(common.filed_of(self.repo)), "--slurpfile", "hist", self.histf, "--slurpfile", "kinds", KINDS, err=self.errf, held=held)
         return rc
 
     def reviewretry(self):
@@ -477,7 +484,7 @@ class Record:
                 if k not in have:
                     self.cur.append(k + "\t\t\t")
                     have.add(k)
-        # Either form of the idle row (idle.idlerow(): idle, or paused with released cards that wait) needs this marker.
+        # Any form of the idle row (idle.idlerow(): idle, or paused with released cards that wait) needs this marker.
         if not any(idle.iskey(f(x, 0)) for x in self.cur):
             rm(self.idle)
         elif not os.path.exists(self.idle):

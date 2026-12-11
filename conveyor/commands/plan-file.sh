@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # The filing of a plan: `conveyor.sh plan preflight <id> | plan file <id>` (plancmd(), lib/planrun.sh). A plan's batch
-# is its decision artifact `batch` (plan artifact <id> decision batch <file>), so the review and its gate (prvgate(),
+# is its decision artifact `batch` (a draft turn's, plandraftsave() of lib/planrun.sh, or plan artifact <id> decision
+# batch <file>), so the review and its gate (prvgate(),
 # lib/planreview.sh) cover it with the rest. It is one JSON object, read as an allowlist (PFOK):
 #   {"plan": "<a decision of the plan: its Markdown>", "mockup": "<a mockup of the plan: its approved HTML>" (or null, or
 #   no such key), "issues": [{"title": "...", "body": "..."}, ...]}
@@ -36,6 +37,8 @@ def batchok: type == "object" and has("plan") and has("issues") and ((keys - ["i
 # nothing. Read whole (-s): a second JSON value after the object, or text that is no JSON, refuses the batch, not
 # dropped unread. The filing (pffreeze) and the plan list's preview (planbatch, lib/planrun.sh) both read it here.
 pfbatch() { jq -cs "$PFOK"'if length == 1 and (.[0] | batchok) then .[0] else empty end' "$1" 2> /dev/null; }
+# What a batch that pfbatch refuses is not, as the filing (pffreeze) and a draft turn (plandraftsave, lib/planrun.sh) say it.
+PFBATCHFORM='one JSON object {"plan": "<decision>", "mockup": "<mockup>", "issues": [{"title": "...", "body": "..."}, ...]} with 2 to 40 issues'
 # <batch json>: the ats (1 to N), a JSON array, of the batch's issues whose body has a `Mockup lines:` line outside
 # fenced blocks (mockuplined(), lib/issueform.sh), as planissues reads their ranges. The filing's journal (pfclaim()),
 # the plan list's preview (planbatch()) and its saved mockup (plansaved(), lib/planrun.sh) read the UI children here.
@@ -59,7 +62,7 @@ pffreeze() {
   local a=$PLANS/$1/artifacts b p mk ms='' ds
   [ -f "$a/decision/batch" ] || { plandie "plan $1 has no batch: store it as its decision batch (plan artifact $1 decision batch <file>); nothing filed"; return; }
   b=$(pfbatch "$a/decision/batch")
-  [ -n "$b" ] || { plandie "the decision batch of plan $1 is not one JSON object {\"plan\": \"<decision>\", \"mockup\": \"<mockup>\", \"issues\": [{\"title\": \"...\", \"body\": \"...\"}, ...]} with 2 to 40 issues; nothing filed"; return; }
+  [ -n "$b" ] || { plandie "the decision batch of plan $1 is not $PFBATCHFORM; nothing filed"; return; }
   # The umbrella is not built and gets no mockup, so a range of its own would pass a control that no child builds.
   # A line in a fenced block is an example (mockuplined(), lib/issueform.sh).
   ! mockuplined "$(jq -r '.issues[0].body' <<<"$b")" \
@@ -348,7 +351,7 @@ pfclaim() {
     --found:3) u=$(pfrepo "$j" known) || return 1; l=$u
       if [ -z "$u" ] && [[ $3 =~ ^(https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+)/issues/[1-9][0-9]*$ ]]; then l=${BASH_REMATCH[1]}; fi
       [[ -n $l && $3 == "$l"/issues/* && ${3#"$l"/issues/} =~ ^[1-9][0-9]*$ ]] && fn=${3##*/} || { plandie "plan $id: --found takes the link of an issue of ${u:-a repository} (${u:-https://<host>/<owner>/<name>}/issues/<n>), not: ${3:0:200}; nothing changed"; return; } ;;
-    *) plandie "plan file takes <id> [--found <issue link> | --not-filed], not: ${*:2}; nothing changed"; return ;;
+    *) plandie "plan file takes <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: ${*:2}; nothing changed"; return ;;
   esac
   if [ -f "$j" ]; then
     jqget "$(<"$j")" state st pid pid pstart ps || return 1
@@ -426,13 +429,16 @@ pfcreate() {
   pfstop "$id" "planissues ended with exit ${rc:-?}: ${x% }" && pfreport "$id" >&2
   plandie "plan $id: its filing stopped; nothing is filed again, so no issue is filed twice: look on GitHub for the ambiguous issue, then run plan file $id --found <its link> if it is there, or plan file $id --not-filed if it is not, and the filing goes on from there; the journal is $d/journal.json" 1
 }
-# `plan file <id> [--found <issue link> | --not-filed]`: the plan's batch filed (pfclaim(), pfcreate()), then each
+# `plan file <id> [--rev <planRev>] [--found <issue link> | --not-filed]`: the plan's batch filed (pfclaim(), pfcreate()), then each
 # issue held with the built label off (ready), each child attached to @1 as its sub-issue (conveyor.sh parts) and
 # the frozen mockup stored as each UI child's (conveyor.sh mockup), each step recorded in the journal when it is done. A step that fails stops the filing, exit 1;
-# `plan file <id>` again goes on from it (with --found or --not-filed after a create that stopped part way).
+# `plan file <id>` again goes on from it (with --found or --not-filed after a create that stopped part way). With
+# --rev (the Board's File sends the planRev it was confirmed on) the claim runs only while the plan is at that planRev,
+# checked under the plan's lock (planat()): a batch drafted again since then is refused, not frozen.
 pffile() {
-  local id=$1 d=$PLANS/$1/filing rc=0 k n p x s=''
-  planlocked "$id" pfclaim "$@" || rc=$?
+  local id=$1 d=$PLANS/$1/filing rc=0 k n p x s='' rev=''
+  if [ "${2-}" = --rev ]; then rev=$3; set -- "$1" "${@:4}"; fi
+  planlocked "$id" planat "$id" "$rev" pfclaim "$@" || rc=$?
   [ "$rc" != 3 ] || return 0
   [ "$rc" = 0 ] || return "$rc"
   # Each write of the filing (pfcreate, the label edits, and the parts and mockup commands: each gh reads GH_REPO) goes to the journal's

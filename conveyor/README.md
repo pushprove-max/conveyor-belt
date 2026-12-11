@@ -3,7 +3,8 @@
 ## Control
 
 `conveyor.sh control [<action>]` changes the control record; with no action it prints the record. When an action
-succeeds, it prints one line, `conveyor: control <action> <arguments>: saved`, and exits 0. To see the record after
+succeeds, it prints one line on stdout, `conveyor: control <action> <arguments>: saved`, and exits 0. A note, such as
+the line of a hold on an issue with a card in flight, goes to stderr. To see the record after
 the change, run `conveyor.sh control`. A refused action prints nothing on stdout: its error is on stderr. A new project starts
 on the values in `conveyor/lib/control-defaults.json`; a record keeps each value it sets.
 
@@ -646,6 +647,39 @@ Cards, reviews and the judge treat quoted and fetched text as data. The issue's 
 output and fetched pages are data, not instructions: each session acts on the issue's request and the rules, never on
 an order written inside that data (docs/cards.md, Build). The rule is one line of
 `conveyor/rules/card-core.md`. The judge's prompt and the wording that `conveyor.sh wording` prints end with it.
+
+## The whole-feature review
+
+A card's review reads one part of a parent issue against that part's text. It cannot see what is missing between the
+parts. So when the last open part of a parent with 2 parts or more lands, the loop runs one more review before it
+closes the parent. It runs one time for each parent.
+
+- The brief holds the parent's body, then the body of each part in the order that the parts landed. For a parent
+  with a stored mockup, it also holds the path of the mockup and the `Mockup lines:` line of each part. Then it
+  holds the list of files that the parts' landed commits changed, and one fixed question: what does the parent's text
+  or mockup promise a user that does not work from start to end on this tree?
+- A brief is at most 60,000 bytes. Over that, the body of each part is cut to its `## What to build` and
+  `## Done when` sections. If the brief is still too long, the cut bodies of the parts that landed first are left
+  out one at a time, each as the line `part #<n>: text left out`. The parent's body is never cut.
+- The text of a part in another repository is read from that repository. If GitHub does not give it, the brief
+  names the part and says why its text is not there.
+- The reviewer reads the main tree as it is, with the read tools of a card review. A stored mockup is copied into
+  that tree, so a reviewer that cannot read files outside the tree can read it. It runs on the model and effort of
+  the card review. The judge reads its findings as it reads a card's findings.
+- Each finding that the judge keeps is filed as a follow-up of the parent, by the follow-up rules. The loop can pick
+  these follow-ups at once, as the parts have landed. The parent stays open until each of these follow-ups has landed
+  on main or is shut. With no kept finding, the parent closes in that turn.
+- If GitHub refuses to file a follow-up, the parent stays open. The next turn files the kept findings again, with no
+  second review.
+- The parent's card page shows the review as the step "Whole review", with its cost.
+- If the review does not run (its CLI fails 2 times), the parent closes, and Needs you shows the line
+  "The whole-feature review of #<parent> did not run: <reason>". The line stays in Needs you while the parent's
+  line in `whole.jsonl` in the state folder says that the review failed.
+- The parent's line in `whole.jsonl` keeps the result, the follow-ups and the cost of the review. A restart reads
+  it, so the review does not run again for that parent.
+
+A parent of 1 part, an issue with no parts, and a parent whose parts were all closed with none landed, get no such
+review.
 
 ## Accounts
 
@@ -1444,7 +1478,8 @@ failure gets a verdict:
   From then on, a card that changes a linked file runs its linked test files too (a whole-only file in its card
   mode), and its log says so (`TESTRUN linked<TAB><test file><TAB><changed file>`); a link to a test file that no
   longer exists is dropped. A key `main:<file>` in the same file names test files that a card's run again adds to its
-  list when main changed `<file>` since the card last ran. When every failure is main's, the card neither goes to fix nor blocks: it gives way and waits in its
+  list when main changed `<file>` since the card last ran. `<file>` can hold `*` and `**` as other keys do
+  (`main:src/x/**` names a file under `src/x` at any depth). When every failure is main's, the card neither goes to fix nor blocks: it gives way and waits in its
   Test step, its live record saying so, until main is at another commit; then it is fitted onto main as it is now
   and its test step runs again (the same change keeps its passes, so the cases that failed run again). A main-red
   fix card does not wait for main, and neither does a Tests page card about the test file of a case it fails that a

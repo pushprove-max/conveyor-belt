@@ -424,20 +424,22 @@ t_rerunkepttimeout() {
 # code, so an edit of that comment alone ran the file's tests again; and a `<<` shift in `$((...))` opened a heredoc,
 # so a comment line after it counted as code. a.sh, b.js and c.py each change only such a comment, d.sh only a comment
 # line after `n=$((1<<x))`: codesame() prints all four. e.sh changes a `#` inside quotes, which is data: not printed.
+# Bug it catches too (self-heals list): f.js gets ` /*` after its last `}());`, a block comment that never closes, so
+# the file no longer parses; codesame() cut it as a comment and printed f.js. It is not printed.
 t_rerunkepttrailing() {
   setup '[]'
   local w=$T/$CASE/cards/c7 f
-  for f in a.sh b.js c.py d.sh e.sh; do echo x > "$R/$f"; done
-  cachelistsetup a.sh b.js c.py d.sh e.sh
+  for f in a.sh b.js c.py d.sh e.sh f.js; do echo x > "$R/$f"; done
+  cachelistsetup a.sh b.js c.py d.sh e.sh f.js
   printf '%s\n' 'x=1 # one note' > "$w/a.sh" && printf '%s\n' 'f(); // one note' > "$w/b.js" && printf '%s\n' 'x = 1  # one note' > "$w/c.py" \
-    && printf '%s\n' 'n=$((1<<x))' '# one note' 'y=2' > "$w/d.sh" && printf '%s\n' 'echo "a # one"' > "$w/e.sh" \
+    && printf '%s\n' 'n=$((1<<x))' '# one note' 'y=2' > "$w/d.sh" && printf '%s\n' 'echo "a # one"' > "$w/e.sh" && printf '%s\n' '(function () {' '}());' > "$w/f.js" \
     && git -C "$w" add -A && git -C "$w" write-tree > "$T/$CASE/ta" \
-    && printf '%s\n' 'x=1   # another note' > "$w/a.sh" && printf '%s\n' 'f();  /* another note' > "$w/b.js" && printf '%s\n' 'x = 1 # another' > "$w/c.py" \
-    && printf '%s\n' 'n=$((1<<x))' '# another note' 'y=2' > "$w/d.sh" && printf '%s\n' 'echo "a # two"' > "$w/e.sh" \
+    && printf '%s\n' 'x=1   # another note' > "$w/a.sh" && printf '%s\n' 'f();  /* another note */' > "$w/b.js" && printf '%s\n' 'x = 1 # another' > "$w/c.py" \
+    && printf '%s\n' 'n=$((1<<x))' '# another note' 'y=2' > "$w/d.sh" && printf '%s\n' 'echo "a # two"' > "$w/e.sh" && printf '%s\n' '(function () {' '}()); /*' > "$w/f.js" \
     && git -C "$w" add -A || fail "the two trees could not be staged"
-  LASTPASS='' cachelistrun 'printf "%s\n" a.sh b.js c.py d.sh e.sh | codesame "$wt" "$(cat "$T/$CASE/ta")" "$(git -C "$wt" write-tree)" || :'
+  LASTPASS='' cachelistrun 'printf "%s\n" a.sh b.js c.py d.sh e.sh f.js | codesame "$wt" "$(cat "$T/$CASE/ta")" "$(git -C "$wt" write-tree)" || :'
   [ "$(paste -sd ' ' - < "$T/$CASE/run.out")" = "a.sh b.js c.py d.sh" ] \
-    || fail "codesame of a.sh, b.js, c.py (a comment after code changed), d.sh (a comment line after a shift in \$((...))) and e.sh (a # in quotes) did not print the first four alone: $(cat "$T/$CASE/run.out")"
+    || fail "codesame of a.sh, b.js, c.py (a comment after code changed), d.sh (a comment line after a shift in \$((...))), e.sh (a # in quotes) and f.js (an unclosed /* after its last line's code) did not print the first four alone: $(cat "$T/$CASE/run.out")"
 }
 
 # Card c7's last run of a.test.sh, b.test.sh and c.test.sh (each a helper h and the cases one, two and three) passed

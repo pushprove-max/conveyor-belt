@@ -49,6 +49,21 @@ t_prfillnow() {
   out=$(loop push-now 2>&1) && grep -q 'wrote 2 pushed lines' <<<"$out" || fail "push-now did not exit 0 saying it wrote 2 pushed lines: $out"
   [ "$(la_pushedof)" = 'c1:1:7 c2:1:8 c3:1:8' ] || fail "after push-now, cards 2 and 3 do not have one pushed line each naming pull request 8: $(la_pushedof)"
 }
+# Bug it catches: on a project whose first push put cards 1 and 2 on conveyor/landing and failed at the pull request,
+# no push had worked, so no last push named a commit (pushed()); once the pull request was opened and merged on
+# GitHub, the fill wrote no line and Push now refused. It writes a pushed line for each, naming that pull request.
+t_prfillfirst() {
+  local out
+  setup "[$(issue 1 2026-01-01),$(issue 2 2026-01-01)]"; la_prstub; tune '.push.landAs = "pr"'
+  la_land 1; la_land 2
+  # shellcheck disable=SC2016 # run in the loop's shell: the pull request is not opened after git push worked
+  ! la_eng eval 'landpr() { echo "pull request could not be opened: HTTP 502"; return 1; }; push c2 2' > /dev/null 2>&1 \
+    || fail "the first push of cards 1 and 2 did not fail at the pull request: $(tail -n 1 "$ST/cards.jsonl")"
+  "$STUB/gh" pr create --base main --head conveyor/landing --title T --body B > /dev/null && [ -e "$STUB/pr.7" ] \
+    && "$STUB/gh" pr merge 7 --merge > /dev/null || fail "pull request 7 could not be opened and merged on the stub's GitHub"
+  out=$(loop push-now 2>&1) && grep -q 'wrote 2 pushed lines' <<<"$out" || fail "push-now did not exit 0 saying it wrote 2 pushed lines: $out"
+  [ "$(la_pushedof)" = 'c1:1:7 c2:1:7 c3:0:-' ] || fail "after push-now, cards 1 and 2 do not have one pushed line each naming pull request 7: $(la_pushedof)"
+}
 # Bug it catches: while GitHub's merged pull requests could not be read, the missing lines were not written and the
 # error was dropped: Push now said nothing was unpushed, and the push of a newer card 4 opened pull request 9 and wrote
 # the pushed lines of cards 2 and 3, which 8 merged, naming 9; later fills then skipped them.

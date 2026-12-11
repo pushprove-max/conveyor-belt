@@ -22,8 +22,9 @@ capfiles() { local f; while IFS= read -r f; do [ -z "$f" ] || ! capown "$f" || r
 # the numbers were dropped, and nothing waited on them. The filed line is written only when all are filed (with no
 # number too, with a finding of its own card: capown(), cardland() then gave the landed line filing, or one only
 # about the commit), as it ends that filing; one that fails writes none, as landfail() (lib/cardland.sh) withdraws
-# each it filed. A filed line that cannot be written ends the shell (record(), lib/records.sh).
-capheals() { # <card> <issue number> <issue json>
+# each it filed. A filed line that cannot be written ends the shell (record(), lib/records.sh). <asked> (askedfiled(),
+# lib/decision.sh: the held issues the owner's FILE answers filed) goes on that line as asked, and gives it one too.
+capheals() { # <card> <issue number> <issue json> [<asked json>]
   local f a o rc=0 own='' nums=() cm=(); a=$(jq -r --arg p "$AREA" '.labels // [] | map(.name | select(startswith($p))) | .[0] // empty' <<<"$3" 2>/dev/null) || a=''
   while IFS= read -r f; do
     [ -n "$f" ] || continue
@@ -36,9 +37,9 @@ capheals() { # <card> <issue number> <issue json>
     [[ ! $o =~ ^#([0-9]+)$ ]] || nums+=("${BASH_REMATCH[1]}")
     [ "$rc" = 0 ] || break
   done
-  if [ "$rc" = 0 ] && { [ ${#nums[@]} != 0 ] || [ -n "$own" ] || [ ${#cm[@]} != 0 ]; }; then
-    record "$1" "$2" filed ok "$(jq -cn --argjson cm "$(jq -cn '$ARGS.positional' --args "${cm[@]}")" \
-      '{followups: ($ARGS.positional | map(tonumber))} + (if $cm == [] then {} else {commitonly: $cm} end)' --args "${nums[@]}")"
+  if [ "$rc" = 0 ] && { [ ${#nums[@]} != 0 ] || [ -n "$own" ] || [ ${#cm[@]} != 0 ] || [ "${4:-[]}" != '[]' ]; }; then
+    record "$1" "$2" filed ok "$(jq -cn --argjson cm "$(jq -cn '$ARGS.positional' --args "${cm[@]}")" --argjson a "${4:-[]}" \
+      '{followups: ($ARGS.positional | map(tonumber))} + (if $cm == [] then {} else {commitonly: $cm} end) + (if $a == [] then {} else {asked: $a} end)' --args "${nums[@]}")"
   fi
   [ "$rc" = 0 ] || { echo "conveyor: card $1: its findings at the follow-up depth cap could not be written to $SELFHEALS, or a P0 or P1 of them filed as its own card" >&2; return 1; }
 }
@@ -127,7 +128,10 @@ Follow-up depth: $((depth + 1))$(fuattempts "$c" "$j" "$pn" "$pm")${from:+$'\n'$
     # It starts held, each one: its parent has landed, so its Depends on: line no longer stops a pick, and followups()
     # releases it (tcrel) only once every follow-up is filed. Bug: a pick took it while a later one was filed, and that
     # filing's failure withdrew the others but left the picked one on the belt.
-    num=$(tcadd "" "$title" "$body"$'\n'"Depends on: $c" held "$(revlabel "$pn")" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${kind:+"$kind"} ${mark:+"$mark"} ${fa:+"$fa"})" "$n") \
+    # With FUNODEP set (a parent's whole-feature review: wrfile(), lib/whole.sh) it has no Depends on: line: the parts it
+    # follows have landed, and its card, the parent's, is not done while the parent waits for this follow-up.
+    local dep=$'\n'"Depends on: $c"; [ -z "${FUNODEP:-}" ] || dep=''
+    num=$(tcadd "" "$title" "$body$dep" held "$(revlabel "$pn")" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${kind:+"$kind"} ${mark:+"$mark"} ${fa:+"$fa"})" "$n") \
       || { unfile "$n" "$r"; echo "follow-up not filed (finding: ${ff[$1]:0:200}): its card could not be started"; return 1; }
     id=$num ia=--arg
   else

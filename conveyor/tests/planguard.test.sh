@@ -3,7 +3,8 @@
 # timeout: 240
 # Engine cases: the guards of the planner (lib/planrun.sh), called in the engine with no planning run: the plans folder
 # kept to its owner (plancmd()), what a stop prints (planstop()), the reads made while a decision is saved (prvput()),
-# the seat a start checks once (planstart()) and the cap of a Codex run read while its output is quiet (planwatch()).
+# the seat a start checks once (planstart()), the cap of a Codex run read while its output is quiet (planwatch()) and
+# the mockup field of a talk line (planline()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -22,6 +23,16 @@ t_planlistprivate() {
   [ "$RC" = 0 ] && [ "$(tail -n 3 "$T/$CASE/run.out" | cut -d ' ' -f 3 | sort -u)" = 700 ] \
     || fail "plan list left an older plans folder, or a folder of a plan, open to others (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+# Self-heals entry h661005c2a85d. Bug it catches: plan list closed only the folders under the plans folder, so a hard
+# link from outside it to spend.jsonl, made mode 664 under the umask 0002, kept the group's write through that link.
+t_planlistlinked() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" && mkdir -p "$PLANS" && : > "$PLANS/spend.jsonl" && chmod 664 "$PLANS/spend.jsonl" \
+    && ln "$PLANS/spend.jsonl" "$T/$CASE/link" && umask 0002 && plancmd list > /dev/null && p_owner "$T/$CASE/link"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out" | cut -d " " -f 3)" = 600 ] \
+    || fail "plan list left the ledger open to the group through a hard link from outside the plans folder (exit $RC): $(cat "$T/$CASE/run.out")"
+}
 
 # Self-heals entry h22252d6e6175 (review E4). Bug it catches: plan stop read the record after it let go of the plan's
 # lock, so a resume that started run 2 in that gap made it print that run 1 "ended running before the stop reached
@@ -29,7 +40,7 @@ t_planlistprivate() {
 t_planstopnext() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded where fx_in runs it
-  fx_in '. "$HERE/lib/planrun.sh" || exit 1
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
     mkdir -p "$PLANS/p1/runs" && : > "$PLANS/p1/runs/1.out" && : > "$PLANS/p1/messages.jsonl" || exit 1
     jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, pid: null, pstart: null}" \
       > "$PLANS/p1/plan.json" || exit 1
@@ -52,14 +63,15 @@ t_planputtemp() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded where fx_in runs it
   fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
-    mkdir -p "$PLANS/p1/artifacts/decision" "$PLANS/p1/filing" && echo "{\"id\": \"old\"}" > "$PLANS/p1/artifacts/decision/d1" \
+    mkdir -p "$PLANS/p1/artifacts/decision" "$PLANS/p1/filing" && echo "{\"id\": \"old\", \"title\": \"t\", \"options\": [{\"id\": \"A\", \"name\": \"a\"}, {\"id\": \"B\", \"name\": \"b\"}]}" > "$PLANS/p1/artifacts/decision/d1" \
       && : > "$PLANS/p1/messages.jsonl" && command chmod 775 "$PLANS/p1/filing" || exit 1
     jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"done\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
       > "$PLANS/p1/plan.json" || exit 1
     chmod() { local a=("$@"); [[ " $* " != *" -R "* ]] || a+=("$PLANS/p1/filing"); rm -rf "$PLANS/p1/filing"; command chmod "${a[@]}"; }
     mv() { [ -n "${seen:-}" ] || { seen=1; plancmd list | jq -c ".[] | {decisions, decisionNames}"; planprompt p1 | grep "^### "; }; command mv "$@"; }
-    prvput p1 decision d1 "{\"id\": \"new\"}"'
-  [ "$RC" = 0 ] && grep -qx '{"decisions":\[{"id":"old"}\],"decisionNames":\["d1"\]}' "$T/$CASE/run.out" \
+    prvput p1 decision d1 "{\"id\": \"new\", \"title\": \"t\", \"options\": [{\"id\": \"A\", \"name\": \"a\"}, {\"id\": \"B\", \"name\": \"b\"}]}"'
+  # Each decision has the whole form: plan list gives null for one that has not (plandecisions()).
+  [ "$RC" = 0 ] && grep -qxF '{"decisions":[{"id":"old","title":"t","options":[{"id":"A","name":"a"},{"id":"B","name":"b"}]}],"decisionNames":["d1"]}' "$T/$CASE/run.out" \
     && [ "$(grep -c '^### ' "$T/$CASE/run.out")" = 1 ] \
     || fail "a read made while a decision was being saved saw its unfinished file, or plan list failed (exit $RC): $(cat "$T/$CASE/run.out")"
 }
@@ -103,4 +115,191 @@ t_planwatchquiet() {
     [ ! -e "$PLANS/p1/runs/1.cap" ] || echo capped'
   grep -qx 'runner=143' "$T/$CASE/run.out" && grep -qx capped "$T/$CASE/run.out" \
     || fail "the quiet Codex run was not ended at the cap: $(cat "$T/$CASE/run.out")"
+}
+
+# Issue 3217, reviews E1 to E4. Bugs it catches, in the decision blocks of one answer (plandecsave()): block 1 of the
+# id D-01, saved as decision/d1 by `plan artifact`, made decision/D-01 beside it, and lost the owner's chosen B; block
+# 2's id, batch and a line end, passed a regex's $ and named the filing's batch once the shell cut the line end; block
+# 3's Batch is batch on a volume that ignores case; block 4's comparison of null was saved, though the Board reads it
+# as no decision; block 5's D1 is the file d1 on such a volume, though d1 holds D-01; a decision block quoted in a
+# four-backtick fence, an example, was saved; and block 6, with no closing line, was saved.
+t_plandecshapes() {
+  local b='```decision' e='```' i
+  setup '[]'
+  { printf '%s\n' "$b"; jq -cn '{id: "D-01", title: "Store", options: [{id: "A", name: "a"}, {id: "B", name: "b"}, {id: "C", name: "c"}]}'; printf '%s\n' "$e"
+    for i in $'batch\n' Batch cmp D1; do
+      printf '%s\n' "$b"; jq -cn --arg i "$i" '{id: $i, title: "T", options: [{id: "A", name: "a"}, {id: "B", name: "b"}]} + if $i == "cmp" then {comparison: null} else {} end'; printf '%s\n' "$e"
+    done
+    printf '````md\n%s\n{"id": "ex", "title": "T", "options": [{"id": "A", "name": "a"}, {"id": "B", "name": "b"}]}\n%s\n````\n' "$b" "$e"
+    printf '%s\n{"id": "open", "title": "T", "options": [{"id": "A", "name": "a"}, {"id": "B", "name": "b"}]}\n' "$b"
+  } > "$T/$CASE/answer" || fail "the answer could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    mkdir -p "$PLANS/p1/artifacts/decision" && : > "$PLANS/p1/messages.jsonl" || exit 1
+    jq -cn "{id: \"D-01\", title: \"Old\", options: [{id: \"A\", name: \"a\"}, {id: \"B\", name: \"b\"}], chosen: \"B\"}" > "$PLANS/p1/artifacts/decision/d1" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    plandecsave p1 1 "$(<"$T/$CASE/answer")"; echo "rc=$?"
+    ls "$PLANS/p1/artifacts/decision"
+    jq -c "{id, n: (.options | length), chosen}" "$PLANS/p1/artifacts/decision/d1"
+    jq -r "select(.role == \"note\") | .text" "$PLANS/p1/messages.jsonl"'
+  [ "$(cat "$T/$CASE/run.out")" = 'rc=0
+d1
+{"id":"D-01","n":3,"chosen":"B"}
+decision block 2 not saved: its id is not 1 to 64 letters, digits, dots, dashes and underscores that start with a letter or digit
+decision block 3 not saved: its id may not be Batch
+decision block 4 not saved: its comparison is not rows of a label and one cell for each option
+decision block 5 not saved: its id names the file of another decision
+decision block 6 not saved: it has no closing line of three backticks' ] \
+    || fail "plandecsave of the answer in $T/$CASE/answer did not replace d1 alone, keeping chosen B, with a note for each bad block: $(cat "$T/$CASE/run.out")"
+}
+# Self-heals entry haf7f9f6346bb. Bug it catches: plandecfile() read a saved decision a line at a time, so D-01 saved
+# by `plan artifact` as pretty-printed JSON under decision/d1, chosen B, had no id: a turn that updated D-01 made
+# decision/D-01 beside it, without the owner's choice. The block must replace d1 and keep chosen B.
+t_plandecpretty() {
+  local b='```decision' e='```'
+  setup '[]'
+  { printf '%s\n' "$b"; jq -cn '{id: "D-01", title: "Store", options: [{id: "A", name: "a"}, {id: "B", name: "b"}, {id: "C", name: "c"}]}'; printf '%s\n' "$e"; } \
+    > "$T/$CASE/answer" || fail "the answer could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    mkdir -p "$PLANS/p1/artifacts/decision" && : > "$PLANS/p1/messages.jsonl" || exit 1
+    jq -n "{id: \"D-01\", title: \"Old\", options: [{id: \"A\", name: \"a\"}, {id: \"B\", name: \"b\"}], chosen: \"B\"}" > "$PLANS/p1/artifacts/decision/d1" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    plandecsave p1 1 "$(<"$T/$CASE/answer")"; echo "rc=$?"
+    ls "$PLANS/p1/artifacts/decision"
+    jq -c "{id, n: (.options | length), chosen}" "$PLANS/p1/artifacts/decision/d1"'
+  [ "$(cat "$T/$CASE/run.out")" = 'rc=0
+d1
+{"id":"D-01","n":3,"chosen":"B"}' ] \
+    || fail "plandecsave of D-01 did not replace d1, saved over several lines, keeping chosen B: $(cat "$T/$CASE/run.out")"
+}
+# Self-heals entry h4aeda36a9418. Bug it catches: a draft's runner read the plan's artifacts for its prompt after it
+# made its worktree, outside the lock under which plango() hashed them (draftFrom.of), so mockup v1 replaced while the
+# worktree was made, then put back, reached the planner, and the batch drafted from it still read as fresh. The
+# replacement is made by the real writer, `plan artifact` (prvartifact(), which takes the plan's lock), started while
+# plango() holds that lock (at its start event), so it writes the moment the lock is let go; the runner waits for that
+# write before its first step. A prompt read anywhere in the runner, or anywhere outside plango()'s lock, gets the
+# replacement; the planner (planexec()) must be given the v1 of the start, and the prompt file is gone once the run ends.
+t_plandraftprompt() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    kd=$T/$CASE; mkdir -p "$PLANS/p1/artifacts/decision" "$PLANS/p1/artifacts/mockup" && : > "$PLANS/p1/messages.jsonl" || exit 1
+    jq -cn "{id: \"D-01\", title: \"Store\", options: [{id: \"A\", name: \"a\"}, {id: \"B\", name: \"b\"}], chosen: \"A\"}" > "$PLANS/p1/artifacts/decision/d1" \
+      && echo "<p>first</p>" > "$PLANS/p1/artifacts/mockup/v1" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"done\", run: 0, pid: null, pstart: null, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    echo "<p>second</p>" > "$kd/second" && mkfifo "$kd/wrote" && exec {wf}<>"$kd/wrote" || exit 1
+    # The writer holds no lock descriptor of plango(), as the runner holds none: it waits on the lock itself.
+    eval "$(declare -f planevent | sed "1s/planevent/planevent0/")"
+    planevent() { [ -e "$kd/asked" ] || { : > "$kd/asked"; ( prvartifact p1 mockup v1 "$kd/second" > /dev/null; echo "wrote $?" >&"$wf" ) {PIX}>&- {PLK}>&- 8>&- & }; planevent0 "$@"; }
+    eval "$(declare -f planrun | sed "1s/planrun/planrun0/")"
+    planrun() { read -t 60 -r -u "$wf" x && echo "$x" > "$kd/w" || return 1; planrun0 "$@"; }
+    planexec() { cat > "$kd/fed"; }
+    # The runner lives on after plango() returns: the case waits on its end (planfinish(), its last step), not on a poll.
+    mkfifo "$kd/end" && exec {ef}<>"$kd/end" || exit 1; eval "$(declare -f planfinish | sed "1s/planfinish/planfinish0/")"
+    planfinish() { planfinish0 "$@"; echo end >&"$ef"; }
+    planlocked p1 plango p1 "$PLANDRAFT" draft seated || exit 7
+    read -t 60 -r -u "$ef" _ || exit 8
+    grep -c "<p>first</p>" "$kd/fed"; grep -c "<p>second</p>" "$kd/fed"; cat "$kd/w" "$PLANS/p1/artifacts/mockup/v1"; ls "$PLANS/p1/runs"'
+  [ "$RC" = 0 ] && [ "$(head -n 4 "$T/$CASE/run.out" | paste -sd ' ')" = '1 0 wrote 0 <p>second</p>' ] && ! grep -q '\.prompt$' "$T/$CASE/run.out" \
+    || fail "the draft's planner was not given mockup v1 as it was when the draft started, plan artifact did not replace it before the runner went on, or its prompt file was left (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Review follow-ups of 3217, F1 and F2. Bugs it catches (plandecsave()): an answer with a `<details>` HTML block or a
+# code fence in a quote was refused whole by the strict fence reader, so its valid `store` block was not saved; and the
+# stored decision/store, saved by `plan artifact` with a 140 KiB pros, went to jq as one argument, which Linux refuses
+# over 128 KiB, so the save failed (planfinish() then wrote no end event). The quoted decision block is an example.
+# Review E1: the fence reader imported `pylib` from the host project's folder first, so a host `pylib` with no
+# `fences` failed the import and planfinish() ended before its end event. The run starts in such a folder, with
+# PYTHONPATH on it too, and goes through planfinish(), the real caller, which must end the turn done.
+t_plandecloose() {
+  local b='```decision' e='```'
+  setup '[]'
+  { printf '<details>\n<summary>Notes</summary>\nSee below.\n</details>\n\n> %s\n> {"id": "ex", "title": "T", "options": [{"id": "A", "name": "a"}, {"id": "B", "name": "b"}]}\n> %s\n\n' "$b" "$e"
+    printf '%s\n{"id": "store", "title": "Store", "options": [{"id": "A", "name": "a"}, {"id": "B", "name": "b"}]}\n%s\n' "$b" "$e"
+  } > "$T/$CASE/answer" || fail "the answer could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    mkdir -p "$PLANS/p1/artifacts/decision" "$PLANS/p1/runs" "$T/$CASE/host/pylib" && : > "$PLANS/p1/messages.jsonl" || exit 1
+    : > "$T/$CASE/host/pylib/__init__.py" && echo "raise SystemExit(3)" > "$T/$CASE/host/fences.py" || exit 1
+    jq -cn "{id: \"store\", title: \"Old\", options: [{id: \"A\", name: \"a\", pros: (\"x\" * 143360)}, {id: \"B\", name: \"b\"}], chosen: \"B\"}" \
+      > "$PLANS/p1/artifacts/decision/store" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    jq -cn --rawfile a "$T/$CASE/answer" "{type: \"assistant\", message: {content: [{type: \"text\", text: \$a}]}}" > "$PLANS/p1/runs/1.out" || exit 1
+    (cd "$T/$CASE/host" && PYTHONPATH=$PWD planfinish p1 1 done ""); echo "rc=$?"
+    ls "$PLANS/p1/artifacts/decision"
+    jq -c "{id, title, chosen}" "$PLANS/p1/artifacts/decision/store"
+    jq -r "select(.role == \"note\") | .text" "$PLANS/p1/messages.jsonl"
+    jq -c "select(.kind == \"end\") | {run, state}" "$PLANS/p1/events.jsonl"
+    jq -r .state "$PLANS/p1/plan.json"'
+  [ "$(cat "$T/$CASE/run.out")" = 'rc=0
+store
+{"id":"store","title":"Store","chosen":"B"}
+{"run":1,"state":"done"}
+done' ] \
+    || fail "planfinish of the answer in $T/$CASE/answer, run from a host folder with its own pylib, did not replace the 140 KiB decision/store, keeping chosen B, with no note, and end run 1 done: $(head -c 2000 "$T/$CASE/run.out")"
+}
+
+# The engine's plan code loaded, and a plan 0123456789ab (state done) with the decisions D-01 and D-02, options A and
+# B, D-01 saved with "chosen": null: the fixture of the plan pick cases below, written in the engine (prvput()).
+# shellcheck disable=SC2016 # expanded where fx_in runs it
+PGPICK='. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" && . "$HERE/commands/plan-file.sh" && planhome || exit 1
+  p=0123456789ab; mkdir -p "$PLANS/$p" || exit 1
+  jq -cn "{id: \"$p\", planRev: 0, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"done\", run: 1, pid: null, pstart: null}" > "$PLANS/$p/plan.json" || exit 1
+  for d in D-01 D-02; do
+    prvput "$p" decision "$d" "$(jq -cn --arg d "$d" "{id: \$d, title: \"Store\", options: [{id: \"A\", name: \"Files\"}, {id: \"B\", name: \"SQLite\"}]} + if \$d == \"D-01\" then {chosen: null} else {} end")" > /dev/null || exit 1
+  done
+'
+# Review E1. Bug it catches: a pick of none on a decision saved with "chosen": null was taken as no change (its chosen
+# read as ""), so the key stayed in the decision and the pick said nothing changed.
+t_planpicknull() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in "$PGPICK"'plancmd pick "$p" D-01 none > /dev/null && jq -e "has(\"chosen\") | not" "$PLANS/$p/artifacts/decision/D-01"'
+  [ "$RC" = 0 ] || fail "plan pick D-01 none left the null chosen in D-01 (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# Reviews E2 and E5. Bug it catches: plan list read a plan with no lock, so a pick between its reads gave a planRev,
+# a Decisions tick and decisions of different states, and a `plan pick --rev` made on that list wrote over the newer
+# choice. With D-01 and D-02 chosen, plan list is paused between the tick's read and the decisions' read (planmockups()
+# waits on a FIFO and does nothing else); there the index lock must be held, and the real `plan pick D-01 none`, a
+# separate command, ends only after the list: the list is all of the state before the pick, and the pick is stored.
+# Review F1 of 3218. Bug it catches: the list was let go as soon as the pick started, so a pick that took no lock
+# most likely ran after the list and passed. Each flock call of the pick tries the lock first with -n; the first one
+# refused (the list holds only the index lock, shared) writes `lock` to a FIFO before it waits, and the pick's end
+# writes `end`: the list is let go only after the first line, which must be `lock`. A pick with no lock, or one that
+# takes only the plan's own lock, is never refused and writes `end` first.
+t_planpicklist() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in "$PGPICK"'plancmd pick "$p" D-01 B > /dev/null && plancmd pick "$p" D-02 A > /dev/null || exit 1
+    r=$(jq .planRev "$PLANS/$p/plan.json") && mkfifo "$T/$CASE/at" "$T/$CASE/go" "$T/$CASE/k" || exit 1
+    eval "$(declare -f planmockups | sed "1s/planmockups/planmockups0/")"
+    planmockups() { echo > "$T/$CASE/at"; read -r _ < "$T/$CASE/go"; planmockups0 "$@"; }
+    planlist > "$T/$CASE/list" & l=$!
+    read -r _ < "$T/$CASE/at"
+    free=$(flock -n "$PLANS/index.lock" true && echo yes)
+    (flock() { [ -z "${PGK:-}" ] && ! command flock -n "$@" && { PGK=1; echo lock > "$T/$CASE/k"; }; command flock "$@"; }
+      plancmd pick "$p" D-01 none; echo end > "$T/$CASE/k") > "$T/$CASE/pick" 2>&1 & k=$!
+    read -r s < "$T/$CASE/k"
+    echo > "$T/$CASE/go"
+    [ "$s" != lock ] || read -r _ < "$T/$CASE/k"
+    wait "$l" && wait "$k" && [ -z "$free" ] && [ "$s" = lock ] || { echo "free: $free; first from the pick: $s; pick: $(cat "$T/$CASE/pick")"; exit 1; }
+    jq -e --argjson r "$r" ".[0] | .planRev == \$r and .saved.decision and (.decisions | map(.chosen)) == [\"B\", \"A\"]" "$T/$CASE/list" > /dev/null \
+      && jq -e "has(\"chosen\") | not" "$PLANS/$p/artifacts/decision/D-01" > /dev/null'
+  [ "$RC" = 0 ] || fail "plan list let the pick of D-01 none write between its reads, or gave a planRev, tick and decisions not all of the state before it (exit $RC): $(cat "$T/$CASE/run.out" "$T/$CASE/list")"
+}
+# Review E3 of issue 3221's follow-up. Bug it catches: a planner's talk line other than a mockup turn's had no mockup
+# field, like every line saved before the field, so the Board could not tell an older mockup turn (read by its text)
+# from a talk answer that ends with "[mockup v2 saved]", and drew the decisions of one of them wrongly.
+t_planlinemockup() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" && { planline 1 user "Decide."; planline 1 assistant $'"'"'Done.\n\n[mockup v2 saved]'"'"'
+    planline 1 note "decision block 1 not saved: why"; planline 2 assistant "Here." "{\"mockup\": \"v2\"}"; } | jq -sc "map(if has(\"mockup\") then .mockup else \"none\" end)"'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["none",null,"none","v2"]' ] \
+    || fail "planline of a user line, a talk answer, a note and a mockup turn's line v2 did not give mockup none, null, none and v2 (exit $RC): $(cat "$T/$CASE/run.out")"
 }

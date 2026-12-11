@@ -47,6 +47,28 @@ t_bugproofhelper() {
     || fail "a change of a.test.sh, its helper a.helpers.sh and the pack was not skipped as having no product code (exit $RC): $(st 'select(.step == "bugproof") | tojson') $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
 }
 
+# Bug it catches: a comment that names a test helper (b.sh's `# a.helpers ...`) was read as product code that uses
+# it, so a change of a.test.sh and its helper a.helpers.sh was run on main's code. It is skipped as test-only.
+t_bugproofhelpernote() {
+  setup '[]'
+  fx_wt 'echo "ok() { :; }" > a.helpers.sh && echo ". ./a.helpers.sh; ok; true" > a.test.sh' \
+    a.helpers.sh 'ok() { true; }' a.test.sh '. ./a.helpers.sh; ok' b.sh '# a.helpers holds the cases of a.test.sh'
+  fx_in 'bugproof c7 "$FXWT" "{\"number\": 7, \"body\": \"body\"}"'
+  [ "$RC" = 0 ] && [ "$(st 'select(.step == "bugproof") | [.result, .reason] | join(" | ")')" = 'skipped | the change has no product code' ] \
+    || fail "a change of a.test.sh and a.helpers.sh, which b.sh names in a comment alone, was not skipped as having no product code (exit $RC): $(st 'select(.step == "bugproof") | tojson') $(indented "$T/$CASE/run.out")"
+}
+
+# Bug it catches: a test helper the change deletes (a.helpers.sh, once a.test.sh sources a.load.sh itself) was not on
+# disk, so it was read as product code and the change was run on main's code. It is skipped as test-only.
+t_bugproofhelpergone() {
+  setup '[]'
+  fx_wt 'git rm -q a.helpers.sh && echo ". ./a.load.sh; ok" > a.test.sh' \
+    a.load.sh 'ok() { true; }' a.helpers.sh '. ./a.load.sh' a.test.sh '. ./a.helpers.sh; ok'
+  fx_in 'bugproof c7 "$FXWT" "{\"number\": 7, \"body\": \"body\"}"'
+  [ "$RC" = 0 ] && [ "$(st 'select(.step == "bugproof") | [.result, .reason] | join(" | ")')" = 'skipped | the change has no product code' ] \
+    || fail "a change of a.test.sh that deletes its helper a.helpers.sh was not skipped as having no product code (exit $RC): $(st 'select(.step == "bugproof") | tojson') $(indented "$T/$CASE/run.out")"
+}
+
 # Bug it catches: the skip of a change with no product code taken for any change with a test file in it. Beside
 # a.test.sh (it passes on main's code) the build changes a.txt, a product file: the check runs as before, so the second
 # build's line has the reason "the new tests pass without the fix, so they do not prove it" and the card blocks.

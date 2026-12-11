@@ -101,7 +101,7 @@ GOOD = [
     line("bugproof", speed={"file": "a", "before": 1, "after": None, "fix": "split", "into": ["b"]}),
     line("bugproof", "wide", wide={"command": "c", "given": 1, "ran": 9}),
     line("bugproof", "skipped"),
-    line("filed", outside=[{"finding": "f", "issue": 12}, {"finding": "g", "issue": "c2"}], stop="go", rounds=1, followups=[3],
+    line("filed", outside=[{"finding": "f", "issue": 12}, {"finding": "g", "issue": "c2"}], stop="go", rounds=1, followups=[3], asked=[5, "c2"],
          **{"pass": 1}),
     line("pushed", flaky={"files": ["a"], "issues": []}, pr=4, kind="check", check="c", log="l"),
     line("blocked", "fail", waitsOn="c0", retriedAt=T, retriedWhy="w", speedcheck=2, **{"class": "build"}),
@@ -210,7 +210,7 @@ EXTRATAKEN = {json.dumps(line("picked", time=" 2026-3-1T0:0:0Z")), json.dumps(li
 TAKEN = {f"{s} {f}" for s, fs in {
     "blocked": "-class -retriedAt -retriedWhy -speedcheck -waitsOn -hidden",
     "build": "-buildPrompt -mutationResumes -willcheckLockSec -willcheckSec -wontfix",
-    "filed": "-followups -outside",
+    "filed": "-asked -followups -outside",
     "fix": "-fixSession -willcheckSec",
     "grown": "-grown.after -grown.answer -grown.cards -grown.core -grown.filed -grown.slices -grown.withdrawn",
     "landed": "-diff -rollout -testedits -waitSec",
@@ -240,7 +240,7 @@ ONECLI = (" -tokens.claude", " -tokens.codex")
 NULLBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "pingedAt", "sameClass", "trust",
            "scope", "portDiff", "caseTotal", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "stop", "waits",
            "dependsOn", "offService", "filing", "zeroTests", "landedDiffers", "fixSession", "buildPrompt", "hidden", "timedOut"}
-FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "pingedAt",
+FALSEBAD = {"card", "issue", "reason", "result", "sha", "step", "time", "tokens", "pass", "rounds", "outside", "commitonly", "asked", "pingedAt",
             "sameClass", "trust", "scope", "portDiff", "wait", "slotWait", "slotWaitAt", "runEnd", "run", "slotsFree", "caseTotal", "testFile",
             "noIssue", "lockSec", "reloadSec", "answerAt", "bookSec", "willcheckLockSec", "willcheckSec", "speed", "wide", "split", "grown",
             "rollout", "plan", "pick", "lint", "stop", "flaky", "waitFor", "brokeMain", "class", "waitsOn", "port", "misses",

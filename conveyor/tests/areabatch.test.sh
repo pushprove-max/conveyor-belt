@@ -110,6 +110,56 @@ t_flakyprunebundle() {
   [ "$(jq -c '.filed' "$ST/flaky.json")" = '[{"case":"a.test.sh","issue":9,"area":"other"}]' ] || fail "the record did not drop only the gone case: $(cat "$ST/flaky.json")"
 }
 
+# Self-heals entry h22eef41395c4. Bug it catches: flakyprune() dropped a case added to the bundle #9 (it holds
+# a.test.sh too) but left the case's Done-when line in #9's body, so the builder was still asked to make the removed
+# case reliable. The line goes; the other lines stay.
+t_flakyprunebundleline() {
+  setup '[]'
+  jq -cn '{entries: [], filed: [{case: "a.test.sh", issue: 9, area: "other"}, {case: "gone.test.sh: x", issue: 9, area: "other"}]}' > "$ST/flaky.json" \
+    && echo OPEN > "$STUB/state.9" && : > "$STUB/list-filed" \
+    && jq -cn '{number: 9, title: "Flaky test: a.test.sh fails at random", body: "Fix it.\n\n## Done when\n- The case fails no more.\n- `gone.test.sh: x` fails no more for the cause found, and a case forces that cause.", labels: []}' > "$STUB/filed" \
+    || fail "the fixture could not be written"
+  fx_in 'flakyprune'
+  [ "$RC" = 0 ] && [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n## Done when\n- The case fails no more.' ] \
+    || fail "#9 kept the Done-when line of the dropped case (rc $RC): $(jq -r .body "$STUB/filed"; cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h53cbe434e58e. Bug it catches: flakybundle() found only a "## Done when" heading, though the card
+# reads a "# Done when" one too (DWSECT, lib/issueform.sh): #9's section was missed, and a second section was added
+# at the end, which the card does not read. The line goes at the end of #9's "# Done when" section.
+t_flakybundlehash() {
+  setup '[]'
+  local c='b.test.sh: two' e
+  printf -v e '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
+  jq -cn --arg c "$c" --arg t "$e" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}],
+    filed: [{case: "a.test.sh: one", issue: 9, area: "other"}]}' > "$ST/flaky.json" && echo OPEN > "$STUB/state.9" && : > "$STUB/list-filed" \
+    && jq -cn '{number: 9, title: "Flaky test: a.test.sh: one fails at random", body: "Fix it.\n\n# Done when\n- The case fails no more.\n\n## Notes\nSee the logs.", labels: []}' > "$STUB/filed" \
+    || fail "the fixture could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'flaky s3 "$(jq -cn --arg c "'"$c"'" "[{case: \$c}]")"'
+  [ "$RC" = 0 ] && [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n# Done when\n- The case fails no more.\n- `b.test.sh: two` fails no more for the cause found, and a case forces that cause.\n\n## Notes\nSee the logs.' ] \
+    || fail "#9's \"# Done when\" section did not get the case's line (rc $RC): $(jq -r .body "$STUB/filed"; cat "$T/$CASE/run.out")"
+}
+
+# Self-heals entry h7d94d660679a. Bug it catches: flakybundle() wrote the case's Done-when line into #9's body, then
+# the write path refused the comment (a note the privacy check refuses is in it at each ask), so the line stayed on #9
+# with no filed item. The body is put back as it was, and the case is not on #9.
+t_flakybundlecomment() {
+  setup '[]'
+  local c='b.test.sh: two' e
+  printf -v e '%(%Y-%m-%dT%H:%M:%SZ)T' "$((EPOCHSECONDS - 60))"
+  jq -cn --arg c "$c" --arg t "$e" '{entries: [{case: $c, source: "s1", time: $t}, {case: $c, source: "s2", time: $t}],
+    filed: [{case: "a.test.sh: one", issue: 9, area: "other"}]}' > "$ST/flaky.json" && echo OPEN > "$STUB/state.9" && : > "$STUB/list-filed" \
+    && jq -cn '{number: 9, title: "Flaky test: a.test.sh: one fails at random", body: "Fix it.\n\n## Done when\n- The case fails no more.", labels: []}' > "$STUB/filed" \
+    || fail "the fixture could not be written"
+  echo 'echo "refused: a private address" >&2; exit 1' > "$STUB/comment-cmd" # stub: a comment the write path refuses
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'flaky s3 "$(jq -cn --arg c "'"$c"'" "[{case: \$c}]")"'
+  [ "$RC" != 0 ] && [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n## Done when\n- The case fails no more.' ] \
+    && [ "$(jq -c --arg c "$c" '[.filed[] | select(.case == $c)]' "$ST/flaky.json")" = '[]' ] \
+    || fail "a refused comment left the case's line on #9, or the case on it (rc $RC): $(jq -r .body "$STUB/filed"; cat "$ST/flaky.json" "$T/$CASE/run.out")"
+}
+
 # Bug it catches: an area's flaky issue (#9) that holds 10 cases still took an eleventh. The eleventh gets a new issue
 # titled "Flaky tests: <area>", and #9 gets no comment.
 t_flakybundlefull() {

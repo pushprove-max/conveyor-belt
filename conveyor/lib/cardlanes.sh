@@ -34,14 +34,18 @@ CARDKIND=$GROWSLICE'def cardkind($fu): ((.labels // []) | map(if type == "object
 # by sliceby(), lib/grow.sh), review-followup (an entry or a GitHub issue with the follow-up label $fu, as followups()
 # files it), github-issue (any other GitHub issue), else other (a Tests page or suite plan card). Bug: a GitHub issue
 # whose author wrote such a first line, with no follow-up label and no filing card, was counted a split slice.
-def cardorigin($fu): cardkind($fu) as $c
+# cardorigin($fu; $filed): the same, with $filed the issues the split lines of the card records name as filed
+# (split.filed; pickslices(), lib/pick.sh): such an issue with that first line is a split slice without the label too,
+# as splitmade() (lib/slices.sh) still finds it. Bug: an owner who took the label off a slice made it a github-issue.
+def cardorigin($fu; $filed): cardkind($fu) as $c
   | (((.labels // []) | map(if type == "object" then .name else . end) | index($fu)) != null) as $f
   | if $c == "red" then "main-red" elif $c == "release" then "release-fix" elif $c == "heal" or $c == "hand" then "other"
     elif (.label // "" | tostring | startswith("Split part of #"))
-      or ((.number | type) == "number" and $f and (.body // "" | tostring | split("\n")[0:1] | sliceby("[0-9]+")) != null)
+      or ((.number | type) == "number" and ($f or (.number | IN($filed[]))) and (.body // "" | tostring | split("\n")[0:1] | sliceby("[0-9]+")) != null)
     then "split-slice"
     elif $c == "followup" or $f then "review-followup"
-    elif (.number | type) == "number" and .number > 0 then "github-issue" else "other" end;'
+    elif (.number | type) == "number" and .number > 0 then "github-issue" else "other" end;
+def cardorigin($fu): cardorigin($fu; []);'
 # laneplan($lanes; $lend; $cap; $held; $queued): what the free lanes (1 to the cap, less the lanes $held) start now.
 # An open lane starts any kind; a lane with kinds starts the first of its kinds that is queued ($queued: the kinds of
 # the cards queued now), and with $lend, when none of its kinds is queued, any kind. {narrow: a free lane has kinds,

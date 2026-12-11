@@ -42,7 +42,7 @@
     // The four states an owner can change, each in one word everywhere: Held by you, Held by a label, Skipped by a rule
     // (a standing rule of Conveyor's own and one not picked for a reason named too), Waiting on #N.
     return issues(x.reasons).map((r) => ({
-      you: splitHold(x) || (changedBy(r) ? changedText(changedBy(r)) : r.outside ?'Opened by someone outside the project: release it to build it' : 'Held by you'), label: `Held by a label: ${r.label}`, rule: `Skipped by a rule: ${r.rule}`, standing: `Skipped by a rule: ${r.rule || 'Conveyor\'s own'}`,
+      you: splitHold(x) || (changedBy(r) ? changedText(changedBy(r)) : r.outside ?'Opened by someone outside the project: release it to build it' : r.new === true ? 'New, not released' : 'Held by you'), label: `Held by a label: ${r.label}`, rule: `Skipped by a rule: ${r.rule}`, standing: `Skipped by a rule: ${r.rule || 'Conveyor\'s own'}`,
       waits: `Waiting on ${issues(r.waitsFor).map(S.ctx.depRef).join(', ')}`,
       // A split's umbrella the record does not hold (its hold failed, or a release before control release refused it) is held by its closed card: that chip names the slices.
       card: r.step === 'blocked' ? 'Card blocked (Needs you)' : (r.step === 'closed' && !kinds(x).includes('you') && splitHold(x))
@@ -50,7 +50,7 @@
       parent: 'Waits for its parent card to land', approve: 'Approve before build (Needs you)', other: 'Skipped by a rule',
     }[r.kind]));
   }
-  // An umbrella is never picked: the engine refuses a release of its hold (splitrefuse, lib/control.sh), so it has no Queue. A card that
+  // An umbrella is never picked: the engine never drops its hold on a release (splitrefuse, lib/control.sh), so it has no Queue. A card that
   // waits on another issue is not in the pick order: it can be held, not moved. One held only by that wait is in Held
   // and can still be held by you, so it is not picked once the issue it waits on closes. Under a sort (sorted(),
   // board-filters.js) the Queue does not show the pick order, so it moves a card only in Column order.

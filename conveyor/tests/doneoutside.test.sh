@@ -165,6 +165,18 @@ t_doneoutsidestatedir() {
     || fail "precheck refused the state folder the review reads, or the review did not read it: $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: a link's owner and repository were dropped, so a link to issue 8 of another repository showed the
+# comment GitHub gives on issue 8 of this one (o/r) as its evidence. Its text is not shown, and the reason names both.
+t_doneoutsidecommentrepo() {
+  local l='DONE-OUTSIDE: commented https://github.com/other-owner/other-repo/issues/8#issuecomment-102'
+  setup '[]'
+  printf '%s\n' '{"id": 102, "issue_url": "https://api.github.com/repos/o/r/issues/8", "body": "Text of o/r"}' > "$STUB/comment.102" || fail "the comment fixture"
+  fx_in "outsidefacts '$l' 0 0"
+  grep -qxF 'GitHub gives this comment on o/r#8, not on other-owner/other-repo#8, which the link names: its text is not shown.' "$T/$CASE/run.out" \
+    && ! grep -qF 'Text of o/r' "$T/$CASE/run.out" \
+    || fail "a link to another repository's issue 8 showed the comment of o/r's issue 8: $(cat "$T/$CASE/run.out")"
+}
+
 # D4 of #3160. Bug it catches: a line naming 12 comments by their links, over the 1000 characters nochange() keeps of
 # the line, was cut before outsidefacts() read it, so the evidence counted 1 more comment, not 2 (review of #3160).
 # Through nochange(): the review's prompt holds the first 10, says 2 more were named, and GitHub is asked for 10.
@@ -172,7 +184,7 @@ t_doneoutsidecomments12() {
   local i l='DONE-OUTSIDE: commented' b=''
   for i in $(seq 1000000201 1000000212); do
     l+=" https://github.com/example-owner/example-repository/issues/8#issuecomment-$i"
-    b+="jq -cn '{id: $i, issue_url: \"https://api.github.com/repos/o/r/issues/8\", body: \"text $i\"}' > \"\$STUB/comment.$i\"; "
+    b+="jq -cn '{id: $i, issue_url: \"https://api.github.com/repos/example-owner/example-repository/issues/8\", body: \"text $i\"}' > \"\$STUB/comment.$i\"; "
   done
   [ "${#l}" -gt 1000 ] || fail "the line is not over 1000 characters: ${#l}"
   dosetup 7 "${b%; }" "$l"

@@ -30,3 +30,16 @@ t_controlplainsecond() {
   [ "$out" = "conveyor: control hold --released $t 6: saved" ] && [ "$(jq -c .held "$c")" = '[6]' ] \
     || fail "control hold --released $t 5 6, #5 held and queued again in another tab, printed '$out' and left held $(jq -c .held "$c")"
 }
+
+# Bug it catches: the case above reads the real clock, but the pack's test.files had no noCache entry for this file,
+# so a card's run (cacheoff(), lib/testcache.sh) could keep off this file on a kept pass and skip the clock check. The
+# real cacheoff() runs with this repository's pack (in $SRC/..) and a kept pass of this file at commit abc (cachehits(),
+# as the cache gives one): it runs the file, saying why, and writes no line to keep it off.
+t_controlplainsecnocache() {
+  local f=conveyor/tests/controlplainsec.test.sh w=$T/$CASE/wt
+  setup '[]'
+  fx_in 'PACK='"$(printf %q "$SRC/../.conveyor/project.json")"'; cachehits() { printf "%s\tabc\n" '"$f"'; }; TEST_FILES='"$f"' cacheoff '"$(printf %q "$w")"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "TESTRUN why"$'\t'"$f"$'\t'"its test.files entry sets noCache, so no kept pass of it is used and the test runs" ] \
+    && ! grep -q "$f" "$w.rerun" 2>/dev/null \
+    || fail "cacheoff with this repository's pack and a kept pass of $f did not run it as noCache (exit $RC): $(cat "$T/$CASE/run.out") $(cat "$w.rerun" 2>/dev/null)"
+}

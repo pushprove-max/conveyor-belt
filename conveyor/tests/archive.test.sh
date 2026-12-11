@@ -41,6 +41,24 @@ t_archgzprep() {
     || fail "the live records are not c3-3's kept line, then the line appended after the read: $(cat "$ST/cards.jsonl")"
 }
 
+# Bug it catches (self-heals list): an append of the moved lines' gzip member that failed part way (a full disk) left
+# its bytes in the month's archive file, and the next run's member went after the truncated one. Here the append writes
+# 10 bytes of the member and fails: the archive file is byte for byte the one before, the records keep c2-2, and the
+# run asks to run again.
+t_archcutback() {
+  local m a
+  setup '[]'
+  m=$(archcards) || fail "the records were not written"; a=$ST/archive/cards-$m.jsonl.gz
+  mkdir -p "$ST/archive" && echo '{"card":"c1-1","issue":1,"step":"picked"}' | gzip -c > "$a" && cp "$a" "$T/$CASE/before" \
+    || fail "the archive file was not written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cat() { if [[ ${2:-} == */z/* ]]; then head -c 10 -- "$2"; return 1; fi; command cat "$@"; }
+    rm -f "$ARCHLAST"; archiverun; echo "last $(command cat "$ARCHLAST")"'
+  grep -qx 'last 1' "$T/$CASE/run.out" || fail "the archive run did not ask to run again after the failed write (exit $RC): $(command cat "$T/$CASE/run.out")"
+  cmp -s "$T/$CASE/before" "$a" || fail "the failed append left $(($(wc -c < "$a") - $(wc -c < "$T/$CASE/before")))-byte part of its member in $a"
+  grep -qF '"card":"c2-2"' "$ST/cards.jsonl" || fail "the records lost c2-2, whose move failed: $(command cat "$ST/cards.jsonl")"
+}
+
 # Bug it catches: the archive run, which now splits and gzips before the records' lock, published a part of its move
 # when the records were rewritten since its read. The rewrite (a new file, one line more) comes after the read and
 # before archwrite()'s check: the run says so, moves nothing, writes no archive or ended byte, and runs again next turn.
