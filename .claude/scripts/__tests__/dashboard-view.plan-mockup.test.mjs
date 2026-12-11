@@ -494,3 +494,30 @@ test('a plan list read that ends after a newer read does not bring back a pin de
   await settle(); await settle();
   assert.deepEqual(pins(w), [], 'the poll began before that read: its list is passed over');
 });
+
+// Review F1 of the third follow-up of #3223. Bug it catches: with a reply open the lab passed over each newer plan list
+// and kept Undo, so its Undo button went back past the pin #200 another tab saved, and its PUT put tab A's own pin #200
+// in its place on the host.
+test('Undo clicked with a reply open keeps the pin another tab saved', async () => {
+  const at = (num, note) => ({ id: `pin-${num}`, num, digest: sha('c'), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 30, y: 40,
+    w: 0, h: 0, note, anchor: '', control: '', status: 'open', replies: [] });
+  const host = Array.from({ length: 199 }, (_, i) => at(i + 1, `Host ${i + 1}`));
+  const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    puts.push(JSON.parse(opt.body).pins);
+    return Promise.resolve({ ok: false, status: 400, text: () => Promise.resolve('over 200 pins') });
+  };
+  await pin(w, 400, 300, 'Tab A 200'); await pin(w, 600, 300, 'Tab A 201');
+  advance(w, 1000); await settle(); await settle();
+  assert.deepEqual(puts.map((p) => p.length), [201], 'the host refused tab A\'s 201 pins');
+  $(w, '#plan-pin-reply-pin-1').click();                                    // tab A opens a reply
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: host.concat(at(200, 'Tab B 200')) }]) });
+  w.clock += 60000;
+  next(w, full());                                                          // tab A's poll reads tab B's pin 200
+  await settle(); await settle();
+  $(w, '#plan-pin-undo').click();
+  advance(w, 1000); await settle(); await settle();
+  assert.deepEqual(puts.slice(1).filter((p) => !p.some((x) => x.note === 'Tab B 200')), [], 'no PUT after Undo drops tab B\'s pin 200');
+  assert.ok(cards(w).some((c) => /Tab B 200/.test(c)), 'tab A shows tab B\'s pin 200');
+});

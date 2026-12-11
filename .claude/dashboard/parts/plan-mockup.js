@@ -99,8 +99,8 @@
   // the lab's last PUT or last record taken (the last of put.known) leaves the pins and Undo as they are. A record no
   // read gave (no mark) is held to put.known: the host list this lab last took, then each list it sent since; it gives
   // a list of put.known when it is that list or an older one, and the ones before that list can no longer come. Not
-  // while a change of this lab waits for its PUT or a composer or reply is open (the record is held to later). After
-  // the host refused this lab's pins (put.fail: they are sent at the next change), a newer record is merged with them
+  // while a change of this lab waits for its PUT or a composer or reply is open (the record is held to later, or to
+  // Undo: undo()). After the host refused this lab's pins (put.fail: they are sent at the next change), a newer record is merged with them
   // (merge()), so the next PUT keeps the pins another page saved. Each newer record a read gave is the host's list
   // then, so it is the merge's base (put.base) even when it gives a list of put.known: else a pin another page deleted
   // and put back would be held as still in the base, and a merge would drop it as deleted here.
@@ -258,6 +258,15 @@
   const clone = (pins) => pins.map((p) => Object.assign({}, p, { replies: p.replies.slice() }));
   // A change of the pins, with Undo back to them as they were, kept on the host (keepPins()).
   function change(st, api, words, fn) { st.undo = { pins: clone(st.pins), words }; fn(); keepPins(st, api); }
+  // Undo of lab st's last change (its Undo button): the composer and reply are closed, then a newer plan record held
+  // while they were open is taken (hostPins()), which ends Undo; only an Undo still there puts its pins back and sends
+  // them. Bug: Undo with a reply open PUT the list from before a pin another page saved since, and erased that pin.
+  function undo(st, api) {
+    st.draft = null; st.reply = null;
+    hostPins(st, api.plan);
+    if (!st.undo) return;
+    st.pins = st.undo.pins; st.undo = null; keepPins(st, api);
+  }
   const KEEP_MS = 1000;  // the pins go to the host this long after their last change
   // The pins of lab st sent to the host (PUT api/plans/<id>/pins) KEEP_MS after the last change: a change made before
   // then puts the send off again (gen; waiting while a change's wait runs). One PUT at a time: a send due while one is in
@@ -326,7 +335,7 @@
     if (st.undo) {
       const row = h('div', 'plan-bar-row mock-undo');
       row.append(h('span', 'plan-bar-what', st.undo.words), btn(h, 'Undo', 'btn btn-quiet', 'plan-pin-undo', () => {
-        st.pins = st.undo.pins; st.undo = null; st.draft = null; st.reply = null; keepPins(st, api); api.paint(); quiet('plan-mock-layer');
+        undo(st, api); api.paint(); quiet('plan-mock-layer');
       }));
       side.append(row);
     }
