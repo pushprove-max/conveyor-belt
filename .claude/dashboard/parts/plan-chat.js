@@ -55,7 +55,12 @@
       b.addEventListener('click', stop);
       meta.append(b);
     }
-    box.append(meta, m.text ? ctx.text.fill(h('div', 'cli-msg-body'), m.text, '', new Set(), 'why') : h('div', 'cli-msg-body', 'No text yet.'));
+    const body = h('div', 'cli-msg-body');
+    // The planner's answer as Markdown (parts/plan-md.js); a line of the user, an error or a note as a reason is drawn.
+    if (!m.text) body.textContent = 'No text yet.';
+    else if (m.role === 'planner') body.append(window.PLAN_MD.el(h, m.text));
+    else ctx.text.fill(body, m.text, '', new Set(), 'why');
+    box.append(meta, body);
     return box;
   }
   // The log of chat ([{role: you, planner, system or error; actor; text; live}]); stop: Stop of the answer written now.

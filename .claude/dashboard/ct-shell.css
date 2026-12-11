@@ -360,6 +360,25 @@ button, input { font: inherit; color: inherit; }
 .cli-msg.planner { border-left-color: var(--ok); }
 .cli-msg.error { border-left-color: var(--bad); background: var(--bad-bg); }
 .cli-msg-body { font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The planner's answer as Markdown (parts/plan-md.js): its blocks one under the other in the chat's monospace font,
+   its tables in the Board's table look (.cmp-table), its code blocks on the surface the console has. */
+.plan-md { display: flex; flex-direction: column; gap: var(--sp-1); }
+.plan-md p, .plan-md ul, .plan-md ol, .plan-md li, .plan-md hr, .plan-md-h, .plan-md-pre { margin: 0; }
+/* The page's reset (ul, ol above) hides list marks: an answer's lists show theirs, at both levels. */
+.plan-md ul, .plan-md ol { padding-left: 3ch; }
+.plan-md ul { list-style: disc; }
+.plan-md ol { list-style: decimal; }
+.plan-md ul ul, .plan-md ol ul { list-style: circle; }
+.plan-md-h { font-family: var(--mono); font-weight: 700; line-height: 1.3; }
+h1.plan-md-h { font-size: var(--fs-lg); }
+h2.plan-md-h { font-size: var(--fs-md); }
+h3.plan-md-h, h4.plan-md-h { font-size: var(--fs-sm); }
+h4.plan-md-h { color: var(--muted); }
+.plan-md hr { border: 0; border-top: 1px solid var(--border); }
+.plan-md-pre { padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2);
+  font-family: var(--mono); white-space: pre; overflow-x: auto; }
+.plan-md .cmp-table { font-family: var(--mono); white-space: normal; }
+.plan-md .cmp-table th { background: var(--surface-2); }
 .cli-chip { padding: 0 var(--sp-2); border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: inherit;
   font: inherit; font-family: var(--mono); font-size: var(--fs-xs); cursor: pointer; }
 .cli-input-bar { display: flex; align-items: flex-end; gap: var(--sp-2); }

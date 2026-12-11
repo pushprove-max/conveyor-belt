@@ -396,6 +396,26 @@ test('the saved talk is the one record of a run: the full saved answer, every tu
   assert.equal(log.split('Which one?').length, 2, 'the turn sent here shows once');
 });
 
+// Issue 3221. Bug it catches: the planner's answer drawn by the one-line reason part (fill), which cut "1. First item"
+// at its ". " into "1." and a line of its own, and showed headings and tables as typed; or a planner's tag drawn as markup.
+test('the planner\'s answer is drawn as Markdown: a numbered list, a table, a heading, and a script tag as text', async () => {
+  const w = await page(), long = `# Big\n${'x'.repeat(200000)}`;
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 1, more: false };
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 2 }]) });
+  w.talkReply = () => ({ messages: [{ run: 2, role: 'user', text: 'Show me.' }, { run: 2, role: 'assistant', text: '1. First item\n2. Second item' },
+    { run: 2, role: 'assistant', text: '## The store\n\n| Store | Locks |\n| --- | --- |\n| Files | no |\n| SQLite | yes |' },
+    { run: 2, role: 'assistant', text: 'Run <script>alert(1)</script> now.' }, { run: 2, role: 'assistant', text: long }] });
+  await chat(w, 'Show me.');
+  await settle(); await settle(); await settle(); await settle();
+  const [list, table, tag, big] = Array.from(w.document.querySelectorAll('#plan-chat-log .cli-msg.planner .cli-msg-body'));
+  assert.deepEqual(Array.from(list.querySelectorAll('ol'), (o) => Array.from(o.children, (li) => li.textContent)), [['First item', 'Second item']]);
+  assert.equal(table.querySelectorAll('table tbody tr').length, 2);
+  assert.equal(table.querySelector('h2').textContent, 'The store');
+  assert.equal(tag.textContent, 'Run <script>alert(1)</script> now.');
+  assert.ok(!$(w, '#plan-chat script'), 'the chat holds no script element');
+  assert.ok(!big.querySelector('h1') && big.textContent === long, 'an answer over 200,000 characters is plain text, whole');
+});
+
 // Bug it catches: a saved-talk read that failed was kept as the read of that plan record, so the chat never asked
 // again (until the plan changed or the page loaded again) and stayed without its conversation.
 test('a saved-talk read that failed is asked for again at the next draw, its error said once', async () => {

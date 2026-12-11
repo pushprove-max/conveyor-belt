@@ -886,6 +886,11 @@ see them. A command button below the chat keeps the text that you typed and did 
 
 The chat refuses a command that starts with `/` and is not in this list, and sends nothing.
 
+The chat shows the answer of the planner as Markdown: headings, paragraphs, bold, italic, code, code blocks, lists
+with 1 level inside them, tables and rules. A link shows as its text and its address in brackets, and you cannot click
+it. HTML in an answer shows as text. A very long answer shows as plain text. Your own lines and the notes of
+`conveyor plan` show as before.
+
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
 it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that
 project.
