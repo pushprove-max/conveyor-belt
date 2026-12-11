@@ -159,6 +159,24 @@ t_planchaindraftsize() {
   pc_draftbad "${PFB2/'- The batch is kept.'/$'- The batch is kept.\n- It is read again.\n- It is shown.\n- It is removed.'}" "$PFB3" \
     'the draft fails a check of its filing: plan '*': issue @2 has 4 Done-when items, '*"at or over one of the pack's split thresholds (split.doneWhen 4, "* 'with a child at split.doneWhen'
 }
+# Issue 3262. Bug it catches: `plan resume` of a draft that failed a check of its filing ran the turn again with the
+# same message and no reason, so the planner made the same fault again (the talk kept no message for the new run).
+# The resumed turn's message, a user line of run 3, gives the reason before the draft's message; the planner's next
+# answer passes the check, and the draft ends done.
+t_planchaindraftwhy() {
+  local w t
+  pl_setup; pf_bodies
+  pc_draftbad "${PFB2/Store the plan batch./it is not kept.}" "$PFB3" 'the draft fails a check of its filing: '* 'with a plan item in no body'
+  w=$(pl_rec "$PCID" .reason)
+  pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$PFB2" --arg c "$PFB3" '[{title: "Plan stepper", body: $a}, {title: "Plan batch store", body: $b}, {title: "Start button", body: $c}]')"
+  loop plan resume "$PCID" || fail "plan resume failed"
+  pl_wait "$PCID" 'done'
+  t=$(jq -r 'select(.run == 3 and .role == "user") | .text' "$ST/plans/$PCID/messages.jsonl")
+  [[ $t == "Your last draft failed this check: ${w%.}. Write the plan and its issues again so that this check passes."$'\n\nWrite the plan and its issues from the decisions'* ]] \
+    || fail "the resumed draft's talk line did not give the failed run's reason before the draft's message: $t"
+  grep -qF "Your last draft failed this check: ${w%.}." "$STUB/pl-prompt" || fail "the planner was not given the reason: $(cat "$STUB/pl-prompt")"
+  [ -f "$ST/plans/$PCID/artifacts/decision/batch" ] || fail "the draft after the reason did not save its batch: $(pl_rec "$PCID" .)"
+}
 # Issue 3241, W4. Bug it catches: Update mockup from the open pins of v1 (the Board's message, parts/plan-mockup.js),
 # with v2 saved, gave the planner v2's page, so it updated a page the pins were not put on.
 t_planchainmockpick() {

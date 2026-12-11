@@ -220,7 +220,7 @@ planline() {
 # keeps it for the plan's later runs; a refused run keeps the plan's seat. Bug: the Board's /model on an open plan
 # could not move its next turn off the plan's first seat.
 plango() {
-  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli model effort left mk=${3:-} df='' dv=''
+  local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli model effort left mk=${3:-} df='' dv='' why=''
   r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps run n planusd cap cli cli model model effort effort || return 1
   [ -n "$2" ] || mk=$(jq -r --argjson n "$n" 'if .mockupRun == $n then "mockup" elif .draftRun == $n then "draft" else "" end' <<<"$r") || return 1
   [ "$state" != running ] || ! p_alive "$pid" "$ps" || { plandie "plan $id has a live run, $n; nothing started"; return; }
@@ -247,12 +247,19 @@ plango() {
   jq -en --argjson l "$left" '$l > 0' > /dev/null || { plandie "plan $id has spent \$$s of its cap of \$$cap; nothing started"; return; }
   [ -z "${5:-}" ] || { cli=$5 model=$6 effort=$7; }
   [ "${4:-}" = seated ] || planseat "$cli" "$model" "$effort" || return
+  # A draft turn after a draft run that failed a check of its filing (plandraftsave()) is told that run's reason,
+  # before the draft's message, in a user line of its own run: a resume gets that line too. Bug: the resumed turn got
+  # the same message and no reason, and the planner made the same fault again.
+  [ "$mk" != draft ] || why=$(jq -r --argjson n "$n" 'if .draftRun == $n and .state == "failed"
+    and ((.reason // "") | startswith("the draft fails a check of its filing:")) then .reason[:600] | rtrimstr(".") else "" end' <<<"$r") || return 1
+  [ -z "$why" ] || why="Your last draft failed this check: $why. Write the plan and its issues again so that this check passes."$'\n\n'
   last=$(tail -n 1 "$d/messages.jsonl" 2>/dev/null | jq -r '.role // empty' 2>/dev/null)
   if [ -n "$2" ]; then
     [ "$last" != user ] || { plandie "the last turn of plan $id has no answer: resume it (plan resume $id); nothing started"; return; }
-    planline "$((n + 1))" user "$2" >> "$d/messages.jsonl" || return 1
+    planline "$((n + 1))" user "$why$2" >> "$d/messages.jsonl" || return 1
   else
     [ "$last" = user ] || { plandie "the last turn of plan $id has its answer: send a new message (plan step $id <message file>); nothing started"; return; }
+    [ -z "$why" ] || planline "$((n + 1))" user "$why$PLANDRAFT" >> "$d/messages.jsonl" || return 1
   fi
   n=$((n + 1)); mkdir -p "$d/runs" || return 1
   # The run's prompt, made here under the lock with draftOf's hash (above), not by the runner: an artifact replaced

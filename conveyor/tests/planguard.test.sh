@@ -4,7 +4,8 @@
 # Engine cases: the guards of the planner (lib/planrun.sh), called in the engine with no planning run: the plans folder
 # kept to its owner (plancmd()), what a stop prints (planstop()), the reads made while a decision is saved (prvput()),
 # the seat a start checks once (planstart()), the cap of a Codex run read while its output is quiet (planwatch()) and
-# the mockup field of a talk line (planline()) and a run's end whose save fails (planfinish()).
+# the mockup field of a talk line (planline()), a run's end whose save fails (planfinish()) and the reason a draft
+# turn is given after a draft that failed a check of its filing (plango()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -206,6 +207,37 @@ t_plandraftprompt() {
     grep -c "<p>first</p>" "$kd/fed"; grep -c "<p>second</p>" "$kd/fed"; cat "$kd/w" "$PLANS/p1/artifacts/mockup/v1"; ls "$PLANS/p1/runs"'
   [ "$RC" = 0 ] && [ "$(head -n 4 "$T/$CASE/run.out" | paste -sd ' ')" = '1 0 wrote 0 <p>second</p>' ] && ! grep -q '\.prompt$' "$T/$CASE/run.out" \
     || fail "the draft's planner was not given mockup v1 as it was when the draft started, plan artifact did not replace it before the runner went on, or its prompt file was left (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# Issue 3262. Bug it catches: a draft turn after a draft that failed a check of its filing got the same message and no
+# reason, so the planner made the same fault again. Plan p1: `plan draft` (plancmd()) after such a draft, its reason of
+# 739 characters: the turn's user line, and so its prompt, starts with the reason cut at 600, then the draft's message.
+# The talk of p1 ends in an answer, as plan draft refuses a talk whose last line is the owner's; no command leaves one
+# after a failed draft today, so the record is made here. Plan p2: `plan resume` of a draft that failed for another
+# reason (its runner ended) adds no line and no such text. The runner (planrun()) is a stand-in that does nothing, so
+# the prompt plango() wrote stays for the case to read.
+t_plandraftwhy() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    planrun() { :; }; planseat() { :; }
+    p1=0000000000a1 p2=0000000000a2 w="the draft fails a check of its filing: $(printf "y%.0s" {1..700})"
+    for p in "$p1" "$p2"; do
+      mkdir -p "$PLANS/$p/artifacts/decision" "$PLANS/$p/artifacts/mockup" || exit 1
+      jq -cn "{id: \"D-01\", title: \"Store\", options: [{id: \"A\", name: \"a\"}, {id: \"B\", name: \"b\"}], chosen: \"A\"}" > "$PLANS/$p/artifacts/decision/d1" \
+        && echo "<p>page</p>" > "$PLANS/$p/artifacts/mockup/v1" || exit 1
+    done
+    jq -cn --arg w "$w" --arg p "$p1" "{id: \$p, planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"failed\", run: 1, draftRun: 1, pid: null, pstart: null, reason: \$w, created: \"2026-01-01T00:00:00Z\"}" > "$PLANS/$p1/plan.json" \
+      && jq -c --arg p "$p2" ". + {id: \$p, reason: \"its runner ended before the run did\"}" "$PLANS/$p1/plan.json" > "$PLANS/$p2/plan.json" || exit 1
+    { planline 1 user "Start."; planline 1 assistant "Noted."; } > "$PLANS/$p1/messages.jsonl" && planline 1 user "$PLANDRAFT" > "$PLANS/$p2/messages.jsonl" || exit 1
+    plancmd draft "$p1" || exit 7
+    plancmd resume "$p2" || exit 8
+    x="Your last draft failed this check: ${w:0:600}. Write the plan and its issues again so that this check passes."
+    jq -e --arg x "$x"$'\''\n\n'\''"$PLANDRAFT" "select(.run == 2) | .role == \"user\" and .text == \$x" "$PLANS/$p1/messages.jsonl" > /dev/null && echo p1line
+    a=$(grep -nF -m 1 "$x" "$PLANS/$p1/runs/2.prompt" | cut -d : -f 1) b=$(grep -nF -m 1 "Write the plan and its issues from" "$PLANS/$p1/runs/2.prompt" | cut -d : -f 1)
+    [ -n "$a" ] && [ -n "$b" ] && [ "$a" -lt "$b" ] && echo p1prompt
+    [ "$(wc -l < "$PLANS/$p2/messages.jsonl")" = 1 ] && [ -f "$PLANS/$p2/runs/2.prompt" ] && ! grep -q "Your last draft failed" "$PLANS/$p2/runs/2.prompt" && echo p2none'
+  [ "$RC" = 0 ] && [ "$(paste -sd ' ' "$T/$CASE/run.out")" = 'p1line p1prompt p2none' ] \
+    || fail "plan draft after a failed filing check did not put its reason, cut at 600, before the draft's message in the turn's line and prompt, or a resume after another failure got such text or a new line (exit $RC): $(cut -c 1-300 "$T/$CASE/run.out")"
 }
 
 # Review follow-ups of 3217, F1 and F2. Bugs it catches (plandecsave()): an answer with a `<details>` HTML block or a

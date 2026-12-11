@@ -951,7 +951,10 @@ Plans:
   When GitHub cannot be read, the size check counts each `Depends on: @<k>` as the shortest issue number, and
   `plan preflight` counts it again. The message of the turn names the item and Controls rules. Else the turn ends failed with the reason, after "the draft fails a check of its filing:" for a check of
   `plan preflight`, and the plan keeps neither. A draft keeps
-  no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too.
+  no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too. When the
+  last draft failed a check of its filing, the next `plan draft` or `plan resume` gives the planner that reason
+  before the draft's message: "Your last draft failed this check: <reason>. Write the plan and its issues again so
+  that this check passes." The chat shows this message as the owner's message of the new turn.
 - `plan resume <id> [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
   failed or it timed out. If the process that ran a turn was killed and the turn's CLI still runs, `plan resume` and
   `plan step` start nothing and exit 2: stop the turn first with `plan stop <id>`. If that CLI ended too, they record
