@@ -30,10 +30,12 @@ trap 'kill $(cat "$T"/zyg/*.pid 2>/dev/null) 2>/dev/null; chmod -R u+w "$T"; rm 
 # sh-accel builtins are built once a machine.
 export GIT_CONFIG_NOSYSTEM=1 GIT_ATTR_NOSYSTEM=1 XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config} XDG_CACHE_HOME=${XDG_CACHE_HOME:-$HOME/.cache}
 # BOARDPY: the Python of the machine's Board virtualenv (conveyor.sh setup makes it), named before HOME changes, for
-# the cases that run the Board's page server (patternstoreroute). XDG_DATA_HOME is not exported:
-# with it unset, the cases' own data stays under their HOME.
+# the cases that run the Board's page server (patternstoreroute). XDG_DATA_HOME is then unset, also when the runner
+# exports it (a traced run gives the machine's, fileeach()): with it unset, the cases' own data stays under their HOME,
+# and the engine they load looks for no folder of the machine's (its versions folder, VERSIONS in lib/paths.sh).
 # shellcheck disable=SC2034 # read by the cases that call the page server
 BOARDPY=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/board-venv/bin/python3
+unset XDG_DATA_HOME
 export HOME=$T/home; mkdir -p "$HOME"
 export GIT_CONFIG_GLOBAL=/dev/null; . "$SRC/lib/testgit.sh"; testgit "$T/gitconfig" || { echo "lib.sh: the cases' git config $T/gitconfig could not be made" >&2; exit 1; }
 # Git reaches only the scratch folder's repos (lib/gitfence.sh): under the GIT_DIR `git bisect run` exports, the
