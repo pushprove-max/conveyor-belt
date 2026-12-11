@@ -154,3 +154,16 @@ test('Commit patterns: no Closed patterns fold when the store has no closed patt
   assert.equal(tp(w).querySelectorAll('.tests-patterns-drawer').length, 1, `${input}: a fold beside the scan drawer`);
   assert.doesNotMatch(tp(w).textContent, /Closed patterns/, `${input}: the page has a Closed patterns fold`);
 });
+
+// Bug it catches (review of 3255, F1): a legacy proposal that the newest scan does not give, still proposed in the
+// store, was on no part of the Board.
+test('Commit patterns: the Earlier patterns fold lists a proposed pattern that the newest scan does not give', () => {
+  const w = closedScan([{ id: 'legacy-x', status: 'proposed', tier: 'AREA-RULE', severity: 'P3', summary: 'legacy-x comes back', writtenAt: new Date(T0 - 7 * 86400000).toISOString() },
+    { id: 'p1', status: 'proposed' }]);
+  const input = 'store legacy-x proposed 7 days ago (not of the newest scan) and p1 proposed (of the newest scan)';
+  const fold = tp(w).querySelector('[data-item="earlier"]');
+  assert.ok(fold, `${input}: no Earlier patterns fold`);
+  assert.equal(fold.querySelector('summary').textContent, 'Earlier patterns (1)', input);
+  const row = fold.querySelector('[data-item="earlier:legacy-x"]');
+  assert.match(row ? row.textContent : '', /legacy-x comes back.*Last given by a scan of .+\. The newest scan does not give it\./, `${input}: legacy-x's row`);
+});

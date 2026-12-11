@@ -2924,10 +2924,17 @@ A scan does not close a pattern that it also finds again. The pattern stays prop
 line for it or its target file is gone.
 
 A later scan that finds the pattern again proposes it again. Under the drawer of the scan, the fold **Closed patterns
-(N)** lists the closed patterns of all scans, the newest 50 first. The fold is closed at the start. When you open it, it
+(N)** lists all the closed patterns of all scans, the newest first. The fold is closed at the start. When you open it, it
 stays open when the page shows new data. It does not show when no pattern is closed. Each row shows the pattern's id, its tier and severity, its summary, and "Closed <date>:
 <reason>". A row has no checkbox and no button. A dismissed pattern stays in its tier with its reason, and a landed
 pattern stays in the list of landed patterns.
+
+Above it, the fold **Earlier patterns (N)** lists each proposed, filed or dismissed pattern of an earlier scan that the
+newest scan does not give, the newest first. Each row shows the pattern's id, its tier, severity and status, its
+summary, and one more line. For a proposed pattern, the line is "Last given by a scan of <date>. The newest scan does
+not give it." For a filed pattern, it is "Filed as <issue>". For a dismissed pattern, it is "Dismissed: <reason>". A row
+has no checkbox and no button. The fold opens and closes as the Closed patterns fold does. It does not show when there
+is no such pattern.
 
 Under the cards of a pattern with a match or a signature is a line about the recent commits that it also fits:
 `Also fits <hits> of the <commits> commits through <short head> (<days> days)`. The scan reads the newest 500 commits

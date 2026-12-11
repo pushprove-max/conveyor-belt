@@ -17,7 +17,8 @@
 // scan runs, the box shows a bar of its time used, its text as it comes, Stop (pattern-scan [stop, <id>]) and Copy.
 // The newest scan that ended done (latest) opens in a drawer (one the reader closed stays closed: drawer()), whose
 // summary says the counts in each pattern are of the day the scan started: its patterns by tier (not one the store holds as
-// closed: the Closed patterns fold under it lists those with their reason, closedPart()), each with its severity, how often
+// closed: the Closed patterns fold under it lists those with their reason, closedPart(); the Earlier patterns fold
+// lists each proposed, filed or dismissed pattern of the store that the scan does not give, earlierPart()), each with its severity, how often
 // it recurs a week, its status in the store, Matches <n> of <m> proof commits when its MATCH line was matched
 // (matchText()) and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
 // each pattern its cards, each with a checkbox, the commits that prove it (linked in the project's repoUrl), its note
@@ -68,18 +69,25 @@
   const stored = (id) => list(ps().patterns).find((x) => obj(x) && x.id === id) || null;
   // A dismissed or closed pattern, whose cards the build machine refuses to file (psheld(), lib/patternscan.sh).
   const gone = (id) => ['dismissed', 'closed'].includes((stored(id) || {}).status);
-  const CLOSED_MAX = 50;  // the closed patterns the Closed patterns fold lists, the newest by closedAt
   // The patterns pats of a scan that its drawer shows in their tiers: each but those the store xs holds as closed.
   function openOf(pats, xs) {
     const shut = new Set(list(xs).filter((x) => obj(x) && x.status === 'closed').map((x) => x.id));
     return pats.filter((p) => !shut.has(p.id));
   }
-  // The closed patterns of the store xs, of every scan, for the Closed patterns fold: the newest CLOSED_MAX by
-  // closedAt, newest first (one with no closedAt that reads as a time last).
+  // The closed patterns of the store xs, of every scan, for the Closed patterns fold: each of them, newest closedAt
+  // first (one with no closedAt that reads as a time last).
   function closedOf(xs) {
     const at = (x) => { const ms = typeof x.closedAt === 'string' ? Date.parse(x.closedAt) : NaN; return Number.isNaN(ms) ? -Infinity : ms; };
     return list(xs).filter((x) => obj(x) && typeof x.id === 'string' && x.status === 'closed')
-      .sort((a, b) => at(b) - at(a)).slice(0, CLOSED_MAX);
+      .sort((a, b) => at(b) - at(a));
+  }
+  // The patterns of the store xs that the drawer of the newest scan l (null: none) does not show, for the Earlier
+  // patterns fold: each proposed, filed or dismissed one (a closed one is in the Closed patterns fold, a landed one in
+  // the Landed patterns table), the last the scans wrote first (the store keeps them in the order they were written).
+  function earlierOf(l, xs) {
+    const own = new Set(l ? patternsOf(l).map((p) => p.id) : []);
+    return list(xs).filter((x) => obj(x) && typeof x.id === 'string' && ['proposed', 'filed', 'dismissed'].includes(x.status) && !own.has(x.id))
+      .reverse();
   }
   // The date alone of time t (ctx.stamp, in the Date set in Customize); null for one that does not read as a time.
   const dayOf = (t) => { const ms = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isNaN(ms) ? null : S.ctx.stamp(ms, { date: true, time: false }); };
@@ -553,14 +561,42 @@
     });
     return d;
   }
+  // The Earlier patterns fold, under the scan's drawer (earlierOf()): a row a pattern of the store that the newest
+  // scan l does not give, with its id, tier, severity and status, its summary and a line of its status: "Last given by
+  // a scan of <date>" (writtenAt) for a proposed one, "Filed as <issue>" or "Dismissed: <reason>". Closed at the start
+  // and kept open across a redraw as the Closed patterns fold is (S.psFold). Null when there is no such pattern.
+  function earlierPart(l) {
+    const h = S.ctx.h, xs = earlierOf(l, ps().patterns);
+    if (!xs.length) return null;
+    const d = h('details', 'tests-patterns-drawer'), ul = h('ul', 'tests-list tests-patterns-earlier'), repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
+    d.dataset.item = 'earlier'; d.dataset.fold = `${S.d.repo}\nearlier`; d.open = S.psFold.has(d.dataset.fold);
+    d.addEventListener('toggle', () => { const k = d.dataset.fold; if (d.open) S.psFold.add(k); else S.psFold.delete(k); });
+    d.append(h('summary', null, `Earlier patterns (${xs.length})`), ul);
+    xs.forEach((x) => {
+      const li = h('li', 'tests-patterns-pattern'), ref = typeof x.filedIssue === 'number' ? `#${x.filedIssue}` : x.filedIssue;
+      const why = typeof x.dismissReason === 'string' && x.dismissReason.trim() ? x.dismissReason : 'no reason given';
+      li.dataset.item = `earlier:${x.id}`;
+      li.append(filled('span', 'tests-patterns-heal-id', `\`${x.id}\``, repo));
+      if (typeof x.tier === 'string') li.append(' ', S.ctx.chip(x.tier, 'quiet'));
+      if (typeof x.severity === 'string') li.append(' ', S.ctx.chip(x.severity, TONE[x.severity] || 'quiet'));
+      li.append(' ', S.ctx.chip(x.status, 'quiet'));
+      if (typeof x.summary === 'string' && x.summary) li.append(' ', filled('span', 'tests-patterns-summary', x.summary, repo));
+      const line = x.status === 'dismissed' ? `Dismissed: ${why}` : x.status === 'filed' ? `Filed as ${typeof ref === 'string' && ref ? ref : 'an issue not known'}`
+        : `Last given by a scan of ${dayOf(x.writtenAt) || 'a day not known'}. The newest scan does not give it.`;
+      li.append(filled('p', 'tests-fact tests-patterns-why', line, repo));
+      ul.append(li);
+    });
+    return d;
+  }
 
   function patternsPart() {
-    const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), s = sent(a), shut = closedPart();
+    const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), s = sent(a), shut = closedPart(), early = earlierPart(l);
     el.append(h('h3', 'board-head', 'Commit patterns'), ...facts(), ...form());
     if (a) el.append(runBox(a));
     else if (s && s.state !== 'refused' && !late(s)) el.append(sentBox(s));
     else el.append(...runRow(s));
     if (l) el.append(drawer(l));
+    if (early) el.append(early);
     if (shut) el.append(shut);
     el.append(landed());
     return el;
@@ -570,6 +606,6 @@
       modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
     Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psShut: new Set(), psFold: new Set() });
-    return { patternsPart, landedRow, effLine, patternRow, openOf, closedOf };
+    return { patternsPart, landedRow, effLine, patternRow, openOf, closedOf, earlierOf };
   });
 })();
