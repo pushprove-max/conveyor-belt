@@ -11,6 +11,8 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # cardrecline()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/needsrows.sh" # needsrows()
 
 # The open list of a parent #7 with the parts #8 and #9, both closed, as asked() gives it with its parts.
 WR7='[{"number":7,"title":"t","body":"PARENT-BODY of 7","labels":[],"milestone":null,"parts":[{"number":8,"open":false,"ref":"#8"},{"number":9,"open":false,"ref":"#9"}]}]'
@@ -250,4 +252,30 @@ t_wholereviewcut() {
   [ "$(wc -c < "$T/$CASE/out.brief")" -le 60000 ] && grep -qxF "PARENT $big END" "$T/$CASE/out.brief" && grep -qxF 'part #8: text left out' "$T/$CASE/out.brief" \
     && grep -qxF "${w}B" "$T/$CASE/out.brief" && ! grep -qxF "${w}A" "$T/$CASE/out.brief" \
     || fail "the brief still over 60,000 bytes after the cut did not leave out part #8 alone and name it ($(wc -c < "$T/$CASE/out.brief") bytes): $(grep -n '^# \|text left out' "$T/$CASE/out.brief")"
+}
+
+# Issue 3246, D1 and D2. Bug it catches: the card whole-<parent>, whose one line is the whole line of its ended
+# review, was read as open for good: `conveyor.sh health` and the snapshot listed it in stuck, the snapshot's belt
+# showed it at "brief", and the Foreman's Needs you said "#<parent> is stuck". Here whole-7, whole-8 and whole-9 end
+# kept, none and failed two hours ago: none is in stuck, on the belt or in a stuck row. A whole line after a landed
+# card's lines (#10, the parent's own card) leaves it landed. #11, open since then with no process (as a review still
+# running has no whole line yet), stays stuck and on the belt, so the reads can see a stuck card.
+t_wholereviewended() {
+  setup '[]'
+  local n t c10=c20261209T000000-r-10 c11=c20261209T000000-r-11 view h s rows
+  n=$(date +%s); t=$(jq -rn --argjson n "$n" '$n - 7200 | todate')
+  cardrecline whole-7 7 whole "$t" '{"result": "kept", "followups": []}'
+  cardrecline whole-8 8 whole "$t" '{"result": "none", "followups": []}'
+  cardrecline whole-9 9 whole "$t" '{"result": "failed", "reason": "review failed (exit 1)", "followups": []}'
+  cardrecline "$c10" 10 picked "$t"; cardrecline "$c10" 10 landed "$t" '{"sha": "abc", "product": false}'; cardrecline "$c10" 10 whole "$t" '{"result": "kept", "followups": []}'
+  cardrecline "$c11" 11 picked "$t"; cardrecline "$c11" 11 start "$t" '{"of": "build"}'
+  view='[.stuck[].card] | sort'
+  h=$(CONVEYOR_NOW=$n loop health) && s=$(jq -c "$view" <<<"$h") || fail "conveyor.sh health failed: $h"
+  [ "$s" = "[\"$c11\"]" ] || fail "conveyor.sh health's stuck cards: $s, not [$c11] alone"
+  CONVEYOR_NOW=$n loop snapshot --fresh > "$T/$CASE/snap.json" && s=$(jq -c "[(.health | $view), [.belt[].card]]" "$T/$CASE/snap.json") \
+    || fail "the snapshot failed: $(cat "$T/$CASE/snap.json")"
+  [ "$s" = "[[\"$c11\"],[\"$c11\"]]" ] || fail "the snapshot's [stuck cards, belt cards]: $s, not $c11 alone in each"
+  rows=$(needsrows "$T/$CASE/snap.json" "$n") || fail "the Foreman's problems did not read the snapshot: $rows"
+  [ "$(grep -c '^stuck:' <<<"$rows")" = 1 ] && grep -q "^stuck:$c11"$'\t' <<<"$rows" \
+    || fail "the Foreman's Needs you rows hold a stuck row other than $c11's: $rows"
 }

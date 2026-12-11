@@ -267,15 +267,26 @@ card that blocks keeps its copy with its kept patch. A retried card that would l
 review first, with no build, when the mockup you stored since is not the one the kept review read.
 
 `node .claude/scripts/mockup-diff.mjs <mockup.html> <page.html>` lists the headings, buttons, links, tabs, panels and
-chips that are in one page only or in a different order. It runs no script of the mockup. When the mockup has a
-script, the output ends with `note: the mockup's scripts did not run`. A control that those scripts draw is not in the
-mockup's list. Compare those controls with the mockup's lines.
+chips that are in one page only or in a different order. It runs the mockup's scripts in a separate `node` process
+that cannot read your files, write a file, start a program or see your environment. That process can still reach the
+network. It loads no file that the mockup names: when the mockup has a `<script src>`, the output ends with
+`note: the mockup's <script src> files did not load`. A control that such a file draws is not in the mockup's list.
+Compare those controls with the mockup's lines. With `--inert`, no script of either page runs, and the output ends
+with `note: the mockup's scripts did not run` when the mockup has a script.
 
 To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. The snapshot can also have
 an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query, and
 its value is the JSON that the page gets for that path. For example, `{"api/plans": [<a plan>]}` shows the Plan page
 (`index.html?tab=plan`) with one plan. The page gets nothing for any other path. `--inert` runs no script of the page,
 so it takes no `--data`. When you give both, the command names the same command with no `--inert`.
+
+Some views open only on a click, such as a stage of the Plan page after stage 1. To compare such a view, add
+`--mockup-click <label>` and `--page-click <label>` after the two pages. You can give each flag more than one time.
+The command clicks the button, link or tab with that text in the mockup or the page, in the order you give, and
+compares the views after the clicks. The label is the control's text as the output lists it after the kind, for
+example `--page-click '✓ Review plan 1 findings · 1 open'`. The command stops with exit 2 when no shown control has
+that text, when two or more have it, when that control is off, or when the control is a link to another page. To
+compare that other page, give it as the argument. `--inert` takes no click.
 
 A mockup can draw a terminal view as fixed-width text in `<pre>` elements. Then the card also gets
 `<worktree>.mockup.frames.txt` beside the copy. It holds the text of each `<pre>`, with tags removed and entities
@@ -1655,7 +1666,10 @@ A fitting session can end with no change against main. Main can already hold the
 another card landed the same change. Conveyor then checks the card's own proof on main's code as the session left it.
 Each test file of its own that the card's change adds or changes must be on main, hold each line that the card adds
 to it, and pass there, each file alone through `test.fileCommand`. A shared helper or stub in a test folder is not
-such a file. Main's copy of each page (`.md` or `.rst`) that the card's change adds or changes must hold that change,
+such a file. When Conveyor can name the cases that the card adds or changes in a file, only those cases run: shell
+`t_<case>` functions, Python `def test` functions, and JavaScript or TypeScript `it(` or `test(` cases. A file whose
+run skips all of those cases, or finds none of them, does not count as a pass. A file with no case that Conveyor can
+name runs whole. Main's copy of each page (`.md` or `.rst`) that the card's change adds or changes must hold that change,
 under the same heading, with the lines between the heading and the change, and the line after the change, as the card
 left them. So a line that the card deletes must be gone from main too. A change on main to another section of the
 page, or to the later lines of the change's section, does not count. When the card has Done-when items, the `D<n>` lines of the card's last reply that passed the Done-when

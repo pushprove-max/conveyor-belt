@@ -429,8 +429,9 @@ fullrun() { # <run | push | anyway> <commit> <command> <"card issue" to push und
     if [ $rc = 124 ]; then state='cut'; cut=$(fullcut "$wt" "$3" "$f" "$lim") || cut=null; cases=$(jq -c '.cases // []' <<<"$cut")
     else fullwait cases fullown "$wt" "$sha" "$3" "$f" || cases='[]'; fi # each failed case under its own file (lib/fulllimit.sh)
     # Push landed pushes a red run whose every failed case passed its one rerun (flaky, on the flaky-test record):
-    # the code passed, only the run did not (#1079 item 1). The run's state is flaky.
-    if [ "$how" = push ] && jq -e 'length > 0 and all(.verdict == "flaky")' <<<"$cases" > /dev/null 2>&1; then
+    # the code passed, only the run did not (#1079 item 1). The run's state is flaky. Not when a file did not run
+    # (notRun of testfails()): bug, a file that could not start for want of temp space was pushed unrun.
+    if [ "$how" = push ] && jq -e '(.notRun // []) == []' <<<"$f" > /dev/null 2>&1 && jq -e 'length > 0 and all(.verdict == "flaky")' <<<"$cases" > /dev/null 2>&1; then
       state=flaky; fullwait pushed fullpush "$sha" "$c" "$n"
     fi
   fi

@@ -366,7 +366,7 @@ revlabel() { # <parent>
   printf 'Review follow-up of %s\n' "$1"
 }
 followups() { # <card> <issue json> <review file>
-  local f mark where n pn p2 nums=() more=() found=() pipe cost own='' free rsv rl rel held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
+  local f mark where n pn p2 nums=() cids=() more=() found=() pipe cost own='' free rsv rl rel held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
   local why ofc=${3%.review}.outfiled cof=${3%.review}.commitonly ek pk healed=0 lw from lv k kept=() go=() tcrel=() fg=() ff=() ft=() fz=() fl=() fb=() fw=() fr=() fm=() fx=(); local -A gi=(); [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
   depth=$(fudepth "$2") && [[ $depth =~ ^[0-9]+$ ]] || depth=$MAX_DEPTH # one that cannot be read counts as the cap
   packget pipelineFiles pipe || { echo "cannot read the pack's pipeline files"; return 1; }
@@ -463,7 +463,7 @@ Kind: $ek$cost${why:+$'\n'"Why: the judge of that card's review found it real, b
     read -ra kept <<<"${gi[$g]}"
     for ((k = 0; k < ${#kept[@]}; k += FUMAX)); do fufile "$1" "$2" "$3" "$g" "$from" "${kept[@]:k:FUMAX}" || return 1; done
   done; furelease "$3" "${tcrel[@]}" || return 1
-  jq -cn '$ARGS.positional | map(tonumber)' --args "${nums[@]}"
+  fulist "${#nums[@]}" "${nums[@]}" "${cids[@]}"
 }
 
 # A finding whose Proof says it was seen in real logs or records (jq test(), case aside): harm whatever its judge
@@ -888,6 +888,29 @@ pagetrim() { # <the card's copy of the page> < diff
     END { flush() }' "$1" -
 }
 
+# The cases of the card's own test file <file> that mainholds() runs on main, one a line, from <diff>, the patch's
+# change of it from <commit> to <tree>: of a shell file, those the change adds or changes (testlist.sh owncases()); of
+# a Python file, each `def test...` line it adds, `<class>::<name>` when main's copy has it in a class (the name
+# the pytest reporter gives a case, and the node id lib/filerun.sh runs); of a JavaScript or TypeScript file, the
+# name of each `it(` or `test(` case whose start line it adds. Prints none when it names none: the file then runs whole.
+fitcases() { # <worktree> <commit> <tree> <file> <diff>
+  local p
+  p=$(awk 'h && /^\+/ { print substr($0, 2) } /^@@/ { h = 1 }' <<<"$5")
+  case $4 in
+    *.sh) [ -z "$3" ] || owncases "$1" "$4" "$2" "$3" || : ;;
+    # A class holds the lines after it indented more than it; a blank or comment line ends none.
+    *.py) awk 'FNR == NR { a[$0] = 1; next } /^[ \t]*(#|$)/ { next }
+        { match($0, /^[ \t]*/); i = RLENGTH; while (n && i <= ind[n]) n-- }
+        /^[ \t]*class [A-Za-z_]/ { k = $0; sub(/^[ \t]*class /, "", k); sub(/[^A-Za-z0-9_].*/, "", k); ind[++n] = i; cls[n] = k; next }
+        ($0 in a) && /^[ \t]*(async[ \t]+)?def test[A-Za-z0-9_]*[ \t]*\(/ { k = $0; sub(/^[ \t]*(async[ \t]+)?def /, "", k); sub(/[ \t]*\(.*/, "", k)
+          q = ""; for (j = 1; j <= n; j++) q = q cls[j] "::"; print q k }' <(printf '%s\n' "$p") "$1/$4" ;;
+    # Main's copy read by its case starts (speedproof.sh casestarts()) and their names, escapes and all (casenames():
+    # test('the owner\'s case') is the case "the owner's case"); a start line the patch adds names its case, its quotes off.
+    *.js|*.mjs|*.cjs|*.jsx|*.ts|*.mts|*.cts|*.tsx) awk -F'\t' 'FILENAME == ARGV[1] { a[$0]; next } FILENAME == ARGV[2] { k[$1] = $2; next }
+        (FNR in k) && ($0 in a) && match($0, /^[ \t]*[xf]?(it|test)[ \t.(]/) { print k[FNR] }' <(printf '%s\n' "$p") \
+        <(paste <(casestarts "$1" "$4" | tail -n +2 | cut -f1) <(casenames "$1" "$4")) "$1/$4" | sed -nE "s/^([\"'\`])(.*)\\1\$/\\2/p" ;;
+  esac | LC_ALL=C sort -u
+}
 # The session that brought a card's change onto main (claim.sh settle()) left no change, and the card is no main-red fix
 # card (redfix.sh rednochange() did not take it): main may already hold the change (another card landed it), or the
 # session lost it. The card's own proof decides, on main's code as the session left the worktree (issue 3193): each test
@@ -900,8 +923,11 @@ pagetrim() { # <the card's copy of the page> < diff
 # 1, doing nothing, for a card with no test file of its own whose Done-when check fails in no way: a Done-when check
 # alone does not show main holds the change (a cited file can be on main without the card's text), and the caller
 # blocks it as before.
+# Each run alone holds only the card's own cases of the file (fitcases()) when they can be named, else the whole file;
+# a file whose run ran none of them (nocases(), lib/testrun.sh, given the card's files as its own: each was skipped
+# or not found) is no proof (issue 3239: a regression in a Python class the host skips, beside cases that pass).
 mainholds() { # <card> <issue> <worktree> <issue json> <commit>
-  local c=$1 n=$2 wt=$3 d='' fs=() f k r why='' sha t p='' err a miss
+  local c=$1 n=$2 wt=$3 d='' fs=() rs=() f k r why='' sha t p='' err a miss tr z cs
   sha=$(git -C "$wt" rev-parse HEAD 2>/dev/null) || sha=''
   # The patch put on <commit> in an index of its own, so a test file the card deletes is not one to run. Its test files
   # are its own ones, as cardlist.sh owntests() picks them (testonly(), nothelpers()): a shared helper or stub runs no
@@ -909,11 +935,14 @@ mainholds() { # <card> <issue> <worktree> <issue json> <commit>
   # is not taken as run.
   if d=$(mktemp -d) && { GIT_INDEX_FILE=$d/index git -C "$wt" read-tree "$5" && GIT_INDEX_FILE=$d/index git -C "$wt" apply --cached "$wt.patch"; } 2>/dev/null; then
     mapfile -t fs < <(GIT_INDEX_FILE=$d/index git -C "$wt" -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AM "$5" -- 2>/dev/null | testonly | nothelpers "$wt")
+    tr=$(GIT_INDEX_FILE=$d/index git -C "$wt" write-tree 2>/dev/null) || tr=''
     for f in "${fs[@]}"; do
       if [ ! -f "$wt/$f" ]; then why+=" its test file $f is not on main;"
       elif ! a=$(GIT_INDEX_FILE=$d/index git -C "$wt" diff --cached --text --no-ext-diff --no-color -U0 "$5" -- ":(literal)$f" 2>/dev/null); then why+=" the lines the card adds to its test file $f could not be read;"
       elif miss=$(awk 'h && /^\+/ {print substr($0, 2)} /^@@/ {h = 1}' <<<"$a" | grep -vxF -f "$wt/$f"); [ -n "$miss" ]; then
-        miss=${miss%%$'\n'*}; why+=" main's copy of its test file $f lacks a line the card adds to it: ${miss:0:200};"; fi
+        miss=${miss%%$'\n'*}; why+=" main's copy of its test file $f lacks a line the card adds to it: ${miss:0:200};"
+      elif cs=$(fitcases "$wt" "$5" "$tr" "$f" "$a") && [ -n "$cs" ]; then mapfile -t -O "${#rs[@]}" rs < <(awk -v f="$f" '{ print f "\t" $0 }' <<<"$cs")
+      else rs+=("$f"); fi
     done
     # No test shows a page holds the card's text: main's copy of each page the patch adds or changes (.md or .rst)
     # must hold the card's change to it whole, under the same heading, with each line between as the card left it (-W
@@ -933,8 +962,11 @@ mainholds() { # <card> <issue> <worktree> <issue json> <commit>
   [ -z "$d" ] || rm -rf -- "$d"
   t=$(printf '%s, ' "${fs[@]}"); t=${t%, }
   if [ ${#fs[@]} != 0 ] && [ -z "$why" ]; then
-    { scoped TEST_GIVEN "${#fs[@]}" bugrun "$wt" "${fs[@]}" && [ ! -s "$wt.stop" ] && [ ! -s "$wt.late" ]; } \
-      && p="its test files $t pass" || why+=" its test files $t do not all pass on main's code at ${sha:0:12};"
+    if ! { scoped TEST_GIVEN "${#fs[@]}" bugrun "$wt" "${rs[@]}" && [ ! -s "$wt.stop" ] && [ ! -s "$wt.late" ]; }; then
+      why+=" its test files $t do not all pass on main's code at ${sha:0:12};"
+    elif z=$(nocases "$wt" "${fs[@]}"); then
+      why+=" its test files $(cut -f1 <<<"$z" | awk '{ s = s (NR > 1 ? ", " : "") $0 } END { print s }') ran none of the card's own cases on main's code at ${sha:0:12} (each was skipped or not found), so their pass shows nothing;"
+    else p="its test files $t pass"; fi
     rm -f "$wt.rerun" "$wt.late" # a run with no change keeps no list for the card's next Test step
   fi
   r=$(dwsaved "$wt" "$4") && r=${r#*$'\n'} || r=''

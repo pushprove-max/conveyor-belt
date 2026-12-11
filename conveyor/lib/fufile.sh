@@ -93,8 +93,9 @@ fulost() { # <title> <finding> [card]
 # Cleanup: line when each is; the level label of the highest. One "## Done when" section with an item for each finding
 # (F<n>: before it when there are more), as the Done-when check reads only the first section (DONEWHEN, lib/donewhen.sh). Each finding has a line in .fucards (the card, or
 # #<issue>) and, with a why, in .outfiled, so unfile() withdraws each card and issue filed so far, once, when a later one fails.
-# <from> is the line that names the parent's author (fromtext(), lib/paths.sh), or empty.
-# shellcheck disable=SC2154 # ff, fx, ft, fz, fl, fb, fw, fr, fm, pn, pm, n, depth, nocard, more, fc, ofc and tcrel are followups()'s
+# <from> is the line that names the parent's author (fromtext(), lib/paths.sh), or empty. It adds the issue's number
+# to nums, or the card's id to cids, which followups() prints for the filed line.
+# shellcheck disable=SC2154 # ff, fx, ft, fz, fl, fb, fw, fr, fm, pn, pm, n, depth, nocard, more, fc, ofc, tcrel and cids are followups()'s
 fufile() { # <card> <issue json> <review file> <group> <from> <index>...
   local c=$1 j=$2 r=$3 grp=$4 from=$5 k i=0 lv=3 bug='' msk='' wy='' fre=0 frf='' hold='' kind mark fa title body out num id lines='' ia=--argjson; shift 5
   local sec='' w=findings them=them dw='' d
@@ -133,7 +134,7 @@ Follow-up depth: $((depth + 1))$(fuattempts "$c" "$j" "$pn" "$pm")${from:+$'\n'$
     local dep=$'\n'"Depends on: $c"; [ -z "${FUNODEP:-}" ] || dep=''
     num=$(tcadd "" "$title" "$body$dep" held "$(revlabel "$pn")" "$(jq -cn '$ARGS.positional' --args "$FOLLOWUP" ${kind:+"$kind"} ${mark:+"$mark"} ${fa:+"$fa"})" "$n") \
       || { unfile "$n" "$r"; echo "follow-up not filed (finding: ${ff[$1]:0:200}): its card could not be started"; return 1; }
-    id=$num ia=--arg
+    cids+=("$num") id=$num ia=--arg
   else
     for k; do fupend "$fc" "$title" "${ff[k]}" || { unfile "$n" "$r"; echo "follow-up not filed (finding: ${ff[$1]:0:200}): its pending line could not be written"; return 1; }; done
     out=$(gh_write issue create --title "$title" --label "$FOLLOWUP" ${kind:+--label "$kind"} ${mark:+--label "$mark"} ${fa:+--label "$fa"} "${more[@]}" --body "$body" 2>&1) && num=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1) && num=${num##*/} && [ -n "$num" ] \
@@ -168,4 +169,11 @@ furelease() { # <review file> [<card id>...]
   local r=$1 out=''; shift
   [ $# = 0 ] || { . "$HERE/lib/testcardact.sh" && out=$(testcardact release "$@" 2>&1 >/dev/null); } \
     || { unfile "$n" "$r" "${nums[@]}"; echo "follow-up cards filed, but they could not be released: ${out:0:400}"; return 1; }
+}
+# The end of followups(): what it filed, as a JSON list for the filed line (landfile(), lib/cardland.sh): each of the
+# <count> issue numbers (nums), then each follow-up card's id (cids: rules.followupissues off), as is. Bug: a
+# follow-up card was left out, so the filed line said followups: [] though one was filed.
+fulist() { # <count> <issue>... <card id>...
+  local k=$1; shift
+  jq -cn --argjson k "$k" '$ARGS.positional | (.[:$k] | map(tonumber)) + .[$k:]' --args "$@"
 }

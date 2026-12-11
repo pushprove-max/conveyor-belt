@@ -73,8 +73,12 @@ def heldnew(x, owners, ctl):
 
 
 def filedheld(x, fu):
-    """filedheld (OPENEDBY, lib/paths.sh): a follow-up filed held, its body with the line HELDLINE writes."""
-    return fu in [y.get("name") for y in x.get("labels") or []] and re.search(r"(?m)^Filed held: it names ", x.get("body") or "") is not None
+    """filedheld (OPENEDBY, lib/paths.sh): a follow-up filed held, its body ended by the line HELDLINE writes (white
+    space after it allowed) in its text without code (ownbody(), as ownbodied() gives the pick), not that line quoted
+    further up, nor in a code fence opened before it and never closed."""
+    b = x.get("body")
+    return fu in [y.get("name") for y in x.get("labels") or []] and isinstance(b, str) and "Filed held: it names " in b \
+        and re.search(r"(?:^|\n)Filed held: it names [^\n]*\s*\Z", ownbody(b)) is not None
 
 
 def rank(ls, prio):
@@ -86,6 +90,16 @@ def level(ls, prio):
     return "P3" if r == len(prio) else f"P{min(r, 3)}"
 
 
+def ownbody(body):
+    """ownbody (ownbodied(), lib/grow.sh) of a body: its text without its fenced code blocks and indented code, as the
+    one fence reader (pylib/fences.py) keeps it, by its loose read when it refuses the body."""
+    t = body.replace("\r\n", "\n").removesuffix("\r")
+    try:
+        return unfenced(t + "\n", code=True)
+    except Unparsed:
+        return unfenced(t + "\n", code=True, loose=True)
+
+
 def ownlines(body):
     """bodylines (BODYLINES, lib/grow.sh) of an issue as ownbodied() reads it, which upnext.jq reads: a body with a
     slice note has its fenced code blocks and its indented code taken out by the one fence reader (pylib/fences.py, which
@@ -95,12 +109,7 @@ def ownlines(body):
     item and kept one pasted as code right after a heading."""
     if not isinstance(body, str) or "Follow-up of #" not in body:
         return []
-    t = body.replace("\r\n", "\n").removesuffix("\r")
-    try:
-        t = unfenced(t + "\n", code=True)
-    except Unparsed:
-        t = unfenced(t + "\n", code=True, loose=True)
-    t = t.rstrip("\n")
+    t = ownbody(body).rstrip("\n")
     ys = (re.sub(r"\s+$", "", y.removesuffix("\r")) for y in t.split("\n")) if t else ()
     return [y for y in ys if not re.match(r"^\s*>", y)]
 

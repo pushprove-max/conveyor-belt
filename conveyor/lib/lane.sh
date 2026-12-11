@@ -5,10 +5,12 @@
 # tip squash-merged into main (branchrange()), so a file of the branch that main holds already gives none (the map's
 # other when that file has no area; nothing with no map: filearea(), lib/areas.sh), the area the review reads (judged(),
 # lib/review.sh). With <no area> set (a caller that reads only the title and the body, or takes the area of a kept
-# patch), no label, and no squash merge to find one.
-branchissue() { # <branch> <tip> [no area]
-  local a='' r
-  [ -n "${3:-}" ] || ! r=$(branchrange "$2") || a=$(filearea "" "$(head -n 1 <(git diff --name-only "${r% *}" "${r#* }"))") || a=''
+# patch), no label, and no squash merge to find one. With <landed commit> (a card that landed already: main holds its
+# change, so the squash merge finds no file), the area of the first file that commit changed, as its landing read it.
+branchissue() { # <branch> <tip> [no area] [landed commit]
+  local a='' r=''
+  if [ -n "${4:-}" ]; then r="$4^ $4"; elif [ -z "${3:-}" ]; then r=$(branchrange "$2") || r=''; fi
+  [ -z "$r" ] || a=$(filearea "" "$(head -n 1 <(git diff --name-only "${r% *}" "${r#* }"))") || a=''
   # The subject and the messages go to jq as files: Linux refuses an argument over 128 KiB.
   jq -cn --arg a "$a" --rawfile t <(git log --reverse --format=%s "refs/heads/$BRANCH..$2" | head -n 1) --arg b "$1" --rawfile m <(git log --reverse --format='%B' "refs/heads/$BRANCH..$2") \
     '{number: 0, title: ($t | sub("\n$"; ""))[0:200], body: "No issue: this card lands the change of branch \($b) against main. The commit messages of the branch say what the change is for:\n\n\($m | sub("\n+$"; ""))", labels: [$a | select(. != "") | {name: .}], milestone: null}'
@@ -335,12 +337,18 @@ DECIDEJQ='def decided($h; $n; $at; $d): sub("\n+\\z"; "") + (if split("\n") | de
 # and a later answer with an earlier one's text kept too (bug: the brief then ended with the answer between). Bug:
 # the answer, in a comment or in the body, reached the build with nothing to mark it as the owner's, so the next card
 # asked the same question again. Fails, with a line, when the retried lines cannot be read.
-saidbody() { # <issue> <the issue json>
+# When the issue json has its comments (splitread(), lib/slices.sh), the owner's among them (owncomments(), lib/paths.sh:
+# of the OWNER association or a login of <who>, else of the pack's owners, PACKOWNERS), each not blank, are answers
+# too, a comment `retry` kept already once. Bug: an owner's comment posted before the first card was given back reached
+# no one. <who> is the owners ownwho() gives, as `retry` reads them (ownersaid(), commands/retry.sh): bug, the comment
+# of the account gh is signed in as, of the MEMBER association in an organization's repository, reached no split.
+saidbody() { # <issue> <the issue json> [<who: a json array of logins>]
   local r
   r=$(stdb ask issue retried "$1") || { echo "conveyor: #$1: the card records given back could not be read for the owner's answers" >&2; return 1; }
-  printf '%s\n%s\n' "$2" "$r" | jq -cn --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" --argjson i "$1" "$DECIDESEC$DECIDEJQ"'input as $v
+  printf '%s\n%s\n' "$2" "$r" | jq -cn --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg n "$DECIDECARD" --argjson i "$1" --argjson ow "${3:-${PACKOWNERS:-[]}}" \
+    "$DECIDESEC$DECIDEJQ$OWNCOMMENTS"'input as $v
     | [inputs | objects | select(.issue == $i and .step == "blocked") | {time, said: (.ownerSaid | arrays)}] | sort_by(.time)
-    | reduce ([.[].said[] | objects | select((.at | type) == "string" and (.text | type) == "string")]
+    | reduce ([.[].said[], ($v | owncomments($ow)[] | select(.text | test("\\S"))) | objects | select((.at | type) == "string" and (.text | type) == "string")]
         | to_entries | unique_by([.value.at, .value.text]) | sort_by(.value.at, .key)[].value) as $s ($v; .body = ((.body // "") | decided($h; $n; $s.at; $s.text)))'
 }
 branchrebody() { # <card> <branch> <issue> [non-empty: the patch was made again from <issue>'s tip: its labels too]

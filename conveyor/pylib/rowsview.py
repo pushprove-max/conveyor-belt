@@ -39,6 +39,14 @@ def filingfail(x):
     r = g(x, "reason")
     return g(x, "step") == "blocked" and (g(x, "filing") is True or (g(x, "filing") is None and isinstance(r, str)
                                                                       and r.startswith(FILINGWHY) and FILINGKEPT in r))
+
+
+def wholeend(x):
+    """rows.jq wholeend: the whole line of a whole-feature review that ended, the closing line of a card it is the
+    first line of (whole-<parent>); health's ending() (pylib/snapshot/health.py) reads it too. Issue 3246."""
+    return g(x, "step") == "whole" and g(x, "result") in ("kept", "none", "failed")
+
+
 STAGES = {"picked": 0, "build": 1, "decision": 1, "fix": 3, "landing": 5}
 KINDS = ("harm", "self-heals", "cleanup", "already guarded", "docs drift")
 # A judged line of a GO review's tail (rows.jq tail): a finding outside the change, sorted to its list or declined.
@@ -542,7 +550,7 @@ def fold(s, x, consts):
     # A pushed line does not follow a blocked line of a failed filing (rows.jq endline): the card landed, then its filing failed.
     if _is(*ENDS)(x) and not (step == "pushed" and filingfail(s.get("le"))):
         s["le"] = {k: x.get(k) for k in ENDLINE}
-    if _is("landed", "closed")(x):
+    if _is("landed", "closed")(x) or (i == 0 and wholeend(x)):
         s["lc"] = {k: x.get(k) for k in ENDLINE}
     # A card files its follow-ups after it lands (cardland(), lib/cardland.sh): a filed line after its landed line
     # gives that landed line its follow-ups. A landed line that names its own (written before that order) keeps them.

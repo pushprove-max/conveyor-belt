@@ -301,7 +301,9 @@
   // is done, so the way forward stays shut until the stage before has its artifact. Stage 3 is open too while the plan
   // has a saved mockup (saved.mockup): a mockup version opens in the Mockup lab while a decision has no pick. A saved
   // mockup with version false (no version listed, as a batch that needs none saves it: PLAN_MOCKUP.savedOf) does not
-  // open it, as the lab would have no version to show. Stage 5 is
+  // open it, as the lab would have no version to show. Stage 4 is open too while the Decisions tick is (saved.decision):
+  // a plan that needs no mockup gets the Mockup lab tick only from a batch drafted with none, and Review plan is the
+  // Board's way to draft it (bug: such a plan could never reach Review plan). Stage 5 is
   // open too while the plan has a filing journal (saved.filing): a filing begun can go on, or wait for what GitHub
   // holds, after its review went stale; and while it has a batch (saved.batch, PLAN_MOCKUP.savedOf): the drafted
   // issues show while their review runs or after it fails (File stays gated by a preflight, which checks the review).
@@ -310,7 +312,8 @@
     const s = obj(saved) || {};
     let open = true;
     const stages = PLAN_STAGES.map(([n, name, line, art]) => {
-      const kept = (art === 'mockup' && s.mockup === true && s.version !== false) || (art === 'filed' && (s.filing === true || s.batch === true));
+      const kept = (art === 'mockup' && s.mockup === true && s.version !== false) || (art === 'review' && s.decision === true)
+        || (art === 'filed' && (s.filing === true || s.batch === true));
       const st = { n, name, line, done: s[art] === true, open: open || kept };
       open = open && st.done;
       return st;
@@ -321,12 +324,13 @@
   }
   // Stage s's button (the mockup's M2340-2347) with stage at in view: num, a tick when s is done and not in view, else
   // its number; line, its count line from c, the plan in view's counts ({decided, decisions, version, pins, findings,
-  // open, issues}, of its plan list record), or s's own line with no plan (c null) and for Start plan.
+  // open, issues}, of its plan list record), or s's own line with no plan (c null) and for Start plan. issues null: a
+  // refused batch, whose count is not known.
   function planStepLine(s, at, c) {
     const num = s.done && s.n !== at ? '✓' : String(s.n);
     if (!obj(c) || s.n === 1) return { num, line: s.line };
     const lines = { 2: `${c.decided}/${c.decisions} decided`, 3: `${c.version || 'No version yet'} · ${c.pins} open pins`,
-      4: `${c.findings} findings · ${c.open} open`, 5: `${c.issues} issues` };
+      4: `${c.findings} findings · ${c.open} open`, 5: c.issues === null ? 'Batch refused' : `${c.issues} issues` };
     return { num, line: lines[s.n] || s.line };
   }
   // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;
@@ -504,6 +508,10 @@
     const got = planSeatSent(d.planner, role, planModels, 'Planner', 'start a plan');
     return got.error ? got : { body: Object.assign(got.seat, { message }, cap.usd === null ? {} : { usd: cap.usd }) };
   }
+  // The brief and record of draft d once the server took the start that sent sent ({brief, record} as they were then):
+  // both cleared for a fresh draft, or both kept when either was changed while the start was in flight (bug: text
+  // added to the brief then was lost with no word).
+  const planStartLeft = (d, sent) => (d.brief === sent.brief && d.record === sent.record ? { brief: '', record: '' } : { brief: d.brief, record: d.record });
   // The most characters of one message to the planner: PLAN_MESSAGE_MAX of dashboard_server_plans.py, which counts
   // them as Python's len does (code points, not UTF-16 units). Start plan's brief box takes no more.
   const PLAN_MESSAGE_MAX = 20000;
@@ -595,6 +603,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, planSeatOf, planRoster, planSeatMove, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
     planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();

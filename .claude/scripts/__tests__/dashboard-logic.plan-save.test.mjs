@@ -86,6 +86,13 @@ test('plan chat: an older mockup answer stays a mockup turn after a newer marked
 // or under a line of indented code) read as an underline, so "2. Example" started a list and the fence under it showed
 // as a saved block, though the engine reads "===" as text and "2. Example" as more of it; E3, "<pre-box" read as a pre
 // block that its "</pre>" attribute closed, though the engine reads a tag whose block runs to the blank line.
+// Follow-up of 3237 (E3). Bug it catches: a question the host refused went back to the field only when the field was
+// empty, so it was lost when the user had started typing the next question while the request was pending.
+test('plan chat: a refused question goes back to the field before the text typed since', () => {
+  assert.equal(chatWin.PLAN_CHAT.unsentLine('And then', 'Why B?'), 'Why B?\nAnd then');
+  assert.equal(chatWin.PLAN_CHAT.unsentLine('', 'Why B?'), 'Why B?', 'an empty field gets the question alone');
+});
+
 test('plan chat: no item after "===" with no paragraph above it, and no pre block at "<pre-box"', () => {
   const dec = `\`\`\`decision\n${JSON.stringify({ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] })}\n\`\`\``;
   const under = dec.replace(/^/gm, '      '), to = { kind: 'talk', notSaved: new Set(), decisions: new Map([['D-01', 'Store']]), decision: () => {} };
@@ -314,30 +321,45 @@ test('mockup lab: Undo before the PUT answers keeps another tab\'s reply and mak
   assert.deepEqual(took, [[[1, 'open', 0], [2, 'addressed', 1]]]);
 });
 
-// Bug it catches: tab A replied to pin 2 and marked it addressed in one PUT; the host stored it but the answer was
-// lost (fetch failed), tab B deleted pin 2, and tab A's Undo put back the open pin 2 with its reply, which the merge
-// at the next read kept as a new change of tab A, so the next PUT stored the deleted pin again.
-test('mockup lab: Undo after a PUT whose answer was lost does not put back a pin another tab deleted', async () => {
+// Tab A replies to pin 2 and marks it addressed in one PUT whose answer is lost (the fetch fails while the browser
+// says it is online); the host stores that PUT when stored is true, else it never gets it (a dropped VPN route). Tab B
+// then deletes pin 2, tab A clicks Undo before its poll, and the poll is taken: the lab, as it is then.
+async function undoAfterLost(stored) {
   const dr = {}, st = MK.stateOf(dr, readAt(pins(1, 2), MK.mark())), host = { list: pins(1, 2) }, timers = [];
   const api = { plan: { id: 'p1' }, repo: 'r', paint() {} };
   const fire = async () => { timers.splice(0).forEach((fn) => fn()); await new Promise((done) => setImmediate(done)); };
   Object.assign(MKW, { setTimeout: (fn) => timers.push(fn), fetch: (url, opt) => {
     const b = JSON.parse(opt.body);
     if (JSON.stringify(b.base) !== JSON.stringify(host.list)) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('changed') });
-    host.list = b.pins;
-    return Promise.reject(new TypeError('Failed to fetch'));     // stored, but the answer is lost
+    if (stored) host.list = b.pins;
+    return Promise.reject(new TypeError('Failed to fetch'));     // no answer comes
   } });
   try {
     MK.change(st, api, 'Reply to pin #2', () => { st.pins[1] = Object.assign({}, st.pins[1], { replies: ['On it'] }); });
     MK.change(st, api, 'Pin #2 addressed', () => { st.pins[1] = Object.assign({}, st.pins[1], { status: 'addressed' }); });
     await fire();                                               // one PUT sends both changes
-    assert.deepEqual(host.list.map((p) => [p.num, p.status, p.replies.length]), [[1, 'open', 0], [2, 'addressed', 1]]);
+    assert.deepEqual(host.list.map((p) => [p.num, p.status, p.replies.length]), stored ? [[1, 'open', 0], [2, 'addressed', 1]] : [[1, 'open', 0], [2, 'open', 0]]);
     host.list = host.list.filter((p) => p.num !== 2);           // tab B deletes pin 2
     MK.undo(st, api);                                           // tab A reconnects and clicks Undo before its poll
     await fire();                                               // Undo's PUT: refused, the host changed
     MK.stateOf(dr, readAt(host.list, MK.mark()));               // tab A's poll
   } finally { delete MKW.setTimeout; delete MKW.fetch; }
-  assert.deepEqual(Array.from(nums(st)), [1], 'the next PUT would store the deleted pin 2 again');
+  return st;
+}
+
+// Bug it catches: the host stored the PUT, tab A's Undo put back the open pin 2 with its reply, which the merge at the
+// next read kept as a new change of tab A, so the next PUT stored the deleted pin again.
+test('mockup lab: Undo after a PUT whose answer was lost does not put back a pin another tab deleted', async () => {
+  assert.deepEqual(Array.from(nums(await undoAfterLost(true))), [1], 'the next PUT would store the deleted pin 2 again');
+});
+
+// Bug it catches: the PUT never reached the host, and the merge dropped the Undo's pin 2 as one the host may hold, so
+// the reply "On it" that no page ever saved was gone with no word. The lab cannot tell this case from the one above,
+// so the pin stays deleted and the reply's text is said.
+test('mockup lab: Undo after a lost PUT the host never got says the reply text the merge drops', async () => {
+  const st = await undoAfterLost(false);
+  assert.deepEqual(Array.from(nums(st)), [1]);
+  assert.equal(st.said, 'Pin #2 was deleted in another tab after a save whose answer was lost, so your Undo of it is not kept. If that save did not reach the host, its text was: On it');
 });
 
 // Bug it catches: after a read passed over as one that may be from before the lab's last PUT ended (it may hold another
@@ -357,4 +379,19 @@ test('mockup lab: a failed read of the plans before a PUT is said, and the pins 
   } finally { delete MKW.setTimeout; delete MKW.fetch; }
   assert.deepEqual(sent, [], 'no PUT is sent');
   assert.equal(st.said, 'The pins are not kept on the host: the server answered 500. They are kept at the next change.');
+});
+
+// Issue 3237 (C2). Bug it catches: an edit of a pin's note while the controls of its version were not read erased the
+// control the pin was on, as its anchor typed as it was found no control to match.
+test('mockup lab: an edit with the controls not read keeps the pin\'s control when its anchor is as it was', () => {
+  const was = { anchor: 'button "Save"', control: 'Save' };
+  assert.deepEqual({ ...MK.anchorOf(null, 'Save', was) }, { anchor: 'button "Save"', control: 'Save', why: '' });
+  assert.match(MK.anchorOf(null, 'Cancel', was).why, /has not read the controls/, 'a new anchor still needs the controls');
+});
+
+// Issue 3237 (C6). Bug it catches: Fit scaled the stage alone, and the stage kept its height in the layout, so a blank
+// stayed under the scaled mockup and the box scrolled for nothing: the height the scale takes off is given back.
+test('mockup lab: Fit gives back the height its scale takes off', () => {
+  assert.deepEqual({ ...MK.fitStyle(640, 1280, 900) }, { transform: 'scale(0.5)', marginBottom: '-450px' });
+  assert.deepEqual({ ...MK.fitStyle(1440, 1280, 900) }, { transform: '', marginBottom: '' }, 'never above its own size');
 });

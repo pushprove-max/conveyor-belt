@@ -520,3 +520,19 @@ t_pickhandoff() {
     [ "$got" = "${n#*:}" ] || fail "with #${n%:*} open, testpick took '$got' (want '${n#*:}': D waits on #102, which #101 was handed on to, not on #104, a later grown change, nor #105, handed on from #104)"
   done
 }
+
+# Review E3 of self-heals list hf5a089b89a28. Bug it catches: the pick's filedheld (OPENEDBY, lib/paths.sh) read the
+# body's last line with no fence reader, so the owner's follow-up #5, whose last line is the line HELDLINE writes inside
+# a fence opened and never closed (GitHub shows it as code), was held with no hold saved. #6, older, ends with the line
+# outside a fence, as askfiled() files it: it stays held, so the pick takes #5.
+t_pickheldopenfence() {
+  setup '[]'; local fu c line='Filed held: it names the path conveyor/lib/. It starts once the owner releases it.'
+  fx_in 'printf %s "$FOLLOWUP"'; fu=$(cat "$T/$CASE/run.out")
+  [ -n "$fu" ] || fail "the pack's follow-up label could not be read"
+  jq -cn --arg fu "$fu" --arg l "$line" '[{number: 6, title: "held", body: "Split b.txt\n\n\($l)\n", createdAt: "2026-01-01"},
+      {number: 5, title: "open fence", body: "Fix a.txt, as:\n```\n\($l)", createdAt: "2026-01-02"}]
+    | map(. + {milestone: null, labels: [{name: $fu}], authorAssociation: "OWNER"})' > "$STUB/issues.json" || fail "the issues could not be written"
+  fx_in 'locked pick "" "" "$(cat "$STUB/issues.json")"'; c=$(cut -d' ' -f1 "$T/$CASE/run.out")
+  [ "$RC" = 0 ] && [ "${c##*-}" = 5 ] \
+    || fail "the pick of #6, ending with the held line, and #5, ending with it in a fence never closed, did not take #5 (exit $RC): $(cat "$T/$CASE/run.out")"
+}

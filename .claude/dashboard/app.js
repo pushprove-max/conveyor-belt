@@ -499,6 +499,8 @@
       // every project (its name names the record); any other kind is kept by the project the panel shows (keptScope).
       kept: (kind, name) => keptGet(kind, kind === 'draft' ? '' : keptScope(mod), name),
       keep: (kind, name, value) => keep(kind, kind === 'draft' ? '' : keptScope(mod), name, value),
+      // holdReload(key, on): while on, the page does not load a new version by itself (parts/app-feed.js newView).
+      holdReload: (key, on) => app.holdReload(key, on),
     };
     return p;
   }

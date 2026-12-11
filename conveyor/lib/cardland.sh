@@ -683,7 +683,7 @@ cardland() {
 # answers filed (askedfiled(), lib/decision.sh: each an issue number, or the card id of a follow-up card that an
 # earlier engine made) go on its filed line as asked; with neither filing, on a filed line of
 # their own. A list that cannot be read is a failed step too (ASKEDUNREAD), which `retry <card>` runs again (refiling(),
-# commands/retry.sh).
+# commands/retry.sh), the whole step when the landing left follow-ups to file (refileup()).
 landfile() {
   local fa up=$fileup$dec
   fa=$(askedfiled "$c" "$n") || { landfail "$ASKEDUNREAD: $fa"; return 1; }
@@ -705,7 +705,15 @@ landfile() {
 # so each issue that depends on its issue waits (filingnow(), DEPS), and revivefiling() (lib/gonewt.sh) withdraws it
 # and blocks the card once its process is gone. Bugs: the card was blocked whatever the withdrawal did, which ended the
 # filing with a follow-up open; and capheals()'s failure withdrew nothing, so an issue whose reply was lost stayed open.
+# Run by `retry` (REFILE set: refileup(), commands/retry.sh), the card is blocked already and its review is in its kept
+# folder (wt), so no second blocked line is written: what it filed is withdrawn, those capheals() noted in
+# <cards>/<card>.fucards too, and REFILE is set to <reason>, with a note when one was not withdrawn (that retry's next
+# run withdraws it first).
 landfail() { # <reason>
+  if [ -n "${REFILE:-}" ]; then
+    REFILE=$1; { unfile "$n" "$wt.review" && unfile "$n" "$CARDS/$c.review"; } || REFILE+=" [a follow-up it filed could not be withdrawn; the next retry withdraws it first]"
+    return 0
+  fi
   unfile "$n" "$wt.review" || { echo "conveyor: card $c landed, but its filing failed and a follow-up it filed could not be withdrawn; its filing stays open until the loop withdraws it" >&2; return 0; }
   BLOCKFILING=1 block "$c" "$n" "$wt" "$1"
 }

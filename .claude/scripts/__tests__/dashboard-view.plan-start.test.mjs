@@ -229,6 +229,24 @@ test('Start plan makes a new plan from a fresh draft, apart from Run turn again 
   assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts[1])), { url: `api/plans/${PLAN.id}/resume`, body: { repo: 'sample', rev: 1 } });
 });
 
+// Issue 3237 (C8). Bug it catches: the answer of a start the server took cleared the brief, so text typed in it while
+// the start was in flight was lost with no word. The start's answer is held on a promise until the text is typed.
+test('a brief edited while Start plan is in flight keeps the edit when the start is taken', async () => {
+  const w = await page('?tab=plan', { sample: [FAILED] }), post = w.fetch;
+  let go;
+  const held = new Promise((r) => { go = r; });
+  w.fetch = (url, opt) => (opt && url === 'api/plans' ? held.then(() => post(url, opt)) : post(url, opt));
+  type(w, '#plan-brief', 'Add a retry list');
+  $(w, '#plan-start').click();
+  $(w, '#plan-confirm').click();
+  await settle();
+  type(w, '#plan-brief', 'Add a retry list, and its backoff');
+  go();
+  await settle(); await settle();
+  assert.equal(w.planPosts.length, 1, 'the start was sent');
+  assert.equal($(w, '#plan-brief').value, 'Add a retry list, and its backoff', 'the edit made in flight is kept');
+});
+
 // Bug it catches: a CLI switch that resets the effort the owner picked, though the new CLI takes it.
 test('a Planner CLI switch keeps an effort the new CLI takes', async () => {
   const w = await page('?tab=plan');

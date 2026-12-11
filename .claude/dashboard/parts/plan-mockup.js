@@ -94,7 +94,7 @@
     if (!dr.mock[plan.id]) {
       const pins = pinsOf(plan);
       dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
-        draft: null, reply: null, undo: null, undid: new Map(), said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
+        draft: null, reply: null, undo: null, undid: new Map(), said: '', dropped: [], keep: null, unkept: false, active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
         seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), at: rawPins(plan), ended: 0, took: BEGAN.get(plan) || 0, stale: false, made: 0, kept: 0, lost: new Set() } };
     }
     hostPins(dr.mock[plan.id], plan);
@@ -140,7 +140,54 @@
     const pins = put.fail || mine ? merge(base, st.pins, host, st.seq, undone) : host;
     Object.assign(st, { pins, seq: Math.max(st.seq, ...pins.map((p) => p.num)), undo: null });
     if (!pins.some((p) => p.id === st.active)) st.active = '';
+    sayDropped(st, old, base, host);
+  }
+  // What the new pins of lab st dropped of old said: an edit or reply closed on a deleted pin (closeGone()), else the
+  // first Undo the merge gave way to (lostSaid(), droppedSaid()), in st.said; each such Undo is kept in st.dropped too, as
+  // the next message (a Save's) replaces st.said, and the lab holds no other copy of its texts.
+  function sayDropped(st, old, base, host) {
+    const said = st.said, lost = lostSaid(st, old, base, host);
     closeGone(st, old);
+    if (!lost.length) return;
+    st.dropped.push(...lost);
+    if (st.keep) st.keep(st.dropped);
+    if (st.said === said) st.said = droppedSaid(lost[0]);
+  }
+  // st.dropped through a reload of the page (the Board reloads itself on a new version when idle: app-feed.js newView):
+  // st.keep, set at the lab's first draw (el()), keeps it in what a reload keeps (ctx.keep: this tab only), and that
+  // draw puts back the list it kept, of the shape lostSaid() gives, in a new lab. Bug: a reload made a new lab with an
+  // empty list, and a reply only that list held was gone before the user copied it. When the browser does not store
+  // the list (its storage is full or throws), st.unkept is set: the page holds the reload by the list's name
+  // (ctx.holdReload) until a later write of it is stored, and says so under the boxes. Bug: a full storage dropped the
+  // write with no sign, and the next reload lost the newest texts.
+  const droppedOk = (d) => !!obj(d) && typeof d.head === 'string' && Array.isArray(d.texts) && d.texts.length > 0 && d.texts.every((t) => typeof t === 'string');
+  function keepDropped(ctx, api, st) {
+    if (st.keep) return;
+    const name = `mockup-dropped:${api.repo}:${api.plan.id}`, was = ctx.kept('draft', name);
+    if (Array.isArray(was) && was.every(droppedOk)) st.dropped.unshift(...was);
+    st.keep = (list) => { st.unkept = !ctx.keep('draft', name, list); ctx.holdReload(name, st.unkept); };
+  }
+  // The message of a dropped Undo d of lostSaid(): its head, with its text when it has one alone. The page draws a
+  // message that is one of these as the box of st.dropped that holds it (el(), droppedEl()), so it is not shown twice.
+  const droppedSaid = (d) => (d.texts.length === 1 ? `${d.head} ${d.texts[0]}` : d.head);
+  // What the merge of lab st dropped of old, its pins before, that only a lost PUT may have kept: each pin Undo put
+  // back of a change sent only in a PUT whose answer was lost (put.lost, not put.kept), which the merge gave way to host
+  // (another tab deleted or changed it), as { head, texts }: head says why, texts are the note and replies it holds that
+  // base (put.base before) has not, each exactly as typed. The lab cannot tell if that PUT reached the host, so the pin
+  // stays as host has it (merge()), and the page shows each text of st.dropped from then on in a box of its own with
+  // its own Copy (droppedEl()): no text is joined to another or changed. Bug: when the PUT never got there (a dropped VPN route
+  // while the browser said it was online), the reply was gone with no word; then two replies showed as one text, and a
+  // reply's line breaks as `\n`.
+  function lostSaid(st, old, base, host) {
+    const put = st.put, now = new Set(st.pins.map((p) => canon([p])));
+    return old.map((m) => {
+      const u = st.undid.get(m.id), b = base.find((p) => p.id === m.id);
+      if (!u || u.to !== canon([m]) || u.made <= put.kept || !put.lost.has(u.made) || !b || now.has(canon([m]))) return null;
+      const texts = m.replies.filter((r, i) => b.replies[i] !== r);
+      if (m.note !== b.note) texts.unshift(m.note);
+      if (!texts.length) return null;
+      return { head: `Pin #${m.num} was ${host.some((p) => p.id === m.id) ? 'changed' : 'deleted'} in another tab after a save whose answer was lost, so your Undo of it is not kept. If that save did not reach the host, ${texts.length > 1 ? `its ${texts.length} texts were:` : 'its text was:'}`, texts };
+    }).filter(Boolean);
   }
   // The edit (draft) and reply of lab st open on a pin its new pins no longer have (deleted in another tab), closed,
   // the text typed in them said; old, the pins before, give the pin's number.
@@ -164,7 +211,7 @@
   // theirs deleted or changed that pin. Bug: Undo (also a second one) before the PUT of its change answered put back a
   // pin another tab deleted or replied to since, or kept it again under a new number. A change that a PUT sent online
   // took, whose answer was lost, counts as taken here, as the host may have kept it (keepPins()): if it did not, the Undo
-  // gives way there too. A pin Undo put back of a change the host refused or was never sent (also one sent offline, or
+  // gives way there too, and hostPins() keeps the text it held in st.dropped (lostSaid()). A pin Undo put back of a change the host refused or was never sent (also one sent offline, or
   // only in a lost PUT sent after the Undo), and a pin changed again after Undo, are changes of mine as any other. Bug:
   // with each change up to a lost PUT's number counted as taken, the merge dropped a reply the host never got.
   function merge(base, mine, theirs, seq, undone) {
@@ -187,7 +234,7 @@
   const pinsOn = (st, digest, viewport, theme) => st.pins.filter((p) => p.digest === digest && p.viewport === viewport && p.theme === theme);
   // What lab st shows of the versions list (versionsOf()): v, the version picked, else the newest (null with none);
   // vp, its width; here, the pins drawn on v at that width and theme (none at a width that takes no pins); open, those
-  // still open. The lab draws them and the stepper's Mockup lab button counts them (plan-page.js countsOf()).
+  // still open. The lab draws them and the stepper's Mockup lab button counts them (plan-stepper.js countsOf()).
   function inView(list, st) {
     const v = list.find((x) => x.name === st.version) || list[list.length - 1] || null, vp = vpOf(st.viewport);
     const here = v && vp[3] ? pinsOn(st, v.digest, vp[0], st.theme) : [];
@@ -226,13 +273,26 @@
     return more(a, b).map((c) => ({ kind: 'Removed', tone: 'bad', text: said(c) })).concat(more(b, a).map((c) => ({ kind: 'Added', tone: 'ok', text: said(c) })));
   }
   // The control a pin is put on: {anchor (its words), control (its text), why (why there is none)}: the control of the
-  // version whose text is typed (any case), or none.
-  function anchorOf(controls, typed) {
+  // version whose text is typed (any case), or none. With was, the pin an edit changes: while the controls are not
+  // read, its control typed as it is stays its own (bug: an edit of the note alone erased the pin's control).
+  function anchorOf(controls, typed, was = null) {
     const t = String(typed || '').trim(), none = (why) => ({ anchor: '', control: '', why });
     if (!t) return none('');
+    if (!controls && was && t === was.control) return { anchor: was.anchor, control: was.control, why: '' };
     if (!controls) return none(`Not put on "${t}": the Board has not read the controls of this version.`);
     const c = controls.find((x) => x.text.toLowerCase() === t.toLowerCase());
     return c ? { anchor: said(c), control: c.text, why: '' } : none(`Not put on "${t}": this version has no control of that name.`);
+  }
+  // Whether draft d (the lab's st.draft) holds a note not saved: text typed for a new pin or box, or an edit's note that
+  // is not its pin's (pins: the lab's) any more.
+  const unsaved = (d, pins) => Boolean(d) && String(d.text || '').trim() !== ''
+    && (!d.editId || d.text !== ((pins || []).find((p) => p.id === d.editId) || {}).note);
+  // True when the lab's draft holds a note not saved, which is then kept, and its composer asks for a Save or a Cancel
+  // first (bug: a new mark, or Edit of a saved pin, put an empty composer or that pin's note in its place, with no Undo).
+  function held(st, api) {
+    if (!unsaved(st.draft, st.pins)) return false;
+    st.draft.why = 'Save or cancel this note before you put another.'; api.paint(); quiet('plan-pin-text');
+    return true;
   }
   // repo, plan, name and digest -> {busy, controls, failed, plan}: a version's controls as read, under plan record plan
   const docs = new Map();
@@ -357,7 +417,7 @@
   // taken first, so the PUT keeps a pin another page saved while the last PUT was in flight; a failed read is said as a
   // refusal. Each call takes the next number (put.made: a change, or an Undo), and a PUT the host took sets put.kept to
   // the number as it was when that PUT was sent. A PUT sent online whose answer was lost (the fetch failed) adds that
-  // number to put.lost, as the host may have kept it; one sent while the browser said it was offline (navigator.onLine)
+  // number to put.lost, as the host may have kept it (an Undo the merge drops for it has its text kept in st.dropped: lostSaid()); one sent while the browser said it was offline (navigator.onLine)
   // never left it. Bug: Undo after such a PUT put back a pin another tab deleted since, and the next PUT stored it again.
   function keepPins(st, api) {
     st.put.made += 1;
@@ -406,24 +466,19 @@
     window.setTimeout(() => { if (gen === put.gen) { put.waiting = false; send(); } }, KEEP_MS);
   }
   const where = (p) => p.anchor || `${p.kind} (${Math.round(p.x)}%, ${Math.round(p.y)}%)`;
-  // Stage 3 drawn from api: {plan, repo, dr, busy, paint() (the page drawn again, the focus kept on the control of
-  // its id), iterate(message, count) (a planner turn armed in the bar), read() (the plan list read again: a promise of
-  // the read, {list, failed}, once it ends)} (plan-page.js's).
-  function el(h, ctx, api) {
-    const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
-    sec.dataset.stage = '3';
-    sec.append(h('h3', 'board-head', '3. Mockup lab'));
-    if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
-    const { v, vp, here, open } = inView(list, st);
-    if (!v) { sec.append(h('p', 'board-from', 'The plan has no mockup to show yet. Ask the planner in the chat below.')); return sec; }
-    st.version = v.name;
-    // A version the server refused (saved again since the plan list was read) takes no pin or box: its frame shows
-    // the server's error page, not the text of v.digest.
-    const doc = readDoc(api.repo, api.plan, v, api.paint), pinnable = vp[3] && !doc.failed, tool = pinnable ? st.tool : 'browse';
+  // A dropped Undo d of st.dropped (lostSaid()) drawn: its head, then each text in a box of its own with its own Copy.
+  function droppedEl(h, ctx, d) {
+    const box = h('div', 'board-from mock-said mock-dropped');
+    box.append(ctx.text.fill(h('p'), d.head, '', new Set(), 'why'), ...d.texts.map((t) => ctx.textRows(t, 'seen', 'Copy the text')));
+    return box;
+  }
+  // The lab's toolbar: tool, width, theme, fit, version and Compare, for version v of list at viewport vp.
+  function toolbar(h, ctx, api, st, list, v, vp, tool, pinnable) {
     // A change of version, width or theme closes the composer: what it holds is of the one it was opened on.
     const scope = (fn) => () => { fn(); st.draft = null; st.reply = null; st.active = ''; api.paint(); };
     const bar = h('div', 'mock-toolbar'), pick = h('div', 'mock-pick');
-    bar.append(seg(h, 'Annotation tool', TOOLS, tool, 'plan-mock-tool', (k) => { st.tool = k; st.draft = null; api.paint(); }, () => !pinnable),
+    // A change of tool keeps a note not saved (bug: Pin to Box dropped it); a draft with none goes.
+    bar.append(seg(h, 'Annotation tool', TOOLS, tool, 'plan-mock-tool', (k) => { st.tool = k; if (!unsaved(st.draft, st.pins)) st.draft = null; api.paint(); }, () => !pinnable),
       seg(h, 'Viewport', VIEWPORTS.map(([k, label]) => [k, label]), vp[0], 'plan-mock-vp', (k) => scope(() => { st.viewport = k; })()),
       seg(h, 'Mockup theme', THEMES, st.theme, 'plan-mock-theme', (k) => scope(() => { st.theme = k; })()),
       btn(h, st.fit ? 'Fit: on' : 'Exact px', 'btn btn-quiet', 'plan-mock-fit', () => { st.fit = !st.fit; api.paint(); }));
@@ -433,9 +488,28 @@
     ver.addEventListener('change', scope(() => { st.version = ver.value; }));
     pick.append(ver, btn(h, 'Compare', 'btn', 'plan-compare', () => compare(h, ctx, api), list.length < 2));
     bar.append(pick);
-    sec.append(bar);
+    return bar;
+  }
+  // Stage 3 drawn from api: {plan, repo, dr, busy, paint() (the page drawn again, the focus kept on the control of
+  // its id), iterate(message, count) (a planner turn armed in the bar), read() (the plan list read again: a promise of
+  // the read, {list, failed}, once it ends)} (plan-page.js's).
+  function el(h, ctx, api) {
+    const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
+    sec.dataset.stage = '3';
+    keepDropped(ctx, api, st);
+    sec.append(h('h3', 'board-head', '3. Mockup lab'));
+    if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
+    const { v, vp, here, open } = inView(list, st);
+    if (!v) { sec.append(h('p', 'board-from', 'The plan has no mockup to show yet. Ask the planner in the chat below.')); return sec; }
+    st.version = v.name;
+    // A version the server refused (saved again since the plan list was read) takes no pin or box: its frame shows
+    // the server's error page, not the text of v.digest.
+    const doc = readDoc(api.repo, api.plan, v, api.paint), pinnable = vp[3] && !doc.failed, tool = pinnable ? st.tool : 'browse';
+    sec.append(toolbar(h, ctx, api, st, list, v, vp, tool, pinnable));
     if (st.draft) sec.append(composer(h, ctx, st, api, v, doc));
-    if (st.said) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
+    if (st.said && !st.dropped.some((d) => droppedSaid(d) === st.said)) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
+    sec.append(...st.dropped.map((d) => droppedEl(h, ctx, d)));
+    if (st.unkept && st.dropped.length) sec.append(h('p', 'board-from mock-said mock-unkept', 'This browser tab could not store these texts, so a reload of the page loses them. Copy each text now. The Board loads a new version only when you click Reload two times.'));
     if (vp[3] && doc.failed) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), `The Board could not read ${v.name} (${doc.failed}): it may have been saved again. No pin or box can be put on it until the Board reads the plan again.`, '', new Set(), 'why'));
     const grid = h('div', 'mock-grid'), side = h('div', 'mock-pins');
     grid.append(canvas(h, ctx, st, api, v, vp, tool, here), side);
@@ -557,11 +631,22 @@
   // The draft keeps digest, the sha256 of the version the frame was asked for, seen, the frameCheck() of the frame it
   // was put on, and frame, that frame's token: its points are of v's text only if that check ends well and the server
   // served that frame v (frameServed(), at Save: saveNew()).
+  // A draft that holds a note not saved keeps it: a new mark asks for a Save or a Cancel first (bug: a click on the
+  // mockup put an empty composer in its place, with no Undo).
   function placing(layer, mark, st, api, tool, digest, seen, frame) {
-    const open = (kind, x, y, w, hh) => { st.draft = { kind, x, y, w, h: hh, editId: '', text: '', anchor: '', why: '', digest, seen, frame }; st.reply = null; api.paint(); quiet('plan-pin-text'); };
+    const open = (kind, x, y, w, hh) => {
+      if (held(st, api)) return;
+      st.draft = { kind, x, y, w, h: hh, editId: '', text: '', anchor: '', why: '', digest, seen, frame }; st.reply = null; api.paint(); quiet('plan-pin-text');
+    };
     const pct = (e) => { const r = layer.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { x: clamp(((e.clientX - r.left) / r.width) * 100), y: clamp(((e.clientY - r.top) / r.height) * 100) } : null; };
     layer.addEventListener('click', (e) => { const p = tool === 'pin' && !e.target.closest('[data-pin]') ? pct(e) : null; if (p) open('pin', p.x, p.y, 0, 0); });
-    layer.addEventListener('mousedown', (e) => { if (tool === 'box' && !e.target.closest('[data-pin]')) st.drag = pct(e); });
+    // The next press anywhere, here or outside the layer, starts with no drag: a release outside the layer never comes
+    // to its mouseup. Bug: a later release on the layer opened a box from that old start.
+    layer.addEventListener('mousedown', (e) => {
+      if (tool !== 'box' || e.target.closest('[data-pin]')) return;
+      st.drag = pct(e);
+      document.addEventListener('mousedown', () => { st.drag = null; }, { capture: true, once: true });
+    });
     layer.addEventListener('mouseup', (e) => {
       const a = st.drag, b = tool === 'box' ? pct(e) : null;
       st.drag = null;
@@ -589,10 +674,13 @@
     if (p.kind === 'box') { m.style.width = `${p.w}%`; m.style.height = `${p.h}%`; }
   }
   const after = (fn) => (typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(fn) : fn());
-  // A stage scaled to fit its scroll box's width, never above its own size.
+  // The style of a stage px wide and hgt high in a scroll box w wide: scaled to the box's width, never above its own
+  // size, with the height the scale takes off given back under it, as a transform keeps the stage's height in the
+  // layout (bug: Fit left a blank under the mockup, and the box scrolled for nothing).
+  const fitStyle = (w, px, hgt) => (w > 0 && w < px ? { transform: `scale(${w / px})`, marginBottom: `${(w / px - 1) * hgt}px` } : { transform: '', marginBottom: '' });
   function fit(stage) {
-    const w = stage.parentElement ? stage.parentElement.clientWidth : 0, px = Number(stage.dataset.px);
-    stage.style.transform = w > 0 && w < px ? `scale(${w / px})` : '';
+    const s = fitStyle(stage.parentElement ? stage.parentElement.clientWidth : 0, Number(stage.dataset.px), stage.offsetHeight);
+    stage.style.transform = s.transform; stage.style.marginBottom = s.marginBottom;
   }
   window.addEventListener('resize', () => document.querySelectorAll('.mock-stage.fit').forEach(fit));
   // Save of the new pin or box d of version v: kept (keep()) once the check of the frame it was put on ends, and then
@@ -631,7 +719,7 @@
     a.addEventListener('input', () => { d.anchor = a.value; });
     const cancel = () => { st.draft = null; api.paint(); quiet(was ? `plan-pin-edit-${was.id}` : 'plan-mock-layer'); };
     const keep = (note, controls) => {
-      const got = anchorOf(controls, d.anchor);
+      const got = anchorOf(controls, d.anchor, was);
       if (was) change(st, api, `Edited pin #${was.num}.`, () => Object.assign(was, { note, anchor: got.anchor, control: got.control }));
       else {
         const num = st.seq + 1;
@@ -676,6 +764,7 @@
     p.replies.forEach((r) => card.append(ctx.text.fill(h('div', 'mock-reply'), r, '', new Set(), 'why')));
     const row = h('div', 'plan-dec-btns');
     row.append(btn(h, 'Edit', 'btn btn-quiet', `plan-pin-edit-${p.id}`, () => {
+      if (held(st, api)) return;
       st.draft = { kind: p.kind, x: p.x, y: p.y, w: p.w, h: p.h, editId: p.id, text: p.note, anchor: p.control, why: '' };
       st.reply = null; api.paint(); quiet('plan-pin-text');
     }), btn(h, 'Delete', 'btn btn-quiet', `plan-pin-del-${p.id}`, () => {
@@ -791,5 +880,5 @@
     });
     return box;
   }
-  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, change, undo, pinsOn, inView,controlsOf, controlDiff, anchorOf, saveNew, el, swap };
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, change, undo, pinsOn, inView,controlsOf, controlDiff, anchorOf, unsaved, fitStyle, saveNew, el, swap };
 })();

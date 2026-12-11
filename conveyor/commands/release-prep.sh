@@ -555,8 +555,10 @@ relsuite() { # <command name> <commit>
     al=$(fulljudge "$wt" "$sha" "$cmd" "$f" "release $(jq -r .version "$RELRUN")") && jq -e 'type == "array"' <<<"$al" > /dev/null || al='[]'
     rm -rf "$wt.testlog" "$wt.test"; mv "$wt.suitelog" "$wt.testlog" 2>/dev/null; mv "$wt.suitetest" "$wt.test" 2>/dev/null
     # Every failed case flaky passes the suite: only when the cases judged are at least those its runner named as failed,
-    # so a failure the output names no case of is never passed over.
-    if jq -e --slurpfile p <(printf '%s' "$p") 'length > 0 and length >= $p[0].failed and all(.verdict == "flaky")' <<<"$al" > /dev/null; then
+    # so a failure the output names no case of is never passed over; and only when each file ran (no notRun of
+    # testfails(): bug, a file that could not start for want of temp space passed the suite unrun).
+    if jq -e --slurpfile p <(printf '%s' "$p") --slurpfile f <(printf '%s' "$f") \
+      'length > 0 and length >= $p[0].failed and all(.verdict == "flaky") and ($f[0].notRun // []) == []' <<<"$al" > /dev/null; then
       rc=0; fl=$(jq -r 'map(.case) | join(", ")' <<<"$al")
       p=$(jq -c '.failed = 0 | .cases = [] | .timedout = [] | .files.failed = []' <<<"$p")
       echo "conveyor: $n: every failed case passed when run again on ${sha:0:12}, so the suite passes; judged flaky: $fl"

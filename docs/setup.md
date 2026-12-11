@@ -613,7 +613,8 @@ The host file holds the machine's settings. Each is unset by default:
   card's test step waits this many seconds for room. The wait does not count in a test file's own time limit. For a
   test file that has its own time limit, a wait for the shares of other test files uses half of the time that is left
   at most. If there is still no room, the file does not run and is not a failed file: main does not become red, and the test step gives no
-  result. The reason gives the free space and the space that the share needs. If Conveyor cannot
+  result. In a full test suite run or a release, such a file shows as `-- notrun <file>`, not as failed, and the run
+  does not pass. The reason gives the free space and the space that the share needs. If Conveyor cannot
   write those numbers to its temp folder, the reason says only that its temp folder, output file or pipe could not be
   made. When your quota on
   the space is the problem, the reason also gives your biggest folders there, so you can see what to clear.

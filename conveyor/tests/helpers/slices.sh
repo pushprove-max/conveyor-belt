@@ -22,6 +22,14 @@ slices() { # <rule> <answer> <issues json>
   export CONVEYOR_SPLIT_CMD='cat > "$STUB/prompt"; echo x >> "$STUB/judged"; cat "$STUB/answer"'
 }
 judged() { [ -f "$STUB/judged" ] && wc -l < "$STUB/judged" | tr -d ' ' || echo 0; }
+# A jq in $T/$CASE/bin, ahead of the real one on a PATH that a case gives one call alone, that adds each call's arguments
+# as a line of $T/$CASE/args: the process list shows them to other local accounts, so a case greps a private text there.
+argjq() {
+  local j
+  j=$(type -P jq) && [ -n "$j" ] && mkdir -p "$T/$CASE/bin" \
+    && printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> %q\nexec %q "$@"\n' "$T/$CASE/args" "$j" > "$T/$CASE/bin/jq" && chmod +x "$T/$CASE/bin/jq" \
+    || fail "the jq that keeps its arguments was not made"
+}
 
 # A change that grew while it was built (#448, growcheck()): issue 7 (two Done-when items, so under the split check,
 # and the owner's visible-change approval GYES), the pack's split.growFiles 3, the rule <rule>, the stub judge

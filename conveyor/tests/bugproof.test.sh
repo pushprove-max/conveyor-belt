@@ -171,3 +171,33 @@ t_bugproofnotestmiss() {
   [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'no test file found in the change (patterns: *.test.sh): the change has tests/check.py, which the patterns miss; set tests.patterns in .conveyor/project.json' ] \
     || fail "a change that adds tests/check.py, which the patterns *.test.sh miss, was not refused with the reason that names it (exit $RC, reason $(cat "$T/$CASE/why" 2>&1)): $(indented "$FXWT.unfixed" "$T/$CASE/run.out")"
 }
+
+# The run on main of each file the check gives, noted in $STUB/mainran: as test.fileCommand runs one file alone.
+mainnoted() { echo 'echo "$CONVEYOR_TEST_FILE" >> "$STUB/mainran"; bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"; }
+
+# Bug it catches (#3243): a fix proved by an existing test file that the issue names as failing on main, and that the
+# change leaves as it is, was blocked, as the check ran only the test files the change touches. The change fixes s.sh
+# and touches a.test.sh, which passes on main; the issue's `## What fails` names w.test.sh, which fails on main and
+# passes with the fix: the check holds (exit 0) with w.test.sh as its proof.
+t_bugprooffailsnamed() {
+  setup '[]'; mainnoted
+  jq -cn '{number: 7, title: "s.sh is old", body: "body\n\n## What fails\n`w.test.sh` fails on main.\n\n## Done when\ns.sh is new."}' > "$T/$CASE/issue.json" || fail "the issue"
+  fx_wt 'echo new > s.sh; echo "# more" >> a.test.sh' s.sh old a.test.sh true w.test.sh '! grep -q old s.sh'
+  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"'
+  [ "$RC" = 0 ] && grep -qF 'the test files its issue names as failing on main, which it leaves as they are, are its proof' "$FXWT.unfixed" \
+    && grep -qx 'w.test.sh' "$STUB/mainran" \
+    || fail "w.test.sh, which the issue names as failing and the fix makes pass untouched, was not the proof (exit $RC): $(indented "$STUB/mainran" "$FXWT.unfixed" "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3243 D2): the check took a test file the issue names outside `## What fails` and its title as a
+# proof. The same change, its issue naming w.test.sh only under `## Cause`: w.test.sh does not run, and the card is
+# blocked as before, as its own a.test.sh passes on main (exit 1, UNFIXED).
+t_bugproofnofailsnamed() {
+  setup '[]'; mainnoted
+  jq -cn '{number: 7, title: "s.sh is old", body: "body\n\n## Cause\nw.test.sh reads s.sh.\n\n## Done when\ns.sh is new."}' > "$T/$CASE/issue.json" || fail "the issue"
+  fx_wt 'echo new > s.sh; echo "# more" >> a.test.sh' s.sh old a.test.sh true w.test.sh '! grep -q old s.sh'
+  fx_in 'bugproof c7 "$FXWT" "$(cat "$T/$CASE/issue.json")"; r=$?; printf "%s\n" "$BUGWHY" > "$T/$CASE/why"; exit $r'
+  [ "$RC" = 1 ] && [ "$(cat "$T/$CASE/why" 2>/dev/null)" = 'the new tests pass without the fix, so they do not prove it' ] \
+    && ! grep -qx 'w.test.sh' "$STUB/mainran" \
+    || fail "a change whose a.test.sh passes on main, its issue naming no failing test file, was not blocked as before (exit $RC, reason $(cat "$T/$CASE/why" 2>&1)): $(indented "$STUB/mainran" "$FXWT.unfixed" "$T/$CASE/run.out")"
+}

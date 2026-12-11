@@ -108,3 +108,93 @@ t_planchainnopick() {
     && [ "$(pc_list "$PCID" | jq -c '[.batch, .batchFresh]')" = '[null,false]' ] \
     || fail "a draft with no pick was not refused with the text that asks for a choice, or ran (exit $rc): $out"
 }
+# <id> started (plan start, its first turn done), then the given mockup files stored as v1, v2, ... (plan artifact).
+pc_mocks() {
+  local k=0 f
+  PCID=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$PCID" 'done'
+  for f; do k=$((k + 1)); loop plan artifact "$PCID" mockup "v$k" "$f" > /dev/null || fail "mockup v$k could not be stored"; done
+}
+# A plan started (pc_mocks) with pf_bodies' ui.html as v1 and the decision D-01 stored and picked, so a draft can run.
+pc_picked() {
+  pc_mocks "$T/$CASE/ui.html"
+  jq -cn '{id: "D-01", title: "Store", options: [{id: "A", name: "Files"}, {id: "B", name: "SQLite"}]}' > "$T/$CASE/d" \
+    && loop plan artifact "$PCID" decision D-01 "$T/$CASE/d" > /dev/null && loop plan pick "$PCID" D-01 A > /dev/null || fail "the decision and its pick could not be stored"
+}
+# <body 2> <body 3> <reason glob> <what is wrong>, after pl_setup and pf_bodies: a plan of pc_picked(), then a draft
+# turn whose answer is plan.md and the issues PFB1 and the two bodies. The draft must end failed with a reason that
+# matches the glob, the reason a preflight gives, and with no plan or batch saved.
+pc_draftbad() {
+  pc_picked
+  pl_draft "$(jq -cn --arg a "$PFB1" --arg b "$1" --arg c "$2" '[{title: "Plan stepper", body: $a}, {title: "Plan batch store", body: $b}, {title: "Start button", body: $c}]')"
+  loop plan draft "$PCID" || fail "plan draft failed"
+  pl_wait "$PCID" failed
+  # shellcheck disable=SC2053 # $3 is a glob on purpose
+  [[ $(pl_rec "$PCID" .reason) == $3 ]] && [ ! -e "$ST/plans/$PCID/artifacts/decision/batch" ] && [ ! -e "$ST/plans/$PCID/artifacts/decision/plan" ] \
+    || fail "a draft $4 did not fail with the preflight's reason, or saved its batch or plan: $(pl_rec "$PCID" .reason); $(ls "$ST/plans/$PCID/artifacts/decision")"
+}
+# Issue 3241, W1. Bug it catches: a draft whose issues left an item of its plan out of each body was saved as a fresh
+# batch after a check of its JSON form alone, and only the filing's preflight refused it later; the draft's message
+# named no such rule either. The draft must fail with the preflight's own reason (planissues: the item's plan line and
+# the count), and its message must name the item and Controls rules. Here PFB2 lacks "Store the plan batch.", line 7
+# of plan.md.
+t_planchaindraftcheck() {
+  pl_setup; pf_bodies
+  pc_draftbad "${PFB2/Store the plan batch./it is not kept.}" "$PFB3" \
+    'the draft fails a check of its filing: plan line 7: '*'Store the plan batch.; planissues: 1 item(s) of the plan '*' are in no body'* 'with a plan item in no body'
+  grep -qF 'Each item of the plan (a line outside fenced blocks that starts with "- ", "* " or a number and a dot) is in the body of an issue word for word' "$STUB/pl-prompt" \
+    && grep -qF 'Such a part has a "## Controls" section' "$STUB/pl-prompt" || fail "the draft's message did not name the item and Controls rules: $(cat "$STUB/pl-prompt")"
+}
+# Issue 3241, W1. Bug it catches: a draft that has each plan item but whose UI child labels the mockup's Start button
+# "Open" in its `## Controls` bullet was saved, and only the preflight's mockup Controls check refused it.
+t_planchaindraftcontrol() {
+  pl_setup; pf_bodies
+  pc_draftbad "$PFB2" "${PFB3/'- "Start": starts'/'- "Open": starts'}" \
+    'the draft fails a check of its filing: mockup line 3: "Start" is the label of no "## Controls" bullet of issue 3; '* 'with the Start control in no Controls bullet'
+}
+# Issue 3241, W1. Bug it catches: the draft did not measure each child's size, so a child with as many Done-when items
+# as the default split.doneWhen (4) was saved and only the preflight refused it, as its card would be split again.
+t_planchaindraftsize() {
+  pl_setup; pf_bodies
+  pc_draftbad "${PFB2/'- The batch is kept.'/$'- The batch is kept.\n- It is read again.\n- It is shown.\n- It is removed.'}" "$PFB3" \
+    'the draft fails a check of its filing: plan '*': issue @2 has 4 Done-when items, '*"at or over one of the pack's split thresholds (split.doneWhen 4, "* 'with a child at split.doneWhen'
+}
+# Issue 3241, W4. Bug it catches: Update mockup from the open pins of v1 (the Board's message, parts/plan-mockup.js),
+# with v2 saved, gave the planner v2's page, so it updated a page the pins were not put on.
+t_planchainmockpick() {
+  pl_setup
+  printf '<html><body><p>page %s</p></body></html>\n' one > "$T/$CASE/v1" && printf '<html><body><p>page %s</p></body></html>\n' two > "$T/$CASE/v2" \
+    || fail "the pages could not be written"
+  pc_mocks "$T/$CASE/v1" "$T/$CASE/v2"
+  printf '<html><body><p>page one, larger</p></body></html>\n' > "$STUB/pl-answer" \
+    && printf 'Update mockup v1 (Desktop, light theme) from these open pins:\n- #1 on "page one": make it larger\n' > "$T/$CASE/pins" || fail "the turn could not be written"
+  loop plan mockup "$PCID" "$T/$CASE/pins" || fail "plan mockup failed"
+  pl_wait "$PCID" 'done'
+  grep -qF '### mockup/v1' "$STUB/pl-prompt" && grep -qF '<p>page one</p>' "$STUB/pl-prompt" && ! grep -qF '<p>page two</p>' "$STUB/pl-prompt" \
+    || fail "the pins turn on v1 was not given v1's page alone: $(cat "$STUB/pl-prompt")"
+}
+# Issue 3241, W7. Bug it catches: Accept into plan saved the disposition in the round alone, so the next planner turn
+# was never told of the finding and the owner had to say it again; then a second review round, with no planner turn
+# between, hid the accept of round 1, as the prompt read the latest round alone. A finding deferred is not accepted:
+# it stays out; once a planner turn has had the finding, the next turn is not given it again.
+t_planchainaccepted() {
+  pc_setup
+  pc_picked
+  # A fresh draft first: a review round needs one (plan review).
+  loop plan draft "$PCID" || fail "plan draft failed"
+  pl_wait "$PCID" 'done'
+  PFID=$PCID pf_round '[{"id": "F-1", "seat": 1, "severity": "P1", "title": "No undo of a pick", "detail": "A pick made by mistake cannot be taken back."},
+    {"id": "F-2", "seat": 1, "severity": "P2", "title": "Labels too long", "detail": "The labels wrap."}]'
+  # The defer first: an accept makes the round stale, which takes no more dispositions (prvset()).
+  loop plan decide "$PCID" F-2 defer --round 1 > /dev/null && loop plan decide "$PCID" F-1 accept --round 1 > /dev/null || fail "the dispositions could not be recorded"
+  loop plan review "$PCID" --seat claude,claude-sonnet-5-5,high,arch --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 \
+    && [ -f "$ST/plans/$PCID/reviews/2/round.json" ] || fail "review round 2 did not run: $(cat "$T/$CASE/out")"
+  echo 'Go on.' > "$T/$CASE/msg"
+  loop plan step "$PCID" "$T/$CASE/msg" || fail "plan step failed"
+  pl_wait "$PCID" 'done'
+  grep -qF '### Round 1, F-1 (P1): No undo of a pick' "$STUB/pl-prompt" && grep -qF 'A pick made by mistake cannot be taken back.' "$STUB/pl-prompt" \
+    && ! grep -qF 'Labels too long' "$STUB/pl-prompt" || fail "the turn after round 2 was not given round 1's accepted finding F-1 alone: $(cat "$STUB/pl-prompt")"
+  loop plan step "$PCID" "$T/$CASE/msg" || fail "the second plan step failed"
+  pl_wait "$PCID" 'done'
+  ! grep -qF 'No undo of a pick' "$STUB/pl-prompt" || fail "a turn after the one that had F-1 was given it again: $(cat "$STUB/pl-prompt")"
+}

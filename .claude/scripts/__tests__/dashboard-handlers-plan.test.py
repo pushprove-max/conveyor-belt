@@ -282,6 +282,19 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.text), (202, f'conveyor: plan {ID}: review round 1 started'), f'review_202: POST review {rv} answered {r!r}')
         self.assertIn(f'plan review {ID} --seat codex,gpt-6.2-sol,low,general --judge claude,claude-opus-5-5,high', calls(), 'review_command')
 
+    def test_a_step_with_a_seat_runs_plan_step_on_it(self):
+        # Follow-up of 3237 (F2). Bug it catches: a step's seat (the Board's /model on an open plan) refused, or left
+        # out of the host's command, so the turn ran on the plan's first seat; or a seat of another shape put into it.
+        step = {'repo': 'sample', 'message': 'Why B?'}
+        for seat in (dict(SEAT, model='a b'), {'cli': 'codex', 'model': 'gpt-6.2-sol'}, dict(SEAT, lens='ux'), 'codex'):
+            r = dh.post(f'/api/plans/{ID}/step', dict(step, seat=seat), self.adm)
+            self.assertEqual(r.status, 400, f'bad_seat_refused: POST step with seat {seat!r} answered {r!r}')
+        self.assert_nothing_ran('bad_seats_run_nothing')
+        r = dh.post(f'/api/plans/{ID}/step', dict(step, seat={'cli': 'codex', 'model': 'gpt-6.2-sol', 'effort': 'low'}), self.adm)
+        self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'step_seat_202: POST step with a seat answered {r!r}')
+        self.assertIn(f'plan step {ID} --cli codex --model gpt-6.2-sol --effort low -', calls(), 'step_seat_command')
+        self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), 'Why B?', 'step_seat_message_on_stdin')
+
     def test_a_mockup_and_a_stop_of_one_run_reach_their_commands(self):
         # Bug it catches: the mockup sent as a plain planner turn, which saves no mockup; a Stop that names no run, so
         # it stops a run started since; or a run of another shape put into the host's command.
@@ -381,6 +394,22 @@ class PlanRoutes(unittest.TestCase):
             r = dh.post(path, body, self.adm)
             self.assertEqual(r.status, 400, f'bad_body_refused: POST {path} {body} answered {r!r}')
         self.assert_nothing_ran('bad_body_runs_nothing')
+
+    def test_a_decision_with_a_null_reason_reads_no_stdin(self):
+        # Issue 3237 (A9). Bug it catches: an accept with "reason": null, which the body check takes, ran `plan decide
+        # ... -`, so the host read a reason from stdin the server never gave, and refused it or waited to its limit.
+        body = {'repo': 'sample', 'finding': 'F2', 'how': 'accept', 'round': 1, 'reason': None}
+        r = dh.post(f'/api/plans/{ID}/decide', body, self.adm)
+        self.assertEqual(r.status, 200, f'null_reason_200: POST decide {body} answered {r!r}')
+        self.assertIn(f'plan decide {ID} F2 accept --round 1', calls(), f'null_reason_command: POST decide {body} ran {calls()!r}')
+
+    def test_a_message_of_the_most_characters_of_4_bytes_each_is_taken(self):
+        # Issue 3237 (B12). Bug it catches: the body limit, 4 bytes (then 6) for each character of a message, answered
+        # 413 to a message the message check takes: 20000 characters out of the BMP, which Python's default json.dumps
+        # writes as a 😀 surrogate pair, 12 bytes each.
+        body = json.dumps({'repo': 'sample', 'message': '\U0001F600' * 20000})
+        r = dh.post(f'/api/plans/{ID}/step', body, self.adm)
+        self.assertEqual(r.status, 202, f'step_of_20000_escaped_astral_characters_202: POST step answered {r!r}')
 
     def test_a_pins_put_runs_plan_pins_with_the_checks_of_a_post(self):
         # Bug it catches: the Mockup lab's pins kept nowhere (no PUT route), or kept from a member, another site's page

@@ -752,7 +752,8 @@
   // A page left open picks up a newer copy of itself only when the owner loses nothing by it (busy()): no focused field,
   // no typed text, no two-click button or question that waits for its second click, no request in flight (but the
   // uncounted open.json read, which the new copy does again). Until then the head says "New version. Reload" by the
-  // status mark; the page reloads once it is idle (looked at on each tick and keystroke) or hidden. Its Reload click
+  // status mark; the page reloads once it is idle (looked at on each tick and keystroke) or hidden, but never while a
+  // panel holds it (holdReload: a text the browser did not store for a reload). Its Reload click
   // waits on busy() too (the click took the focus off a field), and the note then says so, as a reload loses a draft.
   let newer = false, reloading = false;
   // A field the owner typed in, by its panel, label and place among the panel's fields of that label (a box that
@@ -788,14 +789,30 @@
     return inFlight();
   }
   function reload() { reloading = true; window.location.reload(); }
+  // Each key a panel holds the reload by (ctx.holdReload): a text the page alone holds, as the browser did not store it
+  // for a reload (the Mockup lab's texts no Undo kept). It holds the reload while the page is hidden too; a Reload click
+  // then says that a reload loses those texts, and a second click (sure) loads it: the owner, who may have copied them,
+  // chooses. Bug: the hold stayed after the owner copied every text, and Reload never loaded the new version. A busy
+  // click replaces the warning, so it clears sure. Bug: a later single click reloaded with no warning shown.
+  const holds = new Set();
+  let sure = false;
+  function holdReload(key, on) {
+    if (on) holds.add(key); else if (holds.delete(key)) newView();
+  }
   function newView() {
     if (!newer || reloading) return;
-    if (doc.hidden || !busy()) { reload(); return; }
+    if (!holds.size && (doc.hidden || !busy())) { reload(); return; }
     const note = byId('new-view');
     if (note.hidden) { note.hidden = false; fitHead(); }
   }
   function watchView() {
-    byId('reload').addEventListener('click', () => { if (!busy()) { reload(); return; } const t = byId('new-view').firstChild; t.textContent = 'New version. It loads once you finish. '; app.say(t.textContent); });
+    byId('reload').addEventListener('click', () => {
+      const t = byId('new-view').firstChild;
+      if (busy()) { sure = false; t.textContent = 'New version. It loads once you finish. '; }
+      else if (holds.size && !sure) { sure = true; t.textContent = 'New version. A reload loses the texts this browser tab could not store. Click Reload again to load it. '; }
+      else { reload(); return; }
+      app.say(t.textContent);
+    });
     // Before the field's own handler, which may draw it again as a new element out of its panel.
     doc.addEventListener('input', (e) => { if (textField(e.target) && kept(e.target)) typed.add(fieldKey(e.target)); newView(); }, true);
     doc.addEventListener('visibilitychange', newView);
@@ -822,6 +839,6 @@
     app = given;
     app.bind(bindNames);
     return { goTo, drawCustomize, refit, tick, draw, later, drawHead, asking, restart, panelHref, buildHead, fitHead,
-      shownAgain, follow, refresh, watchView, watchMotion, overlay, helpLines };
+      shownAgain, follow, refresh, watchView, watchMotion, overlay, helpLines, holdReload };
   });
 })();

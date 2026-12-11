@@ -144,10 +144,16 @@ t_splitreviveretry() {
 # sends it) gets the lock just after that hold. Bug caught (review of the split's revive): the hold came before the
 # split line, so the Queue found no split line and released #7, and a restart before attachparts() left it free to
 # build beside its slices. The split line is there first: the Queue is refused (2), and #7 stays held.
+# Bug caught too: the umbrella's comment (which slice covers each Done-when item) gave jq the size json, which holds the
+# item texts, as an argument, so other local accounts read them in the process list. The jq that keeps its arguments
+# (argjq) must show the third item as the size json holds it ("third tok-d9", quoted) in none of them, and the comment
+# must still name it by D3. The unquoted text is not checked: the gh stub's own jq takes a filed slice's body as one.
 t_splitholdqueue() {
-  slices on "$SPLIT2" "[$(big 7)]"
+  slices on "$SPLIT2" "[$(big 7 | jq -c '.body |= sub("- third"; "- third tok-d9")')]"; argjq
   fx_in 'eval "c7_$(declare -f locked)"; locked() { c7_locked "$@" || return; [ "$1 $2" != "control hold" ] || {
-      CONVEYOR_RELEASEBY="" c7_locked control release 7 >/dev/null 2> "$STUB/queue.err"; echo $? > "$STUB/queue.rc"; }; }; splitcheck c7-7 7'
+      CONVEYOR_RELEASEBY="" c7_locked control release 7 >/dev/null 2> "$STUB/queue.err"; echo $? > "$STUB/queue.rc"; }; }; PATH='"$(printf %q "$T/$CASE/bin")"':$PATH; splitcheck c7-7 7'
+  [ -s "$T/$CASE/args" ] && ! grep -qF '"third tok-d9"' "$T/$CASE/args" && grep -qF -- '- D3 (third tok-d9): #' "$STUB/comments" \
+    || fail "splitcheck c7-7 7 ran no jq, gave jq the size json (its Done-when items) as an argument, or its umbrella comment did not name D3 by its text: $(grep -F '"third tok-d9"' "$T/$CASE/args" | cut -c1-300) $(cat "$STUB/comments" 2>/dev/null)"
   [ "$RC" = 1 ] && [ "$(cat "$STUB/queue.rc" 2>/dev/null)" = 2 ] && grep -qF 'conveyor: #7 is the umbrella of the split of card c7-7' "$STUB/queue.err" \
     && [ "$(jq -c .held "$ST/control.json")" = '[7]' ] \
     || fail "splitcheck c7-7 7, with control release 7 run just after its hold, let the release clear #7 (exit $RC, release exit $(cat "$STUB/queue.rc" 2>/dev/null)): $(cat "$STUB/queue.err" 2>/dev/null) $(jq -c .held "$ST/control.json") $(cat "$T/$CASE/run.out")"

@@ -110,17 +110,19 @@ filed "gh issue create --title 'see --label bug' --label debug --body-file $(bod
 # DONEWHEN's read ends at that line and gives no item), so the hook and gh_write's issueform passed a section with no
 # item of its own. Both bodies are refused by both gates; a
 # real bullet before `### Notes` still passes both.
+# issueform's output is kept in form, not out: denied and filed set out to the hook's output (bash's dynamic scope),
+# so an out of this case read the hook's output and its two issueform checks passed whatever issueform printed.
 t_nbsp() {
 case_ nbsp
-local n nb=$'\xc2\xa0' i=0 out; local base=${GOOD%%- A test*}
+local n nb=$'\xc2\xa0' i=0 form; local base=${GOOD%%- A test*}
 for n in "- $nb"$'\n### Notes\n- y' "- $nb"$'\n```\n## Example\n```\n### Notes\n- y' $'- x\n### Notes\n- y'; do
-  i=$((i + 1)); out=$(. "$SRC/../lib/issueform.sh" && issueform "$base$n")
+  i=$((i + 1)); form=$(. "$SRC/../lib/issueform.sh" && issueform "$base$n")
   if [ "$i" -lt 3 ]; then
     denied "gh issue create --title t --body-file $(body nb$i.md "$base$n")" '"## Done when" section'
-    [ -n "$out" ] || fail "lib/issueform.sh passed the body: $base$n"
+    [ -n "$form" ] || fail "lib/issueform.sh passed the body: $base$n"
   else
     filed "gh issue create --title t --body-file $(body nb$i.md "$base$n")"
-    [ -z "$out" ] || fail "lib/issueform.sh refused the body: $base$n; output: $out"
+    [ -z "$form" ] || fail "lib/issueform.sh refused the body: $base$n; output: $form"
   fi
 done
 }

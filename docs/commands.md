@@ -100,7 +100,10 @@
   section changed after the card stopped, the issue asks for a different change, and the next card builds from nothing.
   A card that landed and then blocked only because Conveyor could not read the list of held issues that your FILE
   answers filed is not built again: `retry <issue>`, or `retry <card id>` for a card with no GitHub issue, reads that
-  list again, writes the card's `filed` line and ends the card as landed. If the list still cannot be read, `retry`
+  list again, writes the card's `filed` line and ends the card as landed. If the card still had review findings to file
+  when it blocked, `retry` files them now as a landing does: as follow-ups, or on the self-heals list at the follow-up
+  depth limit. Its `filed` line then also names the follow-ups it filed. For a card that landed a branch, `retry`
+  changes nothing if git no longer has the branch commit that the card was picked at. If the list still cannot be read, `retry`
   says why and changes nothing. It also changes nothing with `--fresh` or `--usd`, or when the card has review findings
   outside its change that were not filed: `retry` names their file, which you file by hand and remove before you retry.
   If the issue is held, `retry` also releases it. A retry by the Foreman, by the standing kind `review-retry`, or by
@@ -898,7 +901,10 @@ Plans:
   in the same way before each turn. `--usd` sets the cap of
   the plan in dollars. Without it, the plan has a cap of 5 dollars. A relative message file is read from the folder
   that you run the command in.
-- `plan step <id> <message file | ->` sends your next message and starts the next turn. The planner gives each
+- `plan step <id> [--cli <cli> --model <model> --effort <effort>] <message file | ->` sends your next message and
+  starts the next turn. With `--cli`, `--model` and `--effort`, the turn runs on that CLI, model and effort, which
+  are checked as for `plan start`, and the plan keeps them for its next turns. If the check fails, nothing starts and
+  the plan keeps its CLI, model and effort. The planner gives each
   choice that you must make as a decision block in its answer: a fenced block that starts with three backticks and
   the word `decision` and holds one JSON object. A block inside another fenced block, or in a quote, is an example, and is not read.
   When the turn ends with an answer, the plan keeps each block that has the form of a decision as the decision
@@ -917,9 +923,14 @@ Plans:
   before the plan wrote it. The Board takes such a line for a mockup turn when it ends with that text and its version
   is higher than the version of each mockup turn before it. An answer with no
   HTML page ends the turn failed with the reason "the answer has no HTML document", and the plan keeps nothing of
-  it. A `plan resume` of that turn keeps its page as the next version too. Each next turn of the plan gets the
-  newest version after the decisions, under "The newest mockup of the plan": the whole page when it is 300,000
-  bytes or less, else a line that says it is too large to give.
+  it. A `plan resume` of that turn keeps its page as the next version too. Each next turn of the plan gets, after the
+  decisions, the findings of each review that you accepted into the plan (`plan decide <id> <finding> accept`) after
+  the planner's last answer, with their review round,
+  under "The review findings the owner accepted into the plan", then one mockup: the newest version, under "The
+  newest mockup of the plan". When your last message starts with `Update mockup <name> `, as the Board's **Update
+  mockup from open pins** sends it, and the plan has that mockup, the turn gets that one in its place, under "The
+  mockup of the plan that the owner's last message names". Each is the whole page when it is 300,000 bytes or less,
+  else a line that says it is too large to give.
 - `plan draft <id> [--rev <planRev>]` starts a turn that asks the planner to write the plan and its issues from the
   decisions as you chose them and the newest mockup: one fenced block that starts with three backticks and the word
   `plan`, and one that starts with three backticks and the word `issues` and holds a JSON array of issues with
@@ -927,10 +938,17 @@ Plans:
   decision: "each decision needs a choice first". When the turn ends with an answer, the plan keeps the plan block
   as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
   `batch`, with the newest mockup version when the turn started, or `null` when the plan had none. The batch is kept only when `plan file`
-  can read it (2 to 40 issues). Else the turn ends failed with the reason, and the plan keeps neither. A draft keeps
+  can read it (2 to 40 issues), and when the plan and its issues pass each check of `plan preflight` but the review:
+  each item of the plan is in a body, each control of the mockup is in a `Mockup lines:` range and on a `## Controls`
+  bullet, the sections and lines of each body, and the size of each issue under the split settings (`split-limits`).
+  When GitHub cannot be read, the size check counts each `Depends on: @<k>` as the shortest issue number, and
+  `plan preflight` counts it again. The message of the turn names the item and Controls rules. Else the turn ends failed with the reason, after "the draft fails a check of its filing:" for a check of
+  `plan preflight`, and the plan keeps neither. A draft keeps
   no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too.
 - `plan resume <id> [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
-  failed or it timed out.
+  failed or it timed out. If the process that ran a turn was killed and the turn's CLI still runs, `plan resume` and
+  `plan step` start nothing and exit 2: stop the turn first with `plan stop <id>`. If that CLI ended too, they record
+  the turn as failed, with its cost, before the next turn starts.
 - `plan stop <id> [--rev <planRev>] [<run> | --round <n>]` stops the turn that runs, with each process that it
   started. The messages, the events and the output of the earlier turns stay. If the turn ended before the stop got
   to it, the command says how it ended. With `<run>`, the command stops only that run: if another run of the plan
@@ -988,7 +1006,8 @@ Plans:
   checksum of the artifacts. The round is in `reviews/<n>/round.json`: each seat with its status, and each finding
   with three fields apart. `quoteMatch` says if its quotes are true for the commit and the copy of the artifacts,
   `verdict` is the Judge's and `disposition` is yours. The consensus of a finding counts each reviewer seat, the
-  failed ones too. A review does not start while a turn runs, or when the plan has spent its cap. It also does not
+  failed ones too. Findings that the Judge names as the same flaw, also through other findings, count as one flaw.
+  If the review command fails after its worktree is made, `round.json` says `failed`, and the worktree goes. A review does not start while a turn runs, or when the plan has spent its cap. It also does not
   start, and exits 2, when `batchFresh` in `plan list` is `false`: "the plan has no draft of its issues for the
   decisions as they are: run plan draft <id>". Its seats are not
   stopped at the cap. Their costs go into `plans/spend.jsonl`. The costs of the reviewers go there before the Judge
@@ -1008,7 +1027,8 @@ Plans:
   a P0 finding is open, deferred or accepted. A P0 stops the plan until a new review has no P0, or until you decline
   it with a reason.
 - `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
-  the first refusal: the gate (`plan gate`), a batch that is not of the form below, or a check of `planissues --check`
+  the first refusal: the gate (`plan gate`), a batch that is not of the form below, an issue whose title or body is
+  over 131071 bytes (the largest argument of a command on Linux), or a check of `planissues --check`
   (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line outside
   a fenced code block in a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
@@ -1028,7 +1048,9 @@ Plans:
   child to `@1` (`parts`), and stores the mockup for each child with a `Mockup lines:` line (`mockup`). A `Mockup lines:` line in a fenced code
   block is an example: it is not checked, and it does not make its issue a UI child. The plan's `filing/journal.json` records each issue's link,
   its digest (sha256) and each step done. When a step fails after each issue is filed, run `plan file <id>` again to
-  go on. When a create fails or stops part way, the command stops and exits 1. It prints each issue as reconciled
+  go on. When a filing goes on and `planissues` refuses the issues left before it asks GitHub for one, the filing
+  stops with no issue ambiguous and exits 2: run `plan file <id>` again when the cause is fixed.
+  When a create fails or stops part way, the command stops and exits 1. It prints each issue as reconciled
   (filed, with its link), ambiguous (asked of GitHub with no link back: look for it on GitHub) or not filed. After
   that, `plan file <id>` prints the journal and files nothing again, so no issue is filed twice. Look for the
   ambiguous issue on GitHub. Then run `plan file <id> --found <its link>` if it is there, or

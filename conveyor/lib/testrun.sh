@@ -719,7 +719,9 @@ voidrun() { # <worktree> <exit>
 # such line of it with no case) and no record of a case is of it (testfails()), printed `<file><TAB><case>...`; else a test file the card adds or changes
 # (owntests()) with no record of a case that ran (result ok or fail: a skipped case ran none), printed `<file>` alone. A runner may exit 0 on a filter
 # that matches no case, or on a file whose cases are all skipped, and that is no pass. Of a file whose runner writes no records, only a changed test file whose output counts no case run (nocounts()) is printed, `<file>` alone. Fails when there is none.
-nocases() { # <worktree>
+# Given <test file>..., those are the changed test files in place of owntests() (followups.sh mainholds(): a worktree
+# with no change runs the card's own files).
+nocases() { # <worktree> [<test file>...]
   local rs k l=()
   rs=$(cat "$1.testlog"/results/* 2>/dev/null | jq -rR 'fromjson? | objects | select(.file | type == "string") | [if .case == null then "runner" elif IN(.result; "ok", "fail") then "ran" else "case" end, .file] | @tsv')
   k=$(nocounts "$1"); [ -n "$rs$k" ] || return 1 # a file of a runner that writes no records: the cases its output counts (lib/zerotests.sh)
@@ -728,7 +730,7 @@ nocases() { # <worktree>
     FILENAME == ARGV[2] { if ($1 == "runner") rn[$2] = 1; else r[$2] = 1; if ($1 == "ran") x[$2] = 1; next }
     FILENAME == ARGV[3] { o[$0] = 1; next } FILENAME == ARGV[4] { if ($1 != "") k[$1] = $2; next }
     /^-- ok / { f = substr($0, 7); if (s[f]++) next; if (!(f in rn)) { if ((f in o) && (f in k) && k[f] == 0) print f; next }; if ((f in c) && !(f in w) && !(f in r)) print f c[f]; else if ((f in o) && !(f in x)) print f }' \
-    <(cat "$1.rerun" 2>/dev/null) <(printf '%s\n' "$rs") <(owntests "$1") <(printf '%s\n' "$k") "${l[@]}" | grep .
+    <(cat "$1.rerun" 2>/dev/null) <(printf '%s\n' "$rs") <(if [ $# -gt 1 ]; then printf '%s\n' "${@:2}"; else owntests "$1"; fi) <(printf '%s\n' "$k") "${l[@]}" | grep .
 }
 # A failed run's record (testfails()) with each file nocases() names out of its passes and among its failures, with
 # the cases its filter named (none for a changed test file that ran none): such a file passed nothing, so the list

@@ -28,16 +28,17 @@ test('planStages: each stage opens only once every earlier stage has its artifac
   for (let k = 0; k <= ARTS.length; k += 1) {
     const saved = Object.fromEntries(ARTS.slice(0, k).map((a) => [a, true]));
     const r = plain(CT.planStages(saved, 5));
+    // Stage 4 (i 3) opens with the decisions saved (k 2) too: Review plan drafts a plan that needs no mockup.
     assert.deepEqual(r.stages.map((s) => [s.n, s.done, s.open]),
-      ARTS.map((_, i) => [i + 1, i < k, i <= k]), `the first ${k} artifacts saved`);
+      ARTS.map((_, i) => [i + 1, i < k, i <= k || (i === 3 && k >= 2)]), `the first ${k} artifacts saved`);
     assert.equal(r.met, k, `met with the first ${k} artifacts saved`);
   }
   const gap = plain(CT.planStages({ plan: true, decision: true, review: true, filed: true }, 5));
-  assert.deepEqual(gap.stages.map((s) => s.open), [true, true, true, false, false], 'a saved review does not open stage 4 with no mockup');
+  assert.deepEqual(gap.stages.map((s) => s.open), [true, true, true, true, false], 'a saved review and filing do not open stage 5 with no mockup');
   assert.deepEqual(gap.stages.map((s) => s.done), [true, true, false, true, true]);
-  // Past the gap: stage 3 is shown, not stage 4 from the 4 artifacts saved; met counts each saved artifact, not only the
+  // Past the gap: stage 4 is shown, not stage 5 from the 4 artifacts saved; met counts each saved artifact, not only the
   // 2 before the gap.
-  assert.equal(gap.at, 3, 'stage 5 asked for past a missing mockup shows stage 3');
+  assert.equal(gap.at, 4, 'stage 5 asked for past a missing mockup shows stage 4');
   assert.equal(gap.met, 4, 'met counts the saved review and filing past the gap');
   assert.equal(plain(CT.planStages({ plan: 'true' }, 5)).stages[1].open, false, 'only true is a saved artifact');
 });
@@ -48,6 +49,16 @@ test('planStages: a saved mockup opens stage 3 while a decision has no pick, and
   const r = plain(CT.planStages({ plan: true, decision: false, mockup: true, review: true }, 5));
   assert.deepEqual(r.stages.map((s) => s.open), [true, true, true, false, false]);
   assert.equal(r.at, 3, 'stage 5 asked for shows stage 3, not stage 2');
+});
+
+// Issue 3241, W3. Bug it catches: a plan with each decision picked and no mockup (none needed) kept Review plan shut,
+// as stage 4 opened only on the Mockup lab tick, which such a plan gets only from a draft that Review plan starts.
+test('planStages: picked decisions with no mockup open Review plan, and File held issues stays shut', () => {
+  const rec = { id: '0123456789ab', saved: { decision: true, mockup: false, review: false, filed: false }, filing: null };
+  const r = plain(CT.planStages(CT.planSaved(rec), 4));
+  assert.deepEqual(r.stages.map((s) => s.open), [true, true, true, true, false]);
+  assert.equal(r.at, 4, 'stage 4 asked for is shown, not cut to stage 3');
+  assert.equal(CT.planStages(CT.planSaved({ ...rec, saved: { ...rec.saved, decision: false } }), 4).at, 2, 'a decision with no pick still shuts stages 3 and 4');
 });
 
 // Bug it catches: a draft's stored batch could not be seen while its review ran or after the review failed, as stage 5
@@ -61,8 +72,8 @@ test('planStages: a stored batch opens stage 5 before its review passes', () => 
 // Bug it catches: the stepper shows a stage past the last open one (its way forward not shut), or an invalid stage
 // number (0, 6, a fraction, a string) opens some stage other than 1.
 test('planStages: a stage past the last open is cut back to it, an invalid stage number is 1', () => {
-  const two = { plan: true, decision: true };  // stages 1 to 3 open
-  assert.deepEqual([1, 2, 3, 4, 5].map((n) => CT.planStages(two, n).at), [1, 2, 3, 3, 3]);
+  const two = { plan: true, decision: true };  // stages 1 to 4 open
+  assert.deepEqual([1, 2, 3, 4, 5].map((n) => CT.planStages(two, n).at), [1, 2, 3, 4, 4]);
   assert.equal(CT.planStages({}, 5).at, 1, 'nothing saved: only stage 1 is open');
   const all = Object.fromEntries(ARTS.map((a) => [a, true]));
   [0, -1, 6, 2.5, '3', 'x', null, undefined, NaN].forEach((n) => assert.equal(CT.planStages(all, n).at, 1, `stage ${String(n)}`));
@@ -77,6 +88,15 @@ test('planStepLine: each stage\'s count line from the plan\'s counts, and a tick
     { num: '3', line: 'v2 · 4 open pins' }, { num: '✓', line: '5 findings · 2 open' }, { num: '✓', line: '7 issues' }]);
   const none = plain(CT.planStages({}, 1).stages);
   assert.deepEqual(none.map((s) => plain(CT.planStepLine(s, 1, null))), plain(CT.PLAN_STAGES).map(([n, , line]) => ({ num: String(n), line })), 'no plan: each stage\'s own line, no tick');
+});
+
+// Bug it catches (B13): the File stage button of a refused batch, whose count is not known (issues null), says
+// "0 issues" or "null issues" in place of saying the batch is refused.
+test('planStepLine: a refused batch (issues null) says Batch refused, not a count', () => {
+  const s5 = plain(CT.planStages(Object.fromEntries(ARTS.map((a) => [a, true])), 5).stages).find((s) => s.n === 5);
+  const c = { decided: 1, decisions: 3, version: 'v2', pins: 4, findings: 5, open: 2, issues: null };
+  assert.equal(CT.planStepLine(s5, 5, c).line, 'Batch refused');
+  assert.equal(CT.planStepLine(s5, 5, { ...c, issues: 0 }).line, '0 issues', 'an empty batch that is known keeps its count');
 });
 
 // Bug it catches: the Plan page read the list only every 30 seconds while a review round or a filing ran (they have no
@@ -353,6 +373,13 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
 test('plan file decisions: the heading names a batch only when the plan has one', () => {
   assert.equal(PF.decisionsHead(0), 'Decisions saved in the plan', 'no batch stored yet');
   assert.equal(PF.decisionsHead(2), 'Decisions locked in this batch', 'a batch of 2 issues');
+});
+
+// Issue 3237 (B13). Bug it catches: a batch the filing does not take (`refused`), whose count is not known, drawn as a
+// batch of 0 issues: "File 0 held issues".
+test('plan file gate: a refused batch names no count of issues', () => {
+  const g = PF.gate({ id: '0123456789ab', planRev: 1, batch: 'refused', filing: null }, PF.stateOf({}, '0123456789ab'));
+  assert.deepEqual([g.ok, g.label], [false, 'File held issues']);
 });
 
 // Bug it catches: a stop that names a run of another plan the chat follows, or a run the plan list no longer says

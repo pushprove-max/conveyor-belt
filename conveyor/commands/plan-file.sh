@@ -38,6 +38,7 @@ def batchok: type == "object" and has("plan") and has("issues") and ((keys - ["i
 # dropped unread. The filing (pffreeze) and the plan list's preview (planbatch, lib/planrun.sh) both read it here.
 pfbatch() { jq -cs "$PFOK"'if length == 1 and (.[0] | batchok) then .[0] else empty end' "$1" 2> /dev/null; }
 # What a batch that pfbatch refuses is not, as the filing (pffreeze) and a draft turn (plandraftsave, lib/planrun.sh) say it.
+PFARGMAX=131071 # the most bytes of one argument of a command on Linux (128 KiB with its end): pfplanissues()
 PFBATCHFORM='one JSON object {"plan": "<decision>", "mockup": "<mockup>", "issues": [{"title": "...", "body": "..."}, ...]} with 2 to 40 issues'
 # <batch json>: the ats (1 to N), a JSON array, of the batch's issues whose body has a `Mockup lines:` line outside
 # fenced blocks (mockuplined(), lib/issueform.sh), as planissues reads their ranges. The filing's journal (pfclaim()),
@@ -55,11 +56,12 @@ pfuichildren() {
   b=$(<"$1/batch.json") && ui=$(pfuiats "$b") || return 1
   jq -c --argjson ui "$ui" 'if .mockup == null then [] else [$ui[] | select(. > 1)] end' <<<"$b"
 }
-# <id> <folder>: the plan's batch frozen in the folder (batch.json, plan/<name>, mockup.html), read-only; exit 2 with
-# why when the plan has no batch, or one that is not of the form PFOK takes, one whose umbrella (@1) has a `Mockup
-# lines:` line outside fenced blocks, or one that names no artifact of the plan.
+# <id> <folder> [<artifacts folder>]: the plan's batch frozen in the folder (batch.json, plan/<name>, mockup.html),
+# read-only; exit 2 with why when the plan has no batch, or one that is not of the form PFOK takes, one whose umbrella
+# (@1) has a `Mockup lines:` line outside fenced blocks, or one that names no artifact of the plan. The artifacts are
+# the plan's (PLANS/<id>/artifacts) unless the third argument names others: a draft's, before they are saved (pfdraftcheck()).
 pffreeze() {
-  local a=$PLANS/$1/artifacts b p mk ms='' ds
+  local a=${3:-$PLANS/$1/artifacts} b p mk ms='' ds
   [ -f "$a/decision/batch" ] || { plandie "plan $1 has no batch: store it as its decision batch (plan artifact $1 decision batch <file>); nothing filed"; return; }
   b=$(pfbatch "$a/decision/batch")
   [ -n "$b" ] || { plandie "the decision batch of plan $1 is not $PFBATCHFORM; nothing filed"; return; }
@@ -80,9 +82,13 @@ pffreeze() {
 }
 # <folder> [--filed <n>,<n>... | --check]: planissues run on the frozen batch in the folder (commands/parts.sh): with
 # --check it checks each issue and files nothing; else it files them held, those --filed names (the first ones, filed
-# before) left out, and prints each link as it is filed.
+# before) left out, and prints each link as it is filed. Each title and body is one argument of planissues, so an issue
+# whose title or body is over PFARGMAX bytes is refused first (exit 2), by its @k. Bug: Linux refused the exec, and the
+# preflight said "Argument list too long" in place of the issue to make smaller.
 pfplanissues() {
   local d=$1 pa=() tb=() s
+  s=$(jq -r --argjson m "$PFARGMAX" 'first(.issues[] | select((.title | utf8bytelength) > $m or (.body | utf8bytelength) > $m) | .at) // empty' "$d/batch.json") || return 1
+  [ -z "$s" ] || { plandie "issue @$s of the batch is over $PFARGMAX bytes, the most one argument of a command may be on Linux: make it smaller; nothing filed"; return; }
   s=$(pfplanargs "$d") && mapfile -t pa <<<"$s" && mapfile -d '' tb < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' "$d/batch.json") || return 1
   CONVEYOR_MAIN=$MAIN bash "$HERE/conveyor.sh" planissues "${pa[@]}" "${@:2}" "${tb[@]}" < /dev/null
 }
@@ -132,18 +138,21 @@ pfnumtaken() {
 # (lib/issueform.sh) files it: its title cut to 200 characters, each `@<k>` of a `Depends on:` line as a number, the
 # plan's line after its body. The numbers are not known before the filing, so `@<k>` is measured as the number the
 # filing gives it when nothing else is filed in the repository between: the last number GitHub gave (pflastnumber()),
-# plus k.
+# plus k. A third argument gives that last number instead (pfdraftcheck()).
 pfsplitsize() {
-  local t1 t2 t3 t4 x top tb=() n=() k ht hb is='' rc=0
+  local t1 t2 t3 t4 x top=${3:-} tb=() n=() k ht hb is='' rc=0
   packget split.doneWhen t1 split.files t2 split.areas t3 split.chars t4 || return 1
-  top=$(pflastnumber "$1") || return
+  [ -n "$top" ] || top=$(pflastnumber "$1") || return
   # The plan's line, then each issue's title and body, as heldissues() (commands/parts.sh) gives them to heldform().
   mapfile -d '' tb < <(jq -j '"Plan: \(.plan.name) \(.plan.sha256[0:12])", "\u0000", (.issues[] | .title, "\u0000", .body, "\u0000")' "$2/batch.json")
   ((${#tb[@]} >= 5 && ${#tb[@]} % 2 == 1)) || { plandie "plan $1: the issues of its frozen batch could not be read; nothing filed"; return; }
   for ((k = 1; k <= ${#tb[@]} / 2; k++)); do n+=($((top + k))); done
   for ((k = 2; k <= ${#n[@]}; k++)); do
     heldform ht hb "${tb[2 * k - 1]}" "${tb[2 * k]}" "${tb[0]}" "${n[@]:0:k-1}"
-    is+=$(jq -cn --argjson at "$k" --arg title "$ht" --arg body "$hb" '{$at, $title, $body}')$'\n' || return 1
+    # The title and body go to jq on stdin, not as arguments. Bug: the plan's line after a body at PFARGMAX made it one
+    # argument over the limit, and the exec of jq failed before the check could name the issue.
+    ht=$(printf '%s' "$ht" | jq -Rs .) && hb=$(printf '%s' "$hb" | jq -Rs .) || return 1
+    is+="{\"at\":$k,\"title\":$ht,\"body\":$hb}"$'\n'
   done
   # The first child at or over a threshold ends jq with exit 5 (halt_error), its line on stderr.
   x=$(jq -r --arg area "$AREA" --argjson t "[$t1,$t2,$t3,$t4]" '.at as $k
@@ -163,6 +172,30 @@ pfready() {
   pffreeze "$1" "$2" || return
   pfplanissues "$2" --check || return
   pfsplitsize "$1" "$2"
+}
+# <id> <plan markdown> <batch json>: the checks of pfready() that a draft turn's plan and batch take before they are
+# saved (plandraftsave(), lib/planrun.sh), with the same reasons: the batch frozen (pffreeze()) from a temporary copy
+# of the artifacts that holds the draft's plan and batch and the plan's mockup the batch names, then planissues
+# --check (pfplanissues()), then each child's size (pfsplitsize()). The gate needs a review of the saved batch: `plan
+# preflight` alone makes it. The size takes the last number GitHub gave (pflastnumber()); when GitHub cannot be read,
+# it takes 0, so each `@<k>` is measured with its fewest digits and the draft is not lost: a preflight then counts the
+# characters again. Bug: the draft did not measure the size, so a child with as many Done-when items as split.doneWhen
+# was saved and the preflight refused it. Exit 0 when each passes; exit 3 with the refusal on stdout, its lines joined
+# by "; " with each "conveyor: " taken off, cut to 4000 characters; exit 1 when the copy cannot be made.
+pfdraftcheck() {
+  local t mk rc=0 out top
+  t=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-draftcheck.XXXXXX") || return 1
+  mk=$(jq -r '.mockup // empty' <<<"$3") || rc=1
+  # A mockup the plan no longer has is not copied: pffreeze() refuses the batch that names it, as a preflight does.
+  [ "$rc" != 0 ] || { mkdir -p "$t/a/decision" "$t/a/mockup" "$t/f" && printf '%s\n' "$2" > "$t/a/decision/$(jq -r .plan <<<"$3")" \
+    && printf '%s\n' "$3" > "$t/a/decision/batch" && { [ -z "$mk" ] || [ ! -f "$PLANS/$1/artifacts/mockup/$mk" ] || cp "$PLANS/$1/artifacts/mockup/$mk" "$t/a/mockup/$mk"; }; } || rc=1
+  [ "$rc" != 0 ] || top=$(pflastnumber "$1" 2> /dev/null) || top=0
+  [ "$rc" != 0 ] || out=$({ pffreeze "$1" "$t/f" "$t/a" && pfplanissues "$t/f" --check > /dev/null && pfsplitsize "$1" "$t/f" "$top"; } 2>&1) || rc=3
+  chmod -R u+w "$t"; rm -rf "$t"
+  [ "$rc" = 3 ] || return "$rc"
+  out=$(sed 's/^conveyor: //' <<<"$out") && out=${out//$'\n'/; }
+  printf '%s\n' "${out:0:4000}"
+  return 3
 }
 # `plan preflight <id>`: pfready() on a copy of the batch frozen in a temporary folder, removed at the end, then the
 # read of the repository gh files in (pfghrepo()), as a filing makes both before its journal.
@@ -404,12 +437,15 @@ pfclaim() {
 # planissues dies of SIGPIPE at its next link, so at most the one create it was asking goes on: the ambiguous one.
 # The issues filed before (the first ones: a filing stops at its first issue not filed) are passed as planissues
 # --filed, so it files only those after them, each `Depends on: @<k>` of theirs still as its number.
-# Exit 0 when each is filed; a refusal of planissues's checks with no issue filed removes the folder (exit 2); else the
+# Exit 0 when each is filed; a refusal of planissues's checks (exit 2, made before any create) with no issue filed
+# removes the folder (exit 2), and on a filing that goes on stops it with each issue left unfiled (exit 2), as no create
+# was asked (bug: pfstop() marked the first one ambiguous, and the owner was sent to look for it on GitHub); else the
 # filing stops (pfstop()), exit 1.
 pfcreate() {
-  local id=$1 d=$PLANS/$1/filing l k n rc x fl
+  local id=$1 d=$PLANS/$1/filing l k k0 n rc x fl
   n=$(jq '.issues | length' "$d/batch.json") && fl=$(jq -r '[.issues[] | select(.state == "filed") | .number] | join(",")' "$d/journal.json") || return 1
   k=$(jq '[.issues[] | select(.state == "filed")] | length' "$d/journal.json") || return 1
+  k0=$k
   rm -f "$d/planissues.rc"
   while IFS= read -r l; do
     if [[ $l =~ ^[^[:space:]]*/issues/([0-9]+)$ ]] && [ "$k" -lt "$n" ]; then
@@ -426,6 +462,11 @@ pfcreate() {
     plandie "plan $id: planissues refused the batch before it filed an issue; nothing filed"; return
   fi
   x=$(tail -n 3 "$d/planissues.err" | cut -c1-300 | tr '\n' ' ')
+  if [ "$rc" = 2 ] && [ "$k" = "$k0" ]; then
+    pfjset "$id" '.issues |= map(if .state == "pending" then .state = "unfiled" else . end) | . + {state: "stopped", pid: null, pstart: null, reason: $w}' \
+      --arg w "planissues refused the issues left before it asked a create: ${x% }" && pfreport "$id" >&2
+    plandie "plan $id: planissues refused the issues left before it asked a create, so none is ambiguous; nothing more filed: run plan file $id again once what it names is fixed; the journal is $d/journal.json"; return
+  fi
   pfstop "$id" "planissues ended with exit ${rc:-?}: ${x% }" && pfreport "$id" >&2
   plandie "plan $id: its filing stopped; nothing is filed again, so no issue is filed twice: look on GitHub for the ambiguous issue, then run plan file $id --found <its link> if it is there, or plan file $id --not-filed if it is not, and the filing goes on from there; the journal is $d/journal.json" 1
 }

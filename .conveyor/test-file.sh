@@ -7,7 +7,8 @@
 #   *.mjs                          node --max-old-space-size=4096 --test <file>, each case named matched whole
 #                                  (--test-name-pattern) and each case kept off skipped (--test-skip-pattern)
 #   *.py                           python3 <file> (unittest.main()), each case named matched as the last part of its
-#                                  test id (-k '*.<case>'); the cases kept off still run. A helper file (a name not
+#                                  test id (-k '*.<case>', a <class>::<name> as <class>.<name>); the cases kept off
+#                                  still run. A helper file (a name not
 #                                  test_*.py, *.test.py or *_test.py, with no TestCase class, test_ function or
 #                                  __main__ block) runs nothing and passes
 #   *.sh                           bash <file>, the cases named in CONVEYOR_SHELL_TEST_CASE (a file that reads it, as
@@ -71,7 +72,8 @@ case $f in
       fi ;;
     esac
     args=()
-    for c in "${want[@]}"; do args+=(-k "*.$c"); done
+    # A case named as the engine names it, <class>::<name> (pytest's node id), is unittest's <class>.<name>.
+    for c in "${want[@]}"; do args+=(-k "*.${c//::/.}"); done
     # The engine's Python tests import pylib from conveyor/: a file run alone has no such path of its own, as
     # conveyor/unit/unit.sh gives it (PYTHONPATH). Without it 17 unit files failed on their import in a Test step.
     PYTHONPATH="$PWD/conveyor${PYTHONPATH:+:$PYTHONPATH}"; export PYTHONPATH

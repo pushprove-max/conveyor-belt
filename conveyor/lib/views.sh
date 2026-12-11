@@ -493,9 +493,9 @@ HEALTHLINE='select(. != "") | fromjson | {card, issue, step, of, time, result, f
 # shellcheck disable=SC2034 # REVIEWBLOCK is read by needsretry() and needsask() in lib/needsask.sh
 REVIEWBLOCK='\Athe fix for \[P[0-3]\][\s\S]* did not hold after [0-9]+ rounds?( \[[\s\S]*\])?\z'
 . "$HERE/lib/standing.sh" && . "$HERE/lib/aliveshut.sh" && . "$HERE/lib/qsplit.sh" || return 1 # aliveshut(): health()'s alive.shut; qsplit(): putback()'s
-# ROWDEFS: filingfail and notstage, read from jq/rows.jq (as ARCHPICK, lib/archive.sh, reads filingfail), so health's
-# closing line and stage of a card are the rows' own.
-ROWDEFS=$(sed -n '/^def filingfail:/,/;$/p; /^def notstage:/p' "$CODE/jq/rows.jq")$'\n'
+# ROWDEFS: filingfail, notstage and wholeend, read from jq/rows.jq (as ARCHPICK, lib/archive.sh, reads filingfail), so
+# health's closing line and stage of a card are the rows' own.
+ROWDEFS=$(sed -n '/^def filingfail:/,/;$/p; /^def notstage:/p; /^def wholeend:/p' "$CODE/jq/rows.jq")$'\n'
 REVIEWAGAIN="$HELDIN"'def retrylines($old): [.[], $old[] | select(.step | IN("blocked", "landed", "pushed"))];
   def reviewretried($n; $l): ([$l[] | select(.issue == $n and (.step | IN("landed", "pushed"))) | .time] | max // "") as $land
   | [$l[] | select(.issue == $n and .step == "blocked" and (.retriedAt | type) == "string" and .retriedAt > $land)] as $r
@@ -736,8 +736,10 @@ health() {
     | [$bycard[] | map(select(.step != "push")) | select(length > 0)
         # Its closing line as rows.jq names it: a blocked line a later landed, pushed or closed line of the record follows does not count; a pushed line does not follow one of a failed filing (landfile(), lib/cardland.sh; rows.jq filingfail).
         # Its stage: its last line that sets a stage (one that notstage, in rows.jq, does not name), else its last line.
-        | {card: .[0].card, issue: .[0].issue, last: last, stage: ((map(select(notstage | not)) | last) // last), end: (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | . as $e
-             | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or (filingfail as $f | $e[$i + 1:] | all(.step == "blocked" or ($f and .step == "pushed")))))] | last),
+        | {card: .[0].card, issue: .[0].issue, last: last, stage: ((map(select(notstage | not)) | last) // last), end: (first as $w | (map(select(.step | IN("landed", "closed", "blocked", "pushed"))) | . as $e
+             | [range(length) as $i | $e[$i] | select(.step != "pushed" and (.step != "blocked" or (filingfail as $f | $e[$i + 1:] | all(.step == "blocked" or ($f and .step == "pushed")))))] | last)
+             # With none, its first line when that is the whole line of an ended whole-feature review (wholeend, rows.jq: whole-<parent>).
+             // (if $w | wholeend then $w else null end)),
            # Its output: the live record of the step it began, or, between two steps (its last line no start), that of
            # the run of its bug-card check on main code (proofs(): the run of main failing cases of a main-red fix card too);
            # in a step it began, the output of its test run, of the run again of its failed tests on main and of its mutation check (testouts()).

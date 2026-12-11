@@ -548,6 +548,9 @@ waits for you to confirm (a button in a collapsed panel does not count), or a re
 not count, as the new version reads it again as it loads. While you use the page, it shows **New version.** and a
 **Reload** button next to the status mark, and keeps what you did. The page loads again by itself when you finish, for example when you clear the
 field, or when you go to another browser tab. Click **Reload** to load the new version at once when nothing is lost.
+When the Mockup lab shows a text that the browser tab could not store, the page does not load the new version by
+itself, also when you go to another browser tab. A click on **Reload** then says that a reload loses those texts,
+and a second click loads the new version.
 While a field has text that you typed, the release notes box has an edit, a button waits for you to confirm, or a
 request has no answer yet, **Reload**
 does not load the page, and the notice says that it loads when you finish.
@@ -708,7 +711,8 @@ the plan's id and its planner. With no plan open it says "No plan open yet". At 
 and a progress bar. The stage you are on is under the row, with **Previous stage** and **Next stage**. A stage gets a
 tick in place of its number only when the plan has saved its result and you are not on that stage. You can open a stage only when the plan
 has saved the result of each stage before it. **Mockup lab** also opens when the plan has a mockup version, even if a
-decision has no pick yet. **File held issues** also opens when a filing of the plan has started, even if the review is
+decision has no pick yet. **Review plan** also opens when each decision has a choice, even with no mockup, so a plan
+that needs no mockup can be drafted and reviewed. **File held issues** also opens when a filing of the plan has started, even if the review is
 stale, so you can see its journal and go on with it. It also opens when the plan has a batch of issues, so you can read
 the drafted issues while their review runs or after it fails. **File** stays off until a preflight passes, and a
 preflight needs a review that passed. **Mockup lab** gets a tick without a mockup when the plan's batch
@@ -752,7 +756,7 @@ plan has the default cap of the build machine.
 
 **Start plan** makes a new plan. It refuses a blank brief, a source with no record picked, a cap that is not a number
 of dollars from 0.0001, and a brief that is too long when the source's line is added to it. The refusal tells you how many
-characters to cut. After a start, the brief is empty again. The stages show no plan until the Board reads the plan
+characters to cut. After a start, the brief is empty again, unless you changed it while the start was sent: then it keeps your text. The stages show no plan until the Board reads the plan
 list again, and then they show the new plan on the **Decisions** stage. **Saved plans** lists the project's plans. The stages show
 the newest plan until you click
 **Resume plan** on another one. **Resume plan** opens that plan on the **Decisions** stage and costs nothing.
@@ -805,7 +809,9 @@ Board. Pick the version, the width (**1280px**, **390px**, or **768px (preview)*
 **Light**). **Exact px** shows the mockup at its own size, and **Fit: on** makes it smaller to fit the page. With
 **Pin (Click)**, click the mockup to put a pin there. With **Box (Drag)**, drag to put a box. **Browse** lets you use
 the mockup with no pin. You can also click the mockup, move the mark with the arrow keys (`Shift` moves it more), and
-press `Enter`. A form opens below the toolbar. Type the change and click **Save**, or **Cancel**. In **Control it is
+press `Enter`. A form opens below the toolbar. Type the change and click **Save**, or **Cancel**. While the form holds
+a change that is not saved, a new click on the mockup, or **Edit** on a saved pin, keeps it and asks you to save or
+cancel it first. A change of tool keeps it too. In **Control it is
 on**, you can type the name of a button or a field of the mockup. The pin gets that control only if this version has
 it; if not, the stage tells you. When you put, open or save a pin, the mockup stays where you scrolled it and does
 not load again. A different version, width, theme or fit shows the mockup from the top. A pin shows only on the
@@ -819,8 +825,8 @@ does not answer in time, it keeps nothing and tells you so: click **Save** again
 also keeps a pin or a box only if the frame you put it on showed that version, not the error. This is also true when
 the Board restarted after you put the pin. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
-**Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. Its
-answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
+**Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner, with the
+mockup version that you put them on. Its answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
 change of a pin or a box, the Board keeps the pins on the build host (`conveyor.sh plan pins`). When you open the plan
 again, also after a reload or in another browser, the lab shows them. If the build host refuses them, the stage tells
 you why, and the Board sends them again at your next change. Until then, the lab keeps your pins. When another tab
@@ -836,7 +842,13 @@ plans again before it sends your next change or **Undo**, so it also keeps the p
 time. If that read fails, the stage tells you why, and the Board tries again at your next change. If the other tab
 deleted or changed a pin after your change of it, **Undo** of that change keeps the other tab's pin as it is. The lab
 never brings back an older copy of a pin that the other tab deleted or changed. This is also true when the connection
-failed while the Board sent your change, because the build host can have kept it. When your browser was offline as
+failed while the Board sent your change, because the build host can have kept it. The Board cannot tell if the host
+got that change, so the stage shows each reply or text of the pin that **Undo** does not keep in a box of its own, as
+you typed it, with a **Copy the text** button. These boxes stay on the stage after your next changes, and after the
+Board reloads in the same browser tab, so you can add the text again. When the browser tab cannot store these texts
+(for example, its storage is full), the stage tells you to copy each text now, and the Board loads a new version
+only when you click **Reload** two times.
+When your browser was offline as
 the Board sent your change, the host did not get it, and **Undo** keeps your other changes of that pin. If the other tab
 deleted the pin whose reply or text you have open, the lab closes it and shows the text you typed. The lab never mixes
 two copies of a pin. If the other tab changed a pin that you also changed, or gave its number to a new pin, the other
@@ -880,7 +892,7 @@ and the stage then shows the finding as the plan records it. **Decline with reas
 with the field **Recorded reason (required)**, **Cancel** and **Record decline**. **Record decline** with an empty
 field shows "Enter a reason to decline" and records nothing. **Cancel** closes the form and records nothing. After
 you click **Record decline**, **Cancel** is off until the server answers. The filing gate reads each decline and its reason. **Accept into plan** marks the review stale: change the plan, then
-review it again. A stale review takes no more dispositions, so a review takes one accept. The review is also stale
+review it again. The next planner turn gets each finding that you accepted after the planner's last answer, from any review. A stale review takes no more dispositions, so a review takes one accept. The review is also stale
 when a decision or a mockup changed after it. A planner turn that saves neither leaves the review valid. A finding with
 a recorded disposition has **Reopen** while the review is not stale: it opens the finding again, and you can then
 record another disposition. While the Board records one, the buttons of each finding are off. If a new review round
@@ -909,7 +921,7 @@ for example the wording of an issue: the draft reads the whole chat. It asks you
 stores a new batch, review the plan again, then run the preflight again.
 If the plan changes while the preflight runs, the Board keeps no answer, and the bar asks you to run it again.
 If this stage closes while the preflight runs, the bar shows the answer.
-If the stored batch is not one that a filing takes, the box shows no issues: run the preflight to see why. **File N held issues** is on only when the preflight of the plan's revision now passes, and you approved
+If the stored batch is not one that a filing takes, the box shows no issues, the stage gives no count of them, and its stage button says "Batch refused": run the preflight to see why. **File N held issues** is on only when the preflight of the plan's revision now passes, and you approved
 each visible change. An issue with a section `## What customers or staff will see` that names a change shows
 **Approve visible wording**. A `Visible change approved:` line in the body is not your yes. Your yes holds only for
 that wording. If the planner changes the wording, the yes is
@@ -928,7 +940,8 @@ on with the filing** goes on. A filed issue shows **Hold not confirmed yet** unt
 built label off.
 
 Each stage has the plan chat below it. On **File held issues**, the chat is beside the box. Each plan has its own chat: when you open another plan, the chat shows only
-what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. The saved talk includes each note from `conveyor plan`, for example why a decision block was not kept. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. The answer comes into the chat while the planner writes it, with **Stop**. While the planner writes a code block, the answer shows the line "writing a block" in its place until the block is complete. **Stop** asks you to confirm in the
+what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. The saved talk includes each note from `conveyor plan`, for example why a decision block was not kept. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. While the planner still writes its answer, or with no plan in view, the question is not sent: it stays in the input, and the chat says why. When the server
+refuses the question, it goes back to the input, above any text that you typed after you sent it, and the chat shows why. The answer comes into the chat while the planner writes it, with **Stop**. While the planner writes a code block, the answer shows the line "writing a block" in its place until the block is complete. **Stop** asks you to confirm in the
 bar, as **Stop run** does, a stop of the run of the plan in view. Each message shows its time. A planner's answer
 also shows a chip with the cost of its run, for example `$0.08`. An answer that a plan saved before the Board recorded
 this cost shows no chip. **Minimize** hides the chat log and the command buttons, and **Expand chat** shows them again.
@@ -946,7 +959,8 @@ see them. A command button below the chat keeps the text that you typed and did 
   **File** is off, `/file` tells you why and does nothing.
 - `/stop` asks you to confirm a stop of the run of the plan in view. It never stops a run of another plan. With no
   run of the plan in view, it asks you to confirm a stop of its review round that runs. With neither, the chat says so.
-- `/model <cli> <model> <effort>` sets the **Planner** seat that **Start plan** uses. The CLI, model and effort must
+- `/model <cli> <model> <effort>` sets the **Planner** seat that **Start plan** uses. With a plan in view, the next
+  question that you send to it runs on this seat, and the plan keeps it for its next turns. The CLI, model and effort must
   each be one that the seat's lists have, in full. Otherwise the chat says what is wrong and changes nothing. A new
   seat cancels the action that waits for you to confirm it.
 - `/accept F<n>`, `/decline F<n> <reason>` and `/defer F<n>` record the disposition of that finding of the newest

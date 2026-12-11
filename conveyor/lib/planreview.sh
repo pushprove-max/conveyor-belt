@@ -146,6 +146,9 @@ prvfreeze() {
   jq -en --argjson s "$s" --argjson c "$cap" '$s < $c' > /dev/null || { plandie "plan $id has spent \$$s of its cap of \$$cap; nothing started"; return; }
   sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || { plandie "$BRANCH has no commit; nothing started"; return; }
   n=$((n + 1)); p=$d/reviews/$n/packet
+  # A folder of round n with no round.json is a freeze cut off before its end (prvlast() counts no such round): it goes,
+  # read-only packet too. Bug: its packet refused the copy of plan.json, so each later review of the plan failed.
+  [ ! -e "$d/reviews/$n" ] || { chmod -R u+w "$d/reviews/$n" && rm -rf "$d/reviews/$n"; } || return 1
   mkdir -p "$p/artifacts" "$d/reviews/$n/seats" && cp "$d/plan.json" "$p/" || return 1
   [ ! -f "$d/messages.jsonl" ] || cp "$d/messages.jsonl" "$p/" || return 1
   [ ! -d "$d/artifacts" ] || cp -R "$d/artifacts/." "$p/artifacts/" || return 1
@@ -249,32 +252,72 @@ prvwait() {
   prvlive=("${q[@]}")
   return "$rc"
 }
-# <seats folder> <worktree> <reviewer seat json>...: the reviewers run at once (prvexec()), blind to each other: the
-# output and errors of each go to a temporary file deleted before any seat starts, and each seat holds no descriptor
-# but its own two, so no seat can open the work of another by a path, and the Judge after them neither. When each has
-# ended, sets the caller's prvo[seat], prve[seat] and prvrc[seat]: its output, its errors and its CLI's exit.
-prvblind() {
-  local s=$1 wt=$2 x k c m e t f wfd rfd fds=() wo=() we=() ro=() re=() pids=()
-  shift 2
-  for x in "$@"; do
-    k=$(jq .seat <<<"$x") || return 1
-    for f in o e; do
-      t=$(mktemp "${TMPDIR:-/tmp}/conveyor-seat.XXXXXX") || return 1
-      exec {wfd}> "$t" {rfd}< "$t" || { rm -f "$t"; return 1; }
-      rm -f "$t"; fds+=("$wfd" "$rfd")
-      if [ "$f" = o ]; then wo[k]=$wfd ro[k]=$rfd; else we[k]=$wfd re[k]=$rfd; fi
-    done
+# <path>: a pipe made at that path, opened, then its path removed: sets the caller's prvr (its read end) and prvw (its
+# write end). The third descriptor only keeps the read end's open from waiting for a writer.
+prvpipe() {
+  local t
+  mkfifo "$1" || return 1
+  exec {t}<> "$1" {prvw}> "$1" {prvr}< "$1" || { rm -f "$1"; return 1; }
+  exec {t}>&-
+  rm -f "$1"
+}
+# <done pipe> <output pipe> <errors pipe> <seat> <prvseat()'s arguments>: a seat's own process (prvblind()). The seat
+# runs (prvseat()) with its output and errors in two temporary files deleted at once, which this process alone holds,
+# and the seat holds none of the three pipes. Once it has ended, "<seat> <exit>" goes to the done pipe, which all seats
+# share, then its output and its errors, each to its own pipe.
+prvreport() {
+  local dw=$1 po=$2 pe=$3 k=$4 f t wo ro we re rc
+  shift 4
+  for f in o e; do
+    t=$(mktemp "${TMPDIR:-/tmp}/conveyor-seat.XXXXXX") || return 1
+    if [ "$f" = o ]; then exec {wo}> "$t" {ro}< "$t"; else exec {we}> "$t" {re}< "$t"; fi || { rm -f "$t"; return 1; }
+    rm -f "$t"
   done
+  prvseat "$@" 1>&"$wo" 2>&"$we" {dw}>&- {po}>&- {pe}>&-; rc=$?
+  echo "$k $rc" >&"$dw"
+  cat <&"$ro" >&"$po" && exec {po}>&- && cat <&"$re" >&"$pe"
+}
+# <seats folder> <worktree> <reviewer seat json>...: the reviewers run at once (prvexec()), blind to each other: the
+# output and errors of each go to a temporary file deleted before the seat starts, which only that seat's own process
+# holds (prvreport()), so no seat can open the work of another by a path, and the Judge after them neither. This shell
+# holds only pipes, and a seat's pipes carry nothing until that seat has ended (bug: this shell held each seat's file,
+# so a seat that ran read another's output through /proc/<this shell>/fd/<n>). Each seat is read when it says it has
+# ended, in the order they end, then reaped by its pid (prvwait()): no `wait -n`, which before bash 5.3 can miss a seat
+# that ended before the wait began (bug: the review then failed before it priced its seats). When each has ended, sets
+# the caller's prvo[seat], prve[seat] and prvrc[seat]: its output, its errors and its CLI's exit.
+prvblind() {
+  local s=$1 wt=$2 d x k c m e f rc prvr prvw dr dw fds=() or=() ow=() er=() ew=() pids=()
+  shift 2
+  d=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-pipe.XXXXXX") || return 1
+  prvpipe "$d/done" || { rm -rf "$d"; return 1; }
+  dr=$prvr dw=$prvw
+  for x in "$@"; do
+    k=$(jq .seat <<<"$x") && prvpipe "$d/o$k" && or[k]=$prvr ow[k]=$prvw && prvpipe "$d/e$k" || { rm -rf "$d"; return 1; }
+    er[k]=$prvr ew[k]=$prvw; fds+=("${or[k]}" "${ow[k]}" "${er[k]}" "${ew[k]}")
+  done
+  rmdir "$d"
   # No seat starts after a stop; a seat that runs is ended by it (prvterm(), prvwait()).
   for x in "$@"; do
     [ -z "${prvstopped:-}" ] || break
     jqget "$x" seat k cli c model m effort e || return 1
-    ( for f in "${fds[@]}"; do [ "$f" = "${wo[k]}" ] || [ "$f" = "${we[k]}" ] || exec {f}>&-; done
-      prvseat "$s" "$k" "$c" "$m" "$e" "$wt" 1>&"${wo[k]}" 2>&"${we[k]}" ) & pids[k]=$!; prvlive+=("$!")
+    ( for f in "$dr" "${fds[@]}"; do [ "$f" = "${ow[k]}" ] || [ "$f" = "${ew[k]}" ] || exec {f}>&-; done
+      prvreport "$dw" "${ow[k]}" "${ew[k]}" "$k" "$s" "$k" "$c" "$m" "$e" "$wt" ) & pids[k]=$!; prvlive+=("$!")
   done
-  for k in "${!pids[@]}"; do prvwait "${pids[k]}"; prvrc[k]=$?; done
-  for k in "${!pids[@]}"; do prvo[k]=$(cat <&"${ro[k]}") && prve[k]=$(cat <&"${re[k]}") || return 1; done
-  for f in "${fds[@]}"; do exec {f}>&-; done
+  for f in "$dw" "${ow[@]}" "${ew[@]}"; do exec {f}>&-; done
+  for k in "${!or[@]}"; do [ -n "${pids[k]:-}" ] || for f in "${or[k]}" "${er[k]}"; do exec {f}<&-; done; done
+  # A stop's TERM does not end the read: prvterm() cuts each seat, and each says it has ended. A seat's process that
+  # ended with no word (the done pipe's end: no seat holds it) is read empty, with its process's exit.
+  while [ "${#pids[@]}" -gt 0 ]; do
+    rc=''
+    if ! read -r k rc <&"$dr"; then for k in "${!pids[@]}"; do break; done; rc=''; fi
+    [ -n "${pids[k]:-}" ] || return 1
+    prvo[k]=$(cat <&"${or[k]}") && prve[k]=$(cat <&"${er[k]}") || return 1
+    for f in "${or[k]}" "${er[k]}"; do exec {f}<&-; done
+    prvwait "${pids[k]}"; x=$?
+    prvrc[k]=${rc:-$x}
+    unset 'pids[k]'
+  done
+  exec {dr}<&-
 }
 # <exit> <errors>: why a seat whose CLI ended with that exit failed, "" when it did not.
 prvwhy() {
@@ -316,7 +359,9 @@ prvstatus() {
 # matches when the file at the commit has that line and the line holds the quote's text (its ends trimmed); an artifact's
 # words when the packet's copy still has the manifest's sha256 and holds them. match is match, mismatch (the line or
 # artifact is there, the words are not), missing (no such file, line or artifact; a folder or a link is no file) or changed (the packet's copy no
-# longer has its sha256); quoteMatch is verified (each quote matches), failed or none (no quote).
+# longer has its sha256); quoteMatch is verified (each quote matches), failed or none (no quote). The findings, a quote
+# and the Judge's verdicts reach jq by file or stdin here and in prvreview(), never as one argument: a finding's detail
+# has no bound, and Linux refuses one argument over 128 KiB (bug: such a review ended in a jq error).
 prvquotes() {
   local d=$1 q a l t x m res=()
   while IFS= read -r q; do
@@ -340,9 +385,9 @@ prvquotes() {
         elif [[ $(<"$d/packet/artifacts/$a") == *"$t"* ]]; then m=match; else m=mismatch; fi
       fi
     fi
-    res+=("$(jq -cn --argjson q "$q" --arg m "$m" '{f: $q.f, q: $q.q, m: $m}')") || return 1
+    res+=("$(jq -c --arg m "$m" '{f, q, m: $m}' <<<"$q")") || return 1
   done < <(jq -c 'to_entries[] | .key as $f | .value.quotes | to_entries[] | {f: $f, q: .key} + .value' <<<"$3")
-  printf '%s\n' "${res[@]}" | jq -cs --argjson fs "$3" 'reduce .[] as $r ($fs; .[$r.f].quotes[$r.q].match = $r.m)
+  printf '%s\n' "${res[@]}" | jq -cs --slurpfile fs <(printf '%s\n' "$3") '$fs[0] as $fs | reduce .[] as $r ($fs; .[$r.f].quotes[$r.q].match = $r.m)
     | map(. + {quoteMatch: (if (.quotes | length) == 0 then "none" elif all(.quotes[]; .match == "match") then "verified" else "failed" end)})'
 }
 # <id> <round> <seats> <findings> <commit> <worktree>: the Judge's seat, if the round has one, run on the findings
@@ -371,16 +416,20 @@ prvjudge() {
     fi
     seats=$(prvstatus "$3" "$k" "$why") || return 1
   fi
-  prvjv=$(jq -cn --argjson s "$seats" --argjson v "$vs" '{seats: $s, verdicts: $v}')
+  prvjv=$(printf '%s\n%s\n' "$seats" "$vs" | jq -cs '{seats: .[0], verdicts: .[1]}')
 }
-# The round's end, from $j ({seats, verdicts}, prvjudge()) and $f (the findings): each finding's verdict and why, and
-# its consensus: raised is the count of reviewer seats whose findings the Judge named the same flaw as it (its own
-# seat among them), of the count of reviewer seats, failed ones too.
-PRVEND='($j.seats | map(select(.role == "reviewer"))) as $r | ($r | length) as $of
+# The round's end, from the files $jf ({seats, verdicts}, prvjudge()) and $ff (the findings), each read with
+# --slurpfile: each finding's verdict and why, and its consensus: raised is the count of reviewer seats whose findings
+# the Judge named the same flaw as it (its own seat among them), of the count of reviewer seats, failed ones too. The
+# same flaw is each finding a chain of the Judge's `same` links reaches, a link read both ways (bug: with F1 same F2
+# and F2 same F3, F1 and F3 counted one seat too few).
+PRVEND='$jf[0] as $j | $ff[0] as $f | ($j.seats | map(select(.role == "reviewer"))) as $r | ($r | length) as $of
   | ($j.verdicts | map({key: .finding, value: .}) | from_entries) as $v | ($f | map({key: .id, value: (.seat | tostring)}) | from_entries) as $by
-  | . + {state: "done", pid: null, pstart: null, seats: $j.seats,
+  | (reduce ($j.verdicts[] | .finding as $a | (.same // [])[] | [$a, .], [., $a]) as $e ({}; .[$e[0]] += [$e[1]])) as $nb
+  | def grown: [.[], ($nb[.[]] // [])[]] | unique;
+  . + {state: "done", pid: null, pstart: null, seats: $j.seats,
     consensus: {of: $of, ok: ($r | map(select(.status == "ok")) | length), failed: ($r | map(select(.status == "failed")) | length)},
-    findings: ($f | map(.id as $i | ($v[$i] // {}) as $x | ([$i] + ($x.same // []) + [$j.verdicts[] | select((.same // []) | index($i)) | .finding]) as $g
+    findings: ($f | map(.id as $i | ($v[$i] // {}) as $x | ([$i] | until(. as $g | grown == $g; grown)) as $g
       | . + {verdict: ($x.verdict // null), judgeWhy: ($x.why // null), consensus: {raised: ([$g[] | $by[.]] | unique | length), of: $of}, disposition: null, decided: 0}))}'
 # A round's end by plan stop (prvreview(), prvhalt()): stopped, and each seat that had not ended skipped.
 PRVSTOP='. + {state: "stopped", pid: null, pstart: null, reason: "stopped by plan stop",
@@ -396,8 +445,10 @@ PRVCUT=143
 # (PRVSTOP), each seat that the stop kept from starting skipped; the command then ends with 143, as
 # a TERM it did not trap would end it. A seat that the stop ended (PRVCUT) says it was stopped; one that had ended by
 # itself keeps its own reason (bug: a seat that had timed out before the stop was saved as stopped by it).
+# A step that fails once the worktree is made (prvseated()) drops the worktree and saves the round failed, as a round
+# saved running with no live command would read as running to the filing gate (bug: it did so until a hand cleaned it).
 prvreview() {
-  local id=$1 seats n d s wt sha x y k l why ss=() cx=() prvo=() prve=() prvrc=() fs='[]' prvstopped='' prvjv='' prvlive=()
+  local id=$1 seats n d s wt sha x y k l why ss=() cx=() prvo=() prve=() prvrc=() fs='[]' prvstopped='' prvjv='' prvlive=() rc=0
   shift
   seats=$(prvseats "$@") || return
   trap prvterm TERM
@@ -411,6 +462,16 @@ prvreview() {
     planlocked "$id" prvsave "$id" "$n" '. + {state: "failed", pid: null, pstart: null, reason: $w}' --arg w "$x"
     plandie "plan $id: review round $n: $x" 1; return
   fi
+  prvseated || rc=$?
+  [ "$rc" != 0 ] || return 0
+  [ ! -e "$wt" ] || tadrop "$wt"
+  planlocked "$id" prvsave "$id" "$n" 'if .state == "running" then . + {state: "failed", pid: null, pstart: null, reason: $w} else . end' \
+    --arg w "the review command failed (exit $rc) before the round's end" || return 1
+  return "$rc"
+}
+# The round of prvreview() once its worktree is made, in prvreview()'s locals: each reviewer's prompt, the reviewers
+# and the Judge run and priced, and the round saved done (PRVEND) or stopped (PRVSTOP, exit 143).
+prvseated() {
   mapfile -t ss < <(jq -c '.[] | select(.role == "reviewer")' <<<"$seats")
   for x in "${ss[@]}"; do
     jqget "$x" seat k lens l || return 1
@@ -429,7 +490,7 @@ prvreview() {
     if [ -z "$why" ]; then
       y=$(prvanswer <(printf '%s\n' "${prvo[k]}") findings | jq -c --argjson sev "$PRVSEV" --argjson k "$k" "$PRVOK"'if findingsok($sev)
         then .findings | map({seat: $k, severity, title, detail: (.detail // ""), quotes: (.quotes // [])}) else empty end') || return 1
-      if [ -n "$y" ]; then fs=$(jq -c --argjson f "$y" '. + $f' <<<"$fs") || return 1
+      if [ -n "$y" ]; then fs=$(printf '%s\n%s\n' "$fs" "$y" | jq -cs 'add') || return 1
       else why="its answer does not end with a findings object of the form asked"; fi
     fi
     seats=$(prvstatus "$seats" "$k" "$why") || return 1
@@ -448,10 +509,10 @@ prvreview() {
     k=$(jq .seat <<<"$y") && { [ ! -f "$s/$k.out" ] || prvspend "$id" "$n" "$y"; } || return 1
   done < <(jq -c '.[] | select(.role == "judge")' <<<"$seats")
   if [ -n "$prvstopped" ]; then
-    planlocked "$id" prvsave "$id" "$n" '.seats = $j.seats | '"$PRVSTOP" --argjson j "$x" || return 1
+    planlocked "$id" prvsave "$id" "$n" '.seats = $jf[0].seats | '"$PRVSTOP" --slurpfile jf <(printf '%s\n' "$x") || return 1
     echo "conveyor: plan $id: review round $n stopped"; return 143
   fi
-  planlocked "$id" prvsave "$id" "$n" "$PRVEND" --argjson j "$x" --argjson f "$fs" || return 1
+  planlocked "$id" prvsave "$id" "$n" "$PRVEND" --slurpfile jf <(printf '%s\n' "$x") --slurpfile ff <(printf '%s\n' "$fs") || return 1
   jq -r --arg id "$id" '"conveyor: plan \($id): review round \(.round): \(.consensus.ok) of \(.consensus.of) reviewer seats answered and \(.consensus.failed) failed"
     + ((first(.seats[] | select(.role == "judge")) | ", the Judge \(.status)") // "")
     + "; \(.findings | length) findings, \([.findings[] | select(.severity == "P0")] | length) of them P0" + (if .stale then "; stale: \(.staleWhy)" else "" end)' "$d/round.json"

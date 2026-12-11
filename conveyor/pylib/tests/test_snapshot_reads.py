@@ -322,6 +322,16 @@ class PickList(unittest.TestCase):
         got = upnext.upnext(xs, [], [], {**O, "ctl": {"startSeen": [1]}})
         self.assertEqual([[x["number"], x["hold"]] for x in got], [[1, False], [2, False]])
 
+    def test_filed_held_quoted(self):
+        # Bug it catches (self-heals list hf5a089b89a28): filedheld read the HELDLINE line anywhere in the body, so an
+        # owner's follow-up that quotes it in a fenced example was held as filed held. askfiled() writes it as the
+        # body's last line: only there (white space after it allowed) does it hold.
+        line = "Filed held: it names the path conveyor/lib/. It starts once the owner releases it."
+        fu = [{"name": "follow-up"}]
+        xs = [{"number": 1, "title": "a", "body": f"Example:\n```\n{line}\n```\nDone.", "labels": fu, "authorAssociation": "OWNER"},
+              {"number": 2, "title": "b", "body": f"Split it\n\n{line}\r\n", "labels": fu, "authorAssociation": "OWNER"}]
+        self.assertEqual([[x["number"], x["hold"]] for x in upnext.upnext(xs, [], [], O)], [[1, False], [2, True]])
+
     def test_card_wait(self):
         # Bug it catches (#2621), as upnext.jq: an issue whose `Depends on:` line names a card given back by retry (its
         # picked line among the retried ones) read as done or as a bad line; it waits on that card, with no rule, until a
