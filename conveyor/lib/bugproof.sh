@@ -273,8 +273,9 @@ mapadd() { # <worktree> <main worktree>
 # judges its tests. So is a change to product files whose part in them is comments
 # only (commentsonly()), with or without test files: no test of a comment can fail without it. The result says it is
 # comments only, and the review judges it.
-# A change with no test file of its own is proved by the test
-# files the issue's `## Done when` section names that are test files of that commit (testpaths()), whatever the test
+# A change whose own test files prove nothing is proved by the test files the issue names as failing that it leaves as
+# they are (bugfails()). A change with no test file of its own is proved by the test
+# files the issue's `## Done when` section names, or names as failing, that are test files of that commit (testpaths()), whatever the test
 # map and the links select for it: each named in the
 # run's list (CONVEYOR_TEST_RERUN) as `fail<TAB><file>`, so test.fileCommand runs them
 # alone, with the fix and then without it. At least one must fail without it, and they must pass with it. When the
@@ -329,7 +330,7 @@ testside() { # <worktree> <path> <tests>
 # #include or #import, which C and Objective-C files load a file with.
 TESTSIDENOTE='^\s*(#(?!\s*(include|import)\b)|//|/\*|\*|<!--|--|;)'
 bugproof() { # <card> <worktree> <issue json>
-  local mwt=$CARDS/mainrun/$1.unfixed fs=() tf=() ta=() ins=() iks=() nf=() f k out rc fx held='' sha='' why nr='' sh='' stop='' cn pg=''
+  local mwt=$CARDS/mainrun/$1.unfixed fs=() tf=() ta=() ins=() iks=() nf=() f k out rc fx held='' sha='' why nr='' sh='' stop='' cn pg='' nw=''
   rm -f "$2.unfixed"; BUGWHY=$UNFIXED; buglock "$2"; bugkeep "$2"
   # No change at all (an ALREADY-DONE) is not checked: it goes its own way (nochange()).
   git -C "$2" add -A 2>/dev/null && ! git -C "$2" diff --cached --quiet HEAD 2>/dev/null || return 0
@@ -398,16 +399,18 @@ bugproof() { # <card> <worktree> <issue json>
     if [ ${#fs[@]} = 0 ]; then
       printf '%s.\n' "${BUGWHY^}" > "$2.unfixed"
     else
-      bugmain "$@"
+      bugmain "$@"; [ -n "$held" ] || [ -n "$stop" ] || bugfails "$@"
     fi
-    # With no test file of its own, the test files the issue's Done-when names are its proof (bugnf()), before what the
+    # With no test file of its own, the test files the issue's Done-when names, or names as failing (bugnf() fails),
+    # are its proof (bugnf()), before what the
     # test map and the links select; with none named, the change is proved so only when it selects no test (testsel()
     # narrow, on main's code with the whole change staged, as its card's run reads it). Bug: a link that selected a
     # test kept the named proof from running, and the card failed as having no test.
     if [ -z "$held" ] && [ -z "$nr" ] && [ -z "$stop" ] && [ ${#fs[@]} = 0 ] \
       && git -C "$mwt" reset -q --hard && rm -f "$mwt.rerun" \
       && git -C "$2" diff --cached --binary --no-renames HEAD | git -C "$mwt" apply --index 2>/dev/null \
-      && { bugnf "$3"; [ ${#nf[@]} != 0 ] || { out=$(testsel "$mwt" narrow) && [[ $out != *$'\n'* ]]; }; }; then
+      && { bugnf "$3" fails; k=("${nf[@]}"); bugnf "$3"; mapfile -t nf < <(printf '%s\n' "${nf[@]}" "${k[@]}" | awk 'NF && !s[$0]++')
+        [ ${#nf[@]} != 0 ] || { out=$(testsel "$mwt" narrow) && [[ $out != *$'\n'* ]]; }; }; then
       bugnamed "$@"
     fi
   else
@@ -508,11 +511,13 @@ bugmain() { # <card> <worktree> <issue json>
   [ -z "$held" ] || bugwith "$@" "$rc"
 }
 # bugproof()'s nf, the test files of its commit (its mwt at its sha) that the issue's `## Done when` section names
-# (testpaths()), one each. Called by bugproof() alone.
-bugnf() { # <issue json>
-  mapfile -t nf < <(jq -r '[.body // "" | splits("\r?\n")] as $l
-    | ([range($l | length) | select($l[.] | test("^#{1,2}\\s+Done when\\s*$"; "i"))] | first) as $i | select($i != null)
-    | $l[($i + 1):] | ((map(test("^#{1,2}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end)[]
+# (testpaths()), one each; with `fails`, those its `## What fails` section or its title names, as the issue names a test
+# that fails on main (#3243). Called by bugproof() alone.
+bugnf() { # <issue json> [fails]
+  mapfile -t nf < <(jq -r --arg h "$([ "${2:-}" = fails ] && echo 'What fails' || echo 'Done when')" '[.body // "" | splits("\r?\n")] as $l
+    | ([range($l | length) | select($l[.] | test("^#{1,2}\\s+" + $h + "\\s*$"; "i"))] | first) as $i
+    | (if $i == null then [] else $l[($i + 1):] | ((map(test("^#{1,2}\\s")) | index(true)) as $e | if $e == null then . else .[:$e] end) end)
+      + (if $h == "What fails" then [.title // ""] else [] end) | .[]
     | scan("[^\\s`\"'"'"'(),;<>]+") | sub("::.*$"; "") | sub("(:[0-9]+(-[0-9]+)?)?[.,:;]*$"; "")' <<<"$1" 2>/dev/null \
     | LC_ALL=C sort -u | testpaths | while IFS= read -r f; do
         [[ $f != *$'\t'* ]] && [ "$(git -C "$mwt" cat-file -t "$sha:$f" 2>/dev/null)" = blob ] && printf '%s\n' "$f"
@@ -548,7 +553,8 @@ bugnamed() { # <card> <worktree> <issue json>
     [ -z "$held" ] || { u=$(bugcases "$mwt" "$rc" "$3" "${nf[@]}"); p=$(bugpassed "$ftf" "$fx" "$u")
       [ "$p" != '[]' ] || { held=''; if [ "$u" = '[]' ]; then BUGWHY=$UNFIXED; else BUGWHY=$UNPASSED; fi; }; }
     { [ -z "$stop" ] || printf '%s\n' "$stop"
-      printf 'The change adds or changes no test file, so the test files its issue'"'"'s Done-when names are its proof, before any test a link selects; they were run alone on main'"'"'s code at %s, with the fix and without it:\n' "$sha"
+      [ -n "$nw" ] || nw="The change adds or changes no test file, so the test files its issue's Done-when names, or names as failing, are its proof, before any test a link selects"
+      printf '%s; they were run alone on main'"'"'s code at %s, with the fix and without it:\n' "$nw" "$sha"
       printf -- '- %s\n' "${nf[@]}"; [ -z "$cn" ] || printf '%s\n' "${cn^}"
       if [ -n "$stop" ]; then echo "A run was stopped, so it proves nothing either way."
       elif [ "$fx" != 0 ]; then echo "They failed with the fix (exit $fx): $UNFIXED."
@@ -562,6 +568,24 @@ bugnamed() { # <card> <worktree> <issue json>
       echo 'The end of the run without the fix:'; echo '```'; tail -n 30 "$mwt.test" 2>/dev/null | tr -d '\000'; echo '```'; } > "$2.unfixed"
     [ -z "$held" ] || { mapfile -t f < <(bugfailed "$mwt" "$rc" "${#nf[@]}" "${nf[@]}" | grep -xFf <(jq -r '.[].file' <<<"$p")); buglock "$2" "${f[@]}"; bugkeep "$2" "${f[@]}"; }
   fi
+}
+# The part of bugproof() for a change whose own test files proved nothing (bugmain(): no proof held, no stop): the
+# test files the issue names as failing on main (its `## What fails` section or its title, bugnf() fails) that the
+# change leaves as they are run as bugnamed() runs them, in bugproof()'s worktree (its mwt) with the whole change
+# staged, with the fix and then without it. A case of them that fails without the fix and passes with it is the proof,
+# and a run of the change's files that gave no result (nr) then blocks nothing. <worktree>.unfixed gets both results:
+# the one that decides first, as its first line is the block's reason. Called by bugproof() alone; reads and sets its
+# locals (nf, held, nr, stop, nw). Bug: a fix proved by an untouched test file the issue names was blocked (#3243).
+bugfails() { # <card> <worktree> <issue json>
+  local pre post
+  bugnf "$3" fails
+  mapfile -t nf < <([ ${#nf[@]} = 0 ] || printf '%s\n' "${nf[@]}" | grep -vxF -f <(printf '%s\n' "${ta[@]}"))
+  [ ${#nf[@]} != 0 ] && pre=$(<"$2.unfixed") && git -C "$mwt" reset -q --hard && rm -f "$mwt.rerun" \
+    && git -C "$2" diff --cached --binary --no-renames HEAD | git -C "$mwt" apply --index 2>/dev/null || return 0
+  nw="The change's own test files did not prove the fix, so the test files its issue names as failing on main, which it leaves as they are, are its proof"
+  bugnamed "$@"; post=$(<"$2.unfixed")
+  if [ -n "$held$stop" ]; then [ -z "$held" ] || nr=''; printf '%s\n\nThe run of its own test files:\n%s\n' "$post" "$pre"
+  else printf '%s\n\n%s\n' "$pre" "$post"; fi > "$2.unfixed"
 }
 # Of <test file>..., each that the proof run in <run worktree> (its exit <exit>) failed: one its logs name as failed
 # (testfails()' files), not one its clock stopped (<run worktree>.late: no failing test, testfailed()). A file that

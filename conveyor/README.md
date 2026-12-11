@@ -2534,7 +2534,10 @@ The files of the cases that failed then run again there with the whole change. A
 pass with the fix. A case is a test that the runner's logs name as failed, or the whole file when they name no case
 of it. The plugin test run's `(fail)` and `(pass)` lines name cases too. A case that failed by name must pass by
 name: a case that the fix renamed, removed or skipped does not pass, even when its file passes. When no such case passes, the reason is "the new tests that fail without the fix do not pass with it, so they
-do not prove it", on the same once-only route. When the worktree of main's code cannot be made in 2 tries, the card is
+do not prove it", on the same once-only route. Before either reason is given, the check looks at the issue. When the
+issue names a test file as failing on main, under a `## What fails` section or in its title, and the change leaves
+that file as it is, the check runs that file alone on main's code with the fix and without it. When a case of it fails
+without the fix and passes with it, that is the proof, and the card goes on to review. When the worktree of main's code cannot be made in 2 tries, the card is
 blocked with that reason, with no second build session and no review.
 When the change adds or changes no test file, the reason is "no test file found in the change: the change adds or
 changes no test" in its place. When the change has a file in a folder named `tests`, `test`, `__tests__` or `spec`
@@ -2587,7 +2590,7 @@ A change with any other product file, such as a `.css`, `.html`, `.sh` or `.py` 
 checked as above.
 
 A change that adds or changes no test file is checked another way. The check runs the test files that the issue's
-`## Done when` section names, alone, on main's code with the fix and without it. It runs them even when the test map
+`## Done when` section names, and the test files it names as failing (under `## What fails` or in its title), alone, on main's code with the fix and without it. It runs them even when the test map
 or the links give the change a test file. At least one must fail without the fix, and they must pass with it. When
 the issue names no test file and the change touches no file linked to a test (the test map and the links give it no
 test file on main's code with the whole change staged), the card goes on to review with no check. Its `bugproof` line (result `skipped`) and
