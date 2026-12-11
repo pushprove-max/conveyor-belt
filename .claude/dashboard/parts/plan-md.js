@@ -19,18 +19,26 @@
   const ODD = /^ *\t|^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:>[ \t]?)*(?:`{3,}[^`]*$|~{3})/;
   // After its indent and list markers, the start of an HTML block, in which the engine reads no fence (group 1: from
   // its <); SHUT: one that runs to an end mark of its own (a comment, <?, <!X, <![CDATA[, script, pre, style,
-  // textarea), past blank lines.
+  // textarea), past blank lines. Its tag name ends at a space, a tab, ">" or the line's end (fences.py HEND). Bug: it
+  // ended at any character that is not a letter, so "<pre-box ...>" read as a pre block and its line could end it.
   const HTMLAT = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(<(?:[!?]|\/?[A-Za-z]).*)$/;
-  const SHUT = /^<(?:[!?]|\/?(?:script|pre|style|textarea)\b)/i;
-  // Whether lines[n] is ODD, or starts an HTML block that may hold a line this part reads as a fence: one of SHUT, or
-  // one with three backticks or tildes on a line from it up to where the engine ends it: the next blank line, or, after
-  // list markers, a line indented less than the item's text (its <). Bug: the dedent did not end it, so a decision
-  // fence at the margin under `- <details>` showed as code, though the engine saved it.
+  const SHUT = /^<(?:[!?]|\/?(?:script|pre|style|textarea)(?:[ \t>]|$))/i;
+  // The end mark of a SHUT block, by its start (pylib/fences.py HEND): [start, end].
+  const SHUTEND = [[/^<\/?(?:script|pre|style|textarea)(?:[ \t>]|$)/i, /<\/(?:script|pre|style|textarea)>/i], [/^<!--/, /-->/],
+    [/^<\?/, /\?>/], [/^<!\[CDATA\[/, /\]\]>/], [/^<!/, />/]];
+  // Whether lines[n] is ODD, or starts an HTML block that may hold a line this part reads as a fence: one of SHUT that
+  // its line does not end, or one with three backticks or tildes on a line from it up to where the engine ends it: the
+  // next blank line, or, after list markers, a line indented less than the item's text (its <). Bugs: the dedent did
+  // not end it, so a decision fence at the margin under `- <details>` showed as code, though the engine saved it; a SHUT
+  // block that ends on its line ("<!-- end -->") was odd, so a decision after it showed as code.
   function odd(lines, n) {
     if (ODD.test(lines[n])) return true;
     const m = HTMLAT.exec(lines[n]);
     if (!m) return false;
-    if (SHUT.test(m[1])) return true;
+    if (SHUT.test(m[1])) {
+      const [s, e] = SHUTEND.find(([a]) => a.test(m[1]));
+      return !e.test(m[1].slice(s.exec(m[1])[0].length));
+    }
     const at = ITEM.test(lines[n]) ? lines[n].length - m[1].length : 0;
     for (let k = n; k < lines.length && lines[k].trim() && (k === n || ind(lines[k]) >= at); k++) if (/`{3}|~{3}/.test(lines[k])) return true;
     return false;
@@ -118,25 +126,43 @@
   // and the columns of the gap after it (a tab to the next multiple of four), or after its marker and one column when
   // five or more follow (an indented code block). Bugs: all five counted, so a fence indented six spaces under
   // "-     Example" showed as a saved block; then a tab counted one column, so "- \t  Example" did the same.
-  const colOf = (m) => {
+  const gapOf = (m) => {
     const at = m[1].length + m[2].length;
     let v = at;
     for (const ch of m[0].slice(at, m[0].length - m[3].length)) v = ch === '\t' ? v + 4 - (v % 4) : v + 1;
-    return at + (v - at > 4 ? 1 : v - at);
+    return v - at;
   };
+  const colOf = (m) => m[1].length + m[2].length + (gapOf(m) > 4 ? 1 : gapOf(m));
   // Whether ITEM's match m starts no list on a line that goes on a paragraph: a number other than 1 (pylib/fences.py
   // item()). Bug: "2.     Example" after a line of text started a list, and a fence under it showed as a saved block.
   const late = (m) => Boolean(m) && /\d/.test(m[2]) && parseInt(m[2], 10) !== 1;
+  // A `=` underline and a heading (fences.py SETEXT and HEADING).
+  const SETEXT = /^ {0,3}=+[ \t]*$/, HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+  // Whether a paragraph goes on after line x (its text in its item), given was, whether one went on before it, as
+  // fences.py para() reads it: a blank line, a heading or a rule ends it, and so does a `=` underline under it; a line
+  // indented 4 columns where none goes on is indented code and opens none. A late() item goes on it on the next line.
+  // Bug: a `=` line was an underline with no paragraph above it, so "2. Example" under "    Intro" and "===" started
+  // a list, and a fence under it showed as a saved block, though the engine reads "===" as text.
+  const goesOn = (was, x) => Boolean(x.trim()) && !HEADING.test(x) && !RULE.test(x) && !(was && SETEXT.test(x)) && (was || ind(x) < 4);
+  // Whether a paragraph goes on after the first line of item m (ITEM's match): its text after its markers, which is
+  // indented code when five columns or more follow the marker (colOf()).
+  const opensPara = (m) => gapOf(m) <= 4 && goesOn(false, m[3].replace(/^(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*/, ''));
   // Whether ITEM's match m, on a line indented under item it (before: the line above), is an item in it, as the engine
   // reads one (fences.py fence() and item()): its marker at most 3 spaces past the item's text, and none of late() on a
-  // line that goes on the item's paragraph. Else the line is text of the item. Bug: "-     Example" indented six spaces
-  // under "- Outer" was an item, and a fence indented eight spaces under it showed as a saved block.
+  // line that goes on the item's paragraph (it.para, goesOn()). Else the line is text of the item. Bugs: "-     Example"
+  // indented six spaces under "- Outer" was an item, and a fence indented eight spaces under it showed as a saved block;
+  // "  2. Example" under "- ## Intro" was text, though the heading ends the paragraph, so a fence under it showed as code.
   const nests = (it, m, before) => m[1].length < it.col + 4
-    && !(late(m) && before.trim() && typeof it.text[it.text.length - 1] === 'string');
+    && !(late(m) && before.trim() && typeof it.text[it.text.length - 1] === 'string' && it.para);
   // to (el()'s) for a block that opens on line n of the answer: with no kind (no block saved) from line to.cut on.
   const upTo = (to, n) => (to && Number.isInteger(to.cut) && n >= to.cut ? { ...to, kind: null } : to);
   function itemLine(h, lines, j, it, to, seen) {
-    if (ind(lines[j]) < it.col || !FENCE.test(lines[j].slice(it.col))) { it.text.push(lines[j].trim()); return 1; }
+    if (ind(lines[j]) < it.col || !FENCE.test(lines[j].slice(it.col))) {
+      it.text.push(lines[j].trim());
+      it.para = goesOn(it.para, lines[j].slice(Math.min(ind(lines[j]), it.col)));
+      return 1;
+    }
+    it.para = false;
     let k = j;
     while (k < lines.length && (!lines[k].trim() || ind(lines[k]) >= it.col)) k++;
     const [b, n] = blockEl(h, lines.slice(j, k).map((x) => x.slice(it.col)), 0, upTo(to, j), seen);
@@ -160,7 +186,7 @@
     const text = it.text, kind = /\d/.test(m[2]);
     let sub = text[text.length - 1];
     if (!sub || sub.nested !== true || sub.ordered !== kind) text.push(sub = { nested: true, ordered: kind, items: [] });
-    const item = { text: [m[3]], n: parseInt(m[2], 10), col: colOf(m) };
+    const item = { text: [m[3]], n: parseInt(m[2], 10), col: colOf(m), para: opensPara(m) };
     sub.items.push(item);
     return item;
   };
@@ -177,6 +203,7 @@
     if (!closed && k === lines.length) seen.open = j;
     for (let x = j; x < j + n; x++) seen.fenced.add(x);
     it.text = [pre];
+    it.para = false;
     return n;
   }
   // The list at lines[i]: items of its kind (bullet or numbered) at its own indent, each with the items indented 2 or
@@ -206,7 +233,7 @@
       }
       if (m && m[1].length < base + 2) {
         if (/\d/.test(m[2]) !== ordered || m[1].length < base) break;
-        items.push({ text: [m[3]], n: parseInt(m[2], 10), col: colOf(m) });
+        items.push({ text: [m[3]], n: parseInt(m[2], 10), col: colOf(m), para: opensPara(m) });
         j += markFence(h, lines, j, items[items.length - 1], m, seen) - 1;
       } else if (m && items.length && nests(under(items, m[1].length), m, lines[j - 1])) {
         j += markFence(h, lines, j, nestItem(items[items.length - 1], m), m, seen) - 1;
@@ -320,8 +347,11 @@
       else if (isTable(lines, i)) got = table(h, lines, i);
       else if (ITEM.exec(line) && ITEM.exec(line)[1].length < 4) got = list(h, lines, i, to, seen);
       else {
-        let j = i + 1;
-        while (j < lines.length && lines[j].trim() && (late(ITEM.exec(lines[j])) || !starts(lines, j))) j++;
+        // A paragraph runs to a blank line or a line that starts a block; a late() item goes on it while the engine's
+        // paragraph goes on (goesOn(), from none before line i). Bug: "2. Example" after "Intro" and "===" was text,
+        // so a fence under it showed as code.
+        let j = i + 1, open = goesOn(false, line);
+        while (j < lines.length && lines[j].trim() && ((open && late(ITEM.exec(lines[j]))) || !starts(lines, j))) open = goesOn(open, lines[j++]);
         got = [paraEl(h, lines.slice(i, j).map((x) => x.trim()).join('\n'), to), j];
       }
       box.append(got[0]);

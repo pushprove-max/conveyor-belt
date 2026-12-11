@@ -686,8 +686,8 @@
     Object.assign(st, { viewport: pin.viewport, theme: pin.theme, active: pin.id, draft: null, reply: null });
     pick(3);
   }
-  // The chat's links of plan (PLAN_MD.el's to, and draftRun: its last draft turn, plan-chat.js savedAs()): its
-  // decisions and mockup versions, and the stages they open; none with no plan. A mockup link opens stage 3 on that
+  // The chat's links of plan (PLAN_MD.el's to, and draftRun and mockupRun: its last draft and mockup turns, plan-chat.js
+  // savedAs()): its decisions and mockup versions, and the stages they open; none with no plan. A mockup link opens stage 3 on that
   // version, as a pick of it in the lab's list does: a change of version closes the composer, which holds the pin of
   // the version it was opened on. A stage the stepper keeps shut (CT_SHELL.planStages: a stage before it has no
   // artifact) gives no move, so its link is plain text and never opens another stage.
@@ -699,7 +699,7 @@
       if (s.version !== name) Object.assign(s, { version: name, draft: null, reply: null, active: '' });
       pick(3);
     };
-    return { draftRun: plan.draftRun, decisions: new Map(window.PLAN_DEC.decisionsOf(plan).list.map((d) => [d.id, d.title])),
+    return { draftRun: plan.draftRun, mockupRun: plan.mockupRun, decisions: new Map(window.PLAN_DEC.decisionsOf(plan).list.map((d) => [d.id, d.title])),
       decision: open(2) ? toDecision : null, issues: open(5) ? () => pick(5) : null,
       mockups: new Set(window.PLAN_MOCKUP.versionsOf(plan).list.map((v) => v.name)), mockup: open(3) ? toVersion : null };
   }

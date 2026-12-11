@@ -92,3 +92,18 @@ test('plan chat: an older mockup answer stays a mockup turn after a newer marked
     { decisions: new Map([['D-01', 'Store']]), decision: () => {}, ...chatWin.PLAN_CHAT.savedAs(chat, m, undefined) })));
   assert.deepEqual(drawn, [['Decision D-01: Store'], [], []]);
 });
+// Reviews E2 and E3 of issue 3221's third follow-up. The engine (pylib/fences.py, its loose read) saves no block from
+// each answer here, so D-01 has no button. Bugs it catches: E2, "===" with no paragraph above it (under a heading item,
+// or under a line of indented code) read as an underline, so "2. Example" started a list and the fence under it showed
+// as a saved block, though the engine reads "===" as text and "2. Example" as more of it; E3, "<pre-box" read as a pre
+// block that its "</pre>" attribute closed, though the engine reads a tag whose block runs to the blank line.
+test('plan chat: no item after "===" with no paragraph above it, and no pre block at "<pre-box"', () => {
+  const dec = `\`\`\`decision\n${JSON.stringify({ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] })}\n\`\`\``;
+  const under = dec.replace(/^/gm, '      '), to = { kind: 'talk', notSaved: new Set(), decisions: new Map([['D-01', 'Store']]), decision: () => {} };
+  const said = {
+    '"===" under "- ## Intro"': `- ## Intro\n  ===\n  2. Example\n${under}`,
+    '"===" under indented code': `    Intro\n===\n2. Example\n${under}`,
+    'a "<pre-box" tag': `<pre-box data-example="</pre>">\n${dec}`,
+  };
+  for (const [k, s] of Object.entries(said)) assert.deepEqual(buttons(chatWin.PLAN_MD.el(mdH, s, to)), [], k);
+});

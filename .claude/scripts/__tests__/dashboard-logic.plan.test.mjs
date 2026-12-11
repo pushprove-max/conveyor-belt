@@ -427,3 +427,30 @@ test('PLAN_MD.el: a fence under a tab gap, or under a line the engine reads as n
   };
   for (const [k, s] of Object.entries(said)) assert.deepEqual(mdAll(mdCtx.window.PLAN_MD.el(linkH, s, talkTo), 'button'), [], k);
 });
+// Review F1 of issue 3221's third follow-up: runs 1 and 2 were saved before the engine wrote mockup. Bug it catches:
+// run 1's talk answer, which quotes "[mockup v1 saved]" before any mockup, took v1 by its text, so its saved D-01 drew
+// as code, and run 2, the real v1 mockup turn (the plan's mockupRun), read as talk and its copy of D-01 got a button.
+test('PLAN_CHAT.savedAs: a talk answer that quotes a mockup line before that mockup is a talk turn', () => {
+  const quote = `${fenced('decision', decJson('D-01'))}\n\nNext:\n\n[mockup v1 saved]`;
+  const chat = CT.planTalk([{ run: 1, role: 'user', text: 'Decide.' }, { run: 1, role: 'assistant', text: quote },
+    { run: 2, role: 'user', text: 'Mock it up.' }, { run: 2, role: 'assistant', text: `Here.\n\n${fenced('decision', decJson('D-01'))}\n\n[mockup v1 saved]` },
+    { run: 3, role: 'user', text: 'Thanks.' }, { run: 3, role: 'assistant', text: 'Fine.', mockup: null }], 'p1', 's');
+  const SA = (m) => mdCtx.window.PLAN_CHAT.savedAs(chat, m, undefined, 2);
+  assert.deepEqual([SA(chat[1]).kind, SA(chat[3]).kind, SA(chat[5]).kind], ['talk', null, 'talk']);
+  assert.deepEqual(mdAll(mdCtx.window.PLAN_MD.el(linkH, quote, { ...talkTo, ...SA(chat[1]) }), 'button'), ['Decision D-01: Store']);
+});
+// Reviews F2 and F3 of issue 3221's third follow-up. The engine (pylib/fences.py, its loose read) saves D-01 in the
+// list item and D-02 at the margin. Bugs it catches: F2, the chat read "2. Example" as paragraph text after a "==="
+// underline, and under "- ## Intro", where para() ends the paragraph, so D-01 had no button; F3, the one-line comment
+// "<!-- end -->" cut the saved blocks of the answer from it, so D-02 drew as code.
+test('PLAN_MD.el: a numbered item after an underline or a heading item keeps its saved block, and one after a closed comment too', () => {
+  const under = (id) => fenced('decision', decJson(id)).replace(/^/gm, '      ');
+  const said = {
+    'an "===" underline': `Intro\n===\n2. Example\n${under('D-01')}\n<!-- end -->`,
+    'a heading after "- "': `- ## Intro\n  2. Example\n${under('D-01')}\n<!-- end -->`,
+  };
+  for (const [k, s] of Object.entries(said)) {
+    assert.deepEqual(mdAll(mdCtx.window.PLAN_MD.el(linkH, `${s}\n${fenced('decision', decJson('D-02'))}`, talkTo), 'button'),
+      ['Decision D-01: Store', 'Decision D-02: Store'], k);
+  }
+});

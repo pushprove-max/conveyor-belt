@@ -52,12 +52,19 @@
   // newest last; a talk answer that quotes that line repeats a version. Bugs: one marked line made every line with no
   // mockup a talk answer, so an older mockup answer that repeated a saved decision block showed it as a button; then
   // every such line was read by its text alone, so an older talk answer that quoted the line lost its buttons.
-  function mockupOf(chat, m) {
+  // mockupRun: the plan's last mockup turn (its record's, plango()), or none. A line with no mockup of that run is that
+  // turn; one of a later run is none; one of an earlier run that names the version of that turn, or a newer one, quotes
+  // it. Bug: a talk answer that quoted "[mockup v1 saved]" before the v1 mockup took v1, so the real v1 turn read as talk.
+  function mockupOf(chat, m, mockupRun) {
+    const num = (x) => (x.mockup === undefined ? window.PLAN_MD.mockupTurn(x.text) : Number(/^v([1-9]\d*)$/.exec(x.mockup)?.[1] ?? 0));
+    const last = Number.isInteger(mockupRun) ? chat.find((x) => x.role === 'planner' && x.saved && x.run === mockupRun) : undefined;
+    const at = last ? num(last) : 0;
     let top = 0;
     for (const x of chat) {
       if (x.role !== 'planner' || !x.saved) continue;
-      const n = x.mockup === undefined ? window.PLAN_MD.mockupTurn(x.text) : Number(/^v([1-9]\d*)$/.exec(x.mockup)?.[1] ?? 0);
-      const v = x.mockup === undefined && n <= top ? 0 : n;
+      const n = num(x), old = x.mockup === undefined;
+      let v = old && n <= top ? 0 : n;
+      if (old && Number.isInteger(mockupRun) && x.run !== mockupRun && (x.run > mockupRun || (at && n >= at))) v = 0;
       if (x === m) return v;
       top = Math.max(top, v);
     }
@@ -68,8 +75,9 @@
   // plandecnote()); 'draft', its plan and issues blocks (plandraftsave()); or null, no block: a live answer (saved only
   // at its end) or a mockup turn's (mockupOf()). A draft turn is run draftRun (the plan's last, plango()) or one whose
   // prompt is that run's (the owner's line of the run, or the last one before it, as a resumed turn has none).
-  function savedAs(chat, m, draftRun) {
-    if (!m.saved || m.mockup || mockupOf(chat, m)) return { kind: null };
+  // mockupRun: the plan's last mockup turn (mockupOf()).
+  function savedAs(chat, m, draftRun, mockupRun) {
+    if (!m.saved || m.mockup || mockupOf(chat, m, mockupRun)) return { kind: null };
     const ask = (n) => chat.filter((x) => x.role === 'you' && x.saved && x.run <= n).pop(), a = ask(m.run);
     const d = Number.isInteger(draftRun) ? ask(draftRun) : undefined;
     if (m.run === draftRun || (a && d && a.text === d.text)) return { kind: 'draft' };
@@ -103,7 +111,7 @@
     log.id = 'plan-chat-log';
     log.setAttribute('role', 'log');
     if (!chat.length) log.append(h('p', 'board-from', 'Ask the planner a question, or type /help for the commands.'));
-    chat.forEach((m) => log.append(msgEl(h, ctx, m, stop, to && m.role === 'planner' ? { ...to, ...savedAs(chat, m, to.draftRun) } : to)));
+    chat.forEach((m) => log.append(msgEl(h, ctx, m, stop, to && m.role === 'planner' ? { ...to, ...savedAs(chat, m, to.draftRun, to.mockupRun) } : to)));
     return log;
   }
   // The console from api: {title, seat (the planner's, in words), chat, line (the text typed and not sent), busy,
