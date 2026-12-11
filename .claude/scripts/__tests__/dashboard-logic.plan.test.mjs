@@ -476,3 +476,28 @@ test('PLAN_MD.el: a numbered item after an underline or a heading item keeps its
       ['Decision D-01: Store', 'Decision D-02: Store'], k);
   }
 });
+
+// Issue 3222. Bug it catches: the saved talk read dropped the time of each line and the usd that planfinish() writes on
+// the planner's line (lib/planrun.sh), so the chat could show neither; or a line that is not the planner's, or a usd
+// that is not a number, showed a cost.
+test('planTalk: a line keeps its time, and a planner line its usd; a line with no usd has none', () => {
+  const t = '2026-12-08T05:00:30Z', got = plain(CT.planTalk([{ run: 1, role: 'user', text: 'Q', time: t, usd: 9 },
+    { run: 1, role: 'assistant', text: 'A', time: t, usd: 0.08 }, { run: 2, role: 'assistant', text: 'B', usd: 'x' }], 'p1', 's'));
+  assert.deepEqual(got.map((m) => [m.time, m.usd]), [[t, undefined], [t, 0.08], [undefined, undefined]]);
+});
+
+// Issue 3222. Bug it catches: the chat's input history kept more than 50 lines, or a step past either end gave a line
+// (or the draft) that is not there.
+test('PLAN_CHAT.remember keeps the last 50 lines sent; recall steps inside them and to the draft after them', () => {
+  const PC = mdCtx.window.PLAN_CHAT;
+  let sent = [];
+  for (let i = 1; i <= 52; i++) sent = PC.remember(sent, ` line ${i} `);
+  assert.equal(sent.length, 50);
+  assert.deepEqual([sent[0], sent[49]], ['line 3', 'line 52']);
+  assert.deepEqual(plain(PC.remember(['a'], '   ')), ['a'], 'a blank line is not kept');
+  assert.equal(PC.recall(['a', 'b'], null, -1), 1, 'ArrowUp from the draft gives the newest');
+  assert.equal(PC.recall(['a', 'b'], 0, -1), null, 'no line before the oldest');
+  assert.equal(PC.recall(['a', 'b'], 1, 1), 2, 'ArrowDown from the newest gives the draft');
+  assert.equal(PC.recall(['a', 'b'], null, 1), null, 'no line after the draft');
+  assert.equal(PC.recall([], null, -1), null, 'no history');
+});

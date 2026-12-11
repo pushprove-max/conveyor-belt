@@ -887,7 +887,11 @@ built label off.
 
 Each stage has the plan chat below it. On **File held issues**, the chat is beside the box. Each plan has its own chat: when you open another plan, the chat shows only
 what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. The saved talk includes each note from `conveyor plan`, for example why a decision block was not kept. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. The answer comes into the chat while the planner writes it, with **Stop**. While the planner writes a code block, the answer shows the line "writing a block" in its place until the block is complete. **Stop** asks you to confirm in the
-bar, as **Stop run** does, a stop of the run of the plan in view. The chat takes these commands. Type `/help` to
+bar, as **Stop run** does, a stop of the run of the plan in view. Each message shows its time. A planner's answer
+also shows a chip with the cost of its run, for example `$0.08`. An answer that a plan saved before the Board recorded
+this cost shows no chip. **Minimize** hides the chat log and the command buttons, and **Expand chat** shows them again.
+When the input has one line, or shows a message that ArrowUp put in it, ArrowUp and ArrowDown go through the last 50 messages that you sent from this page. After
+the newest message, ArrowDown gives back the text that you typed before. The chat takes these commands. Type `/help` to
 see them. A command button below the chat keeps the text that you typed and did not send:
 
 - `Option A` to `Option D` picks that option of the decision on the Decisions stage, as a click on its card does.

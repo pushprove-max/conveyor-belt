@@ -56,7 +56,8 @@
   const SEATS = [['planner', 'Planner', 'builder'], ['reviewer', 'Reviewer', 'reviewer'], ['judge', 'Judge', 'judge']];  // [seat, name, its Rules role]
   // talk (by plan id, its saved talk as last read: readTalk()) is the draft's too, as are cursor (by plan id, where its
   // log was last read), shared and ran (by plan id, the run last followed: follow()), and unread (by plan id, true for
-  // each plan whose list read after a pick failed, till a read succeeds: decide()).
+  // each plan whose list read after a pick failed, till a read succeeds: decide()), and the chat's chatMin, sent and
+  // hist (chatEl()).
   const draftOf = (repo) => {
     if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, wait: null, source: 'prompt', record: '', brief: '', cap: '', planner: null, judge: null, armed: null, note: null, busy: false, unread: {}, chat: [], lines: {}, live: null, dec: {}, talk: {} });
     return drafts.get(repo);
@@ -382,7 +383,7 @@
   function say(repo, role, text, id = idOf(planOf(repo))) {
     const dr = draftOf(repo), p = plansIn(readOf(repo)).find((x) => x.id === id), saved = id && dr.talk[id] && Array.isArray(dr.talk[id].messages) ? dr.talk[id].messages : [];
     const at = Math.max(0, ...[p && p.run, ...saved.map((m) => m && m.run), ...dr.chat.filter((m) => m.plan === id).map((m) => m.run)].filter(Number.isInteger));
-    const m = { role, actor: role === 'you' ? 'you' : 'conveyor plan', text, live: false, plan: id, at };
+    const m = { role, actor: role === 'you' ? 'you' : 'conveyor plan', text, live: false, plan: id, at, time: new Date().toISOString() };
     dr.chat.push(m);
     return m;
   }
@@ -426,7 +427,9 @@
   function chatSend(line, typed) {
     const { repo } = view, dr = draftOf(repo), got = window.PLAN_CHAT.parse(line, roleOf('planner'), planModels());
     if (got.kind === 'none') return;
-    if (typed) dr.lines[lineKey(planOf(repo))] = '';
+    const k = lineKey(planOf(repo));
+    if (typed) dr.lines[k] = '';
+    window.PLAN_CHAT.sentLine(dr, k, line, typed);  // the input's history, and each plan's walk through it
     const you = say(repo, 'you', line.trim());
     if (got.kind === 'act') run(got.act, true);
     else if (got.kind === 'turn') turn(got.text, you);
@@ -450,7 +453,8 @@
   function follow(repo, id, n) {
     const dr = draftOf(repo), p = plansIn(readOf(repo)).find((x) => x.id === id), seat = p ? seatWords(p) : '';
     if (dr.live) dr.live.m.live = false;
-    const m = { role: 'planner', actor: seat || 'planner', text: '', live: true, plan: id, run: n };
+    // Its time is the run's start event's (readLog()), never the time the page began to follow it.
+    const ev = dr.shared && dr.shared[id], m = { role: 'planner', actor: seat || 'planner', text: '', live: true, plan: id, run: n, time: ev && ev.run === n ? ev.time : undefined };
     dr.chat.push(m);
     if (!dr.cursor) dr.cursor = {};
     dr.live = { id, run: n, m, cursor: dr.cursor[id] || 0 };
@@ -474,6 +478,17 @@
   function waits(dr, live) {
     const w = dr.then && dr.then[live.id];
     return Boolean(w && w.run === live.run);
+  }
+  // The newest start event of mine (the log events of live's run) says whether the plan spends the cards' Claude account
+  // (sharedAccount, lib/planrun.sh plango()), kept with its run: sharedEl() says so under the planner. Its time is the
+  // time of the live answer. Gives whether the plan was said to spend it before this read.
+  function started(dr, live, mine) {
+    const start = mine.filter((e) => e.kind === 'start').pop(), time = start && typeof start.time === 'string' ? start.time : undefined;
+    if (!dr.shared) dr.shared = {};
+    const was = (dr.shared[live.id] || {}).on === true;
+    if (start) dr.shared[live.id] = { run: Number.isInteger(start.run) ? start.run : 0, on: start.sharedAccount === true, time };
+    if (time) live.m.time = time;
+    return was;
   }
   // The end of the run followed (text: why it did not end done; none when it did) sends the action that waits for that
   // run (dr.then, a review after its draft) only when the run ended done; else the chat says that it was not sent.
@@ -501,12 +516,7 @@
         const said = mine.filter((e) => e.kind === 'text' && typeof e.text === 'string').map((e) => e.text).join('');
         if (said) live.m.text += said;
         live.cursor = j.cursor; dr.cursor[live.id] = j.cursor;
-        // The newest start event read says whether the plan spends the cards' Claude account (sharedAccount, lib/planrun.sh
-        // plango()), kept with its run: sharedEl() says so under the planner.
-        const start = mine.filter((e) => e.kind === 'start').pop();
-        if (!dr.shared) dr.shared = {};
-        const was = (dr.shared[live.id] || {}).on === true;
-        if (start) dr.shared[live.id] = { run: Number.isInteger(start.run) ? start.run : 0, on: start.sharedAccount === true };
+        const was = started(dr, live, mine);
         const end = mine.find((e) => e.kind === 'end');
         if (end) return stop(end.state === 'done' ? null : `The run ended ${typeof end.state === 'string' ? end.state : 'with no answer'}${typeof end.reason === 'string' && end.reason ? `: ${end.reason}` : ''}.`);
         window.setTimeout(() => readLog(repo, live), j.more ? 0 : LOG_MS);
@@ -543,6 +553,7 @@
     const old = view && view.repo === repo ? document.getElementById('plan-chat-log') : null;
     if (!old || !view.el.contains(old)) return;
     const log = window.PLAN_CHAT.logEl(view.ctx.h, view.ctx, chatOf(draftOf(repo), planOf(repo)), () => run('stop', true), chatTo(planOf(repo)));
+    log.hidden = old.hidden;  // a minimized chat stays so
     old.replaceWith(log);
     log.scrollTop = log.scrollHeight;
   }
@@ -896,11 +907,15 @@
   }
   // The chat console of every stage, on the plan's planner seat (with no plan yet, the Planner seat of Start plan). The
   // text typed and not sent is the plan's own, so it never goes to the planner of a plan opened after it was typed.
+  // Minimize (dr.chatMin) and the lines sent from the page (dr.sent) are the project's, on every plan. The walk through
+  // them is each plan's own (parts/plan-chat.js walkTo()).
   function chatEl(h, ctx, dr, plan) {
-    const seat = seatWords(plan || dr.planner || {});
+    const seat = seatWords(plan || dr.planner || {}), k = lineKey(plan);
     readTalk(view.repo, plan);
-    return window.PLAN_CHAT.el(h, ctx, { title: plan ? `plan ${plan.id}` : 'no plan yet', seat, chat: chatOf(dr, plan), line: dr.lines[lineKey(plan)] || '', busy: dr.busy,
-      send: chatSend, stop: () => run('stop', true), typed: (v) => { dr.lines[lineKey(plan)] = v; }, to: chatTo(plan) });
+    const recall = (dir, line) => { const v = window.PLAN_CHAT.walkTo(dr, k, dir, line); if (v !== null) dr.lines[k] = v; return v; };
+    return window.PLAN_CHAT.el(h, ctx, { title: plan ? `plan ${plan.id}` : 'no plan yet', seat, chat: chatOf(dr, plan), line: dr.lines[k] || '', busy: dr.busy,
+      send: chatSend, stop: () => run('stop', true), typed: (v) => { dr.lines[k] = v; }, to: chatTo(plan), recall,
+      min: !!dr.chatMin, toggle: () => { dr.chatMin = !dr.chatMin; paint(); } });
   }
   // The stepper drawn again from the draft and the plan list: the focus stays on the control it was on. An armed
   // action whose plan has changed its rev since is dropped here, and the bar says so.

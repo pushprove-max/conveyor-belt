@@ -540,15 +540,18 @@
   // assistant or note, text}]) as its chat lines, oldest first, each with its run: the owner's 'you', the planner's on
   // seat (in words), and the engine's note (a decision block not kept: plandecnote()) as an 'error' of conveyor plan.
   // A planner's answer keeps mockup (planline()): the version its mockup turn saved (planmocksave()), or null for
-  // another turn; it has none when saved before the engine wrote it, or when it is of another shape. A message
-  // of a run in skip, and a message of another shape, is left out. Bug: a note was left out, so after a reload the
-  // owner was not told a block was not kept.
+  // another turn; it has none when saved before the engine wrote it, or when it is of another shape. A line keeps its
+  // time (a text), and a planner's answer its usd (a number: its run's spend, planfinish()); a line saved before usd
+  // was written, or with one of another shape, has none. A message of a run in skip, and a message of another shape,
+  // is left out. Bug: a note was left out, so after a reload the owner was not told a block was not kept.
   function planTalk(messages, id, seat, skip) {
     const runs = Array.isArray(skip) ? skip : [];
     const who = { user: ['you', 'you'], assistant: ['planner', seat || 'planner'], note: ['error', 'conveyor plan'] };
     return (Array.isArray(messages) ? messages : [])
       .filter((m) => obj(m) && Number.isInteger(m.run) && Object.hasOwn(who, m.role) && typeof m.text === 'string' && !runs.includes(m.run))
       .map((m) => ({ role: who[m.role][0], actor: who[m.role][1], text: m.text, live: false, plan: id, run: m.run, saved: true,
+        ...(typeof m.time === 'string' && m.time ? { time: m.time } : {}),
+        ...(m.role === 'assistant' && num(m.usd) && m.usd >= 0 ? { usd: m.usd } : {}),
         ...(m.mockup === null || (typeof m.mockup === 'string' && /^v[1-9]\d*$/.test(m.mockup)) ? { mockup: m.mockup } : {}) }));
   }
   // The chat of plan id, in run order: its saved talk (messages, as planTalk() reads them, on seat) and the lines the

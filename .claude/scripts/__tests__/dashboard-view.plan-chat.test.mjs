@@ -26,11 +26,13 @@ const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opu
   decisionNames: ['d1', 'd2', 'd3'], seatsMax: 6 };
 // The page on Plan with the plan list plans. A POST to api/plans… is kept in w.planPosts and answered 202 with run 2
 // of the plan it names (PLAN for a start), a pick with w.pickAnswer ([status, text], the host's line by default); a
-// read of a run's log is the shared fake server's (w.logReply, w.logAsks).
-async function page(plans = [PLAN]) {
+// read of a run's log is the shared fake server's (w.logReply, w.logAsks); talk, when given, is the saved talk
+// (w.talkReply's messages) of the first read.
+async function page(plans = [PLAN], talk = undefined) {
   const d = full();
   d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
+  if (talk) w.talkReply = () => ({ messages: talk });
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(plans) });
   w.planPosts = [];
   w.fetch = (url, opt) => {
@@ -602,4 +604,94 @@ test('a timed list read keeps the caret where it was in the brief and in the cha
     assert.equal(w.document.activeElement, g, id);
     assert.deepEqual([g.value, g.selectionStart, g.selectionEnd], ['keep the queue', 5, 8], id);
   }
+});
+
+// Issue 3222 (M1666-1709). Bug it catches: no Minimize, a Minimize that left the log or the quick chips on the page,
+// or an Expand chat that did not bring them back.
+test('Minimize hides the chat log and the quick chips, and Expand chat shows them again', async () => {
+  const w = await page();
+  const shown = () => [$(w, '#plan-chat-log').hidden, $(w, '#plan-chat .cli-quick').hidden];
+  assert.deepEqual(shown(), [false, false]);
+  $(w, '#plan-chat-toggle').click();
+  assert.deepEqual(shown(), [true, true]);
+  assert.equal($(w, '#plan-chat-toggle').textContent, 'Expand chat');
+  assert.equal($(w, '#plan-chat-toggle').getAttribute('aria-expanded'), 'false');
+  $(w, '#plan-chat-toggle').click();
+  assert.deepEqual(shown(), [false, false]);
+  assert.equal($(w, '#plan-chat-toggle').textContent, 'Minimize');
+});
+
+// Issue 3222 (M1713-1738). Bug it catches: ArrowUp in the chat input that did not walk back through the lines sent
+// from the page, or that walked while the input holds a line break (where it moves the caret).
+test('ArrowUp twice after 2 lines sent with Send gives the first line, and ArrowDown goes back to the draft', async () => {
+  const w = await page([]);
+  for (const v of ['first line', 'second line']) {
+    const f = $(w, '#plan-chat-input');
+    f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+    $(w, '#plan-chat-form button[type="submit"]').click();
+    await settle();
+  }
+  const f = $(w, '#plan-chat-input');
+  assert.equal(f.value, '');
+  key(w, 'ArrowUp', f); key(w, 'ArrowUp', f);
+  assert.equal($(w, '#plan-chat-input').value, 'first line');
+  key(w, 'ArrowDown', f); key(w, 'ArrowDown', f);
+  assert.equal($(w, '#plan-chat-input').value, '', 'the draft after the newest line');
+  f.value = 'two\nlines'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+  key(w, 'ArrowUp', f);
+  assert.equal($(w, '#plan-chat-input').value, 'two\nlines', 'a line break keeps the arrows for the caret');
+});
+
+// Issue 3222 (M1684-1688). Bug it catches: a planner message with no cost of its run or no time, or a cost chip on a
+// message whose talk line has no usd (a plan made before usd was written).
+test('a planner message whose talk line has usd 0.08 shows the chip $0.08 and its time; one with no usd shows no chip', async () => {
+  const w = await page([PLAN], [{ run: 1, role: 'user', text: 'Plan it.', time: '2026-12-08T05:00:10Z' },
+    { run: 1, role: 'assistant', text: 'Two options.', time: '2026-12-08T05:01:20Z', usd: 0.08 },
+    { run: 2, role: 'assistant', text: 'Older answer.', time: '2026-12-08T05:02:40Z' }]);
+  const metas = Array.from(w.document.querySelectorAll('#plan-chat-log .cli-msg .cli-msg-meta'));
+  assert.equal(metas.length, 3);
+  assert.deepEqual(metas.map((m) => Array.from(m.querySelectorAll('.chip'), (c) => c.textContent)), [[], ['$0.08'], []]);
+  // Each line's own minute and second (the tests' time zone is a whole hour off UTC), so one time on every line fails.
+  assert.deepEqual(metas.map((m) => (m.querySelector('.cli-msg-when').textContent.match(/\d\d:\d\d(?=\D*$)/) || [''])[0]), ['00:10', '01:20', '02:40']);
+});
+
+// Bug it catches: the walk of ArrowUp was the project's, so ArrowDown in another plan's input put the first plan's draft
+// in place of its own.
+test('ArrowDown in another plan\'s input keeps that plan\'s draft, never the draft typed in the plan before', async () => {
+  const older = { ...PLAN, id: 'fedcba987654', created: '2026-12-08T04:00:00Z' };
+  const w = await page([PLAN, older]);
+  await chat(w, '/help');
+  const type = (v) => { const f = $(w, '#plan-chat-input'); f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true })); };
+  type('A draft'); key(w, 'ArrowUp', $(w, '#plan-chat-input'));
+  assert.equal($(w, '#plan-chat-input').value, '/help');
+  if ($(w, '#plan-prev')) $(w, '#plan-prev').click();
+  $(w, `#plan-resume-${older.id}`).click(); await settle(); await settle();
+  type('B draft'); key(w, 'ArrowDown', $(w, '#plan-chat-input'));
+  assert.equal($(w, '#plan-chat-input').value, 'B draft');
+});
+
+// Bug it catches: a quick command sent while ArrowUp showed a sent line started the walk again, so ArrowDown no longer
+// gave back the draft typed before ArrowUp.
+test('a quick command sent after ArrowUp keeps the walk: ArrowDown still gives back the draft', async () => {
+  const w = await page();
+  await chat(w, '/help');
+  const f = $(w, '#plan-chat-input');
+  f.value = 'draft'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
+  key(w, 'ArrowUp', f);
+  Array.from(w.document.querySelectorAll('#plan-chat .cli-chip')).find((b) => b.textContent === '/help').click();
+  await settle();
+  assert.equal($(w, '#plan-chat-input').value, '/help', 'a quick command leaves the field as it was');
+  key(w, 'ArrowDown', $(w, '#plan-chat-input')); key(w, 'ArrowDown', $(w, '#plan-chat-input'));
+  assert.equal($(w, '#plan-chat-input').value, 'draft');
+});
+
+// Bug it catches: a live answer showed the time the page began to follow its run, not the time of the run's start
+// event.
+test('a live answer of a run opened while it runs shows the time of its start event', async () => {
+  const w = await page([{ ...PLAN, state: 'running', run: 2 }]);
+  w.logReply = { events: [{ run: 2, kind: 'start', time: '2026-12-08T04:59:10Z' }, { run: 2, kind: 'text', text: 'Thinking.' }], cursor: 3, more: false };
+  later(w); await settle(); await settle();
+  const ans = lastLine(w);
+  assert.match(ans.textContent, /Thinking\./);
+  assert.match(ans.querySelector('.cli-msg-when').textContent, /59:10\D*$/);
 });
