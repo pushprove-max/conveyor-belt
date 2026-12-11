@@ -2880,10 +2880,11 @@ bar of the time used, the text of the session as it comes, **Stop** and **Copy**
 scan.
 
 When a scan is done, its drawer opens in the box. When you close the drawer, it stays closed when you go to another
-view and come back. The patterns are in groups by tier: Lint checks, Test invariants,
+view and come back. The summary line of the drawer gives the day the scan started: "The counts in each pattern are of
+<date>." The scan read the counts in each pattern on that day. They are not counts of today. The patterns are in groups by tier: Lint checks, Test invariants,
 Area rules, Brief hints, Refactors and Ignored rules. Each tier shows, and a tier with no pattern says "No patterns in
-this tier." Each pattern shows its severity, how many times a week it comes
-back, and its status when it is filed, landed, dismissed or closed, with the reason of a dismissal or a closing. You
+this tier." A closed pattern is not in a tier, and the summary line does not count it. Each pattern shows its severity, how many times a week it comes
+back, and its status when it is filed, landed or dismissed, with the reason of a dismissal. You
 cannot choose or edit a card of a dismissed or closed pattern. A `LINT` pattern with no
 signature can have a match: a line `MATCH: <glob> | <regular expression>` under its PATTERN line, which the scan
 tests on the commits that the pattern's cards cite. A fix shows the pattern when the match finds a line that the fix
@@ -2910,6 +2911,23 @@ its issue or card. You cannot check it or edit it again. To dismiss a pattern, t
 (`conveyor.sh pattern-scan dismiss`). A later scan does not propose a dismissed pattern again, and you cannot file its
 cards. A checkbox, an edit or a reason changes nothing: only **Run scan**, **Stop**, **Dismiss**, **File N selected
 cards** and the buttons of the self-heal parts below send to the build machine.
+
+A closed pattern is a proposed pattern that no longer applies. The build machine does not file its cards. A scan closes
+a proposed pattern in three ways:
+
+- The file that the pattern targets is no longer in the project.
+- The scan gives a line `GONE: <pattern id> | <reason>` for it.
+- A scan that is not **Area / file** or **Diff scan**, with the source **Commits + Self-heals**, does not find it
+  again, and no scan found it in the 14 days before. The reason is "not found again by the scan of <date>".
+
+A scan does not close a pattern that it also finds again. The pattern stays proposed, also when the scan gives a `GONE`
+line for it or its target file is gone.
+
+A later scan that finds the pattern again proposes it again. Under the drawer of the scan, the fold **Closed patterns
+(N)** lists the closed patterns of all scans, the newest 50 first. The fold is closed at the start. When you open it, it
+stays open when the page shows new data. It does not show when no pattern is closed. Each row shows the pattern's id, its tier and severity, its summary, and "Closed <date>:
+<reason>". A row has no checkbox and no button. A dismissed pattern stays in its tier with its reason, and a landed
+pattern stays in the list of landed patterns.
 
 Under the cards of a pattern with a match or a signature is a line about the recent commits that it also fits:
 `Also fits <hits> of the <commits> commits through <short head> (<days> days)`. The scan reads the newest 500 commits

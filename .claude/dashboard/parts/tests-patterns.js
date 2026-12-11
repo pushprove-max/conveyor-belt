@@ -15,7 +15,9 @@
 // click until the data shows the scan, the box shows a bar and the sending state, then the answer (S.psSent, sentBox());
 // a refusal shows under Run scan (#2680). While a
 // scan runs, the box shows a bar of its time used, its text as it comes, Stop (pattern-scan [stop, <id>]) and Copy.
-// The newest scan that ended done (latest) opens in a drawer (one the reader closed stays closed: drawer()): its patterns by tier, each with its severity, how often
+// The newest scan that ended done (latest) opens in a drawer (one the reader closed stays closed: drawer()), whose
+// summary says the counts in each pattern are of the day the scan started: its patterns by tier (not one the store holds as
+// closed: the Closed patterns fold under it lists those with their reason, closedPart()), each with its severity, how often
 // it recurs a week, its status in the store, Matches <n> of <m> proof commits when its MATCH line was matched
 // (matchText()) and Dismiss (pattern-scan-dismiss [<id>, <pattern>, --why, <reason>]); under
 // each pattern its cards, each with a checkbox, the commits that prove it (linked in the project's repoUrl), its note
@@ -66,6 +68,21 @@
   const stored = (id) => list(ps().patterns).find((x) => obj(x) && x.id === id) || null;
   // A dismissed or closed pattern, whose cards the build machine refuses to file (psheld(), lib/patternscan.sh).
   const gone = (id) => ['dismissed', 'closed'].includes((stored(id) || {}).status);
+  const CLOSED_MAX = 50;  // the closed patterns the Closed patterns fold lists, the newest by closedAt
+  // The patterns pats of a scan that its drawer shows in their tiers: each but those the store xs holds as closed.
+  function openOf(pats, xs) {
+    const shut = new Set(list(xs).filter((x) => obj(x) && x.status === 'closed').map((x) => x.id));
+    return pats.filter((p) => !shut.has(p.id));
+  }
+  // The closed patterns of the store xs, of every scan, for the Closed patterns fold: the newest CLOSED_MAX by
+  // closedAt, newest first (one with no closedAt that reads as a time last).
+  function closedOf(xs) {
+    const at = (x) => { const ms = typeof x.closedAt === 'string' ? Date.parse(x.closedAt) : NaN; return Number.isNaN(ms) ? -Infinity : ms; };
+    return list(xs).filter((x) => obj(x) && typeof x.id === 'string' && x.status === 'closed')
+      .sort((a, b) => at(b) - at(a)).slice(0, CLOSED_MAX);
+  }
+  // The date alone of time t (ctx.stamp, in the Date set in Customize); null for one that does not read as a time.
+  const dayOf = (t) => { const ms = typeof t === 'string' ? Date.parse(t) : NaN; return Number.isNaN(ms) ? null : S.ctx.stamp(ms, { date: true, time: false }); };
   // The choices made in the drawer of scan l: the cards checked (at first, each card not filed (l.filed, as the Suite
   // speed box reads a plan's: filedOf()) of a pattern still proposed), the texts typed and the reasons to dismiss, kept
   // until another scan is the newest.
@@ -441,14 +458,18 @@
   }
   function drawer(l) {
     const h = S.ctx.h, d = h('details', 'tests-patterns-drawer'), pk = picks(l);
-    const pats = patternsOf(l), cs = cardsOf(l), repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
+    // A pattern the store holds as closed is in no tier and not counted: the Closed patterns fold lists it (closedPart()).
+    const pats = openOf(patternsOf(l), ps().patterns), cs = cardsOf(l), repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
+    const shown = cs.filter((c) => pats.some((p) => p.id === c.pattern)), day = dayOf(l.start || l.end);
     // Closed by the reader stays closed (S.psShut, by project and scan), whatever view is drawn between: the drawer of
     // another view's draw is gone from the page, so the page cannot hold that choice. The scan is read from the drawer
     // at the toggle (data-shut): a redraw for a newer scan keeps this node, with that draw's attributes but this listener.
     const shut = `${S.d.repo}\n${l.id}`;
     d.open = !S.psShut.has(shut); d.dataset.shut = shut;
     d.addEventListener('toggle', () => { const k = d.dataset.shut; if (d.open) S.psShut.delete(k); else S.psShut.add(k); });
-    d.append(h('summary', null, `Scan of ${S.ctx.when(l.end || l.start)}: ${plural(pats.length, 'pattern', 'patterns')}, ${plural(cs.length, 'card', 'cards')}`));
+    // The summary of each pattern is the scan model's text, with the counts the engine read as the scan started (its
+    // dossier, before the model runs): the line says the day of start, not of end, for a scan that ran past midnight.
+    d.append(h('summary', null, `Scan of ${S.ctx.when(l.end || l.start)}: ${plural(pats.length, 'pattern', 'patterns')}, ${plural(shown.length, 'card', 'cards')}.${day ? ` The counts in each pattern are of ${day}.` : ''}`));
     if (!pats.length) d.append(h('p', 'board-from', 'The scan found no pattern that comes back.'));
     // Each of the six tiers shows, a tier with no pattern with a line that says so.
     TIERS.forEach(([tier, words]) => {
@@ -509,13 +530,38 @@
     return box;
   }
 
+  // The Closed patterns fold, under the scan's tiers (closedOf()): a row a closed pattern of the store, with its id, tier
+  // and severity, its summary and "Closed <date>: <reason>"; no checkbox or button, as the build machine files no card
+  // of it. Closed at the start; one the reader opened stays open across a redraw (S.psFold, by project, read from
+  // data-fold at the toggle, as drawer() keeps S.psShut). Null when the store has no closed pattern.
+  function closedPart() {
+    const h = S.ctx.h, xs = closedOf(ps().patterns);
+    if (!xs.length) return null;
+    const d = h('details', 'tests-patterns-drawer'), ul = h('ul', 'tests-list tests-patterns-closed'), repo = S.ctx.text.repoOf({ repoUrl: S.d.repoUrl });
+    d.dataset.item = 'closed'; d.dataset.fold = S.d.repo; d.open = S.psFold.has(S.d.repo);
+    d.addEventListener('toggle', () => { const k = d.dataset.fold; if (d.open) S.psFold.add(k); else S.psFold.delete(k); });
+    d.append(h('summary', null, `Closed patterns (${xs.length})`), ul);
+    xs.forEach((x) => {
+      const li = h('li', 'tests-patterns-pattern'), why = typeof x.closedReason === 'string' && x.closedReason.trim() ? x.closedReason : 'no reason given';
+      li.dataset.item = `closed:${x.id}`;
+      li.append(filled('span', 'tests-patterns-heal-id', `\`${x.id}\``, repo));
+      if (typeof x.tier === 'string') li.append(' ', S.ctx.chip(x.tier, 'quiet'));
+      if (typeof x.severity === 'string') li.append(' ', S.ctx.chip(x.severity, TONE[x.severity] || 'quiet'));
+      if (typeof x.summary === 'string' && x.summary) li.append(' ', filled('span', 'tests-patterns-summary', x.summary, repo));
+      li.append(filled('p', 'tests-fact tests-patterns-why', `Closed ${dayOf(x.closedAt) || 'on a day not known'}: ${why}`, repo));
+      ul.append(li);
+    });
+    return d;
+  }
+
   function patternsPart() {
-    const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), s = sent(a);
+    const h = S.ctx.h, el = h('section', 'tests-patterns'), a = running(), l = latest(), s = sent(a), shut = closedPart();
     el.append(h('h3', 'board-head', 'Commit patterns'), ...facts(), ...form());
     if (a) el.append(runBox(a));
     else if (s && s.state !== 'refused' && !late(s)) el.append(sentBox(s));
     else el.append(...runRow(s));
     if (l) el.append(drawer(l));
+    if (shut) el.append(shut);
     el.append(landed());
     return el;
   }
@@ -523,7 +569,7 @@
     ({ S, num, list, obj, tests, button, say, send, actNow, copy, actions, live, tmodel, field, plural, seatSelect,
       modelsOf, effortsOf, effortFor, editor, fileCards, filedOf, MODEL, NO_SEAT, BODY_MAX, draw, progress, SENDING, WAIT, CAME } = shared);
     NAME = shared.ACTS['pattern-scan'];
-    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psShut: new Set() });
-    return { patternsPart, landedRow, effLine, patternRow };
+    Object.assign(S, { psForm: { mode: 'incremental', source: null, area: '', diff: '', cli: '', model: '', effort: '' }, psPick: null, psArmed: new Map(), psSent: new Map(), psShut: new Set(), psFold: new Set() });
+    return { patternsPart, landedRow, effLine, patternRow, openOf, closedOf };
   });
 })();

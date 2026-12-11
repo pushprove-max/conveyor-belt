@@ -2,7 +2,8 @@
 // The Commit patterns box's rules that use no page (parts/tests-patterns.js landedRow(), effLine() and patternRow()):
 // the Recurrence text and the Outcome chip of a landed pattern from its tracked entry (pssnap(), lib/patternscan.sh),
 // the box's line of how many counted landed patterns are Lower after, the drawer's Matches chip of a matched
-// pattern, a card's similar-rule note under its title, and the pattern's Also fits line with the sample commits. The part is run in a bare context that gives it only DASH_APP.part, so no page is built.
+// pattern, a card's similar-rule note under its title, the pattern's Also fits line with the sample commits, and the
+// patterns of the tiers and of the Closed patterns fold (openOf(), closedOf()). The part is run in a bare context that gives it only DASH_APP.part, so no page is built.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -150,4 +151,16 @@ test('patternRow: a card of a closed pattern can be neither chosen nor edited, a
     assert.equal(card(open).kids.find((k) => k && k.tag === 'input').disabled, false);
     assert.equal(has(card(open).kids, 'editor'), true);
   } finally { storePatterns = []; }
+});
+
+// Bug it catches (issue 3259): the Closed patterns fold listed the store's closed patterns in the store's order (the
+// order the scans last wrote them), not the newest closedAt first, or more than the newest 50, or a pattern of
+// another status; and the drawer's tiers kept a closed pattern of the scan.
+test('closedOf: the newest 50 closed patterns by closedAt; openOf: the scan\'s patterns but the closed ones', () => {
+  const at = (n) => new Date(Date.UTC(2026, 0, 1) + n * 86400000).toISOString();
+  const xs = [{ id: 'p', status: 'proposed', closedAt: at(99) }, { id: 'd', status: 'dismissed' },
+    ...Array.from({ length: 52 }, (_, n) => ({ id: `c${n}`, status: 'closed', closedAt: at((n * 7) % 52) })), { id: 'u', status: 'closed', closedAt: null }];
+  const ids = api.closedOf(xs).map((x) => x.id), want = Array.from({ length: 52 }, (_, n) => n).sort((a, b) => ((b * 7) % 52) - ((a * 7) % 52)).slice(0, 50).map((n) => `c${n}`);
+  assert.deepEqual(ids, want, 'store of 52 dated closed patterns, one undated, a proposed and a dismissed one');
+  assert.deepEqual(api.openOf([{ id: 'p' }, { id: 'c0' }, { id: 'd' }], xs).map((x) => x.id), ['p', 'd'], 'scan patterns p, c0 (closed) and d (dismissed)');
 });

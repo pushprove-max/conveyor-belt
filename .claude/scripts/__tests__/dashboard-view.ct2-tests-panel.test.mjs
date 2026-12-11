@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Control Tower v2's Tests tab (index.html, panels/tests.js): what a Tests panel keeps across a reply, a project
 // switch and a part with no card run: the note a setting's answer is said in, Run scan's Started box, a closed scan
-// drawer after a second scan, and a file row's issue link.
+// drawer after a second scan, a closed pattern out of its tier and in the Closed patterns fold, and a file row's issue link.
 // Shared setup: dashboard-view.helpers.mjs (TA.snap(): the Tests part) and dashboard-view.ct2-helpers.mjs (index.html).
 import assert from 'node:assert/strict';
 import { deliver, next, settle, cases, P, TA, T0 } from './dashboard-view.helpers.mjs';
@@ -115,4 +115,42 @@ test('Commit patterns: a second scan closed in the same view stays closed after 
   await settle();
   assert.ok(dr(), 'Commit Patterns has no scan drawer after the switch back');
   assert.equal(dr().open, false, 'the second scan, closed in the same view, opened again after a switch to File Explorer and back');
+});
+
+// Commit patterns with the store xs: the newest scan gives p1 and c1. The scan starts 25 hours before it ends, so
+// its start and end are on two days in every time zone: the counts are of the start, when the engine reads them.
+const closedScan = (xs) => {
+  const d = snap(), pat = (id) => ({ id, tier: 'LINT', severity: 'P2', summary: `${id} comes back`, target: 'lib/a.sh', baselinePerWeek: 1 });
+  d.panels.tests.data.tests.patternScan = { latest: { id: 'scan-1', start: new Date(T0 - 90000000).toISOString(), end: new Date(T0 - 3500000).toISOString(),
+    patterns: [pat('p1'), pat('c1')], cards: [] }, patterns: xs };
+  const w = v2({ query: '?tab=tests&view=patterns&project=sample' }); deliver(w, d);
+  return w;
+};
+// Bug it catches (issue 3259): the drawer drew a pattern that a scan closed in its tier, counted it in its summary,
+// listed no closed pattern with its reason, and quoted the scan's counts with no date, as if they were of today.
+test('Commit patterns: a closed pattern is not in its tier, the Closed patterns fold gives its reason, the summary gives the scan\'s date', () => {
+  const w = closedScan([{ id: 'p1', status: 'proposed' },
+    { id: 'c1', status: 'closed', tier: 'LINT', severity: 'P2', summary: 'c1 comes back', closedReason: 'its target lib/a.sh is no longer in the project', closedAt: new Date(T0).toISOString() }]);
+  const [dr, fold] = tp(w).querySelectorAll('.tests-patterns-drawer'), input = 'store p1 proposed and c1 closed, both of the newest scan';
+  const tier = Array.from(dr.querySelectorAll('[data-item="tier:LINT"] .tests-patterns-pattern')).map((x) => x.dataset.item);
+  assert.deepEqual(tier, ['pattern:p1'], `${input}: the Lint tier`);
+  const sum = dr.querySelector('summary').textContent;
+  assert.match(sum, /: 1 pattern, 0 cards\./, `${input}: the drawer's summary counts the closed pattern: ${sum}`);
+  const day = (t) => w.DASH_APP.stamp(t, { date: true, time: false });
+  assert.notEqual(day(T0 - 90000000), day(T0 - 3500000), `${input}: the fixture's scan starts and ends on one day`);
+  assert.ok(sum.endsWith(`The counts in each pattern are of ${day(T0 - 90000000)}.`), `${input}: the summary does not give the day the scan started: ${sum}`);
+  assert.ok(fold, `${input}: no Closed patterns fold`);
+  assert.equal(fold.open, false, `${input}: the Closed patterns fold is open at the start`);
+  assert.equal(fold.querySelector('summary').textContent, 'Closed patterns (1)');
+  const row = fold.querySelector('[data-item="closed:c1"]');
+  assert.match(row ? row.textContent : '', /Closed .*: its target lib\/a\.sh is no longer in the project/, `${input}: c1's row has no reason`);
+  assert.equal(fold.querySelectorAll('input, button').length, 0, `${input}: a closed pattern's row has a checkbox or a button`);
+});
+
+// Bug it catches (issue 3259): a Closed patterns fold drawn for a store with no closed pattern.
+test('Commit patterns: no Closed patterns fold when the store has no closed pattern', () => {
+  const w = closedScan([{ id: 'p1', status: 'proposed' }, { id: 'c1', status: 'dismissed', dismissReason: 'an accepted limit' }]);
+  const input = 'store p1 proposed, c1 dismissed';
+  assert.equal(tp(w).querySelectorAll('.tests-patterns-drawer').length, 1, `${input}: a fold beside the scan drawer`);
+  assert.doesNotMatch(tp(w).textContent, /Closed patterns/, `${input}: the page has a Closed patterns fold`);
 });

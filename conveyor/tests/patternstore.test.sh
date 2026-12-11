@@ -7,6 +7,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testaction.sh"
 
 # Bugs (issue 3094): psstore() kept only afterPerWeek, a rate a week, of a landed pattern's count, so the hits and
 # exposed commits before and after its landing (c1) and its outcome were lost; a count the time limit ended (c2) was
@@ -81,6 +82,35 @@ t_patternstoreclosed() {
   out=$(loop pattern-scan file 0000000000c5 2>&1) && fail "pattern-scan file filed a card of the closed pattern g1: $out"
   [[ $out == *"its target gone/lint.sh is no longer in the project"* ]] || fail "pattern-scan file did not give g1's closed reason: $out"
   jq -e '.patterns[0].status == "closed"' "$ta/patterns.json" > /dev/null || fail "pattern-scan file changed g1's status: $(cat "$ta/patterns.json")"
+}
+
+# Chain (issue 3259), bug it catches: the Board's Tests route did not give a closed pattern's closedReason, so the
+# Closed patterns fold could not say why the pattern left the list. A real `testaction pattern-scan` (its session the
+# Tests stand-in, tasetup()) closes g1, whose target is gone; then one real collect of the Board (dashboard.sh, on one
+# machine, reading the engine's snapshot) builds data.js; then GET /part?repo=p0&tab=tests, through the page server's
+# own request handler (dashboard_handlers.py, on the Board's virtualenv), must answer 200 with g1 closed and its reason.
+t_patternstoreroute() {
+  local py=$BOARDPY web=$SRC/../.claude/scripts board=$T/$CASE/board id out
+  "$py" -c 'import pyotp, segno, cryptography' 2> /dev/null || fail "the Board's virtualenv $py lacks its packages: run conveyor.sh setup"
+  tasetup; : > "$STUB/ta-go"
+  mkdir -p "$ST/testactions" && jq -n '{watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "g1", status: "proposed", target: "gone/lint.sh",
+    severity: "P2", summary: "g one", area: null}]}' > "$ST/testactions/patterns.json" || fail "the store could not be written"
+  id=$(loop testaction pattern-scan --model claude:m:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "the pattern scan did not start: $id"
+  # wait_until: the scan's session runs in the background, as the Board starts one; only its record says it ended.
+  wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" || fail "the pattern scan did not end done"
+  # The Board on one machine: the host file of the checkout names the one record p0. The usage limit read
+  # (dashboard_limit.py) fails at once, as in dashboard.test.sh, so the collect reads no account of this machine.
+  jq -n --arg m "$R" '{host: "devbox", main: $m, records: [{repo: "p0", main: $m}]}' > "$R/conveyor/host.json" \
+    && printf '#!/usr/bin/env bash\ncase "${1-}" in */dashboard_limit.py) exit 1 ;; esac\nexec %q "$@"\n' "$(command -v python3)" > "$STUB/python3" \
+    && chmod +x "$STUB/python3" || fail "the Board's host file or limit stand-in could not be written"
+  CONVEYOR_MAIN=$R CONVEYOR_WORKSPACES=$T/$CASE/ws CONVEYOR_SCRATCH=$T/$CASE/scratch CONVEYOR_DASHBOARD_DIR=$board CONVEYOR_HOST_OS=Linux \
+    timeout "$(loadlimit 120)" bash "$web/dashboard.sh" > "$T/$CASE/collect.out" 2>&1 || fail "the Board's collect failed: $(tail -n 5 "$T/$CASE/collect.out")"
+  out=$("$py" -I -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import dashboard_handlers as dh
+dh.fresh(); jar = dh.login(trust=True, label="chain")[1]; dh.ds.FEED[0] = dh.ds.Feed(sys.argv[2])
+r = dh.get("/part?repo=p0&tab=tests", jar); ps = (((r.json() if r.status == 200 else {}).get("panels") or {}).get("tests") or {}).get("data") or {}
+print(r.status, json.dumps([x for x in ps.get("tests", {}).get("patternScan", {}).get("patterns", []) if x.get("id") == "g1"]))' "$web/__tests__" "$board" 2>&1)
+  [[ $out == '200 [{'*'"status": "closed"'*'"closedReason": "its target gone/lint.sh is no longer in the project"'* ]] \
+    || fail "GET /part?repo=p0&tab=tests after the scan does not give g1 closed with its closedReason: $out"
 }
 
 # Bugs it catches (issue 3258): a scan's model could not say a known pattern no longer holds, so x-topic, for a gate
