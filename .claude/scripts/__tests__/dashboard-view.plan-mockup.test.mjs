@@ -468,3 +468,29 @@ test('a plan whose list has 2 pins draws 2 pins, and an entry of another shape i
   assert.deepEqual(pins(w), ['1', '2']);
   assert.match(cards(w)[1], /Move this/);
 });
+
+// Review E3 of the follow-up of #3223. Bug it catches: the poll's plan list read and Confirm and run's read ran at
+// once; the newer one gave the list with pin 1 deleted in another tab, and the older one, ending last, put pin 1 back
+// in the lab, whose next change PUT it to the host again.
+test('a plan list read that ends after a newer read does not bring back a pin deleted on the host', async () => {
+  const one = { id: 'pin-1', num: 1, digest: sha('c'), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 30, y: 40, w: 0, h: 0,
+    note: 'Bigger Save', anchor: '', control: '', status: 'open', replies: [] };
+  const w = await page(undefined, { ...PLAN, pins: [one] });
+  assert.deepEqual(pins(w), ['1']);
+  const reply = (got) => ({ ok: true, status: 200, json: () => got });
+  let poll = null;
+  w.plansReply = () => reply(new Promise((done) => { poll = () => done([{ ...PLAN, pins: [one] }]); }));
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  assert.ok(poll, 'the poll reads the plan list, and its answer waits');
+  w.plansReply = () => reply(Promise.resolve([{ ...PLAN, pins: [] }]));  // tab B deleted pin 1
+  $(w, '#plan-pins-send').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.deepEqual(pins(w), [], 'Confirm and run read the list with pin 1 deleted');
+  w.plansReply = () => reply(new Promise(() => {}));  // a read after the poll gives nothing: only the poll's answer is drawn
+  poll();
+  await settle(); await settle();
+  assert.deepEqual(pins(w), [], 'the poll began before that read: its list is passed over');
+});

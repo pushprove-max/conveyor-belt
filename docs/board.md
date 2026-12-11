@@ -817,7 +817,8 @@ put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. *
 answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
 change of a pin or a box, the Board keeps the pins on the build host (`conveyor.sh plan pins`). When you open the plan
 again, also after a reload or in another browser, the lab shows them. If the build host refuses them, the stage tells
-you why, and the Board sends them again at your next change.
+you why, and the Board sends them again at your next change. Until then, the lab keeps your pins and **Undo**, also
+when another tab keeps other pins on the host.
 
 **Compare** opens a window with two versions: pick the version before and the version after. **Side by side** shows
 the two. **Curtain slider** shows the version before on the left of the slider and the version after on the right.

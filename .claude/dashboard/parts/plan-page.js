@@ -95,11 +95,11 @@
   })();
   // Project repo's plan list read now into its read: a promise that ends once it is kept, or its failure is.
   function readNow(repo) {
-    const r = readOf(repo);
+    const r = readOf(repo), began = window.PLAN_MOCKUP.mark();  // the Mockup lab holds its pins to the order reads began (listRead)
     return window.fetch(`api/plans?repo=${encodeURIComponent(repo)}`)  // the server answers with Cache-Control: no-store
       .then((res) => (res.ok ? res.json() : res.text().then((t) => Promise.reject(new Error(String(t).trim() || `the server answered ${res.status}`)))))
       .then((list) => {
-        r.list = Array.isArray(list) ? list : []; r.failed = null;
+        r.list = window.PLAN_MOCKUP.listRead(Array.isArray(list) ? list : [], began); r.failed = null;
         const dr = draftOf(repo);
         dr.unread = {};  // the list holds each pick sent before this read (decide())
         if (dr.wait && r.list.some((x) => x && x.id === dr.wait)) dr.wait = null;  // the started plan is read: no more wait

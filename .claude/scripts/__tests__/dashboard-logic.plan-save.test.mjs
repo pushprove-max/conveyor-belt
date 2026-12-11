@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan's save rules, called with plain data: the Mockup lab's Save of a new pin or box (parts/plan-mockup.js,
-// window.PLAN_MOCKUP.saveNew), and the decision a quote of a saved name in Review plan links (parts/plan-review.js, window.PLAN_REVIEW), and the chat's read of the blocks the engine saved from an
+// window.PLAN_MOCKUP.saveNew) and its pins held to the plan list's (stateOf()), and the decision a quote of a saved name in Review plan links (parts/plan-review.js, window.PLAN_REVIEW), and the chat's read of the blocks the engine saved from an
 // answer (parts/plan-md.js and parts/plan-chat.js, window.PLAN_MD and PLAN_CHAT). Their own files' cases are locked as
 // this card's proved tests.
 import test from 'node:test';
@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const load = (file, win) => { const ctx = { window: win }; vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8'), ctx); return ctx.window; };
-const MK = load('plan-mockup.js', { addEventListener() {} }).PLAN_MOCKUP;  // its load adds a resize listener alone
+const MKW = load('plan-mockup.js', { addEventListener() {} }), MK = MKW.PLAN_MOCKUP;  // its load adds a resize listener alone
 const RV = load('plan-review.js', { CT_SHELL: {} }).PLAN_REVIEW;
 const CT = load('ct-shell-rules.js', { DASH_BENCH_PAGES: [] }).CT_SHELL;  // the Benchmarks views come before it
 // The chat's parts share one window, as plan-chat.js reads window.PLAN_MD. The answers hold no code span, so a pattern
@@ -95,4 +95,77 @@ test('plan chat: no item after "===" with no paragraph above it, and no pre bloc
     'a "<pre-box" tag': `<pre-box data-example="</pre>">\n${dec}`,
   };
   for (const [k, s] of Object.entries(said)) assert.deepEqual(buttons(chatWin.PLAN_MD.el(mdH, s, to)), [], k);
+});
+
+// Mockup lab pins against the plan list's (stateOf() calls hostPins() at each draw). A pin as keepPins() PUTs it, and
+// each plan record a new object, as each plan list read gives one.
+const DIG = 'a'.repeat(64);
+const pin = (num) => ({ id: `pin-${num}`, num, digest: DIG, viewport: 'desktop', theme: 'dark', kind: 'pin', x: 10, y: 10, w: 0, h: 0,
+  note: `Note ${num}`, anchor: '', control: '', status: 'open', replies: [] });
+const pins = (...nums) => nums.map(pin);
+const rec = (list) => ({ id: 'p1', pins: list });
+const nums = (st) => st.pins.map((p) => p.num);
+
+// Bug F1: the lab kept each host list it read as one of its own, so a host that went back to an earlier list (a pin
+// deleted in another tab) was skipped, and the deleted pin was shown and PUT back at the next change.
+test('mockup lab: a pin deleted on the host after the lab read it is gone when the plan is opened again', () => {
+  const dr = {};
+  MK.stateOf(dr, rec([]));         // tab A opens the plan with no pins
+  MK.stateOf(dr, rec(pins(1)));    // tab B adds pin 1; tab A reads it
+  MK.stateOf(dr, rec([]));         // tab B deletes it; tab A reads the empty list
+  assert.deepEqual(nums(MK.stateOf(dr, rec([]))), []);  // tab A opens the plan again
+});
+
+// Bug F1, the same with a list this lab sent: after the read of a list it sent, a list before it is the host's own.
+// put.known is filled here as keepPins() fills it at a send: a lab made from list L holds L's text first.
+test('mockup lab: a host that goes back to a list from before the lab\'s last kept list is taken', () => {
+  const dr = {}, st = MK.stateOf(dr, rec(pins(1)));
+  st.pins = pins(1, 2);
+  st.put.known.push(MK.stateOf({}, rec(pins(1, 2))).put.known[0]);  // the PUT of pins 1 and 2
+  MK.stateOf(dr, rec(pins(1)));        // a read that began before that PUT ended: not taken
+  assert.deepEqual(nums(st), [1, 2]);
+  MK.stateOf(dr, rec(pins(1, 2)));     // the read of the PUT
+  MK.stateOf(dr, rec(pins(1)));        // another tab deletes pin 2
+  assert.deepEqual(nums(st), [1]);
+});
+
+// The PUT of lab st's pins run by keepPins(), its one-second wait ended at once (a timer called by hand) and fetch
+// answering res; it ends once keepPins() has read the answer (setImmediate runs after its promise steps), with the
+// window's fetch and timer taken away again.
+const kept = async (st, res) => {
+  const timers = [];
+  Object.assign(MKW, { setTimeout: (fn) => timers.push(fn), fetch: () => Promise.resolve(res) });
+  try {
+    MK.keepPins(st, { plan: { id: 'p1' }, repo: 'r', paint() {} });
+    timers.splice(0).forEach((fn) => fn());
+    await new Promise((done) => setImmediate(done));
+  } finally { delete MKW.setTimeout; delete MKW.fetch; }
+};
+// A plan record as a plan list read that began at time began gives it (plan-page.js readNow() hands it to listRead()).
+const readAt = (list, began) => MK.listRead([rec(list)], began)[0];
+
+// Review E1 of the follow-up. Bug it catches: the lab drew no read of its own save (Plan was left while it was sent), so
+// the empty list it was made from was still in put.known, and a read begun after the save, of the host with that pin
+// deleted in another tab, was passed over: the deleted pin showed and the next change PUT it back.
+test('mockup lab: a pin deleted on the host after the lab\'s own save is gone, though no read of that save was drawn', async () => {
+  const dr = {}, st = MK.stateOf(dr, rec([]));
+  st.pins = pins(1);                                            // tab A adds pin 1
+  await kept(st, { ok: true, status: 200 });
+  MK.stateOf(dr, readAt([], st.put.ended - 1));                 // a read begun before the save ended: not taken
+  assert.deepEqual(nums(st), [1]);
+  MK.stateOf(dr, readAt([], st.put.ended + 1));                 // tab B deleted pin 1; a read begun after the save
+  assert.deepEqual(nums(st), []);
+});
+
+// Bug F2, and review E2 of the follow-up: after the host refused the lab's pins (a PUT keepPins() ran), a newer plan
+// list replaced the unsaved pins and cleared Undo, though the lab says they are kept at the next change.
+test('mockup lab: pins the host refused, and their Undo, stay when a newer plan list is read', async () => {
+  const host = pins(...Array.from({ length: 199 }, (_, i) => i + 1)), dr = {}, st = MK.stateOf(dr, rec(host));
+  st.pins = host.concat(pins(200, 201));                       // tab A adds two pins: 201, over the host's most
+  st.undo = { pins: host.concat(pins(200)), words: 'Pin 201 added' };
+  await kept(st, { ok: false, status: 400, text: () => Promise.resolve('over 200 pins') });
+  assert.match(st.said, /not kept on the host: over 200 pins/);
+  MK.stateOf(dr, readAt(host.concat(pin(200)), st.put.ended + 1));  // tab B's one new pin, saved, read by tab A
+  assert.equal(st.pins.length, 201);
+  assert.equal(st.undo && st.undo.words, 'Pin 201 added');
 });

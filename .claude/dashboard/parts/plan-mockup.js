@@ -62,32 +62,50 @@
   }
   // A list of pins as text, its keys in one order: two lists of the same pins give the same text.
   const canon = (pins) => JSON.stringify(pins.map((p) => Object.keys(p).sort().map((k) => [k, p[k]])));
-  const KNOWN = 20;  // the lists of pins the lab sent that a plan list read late may still give
+  const KNOWN = 20;  // the most lists of pins a plan list read late may still give (put.known, hostPins())
+  // The order of the plan list reads begun (plan-page.js readNow()) and the PUTs of pins ended (keepPins()): each takes
+  // the next number, so a read numbered above a PUT began after the host kept that PUT's pins.
+  let clock = 0;
+  const mark = () => ++clock;
+  const BEGAN = new WeakMap();  // plan record -> the mark() of the plan list read that gave it (listRead())
+  // List, the records a plan list read begun at mark() began gave, with that mark kept for each (BEGAN: hostPins()).
+  function listRead(list, began) { list.forEach((p) => { if (obj(p)) BEGAN.set(p, began); }); return list; }
   // The draft's lab of plan record plan: the version, width, theme and tool in view, the pins (pinsOf(): the plan
   // list's when the lab is made, and again from each newer record: hostPins()), the open composer (draft) or reply, the
   // last change's Undo, the keyboard mark, Compare's pair and mode, the record the pins were last held to (seen), and
-  // the PUT of the pins (put: keepPins()).
+  // the PUT of the pins (put: keepPins()), with put.took the mark() of the read of the last record taken (hostPins()).
   function stateOf(dr, plan) {
     if (!obj(dr.mock)) dr.mock = {};
     if (!dr.mock[plan.id]) {
       const pins = pinsOf(plan);
       dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
         draft: null, reply: null, undo: null, said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
-        seen: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)] } };
+        seen: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], ended: 0, took: BEGAN.get(plan) || 0 } };
     }
     hostPins(dr.mock[plan.id], plan);
     return dr.mock[plan.id];
   }
   // The pins of a newer plan record put in lab st (another page kept them on the host), with no Undo back past them.
-  // Not while a change of this lab waits for its PUT or a composer or reply is open (the record is held to later), nor
-  // when the record gives a list this lab sent (put.known): a read that began before a PUT ended gives the list before it.
+  // A record a read gave is newer only when that read began after both the read of the record the lab last took
+  // (put.took) and the end of its last PUT (put.ended): a read that began before gives a list from before, the host's
+  // own or this lab's, and is passed over even when it ends after a newer read. A newer record that gives the list of
+  // the lab's last PUT or last record taken (the last of put.known) leaves the pins and Undo as they are. A record no
+  // read gave (no mark) is held to put.known: the host list this lab last took, then each list it sent since; it gives
+  // a list of put.known when it is that list or an older one, and the ones before that list can no longer come. Not
+  // while a change of this lab waits for its PUT or a composer or reply is open (the record is held to later), nor after
+  // the host refused this lab's pins (put.fail: they are sent at the next change, so the record is passed over).
   function hostPins(st, plan) {
-    const put = st.put;
+    const put = st.put, began = BEGAN.get(plan);
     if (plan === st.seen || put.busy || put.waiting || put.again || st.draft || st.reply) return;
     st.seen = plan;
-    const pins = pinsOf(plan), text = canon(pins);
-    if (put.known.includes(text)) return;
-    put.known = put.known.concat(text).slice(-KNOWN);
+    if (put.fail) return;
+    if (began !== undefined) {
+      if (began <= put.took || began <= put.ended) return;
+      put.took = began; put.known = put.known.slice(-1);
+    }
+    const pins = pinsOf(plan), text = canon(pins), at = put.known.indexOf(text);
+    if (at >= 0) { put.known = put.known.slice(at); return; }
+    put.known = [text];
     Object.assign(st, { pins, seq: Math.max(st.seq, ...pins.map((p) => p.num)), undo: null });
     if (!pins.some((p) => p.id === st.active)) st.active = '';
   }
@@ -211,7 +229,8 @@
   // The pins of lab st sent to the host (PUT api/plans/<id>/pins) KEEP_MS after the last change: a change made before
   // then puts the send off again (gen; waiting while a change's wait runs). One PUT at a time: a send due while one is in
   // flight is made once it ends, with the pins as they are then, so no change is lost to a PUT that ends after it; if a
-  // newer change waits then, its own timer sends. A refusal is said in the lab until a later PUT is taken.
+  // newer change waits then, its own timer sends. A refusal is said in the lab until a later PUT is taken. The mark() of
+  // each PUT's end is kept (put.ended: hostPins()).
   function keepPins(st, api) {
     if (typeof window.fetch !== 'function') return;
     const put = st.put, gen = ++put.gen, id = api.plan.id, repo = api.repo;
@@ -224,7 +243,7 @@
         .then((res) => (res.ok ? '' : res.text().then((t) => String(t).trim() || `the server answered ${res.status}`)))
         .catch((e) => (e && e.message) || String(e))
         .then((why) => {
-          put.busy = false;
+          put.busy = false; put.ended = mark();
           if (why) { st.said = put.fail = `The pins are not kept on the host: ${why}. They are kept at the next change.`; api.paint(); }
           else if (put.fail) { if (st.said === put.fail) st.said = ''; put.fail = ''; api.paint(); }
           if (put.again && !put.waiting) send();
@@ -549,5 +568,5 @@
     });
     return box;
   }
-  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, stateOf, pinsOn, inView,controlsOf, controlDiff, anchorOf, saveNew, el };
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, pinsOn, inView,controlsOf, controlDiff, anchorOf, saveNew, el };
 })();
