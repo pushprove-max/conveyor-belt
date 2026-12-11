@@ -989,6 +989,21 @@ test('a click on the mockup while a note is typed keeps the note and asks for a 
   assert.match($(w, '#plan-pin-composer').textContent, /New pin at \(25%, 50%\).*Save or cancel this note before you put another/);
 });
 
+// Follow-up of 3237 (F3). Bug it catches: Edit on a saved pin put that pin's note in place of a note typed and not
+// saved, and a switch to the Box tool dropped the note, each with no Undo.
+test('Edit of a saved pin, or the Box tool, while a note is typed keeps the note', async () => {
+  const w = await page();
+  await pin(w, 350, 300, 'Make the header shorter');
+  await settle();
+  clickAt(w, 600, 100);
+  typeIn(w, '#plan-pin-text', 'Typed, not saved');
+  $(w, '#plan-pin-edit-pin-1').click();
+  assert.equal($(w, '#plan-pin-text').value, 'Typed, not saved', 'Edit keeps the note typed');
+  assert.match($(w, '#plan-pin-composer').textContent, /Save or cancel this note before you put another/);
+  $(w, '#plan-mock-tool-box').click();
+  assert.equal($(w, '#plan-pin-text') && $(w, '#plan-pin-text').value, 'Typed, not saved', 'the Box tool keeps the note typed');
+});
+
 // Issue 3237 (C11). Bug it catches: a box drag released outside the layer kept its start, so a press outside and a
 // release on the layer opened a box from that old start.
 test('a box drag released outside the layer opens no box at a later release on it', async () => {

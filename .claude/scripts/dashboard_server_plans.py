@@ -9,7 +9,7 @@
 #   GET  /api/plans/<id>/log?repo=<repo>&cursor=<n>      the plan's events after its first n lines (events.jsonl)
 #   GET  /api/plans/<id>/talk?repo=<repo>                the plan's saved talk, {messages} (messages.jsonl)
 #   POST /api/plans {repo, cli, model, effort, message[, usd]}   `plan start`, the message on stdin
-#   POST /api/plans/<id>/step {repo, message}            `plan step`, the message on stdin
+#   POST /api/plans/<id>/step {repo, message[, seat]}    `plan step [--cli --model --effort]`, the message on stdin
 #   POST /api/plans/<id>/mockup {repo, message}          `plan mockup`: a step whose answer is saved as the mockup
 #   POST /api/plans/<id>/draft {repo, rev}               `plan draft --rev <rev>`: the batch of issues drafted again
 #   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
@@ -88,7 +88,7 @@ PLAN_BODY = 12 * PLAN_MESSAGE_MAX + 4096
 # The most bytes of a pins PUT's body read: a bound of the transport alone, above the host's own limit of the pins file
 # (PLANPINSB, lib/planrun.sh), whose refusal names it.
 PLAN_PINS_BODY = 1 << 20
-PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, set()),
+PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, {'seat'}),
              'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
              'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()), 'file': ({'repo', 'rev'}, set()),
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
@@ -131,19 +131,25 @@ def plan_stop_ok(body):
     return 'run' not in body or (type(body['run']) is int and 1 <= body['run'] <= PLAN_RUN_MAX)
 
 
+def plan_keys_ok(act, body):
+    """Whether body has each key act needs (PLAN_KEYS) and no other, and its repo, message and rev are of their shape."""
+    need, may = PLAN_KEYS[act]
+    if not (need <= set(body) <= need | may) or not isinstance(body['repo'], str) or not globals()['REPO'].fullmatch(body['repo']):
+        return False
+    return (('message' not in need or plan_message_ok(body['message']))
+            and ('rev' not in need or (type(body['rev']) is int and 0 <= body['rev'] <= PLAN_REV_MAX)))
+
+
 def plan_body_ok(act, body):
     """Whether body is the JSON object act takes (PLAN_KEYS): each key it needs, no other, each value of its shape. A
     review's count of seats is the host's to check (prvseats()): the cap is its PRVSEATS."""
-    need, may = PLAN_KEYS[act]
     g = globals()  # REPO, SEAT_CLIS, MODEL and EFFORTS: the base part's, run in this namespace
-    if not (need <= set(body) <= need | may) or not isinstance(body['repo'], str) or not g['REPO'].fullmatch(body['repo']):
-        return False
-    if 'message' in need and not plan_message_ok(body['message']):
-        return False
-    if 'rev' in need and not (type(body['rev']) is int and 0 <= body['rev'] <= PLAN_REV_MAX):
+    if not plan_keys_ok(act, body):
         return False
     if act == 'stop':
         return plan_stop_ok(body)
+    if act == 'step':  # the seat /model gave the plan in view, which the turn runs on (`plan step --cli`)
+        return 'seat' not in body or plan_seat_ok(body['seat'], {'cli', 'model', 'effort'})
     if act == 'review':
         seats, judge = body['seats'], body.get('judge')
         return (isinstance(seats, list) and len(seats) >= 1 and all(plan_seat_ok(s, {'cli', 'model', 'effort', 'lens'}) for s in seats)
@@ -193,6 +199,8 @@ def plan_script(act, conv, plan, body):
         head = f'id=$({conv} plan start --cli {q(body["cli"])} --model {q(body["model"])} --effort {q(body["effort"])}{usd} -) || exit'
     else:
         arg = ' -' if act in ('step', 'mockup') else f' --rev {int(body["rev"])}'
+        if 'seat' in body:  # a step's (plan_body_ok())
+            arg = f' --cli {q(body["seat"]["cli"])} --model {q(body["seat"]["model"])} --effort {q(body["seat"]["effort"])}{arg}'
         head = f'{conv} plan {act} {q(plan)}{arg} || exit; id={q(plan)}'
     return (head + f'; [[ $id =~ ^[0-9a-f]{{12}}$ ]] || {{ echo "the host gave no plan id" >&2; exit 1; }}; '
             f'd=$({conv} state-dir) && printf "%s\\n" "$id" && jq -r .run "$d/plans/$id/plan.json"')

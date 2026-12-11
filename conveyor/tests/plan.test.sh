@@ -137,6 +137,24 @@ t_planstep() {
     || fail "the end event of run 2 does not have usd $u: $(cat "$ST/plans/$id/events.jsonl")"
   [ "$(loop plan list | jq -r '.[0].title')" = "$(printf 'T%.0s' {1..80})" ] || fail "plan list did not give the first line of the first message, cut to 80, as title: $(loop plan list | jq -c '.[0].title')"
 }
+# Follow-up of 3237 (F2). Bug it catches: a step could name no seat, so the Board's /model on an open Claude plan left
+# its next turn on Claude. A step with --cli, --model and --effort runs on that seat, its start event names it, and
+# the record keeps it; a step on a seat the host does not offer is refused and keeps the plan's seat.
+t_planstepseat() {
+  local id out rc
+  pl_setup
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'
+  out=$(loop plan step "$id" --cli codex --model gpt-0 --effort low "$STUB/pl-msg" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"nothing started"* ]] && [ "$(pl_rec "$id" '[.cli, .run] | join(" ")')" = 'claude 1' ] \
+    || fail "a step on a model codex does not run was not refused, or changed the plan (exit $rc): $out; $(pl_rec "$id" .)"
+  loop plan step "$id" --cli codex --model gpt-6.1-sol --effort low "$STUB/pl-msg" || fail "plan step with a seat failed"
+  pl_wait "$id" 'done'
+  [ "$(tail -n 1 "$STUB/pl-args" | cut -d ' ' -f 1)" = codex ] || fail "the step did not run on codex: $(cat "$STUB/pl-args")"
+  [ "$(pl_rec "$id" '[.cli, .model, .effort] | join(" ")')" = 'codex gpt-6.1-sol low' ] || fail "the record does not keep the step's seat: $(pl_rec "$id" .)"
+  jq -se 'map(select(.run == 2 and .kind == "start")) | length == 1 and .[0].cli == "codex" and .[0].model == "gpt-6.1-sol"' "$ST/plans/$id/events.jsonl" > /dev/null \
+    || fail "the start event of run 2 does not name the step's seat: $(cat "$ST/plans/$id/events.jsonl")"
+}
 # Bug it catches: the Board's /mockup confirmed a planner turn whose answer was never saved, so the plan had no
 # mockup (Mockup lab never ticked); a plain turn saved one; or a mockup turn that failed saved one, or its resume saved
 # none; or the mockup turn was sent the talk alone, not the decisions saved with `plan artifact`. And: each mockup

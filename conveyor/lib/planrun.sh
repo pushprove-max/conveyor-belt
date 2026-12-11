@@ -209,6 +209,9 @@ planline() {
 # at the resume of a draft turn, which is a draft turn too.
 # [<mockup, draft or ""> seated]: the seat is not checked again, as plan start checked it before it saved the record
 # (planstart()). Bug: agy's list, asked a second time, could fail after the record was saved, and the plan stayed.
+# [<cli> <model> <effort>] (args 5 to 7, `plan step --cli`): the run is on that seat, checked as above, and the record
+# keeps it for the plan's later runs; a refused run keeps the plan's seat. Bug: the Board's /model on an open plan
+# could not move its next turn off the plan's first seat.
 plango() {
   local id=$1 d=$PLANS/$1 r state pid ps n cap s last p cli model effort left mk=${3:-} df='' dv=''
   r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps run n planusd cap cli cli model model effort effort || return 1
@@ -235,6 +238,7 @@ plango() {
   [ "$s" != null ] || { plandie "the spend of a run of plan $id has no price, so its cap of \$$cap cannot be held; nothing started"; return; }
   left=$(jq -n --argjson s "$s" --argjson c "$cap" '$c - $s') || return 1
   jq -en --argjson l "$left" '$l > 0' > /dev/null || { plandie "plan $id has spent \$$s of its cap of \$$cap; nothing started"; return; }
+  [ -z "${5:-}" ] || { cli=$5 model=$6 effort=$7; }
   [ "${4:-}" = seated ] || planseat "$cli" "$model" "$effort" || return
   last=$(tail -n 1 "$d/messages.jsonl" 2>/dev/null | jq -r '.role // empty' 2>/dev/null)
   if [ -n "$2" ]; then
@@ -248,8 +252,10 @@ plango() {
   # while the runner made its worktree, then put back, left the hash as it was. Bug: such a draft read the replacement
   # and its batch was still fresh. The runner reads this file and removes it (planrun()).
   planprompt "$id" > "$d/runs/$n.prompt" || return 1
+  # A step's seat goes in the record before the runner starts: the runner reads its seat there (planrun()).
+  [ -z "${5:-}" ] || plansave "$id" '. + {cli: $c, model: $m, effort: $e}' --arg c "$cli" --arg m "$model" --arg e "$effort" || return 1
   # The start event goes in before the runner starts. Bug: written after, a fast run's text came before its start.
-  planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg c "$(jq -r .cli "$d/plan.json")" --arg m "$(jq -r .model "$d/plan.json")" --arg e "$(jq -r .effort "$d/plan.json")" \
+  planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" \
     --arg sh "${PLANSHARED:-}" '{run: $n, kind: "start", time: $now, cli: $c, model: $m, effort: $e} + (if $sh == "" then {} else {sharedAccount: true} end)')" || return 1
   # The runner holds no lock of this process's, and no descriptor of the caller's: it lives on after the command ends.
   ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; planrun "$id" "$n" "$left" ) >> "$d/runs/$n.err" 2>&1 < /dev/null 8>&- {PIX}>&- {PLK}>&- &
@@ -898,7 +904,7 @@ plancmd() {
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
-    step:2 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
+    step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -915,10 +921,13 @@ plancmd() {
       # A filing's --rev comes first, then pfclaim()'s own words; with no --rev, a fourth word is refused there.
       [[ $c != file || ${2-} != --rev || ${3-} =~ ^(0|[1-9][0-9]{0,8})$ ]] \
         || { plandie "plan file takes <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: $*; nothing filed"; return; }
+      # A step's seat is whole, each word given, or none: an empty one is refused, not read as the plan's own.
+      [[ $c != step || $# = 2 || ($2 = --cli && $4 = --model && $6 = --effort && -n $3 && -n $5 && -n $7) ]] \
+        || { plandie "plan step takes <id> [--cli <cli> --model <model> --effort <effort>] <message file | ->, not: $*; nothing started"; return; }
       [ -z "$rs" ] || [[ $run =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a run is a number from 1, not \"$run\"; nothing stopped"; return; }
       [ -z "$ks" ] || [[ $rnd =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a review round is a number from 1, not \"$rnd\"; nothing stopped"; return; }
       case $c in
-        step) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" ;;
+        step) m=$(planmsg "${!#}") || return; planlocked "$1" plango "$1" "$m" "" "" "${3:-}" "${5:-}" "${7:-}" ;;
         mockup) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" mockup ;;
         draft) planlocked "$1" planat "$1" "${3:-}" plango "$1" "$PLANDRAFT" draft ;;
         resume) planlocked "$1" planat "$1" "${3:-}" plango "$1" "" ;;
@@ -932,6 +941,6 @@ plancmd() {
         preflight) pfpreflight "$1" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

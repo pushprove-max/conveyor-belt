@@ -287,6 +287,13 @@
   // is not its pin's (pins: the lab's) any more.
   const unsaved = (d, pins) => Boolean(d) && String(d.text || '').trim() !== ''
     && (!d.editId || d.text !== ((pins || []).find((p) => p.id === d.editId) || {}).note);
+  // True when the lab's draft holds a note not saved, which is then kept, and its composer asks for a Save or a Cancel
+  // first (bug: a new mark, or Edit of a saved pin, put an empty composer or that pin's note in its place, with no Undo).
+  function held(st, api) {
+    if (!unsaved(st.draft, st.pins)) return false;
+    st.draft.why = 'Save or cancel this note before you put another.'; api.paint(); quiet('plan-pin-text');
+    return true;
+  }
   // repo, plan, name and digest -> {busy, controls, failed, plan}: a version's controls as read, under plan record plan
   const docs = new Map();
   const docKey = (repo, id, v) => [repo, id, v.name, v.digest].join('\n');
@@ -465,6 +472,24 @@
     box.append(ctx.text.fill(h('p'), d.head, '', new Set(), 'why'), ...d.texts.map((t) => ctx.textRows(t, 'seen', 'Copy the text')));
     return box;
   }
+  // The lab's toolbar: tool, width, theme, fit, version and Compare, for version v of list at viewport vp.
+  function toolbar(h, ctx, api, st, list, v, vp, tool, pinnable) {
+    // A change of version, width or theme closes the composer: what it holds is of the one it was opened on.
+    const scope = (fn) => () => { fn(); st.draft = null; st.reply = null; st.active = ''; api.paint(); };
+    const bar = h('div', 'mock-toolbar'), pick = h('div', 'mock-pick');
+    // A change of tool keeps a note not saved (bug: Pin to Box dropped it); a draft with none goes.
+    bar.append(seg(h, 'Annotation tool', TOOLS, tool, 'plan-mock-tool', (k) => { st.tool = k; if (!unsaved(st.draft, st.pins)) st.draft = null; api.paint(); }, () => !pinnable),
+      seg(h, 'Viewport', VIEWPORTS.map(([k, label]) => [k, label]), vp[0], 'plan-mock-vp', (k) => scope(() => { st.viewport = k; })()),
+      seg(h, 'Mockup theme', THEMES, st.theme, 'plan-mock-theme', (k) => scope(() => { st.theme = k; })()),
+      btn(h, st.fit ? 'Fit: on' : 'Exact px', 'btn btn-quiet', 'plan-mock-fit', () => { st.fit = !st.fit; api.paint(); }));
+    const ver = h('select', 'field board-select');
+    ver.id = 'plan-mock-ver'; ver.setAttribute('aria-label', 'Mockup version');
+    list.forEach((x) => { const o = h('option', null, x.name); o.value = x.name; o.selected = x === v; ver.append(o); });
+    ver.addEventListener('change', scope(() => { st.version = ver.value; }));
+    pick.append(ver, btn(h, 'Compare', 'btn', 'plan-compare', () => compare(h, ctx, api), list.length < 2));
+    bar.append(pick);
+    return bar;
+  }
   // Stage 3 drawn from api: {plan, repo, dr, busy, paint() (the page drawn again, the focus kept on the control of
   // its id), iterate(message, count) (a planner turn armed in the bar), read() (the plan list read again: a promise of
   // the read, {list, failed}, once it ends)} (plan-page.js's).
@@ -480,20 +505,7 @@
     // A version the server refused (saved again since the plan list was read) takes no pin or box: its frame shows
     // the server's error page, not the text of v.digest.
     const doc = readDoc(api.repo, api.plan, v, api.paint), pinnable = vp[3] && !doc.failed, tool = pinnable ? st.tool : 'browse';
-    // A change of version, width or theme closes the composer: what it holds is of the one it was opened on.
-    const scope = (fn) => () => { fn(); st.draft = null; st.reply = null; st.active = ''; api.paint(); };
-    const bar = h('div', 'mock-toolbar'), pick = h('div', 'mock-pick');
-    bar.append(seg(h, 'Annotation tool', TOOLS, tool, 'plan-mock-tool', (k) => { st.tool = k; st.draft = null; api.paint(); }, () => !pinnable),
-      seg(h, 'Viewport', VIEWPORTS.map(([k, label]) => [k, label]), vp[0], 'plan-mock-vp', (k) => scope(() => { st.viewport = k; })()),
-      seg(h, 'Mockup theme', THEMES, st.theme, 'plan-mock-theme', (k) => scope(() => { st.theme = k; })()),
-      btn(h, st.fit ? 'Fit: on' : 'Exact px', 'btn btn-quiet', 'plan-mock-fit', () => { st.fit = !st.fit; api.paint(); }));
-    const ver = h('select', 'field board-select');
-    ver.id = 'plan-mock-ver'; ver.setAttribute('aria-label', 'Mockup version');
-    list.forEach((x) => { const o = h('option', null, x.name); o.value = x.name; o.selected = x === v; ver.append(o); });
-    ver.addEventListener('change', scope(() => { st.version = ver.value; }));
-    pick.append(ver, btn(h, 'Compare', 'btn', 'plan-compare', () => compare(h, ctx, api), list.length < 2));
-    bar.append(pick);
-    sec.append(bar);
+    sec.append(toolbar(h, ctx, api, st, list, v, vp, tool, pinnable));
     if (st.draft) sec.append(composer(h, ctx, st, api, v, doc));
     if (st.said && !st.dropped.some((d) => droppedSaid(d) === st.said)) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
     sec.append(...st.dropped.map((d) => droppedEl(h, ctx, d)));
@@ -623,7 +635,7 @@
   // mockup put an empty composer in its place, with no Undo).
   function placing(layer, mark, st, api, tool, digest, seen, frame) {
     const open = (kind, x, y, w, hh) => {
-      if (unsaved(st.draft, st.pins)) { st.draft.why = 'Save or cancel this note before you put another.'; api.paint(); quiet('plan-pin-text'); return; }
+      if (held(st, api)) return;
       st.draft = { kind, x, y, w, h: hh, editId: '', text: '', anchor: '', why: '', digest, seen, frame }; st.reply = null; api.paint(); quiet('plan-pin-text');
     };
     const pct = (e) => { const r = layer.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { x: clamp(((e.clientX - r.left) / r.width) * 100), y: clamp(((e.clientY - r.top) / r.height) * 100) } : null; };
@@ -752,6 +764,7 @@
     p.replies.forEach((r) => card.append(ctx.text.fill(h('div', 'mock-reply'), r, '', new Set(), 'why')));
     const row = h('div', 'plan-dec-btns');
     row.append(btn(h, 'Edit', 'btn btn-quiet', `plan-pin-edit-${p.id}`, () => {
+      if (held(st, api)) return;
       st.draft = { kind: p.kind, x: p.x, y: p.y, w: p.w, h: p.h, editId: p.id, text: p.note, anchor: p.control, why: '' };
       st.reply = null; api.paint(); quiet('plan-pin-text');
     }), btn(h, 'Delete', 'btn btn-quiet', `plan-pin-del-${p.id}`, () => {

@@ -282,6 +282,19 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.text), (202, f'conveyor: plan {ID}: review round 1 started'), f'review_202: POST review {rv} answered {r!r}')
         self.assertIn(f'plan review {ID} --seat codex,gpt-6.2-sol,low,general --judge claude,claude-opus-5-5,high', calls(), 'review_command')
 
+    def test_a_step_with_a_seat_runs_plan_step_on_it(self):
+        # Follow-up of 3237 (F2). Bug it catches: a step's seat (the Board's /model on an open plan) refused, or left
+        # out of the host's command, so the turn ran on the plan's first seat; or a seat of another shape put into it.
+        step = {'repo': 'sample', 'message': 'Why B?'}
+        for seat in (dict(SEAT, model='a b'), {'cli': 'codex', 'model': 'gpt-6.2-sol'}, dict(SEAT, lens='ux'), 'codex'):
+            r = dh.post(f'/api/plans/{ID}/step', dict(step, seat=seat), self.adm)
+            self.assertEqual(r.status, 400, f'bad_seat_refused: POST step with seat {seat!r} answered {r!r}')
+        self.assert_nothing_ran('bad_seats_run_nothing')
+        r = dh.post(f'/api/plans/{ID}/step', dict(step, seat={'cli': 'codex', 'model': 'gpt-6.2-sol', 'effort': 'low'}), self.adm)
+        self.assertEqual((r.status, r.json()['runId']), (202, f'{ID}.2'), f'step_seat_202: POST step with a seat answered {r!r}')
+        self.assertIn(f'plan step {ID} --cli codex --model gpt-6.2-sol --effort low -', calls(), 'step_seat_command')
+        self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), 'Why B?', 'step_seat_message_on_stdin')
+
     def test_a_mockup_and_a_stop_of_one_run_reach_their_commands(self):
         # Bug it catches: the mockup sent as a plain planner turn, which saves no mockup; a Stop that names no run, so
         # it stops a run started since; or a run of another shape put into the host's command.

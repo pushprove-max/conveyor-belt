@@ -252,32 +252,72 @@ prvwait() {
   prvlive=("${q[@]}")
   return "$rc"
 }
-# <seats folder> <worktree> <reviewer seat json>...: the reviewers run at once (prvexec()), blind to each other: the
-# output and errors of each go to a temporary file deleted before any seat starts, and each seat holds no descriptor
-# but its own two, so no seat can open the work of another by a path, and the Judge after them neither. When each has
-# ended, sets the caller's prvo[seat], prve[seat] and prvrc[seat]: its output, its errors and its CLI's exit.
-prvblind() {
-  local s=$1 wt=$2 x k c m e t f wfd rfd fds=() wo=() we=() ro=() re=() pids=()
-  shift 2
-  for x in "$@"; do
-    k=$(jq .seat <<<"$x") || return 1
-    for f in o e; do
-      t=$(mktemp "${TMPDIR:-/tmp}/conveyor-seat.XXXXXX") || return 1
-      exec {wfd}> "$t" {rfd}< "$t" || { rm -f "$t"; return 1; }
-      rm -f "$t"; fds+=("$wfd" "$rfd")
-      if [ "$f" = o ]; then wo[k]=$wfd ro[k]=$rfd; else we[k]=$wfd re[k]=$rfd; fi
-    done
+# <path>: a pipe made at that path, opened, then its path removed: sets the caller's prvr (its read end) and prvw (its
+# write end). The third descriptor only keeps the read end's open from waiting for a writer.
+prvpipe() {
+  local t
+  mkfifo "$1" || return 1
+  exec {t}<> "$1" {prvw}> "$1" {prvr}< "$1" || { rm -f "$1"; return 1; }
+  exec {t}>&-
+  rm -f "$1"
+}
+# <done pipe> <output pipe> <errors pipe> <seat> <prvseat()'s arguments>: a seat's own process (prvblind()). The seat
+# runs (prvseat()) with its output and errors in two temporary files deleted at once, which this process alone holds,
+# and the seat holds none of the three pipes. Once it has ended, "<seat> <exit>" goes to the done pipe, which all seats
+# share, then its output and its errors, each to its own pipe.
+prvreport() {
+  local dw=$1 po=$2 pe=$3 k=$4 f t wo ro we re rc
+  shift 4
+  for f in o e; do
+    t=$(mktemp "${TMPDIR:-/tmp}/conveyor-seat.XXXXXX") || return 1
+    if [ "$f" = o ]; then exec {wo}> "$t" {ro}< "$t"; else exec {we}> "$t" {re}< "$t"; fi || { rm -f "$t"; return 1; }
+    rm -f "$t"
   done
+  prvseat "$@" 1>&"$wo" 2>&"$we" {dw}>&- {po}>&- {pe}>&-; rc=$?
+  echo "$k $rc" >&"$dw"
+  cat <&"$ro" >&"$po" && exec {po}>&- && cat <&"$re" >&"$pe"
+}
+# <seats folder> <worktree> <reviewer seat json>...: the reviewers run at once (prvexec()), blind to each other: the
+# output and errors of each go to a temporary file deleted before the seat starts, which only that seat's own process
+# holds (prvreport()), so no seat can open the work of another by a path, and the Judge after them neither. This shell
+# holds only pipes, and a seat's pipes carry nothing until that seat has ended (bug: this shell held each seat's file,
+# so a seat that ran read another's output through /proc/<this shell>/fd/<n>). Each seat is read when it says it has
+# ended, in the order they end, then reaped by its pid (prvwait()): no `wait -n`, which before bash 5.3 can miss a seat
+# that ended before the wait began (bug: the review then failed before it priced its seats). When each has ended, sets
+# the caller's prvo[seat], prve[seat] and prvrc[seat]: its output, its errors and its CLI's exit.
+prvblind() {
+  local s=$1 wt=$2 d x k c m e f rc prvr prvw dr dw fds=() or=() ow=() er=() ew=() pids=()
+  shift 2
+  d=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-pipe.XXXXXX") || return 1
+  prvpipe "$d/done" || { rm -rf "$d"; return 1; }
+  dr=$prvr dw=$prvw
+  for x in "$@"; do
+    k=$(jq .seat <<<"$x") && prvpipe "$d/o$k" && or[k]=$prvr ow[k]=$prvw && prvpipe "$d/e$k" || { rm -rf "$d"; return 1; }
+    er[k]=$prvr ew[k]=$prvw; fds+=("${or[k]}" "${ow[k]}" "${er[k]}" "${ew[k]}")
+  done
+  rmdir "$d"
   # No seat starts after a stop; a seat that runs is ended by it (prvterm(), prvwait()).
   for x in "$@"; do
     [ -z "${prvstopped:-}" ] || break
     jqget "$x" seat k cli c model m effort e || return 1
-    ( for f in "${fds[@]}"; do [ "$f" = "${wo[k]}" ] || [ "$f" = "${we[k]}" ] || exec {f}>&-; done
-      prvseat "$s" "$k" "$c" "$m" "$e" "$wt" 1>&"${wo[k]}" 2>&"${we[k]}" ) & pids[k]=$!; prvlive+=("$!")
+    ( for f in "$dr" "${fds[@]}"; do [ "$f" = "${ow[k]}" ] || [ "$f" = "${ew[k]}" ] || exec {f}>&-; done
+      prvreport "$dw" "${ow[k]}" "${ew[k]}" "$k" "$s" "$k" "$c" "$m" "$e" "$wt" ) & pids[k]=$!; prvlive+=("$!")
   done
-  for k in "${!pids[@]}"; do prvwait "${pids[k]}"; prvrc[k]=$?; done
-  for k in "${!pids[@]}"; do prvo[k]=$(cat <&"${ro[k]}") && prve[k]=$(cat <&"${re[k]}") || return 1; done
-  for f in "${fds[@]}"; do exec {f}>&-; done
+  for f in "$dw" "${ow[@]}" "${ew[@]}"; do exec {f}>&-; done
+  for k in "${!or[@]}"; do [ -n "${pids[k]:-}" ] || for f in "${or[k]}" "${er[k]}"; do exec {f}<&-; done; done
+  # A stop's TERM does not end the read: prvterm() cuts each seat, and each says it has ended. A seat's process that
+  # ended with no word (the done pipe's end: no seat holds it) is read empty, with its process's exit.
+  while [ "${#pids[@]}" -gt 0 ]; do
+    rc=''
+    if ! read -r k rc <&"$dr"; then for k in "${!pids[@]}"; do break; done; rc=''; fi
+    [ -n "${pids[k]:-}" ] || return 1
+    prvo[k]=$(cat <&"${or[k]}") && prve[k]=$(cat <&"${er[k]}") || return 1
+    for f in "${or[k]}" "${er[k]}"; do exec {f}<&-; done
+    prvwait "${pids[k]}"; x=$?
+    prvrc[k]=${rc:-$x}
+    unset 'pids[k]'
+  done
+  exec {dr}<&-
 }
 # <exit> <errors>: why a seat whose CLI ended with that exit failed, "" when it did not.
 prvwhy() {

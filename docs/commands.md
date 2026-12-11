@@ -901,7 +901,10 @@ Plans:
   in the same way before each turn. `--usd` sets the cap of
   the plan in dollars. Without it, the plan has a cap of 5 dollars. A relative message file is read from the folder
   that you run the command in.
-- `plan step <id> <message file | ->` sends your next message and starts the next turn. The planner gives each
+- `plan step <id> [--cli <cli> --model <model> --effort <effort>] <message file | ->` sends your next message and
+  starts the next turn. With `--cli`, `--model` and `--effort`, the turn runs on that CLI, model and effort, which
+  are checked as for `plan start`, and the plan keeps them for its next turns. If the check fails, nothing starts and
+  the plan keeps its CLI, model and effort. The planner gives each
   choice that you must make as a decision block in its answer: a fenced block that starts with three backticks and
   the word `decision` and holds one JSON object. A block inside another fenced block, or in a quote, is an example, and is not read.
   When the turn ends with an answer, the plan keeps each block that has the form of a decision as the decision

@@ -44,6 +44,9 @@
     if (typed) delete walks[k];
     for (const wk of Object.values(walks)) if (Number.isInteger(wk.at)) wk.at = Math.max(-1, wk.at - dropped);
   }
+  // The field's text once a line sent from it (line) was refused, when the field now has now: the line, before a line
+  // of what was typed since it was sent (bug: a refused line was lost when the user had started the next one).
+  const unsentLine = (now, line) => (now ? `${line}\n${now}` : line);
   // The text that ArrowUp (dir -1) or ArrowDown (dir 1) puts in the field of the plan of key k, whose text is line, or
   // null where the arrow moves the caret: past either end, or in text with a line break that the walk did not put in.
   function walkTo(dr, k, dir, line) {
@@ -228,5 +231,5 @@
     sec.append(head, log, quick, form);
     return sec;
   }
-  window.PLAN_CHAT = { HELP, parse, savedAs, el, logEl, remember, recall, sentLine, walkTo };
+  window.PLAN_CHAT = { HELP, parse, savedAs, el, logEl, remember, recall, sentLine, unsentLine, walkTo };
 })();

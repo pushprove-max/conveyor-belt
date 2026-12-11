@@ -59,7 +59,7 @@
   // each plan whose list read after a pick failed, till a read succeeds: decide()), and the chat's chatMin, sent and
   // hist (chatEl()).
   const draftOf = (repo) => {
-    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, wait: null, source: 'prompt', record: '', brief: '', cap: '', planner: null, judge: null, armed: null, note: null, busy: false, unread: {}, chat: [], lines: {}, live: null, dec: {}, talk: {} });
+    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, wait: null, source: 'prompt', record: '', brief: '', cap: '', planner: null, judge: null, armed: null, note: null, busy: false, unread: {}, chat: [], lines: {}, live: null, dec: {}, talk: {}, reseat: {} });
     return drafts.get(repo);
   };
   const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0 }); return reads.get(repo); };
@@ -295,16 +295,17 @@
     ctx.post(path, Object.assign({ repo }, a.body))
       .then((res) => res.text().then((t) => ({ ok: res.ok, status: res.status, t: String(t || '').trim() })))
       .then(({ ok, status, t }) => {
-        if (!ok) { tell('refused', 'bad', t || `The server answered ${status}.`); return; }
+        if (!ok) { unsent(dr, a); tell('refused', 'bad', t || `The server answered ${status}.`); return; }
         let j;
         try { j = JSON.parse(t); } catch { j = null; }
         openTaken(dr, a.act, j, sent);
         const run = j && typeof j.plan === 'string' && Number.isInteger(j.run) && SAID[a.act];
         if (run && a.you) a.you.run = j.run;  // the line typed is the prompt of this run (CT_SHELL.planChat)
+        if (run && a.reseat && dr.reseat[a.id] === a.reseat) delete dr.reseat[a.id];  // the plan keeps the seat now
         if (run && a.then) (dr.then = dr.then || {})[j.plan] = { run: j.run, a: a.then };
         if (run) follow(repo, j.plan, j.run);
         if (!a.chat) dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: run ? `${SAID[a.act]} plan ${j.plan}, run ${j.run}.` : t || 'Done.' };
-      }, (e) => { tell('not sent', 'bad', `The Board could not reach the server: ${(e && e.message) || e}`); })
+      }, (e) => { unsent(dr, a); tell('not sent', 'bad', `The Board could not reach the server: ${(e && e.message) || e}`); })
       .finally(() => {
         dr.busy = false;
         reread(repo);
@@ -372,18 +373,30 @@
     return arm({ act: spec.act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label: spec.label(p, d), body });
   }
   // Text sent to the planner of the plan in view as a turn, at once (no confirmation): its answer comes into the chat.
-  // you: the chat's line of it, which becomes the run's prompt once the server names the run.
-  function turn(text, you) {
+  // you: the chat's line of it, which becomes the run's prompt once the server names the run; back: {k, line}, the
+  // field it was typed in and its text (unsent()). The turn runs on the seat /model gave this plan (dr.reseat, chatSend()),
+  // which the plan then keeps (`plan step --cli`), else on the plan's own.
+  function turn(text, you, back) {
     const { repo } = view, dr = draftOf(repo), p = planOf(repo), why = turnCannot(p, dr);
     if (why) { say(repo, 'error', why); return paint(); }
-    send(repo, { act: 'step', id: p.id, body: { message: text }, chat: true, you });
+    const s = dr.reseat[p.id], body = s ? { message: text, seat: { cli: s.cli, model: s.model, effort: s.effort } } : { message: text };
+    send(repo, { act: 'step', id: p.id, body, chat: true, you, back, reseat: s });
+  }
+  // A chat turn (a) the server refused, or never got, is not sent: its line leaves the chat, and its text goes back to
+  // the field it was typed in, before a line of what was typed there since (bug: a turn the host refused, as one after
+  // a turn with no answer, left the field cleared and the line drawn as sent; or was lost when the field had new text).
+  function unsent(dr, a) {
+    const i = a.you ? dr.chat.indexOf(a.you) : -1;
+    if (i >= 0) dr.chat.splice(i, 1);
+    if (a.back) dr.lines[a.back.k] = window.PLAN_CHAT.unsentLine(dr.lines[a.back.k] || '', a.back.line);
   }
   // Why a planner turn cannot be sent to plan p now (draft dr), else null.
   const turnCannot = (p, dr) => (!p ? 'Start or resume a plan first: a question goes to its planner.'
     : dr.live ? 'The planner is still writing its answer: wait for it, or stop it.' : null);
   // A line typed in the chat (typed: the line field's, which it clears), or a quick command (which keeps the text typed
   // and not sent), done (parts/plan-chat.js parse()). An option picks it on the decision in view, as a click of its
-  // card; /model sets the Planner seat that Start plan runs on. A turn that cannot be sent (turnCannot()) keeps the
+  // card; /model sets the Planner seat that Start plan runs on, and the next turn of the plan in view (turn()). A turn
+  // the host refuses goes back to the field (unsent()). A turn that cannot be sent (turnCannot()) keeps the
   // line typed and adds no line of yours (bug: the line went from the field to the chat, and was never sent).
   function chatSend(line, typed) {
     const { repo } = view, dr = draftOf(repo), got = window.PLAN_CHAT.parse(line, roleOf('planner'), planModels());
@@ -395,15 +408,17 @@
     window.PLAN_CHAT.sentLine(dr, k, line, typed);  // the input's history, and each plan's walk through it
     const you = say(repo, 'you', line.trim());
     if (got.kind === 'act') run(got.act, true);
-    else if (got.kind === 'turn') turn(got.text, you);
+    else if (got.kind === 'turn') turn(got.text, you, typed ? { k, line } : null);
     else if (got.kind === 'option') option(got.id);
     else if (got.kind === 'decide') chatDecide(got);
     else {
       if (got.kind === 'help') say(repo, 'system', window.PLAN_CHAT.HELP);
       else if (got.kind === 'error') say(repo, 'error', got.text);
       else {
+        const p = planOf(repo);
         dr.planner = got.seat; dr.armed = null;
-        say(repo, 'system', `The Planner seat is now ${got.seat.cli} · ${got.seat.model} · ${got.seat.effort}. Start plan runs a new plan on it. An armed action is cleared.`);
+        if (p) dr.reseat[p.id] = got.seat;  // the next turn of the plan in view runs on it (turn())
+        say(repo, 'system', `The Planner seat is now ${got.seat.cli} · ${got.seat.model} · ${got.seat.effort}. ${p ? `The next question you send to plan ${p.id} runs on it, and the plan keeps it. ` : ''}Start plan runs a new plan on it. An armed action is cleared.`);
       }
       paint();
     }

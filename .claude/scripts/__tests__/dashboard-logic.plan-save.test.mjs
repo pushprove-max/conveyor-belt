@@ -86,6 +86,13 @@ test('plan chat: an older mockup answer stays a mockup turn after a newer marked
 // or under a line of indented code) read as an underline, so "2. Example" started a list and the fence under it showed
 // as a saved block, though the engine reads "===" as text and "2. Example" as more of it; E3, "<pre-box" read as a pre
 // block that its "</pre>" attribute closed, though the engine reads a tag whose block runs to the blank line.
+// Follow-up of 3237 (E3). Bug it catches: a question the host refused went back to the field only when the field was
+// empty, so it was lost when the user had started typing the next question while the request was pending.
+test('plan chat: a refused question goes back to the field before the text typed since', () => {
+  assert.equal(chatWin.PLAN_CHAT.unsentLine('And then', 'Why B?'), 'Why B?\nAnd then');
+  assert.equal(chatWin.PLAN_CHAT.unsentLine('', 'Why B?'), 'Why B?', 'an empty field gets the question alone');
+});
+
 test('plan chat: no item after "===" with no paragraph above it, and no pre block at "<pre-box"', () => {
   const dec = `\`\`\`decision\n${JSON.stringify({ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] })}\n\`\`\``;
   const under = dec.replace(/^/gm, '      '), to = { kind: 'talk', notSaved: new Set(), decisions: new Map([['D-01', 'Store']]), decision: () => {} };

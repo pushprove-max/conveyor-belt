@@ -25,7 +25,8 @@ const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opu
   created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: NONE, decisions: [...DECISIONS, null],
   decisionNames: ['d1', 'd2', 'd3'], seatsMax: 6 };
 // The page on Plan with the plan list plans. A POST to api/plans… is kept in w.planPosts and answered 202 with run 2
-// of the plan it names (PLAN for a start), a pick with w.pickAnswer ([status, text], the host's line by default); a
+// of the plan it names (PLAN for a start), a pick with w.pickAnswer ([status, text], the host's line by default), a
+// step with w.stepAnswer ([status, text]) when set; a
 // read of a run's log is the shared fake server's (w.logReply, w.logAsks); talk, when given, is the saved talk
 // (w.talkReply's messages) of the first read.
 async function page(plans = [PLAN], talk = undefined) {
@@ -43,6 +44,7 @@ async function page(plans = [PLAN], talk = undefined) {
       const [status, t] = w.pickAnswer || [200, `conveyor: plan ${id}: the decision stored`];
       return Promise.resolve({ ok: status === 200, status, text: () => Promise.resolve(t) });
     }
+    if (/\/step$/.test(url) && w.stepAnswer) return Promise.resolve({ ok: false, status: w.stepAnswer[0], text: () => Promise.resolve(w.stepAnswer[1]) });
     return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${id}","run":2,"runId":"${id}.2"}`) });
   };
   deliver(w, d);
@@ -137,6 +139,29 @@ test('a line sent while the planner writes stays typed, and is not drawn as sent
   assert.match(lastLine(w).textContent, /The planner is still writing its answer/);
   assert.ok(!Array.from(w.document.querySelectorAll('#plan-chat-log .cli-msg.you'), (m) => m.textContent).some((t) => /Second question/.test(t)),
     'no line of yours for a line not sent');
+});
+
+// Follow-up of 3237 (F4). Bug it catches: a question the host refused (here as after a turn stopped before its answer
+// was saved: the last turn has no answer) left the field cleared and the question drawn in the chat as sent.
+test('a question the host refuses goes back to the field, and is not drawn as sent', async () => {
+  const w = await page();
+  w.stepAnswer = [409, `conveyor: the last turn of plan ${PLAN.id} has no answer: resume it (plan resume ${PLAN.id}); nothing started`];
+  await chat(w, 'Next question');
+  assert.equal(w.planPosts.length, 1, 'the question was sent to the host');
+  assert.equal($(w, '#plan-chat-input').value, 'Next question', 'the refused question is back in the field');
+  assert.match(lastLine(w).textContent, /has no answer: resume it/);
+  assert.ok(!Array.from(w.document.querySelectorAll('#plan-chat-log .cli-msg.you'), (m) => m.textContent).some((t) => /Next question/.test(t)),
+    'no line of yours for a question the host refused');
+});
+
+// Follow-up of 3237 (F2). Bug it catches: /model on an open Claude plan changed only the seat Start plan uses, so the
+// next question went to the host with no seat and ran on Claude.
+test('/model with a plan open sends the next question on that seat', async () => {
+  const w = await page();
+  await chat(w, '/model codex gpt-6.2-sol low');
+  assert.match(lastLine(w).textContent, new RegExp(`The next question you send to plan ${PLAN.id} runs on it`));
+  await chat(w, 'Why B?');
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/step`, body: { repo: 'sample', message: 'Why B?', seat: { cli: 'codex', model: 'gpt-6.2-sol', effort: 'low' } } }]);
 });
 
 // Issue 3221. Bug it catches: the page joined a live turn's text events with a line break, where the engine joins them

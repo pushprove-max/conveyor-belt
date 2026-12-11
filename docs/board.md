@@ -810,7 +810,8 @@ Board. Pick the version, the width (**1280px**, **390px**, or **768px (preview)*
 **Pin (Click)**, click the mockup to put a pin there. With **Box (Drag)**, drag to put a box. **Browse** lets you use
 the mockup with no pin. You can also click the mockup, move the mark with the arrow keys (`Shift` moves it more), and
 press `Enter`. A form opens below the toolbar. Type the change and click **Save**, or **Cancel**. While the form holds
-a change that is not saved, a new click on the mockup keeps it and asks you to save or cancel it first. In **Control it is
+a change that is not saved, a new click on the mockup, or **Edit** on a saved pin, keeps it and asks you to save or
+cancel it first. A change of tool keeps it too. In **Control it is
 on**, you can type the name of a button or a field of the mockup. The pin gets that control only if this version has
 it; if not, the stage tells you. When you put, open or save a pin, the mockup stays where you scrolled it and does
 not load again. A different version, width, theme or fit shows the mockup from the top. A pin shows only on the
@@ -939,7 +940,8 @@ on with the filing** goes on. A filed issue shows **Hold not confirmed yet** unt
 built label off.
 
 Each stage has the plan chat below it. On **File held issues**, the chat is beside the box. Each plan has its own chat: when you open another plan, the chat shows only
-what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. The saved talk includes each note from `conveyor plan`, for example why a decision block was not kept. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. While the planner still writes its answer, or with no plan in view, the question is not sent: it stays in the input, and the chat says why. The answer comes into the chat while the planner writes it, with **Stop**. While the planner writes a code block, the answer shows the line "writing a block" in its place until the block is complete. **Stop** asks you to confirm in the
+what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. The saved talk includes each note from `conveyor plan`, for example why a decision block was not kept. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. While the planner still writes its answer, or with no plan in view, the question is not sent: it stays in the input, and the chat says why. When the server
+refuses the question, it goes back to the input, above any text that you typed after you sent it, and the chat shows why. The answer comes into the chat while the planner writes it, with **Stop**. While the planner writes a code block, the answer shows the line "writing a block" in its place until the block is complete. **Stop** asks you to confirm in the
 bar, as **Stop run** does, a stop of the run of the plan in view. Each message shows its time. A planner's answer
 also shows a chip with the cost of its run, for example `$0.08`. An answer that a plan saved before the Board recorded
 this cost shows no chip. **Minimize** hides the chat log and the command buttons, and **Expand chat** shows them again.
@@ -957,7 +959,8 @@ see them. A command button below the chat keeps the text that you typed and did 
   **File** is off, `/file` tells you why and does nothing.
 - `/stop` asks you to confirm a stop of the run of the plan in view. It never stops a run of another plan. With no
   run of the plan in view, it asks you to confirm a stop of its review round that runs. With neither, the chat says so.
-- `/model <cli> <model> <effort>` sets the **Planner** seat that **Start plan** uses. The CLI, model and effort must
+- `/model <cli> <model> <effort>` sets the **Planner** seat that **Start plan** uses. With a plan in view, the next
+  question that you send to it runs on this seat, and the plan keeps it for its next turns. The CLI, model and effort must
   each be one that the seat's lists have, in full. Otherwise the chat says what is wrong and changes nothing. A new
   seat cancels the action that waits for you to confirm it.
 - `/accept F<n>`, `/decline F<n> <reason>` and `/defer F<n>` record the disposition of that finding of the newest
