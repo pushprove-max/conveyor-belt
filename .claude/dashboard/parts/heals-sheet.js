@@ -384,21 +384,24 @@
   // batch card holds now, or that a batch card that ended took to the dropped record, was filed (in that card: now.held,
   // listNow()); one still on the list was not. All filed: as a
   // filing that answered. Some: the sheet keeps the others. None left: not known whether a GitHub issue was made. No such list: not known.
+  // An entry still on the list can be one whose GitHub issue the build machine made before it stopped, not yet marked
+  // (healsbatchone(), conveyor/lib/heals.sh): the note says to look for that issue (lookFirst) both when none left
+  // and when some did, so the note does not say that those were not filed.
+  const lookFirst = (of, obj) => ` It can still have made a GitHub issue for ${of} before it stopped: look for that issue on GitHub before you file ${obj}again.`;
   function judgeList(v, x, say) {
     const { sh } = v, ctx = S.ctx, m = v.kept.length, now = listNow(x, sh);
     S.busy = false;
     if (now === null) { say(NOT_KNOWN); ctx.redraw(); return; }
     const j = judgeFiling(v.kept.map((r) => r.e.id), now), gone = v.kept.filter((r) => j.gone.includes(r.e.id)), filed = j.filed, k = j.still;
-    // None left the list: the build machine can still have made the GitHub issue and stopped before it marked the
-    // entries (healsbatchone(), conveyor/lib/heals.sh), so the note does not say that nothing was filed.
-    if (!gone.length) { say(`The build machine did not answer, and the ${plural(m, 'kept entry is', 'kept entries are')} still on the list. It can still have made a GitHub issue for ${m === 1 ? 'it' : 'them'} before it stopped: look for that issue on GitHub before you file again.`); ctx.redraw(); return; }
+    if (!gone.length) { say(`The build machine did not answer, and the ${plural(m, 'kept entry is', 'kept entries are')} still on the list.${lookFirst(m === 1 ? 'it' : 'them', '')}`); ctx.redraw(); return; }
     const cards = plural(j.cards, 'card', 'cards'), other = gone.length - filed.length;
     gone.forEach((r) => { S.gone.add(r.key); S.checked.delete(r.key); sh.keep.delete(r.key); });
     sh.keys = sh.keys.filter((key) => !gone.some((r) => r.key === key));
     if (filed.length < m) {
       const inCards = filed.length ? ` The filed ones are in ${cards}.` : '';
       const left = other ? ` ${plural(other, 'other entry', 'other entries')} left the list, but no batch card holds ${other === 1 ? 'it' : 'them'}.` : '';
-      say(`${filed.length} of ${m} entries were filed; ${k} ${k === 1 ? 'is' : 'are'} still on the list.${inCards}${left} The build machine did not answer, so the list was read again.`);
+      const look = k ? lookFirst(k === 1 ? 'the entry still on the list' : 'the entries still on the list', k === 1 ? 'it ' : 'them ') : '';
+      say(`${filed.length} of ${m} entries were filed; ${k} ${k === 1 ? 'is' : 'are'} still on the list.${inCards}${left} The build machine did not answer, so the list was read again.${look}`);
       remember(sh); ctx.redraw(); return;
     }
     if (S.sheet === sh) leave();

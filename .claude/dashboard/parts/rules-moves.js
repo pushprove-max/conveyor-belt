@@ -134,12 +134,12 @@
     return own(WORDS, action) ? WORDS[action](a, action) : action;
   }
   // The words of an Undo of Order first for Last change here once the host answered (run(), panels/rules.js): what,
-  // those worked out before the answer; steps, the Undo's steps as sent to run(); kept, the issues its hold-backs left
-  // queued, which the host did not hold again (orderBack(), parts/rules-produce.js). An Undo that is one hold-back
-  // names only the issues held again.
+  // those worked out before the answer; steps, the Undo's steps as sent to run(); kept, the issues the host did not
+  // hold again (orderBack(), parts/rules-produce.js): each was held or queued again since, in another tab, and the
+  // answer does not say which, so the words name both. An Undo that is one hold-back names only the issues held again.
   function keptWhat(what, steps, kept) {
     if (!kept.length) return what;
-    const stayed = `${kept.map((n) => `#${n}`).join(', ')} stayed queued`;
+    const stayed = `${kept.map((n) => `#${n}`).join(', ')} ${kept.length === 1 ? 'was' : 'were'} held or queued again after Order first`;
     if (steps.length !== 1 || steps[0][0] !== 'hold-back') return `${what}; ${stayed}`;
     const [t, ...ns] = list(steps[0][1]), back = ns.filter((n) => !kept.includes(n));
     return back.length ? `${words('hold-back', [t, ...back])}; ${stayed}` : `held no issue again: ${stayed}`;

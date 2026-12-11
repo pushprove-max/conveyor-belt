@@ -3,7 +3,8 @@
 # Whether ./node_modules holds each package at the version ./package-lock.json pins: exit 0 when it does; else it names
 # the first package that differs, or why it cannot tell, and exits 1. The worktree's setup (worktree.setup in
 # .conveyor/project.json) runs it first: the node_modules linked from the main checkout can be older than this
-# checkout's lock file, and then the setup installs this checkout's own.
+# checkout's lock file, and then the setup installs this checkout's own. A checkout of an older commit has no copy of
+# this script, so the setup runs the main checkout's copy, found through the link, in that checkout.
 set -u
 [ -d node_modules ] && [ -f package-lock.json ] || { echo "deps-fresh: node_modules or package-lock.json is missing" >&2; exit 1; }
 # Each package the lock file installs (a link has no version of its own; an optional one can be left out on this

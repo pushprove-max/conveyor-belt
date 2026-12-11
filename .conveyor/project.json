@@ -180,7 +180,7 @@
     "node_modules"
   ],
   "worktree": {
-    "setup": "if [ -f .conveyor/deps-fresh.sh ]; then bash .conveyor/deps-fresh.sh || { { [ ! -L node_modules ] || rm node_modules; } && npm ci --no-audit --no-fund; }; else [ -e node_modules ] || npm ci --no-audit --no-fund; fi"
+    "setup": "f=.conveyor/deps-fresh.sh; [ -f \"$f\" ] || [ ! -L node_modules ] || f=$(dirname \"$(readlink node_modules)\")/.conveyor/deps-fresh.sh; if [ -f \"$f\" ]; then bash \"$f\" || { { [ ! -L node_modules ] || rm node_modules; } && npm ci --no-audit --no-fund; }; else [ -e node_modules ] || npm ci --no-audit --no-fund; fi"
   },
   "push": {
     "env": {},

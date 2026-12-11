@@ -203,7 +203,11 @@ test('Batch sheet: no answer, and the list read again still has all kept entries
 // keep only the entries that stayed, so a second filing does not send the filed ones again.
 test('Batch sheet: no answer, and the list read again has one kept entry: the note gives 2 of 3 and the sheet keeps that entry', async () => {
   const w = await fileUnanswered(['cln'], { bug1: 101, bug2: 101 });
-  assert.match(w.document.querySelector('.sh-sheet .sh-note').textContent, /^2 of 3 entries were filed; 1 is still on the list\. The filed ones are in 1 card\./);
+  const t = w.document.querySelector('.sh-sheet .sh-note').textContent;
+  assert.match(t, /^2 of 3 entries were filed; 1 is still on the list\. The filed ones are in 1 card\./);
+  // Bug it catches too: the build machine can have made the GitHub issue of the entry still on the list and stopped
+  // before it marked it (healsbatchone(), conveyor/lib/heals.sh); with no warning, a second filing made a second issue.
+  assert.match(t, /look for that issue on GitHub before you file it again/, t);
   assert.deepEqual(Array.from(w.document.querySelectorAll('.sh-sheet-row'), (li) => li.dataset.key), ['sample:cln']);
 });
 

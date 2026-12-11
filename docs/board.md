@@ -3807,7 +3807,8 @@ waiting. Then the note says what the sheet finds. The note also shows on the Doc
   that left the list because a different card fixed it does not count as filed.
 - Some kept entries are still on the list: the note says "<n> of <m> entries were filed; <k> are still on the list",
   and gives the number of cards that hold the filed entries. The sheet keeps only the entries that are still on the
-  list.
+  list. Conveyor can have made a GitHub issue for those entries before it stopped, so the note tells you to look for
+  that issue on GitHub before you file them again.
 - The list cannot be read, or no new read comes: the note says that the result is not known. Open the Self-heals list
   again to see which entries are still on it.
 

@@ -109,8 +109,11 @@ test('keptWhat: Last change here of an Undo of Order first names only the issues
   const sent = produce({ mode: 'run', held: [] }, {}).orderBack(back, notes, kept);
   sent[0][2]({ said: `conveyor: control hold --released ${T1} 8: saved` });  // the host held #8 alone
   assert.deepEqual(plain(kept), ['7']);
-  assert.equal(keptWhat('held 2 issues again', back, kept), 'held #8 again; #7 stayed queued');
-  assert.equal(keptWhat('held #7 again', [['hold-back', [T1, '7']]], ['7']), 'held no issue again: #7 stayed queued');
-  assert.equal(keptWhat('undid: pinned order #7', [['order-back', ['[]', '["7"]']], ['hold-back', [T1, '7']]], ['7']), 'undid: pinned order #7; #7 stayed queued');
+  // Bug it catches too: a skipped issue was named as one that "stayed queued", though the host also skips an issue
+  // another tab held again, which stays held; the host's answer does not say which, so the words name both.
+  assert.equal(keptWhat('held 2 issues again', back, kept), 'held #8 again; #7 was held or queued again after Order first');
+  assert.equal(keptWhat('held #7 again', [['hold-back', [T1, '7']]], ['7']), 'held no issue again: #7 was held or queued again after Order first');
+  assert.equal(keptWhat('held 2 issues again', back, ['7', '8']), 'held no issue again: #7, #8 were held or queued again after Order first');
+  assert.equal(keptWhat('undid: pinned order #7', [['order-back', ['[]', '["7"]']], ['hold-back', [T1, '7']]], ['7']), 'undid: pinned order #7; #7 was held or queued again after Order first');
   assert.equal(keptWhat('held #7 again', [['hold-back', [T1, '7']]], []), 'held #7 again');
 });

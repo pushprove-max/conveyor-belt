@@ -426,7 +426,7 @@
     return next().then((ok) => {
       if (ok) {
         if (rule && repo === OB.repo) onbSet(rule);
-        what = keptWhat(what, asked, kept);  // an issue the host left queued is not named as held again
+        what = keptWhat(what, asked, kept);  // an issue the host did not hold again is not named as held again
         undo = lanesFrom(undo, left); const held = lanesLeft(undo, left), of = undoesOf(steps), at = lastWrite(what, undo || null, repo, held, of, !!left);
         const u = undo && undo.length && repo === S.d.repo ? () => undoAsk(undo, lanesStill(undo, held, () => undoRun(undo, what, repo, u, of, at, !!left)), repo) : null;
         if (done && repo === S.d.repo) done();
