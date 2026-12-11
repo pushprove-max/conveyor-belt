@@ -589,6 +589,8 @@ Before it adds the project to the host file, setup writes the project's control 
 held, and each issue that is open at setup is held. Thus the first loop builds nothing: it does not queue the backlog
 of the project. Setup and `conveyor.sh doctor` say
 "N open issues held; release one with `conveyor.sh control release <issue>` or on the Board". To let new issues go into the Queue by themselves, run `conveyor.sh control start queue`.
+When the project had no control record, `/conveyor-belt:setup` then runs `conveyor.sh preset apply factory-default`
+and says what it applied: the rules Conveyor recommends for a new project ([Rules presets](configuration.md#rules-presets)).
 A second setup does not change the record ([The control record](configuration.md#the-control-record)).
 To file a review finding by hand so that the self-heals sort reads it, see [Harm or self-heals](cards.md#harm-or-self-heals).
 

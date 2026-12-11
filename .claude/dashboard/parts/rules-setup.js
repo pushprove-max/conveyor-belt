@@ -162,6 +162,8 @@
   // picked on Step 0 (OB.preset, its id); null when none is, or it is no longer listed.
   const onbPresets = () => list((presetsShown() || {}).presets)
     .filter((p) => !!p && typeof p.id === 'string' && !!p.set && typeof p.set === 'object' && !Array.isArray(p.set));
+  // The built-in preset a new project starts from (conveyor/lib/presets.json): the Factory defaults card on Step 0.
+  const FACTORY = 'factory-default';
   const onbPreset = () => (OB.preset === null ? null : onbPresets().find((p) => p.id === OB.preset) || null);
   const presetName = (p) => (typeof p.name === 'string' && p.name ? p.name : p.id);
   // The name of what the rows start from (a project, or a preset), for the rows' and the confirm's words.
@@ -454,8 +456,9 @@
     if (OB.from !== null && !onbSources().some(([r]) => r === OB.from)) OB.from = null;
     if (OB.preset !== null && !onbPresets().some((p) => p.id === OB.preset)) OB.preset = null;
   }
-  // Its starter cards: Factory defaults, each preset (what it does and its summary chips, as the Presets panel's cards
-  // show them: presetHighlights, rules-presets.js) and each other project (on this build machine or another: HOSTBOUND
+  // Its starter cards: Factory defaults (it picks the built-in preset Factory default, FACTORY; with that preset not
+  // listed, onbStale leaves none picked and each rule starts at its default), each other preset (what it does and its
+  // summary chips, as the Presets panel's cards show them: presetHighlights, rules-presets.js) and each other project (on this build machine or another: HOSTBOUND
   // rules are copied only from this one). A card pressed picks it (OB.preset, OB.from: one at most) and sends nothing:
   // the rows of the next steps show its values, and Next (or a click) sets them.
   function onbStartDraw(body) {
@@ -474,8 +477,9 @@
     const pick = (from, preset) => () => { OB.from = from; OB.preset = preset; };
     const cards = h('div', 'onboard-starters');
     cards.setAttribute('role', 'group'); cards.setAttribute('aria-label', 'Starting preset or project');
-    cards.append(card('onboard-start-default', 'Factory defaults', 'Each rule starts at its default, or keeps the value this project set.', [], OB.from === null && OB.preset === null, pick(null, null)),
-      ...onbPresets().map((p) => card(`onboard-start-preset-${p.id}`, presetName(p), typeof p.what === 'string' ? p.what : '',
+    cards.append(card('onboard-start-default', 'Factory defaults', 'Each rule starts at the value Conveyor recommends for a new project.', [],
+      OB.from === null && (OB.preset === null || OB.preset === FACTORY), pick(null, FACTORY)),
+      ...onbPresets().filter((p) => p.id !== FACTORY).map((p) => card(`onboard-start-preset-${p.id}`, presetName(p), typeof p.what === 'string' ? p.what : '',
         [S.ctx.chip('Preset', 'info')].concat(shared0.presetHighlights(p.set).map((t) => S.ctx.chip(t, 'quiet'))), OB.preset === p.id, pick(null, p.id))),
       ...onbSources().map(([r, p]) => card(`onboard-start-project-${r}`, r, sameHost(p)
         ? 'A project on this build machine: each of its rules is copied.'
@@ -755,6 +759,12 @@
     OB.box.hidden = false;
     onbDraw();
   }
+  // The pick a setup opens with: a new project starts from Factory default (the Factory defaults card picked); a
+  // Review (setUp) never starts from it.
+  function onbStartPick(setUp) {
+    if (!setUp && OB.from === null && OB.preset === null) OB.preset = FACTORY;
+    else if (setUp && OB.preset === FACTORY) OB.preset = null;
+  }
   // The line, while the project is not onboarded; the setup below it, unless Later shut it for this visit. Both are on
   // the Rules tab only, in the page above its panels: no other tab draws them, and neither opens a tab or takes the
   // focus by itself. ask: Set up (or Review) was pressed. A project set up before never gets the setup by itself: its
@@ -783,6 +793,7 @@
     if (OB.open) { onbKeepAsked(todo, same); return; }
     if (OB.later.has(S.d.repo) || (setUp && !ask)) return;
     OB.keys = todo; OB.open = true; OB.box.hidden = false; OB.start = onbOpensAtStart(setUp);
+    onbStartPick(setUp);
     onbDraw();
   }
   window.DASH_APP.part('rules-setup', function (shared) {

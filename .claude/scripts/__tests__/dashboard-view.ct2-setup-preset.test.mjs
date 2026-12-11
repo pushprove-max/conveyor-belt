@@ -213,3 +213,27 @@ test('Setup from a project: Save of an edited copied pick list sends no copied p
   assert.deepEqual(sends.filter((p) => p.action === 'pick-models').map((p) => p.args), [['reviewer', 'gpt-6.1-sol']],
     `Save (project other's reviewer list gpt-6.1-sol and gpt-6-astra, gpt-6-astra removed) sends the edited list alone: ${JSON.stringify(sends)}`);
 });
+
+// Bug it catches: on a new project, the Factory defaults card picked no preset, so Finish saved the engine's built-in
+// values (cards at once 6, new issues in the queue, push off) in place of the built-in preset Factory default's.
+// The page holds no record: the control actions Finish sends are what the host writes into it.
+test('Setup: a new project starts on Factory defaults, and Finish sends the values of the preset factory-default', async () => {
+  const shipped = JSON.parse(readFileSync(new URL('../../../conveyor/lib/presets.json', import.meta.url), 'utf8')).presets;
+  const w = await setupAt({}, shipped, null, /Starting preset/);
+  const factory = act(box(w), 'onboard-start-default');
+  assert.equal(factory.getAttribute('aria-pressed'), 'true', 'Factory defaults is the card picked at the start');
+  assert.match(factory.textContent, /Each rule starts at the value Conveyor recommends for a new project\./, 'the Factory defaults card says what it starts from');
+  assert.equal(act(box(w), 'onboard-start-preset-factory-default'), null, 'Factory default has no second card as a preset');
+  const sends = [];
+  for (let i = 0; i < 12; i += 1) {
+    const last = act(box(w), 'onboard-next').textContent === 'Finish';
+    sends.push(...await click(w, 'onboard-next'));
+    if (last) break;
+  }
+  const got = sends.map((p) => [p.action, p.args]), input = `record control-defaults.json not onboarded, presets.json shipped, Next to Finish: ${JSON.stringify(got)}`;
+  assert.ok(sends.some((p) => p.action === 'onboarded'), `the setup reached Finish (${input})`);
+  for (const want of [['cap', ['8', 'keep']], ['start', ['held']], ['start', ['collaborator', 'queue']], ['atonce', ['8']], ['suite-mode', ['parallel']],
+    ['land-as', ['pr']], ['pr-merge', ['release']], ['rules', ['push=on']], ['guard', ['off']], ['fix-session', ['fresh']], ['judge', ['on']]]) {
+    assert.ok(got.some((g) => JSON.stringify(g) === JSON.stringify(want)), `Finish sends ${JSON.stringify(want)} of Factory default (${input})`);
+  }
+});

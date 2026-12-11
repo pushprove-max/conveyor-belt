@@ -168,7 +168,8 @@ test('v2 Setup: Factory default and a Lanes edit at cap 2 keeps Card 3 saved pas
   d.panels.rules.data.presets = { file: 'presets.json', unread: null, skipped: [], here: null, presets: [factory] };
   const w = rulesPage();
   deliver(w, d);
-  startFrom(w, 'preset:factory-default');
+  // The Factory defaults card picks Factory default (it has no card of its own as a preset).
+  startFrom(w, '');
   await settle();
   assert.match(box(w).querySelector('.onboard-start-step').textContent, /: Factory default$/, 'Step 0 holds Factory default');
   await toBelt(w);

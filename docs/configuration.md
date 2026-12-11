@@ -2117,7 +2117,10 @@ Cards with no GitHub issue, only the foreman's issues are on. Self-heals expiry 
 follow-up depth 3, `blockrun` 3, the dollar limits 20 a card, 50 an issue and none a day. `flakyheld`, `docsweeps`,
 `harmbatch` and `healbatch` are off, `mutwhen` is `off` with `mutmin` 70, `serena` and Never build are empty, and
 reviews are 3 to 4. Factory default sets no seat, model, CLI or account. A rule that a control record does not hold
-keeps the value Conveyor gives it: Factory default changes a project only when you apply it. A project that applied version 1 keeps its values and shows "version 2 is ready".
+keeps the value Conveyor gives it. Factory default changes a project only in three cases: you apply it, you click
+**Next** or **Finish** in the Board's Setup with **Factory defaults** picked on Step 0 (each click saves the rules of
+that step), or `/conveyor-belt:setup` writes the project's first control
+record. A project that applied version 1 keeps its values and shows "version 2 is ready".
 
 A preset can set Cards at once, the weekly pause, Test files at once, the release suite mode, the test rules, Test
 before a push, the combined test run, the builder, reviewer, judge and Tests seats, the judge's settings, the

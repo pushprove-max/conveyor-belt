@@ -1449,14 +1449,18 @@ review of new rules, the default is selected also when the rule has another valu
 in a review too, it shows its value now, and **Next** keeps that value. To keep the default, click the
 selected choice or the **default: <value>** button. A rule with no default in the setup shows its value now and a
 **Keep this value** button.
-**Step 0: Starting preset or project** shows a card for **Factory defaults**, a card for each preset of the
+**Step 0: Starting preset or project** shows a card for **Factory defaults**, a card for each other preset of the
 **Presets** panel, with what it does and chips of its main rules, and a card for each other project on this machine.
+The **Factory defaults** card picks the built-in preset Factory default. Its text is "Each rule starts at the value
+Conveyor recommends for a new project." When a project is not set up, the setup starts with this card picked. A
+review of new rules starts with no preset picked. When the Presets panel does not list Factory default, the card
+picks no preset, and each rule shows its default or the value that the project set.
 A project's card says if the project is on the same build machine or on another one. The setup opens on Step 0 when
 there is a preset or another project to pick and no rule is set yet. Otherwise it opens on the first group, or on the
 step it showed last, and **Back** from the first group shows Step 0. Click a card to pick it. The checklist names the card picked. Step 0 saves nothing: **Next** shows the
 first group. Pick a preset, and each rule that the preset holds shows the preset's value. The setup does not copy
 a preset's Lanes, Card account, Review account or Release suite runs on: they belong to this project and its build
-machine. Each other rule shows the same value as with **Factory defaults**. When the
+machine. Each other rule shows its default, or the value that the project set. When the
 preset holds only one of **Skip Test step at 1 card at once** and **Run tests in the Test step only**, and the other has a value now that the
 engine does not accept with it, the other shows the value that it accepts: **Skip Test step at 1 card at once** Off, or **Run tests in the Test
 step only** Off. Pick a project, and each step shows
@@ -1464,7 +1468,7 @@ that project's values in place of the defaults. When that project's **Skip Test 
 the Test step only** is already On in this project, and the setup does not ask that rule, **Skip Test step at 1 card at once** shows this
 project's value instead. You can change each value. Nothing is saved until you click **Next**
 or a choice. When you click one choice of a rule, the other values of that rule shown from the project are saved
-with it. A rule that the other project does not have shows the same value as with **Factory defaults**. A rule that has the same value in both
+with it. A rule that the other project does not have shows its default, or the value that this project set. A rule that has the same value in both
 projects is set with no change. Never build labels are copied with the area prefix of this project. **Auto-pick models by card group**
 is copied with the model list of each seat, without a model that this project does not allow. **Check the box** is
 off for a suite machine shown from the project until it is saved. Card account, Review

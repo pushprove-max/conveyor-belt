@@ -137,7 +137,12 @@ First install the requirements, then sign in, before step 1:
    the push rule is on, the push runs in the background, through the project's pre-push hook, and the output names
    its log (in `pushlogs/` in the state folder): do not wait for it. Never ask the user to type a git command for the
    pack.
-4. For each `missing: CLAUDE.md` or `missing: AGENTS.md` line doctor printed, ask the user "Write an optimized
+4. When a run of step 1's setup printed `wrote the control record` (the project had no control record file, so
+   setup wrote its first one), run `"${CLAUDE_PLUGIN_ROOT}/conveyor/conveyor.sh" preset apply factory-default`. Show
+   its output, and tell the user what it applied: the built-in preset Factory default, the rules Conveyor recommends
+   for a new project; `conveyor.sh preset undo`, or **Undo** on the Board's Presets panel, puts the record back. When it
+   fails, show its message and go on. When no run printed that line, the project had a control record: apply no preset.
+5. For each `missing: CLAUDE.md` or `missing: AGENTS.md` line doctor printed, ask the user "Write an optimized
    CLAUDE.md (or AGENTS.md) for this project?" (yes / no). On no, write nothing. On yes, write that file in the folder
    the `missing:` line names after "at the root of" (the main checkout, which doctor checks; from a linked worktree it
    is not this checkout), and only when no file or link of that name is there; never overwrite or edit a file that is there.
@@ -151,7 +156,7 @@ First install the requirements, then sign in, before step 1:
    default branch, in that folder: `git -C <that folder> add CLAUDE.md AGENTS.md && git -C <that folder> commit -m
    "Add the agent instruction files" -- CLAUDE.md AGENTS.md` (naming only the files you wrote, both times; the paths
    after `--` keep out anything else staged in that folder). Do not run it yourself.
-5. When doctor printed no `missing:` line other than the `CLAUDE.md` and `AGENTS.md` ones and the
+6. When doctor printed no `missing:` line other than the `CLAUDE.md` and `AGENTS.md` ones and the
    `missing: the plugin mattpocock-skills@claude-plugins-official` one (the user said Not now, or its install failed), ask the user "Start Conveyor now as this machine's service?" (yes / no)
    and, beside it, when doctor printed the `warning: the Board is not running` line, "Start the Board now?" (yes / no).
    But when doctor printed an `ok: the project <name> is served on the build machine <host>` line, do not ask the
@@ -168,9 +173,9 @@ First install the requirements, then sign in, before step 1:
    gives the admin `admin` the password (adding it when it is not a user) and starts the Board; then remove the folder. Never put the password in a command, and never show it
    again. Never ask the user to run a command with `!` to finish setup. On no, say that running
    `/conveyor-belt:setup` again in this checkout asks again and starts it on yes.
-6. Reply with what setup changed (its `wrote`, `follows`, `took`, `pinned`, `installed`, `set`, `created`, `filed` and `saved` lines; none means it was already set up; or the failure it showed), doctor's line "N open issues held; release one with
+7. Reply with what setup changed (its `wrote`, `follows`, `took`, `pinned`, `installed`, `set`, `created`, `filed` and `saved` lines; none means it was already set up; or the failure it showed), doctor's line "N open issues held; release one with
    `conveyor.sh control release <issue>` or on the Board", and each `missing:` line
-   doctor printed, with its fix, the Board's address (the `the Board runs` line of step 5, or doctor's Board line), and each instruction file you wrote. List the lanes setup made (its `created: the fast lane` and `created: the research
+   doctor printed, with its fix, the Board's address (the `the Board runs` line of step 6, or doctor's Board line), and each instruction file you wrote. List the lanes setup made (its `created: the fast lane` and `created: the research
    lane's worktree` lines), with the command that starts the research lane when setup printed one. Make no change of your own to the pack, the pin or the labels. With `--foreman`, add
    that the Foreman is started by typing `/conveyor-belt:foreman` in a Claude Code session in this checkout (it stays
    the Foreman when continued, resumed or cleared with `/clear`; `/conveyor-belt:foreman off` ends it), that it is this project's Foreman
