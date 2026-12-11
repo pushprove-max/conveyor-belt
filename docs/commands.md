@@ -100,7 +100,10 @@
   section changed after the card stopped, the issue asks for a different change, and the next card builds from nothing.
   A card that landed and then blocked only because Conveyor could not read the list of held issues that your FILE
   answers filed is not built again: `retry <issue>`, or `retry <card id>` for a card with no GitHub issue, reads that
-  list again, writes the card's `filed` line and ends the card as landed. If the list still cannot be read, `retry`
+  list again, writes the card's `filed` line and ends the card as landed. If the card still had review findings to file
+  when it blocked, `retry` files them now as a landing does: as follow-ups, or on the self-heals list at the follow-up
+  depth limit. Its `filed` line then also names the follow-ups it filed. For a card that landed a branch, `retry`
+  changes nothing if git no longer has the branch commit that the card was picked at. If the list still cannot be read, `retry`
   says why and changes nothing. It also changes nothing with `--fresh` or `--usd`, or when the card has review findings
   outside its change that were not filed: `retry` names their file, which you file by hand and remove before you retry.
   If the issue is held, `retry` also releases it. A retry by the Foreman, by the standing kind `review-retry`, or by

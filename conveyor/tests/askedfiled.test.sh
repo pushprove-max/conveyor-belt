@@ -131,6 +131,96 @@ t_askedfiledretrycard() {
     || fail "retry $c2 did not end it with one filed line naming #100101 and #100102 (those of its entry's earlier card too): $l $(cat "$T/$CASE/retry.out")"
 }
 
+# #3242. Bug it catches: a landed card whose landing left follow-ups to file (filing and leftover on its landed line),
+# blocked as its asked list could not be read and then pushed, stayed blocked for good: refiling() left it out, and
+# retry() refused it as landed, so the findings of its kept review were never filed. c, a card with no GitHub issue
+# and an entry in TACARDS, has a kept filed list with one card-id line (the engine's before #3231) and a kept review
+# with two P2 findings. `retry <c>` through the real command must end it landed: its blocked line moved out, one filed
+# line naming the follow-up filed (GitHub's stub) and the asked card id, and no build or landed line written again.
+t_askedfiledretryfiling() {
+  local c=c20261101T000000-belt-0 fu=c20261031T000000-main-0 l
+  setup "[]"
+  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
+  mkdir -p "$ST/kept/$c" && printf '%064d\t%s\n' 1 "$fu" > "$ST/kept/$c/filed" \
+    && printf '%s\n' '[P2] a.txt:1 The first wrong word. Proof: a.txt line 1.' '[P2] b.txt:2 The second wrong word. Proof: b.txt line 2.' 'VERDICT: NO-GO' > "$ST/kept/$c/$c.review" \
+    || fail "the kept filed list and review could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'for s in picked build landed blocked pushed; do
+      jq -cn --arg c '"$c"' --arg s "$s" --arg r "$ASKEDUNREAD: a line of another shape" "{card: \$c, issue: 0, step: \$s, time: \"2026-11-01T00:00:00Z\", tokens: {claude: 0, codex: 0}, result: \"ok\", reason: \"\", sha: (if \$s == \"landed\" then \"abc\" else \"\" end)}
+        + (if \$s == \"landed\" then {product: true, filing: true, leftover: true} elif \$s == \"blocked\" then {filing: true, reason: \$r, kept: \"kept/\(\$c)\"} else {} end)" >> "$ST/cards.jsonl" || exit 1
+    done
+    mkdir -p "$TESTACTS" && jq -cn --arg c '"$c"' "{cards: [{id: \$c, card: \$c, title: \"t\", body: \"b\", time: \"2026-11-01T00:00:00Z\"}]}" > "$TACARDS"'
+  [ "$RC" = 0 ] || fail "the records of $c could not be written (exit $RC): $(cat "$T/$CASE/run.out")"
+  # A filing that fails again (GitHub refuses the create) leaves c blocked by its one blocked line, with no filed line:
+  # landfail() under retry (REFILE) writes no second blocked line. Bug it catches: a retry that blocked the card twice.
+  # stub: the gh stub sources this before each issue create, so the follow-up's create fails as GitHub's 502 does
+  echo "echo 'HTTP 502: Bad Gateway' >&2; exit 1" > "$STUB/create-cmd" || fail "the create refusal could not be written"
+  ! loop retry "$c" > "$T/$CASE/retry.out" 2>&1 && grep -q 'its filing step failed again: the card landed, but the engine could not file its follow-ups' "$T/$CASE/retry.out" \
+    && [ "$(st "select(.card == \"$c\" and (.step | IN(\"filed\", \"blocked\"))) | [.step]" | jq -sc .)" = '[["blocked"]]' ] \
+    || fail "retry $c, its follow-up refused by GitHub, did not fail with c left blocked once and no filed line: $(cat "$T/$CASE/retry.out")"
+  rm -f "$STUB/create-cmd"
+  loop retry "$c" > "$T/$CASE/retry.out" 2>&1 || fail "retry $c failed: $(cat "$T/$CASE/retry.out")"
+  l=$(st "select(.card == \"$c\" and (.step | IN(\"build\", \"landed\", \"filed\", \"blocked\"))) | [.step, (.followups | length?), .asked]" | jq -sc .)
+  [ "$l" = "[[\"build\",0,null],[\"landed\",0,null],[\"filed\",1,[\"$fu\"]]]" ] && [ -s "$STUB/filed" ] \
+    && jq -e "select(.card == \"$c\" and .step == \"blocked\" and (.retriedAt | type) == \"string\")" "$ST/retried.jsonl" > /dev/null \
+    || fail "retry $c did not end it landed, with one filed line naming its follow-up and $fu and no build or landing again: $l $(cat "$T/$CASE/retry.out")"
+}
+
+# The records of land-branch card <card> of branch fix-word picked at <tip>, landed as <landed commit> with filing and
+# leftover, then blocked by the asked-list read, then pushed; its kept filed list names <asked card id>, and its kept
+# review has one P2 finding that names no file.
+branchcard() { # <card> <asked card id> <tip> <landed commit>
+  mkdir -p "$ST/kept/$1" && printf '%064d\t%s\n' 1 "$2" > "$ST/kept/$1/filed" \
+    && printf '%s\n' '[P2] The wrong word. Proof: its first line.' 'VERDICT: NO-GO' > "$ST/kept/$1/$1.review" \
+    || fail "the kept filed list and review could not be written"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'for s in picked build landed blocked pushed; do
+      jq -cn --arg c '"$1"' --arg s "$s" --arg t '"$3"' --arg h '"$4"' --arg r "$ASKEDUNREAD: a line of another shape" "{card: \$c, issue: 0, step: \$s, time: \"2026-11-01T00:00:00Z\", tokens: {claude: 0, codex: 0}, result: \"ok\", reason: \"\", sha: (if \$s == \"landed\" then \$h else \"\" end)}
+        + (if \$s == \"picked\" then {branch: \"fix-word\", tip: \$t} elif \$s == \"landed\" then {product: true, filing: true, leftover: true} elif \$s == \"blocked\" then {filing: true, reason: \$r, kept: \"kept/\(\$c)\"} else {} end)" >> "$ST/cards.jsonl" || exit 1
+    done'
+  [ "$RC" = 0 ] || fail "the records of $1 could not be written (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# #3242 review E5. Bug it catches: retry read the picked line's tip with a parser of its own that took a tip git no
+# longer has, so branchissue() gave an issue with no commit messages (no `Follow-up depth:` line) and the findings were
+# filed under it. A land-branch card whose picked tip is no commit git has: `retry <c>` refuses it, names the tip, and
+# leaves it blocked with no filed line and nothing on the self-heals list.
+t_askedfiledretrytipgone() {
+  local c=c20261101T000000-belt-0 l
+  setup "[]"
+  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
+  branchcard "$c" c20261031T000000-main-0 "$(printf 'f%.0s' {1..40})" "$(git -C "$R" rev-parse HEAD)"
+  ! loop retry "$c" > "$T/$CASE/retry.out" 2>&1 && grep -q "git no longer has the tip of branch fix-word" "$T/$CASE/retry.out" \
+    || fail "retry $c, whose picked tip git does not have, was not refused naming that tip: $(cat "$T/$CASE/retry.out")"
+  l=$(st "select(.card == \"$c\" and .step == \"filed\")")
+  [ -z "$l" ] && [ ! -s "$ST/selfheals.jsonl" ] || fail "retry $c, refused, still wrote a filed line or a self-heals entry: $l $(cat "$ST/selfheals.jsonl" 2>&1)"
+}
+
+# #3242 review E1 and E2. Bugs it catches: (E2) retry read the issue of a card with no GitHub issue from TACARDS alone,
+# so a land-branch card (no entry there; its branch's commits stand in, branchissue()) was refused; (E1) at the
+# follow-up depth cap, landfile()'s capheals() called capown() and healscap() (lib/heals.sh), which retry did not load,
+# so the retry failed before its filed line; (E4) retry read the branch's area from the squash merge of its tip into
+# main, which holds the change since the landing, so the area was the map's other (area:plugin), not that of the file
+# it landed (area:engine). c, a land-branch card whose branch tip says `Follow-up depth: 3` (the default cap) and
+# lands lib/x.sh, squashed into main, has a kept review with one P2 finding that names no file: `retry <c>` must put
+# it on the self-heals list under area:engine, file no follow-up and end c landed with one filed line naming its
+# asked card id.
+t_askedfiledretrycap() {
+  local c=c20261101T000000-belt-0 fu=c20261031T000000-main-0 tip sha l
+  setup "[]"
+  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
+  tune '.labels.areaPaths = {"paths": {"lib/": "area:engine"}, "other": "area:plugin"}'
+  mkdir -p "$R/lib" && echo ex > "$R/lib/x.sh" && git -C "$R" add lib/x.sh && git -C "$R" commit -qm 'Fix a word' -m 'Follow-up depth: 3' \
+    && tip=$(git -C "$R" rev-parse HEAD) && git -C "$R" reset -q --soft HEAD^ && git -C "$R" commit -qm 'Fix a word, squashed' \
+    && sha=$(git -C "$R" rev-parse HEAD) || fail "the branch tip and its landing on main could not be made"
+  branchcard "$c" "$fu" "$tip" "$sha"
+  loop retry "$c" > "$T/$CASE/retry.out" 2>&1 || fail "retry $c failed: $(cat "$T/$CASE/retry.out")"
+  l=$(st "select(.card == \"$c\" and (.step | IN(\"build\", \"landed\", \"filed\", \"blocked\"))) | [.step, (.followups | length?), .asked]" | jq -sc .)
+  [ "$l" = "[[\"build\",0,null],[\"landed\",0,null],[\"filed\",0,[\"$fu\"]]]" ] && [ ! -s "$STUB/filed" ] \
+    && jq -se 'map(select(.finding | strings | startswith("[P2] The wrong word"))) | length == 1 and .[0].area == "area:engine"' "$ST/selfheals.jsonl" > /dev/null \
+    || fail "retry $c did not end it landed with its P2 on the self-heals list under area:engine, no follow-up filed and one filed line naming $fu: $l $(cat "$T/$CASE/retry.out" "$ST/selfheals.jsonl" 2>&1)"
+}
+
 # #3231 D3, review E1. Bug it catches: the card's record named no issue that a FILE answer filed: the answer to a
 # blocked card (decide) printed the numbers alone, and its issue's next card, after a retry, is another card. Issue 7
 # has card c0, landed, then c1, blocked, then c2, landed; a FILE answer filed one held issue for each (#100101 to

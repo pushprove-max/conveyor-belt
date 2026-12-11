@@ -5,10 +5,12 @@
 # tip squash-merged into main (branchrange()), so a file of the branch that main holds already gives none (the map's
 # other when that file has no area; nothing with no map: filearea(), lib/areas.sh), the area the review reads (judged(),
 # lib/review.sh). With <no area> set (a caller that reads only the title and the body, or takes the area of a kept
-# patch), no label, and no squash merge to find one.
-branchissue() { # <branch> <tip> [no area]
-  local a='' r
-  [ -n "${3:-}" ] || ! r=$(branchrange "$2") || a=$(filearea "" "$(head -n 1 <(git diff --name-only "${r% *}" "${r#* }"))") || a=''
+# patch), no label, and no squash merge to find one. With <landed commit> (a card that landed already: main holds its
+# change, so the squash merge finds no file), the area of the first file that commit changed, as its landing read it.
+branchissue() { # <branch> <tip> [no area] [landed commit]
+  local a='' r=''
+  if [ -n "${4:-}" ]; then r="$4^ $4"; elif [ -z "${3:-}" ]; then r=$(branchrange "$2") || r=''; fi
+  [ -z "$r" ] || a=$(filearea "" "$(head -n 1 <(git diff --name-only "${r% *}" "${r#* }"))") || a=''
   # The subject and the messages go to jq as files: Linux refuses an argument over 128 KiB.
   jq -cn --arg a "$a" --rawfile t <(git log --reverse --format=%s "refs/heads/$BRANCH..$2" | head -n 1) --arg b "$1" --rawfile m <(git log --reverse --format='%B' "refs/heads/$BRANCH..$2") \
     '{number: 0, title: ($t | sub("\n$"; ""))[0:200], body: "No issue: this card lands the change of branch \($b) against main. The commit messages of the branch say what the change is for:\n\n\($m | sub("\n+$"; ""))", labels: [$a | select(. != "") | {name: .}], milestone: null}'

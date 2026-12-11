@@ -338,8 +338,9 @@ cardtree() {
 # The issue a card is built and reviewed against, as gh prints it. A card of issue 0 (no GitHub issue): its local record stands in, a branch's (branchissue()), a main-red fix card's (redissue()) or a Tests page card's
 # (testcardissue(), lib/testaction.sh). None is split for its size (splitcheck() above); testpick() picks a Tests page card only once released and the cards it depends on by card id landed, and retries it once.
 # A branch landed as a split's slice (slicetake(), lib/lane.sh) is held to the slice's own entry, its Done-when items, as the slice's card would be. A GitHub issue's body is the one the owner released, when it changed since, with the `Visible change approved:` lines the owner added since after it (relbody(), lib/pick.sh; relyes(), lib/relfix.sh), and the owner's answers `retry` kept after that (saidbody(), lib/lane.sh). A GitHub issue comes from the open issues the pick read when they hold its body, else from GitHub; a read GitHub's limit refused fails with 3 (ghissue(), lib/ghlimit.sh). Its stderr goes to the card's log; cardopen() blocks the card with the last line of it that names the issue (relbody(): held after the yes or its kept title gone, each saying to release it again; or changed since with its kept text gone), else with the brief's general reason.
-cardissueof() { # <card> <issue> <branch or ""> <tip>
-  if [ -n "$3" ] && [ "$2" = 0 ]; then testcardissue "$1" || branchissue "$3" "$4"; elif [ "$2" = 0 ]; then redissue "$1" || testcardissue "$1"; else local v; v=$(ghissue "$2") && v=$(relbody "$2" "$v") && saidbody "$2" "$v"; fi
+# With <landed commit> (retry's refiling of a card that landed, refileup(), commands/retry.sh), a branch's area is that commit's (branchissue()).
+cardissueof() { # <card> <issue> <branch or ""> <tip> [landed commit]
+  if [ -n "$3" ] && [ "$2" = 0 ]; then testcardissue "$1" || branchissue "$3" "$4" "" "${5:-}"; elif [ "$2" = 0 ]; then redissue "$1" || testcardissue "$1"; else local v; v=$(ghissue "$2") && v=$(relbody "$2" "$v") && saidbody "$2" "$v"; fi
 }
 # The worktree's dependencies and the brief (sprompt), with the resume of a retried card (resumeplan()). go: ''.
 cardopen() {
