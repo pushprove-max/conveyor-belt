@@ -840,28 +840,25 @@ The stage then shows the last review of the plan. Each seat shows **completed**,
 failure from a rate limit), **skipped** or **running**. The count of reviewers that returned is shown, and the
 consensus of each finding counts only those reviewers. Each finding shows its quotes: the file and line, or the
 decision or mockup, with the quoted words and if they match. Each open finding has **Accept into plan**, **Decline
-with reason** and **Defer**. **Decline with reason** opens a form below the finding. **Record decline** keeps the
-decline only when you type a reason. **Accept into plan** marks the review stale: change the plan, then review it
-again. So a review takes one accept: while one finding is accepted, **Accept into plan** of the other findings is
-off. Before you send it, reopen the accepted finding to accept another in its place. While **Send dispositions** runs,
-the buttons of each finding are off. The review is also stale when a decision or a mockup changed after it. A planner turn that saves neither leaves the review valid. A finding you
-marked shows **not sent** until you send it, and **Reopen** opens it again. A finding with a recorded disposition
-also has **Reopen** while the review is not stale: it shows **reopened, not sent**, and you can mark it again before
-you send it. If another tab records a new disposition of that finding first, the stage shows the new one and does not
-send your reopen. A finding that names a decision (for
+with reason** and **Defer**. Each click records the finding at once with `plan decide`, on the review round you see,
+and the stage then shows the finding as the plan records it. **Decline with reason** opens a form below the finding,
+with the field **Recorded reason (required)**, **Cancel** and **Record decline**. **Record decline** with an empty
+field shows "Enter a reason to decline" and records nothing. **Cancel** closes the form and records nothing. After
+you click **Record decline**, **Cancel** is off until the server answers. The filing gate reads each decline and its reason. **Accept into plan** marks the review stale: change the plan, then
+review it again. A stale review takes no more dispositions, so a review takes one accept. The review is also stale
+when a decision or a mockup changed after it. A planner turn that saves neither leaves the review valid. A finding with
+a recorded disposition has **Reopen** while the review is not stale: it opens the finding again, and you can then
+record another disposition. While the Board records one, the buttons of each finding are off. If a new review round
+started since, or someone recorded that finding again after the Board read it, Conveyor refuses the click: the finding
+keeps its state, and the chat shows why. A finding that names a decision (for
 example `D-01`), or quotes the decision by the name it was saved as (for example `decision/d1`), has a button that
 opens that decision in **Decisions**. A quote of a saved name opens the decision that the review read under that
 name, also when the name was saved again since. If the plan no longer has that decision, the finding has no such
 button. A finding that names a pin (for example
 `pin #2`) has a button that opens that pin in the **Mockup lab**, on the version, width and theme of the pin. A pin on
-a mockup version that was saved again since has no button. **Send dispositions** records each finding you marked with
-`plan decide` on the round you marked it on, the declines and defers first and the accepts last. The filing gate then
-reads each decline and its reason. If a new review round started since, Conveyor refuses the marks of the old round.
-If someone recorded a finding again after the Board read it, Conveyor refuses your mark of that finding. If
-Conveyor refuses one, the bar tells you which findings it recorded and why it stopped. A stale review
-takes no more dispositions. When a new review round starts, the marks you did not send are cleared. If the Board
-cannot read the review, the stage tells you why. If it cannot read some findings, the stage tells you how many it did
-not show.
+a mockup version that was saved again since has no button. When a new review round starts, an open decline form is
+closed. If the Board cannot read the review, the stage tells you why. If it cannot read some findings, the stage tells
+you how many it did not show.
 
 **File held issues** is the fifth stage. It shows the plan's batch of issues in a box that stays in view when you
 scroll: `@1` is the umbrella, and `@2` to `@N` are its children, in the order they are filed. Beside the box,

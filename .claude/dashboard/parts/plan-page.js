@@ -26,7 +26,7 @@
 // Stage 2, Decisions, is parts/plan-decisions.js's, stage 3, Mockup lab, parts/plan-mockup.js's, stage 4, Review
 // plan, parts/plan-review.js's (each reviewer's seat its own, the Judge's Start plan's): its Review plan arms `plan
 // review` (POST api/plans/<id>/review, after a draft of the batch, POST api/plans/<id>/draft, that ends done when
-// the batch is not fresh), and Send dispositions records each with `plan decide` (POST
+// the batch is not fresh), and each disposition is recorded at its click with `plan decide` (POST
 // api/plans/<id>/decide), and stage 5, File held issues, parts/plan-file.js's: File, from its button or /file, is
 // armed only while its gate holds. Each stage has the chat console of parts/plan-chat.js below it:
 // its commands and the page's buttons go through one dispatcher (run()), so a command arms the same confirmation as
@@ -191,17 +191,15 @@
     return s;
   }
   // The counts of plan's stage buttons (CT_SHELL.planStepLine), from its plan list record as each stage's part reads
-  // it, the open pins the lab shows (PLAN_MOCKUP.inView) and the draft's dispositions not sent of the round in view (a
-  // draft of an older round is dropped, PLAN_REVIEW.roundFor); null with no plan. It reads the draft's review of the
-  // plan without making it: stage 4 makes its own as it draws.
+  // it, and the open pins the lab shows (PLAN_MOCKUP.inView); null with no plan. A finding is open while the plan list
+  // gives it no disposition (PLAN_REVIEW.dispOf).
   function countsOf(plan, dr) {
     if (!plan) return null;
     const M = window.PLAN_MOCKUP, D = window.PLAN_DEC, dec = D.decisionsOf(plan).list;
     const { v, open: pins } = M.inView(M.versionsOf(plan).list, M.stateOf(dr, plan.id)), round = window.PLAN_REVIEW.roundOf(plan).round;
     const found = round ? round.findings : [];
-    const own = dr.rev && dr.rev[plan.id], rs = own && round && own.round === round.n ? own : { disp: {} };
     return { decided: D.decidedOf(dec, D.revisitOf(plan)), decisions: dec.length, version: v ? v.name : '', pins: pins.length,
-      findings: found.length, open: found.filter((f) => !window.PLAN_REVIEW.dispOf(rs, f)).length, issues: window.PLAN_FILE.batchOf(plan).list.length };
+      findings: found.length, open: found.filter((f) => !window.PLAN_REVIEW.dispOf(f)).length, issues: window.PLAN_FILE.batchOf(plan).list.length };
   }
   // The stepper across the top (the mockup's M2326-2351): the head (the plan's title, or its id with no title, and the
   // chips of its id and planner; "No plan open yet" with none), "<n>/5 stages met" with its bar, then one row of the 5
@@ -668,27 +666,25 @@
     const p = planOf(view.repo);
     if (p) armNewest('mockup',{ message }, `Ask the planner of plan ${p.id} to update its mockup from ${n} open pin${n === 1 ? '' : 's'}`);
   }
-  // Send dispositions: each of list ({id, how, round, decided, reason?}, in the order given) recorded on the plan in
-  // view with `plan decide` on its round and its count decided (POST api/plans/<id>/decide), one after another, up to
-  // the first the server refuses; then done(the ids recorded), and the plan list read again. The bar says what was
-  // recorded, and why the rest was not.
-  function sendDispositions(list, done) {
-    const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo), ok = [];
-    if (!p || !list.length || dr.busy) return;
+  // One disposition of a finding of Review plan, at its click: body (PLAN_REVIEW.decideOf's: {finding, how, round,
+  // decided, reason?}) recorded on the plan in view with `plan decide` on that round and count (POST
+  // api/plans/<id>/decide), then the plan list read again, done(true when the host recorded it), the page drawn again,
+  // and the function done returned, if any, run (the focus). The page stays busy (each disposition button off) until
+  // that read ends, so the next click is on the finding as recorded. A refusal is an error line of the chat, and the
+  // finding keeps the state the list gives.
+  function decideFinding(body, done) {
+    const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo);
+    if (!p || dr.busy) return;
+    const fail = (why) => { say(repo, 'error', `${body.finding} was not recorded: ${why}`, p.id); };
+    let ok = false;
     dr.busy = true; dr.note = null;
     redraw(repo);
-    const one = (k) => (k >= list.length ? null : ctx.post(`api/plans/${encodeURIComponent(p.id)}/decide`,
-      Object.assign({ repo, finding: list[k].id, how: list[k].how, round: list[k].round, decided: list[k].decided }, list[k].how === 'decline' ? { reason: list[k].reason } : {}))
+    ctx.post(`api/plans/${encodeURIComponent(p.id)}/decide`, Object.assign({ repo }, body))
       .then((res) => res.text().then((t) => {
-        if (!res.ok) throw new Error(`${list[k].id}: ${String(t || '').trim() || `the server answered ${res.status}`}`);
-        ok.push(list[k].id);
-        return one(k + 1);
-      })));
-    const said = () => (ok.length ? `Recorded ${ok.join(', ')}.` : 'Recorded none.');
-    Promise.resolve(one(0))
-      .then(() => { dr.note = { word: 'recorded', tone: 'ok', text: said() }; },
-        (e) => { dr.note = { word: 'refused', tone: 'bad', text: `${said()} Not recorded: ${(e && e.message) || e}` }; })
-      .finally(() => { done(ok); dr.busy = false; reread(repo); redraw(repo); });
+        if (!res.ok) return fail(String(t || '').trim() || `the server answered ${res.status}`);
+        ok = true;
+      }), (e) => fail(`the Board could not reach the server: ${(e && e.message) || e}`))
+      .finally(() => reread(repo).then(() => { dr.busy = false; const then = done(ok); redraw(repo); if (typeof then === 'function') then(); }));
   }
   // A finding's link to decision id: stage 2, with that decision in view.
   function toDecision(id) {
@@ -887,7 +883,7 @@
     } else if (s.n === 4) {
       body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy: dr.busy, seat: seatFor,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
-        paint: () => redraw(view.repo), review: armReview, send: sendDispositions, decision: toDecision, pin: toPin })];
+        paint: () => redraw(view.repo), review: armReview, decide: decideFinding, decision: toDecision, pin: toPin })];
     } else if (s.n === 5) {
       body = [];
     } else {

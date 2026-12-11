@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan's stage 4, Review plan (parts/plan-review.js, drawn by parts/plan-page.js): 1 to 6 reviewers each with its own
 // seat and lens and the Judge apart, each with its own estimate; Review plan runs `plan review`; the latest round's seat
-// status and its findings' quotes and consensus over the reviewers that returned; Decline only with a reason; Send
-// dispositions runs `plan decide`; an accept marks the review stale; a new round drops the last one's draft; and a
+// status and its findings' quotes and consensus over the reviewers that returned; each disposition runs `plan decide`
+// at its click, a decline only with a reason; an accept marks the review stale; a new round drops the last one's
+// Decline form; and a
 // finding's links to its Decision (stage 2) and Mockup pin (stage 3). Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, advance, full, cases } from './dashboard-view.helpers.mjs';
+import { deliver, settle, advance, full, cases } from './dashboard-view.helpers.mjs';
 import { v2, $, key, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -53,7 +54,8 @@ async function page(stage = 4, plan = PLAN) {
     const body = JSON.parse(opt.body);
     w.planPosts.push({ url, body });
     if (/\/review$/.test(url)) return answer(true, 202, `conveyor: plan ${PLAN.id}: review round 2 started`);
-    if (/\/decide$/.test(url)) return body.finding === w.refuse ? answer(false, 409, `review round 1 of plan ${PLAN.id} is stale`) : answer(true, 200, `finding ${body.finding}: ${body.how}`);
+    if (/\/decide$/.test(url) && body.finding === w.refuse) return answer(false, 409, `review round 1 of plan ${PLAN.id} is stale`);
+    if (/\/decide$/.test(url)) { if (w.onDecide) w.onDecide(body); return answer(true, 200, `finding ${body.finding}: ${body.how}`); }
     return answer(true, 202, `{"plan":"${PLAN.id}","run":3,"runId":"${PLAN.id}.3"}`);
   };
   const box = w.HTMLElement.prototype.getBoundingClientRect;
@@ -69,7 +71,20 @@ const lenses = (w) => Array.from(w.document.querySelectorAll('[id^="plan-rv-lens
 const findingText = (w, id) => $(w, `.plan-rv-finding[data-finding="${id}"]`).textContent;
 const typeIn = (w, sel, v) => { const f = $(w, sel); f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true })); };
 const pickIn = (w, sel, v) => { const s = $(w, sel); s.value = v; s.dispatchEvent(new w.Event('change')); };
-// Review plan armed and confirmed: Confirm and run reads the plan list (w.plansReply) again, then sends the review.
+// The host's `plan decide` (prvset() in lib/planreview.sh) on w's plan list from now: each decide the fixture answers
+// 200 is written on its finding (open sets it back to null) with its count decided one up, and an accept marks the
+// round stale.
+function recording(w, plan = PLAN) {
+  let p = plan;
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([p]) });
+  w.onDecide = (b) => {
+    const findings = p.round.findings.map((f) => (f.id !== b.finding ? f
+      : { ...f, decided: (f.decided || 0) + 1, disposition: b.how === 'open' ? null : { state: b.how, reason: b.reason || null } }));
+    const stale = b.how === 'accept' ? { stale: true, staleWhy: `the finding ${b.finding} was accepted: the plan must change and be reviewed again` } : {};
+    p = { ...p, round: { ...p.round, findings, ...stale } };
+  };
+}
+// Review plan armed and confirmed:Confirm and run reads the plan list (w.plansReply) again, then sends the review.
 async function review(w) {
   $(w, '#plan-rv-run').click();
   await settle();
@@ -142,59 +157,112 @@ test('each seat shows its status, consensus counts the reviewers that returned, 
   assert.deepEqual(quotes.map((q) => (q.querySelector('code') || {}).textContent), ['mockup/v1', 'docs/board.md:12'], 'where each quote is from is a code span');
 });
 
-// Bug it catches: a P0 declined with no reason (the filing gate needs one), a reason drawn as plain text past the
-// Board's text part, an accept that leaves the review current though the plan must change, or Send dispositions sent as
-// a planner turn (no `plan decide`, so the gate still sees the P0 open), or with the accept first, which marks the round
-// stale so `plan decide` refuses the decline after it.
-test('a P0 is declined only with a reason, an accept marks the review stale, and Send dispositions runs plan decide', async () => {
+// The page's decide requests: [finding, how, round, decided, reason] of each POST api/plans/<id>/decide.
+const decides = (w) => w.planPosts.filter((p) => p.url === `api/plans/${PLAN.id}/decide`).map((p) => [p.body.finding, p.body.how, p.body.round, p.body.decided, p.body.reason]);
+
+// Bug it catches: Accept into plan kept as a draft that waits for Send dispositions (the mockup applies it at the
+// click), so `plan decide` never recorded it; a decide with no round or count, which `plan decide` then cannot refuse
+// on an old round or over another tab's newer write; a second click sent while the first is in flight (the accept
+// makes the round stale, so `plan decide` refuses it); or more dispositions offered on the round the accept made stale.
+test('Accept into plan sends one decide for that finding at the click', async () => {
   const w = await page();
+  recording(w);
+  $(w, '#plan-rv-accept-1').click();
+  assert.deepEqual(decides(w), [['F2', 'accept', 1, 0, undefined]], 'the Accept click alone sends the decide');
+  $(w, '#plan-rv-defer-0').click();  // before the answer: the page is busy, so this click sends nothing
+  await settle(); await settle();
+  assert.deepEqual(decides(w), [['F2', 'accept', 1, 0, undefined]]);
+  assert.equal(w.planPosts.length, 1, 'one request, no other');
+  assert.ok(!w.document.getElementById('plan-rv-send'), 'no Send dispositions');
+  assert.match($(w, '.plan-rv-round').textContent, /Review stale/);
+  assert.match(findingText(w, 'F2'), /accepted/);
+  assert.ok(!w.document.getElementById('plan-rv-accept-0'), 'the stale round takes no more dispositions');
+});
+
+// Bug it catches: a P0 declined with no reason (the filing gate needs one) or a blank reason sent; the reason left out
+// of the request; or the reason drawn as plain text past the Board's text part.
+test('Record decline with a blank reason sends nothing, and with a reason sends it', async () => {
+  const w = await page();
+  recording(w);
   $(w, '#plan-rv-decline-0').click();
   await settle();
   assert.equal(w.document.activeElement.id, 'plan-rv-reason', 'the inline form takes the focus');
+  assert.equal($(w, '#plan-rv-reason').placeholder, 'Recorded reason (required)');
+  typeIn(w, '#plan-rv-reason', '   ');
   $(w, '#plan-rv-decline-save').click();
   await settle();
-  assert.match($(w, '#plan-rv-decline-form').textContent, /F1 is declined only with a recorded reason/);
-  assert.ok($(w, '#plan-rv-send').disabled, 'nothing to send: the decline was not kept');
+  assert.match($(w, '#plan-rv-decline-form').textContent, /Enter a reason to decline/);
+  assert.deepEqual(w.planPosts, [], 'no request with a blank reason');
   typeIn(w, '#plan-rv-reason', 'The gate reads it from `plan decide`');
   $(w, '#plan-rv-decline-save').click();
-  await settle();
-  assert.match(findingText(w, 'F1'), /declined, not sent/);
+  await settle(); await settle();
+  assert.deepEqual(decides(w), [['F1', 'decline', 1, 0, 'The gate reads it from `plan decide`']]);
+  assert.ok(!w.document.getElementById('plan-rv-decline-form'), 'the form closes once the decline is recorded');
   // The reason goes through the Board's text part: its backticks show as a code span, not as plain text.
   const why = $(w, '.plan-rv-finding[data-finding="F1"] .plan-rv-reason');
   assert.equal(why.querySelector('code').textContent, 'plan decide');
   assert.doesNotMatch(why.textContent, /`/);
-  assert.doesNotMatch($(w, '.plan-rv-round').textContent, /Review stale/);
-  $(w, '#plan-rv-accept-1').click();
-  await settle();
-  assert.match($(w, '.plan-rv-round').textContent, /Review stale: F2 accepted: change the plan, then review it again/);
-  $(w, '#plan-rv-send').click();
-  await settle(); await settle(); await settle();
-  assert.deepEqual(w.planPosts.map((p) => [p.url, p.body.finding, p.body.how, p.body.reason]),
-    [[`api/plans/${PLAN.id}/decide`, 'F1', 'decline', 'The gate reads it from `plan decide`'], [`api/plans/${PLAN.id}/decide`, 'F2', 'accept', undefined]]);
-  assert.match($(w, '#plan-bar').textContent, /Recorded F1, F2\./);
 });
 
-// Bug it catches: the Review plan button counting a disposition not sent of the last round against the new round's
-// F1, so a new open finding is counted as done ("1 findings · 0 open"). Round 2 is read with Mockup lab in view, so
-// Review plan's own draw (which drops the old draft) does not run before the button is read.
-test('the Review plan button counts a new round\'s findings open, not by the last round\'s draft', async () => {
+// Bug it catches: Cancel that records the decline, or leaves the form open.
+test('Cancel closes the decline form and sends nothing', async () => {
   const w = await page();
-  $(w, '#plan-rv-defer-0').click();
-  $(w, '#plan-stage-3').click();
+  $(w, '#plan-rv-decline-0').click();
+  typeIn(w, '#plan-rv-reason', 'Out of scope');
+  $(w, '#plan-rv-decline-cancel').click();
   await settle();
-  const round2 = { ...ROUND, round: 2, findings: [{ ...ROUND.findings[1], id: 'F1', title: 'Another finding' }] };
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, round: round2 }]) });
-  w.clock += 60000;
-  next(w, full());
+  assert.ok(!w.document.getElementById('plan-rv-decline-form'));
+  assert.deepEqual(w.planPosts, []);
+});
+
+// Bug it catches: Cancel or Escape closing the form while its decline is in flight, so the form says nothing was
+// recorded while the host records the decline.
+test('Cancel and Escape do nothing while a decline is sent', async () => {
+  const w = await page();
+  recording(w);
+  $(w, '#plan-rv-decline-0').click();
+  typeIn(w, '#plan-rv-reason', 'Out of scope');
+  $(w, '#plan-rv-decline-save').click();
+  assert.ok($(w, '#plan-rv-decline-cancel').disabled, 'Cancel is off until the host answers');
+  key(w, 'Escape', $(w, '#plan-rv-reason'));
+  assert.ok(w.document.getElementById('plan-rv-decline-form'), 'Escape keeps the form while the decline is in flight');
   await settle(); await settle();
-  assert.match($(w, '#plan-stage-4').textContent, /1 findings · 1 open/);
+  assert.deepEqual(decides(w), [['F1', 'decline', 1, 0, 'Out of scope']]);
+  assert.match(findingText(w, 'F1'), /declined/);
 });
 
-// Bug it catches: a disposition, or an open Decline form, of F1 in one round carried over to the F1 of the next round,
-// which `plan review` numbers from F1 again: the new finding shown as declined with the old reason.
-test('a new round drops the dispositions made on the last one', async () => {
+// Bug it catches: Defer or Reopen kept on the Board alone (the mockup records each at the click), or a Reopen sent
+// with the count from before the defer, which `plan decide --decided` refuses as a newer write.
+test('Defer then Reopen sends 2 decides, deferred then open', async () => {
   const w = await page();
+  recording(w);
   $(w, '#plan-rv-defer-0').click();
+  await settle(); await settle();
+  assert.match(findingText(w, 'F1'), /deferred/);
+  assert.equal(w.document.activeElement.id, 'plan-rv-reopen-0', 'the focus goes to Reopen once the defer is drawn');
+  $(w, '#plan-rv-reopen-0').click();
+  await settle(); await settle();
+  assert.deepEqual(decides(w), [['F1', 'defer', 1, 0, undefined], ['F1', 'open', 1, 1, undefined]]);
+  assert.ok($(w, '#plan-rv-accept-0'), 'the reopened finding takes a disposition again');
+});
+
+// Bug it catches: a finding shown as decided when `plan decide` refused it (an old round, another tab's newer write),
+// or a refusal that says nothing.
+test('a refused decide keeps the finding\'s state and the chat says why', async () => {
+  const w = await page();
+  w.refuse = 'F1';
+  $(w, '#plan-rv-defer-0').click();
+  await settle(); await settle();
+  assert.deepEqual(decides(w), [['F1', 'defer', 1, 0, undefined]]);
+  assert.doesNotMatch(findingText(w, 'F1'), /deferred/);
+  assert.ok($(w, '#plan-rv-accept-0') && !$(w, '#plan-rv-defer-0').disabled, 'F1 is open, and takes a disposition again');
+  assert.match($(w, '#plan-chat-log').textContent, /F1 was not recorded: review round 1 of plan 0123456789ab is stale/);
+});
+
+// Bug it catches: an open Decline form of F1 in one round carried over to the F1 of the next round, which `plan
+// review` numbers from F1 again: a decline of the new finding with the old reason.
+test('a new round drops the Decline form of the last one', async () => {
+  const w = await page();
   $(w, '#plan-rv-decline-1').click();
   typeIn(w, '#plan-rv-reason', 'Out of scope');
   await settle();
@@ -202,10 +270,8 @@ test('a new round drops the dispositions made on the last one', async () => {
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, round: next }]) });
   await review(w);
   assert.match($(w, '.plan-rv-round').textContent, /Review round 2/);
-  assert.doesNotMatch(findingText(w, 'F1'), /deferred/, 'round 2\'s F1 is open');
   assert.ok($(w, '#plan-rv-accept-0') && $(w, '#plan-rv-accept-1'), 'both findings of round 2 are open');
   assert.ok(!w.document.getElementById('plan-rv-decline-form'), 'no Decline form of round 1 is left open');
-  assert.ok($(w, '#plan-rv-send').disabled, 'nothing of round 1 to send');
 });
 
 // Bug it catches: a finding that names a decision or a pin with no way to it, a link that opens the stage on another
@@ -249,73 +315,6 @@ test('a finding links to the decision saved as the name its quote cites', async 
   const w = await page(4, { ...PLAN, decisions: [dec('D-01'), dec('d1')], decisionNames: ['d1', 'other'], round: { ...ROUND, findings: [ROUND.findings[0], f2] } });
   const links = Array.from(w.document.querySelectorAll('.plan-rv-finding[data-finding="F2"] .plan-rv-link'), (b) => b.textContent);
   assert.deepEqual(links, ['Open D-01'], `F2, quoting {"artifact":"decision/d1"}, links to D-01 alone: ${links}`);
-});
-
-// Bug it catches: Send dispositions named the finding and not its round, so a decline made on round 1's F1 in a tab
-// that had not read round 2 yet was recorded on round 2's F1, another finding (`plan decide` then refuses the old round).
-test('Send dispositions names the round the dispositions were made on', async () => {
-  const w = await page();
-  $(w, '#plan-rv-decline-0').click();
-  typeIn(w, '#plan-rv-reason', 'Out of scope');
-  $(w, '#plan-rv-decline-save').click();
-  await settle();
-  const next = { ...ROUND, round: 2, findings: [{ ...ROUND.findings[1], id: 'F1', title: 'Another finding' }] };
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, round: next }]) });  // round 2 ended in another tab
-  $(w, '#plan-rv-send').click();
-  await settle(); await settle();
-  assert.deepEqual(w.planPosts.map((p) => [p.body.finding, p.body.how, p.body.round]), [['F1', 'decline', 1]]);
-});
-
-// Bug it catches: a recorded decline with no Reopen, so a mistaken decline of a P0 stayed in the filing gate's
-// exceptions; or a Reopen kept on the Board only, with no `plan decide ... open` sent; or a Reopen sent with no
-// decided, so `plan decide` cannot refuse it over a newer decline of the same finding another tab recorded.
-test('a recorded decline can be reopened, and Send dispositions records the reopen', async () => {
-  const declined = { ...ROUND, findings: [{ ...ROUND.findings[0], disposition: { state: 'decline', reason: 'Not a flaw' }, decided: 2 }, ROUND.findings[1]] };
-  const w = await page();
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, round: declined }]) });
-  await review(w);
-  assert.match(findingText(w, 'F1'), /declined/);
-  assert.doesNotMatch(findingText(w, 'F1'), /not sent/);
-  $(w, '#plan-rv-reopen-0').click();
-  await settle();
-  assert.match(findingText(w, 'F1'), /reopened, not sent/);
-  assert.ok($(w, '#plan-rv-accept-0'), 'the reopened finding takes a disposition again');
-  w.planPosts.length = 0;
-  $(w, '#plan-rv-send').click();
-  await settle(); await settle();
-  assert.deepEqual(w.planPosts.map((p) => [p.url, p.body.finding, p.body.how, p.body.round, p.body.decided]), [[`api/plans/${PLAN.id}/decide`, 'F1', 'open', 1, 2]]);
-});
-
-// Bug it catches: a second finding accepted in a round: the first accept `plan decide` records marks the round stale,
-// so it refuses the second, which stayed accepted and not sent with Send dispositions off.
-test('Accept is off on the other findings once one finding of the round is accepted', async () => {
-  const w = await page();
-  $(w, '#plan-rv-accept-0').click();
-  await settle();
-  assert.ok($(w, '#plan-rv-accept-1').disabled, 'F2 cannot be accepted too');
-  assert.match($(w, '#plan-rv-accept-1').title, /F1 is accepted: a round takes one accept/);
-  $(w, '#plan-rv-reopen-0').click();
-  await settle();
-  assert.ok(!$(w, '#plan-rv-accept-1').disabled, 'F1 reopened: F2 may be accepted');
-});
-
-// Bug it catches: a Reopen not sent from this tab while another tab reopened the same finding and recorded a
-// corrected decline: once this tab read the list again, Send dispositions still sent the old Reopen, which cleared
-// the newer decline, so the filing gate blocked the P0 again.
-test('a Reopen of a decline that another tab has since recorded again is not sent', async () => {
-  const with1 = (d) => ({ ...ROUND, findings: [{ ...ROUND.findings[0], disposition: d }, ROUND.findings[1]] });
-  const w = await page();
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, round: with1({ state: 'decline', reason: 'Not a flaw', time: '2026-12-08T09:00:00Z' }) }]) });
-  await review(w);
-  $(w, '#plan-rv-reopen-0').click();
-  await settle();
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, round: with1({ state: 'decline', reason: 'Fixed in D-02', time: '2026-12-08T10:00:00Z' }) }]) });
-  await review(w);  // Confirm and run reads the plan list again: the other tab's decline comes in
-  assert.doesNotMatch(findingText(w, 'F1'), /reopened, not sent/);
-  w.planPosts.length = 0;
-  $(w, '#plan-rv-send').click();
-  await settle(); await settle();
-  assert.deepEqual(w.planPosts.filter((p) => /\/decide$/.test(p.url)), [], 'no plan decide F1 open over the newer decline');
 });
 
 // Bug it catches: the chat's /review sent as a planner turn (`/step`), which cannot run `plan review`, so no reviewer

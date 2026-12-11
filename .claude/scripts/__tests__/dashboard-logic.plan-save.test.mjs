@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan's save rules, called with plain data: the Mockup lab's Save of a new pin or box (parts/plan-mockup.js,
-// window.PLAN_MOCKUP.saveNew), and Review plan's marks while Send dispositions runs and the decision a quote of a saved
-// name links (parts/plan-review.js, window.PLAN_REVIEW), and the chat's read of the blocks the engine saved from an
+// window.PLAN_MOCKUP.saveNew), and the decision a quote of a saved name in Review plan links (parts/plan-review.js, window.PLAN_REVIEW), and the chat's read of the blocks the engine saved from an
 // answer (parts/plan-md.js and parts/plan-chat.js, window.PLAN_MD and PLAN_CHAT). Their own files' cases are locked as
 // this card's proved tests.
 import test from 'node:test';
@@ -32,16 +31,6 @@ test('mockup Save: a read that did not end is not said to be v3 saved again', as
   assert.match(said, /not saved: v3 could not be read again to check it \(the server answered 504\)/);
   assert.doesNotMatch(said, /saved again since/, 'v3 was not saved again');
   assert.match(await saved({ why: 'the server answered 409', status: 409 }), /not saved: v3 was saved again since you put it/, 'a 409 still says so');
-});
-
-// Bug it catches: while Send dispositions sent F1's accept, F1 could be reopened and F2 accepted; the send still
-// recorded F1, which made the round stale, so F2 stayed accepted and could not be sent.
-test('plan review: no mark is kept while Send dispositions runs', () => {
-  const f = (id) => ({ id, disposition: null }), r = { n: 1, findings: [f('F1'), f('F2')] }, st = { disp: {} };
-  assert.equal(RV.dispose(st, r.findings[0], 'accept', '', r), '');
-  assert.match(RV.dispose(st, r.findings[0], 'open', '', r, true), /Send dispositions is running/, 'F1 is not reopened mid-send');
-  assert.match(RV.dispose(st, r.findings[1], 'defer', '', r, true), /Send dispositions is running/, 'F2 is not marked mid-send');
-  assert.deepEqual(JSON.parse(JSON.stringify(RV.dispositions(st, r))).map((d) => [d.id, d.how]), [['F1', 'accept']], 'the draft is as it was sent');
 });
 
 // Bug it catches: a quote of decision/d1 linked through the name as saved now, gated on the planRev: a refresh that read

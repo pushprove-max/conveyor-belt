@@ -80,24 +80,23 @@ test('planBusy: a running plan, review round or filing command makes the list bu
 // Bug it catches (issue 3218): the Board compared the round's planRev, which a turn of talk alone raises, so it showed
 // a review stale that `plan list`'s saved.review and the filing gate still count; or it missed a real change.
 test('plan review: the reviewer cap is the plan record\'s seatsMax, and a round is stale only when saved.review is not true', () => {
-  const st = { reviewers: [{ lens: 'general', seat: null }], judge: true, disp: {} };
+  const st = { reviewers: [{ lens: 'general', seat: null }], judge: true };
   assert.equal(RV.capOf({ seatsMax: 2 }), 2);
   assert.ok(RV.addSeat(st, RV.capOf({ seatsMax: 2 })), 'a 2nd reviewer under a cap of 2');
   assert.ok(!RV.addSeat(st, RV.capOf({ seatsMax: 2 })), 'no 3rd reviewer under a cap of 2');
   [{}, { seatsMax: 0 }, { seatsMax: '6' }, { seatsMax: 2.5 }, null].forEach((p) => assert.equal(RV.capOf(p), 0, `no cap read from ${JSON.stringify(p)}`));
   const round = (rev) => ({ round: 1, state: 'done', key: { planRev: rev }, seats: [], findings: [] });
   const r = RV.roundOf({ planRev: 4, round: round(3) }).round;
-  assert.equal(RV.staleOf(st, r, false, { review: true }), '', 'a round of an older planRev that saved.review counts is current');
-  assert.equal(RV.staleOf(st, r, false, { review: false }), 'the decisions or mockups changed after review round 1');
-  assert.equal(RV.staleOf(st, r, false, null), 'the decisions or mockups changed after review round 1', 'no saved record: not counted');
-  assert.equal(RV.staleOf(st, { ...r, state: 'running' }, false, { review: false }), '', 'a round still running is not stale');
+  assert.equal(RV.staleOf(r, false, { review: true }), '', 'a round of an older planRev that saved.review counts is current');
+  assert.equal(RV.staleOf(r, false, { review: false }), 'the decisions or mockups changed after review round 1');
+  assert.equal(RV.staleOf(r, false, null), 'the decisions or mockups changed after review round 1', 'no saved record: not counted');
+  assert.equal(RV.staleOf({ ...r, state: 'running' }, false, { review: false }), '', 'a round still running is not stale');
   assert.match(RV.roundOf({ round: { ...round(1), key: {} } }).bad, /no planRev in its key/, 'a round with no planRev is not read');
 });
 
 // Bug it catches: an estimate that ignores the seat's model (one figure for every seat), one that counts a model the
-// host never reviewed on as free, or a Send dispositions order with an accept first: it marks the round stale, and
-// `plan decide` then refuses each decline after it.
-test('plan review: each seat is estimated by its own model, and accepts are recorded last', () => {
+// host never reviewed on as free.
+test('plan review: each seat is estimated by its own model', () => {
   const p = { seatUsd: [{ cli: 'codex', model: 'm1', effort: 'low', usd: 0.2, n: 1 }, { cli: 'codex', model: 'm1', effort: 'high', usd: 0.5, n: 3 },
     { cli: 'claude', model: 'm2', effort: 'high', usd: 1, n: 2 }] };
   assert.equal(RV.seatUsd(p, { cli: 'codex', model: 'm1', effort: 'high' }), 0.5, 'its own effort\'s mean');
@@ -106,10 +105,6 @@ test('plan review: each seat is estimated by its own model, and accepts are reco
   const c2 = { cli: 'claude', model: 'm2', effort: 'high' };
   assert.deepEqual(plain(RV.estimate(p, [{ cli: 'codex', model: 'm1', effort: 'high' }, c2], c2)), { reviewers: 1.5, judge: 1 });
   assert.deepEqual(plain(RV.estimate(p, [{ cli: 'claude', model: 'm3', effort: 'high' }], null)), { reviewers: null, judge: 0 });
-  const f = (id) => ({ id, disposition: null });
-  const st = { disp: { F1: { state: 'accept', reason: '' }, F2: { state: 'decline', reason: 'why' }, F3: { state: 'defer', reason: '' } } };
-  assert.deepEqual(plain(RV.dispositions(st, { n: 1, findings: [f('F1'), f('F2'), f('F3'), { id: 'F4', disposition: { state: 'defer' } }] })),
-    [{ id: 'F2', how: 'decline', round: 1, reason: 'why' }, { id: 'F3', how: 'defer', round: 1 }, { id: 'F1', how: 'accept', round: 1 }]);
 });
 
 // Bug it catches: an OpenCode seat with "no estimate" after a paid review on its model, in Start plan and Review plan:
@@ -123,25 +118,19 @@ test('plan review: an OpenCode seat is estimated from the spend recorded on its 
   assert.deepEqual(plain(RV.estimate(p, [s], s)), { reviewers: 0.04, judge: 0.04 });
 });
 
-// Bug it catches: a disposition sent with no round, so `plan decide` recorded a decline made on round 1's F1 on round
-// 2's F1, another finding; or a recorded decline that could not be reopened (Reopen refused, or the open never sent),
-// so it stayed in the filing gate's exceptions; or a draft left from before another tab recorded a disposition sent
-// over it with no Reopen.
-test('plan review: each disposition names its round, and a recorded one is changed only after a Reopen', () => {
-  const st = { disp: {} }, f = { id: 'F1', disposition: { state: 'decline', reason: 'old' } }, r = { n: 2, findings: [f] };
-  assert.equal(RV.dispositions({ disp: { F1: { state: 'defer', reason: '' } } }, { n: 7, findings: [{ id: 'F1', disposition: null }] })[0].round, 7);
-  assert.match(RV.dispose(st, f, 'defer'), /F1 is declined already: Reopen it first/);
-  st.disp.F1 = { state: 'defer', reason: '' };  // a draft from before the record: the record wins, and nothing is sent
-  assert.equal(RV.dispOf(st, f).state, 'decline');
-  assert.deepEqual(plain(RV.dispositions(st, r)), []);
-  assert.equal(RV.dispose(st, f, 'open'), '');
-  assert.equal(RV.dispOf(st, f), null, 'a reopened finding is open');
-  assert.deepEqual(plain(RV.dispositions(st, r)), [{ id: 'F1', how: 'open', round: 2 }]);
-  assert.equal(RV.dispose(st, f, 'defer'), '', 'a reopened finding takes another disposition');
-  assert.deepEqual(plain(RV.dispositions(st, r)), [{ id: 'F1', how: 'defer', round: 2 }]);
-  const free = { disp: {} }, open = { id: 'F2', disposition: null };
-  RV.dispose(free, open, 'defer'); RV.dispose(free, open, 'open');
-  assert.deepEqual(plain(RV.dispositions(free, { n: 2, findings: [open] })), [], 'an unsent defer reopened is nothing to send');
+// Bug it catches: a disposition sent with no round or count, so `plan decide` recorded a decline made on round 1's F1
+// on round 2's F1 (another finding), or over a newer write of another tab; a decline sent with a blank reason; a
+// recorded disposition replaced with no Reopen; or a disposition sent on a stale round, which `plan decide` refuses.
+test('plan review: each disposition names its round and count, and a recorded one is changed only after a Reopen', () => {
+  const f = { id: 'F1', disposition: { state: 'decline', reason: 'old' }, decided: 2 }, open = { id: 'F2', disposition: null }, r = { n: 7, stale: false };
+  assert.deepEqual(plain(RV.decideOf(r, open, 'defer')), { body: { finding: 'F2', how: 'defer', round: 7 } }, 'decided left out of a finding never decided: the host takes 0');
+  assert.deepEqual(plain(RV.decideOf(r, f, 'open')), { body: { finding: 'F1', how: 'open', round: 7, decided: 2 } });
+  assert.deepEqual(plain(RV.decideOf(r, open, 'decline', '  why ')), { body: { finding: 'F2', how: 'decline', round: 7, reason: 'why' } });
+  assert.equal(RV.decideOf(r, open, 'decline', '   ').cannot, 'Enter a reason to decline');
+  assert.match(RV.decideOf(r, f, 'defer').cannot, /F1 is declined already: Reopen it first/);
+  assert.match(RV.decideOf(r, open, 'open').cannot, /F2 is open already/);
+  assert.match(RV.decideOf({ n: 7, stale: true }, open, 'accept').cannot, /stale/);
+  assert.match(RV.decideOf(r, open, 'drop').cannot, /No disposition drop/);
 });
 
 // Bug it catches: Review plan's reviewers on other seats than the rows Start plan shows (two seat states, where the
@@ -235,15 +224,12 @@ test('plan review: a quote\'s artifact name links only on a round of the plan\'s
 });
 
 // Bug it catches: a second finding accepted in a round: the first accept `plan decide` records marks the round stale,
-// so it refuses the second, which stays accepted and not sent with Send dispositions off.
+// so it refuses the second; the Board must not send it, even from a list that gives the accept with no stale mark.
 test('plan review: a round takes one accept', () => {
-  const f = (id) => ({ id, disposition: null }), r = { n: 1, findings: [f('F1'), f('F2')] }, st = { disp: {} };
-  assert.equal(RV.dispose(st, r.findings[0], 'accept', '', r), '');
-  assert.match(RV.dispose(st, r.findings[1], 'accept', '', r), /F1 is accepted already/);
-  assert.deepEqual(plain(RV.dispositions(st, r)).map((d) => [d.id, d.how]), [['F1', 'accept']], 'F2 is not queued');
-  assert.equal(RV.dispose(st, r.findings[1], 'defer', '', r), '', 'another disposition is still taken');
-  RV.dispose(st, r.findings[0], 'open', '', r);
-  assert.equal(RV.dispose(st, r.findings[1], 'accept', '', r), '', 'F1 reopened: F2 may be accepted in its place');
+  const r = { n: 1, stale: false, findings: [{ id: 'F1', disposition: { state: 'accept', reason: '' }, decided: 1 }, { id: 'F2', disposition: null }] };
+  assert.match(RV.decideOf(r, r.findings[1], 'accept').cannot, /F1 is accepted already/);
+  assert.ok(RV.decideOf(r, r.findings[1], 'defer').body, 'another disposition is still taken');
+  assert.ok(RV.decideOf({ ...r, findings: [{ id: 'F1', disposition: null }, r.findings[1]] }, r.findings[1], 'accept').body, 'F1 reopened: F2 may be accepted in its place');
 });
 
 // Bug it catches: a picked issue's or report's brief held only its number or path and title, which the planner, in a
