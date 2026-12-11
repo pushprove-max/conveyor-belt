@@ -15,7 +15,7 @@
 #   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
 #   POST /api/plans/<id>/stop {repo, rev[, run]}         `plan stop --rev <rev>`, of that run only when run is given
 #   POST /api/plans/<id>/preflight {repo}                `plan preflight`: each check of a filing, nothing filed
-#   POST /api/plans/<id>/file {repo}                     `plan file`
+#   POST /api/plans/<id>/file {repo, rev}                `plan file --rev <rev>`
 #   POST /api/plans/<id>/review {repo, seats[, judge]}   `plan review`, each seat {cli, model, effort, lens} a --seat,
 #                                                        the judge {cli, model, effort} the --judge (plan_review_script())
 #   POST /api/plans/<id>/review {repo, reviewer, judge}  the same with one seat: the reviewer {cli, model, effort}, with
@@ -83,10 +83,10 @@ PLAN_BODY = 4 * PLAN_MESSAGE_MAX  # a message's characters may be up to 3 bytes 
 PLAN_PINS_BODY = 1 << 20
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, set()),
              'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run'}),
-             'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()), 'file': ({'repo'}, set()),
+             'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()), 'file': ({'repo', 'rev'}, set()),
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
              'pick': ({'repo', 'decision', 'option', 'rev'}, set()), 'pins': ({'repo', 'pins'}, set())}
-PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume|draft --rev` takes (plancmd(), lib/planrun.sh)
+PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume|draft|file --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'mockup': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
                'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
                'decide': PLAN_READ_LIMIT, 'pick': PLAN_READ_LIMIT, 'pins': PLAN_READ_LIMIT}
@@ -158,8 +158,10 @@ def plan_script(act, conv, plan, body):
     q = shlex.quote
     if act == 'stop':
         return f'{conv} plan stop {q(plan)} --rev {int(body["rev"])}' + (f' {int(body["run"])}' if 'run' in body else '')
-    if act in ('preflight', 'file'):
-        return f'{conv} plan {act} {q(plan)}'
+    if act == 'preflight':
+        return f'{conv} plan preflight {q(plan)}'
+    if act == 'file':  # on the planRev the owner confirmed: a batch drafted again since is refused, not filed
+        return f'{conv} plan file {q(plan)} --rev {int(body["rev"])}'
     if act == 'decide':
         return (f'{conv} plan decide {q(plan)} {q(body["finding"])} {q(body["how"])}{" -" if "reason" in body else ""} --round {body["round"]}'
                 + (f' --decided {body["decided"]}' if 'decided' in body else ''))

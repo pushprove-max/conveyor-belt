@@ -51,7 +51,7 @@ START = {'repo': 'sample', 'cli': 'claude', 'model': 'claude-opus-5-5', 'effort'
 POSTS = (('/api/plans', START), (f'/api/plans/{ID}/step', {'repo': 'sample', 'message': 'And the logout.'}),
          (f'/api/plans/{ID}/mockup', {'repo': 'sample', 'message': 'Draw it.'}), (f'/api/plans/{ID}/resume', {'repo': 'sample', 'rev': 3}),
          (f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 2}), (f'/api/plans/{ID}/preflight', {'repo': 'sample'}),
-         (f'/api/plans/{ID}/file', {'repo': 'sample'}))
+         (f'/api/plans/{ID}/file', {'repo': 'sample', 'rev': 3}))
 SEAT = {'cli': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
 REVIEW = {'repo': 'sample', 'seats': [dict(SEAT, lens='security'), dict(SEAT, model='claude-sonnet-5-5', lens='ux')], 'judge': dict(SEAT, effort='max')}
 DECLINE = {'repo': 'sample', 'finding': 'F2', 'how': 'decline', 'reason': 'Out of scope: the logout is its own issue.', 'round': 1}
@@ -158,6 +158,19 @@ class PlanRoutes(unittest.TestCase):
         self.end_runner()
         for want in (f'plan stop {ID} --rev 7', f'plan resume {ID} --rev 8'):
             self.assertIn(f'CONVEYOR_MAIN={HM} {want}\n', calls(), f'rev_sent: the host was not asked {want!r}')
+
+    def test_file_names_the_confirmed_rev_to_the_host(self):
+        # Bug it catches: File sent only the plan's id, so a batch that another session drafted again and had reviewed
+        # after the owner's preflight and Confirm was filed in its place: the host is given --rev, which `plan file`
+        # checks under the plan's lock, and a body with no rev, or one of another shape, runs nothing.
+        path = f'/api/plans/{ID}/file'
+        for body in ({'repo': 'sample'}, {'repo': 'sample', 'rev': '3'}, {'repo': 'sample', 'rev': -1}):
+            r = dh.post(path, body, self.adm)
+            self.assertEqual(r.status, 400, f'file_rev_refused: POST {path} {body} answered {r!r}')
+        self.assert_nothing_ran('file_bad_rev_runs_nothing')
+        r = dh.post(path, {'repo': 'sample', 'rev': 9}, self.adm)
+        self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} is filed'), f'file_rev: POST {path} with rev 9 answered {r!r}')
+        self.assertIn(f'CONVEYOR_MAIN={HM} plan file {ID} --rev 9', calls().splitlines(), f'file_rev_sent: the host was asked {calls()!r}')
 
     def test_preflight_answers_with_the_validators_own_refusal(self):
         # Bug it catches: Stage 5's preflight (parts/plan-file.js) shown a pass for a refused batch, or a refusal with

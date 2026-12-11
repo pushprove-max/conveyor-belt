@@ -43,8 +43,13 @@
     return { list, bad: raw.length - list.length };
   }
   // The saved artifacts of plan record p (CT_SHELL.planSaved), and version: p lists a mockup version (versionsOf), which
-  // opens stage 3 while a decision has no pick (CT_SHELL.planStages).
-  const savedOf = (p) => ({ ...window.CT_SHELL.planSaved(p), version: versionsOf(p).list.length > 0 });
+  // opens stage 3 while a decision has no pick (CT_SHELL.planStages), and batch: p has a stored batch, of any shape
+  // (`plan list`'s batch: null with none) of a plan record, which opens stage 5, where PLAN_FILE.batchOf reads it or
+  // says why not.
+  function savedOf(p) {
+    const s = window.CT_SHELL.planSaved(p);
+    return { ...s, version: versionsOf(p).list.length > 0, batch: s.plan && p.batch !== null && p.batch !== undefined };
+  }
   // Whether p is a pin or box as the lab writes it (keep() in composer()): a pin of the plan list of any other shape is
   // left out, never drawn.
   const KINDS = ['pin', 'box'], STATUSES = ['open', 'addressed'];

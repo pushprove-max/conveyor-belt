@@ -21,3 +21,18 @@ t_planfiledolddata() {
     && [ "$(jq -r .title "$STUB/filed" 2>/dev/null | paste -sd,)" = Start,Store ] \
     || fail "a resumed filing refused a frozen issue made before the Data rule, or did not file the rest: $(cat "$T/$CASE/out" "$STUB/filed" 2>/dev/null)"
 }
+
+# Bug it catches: the Board's File sent only the plan's id, so a batch that another session drafted again and had
+# reviewed after the owner preflighted and confirmed rev r was frozen and filed in its place. `plan file --rev r` must
+# refuse once the plan is past r, file nothing and keep no filing; on the rev it is at, it files.
+t_planfilerev() {
+  local r
+  pf_setup
+  r=$(jq .planRev "$ST/plans/$PFID/plan.json")
+  pf_batch "${PFB2/'The batch is kept.'/'The batch is kept, drafted again.'}" "$PFB3"  # the redraft, then its review
+  ! loop plan file "$PFID" --rev "$r" > "$T/$CASE/out" 2>&1 && grep -q "is at planRev $((r + 1)), not $r" "$T/$CASE/out" \
+    || fail "plan file --rev $r did not refuse the batch drafted again at rev $((r + 1)): $(cat "$T/$CASE/out")"
+  pf_nowrite "plan file --rev of a plan that changed since"
+  loop plan file "$PFID" --rev "$((r + 1))" > "$T/$CASE/out" 2>&1 && [ "$(wc -l < "$STUB/filed")" = 3 ] \
+    || fail "plan file --rev $((r + 1)), the rev the plan is at, did not file its 3 issues: $(cat "$T/$CASE/out")"
+}

@@ -709,7 +709,9 @@ and a progress bar. The stage you are on is under the row, with **Previous stage
 tick in place of its number only when the plan has saved its result and you are not on that stage. You can open a stage only when the plan
 has saved the result of each stage before it. **Mockup lab** also opens when the plan has a mockup version, even if a
 decision has no pick yet. **File held issues** also opens when a filing of the plan has started, even if the review is
-stale, so you can see its journal and go on with it. **Mockup lab** gets a tick without a mockup when the plan's batch
+stale, so you can see its journal and go on with it. It also opens when the plan has a batch of issues, so you can read
+the drafted issues while their review runs or after it fails. **File** stays off until a preflight passes, and a
+preflight needs a review that passed. **Mockup lab** gets a tick without a mockup when the plan's batch
 names no mockup and no issue has a `Mockup lines:` line. **Decisions** gets a tick when the plan has saved 1 decision
 or more that the Board can read, and each decision it saved has a choice, also a second copy of a decision that the
 Board does not show. A decision saved under the name `plan` or `batch` does not count. A click does not mark a stage done: it only moves
@@ -883,16 +885,20 @@ title and its states: **Created**, **Held**, **Visible change**, **Benefit** and
 Markdown body, as it is filed** to see the body as GitHub gets it, with the plan's line at its end. A `Depends on:`
 line names `@k` by its issue number once `@k` is filed. **Run preflight** does each check of the filing on the build
 machine, and files nothing. If a check fails, the box shows the first refusal of the batch validator, in its own words,
-with each line it gives, for example each mockup control that no issue builds.
+with each line it gives, for example each mockup control that no issue builds. Under the refusal, **Draft the issues
+again** asks the planner to write the plan and its issues again. Tell the planner in the chat what to change first,
+for example the wording of an issue: the draft reads the whole chat. It asks you to confirm in the bar. When the draft
+stores a new batch, review the plan again, then run the preflight again.
 If the plan changes while the preflight runs, the Board keeps no answer, and the bar asks you to run it again.
-If this stage closes while the preflight runs (for example, a stage before it is no longer done), the bar shows the answer.
+If this stage closes while the preflight runs, the bar shows the answer.
 If the stored batch is not one that a filing takes, the box shows no issues: run the preflight to see why. **File N held issues** is on only when the preflight of the plan's revision now passes, and you approved
 each visible change. An issue with a section `## What customers or staff will see` that names a change shows
 **Approve visible wording**. A `Visible change approved:` line in the body is not your yes. Your yes holds only for
 that wording. If the planner changes the wording, the yes is
 cancelled and the issue shows **Wording changed: approve it again**. The yes stays in this browser tab only, and puts
 no `Visible change approved:` line in the issue. **File** asks you to confirm in the bar, with the
-plan's revision. Only an admin can run a preflight or file a plan.
+plan's revision. If the plan is at another revision when the filing starts, for example because another session
+drafted the batch again, nothing is filed and the bar shows why. Only an admin can run a preflight or file a plan.
 
 If a filing stops part way, the box shows the filing journal: a line for each issue that tells you if it is filed,
 held, attached to `@1` and has its mockup, or is not filed. It also tells you what to do next. If GitHub may have an

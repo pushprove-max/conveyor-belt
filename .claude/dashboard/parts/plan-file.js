@@ -191,7 +191,11 @@
     });
     return card;
   }
-  // Stage 5 drawn from api: {plan, dr, busy, preflight(), file(), approve(at, text), decision(id)} (plan-page.js's),
+  // The words of the draft turn that Draft the issues again arms on plan p: the planner gets the whole talk, so what
+  // you asked in the chat (the wording of an issue, say) reaches it.
+  const draftLabel = (p) => `Draft the issues of plan ${p.id} again from its decisions, its newest mockup and what you said in the chat`;
+  // Stage 5 drawn from api: {plan, dr, busy, preflight(), file(), arm(act, body, label), approve(at, text), decision(id)}
+  // (plan-page.js's; arm, its armNewest(): an action armed in the bar on the plan's planRev),
   // with the nodes of tail (the stepper's foot and the chat) under it in the left column; the preview is the right
   // column, the full height of both, so it stays in view while the page scrolls down to the chat.
   function el(h, ctx, api, tail) {
@@ -216,6 +220,12 @@
       why.dataset.by = 'code';
       why.append(h('strong', 'why-label', 'First refusal from the batch validator:'));
       box.append(fill(ctx, why, st.pre.text));
+      // A batch drafted from decisions and mockups that did not change is fresh, so Review plan drafts it no more,
+      // and a chat turn cannot store a batch: this draft turn is the Board's way to write it again.
+      const again = h('button', 'btn', 'Draft the issues again');
+      again.type = 'button'; again.id = 'plan-file-draft'; again.disabled = api.busy || Boolean(filing);
+      again.addEventListener('click', () => api.arm('draft', { rev: p.planRev }, draftLabel(p)));
+      box.append(again);
     }
     const g = gate(p, st), foot = h('div', 'plan-bar-row'), file = h('button', 'btn btn-primary', g.label);
     file.type = 'button'; file.id = 'plan-file'; file.disabled = api.busy || !g.ok;

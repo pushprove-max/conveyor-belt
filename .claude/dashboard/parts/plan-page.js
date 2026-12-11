@@ -408,7 +408,7 @@
     if (name === 'more' && !d) return fail('The plan has no decision to give more options for.');
     const g = name === 'file' ? window.PLAN_FILE.gate(p, window.PLAN_FILE.stateOf(dr, p.id)) : null;
     if (g && !g.ok) return fail(`Not armed: ${g.why}`);
-    const body = spec.message ? { message: spec.message(p, d) } : {};
+    const body = spec.message ? { message: spec.message(p, d) } : { rev: p.planRev };  // File's: `plan file --rev`, the rev armed
     return arm({ act: spec.act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label: spec.label(p, d), body });
   }
   // Text sent to the planner of the plan in view as a turn, at once (no confirmation): its answer comes into the chat.
@@ -720,8 +720,8 @@
   // The chat's links of plan (PLAN_MD.el's to, and draftRun and mockupRun: its last draft and mockup turns, plan-chat.js
   // savedAs()): its decisions and mockup versions, and the stages they open; none with no plan. A mockup link opens stage 3 on that
   // version, as a pick of it in the lab's list does: a change of version closes the composer, which holds the pin of
-  // the version it was opened on. A stage the stepper keeps shut (CT_SHELL.planStages: a stage before it has no
-  // artifact) gives no move, so its link is plain text and never opens another stage.
+  // the version it was opened on. A stage the stepper keeps shut (CT_SHELL.planStages: a stage before it has no artifact,
+  // and for stage 5 the plan has no batch either) gives no move, so its link is plain text and never opens another stage.
   function chatTo(plan) {
     if (!plan) return undefined;
     const st = () => window.PLAN_MOCKUP.stateOf(draftOf(view.repo), plan), open = (n) => CT().planStages(window.PLAN_MOCKUP.savedOf(plan), n).at === n;
@@ -756,8 +756,8 @@
           const kept = !r.failed && now === rev;
           if (kept) st.pre = { rev, ok: res.ok, text };
           // The answer shows in stage 5 only while it is kept and stage 5 is open; else it goes to the bar, so it is
-          // never dropped unseen (an Accept stored by another session makes the review stale with no new rev, which
-          // shuts stage 5).
+          // never dropped unseen (stage 5 stays open while the plan has a batch, CT_SHELL.planStages, so an Accept that
+          // another session stores, which makes the review stale with no new rev, leaves the answer in stage 5).
           if (kept && stagesOf(repo, 5).at === 5) return;
           const why = r.failed ? `The Board could not read the plans again, so it kept no answer of the preflight (${r.failed}).`
             : !kept ? `The plan changed from rev ${rev} to rev ${now} while Preflight ran, so its answer is not kept: run it again.`
@@ -914,7 +914,7 @@
     let tail = [foot, chatEl(h, ctx, dr, plan)];
     // Stage 5 holds the foot and the chat in its left column, beside its sticky preview (parts/plan-file.js).
     if (s.n === 5) {
-      body = [window.PLAN_FILE.el(h, ctx, { plan, dr, busy: dr.busy, preflight, file: () => run('file', false), approve: approveVisible, decision: toDecision }, tail)];
+      body = [window.PLAN_FILE.el(h, ctx, { plan, dr, busy: dr.busy, preflight, file: () => run('file', false), arm: armNewest, approve: approveVisible, decision: toDecision }, tail)];
       tail = [];
     }
     right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr, r), ...body, ...tail);

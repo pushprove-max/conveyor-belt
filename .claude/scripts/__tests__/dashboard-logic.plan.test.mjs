@@ -50,6 +50,14 @@ test('planStages: a saved mockup opens stage 3 while a decision has no pick, and
   assert.equal(r.at, 3, 'stage 5 asked for shows stage 3, not stage 2');
 });
 
+// Bug it catches: a draft's stored batch could not be seen while its review ran or after the review failed, as stage 5
+// opened only on a review that passed, so the chat's Issues draft link was plain text.
+test('planStages: a stored batch opens stage 5 before its review passes', () => {
+  const r = plain(CT.planStages({ plan: true, decision: true, mockup: true, review: false, batch: true }, 5));
+  assert.deepEqual(r.stages.map((s) => [s.done, s.open]), [[true, true], [true, true], [true, true], [false, true], [false, true]]);
+  assert.equal(r.at, 5, 'stage 5 asked for is shown, not cut to stage 4');
+});
+
 // Bug it catches: the stepper shows a stage past the last open one (its way forward not shut), or an invalid stage
 // number (0, 6, a fraction, a string) opens some stage other than 1.
 test('planStages: a stage past the last open is cut back to it, an invalid stage number is 1', () => {

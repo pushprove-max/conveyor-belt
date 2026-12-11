@@ -1009,8 +1009,10 @@ Plans:
   `.conveyor/project.json`) as it is filed, with its plan line and each `Depends on: @<k>` counted as the number that
   the filing gives `@<k>` (the last issue number GitHub gave in the repository, deleted issues included, plus k), or a
   repository that `gh` files in and cannot read.
-- `plan file <id>` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
-  artifact <id> decision batch <file>`), so the review reads it too. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
+- `plan file <id> [--rev <planRev>]` files the plan's batch. The batch is the plan's decision `batch` (`plan draft <id>`, or `plan
+  artifact <id> decision batch <file>`), so the review reads it too. With `--rev`, the command files nothing when the
+  plan is at another revision: for example, when another session drafted the batch again after you checked it. The
+  Board's **File** gives the revision you confirmed. It is one JSON object: `{"plan": "<decision>", "mockup": "<mockup>",
   "issues": [{"title": "...", "body": "..."}, ...]}`. `plan` names the decision that holds the plan's Markdown.
   `mockup` names the approved mockup, and can be left out. `issues` has 2 to 40 issues: `@1` is the umbrella, `@2`
   to the last are its children, in order. `@1` is not built, so it cannot have a `Mockup lines:` line outside a fenced code block. The command

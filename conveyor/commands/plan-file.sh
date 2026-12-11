@@ -351,7 +351,7 @@ pfclaim() {
     --found:3) u=$(pfrepo "$j" known) || return 1; l=$u
       if [ -z "$u" ] && [[ $3 =~ ^(https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+)/issues/[1-9][0-9]*$ ]]; then l=${BASH_REMATCH[1]}; fi
       [[ -n $l && $3 == "$l"/issues/* && ${3#"$l"/issues/} =~ ^[1-9][0-9]*$ ]] && fn=${3##*/} || { plandie "plan $id: --found takes the link of an issue of ${u:-a repository} (${u:-https://<host>/<owner>/<name>}/issues/<n>), not: ${3:0:200}; nothing changed"; return; } ;;
-    *) plandie "plan file takes <id> [--found <issue link> | --not-filed], not: ${*:2}; nothing changed"; return ;;
+    *) plandie "plan file takes <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: ${*:2}; nothing changed"; return ;;
   esac
   if [ -f "$j" ]; then
     jqget "$(<"$j")" state st pid pid pstart ps || return 1
@@ -429,13 +429,16 @@ pfcreate() {
   pfstop "$id" "planissues ended with exit ${rc:-?}: ${x% }" && pfreport "$id" >&2
   plandie "plan $id: its filing stopped; nothing is filed again, so no issue is filed twice: look on GitHub for the ambiguous issue, then run plan file $id --found <its link> if it is there, or plan file $id --not-filed if it is not, and the filing goes on from there; the journal is $d/journal.json" 1
 }
-# `plan file <id> [--found <issue link> | --not-filed]`: the plan's batch filed (pfclaim(), pfcreate()), then each
+# `plan file <id> [--rev <planRev>] [--found <issue link> | --not-filed]`: the plan's batch filed (pfclaim(), pfcreate()), then each
 # issue held with the built label off (ready), each child attached to @1 as its sub-issue (conveyor.sh parts) and
 # the frozen mockup stored as each UI child's (conveyor.sh mockup), each step recorded in the journal when it is done. A step that fails stops the filing, exit 1;
-# `plan file <id>` again goes on from it (with --found or --not-filed after a create that stopped part way).
+# `plan file <id>` again goes on from it (with --found or --not-filed after a create that stopped part way). With
+# --rev (the Board's File sends the planRev it was confirmed on) the claim runs only while the plan is at that planRev,
+# checked under the plan's lock (planat()): a batch drafted again since then is refused, not frozen.
 pffile() {
-  local id=$1 d=$PLANS/$1/filing rc=0 k n p x s=''
-  planlocked "$id" pfclaim "$@" || rc=$?
+  local id=$1 d=$PLANS/$1/filing rc=0 k n p x s='' rev=''
+  if [ "${2-}" = --rev ]; then rev=$3; set -- "$1" "${@:4}"; fi
+  planlocked "$id" planat "$id" "$rev" pfclaim "$@" || rc=$?
   [ "$rc" != 3 ] || return 0
   [ "$rc" = 0 ] || return "$rc"
   # Each write of the filing (pfcreate, the label edits, and the parts and mockup commands: each gh reads GH_REPO) goes to the journal's

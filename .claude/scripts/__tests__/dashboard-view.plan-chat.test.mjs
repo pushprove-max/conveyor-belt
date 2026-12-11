@@ -445,15 +445,16 @@ test('the planner\'s answer is drawn as Markdown: a numbered list, a table, a he
 test('saved decision, plan and issues blocks and a saved mockup show as links that open their stage', async () => {
   const w = await page(), json = (id, title) => JSON.stringify({ id, title, options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] });
   const dec = (id, title) => `\`\`\`decision\n${json(id, title)}\n\`\`\``, draft = '```plan\n1. First step\n```\n\n```issues\n[{"title":"a"},{"title":"b"}]\n```';
-  // D-02 first, so stage 2 opens on it: the link must move it to D-01. A fresh draft: no review yet, so stage 5 is shut.
+  // D-02 first, so stage 2 opens on it: the link must move it to D-01. A fresh draft: its batch is stored (the plan
+  // list's batch, planbatch()), and its review has not passed yet.
+  const item = (at, title) => ({ at, title, body: '## Cause\nx', ui: false, seen: 'none', section: null, approved: false, benefit: 'ok' });
   const sha = (c) => c.repeat(64), plan = { ...PLAN, planRev: 2, run: 6, draftRun: 6, saved: { decision: true, mockup: true, review: false, filed: false },
-    decisions: [DECISIONS[1], DECISIONS[0]], decisionNames: ['d2', 'd1'],
+    decisions: [DECISIONS[1], DECISIONS[0]], decisionNames: ['d2', 'd1'], batch: [item(1, 'a'), item(2, 'b')], filing: null,
     mockups: [{ name: 'v1', sha256: sha('a') }, { name: 'v2', sha256: sha('b') }, { name: 'v3', sha256: sha('c') }] };
   const fetch = w.fetch, seen = frameSeen(w, () => 200);  // stage 3 reads its version's page, and its frame is served
   w.fetch = (url, opt) => seen(url, opt) || (!opt && /^plan\/mockup\?/.test(url) ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('<main></main>') }) : fetch(url, opt));
   w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 1, more: false };
-  let plans = [plan];
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(plans) });
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
   w.talkReply = () => ({ messages: [{ run: 2, role: 'user', text: 'Decide.' },
     { run: 2, role: 'assistant', text: `1. The store:\n   \`\`\`decision\n   ${json('D-01', 'Store')}\n   \`\`\`\n\n${dec('D-02', 'Not kept')}\n\n${dec('D-09', 'Gone')}` },
     { run: 2, role: 'note', text: 'decision block 2 not saved: it does not have 2 to 4 options' },
@@ -473,18 +474,19 @@ test('saved decision, plan and issues blocks and a saved mockup show as links th
   for (const [b, what] of [[mock, 'a mockup turn'], [old, 'a draft turn'], [html, 'an HTML block']]) assert.match(b.querySelector('pre').textContent, /"id":"D-01"/, `a decision block of ${what} stays code`);
   assert.equal(btns('Decision D-01: Store').length, 1, 'no other block is a button of D-01');
   assert.ok(/Plan draft/.test(fresh.textContent) && fresh.querySelector('ol li').textContent === 'First step', 'the plan block as Markdown under Plan draft');
-  assert.ok(!btn('Issues draft: 2 issues') && /Issues draft: 2 issues/.test(fresh.textContent), 'with no review yet, stage 5 is shut: the line is plain text');
+  // Bug it catches (review F2 of #3216): with the review not passed, stage 5 was shut and this line plain text, so the
+  // drafted issues could not be seen while the review ran or after it failed.
+  assert.ok(btn('Issues draft: 2 issues'), 'with no review passed yet, the stored batch opens stage 5: the line is its button');
   btn('Mockup v2').click();
   await settle(); await settle();
   assert.equal($(w, '#plan-mock-ver').value, 'v2', 'stage 3 at v2, not the newest v3');
   btn('Decision D-01: Store').click();
   await settle();
   assert.match($(w, '.plan-decisions [aria-current="step"]').textContent, /D-01 · Store/, 'stage 2 with D-01 in view, not the first decision D-02');
-  plans = [{ ...plan, saved: { ...plan.saved, review: true } }];  // its review is done: stage 5 opens
-  advance(w, 30000); await settle(); await settle();  // the page's own list read
   btn('Issues draft: 2 issues').click();
   await settle(); await settle();
-  assert.ok($(w, '.plan-stage[data-stage="5"]'), 'stage 5');
+  assert.ok($(w, '.plan-stage[data-stage="5"]'), 'stage 5, with no review passed');
+  assert.equal(w.document.querySelectorAll('#plan-file-preview .plan-file-issue').length, 2, 'it shows the 2 drafted issues');
 });
 
 // Bug it catches: a saved-talk read that failed was kept as the read of that plan record, so the chat never asked

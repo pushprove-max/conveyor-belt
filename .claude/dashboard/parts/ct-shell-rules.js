@@ -303,13 +303,14 @@
   // mockup with version false (no version listed, as a batch that needs none saves it: PLAN_MOCKUP.savedOf) does not
   // open it, as the lab would have no version to show. Stage 5 is
   // open too while the plan has a filing journal (saved.filing): a filing begun can go on, or wait for what GitHub
-  // holds, after its review went stale. at: the stage asked for, cut to the last open stage (an unknown one is 1). met:
-  // the count done.
+  // holds, after its review went stale; and while it has a batch (saved.batch, PLAN_MOCKUP.savedOf): the drafted
+  // issues show while their review runs or after it fails (File stays gated by a preflight, which checks the review).
+  // at: the stage asked for, cut to the last open stage (an unknown one is 1). met: the count done.
   function planStages(saved, want) {
     const s = obj(saved) || {};
     let open = true;
     const stages = PLAN_STAGES.map(([n, name, line, art]) => {
-      const kept = (art === 'mockup' && s.mockup === true && s.version !== false) || (art === 'filed' && s.filing === true);
+      const kept = (art === 'mockup' && s.mockup === true && s.version !== false) || (art === 'filed' && (s.filing === true || s.batch === true));
       const st = { n, name, line, done: s[art] === true, open: open || kept };
       open = open && st.done;
       return st;
