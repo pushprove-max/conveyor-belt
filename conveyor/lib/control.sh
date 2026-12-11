@@ -2182,7 +2182,8 @@ control() { # [action [arguments]]
     done
   fi
   # A release (a now too) dates only the issues the record held; an adopt, or the filing hooks' Queue, only those it held now.
-  case $a in hold) movedlocked movedhold hold "$new" "$@" ;; adopt | start | filing) x=$(jq -r --argjson c "$c" '.held - $c.held | .[]' <<<"$new")
+  # A hold not by a split or a card's question (CONVEYOR_HOLDBY) is the owner's (own).
+  case $a in hold) x=own; [[ ! ${CONVEYOR_HOLDBY:-} =~ ^(split|ask)$ ]] || x=hold; movedlocked movedhold "$x" "$new" "$@" ;; adopt | start | filing) x=$(jq -r --argjson c "$c" '.held - $c.held | .[]' <<<"$new")
     [ -z "$x" ] || movedlocked movedhold hold "$new" $x ;; release | now) x=$(jq -r --argjson u "${um:-[]}" '.held as $h | $ARGS.positional[] | select(tonumber? // "" | IN($h[]) and (IN($u[]) | not))' --args "$@" <<<"$c")
     [ -z "$x" ] || movedlocked movedhold release "$new" $x ;; esac
   # The parts of each umbrella released (um, above), once the release is saved on it: a failure here leaves held
@@ -2534,12 +2535,17 @@ RULED='def ruled($c): .by != null and ((.by.labels | any(IN($c.rules.never[])))
 # read of the issue (by, other), so a rule turned off before its release still keeps it in Held. A release of an issue
 # with no `by` (no entry yet, or one a hold wrote) cannot judge the rules or what else holds it: it marks left and keeps
 # the rules it saw, and the next snapshot judges both by what it saw (movedsaw(), pylib/snapshot/snaptail.py).
-movedhold() { # <hold|release> <the control record as it now stands> <issue>...
+# own is the owner's hold (`control hold` not by a split or a card's question): it is a hold that also dates owned, the
+# owner's last hold of the issue while it stays in Held, as a hold of an issue there already keeps at. The Foreman's
+# released-but-held check reads it (pylib/foreman/relheld.py); a hold after the issue left Held drops an older one.
+movedhold() { # <hold|own|release> <the control record as it now stands> <issue>...
   local m new a=$1 c=$2; shift 2; m=$(movedread)
   new=$(jq -c --arg a "$a" --argjson c "$c" --arg t "$(clock)" "$RULED"'
+    def own: if $a == "own" then .owned = $t else . end;
     reduce $ARGS.positional[] as $k (.; .[$k] |= if $a == "release" then (if .other or ruled($c) then . else . + {left: $t, seen: $t}
         + if .by == null then {rules: $c.rules} else {} end end)
-      elif .col == "held" and .left == null then .seen = $t else . + {col: "held", at: $t, seen: $t} | del(.left, .rules, .dep) end) | with_entries(select(.value != null))' --args "$@" <<<"$m") \
+      elif .col == "held" and .left == null then .seen = $t | own else . + {col: "held", at: $t, seen: $t} | del(.left, .rules, .dep, .owned) | own end)
+      | with_entries(select(.value != null))' --args "$@" <<<"$m") \
     && movedwrite "$new" || echo "conveyor: cannot write $MOVED; Held's time for $* is dated by the next snapshot" >&2
 }
 # Under moved.json's lock: `control depends <issue> add` gave the issue its first dependency it waits on. An entry

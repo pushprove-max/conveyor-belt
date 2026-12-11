@@ -776,6 +776,15 @@ session asked is named too, as `not yet reported: asks #N (card <id>)`, on any t
 until it asks you about that card, you answer a question that names the card, or the card leaves its decision step.
 With auto on in full, a card whose question `auto decide` lists under `## Waiting for the owner` in the auto log
 also lets the turn end: the question waits for you. The auto log on the build host that has the card counts too.
+A split part that is still held after you released its issue is named too, as `not yet reported: released but held
+<card id> (issue #N)`, on any turn. A part filed as a GitHub issue is named by its number, as `released but held #M
+(issue #N)`. This shows that your release did not reach the part. The Foreman cannot end the turn until it runs
+`control release <card id>` (or `control release M`) on the part, holds it again because you said so (`control
+hold <card id>` or `control hold M`), or asks you a question that names the card. A question names `#M` with its
+project, as `alpha #M`, or with its repository, as `example/alpha#M`: a bare `#M` can be an issue of another project.
+A part held for its own reason is not named: it waits for your yes to a visible change, it waits on another card or
+issue (a part that `control force` lets past that wait does not count), or you held it after the release. To find a wait, the check makes a new snapshot when the turn ends, so the
+wait is the same one the pick sees at that time. When that snapshot cannot be made, the part is named.
 An act logged with `auto act`, or an answer you void, does not count for such a card. The act or the question
 names the card by its id. A card that the wake names by its issue can also be named by its project and issue
 together, as `alpha #7`, or by the project's GitHub repository and the issue, as `example/alpha#7` or the issue's

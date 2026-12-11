@@ -98,7 +98,8 @@ def movedsaw(f, o, t):
     before the release, keeps its Held time. A rule turned off after the release brings it back to Held: that entry
     keeps its left. So does a first dependency it waits on, added after the release (dep, moveddep(), lib/control.sh):
     for that entry its dependencies do not count (nodep in place of other), but a label or anything else besides them
-    still does. An entry with no column (a release before the first sight) is not kept. moved.json that cannot be read,
+    still does. An issue that keeps its time in Held keeps its owned too (the owner's last hold, movedhold()), in
+    moved.json, not in the sight. An entry with no column (a release before the first sight) is not kept. moved.json that cannot be read,
     or does not hold an object, is read as {}; a control record that cannot be read leaves gone empty: the snapshot
     keeps the holds it saw."""
     p = f.path("MOVED")
@@ -117,13 +118,17 @@ def movedsaw(f, o, t):
             else:
                 m[k] = {a: b for a, b in m[k].items() if a not in ("left", "rules", "dep")}
         gone = gonenow(f, o, stay)
-        sight = {}
+        sight, owned = {}, {}
         for k, s in o.items():
             e = m.get(k)
-            at = (g(e, "at") if jcmp(g(e, "col"), g(s, "col")) == 0 and g(e, "left") is None
+            same = jcmp(g(e, "col"), g(s, "col")) == 0 and g(e, "left") is None
+            at = (g(e, "at") if same
                   else g(e, "left") if g(e, "col") == "held" and g(e, "left") is not None and g(s, "col") == "queue" else t)
             sight[k] = {"col": g(s, "col"), "other": g(s, "other"), "by": g(s, "by"), "seen": t, "at": at}
-        new = {**sight, **{k: v for k, v in m.items() if jcmp(g(v, "seen"), t) >= 0}}
+            own = g(e, "owned")
+            if same and g(s, "col") == "held" and isinstance(own, str):
+                owned[k] = {**sight[k], "owned": own}
+        new = {**sight, **owned, **{k: v for k, v in m.items() if jcmp(g(v, "seen"), t) >= 0}}
         for k in gone:
             new[k] = m.get(k)
         new = {k: v for k, v in new.items() if g(v, "col") is not None}

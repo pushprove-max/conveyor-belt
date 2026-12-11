@@ -75,11 +75,15 @@ testcardact() { # <hold | release | shut> <card id>...
   # it, so a Needs-you item's old Release it does not release a hold set after the card was filed held (a card's
   # release has no HOLDLOG line). It is a mark, not a time: a clock set back would date a new hold before the item.
   # One held already keeps its reheld, or none. A release takes away filedheld too (tcput(), lib/testaction.sh): the
-  # hold the card was filed with is gone.
-  jq -c --argjson ids "$ids" --arg a "$act" --argjson g "$given" 'def named: (.id | IN($ids[])) or (.card | IN($ids[]));
+  # hold the card was filed with is gone. Each hold, of a card held already too, stamps heldat (clock()): the time of the
+  # owner's last hold of the card, which the Foreman's released-but-held check (pylib/foreman/relheld.py) takes as its
+  # own hold, not its issue's, when it is at or after the issue's release; a release takes it away with held.
+  x=''; [ "$act" != hold ] || x=$(clock) || { exec {lock}>&-; echo "conveyor: the clock could not be read; nothing changed" >&2; return 1; }
+  jq -c --argjson ids "$ids" --arg a "$act" --argjson g "$given" --arg t "$x" 'def named: (.id | IN($ids[])) or (.card | IN($ids[]));
     def mark: if has("foreman") then . else .foreman = (.held == true and (.file | type) == "string") end;
     {cards: (if $a == "shut" then map(select((named and (.card == null or (.card | IN($g[])))) | not))
-      else map(if named then mark | (if $a != "hold" then del(.held, .reheld, .filedheld) elif .held == true then . else .held = true | .reheld = true end)
+      else map(if named then mark | (if $a != "hold" then del(.held, .reheld, .filedheld, .heldat) elif .held == true then .heldat = $t
+        else .held = true | .reheld = true | .heldat = $t end)
         else . end) end)}' <<<"$rec" > "$TACARDS.new" && mv -f "$TACARDS.new" "$TACARDS" \
     || { rm -f "$TACARDS.new"; exec {lock}>&-; echo "conveyor: the record of the Tests page's cards could not be written; nothing changed" >&2; return 1; }
   exec {lock}>&-

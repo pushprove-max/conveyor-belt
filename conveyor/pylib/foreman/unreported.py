@@ -34,7 +34,9 @@ while the Foreman replied "Idle"). So is a card health lists in its asks for 2 m
 reported: asks <ref> (card <id>)": only the owner's answer clears it: this turn's AskUserQuestion that names it, or an
 owner's ruling (source "ask", not void) since it asked whose question names it; a standing act does not. With auto on in
 full the owner is away and the picker is refused, so its question listed for the owner in the auto log clears it too
-(bug, issue 2675). Its age is read on the clock common.filing_now gives (CONVEYOR_NOW when set)."""
+(bug, issue 2675). Its age is read on the clock common.filing_now gives (CONVEYOR_NOW when set).
+A split part held under an issue released after the hold is held so too, at every stop, as "not yet reported: released
+but held <card id> (issue #<n>)" (relheld.py)."""
 import glob
 import os
 import re
@@ -53,7 +55,7 @@ from ..snapshot.jqv import (
     truth,
     unique,
 )
-from . import common, common_wake
+from . import common, common_wake, relheld
 
 
 def line_repo(line, repos):
@@ -163,6 +165,12 @@ def names(texts, c, r, n, slug):
     return any(p.search(x) for x in texts if isinstance(x, str) for p in pats)
 
 
+def record_slug(r):
+    """The repository of the record r where its belt runs: "" when it does not read."""
+    m = common.recmain(r)
+    return ((common.host_slug(m) if common.host_ssh() else common.repo_slug(m)) or "") if m else ""
+
+
 def _since(rows, since):
     return [x.get("answer") for x in rows if isinstance(x.get("utc"), str) and x["utc"] >= since]
 
@@ -224,8 +232,7 @@ class Cards:
     def _slug(self, r):
         """The repository of the record where its belt runs, read once: "" when it does not read."""
         if r not in self.slug:
-            m = common.recmain(r)
-            self.slug[r] = ((common.host_slug(m) if common.host_ssh() else common.repo_slug(m)) or "") if m else ""
+            self.slug[r] = record_slug(r)
         return self.slug[r]
 
     def entry(self, r, ref, c, kind, kept):
@@ -322,6 +329,11 @@ def unreported(turn, w):
     repos = [r for r, _ in common.mine(quiet=True) or []]
     alias = folder_alias() if repos else {}
     left, now = wake_left(turn, w, repos, alias), None
+    # A released-but-held part (relheld.py) is cleared by this turn's question that names its card id, or, for a part
+    # filed as GitHub issue n, n with its project or repository: a bare #n is another project's issue too. Its release
+    # or the owner's new hold takes it off the list itself.
+    rel = relheld.refusal([x for x, r, c, n in relheld.lines(repos)
+                           if not names(turn["asks"], c, r if n else "", n, record_slug(r) if n else "")])
     if repos:
         now = common.blocked_now(repos)
         try:
@@ -329,7 +341,7 @@ def unreported(turn, w):
         except JqError:
             pass
     if not left:
-        return ""
+        return rel
     lrepos = sorted({r for x in left if (r := line_repo(x, repos)) is not None})
     now = common.blocked_now(lrepos) if now is None else now
     # A record whose health does not read is judged by its kept snapshot when the host read that after the wake (the
@@ -360,4 +372,4 @@ def unreported(turn, w):
          "question with AskUserQuestion, or answer its decision so that the card leaves its decision step. Name the card "
          "in the question by its card id. With auto on in full, run `auto decide`: a question it lists under \"## "
          "Waiting for the owner\" in the auto log waits for the owner, and the turn can end.") if ka else ""
-    return " ".join(x for x in (t, a) if x)
+    return " ".join(x for x in (t, a, rel) if x)
