@@ -285,11 +285,39 @@ button, input { font: inherit; color: inherit; }
 .onboard-steps [aria-current="step"] { color: var(--text); font-weight: 700; }
 .onboard-step-count { font-variant-numeric: tabular-nums; font-weight: 400; }
 .onboard-done { color: var(--ok); }
-/* Plan's stepper (parts/plan-page.js) on the same studio: a stage not open yet (the stage before has no saved artifact)
-   is shown but cannot be picked; its foot (.plan-foot, after .onboard-foot below) has Previous, the line and Next
-   across the row. */
+/* A checklist step not open yet (Plan's Decisions list, parts/plan-decisions.js) is shown but cannot be picked. */
 .onboard-steps .onboard-step:disabled { opacity: .5; cursor: not-allowed; }
+/* Plan's stepper (parts/plan-page.js, the mockup's .stepper-head): the head (title and chips, stages met and its bar)
+   over one row of 5 stage buttons, 2 rows under 700px; a stage not open yet (the stage before has no saved artifact)
+   is shown but cannot be picked; a done stage out of view has a tick on green. The stage in view is under it; its foot
+   (.plan-foot, after .onboard-foot below) has Previous, the line and Next across the row. */
+.plan-studio { display: flex; flex-direction: column; gap: var(--sp-3); }
 .plan-studio .onboard-line { margin: 0; }
+.plan-stepper { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.plan-stepper-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
+.plan-title { font-size: 1.05em; }
+.plan-met { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); }
+.plan-met-bar { width: 90px; accent-color: var(--accent); }
+.plan-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-2); }
+.plan-step { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm);
+  border: 1px solid var(--border); background: var(--bg); color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
+.plan-step:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.plan-step:disabled { opacity: .45; cursor: not-allowed; }
+.plan-step[aria-current="step"] { border-color: var(--accent); background: color-mix(in srgb, var(--info-bg) 55%, var(--surface)); color: var(--text); font-weight: 700; }
+.plan-step-done { border-color: var(--ok); color: var(--text); }
+/* Under 700 px (a width of 699 px or less) the 5 stage buttons wrap to 2 rows; after .plan-step, so it wins. */
+@media (max-width: 699px) {
+  .plan-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .plan-step { flex-direction: column; align-items: flex-start; gap: var(--sp-1); padding: var(--sp-2); }
+}
+.plan-step-num { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
+  font-family: var(--mono); font-size: var(--fs-xs); font-weight: 800; background: var(--surface-2); border: 1px solid var(--border); }
+.plan-step[aria-current="step"] .plan-step-num { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.plan-step-done .plan-step-num { background: var(--ok); color: var(--on-accent); border-color: var(--ok); }
+.plan-step-text { display: flex; flex-direction: column; min-width: 0; max-width: 100%; overflow-wrap: break-word; }
+.plan-step-count { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
 .plan-stage { display: flex; flex-direction: column; gap: var(--sp-2); }
 /* Plan's Start plan (stage 1): the source buttons in a row of 4 (2 on a narrow window), the seats one a row, and the
    one bar of the page (#plan-bar: the armed confirmation, Stop run, the last answer) as the mockup's confirm bar. */

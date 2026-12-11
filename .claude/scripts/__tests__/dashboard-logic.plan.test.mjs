@@ -52,6 +52,17 @@ test('planStages: a stage past the last open is cut back to it, an invalid stage
   [0, -1, 6, 2.5, '3', 'x', null, undefined, NaN].forEach((n) => assert.equal(CT.planStages(all, n).at, 1, `stage ${String(n)}`));
 });
 
+// Bug it catches: a stage button with its fixed line in place of the plan's counts, a tick on the stage in view or on
+// a stage not done, or counts with no plan open.
+test('planStepLine: each stage\'s count line from the plan\'s counts, and a tick only on a done stage out of view', () => {
+  const st = plain(CT.planStages(Object.fromEntries(ARTS.map((a) => [a, true])), 3).stages);
+  const c = { decided: 1, decisions: 3, version: 'v2', pins: 4, findings: 5, open: 2, issues: 7 };
+  assert.deepEqual(st.map((s) => plain(CT.planStepLine(s, 3, c))), [{ num: '✓', line: 'Brief and seats' }, { num: '✓', line: '1/3 decided' },
+    { num: '3', line: 'v2 · 4 open pins' }, { num: '✓', line: '5 findings · 2 open' }, { num: '✓', line: '7 issues' }]);
+  const none = plain(CT.planStages({}, 1).stages);
+  assert.deepEqual(none.map((s) => plain(CT.planStepLine(s, 1, null))), plain(CT.PLAN_STAGES).map(([n, , line]) => ({ num: String(n), line })), 'no plan: each stage\'s own line, no tick');
+});
+
 // Bug it catches: the Plan page read the list only every 30 seconds while a review round or a filing ran (they have no
 // log to follow, so the list is all that shows their seats and journal), or every 5 seconds once each had ended.
 test('planBusy: a running plan, review round or filing command makes the list busy, and nothing else does', () => {

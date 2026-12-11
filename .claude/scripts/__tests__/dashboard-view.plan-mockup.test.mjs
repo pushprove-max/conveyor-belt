@@ -5,7 +5,7 @@
 // picked, and moves the focus with the page left where it is. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, cssAt } from './dashboard-view.helpers.mjs';
 import { v2, key, $, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -25,11 +25,11 @@ const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opu
   created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: SAVED, mockups: MOCKUPS };
 // The page on Plan's stage 3. A GET of plan/mockup is answered with DOCS (kept in w.mockAsks); a prompt, alert or
 // confirm dialog is kept in w.blocking. The pin layer is 1000 by 500 at (100, 50), as jsdom lays nothing out. talk:
-// the plan's saved talk, {messages}, when it has one.
-async function page(talk) {
+// the plan's saved talk, {messages}, when it has one. plan: the record the plan list gives.
+async function page(talk, plan = PLAN) {
   const d = full();
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([PLAN]) });
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
   if (talk) w.talkReply = () => talk;
   w.mockAsks = [];
   // The sha256 of each version's file on the server now: a test changes it to save a version again before the plan
@@ -89,6 +89,61 @@ const sandboxed = (list, where) => {
     assert.equal(m[2], MOCKUPS.find((v) => v.name === m[1]).sha256, `${where}: ${f.title} asks for its own version's sha256`);
   });
 };
+
+// Bug it catches: the stages drawn as a list down the left with each stage's fixed line, so no row of 5 stage buttons,
+// no tick on a done stage out of view and no decided count from the plan list; Mockup lab not opening the lab; and a
+// head with the plan's id in place of its title (the plan list's title) and its id and planner chips.
+test('the stages are one row of 5 buttons, and Decisions done shows a tick and 2/2 decided with Mockup lab in view', async () => {
+  const opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
+  const w = await page(undefined, { ...PLAN, title: 'Fix retries. Keep the queue.', decisions: [{ id: 'D-01', title: 'Store', options: opts, chosen: 'A' }, { id: 'D-02', title: 'Pager', options: opts, chosen: 'B' }] });
+  assert.deepEqual(Array.from($(w, '.plan-stepper .plan-head').children, (x) => x.textContent),
+    ['Fix retries. Keep the queue.', PLAN.id, 'claude · claude-opus-5-5 · high'], 'the title, then the chips of its id and its planner');
+  const rows = w.document.querySelectorAll('.plan-stepper .plan-steps');
+  // ct-shell.css at width (cssAt) in a style element while got(): jsdom lays nothing out, but it applies the rules.
+  const styled = (width, got) => {
+    const s = w.document.createElement('style');
+    s.textContent = cssAt(width); w.document.head.append(s);
+    try { return got(); } finally { s.remove(); }
+  };
+  const spans = $(w, '.plan-title').querySelectorAll('span');
+  assert.equal(spans.length, 2, 'the title has 2 sentences');
+  assert.deepEqual(styled(1440, () => Array.from(spans, (s) => w.getComputedStyle(s).display)), ['inline', 'inline'],
+    'a title of 2 sentences stays on one line, not a block per sentence');
+  assert.equal(rows.length, 1, 'one row holds the stage buttons');
+  assert.deepEqual(Array.from(rows[0].children, (b) => `${b.tagName} ${b.id}`), [1, 2, 3, 4, 5].map((n) => `BUTTON plan-stage-${n}`));
+  assert.ok($(w, '.plan-mockup'), 'the click on Mockup lab with stage 3 open shows the Mockup lab');
+  assert.equal($(w, '#plan-stage-3').getAttribute('aria-current'), 'step');
+  assert.equal($(w, '#plan-stage-2 .plan-step-num').textContent, '✓', 'Decisions is done and not in view');
+  assert.match($(w, '#plan-stage-2').textContent, /2\/2 decided/);
+  assert.equal($(w, '#plan-stage-3 .plan-step-num').textContent, '3', 'the stage in view shows its number, done or not');
+  assert.match($(w, '.plan-stepper').textContent, /3\/5 stages met/, 'the plan, its decisions and its mockup are saved');
+  const cols = (width) => styled(width, () => w.getComputedStyle(rows[0]).gridTemplateColumns);
+  assert.equal(cols(1440), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 on a wide window');
+  assert.equal(cols(700), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 at 700px: they wrap only under 700px');
+  assert.equal(cols(699), 'repeat(3, minmax(0px, 1fr))', 'under 700px the 5 buttons wrap to 2 rows');
+});
+
+// Bug it catches: a click on Mockup lab while it is shut (no decision saved) moving the page off the stage it was on.
+// It starts on Start plan: from Decisions, the last open stage, an enabled button's ask is cut back to Decisions
+// (planStages), so the page would stay put even if the button let the click through.
+test('Mockup lab clicked while stage 3 is shut leaves the page on Start plan', async () => {
+  const w = await page(undefined, { ...PLAN, saved: { ...SAVED, decision: false, mockup: false } });
+  $(w, '#plan-stage-1').click();
+  $(w, '#plan-stage-3').click();
+  await settle();
+  assert.equal($(w, '.plan-stepper [aria-current="step"]').id, 'plan-stage-1');
+  assert.ok($(w, '.plan-start') && !$(w, '.plan-decisions') && !$(w, '.plan-mockup'), 'Start plan stays in view');
+});
+
+// Bug it catches: the Mockup lab button counting the open pins of every width and theme of the version, so a pin put
+// at 1280px still shows as open at 390px, where the lab has none.
+test('the Mockup lab button counts the open pins of the width and theme in view', async () => {
+  const w = await page();
+  await pin(w, 350, 300, 'Make the header shorter');
+  assert.match($(w, '#plan-stage-3').textContent, /v3 · 1 open pins/);
+  $(w, '#plan-mock-vp-mobile').click();
+  assert.match($(w, '#plan-stage-3').textContent, /v3 · 0 open pins/);
+});
 
 // Bug it catches: a mockup frame let run its scripts or read the Board's origin (allow-scripts, allow-same-origin, or
 // no sandbox), and a CSP change beyond the frame-src the lab needs (the Board's own page let load more).

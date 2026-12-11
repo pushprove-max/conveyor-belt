@@ -699,14 +699,20 @@ pixels wide. Under 560 pixels wide, it starts under the line of tiles while that
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 
-**Plan** shows the planner's five stages in a list on the left: **Start plan**, **Decisions**, **Mockup lab**,
-**Review plan** and **File held issues**. The stage you are on is on the right, with **Previous stage** and **Next
-stage**. A stage gets a tick only when the plan has saved its result. You can open a stage only when each stage
-before it has a tick. **File held issues** also opens when a filing of the plan has started, even if the review is
+**Plan** shows the planner's five stages as one row of buttons across the top: **Start plan**, **Decisions**,
+**Mockup lab**, **Review plan** and **File held issues**. On a narrow window the row wraps to 2 rows. Each button shows
+the number of its stage, its name and its counts for the plan you opened: "2/3 decided" on **Decisions**, the mockup
+version and its open pins at the width and theme you see on **Mockup lab**, the findings and the open findings on **Review plan**, and the issues
+on **File held issues**. Above the row are the title of the plan, which is the first line of your first message, then
+the plan's id and its planner. With no plan open it says "No plan open yet". At the right are the count of stages met
+and a progress bar. The stage you are on is under the row, with **Previous stage** and **Next stage**. A stage gets a
+tick in place of its number only when the plan has saved its result and you are not on that stage. You can open a stage only when the plan
+has saved the result of each stage before it. **File held issues** also opens when a filing of the plan has started, even if the review is
 stale, so you can see its journal and go on with it. **Mockup lab** gets a tick without a mockup when the plan's batch
 names no mockup and no issue has a `Mockup lines:` line. **Decisions** gets a tick when the plan has saved 1 decision
 or more that the Board can read, and each decision it saved has a choice, also a second copy of a decision that the
-Board does not show. A decision saved under the name `plan` or `batch` does not count. Clicks do not change the ticks. Plan shows one project at a time. Use the steering bar to pick
+Board does not show. A decision saved under the name `plan` or `batch` does not count. A click does not mark a stage done: it only moves
+you to that stage, so that stage shows its number until you leave it. Plan shows one project at a time. Use the steering bar to pick
 the project. Each project keeps its own stage, the plan you opened and its Start plan draft when you change to another
 project.
 

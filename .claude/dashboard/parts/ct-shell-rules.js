@@ -313,6 +313,16 @@
     const at = stages.filter((x) => x.open && x.n <= asked).pop().n;
     return { stages, at, met: stages.filter((x) => x.done).length };
   }
+  // Stage s's button (the mockup's M2340-2347) with stage at in view: num, a tick when s is done and not in view, else
+  // its number; line, its count line from c, the plan in view's counts ({decided, decisions, version, pins, findings,
+  // open, issues}, of its plan list record), or s's own line with no plan (c null) and for Start plan.
+  function planStepLine(s, at, c) {
+    const num = s.done && s.n !== at ? '✓' : String(s.n);
+    if (!obj(c) || s.n === 1) return { num, line: s.line };
+    const lines = { 2: `${c.decided}/${c.decisions} decided`, 3: `${c.version || 'No version yet'} · ${c.pins} open pins`,
+      4: `${c.findings} findings · ${c.open} open`, 5: `${c.issues} issues` };
+    return { num, line: lines[s.n] || s.line };
+  }
   // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;
   // decision, mockup, review and filed from its saved ({decision, mockup, review, filed}, lib/planrun.sh plansaved()),
   // each only when it is true. A record with no id, or no saved of that shape (an older engine's), saves none of them.
@@ -517,6 +527,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planBusy, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planBusy, planTalk, planChat,
     planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();

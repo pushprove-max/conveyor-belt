@@ -6,7 +6,7 @@
 // finding's links to its Decision (stage 2) and Mockup pin (stage 3). Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, settle, advance, full, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, full, cases } from './dashboard-view.helpers.mjs';
 import { v2, $, key, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -172,6 +172,22 @@ test('a P0 is declined only with a reason, an accept marks the review stale, and
   assert.deepEqual(w.planPosts.map((p) => [p.url, p.body.finding, p.body.how, p.body.reason]),
     [[`api/plans/${PLAN.id}/decide`, 'F1', 'decline', 'The gate reads it from `plan decide`'], [`api/plans/${PLAN.id}/decide`, 'F2', 'accept', undefined]]);
   assert.match($(w, '#plan-bar').textContent, /Recorded F1, F2\./);
+});
+
+// Bug it catches: the Review plan button counting a disposition not sent of the last round against the new round's
+// F1, so a new open finding is counted as done ("1 findings · 0 open"). Round 2 is read with Mockup lab in view, so
+// Review plan's own draw (which drops the old draft) does not run before the button is read.
+test('the Review plan button counts a new round\'s findings open, not by the last round\'s draft', async () => {
+  const w = await page();
+  $(w, '#plan-rv-defer-0').click();
+  $(w, '#plan-stage-3').click();
+  await settle();
+  const round2 = { ...ROUND, round: 2, findings: [{ ...ROUND.findings[1], id: 'F1', title: 'Another finding' }] };
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, round: round2 }]) });
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  assert.match($(w, '#plan-stage-4').textContent, /1 findings · 1 open/);
 });
 
 // Bug it catches: a disposition, or an open Decline form, of F1 in one round carried over to the F1 of the next round,

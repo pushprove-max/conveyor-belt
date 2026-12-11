@@ -534,7 +534,8 @@ test('a plan whose start event has sharedAccount says under the planner that it 
   };
   await open(shared.id);
   assert.equal(line() && line().textContent, 'This plan spends the same Claude usage limit as the cards.', 'the listed sharedAccount shows after a reload');
-  assert.ok(line().previousElementSibling.classList.contains('plan-head'), 'the line is under the planner');
+  // The planner's chip is in the stepper's head: the line is the first under it.
+  assert.ok(!line().previousElementSibling && line().parentElement.previousElementSibling.classList.contains('plan-stepper'), 'the line is under the planner');
   await open(PLAN.id);
   assert.ok(!line(), 'a plan the list gives no sharedAccount shows no line');
   w.logReply = { events: [{ run: 2, kind: 'start', cli: 'claude', sharedAccount: true }], cursor: 3, more: false };

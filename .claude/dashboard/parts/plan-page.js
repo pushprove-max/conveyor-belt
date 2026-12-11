@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Plan tab's page, the Board's destination 4 (parts/ct-shell-rules.js DESTS): the planner's Guided Stepper, its 5
-// stages (CT_SHELL.PLAN_STAGES) in the checklist rail of .onboard-studio and the stage in view beside it, with
-// Previous and Next. A stage is done when the plan has saved its artifact, and is open only when each stage before it
+// stages (CT_SHELL.PLAN_STAGES) as one row of stage buttons across the top (stepper()) and the stage in view under
+// it, with Previous and Next. A stage is done when the plan has saved its artifact, and is open only when each stage before it
 // is done (CT_SHELL.planStages): a click never marks one done. The plans are the project's, from GET api/plans?repo=
 // (`conveyor.sh plan list`, dashboard_server_plans.py); the plan in view is the one opened with Resume plan in Saved
 // plans or just started (none until a list read holds it), else the newest (CT_SHELL.planInView). It holds one project at a time (no `projects`: the steering bar picks
@@ -166,7 +166,7 @@
       r.at = 0; load(repo);
     });
   }
-  // Stage n picked (a step of the rail, Previous or Next): kept only when it is open (planStages cuts it).
+  // Stage n picked (a stage button, Previous or Next): kept only when it is open (planStages cuts it).
   function pick(n) {
     draftOf(view.repo).stage = n;
     paint();
@@ -185,30 +185,48 @@
     opts.forEach(([v, t]) => { const o = h('option', null, t); o.value = v; o.selected = v === value; s.append(o); });
     return s;
   }
-  function rail(h, st) {
-    const nav = h('nav', 'onboard-rail'), list = h('ol', 'onboard-steps'), bar = h('progress', 'onboard-bar');
-    nav.setAttribute('aria-label', 'Plan stages');
-    st.stages.forEach((s) => {
-      const li = h('li', s.done ? 'onboard-done' : null), b = button(h, `${s.n}. ${s.name}`, 'onboard-step', `plan-stage-${s.n}`, !s.open, () => pick(s.n));
-      b.dataset.stage = String(s.n);
-      if (s.n === st.at) b.setAttribute('aria-current', 'step');
-      li.append(b, ' ', h('span', 'onboard-step-count', s.line));
-      list.append(li);
-    });
-    bar.max = st.stages.length; bar.value = st.met;
-    nav.append(list, bar, h('span', 'onboard-step-count', `${st.met}/${st.stages.length} stages met`));
-    return nav;
+  // The counts of plan's stage buttons (CT_SHELL.planStepLine), from its plan list record as each stage's part reads
+  // it, the open pins the lab shows (PLAN_MOCKUP.inView) and the draft's dispositions not sent of the round in view (a
+  // draft of an older round is dropped, PLAN_REVIEW.roundFor); null with no plan. It reads the draft's review of the
+  // plan without making it: stage 4 makes its own as it draws.
+  function countsOf(plan, dr) {
+    if (!plan) return null;
+    const M = window.PLAN_MOCKUP, dec = window.PLAN_DEC.decisionsOf(plan).list;
+    const { v, open: pins } = M.inView(M.versionsOf(plan).list, M.stateOf(dr, plan.id)), round = window.PLAN_REVIEW.roundOf(plan).round;
+    const found = round ? round.findings : [];
+    const own = dr.rev && dr.rev[plan.id], rs = own && round && own.round === round.n ? own : { disp: {} };
+    return { decided: dec.filter((d) => d.chosen).length, decisions: dec.length, version: v ? v.name : '', pins: pins.length,
+      findings: found.length, open: found.filter((f) => !window.PLAN_REVIEW.dispOf(rs, f)).length, issues: window.PLAN_FILE.batchOf(plan).list.length };
   }
-  function head(h, ctx, plan, r) {
-    const row = h('div', 'onboard-line plan-head');
+  // The stepper across the top (the mockup's M2326-2351): the head (the plan's title, or its id with no title, and the
+  // chips of its id and planner; "No plan open yet" with none), "<n>/5 stages met" with its bar, then one row of the 5
+  // stage buttons, each with its number or tick, its name and its count line. A shut stage's button is disabled.
+  function stepper(h, ctx, st, plan, r, dr) {
+    const sec = h('section', 'plan-stepper'), top = h('div', 'plan-stepper-top'), row = h('div', 'plan-head');
+    const met = h('div', 'plan-met'), bar = h('progress', 'plan-met-bar'), steps = h('nav', 'plan-steps'), c = countsOf(plan, dr);
     if (plan) {
       const seat = seatWords(plan);
-      row.append(h('strong', null, `Plan ${plan.id}`), ctx.chip(typeof plan.state === 'string' && plan.state ? plan.state : 'saved', 'info'));
+      const title = typeof plan.title === 'string' && plan.title.trim() ? plan.title : `Plan ${plan.id}`;
+      row.append(ctx.text.fill(h('strong', 'plan-title'), title, '', new Set(), 'title'), ctx.chip(plan.id, 'quiet'));
       if (seat) row.append(ctx.chip(seat, 'info'));
-    } else row.append(h('strong', null, 'No plan open yet'), ctx.chip('Start or resume a plan to open stages 2 to 5', 'warn'));
+    } else row.append(h('strong', 'plan-title', 'No plan open yet'), ctx.chip('Start or resume a plan to open stages 2 to 5', 'warn'));
     if (r.failed) row.append(h('span', 'board-from', `The Board could not read the plans: ${r.failed}`));
     else if (!Array.isArray(r.list)) row.append(h('span', 'board-from', 'Reading the plans'));
-    return row;
+    bar.max = st.stages.length; bar.value = st.met;
+    met.append(h('span', 'board-from', `${st.met}/${st.stages.length} stages met`), bar);
+    top.append(row, met);
+    steps.setAttribute('aria-label', 'Plan stages');
+    st.stages.forEach((s) => {
+      const { num, line } = CT().planStepLine(s, st.at, c), name = h('span', 'plan-step-text');
+      const b = button(h, '', `plan-step${s.done && s.n !== st.at ? ' plan-step-done' : ''}`, `plan-stage-${s.n}`, !s.open, () => pick(s.n));
+      b.dataset.stage = String(s.n);
+      if (s.n === st.at) b.setAttribute('aria-current', 'step');
+      name.append(h('span', 'plan-step-name', s.name), h('span', 'plan-step-count', line));
+      b.append(h('span', 'plan-step-num', num), name);
+      steps.append(b);
+    });
+    sec.append(top, steps);
+    return sec;
   }
   // The line under the planner of a plan whose newest run's start event has sharedAccount: that run spends the cards'
   // Claude account, as the host has no other. Of a live run's start event read (readLog(), kept with its run) and the
@@ -900,7 +918,7 @@
       body = [window.PLAN_FILE.el(h, ctx, { plan, dr, busy: dr.busy, preflight, file: () => run('file', false), approve: approveVisible, decision: toDecision }, tail)];
       tail = [];
     }
-    right.append(head(h, ctx, plan, r), ...sharedEl(h, dr, plan), bar(h, ctx, dr, r), ...body, ...tail);
+    right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr, r), ...body, ...tail);
     return right;
   }
   // The chat console of every stage, on the plan's planner seat (with no plan yet, the Planner seat of Start plan). The
@@ -929,9 +947,9 @@
     // A text field keeps its caret too, when it is drawn again with the same text: a list read or a log turn redraws
     // the page while the brief or a chat line is typed.
     const a = document.activeElement, caret = was && typeof a.selectionStart === 'number' ? [a.value, a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
-    const studio = h('div', 'onboard-studio plan-studio');
+    const studio = h('div', 'plan-studio');
     studio.dataset.repo = repo;
-    studio.append(rail(h, st), work(h, ctx, st, plan, r));
+    studio.append(stepper(h, ctx, st, plan, r, dr), work(h, ctx, st, plan, r));
     const kept = window.PLAN_FILE.hold(el);  // stage 5's scroll and open Markdown bodies
     el.replaceChildren(studio);
     kept();

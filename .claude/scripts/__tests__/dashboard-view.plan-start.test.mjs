@@ -60,7 +60,7 @@ test('the strip draws the owner\'s order, keys 1 to 9 open it in that order, and
   assert.equal(dest(w), 'plan', 'key 4');
   assert.equal(new URL(w.location.href).searchParams.get('tab'), 'plan');
   assert.ok($(w, '#nav-plan').classList.contains('active'), 'the strip marks Plan');
-  assert.ok($(w, '#panel-plan .onboard-studio'), 'Plan draws its stepper');
+  assert.ok($(w, '#panel-plan .plan-stepper'), 'Plan draws its stepper');
 });
 
 // Bug it catches: the dock stays open over the stepper, n stops toggling it on Plan, or leaving Plan opens a dock
@@ -90,7 +90,7 @@ test('with no saved plan the stages after Start plan cannot be opened', async ()
   assert.ok($(w, '#plan-next').disabled, 'Next is shut');
   step(w, 2).click(); $(w, '#plan-next').click();
   assert.equal(at(w), '1', 'no click moves on');
-  assert.match($(w, '.plan-studio .onboard-rail').textContent, /0\/5 stages met/);
+  assert.match($(w, '.plan-stepper').textContent, /0\/5 stages met/);
 });
 
 // Bug it catches: the later .onboard-foot rule (justify-content: flex-end) winning over Plan's, which bunched Previous,
@@ -106,13 +106,13 @@ test('the stepper foot spaces its controls across the row', async () => {
 // once Decisions is shown, though no decision is saved.
 test('a saved plan opens Decisions and nothing after it', async () => {
   const w = await page('?tab=plan', { sample: [PLAN] });
-  assert.ok(step(w, 1).closest('li').classList.contains('onboard-done'), 'Start plan is done from the saved record');
   assert.ok(!step(w, 2).disabled, 'Decisions opens');
   assert.ok(step(w, 3).disabled, 'Mockup lab stays shut');
   $(w, '#plan-next').click();
   assert.equal(at(w), '2');
+  assert.ok(step(w, 1).classList.contains('plan-step-done'), 'Start plan is done from the saved record');
   assert.ok($(w, '#plan-next').disabled, 'Next is shut until a decision is saved');
-  assert.match($(w, '.plan-studio .onboard-rail').textContent, /1\/5 stages met/);
+  assert.match($(w, '.plan-stepper').textContent, /1\/5 stages met/);
 });
 
 // Bug it catches: one draft shared by every project: the stage picked on one project shows on the project steered next.

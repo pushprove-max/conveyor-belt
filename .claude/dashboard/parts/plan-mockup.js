@@ -53,6 +53,14 @@
   }
   // The pins of one (artifactDigest, viewport, theme): the only ones drawn on it.
   const pinsOn = (st, digest, viewport, theme) => st.pins.filter((p) => p.digest === digest && p.viewport === viewport && p.theme === theme);
+  // What lab st shows of the versions list (versionsOf()): v, the version picked, else the newest (null with none);
+  // vp, its width; here, the pins drawn on v at that width and theme (none at a width that takes no pins); open, those
+  // still open. The lab draws them and the stepper's Mockup lab button counts them (plan-page.js countsOf()).
+  function inView(list, st) {
+    const v = list.find((x) => x.name === st.version) || list[list.length - 1] || null, vp = vpOf(st.viewport);
+    const here = v && vp[3] ? pinsOn(st, v.digest, vp[0], st.theme) : [];
+    return { v, vp, here, open: here.filter((p) => p.status === 'open') };
+  }
   // Version v's page, asked for by its name and digest: the server gives it only while the file has that digest, so a
   // frame or a Control diff never shows other text under v's pins (a version saved again before the plan list is read).
   // A lab frame's URL has frame, a token of its own, which the server notes once it serves the frame its version.
@@ -167,13 +175,12 @@
     sec.dataset.stage = '3';
     sec.append(h('h3', 'board-head', '3. Mockup lab'));
     if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
-    const v = list.find((x) => x.name === st.version) || list[list.length - 1];
+    const { v, vp, here, open } = inView(list, st);
     if (!v) { sec.append(h('p', 'board-from', 'The plan has no mockup to show yet. Ask the planner in the chat below.')); return sec; }
     st.version = v.name;
     // A version the server refused (saved again since the plan list was read) takes no pin or box: its frame shows
     // the server's error page, not the text of v.digest.
-    const vp = vpOf(st.viewport), doc = readDoc(api.repo, api.plan, v, api.paint), pinnable = vp[3] && !doc.failed, tool = pinnable ? st.tool : 'browse';
-    const here = vp[3] ? pinsOn(st, v.digest, vp[0], st.theme) : [], open = here.filter((p) => p.status === 'open');
+    const doc = readDoc(api.repo, api.plan, v, api.paint), pinnable = vp[3] && !doc.failed, tool = pinnable ? st.tool : 'browse';
     // A change of version, width or theme closes the composer: what it holds is of the one it was opened on.
     const scope = (fn) => () => { fn(); st.draft = null; st.reply = null; st.active = ''; api.paint(); };
     const bar = h('div', 'mock-toolbar'), pick = h('div', 'mock-pick');
@@ -476,5 +483,5 @@
     });
     return box;
   }
-  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, stateOf, pinsOn, controlsOf, controlDiff, anchorOf, saveNew, el };
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, stateOf, pinsOn, inView,controlsOf, controlDiff, anchorOf, saveNew, el };
 })();
