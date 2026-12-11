@@ -200,44 +200,24 @@ test('planTalk: a saved note of the engine shows as an error line of conveyor pl
 });
 
 // Review follow-ups of 3217, F5. Bug it catches: a decision of the valid id `constructor` read the inherited function
-// of the draft's picks and changes ({}), so it showed as decided with no option picked, and choices() called .trim()
-// on a function.
-test('PLAN_DEC: a decision of id constructor is not decided until an option is picked', () => {
+// of the draft's changes ({}), so choices() called .trim() on a function; the choice is the plan record's chosen.
+test('PLAN_DEC: a decision of id constructor is decided only by the chosen the plan saved', () => {
   const D = rvCtx.window.PLAN_DEC, st = D.stateOf({}, 'p1');
   const d = { id: 'constructor', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] };
-  assert.equal(D.chosenOf(st, d), undefined);
   assert.equal(D.choices(st, [d]), '');
-  assert.equal(D.pick(st, d, 'B'), true);
-  assert.equal(D.choices(st, [d]), 'constructor (Store): Option B');
+  assert.equal(D.choices(st, [{ ...d, chosen: 'B' }]), 'constructor (Store): Option B');
 });
 
-// Review follow-ups of 3218, F2 and F3. Bug it catches: a pick stayed in the draft, so Send choices stored nothing and
-// the Decisions tick stayed off. Each pick that is not the saved chosen is stored under the name the decision was
-// saved as (here not its id); a pick equal to the saved chosen, and a decision with no pick, store nothing.
-test('PLAN_DEC: stores() gives each new pick with the decision\'s saved name', () => {
+// Bug it catches: a pick kept in the page and never sent to the engine, sent under the decision's id and not the name
+// it was saved as (`plan pick` knows only the name), sent on no planRev, or the option already chosen sent again (one
+// more planRev for no change). A decision with no saved name is refused with the CLI step that works.
+test('PLAN_DEC: pickOf() gives the pick route\'s body under the saved name and planRev', () => {
   const D = rvCtx.window.PLAN_DEC, opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
-  const { list, names } = D.decisionsOf({ decisions: [{ id: 'D-01', title: 'Store', options: opts }, { id: 'D-02', title: 'Layout', chosen: 'A', options: opts },
-    { id: 'D-03', title: 'Theme', options: opts }], decisionNames: ['store', 'layout', 'theme'] });
-  const st = D.stateOf({}, 'p1');
-  D.pick(st, list[0], 'B'); st.picks['D-02'] = 'A';
-  assert.deepEqual(plain(D.stores(st, list, names)), [{ id: 'D-01', name: 'store', option: 'B' }]);
-  assert.deepEqual(plain(D.stores(st, list, new Map())), [{ id: 'D-01', name: null, option: 'B' }], 'no saved name: null');
-});
-
-// Bug it catches: a save response erased a newer Board pick it did not store, or dropped the stored pick from the
-// draft while the plan record still gave the old chosen (a click back on that old option was then no change). Send B
-// for D-01 (A saved) and D-02; while they are in flight the owner picks C for D-02; then each B is stored. stored()
-// gives the record with B chosen, drops D-01's B from the draft, and keeps D-02's unsent C. It also catches a change to
-// the record it was given: the plan list's objects are shared (a case's fixture, in the page tests), so p stays as it was.
-test('PLAN_DEC: stored() puts the stored pick on the record and keeps a newer pick', () => {
-  const D = rvCtx.window.PLAN_DEC, st = D.stateOf({}, 'p1'), O = [{ id: 'A', name: 'a' }, { id: 'B', name: 'b' }, { id: 'C', name: 'c' }];
-  const p = { decisions: [{ id: 'D-01', title: 'one', options: O, chosen: 'A' }, { id: 'D-02', title: 'two', options: O }] };
-  st.picks = { 'D-01': 'B', 'D-02': 'C' };
-  const q = D.stored(st, D.stored(st, p, 'D-01', 'B'), 'D-02', 'B');
-  assert.deepEqual(plain(st.picks), { 'D-02': 'C' }, 'D-01 B goes from the draft; the newer D-02 C stays');
-  assert.deepEqual(plain(D.decisionsOf(q).list.map((d) => d.chosen)), ['B', 'B'], 'the record shows each stored B');
-  assert.deepEqual(plain(p.decisions.map((d) => d.chosen ?? null)), ['A', null], 'the record given is not changed');
-  assert.equal(D.pick(st, D.decisionsOf(q).list[0], 'A'), true, 'a click back on the old A is a new pick');
+  const p = { planRev: 4, decisions: [{ id: 'D-01', title: 'Store', options: opts }, { id: 'D-02', title: 'Layout', chosen: 'A', options: opts }], decisionNames: ['store', 'layout'] };
+  assert.deepEqual(plain(D.pickOf(p, 'D-01', 'B')), { body: { decision: 'store', option: 'B', rev: 4 } });
+  assert.deepEqual(plain(D.pickOf(p, 'D-02', 'A')), { none: true }, 'the option chosen already');
+  assert.match(D.pickOf(p, 'D-01', 'C').cannot, /D-01 has no Option C/);
+  assert.match(D.pickOf({ ...p, decisionNames: undefined }, 'D-01', 'B').cannot, /no saved name .*Pick it with `conveyor\.sh plan pick`/);
 });
 
 // Bug it catches: the chat not put in run order (a note said after run 1 shown after run 2's saved prompt), a page line

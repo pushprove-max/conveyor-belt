@@ -22,9 +22,11 @@ const NONE = { decision: false, filed: false, mockup: false, review: false };
 // decision the plan saved, read as JSON, and null for one saved as text, plandecisions(); seatsMax, the most reviewers
 // of a review).
 const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1,
-  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: NONE, decisions: [...DECISIONS, null], seatsMax: 6 };
+  created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: NONE, decisions: [...DECISIONS, null],
+  decisionNames: ['d1', 'd2', 'd3'], seatsMax: 6 };
 // The page on Plan with the plan list plans. A POST to api/plans… is kept in w.planPosts and answered 202 with run 2
-// of the plan it names (PLAN for a start); a read of a run's log is the shared fake server's (w.logReply, w.logAsks).
+// of the plan it names (PLAN for a start), a pick with w.pickAnswer ([status, text], the host's line by default); a
+// read of a run's log is the shared fake server's (w.logReply, w.logAsks).
 async function page(plans = [PLAN]) {
   const d = full();
   d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
@@ -35,6 +37,10 @@ async function page(plans = [PLAN]) {
     if (!opt || !/^api\/plans(\/|$)/.test(url)) return fetch(url, opt);
     w.planPosts.push({ url, body: JSON.parse(opt.body) });
     const id = (/^api\/plans\/([0-9a-f]{12})\//.exec(url) || [null, PLAN.id])[1];
+    if (/\/pick$/.test(url)) {
+      const [status, t] = w.pickAnswer || [200, `conveyor: plan ${id}: the decision stored`];
+      return Promise.resolve({ ok: status === 200, status, text: () => Promise.resolve(t) });
+    }
     return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${id}","run":2,"runId":"${id}.2"}`) });
   };
   deliver(w, d);
@@ -205,13 +211,20 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   assert.match(mockup.body.message, /one HTML page/);
 });
 
-// Bug it catches: Alt+n read by e.key (a layout's own character, here ¡), a key of the 4 that picks no card or
-// another card's option, or one let through from a field or an overlay; a pick that leaves the comparison table's
-// column on the old option, or a review not marked stale by a new pick (or marked stale by a click on the option
-// already chosen); a card with no picture of its option's layout (the mockup's, between its head and its summary),
-// or one whose picture is an empty frame, with none of its layout's blocks; and a decision saved as text (null in
-// the plan list) shown, or dropped with no word.
-test('stage 2 picks an option by a click or Alt+1 to Alt+4, moves the table\'s column and marks the review stale', async () => {
+// The pick POSTs sent, as [decision, option, rev].
+const picks = (w) => w.planPosts.filter((p) => /\/pick$/.test(p.url)).map((p) => [p.body.decision, p.body.option, p.body.rev]);
+// The plan list the host gives once it stored option o of D-01 (one more planRev).
+const chosen = (o) => () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 2, decisions: [{ ...DECISIONS[0], chosen: o }, DECISIONS[1], null] }]) });
+const chip = (w, o) => /Chosen/.test($(w, `#plan-opt-${o} .opt-head`).textContent);
+
+// Bug it catches: a pick kept only in the page's memory, so the engine never had it (a reload, or the CLI's next
+// `plan pick`, lost it); a card shown as Chosen before the plan list read after the pick says so; Alt+n read by e.key
+// (a layout's own character, here ¡), a key of the 4 that sends no pick or another card's option, or one let through
+// from a field or an overlay; the comparison table's column left on the old option, or a review not marked stale by a
+// new pick (or a click on the option already chosen sent as a pick); a card with no picture of its option's layout
+// (the mockup's, between its head and its summary), or one whose picture is an empty frame, with none of its layout's
+// blocks; and a decision saved as text (null in the plan list) shown, or dropped with no word.
+test('stage 2 sends a click or Alt+1 to Alt+4 as `plan pick` and shows Chosen from the list read after it', async () => {
   const w = await page();
   $(w, '#plan-stage-2').click();
   assert.match($(w, '.plan-decisions').textContent, /1 decision of the plan could not be read, so it is not shown\./);
@@ -223,20 +236,71 @@ test('stage 2 picks an option by a click or Alt+1 to Alt+4, moves the table\'s c
   }), [['table', 'mini mini-table', 4], ['split', 'mini mini-split', 7], ['grid', 'mini mini-grid', 4], ['grid', 'mini mini-grid', 4]]);
   assert.ok($(w, '#plan-opt-A .opt-preview + .opt-what'), 'the picture sits before the summary');
   $(w, '#plan-opt-A').click();
-  assert.ok(!stale(w), 'the option already chosen changes nothing');
+  await settle();
+  assert.deepEqual([picks(w), stale(w)], [[], false], 'the option already chosen sends nothing');
+  w.plansReply = chosen('B');
   $(w, '#plan-opt-B').click();
-  assert.deepEqual([pressed(w), chosenCol(w)], [['B'], ['B: SQLite', 'one file']]);
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/pick`, body: { repo: 'sample', decision: 'd1', option: 'B', rev: 1 } }],
+    'the pick goes to the engine under the decision\'s saved name, on the planRev shown');
+  assert.deepEqual([pressed(w), chip(w, 'B')], [['A'], false], 'no Chosen until the list says so');
+  await settle(); await settle();
+  assert.deepEqual([pressed(w), chosenCol(w), chip(w, 'B'), chip(w, 'A')], [['B'], ['B: SQLite', 'one file'], true, false], 'the list read after the pick gives B');
   assert.ok(stale(w), 'a new pick marks the review stale');
-  const cols = { 1: 'A: Files', 2: 'B: SQLite', 3: 'C: Postgres', 4: 'D: Cloud' };
-  for (const n of [1, 4, 2, 3]) {
-    alt(w, n);
-    assert.deepEqual([pressed(w), chosenCol(w)[0]], [['ABCD'[n - 1]], cols[n]], `Alt+${n} picks card ${n}`);
-  }
+  w.plansReply = () => chosen(picks(w).pop()[1])();  // the list gives the option the last pick stored, so each Alt+n is a new pick
+  for (const n of [1, 4, 3, 2]) { alt(w, n); await settle(); await settle(); }
+  assert.deepEqual(picks(w).slice(1), [['d1', 'A', 2], ['d1', 'D', 2], ['d1', 'C', 2], ['d1', 'B', 2]], 'Alt+n sends option n');
   alt(w, 1, $(w, '#plan-chat-input'));
-  assert.deepEqual(pressed(w), ['C'], 'not from a field');
   $(w, '#overlay-bg').hidden = false;
   alt(w, 1);
-  assert.deepEqual(pressed(w), ['C'], 'not with an overlay open');
+  await settle();
+  assert.equal(picks(w).length, 5, 'not from a field, and not with an overlay open');
+});
+
+// Bug it catches: a pick the host refused (here its rev check: the plan changed since the list read) shown as Chosen,
+// or refused with no word, from a card's click or from the chat; and "Option C" typed in the chat kept in the page and
+// not sent to the engine.
+test('a pick the host refuses leaves the card as it was and says why in the chat', async () => {
+  const w = await page();
+  $(w, '#plan-stage-2').click();
+  w.pickAnswer = [409, 'conveyor: plan 0123456789ab is at planRev 2, not 1: read it again'];
+  $(w, '#plan-opt-B').click();
+  await settle(); await settle();
+  assert.deepEqual([picks(w), pressed(w), chip(w, 'B'), stale(w)], [[['d1', 'B', 1]], ['A'], false, false], 'the clicked card does not change');
+  assert.ok(lastLine(w).classList.contains('error'), 'a refused click is an error line');
+  assert.match(lastLine(w).textContent, /D-01: Option B was not stored: conveyor: plan 0123456789ab is at planRev 2, not 1/);
+  await chat(w, 'Option C');
+  await settle();
+  assert.deepEqual(picks(w).slice(1), [['d1', 'C', 1]], 'Option C goes to the engine');
+  assert.deepEqual([pressed(w), chip(w, 'C'), stale(w)], [['A'], false, false], 'the card does not change');
+  assert.ok(lastLine(w).classList.contains('error'), 'an error line');
+  assert.match(lastLine(w).textContent, /D-01: Option C was not stored: conveyor: plan 0123456789ab is at planRev 2, not 1/);
+});
+
+// Bugs it catches: (1) a click on the option the page shows as chosen dropped, when the engine already holds another
+// (a `conveyor.sh plan pick` since the last read): the Board shows A and the engine keeps B. (2) Send choices let
+// through after the pick's answer but before the list read after it ends, so the turn names the option from before.
+test('a click on the option shown as chosen is sent when the list read again holds another, and Send choices waits for that read', async () => {
+  const one = { ...PLAN, decisions: [{ ...DECISIONS[1], chosen: 'A' }], decisionNames: ['d1'] }, w = await page([one]);
+  const listOf = (o) => [{ ...one, planRev: 2, decisions: [{ ...DECISIONS[1], chosen: o }] }];
+  $(w, '#plan-stage-2').click();
+  // The CLI stored B; after the Board's pick, the list gives the option that pick stored.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(listOf(picks(w).length ? picks(w).pop()[1] : 'B')) });
+  $(w, '#plan-opt-A').click();
+  await settle(); await settle();
+  assert.deepEqual(picks(w), [['d1', 'A', 2]], 'A goes to the engine on the planRev read again');
+  let give;
+  w.plansReply = () => ({ ok: true, status: 200, json: () => new Promise((r) => { give = () => r(listOf('B')); }) });
+  $(w, '#plan-opt-B').click();
+  await settle(); await settle();
+  assert.equal(picks(w).length, 2, 'B is sent, and its answer is in');
+  assert.ok(give, 'the list read after the pick is in flight');
+  $(w, '#plan-dec-next').click();
+  await settle();
+  assert.deepEqual(w.planPosts.filter((p) => /\/step$/.test(p.url)), [], 'no turn while that read is in flight');
+  give(); await settle(); await settle();
+  $(w, '#plan-dec-next').click();
+  await settle();
+  assert.match(w.planPosts.filter((p) => /\/step$/.test(p.url)).map((p) => p.body.message).join('\n'), /D-02 \(Layout\): Option B/);
 });
 
 // Bug it catches: a change typed to the option picked that leaves the last review shown as current.
@@ -368,17 +432,16 @@ test('a kept start event of an older run says nothing of a newer run of the same
   assert.ok(!$(w, '.plan-shared'), 'run 3 in the plan list, with no sharedAccount, shows no line');
 });
 
-// Review follow-ups of 3218, F2 and F3. Bug it catches: a pick on the Board stayed in the page, and Send choices sent
-// only a planner turn, so the plan never stored the choice and the Decisions tick (and Mockup lab) stayed off. With
-// one decision saved as d1 and no choice, pick B and Send choices: `plan pick d1 B` on the planRev shown goes first,
-// then the turn.
-test('Send choices stores the pick with plan pick on the planRev shown, then sends the turn', async () => {
-  const one = { ...PLAN, decisions: [DECISIONS[1]], decisionNames: ['d1'] }, w = await page([one]);
+// Bug it catches: Send choices that sends a pick again (each pick went to the engine when it was clicked, so a second
+// `plan pick` adds a planRev for no change), or a turn that leaves out the choice the plan saved or the change typed
+// to it. With one decision saved as d1 and B chosen, Send choices sends one turn and no pick.
+test('Send choices sends the choices the plan saved as one planner turn, and no pick', async () => {
+  const one = { ...PLAN, decisions: [{ ...DECISIONS[1], chosen: 'B' }], decisionNames: ['d1'] }, w = await page([one]);
   $(w, '#plan-stage-2').click();
-  $(w, '#plan-opt-B').click();
+  const f = $(w, '#plan-dec-custom');
+  f.value = 'keep two tabs'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
   $(w, '#plan-dec-next').click();
   await settle(); await settle(); await settle();
-  assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/pick`, `api/plans/${PLAN.id}/step`]);
-  assert.deepEqual(w.planPosts[0].body, { repo: 'sample', decision: 'd1', option: 'B', rev: PLAN.planRev });
-  assert.match(w.planPosts[1].body.message, /D-02 \(Layout\): Option B/);
+  assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/step`]);
+  assert.match(w.planPosts[0].body.message, /D-02 \(Layout\): Option B, changed: keep two tabs/);
 });

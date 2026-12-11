@@ -103,15 +103,21 @@
     r.busy = true;
     readNow(repo).finally(() => {
       r.busy = false;
-      if (r.again) { r.again = false; r.at = 0; load(repo); }
+      if (r.again) { r.again = false; r.at = 0; load(repo); } else (r.waits || []).splice(0).forEach((fn) => fn());
       redraw(repo);
     });
   }
-  // The plan list read now, not at its next READ_MS: after a start, a resume or a stop.
+  // The plan list read now, not at its next READ_MS: after a start, a resume, a stop or a pick. A promise that ends
+  // once a read started after this call ends (a read in flight now may hold the list from before), or at once with no
+  // fetch.
   function reread(repo) {
     const r = readOf(repo);
-    if (r.busy) { r.again = true; return; }
-    r.at = 0; load(repo);
+    return new Promise((done) => {
+      if (!r.busy && typeof window.fetch !== 'function') return done();
+      (r.waits = r.waits || []).push(done);
+      if (r.busy) { r.again = true; return; }
+      r.at = 0; load(repo);
+    });
   }
   // Stage n picked (a step of the rail, Previous or Next): kept only when it is open (planStages cuts it).
   function pick(n) {
@@ -435,14 +441,32 @@
     const list = D.decisionsOf(p).list;
     return { D, dr, p, list, st: D.stateOf(dr, p.id), d: list.find((x) => x.id === id) || null };
   }
-  // Option o of decision id picked (its card's click, Alt+n or Option X): a new pick marks the review stale, and an
-  // action armed on the draft as it was goes.
-  function decide(id, o) {
+  // Option o of decision id picked (its card's click, Alt+n or Option X): sent to the engine at once as `plan pick` on
+  // the planRev shown (POST api/plans/<id>/pick, PLAN_DEC.pickOf()), then the plan list read again. The card shows
+  // Chosen from that list alone: the page keeps no pick of its own. A refusal (the host's rev check, a decision with no
+  // saved name) is an error line of the chat, and the card does not change. A pick the engine stored marks the review
+  // stale, and an action armed on the plan as it was goes. The page stays busy (Send choices off) until a list read
+  // started after the pick ends, so a turn never sends the choice from before it. When the list shows o chosen
+  // already, it is read again first (fresh is then true): the engine may hold a newer pick, and o is sent if it does.
+  function decide(id, o, fresh) {
     const x = decOf(id);
     if (!x || !x.d) return;
-    if (x.D.pick(x.st, x.d, o)) { x.dr.armed = null; x.dr.note = null; }
-    x.st.active = id;
+    const { repo, ctx } = view, { dr, p, st } = x, got = x.D.pickOf(p, id, o);
+    const fail = (why) => { say(repo, 'error', `${id}: Option ${o} was not stored: ${why}`, p.id); };
+    const done = () => reread(repo).then(() => { dr.busy = false; redraw(repo); });
+    st.active = id;
+    if (got.cannot) fail(got.cannot);
+    else if (dr.busy) fail('the Board is still sending an action: wait for its answer, then pick again.');
+    if (got.cannot || dr.busy || (got.none && fresh)) return paint();
+    dr.busy = true; dr.note = null;
     paint();
+    if (got.none) return void done().then(() => decide(id, o, true));
+    ctx.post(`api/plans/${encodeURIComponent(p.id)}/pick`, Object.assign({ repo }, got.body))
+      .then((res) => res.text().then((t) => {
+        if (!res.ok) return fail(String(t || '').trim() || `the server answered ${res.status}`);
+        st.stale = true; dr.armed = null;
+      }), (e) => fail(`the Board could not reach the server: ${(e && e.message) || e}`))
+      .finally(done);
   }
   // Option o of the decision in view, from the chat: one it does not have is refused there.
   function option(o) {
@@ -460,46 +484,12 @@
     if (!x || !x.d || !x.D.custom(x.st, x.d, s)) return;
     if (!was) { x.dr.armed = null; x.dr.note = null; paint(); } else edited();
   }
-  // Send choices: each new pick stored on the plan (PLAN_DEC.stores()) with `plan pick` on the planRev shown (POST
-  // api/plans/<id>/pick, one after another: each pick stored adds one planRev), so the Decisions tick and Mockup lab
-  // follow it; then the choices made, as a planner turn. A pick of a decision with no saved name, or one the server
-  // refuses, stops it there: the bar says why, and no turn is sent. Each pick the plan saved goes into the plan record
-  // the Board shows, and out of the draft, as soon as it is stored (PLAN_DEC.stored()), also when a later pick is
-  // refused: the draft holds only picks not saved, so a choice picked later with the CLI shows once the list is read
-  // again, and a pick made while the batch is in flight stays to be stored. The
-  // turn goes only to the plan the picks were stored on: when another plan is in view by then, the bar says so.
+  // Send choices: the choices the plan saved (each pick went to the engine when it was made: decide()) and the changes
+  // typed to them, sent to the planner as a turn.
   function sendChoices() {
     const x = decOf(null), said = x ? x.D.choices(x.st, x.list) : '';
     if (!said || x.dr.busy) return;
-    const { repo, ctx } = view, { dr, p } = x, all = x.D.stores(x.st, x.list, x.D.decisionsOf(p).names), no = all.find((s) => !s.name);
-    x.list.forEach((d) => { if (d.chosen) x.D.stored(x.st, null, d.id, d.chosen); });
-    const go = () => {
-      if (view.repo !== repo || idOf(planOf(repo)) !== p.id) {
-        dr.note = { word: 'not sent', tone: 'bad', text: `The picks of plan ${p.id} are stored, but plan ${p.id} is no longer in view, so no choices were sent to its planner. Resume plan ${p.id} and click Send choices to send them.` };
-        return redraw(repo);
-      }
-      say(repo, 'you', `Send choices:\n${said}`); turn(`The choices made on the Board:\n${said}`);
-    };
-    if (!all.length) return go();
-    if (no) {
-      dr.note = { word: 'not sent', tone: 'bad', text: `The plan list gives no saved name of ${no.id}, so the Board cannot store its pick. Pick it with \`conveyor.sh plan pick\`.` };
-      return paint();
-    }
-    dr.busy = true; dr.note = null;
-    redraw(repo);
-    const one = (k) => (k >= all.length ? null : ctx.post(`api/plans/${encodeURIComponent(p.id)}/pick`,
-      { repo, decision: all[k].name, option: all[k].option, rev: p.planRev + k })
-      .then((res) => res.text().then((t) => {
-        if (!res.ok) throw new Error(`${all[k].id}: ${String(t || '').trim() || `the server answered ${res.status}`}`);
-        const r = readOf(repo), i = Array.isArray(r.list) ? r.list.findIndex((q) => q && q.id === p.id) : -1;
-        const shown = x.D.stored(x.st, i < 0 ? null : r.list[i], all[k].id, all[k].option);
-        if (i >= 0) r.list = r.list.map((q, j) => (j === i ? shown : q));
-        return one(k + 1);
-      })));
-    Promise.resolve(one(0)).then(() => { dr.busy = false; reread(repo); go(); }, (e) => {
-      dr.busy = false; dr.note = { word: 'not sent', tone: 'bad', text: `A pick was not stored, so no choices were sent: ${(e && e.message) || e}` };
-      reread(repo); redraw(repo);
-    });
+    say(view.repo, 'you', `Send choices:\n${said}`); turn(`The choices made on the Board:\n${said}`);
   }
   // ---- stage 3, Mockup lab (parts/plan-mockup.js), and stage 4, Review plan (parts/plan-review.js) ----
   // Action act with body, armed in the bar with label on the planRev of the plan in view.

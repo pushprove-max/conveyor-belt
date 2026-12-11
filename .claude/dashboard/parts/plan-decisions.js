@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan's stage 2, Decisions (parts/plan-page.js draws it): the plan's decisions in the .onboard-rail checklist, and
 // the one in view beside it, with its 2 to 4 option cards (a click, or Alt+1 to Alt+4 by e.code in plan-page.js,
-// picks one), its comparison table, a field for a change to the option picked, + More options and Next decision. A
-// pick or a change is kept in the project's draft, and marks the last review stale, until Send choices stores each
-// new pick on the plan (`plan pick`, stores()) and sends them to the planner as a turn. The decisions are the plan record's decisions (GET api/plans: `plan list` gives each decision
+// sends it to the engine at once, as `plan pick`: pickOf()), its comparison table, a field for a change to the option
+// picked, + More options and Next decision. The option chosen is the plan record's alone: the page keeps no pick of its
+// own. A change is kept in the project's draft, and it and a pick the engine stored mark the last review stale; Send
+// choices sends the choices and changes to the planner as a turn. The decisions are the plan record's decisions (GET api/plans: `plan list` gives each decision
 // the plan saved, read as JSON, null when it is not, plandecisions() of lib/planrun.sh), each read whole or left out
 // (decisionsOf). Every text is set by textContent or .value. It loads before plan-page.js (panels/index.js
 // DASH_PARTS), which reads window.PLAN_DEC at each draw.
@@ -42,22 +43,27 @@
     });
     return { list, bad: raw.length - list.length, names };
   }
-  // The draft's state of plan id: {active (the decision in view), picks and custom (by decision id), stale}.
+  // The draft's state of plan id: {active (the decision in view), custom (by decision id), stale}.
   function stateOf(dr, id) {
     if (!obj(dr.dec)) dr.dec = {};
-    if (!dr.dec[id]) dr.dec[id] = { active: '', picks: {}, custom: {}, stale: false };
+    if (!dr.dec[id]) dr.dec[id] = { active: '', custom: {}, stale: false };
     return dr.dec[id];
   }
-  // A pick or change is read only as the draft's own: a decision id such as `constructor` names an inherited function.
-  const chosenOf = (st, d) => (Object.hasOwn(st.picks, d.id) && st.picks[d.id]) || d.chosen;
+  // A change is read only as the draft's own: a decision id such as `constructor` names an inherited function.
   const customOf = (st, d) => (Object.hasOwn(st.custom, d.id) && st.custom[d.id]) || '';
   // The decision in view: the one st names, else the first.
   const activeOf = (st, list) => list.find((d) => d.id === st.active) || list[0] || null;
-  // Option o of decision d picked: true when that changed the pick (the last review is stale then).
-  function pick(st, d, o) {
-    if (!d.options.some((x) => x.id === o) || chosenOf(st, d) === o) return false;
-    st.picks[d.id] = o; st.active = d.id; st.stale = true;
-    return true;
+  // The pick of option o of decision id on plan record p, as the pick route takes it (POST api/plans/<id>/pick):
+  // {body: {decision (the name it was saved as), option, rev (the planRev shown)}}; {none: true} when o is the option
+  // p has chosen (the page reads the list again before it trusts that: decide() in plan-page.js); {cannot: why} when p
+  // has no such decision or option, or gives no saved name of it.
+  function pickOf(p, id, o) {
+    const { list, names } = decisionsOf(p), d = list.find((x) => x.id === id), name = Array.from(names).find(([, x]) => x === id);
+    if (!d) return { cannot: `The plan has no decision ${id}.` };
+    if (!d.options.some((x) => x.id === o)) return { cannot: `${d.id} has no Option ${o}.` };
+    if (d.chosen === o) return { none: true };
+    if (!name || !Number.isInteger(p.planRev)) return { cannot: `The plan list gives no saved name or planRev of ${d.id}, so the Board cannot store its pick. Pick it with \`conveyor.sh plan pick\`.` };
+    return { body: { decision: name[0], option: o, rev: p.planRev } };
   }
   // The change to decision d's option set to s: true when it changed (the last review is stale then).
   function custom(st, d, s) {
@@ -65,46 +71,26 @@
     st.custom[d.id] = s; st.stale = true;
     return true;
   }
-  // The picks Send choices stores with `plan pick` before its turn: each decision of list whose pick in the draft is
-  // not the chosen the plan saved, as {id, name, option}; name is the name the decision was saved as (names, of
-  // decisionsOf), or null when the plan record gives none.
-  function stores(st, list, names) {
-    const nameOf = new Map(Array.from(names, ([n, id]) => [id, n]));
-    return list.filter((d) => Object.hasOwn(st.picks, d.id) && st.picks[d.id] && st.picks[d.id] !== d.chosen)
-      .map((d) => ({ id: d.id, name: nameOf.get(d.id) || null, option: st.picks[d.id] }));
-  }
-  // The plan saved option o of decision id (Send choices stored it, or it was the saved chosen already). The one rule:
-  // the plan record p the Board shows (null: none) gives what the plan saved, and the draft holds only the picks the
-  // plan has not saved. So it gives p again with o chosen in decision id (a copy: p is not changed; p itself when p
-  // has no such decision), for the Board to show until the plan list is read again, and the draft's pick of id goes
-  // when it is o. A pick made while o was in flight (another option) stays, to be stored; a pick of the option the plan
-  // had before is a change from o, so it is kept too; and a choice stored later (`plan pick` from the CLI) shows once
-  // the list is read again, with no old pick to hide it or to be stored over it.
-  function stored(st, p, id, o) {
-    if (Object.hasOwn(st.picks, id) && st.picks[id] === o) delete st.picks[id];
-    const has = (d) => decisionOf(d) && d.id === id;
-    if (!obj(p) || !Array.isArray(p.decisions) || !p.decisions.some(has)) return p;
-    return { ...p, decisions: p.decisions.map((d) => (has(d) ? { ...d, chosen: o } : d)) };
-  }
-  // The planner's message of the choices made, a line a decided decision; '' when none is.
+  // The planner's message of the choices the plan saved, a line a decided decision, with the change typed to it; ''
+  // when none is decided.
   function choices(st, list) {
-    return list.filter((d) => chosenOf(st, d)).map((d) => {
+    return list.filter((d) => d.chosen).map((d) => {
       const c = customOf(st, d).trim();
-      return `${d.id} (${d.title}): Option ${chosenOf(st, d)}${c ? `, changed: ${c}` : ''}`;
+      return `${d.id} (${d.title}): Option ${d.chosen}${c ? `, changed: ${c}` : ''}`;
     }).join('\n');
   }
-  function rail(h, st, list, d, api) {
+  function rail(h, list, d, api) {
     const nav = h('nav', 'onboard-rail plan-dec-rail'), ol = h('ol', 'onboard-steps');
     nav.setAttribute('aria-label', 'Decisions');
     list.forEach((x, i) => {
-      const c = chosenOf(st, x), li = h('li', c ? 'onboard-done' : null), b = h('button', 'onboard-step', `${c ? '✓' : '○'} ${x.id} · ${x.title}`);
+      const c = x.chosen, li = h('li', c ? 'onboard-done' : null), b = h('button', 'onboard-step', `${c ? '✓' : '○'} ${x.id} · ${x.title}`);
       b.type = 'button'; b.id = `plan-dec-${i + 1}`;
       if (x === d) b.setAttribute('aria-current', 'step');
       b.addEventListener('click', () => api.go(x.id));
       li.append(b, ' ', h('span', 'onboard-step-count', c || 'open'));
       ol.append(li);
     });
-    nav.append(h('strong', null, `Decisions (${list.filter((x) => chosenOf(st, x)).length}/${list.length} decided)`), ol);
+    nav.append(h('strong', null, `Decisions (${list.filter((x) => x.chosen).length}/${list.length} decided)`), ol);
     return nav;
   }
   // The small picture of an option's layout (its visual: split, table or swim; any other, or none, a grid of 4), as
@@ -122,8 +108,8 @@
     box.append(in1);
     return box;
   }
-  function card(h, ctx, st, d, o, i, api) {
-    const on = chosenOf(st, d) === o.id, b = h('button', `opt-card${on ? ' chosen' : ''}`), top = h('span', 'opt-head');
+  function card(h, ctx, d, o, i, api) {
+    const on = d.chosen === o.id, b = h('button', `opt-card${on ? ' chosen' : ''}`), top = h('span', 'opt-head');
     b.type = 'button'; b.id = `plan-opt-${o.id}`; b.dataset.opt = o.id;
     b.setAttribute('aria-pressed', String(on));
     top.append(h('span', 'opt-letter', o.id), h('strong', null, o.name));
@@ -137,8 +123,8 @@
     b.addEventListener('click', () => api.pick(d.id, o.id));
     return b;
   }
-  function table(h, st, d) {
-    const t = h('table', 'cmp-table'), head = h('tr'), body = h('tbody'), c = chosenOf(st, d), thead = h('thead');
+  function table(h, d) {
+    const t = h('table', 'cmp-table'), head = h('tr'), body = h('tbody'), c = d.chosen, thead = h('thead');
     head.append(h('th', null, 'Comparison'), ...d.options.map((o) => h('th', o.id === c ? 'chosen-cell' : null, `${o.id}: ${o.name}`)));
     thead.append(head);
     d.comparison.forEach((r) => {
@@ -150,8 +136,8 @@
     t.append(thead, body);
     return t;
   }
-  // Stage 2 drawn from api: {plan, dr, busy, run(name), pick(decision, option), custom(decision, text), go(decision),
-  // send()} (plan-page.js's).
+  // Stage 2 drawn from api: {plan, dr, busy, run(name), pick(decision, option): sent to the engine, custom(decision,
+  // text), go(decision), send()} (plan-page.js's).
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-decisions'), { list, bad } = decisionsOf(api.plan), st = stateOf(api.dr, api.plan.id);
     sec.dataset.stage = '2';
@@ -165,9 +151,9 @@
     main.append(line);
     if (d.summary) main.append(ctx.text.fill(h('p', 'board-from'), d.summary, '', new Set(), 'why'));
     grid.setAttribute('role', 'group'); grid.setAttribute('aria-label', `Options of ${d.id}`);
-    d.options.forEach((o, i) => grid.append(card(h, ctx, st, d, o, i, api)));
+    d.options.forEach((o, i) => grid.append(card(h, ctx, d, o, i, api)));
     main.append(grid);
-    if (d.comparison.length) main.append(table(h, st, d));
+    if (d.comparison.length) main.append(table(h, d));
     const lab = h('label', 'plan-label', 'Change to the option picked'), f = h('input', 'field plan-dec-custom');
     lab.htmlFor = 'plan-dec-custom'; f.id = 'plan-dec-custom'; f.type = 'text'; f.value = customOf(st, d);
     f.placeholder = 'For example: keep the old name';
@@ -182,9 +168,9 @@
     foot.append(ctx.text.fill(h('span', 'board-from'), 'Or type `Option B` or `more options` in the chat below.', '', new Set(), 'why'), btns);
     main.append(lab, f, foot);
     const box = h('div', 'plan-dec-layout');
-    box.append(rail(h, st, list, d, api), main);
+    box.append(rail(h, list, d, api), main);
     sec.append(box);
     return sec;
   }
-  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, chosenOf, pick, custom, stores, stored, choices, el };
+  window.PLAN_DEC = { LETTERS, decisionsOf, stateOf, activeOf, pickOf, custom, choices, el };
 })();
