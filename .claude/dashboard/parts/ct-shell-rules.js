@@ -301,7 +301,9 @@
   // is done, so the way forward stays shut until the stage before has its artifact. Stage 3 is open too while the plan
   // has a saved mockup (saved.mockup): a mockup version opens in the Mockup lab while a decision has no pick. A saved
   // mockup with version false (no version listed, as a batch that needs none saves it: PLAN_MOCKUP.savedOf) does not
-  // open it, as the lab would have no version to show. Stage 5 is
+  // open it, as the lab would have no version to show. Stage 4 is open too while the Decisions tick is (saved.decision):
+  // a plan that needs no mockup gets the Mockup lab tick only from a batch drafted with none, and Review plan is the
+  // Board's way to draft it (bug: such a plan could never reach Review plan). Stage 5 is
   // open too while the plan has a filing journal (saved.filing): a filing begun can go on, or wait for what GitHub
   // holds, after its review went stale; and while it has a batch (saved.batch, PLAN_MOCKUP.savedOf): the drafted
   // issues show while their review runs or after it fails (File stays gated by a preflight, which checks the review).
@@ -310,7 +312,8 @@
     const s = obj(saved) || {};
     let open = true;
     const stages = PLAN_STAGES.map(([n, name, line, art]) => {
-      const kept = (art === 'mockup' && s.mockup === true && s.version !== false) || (art === 'filed' && (s.filing === true || s.batch === true));
+      const kept = (art === 'mockup' && s.mockup === true && s.version !== false) || (art === 'review' && s.decision === true)
+        || (art === 'filed' && (s.filing === true || s.batch === true));
       const st = { n, name, line, done: s[art] === true, open: open || kept };
       open = open && st.done;
       return st;

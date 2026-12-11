@@ -708,7 +708,8 @@ the plan's id and its planner. With no plan open it says "No plan open yet". At 
 and a progress bar. The stage you are on is under the row, with **Previous stage** and **Next stage**. A stage gets a
 tick in place of its number only when the plan has saved its result and you are not on that stage. You can open a stage only when the plan
 has saved the result of each stage before it. **Mockup lab** also opens when the plan has a mockup version, even if a
-decision has no pick yet. **File held issues** also opens when a filing of the plan has started, even if the review is
+decision has no pick yet. **Review plan** also opens when each decision has a choice, even with no mockup, so a plan
+that needs no mockup can be drafted and reviewed. **File held issues** also opens when a filing of the plan has started, even if the review is
 stale, so you can see its journal and go on with it. It also opens when the plan has a batch of issues, so you can read
 the drafted issues while their review runs or after it fails. **File** stays off until a preflight passes, and a
 preflight needs a review that passed. **Mockup lab** gets a tick without a mockup when the plan's batch
@@ -819,8 +820,8 @@ does not answer in time, it keeps nothing and tells you so: click **Save** again
 also keeps a pin or a box only if the frame you put it on showed that version, not the error. This is also true when
 the Board restarted after you put the pin. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
-**Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner. Its
-answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
+**Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner, with the
+mockup version that you put them on. Its answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
 change of a pin or a box, the Board keeps the pins on the build host (`conveyor.sh plan pins`). When you open the plan
 again, also after a reload or in another browser, the lab shows them. If the build host refuses them, the stage tells
 you why, and the Board sends them again at your next change. Until then, the lab keeps your pins. When another tab
@@ -880,7 +881,7 @@ and the stage then shows the finding as the plan records it. **Decline with reas
 with the field **Recorded reason (required)**, **Cancel** and **Record decline**. **Record decline** with an empty
 field shows "Enter a reason to decline" and records nothing. **Cancel** closes the form and records nothing. After
 you click **Record decline**, **Cancel** is off until the server answers. The filing gate reads each decline and its reason. **Accept into plan** marks the review stale: change the plan, then
-review it again. A stale review takes no more dispositions, so a review takes one accept. The review is also stale
+review it again. The next planner turn gets each finding that you accepted after the planner's last answer, from any review. A stale review takes no more dispositions, so a review takes one accept. The review is also stale
 when a decision or a mockup changed after it. A planner turn that saves neither leaves the review valid. A finding with
 a recorded disposition has **Reopen** while the review is not stale: it opens the finding again, and you can then
 record another disposition. While the Board records one, the buttons of each finding are off. If a new review round

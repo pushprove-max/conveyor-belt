@@ -47,8 +47,11 @@ PLANMOCKUPS=10           # the mockup versions a plan keeps (planmocksave())
 PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole (planprompt())
 PLANPINS=200             # the most pins and boxes `plan pins` keeps (planpinsput())
 PLANPINSB=262144         # the most bytes of the pins file `plan pins` takes (planpinsput())
-# The owner's message of a draft turn (`plan draft`, plancmd() and plango()), whose answer the engine saves as the plan and its batch.
-PLANDRAFT='Write the plan and its issues from the decisions as chosen and the newest mockup. Answer with one fenced block that starts with three backticks and the word plan and holds the plan as Markdown, and one fenced block that starts with three backticks and the word issues and holds a JSON array of 2 to 40 objects with title and body: first the parent issue, then its parts in the order they land. Each body has the sections Cause, What to build, Design and Done when as level 2 headings, and a line that starts with Benefit: or Guards:. A part that builds a region of the mockup has a line that starts with Mockup lines: and gives the line ranges as M<a>-<b>.'
+# The owner's message of a draft turn (`plan draft`, plancmd() and plango()), whose answer the engine saves as the plan
+# and its batch. It names each rule of the filing's checks that the draft step makes too (pfdraftcheck(),
+# commands/plan-file.sh; planissues and heldcheck(), commands/parts.sh). Bug: it named neither the items nor the
+# Controls bullets, so a draft that followed it failed the preflight.
+PLANDRAFT='Write the plan and its issues from the decisions as chosen and the newest mockup. Answer with one fenced block that starts with three backticks and the word plan and holds the plan as Markdown, and one fenced block that starts with three backticks and the word issues and holds a JSON array of 2 to 40 objects with title and body: first the parent issue, then its parts in the order they land. Each body has the sections Cause, What to build, Design and Done when as level 2 headings, and a line that starts with Benefit: or Guards:. Each item of the plan (a line outside fenced blocks that starts with "- ", "* " or a number and a dot) is in the body of an issue word for word; an item that no issue builds is given again, with the same text, as a bullet of a "## Not filed" section of the plan. A part that builds a region of the mockup has a line that starts with Mockup lines: and gives the line ranges as M<a>-<b>. Such a part has a "## Controls" section with a bullet - "<label>": <what it sends or changes, and what the user then sees> for each control that the mockup draws in its ranges. Each mockup line that draws a control is in the ranges of a part, or on a line of the plan that starts with Mockup not built:. The parent issue has no Mockup lines: line. A part that needs an earlier issue of the array to land first has a line Depends on: @<k>, k the place of that issue in the array from 1.'
 # The text events of a run, from its CLI's output lines (TATEXT, lib/testaction.sh): Claude's, Codex's, OpenCode's and agy's.
 PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
 plandie() { echo "conveyor: $1" >&2; return "${2:-2}"; } # <why> [exit]
@@ -283,21 +286,36 @@ plandecnames() {
   done
 }
 # <id>: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (plandecnames(), read
-# as plango() starts the run, under the plan's lock), so a decision saved after the last turn reaches it, then its newest mockup version
-# (planmockvs()), whole up to PLANMOCKUPBYTES, else a line that it is too large.
+# as plango() starts the run, under the plan's lock), so a decision saved after the last turn reaches it, then the
+# findings of each review round that the owner accepted into the plan after the planner's last answer, so no turn of it
+# has had them (prvset(), lib/planreview.sh: each with its round, severity, title and detail; bug: an accept reached no
+# later turn, so the owner had to say the finding again, and then a new round hid an accept of the round before), then
+# one mockup, whole up to PLANMOCKUPBYTES, else a line that it is too large: the one that the owner's last message
+# names when it is the Board's pins turn (`Update mockup <name> `, parts/plan-mockup.js) and the plan has it, else its
+# newest version (planmockvs()). Bug: a pins turn on v1 with v2 saved was given v2.
 planprompt() {
-  local x hd='' f s
+  local x hd='' f s n w r h t k
   printf '%s\n\n' "$PLANASK"
   jq -r '"## \(if .role == "user" then "The owner" elif .role == "note" then "A note of the engine" else "You" end)\n\n\(.text)\n"' "$PLANS/$1/messages.jsonl"
   while IFS= read -r x; do
     [ -n "$hd" ] || { hd=1; printf '## The decisions of the plan as they are now\n\n'; }
     printf '### decision/%s\n\n%s\n\n' "$x" "$(<"$PLANS/$1/artifacts/decision/$x")"
   done < <(plandecnames "$PLANS/$1")
-  x=$(planmockvs "$PLANS/$1" | tail -n 1) f=$PLANS/$1/artifacts/mockup/v$x
+  r=$(prvlast "$1") || return 1
+  # The time of the planner's last answer: an accept at or after it has reached no turn ("" with none: each accept).
+  t=$(jq -rs 'map(select(.role == "assistant")) | last | .time // ""' "$PLANS/$1/messages.jsonl" 2> /dev/null) || t=''
+  for ((k = 1; k <= r; k++)); do [ ! -f "$PLANS/$1/reviews/$k/round.json" ] || cat "$PLANS/$1/reviews/$k/round.json"; done \
+    | jq -rs --arg t "$t" '[.[] | .round as $n | .findings[]? | select(.disposition.state? == "accept" and (.disposition.time // "") >= $t) | {n: $n} + .]
+      | if length > 0 then "## The review findings the owner accepted into the plan\n", (.[] | "### Round \(.n), \(.id) (\(.severity)): \(.title)\n\n\(.detail // "")\n") else empty end' 2> /dev/null
+  n=$(planmockvs "$PLANS/$1" | tail -n 1) x=v$n
+  w=$(jq -rs 'map(select(.role == "user")) | last | .text // ""' "$PLANS/$1/messages.jsonl" | sed -n '1s/^Update mockup \([A-Za-z0-9][A-Za-z0-9._-]*\) .*/\1/p')
+  [ -z "$w" ] || [ ! -f "$PLANS/$1/artifacts/mockup/$w" ] || x=$w
+  f=$PLANS/$1/artifacts/mockup/$x
   # $((s - 1)): the page's bytes, less the newline prvput() adds after it (and macOS pads the count with spaces).
   # Bug: the newline was counted, so a page of exactly PLANMOCKUPBYTES was called too large.
-  [ -n "$x" ] && s=$(wc -c < "$f" 2> /dev/null) && s=$((s - 1)) || return 0
-  printf '## The newest mockup of the plan\n\n### mockup/v%s\n\n' "$x"
+  { [ -n "$n" ] || [ "$x" = "$w" ]; } && s=$(wc -c < "$f" 2> /dev/null) && s=$((s - 1)) || return 0
+  if [ "$x" = "v$n" ]; then h='The newest mockup of the plan'; else h="The mockup of the plan that the owner's last message names${n:+ (the newest is v$n)}"; fi
+  printf '## %s\n\n### mockup/%s\n\n' "$h" "$x"
   if [ "$s" -le "$PLANMOCKUPBYTES" ]; then printf '%s\n' "$(<"$f")"
   else printf 'It is %s bytes, over the %s a prompt gives: too large to give.\n' "$s" "$PLANMOCKUPBYTES"; fi
 }
@@ -337,10 +355,11 @@ if e:
 # decision/batch, but only when the filing's reader takes it (pfbatch(), commands/plan-file.sh); then draftOf (draftFrom's
 # of, the artifacts as the turn started) in the record and the answer in the talk, with that usd. Its decision blocks and any page are
 # not saved. Exit 3, with the reason printed and nothing saved (no talk line either, so `plan resume` runs the draft
-# again), when the record has no draftFrom, a block is missing, given twice or not closed, the issues are not JSON, or
-# pfbatch() refuses the batch. The caller holds the plan's lock.
+# again), when the record has no draftFrom, a block is missing, given twice or not closed, the issues are not JSON,
+# pfbatch() refuses the batch, or a check of the filing refuses the plan and batch, with the reason a preflight gives
+# (pfdraftcheck(), commands/plan-file.sh). The caller holds the plan's lock.
 plandraftsave() {
-  local d=$PLANS/$1 m x v o b why
+  local d=$PLANS/$1 m x v o b p why rc
   m=$(planmarked "$3") || return 1
   o=$(jq -r '.draftFrom.of // ""' "$d/plan.json") && v=$(jq -r '.draftFrom.mockup // ""' "$d/plan.json") || return 1
   [ -n "$o" ] || { echo "the record of plan $1 has no draftFrom: what the draft was given is not known"; return 3; }
@@ -357,7 +376,9 @@ plandraftsave() {
   b=$(jq -c .batch <<<"$x") || return 1
   b=$(pfbatch <(printf '%s\n' "$b")) || b=''
   [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
-  prvput "$1" decision plan "$(jq -r .plan <<<"$x")" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
+  p=$(jq -r .plan <<<"$x") || return 1
+  why=$(pfdraftcheck "$1" "$p" "$b") || { rc=$?; [ "$rc" != 3 ] || printf 'the draft fails a check of its filing: %s\n' "$why"; return "$rc"; }
+  prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
     && plansave "$1" '. + {draftOf: $h}' --arg h "$o" && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl"
 }
 # <id>: the sha256 of the manifest of its artifacts (prvmanifest(), lib/planreview.sh) but decision/batch and

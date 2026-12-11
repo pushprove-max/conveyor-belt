@@ -415,16 +415,16 @@ test('a /review cancelled before stage 4 leaves the reviewer on the seat picked 
   assert.equal(w.planPosts.at(-1).body.seats[0].cli, 'claude', 'reviewer 1 on the seat picked for it in Start plan');
 });
 
-// Bug it catches: the chat's /review armed a review while Review plan was locked (the plan has no saved mockup, so
-// stage 4 is shut), and Confirm and run started paid reviewer and Judge seats on an unfinished plan.
+// Bug it catches: the chat's /review armed a review while Review plan was locked (a decision has no pick and the plan
+// has no saved mockup, so stage 4 is shut), and Confirm and run started paid reviewer and Judge seats on an unfinished plan.
 test('/review on a plan whose Review plan is locked arms nothing and says why', async () => {
-  const w = await page(1, { ...PLAN, saved: { ...PLAN.saved, mockup: false }, mockups: [] });
+  const w = await page(1, { ...PLAN, saved: { ...PLAN.saved, decision: false, mockup: false }, mockups: [] });
   const f = $(w, '#plan-chat-input');
   f.value = '/review'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
   key(w, 'Enter', f);
   await settle();
   assert.ok(!$(w, '#plan-confirm'), 'no review is armed');
-  assert.match($(w, '#plan-chat-log').textContent, /Review plan is locked: Mockup lab is not done yet/);
+  assert.match($(w, '#plan-chat-log').textContent, /Review plan is locked: Decisions is not done yet/);
   assert.deepEqual(w.planPosts, []);
 });
 

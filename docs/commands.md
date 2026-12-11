@@ -917,9 +917,14 @@ Plans:
   before the plan wrote it. The Board takes such a line for a mockup turn when it ends with that text and its version
   is higher than the version of each mockup turn before it. An answer with no
   HTML page ends the turn failed with the reason "the answer has no HTML document", and the plan keeps nothing of
-  it. A `plan resume` of that turn keeps its page as the next version too. Each next turn of the plan gets the
-  newest version after the decisions, under "The newest mockup of the plan": the whole page when it is 300,000
-  bytes or less, else a line that says it is too large to give.
+  it. A `plan resume` of that turn keeps its page as the next version too. Each next turn of the plan gets, after the
+  decisions, the findings of each review that you accepted into the plan (`plan decide <id> <finding> accept`) after
+  the planner's last answer, with their review round,
+  under "The review findings the owner accepted into the plan", then one mockup: the newest version, under "The
+  newest mockup of the plan". When your last message starts with `Update mockup <name> `, as the Board's **Update
+  mockup from open pins** sends it, and the plan has that mockup, the turn gets that one in its place, under "The
+  mockup of the plan that the owner's last message names". Each is the whole page when it is 300,000 bytes or less,
+  else a line that says it is too large to give.
 - `plan draft <id> [--rev <planRev>]` starts a turn that asks the planner to write the plan and its issues from the
   decisions as you chose them and the newest mockup: one fenced block that starts with three backticks and the word
   `plan`, and one that starts with three backticks and the word `issues` and holds a JSON array of issues with
@@ -927,7 +932,12 @@ Plans:
   decision: "each decision needs a choice first". When the turn ends with an answer, the plan keeps the plan block
   as the decision `plan`, and the batch `{"plan": "plan", "mockup": "v<n>", "issues": [...]}` as the decision
   `batch`, with the newest mockup version when the turn started, or `null` when the plan had none. The batch is kept only when `plan file`
-  can read it (2 to 40 issues). Else the turn ends failed with the reason, and the plan keeps neither. A draft keeps
+  can read it (2 to 40 issues), and when the plan and its issues pass each check of `plan preflight` but the review:
+  each item of the plan is in a body, each control of the mockup is in a `Mockup lines:` range and on a `## Controls`
+  bullet, the sections and lines of each body, and the size of each issue under the split settings (`split-limits`).
+  When GitHub cannot be read, the size check counts each `Depends on: @<k>` as the shortest issue number, and
+  `plan preflight` counts it again. The message of the turn names the item and Controls rules. Else the turn ends failed with the reason, after "the draft fails a check of its filing:" for a check of
+  `plan preflight`, and the plan keeps neither. A draft keeps
   no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too.
 - `plan resume <id> [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
   failed or it timed out.

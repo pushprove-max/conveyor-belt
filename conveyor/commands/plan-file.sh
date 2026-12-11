@@ -55,11 +55,12 @@ pfuichildren() {
   b=$(<"$1/batch.json") && ui=$(pfuiats "$b") || return 1
   jq -c --argjson ui "$ui" 'if .mockup == null then [] else [$ui[] | select(. > 1)] end' <<<"$b"
 }
-# <id> <folder>: the plan's batch frozen in the folder (batch.json, plan/<name>, mockup.html), read-only; exit 2 with
-# why when the plan has no batch, or one that is not of the form PFOK takes, one whose umbrella (@1) has a `Mockup
-# lines:` line outside fenced blocks, or one that names no artifact of the plan.
+# <id> <folder> [<artifacts folder>]: the plan's batch frozen in the folder (batch.json, plan/<name>, mockup.html),
+# read-only; exit 2 with why when the plan has no batch, or one that is not of the form PFOK takes, one whose umbrella
+# (@1) has a `Mockup lines:` line outside fenced blocks, or one that names no artifact of the plan. The artifacts are
+# the plan's (PLANS/<id>/artifacts) unless the third argument names others: a draft's, before they are saved (pfdraftcheck()).
 pffreeze() {
-  local a=$PLANS/$1/artifacts b p mk ms='' ds
+  local a=${3:-$PLANS/$1/artifacts} b p mk ms='' ds
   [ -f "$a/decision/batch" ] || { plandie "plan $1 has no batch: store it as its decision batch (plan artifact $1 decision batch <file>); nothing filed"; return; }
   b=$(pfbatch "$a/decision/batch")
   [ -n "$b" ] || { plandie "the decision batch of plan $1 is not $PFBATCHFORM; nothing filed"; return; }
@@ -132,11 +133,11 @@ pfnumtaken() {
 # (lib/issueform.sh) files it: its title cut to 200 characters, each `@<k>` of a `Depends on:` line as a number, the
 # plan's line after its body. The numbers are not known before the filing, so `@<k>` is measured as the number the
 # filing gives it when nothing else is filed in the repository between: the last number GitHub gave (pflastnumber()),
-# plus k.
+# plus k. A third argument gives that last number instead (pfdraftcheck()).
 pfsplitsize() {
-  local t1 t2 t3 t4 x top tb=() n=() k ht hb is='' rc=0
+  local t1 t2 t3 t4 x top=${3:-} tb=() n=() k ht hb is='' rc=0
   packget split.doneWhen t1 split.files t2 split.areas t3 split.chars t4 || return 1
-  top=$(pflastnumber "$1") || return
+  [ -n "$top" ] || top=$(pflastnumber "$1") || return
   # The plan's line, then each issue's title and body, as heldissues() (commands/parts.sh) gives them to heldform().
   mapfile -d '' tb < <(jq -j '"Plan: \(.plan.name) \(.plan.sha256[0:12])", "\u0000", (.issues[] | .title, "\u0000", .body, "\u0000")' "$2/batch.json")
   ((${#tb[@]} >= 5 && ${#tb[@]} % 2 == 1)) || { plandie "plan $1: the issues of its frozen batch could not be read; nothing filed"; return; }
@@ -163,6 +164,30 @@ pfready() {
   pffreeze "$1" "$2" || return
   pfplanissues "$2" --check || return
   pfsplitsize "$1" "$2"
+}
+# <id> <plan markdown> <batch json>: the checks of pfready() that a draft turn's plan and batch take before they are
+# saved (plandraftsave(), lib/planrun.sh), with the same reasons: the batch frozen (pffreeze()) from a temporary copy
+# of the artifacts that holds the draft's plan and batch and the plan's mockup the batch names, then planissues
+# --check (pfplanissues()), then each child's size (pfsplitsize()). The gate needs a review of the saved batch: `plan
+# preflight` alone makes it. The size takes the last number GitHub gave (pflastnumber()); when GitHub cannot be read,
+# it takes 0, so each `@<k>` is measured with its fewest digits and the draft is not lost: a preflight then counts the
+# characters again. Bug: the draft did not measure the size, so a child with as many Done-when items as split.doneWhen
+# was saved and the preflight refused it. Exit 0 when each passes; exit 3 with the refusal on stdout, its lines joined
+# by "; " with each "conveyor: " taken off, cut to 4000 characters; exit 1 when the copy cannot be made.
+pfdraftcheck() {
+  local t mk rc=0 out top
+  t=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-draftcheck.XXXXXX") || return 1
+  mk=$(jq -r '.mockup // empty' <<<"$3") || rc=1
+  # A mockup the plan no longer has is not copied: pffreeze() refuses the batch that names it, as a preflight does.
+  [ "$rc" != 0 ] || { mkdir -p "$t/a/decision" "$t/a/mockup" "$t/f" && printf '%s\n' "$2" > "$t/a/decision/$(jq -r .plan <<<"$3")" \
+    && printf '%s\n' "$3" > "$t/a/decision/batch" && { [ -z "$mk" ] || [ ! -f "$PLANS/$1/artifacts/mockup/$mk" ] || cp "$PLANS/$1/artifacts/mockup/$mk" "$t/a/mockup/$mk"; }; } || rc=1
+  [ "$rc" != 0 ] || top=$(pflastnumber "$1" 2> /dev/null) || top=0
+  [ "$rc" != 0 ] || out=$({ pffreeze "$1" "$t/f" "$t/a" && pfplanissues "$t/f" --check > /dev/null && pfsplitsize "$1" "$t/f" "$top"; } 2>&1) || rc=3
+  chmod -R u+w "$t"; rm -rf "$t"
+  [ "$rc" = 3 ] || return "$rc"
+  out=$(sed 's/^conveyor: //' <<<"$out") && out=${out//$'\n'/; }
+  printf '%s\n' "${out:0:4000}"
+  return 3
 }
 # `plan preflight <id>`: pfready() on a copy of the batch frozen in a temporary folder, removed at the end, then the
 # read of the repository gh files in (pfghrepo()), as a filing makes both before its journal.
