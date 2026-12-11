@@ -112,8 +112,9 @@ testprogress() { # [-w <worktree>] <output file> [log...]
   [ -z "$w" ] || tl=$(set -o pipefail; testtracked "$w" && git -C "$w" -c core.quotePath=false ls-files | testpaths) 2>/dev/null || w=''
   # Each file is read after a line of one \036, so the awk tells the output (n 1) and each log (n 2, ...) apart; then, after a line `\037 <n> <k>`, the output a run on slots still holds of log n's k-th begun file (<log>.out/<k>, fileeach()): its `TESTRUN cases=` lines count while the output, read first, has no `== ` line of that file, so a file's count shows while it runs, and once. The group ends with `:`: a log with no held output (test-changed.log has no .out) ends its loop on a false test, and with pipefail (conveyor.sh) that failed the call, so watch() kept no live record.
   { for x in "$f" "$@"; do printf '\n\036\n'; sed 's/\x1b\[[0-9;]*m//g' "$x" 2>/dev/null; done
-    for x in "$@"; do i=$((i + 1)); for o in "$x".out/*; do [[ ${o##*/} =~ ^[0-9]+$ ]] && [ -f "$o" ] && printf '\n\037 %d %s\n' "$i" "${o##*/}" && sed 's/\x1b\[[0-9;]*m//g' "$o" 2>/dev/null; done; done; :; } | TPTESTS=$tl awk -v logs="$#" -v wt="${w%/}" '
-    BEGIN { if (wt != "") { tn = split(ENVIRON["TPTESTS"], ta, "\n"); for (tj = 1; tj <= tn; tj++) if (ta[tj] != "") tk[ta[tj]] = 1 } }
+    for x in "$@"; do i=$((i + 1)); for o in "$x".out/*; do [[ ${o##*/} =~ ^[0-9]+$ ]] && [ -f "$o" ] && printf '\n\037 %d %s\n' "$i" "${o##*/}" && sed 's/\x1b\[[0-9;]*m//g' "$o" 2>/dev/null; done; done; :; } | awk -v logs="$#" -v wt="${w%/}" -v tf=<(printf '%s\n' "$tl") '
+    # tf: the test files of the worktree, a name a line, as a file: in one environment string a list of thousands of files was over the 128 KB limit of one, and the awk did not start ("Argument list too long", #3244).
+    BEGIN { if (wt != "") { while ((getline t < tf) > 0) if (t != "") tk[t] = 1; close(tf) } }
     # inwt: the name is a test file of the worktree wt (tk, its list; a leading ./ or wt/ taken off); with no wt, each name is.
     function inwt(k) {
       if (wt == "") return 1

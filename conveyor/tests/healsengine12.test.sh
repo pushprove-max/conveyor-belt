@@ -109,3 +109,16 @@ t_h12tidymarks() {
   fx_in 'tidy "$FXWT"'
   [ ! -e "$FXWT.out.codex" ] && [ ! -e "$FXWT.out.cxbase" ] || fail "tidy() left a Codex try's marks: $(ls "$FXWT".out.* 2>&1)"
 }
+
+# Bug it catches (#3244): testprogress -w gave awk the worktree's test files in one environment string, and with
+# thousands of files under long paths that string was over the 128 KB limit of one: the awk did not start ("Argument
+# list too long") and no count was printed. 5,000 files of about 120 characters a path make a list of about 600 KB.
+t_h12widelong() {
+  setup '[]'; fx_wt 'd=tests/$(printf "%0100d" 0); mkdir -p "$d" && for i in $(seq 5000); do : > "$d/t$i.test.sh"; done' b.txt one
+  local d; d=tests/$(printf '%0100d' 0)
+  printf '%s\n' "-- ok $d/t1.test.sh" "-- ok $d/t5000.test.sh" '-- ok nofile.test.sh' > "$T/$CASE/out"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'testprogress -w "$FXWT" "$T/$CASE/out"'
+  ! grep -q 'Argument list too long' "$T/$CASE/run.out" && grep -q '^{"run":2,' "$T/$CASE/run.out" \
+    || fail "testprogress -w over a worktree of 5,000 test files did not count its 2 files (exit $RC): $(head -c 600 "$T/$CASE/run.out")"
+}
