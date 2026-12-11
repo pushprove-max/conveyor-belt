@@ -39,6 +39,22 @@ t_fullpushnowwhy() {
     || fail "full-test push did not give its own push's why after a Push now refusal was written over the last push record: $out"
 }
 
+# Bug it catches: pushlast() (lib/push.sh) wrote every record to one shared $PUSHLAST.new, so a Push now refused while
+# the full push's record sat there, not yet copied to $PUSHFULL, wrote over that file and moved it away; the full
+# push's copy then failed, and full-test push gave card 7's old push failure. The real Push now refusal runs in its own
+# process (a subshell) at that point: a wrapper of cp runs it just before pushlast() copies the record to $PUSHFULL.
+t_fullpushnowwrite() {
+  local out
+  ftnow
+  la_rec record c0-7 7 push fail '{"reason": "an old push failure of card 7"}' || fail "card 7's old failed push line could not be written"
+  # shellcheck disable=SC2016 # run in the engine's shell
+  out=$(la_eng eval 'pushfill() { echo "the merged pull requests could not be read: HTTP 502" >&2; return 1; }
+    cp() { [ "${PUSHBY:-}" != full ] || [ "${*: -1}" != "$PUSHFULL" ] || ( nowrefused "a full test run holds its lock" quiet && : > "$PUSHLAST.mid" ); command cp "$@"; }
+    fullpush '"$(ftmain)"' c0-7 7; [ ! -e "$PUSHLAST.mid" ] || echo "refused mid-write"' 2>&1)
+  grep -qx 'refused mid-write' <<<"$out" && jq -e '.ok == false and (.reason | test("could not be read: HTTP 502"))' <<<"$(grep -m 1 '^{' <<<"$out")" > /dev/null \
+    || fail "full-test push did not give its own push's why after a Push now refusal was written while its record was being written: $out"
+}
+
 # Review E2 of self-heals list h15e6b5edc48d. Bug it catches: Push landed pushed main when every failed case was judged
 # flaky, though a file of the run never started (skip.test, `-- notrun`), so its tests proved nothing. The run is
 # failed and main is not pushed.
