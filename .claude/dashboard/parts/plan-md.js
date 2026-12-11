@@ -3,11 +3,19 @@
 // bold, italic, code spans, fenced code blocks, bullet and numbered lists with 1 level inside them, tables with a
 // header row, and rules. A link shows as its text and its address in brackets, and is not a link. Every node is made
 // by h() (createElement and textContent) or is a text node: no text of the answer is set as HTML, so a line of HTML
-// shows as text. It loads before plan-chat.js (panels/index.js DASH_PARTS), which reads window.PLAN_MD at each draw.
+// shows as text. The blocks the engine saves from an answer (a decision, the plan, the issues, and its line of a mockup
+// saved) show as one line each, with a button to the stage that holds them (blockEl()). It loads before plan-chat.js
+// (panels/index.js DASH_PARTS), which reads window.PLAN_MD at each draw.
 (() => {
   'use strict';
   const MAX = 200000;  // a longer answer is drawn as plain text, with its line breaks
   const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+  const BLOCK = /^ {0,3}```(decision|plan|issues)[ \t]*$/;  // a block the engine reads (jq/plandecision.jq fenceblocks)
+  const MOCKUP = /^\[mockup (v[1-9]\d*) saved\]$/;  // the engine's line of a mockup saved (lib/planrun.sh planmocksave())
+  // A line that the engine's fence reader (pylib/fences.py, its loose read) may read in another way than this part:
+  // after its indent and list markers, a fence (also in a quote, where the engine reads none) or the start of an HTML
+  // block (in which it reads none); or a tab in its indent.
+  const ODD = /^ *\t|^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:(?:>[ \t]?)*(?:`{3}|~{3})|<(?:[!?]|\/?[A-Za-z]))/;
   const HEAD = /^ {0,3}(#{1,4})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
   const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
   const ITEM = /^( *)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
@@ -39,14 +47,15 @@
     && lines[i + 1].includes('|') && cells(lines[i + 1]).length === cells(lines[i]).length;
   const starts = (lines, i) => FENCE.test(lines[i]) || HEAD.test(lines[i]) || RULE.test(lines[i]) || ITEM.test(lines[i]) || HTML.test(lines[i]) || isTable(lines, i);
 
-  // The fenced block at lines[i]: [pre, the line after its closing fence (or the end, when none closes it)].
+  // The fenced block at lines[i]: [pre, the line after its closing fence (or the end, when none closes it), whether a
+  // fence closes it].
   function fence(h, lines, i) {
     const mark = FENCE.exec(lines[i])[1], close = new RegExp(`^ {0,3}${mark[0] === '`' ? '`' : '~'}{${mark.length},}[ \\t]*$`);
     let j = i + 1;
     while (j < lines.length && !close.test(lines[j])) j++;
     const pre = h('pre', 'plan-md-pre');
     pre.append(h('code', null, lines.slice(i + 1, j).join('\n')));
-    return [pre, Math.min(j + 1, lines.length)];
+    return [pre, Math.min(j + 1, lines.length), j < lines.length];
   }
   function table(h, lines, i) {
     const head = cells(lines[i]), t = h('table', 'cmp-table'), thead = h('thead'), tbody = h('tbody'), hr = h('tr');
@@ -67,10 +76,34 @@
     if (ordered && first !== 1) l.start = first;
     return l;
   };
+  // An item of parts: its lines of text (strings, joined with line breaks) and its blocks (elements), in order.
+  function itemEl(h, parts) {
+    const li = h('li');
+    let t = [];
+    const flush = () => { if (t.length) inline(h, li, t.join('\n')); t = []; };
+    parts.forEach((x) => { if (typeof x === 'string') t.push(x); else { flush(); li.append(x); } });
+    flush();
+    return li;
+  }
+  // Line lines[j], indented under item it ({text, col: the column of its text}), added to it: as text, or, when it
+  // opens a fence at col or further in, the block (blockEl()) of it and the lines after it that are blank or indented
+  // to col. Gives the count of lines it took.
+  function itemLine(h, lines, j, it, to, seen) {
+    const ind = (x) => /^ */.exec(x)[0].length;
+    if (ind(lines[j]) < it.col || !FENCE.test(lines[j].slice(it.col))) { it.text.push(lines[j].trim()); return 1; }
+    let k = j;
+    while (k < lines.length && (!lines[k].trim() || ind(lines[k]) >= it.col)) k++;
+    const [b, n] = blockEl(h, lines.slice(j, k).map((x) => x.slice(it.col)), 0, to, seen);
+    for (let x = j; x < j + n; x++) seen.fenced.add(x);
+    it.text.push(b);
+    return n;
+  }
   // The list at lines[i]: items of its kind (bullet or numbered) at its own indent, each with the items indented 2 or
   // more spaces under it as 1 level inside it (a list a run of one kind), and lines indented under an item as more of
-  // its text. A blank line ends it unless an item comes next; a rule ends it.
-  function list(h, lines, i) {
+  // its text. A blank line ends it unless an item comes next; a rule ends it. A fence on a later line of an item,
+  // indented at least as far as the item's text, is a block in the item (blockEl()), up to its closing fence or a line
+  // indented less, as the engine's fence reader reads it (pylib/fences.py); to and seen are blockEl()'s.
+  function list(h, lines, i, to, seen) {
     const top = ITEM.exec(lines[i]), base = top[1].length, ordered = /\d/.test(top[2]), items = [];
     let j = i;
     for (; j < lines.length; j++) {
@@ -84,55 +117,120 @@
       if (RULE.test(line)) break;  // "- - -" is a rule, not an item
       if (m && m[1].length < base + 2) {
         if (/\d/.test(m[2]) !== ordered || m[1].length < base) break;
-        items.push({ text: [m[3]], n: parseInt(m[2], 10), subs: [] });
+        items.push({ text: [m[3]], n: parseInt(m[2], 10), subs: [], col: m[0].length - m[3].length });
       } else if (m && items.length) {
         // An item inside: a switch from bullets to numbers (or back) starts a list of its own kind.
         const subs = items[items.length - 1].subs, kind = /\d/.test(m[2]);
         if (!subs.length || subs[subs.length - 1].ordered !== kind) subs.push({ ordered: kind, items: [] });
-        subs[subs.length - 1].items.push({ text: [m[3]], n: parseInt(m[2], 10) });
+        subs[subs.length - 1].items.push({ text: [m[3]], n: parseInt(m[2], 10), col: m[0].length - m[3].length });
       } else if (/^ {2,}\S/.test(line) && items.length) {
         const subs = items[items.length - 1].subs, last = subs[subs.length - 1];
-        (last ? last.items[last.items.length - 1] : items[items.length - 1]).text.push(line.trim());
+        j += itemLine(h, lines, j, last ? last.items[last.items.length - 1] : items[items.length - 1], to, seen) - 1;
       } else break;
     }
     const el = listEl(h, ordered, items[0].n);
     items.forEach((it) => {
-      const li = inline(h, h('li'), it.text.join('\n'));
+      const li = itemEl(h, it.text);
       it.subs.forEach((s) => {
         const sub = listEl(h, s.ordered, s.items[0].n);
-        s.items.forEach((x) => sub.append(inline(h, h('li'), x.text.join('\n'))));
+        s.items.forEach((x) => sub.append(itemEl(h, x.text)));
         li.append(sub);
       });
       el.append(li);
     });
     return [el, j];
   }
-  // h: the Board's element maker (app.js h(tag, cls, text)); text: the answer; to: the page's moves, for the blocks
-  // the engine saves in an answer (none of which this part draws yet).
-  function el(h, text, to) {  // eslint-disable-line no-unused-vars
+  const json = (s) => { try { return JSON.parse(s); } catch { return undefined; } };
+  // A line with a button of label (its code spans as code), which calls go; or the label as plain text, with no go.
+  function linkEl(h, label, go) {
+    const p = h('p');
+    if (!go) return inline(h, p, label);
+    const b = inline(h, h('button', 'btn btn-quiet'), label);
+    b.type = 'button';
+    b.addEventListener('click', go);
+    p.append(b);
+    return p;
+  }
+  // The fenced block at lines[i] (fence()): [element, next line]. A closed block of the word the engine reads (jq/
+  // plandecision.jq fenceblocks: three backticks and the word) that the engine saved from this answer (to.kind) shows
+  // as one line in its place: of a talk turn, a decision block that no note names; of a draft turn, the plan and issues
+  // blocks. seen.decisions: the decision blocks of the answer so far, as the engine counts them in its note ("decision
+  // block <k> not saved"); seen.fenced gets the lines of the block.
+  function blockEl(h, lines, i, to, seen) {
+    const w = BLOCK.exec(lines[i]), got = fence(h, lines, i), j = got[1], kind = to ? to.kind : null;
+    if (w && w[1] === 'decision') seen.decisions++;
+    if (!w || !kind || !got[2]) return [got[0], j];
+    const body = lines.slice(i + 1, j - 1).join('\n');
+    if (kind === 'draft' && w[1] === 'plan') {
+      const box = h('div');
+      box.append(h('p', 'board-from', 'Plan draft'), el(h, body));
+      return [box, j];
+    }
+    const v = json(body);
+    if (kind === 'draft' && w[1] === 'issues' && Array.isArray(v)) {
+      return [linkEl(h, `Issues draft: ${v.length} issue${v.length === 1 ? '' : 's'}`, to.issues ? () => to.issues() : null), j];
+    }
+    const d = kind === 'talk' && w[1] === 'decision' && !to.notSaved.has(seen.decisions) ? decisionEl(h, v, to) : null;
+    return [d || got[0], j];
+  }
+  // The line of decision v (a block's JSON) that the engine saved: a button to it, or plain text when the plan no
+  // longer has it; null when v has no id.
+  function decisionEl(h, v, to) {
+    if (!v || typeof v !== 'object' || typeof v.id !== 'string' || !v.id) return null;
+    const title = to.decisions.get(v.id);
+    if (title === undefined) return linkEl(h, `Decision ${v.id}: ${typeof v.title === 'string' ? v.title : ''}`);
+    return linkEl(h, `Decision ${v.id}: ${title}`, to.decision ? () => to.decision(v.id) : null);
+  }
+  // The paragraph of text p; the engine's line of a mockup saved, with to given, is a button to that version, or plain
+  // text when the plan no longer has it.
+  function paraEl(h, p, to) {
+    const v = to ? MOCKUP.exec(p) : null;
+    if (!v) return inline(h, h('p'), p);
+    return linkEl(h, `Mockup ${v[1]}`, to.mockups instanceof Set && to.mockups.has(v[1]) && to.mockup ? () => to.mockup(v[1]) : null);
+  }
+  // h: the Board's element maker (app.js h(tag, cls, text)); text: the answer; to: what the page knows of the plan and
+  // its moves, for the blocks the engine saves in an answer, or none to draw them as code: {kind: what the engine saved
+  // from the answer, 'talk' (its decision blocks), 'draft' (its plan and issues blocks) or null (none); notSaved: with
+  // talk, a Set of the numbers of the decision blocks the engine's notes name; decisions: a Map of the plan's decisions,
+  // id to title; decision(id): stage 2 on it; issues(): stage 5; mockups: a Set of the plan's mockup versions;
+  // mockup(name): stage 3 on it}. A move that is null (its stage is shut) leaves its line as plain text.
+  // An answer with a line outside a block that the engine's fence reader may read in another way than this part does
+  // (ODD) shows no block as saved: the engine's count of its blocks, which its notes name, may differ from this part's.
+  function el(h, text, to) {
     const s = String(text ?? '');
     if (s.length > MAX) return h('div', 'plan-md', s);
-    const box = h('div', 'plan-md'), lines = s.replace(/\r\n?/g, '\n').split('\n');
+    const lines = s.replace(/\r\n?/g, '\n').split('\n'), seen = { decisions: 0, fenced: new Set() }, box = draw(h, lines, to, seen);
+    if (!to || !to.kind || !lines.some((x, n) => !seen.fenced.has(n) && ODD.test(x))) return box;
+    return draw(h, lines, { ...to, kind: null }, { decisions: 0, fenced: new Set() });
+  }
+  // The lines of an answer drawn into one element (el()'s; seen: blockEl()'s).
+  function draw(h, lines, to, seen) {
+    const box = h('div', 'plan-md');
     let i = 0;
     while (i < lines.length) {
       const line = lines[i];
       let got;
       if (!line.trim()) { i++; continue; }
-      if (FENCE.test(line)) got = fence(h, lines, i);
+      if (FENCE.test(line)) {
+        got = blockEl(h, lines, i, to, seen);
+        for (let x = i; x < got[1]; x++) seen.fenced.add(x);
+      }
       else if (HEAD.test(line)) { const m = HEAD.exec(line); got = [inline(h, h(`h${m[1].length}`, 'plan-md-h'), m[2]), i + 1]; }
       else if (RULE.test(line)) got = [h('hr'), i + 1];
       else if (HTML.test(line)) got = [h('p', null, line.trim()), i + 1];
       else if (isTable(lines, i)) got = table(h, lines, i);
-      else if (ITEM.exec(line) && ITEM.exec(line)[1].length < 4) got = list(h, lines, i);
+      else if (ITEM.exec(line) && ITEM.exec(line)[1].length < 4) got = list(h, lines, i, to, seen);
       else {
         let j = i + 1;
         while (j < lines.length && lines[j].trim() && !starts(lines, j)) j++;
-        got = [inline(h, h('p'), lines.slice(i, j).map((x) => x.trim()).join('\n')), j];
+        got = [paraEl(h, lines.slice(i, j).map((x) => x.trim()).join('\n'), to), j];
       }
       box.append(got[0]);
       i = got[1];
     }
     return box;
   }
-  window.PLAN_MD = { el };
+  // Whether answer s is a mockup turn's as the engine saves it: its last line is its line of the mockup saved.
+  const mockupTurn = (s) => MOCKUP.test(String(s ?? '').split('\n').pop());
+  window.PLAN_MD = { el, mockupTurn };
 })();

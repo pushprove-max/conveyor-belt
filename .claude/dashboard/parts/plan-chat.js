@@ -45,7 +45,21 @@
     if (t.startsWith('/')) return { kind: 'error', text: `Unknown command ${words[0]}. Type /help for the commands.` };
     return { kind: 'turn', text: t };
   }
-  function msgEl(h, ctx, m, stop) {
+  // What the engine saved from planner line m (planfinish(), lib/planrun.sh), as PLAN_MD.el's to gives it: kind 'talk',
+  // its decision blocks but those that its notes of the same run name (notSaved: "decision block <k> not saved: why",
+  // plandecnote()); 'draft', its plan and issues blocks (plandraftsave()); or null, no block: a live answer (saved only
+  // at its end) or a mockup turn's (planmocksave()). A draft turn is run draftRun (the plan's last, plango()) or one whose
+  // prompt is that run's (the owner's line of the run, or the last one before it, as a resumed turn has none).
+  function savedAs(chat, m, draftRun) {
+    if (!m.saved || window.PLAN_MD.mockupTurn(m.text)) return { kind: null };
+    const ask = (n) => chat.filter((x) => x.role === 'you' && x.saved && x.run <= n).pop(), a = ask(m.run);
+    const d = Number.isInteger(draftRun) ? ask(draftRun) : undefined;
+    if (m.run === draftRun || (a && d && a.text === d.text)) return { kind: 'draft' };
+    return { kind: 'talk', notSaved: new Set(chat.filter((x) => x.role === 'error' && x.saved && x.run === m.run)
+      .map((x) => /^decision block (\d+) not saved:/.exec(x.text)).filter(Boolean).map((x) => Number(x[1]))) };
+  }
+  // to: the page's moves and what it knows of the plan, for the blocks of the planner's answer (PLAN_MD.el's to).
+  function msgEl(h, ctx, m, stop, to) {
     const box = h('div', `cli-msg ${m.role}`), meta = h('div', 'cli-msg-meta');
     meta.append(h('strong', null, m.actor));
     if (m.live) {
@@ -58,23 +72,24 @@
     const body = h('div', 'cli-msg-body');
     // The planner's answer as Markdown (parts/plan-md.js); a line of the user, an error or a note as a reason is drawn.
     if (!m.text) body.textContent = 'No text yet.';
-    else if (m.role === 'planner') body.append(window.PLAN_MD.el(h, m.text));
+    else if (m.role === 'planner') body.append(window.PLAN_MD.el(h, m.text, to));
     else ctx.text.fill(body, m.text, '', new Set(), 'why');
     box.append(meta, body);
     return box;
   }
-  // The log of chat ([{role: you, planner, system or error; actor; text; live}]); stop: Stop of the answer written now.
-  function logEl(h, ctx, chat, stop) {
+  // The log of chat ([{role: you, planner, system or error; actor; text; live; run; saved}]); stop: Stop of the answer
+  // written now; to: the plan's, for the blocks of the planner's answers (msgEl()), or none to draw them as code.
+  function logEl(h, ctx, chat, stop, to) {
     const log = h('div', 'cli-log');
     log.id = 'plan-chat-log';
     log.setAttribute('role', 'log');
     if (!chat.length) log.append(h('p', 'board-from', 'Ask the planner a question, or type /help for the commands.'));
-    chat.forEach((m) => log.append(msgEl(h, ctx, m, stop)));
+    chat.forEach((m) => log.append(msgEl(h, ctx, m, stop, to && m.role === 'planner' ? { ...to, ...savedAs(chat, m, to.draftRun) } : to)));
     return log;
   }
   // The console from api: {title, seat (the planner's, in words), chat, line (the text typed and not sent), busy,
-  // send(line, typed: true from the line field, which a quick command leaves as it is), stop(), typed(line)}
-  // (plan-page.js's).
+  // send(line, typed: true from the line field, which a quick command leaves as it is), stop(), typed(line), to
+  // (logEl()'s)} (plan-page.js's).
   function el(h, ctx, api) {
     const sec = h('section', 'cli-console'), head = h('header', 'cli-head'), quick = h('div', 'cli-quick');
     sec.id = 'plan-chat';
@@ -99,7 +114,7 @@
     go.type = 'submit'; go.disabled = api.busy;
     form.addEventListener('submit', (e) => { e.preventDefault(); if (!api.busy) api.send(input.value, true); });
     form.append(h('span', 'cli-sigil', '>'), input, go);
-    sec.append(head, logEl(h, ctx, api.chat, api.stop), quick, form);
+    sec.append(head, logEl(h, ctx, api.chat, api.stop, api.to), quick, form);
     return sec;
   }
   window.PLAN_CHAT = { HELP, parse, el, logEl };

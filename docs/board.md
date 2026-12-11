@@ -891,6 +891,21 @@ with 1 level inside them, tables and rules. A link shows as its text and its add
 it. HTML in an answer shows as text. A very long answer shows as plain text. Your own lines and the notes of
 `conveyor plan` show as before.
 
+The blocks that `conveyor plan` saves from an answer show as one line each:
+
+- A decision block that a planner turn saved shows as the button **Decision \<id\>: \<title\>**. It opens
+  **Decisions** with that decision in view. A decision block that was not saved shows as code, and a decision that
+  the plan no longer has shows as plain text. A mockup turn and a draft turn save no decision block: their decision
+  blocks show as code.
+- The plan block of a draft turn shows as Markdown under the line **Plan draft**.
+- The issues block of a draft turn shows as the button **Issues draft: \<n\> issues**. It opens **File held issues**.
+- The line `[mockup v<n> saved]` shows as the button **Mockup v\<n\>**. It opens **Mockup lab** at that version. A
+  version that the plan no longer keeps shows as plain text.
+
+While the stage that a button opens is shut, its line shows as plain text. An answer with HTML, a block in a quote,
+or a block after a list marker on the same line shows all its blocks as code, as the chat cannot tell which of them
+`conveyor plan` saved.
+
 With **Show** at all projects, a view with a panel of one project has the steering bar. Pick a project there to show
 it in those panels. The rest of the page still shows every project. **Filter whole Board to** sets **Show** to that
 project.

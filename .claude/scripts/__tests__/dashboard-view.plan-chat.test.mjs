@@ -5,7 +5,7 @@
 // option as a click does. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { deliver, settle, later, advance, full, cases, $ } from './dashboard-view.helpers.mjs';
-import { v2, key } from './dashboard-view.ct2-helpers.mjs';
+import { v2, key, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 // Two decisions as a plan record holds them (parts/plan-decisions.js decisionsOf): D-01, of 4 options, with A chosen
@@ -414,6 +414,56 @@ test('the planner\'s answer is drawn as Markdown: a numbered list, a table, a he
   assert.equal(tag.textContent, 'Run <script>alert(1)</script> now.');
   assert.ok(!$(w, '#plan-chat script'), 'the chat holds no script element');
   assert.ok(!big.querySelector('h1') && big.textContent === long, 'an answer over 200,000 characters is plain text, whole');
+});
+
+// Issue 3221. Bug it catches: the blocks the engine saves from an answer drawn as raw JSON code, and its "[mockup v2
+// saved]" as text, with no way to the stage that holds them; a block the engine did not save shown as saved: one its
+// note names, one of a mockup or draft turn (which saves no decision), one in an HTML block (which the engine does not
+// read); a decision block in a list item (which the engine reads) drawn as list text; or a link that opens another
+// stage than its own while its stage is shut. Each run is one kind of turn, as planfinish() saves it.
+test('saved decision, plan and issues blocks and a saved mockup show as links that open their stage', async () => {
+  const w = await page(), json = (id, title) => JSON.stringify({ id, title, options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] });
+  const dec = (id, title) => `\`\`\`decision\n${json(id, title)}\n\`\`\``, draft = '```plan\n1. First step\n```\n\n```issues\n[{"title":"a"},{"title":"b"}]\n```';
+  // D-02 first, so stage 2 opens on it: the link must move it to D-01. A fresh draft: no review yet, so stage 5 is shut.
+  const sha = (c) => c.repeat(64), plan = { ...PLAN, planRev: 2, run: 6, draftRun: 6, saved: { decision: true, mockup: true, review: false, filed: false },
+    decisions: [DECISIONS[1], DECISIONS[0]], decisionNames: ['d2', 'd1'],
+    mockups: [{ name: 'v1', sha256: sha('a') }, { name: 'v2', sha256: sha('b') }, { name: 'v3', sha256: sha('c') }] };
+  const fetch = w.fetch, seen = frameSeen(w, () => 200);  // stage 3 reads its version's page, and its frame is served
+  w.fetch = (url, opt) => seen(url, opt) || (!opt && /^plan\/mockup\?/.test(url) ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('<main></main>') }) : fetch(url, opt));
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 1, more: false };
+  let plans = [plan];
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(plans) });
+  w.talkReply = () => ({ messages: [{ run: 2, role: 'user', text: 'Decide.' },
+    { run: 2, role: 'assistant', text: `1. The store:\n   \`\`\`decision\n   ${json('D-01', 'Store')}\n   \`\`\`\n\n${dec('D-02', 'Not kept')}\n\n${dec('D-09', 'Gone')}` },
+    { run: 2, role: 'note', text: 'decision block 2 not saved: it does not have 2 to 4 options' },
+    { run: 3, role: 'user', text: 'Mock it up.' }, { run: 3, role: 'assistant', text: `${dec('D-01', 'Store')}\n\nHere it is.\n\n[mockup v2 saved]` },
+    { run: 4, role: 'user', text: 'Write the plan.' }, { run: 4, role: 'assistant', text: `${dec('D-01', 'Store')}\n\n${draft}` },  // an older draft turn
+    { run: 5, role: 'user', text: 'Again.' }, { run: 5, role: 'assistant', text: `<details>\n${dec('D-01', 'Store')}\n</details>` },
+    { run: 6, role: 'user', text: 'Write the plan.' }, { run: 6, role: 'assistant', text: draft }] });
+  await chat(w, 'Decide.');
+  await settle(); await settle(); await settle(); await settle();
+  const bodies = Array.from(w.document.querySelectorAll('#plan-chat-log .cli-msg.planner .cli-msg-body')), [body, mock, old, html, fresh] = bodies;
+  const btns = (t) => Array.from(w.document.querySelectorAll('#plan-chat-log button')).filter((b) => b.textContent === t), btn = (t) => btns(t)[0];
+  assert.equal(bodies.length, 5);
+  assert.ok(btn('Decision D-01: Store') && body.querySelector('ol li button'), 'the decision block in a list item is one button');
+  assert.doesNotMatch(body.textContent, /"id":"D-01"/, 'and no JSON text of it');
+  assert.match(body.querySelector('pre').textContent, /"id":"D-02"/, 'a block the engine noted as not saved stays code');
+  assert.ok(!btn('Decision D-09: Gone') && /Decision D-09: Gone/.test(body.textContent), 'a decision the plan no longer has is plain text');
+  for (const [b, what] of [[mock, 'a mockup turn'], [old, 'a draft turn'], [html, 'an HTML block']]) assert.match(b.querySelector('pre').textContent, /"id":"D-01"/, `a decision block of ${what} stays code`);
+  assert.equal(btns('Decision D-01: Store').length, 1, 'no other block is a button of D-01');
+  assert.ok(/Plan draft/.test(fresh.textContent) && fresh.querySelector('ol li').textContent === 'First step', 'the plan block as Markdown under Plan draft');
+  assert.ok(!btn('Issues draft: 2 issues') && /Issues draft: 2 issues/.test(fresh.textContent), 'with no review yet, stage 5 is shut: the line is plain text');
+  btn('Mockup v2').click();
+  await settle(); await settle();
+  assert.equal($(w, '#plan-mock-ver').value, 'v2', 'stage 3 at v2, not the newest v3');
+  btn('Decision D-01: Store').click();
+  await settle();
+  assert.match($(w, '.plan-decisions [aria-current="step"]').textContent, /D-01 · Store/, 'stage 2 with D-01 in view, not the first decision D-02');
+  plans = [{ ...plan, saved: { ...plan.saved, review: true } }];  // its review is done: stage 5 opens
+  advance(w, 30000); await settle(); await settle();  // the page's own list read
+  btn('Issues draft: 2 issues').click();
+  await settle(); await settle();
+  assert.ok($(w, '.plan-stage[data-stage="5"]'), 'stage 5');
 });
 
 // Bug it catches: a saved-talk read that failed was kept as the read of that plan record, so the chat never asked
