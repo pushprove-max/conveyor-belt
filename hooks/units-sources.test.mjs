@@ -188,3 +188,31 @@ test("a restarted loop that has not counted a turn shows its slots as unknown, n
   assert.ok(all.includes('bookstore · ?/4 slots'), `no unknown slot count in:\n${all}`)
   assert.ok(!all.includes('1/4 slots'), `the kept count is drawn:\n${all}`)
 })
+
+// The Actions tab's full test suite line of a snapshot of an older engine, as it writes it: no fullTest.runs, no
+// suiteStarted, a failed full test run 7 days ago, and <rel>, a release record.
+const oldFullTail = async rel => {
+  const { actionsOf } = await import('./actions.ts')
+  return actionsOf(state({ control: { mode: 'run' }, fullTest: { command: true, running: null },
+    suites: [{ kind: 'full test', version: null, step: 'run', state: 'failed', since: null, ended: ago(7 * 1440) }, { kind: 'release', ...rel }] }).snap, NOW)
+    .flatMap(s => s.rows).find(r => r.addr === 'full-test')?.tail
+}
+test("the Actions full test suite line ages an older engine's published kept pass from its suite, not the publish time", async () => {
+  // Bug: a release-prep pass of 1.2.0, published by `release 1.2.0` a day later with no suite run, showed `passed 1m
+  // ago`: relstart() copies the pass's since, sha and suiteResult, and the record's end is the publish time.
+  const rel = { version: '1.2.0', step: 'release', state: 'released', sha: 'a1b2c3', since: ago(1440), ended: ago(1), suiteResult: 'passed' }
+  assert.equal(await oldFullTail(rel), 'passed 24h 0m ago · release 1.2.0')
+})
+test("the Actions full test suite line ages a suite an older engine's release ran and failed from its end", async () => {
+  // Bug: a kept result aged from its since also took the 30-minute suite `release` ran itself and failed as `failed 31m
+  // ago`; state failed is written only by the record's own suite (relsuite()), never by a kept one.
+  const rel = { version: '1.2.0', step: 'release', state: 'failed', sha: 'a1b2c3', since: ago(31), ended: ago(1), suiteResult: 'failed' }
+  assert.equal(await oldFullTail(rel), 'failed 1m ago · release 1.2.0')
+})
+test("the Actions full test suite line keeps the older failure when an older engine's release-prep is stopped as it waits on its notes card", async () => {
+  // Bug: `release-run stop` of a release-prep 1.3.0 that waited on its notes card (no test run) showed `stopped 1m ago
+  // · release 1.3.0` over the failed full test: the stop leaves state stopped, an end, and the record's notes.card.
+  const rel = { version: '1.3.0', step: 'release-prep', state: 'stopped', sha: null, since: ago(60), ended: ago(1), reasons: ['stopped by the owner'],
+    notes: { card: 'c20261211T120000-bookstore-9', then: 'prep', mode: null, machine: null } }
+  assert.equal(await oldFullTail(rel), 'failed 168h 0m ago')
+})

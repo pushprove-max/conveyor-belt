@@ -416,7 +416,8 @@ fi
 # the METRICS lines draw neither (they draw stepSec as the time in each step and totals.perLanded as by model). Of
 # control it keeps order, the pins that put the follow-up cards to build next in pick order, and mode, which gives the
 # Actions tab Pause, Resume and Stop now.
-# Of fullTest it keeps command and running, which give it Push landed and Run full test suite. Of release it keeps tag,
+# Of fullTest it keeps command and running, which give it Push landed and Run full test suite, and runs, whose presence
+# tells it the engine writes a release record's suiteStarted (hooks/sources.ts suiteStarts). Of release it keeps tag,
 # for Release without tests, and drafts, the release notes drafts in the state folder, which give it Release notes <version>.
 # Of pushedCards it keeps the rows the pane counts (hooks/sources.ts prCardsOf): those of the open landing pull request
 # (health.landingPr with no merged time: its number, or a card it carried), each cut to card and pr. Every row whole,
@@ -425,7 +426,7 @@ view='def win: if type == "object" then del(.costly) | if (.prev | type) == "obj
   with_entries(select(.key | IN("health", "needsYou", "belt", "landed", "landedCount", "queue", "cost", "awaitingDeploy", "suites", "snapshotAt", "recordsNow", "open", "declined", "declinedRest", "testSkip", "metrics", "pushedCards", "control", "fullTest", "release")))
   | if (.control | type) == "object" then .control |= with_entries(select(.key | IN("order", "mode"))) else . end
   | if (.release | type) == "object" then .release |= with_entries(select(.key | IN("tag", "drafts"))) else . end
-  | if (.fullTest | type) == "object" then .fullTest |= with_entries(select(.key | IN("command", "running"))) else . end
+  | if (.fullTest | type) == "object" then .fullTest |= with_entries(select(.key | IN("command", "running", "runs"))) else . end
   | if (.metrics | type) == "object" then .metrics |= (with_entries(select(.key | IN("rates", "projection")))
       | if (.rates | type) == "object" then .rates |= (with_entries(select(.key | IN("h24", "d7"))) | map_values(win)) else del(.rates) end) else del(.metrics) end
   | if (.open | type) == "object" then .open |= with_entries(select(.key | IN("umbrellas", "held"))) else . end

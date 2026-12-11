@@ -164,7 +164,8 @@ export type Landed = Card & Times & Priced & { closed: boolean; split: boolean; 
 // count, never fewer than the cards prCardsOf() finds). Those cards are off the belt: the BUILD MATRIX has no row for them.
 // followups: the follow-up cards among its cards on the belt (followupsOf()), for its ON THE BELT head (projectHead()).
 export type Loop = { repo: string; state: string; reason: string; loop: boolean | null; building: number | null; waiting: number | null; behind: boolean; now: number | null; cap: number | null; onBelt: number; landing: number; followups?: number; testSkip?: boolean | null; landingPr?: number; prWait?: number;machinePaused?: boolean | null
-  mode?: 'run' | 'pause' | 'stop' | null; stays?: number; full?: { command: boolean; running: boolean } | null }
+  mode?: 'run' | 'pause' | 'stop' | null; stays?: number
+  full?: { command: boolean; running: boolean; suiteStarts?: boolean } | null }
 // machine: where a release's suite runs when that is not this machine ({kind: ssh or devbox, name, step: the step the run
 // is at (start, setup, checkout, run, map, results, done), given: a devbox's lease went back}), else null. coverage:
 // "running" while a release's run makes the coverage map after its suite; suiteResult: the suite's result (passed or
@@ -172,8 +173,11 @@ export type Loop = { repo: string; state: string; reason: string; loop: boolean 
 // when the record does not say; tag: for a release, the newest release tag on main (the snapshot's release.tag), ''
 // when not read and for a full test: when Release without tests is offered (parts/release-skip.js) reads both, and
 // closing: the run ended but still holds the release lock as it gives back its box (false from an older engine).
+// suiteStarted: when a release's tests started (null before, and from an older engine); reusedWhole: a release that
+// reused a pass of every file (its reused.ran is empty), so no test ran. waited: a release-prep of an older engine
+// that waited on its notes card (its record's notes.card, relnoteswait(), kept when it is stopped): that run ran no test.
 export type Suite = { repo: string; kind: string; version: string; step: string; tag: string; sha: string; since: number | null; ended: number | null; state: string; done: number | null; failed: number | null
-  coverage: string; suiteResult: string; closing: boolean
+  coverage: string; suiteResult: string; closing: boolean; suiteStarted: number | null; reusedWhole: boolean; waited: boolean
   machine: { kind: string; name: string; step: string; given: boolean } | null
   rerun: { pass: number; of: number | null; done: number | null; failed: number; at: number | null } | null }
 // A project's release notes drafts in the state folder (the snapshot's release.drafts: each version with a draft, kept
@@ -523,9 +527,11 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
       // mode: the control record's mode (run, pause or stop), as the Board's bar reads it; null when it does not read.
       // stays: the cards on the belt that Stop now leaves running (stays in .claude/scripts/dashboard_panels.sh).
       // full: the full test suite (fullTest): whether the pack names one, and whether a run holds its lock; null from
-      // an engine with no fullTest.
+      // an engine with no fullTest. suiteStarts: the engine writes a release record's suiteStarted as its tests start;
+      // the engine change that added it also added fullTest.runs, so a snapshot with no fullTest.runs has neither.
       mode: ['run', 'pause', 'stop'].includes(j.control?.mode) ? j.control.mode : null, stays: j.belt.filter(stays).length,
-      full: j.fullTest && typeof j.fullTest === 'object' ? { command: j.fullTest.command === true, running: !!j.fullTest.running && typeof j.fullTest.running === 'object' } : null,
+      full: j.fullTest && typeof j.fullTest === 'object' ? { command: j.fullTest.command === true, running: !!j.fullTest.running && typeof j.fullTest.running === 'object',
+        suiteStarts: Array.isArray(j.fullTest.runs) } : null,
       ...(j.recordsNow && typeof j.recordsNow === 'object' ? { behind: true, now: num(j.recordsNow.building), waiting: num(j.recordsNow.waitingCount) ?? num(j.health?.waitingCount) }
         : { behind: false, now: null, waiting: num(j.health?.waitingCount) }), cap: num(j.health?.builderCap),
       onBelt: j.belt.length, landing: j.belt.filter((x: any) => x?.offCap === true || x?.step === 'push' || x?.step === 'issue').length, followups: follow.belt,
@@ -580,7 +586,9 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
     // A snapshot from an older engine has no suites.
     suites: (Array.isArray(j.suites) ? j.suites : []).filter((x: unknown) => x && typeof x === 'object')
       .map((x: any): Suite => ({ repo, kind: one(x.kind), version: one(x.version), step: one(x.step), tag: x.kind === 'release' ? one(j.release?.tag) : '', sha: one(x.sha), since: time(x.since), ended: time(x.ended), state: one(x.state), done: num(x.done), failed: num(x.failed),
-        coverage: one(x.coverage), suiteResult: one(x.suiteResult), closing: x.closing === true,
+        coverage: one(x.coverage), suiteResult: one(x.suiteResult), closing: x.closing === true, suiteStarted: time(x.suiteStarted),
+        reusedWhole: !!x.reused && typeof x.reused === 'object' && Array.isArray(x.reused.ran) && x.reused.ran.length === 0,
+        waited: !!x.notes && typeof x.notes === 'object' && typeof x.notes.card === 'string' && x.notes.card !== '',
         machine: x.machine && typeof x.machine === 'object' && (x.machine.kind === 'ssh' || x.machine.kind === 'devbox') && one(x.machine.name)
           ? { kind: x.machine.kind, name: one(x.machine.name), step: one(x.machine.step), given: x.machine.kind === 'devbox' && one(x.machine.step) === 'done' && one(x.machine.lease) !== '' } : null,
         rerun: x.rerun && typeof x.rerun === 'object' && num(x.rerun.round) !== null ? { pass: x.rerun.round, of: num(x.rerun.of), done: num(x.rerun.files?.done),
