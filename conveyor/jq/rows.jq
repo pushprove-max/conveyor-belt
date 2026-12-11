@@ -23,6 +23,11 @@ def filingfail: .step == "blocked" and (.filing == true or (.filing == null and 
 # the review, a refused landing, a fit, a loopend or the parent's whole-feature review (wrrec(), lib/whole.sh), written
 # after its card ended. health() in lib/views.sh reads this def and filingfail from here.
 def notstage: .step | IN("landed", "closed", "blocked", "judge", "warm", "land", "fit", "loopend", "whole");
+# wholeend: the whole line of a whole-feature review that ended (kept, none or failed: WRLINE, lib/whole.sh). As a
+# card's first line (whole-<parent>, a parent with no card of its own) it is that card's closing line: no line follows
+# it. One after a card's other lines (the parent's own newest card) closes nothing. Bug (issue 3246): health and the
+# belt held such a card open for good, stuck at "brief". health() in lib/views.sh reads this def from here too.
+def wholeend: .step == "whole" and (.result | IN("kept", "none", "failed"));
 # Why the fix loop ended on a review or filed line: its stop, with this card's own reviews (the record's pass, given as
 # own) and rounds then (card.sh loopstop()), else null. One line: history reviews (revdetail(), lib/donewhen.sh) reads it.
 def loopend: if (.stop | type) == "string" then {stop, own: .pass, rounds} else null end;
@@ -243,7 +248,7 @@ def fold($x): .an as $i | .at as $pt | .gt as $gt | ($x.step | IN("start", "file
       # A warm line (warmstop(), lib/claudelast.sh), a ping that ran while the review ran, is written before them and moves none either.
       | .log += [$x | logline($i; $pt)] | .an += 1 | .at = (if $x.step | IN("judge", "warm") then $pt else $x.time end)
       | if ($x.step | IN("landed", "closed", "blocked", "pushed")) and ($x.step != "pushed" or (.le | filingfail | not)) then .le = ($x | endline) else . end
-      | if $x.step | IN("landed", "closed") then .lc = ($x | endline) else . end
+      | if ($x.step | IN("landed", "closed")) or ($i == 0 and ($x | wholeend)) then .lc = ($x | endline) else . end
       # A card files its follow-ups after it lands (cardland(), lib/cardland.sh): a filed line after its landed line
       # gives that landed line its follow-ups. A landed line that names its own (written before that order) keeps them.
       # So too its asked: what the owner's FILE answers filed (landfile(), lib/cardland.sh), each an issue number or a card id.

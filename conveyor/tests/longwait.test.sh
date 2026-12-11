@@ -7,10 +7,9 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
-# The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
-SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/records.sh" # cardrecline()
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/needsrows.sh" # needsrows()
 lwlive() { # <card> <holder> <wait began> <seconds waited before> <cards waited on, json>: its live record in its build step
   mkdir -p "$T/$CASE/cards" && jq -cn --arg h "$2" --arg at "$3" --arg now "$LWNOW" --argjson b "$4" --argjson bh "$5" \
     '{step: "build", at: $at, last: $now, turns: 0, waits: {on: $h, paths: ["a.txt"]}, waited: {before: $b, behind: $bh}}' > "$T/$CASE/cards/$1.live" \
@@ -54,15 +53,7 @@ t_longwait() {
   [ "$s" = "$want" ] || fail "the snapshot's health [stuck cards, longWait]: $s, not $want"
   # The Foreman's needs-you rows of that snapshot, as its watcher and `foreman status` make them: key TAB kind TAB
   # issues TAB text.
-  rows=$(PYTHONPATH=$SRC python3 -S -c '
-import sys
-from pylib.foreman import watch_jq, watch_record as R
-R.PROBLEMS = watch_jq.problems()
-rc, out = R.problems(open(sys.argv[1], encoding="utf-8").read(), "--argjson", "push", "600", "--argjson", "now", sys.argv[2],
-                     "--argjson", "poll", "60", "--argjson", "await", "[]", "--argjson", "kept", "[]", "--argjson", "owed", "[]",
-                     "--argjson", "hist", "[null]", "--slurpfile", "kinds", sys.argv[3])
-print("\n".join(out))
-sys.exit(rc)' "$T/$CASE/snap.json" "$n" "$SRC/../.claude/scripts/dashboard_needs.json" 2>&1) || fail "the Foreman's problems did not read the snapshot: $rows"
+  rows=$(needsrows "$T/$CASE/snap.json" "$n") || fail "the Foreman's problems did not read the snapshot: $rows"
   row=$(grep -F "$c1" <<<"$rows")
   [[ $row == "waiting:$c1"$'\t'"waiting"$'\t'"Tidy the docs"$'\t'"Tidy the docs (card $c1) has waited 31 minutes on #2, #3" ]] \
     && [[ $row != *stuck* ]] \

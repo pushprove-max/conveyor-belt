@@ -672,6 +672,8 @@ closes the parent. It runs one time for each parent.
 - If GitHub refuses to file a follow-up, the parent stays open. The next turn files the kept findings again, with no
   second review.
 - The parent's card page shows the review as the step "Whole review", with its cost.
+- A parent with no card of its own gets the card `whole-<parent>` for the review. When the review ends, that card
+  is done: the belt does not show it, and Needs you does not list it as stuck.
 - If the review does not run (its CLI fails 2 times), the parent closes, and Needs you shows the line
   "The whole-feature review of #<parent> did not run: <reason>". The line stays in Needs you while the parent's
   line in `whole.jsonl` in the state folder says that the review failed.
