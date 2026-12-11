@@ -3094,7 +3094,8 @@ lines, outside a card:
 - `DROP-STALE: <id> | <kind> | <reason>`: a self-heal to drop. The kind is `missing-file`, `line-gone` or
   `duplicate`.
 - `CLUSTER-BATCH: <cluster id> | <area or multi> | <count> | <ids> | <root cause>`: the self-heals of one root
-  cause, with 1 to 25 ids, comma-separated.
+  cause, with 1 to 25 ids, comma-separated. The area is `multi` or one of the areas in the dossier's
+  `selfHeals.byArea`, such as `area:engine`.
 
 A line with a self-heal id that the dossier does not give goes in `skipped`, and so does a card whose `PROOF` cites
 one.

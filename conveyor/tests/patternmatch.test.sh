@@ -3,7 +3,8 @@
 # timeout: 120
 # Engine cases: the MATCH line of a pattern scan's text (psparse() and psmatches(), lib/patternscan.sh), which a LINT
 # pattern with no fixed signature may give, tested on the commits its cards cite (tools/detectors.py), and what the
-# store keeps of a matched one (psmark()); and the note on a card whose RULE line is like a rule of the project (psnotes()).
+# store keeps of a matched one (psmark()); the note on a card whose RULE line is like a rule of the project (psnotes());
+# and the area of a CLUSTER-BATCH line (psparse()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -141,4 +142,34 @@ t_patternfence() {
   [ "$RC" = 0 ] && [ "$out" = "$(jq -cn '["test-names"], [{title: "Lint test names", rule: "Each test names the bug it catches.",
       body: "Add a lint.\n````\n```\nRULE: <one sentence>\nEND CARD\nCARD: <title>\n````\n## Done when\n- [ ] The lint fails a test that names no bug."}]')" ] \
     || fail "the card with RULE:, END CARD and CARD: examples after a \`\`\` line in a \`\`\`\` block was not kept whole, or a fenced PATTERN example was kept (exit $RC): $out $(jq -c .skipped "$T/$CASE/run.out" 2>&1)"
+}
+
+# Bug (issue 3256): psparse() held a CLUSTER-BATCH line's area to a fixed form with no colon, so a batch for an area of
+# the project (area:engine, the form the dossier's selfHeals.byArea gives the model) was skipped. The area is now kept
+# when it is multi or one the dossier's self-heals name; any other, area:board here or none (the name of no area), is
+# skipped with the area in the reason.
+t_patternbatcharea() {
+  setup '[]'
+  local ta=$ST/testactions h1=h000000000001 h2=h000000000002 out
+  mkdir -p "$ta" && : > "$ta/0000000000e3.shas" || fail "the test actions' folder could not be made"
+  jq -n --arg a "$h1" --arg b "$h2" '{selfHeals: {byArea: {"area:engine": 2, none: 1}, clusters: [{id: "c", sampleIds: [$a, $b]}]}}' \
+    > "$ta/0000000000e3.facts" || fail "the dossier could not be written"
+  printf '%s\n' "CLUSTER-BATCH: eng | area:engine | 2 | $h1, $h2 | one cause" "CLUSTER-BATCH: all | multi | 1 | $h1 | one cause" \
+    "CLUSTER-BATCH: brd | area:board | 1 | $h1 | one cause" "CLUSTER-BATCH: nil | none | 1 | $h2 | one cause" > "$ta/0000000000e3.txt"
+  fx_in 'psparse "$TESTACTS/0000000000e3.txt" "{\"id\": \"0000000000e3\", \"mode\": \"history\"}"'
+  out=$(jq -c '[.clusterBatches[] | [.id, .area]], .skipped' "$T/$CASE/run.out" 2>&1)
+  [ "$RC" = 0 ] && [ "$out" = "$(jq -cn '[["eng", "area:engine"], ["all", "multi"]],
+      [{line: 3, why: "CLUSTER-BATCH brd has the area area:board, not multi or an area of the dossier'"'"'s self-heals"},
+       {line: 4, why: "CLUSTER-BATCH nil has the area none, not multi or an area of the dossier'"'"'s self-heals"}]')" ] \
+    || fail "the batch of the dossier's area area:engine (and multi) was not kept, or one of an area the dossier does not name was not skipped with it (exit $RC): $out"
+  # The same area:engine line, read with a dossier that names area:board but not area:engine, is skipped: an area is
+  # kept because this scan's dossier names it, not for its form.
+  jq -n --arg a "$h1" --arg b "$h2" '{selfHeals: {byArea: {"area:board": 2}, clusters: [{id: "c", sampleIds: [$a, $b]}]}}' \
+    > "$ta/0000000000e4.facts" && : > "$ta/0000000000e4.shas" || fail "the second dossier could not be written"
+  printf '%s\n' "CLUSTER-BATCH: eng | area:engine | 2 | $h1, $h2 | one cause" > "$ta/0000000000e4.txt"
+  fx_in 'psparse "$TESTACTS/0000000000e4.txt" "{\"id\": \"0000000000e4\", \"mode\": \"history\"}"'
+  out=$(jq -c '.clusterBatches, .skipped' "$T/$CASE/run.out" 2>&1)
+  [ "$RC" = 0 ] && [ "$out" = "$(jq -cn '[],
+      [{line: 1, why: "CLUSTER-BATCH eng has the area area:engine, not multi or an area of the dossier'"'"'s self-heals"}]')" ] \
+    || fail "the area:engine batch read with a dossier that names only area:board was kept, or skipped with no area in the reason (exit $RC): $out"
 }

@@ -233,7 +233,8 @@ psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | 
 # gives (in promoteHarm, dropStale or a cluster's sampleIds). A PROMOTE-HARM line (<id> | <severity P0 to P3> |
 # <reason>), a DROP-STALE line (<id> | <missing-file, line-gone or duplicate> | <reason>) and a CLUSTER-BATCH line
 # (<cluster id> | <area> | <count> | <1 to PSMAXBATCH known ids, comma-separated, each once> | <cause>) read when each
-# field is given and each id is known; one of each id or cluster id. A pattern's healIds are the self-heal ids its kept
+# field is given and each id is known; one of each id or cluster id. A CLUSTER-BATCH area is multi or one of the area
+# names of the dossier's selfHeals (its byArea, psparse()). A pattern's healIds are the self-heal ids its kept
 # cards cite. A PATTERN line reads when it has its 7 fields, none with a |: an id of lower-case letters,
 # digits and hyphens (one PATTERN of an id) that the owner has not dismissed (psgone()), a tier of PSTIERS, a severity P0 to P3, a target that is a path in the
 # repository in its one spelling (no . or .. part, no // and no / at its end), the id of a diff signature that the
@@ -323,7 +324,7 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
       elif $k == "CLUSTER-BATCH" then
         [$f[3] | splits("\\s*,\\s*")] as $ids | ([$ids[] | select(known(.) | not)] | .[0]) as $u
         | if ($f[0] | test("^[a-z0-9][a-z0-9-]{0,63}$") | not) then skip($l; "CLUSTER-BATCH id \"\($f[0])\" is not lower-case letters, digits and hyphens")
-          elif ($f[1] | test("^[A-Za-z0-9][A-Za-z0-9_./-]{0,63}$") | not) then skip($l; "CLUSTER-BATCH \($f[0]) has the area \($f[1]), not an area or multi")
+          elif $f[1] != "multi" and ($areas | index($f[1])) == null then skip($l; "CLUSTER-BATCH \($f[0]) has the area \($f[1]), not multi or an area of the dossier'"'"'s self-heals")
           elif ($f[2] | test("^[1-9][0-9]{0,5}$") | not) then skip($l; "CLUSTER-BATCH \($f[0]) has the count \($f[2]), not a number")
           elif ($ids | length) > $maxb then skip($l; "CLUSTER-BATCH \($f[0]) has \($ids | length) self-heal ids, over the limit of \($maxb)")
           elif $u != null then skip($l; "CLUSTER-BATCH \($f[0]) cites \"\($u)\", not a self-heal id that the dossier gives")
@@ -367,7 +368,7 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
         else .cards += [$c | {n, line, title, pattern: $p.id, tier: $p.tier, target: $p.target, proof: ($ok + $hs), rule, body}] end)
   | {patterns, cards, skipped, promoteHarm, dropStale, clusterBatches}'
 psparse() { # <text file> <the record>
-  local id f plan ccw gone heals sigs n t b why x bad='{}' mk fr
+  local id f plan ccw gone heals areas sigs n t b why x bad='{}' mk fr
   id=$(jq -r '.id | strings' <<<"$2") && [[ $id =~ ^[0-9a-f]{12}$ ]] || return 1
   f=$TESTACTS/$id
   ccw=$(jq -c '.defenses.cardCoreWords | numbers' "$f.facts" 2>/dev/null) && [ -n "$ccw" ] || ccw=null
@@ -375,6 +376,9 @@ psparse() { # <text file> <the record>
   # dossier with no selfHeals, or one that does not read.
   heals=$(jq -c --arg hid "$PSHEALID" '[.selfHeals | objects | ((.promoteHarm, .dropStale) | arrays | .[] | objects | .id, .keptId),
     (.clusters | arrays | .[] | objects | .sampleIds | arrays | .[]) | strings | select(test($hid))] | unique' "$f.facts" 2>/dev/null) && [ -n "$heals" ] || heals='[]'
+  # The area names of the dossier's selfHeals (the keys of its byArea, less none: an entry with no area), which a
+  # CLUSTER-BATCH line's area must be one of, or multi; none from a dossier with none, or one that does not read.
+  areas=$(jq -c '[.selfHeals | objects | .byArea | objects | keys[] | select(. != "none")]' "$f.facts" 2>/dev/null) && [ -n "$areas" ] || areas='[]'
   # The ids of the dossier's diffSignatures, which a PATTERN's signature must be one of; none from a dossier with none.
   sigs=$(jq -c '[.diffSignatures | arrays | .[] | objects | .id | strings]' "$f.facts" 2>/dev/null) && [ -n "$sigs" ] || sigs='[]'
   # The patterns dismissed when the scan ends (psgone()); none from a store that does not read, which psstore() then
@@ -387,7 +391,7 @@ psparse() { # <text file> <the record>
   elif [ $? = 2 ]; then mk=$t fr=$(unfenced 0 "" "$t" 2> /dev/null); [ -n "$fr" ] || fr='a shape it does not read'
   else return 1; fi
   plan=$(jq -Rnc --arg fr "$fr" --argjson tiers "$PSTIERS" --argjson min "$(psmin "$2")" --argjson ccw "$ccw" --argjson maxp "$PSMAXPATTERNS" --arg core "$PSCARDCORE" --argjson coremax "$PSCARDCOREMAX" \
-    --argjson gone "$gone" --argjson heals "$heals" --argjson sigs "$sigs" --arg hid "$PSHEALID" --argjson maxb "$PSMAXBATCH" --slurpfile shas <(jq -Rc 'select(test("^[0-9a-f]{40,64}$"))' "$f.shas" 2>/dev/null) "$PSPARSE" <<<"$mk") || return
+    --argjson gone "$gone" --argjson heals "$heals" --argjson areas "$areas" --argjson sigs "$sigs" --arg hid "$PSHEALID" --argjson maxb "$PSMAXBATCH" --slurpfile shas <(jq -Rc 'select(test("^[0-9a-f]{40,64}$"))' "$f.shas" 2>/dev/null) "$PSPARSE" <<<"$mk") || return
   # A card whose text issueform() refuses (gh_write() files no such issue), or that psprivate() refuses, is left out,
   # named by its CARD line.
   while IFS=$'\t' read -r n x t b r; do
