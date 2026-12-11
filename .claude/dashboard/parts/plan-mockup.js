@@ -42,6 +42,9 @@
     });
     return { list, bad: raw.length - list.length };
   }
+  // The saved artifacts of plan record p (CT_SHELL.planSaved), and version: p lists a mockup version (versionsOf), which
+  // opens stage 3 while a decision has no pick (CT_SHELL.planStages).
+  const savedOf = (p) => ({ ...window.CT_SHELL.planSaved(p), version: versionsOf(p).list.length > 0 });
   // Whether p is a pin or box as the lab writes it (keep() in composer()): a pin of the plan list of any other shape is
   // left out, never drawn.
   const KINDS = ['pin', 'box'], STATUSES = ['open', 'addressed'];
@@ -546,5 +549,5 @@
     });
     return box;
   }
-  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, stateOf, pinsOn, inView,controlsOf, controlDiff, anchorOf, saveNew, el };
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, stateOf, pinsOn, inView,controlsOf, controlDiff, anchorOf, saveNew, el };
 })();

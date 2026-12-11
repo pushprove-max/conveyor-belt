@@ -707,7 +707,8 @@ on **File held issues**. Above the row are the title of the plan, which is the f
 the plan's id and its planner. With no plan open it says "No plan open yet". At the right are the count of stages met
 and a progress bar. The stage you are on is under the row, with **Previous stage** and **Next stage**. A stage gets a
 tick in place of its number only when the plan has saved its result and you are not on that stage. You can open a stage only when the plan
-has saved the result of each stage before it. **File held issues** also opens when a filing of the plan has started, even if the review is
+has saved the result of each stage before it. **Mockup lab** also opens when the plan has a mockup version, even if a
+decision has no pick yet. **File held issues** also opens when a filing of the plan has started, even if the review is
 stale, so you can see its journal and go on with it. **Mockup lab** gets a tick without a mockup when the plan's batch
 names no mockup and no issue has a `Mockup lines:` line. **Decisions** gets a tick when the plan has saved 1 decision
 or more that the Board can read, and each decision it saved has a choice, also a second copy of a decision that the
@@ -774,7 +775,7 @@ option picked, **open**, or **revisit**. The mark is a tick for a decision with 
 decision, and **!** for a decision in revisit. A decision is in revisit when a finding of the last review that you
 accepted names it, and its text did not change after that review. A decision in revisit does not count as decided. The
 decision you are on shows its category as a chip. When the plan has a mockup, **Open Mockup lab** opens the third
-stage. It is off until each decision has a kept pick, as the third stage opens only then. The decision has 2 to 4 option cards, each with a small picture of its layout and its pros and cons, and a table that
+stage, even if a decision has no pick yet. The decision has 2 to 4 option cards, each with a small picture of its layout and its pros and cons, and a table that
 compares the options. Click a card, or press `Alt+1` to `Alt+4`, to pick an option. The keys use the place of the
 key, so they are the same on each keyboard layout. They do nothing while you type in a field or while a window is
 open over the page. The Board keeps each pick on the plan at once, as

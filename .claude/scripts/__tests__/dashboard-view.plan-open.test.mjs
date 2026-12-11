@@ -242,8 +242,9 @@ test('a page that opens on a running plan reads that run\'s log from cursor 0', 
 // ---- stage 2's header, rail and buttons (issue 3223) ----
 const sha = (c) => c.repeat(64);
 // A plan of 2 decisions saved as d1 and d2, a mockup version, and a review round whose accepted F1 names D-01, of the
-// text d1 has now (the same sha256 in decisionShas and in the round's manifest).
-const DECIDED = { ...PLAN, saved: { ...SAVED, decision: true, mockup: true, review: true }, mockups: [{ name: 'v1', sha256: sha('c') }],
+// text d1 has now (the same sha256 in decisionShas and in the round's manifest). D-02 has no pick, so saved.decision
+// is false, as plansaved() gives it (lib/planrun.sh plandecticked()).
+const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, review: true }, mockups: [{ name: 'v1', sha256: sha('c') }],
   decisions: [{ id: 'D-01', title: 'Store', category: 'Data', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
     { id: 'D-02', title: 'Pager', category: 'Layout', options: [{ id: 'A', name: 'Pages' }, { id: 'B', name: 'Scroll' }] }],
   decisionNames: ['d1', 'd2'], decisionShas: [sha('a'), sha('b')],

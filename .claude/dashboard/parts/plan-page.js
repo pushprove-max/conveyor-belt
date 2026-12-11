@@ -70,7 +70,7 @@
   const chatOf = (dr, plan) => CT().planChat(plan && dr.talk[plan.id] ? dr.talk[plan.id].messages : null, dr.chat.filter((m) => m.plan === idOf(plan)), idOf(plan), plan ? seatWords(plan) : '');
   const seatWords = (s) => [s.cli, s.model, s.effort].filter((x) => typeof x === 'string' && x).join(' · ');  // a seat or plan's, in words
   const lineKey = (plan) => idOf(plan) || '';  // the key of plan's unsent chat text in the draft's lines
-  const stagesOf = (repo, want) => CT().planStages(CT().planSaved(planOf(repo)), want);
+  const stagesOf = (repo, want) => CT().planStages(window.PLAN_MOCKUP.savedOf(planOf(repo)), want);
   // The Rules role of seat key (modelSettings.<role>), or null when the build machine names none.
   const roleOf = (key) => {
     const m = view && view.d && view.d.modelSettings, r = m && typeof m === 'object' ? m[SEATS.find(([s]) => s === key)[2]] : null;
@@ -724,7 +724,7 @@
   // artifact) gives no move, so its link is plain text and never opens another stage.
   function chatTo(plan) {
     if (!plan) return undefined;
-    const st = () => window.PLAN_MOCKUP.stateOf(draftOf(view.repo), plan), open = (n) => CT().planStages(CT().planSaved(plan), n).at === n;
+    const st = () => window.PLAN_MOCKUP.stateOf(draftOf(view.repo), plan), open = (n) => CT().planStages(window.PLAN_MOCKUP.savedOf(plan), n).at === n;
     const toVersion = (name) => {
       const s = st();
       if (s.version !== name) Object.assign(s, { version: name, draft: null, reply: null, active: '' });
@@ -891,7 +891,7 @@
     let body;
     if (s.n === 1) body = [startEl(h, ctx, dr), resumeEl(h, ctx, dr, r, plan)];
     else if (s.n === 2) {
-      body = [window.PLAN_DEC.el(h, ctx, { plan, dr, busy: dr.busy, talk: (dr.talk[plan.id] || {}).messages, labOpen: CT().planStages(CT().planSaved(plan), 3).at === 3, run: (name) => run(name, false), pick: decide,
+      body = [window.PLAN_DEC.el(h, ctx, { plan, dr, busy: dr.busy, talk: (dr.talk[plan.id] || {}).messages, labOpen: CT().planStages(window.PLAN_MOCKUP.savedOf(plan), 3).at === 3, run: (name) => run(name, false), pick: decide,
         custom: customize, send: sendChoices, stage: pick, go: (id) => { window.PLAN_DEC.stateOf(dr, plan.id).active = id; paint(); } })];
     } else if (s.n === 3) {
       body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), iterate: pinsTurn })];

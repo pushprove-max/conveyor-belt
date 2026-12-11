@@ -190,7 +190,8 @@
     line.append(h('strong', null, `${d.id}: ${d.title}`));
     if (st.stale) line.append(ctx.chip('Review stale: a decision changed since the last review', 'warn'));
     if (window.PLAN_MOCKUP.versionsOf(api.plan).list.length) {
-      // Shut, as the stepper keeps stage 3, until each decision has a kept pick (CT_SHELL.planStages).
+      // Live, as the stepper's stage 3 is, while the plan lists a mockup version (CT_SHELL.planStages), even with a
+      // decision that has no pick.
       const go = h('button', 'btn', 'Open Mockup lab');
       go.type = 'button'; go.id = 'plan-dec-lab'; go.disabled = !api.labOpen;
       if (!api.labOpen) go.title = 'Pick an option of each decision to open the Mockup lab.';

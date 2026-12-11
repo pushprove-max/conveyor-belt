@@ -298,14 +298,19 @@
     [3, 'Mockup lab', 'Pin and compare', 'mockup'], [4, 'Review plan', 'Reviewers and judge', 'review'], [5, 'File held issues', 'Preflight and batch', 'filed']]);
   // The stages from saved ({artifact: true} for each artifact the plan has saved) at stage at: each {n, name, line,
   // done, open}. Done comes from the saved artifact alone, never from a click; a stage is open when each stage before it
-  // is done, so the way forward stays shut until the stage before has its artifact. Stage 5 is open too while the plan
-  // has a filing journal (saved.filing): a filing begun can go on, or wait for what GitHub holds, after its review went
-  // stale. at: the stage asked for, cut to the last open stage (an unknown one is 1). met: the count done.
+  // is done, so the way forward stays shut until the stage before has its artifact. Stage 3 is open too while the plan
+  // has a saved mockup (saved.mockup): a mockup version opens in the Mockup lab while a decision has no pick. A saved
+  // mockup with version false (no version listed, as a batch that needs none saves it: PLAN_MOCKUP.savedOf) does not
+  // open it, as the lab would have no version to show. Stage 5 is
+  // open too while the plan has a filing journal (saved.filing): a filing begun can go on, or wait for what GitHub
+  // holds, after its review went stale. at: the stage asked for, cut to the last open stage (an unknown one is 1). met:
+  // the count done.
   function planStages(saved, want) {
     const s = obj(saved) || {};
     let open = true;
     const stages = PLAN_STAGES.map(([n, name, line, art]) => {
-      const st = { n, name, line, done: s[art] === true, open: open || (art === 'filed' && s.filing === true) };
+      const kept = (art === 'mockup' && s.mockup === true && s.version !== false) || (art === 'filed' && s.filing === true);
+      const st = { n, name, line, done: s[art] === true, open: open || kept };
       open = open && st.done;
       return st;
     });

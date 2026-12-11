@@ -42,6 +42,14 @@ test('planStages: each stage opens only once every earlier stage has its artifac
   assert.equal(plain(CT.planStages({ plan: 'true' }, 5)).stages[1].open, false, 'only true is a saved artifact');
 });
 
+// Bug it catches: a saved mockup v1 that could not open in the Mockup lab while D-02 had no pick (stage 3 cut to 2),
+// or a saved mockup that opens stage 4 past an open decision.
+test('planStages: a saved mockup opens stage 3 while a decision has no pick, and nothing past it', () => {
+  const r = plain(CT.planStages({ plan: true, decision: false, mockup: true, review: true }, 5));
+  assert.deepEqual(r.stages.map((s) => s.open), [true, true, true, false, false]);
+  assert.equal(r.at, 3, 'stage 5 asked for shows stage 3, not stage 2');
+});
+
 // Bug it catches: the stepper shows a stage past the last open one (its way forward not shut), or an invalid stage
 // number (0, 6, a fraction, a string) opens some stage other than 1.
 test('planStages: a stage past the last open is cut back to it, an invalid stage number is 1', () => {
