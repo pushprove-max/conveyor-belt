@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """The snapshot's held issues whose card landed and that stay open for unmet Done-when items (open.held landedOpen and
 the card reason's open, pylib/snapshot/snapopen.py), which `foreman status` and the Board show as "landed, open for
-<n> item(s)", apart from the issues that wait for the owner. Run by conveyor/unit/unit.sh when the module below
+<n> item(s)", apart from the issues that wait for the owner; and the owner's hold of a new issue that no one released
+(its you reason's new), which the Board shows as "New, not released". Run by conveyor/unit/unit.sh when the module below
 changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_landedopen.py."""
 # unit: conveyor/pylib/snapshot/snapopen.py
 import importlib
@@ -23,19 +24,21 @@ def row(n, step="landed", card=None, **x):
     return {**partsfx.row(n, step, card, **x), "result": "ok"}
 
 
-def part(rows, mine=()):
-    """open of the open issues the rows name (none queued), with the owner's holds mine."""
+def part(rows, mine=(), **ctl):
+    """open of the open issues the rows name (none queued), with the owner's holds mine and the control record's other
+    keys ctl."""
     nums = sorted({r["issue"] for r in rows})
     i = {"iss": [{"number": n, "title": f"t{n}", "labels": [], "body": ""} for n in nums], "ua": [], "q": {"order": []},
          "fu": "follow-up", "builtl": "built", "nobenefit": "no live benefit", "ow": [], "prio": ["P0", "P1", "P2"],
          "shuts": ["shut", "owner shut", "engine shut"], "soff": [], "rb": {}}
-    s = types.SimpleNamespace(i=i, c=rows, ctl={"held": list(mine)}, splits={}, tid={}, byis=lambda x: {})
+    s = types.SimpleNamespace(i=i, c=rows, ctl={**ctl, "held": list(mine)}, splits={}, tid={}, byis=lambda x: {})
     return snapopen.openpart(s)
 
 
-def held(rows, mine=()):
-    """open.held of the open issues the rows name (each held, none queued), with the owner's holds mine, by issue."""
-    return {h["issue"]: h for h in part(rows, mine)["held"]}
+def held(rows, mine=(), **ctl):
+    """open.held of the open issues the rows name (each held, none queued), with the owner's holds mine and the control
+    record's other keys ctl, by issue."""
+    return {h["issue"]: h for h in part(rows, mine, **ctl)["held"]}
 
 
 def pushed(n, issue, **x):
@@ -85,6 +88,17 @@ class LandedOpen(unittest.TestCase):
         self.assertEqual(part([row(61, open=2)])["split"], {"queued": 0, "you": 0, "labelOrRule": 0, "landed": 0, "landedOpen": 1, "belt": 0})
         self.assertEqual(part([row(61, open=2), row(62, open=2), row(63), row(64, open=1, after="wait")], mine=[62])["split"],
                          {"queued": 0, "you": 0, "labelOrRule": 2, "landed": 1, "landedOpen": 1, "belt": 0})
+
+
+class NewHeld(unittest.TestCase):
+    # Bug it catches: a new issue that the pick held under the start rule (held and startSeen, adopted() in
+    # lib/control.sh) with no release on record showed as "Held by you", as a hold the owner made. Its you reason now
+    # says new. A hold made by hand (not in startSeen) and one with a release on record (a split's or ask's hold keeps
+    # it) do not.
+    def test_a_new_issue_held_at_the_pick_is_new_not_released(self):
+        hs = held([row(71), row(72), row(73)], mine=[71, 72, 73], startSeen=[71, 73], released={"73": "2026-12-01T00:00:00Z"})
+        you = {n: [w for w in h["reasons"] if w["kind"] == "you"] for n, h in hs.items()}
+        self.assertEqual(you, {71: [{"kind": "you", "new": True}], 72: [{"kind": "you"}], 73: [{"kind": "you"}]})
 
 
 if __name__ == "__main__":

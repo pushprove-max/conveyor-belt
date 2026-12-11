@@ -1981,6 +1981,8 @@ Conveyor puts each open issue in one of three groups, by who opened it:
 Each group has its own start rule:
 
 - Your new issues start where `start` says: `conveyor.sh control start queue` or `conveyor.sh control start held`.
+  With `held`, the pick holds each new issue that has no release, also one filed outside the Foreman's session. The
+  Board shows it in Held with **New, not released**.
 - A collaborator's new issues start where `startCollaborator` says: `conveyor.sh control start collaborator queue` or
   `conveyor.sh control start collaborator held`. It is `held` by default. Any other word changes nothing. `start`
   does not hold a collaborator's issue. When you set `startCollaborator` to `held`, a collaborator's issues that are

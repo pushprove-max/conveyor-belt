@@ -2098,6 +2098,9 @@ that you queued by removing its label says "Label removed: it goes into the queu
 the host refuses, the row shows the reason.
 An issue that someone outside the project opened shows **Opened by someone outside the project: release it to build
 it** in place of **Held by you** ([The control record](configuration.md#the-control-record)).
+A new issue that Conveyor held because its start rule holds new issues, and that nobody released, shows **New, not
+released** in place of **Held by you**. This is so whoever opened it: you, the Foreman, another session or a
+collaborator. **Queue** or `conveyor.sh control release <issue>` releases it, and the next pick can take it.
 An issue that Conveyor held again because someone changed its text after your release shows **Changed by @login after
 your yes: read it again to build it** ([Held again after an edit](configuration.md#held-again-after-an-edit)).
 
