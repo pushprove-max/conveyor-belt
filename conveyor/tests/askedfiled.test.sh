@@ -101,6 +101,36 @@ t_askedfiledretryzero() {
     || fail "retry 0 was not refused with c7 left blocked: $(cat "$T/$CASE/retry.out")"
 }
 
+# Review follow-up of #3235, F1 and F2. Bugs it catches: no case ran `retry <card id>` (refiling()'s card branch), and
+# tcput()'s trim (lib/testaction.sh) dropped the entry of a card with no GitHub issue that landed and was then blocked
+# (a landed line is TADONE), so askedfiled() lost the earlier card of the entry (.was) and the filed line named only the
+# last card's follow-up. The entry is {card: c2, was: [c1]}, each with a kept filed list (#100101, #100102); c2 landed
+# and then was blocked as its list could not be read. 200 newer picked entries put it outside the newest 200, and a real
+# tcadd() trims. `retry <c2>` must succeed and write one filed line naming #100101 and #100102, and leave no blocked line.
+t_askedfiledretrycard() {
+  local c1=c20261101T000000-belt-0 c2=c20261102T000000-belt-0 l
+  setup "[]"
+  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
+  for l in "$c1 picked" "$c1 blocked" "$c2 picked" "$c2 landed" "$c2 blocked"; do
+    jq -cn --arg c "${l% *}" --arg s "${l#* }" \
+      '{card: $c, issue: 0, step: $s, time: "2026-11-01T00:00:00Z", tokens: {claude: 0, codex: 0}, result: "ok", sha: (if $s == "landed" then "abc" else "" end), reason: ""}
+      + (if $s == "landed" then {product: true} elif $s == "blocked" and $c == "'"$c2"'" then {filing: true, reason: "UNREAD"} else {} end)' >> "$T/$CASE/recs"
+  done
+  mkdir -p "$ST/kept/$c1" "$ST/kept/$c2" && printf '%064d\t#100101\n' 1 > "$ST/kept/$c1/filed" && printf '%064d\t#100102\n' 2 > "$ST/kept/$c2/filed" \
+    || fail "the kept filed lists could not be written"
+  # c2's blocked line has the reason landfile() gives it (ASKEDUNREAD, lib/decision.sh), the one refiling() reads.
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'jq -c --arg r "$ASKEDUNREAD" "if .reason == \"UNREAD\" then .reason = \$r + \": a line of another shape\" else . end" "$T/$CASE/recs" >> "$ST/cards.jsonl" \
+    && mkdir -p "$TESTACTS" && jq -cn --arg c1 '"$c1"' --arg c2 '"$c2"' "{cards: ([{id: \"e0\", card: \$c2, was: [\$c1], title: \"t\", body: \"b\", time: \"2026-11-01T00:00:00Z\"}]
+      + [range(200) | {id: \"n\\(.)\", card: \"c20261103T000000-n\\(.)-0\", title: \"t\", body: \"b\", time: \"2026-11-01T00:00:00Z\"}])}" > "$TACARDS" \
+    && tcadd "" "new card" "body" held "Card" >/dev/null && jq -e --arg c '"$c2"' "any(.cards[]; .card == \$c)" "$TACARDS" >/dev/null'
+  [ "$RC" = 0 ] || fail "the trim of tcadd() dropped the entry of $c2, landed and then blocked (exit $RC): $(cat "$T/$CASE/run.out")"
+  loop retry "$c2" > "$T/$CASE/retry.out" 2>&1 || fail "retry $c2 failed: $(cat "$T/$CASE/retry.out")"
+  l=$(st "select(.card == \"$c2\" and (.step | IN(\"filed\", \"blocked\"))) | [.step, .asked]" | jq -sc .)
+  [ "$l" = '[["filed",[100101,100102]]]' ] \
+    || fail "retry $c2 did not end it with one filed line naming #100101 and #100102 (those of its entry's earlier card too): $l $(cat "$T/$CASE/retry.out")"
+}
+
 # #3231 D3, review E1. Bug it catches: the card's record named no issue that a FILE answer filed: the answer to a
 # blocked card (decide) printed the numbers alone, and its issue's next card, after a retry, is another card. Issue 7
 # has card c0, landed, then c1, blocked, then c2, landed; a FILE answer filed one held issue for each (#100101 to

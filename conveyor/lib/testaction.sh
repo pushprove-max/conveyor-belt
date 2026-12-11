@@ -181,9 +181,12 @@ tcput() { local rec id drop; rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/nu
   # The picked cards the trim may drop (none with the records unread): those whose work is on main (TADONE), but one whose proof deleted or merged its test file (bugproof speed.fix), the only source of its removed mark (testspart()), and a split part
   # (label "Split part of #<n>"), which the next card of a stopped split finds here by its body (splitmade(), lib/slices.sh; bug: a landed part was dropped, and made again; one an older engine dropped, splitgone() finds by its picked line).
   # A card blocked, open or given back (`retry`) keeps its entry, which the loop picks it again by (testpick()). So does one whose id or a card given back (was), not the card it landed as, a `Depends on:` line in the record names: it alone names the card it landed as, when that is a later card of the entry (a shut card landed by hand: `land-branch`), so the dependent waited with no end (cardlanded(), partfree()). A line that names the landed card itself (a review follow-up's, fufile.sh) finds it with no entry.
-  drop=$({ stdb ask issue cards 0 && endedrecs || echo '"unread"'; } | jq -cn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" '[inputs] | if any(.[]; . == "unread") then {}
+  # A card blocked after it landed (its last end line, CARDEND, is blocked: a landing whose filing failed, ASKEDUNREAD)
+  # is one blocked too: the ended list, older, is read first, so that line is the last. Bug: the trim dropped its entry,
+  # and `retry <card>` of it filed only its own follow-ups, not those of the cards given back before it (was).
+  drop=$({ endedrecs && stdb ask issue cards 0 || echo '"unread"'; } | jq -cn --arg shut "$SHUT" --arg own "$OWNSHUT" --arg eng "$ENGSHUT" "$CARDEND"'[inputs] | if any(.[]; . == "unread") then {}
     else [.[] | objects | select((.card | type) == "string")] | group_by(.card)
-      | map(select(any(.[]; '"$TADONE"') and (any(.[]; .step == "bugproof" and (.speed.fix? | IN("deleted", "merged"))) | not)) | {key: .[0].card, value: true}) | from_entries end' 2>/dev/null) || drop='{}'
+      | map(select(any(.[]; '"$TADONE"') and (cardend.step != "blocked") and (any(.[]; .step == "bugproof" and (.speed.fix? | IN("deleted", "merged"))) | not)) | {key: .[0].card, value: true}) | from_entries end' 2>/dev/null) || drop='{}'
   # The record goes to jq on its input, and the body as a file: Linux refuses an argument over 128 KiB.
   # A card filed held is filedheld too, until a release (testcardact()): askheldgone() (lib/needsask.sh) releases on its
   # Needs-you item's answer only a hold so marked, the hold the item asks about.

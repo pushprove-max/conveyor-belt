@@ -241,14 +241,22 @@ askedfiled() { # <card> <issue>
 }
 # The cards of the same work as <card> of GitHub issue <issue> (0 for none), <card> with them, one a line: for an issue,
 # each card of it since another card of it landed; else each card its entry of TACARDS was (tcentry(), lib/partwait.sh).
+# With no such entry (the trim of tcput(), lib/testaction.sh, dropped it, as it may while a landed card's filing step
+# has yet to block it), each card whose picked line names the same entry as the card's (tctake(), lib/pickplan.sh).
+# Bug: `retry <card>` of such a card filed only its own FILE answers' issues, not those of the cards before it.
 # For askedfiled() and askfiled(). Fails, with the cause on stdout, when the records do not read.
 askwork() { # <card> <issue>
+  local e
   if [ "$2" != 0 ]; then
     (set -o pipefail; stdb ask issue cards "$2" | jq -rs --arg c "$1" '(map(.step == "landed" and .card != $c) | rindex(true) // -1) as $k
       | [.[$k + 1:][] | .card | strings] + [$c] | unique[]') || { echo "the records of issue #$2 could not be read"; return 1; }
-  else
-    tcentry "$1" "$(jq -c '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')" | jq -r --arg c "$1" '[$c, (objects | .card, (.was // [])[])] | map(strings) | unique[]' \
+  elif e=$(tcentry "$1" "$(jq -c '.cards | arrays' "$TACARDS" 2>/dev/null || echo '[]')") && [ "$e" != null ]; then
+    jq -r --arg c "$1" '[$c, (objects | .card, (.was // [])[])] | map(strings) | unique[]' <<<"$e" \
       || { echo "the entry of card $1 in $TACARDS could not be read"; return 1; }
+  else
+    (set -o pipefail; stdb ask issue cards 0 | jq -rs --arg c "$1" '(first(.[] | objects | select(.card == $c and .step == "picked") | .entry | strings) // null) as $e
+      | [$c] + [.[] | objects | select($e != null and .step == "picked" and .entry == $e) | .card | strings] | unique[]') \
+      || { echo "the records of the cards with no GitHub issue could not be read"; return 1; }
   fi
 }
 # One build session of <card> (each one cardbuild(), lib/card.sh, runs): session() with ASKOK, then askall(). Prints
