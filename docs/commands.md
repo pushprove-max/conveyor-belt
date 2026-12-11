@@ -941,18 +941,21 @@ Plans:
   plan does not have, an option the decision does not have, or while a turn runs: pick again when it ends.
 - With `--rev`, `plan draft`, `plan resume`, `plan stop` and `plan pick` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
-- `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `title` is
+- `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `runUsd` is
+  the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
   the first line of the first message you sent to the plan, 80 characters at most. Its `saved` tells
   if the plan has 1 decision or more and each has a choice (`plan pick`; a decision saved as `plan` does not count), a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
   decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name
-  that each one was saved as, in the same order. The decisions `batch` and `plan` are not in either. Its `batchFresh`
+  that each one was saved as, and its `decisionShas` the `sha256` of each one's text, in the same order. The decisions
+  `batch` and `plan` are not in them. Its `batchFresh`
   is `true` when the plan has a decision `batch` that `plan draft` made from the decisions and mockups as they are
   now, or one that you kept with `plan artifact` on a plan that no draft has kept a batch for. It is `false` when the plan has no
   `batch`, or when a pick, a decision or a mockup changed after the draft turn started, while it ran too. Its `sharedAccount` is `true`
   when the plan's last run started on the cards' Claude account as the host has no other, else `false`. A run through
   a Claude proxy uses the builder's account and gives `false`.
-  Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. Its
+  Its `round` is the plan's last review round as `plan review` keeps it, or `null` when the plan has none. The
+  round's `manifest` gives the `artifact` and `sha256` of each decision and mockup that the round reviewed. Its
   `seatsMax` is the most reviewers that `plan review` takes. Its `seatUsd` gives the mean cost of one review seat on
   this host for each CLI, model and effort, with `n`, the count of seats in the mean. A seat that reached no model is
   not counted. Its `batch` gives the `at`, `title` and `body` of each issue of the batch, in order, as `plan file`

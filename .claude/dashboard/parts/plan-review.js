@@ -65,6 +65,10 @@
   // A round's decisionIds (`plan list`, planround() in lib/planrun.sh: each name its packet saved a decision as, to
   // that decision's id, as the round reviewed it) as a Map, the names of a text id alone; null when it is no object.
   const namesOf = (ids) => (obj(ids) ? new Map(Object.entries(ids).filter(([, id]) => text(id))) : null);
+  // A round's manifest (`plan list`, planround(): {artifact, sha256} of each artifact it reviewed) as a Map of each
+  // decision's name to its sha256, the entries of another shape left out; null when it is no list.
+  const shasOf = (m) => (Array.isArray(m) ? new Map(m.filter((x) => obj(x) && text(x.artifact) && x.artifact.startsWith('decision/') && text(x.sha256))
+    .map((x) => [x.artifact.slice(9), x.sha256])) : null);
   function roundOf(p) {
     const r = obj(p) ? p.round : null;
     if (r === undefined || r === null) return { round: null, bad: '', left: 0 };
@@ -76,7 +80,7 @@
     if (seats.includes(null)) return no(`seat ${seats.indexOf(null) + 1} of round ${r.round} is not of the shape the Board reads`);
     const seen = new Set(), findings = [];
     (r.findings || []).forEach((f) => { const x = findingOf(f); if (x && !seen.has(x.id)) { seen.add(x.id); findings.push(x); } });
-    return { round: { n: r.round, state: r.state, rev: r.key.planRev, stale: r.stale === true, staleWhy: typeof r.staleWhy === 'string' ? r.staleWhy : '', reason: typeof r.reason === 'string' ? r.reason : '', seats, findings, names: namesOf(r.decisionIds) },
+    return { round: { n: r.round, state: r.state, rev: r.key.planRev, stale: r.stale === true, staleWhy: typeof r.staleWhy === 'string' ? r.staleWhy : '', reason: typeof r.reason === 'string' ? r.reason : '', seats, findings, names: namesOf(r.decisionIds), shas: shasOf(r.manifest) },
       bad: '', left: (r.findings || []).length - findings.length };
   }
   // The word of a seat's status: ok is completed, and a failure whose reason names a rate limit (429) is rate-limited.

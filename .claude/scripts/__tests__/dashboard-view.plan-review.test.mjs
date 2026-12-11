@@ -217,7 +217,7 @@ test('a finding links to the Decision and the Mockup pin it names', async () => 
   assert.equal($(w, '#plan-rv-dec-0-0').textContent, 'Open D-02');
   $(w, '#plan-rv-dec-0-0').click();
   await settle();
-  assert.equal($(w, '.plan-decisions [aria-current="step"]').textContent, '○ D-02 · Layout', 'stage 2 on D-02, not the first decision');
+  assert.equal($(w, '.plan-decisions [aria-current="step"]').textContent, '○ D-02 · Layout open', 'stage 2 on D-02, not the first decision');
   $(w, '#plan-stage-3').click();
   await settle(); await settle();
   $(w, '#plan-mock-layer').dispatchEvent(new w.MouseEvent('click', { bubbles: true, clientX: 500, clientY: 250 }));

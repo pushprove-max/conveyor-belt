@@ -203,6 +203,28 @@ test('plan review: a finding links to the decision saved as the name its quote\'
   assert.throws(() => RV.linksOf(f, ids, []), /names must be decisionsOf's name map/);
 });
 
+// Bug it catches (issue 3223): the Decisions rail marked a decision revisit for an accepted finding though its text
+// changed since the round (or a finding not accepted), so it asked again for a decision already reworked.
+test('revisitOf: a decision an accepted finding names, only while its sha256 is the round\'s', () => {
+  const D = rvCtx.window.PLAN_DEC, sha = (c) => c.repeat(64);
+  const dec = (id) => ({ id, title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] });
+  const f = (state) => ({ id: 'F1', seat: 1, severity: 'P1', title: 'D-01 keeps no backup', disposition: { state } });
+  const plan = (now, state = 'accept') => ({ planRev: 1, decisions: [dec('D-01'), dec('D-02')], decisionNames: ['d1', 'd2'], decisionShas: [now, sha('b')],
+    round: { round: 1, state: 'done', key: { planRev: 1 }, seats: [], findings: [f(state)], decisionIds: { d1: 'D-01', d2: 'D-02' },
+      manifest: [{ artifact: 'decision/d1', sha256: sha('a') }, { artifact: 'decision/d2', sha256: sha('b') }] } });
+  assert.deepEqual([...D.revisitOf(plan(sha('a')))], ['D-01'], 'the same text as the round: revisit');
+  assert.deepEqual([...D.revisitOf(plan(sha('c')))], [], 'saved again since the round: no revisit');
+  assert.deepEqual([...D.revisitOf(plan(sha('a'), 'defer'))], [], 'a deferred finding: no revisit');
+});
+
+// Bug it catches (issue 3223): + More options showed a cost from runs with no price (null usd), or one with none.
+test('moreUsd: the mean usd of the planner lines that have one; null with none', () => {
+  const D = rvCtx.window.PLAN_DEC, line = (usd) => ({ role: 'assistant', text: 'x', usd });
+  assert.ok(Math.abs(D.moreUsd([line(0.06), { role: 'user', usd: 9 }, line(null), line(0.10)]) - 0.08) < 1e-9);
+  assert.equal(D.moreUsd([line(null), { role: 'user', text: 'x' }]), null, 'no run priced: no cost');
+  assert.equal(D.moreUsd(null), null, 'no talk read yet');
+});
+
 // Bug it catches: a round of an older planRev resolved its quote of `decision/d1` through the name d1 as it is saved
 // now, so a finding on D-01 showed Open D-02 once d1 was saved again as D-02 (which raised the plan's planRev).
 test('plan review: a quote\'s artifact name links only on a round of the plan\'s planRev now', () => {

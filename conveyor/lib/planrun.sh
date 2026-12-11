@@ -96,6 +96,14 @@ planspent() {
   [ -s "$PLANS/spend.jsonl" ] || { echo 0; return 0; }
   jq -sc --arg p "$1" '[.[] | objects | select(.plan == $p)] | if any(.usd == null) then null else (map(.usd) | add // 0) end' "$PLANS/spend.jsonl"
 }
+# <id>: the mean cost of one of the plan's runs so far, as the Board's + More options shows it: the mean usd of its
+# ledger's run lines (planfinish(): a run that saved no answer in the talk too; a review seat's line has no run) that
+# have a price; null with none.
+planrunusd() {
+  [ -s "$PLANS/spend.jsonl" ] || { echo null; return 0; }
+  jq -sc --arg p "$1" '[.[] | objects | select(.plan == $p and .run != null and (.usd | type) == "number" and .usd >= 0) | .usd]
+    | if length == 0 then null else add / length end' "$PLANS/spend.jsonl"
+}
 # <cli> <model> <effort>: 0 when a plan may run on them, else why not (exit 2). The CLI one of CLINAMES and installed
 # here (hostclis(), MISSING); a Claude or Codex model one of MODELS0; an OpenCode one opencode:<provider>/<model>; an
 # Antigravity one an agy slug; the effort one that model takes (modeleffs(): an Antigravity model's are those the
@@ -645,32 +653,40 @@ planmockups() {
 # jq/plandecision.jq), as plandecisions() lists it and planpick() picks from it.
 plandecread() { jq -Rsc "$PLANDECJQ"'try (fromjson | if decwhy == null then . else null end) catch null' "$1"; }
 # <id>: its decisions as the Board's Decisions stage reads them (parts/plan-decisions.js decisionsOf), a JSON object
-# {decisions, names}: decisions the text of each decision (plandecnames()) by name, read as JSON, or null when it is
-# not JSON or not of the form of a decision (decwhy, jq/plandecision.jq); names each one's <name>, in the same order (a
-# review quotes a decision as decision/<name>).
+# {decisions, names, shas}: decisions the text of each decision (plandecnames()) by name, read as JSON, or null when it
+# is not JSON or not of the form of a decision (decwhy, jq/plandecision.jq); names each one's <name>, in the same order
+# (a review quotes a decision as decision/<name>); shas the sha256 of each one's file, in the same order, as a round's
+# manifest gives it (prvmanifest(), lib/planreview.sh), so the Board can tell a decision a round reviewed from one
+# saved again since.
 plandecisions() {
-  local x out=() names=()
+  local x s out=() names=() shas=()
   while IFS= read -r x; do
     out+=("$(plandecread "$PLANS/$1/artifacts/decision/$x")") || return 1
-    names+=("$x")
+    s=$(p_sha256 < "$PLANS/$1/artifacts/decision/$x") || return 1
+    names+=("$x") shas+=("$s")
   done < <(plandecnames "$PLANS/$1")
-  [ ${#out[@]} -gt 0 ] || { echo '{"decisions":[],"names":[]}'; return 0; }
-  printf '%s\n' "${out[@]}" | jq -cs --args '{decisions: ., names: $ARGS.positional}' "${names[@]}"
+  [ ${#out[@]} -gt 0 ] || { echo '{"decisions":[],"names":[],"shas":[]}'; return 0; }
+  printf '%s\n' "${out[@]}" | jq -cs --argjson n "${#names[@]}" --args '{decisions: ., names: $ARGS.positional[:$n], shas: $ARGS.positional[$n:]}' "${names[@]}" "${shas[@]}"
 }
 # <id>: the plan's latest review round as the Board's Review plan reads it (parts/plan-review.js roundOf), its
 # round.json whole (lib/planreview.sh) with decisionIds: each name its packet saved a decision as (plandecnames()), to
 # the id that decision had then (a decision of no text id, or not JSON, left out), so a quote of decision/<name> links
-# the decision the round reviewed, not one saved under that name since; null with no round, or one that is no JSON
-# object.
+# the decision the round reviewed, not one saved under that name since; and manifest: its packet's manifest.json (the
+# sha256 of each artifact it reviewed, prvmanifest(), lib/planreview.sh), null when it has none or it is no JSON array,
+# which the Board's Decisions rail compares with plandecisions()'s shas to mark a decision revisit. null with no round,
+# or one that is no JSON object.
 planround() {
-  local n d x r ids='{}'
+  local n d x r mf ids='{}'
   n=$(prvlast "$1") d=$PLANS/$1/reviews/$n
   [ "$n" -gt 0 ] && r=$(jq -ce 'objects' "$d/round.json" 2> /dev/null) || { echo null; return 0; }
   while IFS= read -r x; do
     ids=$(jq -Rsc --argjson m "$ids" --arg n "$x" '(try fromjson catch null) as $x
       | if ($x | type) == "object" and ($x.id | type) == "string" then $m + {($n): $x.id} else $m end' "$d/packet/artifacts/decision/$x") || return 1
   done < <(plandecnames "$d/packet")
-  jq -c --argjson m "$ids" '. + {decisionIds: $m}' <<<"$r"
+  mf=$(jq -Rsc 'try (fromjson | arrays) catch null // null' "$d/packet/manifest.json" 2> /dev/null) && [ -n "$mf" ] || mf=null
+  # The round and its manifest go to jq on stdin, not as an argument: a manifest of many artifacts is over Linux's
+  # limit for one argument (128 KiB), and jq could not start.
+  printf '%s\n%s\n' "$r" "$mf" | jq -cs --argjson m "$ids" '.[0] + {decisionIds: $m, manifest: .[1]}'
 }
 # The mean cost of one review seat on this host by its CLI, model and effort, as the Board's Review plan estimates the
 # next round's seats: a JSON array of {cli, model, effort, usd, n (the seats it is the mean of)}, from the ledger's
@@ -750,9 +766,9 @@ plantitle() {
     | if . == null then . else split("\n")[0] | rtrimstr("\r") | .[0:$k] end' "$m"
 }
 # The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()),
-# mockups (planmockups()), decisions and decisionNames (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
+# mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
 # review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
-# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
+# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
 # bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
 # The reads hold the index lock shared, and each writer of a plan holds it (planlocked()), so each value of a plan is
 # of one state of it. Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
@@ -767,9 +783,9 @@ planlist() {
       [ -f "$f" ] || continue
       id=${f%/plan.json}; id=${id##*/}
       b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" && planshared "$id" \
-        && planbatchfresh "$id" && plantitle "$id") \
-        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 11 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, round: .[5],
-          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10]} else error("not 11 values") end' <<<"$b")") \
+        && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id") \
+        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 12 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
+          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11]} else error("not 12 values") end' <<<"$b")") \
         || exit 1
     done
     [ ${#out[@]} -gt 0 ] || { echo '[]'; exit 0; }

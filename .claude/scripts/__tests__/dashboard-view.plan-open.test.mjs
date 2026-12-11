@@ -159,11 +159,12 @@ test('a new snapshot redraws the record menu while Plan stays open, and keeps th
 
 // ---- the plan list read again by the page itself ----
 // The page on Plan with the plan list w.listNow (list, which the test changes as the host would); w.plansAsks lists
-// the reads of it and w.logAsks the reads of a run's log (the shared fake server's).
-async function onPlan(list) {
+// the reads of it and w.logAsks the reads of a run's log (the shared fake server's). talk: the saved talk, {messages}.
+async function onPlan(list, talk = null) {
   const d = full();
   d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
   const w = v2({ query: '?tab=plan' });
+  if (talk) w.talkReply = () => talk;
   w.listNow = list;
   w.plansReply = () => reply(w.listNow)();
   deliver(w, d);
@@ -236,4 +237,39 @@ test('the plan list is read every 5 s while a plan runs, every 30 s once none do
 test('a page that opens on a running plan reads that run\'s log from cursor 0', async () => {
   const w = await onPlan([RUNNING]);
   assert.deepEqual(w.logAsks, [`api/plans/${PLAN.id}/log?repo=sample&cursor=0`]);
+});
+
+// ---- stage 2's header, rail and buttons (issue 3223) ----
+const sha = (c) => c.repeat(64);
+// A plan of 2 decisions saved as d1 and d2, a mockup version, and a review round whose accepted F1 names D-01, of the
+// text d1 has now (the same sha256 in decisionShas and in the round's manifest).
+const DECIDED = { ...PLAN, saved: { ...SAVED, decision: true, mockup: true, review: true }, mockups: [{ name: 'v1', sha256: sha('c') }],
+  decisions: [{ id: 'D-01', title: 'Store', category: 'Data', chosen: 'A', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] },
+    { id: 'D-02', title: 'Pager', category: 'Layout', options: [{ id: 'A', name: 'Pages' }, { id: 'B', name: 'Scroll' }] }],
+  decisionNames: ['d1', 'd2'], decisionShas: [sha('a'), sha('b')],
+  round: { round: 1, state: 'done', key: { planRev: 1 }, seats: [], decisionIds: { d1: 'D-01', d2: 'D-02' },
+    manifest: [{ artifact: 'decision/d1', sha256: sha('a') }, { artifact: 'decision/d2', sha256: sha('b') }],
+    findings: [{ id: 'F1', seat: 1, severity: 'P1', title: 'D-01 keeps no backup', disposition: { state: 'accept' } }] } };
+const TALK = { messages: [{ run: 1, role: 'user', text: 'Plan it.' }, { run: 1, role: 'assistant', text: 'Two decisions.', usd: 0.06 },
+  { run: 2, role: 'user', text: 'More.' }, { run: 2, role: 'assistant', text: 'Done.', usd: 0.10 }] };
+
+// Bug it catches: stage 2 drew no category chip and a rail row of the title, marked an accepted finding's decision
+// still decided (no "!" or "revisit"), showed + More options with no cost, or had no Open Mockup lab to stage 3.
+test('stage 2 shows the category chip, revisit and open rows, the cost of + More options, and Open Mockup lab', async () => {
+  const w = await onPlan([DECIDED], TALK);
+  $(w, '#plan-stage-2').click(); await settle();
+  const sec = $(w, '.plan-decisions'), rows = Array.from(sec.querySelectorAll('.plan-dec-rail li'), (li) => li.textContent);
+  assert.deepEqual(Array.from(sec.querySelectorAll('.onboard-line .chip'), (c) => c.textContent), ['Data'], 'D-01 in view: its category as a chip');
+  assert.deepEqual(rows, ['! D-01 · Data revisit', '○ D-02 · Layout open']);
+  assert.equal($(w, '#plan-more').textContent, '+ More options (~$0.08)', 'the mean of runs of 0.06 and 0.10');
+  $(w, '#plan-dec-2').click();
+  assert.deepEqual(Array.from($(w, '.plan-decisions').querySelectorAll('.onboard-line .chip'), (c) => c.textContent), ['Layout']);
+  $(w, '#plan-more').click();
+  assert.match($(w, '#plan-bar').textContent, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 2 more options of D-02/);
+  $(w, '#plan-cancel').click();
+  const fetch = w.fetch;  // the lab reads its version's page (GET plan/mockup) and asks whether its frame was served
+  w.fetch = (url, opt) => (!opt && /^plan\/mockup(-seen)?\?/.test(url) ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('<main></main>') }) : fetch(url, opt));
+  $(w, '#plan-dec-lab').click();
+  assert.equal($(w, '.plan-decisions'), null, 'stage 2 is gone');
+  assert.ok($(w, '.plan-stage[data-stage="3"]'), 'stage 3 is in view');
 });

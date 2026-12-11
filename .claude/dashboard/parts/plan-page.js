@@ -196,11 +196,11 @@
   // plan without making it: stage 4 makes its own as it draws.
   function countsOf(plan, dr) {
     if (!plan) return null;
-    const M = window.PLAN_MOCKUP, dec = window.PLAN_DEC.decisionsOf(plan).list;
+    const M = window.PLAN_MOCKUP, D = window.PLAN_DEC, dec = D.decisionsOf(plan).list;
     const { v, open: pins } = M.inView(M.versionsOf(plan).list, M.stateOf(dr, plan.id)), round = window.PLAN_REVIEW.roundOf(plan).round;
     const found = round ? round.findings : [];
     const own = dr.rev && dr.rev[plan.id], rs = own && round && own.round === round.n ? own : { disp: {} };
-    return { decided: dec.filter((d) => d.chosen).length, decisions: dec.length, version: v ? v.name : '', pins: pins.length,
+    return { decided: D.decidedOf(dec, D.revisitOf(plan)), decisions: dec.length, version: v ? v.name : '', pins: pins.length,
       findings: found.length, open: found.filter((f) => !window.PLAN_REVIEW.dispOf(rs, f)).length, issues: window.PLAN_FILE.batchOf(plan).list.length };
   }
   // The stepper across the top (the mockup's M2326-2351): the head (the plan's title, or its id with no title, and the
@@ -540,6 +540,10 @@
         if (dr.talk[id] !== token) return;
         if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');
         dr.talk[id] = { at, messages: j.messages, failed: false };
+        // + More options of this plan's stage 2, drawn before the talk came, gets the cost of its runs in place (of the
+        // talk for a plan record with no runUsd: PLAN_DEC.moreUsd).
+        const p = view && view.repo === repo ? planOf(repo) : null, more = p && p.id === id ? document.getElementById('plan-more') : null;
+        if (more) more.textContent = window.PLAN_DEC.moreText(view.ctx, j.messages, p);
       })
       .catch((e) => {
         if (dr.talk[id] !== token) return;
@@ -876,8 +880,8 @@
     let body;
     if (s.n === 1) body = [startEl(h, ctx, dr), resumeEl(h, ctx, dr, r, plan)];
     else if (s.n === 2) {
-      body = [window.PLAN_DEC.el(h, ctx, { plan, dr, busy: dr.busy, run: (name) => run(name, false), pick: decide, custom: customize, send: sendChoices,
-        go: (id) => { window.PLAN_DEC.stateOf(dr, plan.id).active = id; paint(); } })];
+      body = [window.PLAN_DEC.el(h, ctx, { plan, dr, busy: dr.busy, talk: (dr.talk[plan.id] || {}).messages, labOpen: CT().planStages(CT().planSaved(plan), 3).at === 3, run: (name) => run(name, false), pick: decide,
+        custom: customize, send: sendChoices, stage: pick, go: (id) => { window.PLAN_DEC.stateOf(dr, plan.id).active = id; paint(); } })];
     } else if (s.n === 3) {
       body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), iterate: pinsTurn })];
     } else if (s.n === 4) {

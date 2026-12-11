@@ -768,8 +768,13 @@ plan, a review or a filing runs, and every 30 seconds when nothing runs. It also
 the state, the stage ticks and a new decision show at once. When you go back to the page, it reads the list at once.
 If you open the page while a plan in view runs, the chat shows the answer of that run as the planner writes it.
 
-**Decisions** is the second stage. The list on the left has the plan's decisions, with a tick on each decision that
-has an option picked. The decision you are on has 2 to 4 option cards, each with a small picture of its layout and its pros and cons, and a table that
+**Decisions** is the second stage. The list on the left has the plan's decisions. Each row shows a mark, the id of
+the decision and its category (or its title when it has no category). At its right, the row shows the letter of the
+option picked, **open**, or **revisit**. The mark is a tick for a decision with an option picked, a ring for an open
+decision, and **!** for a decision in revisit. A decision is in revisit when a finding of the last review that you
+accepted names it, and its text did not change after that review. A decision in revisit does not count as decided. The
+decision you are on shows its category as a chip. When the plan has a mockup, **Open Mockup lab** opens the third
+stage. It is off until each decision has a kept pick, as the third stage opens only then. The decision has 2 to 4 option cards, each with a small picture of its layout and its pros and cons, and a table that
 compares the options. Click a card, or press `Alt+1` to `Alt+4`, to pick an option. The keys use the place of the
 key, so they are the same on each keyboard layout. They do nothing while you type in a field or while a window is
 open over the page. The Board keeps each pick on the plan at once, as
@@ -781,7 +786,8 @@ pick or a change shows **Review stale**, because the last review did not see it.
 decision. On the last decision, **Send choices** sends the choices of the plan and your changes to the planner. If
 the Board could not read the plans after a pick, it does not send them: the chat tells you to wait for the next
 read, then send them again. The
-tick of Decisions comes on when each decision has a kept pick. **+ More options** asks the planner for 2 more options. The decisions are those that the planner gives as
+tick of Decisions comes on when each decision has a kept pick. **+ More options** asks the planner for 2 more options, after you confirm. It shows the mean cost of the plan's runs
+up to now, for example **+ More options (~$0.08)**, and no cost when no run has a price. The decisions are those that the planner gives as
 decision blocks in its answers (`conveyor.sh plan step`), and those that you keep with
 `conveyor.sh plan artifact <id> decision <name> <file>`. A decision of the plan that the Board cannot read is not
 shown, for example one whose file is not JSON, and the stage tells you how many it left out.

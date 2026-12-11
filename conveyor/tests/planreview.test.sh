@@ -346,15 +346,33 @@ t_planlistsaved() {
 # showed Open D-02 for D-01's review (or, gated on the planRev, no link once a mockup was saved). plan list gives the
 # round the id each name held in its packet: d1 stays D-01 after d1 is saved again as D-02.
 t_planlistroundids() {
-  local s
+  local s mf
   pr_setup
   echo '{"id": "D-01", "title": "Store"}' > "$T/$CASE/d1" && echo 'two lanes' > "$T/$CASE/d2" \
     && loop plan artifact "$PRID" decision d1 "$T/$CASE/d1" > /dev/null && loop plan artifact "$PRID" decision lanes "$T/$CASE/d2" > /dev/null \
     || fail "the decisions could not be stored"
   pr_review '{"findings": []}'
+  # Issue 3223. Bug it catches: plan list gave no sha256 of each decision, or no manifest of the round, so the Board's
+  # Decisions rail could not mark a decision revisit while its text is still the one the round reviewed.
+  s=$(loop plan list | jq -c '.[0] | [(.decisionNames | index("d1")) as $i | .decisionShas[$i], (.round.manifest[] | select(.artifact == "decision/d1") | .sha256)]')
+  jq -e 'length == 2 and (.[0] | test("^[0-9a-f]{64}$")) and .[0] == .[1]' <<<"$s" > /dev/null || fail "plan list did not give d1 the sha256 of the round's manifest: $s"
   echo '{"id": "D-02", "title": "Store again"}' > "$T/$CASE/d1" && loop plan artifact "$PRID" decision d1 "$T/$CASE/d1" > /dev/null || fail "d1 could not be saved again"
   s=$(loop plan list | jq -c '.[0].round.decisionIds')
   [ "$s" = '{"d1":"D-01"}' ] || fail "plan list did not give the round's d1 as D-01, the decision it reviewed (a text one left out): $s"
+  s=$(loop plan list | jq -c '.[0] | [(.decisionNames | index("d1")) as $i | .decisionShas[$i], (.round.manifest[] | select(.artifact == "decision/d1") | .sha256)]')
+  # The list gives the sha256 of d1's new text, not the round's nor none.
+  jq -e --arg now "$(p_sha256 < "$T/$CASE/d1")" 'length == 2 and .[0] == $now and .[1] != $now' <<<"$s" > /dev/null || fail "plan list did not give d1 saved again the sha256 of its new text: $s"
+  # Bug it catches: the round's manifest went to jq as one argument, so a manifest over 128 KiB (here 2,000 more
+  # entries) made `plan list` fail.
+  mf=$ST/plans/$PRID/reviews/1/packet/manifest.json
+  jq -c '. + [range(2000) | {artifact: "mockup/m\(.)-\("x" * 56)", sha256: ("a" * 64)}]' "$mf" > "$T/$CASE/mf" && chmod u+w "$mf" && cat "$T/$CASE/mf" > "$mf" || fail "the large manifest could not be written"
+  s=$(loop plan list | jq -c '.[0].round.manifest | length') && [ "$s" -gt 2000 ] || fail "plan list gave no round manifest of over 128 KiB: $s"
+  # Bug it catches (issue 3223): + More options showed the mean of the talk's priced answers, so a run that saved no
+  # answer (a mockup turn with no page) was left out. runUsd is the mean of the ledger's priced run lines alone: a
+  # review seat's line and a run with no price are left out.
+  printf '{"plan":"%s","run":%s,"usd":%s}\n' "$PRID" 1 0.06 "$PRID" 2 0.10 "$PRID" 3 null >> "$ST/plans/spend.jsonl" || fail "the ledger could not be written"
+  s=$(loop plan list | jq -c '.[0].runUsd')
+  jq -e '. != null and ((. - 0.08) | fabs) < 1e-9' <<<"$s" > /dev/null || fail "plan list gave no runUsd of 0.08 for runs of 0.06 and 0.10: $s"
 }
 # Bug it catches: plan list gave no mockups, so the Board's Mockup lab (parts/plan-mockup.js versionsOf) found no
 # version and never showed a saved mockup; or it kept a changed mockup's old sha256 (its pins stayed on the new text),
