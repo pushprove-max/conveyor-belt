@@ -622,10 +622,12 @@ test('Minimize hides the chat log and the quick chips, and Expand chat shows the
 });
 
 // Issue 3222 (M1713-1738). Bug it catches: ArrowUp in the chat input that did not walk back through the lines sent
-// from the page, or that walked while the input holds a line break (where it moves the caret).
+// from the page, or that walked while the input holds a line break (where it moves the caret). Review E5 of issue
+// 3222: the second line sent has a line break, so a walk that stopped at any text with one was trapped on it once
+// ArrowUp put it in the input.
 test('ArrowUp twice after 2 lines sent with Send gives the first line, and ArrowDown goes back to the draft', async () => {
   const w = await page([]);
-  for (const v of ['first line', 'second line']) {
+  for (const v of ['first line', 'second\nline']) {
     const f = $(w, '#plan-chat-input');
     f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true }));
     $(w, '#plan-chat-form button[type="submit"]').click();
@@ -633,8 +635,10 @@ test('ArrowUp twice after 2 lines sent with Send gives the first line, and Arrow
   }
   const f = $(w, '#plan-chat-input');
   assert.equal(f.value, '');
-  key(w, 'ArrowUp', f); key(w, 'ArrowUp', f);
-  assert.equal($(w, '#plan-chat-input').value, 'first line');
+  key(w, 'ArrowUp', f);
+  assert.equal($(w, '#plan-chat-input').value, 'second\nline');
+  key(w, 'ArrowUp', f);
+  assert.equal($(w, '#plan-chat-input').value, 'first line', 'the walk goes on past the line with a line break it put in');
   key(w, 'ArrowDown', f); key(w, 'ArrowDown', f);
   assert.equal($(w, '#plan-chat-input').value, '', 'the draft after the newest line');
   f.value = 'two\nlines'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -656,18 +660,25 @@ test('a planner message whose talk line has usd 0.08 shows the chip $0.08 and it
 });
 
 // Bug it catches: the walk of ArrowUp was the project's, so ArrowDown in another plan's input put the first plan's draft
-// in place of its own.
+// in place of its own. Review E6 of issue 3222: a walk started in plan B took the place of plan A's, so back in plan A,
+// ArrowDown gave plan B's draft and plan A's draft was lost.
 test('ArrowDown in another plan\'s input keeps that plan\'s draft, never the draft typed in the plan before', async () => {
   const older = { ...PLAN, id: 'fedcba987654', created: '2026-12-08T04:00:00Z' };
   const w = await page([PLAN, older]);
   await chat(w, '/help');
   const type = (v) => { const f = $(w, '#plan-chat-input'); f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true })); };
+  const open = async (id) => { if ($(w, '#plan-prev')) $(w, '#plan-prev').click(); $(w, `#plan-resume-${id}`).click(); await settle(); await settle(); };
   type('A draft'); key(w, 'ArrowUp', $(w, '#plan-chat-input'));
   assert.equal($(w, '#plan-chat-input').value, '/help');
-  if ($(w, '#plan-prev')) $(w, '#plan-prev').click();
-  $(w, `#plan-resume-${older.id}`).click(); await settle(); await settle();
+  await open(older.id);
   type('B draft'); key(w, 'ArrowDown', $(w, '#plan-chat-input'));
   assert.equal($(w, '#plan-chat-input').value, 'B draft');
+  key(w, 'ArrowUp', $(w, '#plan-chat-input'));
+  assert.equal($(w, '#plan-chat-input').value, '/help', 'plan B walks the project\'s sent lines too');
+  await open(PLAN.id);
+  assert.equal($(w, '#plan-chat-input').value, '/help', 'plan A shows the line its walk put in');
+  key(w, 'ArrowDown', $(w, '#plan-chat-input'));
+  assert.equal($(w, '#plan-chat-input').value, 'A draft', 'plan A\'s draft, not plan B\'s');
 });
 
 // Bug it catches: a quick command sent while ArrowUp showed a sent line started the walk again, so ArrowDown no longer

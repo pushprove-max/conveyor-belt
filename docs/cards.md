@@ -271,6 +271,12 @@ chips that are in one page only or in a different order. It runs no script of th
 script, the output ends with `note: the mockup's scripts did not run`. A control that those scripts draw is not in the
 mockup's list. Compare those controls with the mockup's lines.
 
+To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. The snapshot can also have
+an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query, and
+its value is the JSON that the page gets for that path. For example, `{"api/plans": [<a plan>]}` shows the Plan page
+(`index.html?tab=plan`) with one plan. The page gets nothing for any other path. `--inert` runs no script of the page,
+so it takes no `--data`. When you give both, the command names the same command with no `--inert`.
+
 A mockup can draw a terminal view as fixed-width text in `<pre>` elements. Then the card also gets
 `<worktree>.mockup.frames.txt` beside the copy. It holds the text of each `<pre>`, with tags removed and entities
 decoded. Above each frame are a line `## <the nearest heading before it>` and a line `width <the longest line's

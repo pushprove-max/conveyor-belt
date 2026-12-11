@@ -446,6 +446,22 @@ test('PLAN_CHAT.savedAs: a talk answer that ends with a mockup line is a talk tu
   const d = mdCtx.window.PLAN_MD.el(linkH, said, { ...talkTo, ...mdCtx.window.PLAN_CHAT.savedAs(chat, chat[3], undefined) });
   assert.deepEqual(mdAll(d, 'button'), ['Decision D-01: Store'], 'the talk turn\'s saved decision is its button');
 });
+// Review E7 of issue 3222. Bug it catches: a quick command sent at the limit of 50 sent lines dropped the oldest line
+// and left the walk's place as it was, so the walk's next line was the shown one again (ArrowUp) or skipped a kept
+// line (ArrowDown from the dropped oldest line).
+test('PLAN_CHAT.sentLine: a quick command that drops the oldest of 50 lines keeps the walk on the line it shows', () => {
+  const C = mdCtx.window.PLAN_CHAT, dr = {};
+  for (let i = 1; i <= 50; i += 1) C.sentLine(dr, 'p1', `line ${i}`, true);
+  assert.equal(C.walkTo(dr, 'p1', -1, 'draft'), 'line 50');
+  assert.equal(C.walkTo(dr, 'p1', -1, 'line 50'), 'line 49');
+  C.sentLine(dr, 'p1', '/help', false);
+  assert.deepEqual([dr.sent.length, dr.sent[0], dr.sent[49]], [50, 'line 2', '/help'], 'the oldest line is dropped');
+  assert.equal(C.walkTo(dr, 'p1', -1, 'line 49'), 'line 48');
+  while (C.walkTo(dr, 'p1', -1, '') !== null);  // to the oldest line kept, line 2
+  C.sentLine(dr, 'p1', '/stop', false);
+  assert.equal(C.walkTo(dr, 'p1', 1, 'line 2'), 'line 3', 'ArrowDown from the dropped line gives the oldest line kept');
+  assert.equal(C.walkTo(dr, 'p1', 1, 'line 3'), 'line 4');
+});
 // Reviews E2 and E3 of issue 3221's second follow-up. The engine (pylib/fences.py) saves no block from each answer
 // here, so D-01 has no button. Bugs it catches: E3, a tab in the gap after "-" counted one column, so "- \t  Example"
 // (five columns, the text one past the marker) put a fence indented six spaces in the item; E2, "2." after a line of

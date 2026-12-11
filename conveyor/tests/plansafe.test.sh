@@ -41,3 +41,27 @@ t_mockupdiffinert() {
       || fail "mockup-diff.mjs with no --inert ran the mockup's $x payload, or not the page's: $out"
   done
 }
+
+# Bug it catches (review F2 and F3 of issue 3222): mockup-diff.mjs --data answered every fetch of the page with a 404,
+# so the Board's Plan page never read its plan list (GET api/plans) and drew no plan: the plan's chip and its stage
+# 2 count showed `only in mockup`, and no snapshot could show the Plan page with one plan. --inert with --data gave
+# only the usage line, with no command that works. The real Board page is read: the plan list is read by its scripts.
+# Two CLI runs: main() reads the flags, and its exit code and output are the behaviour.
+t_mockupdiffplanlist() {
+  command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
+  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs b=$SRC/../.claude/dashboard/index.html out rc
+  node -e 'require.resolve("jsdom", { paths: [process.argv[1]] })' "${md%/*}" 2>/dev/null \
+    || { echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2; return 0; }
+  printf '%s\n' '{"panels": {"rules": {"error": null, "data": {"repo": "sample", "repos": ["sample"]}}},' \
+    '"api": {"api/plans": [{"id": "0123456789ab", "planRev": 1, "cli": "claude", "model": "claude-opus-5-5", "effort": "high",' \
+    '"state": "done", "run": 1, "created": "2026-12-08T05:00:00Z", "saved": {}}]}}' > "$d/snap.json" \
+    && printf '%s' '<h2>Plan</h2><span class="chip">0123456789ab</span><button>2 Decisions 0/0 decided</button>' \
+      '<button>GitHub issue not read</button><button>Minimize</button><button>Send</button>' > "$d/mock.html" || fail "the case's files"
+  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" 2>&1) || rc=$?
+  [ "$rc" = 1 ] || fail "mockup-diff.mjs --data of the Board's Plan page did not exit 1 for its extra controls (rc $rc): $out"
+  ! grep -E '^(only in mockup|order):' <<<"$out" \
+    || fail "mockup-diff.mjs --data with one plan in the snapshot's api/plans did not draw that plan's chip, stage, source and chat controls: $out"
+  rc=0; out=$(node "$md" --inert "$d/mock.html" "$b" --data "$d/snap.json" 2>&1) || rc=$?
+  [ "$rc" = 2 ] && grep -qF "run mockup-diff.mjs $d/mock.html $b --data $d/snap.json (with no --inert)" <<<"$out" \
+    || fail "mockup-diff.mjs --inert with --data did not name the command with no --inert (rc $rc): $out"
+}
