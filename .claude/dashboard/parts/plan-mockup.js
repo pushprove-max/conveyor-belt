@@ -103,8 +103,9 @@
   // Undo: undo()). After the host refused this lab's pins (put.fail: they are sent at the next change), a newer record is merged with them
   // (merge()), so the next PUT keeps the pins another page saved. Each newer record a read gave is the host's list
   // then, so it is the merge's base (put.base) even when it gives a list of put.known: else a pin another page deleted
-  // and put back would be held as still in the base, and a merge would drop it as deleted here.
-  function hostPins(st, plan) {
+  // and put back would be held as still in the base, and a merge would drop it as deleted here. With unsent, the lab's
+  // pins have changes not yet sent (Undo of a change that waited: undo()), so a newer record is merged with them too.
+  function hostPins(st, plan, unsent = false) {
     const put = st.put, began = BEGAN.get(plan);
     if (plan === st.seen || put.busy || put.waiting || put.again || st.draft || st.reply) return;
     st.seen = plan;
@@ -116,7 +117,7 @@
     if (began !== undefined || at < 0) put.base = clone(host);  // a newer read gives the host's list now, also one this lab sent
     if (at >= 0) { put.known = put.known.slice(at); return; }
     put.known = [text];
-    const pins = put.fail ? merge(base, st.pins, host, st.seq) : host;
+    const pins = put.fail || unsent ? merge(base, st.pins, host, st.seq) : host;
     Object.assign(st, { pins, seq: Math.max(st.seq, ...pins.map((p) => p.num)), undo: null });
     if (!pins.some((p) => p.id === st.active)) st.active = '';
   }
@@ -262,8 +263,18 @@
   // Undo of lab st's last change (its Undo button): the composer and reply are closed, then a newer plan record held
   // while they were open is taken (hostPins()), which ends Undo; only an Undo still there puts its pins back and sends
   // them. Bug: Undo with a reply open PUT the list from before a pin another page saved since, and erased that pin.
+  // A change that still waits for its PUT is never sent: its pins are put back first and its wait ends, so a newer
+  // record held while it waited is taken too, merged with the pins put back (merge(): they may hold earlier changes
+  // that waited for the same PUT), and the result is sent. Bugs: Undo before the wait ended passed over that record and
+  // PUT the list from before the other page's pin; and, when it took that record, it lost those earlier changes.
   function undo(st, api) {
+    const put = st.put;
     st.draft = null; st.reply = null;
+    if (put.waiting && st.undo) {
+      put.gen += 1; put.waiting = false; st.pins = st.undo.pins; st.undo = null;
+      hostPins(st, api.plan, true); keepPins(st, api);
+      return;
+    }
     hostPins(st, api.plan);
     if (!st.undo) return;
     st.pins = st.undo.pins; st.undo = null; keepPins(st, api);

@@ -495,13 +495,15 @@ test('a plan list read that ends after a newer read does not bring back a pin de
   assert.deepEqual(pins(w), [], 'the poll began before that read: its list is passed over');
 });
 
+// Pin num of the host's list, open, with note; host, the 199 pins both tabs start with (one below the limit of 200).
+const at = (num, note) => ({ id: `pin-${num}`, num, digest: sha('c'), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 30, y: 40,
+  w: 0, h: 0, note, anchor: '', control: '', status: 'open', replies: [] });
+const host = Array.from({ length: 199 }, (_, i) => at(i + 1, `Host ${i + 1}`));
+
 // Review F1 of the third follow-up of #3223. Bug it catches: with a reply open the lab passed over each newer plan list
 // and kept Undo, so its Undo button went back past the pin #200 another tab saved, and its PUT put tab A's own pin #200
 // in its place on the host.
 test('Undo clicked with a reply open keeps the pin another tab saved', async () => {
-  const at = (num, note) => ({ id: `pin-${num}`, num, digest: sha('c'), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 30, y: 40,
-    w: 0, h: 0, note, anchor: '', control: '', status: 'open', replies: [] });
-  const host = Array.from({ length: 199 }, (_, i) => at(i + 1, `Host ${i + 1}`));
   const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
   w.fetch = (url, opt) => {
     if (!opt || opt.method !== 'PUT') return fetch(url, opt);
@@ -614,4 +616,34 @@ test('a frame the server did not serve its version is drawn new once the plan li
   await pin(w, 350, 300, 'Make the header shorter');
   await settle();
   assert.equal(cards(w).length, 1, 'the pin on the new frame is saved');
+});
+
+// Bug it catches: Undo clicked while a change still waited for its PUT (the 1 s delay) passed over the newer plan list
+// the poll read with tab B's pin #200, as put.waiting held it, and sent the 199 pins from before: pin #200 was erased.
+// Review E1: Undo of the last of two changes that waited for one PUT then took tab B's list in place of the pins put
+// back, so the earlier change (pin 2 addressed) was lost and never sent.
+test('Undo clicked before a change is sent keeps the pin another tab saved in the meantime', async () => {
+  const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    puts.push(JSON.parse(opt.body).pins);
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('stored') });
+  };
+  $(w, '#plan-pin-reply-pin-1').click();                                    // tab A opens a reply
+  $(w, '#plan-pin-stat-pin-2').click();                                     // and marks pin 2 addressed: its PUT waits 1 s
+  $(w, '#plan-pin-stat-pin-3').click();                                     // then pin 3, in the same wait
+  await settle();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: host.concat(at(200, 'Tab B 200')) }]) });
+  w.clock += 60000;
+  next(w, full());                                                          // tab A's poll reads tab B's pin 200
+  await settle(); await settle();
+  $(w, '#plan-pin-undo').click();                                           // before the 1 s ends: pin 3 open again
+  advance(w, 1000); await settle(); await settle();
+  assert.deepEqual(puts.filter((p) => !p.some((x) => x.note === 'Tab B 200')), [], 'no PUT drops tab B\'s pin 200');
+  assert.ok(cards(w).some((c) => /Tab B 200/.test(c)), 'tab A shows tab B\'s pin 200');
+  const status = (p, num) => p.find((x) => x.num === num).status;
+  assert.deepEqual([$(w, '#plan-pin-stat-pin-2').textContent, $(w, '#plan-pin-stat-pin-3').textContent], ['Reopen', 'Mark addressed'],
+    'tab A shows pin 2 still addressed and only pin 3 open again');
+  assert.deepEqual(puts.map((p) => [p.length, status(p, 2), status(p, 3)]), [[200, 'addressed', 'open']],
+    'one PUT keeps tab B\'s pin 200 and pin 2 addressed, with pin 3 open');
 });

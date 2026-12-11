@@ -824,7 +824,8 @@ again, also after a reload or in another browser, the lab shows them. If the bui
 you why, and the Board sends them again at your next change. Until then, the lab keeps your pins. When another tab
 keeps other pins on the host, the lab adds them to yours and **Undo** goes away, so your next change does not remove
 them. While a reply or a pin's text is open, the lab shows the other tab's pins only when you close it. If you click
-**Undo** then, the lab shows those pins and changes nothing else. The lab never mixes two copies of a pin. If the other tab changed a pin that you also changed, or gave its
+**Undo** then, the lab shows those pins and changes nothing else. But if you click **Undo** before the Board kept your
+last change, it cancels that change, adds the other tab's pins to yours and keeps them. The lab never mixes two copies of a pin. If the other tab changed a pin that you also changed, or gave its
 number to a new pin, the other tab's pin stays as it saved it, and your copy gets the next free number. Your new
 pins get the next free number in the same way when the other tab used their number.
 
