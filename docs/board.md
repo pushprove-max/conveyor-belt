@@ -756,7 +756,7 @@ plan has the default cap of the build machine.
 
 **Start plan** makes a new plan. It refuses a blank brief, a source with no record picked, a cap that is not a number
 of dollars from 0.0001, and a brief that is too long when the source's line is added to it. The refusal tells you how many
-characters to cut. After a start, the brief is empty again. The stages show no plan until the Board reads the plan
+characters to cut. After a start, the brief is empty again, unless you changed it while the start was sent: then it keeps your text. The stages show no plan until the Board reads the plan
 list again, and then they show the new plan on the **Decisions** stage. **Saved plans** lists the project's plans. The stages show
 the newest plan until you click
 **Resume plan** on another one. **Resume plan** opens that plan on the **Decisions** stage and costs nothing.
@@ -809,7 +809,8 @@ Board. Pick the version, the width (**1280px**, **390px**, or **768px (preview)*
 **Light**). **Exact px** shows the mockup at its own size, and **Fit: on** makes it smaller to fit the page. With
 **Pin (Click)**, click the mockup to put a pin there. With **Box (Drag)**, drag to put a box. **Browse** lets you use
 the mockup with no pin. You can also click the mockup, move the mark with the arrow keys (`Shift` moves it more), and
-press `Enter`. A form opens below the toolbar. Type the change and click **Save**, or **Cancel**. In **Control it is
+press `Enter`. A form opens below the toolbar. Type the change and click **Save**, or **Cancel**. While the form holds
+a change that is not saved, a new click on the mockup keeps it and asks you to save or cancel it first. In **Control it is
 on**, you can type the name of a button or a field of the mockup. The pin gets that control only if this version has
 it; if not, the stage tells you. When you put, open or save a pin, the mockup stays where you scrolled it and does
 not load again. A different version, width, theme or fit shows the mockup from the top. A pin shows only on the
@@ -919,7 +920,7 @@ for example the wording of an issue: the draft reads the whole chat. It asks you
 stores a new batch, review the plan again, then run the preflight again.
 If the plan changes while the preflight runs, the Board keeps no answer, and the bar asks you to run it again.
 If this stage closes while the preflight runs, the bar shows the answer.
-If the stored batch is not one that a filing takes, the box shows no issues: run the preflight to see why. **File N held issues** is on only when the preflight of the plan's revision now passes, and you approved
+If the stored batch is not one that a filing takes, the box shows no issues, the stage gives no count of them, and its stage button says "Batch refused": run the preflight to see why. **File N held issues** is on only when the preflight of the plan's revision now passes, and you approved
 each visible change. An issue with a section `## What customers or staff will see` that names a change shows
 **Approve visible wording**. A `Visible change approved:` line in the body is not your yes. Your yes holds only for
 that wording. If the planner changes the wording, the yes is
@@ -938,7 +939,7 @@ on with the filing** goes on. A filed issue shows **Hold not confirmed yet** unt
 built label off.
 
 Each stage has the plan chat below it. On **File held issues**, the chat is beside the box. Each plan has its own chat: when you open another plan, the chat shows only
-what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. The saved talk includes each note from `conveyor plan`, for example why a decision block was not kept. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. The answer comes into the chat while the planner writes it, with **Stop**. While the planner writes a code block, the answer shows the line "writing a block" in its place until the block is complete. **Stop** asks you to confirm in the
+what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. The saved talk includes each note from `conveyor plan`, for example why a decision block was not kept. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. While the planner still writes its answer, or with no plan in view, the question is not sent: it stays in the input, and the chat says why. The answer comes into the chat while the planner writes it, with **Stop**. While the planner writes a code block, the answer shows the line "writing a block" in its place until the block is complete. **Stop** asks you to confirm in the
 bar, as **Stop run** does, a stop of the run of the plan in view. Each message shows its time. A planner's answer
 also shows a chip with the cost of its run, for example `$0.08`. An answer that a plan saved before the Board recorded
 this cost shows no chip. **Minimize** hides the chat log and the command buttons, and **Expand chat** shows them again.

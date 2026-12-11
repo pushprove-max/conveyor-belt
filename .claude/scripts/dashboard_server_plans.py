@@ -81,7 +81,10 @@ PLAN_FRAMES_FILE = os.path.join(os.path.dirname(globals()['AUTH']), 'dashboard-f
 PLAN_MOCKUP_CSP = ("default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src 'none'; script-src 'none'; "
                    "connect-src 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'self'; sandbox")
 PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
-PLAN_BODY = 4 * PLAN_MESSAGE_MAX  # a message's characters may be up to 3 bytes each, with the rest of the body
+# The most bytes of a POST's body read: each character of a message up to 12 bytes as JSON writes it (4 of UTF-8, a
+# control character's \u001f escape, or a character out of the BMP as an escaped surrogate pair, 😀, as
+# Python's default json.dumps writes it), and room for the rest of the body.
+PLAN_BODY = 12 * PLAN_MESSAGE_MAX + 4096
 # The most bytes of a pins PUT's body read: a bound of the transport alone, above the host's own limit of the pins file
 # (PLANPINSB, lib/planrun.sh), whose refusal names it.
 PLAN_PINS_BODY = 1 << 20
@@ -175,7 +178,9 @@ def plan_script(act, conv, plan, body):
     if act == 'file':  # on the planRev the owner confirmed: a batch drafted again since is refused, not filed
         return f'{conv} plan file {q(plan)} --rev {int(body["rev"])}'
     if act == 'decide':
-        return (f'{conv} plan decide {q(plan)} {q(body["finding"])} {q(body["how"])}{" -" if "reason" in body else ""} --round {body["round"]}'
+        # The reason file `-` only with a reason to give on stdin: a null reason of an accept or a defer has none, and
+        # `plan decide` read stdin the server never gave it.
+        return (f'{conv} plan decide {q(plan)} {q(body["finding"])} {q(body["how"])}{" -" if body.get("reason") is not None else ""} --round {body["round"]}'
                 + (f' --decided {body["decided"]}' if 'decided' in body else ''))
     if act == 'pins':
         return f'{conv} plan pins {q(plan)} -'

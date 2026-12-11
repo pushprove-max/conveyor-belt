@@ -382,6 +382,22 @@ class PlanRoutes(unittest.TestCase):
             self.assertEqual(r.status, 400, f'bad_body_refused: POST {path} {body} answered {r!r}')
         self.assert_nothing_ran('bad_body_runs_nothing')
 
+    def test_a_decision_with_a_null_reason_reads_no_stdin(self):
+        # Issue 3237 (A9). Bug it catches: an accept with "reason": null, which the body check takes, ran `plan decide
+        # ... -`, so the host read a reason from stdin the server never gave, and refused it or waited to its limit.
+        body = {'repo': 'sample', 'finding': 'F2', 'how': 'accept', 'round': 1, 'reason': None}
+        r = dh.post(f'/api/plans/{ID}/decide', body, self.adm)
+        self.assertEqual(r.status, 200, f'null_reason_200: POST decide {body} answered {r!r}')
+        self.assertIn(f'plan decide {ID} F2 accept --round 1', calls(), f'null_reason_command: POST decide {body} ran {calls()!r}')
+
+    def test_a_message_of_the_most_characters_of_4_bytes_each_is_taken(self):
+        # Issue 3237 (B12). Bug it catches: the body limit, 4 bytes (then 6) for each character of a message, answered
+        # 413 to a message the message check takes: 20000 characters out of the BMP, which Python's default json.dumps
+        # writes as a 😀 surrogate pair, 12 bytes each.
+        body = json.dumps({'repo': 'sample', 'message': '\U0001F600' * 20000})
+        r = dh.post(f'/api/plans/{ID}/step', body, self.adm)
+        self.assertEqual(r.status, 202, f'step_of_20000_escaped_astral_characters_202: POST step answered {r!r}')
+
     def test_a_pins_put_runs_plan_pins_with_the_checks_of_a_post(self):
         # Bug it catches: the Mockup lab's pins kept nowhere (no PUT route), or kept from a member, another site's page
         # or a body of another shape; or kept with no base (the list the lab last read), so a tab that had not read

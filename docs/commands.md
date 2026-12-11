@@ -943,7 +943,9 @@ Plans:
   `plan preflight`, and the plan keeps neither. A draft keeps
   no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too.
 - `plan resume <id> [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
-  failed or it timed out.
+  failed or it timed out. If the process that ran a turn was killed and the turn's CLI still runs, `plan resume` and
+  `plan step` start nothing and exit 2: stop the turn first with `plan stop <id>`. If that CLI ended too, they record
+  the turn as failed, with its cost, before the next turn starts.
 - `plan stop <id> [--rev <planRev>] [<run> | --round <n>]` stops the turn that runs, with each process that it
   started. The messages, the events and the output of the earlier turns stay. If the turn ended before the stop got
   to it, the command says how it ended. With `<run>`, the command stops only that run: if another run of the plan
@@ -1001,7 +1003,8 @@ Plans:
   checksum of the artifacts. The round is in `reviews/<n>/round.json`: each seat with its status, and each finding
   with three fields apart. `quoteMatch` says if its quotes are true for the commit and the copy of the artifacts,
   `verdict` is the Judge's and `disposition` is yours. The consensus of a finding counts each reviewer seat, the
-  failed ones too. A review does not start while a turn runs, or when the plan has spent its cap. It also does not
+  failed ones too. Findings that the Judge names as the same flaw, also through other findings, count as one flaw.
+  If the review command fails after its worktree is made, `round.json` says `failed`, and the worktree goes. A review does not start while a turn runs, or when the plan has spent its cap. It also does not
   start, and exits 2, when `batchFresh` in `plan list` is `false`: "the plan has no draft of its issues for the
   decisions as they are: run plan draft <id>". Its seats are not
   stopped at the cap. Their costs go into `plans/spend.jsonl`. The costs of the reviewers go there before the Judge
@@ -1021,7 +1024,8 @@ Plans:
   a P0 finding is open, deferred or accepted. A P0 stops the plan until a new review has no P0, or until you decline
   it with a reason.
 - `plan preflight <id>` makes each check of `plan file` and files nothing. It writes nothing to GitHub. It exits with
-  the first refusal: the gate (`plan gate`), a batch that is not of the form below, or a check of `planissues --check`
+  the first refusal: the gate (`plan gate`), a batch that is not of the form below, an issue whose title or body is
+  over 131071 bytes (the largest argument of a command on Linux), or a check of `planissues --check`
   (an item of the plan in no body, a `Mockup lines:` range that is not `M<a>-<b>` or `M<a>`, a `Mockup lines:` line outside
   a fenced code block in a batch with no mockup, a control of the mockup in no range, an issue with no `## Cause`, no `## Design` after
   `## What to build`, no `## Done when`, no `Benefit:` or `Guards:` line, or text the privacy check flags in a public
@@ -1041,7 +1045,9 @@ Plans:
   child to `@1` (`parts`), and stores the mockup for each child with a `Mockup lines:` line (`mockup`). A `Mockup lines:` line in a fenced code
   block is an example: it is not checked, and it does not make its issue a UI child. The plan's `filing/journal.json` records each issue's link,
   its digest (sha256) and each step done. When a step fails after each issue is filed, run `plan file <id>` again to
-  go on. When a create fails or stops part way, the command stops and exits 1. It prints each issue as reconciled
+  go on. When a filing goes on and `planissues` refuses the issues left before it asks GitHub for one, the filing
+  stops with no issue ambiguous and exits 2: run `plan file <id>` again when the cause is fixed.
+  When a create fails or stops part way, the command stops and exits 1. It prints each issue as reconciled
   (filed, with its link), ambiguous (asked of GitHub with no link back: look for it on GitHub) or not filed. After
   that, `plan file <id>` prints the journal and files nothing again, so no issue is filed twice. Look for the
   ambiguous issue on GitHub. Then run `plan file <id> --found <its link>` if it is there, or

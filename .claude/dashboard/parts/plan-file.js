@@ -79,10 +79,13 @@
     if (!dr.file[id]) dr.file[id] = { pre: null, yes: {} };
     return dr.file[id];
   }
+  // The words of the count of batch b (batchOf's): many(n) of its issues, or none for a refused batch, whose count is
+  // not known (bug: it showed as a batch of 0 issues).
+  const counted = (b, many, none) => (b.refused ? none : many(b.list.length));
   // Whether File may be armed on plan p now, why not, and its button's words.
   function gate(p, st) {
-    const { list, error, refused } = batchOf(p), { filing } = filingOf(p, list.length);
-    const no = (why) => ({ ok: false, why, label: `File ${list.length} held issues` });
+    const b = batchOf(p), { list, error, refused } = b, { filing } = filingOf(p, list.length);
+    const no = (why) => ({ ok: false, why, label: counted(b, (n) => `File ${n} held issues`, 'File held issues') });
     if (refused) return no(REFUSED);
     if (error || !list.length) return no('The plan has no batch the Board can read: store one as its decision batch.');
     if (filing && filing.state === 'done') return no('The batch is filed.');
@@ -199,11 +202,11 @@
   // with the nodes of tail (the stepper's foot and the chat) under it in the left column; the preview is the right
   // column, the full height of both, so it stays in view while the page scrolls down to the chat.
   function el(h, ctx, api, tail) {
-    const p = api.plan, st = stateOf(api.dr, p.id), { list, error, refused } = batchOf(p), f = filingOf(p, list.length), filing = f.filing;
+    const p = api.plan, st = stateOf(api.dr, p.id), b = batchOf(p), { list, error, refused } = b, f = filingOf(p, list.length), filing = f.filing;
     const sec = h('section', 'plan-stage plan-file'), box = h('div', 'plan-file-preview'), pre = h('div', 'plan-file-pre');
     const split = h('div', 'plan-file-split'), col = h('div', 'plan-file-col');
     sec.dataset.stage = '5';
-    sec.append(h('h3', 'board-head', `5. File held issues (${list.length} in batch)`),
+    sec.append(h('h3', 'board-head', `5. File held issues (${counted(b, (n) => `${n} in batch`, 'batch refused')})`),
       fill(ctx, h('p', 'board-from'), 'The batch is filed in order: @1 is the umbrella, and each child is attached to it. Each issue is filed held. A UI child gets the approved mockup.'));
     [error, f.error].filter(Boolean).forEach((e) => sec.append(ctx.chip(e, 'bad')));
     sec.append(decisionsEl(h, ctx, p, api, list.length));
@@ -211,7 +214,7 @@
     const run = h('button', 'btn', api.busy ? 'Checking…' : 'Run preflight');
     run.type = 'button'; run.id = 'plan-preflight'; run.disabled = api.busy || !(list.length || refused) || Boolean(filing);
     run.addEventListener('click', api.preflight);
-    pre.append(h('strong', null, `Preflight (${list.length} issues, rev ${p.planRev})`), run);
+    pre.append(h('strong', null, `Preflight (${counted(b, (n) => `${n} issues, `, '')}rev ${p.planRev})`), run);
     if (st.pre && st.pre.rev !== p.planRev) pre.append(ctx.chip(`The last answer is of rev ${st.pre.rev}: run it again`, 'warn'));
     else if (st.pre && st.pre.ok) pre.append(ctx.chip('Checks pass', 'ok'));
     box.append(pre);

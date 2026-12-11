@@ -109,7 +109,7 @@
   // The text of + More options, with that cost, to 2 decimals (ctx.money), when a run has one.
   const moreText = (ctx, messages, p) => { const u = moreUsd(messages, p); return `+ More options${u === null ? '' : ` (${ctx.money(u, true)})`}`; };
   // The count of list's decisions that are decided: an option chosen and not in revisit (again, revisitOf()), as the
-  // rail's head and the stage button (countsOf in plan-page.js) give it.
+  // rail's head and the stage button (countsOf in plan-stepper.js) give it.
   const decidedOf = (list, again) => list.filter((x) => x.chosen && !again.has(x.id)).length;
   // The rail: a row a decision, a button of "<mark> <id> · <its category, else its title>" and, at its right edge,
   // "revisit", the option chosen or "open"; the mark is ! for revisit (revisitOf), a tick for a choice and a ring for

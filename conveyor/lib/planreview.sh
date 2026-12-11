@@ -146,6 +146,9 @@ prvfreeze() {
   jq -en --argjson s "$s" --argjson c "$cap" '$s < $c' > /dev/null || { plandie "plan $id has spent \$$s of its cap of \$$cap; nothing started"; return; }
   sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null) || { plandie "$BRANCH has no commit; nothing started"; return; }
   n=$((n + 1)); p=$d/reviews/$n/packet
+  # A folder of round n with no round.json is a freeze cut off before its end (prvlast() counts no such round): it goes,
+  # read-only packet too. Bug: its packet refused the copy of plan.json, so each later review of the plan failed.
+  [ ! -e "$d/reviews/$n" ] || { chmod -R u+w "$d/reviews/$n" && rm -rf "$d/reviews/$n"; } || return 1
   mkdir -p "$p/artifacts" "$d/reviews/$n/seats" && cp "$d/plan.json" "$p/" || return 1
   [ ! -f "$d/messages.jsonl" ] || cp "$d/messages.jsonl" "$p/" || return 1
   [ ! -d "$d/artifacts" ] || cp -R "$d/artifacts/." "$p/artifacts/" || return 1
@@ -316,7 +319,9 @@ prvstatus() {
 # matches when the file at the commit has that line and the line holds the quote's text (its ends trimmed); an artifact's
 # words when the packet's copy still has the manifest's sha256 and holds them. match is match, mismatch (the line or
 # artifact is there, the words are not), missing (no such file, line or artifact; a folder or a link is no file) or changed (the packet's copy no
-# longer has its sha256); quoteMatch is verified (each quote matches), failed or none (no quote).
+# longer has its sha256); quoteMatch is verified (each quote matches), failed or none (no quote). The findings, a quote
+# and the Judge's verdicts reach jq by file or stdin here and in prvreview(), never as one argument: a finding's detail
+# has no bound, and Linux refuses one argument over 128 KiB (bug: such a review ended in a jq error).
 prvquotes() {
   local d=$1 q a l t x m res=()
   while IFS= read -r q; do
@@ -340,9 +345,9 @@ prvquotes() {
         elif [[ $(<"$d/packet/artifacts/$a") == *"$t"* ]]; then m=match; else m=mismatch; fi
       fi
     fi
-    res+=("$(jq -cn --argjson q "$q" --arg m "$m" '{f: $q.f, q: $q.q, m: $m}')") || return 1
+    res+=("$(jq -c --arg m "$m" '{f, q, m: $m}' <<<"$q")") || return 1
   done < <(jq -c 'to_entries[] | .key as $f | .value.quotes | to_entries[] | {f: $f, q: .key} + .value' <<<"$3")
-  printf '%s\n' "${res[@]}" | jq -cs --argjson fs "$3" 'reduce .[] as $r ($fs; .[$r.f].quotes[$r.q].match = $r.m)
+  printf '%s\n' "${res[@]}" | jq -cs --slurpfile fs <(printf '%s\n' "$3") '$fs[0] as $fs | reduce .[] as $r ($fs; .[$r.f].quotes[$r.q].match = $r.m)
     | map(. + {quoteMatch: (if (.quotes | length) == 0 then "none" elif all(.quotes[]; .match == "match") then "verified" else "failed" end)})'
 }
 # <id> <round> <seats> <findings> <commit> <worktree>: the Judge's seat, if the round has one, run on the findings
@@ -371,16 +376,20 @@ prvjudge() {
     fi
     seats=$(prvstatus "$3" "$k" "$why") || return 1
   fi
-  prvjv=$(jq -cn --argjson s "$seats" --argjson v "$vs" '{seats: $s, verdicts: $v}')
+  prvjv=$(printf '%s\n%s\n' "$seats" "$vs" | jq -cs '{seats: .[0], verdicts: .[1]}')
 }
-# The round's end, from $j ({seats, verdicts}, prvjudge()) and $f (the findings): each finding's verdict and why, and
-# its consensus: raised is the count of reviewer seats whose findings the Judge named the same flaw as it (its own
-# seat among them), of the count of reviewer seats, failed ones too.
-PRVEND='($j.seats | map(select(.role == "reviewer"))) as $r | ($r | length) as $of
+# The round's end, from the files $jf ({seats, verdicts}, prvjudge()) and $ff (the findings), each read with
+# --slurpfile: each finding's verdict and why, and its consensus: raised is the count of reviewer seats whose findings
+# the Judge named the same flaw as it (its own seat among them), of the count of reviewer seats, failed ones too. The
+# same flaw is each finding a chain of the Judge's `same` links reaches, a link read both ways (bug: with F1 same F2
+# and F2 same F3, F1 and F3 counted one seat too few).
+PRVEND='$jf[0] as $j | $ff[0] as $f | ($j.seats | map(select(.role == "reviewer"))) as $r | ($r | length) as $of
   | ($j.verdicts | map({key: .finding, value: .}) | from_entries) as $v | ($f | map({key: .id, value: (.seat | tostring)}) | from_entries) as $by
-  | . + {state: "done", pid: null, pstart: null, seats: $j.seats,
+  | (reduce ($j.verdicts[] | .finding as $a | (.same // [])[] | [$a, .], [., $a]) as $e ({}; .[$e[0]] += [$e[1]])) as $nb
+  | def grown: [.[], ($nb[.[]] // [])[]] | unique;
+  . + {state: "done", pid: null, pstart: null, seats: $j.seats,
     consensus: {of: $of, ok: ($r | map(select(.status == "ok")) | length), failed: ($r | map(select(.status == "failed")) | length)},
-    findings: ($f | map(.id as $i | ($v[$i] // {}) as $x | ([$i] + ($x.same // []) + [$j.verdicts[] | select((.same // []) | index($i)) | .finding]) as $g
+    findings: ($f | map(.id as $i | ($v[$i] // {}) as $x | ([$i] | until(. as $g | grown == $g; grown)) as $g
       | . + {verdict: ($x.verdict // null), judgeWhy: ($x.why // null), consensus: {raised: ([$g[] | $by[.]] | unique | length), of: $of}, disposition: null, decided: 0}))}'
 # A round's end by plan stop (prvreview(), prvhalt()): stopped, and each seat that had not ended skipped.
 PRVSTOP='. + {state: "stopped", pid: null, pstart: null, reason: "stopped by plan stop",
@@ -396,8 +405,10 @@ PRVCUT=143
 # (PRVSTOP), each seat that the stop kept from starting skipped; the command then ends with 143, as
 # a TERM it did not trap would end it. A seat that the stop ended (PRVCUT) says it was stopped; one that had ended by
 # itself keeps its own reason (bug: a seat that had timed out before the stop was saved as stopped by it).
+# A step that fails once the worktree is made (prvseated()) drops the worktree and saves the round failed, as a round
+# saved running with no live command would read as running to the filing gate (bug: it did so until a hand cleaned it).
 prvreview() {
-  local id=$1 seats n d s wt sha x y k l why ss=() cx=() prvo=() prve=() prvrc=() fs='[]' prvstopped='' prvjv='' prvlive=()
+  local id=$1 seats n d s wt sha x y k l why ss=() cx=() prvo=() prve=() prvrc=() fs='[]' prvstopped='' prvjv='' prvlive=() rc=0
   shift
   seats=$(prvseats "$@") || return
   trap prvterm TERM
@@ -411,6 +422,16 @@ prvreview() {
     planlocked "$id" prvsave "$id" "$n" '. + {state: "failed", pid: null, pstart: null, reason: $w}' --arg w "$x"
     plandie "plan $id: review round $n: $x" 1; return
   fi
+  prvseated || rc=$?
+  [ "$rc" != 0 ] || return 0
+  [ ! -e "$wt" ] || tadrop "$wt"
+  planlocked "$id" prvsave "$id" "$n" 'if .state == "running" then . + {state: "failed", pid: null, pstart: null, reason: $w} else . end' \
+    --arg w "the review command failed (exit $rc) before the round's end" || return 1
+  return "$rc"
+}
+# The round of prvreview() once its worktree is made, in prvreview()'s locals: each reviewer's prompt, the reviewers
+# and the Judge run and priced, and the round saved done (PRVEND) or stopped (PRVSTOP, exit 143).
+prvseated() {
   mapfile -t ss < <(jq -c '.[] | select(.role == "reviewer")' <<<"$seats")
   for x in "${ss[@]}"; do
     jqget "$x" seat k lens l || return 1
@@ -429,7 +450,7 @@ prvreview() {
     if [ -z "$why" ]; then
       y=$(prvanswer <(printf '%s\n' "${prvo[k]}") findings | jq -c --argjson sev "$PRVSEV" --argjson k "$k" "$PRVOK"'if findingsok($sev)
         then .findings | map({seat: $k, severity, title, detail: (.detail // ""), quotes: (.quotes // [])}) else empty end') || return 1
-      if [ -n "$y" ]; then fs=$(jq -c --argjson f "$y" '. + $f' <<<"$fs") || return 1
+      if [ -n "$y" ]; then fs=$(printf '%s\n%s\n' "$fs" "$y" | jq -cs 'add') || return 1
       else why="its answer does not end with a findings object of the form asked"; fi
     fi
     seats=$(prvstatus "$seats" "$k" "$why") || return 1
@@ -448,10 +469,10 @@ prvreview() {
     k=$(jq .seat <<<"$y") && { [ ! -f "$s/$k.out" ] || prvspend "$id" "$n" "$y"; } || return 1
   done < <(jq -c '.[] | select(.role == "judge")' <<<"$seats")
   if [ -n "$prvstopped" ]; then
-    planlocked "$id" prvsave "$id" "$n" '.seats = $j.seats | '"$PRVSTOP" --argjson j "$x" || return 1
+    planlocked "$id" prvsave "$id" "$n" '.seats = $jf[0].seats | '"$PRVSTOP" --slurpfile jf <(printf '%s\n' "$x") || return 1
     echo "conveyor: plan $id: review round $n stopped"; return 143
   fi
-  planlocked "$id" prvsave "$id" "$n" "$PRVEND" --argjson j "$x" --argjson f "$fs" || return 1
+  planlocked "$id" prvsave "$id" "$n" "$PRVEND" --slurpfile jf <(printf '%s\n' "$x") --slurpfile ff <(printf '%s\n' "$fs") || return 1
   jq -r --arg id "$id" '"conveyor: plan \($id): review round \(.round): \(.consensus.ok) of \(.consensus.of) reviewer seats answered and \(.consensus.failed) failed"
     + ((first(.seats[] | select(.role == "judge")) | ", the Judge \(.status)") // "")
     + "; \(.findings | length) findings, \([.findings[] | select(.severity == "P0")] | length) of them P0" + (if .stale then "; stale: \(.staleWhy)" else "" end)' "$d/round.json"

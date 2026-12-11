@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 240
 # Engine cases: a plan's filing that goes on after a stop (`conveyor.sh planissues --filed`, commands/parts.sh): the
-# frozen issues, filed or not, are not checked again by a newer Data rule.
+# frozen issues, filed or not, are not checked again by a newer Data rule, and a refusal of them before a create marks
+# none ambiguous; and the check of each issue's size before planissues runs.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -35,4 +36,40 @@ t_planfilerev() {
   pf_nowrite "plan file --rev of a plan that changed since"
   loop plan file "$PFID" --rev "$((r + 1))" > "$T/$CASE/out" 2>&1 && [ "$(wc -l < "$STUB/filed")" = 3 ] \
     || fail "plan file --rev $((r + 1)), the rev the plan is at, did not file its 3 issues: $(cat "$T/$CASE/out")"
+}
+
+# Issue 3237 (B10). Bug it catches: a filing that goes on, whose planissues refused the issues left before it asked a
+# create (exit 2: here the frozen @2 has no `## Cause`), marked @2 ambiguous, so the owner was sent to look on GitHub
+# for an issue never asked.
+t_planfilerefusedon() {
+  local f
+  pf_setup
+  pf_plain
+  pf_batch "$PFB2" "$PFB3N" 'del(.mockup) | .plan = "plain"'
+  # stub: the second create reaches GitHub, then ends as a gh stopped at its time limit (exit 124), with no link
+  echo '[ "$n" != 100102 ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.issues[] | .state]')" = '["filed","ambiguous","unfiled"]' ] \
+    || fail "the filing whose second create timed out did not stop with @2 ambiguous: $(cat "$T/$CASE/out")"
+  rm -f "$STUB/create-cmd"
+  f=$ST/plans/$PFID/filing/batch.json
+  jq '.issues[1].body |= sub("## Cause\n"; "")' "$f" > "$T/$CASE/batch.json" && chmod u+w "$f" && cat "$T/$CASE/batch.json" > "$f" && chmod a-w "$f" \
+    || fail "the frozen @2 could not be given no Cause section"
+  ! loop plan file "$PFID" --not-filed > "$T/$CASE/out" 2>&1 && grep -q 'refused the issues left before it asked a create, so none is ambiguous' "$T/$CASE/out" \
+    && [ "$(pf_journal '[.state, [.issues[] | .state]]')" = '["stopped",["filed","unfiled","unfiled"]]' ] \
+    || fail "a refusal before any create of a filing that goes on marked an issue ambiguous: $(cat "$T/$CASE/out"; pf_journal .)"
+}
+
+# Issue 3237 (B9). Bug it catches: a body over the 128 KiB one argument may be on Linux failed the exec of planissues,
+# so the preflight said "Argument list too long" and named no issue to make smaller.
+t_planfilebigbody() {
+  pf_setup
+  pf_batch "$PFB2$(head -c 140000 /dev/zero | tr '\0' x)" "$PFB3"
+  ! loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue @2 of the batch is over 131071 bytes' "$T/$CASE/out" \
+    && ! grep -q 'Argument list too long' "$T/$CASE/out" || fail "the preflight of a body over 128 KiB did not name @2: $(tail -c 1000 "$T/$CASE/out")"
+  # A body of exactly 131071 bytes passes that check; the split check (pfsplitsize()) adds the plan's line to it. Bug:
+  # that longer body went to jq as one argument, and the exec failed before the check named @2. BASH_ENV is empty so
+  # the engine runs the jq program, not the runner's built-in (tools/sh-accel/load.sh), which takes an argument of any size.
+  pf_batch "$PFB2$(head -c $((131071 - ${#PFB2})) /dev/zero | tr '\0' x)" "$PFB3"
+  ! BASH_ENV='' loop plan preflight "$PFID" > "$T/$CASE/out" 2>&1 && grep -q 'issue @2 has .* characters, at or over one of' "$T/$CASE/out" \
+    && ! grep -q 'Argument list too long' "$T/$CASE/out" || fail "the split check of a body at the limit did not name @2: $(tail -c 1000 "$T/$CASE/out")"
 }

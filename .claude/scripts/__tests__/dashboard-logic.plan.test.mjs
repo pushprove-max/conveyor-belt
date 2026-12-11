@@ -90,6 +90,15 @@ test('planStepLine: each stage\'s count line from the plan\'s counts, and a tick
   assert.deepEqual(none.map((s) => plain(CT.planStepLine(s, 1, null))), plain(CT.PLAN_STAGES).map(([n, , line]) => ({ num: String(n), line })), 'no plan: each stage\'s own line, no tick');
 });
 
+// Bug it catches (B13): the File stage button of a refused batch, whose count is not known (issues null), says
+// "0 issues" or "null issues" in place of saying the batch is refused.
+test('planStepLine: a refused batch (issues null) says Batch refused, not a count', () => {
+  const s5 = plain(CT.planStages(Object.fromEntries(ARTS.map((a) => [a, true])), 5).stages).find((s) => s.n === 5);
+  const c = { decided: 1, decisions: 3, version: 'v2', pins: 4, findings: 5, open: 2, issues: null };
+  assert.equal(CT.planStepLine(s5, 5, c).line, 'Batch refused');
+  assert.equal(CT.planStepLine(s5, 5, { ...c, issues: 0 }).line, '0 issues', 'an empty batch that is known keeps its count');
+});
+
 // Bug it catches: the Plan page read the list only every 30 seconds while a review round or a filing ran (they have no
 // log to follow, so the list is all that shows their seats and journal), or every 5 seconds once each had ended.
 test('planBusy: a running plan, review round or filing command makes the list busy, and nothing else does', () => {
@@ -364,6 +373,13 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
 test('plan file decisions: the heading names a batch only when the plan has one', () => {
   assert.equal(PF.decisionsHead(0), 'Decisions saved in the plan', 'no batch stored yet');
   assert.equal(PF.decisionsHead(2), 'Decisions locked in this batch', 'a batch of 2 issues');
+});
+
+// Issue 3237 (B13). Bug it catches: a batch the filing does not take (`refused`), whose count is not known, drawn as a
+// batch of 0 issues: "File 0 held issues".
+test('plan file gate: a refused batch names no count of issues', () => {
+  const g = PF.gate({ id: '0123456789ab', planRev: 1, batch: 'refused', filing: null }, PF.stateOf({}, '0123456789ab'));
+  assert.deepEqual([g.ok, g.label], [false, 'File held issues']);
 });
 
 // Bug it catches: a stop that names a run of another plan the chat follows, or a run the plan list no longer says

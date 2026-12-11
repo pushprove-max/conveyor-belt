@@ -125,6 +125,20 @@ test('plain text is a planner turn sent at once, its answer read into the chat a
   assert.ok(!$(w, '#plan-chat-stop'), 'Stop goes once the run ends');
 });
 
+// Issue 3237 (C5). Bug it catches: a line sent while the planner still writes went from the field into the chat as a
+// line of yours, and was never sent, so it was lost.
+test('a line sent while the planner writes stays typed, and is not drawn as sent', async () => {
+  const w = await page();
+  w.logReply = { events: [{ run: 2, kind: 'text', text: 'Thinking' }], cursor: 9, more: false };
+  await chat(w, 'First question');
+  await chat(w, 'Second question');
+  assert.equal(w.planPosts.length, 1, 'the second line is not sent');
+  assert.equal($(w, '#plan-chat-input').value, 'Second question', 'the line stays in the field');
+  assert.match(lastLine(w).textContent, /The planner is still writing its answer/);
+  assert.ok(!Array.from(w.document.querySelectorAll('#plan-chat-log .cli-msg.you'), (m) => m.textContent).some((t) => /Second question/.test(t)),
+    'no line of yours for a line not sent');
+});
+
 // Issue 3221. Bug it catches: the page joined a live turn's text events with a line break, where the engine joins them
 // with nothing (planfinish(), lib/planrun.sh), so a list item cut by its events showed in pieces; and a fenced block
 // still being written drawn as half a block. Events come in two reads, as the chat reads the log again.
@@ -628,13 +642,17 @@ test('Minimize hides the chat log and the quick chips, and Expand chat shows the
 // 3222: the second line sent has a line break, so a walk that stopped at any text with one was trapped on it once
 // ArrowUp put it in the input.
 test('ArrowUp twice after 2 lines sent with Send gives the first line, and ArrowDown goes back to the draft', async () => {
-  const w = await page([]);
+  // A plan whose each run ends at once: a line with no plan, or sent while a run is live, is refused and kept typed
+  // (issue 3237 C5), and is no line sent.
+  const w = await page();
+  w.logReply = { events: [{ run: 2, kind: 'end', state: 'done', reason: null }], cursor: 1, more: false };
   for (const v of ['first line', 'second\nline']) {
     const f = $(w, '#plan-chat-input');
     f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true }));
     $(w, '#plan-chat-form button[type="submit"]').click();
-    await settle();
+    await settle(); await settle(); await settle();
   }
+  assert.equal(w.planPosts.length, 2, 'both lines are sent as turns');
   const f = $(w, '#plan-chat-input');
   assert.equal(f.value, '');
   key(w, 'ArrowUp', f);

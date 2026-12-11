@@ -4,7 +4,7 @@
 # Engine cases: the guards of the planner (lib/planrun.sh), called in the engine with no planning run: the plans folder
 # kept to its owner (plancmd()), what a stop prints (planstop()), the reads made while a decision is saved (prvput()),
 # the seat a start checks once (planstart()), the cap of a Codex run read while its output is quiet (planwatch()) and
-# the mockup field of a talk line (planline()).
+# the mockup field of a talk line (planline()) and a run's end whose save fails (planfinish()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -302,4 +302,20 @@ t_planlinemockup() {
     planline 1 note "decision block 1 not saved: why"; planline 2 assistant "Here." "{\"mockup\": \"v2\"}"; } | jq -sc "map(if has(\"mockup\") then .mockup else \"none\" end)"'
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = '["none",null,"none","v2"]' ] \
     || fail "planline of a user line, a talk answer, a note and a mockup turn's line v2 did not give mockup none, null, none and v2 (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+# Issue 3237 (B11, B6). Bug it catches: a run whose answer could not be saved (here the talk is read-only) left the plan
+# running with no process; and a stop after an end of a run that failed before its end event priced the run again.
+t_planfinishsave() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 9
+    f=$PLANS/p1
+    mkdir -p "$f/runs" && : > "$f/messages.jsonl" && : > "$f/events.jsonl" || exit 9
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, pid: null, pstart: null}" > "$f/plan.json" \
+      && jq -cn "{type: \"assistant\", message: {content: [{type: \"text\", text: \"an answer\"}]}}" > "$f/runs/1.out" && cp "$f/runs/1.out" "$f/runs/2.out" || exit 9
+    chmod a-w "$f/messages.jsonl" && planfinish p1 1 done "" && jq -c "[.state, .reason]" "$f/plan.json" || exit 8
+    plansave p1 ". + {state: \"running\", run: 2}" && chmod a-w "$f/events.jsonl" || exit 9
+    ! planfinish p1 2 done "" 2> /dev/null && chmod u+w "$f/events.jsonl" && planstop p1 && jq -sc "map(select(.plan == \"p1\") | .run)" "$PLANS/spend.jsonl"'
+  [ "$RC" = 0 ] && grep -qxF "[\"failed\",\"its answer could not be saved in the plan's folder\"]" "$T/$CASE/run.out" && [ "$(tail -n 1 "$T/$CASE/run.out")" = '[1,2]' ] \
+    || fail "a run whose answer could not be saved stayed running, or a stop priced a run twice (exit $RC): $(cat "$T/$CASE/run.out")"
 }

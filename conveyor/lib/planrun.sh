@@ -26,7 +26,8 @@
 #                       {run, kind: end, time, state, reason, usd} (no usd on an event written before it was added). A
 #                       reader keeps the count of lines it has read as its cursor and reads on from there.
 #   <id>/runs/<n>.out   run n's CLI output as it came, and <n>.err its errors; <n>.cap when the run was cut at the
-#                       plan's cap (planwatch()); <n>.prompt its prompt from its start (plango()) until it ends.
+#                       plan's cap (planwatch()); <n>.prompt its prompt from its start (plango()) until it ends;
+#                       <n>.cli the pid of its CLI and its start (planrun(), planclilive()).
 # A run reads only: it works in a detached worktree of main ($CARDS/plans/<id>.<n>) that no one may write, with the
 # CLI's read-only tools (planexec()), and is sent the whole talk each time, so no CLI resumes a session for it. A plan's
 # runs, errors and spend are written under PLANS alone: no card record, control record or limit mark, so a plan that
@@ -213,6 +214,15 @@ plango() {
   r=$(<"$d/plan.json") && jqget "$r" state state pid pid pstart ps run n planusd cap cli cli model model effort effort || return 1
   [ -n "$2" ] || mk=$(jq -r --argjson n "$n" 'if .mockupRun == $n then "mockup" elif .draftRun == $n then "draft" else "" end' <<<"$r") || return 1
   [ "$state" != running ] || ! p_alive "$pid" "$ps" || { plandie "plan $id has a live run, $n; nothing started"; return; }
+  # A run whose runner ended before it did (killed alone): refused while its CLI lives, else ended failed, its spend
+  # priced (planfinish()), its worktree removed, before the next. Bug: the next run started beside the old CLI, and the
+  # old run had no ledger line; then its worktree was left under the cards folder.
+  if [ "$state" = running ]; then
+    p=$(planclilive "$id" "$n")
+    [ -z "$p" ] || { plandie "run $n of plan $id lost its runner, but its CLI (process $p) still runs: stop it (plan stop $id); nothing started"; return; }
+    [ ! -e "$CARDS/plans/$id.$n" ] || tadrop "$CARDS/plans/$id.$n"
+    planfinish "$id" "$n" failed "its runner ended before the run did" || return 1
+  fi
   if [ "$mk" = draft ]; then
     s=$(plandecticked "$id") || return 1
     [ "$s" = true ] || { plandie "each decision needs a choice first: plan $id has no decision, or one with no choice (plan pick); nothing started"; return; }
@@ -513,6 +523,8 @@ plandecsave() {
       && planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg a "decision/${f##*/}" '{run: $n, kind: "saved", time: $now, artifact: $a}')" || return 1
   done < <(jq -Rsc "$PLANDECJQ"'decblocks[]' <<<"$m")
 }
+# Why a run whose answer could not be saved failed (planfinish()).
+PLANNOSAVE="its answer could not be saved in the plan's folder"
 # <id> <run> <state> <reason, or "">: run n ended, once: its spend added to the ledger (planspend()), the answer of one that is done
 # added to the talk and its decision blocks saved as decisions (plandecsave()); for the run mockupRun names, its HTML
 # document saved as the next mockup version and the text outside it added to the talk (planmocksave()), or, with no
@@ -521,25 +533,29 @@ plandecsave() {
 # the end event added and then the record's state set, so a reader that sees the state sees the end event too. The
 # assistant line and the end event have usd, the run's spend as the ledger has it (null when it has no price), for the
 # cost the chat shows. Nothing when the plan's run is no longer n or
-# no longer running (its runner or `plan stop` ended it already). The caller holds the plan's lock.
+# no longer running (its runner or `plan stop` ended it already). The caller holds the plan's lock. A save of the
+# answer that fails (a write the plan's folder refuses) ends the run failed with PLANNOSAVE, its end event and state
+# written all the same; and a run the ledger has a line of already is not priced again. Bug: the plan stayed running
+# with no process, and the stop after it added the run's spend a second time.
 planfinish() {
   local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out a rc usd
   r=$(<"$d/plan.json") && jq -e --argjson n "$n" '.state == "running" and .run == $n' <<<"$r" > /dev/null || return 0
   jqget "$r" cli cli model model effort effort || return 1
-  usd=$(planspend "$(jq -cn --arg p "$id" --argjson n "$n" --arg now "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" \
-    '{plan: $p, run: $n, time: $now, cli: $c, model: $m, effort: $e}')" "$cli" "$model" "$effort" "$o") && [ -n "$usd" ] || return 1
+  usd=$(jq -rn --arg p "$id" --argjson n "$n" 'first(inputs | objects | select(.plan == $p and .run == $n) | .usd | tojson) // empty' "$PLANS/spend.jsonl" 2> /dev/null) || usd=''
+  [ -n "$usd" ] || { usd=$(planspend "$(jq -cn --arg p "$id" --argjson n "$n" --arg now "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" \
+    '{plan: $p, run: $n, time: $now, cli: $c, model: $m, effort: $e}')" "$cli" "$model" "$effort" "$o") && [ -n "$usd" ]; } || return 1
   if [ "$st" = 'done' ]; then
     a=$(jq -Rrj "$TATEXT" "$o" 2>/dev/null)
     if [[ $a != *[![:space:]]* ]]; then st=failed why="the model gave no answer"
     elif jq -e --argjson n "$n" '.mockupRun == $n' <<<"$r" > /dev/null; then
       rc=0; planmocksave "$id" "$n" "$a" "$usd" || rc=$?
-      [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
-      [ "$rc" = 0 ] || st=failed why="the answer has no HTML document"
+      if [ "$rc" = 3 ]; then st=failed why="the answer has no HTML document"
+      elif [ "$rc" != 0 ]; then st=failed why=$PLANNOSAVE; fi
     elif jq -e --argjson n "$n" '.draftRun == $n' <<<"$r" > /dev/null; then
       rc=0; why=$(plandraftsave "$id" "$n" "$a" "$usd") || rc=$?
-      [ "$rc" = 0 ] || [ "$rc" = 3 ] || return 1
+      [ "$rc" = 0 ] || [ "$rc" = 3 ] || why=$PLANNOSAVE
       [ "$rc" = 0 ] || st=failed
-    else planline "$n" assistant "$a" "{\"usd\": $usd}" >> "$d/messages.jsonl" && plandecsave "$id" "$n" "$a" || return 1; fi
+    else planline "$n" assistant "$a" "{\"usd\": $usd}" >> "$d/messages.jsonl" && plandecsave "$id" "$n" "$a" || st=failed why=$PLANNOSAVE; fi
   fi
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg s "$st" --arg w "$why" --argjson u "$usd" '{run: $n, kind: "end", time: $now, state: $s, reason: (if $w == "" then null else $w end), usd: $u}')" || return 1
   plansave "$id" '. + {state: $s, pid: null, pstart: null, reason: (if $w == "" then null else $w end)}' --arg s "$st" --arg w "$why"
@@ -573,8 +589,16 @@ planwatch() {
     cut=1; : > "$d/runs/$2.cap"; kill -TERM "$7" 2> /dev/null
   done
 }
+# <id> <run>: the pid of the run's CLI (runs/<n>.cli, planrun()) while it lives, else nothing. The CLI is a child of
+# the runner, and lives on after a kill of the runner alone, as planwatch() does, which still writes its output.
+planclilive() {
+  local p ps
+  [ -f "$PLANS/$1/runs/$2.cli" ] && read -r p ps < "$PLANS/$1/runs/$2.cli" && p_alive "$p" "$ps" && echo "$p"
+  return 0
+}
 # <id> <run> <dollars left of the cap>: one run, in the background (plango()): its worktree made, its CLI run on the
-# prompt plango() saved (runs/<n>.prompt, removed as the run ends) with its output going to runs/<n>.out and its text to the events as it comes (planwatch()), then the worktree removed and
+# prompt plango() saved (runs/<n>.prompt, removed as the run ends) with its output going to runs/<n>.out and its text
+# to the events as it comes (planwatch()), the CLI's process and its start in runs/<n>.cli (planclilive()), then the worktree removed and
 # the run ended (planfinish()), so a record that says the run ended has no worktree left. A TERM (`plan stop`, which
 # ends the whole tree, or planwatch() at the cap) ends the CLI, and the run ends stopped.
 planrun() {
@@ -589,6 +613,7 @@ planrun() {
   else
     exec {tx}> >(planwatch "$id" "$n" "$cli" "$model" "$effort" "$3" "$me"); txp=$!
     ( planexec "$cli" "$model" "$effort" "$wt" ) < "$d/runs/$n.prompt" 1>&"$tx" 2>> "$d/runs/$n.err" & tp=$!
+    printf '%s %s\n' "$tp" "$(p_started "$tp")" > "$d/runs/$n.cli"
     [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
     if [ -n "$stopped" ]; then trap '' TERM; kill -TERM -- "-$tp" "$tp" 2>/dev/null; wait "$tp" 2>/dev/null; rc=$?; fi
     exec {tx}>&-; wait "$txp" 2>/dev/null
@@ -632,6 +657,7 @@ planstop() {
   [ "$state" = running ] || { echo "conveyor: plan $id has no live run (its last ended $state); nothing changed"; return 0; }
   [ -z "${2:-}" ] || [ "$2" = "$n" ] || { plandie "run $2 is not the live run of plan $id (run $n is); nothing stopped"; return; }
   ! p_alive "$pid" "$ps" || taend "$pid"
+  l=$(planclilive "$id" "$n"); [ -z "$l" ] || taend "$l" # the CLI of a run whose runner was killed alone
   [ ! -e "$CARDS/plans/$id.$n" ] || tadrop "$CARDS/plans/$id.$n"
   planlocked "$id" planfinish "$id" "$n" stopped "stopped by plan stop" || return 1
   state=$(jq -rn --argjson n "$n" '[inputs | select(.run == $n and .kind == "end") | .state] | last // "running"' "$PLANS/$id/events.jsonl") || return 1

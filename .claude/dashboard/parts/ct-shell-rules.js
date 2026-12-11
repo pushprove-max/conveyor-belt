@@ -324,12 +324,13 @@
   }
   // Stage s's button (the mockup's M2340-2347) with stage at in view: num, a tick when s is done and not in view, else
   // its number; line, its count line from c, the plan in view's counts ({decided, decisions, version, pins, findings,
-  // open, issues}, of its plan list record), or s's own line with no plan (c null) and for Start plan.
+  // open, issues}, of its plan list record), or s's own line with no plan (c null) and for Start plan. issues null: a
+  // refused batch, whose count is not known.
   function planStepLine(s, at, c) {
     const num = s.done && s.n !== at ? '✓' : String(s.n);
     if (!obj(c) || s.n === 1) return { num, line: s.line };
     const lines = { 2: `${c.decided}/${c.decisions} decided`, 3: `${c.version || 'No version yet'} · ${c.pins} open pins`,
-      4: `${c.findings} findings · ${c.open} open`, 5: `${c.issues} issues` };
+      4: `${c.findings} findings · ${c.open} open`, 5: c.issues === null ? 'Batch refused' : `${c.issues} issues` };
     return { num, line: lines[s.n] || s.line };
   }
   // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;
@@ -507,6 +508,10 @@
     const got = planSeatSent(d.planner, role, planModels, 'Planner', 'start a plan');
     return got.error ? got : { body: Object.assign(got.seat, { message }, cap.usd === null ? {} : { usd: cap.usd }) };
   }
+  // The brief and record of draft d once the server took the start that sent sent ({brief, record} as they were then):
+  // both cleared for a fresh draft, or both kept when either was changed while the start was in flight (bug: text
+  // added to the brief then was lost with no word).
+  const planStartLeft = (d, sent) => (d.brief === sent.brief && d.record === sent.record ? { brief: '', record: '' } : { brief: d.brief, record: d.record });
   // The most characters of one message to the planner: PLAN_MESSAGE_MAX of dashboard_server_plans.py, which counts
   // them as Python's len does (code points, not UTF-16 units). Start plan's brief box takes no more.
   const PLAN_MESSAGE_MAX = 20000;
@@ -598,6 +603,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, planSeatOf, planRoster, planSeatMove, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
     planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();

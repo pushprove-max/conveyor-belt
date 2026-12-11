@@ -127,6 +127,14 @@ test('planResumable: only a plan whose last run ended with no answer', () => {
 
 // Bug it catches: a start armed while the project had no plan still run after a plan was started elsewhere; or an
 // OpenCode model sent bare, which `plan start` refuses.
+// Issue 3237 (C8). Bug it catches: a start the server took cleared the brief whatever was typed in it while the start
+// was in flight, so that text was lost with no word.
+test('planStartLeft: a start clears the brief and record it sent, and keeps them when changed since', () => {
+  const sent = { brief: 'Plan the pager', record: '#12' };
+  assert.deepEqual({ ...CT.planStartLeft({ ...sent }, sent) }, { brief: '', record: '' });
+  assert.deepEqual({ ...CT.planStartLeft({ ...sent, brief: 'Plan the pager, and its retries' }, sent) }, { brief: 'Plan the pager, and its retries', record: '#12' });
+});
+
 test('planArmedLive and planStartBody: a start is bound to the newest plan; a source names its record', () => {
   const armed = { act: 'start', id: null, rev: CT.planRevOf(null, null) };
   assert.equal(CT.planArmedLive(armed, []), armed);

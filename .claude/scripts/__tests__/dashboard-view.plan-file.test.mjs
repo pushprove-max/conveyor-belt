@@ -210,6 +210,9 @@ test('a filing that stopped part way shows each issue\'s record and what to do n
 // validator's refusal could not be seen.
 test('a stored batch the filing refuses keeps Preflight on, and shows the validator\'s refusal', async () => {
   const w = await page({ ...PLAN, batch: 'refused' });
+  // Issue 3237 (B13). Bug it catches: the stage button counted a refused batch, whose count is not known, as 0 issues.
+  assert.match($(w, '#plan-stage-5').textContent, /Batch refused/, 'the File stage button says the batch is refused');
+  assert.ok(!/\d issues/.test($(w, '#plan-stage-5').textContent), `the File stage button gives no count: ${$(w, '#plan-stage-5').textContent}`);
   assert.ok(!$(w, '#plan-preflight').disabled, 'Preflight runs on a refused batch');
   assert.match($(w, '#plan-file-preview').textContent, /Run preflight to see the batch validator's refusal/);
   await preflight(w, 409, `conveyor: the decision batch of plan ${ID} is not one JSON object`);

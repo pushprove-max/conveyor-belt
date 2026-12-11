@@ -373,3 +373,18 @@ test('mockup lab: a failed read of the plans before a PUT is said, and the pins 
   assert.deepEqual(sent, [], 'no PUT is sent');
   assert.equal(st.said, 'The pins are not kept on the host: the server answered 500. They are kept at the next change.');
 });
+
+// Issue 3237 (C2). Bug it catches: an edit of a pin's note while the controls of its version were not read erased the
+// control the pin was on, as its anchor typed as it was found no control to match.
+test('mockup lab: an edit with the controls not read keeps the pin\'s control when its anchor is as it was', () => {
+  const was = { anchor: 'button "Save"', control: 'Save' };
+  assert.deepEqual({ ...MK.anchorOf(null, 'Save', was) }, { anchor: 'button "Save"', control: 'Save', why: '' });
+  assert.match(MK.anchorOf(null, 'Cancel', was).why, /has not read the controls/, 'a new anchor still needs the controls');
+});
+
+// Issue 3237 (C6). Bug it catches: Fit scaled the stage alone, and the stage kept its height in the layout, so a blank
+// stayed under the scaled mockup and the box scrolled for nothing: the height the scale takes off is given back.
+test('mockup lab: Fit gives back the height its scale takes off', () => {
+  assert.deepEqual({ ...MK.fitStyle(640, 1280, 900) }, { transform: 'scale(0.5)', marginBottom: '-450px' });
+  assert.deepEqual({ ...MK.fitStyle(1440, 1280, 900) }, { transform: '', marginBottom: '' }, 'never above its own size');
+});

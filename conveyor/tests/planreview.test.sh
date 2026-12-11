@@ -69,10 +69,11 @@ for f in "$ST"/plans/*/reviews/*/seats/*.out; do [ ! -s "$f" ] || echo "$f"; don
 [ ! -f "$STUB/pr-fail-$l" ] || { echo "the $l seat is down" >&2; exit 1; }
 [ ! -f "$STUB/pr-timeout-$l" ] || { jq -cn '{type: "item.completed", item: {type: "reasoning", text: "reading"}}'; exit 124; }
 t=$(cat "$STUB/pr-ans-$l" 2>/dev/null || echo '{"findings": []}')
+# The answer goes to jq on stdin: one over 128 KiB is refused as an argument on Linux.
 case $c in
-  claude) jq -cn --arg t "$t" '{type: "assistant", message: {content: [{type: "text", text: $t}]}}'
+  claude) printf '%s' "$t" | jq -Rsc '{type: "assistant", message: {content: [{type: "text", text: .}]}}'
     jq -cn '{type: "result", is_error: false, result: "x", num_turns: 1, usage: {input_tokens: 100, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 10}}' ;;
-  *) jq -cn --arg t "$t" '{type: "item.completed", item: {type: "agent_message", text: $t}}'
+  *) printf '%s' "$t" | jq -Rsc '{type: "item.completed", item: {type: "agent_message", text: .}}'
     jq -cn '{type: "turn.completed", usage: {input_tokens: 100, cached_input_tokens: 0, output_tokens: 10}}' ;;
 esac
 EOF
@@ -305,6 +306,38 @@ t_planreviewtimeout() {
   loop plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch > "$T/$CASE/out" 2>&1 || fail "the round after the timeouts was refused: $(cat "$T/$CASE/out")"
   [ "$(pr_round 2 '[.seats[] | .status]')" = '["ok"]' ] || fail "the second round's seat did not answer: $(pr_round 2 .seats)"
   [ -z "$(find "$CODEX_HOME" -type f 2>/dev/null)" ] || fail "a Codex seat left its session file: $(find "$CODEX_HOME" -type f)"
+}
+# Issue 3237 (A7, A2, A10). Bug it catches: a round folder that a freeze cut off before its round.json (its packet
+# read-only) failed each later review of the plan; a finding over 128 KiB, given to jq as one argument, ended the
+# review in a jq error; or the consensus read only a finding's own `same` links, so with F1 same F2 and F2 same F3 the
+# Judge's chain counted F1 and F3 one seat too few.
+t_planreviewchain() {
+  local big s
+  pr_setup
+  s=claude,claude-sonnet-5-5,high
+  mkdir -p "$ST/plans/$PRID/reviews/1/packet" && cp "$ST/plans/$PRID/plan.json" "$ST/plans/$PRID/reviews/1/packet/" \
+    && chmod -R a-w "$ST/plans/$PRID/reviews/1/packet" || fail "the cut-off round could not be made"
+  big=$(head -c 140000 /dev/zero | tr '\0' x)
+  printf '{"findings": [{"severity": "P2", "title": "one", "detail": "%s"}]}\n' "$big" > "$STUB/pr-ans-arch"
+  echo '{"findings": [{"severity": "P2", "title": "two"}]}' > "$STUB/pr-ans-csp"
+  echo '{"findings": [{"severity": "P2", "title": "three"}]}' > "$STUB/pr-ans-scope"
+  echo '{"verdicts": [{"finding": "F1", "verdict": "valid", "same": ["F2"]}, {"finding": "F2", "verdict": "valid", "same": ["F3"]}, {"finding": "F3", "verdict": "valid"}]}' > "$STUB/pr-ans-judge"
+  loop plan review "$PRID" --seat "$s,arch" --seat "$s,csp" --seat "$s,scope" --judge "$s" > "$T/$CASE/out" 2>&1 \
+    || fail "the review after a cut-off freeze, with a long finding, failed: $(tail -c 2000 "$T/$CASE/out")"
+  [ "$(pr_round 1 '[.state, [.findings[] | .consensus.raised], (.findings[0].detail | length)]')" = '["done",[3,3,3],140000]' ] \
+    || fail "the round is not done with each finding of the chain raised by 3 seats: $(pr_round 1 '[.state, .reason, [.findings[] | .consensus]]')"
+}
+# Issue 3237 (A8). Bug it catches: a step of a review that failed once its worktree was made (here the quote check)
+# left the round running, so the filing gate said it ran with no live command, and left the read-only worktree.
+t_planreviewfail() {
+  pr_setup
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 9
+    prvquotes() { return 1; }
+    prvreview '"$PRID"' --seat codex,gpt-6.1-sol,low,arch'
+  [ "$RC" = 1 ] && [ "$(pr_round 1 '[.state, .pid, .reason]')" = "[\"failed\",null,\"the review command failed (exit 1) before the round's end\"]" ] \
+    && [ ! -e "$T/$CASE/cards/plans/$PRID.review1" ] \
+    || fail "a review that failed after its worktree was made left the round or the worktree (exit $RC): $(pr_round 1 .) $(ls "$T/$CASE/cards/plans" 2>&1) $(cat "$T/$CASE/run.out")"
 }
 # Bug it catches: a P0 that was deferred or accepted with no new review let the plan be filed; a decline with a blank
 # reason was taken; or a decline with a reason was not recorded as an exception.

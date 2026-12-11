@@ -234,7 +234,7 @@
   const pinsOn = (st, digest, viewport, theme) => st.pins.filter((p) => p.digest === digest && p.viewport === viewport && p.theme === theme);
   // What lab st shows of the versions list (versionsOf()): v, the version picked, else the newest (null with none);
   // vp, its width; here, the pins drawn on v at that width and theme (none at a width that takes no pins); open, those
-  // still open. The lab draws them and the stepper's Mockup lab button counts them (plan-page.js countsOf()).
+  // still open. The lab draws them and the stepper's Mockup lab button counts them (plan-stepper.js countsOf()).
   function inView(list, st) {
     const v = list.find((x) => x.name === st.version) || list[list.length - 1] || null, vp = vpOf(st.viewport);
     const here = v && vp[3] ? pinsOn(st, v.digest, vp[0], st.theme) : [];
@@ -273,14 +273,20 @@
     return more(a, b).map((c) => ({ kind: 'Removed', tone: 'bad', text: said(c) })).concat(more(b, a).map((c) => ({ kind: 'Added', tone: 'ok', text: said(c) })));
   }
   // The control a pin is put on: {anchor (its words), control (its text), why (why there is none)}: the control of the
-  // version whose text is typed (any case), or none.
-  function anchorOf(controls, typed) {
+  // version whose text is typed (any case), or none. With was, the pin an edit changes: while the controls are not
+  // read, its control typed as it is stays its own (bug: an edit of the note alone erased the pin's control).
+  function anchorOf(controls, typed, was = null) {
     const t = String(typed || '').trim(), none = (why) => ({ anchor: '', control: '', why });
     if (!t) return none('');
+    if (!controls && was && t === was.control) return { anchor: was.anchor, control: was.control, why: '' };
     if (!controls) return none(`Not put on "${t}": the Board has not read the controls of this version.`);
     const c = controls.find((x) => x.text.toLowerCase() === t.toLowerCase());
     return c ? { anchor: said(c), control: c.text, why: '' } : none(`Not put on "${t}": this version has no control of that name.`);
   }
+  // Whether draft d (the lab's st.draft) holds a note not saved: text typed for a new pin or box, or an edit's note that
+  // is not its pin's (pins: the lab's) any more.
+  const unsaved = (d, pins) => Boolean(d) && String(d.text || '').trim() !== ''
+    && (!d.editId || d.text !== ((pins || []).find((p) => p.id === d.editId) || {}).note);
   // repo, plan, name and digest -> {busy, controls, failed, plan}: a version's controls as read, under plan record plan
   const docs = new Map();
   const docKey = (repo, id, v) => [repo, id, v.name, v.digest].join('\n');
@@ -613,11 +619,22 @@
   // The draft keeps digest, the sha256 of the version the frame was asked for, seen, the frameCheck() of the frame it
   // was put on, and frame, that frame's token: its points are of v's text only if that check ends well and the server
   // served that frame v (frameServed(), at Save: saveNew()).
+  // A draft that holds a note not saved keeps it: a new mark asks for a Save or a Cancel first (bug: a click on the
+  // mockup put an empty composer in its place, with no Undo).
   function placing(layer, mark, st, api, tool, digest, seen, frame) {
-    const open = (kind, x, y, w, hh) => { st.draft = { kind, x, y, w, h: hh, editId: '', text: '', anchor: '', why: '', digest, seen, frame }; st.reply = null; api.paint(); quiet('plan-pin-text'); };
+    const open = (kind, x, y, w, hh) => {
+      if (unsaved(st.draft, st.pins)) { st.draft.why = 'Save or cancel this note before you put another.'; api.paint(); quiet('plan-pin-text'); return; }
+      st.draft = { kind, x, y, w, h: hh, editId: '', text: '', anchor: '', why: '', digest, seen, frame }; st.reply = null; api.paint(); quiet('plan-pin-text');
+    };
     const pct = (e) => { const r = layer.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { x: clamp(((e.clientX - r.left) / r.width) * 100), y: clamp(((e.clientY - r.top) / r.height) * 100) } : null; };
     layer.addEventListener('click', (e) => { const p = tool === 'pin' && !e.target.closest('[data-pin]') ? pct(e) : null; if (p) open('pin', p.x, p.y, 0, 0); });
-    layer.addEventListener('mousedown', (e) => { if (tool === 'box' && !e.target.closest('[data-pin]')) st.drag = pct(e); });
+    // The next press anywhere, here or outside the layer, starts with no drag: a release outside the layer never comes
+    // to its mouseup. Bug: a later release on the layer opened a box from that old start.
+    layer.addEventListener('mousedown', (e) => {
+      if (tool !== 'box' || e.target.closest('[data-pin]')) return;
+      st.drag = pct(e);
+      document.addEventListener('mousedown', () => { st.drag = null; }, { capture: true, once: true });
+    });
     layer.addEventListener('mouseup', (e) => {
       const a = st.drag, b = tool === 'box' ? pct(e) : null;
       st.drag = null;
@@ -645,10 +662,13 @@
     if (p.kind === 'box') { m.style.width = `${p.w}%`; m.style.height = `${p.h}%`; }
   }
   const after = (fn) => (typeof window.requestAnimationFrame === 'function' ? window.requestAnimationFrame(fn) : fn());
-  // A stage scaled to fit its scroll box's width, never above its own size.
+  // The style of a stage px wide and hgt high in a scroll box w wide: scaled to the box's width, never above its own
+  // size, with the height the scale takes off given back under it, as a transform keeps the stage's height in the
+  // layout (bug: Fit left a blank under the mockup, and the box scrolled for nothing).
+  const fitStyle = (w, px, hgt) => (w > 0 && w < px ? { transform: `scale(${w / px})`, marginBottom: `${(w / px - 1) * hgt}px` } : { transform: '', marginBottom: '' });
   function fit(stage) {
-    const w = stage.parentElement ? stage.parentElement.clientWidth : 0, px = Number(stage.dataset.px);
-    stage.style.transform = w > 0 && w < px ? `scale(${w / px})` : '';
+    const s = fitStyle(stage.parentElement ? stage.parentElement.clientWidth : 0, Number(stage.dataset.px), stage.offsetHeight);
+    stage.style.transform = s.transform; stage.style.marginBottom = s.marginBottom;
   }
   window.addEventListener('resize', () => document.querySelectorAll('.mock-stage.fit').forEach(fit));
   // Save of the new pin or box d of version v: kept (keep()) once the check of the frame it was put on ends, and then
@@ -687,7 +707,7 @@
     a.addEventListener('input', () => { d.anchor = a.value; });
     const cancel = () => { st.draft = null; api.paint(); quiet(was ? `plan-pin-edit-${was.id}` : 'plan-mock-layer'); };
     const keep = (note, controls) => {
-      const got = anchorOf(controls, d.anchor);
+      const got = anchorOf(controls, d.anchor, was);
       if (was) change(st, api, `Edited pin #${was.num}.`, () => Object.assign(was, { note, anchor: got.anchor, control: got.control }));
       else {
         const num = st.seq + 1;
@@ -847,5 +867,5 @@
     });
     return box;
   }
-  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, change, undo, pinsOn, inView,controlsOf, controlDiff, anchorOf, saveNew, el, swap };
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, change, undo, pinsOn, inView,controlsOf, controlDiff, anchorOf, unsaved, fitStyle, saveNew, el, swap };
 })();

@@ -977,3 +977,27 @@ test('a second dropped reply the tab cannot store leaves later drafts stored, an
   $(w, '#reload').click();
   assert.equal(w.navigations, 1, 'the next click loads it');
 });
+
+// Issue 3237 (C10). Bug it catches: a second click on the mockup while a note was typed and not saved put an empty
+// composer in its place, and the note was lost with no Undo.
+test('a click on the mockup while a note is typed keeps the note and asks for a Save or a Cancel', async () => {
+  const w = await page();
+  clickAt(w, 350, 300);
+  typeIn(w, '#plan-pin-text', 'Make the header shorter');
+  clickAt(w, 600, 100);
+  assert.equal($(w, '#plan-pin-text').value, 'Make the header shorter');
+  assert.match($(w, '#plan-pin-composer').textContent, /New pin at \(25%, 50%\).*Save or cancel this note before you put another/);
+});
+
+// Issue 3237 (C11). Bug it catches: a box drag released outside the layer kept its start, so a press outside and a
+// release on the layer opened a box from that old start.
+test('a box drag released outside the layer opens no box at a later release on it', async () => {
+  const w = await page();
+  $(w, '#plan-mock-tool-box').click();
+  const ev = (el, type, x, y) => el.dispatchEvent(new w.MouseEvent(type, { bubbles: true, clientX: x, clientY: y }));
+  ev($(w, '#plan-mock-layer'), 'mousedown', 600, 100);
+  ev(w.document.body, 'mouseup', 50, 20);
+  ev(w.document.body, 'mousedown', 50, 20);
+  ev($(w, '#plan-mock-layer'), 'mouseup', 800, 200);
+  assert.equal($(w, '#plan-pin-composer'), null, 'no box was opened from the old start');
+});
