@@ -385,12 +385,12 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
   # A GONE line (`GONE: <id> | <reason>`, the reason as given, | and all, cut at 200 characters): a known pattern that
   # the scan says no longer holds, which psstore() closes when the store holds it as proposed. It is read from the raw
   # line less its leading marks (tag would cut a closing backtick of the reason), and less the closing marks that
-  # mirror the * ` _ marks just before GONE (`**GONE: ...**`) when the backticks left pair up. A text that the fence
+  # mirror the * ` _ marks just before GONE (`**GONE: ...**`); when those marks hold a backtick, only if the backticks left pair up. A text that the fence
   # reader refuses keeps no GONE line: one in a block that reader cannot read (a comment) may be an example.
   def goneline($r; $l):
     ($r | sub("\\s+$"; "")) as $t | ([$t | capture("^[\\s*`_>#-]*?(?<p>[*`_]*)GONE:")][0].p // "" | explode | reverse | implode) as $q
     | ($t | lead) as $u
-    | (if $q != "" and ($u | endswith($q)) and (($u[:-($q | length)] | [scan("`")] | length) % 2 == 0)
+    | (if $q != "" and ($u | endswith($q)) and (($q | contains("`") | not) or (($u[:-($q | length)] | [scan("`")] | length) % 2 == 0))
        then $u[:-($q | length)] | sub("\\s+$"; "") else $u end) as $s
     | if $fr != "" then skip($l; "GONE: the fence reader cannot read the text of the scan (\($fr))") else
     ([$s | capture("^GONE:\\s*(?<id>[^|]*?)\\s*\\|\\s*(?<reason>.*?)\\s*$")][0] | if . == null then null else .id |= gsub("`"; "") end) as $m

@@ -121,6 +121,22 @@ t_patternstoregone() {
     || fail "a GONE line in a comment the fence reader refuses closed w-topic, or was not skipped (exit $RC, w-topic $out): $(cat "$T/$CASE/run.out")"
 }
 
+# Bug it catches: a bold GONE line whose reason holds a code span of one literal backtick (five backticks in all) kept
+# its closing ** in the reason, as the reader cut the closing marks only when the backticks before them paired up,
+# though the marks were ** and held no backtick.
+t_patternstoregonetick() {
+  setup '[]'
+  local ta=$ST/testactions out
+  mkdir -p "$ta" && echo '{}' > "$ta/0000000000c8.facts" || fail "the dossier could not be written"
+  jq -n '{watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "x-topic", status: "proposed", target: "mx/a.sh"}]}' \
+    > "$ta/patterns.json" || fail "the store could not be written"
+  printf '%s\n' '**GONE: x-topic | the parser no longer accepts `` ` ``**' > "$ta/0000000000c8.txt" || fail "the scan could not be written"
+  fx_in 'psend "$TESTACTS/0000000000c8.txt" "{\"id\": \"0000000000c8\", \"mode\": \"history\"}" done > /dev/null'
+  out=$(jq -c '.patterns[0] | [.status, .closedReason]' "$ta/patterns.json")
+  [ "$RC" = 0 ] && [ "$out" = '["closed","the parser no longer accepts `` ` ``"]' ] \
+    || fail "the bold GONE line with a code span of one backtick did not close x-topic with the reason less its closing ** (exit $RC): $out"
+}
+
 # Bug it catches (issue 3258): a proposed pattern that no scan gave again for weeks stayed proposed for good. The scans
 # end as a real one does (psend() with the state done), at a fixed clock (CONVEYOR_NOW). s15, last written 15 days
 # before, must stay proposed after a scan with --diff and one with --area, and be closed by the history scan of every
