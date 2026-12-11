@@ -825,3 +825,63 @@ test('a pin another tab deleted after a PUT with no change stays deleted at the 
   assert.ok(!puts[1].some((x) => x.num === 200), 'the next PUT does not put back pin 200');
   assert.equal(puts[1].find((x) => x.id === 'pin-4').status, 'addressed', 'the next PUT keeps tab A\'s change');
 });
+
+// Tab A's replies to pin 2 and pin 2 addressed go in one PUT that never reaches the host (a dropped VPN route while
+// the browser says it is online). Tab B deletes pin 2, tab A clicks Undo, its poll comes, and tab A saves an edit to
+// pin 1: the page then.
+async function lostReplies(replies) {
+  let list = [at(1, 'Host 1'), at(2, 'Host 2')], first = true;
+  const w = await page(undefined, { ...PLAN, pins: list }), fetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    const b = JSON.parse(opt.body);
+    if (first) { first = false; return Promise.reject(new TypeError('Failed to fetch')); }  // never reaches the host
+    if (JSON.stringify(b.base) !== JSON.stringify(list)) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('changed') });
+    list = b.pins;
+    return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('') });
+  };
+  replies.forEach((r) => {
+    $(w, '#plan-pin-reply-pin-2').click();
+    typeIn(w, '#plan-reply-text', r);
+    $(w, '#plan-reply-save').click();
+  });
+  $(w, '#plan-pin-stat-pin-2').click();                                     // one PUT sends all the changes; it is lost
+  advance(w, 1000); await settle(); await settle();
+  list = [at(1, 'Host 1')];                                                 // tab B deletes pin 2
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: list }]) });
+  $(w, '#plan-pin-undo').click();                                           // tab A clicks Undo before its poll
+  advance(w, 1000); await settle(); await settle(); await settle();
+  w.clock += 60000;
+  next(w, full());                                                          // tab A's poll
+  await settle(); await settle();
+  assert.deepEqual(pins(w), ['1'], 'pin 2 stays deleted');
+  $(w, '#plan-pin-edit-pin-1').click();                                     // tab A saves an edit to pin 1
+  typeIn(w, '#plan-pin-text', 'Bigger');
+  $(w, '#plan-pin-save').click();
+  await settle(); await settle();
+  assert.match(cards(w)[0], /Bigger/, 'the edit is saved');
+  const copied = [];
+  Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: (s) => { copied.push(s); return Promise.resolve(); } } });
+  return Array.from(w.document.querySelectorAll('.mock-dropped')).map((box) => {
+    box.querySelectorAll('.output-copy').forEach((b) => b.click());
+    return { head: box.querySelector('p').textContent, copied: copied.splice(0) };
+  });
+}
+
+// Review E1 of the follow-up of a lost PUT. Bug it catches: tab A's reply "On it" and pin 2 addressed went in one PUT
+// that never reached the host. Tab B deleted pin 2, tab A clicked Undo, and its poll left the reply only in the
+// stage's message, which tab A's next Save of an edit replaced: no copy of "On it" was left in the lab or on the host.
+test('a reply a lost PUT held, dropped at Undo, stays on the stage after the next save', async () => {
+  const got = await lostReplies(['On it']);
+  assert.deepEqual(got.map((d) => d.copied), [['On it']], 'the reply no page saved is still on the stage');
+  assert.match(got[0].head, /Pin #2 was deleted in another tab .* its text was:$/);
+});
+
+// Reviews E2 and E3 of that follow-up. Bugs it catches: two replies the same lost PUT held showed joined by a space as
+// one text (E2), then each quoted with JSON, so a reply typed on two lines showed and copied as `On it\nChecking logs`
+// (E3). Each reply now has its own box and Copy, which gives the text exactly as typed.
+test('two replies a lost PUT held, dropped at Undo, each copy exactly as typed', async () => {
+  const got = await lostReplies(['On it\nChecking logs', 'Will check']);
+  assert.deepEqual(got.map((d) => d.copied), [['On it\nChecking logs', 'Will check']]);
+  assert.match(got[0].head, /its 2 texts were:$/);
+});

@@ -837,7 +837,11 @@ plans again before it sends your next change or **Undo**, so it also keeps the p
 time. If that read fails, the stage tells you why, and the Board tries again at your next change. If the other tab
 deleted or changed a pin after your change of it, **Undo** of that change keeps the other tab's pin as it is. The lab
 never brings back an older copy of a pin that the other tab deleted or changed. This is also true when the connection
-failed while the Board sent your change, because the build host can have kept it. When your browser was offline as
+failed while the Board sent your change, because the build host can have kept it. The Board cannot tell if the host
+got that change, so the stage shows each reply or text of the pin that **Undo** does not keep in a box of its own, as
+you typed it, with a **Copy the text** button. These boxes stay on the stage after your next changes, so you can add
+the text again.
+When your browser was offline as
 the Board sent your change, the host did not get it, and **Undo** keeps your other changes of that pin. If the other tab
 deleted the pin whose reply or text you have open, the lab closes it and shows the text you typed. The lab never mixes
 two copies of a pin. If the other tab changed a pin that you also changed, or gave its number to a new pin, the other

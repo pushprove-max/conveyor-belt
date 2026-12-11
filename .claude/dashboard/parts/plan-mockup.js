@@ -94,7 +94,7 @@
     if (!dr.mock[plan.id]) {
       const pins = pinsOf(plan);
       dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
-        draft: null, reply: null, undo: null, undid: new Map(), said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
+        draft: null, reply: null, undo: null, undid: new Map(), said: '', dropped: [], active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
         seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), at: rawPins(plan), ended: 0, took: BEGAN.get(plan) || 0, stale: false, made: 0, kept: 0, lost: new Set() } };
     }
     hostPins(dr.mock[plan.id], plan);
@@ -140,7 +140,39 @@
     const pins = put.fail || mine ? merge(base, st.pins, host, st.seq, undone) : host;
     Object.assign(st, { pins, seq: Math.max(st.seq, ...pins.map((p) => p.num)), undo: null });
     if (!pins.some((p) => p.id === st.active)) st.active = '';
+    sayDropped(st, old, base, host);
+  }
+  // What the new pins of lab st dropped of old said: an edit or reply closed on a deleted pin (closeGone()), else the
+  // first Undo the merge gave way to (lostSaid(), droppedSaid()), in st.said; each such Undo is kept in st.dropped too, as
+  // the next message (a Save's) replaces st.said, and the lab holds no other copy of its texts.
+  function sayDropped(st, old, base, host) {
+    const said = st.said, lost = lostSaid(st, old, base, host);
     closeGone(st, old);
+    if (!lost.length) return;
+    st.dropped.push(...lost);
+    if (st.said === said) st.said = droppedSaid(lost[0]);
+  }
+  // The message of a dropped Undo d of lostSaid(): its head, with its text when it has one alone. The page draws a
+  // message that is one of these as the box of st.dropped that holds it (el(), droppedEl()), so it is not shown twice.
+  const droppedSaid = (d) => (d.texts.length === 1 ? `${d.head} ${d.texts[0]}` : d.head);
+  // What the merge of lab st dropped of old, its pins before, that only a lost PUT may have kept: each pin Undo put
+  // back of a change sent only in a PUT whose answer was lost (put.lost, not put.kept), which the merge gave way to host
+  // (another tab deleted or changed it), as { head, texts }: head says why, texts are the note and replies it holds that
+  // base (put.base before) has not, each exactly as typed. The lab cannot tell if that PUT reached the host, so the pin
+  // stays as host has it (merge()), and the page shows each text of st.dropped from then on in a box of its own with
+  // its own Copy (droppedEl()): no text is joined to another or changed. Bug: when the PUT never got there (a dropped VPN route
+  // while the browser said it was online), the reply was gone with no word; then two replies showed as one text, and a
+  // reply's line breaks as `\n`.
+  function lostSaid(st, old, base, host) {
+    const put = st.put, now = new Set(st.pins.map((p) => canon([p])));
+    return old.map((m) => {
+      const u = st.undid.get(m.id), b = base.find((p) => p.id === m.id);
+      if (!u || u.to !== canon([m]) || u.made <= put.kept || !put.lost.has(u.made) || !b || now.has(canon([m]))) return null;
+      const texts = m.replies.filter((r, i) => b.replies[i] !== r);
+      if (m.note !== b.note) texts.unshift(m.note);
+      if (!texts.length) return null;
+      return { head: `Pin #${m.num} was ${host.some((p) => p.id === m.id) ? 'changed' : 'deleted'} in another tab after a save whose answer was lost, so your Undo of it is not kept. If that save did not reach the host, ${texts.length > 1 ? `its ${texts.length} texts were:` : 'its text was:'}`, texts };
+    }).filter(Boolean);
   }
   // The edit (draft) and reply of lab st open on a pin its new pins no longer have (deleted in another tab), closed,
   // the text typed in them said; old, the pins before, give the pin's number.
@@ -164,7 +196,7 @@
   // theirs deleted or changed that pin. Bug: Undo (also a second one) before the PUT of its change answered put back a
   // pin another tab deleted or replied to since, or kept it again under a new number. A change that a PUT sent online
   // took, whose answer was lost, counts as taken here, as the host may have kept it (keepPins()): if it did not, the Undo
-  // gives way there too. A pin Undo put back of a change the host refused or was never sent (also one sent offline, or
+  // gives way there too, and hostPins() keeps the text it held in st.dropped (lostSaid()). A pin Undo put back of a change the host refused or was never sent (also one sent offline, or
   // only in a lost PUT sent after the Undo), and a pin changed again after Undo, are changes of mine as any other. Bug:
   // with each change up to a lost PUT's number counted as taken, the merge dropped a reply the host never got.
   function merge(base, mine, theirs, seq, undone) {
@@ -357,7 +389,7 @@
   // taken first, so the PUT keeps a pin another page saved while the last PUT was in flight; a failed read is said as a
   // refusal. Each call takes the next number (put.made: a change, or an Undo), and a PUT the host took sets put.kept to
   // the number as it was when that PUT was sent. A PUT sent online whose answer was lost (the fetch failed) adds that
-  // number to put.lost, as the host may have kept it; one sent while the browser said it was offline (navigator.onLine)
+  // number to put.lost, as the host may have kept it (an Undo the merge drops for it has its text kept in st.dropped: lostSaid()); one sent while the browser said it was offline (navigator.onLine)
   // never left it. Bug: Undo after such a PUT put back a pin another tab deleted since, and the next PUT stored it again.
   function keepPins(st, api) {
     st.put.made += 1;
@@ -406,6 +438,12 @@
     window.setTimeout(() => { if (gen === put.gen) { put.waiting = false; send(); } }, KEEP_MS);
   }
   const where = (p) => p.anchor || `${p.kind} (${Math.round(p.x)}%, ${Math.round(p.y)}%)`;
+  // A dropped Undo d of st.dropped (lostSaid()) drawn: its head, then each text in a box of its own with its own Copy.
+  function droppedEl(h, ctx, d) {
+    const box = h('div', 'board-from mock-said mock-dropped');
+    box.append(ctx.text.fill(h('p'), d.head, '', new Set(), 'why'), ...d.texts.map((t) => ctx.textRows(t, 'seen', 'Copy the text')));
+    return box;
+  }
   // Stage 3 drawn from api: {plan, repo, dr, busy, paint() (the page drawn again, the focus kept on the control of
   // its id), iterate(message, count) (a planner turn armed in the bar), read() (the plan list read again: a promise of
   // the read, {list, failed}, once it ends)} (plan-page.js's).
@@ -435,7 +473,8 @@
     bar.append(pick);
     sec.append(bar);
     if (st.draft) sec.append(composer(h, ctx, st, api, v, doc));
-    if (st.said) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
+    if (st.said && !st.dropped.some((d) => droppedSaid(d) === st.said)) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
+    sec.append(...st.dropped.map((d) => droppedEl(h, ctx, d)));
     if (vp[3] && doc.failed) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), `The Board could not read ${v.name} (${doc.failed}): it may have been saved again. No pin or box can be put on it until the Board reads the plan again.`, '', new Set(), 'why'));
     const grid = h('div', 'mock-grid'), side = h('div', 'mock-pins');
     grid.append(canvas(h, ctx, st, api, v, vp, tool, here), side);
