@@ -118,3 +118,60 @@ test('an ended release prep that still holds the release lock offers no Release 
   assert.equal(releaseRows(run(false)).length, 1, 'an ended run that holds no lock is not offered Release without tests')
   assert.deepEqual(releaseRows(run(true)), [], 'Release without tests is offered while the ended run still holds the lock')
 })
+
+// The full test suite line reads the newest whole-suite run of the project, a release's suite included: it showed a
+// full test run that failed days before while later release suites ran and passed.
+// An ended full test as the snapshot gives it (suites() in conveyor/pylib/snapshot/release.py): no since, no suiteResult.
+const at = days => new Date(NOW - days * 86_400_000).toISOString()
+const fullAgo = days => ({ kind: 'full test', version: null, step: 'run', state: 'failed', since: null, ended: at(days) })
+const FULL_7D = fullAgo(7)
+// A release record (relrec(), commands/release-prep.sh), ended `days` ago and started a little before.
+const relRec = (version, days, more = {}) => ({ kind: 'release', version, step: 'release', state: 'released', since: at(days + 0.01), ended: at(days), ...more })
+// runs null: a snapshot of an older engine, with no fullTest.runs and no suiteStarted.
+const fullTail = async (suites, runs = []) => {
+  const { actionsOf } = await import('./actions.ts')
+  return actionsOf(snapOf({ control: { mode: 'run' }, suites, fullTest: { command: true, running: null, ...(runs ? { runs } : {}) } }), NOW).flatMap(s => s.rows).find(r => r.addr === 'full-test')?.tail
+}
+// Catches the bug of the issue: a newer passed release suite hidden by an older failed full test. Its record has no
+// suiteStarted and fullTest.runs is empty, as after an upgrade past an engine that wrote neither.
+test('the full test suite line shows a release suite that ended after the last full test run, not the older failure', async () => {
+  const rel = relRec('1.2.0', 1, { step: 'release-prep', state: 'passed', suiteResult: 'passed' })
+  assert.equal(await fullTail([FULL_7D, rel]), 'passed 24h 0m ago · release 1.2.0')
+})
+// Catches a release part, or a changed text, added to a line whose newest run is a full test run.
+test('the full test suite line with only a full test run keeps its text, with no release part', async () => {
+  assert.equal(await fullTail([FULL_7D]), 'failed 168h 0m ago')
+})
+// Catches a release suite under way shown as the older full test result, or as running with no version.
+test('the full test suite line shows a release suite under way as running with its version', async () => {
+  const rel = { kind: 'release', version: '1.3.0', step: 'release-prep', state: 'running', since: at(0.01), suiteStarted: at(0.005), ended: null }
+  assert.equal(await fullTail([FULL_7D, rel]), 'running · release 1.3.0')
+})
+// Catches a release under way whose tests have not started (Release without tests) shown as running, and a release
+// suite under way on an older engine, which writes no suiteStarted, shown as the older failure.
+test('the full test suite line counts a release under way by its suiteStarted, or on an older engine by its record', async () => {
+  const rel = relRec('1.3.0', 0, { step: 'release-prep', state: 'running', ended: null })
+  assert.equal(await fullTail([FULL_7D, rel]), 'failed 168h 0m ago')
+  assert.equal(await fullTail([FULL_7D, rel], null), 'running · release 1.3.0')
+})
+// Catches runs ranked by their latest event: a release that started first and was stopped during its tests after a
+// newer full test started hid that full test under way. Alone, the stopped release (no suiteResult) still counts.
+test('the full test suite line ranks runs by their start: a full test under way beats an older stopped release', async () => {
+  const rel = relRec('1.3.0', 0.01, { step: 'release-prep', state: 'stopped', since: at(0.1), suiteStarted: at(0.09) })
+  const full = { kind: 'full test', version: null, step: 'run', state: 'running', since: at(0.05), ended: null }
+  assert.equal(await fullTail([rel, full]), 'running')
+  assert.equal(await fullTail([FULL_7D, rel]), 'stopped 14m ago · release 1.3.0')
+})
+// Catches a release that publishes a kept pass shown as a newer suite run: it keeps the pass's since, so a full test
+// that ended after that pass started wins; while it publishes, the pass shows with no age, never as running.
+test('the full test suite line ranks a published kept pass by the start of its suite', async () => {
+  const rel = relRec('1.2.0', 0.01, { since: at(2), suiteResult: 'passed' })
+  assert.equal(await fullTail([fullAgo(1), rel], null), 'failed 24h 0m ago')
+  assert.equal(await fullTail([FULL_7D, { ...rel, ended: null }], null), 'passed · release 1.2.0')
+})
+// Catches a newer release that ran no suite shown as the last suite run: Release without tests drops suiteResult and
+// has no suiteStarted; a pass reused whole (reused.ran empty) keeps suiteResult passed but ran no test.
+test('the full test suite line skips a newer release that ran no suite', async () => {
+  assert.equal(await fullTail([FULL_7D, relRec('1.4.0', 1)]), 'failed 168h 0m ago')
+  assert.equal(await fullTail([FULL_7D, relRec('1.4.0', 1, { suiteResult: 'passed', reused: { ran: [], kept: 9 } })]), 'failed 168h 0m ago')
+})
