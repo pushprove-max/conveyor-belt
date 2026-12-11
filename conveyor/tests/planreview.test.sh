@@ -248,24 +248,27 @@ t_planreviewtermgap() {
 }
 # Bug it catches: a stop's TERM that reached a seat after its trap was set but before its CLI started only marked the
 # seat, so the CLI started and ran on (prvseat()); or a stop's wait signalled a seat's pid that the host had given to
-# another process once the seat was reaped (prvwait(), prvcut()). The stand-in CLI run (prvexec()) sends its seat that
-# TERM as it starts, then runs to a bound and writes "ran": a seat that ends it for the stop returns 143 with no "ran".
-# The other process is a child of another shell, as a reused pid is: the stop's wait must leave it be (it is then
-# killed here, 137, where the stop's TERM gives 143).
+# another process once the seat was reaped (prvwait(), prvcut()). A stand-in trap sets the seat's trap and sends the
+# seat TERM at once, so the TERM comes before the seat starts its CLI run and knows its pid (only the check after the
+# start can end it). The stand-in CLI run (prvexec()) runs to a bound and writes "ran": a seat that ends it for the
+# stop returns 143 with no "ran". The other process is a child of another shell, as a reused pid is: the stop's wait
+# must leave it be (it is then killed here, 137, where the stop's TERM gives 143). It is a lone sleep of this case's
+# shell, so that kill leaves no process behind (bug: a timeout's tail ran on after its timeout was killed).
 t_planreviewseatterm() {
-  local d lim
+  local d lim o rc
   setup '[]'
   d=$T/$CASE; lim=$(loadlimit 30)
-  mkfifo "$d/pid" "$d/opid" || fail "mkfifo"
+  sleep "$lim" & o=$! # sleep: a live process that is not the seat; it is killed here, not waited on for time
   # shellcheck disable=SC2016 # expanded where fx_in runs it
   fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 9
-    prvexec() { read -r s < "'"$d"'/pid"; kill -TERM "$s"; timeout '"$lim"' tail -f /dev/null; echo ran > "'"$d"'/ran"; }
-    prvseat s 1 c m e wt & s=$!; echo "$s" > "'"$d"'/pid"; wait "$s"; echo "seat=$?"
-    bash -c '\''timeout "$1" tail -f /dev/null & echo "$!" > "$2/opid"; wait "$!"; echo "other=$?" > "$2/other"'\'' _ '"$lim"' "'"$d"'" 2> /dev/null & b=$!
-    read -r o < "'"$d"'/opid"; prvstopped=1 prvlive=("$o"); prvwait "$o" 2> /dev/null; kill -KILL "$o"; wait "$b"'
+    prvexec() { timeout '"$lim"' tail -f /dev/null; echo ran > "'"$d"'/ran"; }
+    { trap() { builtin trap "$@"; unset -f trap; kill -TERM "$BASHPID"; }; prvseat s 1 c m e wt; } & s=$!
+    wait "$s"; echo "seat=$?"
+    prvstopped=1 prvlive=('"$o"'); prvwait '"$o"' 2> /dev/null'
+  kill -KILL "$o" 2> /dev/null; wait "$o"; rc=$?
   [ "$(tail -n 1 "$T/$CASE/run.out")" = seat=143 ] && [ ! -e "$d/ran" ] \
     || fail "the seat's CLI ran on after a TERM that came before it started: $(cat "$T/$CASE/run.out" "$d/ran" 2> /dev/null)"
-  [ "$(cat "$d/other" 2> /dev/null)" = other=137 ] || fail "the stop's wait signalled a process that is not its seat: $(cat "$d/other" 2> /dev/null)"
+  [ "$rc" = 137 ] || fail "the stop's wait signalled a process that is not its seat: $rc"
 }
 # Self-heals entry h0a6824439a44. Bug it catches: a Codex seat kept its session file under its home's sessions/ after
 # it was priced, and a Claude seat its transcript under its config folder, where a seat that ended later, or the
