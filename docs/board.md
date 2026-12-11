@@ -834,6 +834,8 @@ so it does not remove those pins. The stage tells you why. The lab adds those pi
 sends your pins again at your next change. If the Board read the plans while it sent your pins, the lab reads the
 plans again before it sends your next change or **Undo**, so it also keeps the pins that another tab kept at that
 time. If that read fails, the stage tells you why, and the Board tries again at your next change. If the other tab
+deleted or changed a pin after your change of it, **Undo** of that change keeps the other tab's pin as it is. The lab
+never brings back an older copy of a pin that the other tab deleted or changed. If the other tab
 deleted the pin whose reply or text you have open, the lab closes it and shows the text you typed. The lab never mixes
 two copies of a pin. If the other tab changed a pin that you also changed, or gave its number to a new pin, the other
 tab's pin stays as it saved it, and your copy gets the next free number. Your new

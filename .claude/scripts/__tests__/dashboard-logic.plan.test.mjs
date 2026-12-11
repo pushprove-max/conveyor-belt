@@ -670,3 +670,94 @@ test('mockup lab: after a refused delete, a pin another tab deleted and put back
   st.pins = st.pins.concat(mkPin(2));                              // tab A adds a pin; the host takes it
   assert.deepEqual((await mkPut(st, true)).map((p) => p.id), ['pin-1', 'pin-2']);
 });
+
+// Tab A makes change edit(st, api) (by default it marks pin 2 of pins 1 and 2 addressed); the host stores that PUT,
+// but its answer waits. tabB(list) is tab B's save, which tab A's poll reads while the PUT is in flight; tab A clicks
+// Undo, takes step then(st), and the PUT answers. Returns the lists the host took after the first PUT, each pin as
+// [num, status, replies].
+const mkMarkTwo = (st, api) => MK.change(st, api, 'Marked addressed pin #2.', () => { st.pins[1].status = 'addressed'; });
+async function mkUndoInFlight(tabB, then = () => {}, edit = mkMarkTwo) {
+  const dr = {}, mkRead = (list) => MK.listRead([{ id: 'p1', pins: list }], MK.mark())[0];
+  const st = MK.stateOf(dr, mkRead([mkPin(1), mkPin(2)])), host = { list: [mkPin(1), mkPin(2)], timers: [], took: [] };
+  let answer;
+  const api = { ...mkApi, read: () => Promise.resolve({ list: [mkRead(host.list)] }) };
+  const fire = async () => { host.timers.splice(0).forEach((fn) => fn()); await new Promise((done) => setImmediate(done)); };
+  Object.assign(mkWin, { setTimeout: (fn) => host.timers.push(fn), fetch: (url, o) => {
+    const b = JSON.parse(o.body);
+    if (JSON.stringify(b.base) !== JSON.stringify(host.list)) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('changed') });
+    host.list = b.pins;
+    if (answer === undefined) return new Promise((done) => { answer = () => done({ ok: true, status: 200 }); });
+    host.took.push(b.pins);
+    return Promise.resolve({ ok: true, status: 200 });
+  } });
+  try {
+    edit(st, api);
+    await fire();                                   // the PUT is sent and stored; no answer yet
+    host.list = tabB(host.list);
+    MK.stateOf(dr, mkRead(host.list));              // tab A's poll sees tab B's save
+    MK.undo(st, api);
+    then(st, api);
+    await fire();
+    answer();
+    await new Promise((done) => setImmediate(done));
+    await fire();
+    return host.took.map((l) => l.map((p) => [p.num, p.status, p.replies.length]));
+  } finally { delete mkWin.setTimeout; delete mkWin.fetch; }
+}
+
+// Bug it catches: a change after that Undo copied the pins for its own Undo, and undoing it put back a copy of the
+// open pin 2 that the merge took as a change of tab A, so the host stored the pin tab B deleted again.
+test('mockup lab: a second Undo after Undo before the PUT answers does not put back a pin another tab deleted', async () => {
+  const took = await mkUndoInFlight((list) => list.filter((p) => p.num !== 2), (st, api) => {
+    MK.change(st, api, 'Marked addressed pin #1.', () => { st.pins[0].status = 'addressed'; });
+    MK.undo(st, api);                               // before that change is sent
+  });
+  assert.deepEqual(took, [[[1, 'open', 0]]]);
+});
+
+// Bug it catches: a reply to pin 2 after that Undo was taken as the old pin Undo put back, so the merge with tab B's
+// reply to pin 2 dropped tab A's reply in place of keeping it as a pin of its own.
+test('mockup lab: a reply after Undo before the PUT answers is kept beside another tab\'s reply', async () => {
+  const took = await mkUndoInFlight((list) => list.map((p) => (p.num === 2 ? { ...p, replies: ['Done?'] } : p)),
+    (st, api) => MK.change(st, api, 'Replied to pin #2.', () => { st.pins[1].replies.push('Not yet'); }));
+  assert.deepEqual(took, [[[1, 'open', 0], [2, 'addressed', 1], [3, 'open', 1]]]);
+});
+
+// Bug it catches: tab A marks pin 2 addressed and then replies to it, and the host refuses the PUT of both (tab B
+// replied to pin 2 first). Undo of the reply alone was taken as an old pin put back, and the merge with tab B's reply
+// dropped tab A's Mark addressed, which was never undone and never reached the host.
+test('mockup lab: Undo after a refused PUT keeps the earlier change of the same pin', async () => {
+  const dr = {}, read = (list) => MK.listRead([{ id: 'p1', pins: list }], MK.mark())[0];
+  const st = MK.stateOf(dr, read([mkPin(1), mkPin(2)]));
+  MK.change(st, mkApi, 'Marked addressed pin #2.', () => { st.pins[1].status = 'addressed'; });
+  MK.change(st, mkApi, 'Replied to pin #2.', () => { st.pins[1].replies.push('Not yet'); });
+  await mkPut(st, false);                                       // the host refuses both changes
+  MK.undo(st, mkApi);                                           // Undo of the reply, before tab A's next poll
+  MK.stateOf(dr, read([mkPin(1), { ...mkPin(2), replies: ['Done?'] }]));  // the poll reads tab B's reply
+  assert.deepEqual(Array.from(st.pins, (p) => [p.num, p.status, p.replies.length]), [[1, 'open', 0], [2, 'open', 1], [3, 'addressed', 0]]);
+});
+
+// Bug it catches: tab A replied to pin 2 and marked it addressed before one PUT sent both; Undo of the mark put back an
+// open pin 2 with the reply, a copy the host never had, and the merge kept it as a change of tab A, so the host stored
+// the pin tab B deleted again.
+test('mockup lab: Undo of the second of two changes in one PUT does not put back a pin another tab deleted', async () => {
+  const took = await mkUndoInFlight((list) => list.filter((p) => p.num !== 2), undefined, (st, api) => {
+    MK.change(st, api, 'Replied to pin #2.', () => { st.pins[1].replies.push('Not yet'); });
+    mkMarkTwo(st, api);                             // before the timer sends the reply
+  });
+  assert.deepEqual(took, [[[1, 'open', 0]]]);
+});
+
+// Bug it catches: tab A reopened pin 2 after the host took its Mark addressed, and tab B replied to pin 2 first; the
+// merge took the reopened pin as the open copy the host once had and dropped it, in place of keeping it under the next
+// free number.
+test('mockup lab: a Reopen the host refused is kept beside another tab\'s reply', async () => {
+  const dr = {}, read = (list) => MK.listRead([{ id: 'p1', pins: list }], MK.mark())[0];
+  const st = MK.stateOf(dr, read([mkPin(1), mkPin(2)]));
+  mkMarkTwo(st, mkApi);
+  await mkPut(st, true);                                        // the host takes the Mark addressed
+  MK.change(st, mkApi, 'Reopened pin #2.', () => { st.pins[1].status = 'open'; });
+  await mkPut(st, false);                                       // the host refuses it: tab B replied first
+  MK.stateOf(dr, read([mkPin(1), { ...mkPin(2), status: 'addressed', replies: ['Done?'] }]));  // the poll reads that reply
+  assert.deepEqual(Array.from(st.pins, (p) => [p.num, p.status, p.replies.length]), [[1, 'open', 0], [2, 'addressed', 1], [3, 'open', 0]]);
+});
