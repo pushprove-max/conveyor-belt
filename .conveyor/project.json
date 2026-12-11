@@ -190,7 +190,9 @@
   "defaultBranch": "main",
   "models": {
     "allowed": {
-      "opencode": ["opencode:openrouter/deepseek/deepseek-v4.1-flash-1017"],
+      "opencode": [
+        "opencode:openrouter/deepseek/deepseek-v4.1-flash-1017"
+      ],
       "claude": [
         "claude-opus-5-5",
         "claude-fable-5-2",
@@ -436,5 +438,15 @@
       ".conveyor/lint-traps.sh",
       ".conveyor/lint-py-traps.py"
     ]
+  },
+  "prices": {
+    "gpt-6.3-astra": {
+      "name": "GPT-6.3 Astra",
+      "provider": "openai",
+      "input": 8,
+      "output": 40,
+      "cacheRead": 0.4,
+      "cacheWrite": 10
+    }
   }
 }
