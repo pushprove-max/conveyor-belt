@@ -6,7 +6,9 @@ python3 conveyor/pylib/tests/foreman/test_stop.py."""
 # unit: conveyor/pylib/foreman/stop.py
 # unit: conveyor/pylib/foreman/unreported.py
 # unit: conveyor/pylib/foreman/relheld.py
+# unit: conveyor/pylib/foreman/watch_conveyor.py
 import importlib
+import io
 import json
 import os
 import shlex
@@ -417,6 +419,38 @@ class ReleasedHeld(unittest.TestCase):
         self.assertEqual(self.reason(), "")
         self.waits, self.waiting = None, [{"ref": "#12", "card": None, "since": "2026-12-10T23:10:00Z", "why": "Visible change"}]
         self.assertEqual(self.reason(), "")
+
+    def test_foreman_status_names_the_part_above_the_held_list(self):
+        # Bug it catches (#3233 D3): `foreman status` named the part only in its long "held cards" list, with nothing
+        # to say the owner's release of #7 had not reached it, so it sat held for hours. Run through status_needs(),
+        # the status's real caller of the line.
+        watch_record = importlib.import_module("pylib.foreman.watch_record")
+        watch_jq = importlib.import_module("pylib.foreman.watch_jq")
+        for k, v in (("SEEN", self.t + "/conveyor-reported.txt"), ("PROBLEMS", watch_jq.problems()),
+                     ("KINDS", CODE + "/../.claude/scripts/dashboard_needs.json")):
+            p = mock.patch.object(watch_record, k, v)
+            p.start()
+            self.addCleanup(p.stop)
+        h = {"loop": True, "gh": True, "time": "2026-12-10T23:30:00Z", "pushFailingSince": None, "state": "running",
+             "blocked": [], "waiting": [], "stuck": []}
+        q = [{"card": PART, "kind": "Split part of #7", "cardKind": "issue", "created": "2026-12-10T18:27:07Z",
+              "held": True, "waitsFor": [], "rule": None}]
+        snap = json.dumps({"snapshotAt": "2026-12-10T23:30:00Z", "health": h, "belt": [], "queue": {"cards": q},
+                           "open": {"held": []}})
+
+        def status():
+            with mock.patch("sys.stdout", new_callable=io.StringIO) as o:
+                watch_conveyor.status_needs("acme", snap, 1796083200)
+            return [x for x in o.getvalue().splitlines() if x.startswith("acme ")]
+        got = status()
+        self.assertEqual(got[0], f"acme released but held: {PART}", got)
+        self.assertTrue(got[1].startswith(f"acme held cards: {PART} "), got)
+        # Bug it catches (slice D2): a part held for its own reason (here: it waits for the owner's yes to a visible
+        # change) on the line would ask the owner to release what must wait; it stays in the held list alone.
+        self.waiting = [{"ref": "Slice 1", "card": PART, "since": "2026-12-10T23:10:00Z", "why": "Visible change"}]
+        got = status()
+        self.assertEqual([x for x in got if "released but held" in x], [], got)
+        self.assertTrue(got[0].startswith(f"acme held cards: {PART} "), got)
 
     def test_a_release_before_the_hold_or_none_is_not_released_held(self):
         # Bug it catches: a part filed held after its issue's release (held for another cause), or an issue never

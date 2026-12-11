@@ -242,6 +242,10 @@ see only that project. It shows:
   `<state folder>/holds-dropped.jsonl`: each line gives the time, the issue and who or what took the hold off
   (`owner` for your release). The file has only the holds of the control record. A hold that only a label made, and
   that **Remove the label and queue it** took off, has no line there.
+- the split parts that are still held after you released their issue, on one line above the held cards, as `alpha
+  released but held: c20261210T182707-alpha-0, #12`. A part filed as a GitHub issue shows as its number. These are
+  the parts that the Foreman must report before it ends a turn (see `not yet reported: released but held` below). A
+  part held for its own reason is not on this line. The line is not there when no such part exists.
 - the held cards with no GitHub issue that are not on the belt, one line for each card, oldest first, as `alpha held
   cards: c20261202T035803-alpha-0 (followup, held 3 d, its file changed on main 2026-12-03)`. The status names 20 cards
   at most, then one line `alpha held cards: and <n> more`. The part `its file changed on main <date>` shows on a held

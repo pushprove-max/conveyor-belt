@@ -93,7 +93,7 @@ import time
 from ..snapshot.acts import Bad, lines, values
 from ..snapshot.facts import old_after, readtext, snapold
 from ..snapshot.jqv import fromdate_or
-from . import common, common_wake, idle, live, watch_jq
+from . import common, common_wake, idle, live, relheld, watch_jq
 from . import watch_record as R
 from .watch_record import f, key2, rm, write
 
@@ -611,12 +611,20 @@ def status_belt(repo, rec, now, kept):
 def status_lanes(repo, rec, now):
     """The status's "waits for a lane" lines (live.lanebusy(), from the snapshot's queue.laneBusy), after its "needs
     you" lines, where the owner's yes lines are: a queue that does not start while lanes are free is a wait, not a
-    fault. Then its "held cards" lines (live.heldcards()), as the live summary gives both. None for a snapshot that
-    does not parse: the status says that above."""
-    for v in common_wake.vals(rec) or []:
-        if isinstance(v, dict):
-            for x in live.lanebusy(repo, v) + live.heldcards(repo, v, now):
-                print(x)
+    fault. Then, above the held list, one line "<repo> released but held: <part>, ..." of the parts the Stop hook
+    refuses a reply for (relheld.lines(): a card id, or #<n> for a part filed as GitHub issue n; none with no such
+    part). Then its "held cards" lines (live.heldcards()), as the live summary gives both. None of the snapshot's lines
+    for a snapshot that does not parse: the status says that above."""
+    vs = [v for v in common_wake.vals(rec) or [] if isinstance(v, dict)]
+    for v in vs:
+        for x in live.lanebusy(repo, v):
+            print(x)
+    rel = [c or f"#{n}" for _, _, c, n in relheld.lines([repo])]
+    if rel:
+        print(f"{repo} released but held: {', '.join(rel)}")
+    for v in vs:
+        for x in live.heldcards(repo, v, now):
+            print(x)
 
 
 def status_needs(repo, rec, now):
@@ -670,7 +678,8 @@ def status(want):
     that ended, a push block's fix card in flight (it asks for nothing) and each queued kind no lane takes left out
     (their lines are above), and a release-prep started again by its landed fixes (it needs no one), each "needs you:
     <text>", then each kind whose lanes are all busy (queue.laneBusy, status_lanes()), "<repo> waits for a lane: ...",
-    then the held cards with no GitHub issue, a line a card, "<repo> held cards: <card> (<kind>, held <n> d[, its file
+    then "<repo> released but held: <card id>, #<n>, ..." while a split part is held after its issue's release
+    (relheld.lines()), then the held cards with no GitHub issue, a line a card, "<repo> held cards: <card> (<kind>, held <n> d[, its file
     changed on main <date>])" (live.heldcards()), then each card unreported() names, "not yet reported: blocked #N (card <id>)" (or a card's name and id,
     who). A record that gives no snapshot is one line, "<repo>: no snapshot (<why>)", the why never empty and one line
     (the last the engine said: of a stack trace, its error); when one read before (keepsnap), "<repo>: the last
