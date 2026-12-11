@@ -40,7 +40,7 @@ t_planlistlinked() {
 t_planstopnext() {
   setup '[]'
   # shellcheck disable=SC2016 # expanded where fx_in runs it
-  fx_in '. "$HERE/lib/planrun.sh" || exit 1
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
     mkdir -p "$PLANS/p1/runs" && : > "$PLANS/p1/runs/1.out" && : > "$PLANS/p1/messages.jsonl" || exit 1
     jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, pid: null, pstart: null}" \
       > "$PLANS/p1/plan.json" || exit 1

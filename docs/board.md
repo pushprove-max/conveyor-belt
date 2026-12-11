@@ -759,11 +759,13 @@ the newest plan until you click
 **Previous stage** goes back to **Saved plans**. The plan that the stages show says **in view**. **Run turn again**
 shows only for a plan whose last run stopped or failed before it answered. It runs that turn again, which costs
 money, makes no new plan, and shows that plan in the stages. The bar above the stage has **Stop run**
-for each plan that runs. **Start plan**, **Run turn again** and **Stop run** do not run at once: the bar asks you to
+for each plan that runs, and **Stop review** for each plan whose review round runs. After a stop of a review, the
+round shows **stopped**. **Start plan**, **Run turn again** and **Stop run** do not run at once: the bar asks you to
 confirm, with the plan's revision. **Confirm and run** reads the plans again and then sends it. If the plan changed
 its revision, the bar sends nothing and tells you to ask again. **Run turn again** and **Stop run** also send the
-revision, and the build machine refuses them if a run started after that read. A stop names the run that the bar
-shows. If a newer run of the plan started since, the stop stops nothing and the bar tells you why. Only an admin can
+revision, and the build machine refuses them if a run started after that read. A stop names the run or the review
+round that the bar shows. If a newer run or round of the plan started since, the stop stops nothing and the bar tells
+you why. A plan can show **Stop run** and **Stop review** at the same time. Only an admin can
 start, run again or stop a plan.
 
 While you can see the Plan page, it reads the plan list again by itself. It reads the list every 5 seconds while a
@@ -936,7 +938,7 @@ see them. A command button below the chat keeps the text that you typed and did 
   and the HTML page of its answer becomes the plan's next mockup version (`conveyor.sh plan mockup`). `/file` files the plan's held issues. When
   **File** is off, `/file` tells you why and does nothing.
 - `/stop` asks you to confirm a stop of the run of the plan in view. It never stops a run of another plan. With no
-  run of the plan in view, the chat says so.
+  run of the plan in view, it asks you to confirm a stop of its review round that runs. With neither, the chat says so.
 - `/model <cli> <model> <effort>` sets the **Planner** seat that **Start plan** uses. The CLI, model and effort must
   each be one that the seat's lists have, in full. Otherwise the chat says what is wrong and changes nothing. A new
   seat cancels the action that waits for you to confirm it.

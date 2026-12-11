@@ -173,6 +173,20 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} is filed'), f'file_rev: POST {path} with rev 9 answered {r!r}')
         self.assertIn(f'CONVEYOR_MAIN={HM} plan file {ID} --rev 9', calls().splitlines(), f'file_rev_sent: the host was asked {calls()!r}')
 
+    def test_stop_of_a_review_round_names_the_round_to_the_host(self):
+        # Bug it catches: Stop review confirmed on round 1 named no round, so a round 2 started since (same planRev) was
+        # the one stopped: the host is given --round, which `plan stop` checks; a round with a run, or of another shape,
+        # runs nothing.
+        path = f'/api/plans/{ID}/stop'
+        for body in ({'repo': 'sample', 'rev': 3, 'round': 1, 'run': 1}, {'repo': 'sample', 'rev': 3, 'round': 0},
+                     {'repo': 'sample', 'rev': 3, 'round': '1'}, {'repo': 'sample', 'rev': 3, 'round': True}):
+            r = dh.post(path, body, self.adm)
+            self.assertEqual(r.status, 400, f'round_refused: POST {path} {body} answered {r!r}')
+        self.assert_nothing_ran('bad_round_runs_nothing')
+        r = dh.post(path, {'repo': 'sample', 'rev': 3, 'round': 2}, self.adm)
+        self.assertEqual(r.status, 200, f'stop_round: POST stop with round 2 answered {r!r}')
+        self.assertIn(f'CONVEYOR_MAIN={HM} plan stop {ID} --rev 3 --round 2', calls().splitlines(), f'round_sent: the host was asked {calls()!r}')
+
     def test_preflight_answers_with_the_validators_own_refusal(self):
         # Bug it catches: Stage 5's preflight (parts/plan-file.js) shown a pass for a refused batch, or a refusal with
         # no reason of the host's batch validator (`plan preflight`), as a stop's and a filing's reply was 200 alone; or

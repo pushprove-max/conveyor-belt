@@ -931,10 +931,14 @@ Plans:
   no decision block and no mockup of its answer. A `plan resume` of a draft that failed is a draft too.
 - `plan resume <id> [--rev <planRev>]` runs the last turn again when it ended with no answer: it was stopped, it
   failed or it timed out.
-- `plan stop <id> [--rev <planRev>] [<run>]` stops the turn that runs, with each process that it started. The
-  messages, the events and the output of the earlier turns stay. If the turn ended before the stop got to it, the
-  command says how it ended. With `<run>`, the command stops only that run: if another run of the plan runs, it stops
-  nothing and exits 2.
+- `plan stop <id> [--rev <planRev>] [<run> | --round <n>]` stops the turn that runs, with each process that it
+  started. The messages, the events and the output of the earlier turns stay. If the turn ended before the stop got
+  to it, the command says how it ended. With `<run>`, the command stops only that run: if another run of the plan
+  runs, it stops nothing and exits 2. With no `<run>`, when the last review round of the plan runs, the command also
+  stops that round, before the turn: each seat stops, the round's worktree goes, and `round.json` says `stopped`. A
+  seat that ended before the stop keeps its own reason. The costs of the seats that ran, the Judge too, go into
+  `plans/spend.jsonl` once. With `--round <n>`, the command stops only review round `<n>` and no turn: if another
+  round of the plan runs, it stops nothing and exits 2.
 - `plan pick <id> <decision> <option | none> [--rev <planRev>]` keeps the option you pick, for example `B`, as the
   `chosen` of the decision that the plan keeps as `<decision>`. `none` takes the choice away. A changed choice adds 1
   to the plan's `planRev` and makes the last review stale. The command changes nothing and exits 2 for a decision the

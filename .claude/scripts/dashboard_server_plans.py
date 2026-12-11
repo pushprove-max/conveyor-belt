@@ -13,7 +13,8 @@
 #   POST /api/plans/<id>/mockup {repo, message}          `plan mockup`: a step whose answer is saved as the mockup
 #   POST /api/plans/<id>/draft {repo, rev}               `plan draft --rev <rev>`: the batch of issues drafted again
 #   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
-#   POST /api/plans/<id>/stop {repo, rev[, run]}         `plan stop --rev <rev>`, of that run only when run is given
+#   POST /api/plans/<id>/stop {repo, rev[, run | round]} `plan stop --rev <rev>`, of that run only when run is given, of
+#                                                        that review round only when round is (`--round <round>`)
 #   POST /api/plans/<id>/preflight {repo}                `plan preflight`: each check of a filing, nothing filed
 #   POST /api/plans/<id>/file {repo, rev}                `plan file --rev <rev>`
 #   POST /api/plans/<id>/review {repo, seats[, judge]}   `plan review`, each seat {cli, model, effort, lens} a --seat,
@@ -85,7 +86,7 @@ PLAN_BODY = 4 * PLAN_MESSAGE_MAX  # a message's characters may be up to 3 bytes 
 # (PLANPINSB, lib/planrun.sh), whose refusal names it.
 PLAN_PINS_BODY = 1 << 20
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, set()),
-             'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run'}),
+             'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
              'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()), 'file': ({'repo', 'rev'}, set()),
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
              'pick': ({'repo', 'decision', 'option', 'rev'}, set()), 'pins': ({'repo', 'pins', 'base'}, set())}
@@ -120,6 +121,13 @@ def plan_review_body(act, body):
     return body
 
 
+def plan_stop_ok(body):
+    """Whether a stop's body names a run or a review round (`plan stop <id> [<run> | --round <n>]`), never both."""
+    if 'round' in body:
+        return 'run' not in body and type(body['round']) is int and 1 <= body['round'] <= PLAN_ROUND_MAX
+    return 'run' not in body or (type(body['run']) is int and 1 <= body['run'] <= PLAN_RUN_MAX)
+
+
 def plan_body_ok(act, body):
     """Whether body is the JSON object act takes (PLAN_KEYS): each key it needs, no other, each value of its shape. A
     review's count of seats is the host's to check (prvseats()): the cap is its PRVSEATS."""
@@ -132,7 +140,7 @@ def plan_body_ok(act, body):
     if 'rev' in need and not (type(body['rev']) is int and 0 <= body['rev'] <= PLAN_REV_MAX):
         return False
     if act == 'stop':
-        return 'run' not in body or (type(body['run']) is int and 1 <= body['run'] <= PLAN_RUN_MAX)
+        return plan_stop_ok(body)
     if act == 'review':
         seats, judge = body['seats'], body.get('judge')
         return (isinstance(seats, list) and len(seats) >= 1 and all(plan_seat_ok(s, {'cli', 'model', 'effort', 'lens'}) for s in seats)
@@ -160,7 +168,8 @@ def plan_script(act, conv, plan, body):
     state folder (`conveyor.sh state-dir`, lib/planrun.sh's PLANS)."""
     q = shlex.quote
     if act == 'stop':
-        return f'{conv} plan stop {q(plan)} --rev {int(body["rev"])}' + (f' {int(body["run"])}' if 'run' in body else '')
+        return (f'{conv} plan stop {q(plan)} --rev {int(body["rev"])}' + (f' {int(body["run"])}' if 'run' in body else '')
+                + (f' --round {int(body["round"])}' if 'round' in body else ''))
     if act == 'preflight':
         return f'{conv} plan preflight {q(plan)}'
     if act == 'file':  # on the planRev the owner confirmed: a batch drafted again since is refused, not filed

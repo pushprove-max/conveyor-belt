@@ -537,6 +537,21 @@
   // The run a stop of plan record p names: the run of p whose answer the chat follows (live, {id, run}), never one of
   // another plan; with none, the run the plan list says runs; else null (no run of p runs).
   const planStopRun = (live, p) => (obj(live) && obj(p) && live.id === p.id ? live.run : obj(p) && p.state === 'running' ? p.run : null);
+  // The review round a stop of plan record p ends: its latest round, when that round runs, a planner turn of p live or
+  // not (`plan stop <id> --round <n>` stops that round alone, planstop() in lib/planrun.sh); else null.
+  const planStopRound = (p) => (obj(p) && obj(p.round) && p.round.state === 'running'
+    && Number.isInteger(p.round.round) && p.round.round > 0 ? p.round.round : null);
+  // The body of a stop of run n: {run: n} for a run of a positive whole number, else {} (no run named).
+  const planStopOf = (n) => (Number.isInteger(n) && n > 0 ? { run: n } : {});
+  // The stops the Plan page's bar offers for plan record p, one for its turn that runs and one for its review round that
+  // runs (a plan can have both): {what, word, id, body} each, where body names the run or the round, so the engine stops
+  // that one alone and refuses the stop when a newer one runs. A run of no number of the shape names none.
+  const planStops = (p) => {
+    const k = planStopRound(p), out = [];
+    if (obj(p) && p.state === 'running') out.push({ what: `run ${p.run}`, word: 'Stop run', id: `plan-stop-${p.id}`, body: planStopOf(p.run) });
+    if (k !== null) out.push({ what: `review round ${k}`, word: 'Stop review', id: `plan-stop-review-${p.id}`, body: { round: k } });
+    return out;
+  };
   // Whether something of the plan list (GET api/plans) runs now: a plan in the state running, a review round in the
   // state running (its round), or a filing whose command runs (its filing journal). The Plan page reads the list again
   // more often while one does. A list of another shape, or none, runs nothing.
@@ -580,6 +595,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planBusy, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
     planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();

@@ -92,6 +92,24 @@ async function review(w) {
   await settle(); await settle();
 }
 
+// Bug it catches: a plan whose review round ran had no Stop, as the bar offered one for a running planner turn alone,
+// so its seats ran on and spent; or the stop named no round, so a newer round started since was the one stopped; or
+// the round that the stop ended (state stopped) was not read, so Review plan showed no round.
+test('Stop review on a running round sends a stop that names the round, and the round then shows stopped', async () => {
+  const running = { ...PLAN, round: { ...ROUND, state: 'running', findings: [] } };
+  const stopped = { ...PLAN, round: { ...ROUND, state: 'stopped', reason: 'stopped by plan stop', findings: [] } };
+  const w = await page(4, running);
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([w.planPosts.some((x) => /\/stop$/.test(x.url)) ? stopped : running]) });
+  $(w, `#plan-stop-review-${PLAN.id}`).click();
+  await settle();
+  assert.match($(w, '#plan-bar').textContent, /Stop plan 0123456789ab, review round 1/);
+  $(w, '#plan-confirm').click();
+  await settle(); await settle(); await settle();
+  assert.deepEqual(JSON.parse(JSON.stringify(w.planPosts)), [{ url: `api/plans/${PLAN.id}/stop`, body: { repo: w.planPosts[0].body.repo, round: 1, rev: PLAN.planRev } }]);
+  assert.ok(!w.document.getElementById(`plan-stop-review-${PLAN.id}`), 'no Stop is left for the stopped round');
+  assert.deepEqual(Array.from($(w, '.plan-rv-round').querySelector('.plan-seat').querySelectorAll('.chip'), (c) => c.textContent)[0], 'stopped');
+});
+
 // Bug it catches: a 7th reviewer seat armed (`plan review` refuses more than 6, so the run is lost), or the last one
 // removed (a round needs 1); or a seat changed after Review plan was armed while the bar keeps the old seats to send.
 test('the reviewers are 1 to 6, each with its own lens', async () => {

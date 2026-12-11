@@ -15,7 +15,8 @@
 # in the review folders (its own has none yet) in $STUB/pr-seen-<lens>, the lenses of the runs live as it starts in
 # $STUB/pr-with-<lens>, the Codex session files it can read as it starts (an earlier seat's) in $STUB/pr-sess-<lens>,
 # and adds "<lens>" to $STUB/pr-log; with the
-# FIFO $STUB/pr-go-<lens> it waits for a line on it first; with $STUB/pr-fail-<lens> it ends with exit 1 and an
+# FIFO $STUB/pr-go-<lens> it waits for a line on it first; with the FIFO $STUB/pr-hang-<lens> it writes its process
+# group to it and then never ends by itself (it waits on a FIFO of its own that no one writes); with $STUB/pr-fail-<lens> it ends with exit 1 and an
 # error; with $STUB/pr-timeout-<lens> it ends with exit 124 before its turn ends, as a CLI that timeout ended does;
 # else it answers the text of $STUB/pr-ans-<lens> ({"findings": []} when there is none) in its CLI's output form. As
 # the real CLIs do, Codex prints its thread (th-<lens>) first and keeps the run, with its running total of 100 input
@@ -64,6 +65,7 @@ case "$c: $* " in
 esac
 for f in "$ST"/plans/*/reviews/*/seats/*.out; do [ ! -s "$f" ] || echo "$f"; done > "$STUB/pr-seen-$l"
 [ ! -p "$STUB/pr-go-$l" ] || read -r _ < "$STUB/pr-go-$l"
+[ ! -p "$STUB/pr-hang-$l" ] || { ps -o pgid= -p $$ | tr -d ' ' > "$STUB/pr-hang-$l"; mkfifo "$STUB/pr-hold-$l" && read -r _ <> "$STUB/pr-hold-$l"; }
 [ ! -f "$STUB/pr-fail-$l" ] || { echo "the $l seat is down" >&2; exit 1; }
 [ ! -f "$STUB/pr-timeout-$l" ] || { jq -cn '{type: "item.completed", item: {type: "reasoning", text: "reading"}}'; exit 124; }
 t=$(cat "$STUB/pr-ans-$l" 2>/dev/null || echo '{"findings": []}')
@@ -140,30 +142,130 @@ t_planreviewseats() {
   [ "$(jq -s 'map(select(.review == 1)) | length' "$ST/plans/spend.jsonl")" = 7 ] || fail "each seat's spend is not in the ledger: $(cat "$ST/plans/spend.jsonl")"
   ! (: > "$ST/plans/$PRID/reviews/1/packet/key.json") 2> /dev/null || fail "the packet can be written"
 }
-# Bug it catches: a review stopped (TERM) while the Judge ran lost the spend of its reviewers, written only after the
-# Judge, so the next round checked the cap against too small a total.
+# Bug it catches: a review stopped while the Judge ran lost the spend of its reviewers, written only after the Judge,
+# so the next round checked the cap against too small a total; or plan stop, whose TERM reaches each process of the
+# review, ended the subshell that ran the Judge, so the review saved the round stopped with no ledger row for the
+# Judge. A Codex Judge, whose session file holds its usage before its turn ends, so its spend is there to price.
 t_planreviewstop() {
-  local rp fd
+  local rp pg
   pr_setup
   echo '{"findings": [{"severity": "P2", "title": "a name"}]}' > "$STUB/pr-ans-arch"
-  # pr-end-judge: the Judge stand-in writes a line to it as it exits, which the case reads before it ends.
-  mkfifo "$STUB/pr-go-judge" "$STUB/pr-end-judge" || fail "mkfifo"
-  # The review's own process, not a subshell of loop(), so the TERM reaches it.
-  CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch \
-    --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 & rp=$!
-  # The open of the Judge's FIFO for write ends only when the Judge opens it to read: the Judge runs. Then the TERM;
-  # the FIFO closes with no line, so the Judge ends too.
-  timeout "$(loadlimit 30)" bash -c 'exec 3> "$1" && kill -TERM "$2"' _ "$STUB/pr-go-judge" "$rp" \
-    || { kill -TERM "$rp"; exec {fd}<> "$STUB/pr-go-judge" && echo go >&"$fd"; wait "$rp"; exec {fd}>&-
-      timeout "$(loadlimit 30)" cat "$STUB/pr-end-judge" > /dev/null; fail "the Judge did not run: $(cat "$T/$CASE/out")"; }
+  mkfifo "$STUB/pr-hang-judge" || fail "mkfifo"
+  loop plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch --judge codex,gpt-6.1-sol,low > "$T/$CASE/out" 2>&1 & rp=$!
+  # The Judge writes its process group once it runs, and then waits for good: the read is the barrier.
+  pg=$(timeout "$(loadlimit 30)" head -n 1 "$STUB/pr-hang-judge") && [ -n "$pg" ] \
+    || { loop plan stop "$PRID" > /dev/null 2>&1; wait "$rp"; fail "the Judge did not run: $(cat "$T/$CASE/out")"; }
+  # The issue's own state: plan.json says no run is live (done), and a bare stop must find the round that runs (bug: a
+  # bare stop looked for a round only while the planner ran). The Board's --round stop is t_planreviewhaltwrite's.
+  [ "$(jq -r .state "$ST/plans/$PRID/plan.json")" = "done" ] || fail "the plan's state is not the issue's: $(cat "$ST/plans/$PRID/plan.json")"
+  loop plan stop "$PRID" > "$T/$CASE/stop" 2>&1 && grep -qx "conveyor: plan $PRID: review round 1 stopped" "$T/$CASE/stop" \
+    || { kill -TERM -- "-$pg" 2> /dev/null; wait "$rp"; fail "plan stop did not stop the round: $(cat "$T/$CASE/stop")"; }
   wait "$rp"; [ $? = 143 ] || fail "the review was not stopped while the Judge ran: $(cat "$T/$CASE/out")"
-  # Self-heals entry he00dd6ae3a46. Bug it catches: the TERM ends the review alone; the Judge stand-in, its child, reads
-  # the FIFO's end and goes on to write its files, so the case ended (and its folder was cleaned) while it still wrote.
-  # The case waits on the Judge's exit line (an event, not a poll) before it reads the ledger or ends.
-  timeout "$(loadlimit 30)" cat "$STUB/pr-end-judge" > /dev/null || fail "the Judge stand-in did not end after the review was stopped"
-  # The row keeps the seat's paid run: the stand-in's 100 input and 10 output tokens, priced above 0.
-  [ "$(jq -sc 'map(select(.review == 1) | [.seat, .cli, .step.usage.input, .step.usage.output, .usd > 0])' "$ST/plans/spend.jsonl" 2>/dev/null)" = '[[1,"codex",100,10,true]]' ] \
-    || fail "the reviewer's spend is not in the ledger after the stop: $(cat "$ST/plans/spend.jsonl" 2>/dev/null)"
+  # Self-heals entry he00dd6ae3a46. Bug it catches: the case ended (and its folder was cleaned) while the Judge stand-in
+  # still wrote. plan stop returns once each process of the review has ended (taend()), and the review is waited on.
+  ! kill -0 -- "-$pg" 2> /dev/null || fail "the Judge's process group $pg runs on after plan stop"
+  [ "$(pr_round 1 '[.state, [.seats[] | [.status, .reason]]]')" = '["stopped",[["ok",null],["failed","stopped by plan stop"]]]' ] \
+    || fail "the stopped round was not saved stopped, its Judge stopped by the stop: $(pr_round 1 .)"
+  # Each row keeps a seat's paid run: the stand-in's 100 input and 10 output tokens, priced above 0.
+  [ "$(jq -sc 'map(select(.review == 1) | [.seat, .cli, .step.usage.input, .step.usage.output, .usd > 0])' "$ST/plans/spend.jsonl" 2>/dev/null)" = '[[1,"codex",100,10,true],[2,"codex",100,10,true]]' ] \
+    || fail "the reviewer's or the Judge's spend is not in the ledger once after the stop: $(cat "$ST/plans/spend.jsonl" 2>/dev/null)"
+}
+# Bug it catches: plan stop read plan.json alone, which no review round sets running, so it said the plan had no live
+# run and the round's seats ran on and spent; or, with a planner turn live too, it stopped the turn alone; or it saved
+# a seat that had ended by itself (timed out) as stopped by the stop; or a seat the stop kept from starting, which has
+# no output, ended the review before its save, so the seats that ran were saved skipped. Stopped, the seat's process
+# group is gone, the round is saved stopped, its worktree is removed and each seat's spend is in the ledger once.
+t_planreviewhalt() {
+  local rp pg hp out
+  pr_setup
+  # Three Codex seats, run one after the other: arch times out, then scope runs until the stop, and ops never starts.
+  touch "$STUB/pr-timeout-arch" && mkfifo "$STUB/pr-hang-scope" "$T/$CASE/hold" || fail "mkfifo"
+  loop plan review "$PRID" --seat codex,gpt-6.1-sol,low,arch --seat codex,gpt-6.1-sol,low,scope --seat codex,gpt-6.1-sol,low,ops \
+    --judge claude,claude-sonnet-5-5,high > "$T/$CASE/out" 2>&1 & rp=$!
+  # The seat writes its process group once it runs, and then waits for good: the read is the barrier.
+  pg=$(timeout "$(loadlimit 30)" head -n 1 "$STUB/pr-hang-scope") && [ -n "$pg" ] \
+    || { loop plan stop "$PRID" > /dev/null 2>&1; wait "$rp"; fail "the seat did not run: $(cat "$T/$CASE/out")"; }
+  # Bug it catches: a stop confirmed for a round that has ended stopped the newer round that runs.
+  out=$(loop plan stop "$PRID" --round 2 2>&1); [ $? = 2 ] && [[ $out == *"review round 2 is not the running round of plan $PRID (round 1 is); nothing stopped"* ]] \
+    && kill -0 -- "-$pg" 2> /dev/null || { kill -TERM -- "-$pg" 2> /dev/null; wait "$rp"; fail "a stop of round 2 was not refused while round 1 runs: $out"; }
+  # Bug it catches: an empty --round was read as no round named, so the stop ended each live run.
+  out=$(loop plan stop "$PRID" --round "" 2>&1); [ $? = 2 ] && [[ $out == *'a review round is a number from 1, not ""; nothing stopped'* ]] \
+    && kill -0 -- "-$pg" 2> /dev/null || { kill -TERM -- "-$pg" 2> /dev/null; wait "$rp"; fail "plan stop --round \"\" was not refused: $out"; }
+  # A planner turn live beside the round: a process that waits for good, as run 2 of the plan.
+  bash -c 'read -r _ <> "$1"' _ "$T/$CASE/hold" & hp=$!
+  jq -c --argjson p "$hp" --arg s "$(p_started "$hp")" '. + {state: "running", run: 2, pid: $p, pstart: $s}' "$ST/plans/$PRID/plan.json" > "$T/$CASE/plan.json" \
+    && mv "$T/$CASE/plan.json" "$ST/plans/$PRID/plan.json" || fail "the plan's live turn could not be written"
+  # A stop that missed the round leaves the seat waiting for good: the case ends its group itself, so it fails and
+  # does not hang on the review.
+  loop plan stop "$PRID" > "$T/$CASE/stop" 2>&1 && [ "$(cat "$T/$CASE/stop")" = "conveyor: plan $PRID: review round 1 stopped"$'\n'"conveyor: plan $PRID: run 2 stopped" ] \
+    || { kill -TERM -- "-$pg" "$hp" 2> /dev/null; wait "$rp"; fail "plan stop did not stop the round and the turn: $(cat "$T/$CASE/stop")"; }
+  wait "$rp"; [ $? = 143 ] || fail "the review did not end stopped: $(cat "$T/$CASE/out")"
+  wait "$hp"
+  ! kill -0 -- "-$pg" 2> /dev/null || fail "the seat's process group $pg runs on after plan stop"
+  [ "$(jq -r .state "$ST/plans/$PRID/plan.json")" = stopped ] || fail "the planner turn is not stopped: $(cat "$ST/plans/$PRID/plan.json")"
+  [ "$(pr_round 1 '[.state, .reason, .pid, [.seats[] | [.status, .reason[0:23]]]]')" \
+    = '["stopped","stopped by plan stop",null,[["failed","the seat took more than"],["failed","stopped by plan stop"],["skipped","the round was stopped"],["skipped","the round was stopped"]]]' ] \
+    || fail "the round is not saved stopped, its timed out seat with its own reason, the seat it kept from starting and its Judge skipped: $(pr_round 1 .)"
+  [ ! -e "$STUB/pr-prompt-ops" ] || fail "the seat after the stop ran"
+  [ ! -e "$T/$CASE/cards/plans/$PRID.review1" ] || fail "the stopped round's worktree was left"
+  [ "$(jq -sc 'map(select(.review == 1) | [.seat, .usd > 0])' "$ST/plans/spend.jsonl" 2>/dev/null)" = '[[1,true],[2,true]]' ] \
+    || fail "each seat's spend is not in the ledger once: $(cat "$ST/plans/spend.jsonl" 2>/dev/null)"
+}
+# Bug it catches: plan stop sent its TERM to each process of the review, so the one that wrote a seat's ledger row as
+# the stop came was ended, and the round was saved stopped with no row for that seat. A stand-in review command holds
+# the round: its child, the stand-in of that write, waits until the command has the stop's TERM, then writes its row.
+t_planreviewhaltwrite() {
+  local rp d
+  pr_setup
+  d=$T/$CASE; mkdir -p "$ST/plans/$PRID/reviews/1" && mkfifo "$d/up" "$d/go" || fail "mkfifo"
+  bash -c '( trap "echo cut > \"$1/row\"; exit 143" TERM; read -r _ < "$1/go"; echo row > "$1/row" ) & c=$!
+    trap "echo go > \"$1/go\"" TERM; echo up > "$1/up"; wait "$c"; wait "$c"' _ "$d" & rp=$!
+  # The stand-in writes once its trap is set: the read is the barrier.
+  timeout "$(loadlimit 30)" head -n 1 "$d/up" > /dev/null || { kill "$rp"; fail "the stand-in review did not start"; }
+  jq -cn --argjson p "$rp" --arg s "$(p_started "$rp")" '{round: 1, state: "running", pid: $p, pstart: $s, seats: []}' > "$ST/plans/$PRID/reviews/1/round.json" \
+    || fail "the round could not be written"
+  loop plan stop "$PRID" --round 1 > "$d/stop" 2>&1 && grep -qx "conveyor: plan $PRID: review round 1 stopped" "$d/stop" \
+    || { kill -TERM "$rp" 2> /dev/null; wait "$rp"; fail "plan stop did not stop the round: $(cat "$d/stop")"; }
+  wait "$rp"
+  [ "$(cat "$d/row" 2> /dev/null)" = row ] || fail "plan stop ended the review's process that wrote a row: $(cat "$d/row" 2> /dev/null)"
+  [ "$(pr_round 1 .state)" = '"stopped"' ] || fail "the round is not saved stopped: $(pr_round 1 .)"
+}
+# Bug it catches: plan stop's TERM that came after prvwait() read the stopped mark but before its wait began set the
+# mark alone and did not cut the wait short, so the seat ran on and the stop waited in vain. The TERM is sent there: a
+# seat runs (in prvlive, as prvblind() and prvjudge() add it), prvreview()'s trap is set, the review takes the TERM,
+# then its wait begins with no check before it. The seat never ends by itself but at a bound (timeout, exit 124), so
+# the case cannot hang.
+t_planreviewtermgap() {
+  local lim
+  setup '[]'
+  lim=$(loadlimit 30)
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 9
+    prvstopped="" prvlive=(); timeout '"$lim"' tail -f /dev/null & p=$!; prvlive+=("$p")
+    trap prvterm TERM; kill -TERM "$BASHPID"; wait "$p"; rc=$?; echo "rc=$rc stopped=$prvstopped live=${#prvlive[@]}"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = "rc=143 stopped=1 live=1" ] \
+    || fail "the TERM before the wait did not end the seat (143, not the bound's 124): $(cat "$T/$CASE/run.out")"
+}
+# Bug it catches: a stop's TERM that reached a seat after its trap was set but before its CLI started only marked the
+# seat, so the CLI started and ran on (prvseat()); or a stop's wait signalled a seat's pid that the host had given to
+# another process once the seat was reaped (prvwait(), prvcut()). The stand-in CLI run (prvexec()) sends its seat that
+# TERM as it starts, then runs to a bound and writes "ran": a seat that ends it for the stop returns 143 with no "ran".
+# The other process is a child of another shell, as a reused pid is: the stop's wait must leave it be (it is then
+# killed here, 137, where the stop's TERM gives 143).
+t_planreviewseatterm() {
+  local d lim
+  setup '[]'
+  d=$T/$CASE; lim=$(loadlimit 30)
+  mkfifo "$d/pid" "$d/opid" || fail "mkfifo"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 9
+    prvexec() { read -r s < "'"$d"'/pid"; kill -TERM "$s"; timeout '"$lim"' tail -f /dev/null; echo ran > "'"$d"'/ran"; }
+    prvseat s 1 c m e wt & s=$!; echo "$s" > "'"$d"'/pid"; wait "$s"; echo "seat=$?"
+    bash -c '\''timeout "$1" tail -f /dev/null & echo "$!" > "$2/opid"; wait "$!"; echo "other=$?" > "$2/other"'\'' _ '"$lim"' "'"$d"'" 2> /dev/null & b=$!
+    read -r o < "'"$d"'/opid"; prvstopped=1 prvlive=("$o"); prvwait "$o" 2> /dev/null; kill -KILL "$o"; wait "$b"'
+  [ "$(tail -n 1 "$T/$CASE/run.out")" = seat=143 ] && [ ! -e "$d/ran" ] \
+    || fail "the seat's CLI ran on after a TERM that came before it started: $(cat "$T/$CASE/run.out" "$d/ran" 2> /dev/null)"
+  [ "$(cat "$d/other" 2> /dev/null)" = other=137 ] || fail "the stop's wait signalled a process that is not its seat: $(cat "$d/other" 2> /dev/null)"
 }
 # Self-heals entry h0a6824439a44. Bug it catches: a Codex seat kept its session file under its home's sessions/ after
 # it was priced, and a Claude seat its transcript under its config folder, where a seat that ended later, or the

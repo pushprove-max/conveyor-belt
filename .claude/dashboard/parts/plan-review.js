@@ -69,11 +69,14 @@
   // decision's name to its sha256, the entries of another shape left out; null when it is no list.
   const shasOf = (m) => (Array.isArray(m) ? new Map(m.filter((x) => obj(x) && text(x.artifact) && x.artifact.startsWith('decision/') && text(x.sha256))
     .map((x) => [x.artifact.slice(9), x.sha256])) : null);
+  // The states a round can be in (round.json, lib/planreview.sh), each with the tone of its chip: a round that plan
+  // stop ended is stopped.
+  const ROUND_TONE = { running: 'info', done: 'ok', failed: 'bad', stopped: 'warn' };
   function roundOf(p) {
     const r = obj(p) ? p.round : null;
     if (r === undefined || r === null) return { round: null, bad: '', left: 0 };
     const no = (why) => ({ round: null, bad: why, left: 0 });
-    if (!obj(r) || !nat(r.round, 1) || !['running', 'done', 'failed'].includes(r.state)) return no('it has no round number or state of the shape the Board reads');
+    if (!obj(r) || !nat(r.round, 1) || !Object.hasOwn(ROUND_TONE, r.state)) return no('it has no round number or state of the shape the Board reads');
     if (!obj(r.key) || !nat(r.key.planRev, 0)) return no(`round ${r.round} has no planRev in its key`);
     if (!Array.isArray(r.seats) || !Array.isArray(r.findings === undefined ? [] : r.findings)) return no(`round ${r.round} has no list of seats or findings`);
     const seats = r.seats.map(seatOf);
@@ -326,7 +329,7 @@
     const box = h('div', 'plan-seats plan-rv-round'), top = h('div', 'plan-seat'), n = returned(r);
     const ret = ctx.chip(`${n.ok} of ${n.of} reviewer${n.of === 1 ? '' : 's'} returned`, n.ok === n.of ? 'ok' : 'warn');
     ret.id = 'plan-rv-returned';
-    top.append(h('strong', null, `Review round ${r.n}`), ctx.chip(r.state, r.state === 'done' ? 'ok' : r.state === 'failed' ? 'bad' : 'info'), ret,
+    top.append(h('strong', null, `Review round ${r.n}`), ctx.chip(r.state, ROUND_TONE[r.state]), ret,
       ctx.chip(why ? 'Review stale' : 'Current rev', why ? 'warn' : 'ok'));
     box.append(top);
     if (why) box.append(ctx.text.fill(h('p', 'board-from plan-rv-stale'), `Review stale: ${why}.`, '', new Set(), 'why'));

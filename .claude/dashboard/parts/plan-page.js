@@ -251,9 +251,8 @@
   // Action act ('resume' or 'stop') of the saved plan p armed, bound to p's planRev in list. The rev goes in the body,
   // and the host refuses the act once the plan is at another one, so a run started after Confirm and run's last read is
   // not stopped or run again. A stop sends the run it names too (body {run}): the engine refuses it when another run of
-  // the plan lives by then.
+  // the plan lives by then; a stop of a review round names that round (body {round}), refused when a newer one runs.
   const armOn = (act, p, list, label, body = {}) => arm({ act, id: p.id, rev: CT().planRevOf(list, p.id), words: revWords(list, p.id), label, body: { ...body, rev: p.planRev } });
-  const stopOf = (n) => (Number.isInteger(n) && n > 0 ? { run: n } : {});
   function bar(h, ctx, dr, r) {
     const box = h('div', 'plan-bar');
     box.id = 'plan-bar';
@@ -263,12 +262,12 @@
         button(h, 'Confirm and run', 'btn btn-primary', 'plan-confirm', dr.busy, confirm), button(h, 'Cancel', 'btn btn-quiet', 'plan-cancel', false, disarm));
       box.append(row);
     }
-    plansIn(r).filter((p) => p.state === 'running').forEach((run) => {
+    plansIn(r).forEach((p) => CT().planStops(p).forEach((s) => {
       const row = h('div', 'plan-bar-row plan-bar-run');
-      row.append(ctx.chip('running', 'info'), h('span', 'plan-bar-what', `Plan ${run.id}, run ${run.run}, is running.`),
-        button(h, 'Stop run', 'btn', `plan-stop-${run.id}`, dr.busy, () => armOn('stop', run, r.list, `Stop plan ${run.id}, run ${run.run}`, stopOf(run.run))));
+      row.append(ctx.chip('running', 'info'), h('span', 'plan-bar-what', `Plan ${p.id}, ${s.what}, is running.`),
+        button(h, s.word, 'btn', s.id, dr.busy, () => armOn('stop', p, r.list, `Stop plan ${p.id}, ${s.what}`, s.body)));
       box.append(row);
-    });
+    }));
     if (dr.note) {
       const row = h('div', 'plan-bar-row');
       row.append(ctx.chip(dr.note.word, dr.note.tone), ctx.text.fill(h('span', 'plan-bar-what'), dr.note.text, '', new Set(), 'why'));
@@ -388,15 +387,15 @@
   // Action name (more, review, mockup, file or stop) of the plan in view armed in the bar, bound to its planRev; why it
   // cannot be armed goes to the chat for a chat command (chat), else to the bar. Like every action here, a stop is of
   // the plan in view and never of another plan, whose answer the chat may still follow: its run is CT_SHELL.planStopRun's.
-  // The stop names that run, so the host refuses it when another run of the plan has started since (`plan stop`). A
-  // review is armed only while Review plan is open (stage 4, CT_SHELL.planStages), as its button is.
+  // The stop names that run, or with none its review round that runs (CT_SHELL.planStopRound), so the host refuses it
+  // when a newer one of the plan has started since (`plan stop`). A review is armed only while Review plan is open (stage 4, CT_SHELL.planStages), as its button is.
   function run(name, chat) {
     const { repo } = view, dr = draftOf(repo), r = readOf(repo), p = planOf(repo), D = window.PLAN_DEC;
     const fail = (text) => { if (chat) say(repo, 'error', text); else dr.note = { word: 'not armed', tone: 'bad', text }; paint(); };
     if (!p) return fail('Start or resume a plan first: there is no plan to run it on.');
     if (name === 'stop') {
-      const n = CT().planStopRun(dr.live, p);
-      return n === null ? fail(`No run of plan ${p.id} is running.`) : armOn('stop', p, r.list, `Stop plan ${p.id}, run ${n}`, stopOf(n));
+      const n = CT().planStopRun(dr.live, p), k = n === null ? CT().planStopRound(p) : null;  // with no run, its round that runs
+      return n === null && k === null ? fail(`No run of plan ${p.id} is running.`) : armOn('stop', p, r.list, `Stop plan ${p.id}, ${n === null ? `review round ${k}` : `run ${n}`}`, n === null ? { round: k } : CT().planStopOf(n));
     }
     if (name === 'review') {
       const st = stagesOf(repo, 4), shut = st.at !== 4 && st.stages.find((s) => s.n < 4 && !s.done);

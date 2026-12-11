@@ -365,6 +365,26 @@ test('planStopRun: the run the chat follows of this plan, else the run the list 
   assert.equal(CT.planStopRun(null, { ...p, state: 'done' }), null, 'no run of a plan that is not running');
 });
 
+// Bug it catches: a plan whose review round runs (plan.json not running) offered no stop, so its seats ran on and spent;
+// or none while a planner turn of the plan runs too (Stop review hidden); or a stop of a round that has ended.
+test('planStopRound: the running review round of a plan, a turn of it live or not, else none', () => {
+  const p = { id: '0123456789ab', state: 'done', run: 2, round: { round: 3, state: 'running' } };
+  assert.equal(CT.planStopRound(p), 3);
+  assert.equal(CT.planStopRound({ ...p, round: { round: 3, state: 'stopped' } }), null, 'a round that ended');
+  assert.equal(CT.planStopRound({ ...p, state: 'running' }), 3, 'a running turn does not hide the round');
+  assert.equal(CT.planStopRound({ ...p, round: null }), null, 'no round');
+});
+
+// Bug it catches: a plan whose planner turn and review round both run showed Stop run alone, so the round's seats could
+// not be stopped without the turn; or Stop review sent no round, so it stopped a newer round started since.
+test('planStops: a stop for the turn that runs and one for the round that runs, each naming its own', () => {
+  const p = { id: '0123456789ab', state: 'running', run: 2, round: { round: 3, state: 'running' } };
+  assert.deepEqual(JSON.parse(JSON.stringify(CT.planStops(p).map((s) => [s.word, s.id, s.what, s.body]))), [
+    ['Stop run', 'plan-stop-0123456789ab', 'run 2', { run: 2 }],
+    ['Stop review', 'plan-stop-review-0123456789ab', 'review round 3', { round: 3 }]]);
+  assert.equal(CT.planStops({ ...p, state: 'done', round: { round: 3, state: 'done' } }).length, 0, 'nothing runs');
+});
+
 // Plan's Markdown part (parts/plan-md.js, window.PLAN_MD), drawn with an element maker of plain objects. Its inline
 // pattern is built from the shared text part's code span pattern; these answers hold no code span, so a pattern that
 // never matches stands in for it.

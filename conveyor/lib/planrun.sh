@@ -583,18 +583,31 @@ planrun() {
   rm -f "$d/runs/$n.prompt"
   planlocked "$id" planfinish "$id" "$n" "$st" "$why"
 }
-# <id> [<run>] [<planRev>]: its live run ended with the whole tree it started (taend(), lib/testaction.sh), and the run
+# <id> [<run>] [<planRev>] [<round>]: its live run ended with the whole tree it started (taend(), lib/testaction.sh), and the run
 # ended stopped (planfinish()); its talk, events and earlier runs' files are kept. No lock is held while the tree ends,
 # as the runner takes the plan's lock to write its own end. A plan with no live run is left as it is. What it prints is
 # the state the run's end event holds (planfinish()): a run whose CLI had ended before the stop reached it is recorded
 # by its runner as it ended (done, say), and the stop then says so. The event, not the record, as a resume can start the
 # next run once the lock is let go (bug: the stop printed that run's state as the end of the one it stopped). With a run, another live run is refused (exit 2); with a
 # planRev, a record at another one (a run started since the caller read it) is refused (exit 2): nothing is stopped,
-# and both are checked on the same read the stop acts on.
+# and both are checked on the same read the stop acts on. With no run named, a running review round of the plan (its
+# latest, round.json, which plan.json does not name) is stopped too, first (prvhalt(), lib/planreview.sh), and the run
+# after it when one lives (bug: a live run left the round's seats running). With a round, only that round is stopped:
+# while another round runs, it is refused (exit 2), so a stop confirmed for a round that has ended stops no newer one.
 planstop() {
-  local id=$1 want=${3:-} r state pid ps n rev
+  local id=$1 want=${3:-} k=${4:-} r state pid ps n rev l
   r=$(<"$PLANS/$id/plan.json") && jqget "$r" state state pid pid pstart ps run n planRev rev || return 1
   [ -z "$want" ] || [ "$rev" = "$want" ] || { planrevdie "$id" "$rev" "$want"; return; }
+  if [ -z "${2:-}" ]; then
+    l=$(prvrunning "$id") || return 1
+    if [ -n "$k" ]; then
+      [ -z "$l" ] || [ "$l" = "$k" ] || { plandie "review round $k is not the running round of plan $id (round $l is); nothing stopped"; return; }
+      [ -f "$PLANS/$id/reviews/$k/round.json" ] || { plandie "plan $id has no review round $k; nothing stopped"; return; }
+      prvhalt "$id" "$k"; return
+    fi
+    [ -z "$l" ] || prvhalt "$id" "$l" || return 1
+    [ -z "$l" ] || [ "$state" = running ] || return 0
+  fi
   [ "$state" = running ] || { echo "conveyor: plan $id has no live run (its last ended $state); nothing changed"; return 0; }
   [ -z "${2:-}" ] || [ "$2" = "$n" ] || { plandie "run $2 is not the live run of plan $id (run $n is); nothing stopped"; return; }
   ! p_alive "$pid" "$ps" || taend "$pid"
@@ -832,30 +845,37 @@ planlist() {
 # <subcommand> <its arguments>: the one plancmd names; a wrong form is refused (exit 2) with the forms conveyor.sh's
 # command table gives (`conveyor.sh` with no command prints them).
 plancmd() {
-  local c=${1:-} m run=''
+  local c=${1:-} m run='' rnd='' rs='' ks=''
   shift
   [ ! -d "$PLANS" ] || planhome || { plandie "the plans folder $PLANS could not be made open to its owner alone; nothing done" 1; return; }
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
-    step:2 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-4] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
+    step:2 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
-      # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run>]`.
-      [ "$c" != stop ] || { m=' [<run>]'; (($# % 2)) || run=${!#}; }
-      [[ $c != resume && $c != stop && $c != draft || $# = 1 || ($c = stop && $# = 2) || ($2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
+      # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
+      # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
+      # as given (rs, ks), so an empty one is refused, not read as none (bug: `--round ""` stopped each live run).
+      if [ "$c" = stop ]; then
+        m=' [<run> | --round <n>]'
+        if (($# % 2)) && [ $# -ge 3 ] && [ "${*: -2:1}" = --round ]; then rnd=${!#} ks=1; set -- "${@:1:$#-2}"
+        elif ! (($# % 2)); then run=${!#} rs=1; fi
+      fi
+      [[ $c != resume && $c != stop && $c != draft || $# = 1 || ($c = stop && $# = 2 && -z $ks) || ($2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
         || { plandie "plan $c takes <id> [--rev <planRev>]$m, not: $*"; return; }
       [[ $c != pick || $# = 3 || ($4 = --rev && $5 =~ ^(0|[1-9][0-9]{0,8})$) ]] \
         || { plandie "plan pick takes <id> <decision> <option | none> [--rev <planRev>], not: $*; nothing changed"; return; }
       # A filing's --rev comes first, then pfclaim()'s own words; with no --rev, a fourth word is refused there.
       [[ $c != file || ${2-} != --rev || ${3-} =~ ^(0|[1-9][0-9]{0,8})$ ]] \
         || { plandie "plan file takes <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: $*; nothing filed"; return; }
-      [ -z "$run" ] || [[ $run =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a run is a number from 1, not $run; nothing stopped"; return; }
+      [ -z "$rs" ] || [[ $run =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a run is a number from 1, not \"$run\"; nothing stopped"; return; }
+      [ -z "$ks" ] || [[ $rnd =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a review round is a number from 1, not \"$rnd\"; nothing stopped"; return; }
       case $c in
         step) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" ;;
         mockup) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" mockup ;;
         draft) planlocked "$1" planat "$1" "${3:-}" plango "$1" "$PLANDRAFT" draft ;;
         resume) planlocked "$1" planat "$1" "${3:-}" plango "$1" "" ;;
-        stop) planstop "$1" "$run" "${3:-}" ;;
+        stop) planstop "$1" "$run" "${3:-}" "$rnd" ;;
         pick) planlocked "$1" planat "$1" "${5:-}" planpick "$1" "$2" "$3" ;;
         review) prvreview "$@" ;;
         artifact) prvartifact "$@" ;;
@@ -865,6 +885,6 @@ plancmd() {
         preflight) pfpreflight "$1" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }
