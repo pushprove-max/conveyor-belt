@@ -104,7 +104,9 @@ testcardact() { # <hold | release | shut> <card id>...
 # was made with (filedheld: the issue was held then) loses that hold (testcardact()), so it is picked in its turn. One
 # line a part on stderr: each part released, and each part that stays held for another reason: a wait on the cards
 # its `Depends on:` lines name that are not done (by testpick()'s reading: TALANDED, TADEPLANDED, lib/paths.sh), a
-# hold of its own (`control hold <card id>`), or its card's block for your yes to a visible change. A part held by the
+# hold of its own (`control hold <card id>`), its card's block for your yes to a visible change, or its card's block on
+# a sibling shut without landing (waitsOn, partshut(), lib/partwait.sh: bug, such a part had no line); that line gives
+# no id to shut, as the part's entry id can name an older card of it. A part held by the
 # issue's hold that also waits loses that hold, as the pick takes it once the cards it waits on are done. With no such
 # part, one line says so. The record and the lines go to jq on its input and in files: Linux refuses an argument of
 # 128 KiB or more. Bug: the parts kept the issue's hold, and the release of the issue stopped at the umbrella, so the
@@ -127,6 +129,8 @@ umbrellaparts() { # <issue>...
         elif .held == true then "own\u001f\(.id)\u001f\($n)\u001f"
         elif (.card | type) == "string" and (ended(.card) | .step == "blocked" and ((.reason | strings) // "" | startswith($yes)))
         then "yes\u001f\(.id)\u001f\($n)\u001f\(.card)"
+        elif (.card | type) == "string" and $w != "" and (ended(.card) | .step == "blocked" and (.waitsOn | type) == "string")
+        then "shut\u001f\(.id)\u001f\($n)\u001f\(ended(.card).waitsOn)"
         elif .card == null and $w != "" then "wait\u001f\(.id)\u001f\($n)\u001f\($w)" else empty end] as $p
       | if $p == [] then "none\u001f\u001f\($n)\u001f" else $p[] end' --args "$@") \
     || { echo "conveyor: the parts of #$* could not be read, so none was released; run the release again" >&2; return 1; }
@@ -136,6 +140,7 @@ umbrellaparts() { # <issue>...
       relwait) ids+=("$id"); out+=("conveyor: card $id, a part of #$n, is released from the hold of #$n but stays held: it waits on card $w, which has not landed; it is picked in its turn once that card lands") ;;
       wait) out+=("conveyor: card $id, a part of #$n, stays held: it waits on card $w, which has not landed; it is picked in its turn once that card lands") ;;
       own) out+=("conveyor: card $id, a part of #$n, stays held: it has a hold of its own; release it with \`conveyor.sh control release $id\`") ;;
+      shut) out+=("conveyor: card $id, a part of #$n, stays blocked: it waits on card $w, which was shut without landing; retry that card with \`conveyor.sh retry $w\`, or shut this part") ;;
       yes) out+=("conveyor: card $id, a part of #$n, stays held: its card $w waits for your yes to a visible change; answer it in Needs you on the Board") ;;
       none) out+=("conveyor: #$n is the umbrella of a split: none of its parts is held by its hold, so no part was released") ;;
     esac

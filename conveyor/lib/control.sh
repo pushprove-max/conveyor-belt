@@ -1942,7 +1942,9 @@ control() { # [action [arguments]]
       # the Board showed when Queue was pressed: the umbrella is never queued; its slices are. The release of one whose
       # slices are cards with no GitHub issue (um, splitrefuse --cards) is saved on it, dated in released, but it stays
       # held (pylib.control's umbrellas key); after the write, its parts held by its hold are released (umbrellaparts()).
-      if [ -z "${CONVEYOR_RELEASEBY:-}" ] && [ "$a" = release ]; then um=$(splitrefuse --cards "$c" "$@") || return
+      # Not a release --plain (pw set): its Undo, hold --released, skips an issue still held, so it could not hold the
+      # parts again; such an umbrella is refused. Bug: Order first released the parts, and its Undo left them released.
+      if [ -z "${CONVEYOR_RELEASEBY:-}" ] && [ "$a" = release ] && [ -z "$pw" ]; then um=$(splitrefuse --cards "$c" "$@") || return
         [ -z "$um" ] || declare -F umbrellaparts >/dev/null \
           || { echo "conveyor: the release of an umbrella needs umbrellaparts() (lib/testcardact.sh), which this command did not load; nothing changed" >&2; return 1; }
       elif [ -z "${CONVEYOR_RELEASEBY:-}" ]; then splitrefuse "$c" "$@" || return; fi

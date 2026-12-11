@@ -60,6 +60,48 @@ t_umbrellarelease() {
     || fail "a second control release 8 (exit $rc) did not say that no part of #8 is held: $err"
 }
 
+# Bug it catches (F1 of the review of #3230): the release of #7 printed no line for part $b, which the pick had given a
+# card blocked on its shut sibling $a, as the line of a waiting part needed a part with no card. The split of #7: $b
+# depends on $a, $a's card $ac is shut by the owner, and $b has card $bc blocked on it (the picked and blocked lines
+# partshut(), lib/partwait.sh, writes); no part is held.
+t_umbrellashutwait() {
+  setup "$(jq -cs . <(issue 7 2026-01-01))"
+  local a=c20261201T000001-x-0 b=c20261201T000002-x-0 ac=c20261201T000003-x-0 bc=c20261201T000004-x-0 rc=0 err
+  { recln c1-7 7 split | jq -c --arg a "$a" --arg b "$b" '.split = {verdict: "split", filed: [], cards: [$a, $b]}'
+    recln "$ac" 0 picked | jq -c --arg a "$a" '.entry = $a'
+    recln "$ac" 0 closed "shut by the owner"
+    recln "$bc" 0 picked | jq -c --arg b "$b" '.entry = $b'
+    recln "$bc" 0 blocked "waits on $ac (t), which was shut without landing: retry the sibling, or shut this part" | jq -c --arg k "$ac" '.waitsOn = $k'; } > "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions" && jq -cn --arg a "$a" --arg b "$b" --arg ac "$ac" --arg bc "$bc" '
+    {title: "t", label: "Split part of #7", parent: 7, foreman: false, file: null} as $x
+    | {cards: [$x + {id: $a, card: $ac, body: "Do a."}, $x + {id: $b, card: $bc, depBlocks: [$bc], body: "Do b.\n\nDepends on: \($a)"}]}' \
+    > "$ST/testactions/cards.json" || fail "the parts could not be written"
+  loop control hold 7 >/dev/null 2>&1 || fail "hold 7 was refused"
+  err=$(loop control release 7 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 0 ] || fail "control release 7 exited $rc: $err"
+  grep -qxF "conveyor: card $b, a part of #7, stays blocked: it waits on card $ac, which was shut without landing; retry that card with \`conveyor.sh retry $ac\`, or shut this part" <<<"$err" \
+    || fail "control release 7 did not name part $b, blocked on the shut card $ac: $err"
+}
+
+# Bug it catches (F2 of the review of #3230): the Board's Order first, `release --plain 7`, on the umbrella of a split
+# into cards released its parts but kept #7 held, so the Undo's `hold --released` skipped #7 and the parts stayed
+# released. Now it is refused as before, and nothing changes: the parts keep #7's hold and #7 has no release date.
+t_umbrellaplain() {
+  setup "$(jq -cs . <(issue 7 2026-01-01))"
+  local a=c20261201T000001-x-0 rc=0 err
+  loop control hold 7 >/dev/null 2>&1 || fail "hold 7 was refused"
+  recln c1-7 7 split | jq -c --arg a "$a" '.split = {verdict: "split", filed: [], cards: [$a]}' > "$ST/cards.jsonl"
+  mkdir -p "$ST/testactions" && jq -cn --arg a "$a" '{cards: [{id: $a, card: null, title: "t", body: "Do a.", label: "Split part of #7",
+    parent: 7, foreman: false, file: null, held: true, filedheld: true}]}' > "$ST/testactions/cards.json" || fail "the part could not be written"
+  err=$(loop control release --plain 7 2>&1 >/dev/null) || rc=$?
+  [ "$rc" = 2 ] && grep -qF "conveyor: #7 is the umbrella of the split of card c1-7" <<<"$err" \
+    || fail "control release --plain 7, the umbrella of a split into cards, was not refused (exit $rc): $err"
+  [ "$(jq -c '[.cards[0].held, .cards[0].filedheld]' "$ST/testactions/cards.json")" = '[true,true]' ] \
+    || fail "control release --plain 7 released part $a: $(cat "$ST/testactions/cards.json")"
+  [ "$(jq -c '[.held, .released["7"]]' "$ST/control.json")" = '[[7],null]' ] \
+    || fail "control release --plain 7 changed the record of #7: $(cat "$ST/control.json")"
+}
+
 # Bug it catches (the owner's hold of an issue the loop has picked): `control hold 7` while a card of #7 was in flight
 # printed only "saved", which the Foreman read as a stop, though the card ran on and split. Now a line on stderr names
 # the card, says it runs on and that the hold counts for its split parts and the next card. #8, whose card landed, gets
