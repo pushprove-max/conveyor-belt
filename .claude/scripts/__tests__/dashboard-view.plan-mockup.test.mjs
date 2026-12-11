@@ -713,3 +713,66 @@ test('a change made with a reply open keeps the pin another tab saved, and leave
   assert.equal(undo, null, 'no Undo goes back past tab B\'s pin 200');
   assert.equal(puts[0].find((x) => x.id === 'pin-2').status, 'addressed', 'the PUT keeps tab A\'s change');
 });
+
+// Review F1, F2, E1 and E3 of the fifth follow-up. Bug it catches: a poll begun while tab A's first PUT was in flight
+// read tab B's pin #200 and tab B's reply to pin 2, both saved after that PUT was stored. Undo, clicked while that PUT
+// was still in flight, queued a send; once the PUT's answer came, the lab could not tell the poll from one read
+// before the PUT, passed over it, and the queued send PUT the 199 pins from before, which erased pin #200 and the reply.
+test('Undo clicked while a PUT is in flight keeps the pin and reply another tab saved meanwhile', async () => {
+  const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
+  let answer = null, poll = null;
+  const ok = { ok: true, status: 200, text: () => Promise.resolve('') };
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    puts.push(JSON.parse(opt.body).pins);
+    return puts.length > 1 ? Promise.resolve(ok) : new Promise((done) => { answer = () => done(ok); });
+  };
+  $(w, '#plan-pin-stat-pin-2').click();                                     // tab A marks pin 2 addressed
+  advance(w, 1000); await settle();                                         // its PUT is sent; the host stores it
+  const stored = host.map((p) => (p.num === 2 ? { ...p, status: 'addressed', replies: ['Tab B reply'] } : p)).concat(at(200, 'Tab B 200'));
+  const reply = (got) => ({ ok: true, status: 200, json: () => got });
+  w.plansReply = () => reply(new Promise((done) => { poll = () => done([{ ...PLAN, pins: stored }]); }));
+  w.clock += 60000;
+  next(w, full());                                                          // tab A's poll begins: tab B's saves are in
+  await settle(); await settle();
+  assert.ok(poll, 'the poll reads the plan list, and its answer waits');
+  w.plansReply = () => reply(Promise.resolve([{ ...PLAN, pins: stored }]));
+  $(w, '#plan-pin-stat-pin-3').click();                                     // pin 3 addressed: its PUT waits
+  $(w, '#plan-pin-undo').click();                                           // Undo while the first PUT is in flight
+  poll(); await settle(); await settle();                                   // the poll's answer comes
+  answer(); await settle(); await settle();                                 // then the first PUT's, before the queued send
+  advance(w, 1000); await settle(); await settle(); await settle();
+  assert.equal(puts.length, 2, 'tab A sends the first list, then one more');
+  assert.ok(puts[1].some((x) => x.note === 'Tab B 200'), 'the PUT after Undo keeps tab B\'s pin 200');
+  assert.deepEqual(puts[1].find((x) => x.id === 'pin-2').replies, ['Tab B reply'], 'the PUT keeps tab B\'s reply to pin 2');
+  assert.equal(puts[1].find((x) => x.id === 'pin-2').status, 'addressed', 'the PUT keeps pin 2 addressed');
+  assert.equal(puts[1].find((x) => x.id === 'pin-3').status, 'open', 'the PUT has pin 3 open again');
+  assert.equal(puts[1].length, 200, 'no pin is put twice');
+});
+
+// Review E2 of the fifth follow-up. Bug it catches: a PUT that changed no pin made a poll begun while it was in flight
+// count as read after it, so a pin #200 that poll read and tab B then deleted was sent back by tab A's next change.
+test('a pin another tab deleted after a PUT with no change stays deleted at the next change', async () => {
+  const w = await page(undefined, { ...PLAN, pins: host }), fetch = w.fetch, puts = [];
+  let answer = null;
+  const ok = { ok: true, status: 200, text: () => Promise.resolve('') };
+  w.fetch = (url, opt) => {
+    if (!opt || opt.method !== 'PUT') return fetch(url, opt);
+    puts.push(JSON.parse(opt.body).pins);
+    return puts.length > 1 ? Promise.resolve(ok) : new Promise((done) => { answer = () => done(ok); });
+  };
+  $(w, '#plan-pin-stat-pin-2').click();                                     // tab A marks pin 2 addressed
+  $(w, '#plan-pin-undo').click();                                           // and clicks Undo before it is sent
+  advance(w, 1000); await settle();                                         // a PUT with no change is in flight
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: host.concat(at(200, 'Tab B 200')) }]) });
+  w.clock += 60000;
+  next(w, full());                                                          // tab A's poll reads tab B's pin 200
+  await settle(); await settle();
+  answer(); await settle(); await settle();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: host }]) });  // tab B deletes it
+  $(w, '#plan-pin-stat-pin-4').click();                                     // tab A's next change
+  advance(w, 1000); await settle(); await settle(); await settle();
+  assert.equal(puts.length, 2, 'tab A sends the empty change, then its next one');
+  assert.ok(!puts[1].some((x) => x.num === 200), 'the next PUT does not put back pin 200');
+  assert.equal(puts[1].find((x) => x.id === 'pin-4').status, 'addressed', 'the next PUT keeps tab A\'s change');
+});

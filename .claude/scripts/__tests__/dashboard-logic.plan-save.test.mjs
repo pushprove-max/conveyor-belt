@@ -269,3 +269,22 @@ test('mockup lab: a read during the wait after Undo is merged into the PUT, so a
     assert.deepEqual(host.took.map((l) => l.map((p) => [p.num, p.status])), [[[1, 'open'], [2, 'open'], [3, 'open']]]);
   } finally { delete MKW.setTimeout; delete MKW.fetch; }
 });
+
+// Bug it catches: after a read passed over as one that may be from before the lab's last PUT ended (it may hold another
+// tab's pins), the plan list read again before the next PUT failed, and the lab sent its pins from before anyway.
+test('mockup lab: a failed read of the plans before a PUT is said, and the pins are not sent', async () => {
+  const dr = {}, st = MK.stateOf(dr, rec([]));
+  st.pins = pins(1);
+  await kept(st, { ok: true, status: 200 });                    // tab A's first PUT
+  MK.stateOf(dr, readAt(pins(1, 2), st.put.ended - 1));         // a read begun while it was in flight: passed over
+  const timers = [], sent = [];
+  Object.assign(MKW, { setTimeout: (fn) => timers.push(fn), fetch: (url, opt) => { sent.push(opt); return Promise.resolve({ ok: true, status: 200 }); } });
+  try {
+    st.pins = pins(1, 3);
+    MK.keepPins(st, { plan: { id: 'p1' }, repo: 'r', paint() {}, read: () => Promise.resolve({ list: [], failed: 'the server answered 500' }) });
+    timers.splice(0).forEach((fn) => fn());
+    await new Promise((done) => setImmediate(done));
+  } finally { delete MKW.setTimeout; delete MKW.fetch; }
+  assert.deepEqual(sent, [], 'no PUT is sent');
+  assert.equal(st.said, 'The pins are not kept on the host: the server answered 500. They are kept at the next change.');
+});

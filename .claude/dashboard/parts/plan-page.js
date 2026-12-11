@@ -893,7 +893,7 @@
       body = [window.PLAN_DEC.el(h, ctx, { plan, dr, busy: dr.busy, talk: (dr.talk[plan.id] || {}).messages, labOpen: CT().planStages(window.PLAN_MOCKUP.savedOf(plan), 3).at === 3, run: (name) => run(name, false), pick: decide,
         custom: customize, send: sendChoices, stage: pick, go: (id) => { window.PLAN_DEC.stateOf(dr, plan.id).active = id; paint(); } })];
     } else if (s.n === 3) {
-      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), iterate: pinsTurn })];
+      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), iterate: pinsTurn, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
     } else if (s.n === 4) {
       body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy: dr.busy, seat: seatFor,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),

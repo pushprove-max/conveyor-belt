@@ -90,7 +90,7 @@
       const pins = pinsOf(plan);
       dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
         draft: null, reply: null, undo: null, said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
-        seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), at: rawPins(plan), ended: 0, took: BEGAN.get(plan) || 0 } };
+        seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), at: rawPins(plan), ended: 0, took: BEGAN.get(plan) || 0, stale: false } };
     }
     hostPins(dr.mock[plan.id], plan);
     return dr.mock[plan.id];
@@ -109,7 +109,10 @@
   // newer record is merged with them (merge()), so the next PUT keeps the pins another page saved; an edit or reply
   // open on a pin the merge drops is closed, its text said. Each newer record a read gave is the host's list then, so
   // it is the merge's base (put.base) even when it gives a list of put.known: else a pin another page deleted and put
-  // back would be held as still in the base, and a merge would drop it as deleted here.
+  // back would be held as still in the base, and a merge would drop it as deleted here. A read passed over that began
+  // after the one taken but not after the lab's last PUT ended may hold pins another page saved after that PUT: its list
+  // cannot tell, so the lab's next PUT reads the plan list again first (put.stale: keepPins()). Bug: Undo or the next
+  // PUT then sent the list from before, and erased a pin another page saved while the PUT was in flight.
   function hostPins(st, plan, mine = false) {
     if (!(BEGAN.get(st.held) > BEGAN.get(plan))) st.held = plan;
     plan = st.held;
@@ -117,8 +120,9 @@
     if (plan === st.seen || (!mine && (put.busy || put.waiting || put.again || st.draft || st.reply))) return;
     st.seen = plan;
     if (began !== undefined) {
-      if (began <= put.took || began <= put.ended) return;
-      put.took = began; put.known = put.known.slice(-1);
+      if (began <= put.took) return;
+      if (began <= put.ended) { put.stale = true; return; }
+      put.took = began; put.known = put.known.slice(-1); put.stale = false;
     }
     const host = pinsOf(plan), text = canon(host), at = put.known.indexOf(text), base = put.base;
     if (began !== undefined || at < 0) { put.base = clone(host); put.at = rawPins(plan); }  // a newer read gives the host's list now, also one this lab sent
@@ -312,15 +316,35 @@
   // first (hostPins()), so the PUT keeps a pin another page saved then. Each PUT has the base put.at, so the host
   // refuses it when another page saved pins this lab has not read yet (they are merged at the next read: put.fail).
   // Bug: a PUT sent before that read (also Undo's) replaced the host's list and erased those pins. A refusal is said in
-  // the lab until a later PUT is taken. The mark() of each PUT's end is kept (put.ended: hostPins()).
+  // the lab until a later PUT is taken. The mark() of each PUT's end is kept (put.ended: hostPins()). After a read passed
+  // over as one that may be from before that end (put.stale), the plan list is read again (api.read()) and its record
+  // taken first, so the PUT keeps a pin another page saved while the last PUT was in flight; a failed read is said as a
+  // refusal.
   function keepPins(st, api) {
     if (typeof window.fetch !== 'function') return;
     const put = st.put, gen = ++put.gen, id = api.plan.id, repo = api.repo;
+    const refused = (why) => { st.said = put.fail = `The pins are not kept on the host: ${why}. They are kept at the next change.`; api.paint(); };
     const send = () => {
       if (put.busy) { put.again = true; return; }
       const was = st.pins;
       hostPins(st, st.held, true);
       if (st.pins !== was) api.paint();
+      if (put.stale) {
+        put.busy = true; put.again = false;
+        api.read().then((r) => {
+          const plan = (Array.isArray(r.list) ? r.list : []).find((p) => obj(p) && p.id === id);
+          if (r.failed || !plan) return r.failed || `the plan list has no plan ${id}`;
+          const was = st.pins;
+          hostPins(st, plan, true); put.stale = false;  // the read began after the last PUT ended: its record is taken
+          if (st.pins !== was) api.paint();
+          return '';
+        }, failure).then((why) => {
+          put.busy = false;
+          if (why) refused(why);
+          if (!put.waiting && (!why || put.again)) send();
+        });
+        return;
+      }
       put.busy = true; put.again = false;
       const pins = clone(st.pins), base = put.at;
       put.known = put.known.concat(canon(pins)).slice(-KNOWN);
@@ -330,7 +354,7 @@
         .then((why) => {
           put.busy = false; put.ended = mark();
           if (!why) { put.base = pins; put.at = pins; }
-          if (why) { st.said = put.fail = `The pins are not kept on the host: ${why}. They are kept at the next change.`; api.paint(); }
+          if (why) refused(why);
           else if (put.fail) { if (st.said === put.fail) st.said = ''; put.fail = ''; api.paint(); }
           if (put.again && !put.waiting) send();
         });
@@ -340,7 +364,8 @@
   }
   const where = (p) => p.anchor || `${p.kind} (${Math.round(p.x)}%, ${Math.round(p.y)}%)`;
   // Stage 3 drawn from api: {plan, repo, dr, busy, paint() (the page drawn again, the focus kept on the control of
-  // its id), iterate(message, count) (a planner turn armed in the bar)} (plan-page.js's).
+  // its id), iterate(message, count) (a planner turn armed in the bar), read() (the plan list read again: a promise of
+  // the read, {list, failed}, once it ends)} (plan-page.js's).
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
     sec.dataset.stage = '3';
