@@ -788,12 +788,15 @@ decision. On the last decision, **Send choices** sends the choices of the plan a
 the Board could not read the plans after a pick, it does not send them: the chat tells you to wait for the next
 read, then send them again. The
 tick of Decisions comes on when each decision has a kept pick. **+ More options** asks the planner for 2 more options, after you confirm. It shows the mean cost of the plan's runs
-up to now, for example **+ More options (~$0.08)**, and no cost when no run has a price. The decisions are those that the planner gives as
-decision blocks in its answers (`conveyor.sh plan step`), and those that you keep with
-`conveyor.sh plan artifact <id> decision <name> <file>`. A decision of the plan that the Board cannot read is not
+up to now, for example **+ More options (~$0.08)**, and no cost when no run has a price. The planner gives each
+decision as a decision block in its answer. When the turn ends, the engine saves each block that it can read as a decision of the plan
+(`conveyor.sh plan step`), and the next read of the plans shows it here. The engine does not save a block that is too
+long, not of the correct form, or over the limit of blocks in one turn or of decisions in one plan. The chat then shows
+a note that tells you why. A decision of the plan that the Board cannot read is not
 shown, for example one whose file is not JSON, and the stage tells you how many it left out.
 
-**Mockup lab** is the third stage. It shows the plan's mockup in a frame that runs no script and cannot read the
+**Mockup lab** is the third stage. A mockup version is one HTML page of the mockup. The planner writes it in a mockup
+turn, and the engine saves it as the plan's next version: `v1`, then `v2`, and so on. The stage shows the plan's mockup in a frame that runs no script and cannot read the
 Board. Pick the version, the width (**1280px**, **390px**, or **768px (preview)**) and the theme (**Dark** or
 **Light**). **Exact px** shows the mockup at its own size, and **Fit: on** makes it smaller to fit the page. With
 **Pin (Click)**, click the mockup to put a pin there. With **Box (Drag)**, drag to put a box. **Browse** lets you use
@@ -830,15 +833,19 @@ for the Judge apart. Each seat costs about what a review seat on its CLI, model 
 now. A seat on a model that this host has not used for a review yet has no estimate. **Review plan** asks you to
 confirm in the bar, then runs `plan review` on these seats. The reviewers on Claude, OpenCode and Antigravity run
 together. Then the reviewers on Codex run one at a time, so each Codex reviewer makes the review take longer. The bar shows the number of the review round that
-started. A change to the seats clears the confirmation, so press **Review plan** again. `plan review` does not start
-until the plan has a draft of its issues for the decisions and mockups as they are now. When the plan has no such
-draft, **Review plan** makes one first (`conveyor.sh plan draft <id>`). The confirmation then gives the cost of the
+started. A change to the seats clears the confirmation, so press **Review plan** again.
+
+`plan review` does not start until the plan has a current batch of issues. The draft is a planner turn that writes
+the plan and its batch of issues from the picks and the mockup. The engine saves the batch on the plan. A batch from a
+draft is current while the decisions and mockups stay as they were when the draft started. A batch that was stored
+with `conveyor.sh plan artifact`, on a plan that no draft has kept a batch for, is also current. When the plan has no current batch, **Review
+plan** makes a draft first (`conveyor.sh plan draft <id>`).
+
+Before a draft, the confirmation gives the cost of the
 review and what is left of the plan's dollar cap for the draft. The draft has no estimate. It stops when the cost that
 its planner reports gets to the cap, so a planner that reports its cost late can spend more. The chat shows the draft as it is
 written. When the draft ends done, the review starts. When the draft fails, no review starts, and the chat tells you
-why. A batch that you keep with
-`conveyor.sh plan artifact <id> decision batch <file>`, on a plan that no draft has kept a batch for, also lets the
-review start.
+why.
 
 The stage then shows the last review of the plan. Each seat shows **completed**, **failed**, **rate-limited** (a
 failure from a rate limit), **skipped** or **running**. The count of reviewers that returned is shown, and the
