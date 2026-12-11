@@ -28,3 +28,12 @@ test('PLAN_MD.el: an odd line after a saved block leaves that block its button, 
   assert.deepEqual(buttons(ctx.window.PLAN_MD.el(h, `${dec('D-01')}\n\nAn example:\n\n1. \`\`\`json\n   {}\n   \`\`\``, to)), one, 'a fence after "1. " last');
   assert.deepEqual(buttons(ctx.window.PLAN_MD.el(h, `${dec('D-01')}\n\n<pre>\n\n${dec('D-02')}\n</pre>`, to)), one, 'D-02 in the pre block is code');
 });
+// Review F2 of issue 3221's second follow-up. Bug it catches: after "-" and five spaces the chat put the item's text
+// at column 6, so a decision fence indented six spaces under it was a block with a D-01 button. The engine
+// (pylib/fences.py item()) puts one space on the marker and reads that fence as indented code: it saved no block.
+test('PLAN_MD.el: a fence under an item whose marker has five spaces after it is no saved block', () => {
+  const dec = `\`\`\`decision\n${JSON.stringify({ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] })}\n\`\`\``;
+  const to = { kind: 'talk', notSaved: new Set(), decisions: new Map([['D-01', 'Store']]), decision: () => {} };
+  const said = `-     Example\n${dec.replace(/^/gm, '      ')}\n<!-- end -->`;
+  assert.deepEqual(buttons(ctx.window.PLAN_MD.el(h, said, to)), []);
+});

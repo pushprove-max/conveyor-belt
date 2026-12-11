@@ -45,17 +45,31 @@
     if (t.startsWith('/')) return { kind: 'error', text: `Unknown command ${words[0]}. Type /help for the commands.` };
     return { kind: 'turn', text: t };
   }
+  // The mockup version (a number) that saved planner line m of chat saved, or 0 for a line of another turn: its
+  // mockup ('v<n>', planmocksave(), lib/planrun.sh, as CT_SHELL.planTalk() reads it; null on another turn's line). A
+  // line saved before the engine wrote mockup has none: it gives the version its last line names (PLAN_MD.mockupTurn())
+  // when that is newer than each version an earlier mockup turn saved, as the engine saves each version once, the
+  // newest last; a talk answer that quotes that line repeats a version. Bugs: one marked line made every line with no
+  // mockup a talk answer, so an older mockup answer that repeated a saved decision block showed it as a button; then
+  // every such line was read by its text alone, so an older talk answer that quoted the line lost its buttons.
+  function mockupOf(chat, m) {
+    let top = 0;
+    for (const x of chat) {
+      if (x.role !== 'planner' || !x.saved) continue;
+      const n = x.mockup === undefined ? window.PLAN_MD.mockupTurn(x.text) : Number(/^v([1-9]\d*)$/.exec(x.mockup)?.[1] ?? 0);
+      const v = x.mockup === undefined && n <= top ? 0 : n;
+      if (x === m) return v;
+      top = Math.max(top, v);
+    }
+    return 0;
+  }
   // What the engine saved from planner line m (planfinish(), lib/planrun.sh), as PLAN_MD.el's to gives it: kind 'talk',
   // its decision blocks but those that its notes of the same run name (notSaved: "decision block <k> not saved: why",
   // plandecnote()); 'draft', its plan and issues blocks (plandraftsave()); or null, no block: a live answer (saved only
-  // at its end) or a mockup turn's (planmocksave(): its saved line names the version, mockup, as CT_SHELL.planTalk()
-  // reads it, and null on another turn's line, whose text is no sign, as a talk answer can end with the same line; in
-  // a talk saved before the engine wrote mockup, where no line has it, a line is a mockup turn's when its text ends
-  // with that line). A draft turn is run draftRun (the plan's last, plango()) or one whose prompt is that run's (the
-  // owner's line of the run, or the last one before it, as a resumed turn has none).
+  // at its end) or a mockup turn's (mockupOf()). A draft turn is run draftRun (the plan's last, plango()) or one whose
+  // prompt is that run's (the owner's line of the run, or the last one before it, as a resumed turn has none).
   function savedAs(chat, m, draftRun) {
-    const old = m.mockup === undefined && !chat.some((x) => x.mockup !== undefined);
-    if (!m.saved || m.mockup || (old && window.PLAN_MD.mockupTurn(m.text))) return { kind: null };
+    if (!m.saved || m.mockup || mockupOf(chat, m)) return { kind: null };
     const ask = (n) => chat.filter((x) => x.role === 'you' && x.saved && x.run <= n).pop(), a = ask(m.run);
     const d = Number.isInteger(draftRun) ? ask(draftRun) : undefined;
     if (m.run === draftRun || (a && d && a.text === d.text)) return { kind: 'draft' };

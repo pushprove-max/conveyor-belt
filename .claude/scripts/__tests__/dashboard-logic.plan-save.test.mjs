@@ -80,3 +80,15 @@ test('plan chat: the decision blocks the engine saved from a talk answer are but
   assert.deepEqual(drawn(talk({ mockup: null })), [one, one, one]);
   assert.deepEqual(drawn(talk({})), [one, one, []], 'in a talk saved before the mark, the last answer is a mockup turn');
 });
+// Review F1 of issue 3221's second follow-up. Bug it catches: one line with mockup (a talk turn after the upgrade) made
+// every line read as marked, so an older mockup answer with no mockup field, which repeats D-01's block outside its
+// page, was read as a talk answer and drew a D-01 button for a block planfinish() never saved from it.
+test('plan chat: an older mockup answer stays a mockup turn after a newer marked talk turn', () => {
+  const dec = `\`\`\`decision\n${JSON.stringify({ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] })}\n\`\`\``;
+  const chat = CT.planTalk([{ run: 1, role: 'user', text: 'Decide.' }, { run: 1, role: 'assistant', text: dec },
+    { run: 2, role: 'user', text: 'Mock it up.' }, { run: 2, role: 'assistant', text: `${dec}\n\n[mockup v1 saved]` },
+    { run: 3, role: 'user', text: 'Go on.' }, { run: 3, role: 'assistant', text: 'Noted.', mockup: null }], 'p1', 'seat');
+  const drawn = chat.filter((m) => m.role === 'planner').map((m) => buttons(chatWin.PLAN_MD.el(mdH, m.text,
+    { decisions: new Map([['D-01', 'Store']]), decision: () => {}, ...chatWin.PLAN_CHAT.savedAs(chat, m, undefined) })));
+  assert.deepEqual(drawn, [['Decision D-01: Store'], [], []]);
+});

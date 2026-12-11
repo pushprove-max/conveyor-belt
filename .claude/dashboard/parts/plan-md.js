@@ -114,6 +114,25 @@
   // opens a fence at col or further in, the block (blockEl()) of it and the lines after it that are blank or indented
   // to col. Gives the count of lines it took.
   const ind = (x) => /^ */.exec(x)[0].length;
+  // The column of the text of item m (ITEM's match), as the engine reads it (pylib/fences.py item()): after its marker
+  // and the columns of the gap after it (a tab to the next multiple of four), or after its marker and one column when
+  // five or more follow (an indented code block). Bugs: all five counted, so a fence indented six spaces under
+  // "-     Example" showed as a saved block; then a tab counted one column, so "- \t  Example" did the same.
+  const colOf = (m) => {
+    const at = m[1].length + m[2].length;
+    let v = at;
+    for (const ch of m[0].slice(at, m[0].length - m[3].length)) v = ch === '\t' ? v + 4 - (v % 4) : v + 1;
+    return at + (v - at > 4 ? 1 : v - at);
+  };
+  // Whether ITEM's match m starts no list on a line that goes on a paragraph: a number other than 1 (pylib/fences.py
+  // item()). Bug: "2.     Example" after a line of text started a list, and a fence under it showed as a saved block.
+  const late = (m) => Boolean(m) && /\d/.test(m[2]) && parseInt(m[2], 10) !== 1;
+  // Whether ITEM's match m, on a line indented under item it (before: the line above), is an item in it, as the engine
+  // reads one (fences.py fence() and item()): its marker at most 3 spaces past the item's text, and none of late() on a
+  // line that goes on the item's paragraph. Else the line is text of the item. Bug: "-     Example" indented six spaces
+  // under "- Outer" was an item, and a fence indented eight spaces under it showed as a saved block.
+  const nests = (it, m, before) => m[1].length < it.col + 4
+    && !(late(m) && before.trim() && typeof it.text[it.text.length - 1] === 'string');
   // to (el()'s) for a block that opens on line n of the answer: with no kind (no block saved) from line to.cut on.
   const upTo = (to, n) => (to && Number.isInteger(to.cut) && n >= to.cut ? { ...to, kind: null } : to);
   function itemLine(h, lines, j, it, to, seen) {
@@ -141,7 +160,7 @@
     const text = it.text, kind = /\d/.test(m[2]);
     let sub = text[text.length - 1];
     if (!sub || sub.nested !== true || sub.ordered !== kind) text.push(sub = { nested: true, ordered: kind, items: [] });
-    const item = { text: [m[3]], n: parseInt(m[2], 10), col: m[0].length - m[3].length };
+    const item = { text: [m[3]], n: parseInt(m[2], 10), col: colOf(m) };
     sub.items.push(item);
     return item;
   };
@@ -151,7 +170,7 @@
   // marker (fenceblocks, jq/plandecision.jq): it is no block of to and no count of seen.decisions. Gives the count of
   // lines it took: 1 for another line.
   function markFence(h, lines, j, it, m, seen) {
-    if (!/^[-*+]$/.test(m[2]) || !/^ {1,4}$/.test(lines[j].slice(m[1].length + 1, it.col)) || !FENCE.test(m[3])) return 1;
+    if (!/^[-*+]$/.test(m[2]) || !/^ {1,4}$/.test(lines[j].slice(m[1].length + 1, m[0].length - m[3].length)) || !FENCE.test(m[3])) return 1;
     let k = j + 1;
     while (k < lines.length && (!lines[k].trim() || ind(lines[k]) >= it.col)) k++;
     const [pre, n, closed] = fence(h, lines.slice(j, k).map((x) => x.slice(it.col)), 0);
@@ -187,9 +206,9 @@
       }
       if (m && m[1].length < base + 2) {
         if (/\d/.test(m[2]) !== ordered || m[1].length < base) break;
-        items.push({ text: [m[3]], n: parseInt(m[2], 10), col: m[0].length - m[3].length });
+        items.push({ text: [m[3]], n: parseInt(m[2], 10), col: colOf(m) });
         j += markFence(h, lines, j, items[items.length - 1], m, seen) - 1;
-      } else if (m && items.length) {
+      } else if (m && items.length && nests(under(items, m[1].length), m, lines[j - 1])) {
         j += markFence(h, lines, j, nestItem(items[items.length - 1], m), m, seen) - 1;
       } else if (/^ {2,}\S/.test(line) && items.length) {
         j += itemLine(h, lines, j, under(items), to, seen) - 1;
@@ -302,7 +321,7 @@
       else if (ITEM.exec(line) && ITEM.exec(line)[1].length < 4) got = list(h, lines, i, to, seen);
       else {
         let j = i + 1;
-        while (j < lines.length && lines[j].trim() && !starts(lines, j)) j++;
+        while (j < lines.length && lines[j].trim() && (late(ITEM.exec(lines[j])) || !starts(lines, j))) j++;
         got = [paraEl(h, lines.slice(i, j).map((x) => x.trim()).join('\n'), to), j];
       }
       box.append(got[0]);
@@ -310,8 +329,11 @@
     }
     return box;
   }
-  // Whether answer s is a mockup turn's as the engine saved it before its lines named the version (planline(), lib/
-  // planrun.sh): its last line is its line of the mockup saved.
-  const mockupTurn = (s) => MOCKUP.test(String(s ?? '').split('\n').pop());
+  // The version (a number) that answer s names on its last line, as the engine saved a mockup turn's answer before its
+  // lines named the version (planline(), lib/planrun.sh): its line of the mockup saved; 0 when that line is none.
+  const mockupTurn = (s) => {
+    const v = MOCKUP.exec(String(s ?? '').split('\n').pop());
+    return v ? Number(v[1].slice(1)) : 0;
+  };
   window.PLAN_MD = { el, mockupTurn };
 })();

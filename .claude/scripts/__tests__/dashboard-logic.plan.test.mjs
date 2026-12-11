@@ -400,12 +400,30 @@ vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-chat.js', im
 // Review F2 of issue 3221. Bug it catches: a turn read as a mockup turn from its answer's last line, so a talk answer
 // that quotes "[mockup v2 saved]" on its last line had the decisions planfinish() saved from it drawn as code. A mockup
 // turn is the one whose saved talk line names its version (planmocksave(), lib/planrun.sh), as planTalk() reads it.
+// Review E1 of issue 3221's second follow-up: runs 1 and 2 were saved before the engine wrote mockup, so neither line
+// has it. Bug it catches: such a line read by its text alone made run 2's talk answer, which quotes the v2 line of run
+// 1's mockup turn, a mockup turn, and its saved D-01 drew as code. Run 1 names v2 first, so it stays a mockup turn.
 test('PLAN_CHAT.savedAs: a talk answer that ends with a mockup line is a talk turn; a saved mockup line is a mockup turn', () => {
   const ask = { run: 2, role: 'user', text: 'Decide.' }, said = `${fenced('decision', decJson('D-01'))}\n\nThe lab says:\n\n[mockup v2 saved]`;
-  const chat = CT.planTalk([ask, { run: 2, role: 'assistant', text: said }, { run: 3, role: 'user', text: 'Mock it up.' },
+  const chat = CT.planTalk([{ run: 1, role: 'user', text: 'Mock it up.' }, { run: 1, role: 'assistant', text: 'Here.\n\n[mockup v2 saved]' },
+    ask, { run: 2, role: 'assistant', text: said }, { run: 3, role: 'user', text: 'Mock it up.' },
     { run: 3, role: 'assistant', text: 'Here it is.\n\n[mockup v3 saved]', mockup: 'v3' }], 'p1', 's');
   const SA = (m) => mdCtx.window.PLAN_CHAT.savedAs(chat, m, undefined).kind;
-  assert.deepEqual([SA(chat[1]), SA(chat[3])], ['talk', null]);
-  const d = mdCtx.window.PLAN_MD.el(linkH, said, { ...talkTo, ...mdCtx.window.PLAN_CHAT.savedAs(chat, chat[1], undefined) });
+  assert.deepEqual([SA(chat[1]), SA(chat[3]), SA(chat[5])], [null, 'talk', null]);
+  const d = mdCtx.window.PLAN_MD.el(linkH, said, { ...talkTo, ...mdCtx.window.PLAN_CHAT.savedAs(chat, chat[3], undefined) });
   assert.deepEqual(mdAll(d, 'button'), ['Decision D-01: Store'], 'the talk turn\'s saved decision is its button');
+});
+// Reviews E2 and E3 of issue 3221's second follow-up. The engine (pylib/fences.py) saves no block from each answer
+// here, so D-01 has no button. Bugs it catches: E3, a tab in the gap after "-" counted one column, so "- \t  Example"
+// (five columns, the text one past the marker) put a fence indented six spaces in the item; E2, "2." after a line of
+// text, which starts no list there, and a marker four spaces past the item's text, which is that item's text, each
+// started an item, and the fence under it showed as a saved block.
+test('PLAN_MD.el: a fence under a tab gap, or under a line the engine reads as no item, is no saved block', () => {
+  const under = (n) => fenced('decision', decJson('D-01')).replace(/^/gm, ' '.repeat(n));
+  const said = {
+    'a tab in the gap after "-"': `- \t  Example\n${under(6)}\n<!-- end -->`,
+    '"2." after a line of text': `Examples follow:\n2.     Example\n${under(4)}`,
+    'a marker four spaces past the item\'s text': `- Outer\n      -     Example\n${under(8)}`,
+  };
+  for (const [k, s] of Object.entries(said)) assert.deepEqual(mdAll(mdCtx.window.PLAN_MD.el(linkH, s, talkTo), 'button'), [], k);
 });

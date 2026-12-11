@@ -913,8 +913,9 @@ Plans:
   plan. The plan keeps 10 versions: when it keeps an 11th, the lowest goes. A mockup that has another name, such as
   `mockup`, stays as it is. The talk gets the text outside the page, then `[mockup v<n> saved]`. Its line in
   `messages.jsonl` also has `mockup` set to `v<n>`, and each other line of the planner has `mockup` set to null, so
-  the Board can tell a mockup turn from an answer that only ends with that text. In a talk where no line has
-  `mockup`, the Board takes an answer that ends with that text for a mockup turn. An answer with no
+  the Board can tell a mockup turn from an answer that only ends with that text. A line with no `mockup` was saved
+  before the plan wrote it. The Board takes such a line for a mockup turn when it ends with that text and its version
+  is higher than the version of each mockup turn before it. An answer with no
   HTML page ends the turn failed with the reason "the answer has no HTML document", and the plan keeps nothing of
   it. A `plan resume` of that turn keeps its page as the next version too. Each next turn of the plan gets the
   newest version after the decisions, under "The newest mockup of the plan": the whole page when it is 300,000
