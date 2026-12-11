@@ -9,6 +9,7 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # tcsetup: the records of the cards with no GitHub issue
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/askfiling.sh" # DKFILE, dkfollow, dkanswer: a question with a FILE: option
 
 DKASK='{"question": "Which line goes in a.txt?", "options": ["Put one in a.txt", "Put two in a.txt", "Put three in a.txt"]}'
 # DKWHY: the block reason askowner() gives, which dkask sets once it has the card id the reason names.
@@ -309,59 +310,63 @@ t_askfilingcause() {
     || fail "askowner() of $DKC answered a long FILE: option whose follow-up GitHub refuses did not block with GitHub's error in the first 200 characters, the title after: $out"
 }
 
-# #3172 D1 and D2, a project that files issues. Bug it catches: a chosen FILE: option filed nothing and asked the
-# owner, in a Needs-you item, to file it by hand; or the same answer given again filed its follow-ups again. Answered
-# 3, the build goes on, and GitHub has the 2 follow-ups, in order, with the given titles and bodies and the line that
-# names the card and the option, both released, and the ledger has no item. Asked and answered 3 again, nothing more.
+# #3172 D1 and D2, #3231 D3. Bug it catches: a chosen FILE: option filed nothing and asked the owner, in a Needs-you
+# item, to file it by hand; the same answer given again filed its follow-ups again; or the card's record named none of
+# them. Answered 3, the build goes on, GitHub has the 2 follow-ups, in order, with the given titles and bodies, the
+# line that names the card and the option and the held line, and the ledger has no file- item. Asked and answered 3
+# again, nothing more is filed, and the filed line the card writes once it lands names both issues.
 # The 2 follow-ups share a title (bodies differ): a key of the title alone filed the second as the first, so only one.
 t_askfilingissues() {
   local out want DKFILE=$DKFILE; DKFILE=$(jq -c '.filings["3"][1].title = .filings["3"][0].title' <<<"$DKFILE"); dkfollow
   export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
   dkanswer 3; out=$(cat "$T/$CASE/run.out")
   [ "$(tail -n 1 <<<"$out")" = 'ask: 0' ] || fail "askowner() of $DKC answered with a FILE: option and its follow-ups did not go on: $out"
-  want=$(jq -c --arg l "Follow-up of card $DKC: the owner chose \`FILE: three separate cards\`" '[.filings["3"][] | {title, body: (.body + "\n\n" + $l)}]' <<<"$DKFILE")
-  [ "$(jq -sc 'map({title, body})' "$STUB/filed")" = "$want" ] || fail "GitHub does not hold the 2 follow-ups as given, each with its last line: $(cat "$STUB/filed")"
-  fx_in 'ctl | jq -c "[(.held // [] | map(select(. > 100100))), (.startSeen // [] | map(select(. > 100100)))]"'
-  [ "$(cat "$T/$CASE/run.out")" = '[[],[100101,100102]]' ] || fail "the 2 follow-up issues are not released: $(cat "$T/$CASE/run.out")"
+  want=$(jq -c --arg l "Follow-up of card $DKC: the owner chose \`FILE: three separate cards\`" --arg h 'Filed held: it names work the owner has not released yet. It starts once the owner releases it.' \
+    '[.filings["3"][] | {title, body: (.body + "\n\n" + $l + "\n" + $h)}]' <<<"$DKFILE")
+  [ "$(jq -sc 'map({title, body})' "$STUB/filed")" = "$want" ] || fail "GitHub does not hold the 2 follow-ups as given, each with its last lines: $(cat "$STUB/filed")"
   ! grep -q "file-$DKC" "$CONVEYOR_LEDGER" 2>/dev/null || fail "the ledger has a Needs-you item for the filed follow-ups: $(cat "$CONVEYOR_LEDGER")"
   printf '%s\n' "$DKFILE" > "$DKW/.conveyor/decision.json"
   dkanswer 3; out=$(cat "$T/$CASE/run.out")
-  [ "$(tail -n 1 <<<"$out")" = 'ask: 0' ] && [ "$(wc -l < "$STUB/filed")" = 2 ] \
-    || fail "the same answer given a second time did not go on, or filed more: $out $(cat "$STUB/filed")"
+  [ "$(tail -n 1 <<<"$out")" = 'ask: 0' ] && [ "$(wc -l < "$STUB/filed")" = 2 ] && [ "$(dklandfiled)" = '[100101,100102]' ] \
+    || fail "the same answer given a second time did not go on, filed more, or its filed line does not name the 2 issues: $out $(cat "$STUB/filed") $(dklandfiled)"
 }
 
-# #3172 D1, a project that files no issues (rules.followupissues off). Bug it catches: the follow-ups of a chosen
-# FILE: option were not filed as cards with no GitHub issue, with the given bodies, or asked the owner to file them by
-# hand. Answered 3, the build goes on, the Tests page's record has the 2 follow-ups as cards, in order, not held, each
-# body the given one and the line that names the card and the option; GitHub has none and the ledger has no item.
+# #3231 D2, a project that files no issues (rules.followupissues off). Bug it catches: the follow-ups of a chosen
+# FILE: option of a review follow-up with no GitHub issue were filed as cards the loop picked at once, or not at all.
+# Answered 3, GitHub has the 2 follow-ups as issues, each with the follow-up label and the labels of #7, the issue the
+# card follows up, both held; the Tests page's record has no card of them; and a pick with both open takes neither.
 t_askfilingcards() {
-  dkfollow; local out want
-  export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
+  dkfollow; local out
+  echo '["type: bug", "area: engine"]' > "$STUB/issuelabels.7" # #7's labels, as GitHub gives a closed issue's
   loop control rules followupissues=off > /dev/null || fail "control rules did not take followupissues=off"
   dkanswer 3; out=$(cat "$T/$CASE/run.out")
   [ "$(tail -n 1 <<<"$out")" = 'ask: 0' ] || fail "askowner() of $DKC answered with a FILE: option and its follow-ups did not go on: $out"
-  out=$(jq -c --arg l "Follow-up of card $DKC" '[.cards[] | select(.label == $l) | {title, body, held: (.held // false)}]' "$ST/testactions/cards.json")
-  want=$(jq -c --arg l "Follow-up of card $DKC: the owner chose \`FILE: three separate cards\`" '[.filings["3"][] | {title, body: (.body + "\n\n" + $l), held: false}]' <<<"$DKFILE")
-  [ "$out" = "$want" ] && [ ! -s "$STUB/filed" ] || fail "the record does not hold the 2 follow-ups as released cards with their given bodies and last line, or GitHub has an issue: $out"
-  ! grep -q "file-$DKC" "$CONVEYOR_LEDGER" 2>/dev/null || fail "the ledger has a Needs-you item for the filed follow-ups: $(cat "$CONVEYOR_LEDGER")"
+  fx_in 'jq -sc --arg f "$FOLLOWUP" "map([.title, [.labels[].name] == [\$f, \"type: bug\", \"area: engine\"]])" '"$(printf '%q' "$STUB/filed")"
+  [ "$(cat "$T/$CASE/run.out")" = '[["Split a.txt",true],["Split b.txt",true]]' ] \
+    || fail "GitHub does not hold the 2 follow-ups as issues with the follow-up label and #7's labels: $(cat "$STUB/filed" 2>&1)"
+  ! jq -e --arg l "Follow-up of card $DKC" 'any(.cards[]; .label == $l)' "$ST/testactions/cards.json" >/dev/null \
+    || fail "the Tests page's record has a card of a follow-up: $(cat "$ST/testactions/cards.json")"
+  fx_in 'ctl | jq -c ".held // [] | map(select(. > 100100))"'
+  [ "$(cat "$T/$CASE/run.out")" = '[100101,100102]' ] || fail "the 2 follow-up issues are not held: $(cat "$T/$CASE/run.out")"
+  fx_in 'locked pick "" "" '"$(printf '%q' "$(dkfiled)")"
+  [ "$RC" = 0 ] && ! grep -qE '10010[12]' "$T/$CASE/run.out" || fail "the pick with both follow-ups open took one, or failed: $(cat "$T/$CASE/run.out")"
 }
 
-# #3196 D1, a project that files no issues. Bug it catches: a chosen FILE: option whose question cites a pipeline file
-# (conveyor/lib/ in pipelineFiles) filed its follow-ups released, so an engine change started with no yes. Answered 3,
-# both follow-up cards are held in the record, the reply line names the path and control release, the ledger has a
-# Needs-you item for each, and the next pick takes neither.
+# #3196 D1. Bug it catches: a chosen FILE: option whose question cites a pipeline file (conveyor/lib/ in
+# pipelineFiles) filed its follow-ups released, so an engine change started with no yes. Answered 3, both follow-up
+# issues are held, the reply line names the path and control release, the ledger has a Needs-you item for each, and
+# the next pick takes neither.
 t_askfilingheldpath() {
-  local out ids id
+  local out ids='100101 100102' id
   DKFILE=$(jq -c '.question = "Split conveyor/lib/decision.sh:92 in two?"' <<<"$DKFILE") dkfollow
   export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
   tune '.pipelineFiles = ["conveyor/lib/"]'
-  loop control rules followupissues=off > /dev/null || fail "control rules did not take followupissues=off"
   dkanswer 3; out=$(cat "$T/$CASE/run.out")
   [ "$(tail -n 1 <<<"$out")" = 'ask: 0' ] || fail "askowner() of $DKC answered with a FILE: option and its follow-ups did not go on: $out"
-  ids=$(jq -r --arg l "Follow-up of card $DKC" '.cards[] | select(.label == $l and .held == true) | .id' "$ST/testactions/cards.json")
-  [ "$(wc -l <<<"$ids")" = 2 ] || fail "the 2 follow-up cards are not held in the record: $(cat "$ST/testactions/cards.json")"
+  fx_in 'ctl | jq -c ".held // [] | map(select(. > 100100))"'
+  [ "$(cat "$T/$CASE/run.out")" = '[100101,100102]' ] || fail "the 2 follow-up issues are not held: $(cat "$T/$CASE/run.out")"
   for id in $ids; do
-    [[ $out == *"follow-up $id filed held: it names the path conveyor/lib/; release it with control release $id: "* ]] \
+    [[ $out == *"follow-up #$id filed held: it names the path conveyor/lib/; release it with control release $id: "* ]] \
       || fail "the reply line of $id does not say it was filed held, naming the path and control release: $out"
   done
   [ "$(grep -c "filedheld-$DKC-" "$CONVEYOR_LEDGER")" = 2 ] && grep -q 'filed held: it names the path conveyor/lib/' "$CONVEYOR_LEDGER" \
@@ -370,16 +375,16 @@ t_askfilingheldpath() {
   # as the one answer.
   [ "$(jq -sc 'map(select(.id | startswith("filedheld-")) | .options) | unique' "$CONVEYOR_LEDGER")" = '[["Release it","Leave it held"]]' ] \
     || fail "a held follow-up's item as filed does not offer Release it and Leave it held: $(cat "$CONVEYOR_LEDGER")"
-  # #3196 F2: the pick's status too, as a pick that fails names neither card.
-  fx_in 'locked pick "" "" "[]"'
+  # #3196 F2: the pick's status too, as a pick that fails names neither issue.
+  fx_in 'locked pick "" "" '"$(printf '%q' "$(dkfiled)")"
   [ "$RC" = 0 ] || fail "the pick with both follow-ups held failed ($RC): $(cat "$T/$CASE/run.out")"
   for id in $ids; do ! grep -q "$id" "$T/$CASE/run.out" || fail "the pick took the held follow-up $id: $(cat "$T/$CASE/run.out")"; done
-  # #3196 F1. Bug it catches: the item offered `none` as its answer, which closed it and left the card held with
-  # nothing in Needs you. Answered `none` (the old button), askheldgone() asks it again with its options and the card
-  # stays held; answered "Release it" by the owner, it releases the card and closes the item.
-  local a=${ids%%$'\n'*} b=${ids##*$'\n'} ia ib
-  ia=$(jq -sr --arg f "the follow-up $a " 'map(select(.question // "" | contains($f))) | first | .id' "$CONVEYOR_LEDGER")
-  ib=$(jq -sr --arg f "the follow-up $b " 'map(select(.question // "" | contains($f))) | first | .id' "$CONVEYOR_LEDGER")
+  # #3196 F1. Bug it catches: the item offered `none` as its answer, which closed it and left the issue held with
+  # nothing in Needs you. Answered `none` (the old button), askheldgone() asks it again with its options and the issue
+  # stays held; answered "Release it" by the owner, it releases the issue and closes the item.
+  local a=100101 b=100102 ia ib
+  ia=$(jq -sr --arg f "the follow-up #$a " 'map(select(.question // "" | contains($f))) | first | .id' "$CONVEYOR_LEDGER")
+  ib=$(jq -sr --arg f "the follow-up #$b " 'map(select(.question // "" | contains($f))) | first | .id' "$CONVEYOR_LEDGER")
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'd() { CONVEYOR_MAIN=$MAIN bash "$HERE/../.claude/scripts/decision.sh" "$@" > /dev/null; }
     d answer '"$ia"' none --by owner && d answer '"$ib"' "$ASKHELDREL" --by owner && askheldgone'
@@ -387,16 +392,15 @@ t_askfilingheldpath() {
   out=$(jq -sc --arg a "$ia" --arg b "$ib" '[(map(select(.id == $a)) | last | [.answer, .options]), (map(select(.id == $b)) | last | .answer)]' "$CONVEYOR_LEDGER")
   [ "$out" = '[[null,["Release it","Leave it held"]],"Closed: the follow-up is no longer held"]' ] \
     || fail "the item answered none is not asked again with its options, or the one answered Release it is not closed: $out"
-  out=$(jq -c --arg a "$a" --arg b "$b" '[.cards[] | select(.id == $a or .id == $b) | [.id == $a, (.held // false)]] | sort' "$ST/testactions/cards.json")
-  [ "$out" = '[[false,false],[true,true]]' ] || fail "the card answered Release it is not released, or the one answered none is: $out"
+  fx_in 'ctl | jq -c ".held // [] | map(select(. > 100100))"'
+  [ "$(cat "$T/$CASE/run.out")" = '[100101]' ] || fail "the issue answered Release it is not released, or the one answered none is: $(cat "$T/$CASE/run.out")"
 }
 
-# #3196 D2, a project that files issues. Bug it catches: a chosen FILE: option that holds the reserved word "security"
-# (any case, the default auto.reserved) filed its follow-up issues released; or held a release's fix card too. Answered
-# 3, the first issue is held and not started, and the reply line names the word; the second, whose body has a
-# `Release fix:` line, is released. A pick run as control hold of #100101 starts, under the records' lock, with the
-# issues GitHub has then (#100101, its hold not yet saved: a pick there took it), does not take it; a pick after both
-# are filed takes #100102 alone.
+# #3196 D2, #3231 guard. Bug it catches: a chosen FILE: option that holds the reserved word "security" (any case, the
+# default auto.reserved) filed its follow-up issues released; or a follow-up with a `Release fix:` line was released
+# with no yes from the owner. Answered 3, both issues are held and not started, and the reply line names the word. A
+# pick run as control hold of #100101 starts, under the records' lock, with the issues GitHub has then (#100101, its
+# hold not yet saved: a pick there took it), does not take it; a pick after both are filed takes neither.
 # Then `control release 100101`, as Needs you asks: askheldgone(), the loop's needs job runs it, closes its Needs-you item (it kept asking).
 t_askfilingheldword() {
   local out open mid=$T/$CASE/midpick
@@ -412,26 +416,33 @@ t_askfilingheldword() {
   [ "$(cat "$mid" 2>/dev/null)" = 0 ] && ! grep -q 100101 "$mid.list" \
     || fail "a pick after GitHub filed #100101 and before its hold was saved took it, or failed: $(cat "$mid" "$mid.list" 2>/dev/null)"
   fx_in 'ctl | jq -c "[(.held // [] | map(select(. > 100100))), (.startSeen // [] | map(select(. > 100100)))]"'
-  [ "$(cat "$T/$CASE/run.out")" = '[[100101],[100102]]' ] || fail "the first follow-up issue is not held, or the release fix one is not released: $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/run.out")" = '[[100101,100102],[]]' ] || fail "the 2 follow-up issues are not both held, the release fix one too: $(cat "$T/$CASE/run.out")"
   fx_in 'locked pick "" "" "$('"$open"')"'
-  [ "$RC" = 0 ] && [ "$(cut -d' ' -f2 "$T/$CASE/run.out")" = 100102 ] \
-    || fail "the pick with #100101 and #100102 open did not take #100102 alone: $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && ! grep -qE '10010[12]' "$T/$CASE/run.out" \
+    || fail "the pick with #100101 and #100102 open took one, or failed: $(cat "$T/$CASE/run.out")"
   loop control release 100101 > /dev/null 2>&1 || fail "control release 100101 failed"
   fx_in 'askheldgone'
-  [ "$(jq -sr 'map(select(.id | startswith("filedheld-"))) | last | .answeredAt != null' "$CONVEYOR_LEDGER")" = true ] \
+  [ "$(jq -sr 'map(select(.question // "" | contains("the follow-up #100101 "))) | last | .answeredAt != null' "$CONVEYOR_LEDGER")" = true ] \
     || fail "the Needs-you item of #100101 is not closed after its release: $(cat "$T/$CASE/run.out") $(cat "$CONVEYOR_LEDGER")"
 }
 
-# #3196 D3. Bug it catches: a FILE: option that names no pipeline file and no reserved word filed its follow-up held,
-# or not at all, so the work the owner chose never started. Answered 3, the next pick takes the first follow-up.
+# #3231 D1. Bug it catches: the follow-ups of a chosen FILE: option of a card of an issue (rules.followupissues off)
+# became cards that the loop picked at once, before the owner released them. Answered 3, the card of #7 goes on,
+# GitHub has the 2 follow-ups as issues with the follow-up label and #7's labels, both held, the filed line the card
+# writes once it lands names them, and a pick with #7 and both open takes neither.
 t_askfilingpick() {
-  dkfollow; local out id
+  dkfollow 7; local out
   loop control rules followupissues=off > /dev/null || fail "control rules did not take followupissues=off"
   dkanswer 3; out=$(cat "$T/$CASE/run.out")
   [ "$(tail -n 1 <<<"$out")" = 'ask: 0' ] || fail "askowner() of $DKC answered with a FILE: option and its follow-ups did not go on: $out"
-  id=$(jq -r --arg l "Follow-up of card $DKC" 'first(.cards[] | select(.label == $l) | .id)' "$ST/testactions/cards.json")
-  fx_in 'locked pick "" "" "[]"'
-  [ "$RC" = 0 ] && [ "$(cut -d' ' -f1 "$T/$CASE/run.out")" = "$id" ] || fail "the next pick did not take the follow-up $id: $(cat "$T/$CASE/run.out")"
+  fx_in 'jq -sc --arg f "$FOLLOWUP" "map([.title, [.labels[].name] == [\$f, \"type: bug\", \"area: engine\"]])" '"$(printf '%q' "$STUB/filed")"
+  [ "$(cat "$T/$CASE/run.out")" = '[["Split a.txt",true],["Split b.txt",true]]' ] \
+    || fail "GitHub does not hold the 2 follow-ups as issues with the follow-up label and #7's labels: $(cat "$STUB/filed" 2>&1)"
+  [ "$(dklandfiled)" = '[100101,100102]' ] || fail "the filed line of $DKC once it lands does not name the 2 issues filed: $(dklandfiled)"
+  fx_in 'ctl | jq -c ".held // [] | map(select(. > 100100))"'
+  [ "$(cat "$T/$CASE/run.out")" = '[100101,100102]' ] || fail "the 2 follow-up issues are not held: $(cat "$T/$CASE/run.out")"
+  fx_in 'locked pick "" "" '"$(printf '%q' "$(jq -c --argjson f "$(dkfiled)" '. + $f' "$STUB/issues.json")")"
+  [ "$RC" = 0 ] && ! grep -qE '10010[12]' "$T/$CASE/run.out" || fail "the pick with #7 and both follow-ups open took one, or failed: $(cat "$T/$CASE/run.out")"
 }
 
 # #3172 D3. Bug it catches: a session asked a FILE: option with no follow-ups, so the answer filed nothing. The asking
@@ -478,33 +489,6 @@ t_askfilingrefusals() {
   chmod 755 "$d/ro"; chmod 644 "$d/unread.jsonl"
 }
 
-DKFILE='{"question": "Split the change?", "options": ["Keep one card", "Keep it in a.txt", "FILE: three separate cards"],
-  "filings": {"3": [{"title": "Split a.txt", "body": "Move half of a.txt.\n\n## Done when\n- a.txt is split"},
-    {"title": "Split b.txt", "body": "Move half of b.txt.\n\n## Done when\n- b.txt is split"}]}}'
-# dkfollow: tcsetup and a review follow-up of issue 7 with no GitHub issue (the FOLLOWUP label, as fufile() files
-# one), picked; its worktree holds a Claude build's decision file DKFILE, whose option 3 has the FILE: mark and 2
-# follow-ups, and its .claudelast. The card id in $DKC, its worktree in $DKW.
-dkfollow() {
-  local b=$'Fix the long line.\n\n## Done when\n- a.txt has the line'
-  tcsetup
-  fx_in 'tcadd "" "Fix the long line" '"$(printf '%q' "$b")"' "" "Review follow-up of #7" "$(jq -cn --arg f "$FOLLOWUP" "[\$f]")" 7'
-  [ "$RC" = 0 ] || fail "the follow-up was not filed: $(cat "$T/$CASE/run.out")"
-  fx_in 'locked pick "" "" "[]"'; DKC=$(cut -d' ' -f1 "$T/$CASE/run.out") DKW=$T/$CASE/cards/$DKC
-  [ "$RC" = 0 ] && [[ $DKC =~ -0$ ]] || fail "the pick took no card: $(cat "$T/$CASE/run.out")"
-  mkdir -p "$DKW/.conveyor" && printf '%s\n' "$DKFILE" > "$DKW/.conveyor/decision.json" \
-    && jq -cn '{id: "s-1", agent: "claude", end: 0, ctx: 1, model: "m", account: "", step: "build"}' > "$DKW.claudelast" \
-    || fail "the asking session's files could not be written"
-}
-# dkanswer <option>: askowner() of $DKC as a build runs it, answered <option> by decide right after its decision line
-# (record() wrapped: no wait), its resumed session stubbed to succeed, with the engine code <code> run first. Its last
-# line of run.out is "ask: <exit>".
-dkanswer() { # <option> [<code>]
-  fx_in 'eval "dk_$(declare -f record)"; record() { dk_record "$@" && { [ "$3" != decision ] || decideanswer "$1" '"$1"' >&2; }; }
-    session() { echo "{\"model\":\"m\",\"sec\":2}"; }
-    '"${2:-}"'
-    askowner '"$DKC"' 0 '"$(printf '%q' "$DKW")"' "{\"model\":\"m\",\"sec\":1}"; echo "ask: $?"'
-}
-dkentry() { jq -r --arg c "$1" '.cards[] | select(.card == $c) | .body' "$ST/testactions/cards.json"; } # <card>: its entry's body
 
 # #3045 D1 and D2. Bug it catches: answerkeep() kept the answer of a card with no GitHub issue nowhere, so a follow-up
 # whose chosen FILE: option's follow-up could not be filed blocked, was given back, and its next card asked the same
