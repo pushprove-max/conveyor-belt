@@ -217,8 +217,9 @@
       .finally(() => { r.busy = false; done(); });
     return r;
   }
-  // The check of a lab frame of version v of api.plan, just drawn: a frame asks the server for v on each draw, and the
-  // Board cannot see what it got, so it reads v again at once, kept as readDoc's. A promise of '' if the server still
+  // The check of a lab frame of version v of api.plan, just drawn: a frame asks the server for v once, when it is drawn
+  // new (canvas() keeps a frame and its check across draws), and the Board cannot see what it got, so it reads v again
+  // at once, kept as readDoc's. A promise of '' if the server still
   // serves v by its digest, or of why not (whole: of {why, status}, the server's answer, 409 for v saved again); on a
   // failure the lab is drawn again, and its layer then takes no pin or box.
   function frameCheck(api, v, whole) {
@@ -345,10 +346,33 @@
     sec.append(grid);
     return sec;
   }
+  // The frame canvas() draws, st.frame: {was, the frame kept from the draw before, or null; kept, that frame or a new
+  // one}, by the rule above canvas().
+  function keptFrame(h, st, api, v, vp) {
+    const key = [docKey(api.repo, api.plan.id, v), vp[0], st.theme, st.fit].join('\n'), f = st.frame;
+    const was = f && f.key === key && f.scroll.isConnected && !(f.bad && f.plan !== api.plan) ? f : null;
+    const kept = was || { key, token: frameToken(), seen: null, bad: false, plan: null, scroll: h('div', `mock-scroll${st.fit ? ' fit' : ''}`) };
+    st.frame = kept;
+    if (!kept.bad && kept.plan !== api.plan) {
+      // A kept frame under a new plan record: the server is asked what it served it, as a frame can get the error page
+      // of v saved again while its own check reads v.
+      if (kept.plan) frameServed(kept.token, v).then((why) => { if (why && st.frame === kept && !kept.bad) { kept.bad = true; kept.plan = null; api.paint(); } });
+      kept.plan = api.plan;
+    }
+    return { was, kept };
+  }
   // The mockup in its scroll box, with the layer the pins are put on over it.
+  // The scroll box, its stage and its frame (with the frame's token and check, st.frame) are kept from the draw before
+  // while they show the same page: the version (docKey()), width, theme and fit. Then only the layer is drawn again, and
+  // a mock-scroll-hold stands in the new draw where swap() keeps the box. A read of v that fails or ends well does not
+  // draw a new frame: only a frame the Board found may not show v (bad: its own check failed, or the server said it
+  // was not served v, at Save or at the first draw under a new plan record) is drawn new, once the plan list is read
+  // again (a new plan record, kept.plan the last one it was drawn under before), as v is read again then and may be
+  // served again. Bug: each draw, as a pin's open or save, made a new box and frame, so the mockup loaded again and
+  // its box went back to the top.
   function canvas(h, ctx, st, api, v, vp, tool, here) {
-    const box = h('div', 'mock-canvas'), scroll = h('div', `mock-scroll${st.fit ? ' fit' : ''}`), stage = h('div', 'mock-stage'), layer = h('div', 'mock-layer');
-    stage.dataset.vp = vp[0]; stage.dataset.px = String(vp[2]);
+    const { was, kept } = keptFrame(h, st, api, v, vp);
+    const box = h('div', 'mock-canvas'), layer = h('div', 'mock-layer');
     layer.id = 'plan-mock-layer'; layer.dataset.tool = tool;
     if (tool !== 'browse') {
       layer.tabIndex = 0;
@@ -366,17 +390,54 @@
     const mark = h('span', 'mock-mark');
     mark.style.left = `${st.mark.x}%`; mark.style.top = `${st.mark.y}%`;
     layer.append(mark);
-    const token = frameToken();
-    placing(layer, mark, st, api, tool, v.digest, tool === 'browse' ? null : frameCheck(api, v), token);
-    stage.append(frame(h, mockUrl(api.repo, api.plan.id, v, token), `Mockup ${v.name}, ${vp[1]}, sandboxed`, st.theme), layer);
-    if (st.fit) { stage.classList.add('fit'); after(() => fit(stage)); }
-    scroll.append(stage);
+    if (tool !== 'browse' && !kept.seen) kept.seen = frameCheck(api, v).then((why) => { if (why) kept.bad = true; return why; });
+    placing(layer, mark, st, api, tool, v.digest, tool === 'browse' ? null : kept.seen, kept.token);
+    let scroll = kept.scroll;
+    if (was) {
+      scroll.querySelector('.mock-layer').replaceWith(layer);
+      scroll = h('div', 'mock-scroll-hold');
+      scroll.keep = kept.scroll;
+    } else {
+      const stage = h('div', 'mock-stage');
+      stage.dataset.vp = vp[0]; stage.dataset.px = String(vp[2]);
+      stage.append(frame(h, mockUrl(api.repo, api.plan.id, v, kept.token), `Mockup ${v.name}, ${vp[1]}, sandboxed`, st.theme), layer);
+      if (st.fit) { stage.classList.add('fit'); after(() => fit(stage)); }
+      scroll.append(stage);
+    }
     const foot = h('div', 'mock-foot');
     foot.append(ctx.text.fill(h('span', 'board-from'), `Isolated \`<iframe sandbox="">\` · ${v.name} · ${vp[1]} · ${st.theme} · ${here.length} pin${here.length === 1 ? '' : 's'} of this version, width and theme.`, '', new Set(), 'why'),
       h('span', 'board-from', !vp[3] ? 'Preview only: no pins at this width.' : tool === 'browse' ? 'Browse: neither Enter nor a click puts a pin or box.'
         : 'Keyboard: focus the mockup, move the mark with the arrow keys, Enter to put it there.'));
     box.append(scroll, foot);
     return box;
+  }
+  // Root shows studio, a new draw of the Plan page, in place of its old draw. Where studio keeps the lab's scroll box
+  // (canvas(): its mock-scroll-hold), the box never leaves the page, as a frame taken out of the page (even moved by
+  // insertBefore) loads again and its box goes back to the top: the old draw's elements that hold the box take the
+  // new draw's attributes and children in place, and the new draw's elements on that line, which hold no listener,
+  // are dropped. If the old draw does not hold the box on the same line of elements, the box moves to the hold. The
+  // attributes are written with ctx.setAttr (only a value that differs).
+  function swap(root, studio, ctx) {
+    const hold = studio.querySelector('.mock-scroll-hold'), box = hold && hold.keep;
+    if (!box) { root.replaceChildren(studio); return; }
+    const line = (n, top) => { const a = [n]; while (a[0] !== top && a[0].parentNode) a.unshift(a[0].parentNode); return a[0] === top ? a : null; };
+    const fresh = line(hold, studio), old = line(box, root);
+    if (!old || old.length !== fresh.length + 1 || fresh.some((n, i) => n.tagName !== old[i + 1].tagName)) {
+      root.replaceChildren(studio); hold.replaceWith(box); return;
+    }
+    Array.from(root.childNodes).forEach((n) => { if (n !== old[1]) n.remove(); });
+    for (let i = 0; i < fresh.length - 1; i++) {
+      const was = old[i + 1], now = fresh[i], keep = old[i + 2], skip = fresh[i + 1];
+      Array.from(was.attributes).forEach((a) => { if (!now.hasAttribute(a.name)) ctx.setAttr(was, a.name, null); });
+      Array.from(now.attributes).forEach((a) => ctx.setAttr(was, a.name, a.value));
+      Array.from(was.childNodes).forEach((n) => { if (n !== keep) n.remove(); });
+      let before = true;
+      Array.from(now.childNodes).forEach((n) => {
+        if (n === skip) before = false;
+        else if (before) was.insertBefore(n, keep);
+        else was.append(n);
+      });
+    }
   }
   // The layer's ways to open a composer with tool: a click (pin), a drag (box), or Enter at the mark the arrow keys move.
   // The draft keeps digest, the sha256 of the version the frame was asked for, seen, the frameCheck() of the frame it
@@ -472,10 +533,12 @@
     // v's controls as last read when the pin is kept, not doc's of this draw: Save's own read of v (frameCheck()) may
     // have ended since, as after a read that timed out, whose doc had no controls.
     const controls = () => (docs.get(docKey(api.repo, api.plan.id, v)) || doc).controls;
+    // A frame the server did not say it served v is drawn new once the plan list is read again (canvas()).
+    const served = () => frameServed(d.frame, v).then((why) => { if (why && st.frame && st.frame.token === d.frame) st.frame.bad = true; return why; });
     const save = () => {
       if (!d.text.trim()) empty();
       else if (was) keep(d.text.trim(), controls());
-      else saveNew(st, d, v, () => frameServed(d.frame, v), () => frameCheck(api, v, true), () => keep(d.text.trim(), controls()), refuse, empty);
+      else saveNew(st, d, v, served, () => frameCheck(api, v, true), () => keep(d.text.trim(), controls()), refuse, empty);
     };
     [t, a].forEach((f) => f.addEventListener('keydown', (e) => {
       if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
@@ -611,5 +674,5 @@
     });
     return box;
   }
-  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, pinsOn, inView,controlsOf, controlDiff, anchorOf, saveNew, el };
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, pinsOn, inView,controlsOf, controlDiff, anchorOf, saveNew, el, swap };
 })();

@@ -956,7 +956,7 @@
     studio.dataset.repo = repo;
     studio.append(stepper(h, ctx, st, plan, r, dr), work(h, ctx, st, plan, r));
     const kept = window.PLAN_FILE.hold(el);  // stage 5's scroll and open Markdown bodies
-    el.replaceChildren(studio);
+    window.PLAN_MOCKUP.swap(el, studio, ctx);  // the lab's mockup box and frame kept, with its scroll
     kept();
     const log = document.getElementById('plan-chat-log');
     if (log) log.scrollTop = log.scrollHeight;

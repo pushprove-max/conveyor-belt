@@ -805,9 +805,11 @@ Board. Pick the version, the width (**1280px**, **390px**, or **768px (preview)*
 the mockup with no pin. You can also click the mockup, move the mark with the arrow keys (`Shift` moves it more), and
 press `Enter`. A form opens below the toolbar. Type the change and click **Save**, or **Cancel**. In **Control it is
 on**, you can type the name of a button or a field of the mockup. The pin gets that control only if this version has
-it; if not, the stage tells you. A pin shows only on the version, width and theme you put it on. If the planner saves
+it; if not, the stage tells you. When you put, open or save a pin, the mockup stays where you scrolled it and does
+not load again. A different version, width, theme or fit shows the mockup from the top. A pin shows only on the
+version, width and theme you put it on. If the planner saves
 a version again with the same name, the frame shows an error until the Board reads the plan again, and the old pins
-do not show on the new version. Each time the Board shows the mockup, it reads the version again before you can
+do not show on the new version. Each time the Board loads the mockup, it reads the version again before you can
 put a pin or a box on it. If the frame shows that error, you cannot put a pin or a box on that version until the
 Board reads the plan again. If the version changes while the form is open, **Save** does not keep the new pin or
 box: click **Cancel** and put it again. If **Save** cannot read the version again, for example when the build host

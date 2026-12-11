@@ -521,3 +521,97 @@ test('Undo clicked with a reply open keeps the pin another tab saved', async () 
   assert.deepEqual(puts.slice(1).filter((p) => !p.some((x) => x.note === 'Tab B 200')), [], 'no PUT after Undo drops tab B\'s pin 200');
   assert.ok(cards(w).some((c) => /Tab B 200/.test(c)), 'tab A shows tab B\'s pin 200');
 });
+
+// Bug it catches: each open or save of a pin drew the lab anew, with a new scroll box and frame, so the mockup was
+// loaded again and its 640px box went back to the top. A new version or width must still start at the top. The frame
+// must not leave the page either, not even for a move with insertBefore: a browser loads such a frame again (jsdom
+// loads no frame, so a MutationObserver sees the removal). A failed read must not drop the kept frame either: a Save
+// whose read of v3 times out, and the same Save again once it is read, each drew a new frame at the top.
+test('a pin\'s open and save keep the mockup box\'s scroll and frame; a new version or width starts at the top', async () => {
+  const w = await page(), fetch = w.fetch;
+  w.fetch = (url, opt) => (w.down && /^plan\/mockup\?/.test(url) ? Promise.resolve({ ok: false, status: 504, text: () => Promise.resolve('') }) : fetch(url, opt));
+  const box = () => $(w, '.plan-mockup .mock-scroll'), frame = () => $(w, '.plan-mockup iframe');
+  let was = frame();
+  box().scrollTop = 400;
+  // The frame and the elements that hold it before an action: none of them may be taken out of the page by it. The
+  // records are kept as the observer is called, as a Save's draw after an await hands them to the callback first.
+  let recs = [];
+  const seen = new w.MutationObserver((r) => { recs.push(...r); });
+  seen.observe(w.document, { childList: true, subtree: true });
+  let held;
+  const arm = () => { seen.takeRecords(); recs = []; held = new Set(); for (let n = was; n; n = n.parentNode) held.add(n); };
+  arm();
+  const same = (when) => {
+    assert.equal(box().scrollTop, 400, `${when}: the box keeps its scroll`);
+    assert.equal(frame(), was, `${when}: the frame is the same node, not loaded again`);
+    const out = recs.concat(seen.takeRecords()).flatMap((r) => Array.from(r.removedNodes)).filter((n) => held.has(n));
+    assert.deepEqual(out.map((n) => n.className), [], `${when}: the frame never left the page`);
+    arm();
+  };
+  clickAt(w, 350, 300);
+  assert.ok($(w, '#plan-pin-composer'), 'the click opened a composer');
+  same('a new pin opened');
+  typeIn(w, '#plan-pin-text', 'Make the footer shorter');
+  $(w, '#plan-pin-save').click();
+  await settle(); await settle();
+  assert.equal(cards(w).length, 1, 'the note is saved');
+  same('the note saved');
+  $(w, '#plan-mock-layer [data-pin="pin-1"]').click();
+  assert.match($(w, '.mock-pin-card.active').textContent, /Make the footer shorter/, 'the pin opened');
+  same('the saved pin opened');
+  clickAt(w, 350, 400);
+  typeIn(w, '#plan-pin-text', 'Make the logo smaller');
+  w.down = true;  // Save's own read of v3 times out
+  $(w, '#plan-pin-save').click();
+  await settle(); await settle();
+  assert.match($(w, '#plan-pin-composer').textContent, /could not be read again to check it \(the server answered 504\)/, 'Save timed out');
+  same('a Save that timed out');
+  w.down = false;
+  $(w, '#plan-pin-save').click();
+  await settle(); await settle();
+  assert.equal(cards(w).length, 2, 'the second note is saved');
+  same('the Save made again');
+  w.down = true;  // the read of v3 for a new frame times out: v3 takes no pin until the plan list is read again
+  $(w, '#plan-mock-fit').click(); await settle();
+  $(w, '#plan-mock-fit').click(); await settle();
+  w.down = false;
+  assert.match($(w, '.plan-mockup').textContent, /could not read v3/, 'the read of v3 failed');
+  was = frame(); box().scrollTop = 400; arm();
+  $(w, '#plan-mock-layer [data-pin="pin-1"]').click();
+  same('a saved pin opened after a failed read');
+  seen.disconnect();
+  const ver = $(w, '#plan-mock-ver');
+  ver.value = 'v2'; ver.dispatchEvent(new w.Event('change'));
+  assert.match(frame().getAttribute('src'), /&name=v2&/, 'v2 is drawn');
+  assert.equal(box().scrollTop, 0, 'a new version starts at the top');
+  const v2 = frame();
+  box().scrollTop = 400;
+  $(w, '#plan-mock-vp-mobile').click();
+  assert.notEqual(frame(), v2, 'a new width draws a new frame');
+  assert.equal(box().scrollTop, 0, 'a new width starts at the top');
+});
+
+// Bug it catches: a kept frame that got v3's 409 page while its own check read v3 was kept after the plan list was read
+// again, with its token the server never served v3, so each new pin on v3 at that width was refused until a new width
+// or version was picked. A frame the server did not serve v3 is drawn new under the next plan record.
+test('a frame the server did not serve its version is drawn new once the plan list is read again', async () => {
+  const w = await page();
+  $(w, '#plan-mock-vp-mobile').click();  // a new frame: its check reads v3 now, at the draw
+  w.served.v3 = sha('e');  // v3 saved again before the frame's own read
+  await settle();
+  w.served.v3 = sha('c');  // v3 restored under the same name
+  const bad = $(w, '.plan-mockup iframe');
+  await pin(w, 350, 300, 'Make the header shorter');
+  await settle();
+  assert.match($(w, '#plan-pin-composer').textContent, /the frame was not served v3/, 'the pin on the 409 page is refused');
+  $(w, '#plan-pin-cancel').click();
+  // The list read again, as the server's JSON gives it: new records of the same plan.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(JSON.stringify([PLAN]))) });
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  assert.notEqual($(w, '.plan-mockup iframe'), bad, 'a new frame, served v3, in place of the 409 page');
+  await pin(w, 350, 300, 'Make the header shorter');
+  await settle();
+  assert.equal(cards(w).length, 1, 'the pin on the new frame is saved');
+});
