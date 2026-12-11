@@ -967,7 +967,10 @@ Plans:
   `plan pins` keeps them, or `[]` when the plan has none.
 - `plan pins <id> <file | ->` keeps the pins and boxes of the plan's Mockup lab, as `pins.json` in its folder. The
   file holds one JSON array of 200 entries at most, each a JSON object, and is 262,144 bytes at most. The command
-  changes nothing and exits 2 for any other file. The pins are not an artifact: they do not change the plan's
+  changes nothing and exits 2 for any other file. The file can also hold one JSON object with exactly two keys:
+  `pins`, that array, and `base`, the pins as you last read them from `plan list`. Then the whole file is
+  524,352 bytes at most, and the command keeps the pins only when the plan's pins are still `base`. If they are not,
+  it changes nothing and exits 2: read `plan list` again and send your pins with its `pins` as `base`. The pins are not an artifact: they do not change the plan's
   `planRev` and do not make the last review stale. The Board's Mockup lab sends its pins to this command.
 - `plan artifact <id> decision|mockup <name> <file | ->` keeps a decision or a mockup of the plan, in
   `artifacts/` of its folder. A changed text adds 1 to the plan's `planRev` and makes the last review stale. The same

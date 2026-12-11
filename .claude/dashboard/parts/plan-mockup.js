@@ -81,14 +81,16 @@
   // newest record given (held: hostPins()), and
   // the PUT of the pins (put: keepPins()), with put.took the mark() of the read of the last record taken (hostPins()),
   // and put.base the host's pins as last known: those of the last newer record read (also one with the list of a PUT,
-  // taken or refused) or of the last PUT the host took, whichever came later (merge()).
+  // taken or refused) or of the last PUT the host took, whichever came later (merge()); put.at, the same list as the
+  // host gave or took it (rawPins()), is each PUT's base: the host keeps the PUT only while its pins are still that list.
+  const rawPins = (p) => (obj(p) && Array.isArray(p.pins) ? p.pins : []);
   function stateOf(dr, plan) {
     if (!obj(dr.mock)) dr.mock = {};
     if (!dr.mock[plan.id]) {
       const pins = pinsOf(plan);
       dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
         draft: null, reply: null, undo: null, said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
-        seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), ended: 0, took: BEGAN.get(plan) || 0 } };
+        seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), at: rawPins(plan), ended: 0, took: BEGAN.get(plan) || 0 } };
     }
     hostPins(dr.mock[plan.id], plan);
     return dr.mock[plan.id];
@@ -119,7 +121,7 @@
       put.took = began; put.known = put.known.slice(-1);
     }
     const host = pinsOf(plan), text = canon(host), at = put.known.indexOf(text), base = put.base;
-    if (began !== undefined || at < 0) put.base = clone(host);  // a newer read gives the host's list now, also one this lab sent
+    if (began !== undefined || at < 0) { put.base = clone(host); put.at = rawPins(plan); }  // a newer read gives the host's list now, also one this lab sent
     if (at >= 0) { put.known = put.known.slice(at); return; }
     put.known = [text];
     const pins = put.fail || mine ? merge(base, st.pins, host, st.seq) : host;
@@ -307,8 +309,10 @@
   // then puts the send off again (gen; waiting while a change's wait runs). One PUT at a time: a send due while one is in
   // flight is made once it ends, with the pins as they are then, so no change is lost to a PUT that ends after it; if a
   // newer change waits then, its own timer sends. A newer plan record held while the PUT waited is merged with the pins
-  // first (hostPins()), so the PUT keeps a pin another page saved then. A refusal is said in the lab until a later PUT
-  // is taken. The mark() of each PUT's end is kept (put.ended: hostPins()).
+  // first (hostPins()), so the PUT keeps a pin another page saved then. Each PUT has the base put.at, so the host
+  // refuses it when another page saved pins this lab has not read yet (they are merged at the next read: put.fail).
+  // Bug: a PUT sent before that read (also Undo's) replaced the host's list and erased those pins. A refusal is said in
+  // the lab until a later PUT is taken. The mark() of each PUT's end is kept (put.ended: hostPins()).
   function keepPins(st, api) {
     if (typeof window.fetch !== 'function') return;
     const put = st.put, gen = ++put.gen, id = api.plan.id, repo = api.repo;
@@ -318,14 +322,14 @@
       hostPins(st, st.held, true);
       if (st.pins !== was) api.paint();
       put.busy = true; put.again = false;
-      const pins = clone(st.pins);
+      const pins = clone(st.pins), base = put.at;
       put.known = put.known.concat(canon(pins)).slice(-KNOWN);
-      window.fetch(`api/plans/${encodeURIComponent(id)}/pins`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo, pins }) })
+      window.fetch(`api/plans/${encodeURIComponent(id)}/pins`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo, pins, base }) })
         .then((res) => (res.ok ? '' : res.text().then((t) => String(t).trim() || `the server answered ${res.status}`)))
         .catch((e) => (e && e.message) || String(e))
         .then((why) => {
           put.busy = false; put.ended = mark();
-          if (!why) put.base = pins;
+          if (!why) { put.base = pins; put.at = pins; }
           if (why) { st.said = put.fail = `The pins are not kept on the host: ${why}. They are kept at the next change.`; api.paint(); }
           else if (put.fail) { if (st.said === put.fail) st.said = ''; put.fail = ''; api.paint(); }
           if (put.again && !put.waiting) send();
@@ -719,5 +723,5 @@
     });
     return box;
   }
-  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, pinsOn, inView,controlsOf, controlDiff, anchorOf, saveNew, el, swap };
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, undo, pinsOn, inView,controlsOf, controlDiff, anchorOf, saveNew, el, swap };
 })();

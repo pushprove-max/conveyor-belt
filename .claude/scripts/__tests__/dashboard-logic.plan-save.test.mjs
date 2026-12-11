@@ -219,3 +219,53 @@ test('mockup lab: an edit and a reply open on a pin another tab deleted are clos
   assert.equal(st.reply, null, 'no reply left on the deleted pin 1');
   assert.equal(st.said, 'Pin #1 was deleted in another tab, so your reply of it is closed: Make it red');
 });
+
+// Tab A of F1 and F2 of the fifth follow-up: a lab made from a read of pins 1 and 2 with a reply open and pin 2 marked
+// addressed as change() marks it (its PUT waits), on a host as `plan pins` is (planpinsw()): it refuses a PUT whose
+// base is not its pins (a PUT with no base, as before, it keeps). Timers are run by hand and fetch answers at once.
+function tabA() {
+  const dr = {}, st = MK.stateOf(dr, readAt(pins(1, 2), MK.mark())), host = { list: pins(1, 2), timers: [], took: [] };
+  const api = { plan: { id: 'p1' }, repo: 'r', paint() {} };
+  Object.assign(MKW, { setTimeout: (fn) => host.timers.push(fn), fetch: (url, opt) => {
+    const b = JSON.parse(opt.body);
+    if (b.base !== undefined && JSON.stringify(b.base) !== JSON.stringify(host.list)) {
+      return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('conveyor: the pins on the host changed since they were read') });
+    }
+    host.list = b.pins; host.took.push(b.pins);
+    return Promise.resolve({ ok: true, status: 200 });
+  } });
+  st.reply = { id: 'pin-1', text: '' };
+  st.undo = { pins: st.pins.map((p) => Object.assign({}, p, { replies: p.replies.slice() })), words: 'Pin #2 addressed' };
+  st.pins[1] = Object.assign({}, st.pins[1], { status: 'addressed' });
+  MK.keepPins(st, api);
+  const fire = async () => { host.timers.splice(0).forEach((fn) => fn()); await new Promise((done) => setImmediate(done)); };
+  return { dr, st, host, api, fire };
+}
+
+// F1 of the fifth follow-up. Bug it catches: Undo clicked before tab A read pin 3 that tab B saved sent pins 1 and 2
+// with no base, and the host replaced its list with them, erasing pin 3.
+test('mockup lab: Undo sent before a read of another tab\'s pin is refused, and that pin is kept', async () => {
+  const { dr, st, host, api, fire } = tabA();
+  try {
+    host.list = pins(1, 2, 3);                                  // tab B saves pin 3; tab A reads nothing yet
+    MK.undo(st, api);
+    await fire();
+    assert.deepEqual(host.list.map((p) => p.num), [1, 2, 3], 'the host keeps tab B\'s pin 3');
+    assert.match(st.said, /^The pins are not kept on the host: .*changed since they were read/);
+    MK.stateOf(dr, readAt(host.list, MK.mark()));               // tab A's next read
+    assert.deepEqual(Array.from(nums(st)), [1, 2, 3], 'tab A then shows pin 3');
+  } finally { delete MKW.setTimeout; delete MKW.fetch; }
+});
+
+// F2 of the fifth follow-up. Bug it catches: a read of tab B's pin 3 during the wait Undo started was skipped (the
+// PUT waited), and the timer then sent pins 1 and 2 alone, erasing pin 3.
+test('mockup lab: a read during the wait after Undo is merged into the PUT, so another tab\'s pin is kept', async () => {
+  const { dr, st, host, api, fire } = tabA();
+  try {
+    MK.undo(st, api);                                           // before the save
+    host.list = pins(1, 2, 3);                                  // tab B saves pin 3
+    MK.stateOf(dr, readAt(host.list, MK.mark()));               // tab A's poll reads it while Undo's PUT waits
+    await fire();
+    assert.deepEqual(host.took.map((l) => l.map((p) => [p.num, p.status])), [[[1, 'open'], [2, 'open'], [3, 'open']]]);
+  } finally { delete MKW.setTimeout; delete MKW.fetch; }
+});

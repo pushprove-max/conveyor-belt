@@ -370,14 +370,16 @@ class PlanRoutes(unittest.TestCase):
 
     def test_a_pins_put_runs_plan_pins_with_the_checks_of_a_post(self):
         # Bug it catches: the Mockup lab's pins kept nowhere (no PUT route), or kept from a member, another site's page
-        # or a body of another shape.
-        pins = {'repo': 'sample', 'pins': [{'id': 'pin-1', 'note': 'Bigger Save, «green»'}]}
+        # or a body of another shape; or kept with no base (the list the lab last read), so a tab that had not read
+        # another tab's pin erased it.
+        pins = {'repo': 'sample', 'pins': [{'id': 'pin-1', 'note': 'Bigger Save, «green»'}], 'base': [{'id': 'pin-2'}]}
         put = f'/api/plans/{ID}/pins'
         dh.cli_add('ana', PW2)
         ana = dh.login(user='ana', password=PW2)[1]
         refused = ((dh.page(), ana, pins, 403), (dh.page(origin='https://evil.example.com'), self.adm, pins, 403),
-                   (dh.page(), self.adm, {'repo': 'sample', 'pins': [1]}, 400), (dh.page(), self.adm, {'repo': 'sample', 'pins': {}}, 400),
-                   (dh.page(), self.adm, dict(pins, rev=1), 400), (dh.page(), self.adm, {'repo': '../x', 'pins': []}, 400))
+                   (dh.page(), self.adm, dict(pins, pins=[1]), 400), (dh.page(), self.adm, dict(pins, pins={}), 400),
+                   (dh.page(), self.adm, dict(pins, rev=1), 400), (dh.page(), self.adm, dict(pins, repo='../x'), 400),
+                   (dh.page(), self.adm, {'repo': 'sample', 'pins': []}, 400), (dh.page(), self.adm, dict(pins, base=[1]), 400))
         for head, jar, body, status in refused:
             r = dh.call('PUT', put, body, head, jar)
             self.assertEqual(r.status, status, f'pins_refused: PUT {put} {body} with {head} answered {r!r}')
@@ -389,7 +391,8 @@ class PlanRoutes(unittest.TestCase):
         r = dh.call('PUT', put, pins, dh.page(), self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: pins stored; planRev unchanged'), f'pins_put: PUT {put} {pins} answered {r!r}')
         self.assertEqual(calls().split(' ', 1)[1], f'plan pins {ID} -', f'pins_put_command: PUT {put} asked the host {calls()!r}')
-        self.assertEqual(json.loads(dh.read(os.path.join(F, 'plan-stdin'))), pins['pins'], f'pins_on_stdin: PUT {put} gave the host another array')
+        self.assertEqual(json.loads(dh.read(os.path.join(F, 'plan-stdin'))), {'pins': pins['pins'], 'base': pins['base']},
+                         f'pins_on_stdin: PUT {put} gave the host another body')
 
     def test_an_admin_made_a_member_mid_request_runs_nothing(self):
         # Bug it catches: is_admin() read only before the body, so a user on a trusted device (whose cookie a role change

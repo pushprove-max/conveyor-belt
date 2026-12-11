@@ -23,9 +23,10 @@
 #   POST /api/plans/<id>/decide {repo, finding, how, round[, decided][, reason]}   `plan decide ... --round <round>
 #                                                        [--decided <decided>]`, the reason on stdin
 #   POST /api/plans/<id>/pick {repo, decision, option, rev}   `plan pick <id> <decision> <option> --rev <rev>`
-#   PUT  /api/plans/<id>/pins {repo, pins}               `plan pins <id> -`, the pins (a JSON array of objects) on stdin:
-#                                                        the Mockup lab's pins and boxes (plan-mockup.js), with the checks
-#                                                        of a POST (plans_post())
+#   PUT  /api/plans/<id>/pins {repo, pins, base}         `plan pins <id> -`, {pins, base} on stdin, each a JSON array of
+#                                                        objects: the Mockup lab's pins and boxes (plan-mockup.js), kept
+#                                                        only while the host's pins are still base (the list the lab last
+#                                                        read), with the checks of a POST (plans_post())
 #   GET  /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>
 #                                                        the plan's mockup <name> (`plan artifact <id> mockup`) while
 #                                                        its sha256 is <sha256>, for the page's iframe: rewritten by
@@ -87,7 +88,7 @@ PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 
              'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run'}),
              'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()), 'file': ({'repo', 'rev'}, set()),
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
-             'pick': ({'repo', 'decision', 'option', 'rev'}, set()), 'pins': ({'repo', 'pins'}, set())}
+             'pick': ({'repo', 'decision', 'option', 'rev'}, set()), 'pins': ({'repo', 'pins', 'base'}, set())}
 PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume|draft|file --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'mockup': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
                'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
@@ -141,8 +142,8 @@ def plan_body_ok(act, body):
         return (isinstance(f, str) and PLAN_FINDING.fullmatch(f) is not None and how in ('accept', 'defer', 'decline', 'open')
                 and type(n) is int and 1 <= n <= PLAN_ROUND_MAX and type(k) is int and 0 <= k <= PLAN_ROUND_MAX
                 and (why is None if how != 'decline' else plan_message_ok(why)))
-    if act == 'pins':  # an array of objects; their count and bytes are the host's to check (planpinsput())
-        return isinstance(body['pins'], list) and all(isinstance(x, dict) for x in body['pins'])
+    if act == 'pins':  # two arrays of objects; their count and bytes are the host's to check (planpinsput())
+        return all(isinstance(body[k], list) and all(isinstance(x, dict) for x in body[k]) for k in ('pins', 'base'))
     if act == 'pick':  # a decision's saved name, and an option of the Board's (parts/plan-decisions.js LETTERS)
         d = body['decision']
         return isinstance(d, str) and PLAN_ARTIFACT.fullmatch(d) is not None and body['option'] in ('A', 'B', 'C', 'D')
@@ -790,7 +791,7 @@ class Plans:
         if rec is None:
             return None
         print(f'dashboard: plan {act} {plan or "new"} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
-        given = json.dumps(body['pins'], separators=(',', ':'), ensure_ascii=False) if act == 'pins' else body.get('message', body.get('reason'))
+        given = json.dumps({'pins': body['pins'], 'base': body['base']}, separators=(',', ':'), ensure_ascii=False) if act == 'pins' else body.get('message', body.get('reason'))
         run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body), PLAN_LIMITS[act], given)
         if run is None:
             return None

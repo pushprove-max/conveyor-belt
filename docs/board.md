@@ -827,7 +827,9 @@ them. While a reply or a pin's text is open, or in the second before the lab sen
 tab's pins only when you close it, change a pin, or the lab sends your pins. Then the lab adds those pins to your
 pins and **Undo** goes away. If you click **Undo** then, the lab shows those pins and changes nothing else. But if you
 click **Undo** before the Board kept your last change, it cancels that change, adds the other tab's pins to yours and
-keeps them. If the other tab deleted the pin whose reply or text you have open, the lab closes it and shows the text
+keeps them. If the lab sends your pins before it reads the pins that another tab kept, the build host refuses them,
+so it does not remove those pins. The stage tells you why. The lab adds those pins at its next read of the plan and
+sends your pins again at your next change. If the other tab deleted the pin whose reply or text you have open, the lab closes it and shows the text
 you typed. The lab never mixes two copies of a pin. If the other tab changed a pin that you also changed, or gave its
 number to a new pin, the other tab's pin stays as it saved it, and your copy gets the next free number. Your new
 pins get the next free number in the same way when the other tab used their number.

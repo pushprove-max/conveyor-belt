@@ -545,3 +545,25 @@ t_planpins() {
   done
   [ "$(loop plan list | jq -c '.[0].pins | length')" = 2 ] || fail "a refused list of pins changed the kept pins: $(cat "$ST/plans/$PFID/pins.json")"
 }
+
+# Bug it catches (F1 of the fifth Mockup lab follow-up): `plan pins` replaced the whole list with no check of the
+# list the sender last read, so a tab that had not read the pin another tab saved (its Undo sent before its next
+# read) erased that pin. With a base, the pins are kept only while the host's pins are still that base.
+t_planpinsbase() {
+  local r rc
+  pf_setup
+  printf '%s\n' '{"pins": [{"num": 1}], "base": []}' > "$T/$CASE/a"
+  loop plan pins "$PFID" "$T/$CASE/a" > /dev/null || fail "plan pins with the base [] on a plan with no pins failed"
+  printf '%s\n' '[{"num": 1}, {"num": 200}]' > "$T/$CASE/b"                       # tab B saves pin 200
+  loop plan pins "$PFID" "$T/$CASE/b" > /dev/null || fail "plan pins of tab B failed"
+  printf '%s\n' '{"pins": [], "base": [{"num": 1}]}' > "$T/$CASE/stale"           # tab A's Undo, from its read of pin 1
+  r=$(loop plan pins "$PFID" - < "$T/$CASE/stale" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $r == *"changed since they were read"*"nothing changed"* ]] || fail "plan pins on a stale base was not refused (exit $rc): $r"
+  [ "$(loop plan list | jq -c '.[0].pins')" = '[{"num":1},{"num":200}]' ] || fail "a stale base changed the kept pins: $(cat "$ST/plans/$PFID/pins.json")"
+  printf '%s\n' '{"pins": [], "base": [{"num": 1}, {"num": 200}], "x": 1}' > "$T/$CASE/odd"
+  r=$(loop plan pins "$PFID" "$T/$CASE/odd" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $r == *"exactly pins and base"* ]] || fail "plan pins of an object with another key was not refused (exit $rc): $r"
+  printf '%s\n' '{"base": [{"num": 1}, {"num": 200}], "pins": []}' > "$T/$CASE/now"
+  loop plan pins "$PFID" "$T/$CASE/now" > /dev/null || fail "plan pins on the base the host holds failed"
+  [ "$(loop plan list | jq -c '.[0].pins')" = '[]' ] || fail "plan pins on the base the host holds was not kept: $(cat "$ST/plans/$PFID/pins.json")"
+}
