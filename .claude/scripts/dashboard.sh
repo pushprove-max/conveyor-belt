@@ -227,7 +227,7 @@ conveyor() {
     *) fail true "$host answered, but its Conveyor gave no snapshot: $(tail -n 1 "$RUN/err-conveyor" | tr -d '\r' | cut -c1-200 | grep . || echo "exit $rc")"; return 0 ;;
   esac
   jq -ecRs --arg h "$host" --arg m "$main" --argjson recs "$recs" --argjson one "$one" --argjson ssh "$([ -n "$target" ] && echo true || echo false)" \
-    --argjson t0 "$t0" --argjson t1 "$t1" '
+    --argjson t0 "$t0" --argjson t1 "$t1" --arg ghre "$GHURLRE" "$GHSLUGJQ"'
     def need(f): if f then . else error("shape") end;
     split("\n") as $a | (if $ssh then $a[1:] else $a end) as $l | ($recs | length) as $n
     | (if $ssh then $a[0] | need(test("^[0-9]{1,11}$")) | tonumber + 1 - $t0 else null end) as $ahead
@@ -237,7 +237,7 @@ conveyor() {
          | $s | need(type == "object" and ([.needsYou.waiting, .needsYou.blocked, .belt, .landed] | all(type == "array"))
              and ([.queue, .health, .cost] | all(type == "object")))
          | {repo: $recs[$i].repo, snap: $s, steered: ($recs[$i].main == $m),
-            repoUrl: ($l[3 * $i + 1] | (capture("github\\.com[:/](?<p>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(\\.git)?$") | "https://github.com/\(.p)") // null),
+            repoUrl: ($l[3 * $i + 1] | ghslug | if . == null then null else "https://github.com/\(.)" end),
             lastPushAt: ($l[3 * $i + 2] | tonumber? // 0 | if . > 0 then todate else null end),
             readAt: (if $ahead == null then ($s.snapshotAt | strings) // null
               else ($s.snapshotAt | strings | fromdate? | . - $ahead | if . <= $t1 then . else $t0 end | todate) // null end)}]}' <<<"$out" 2>/dev/null \
@@ -551,6 +551,9 @@ foreman_notes() { local f=$CACHE/foreman-notes.json new
 
 # The data contract, the jq program that cuts the page's parts (PANELS_JQ) and the builds of data.js.
 . "$HERE/dashboard_panels.sh" || exit 1
+# The one parser of a GitHub remote's URL (GHURLRE, GHSLUGJQ), for the repoUrl of each record and the links of --older.
+# shellcheck source=conveyor/lib/ghremote.sh
+. "${HERE%/*/*}/conveyor/lib/ghremote.sh" || exit 1
 
 # publish_lock -- one build of data.js at a time: the cycle's and the feed's (--publish). A lock older than a minute
 # is a build that was killed, and is taken over. The lock goes with this process (the EXIT trap) or with publish.
@@ -644,7 +647,7 @@ older() {
   RUN=$(mktemp -d "$OUT/.run.XXXXXX") || return 1
   onhost "$cmd" > "$RUN/older" 2>"$RUN/err-older" \
     || { echo "dashboard: $host gave no older runs: $(hostwhy "$RUN/err-older" $?)" >&2; return 1; }
-  jq -ceRs --arg r "$1" 'split("\n") as $l | ($l[1] | (capture("github\\.com[:/](?<p>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(\\.git)?$") | "https://github.com/\(.p)") // null) as $u
+  jq -ceRs --arg r "$1" --arg ghre "$GHURLRE" "$GHSLUGJQ"'split("\n") as $l | ($l[1] | ghslug | if . == null then null else "https://github.com/\(.)" end) as $u
     | $l[0] | fromjson | objects | select((.olderRuns | type) == "array" and (.olderEdits | type) == "array")
     | .olderRuns |= map(objects | (.issue = ([.card | strings | capture("-(?<n>[1-9][0-9]{0,8})$").n | tonumber][0] // null))
         | . + {repo: $r, url: (if $u != null and .issue != null then "\($u)/issues/\(.issue)" else null end)})' "$RUN/older" 2>"$RUN/err-older" \

@@ -299,6 +299,27 @@ t_plandecsave() {
   [ "$(jq -sc '[.[] | select(.run == 5 and .kind == "saved")] | length' "$ST/plans/$id/events.jsonl")" = 12 ] \
     || fail "the 12 blocks saved have no saved event each: $(cat "$ST/plans/$id/events.jsonl")"
 }
+# Bug it catches (review E3 of self-heals entry haf7f9f6346bb): plandecfile() read a saved decision by its form, so
+# {"id":"D-01","chosen":"B"}, saved by `plan artifact` under d1 with no title or options, had no id: a turn's valid
+# D-01 block made decision/D-01 beside it, without the owner's choice, in place of repairing d1 and keeping chosen B.
+t_plandecrepair() {
+  local b='```decision' e='```'
+  setup '[]'
+  { printf '%s\n' "$b"; jq -cn '{id: "D-01", title: "Store", options: [{id: "A", name: "a"}, {id: "B", name: "b"}]}'; printf '%s\n' "$e"; } \
+    > "$T/$CASE/answer" || fail "the answer could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    mkdir -p "$PLANS/p1/artifacts/decision" && : > "$PLANS/p1/messages.jsonl" && echo "{\"id\":\"D-01\",\"chosen\":\"B\"}" > "$PLANS/p1/artifacts/decision/d1" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    plandecsave p1 1 "$(<"$T/$CASE/answer")"; echo "rc=$?"
+    ls "$PLANS/p1/artifacts/decision"
+    jq -c "{id, n: (.options | length), chosen}" "$PLANS/p1/artifacts/decision/d1"'
+  [ "$(cat "$T/$CASE/run.out")" = 'rc=0
+d1
+{"id":"D-01","n":2,"chosen":"B"}' ] \
+    || fail "plandecsave of D-01 did not repair d1, saved with fields missing, keeping chosen B: $(cat "$T/$CASE/run.out")"
+}
 # Issue 3218. Bug it catches: no command stored the owner's pick, so a reload lost it and the planner read none; the
 # Decisions tick was true while a decision had no choice; a pick of an option or a decision the plan does not have, at
 # an old planRev, or while a turn runs (its end saves decisions too) changed the plan. The plan is written by hand, in

@@ -496,5 +496,20 @@ class ClearBuildFiles(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(d)), kept, 'the state folder after the build files were cleared')
 
 
+class OriginUrl(unittest.TestCase):
+    def test_a_github_origin_that_ends_in_a_slash_gives_its_link(self):
+        """Self-heals entry hcd1c947548f9. Bug caught: origin() parsed the remote's URL with a regex of its own, so an
+        origin of https://github.com/o/r/ gave the Board no repoUrl, though `conveyor.sh cards` (ghslug()) gave one.
+        origin() reads only self.main, so it is called on a stand-in with that alone; a URL of another host gives None."""
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run(['git', 'init', '-q', d], check=True)
+            got = []
+            for url in ('https://github.com/o/r/', 'https://gitlab.com/o/r'):
+                subprocess.run(['git', '-C', d, 'remote', 'remove', 'origin'], capture_output=True, check=False)
+                subprocess.run(['git', '-C', d, 'remote', 'add', 'origin', url], check=True)
+                got.append(watch.Stream.origin(mock.Mock(main=d)))
+            self.assertEqual(got, ['https://github.com/o/r', None], 'the links of a GitHub origin ending in / and of another host')
+
+
 if __name__ == '__main__':
     unittest.main()

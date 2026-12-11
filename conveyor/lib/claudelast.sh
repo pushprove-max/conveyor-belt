@@ -340,14 +340,21 @@ keepwarm() { # <worktree>
   done
 }
 # Ends the keepwarm() <pid> of <worktree> (a ping it is in ends first, under WARMWAIT), records each ping's line as a
-# step warm of <card> <issue> (result ok, else failed with its reason), and removes the ping's files.
+# step warm of <card> <issue> (warmrec()), and removes the ping's files.
 warmstop() { # <card> <issue> <worktree> <pid>
-  local f
   kill -TERM "$4" 2>/dev/null; wait "$4" 2>/dev/null
+  warmrec "$1" "$2" "$3"
+  rm -f "$3.warm" "$3.warm.out" "$3.warm.live" "$3.warm.again"; return 0
+}
+# Records each ping's line of <worktree>.warm as a step warm of <card> <issue> (result ok, else failed with its
+# reason), then empties the file, so no line is recorded twice: warmstop(), and stopped() (lib/session.sh) for a card
+# that `control stop` ended.
+warmrec() { # <card> <issue> <worktree>
+  local f
   while IFS= read -r f; do
     record "$1" "$2" warm "$(jq -r 'if .ok then "ok" else "failed" end' <<<"$f")" "$(jq -c 'del(.ok)' <<<"$f")"
   done < <(jq -c 'objects' "$3.warm" 2>/dev/null)
-  rm -f "$3.warm" "$3.warm.out" "$3.warm.live" "$3.warm.again"; return 0
+  [ ! -e "$3.warm" ] || : > "$3.warm"
 }
 # A card's one keep-warm handle, kwp (card()'s local, lib/card.sh): "<pid> <the shell that started it (BASHPID)> <card>
 # <issue> <worktree>". warmon() starts keepwarm() of <worktree> once a build, fix or rebase session's checks hold

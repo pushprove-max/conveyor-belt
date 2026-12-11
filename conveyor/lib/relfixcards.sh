@@ -16,7 +16,8 @@ relfixkept() { # <version> <the run's end>
 }
 # relfixopen <version> <the run's record> <relfixkept()'s list>: the bodies of the open fix cards of that run, as a JSON
 # list of texts. They are read as relfixes() (lib/fulltest.sh) reads the run's fix list: issues found by GitHub's search
-# or kept by relkept() (lib/relfix.sh), each by the text the owner said yes to (relfixtexts()), and the Tests page's
+# or kept by relkept() (lib/relfix.sh), each by the text the owner said yes to (relfixtexts()), none the pick holds
+# for the owner's release (relfixheld()), and the Tests page's
 # cards with no GitHub issue, opened after the run ended (relfixlist()); an older card is no fix of this run. Each issue
 # of <list> the search did not find yet is read by number (relissue()); one deleted on GitHub is left out. Fails when
 # one of these cannot be read.
@@ -30,10 +31,32 @@ relfixopen() { # <version> <the run's record> <relfixkept()'s list>
     [ $rc = 2 ] && continue
     [ $rc = 0 ] && is=$(jq -c --argjson i "$i" '. + [$i]' <<<"$is") || return 1
   done
-  is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$2")") && is=$(relfixtexts "$is") \
+  is=$(relkept "$v" "$e" "$is" "$(jq -c '.fixes // []' <<<"$2")") && is=$(relfixtexts "$is") && is=$(relfixheld "$is") \
     && cs=$(stdb ask lines cards 2>/dev/null) && ce=$(endedrecs) && ce=$ce$'\n'$cs || return 1
   jq -c --arg v "$v" --arg e "$e" --slurpfile c <(printf '%s' "$ce") --slurpfile t <(printf '%s' "$tc") "$RELFIXJQ"'. as $is | relfixlist($v; $e; ""; $c; $t[0])
     | map(select(.state == "open")) as $o | [($is[] | select(.number | IN($o[].issue | numbers)) | .body // ""), ($t[0][] | select(.id | IN($o[].card | strings)) | .body // "")]' <<<"$is"
+}
+# The issues of <issues json> but each one the pick holds until the owner releases it: not released (released,
+# lib/control.sh), not the owner's, and held: a new one (startSeen does not have it) opened by an outside contributor, or
+# by a collaborator while startCollaborator is not queue (heldnew(), OPENEDBY, lib/paths.sh); one startSeen has, when
+# the control record's held list has it, as the pick reads it (adopted(), lib/control.sh). Who opened it is its
+# authorAssociation and author, else asked of GitHub (relissue(), lib/relfix.sh; gh issue list gives no
+# authorAssociation). Bugs: such an issue that claimed a failed file kept the file off a fix card, though no card of it
+# can start; and a collaborator's issue seen while collaborators started queued was judged by the start setting of
+# now, held, and its file filed again, though the pick runs it. Fails when the control record or who opened an issue
+# cannot be read.
+relfixheld() { # <issues json>
+  local c n a h out=$1
+  c=$(ctl) || return 1
+  for n in $(jq -r --slurpfile c <(printf '%s' "$c") '.[] | select(($c[0].released // {})[.number | tostring] == null) | .number' <<<"$1"); do
+    a=$(jq -ce --argjson n "$n" 'first(.[] | select(.number == $n and (.authorAssociation | type) == "string") | {authorAssociation, author})' <<<"$1" 2>/dev/null) \
+      || a=$(relissue "$n" 2>/dev/null | jq -ce '{authorAssociation, author}') \
+      || { echo "conveyor: release-run fixcards: who opened #$n cannot be read (gh api graphql), so whether it waits for your release is not known: no card filed" >&2; return 1; }
+    h=$(jq -r --argjson n "$n" --argjson ow "${PACKOWNERS:-[]}" --slurpfile c <(printf '%s' "$c") "$OPENEDBY"'$c[0] as $c
+      | if $n | IN($c.startSeen[]) then openedby($ow).role != "you" and ($n | IN($c.held[])) else heldnew($ow; $c) end' <<<"$a") || return 1
+    [ "$h" != true ] || out=$(jq -c --argjson n "$n" 'map(select(.number != $n))' <<<"$out") || return 1
+  done
+  printf '%s\n' "$out"
 }
 # The failed test files of the run's record ($CARDS/release/run.json: a failed, ended run of <version>, its
 # files.failed) are grouped by the area of their file at the run's commit (fullarea(), areabatch(): lib/areabatch.sh),

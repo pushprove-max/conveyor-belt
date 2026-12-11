@@ -22,6 +22,16 @@ t_planlistprivate() {
   [ "$RC" = 0 ] && [ "$(tail -n 3 "$T/$CASE/run.out" | cut -d ' ' -f 3 | sort -u)" = 700 ] \
     || fail "plan list left an older plans folder, or a folder of a plan, open to others (exit $RC): $(cat "$T/$CASE/run.out")"
 }
+# Self-heals entry h661005c2a85d. Bug it catches: plan list closed only the folders under the plans folder, so a hard
+# link from outside it to spend.jsonl, made mode 664 under the umask 0002, kept the group's write through that link.
+t_planlistlinked() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/planrun.sh" && mkdir -p "$PLANS" && : > "$PLANS/spend.jsonl" && chmod 664 "$PLANS/spend.jsonl" \
+    && ln "$PLANS/spend.jsonl" "$T/$CASE/link" && umask 0002 && plancmd list > /dev/null && p_owner "$T/$CASE/link"'
+  [ "$RC" = 0 ] && [ "$(tail -n 1 "$T/$CASE/run.out" | cut -d " " -f 3)" = 600 ] \
+    || fail "plan list left the ledger open to the group through a hard link from outside the plans folder (exit $RC): $(cat "$T/$CASE/run.out")"
+}
 
 # Self-heals entry h22252d6e6175 (review E4). Bug it catches: plan stop read the record after it let go of the plan's
 # lock, so a resume that started run 2 in that gap made it print that run 1 "ended running before the stop reached
@@ -141,6 +151,60 @@ decision block 4 not saved: its comparison is not rows of a label and one cell f
 decision block 5 not saved: its id names the file of another decision
 decision block 6 not saved: it has no closing line of three backticks' ] \
     || fail "plandecsave of the answer in $T/$CASE/answer did not replace d1 alone, keeping chosen B, with a note for each bad block: $(cat "$T/$CASE/run.out")"
+}
+# Self-heals entry haf7f9f6346bb. Bug it catches: plandecfile() read a saved decision a line at a time, so D-01 saved
+# by `plan artifact` as pretty-printed JSON under decision/d1, chosen B, had no id: a turn that updated D-01 made
+# decision/D-01 beside it, without the owner's choice. The block must replace d1 and keep chosen B.
+t_plandecpretty() {
+  local b='```decision' e='```'
+  setup '[]'
+  { printf '%s\n' "$b"; jq -cn '{id: "D-01", title: "Store", options: [{id: "A", name: "a"}, {id: "B", name: "b"}, {id: "C", name: "c"}]}'; printf '%s\n' "$e"; } \
+    > "$T/$CASE/answer" || fail "the answer could not be written"
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    mkdir -p "$PLANS/p1/artifacts/decision" && : > "$PLANS/p1/messages.jsonl" || exit 1
+    jq -n "{id: \"D-01\", title: \"Old\", options: [{id: \"A\", name: \"a\"}, {id: \"B\", name: \"b\"}], chosen: \"B\"}" > "$PLANS/p1/artifacts/decision/d1" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"running\", run: 1, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    plandecsave p1 1 "$(<"$T/$CASE/answer")"; echo "rc=$?"
+    ls "$PLANS/p1/artifacts/decision"
+    jq -c "{id, n: (.options | length), chosen}" "$PLANS/p1/artifacts/decision/d1"'
+  [ "$(cat "$T/$CASE/run.out")" = 'rc=0
+d1
+{"id":"D-01","n":3,"chosen":"B"}' ] \
+    || fail "plandecsave of D-01 did not replace d1, saved over several lines, keeping chosen B: $(cat "$T/$CASE/run.out")"
+}
+# Self-heals entry h4aeda36a9418. Bug it catches: a draft's runner read the plan's artifacts for its prompt after it
+# made its worktree, outside the lock under which plango() hashed them (draftFrom.of), so mockup v1 replaced while the
+# worktree was made, then put back, reached the planner, and the batch drafted from it still read as fresh. The
+# replacement is made by the real writer, `plan artifact` (prvartifact(), which takes the plan's lock), started while
+# plango() holds that lock (at its start event), so it writes the moment the lock is let go; the runner waits for that
+# write before its first step. A prompt read anywhere in the runner, or anywhere outside plango()'s lock, gets the
+# replacement; the planner (planexec()) must be given the v1 of the start, and the prompt file is gone once the run ends.
+t_plandraftprompt() {
+  setup '[]'
+  # shellcheck disable=SC2016 # expanded where fx_in runs it
+  fx_in '. "$HERE/lib/issueform.sh" && . "$HERE/lib/planrun.sh" && . "$HERE/lib/planreview.sh" || exit 1
+    kd=$T/$CASE; mkdir -p "$PLANS/p1/artifacts/decision" "$PLANS/p1/artifacts/mockup" && : > "$PLANS/p1/messages.jsonl" || exit 1
+    jq -cn "{id: \"D-01\", title: \"Store\", options: [{id: \"A\", name: \"a\"}, {id: \"B\", name: \"b\"}], chosen: \"A\"}" > "$PLANS/p1/artifacts/decision/d1" \
+      && echo "<p>first</p>" > "$PLANS/p1/artifacts/mockup/v1" || exit 1
+    jq -cn "{id: \"p1\", planRev: 1, cli: \"claude\", model: \"claude-sonnet-5-5\", effort: \"high\", planusd: 5, state: \"done\", run: 0, pid: null, pstart: null, created: \"2026-01-01T00:00:00Z\"}" \
+      > "$PLANS/p1/plan.json" || exit 1
+    echo "<p>second</p>" > "$kd/second" && mkfifo "$kd/wrote" && exec {wf}<>"$kd/wrote" || exit 1
+    # The writer holds no lock descriptor of plango(), as the runner holds none: it waits on the lock itself.
+    eval "$(declare -f planevent | sed "1s/planevent/planevent0/")"
+    planevent() { [ -e "$kd/asked" ] || { : > "$kd/asked"; ( prvartifact p1 mockup v1 "$kd/second" > /dev/null; echo "wrote $?" >&"$wf" ) {PIX}>&- {PLK}>&- 8>&- & }; planevent0 "$@"; }
+    eval "$(declare -f planrun | sed "1s/planrun/planrun0/")"
+    planrun() { read -t 60 -r -u "$wf" x && echo "$x" > "$kd/w" || return 1; planrun0 "$@"; }
+    planexec() { cat > "$kd/fed"; }
+    # The runner lives on after plango() returns: the case waits on its end (planfinish(), its last step), not on a poll.
+    mkfifo "$kd/end" && exec {ef}<>"$kd/end" || exit 1; eval "$(declare -f planfinish | sed "1s/planfinish/planfinish0/")"
+    planfinish() { planfinish0 "$@"; echo end >&"$ef"; }
+    planlocked p1 plango p1 "$PLANDRAFT" draft seated || exit 7
+    read -t 60 -r -u "$ef" _ || exit 8
+    grep -c "<p>first</p>" "$kd/fed"; grep -c "<p>second</p>" "$kd/fed"; cat "$kd/w" "$PLANS/p1/artifacts/mockup/v1"; ls "$PLANS/p1/runs"'
+  [ "$RC" = 0 ] && [ "$(head -n 4 "$T/$CASE/run.out" | paste -sd ' ')" = '1 0 wrote 0 <p>second</p>' ] && ! grep -q '\.prompt$' "$T/$CASE/run.out" \
+    || fail "the draft's planner was not given mockup v1 as it was when the draft started, plan artifact did not replace it before the runner went on, or its prompt file was left (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
 # Review follow-ups of 3217, F1 and F2. Bugs it catches (plandecsave()): an answer with a `<details>` HTML block or a

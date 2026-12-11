@@ -130,7 +130,8 @@ flakyreopened() { # <file of the open issues>
 # engine's conveyor.test.sh). Gone: none of them holds the case's name as a word, or there is no such file. Each
 # dropped case is said on stderr with its count of entries and its reason; its last filed issue, when open, is closed
 # with a comment that names the reason; one that another kept case's filed item names too (a bundle of its area,
-# flakyfile()) gets that comment and stays open. A case whose issue could not be closed, or whose state was unread, is kept
+# flakyfile()) loses the case's Done-when line (flakyunline()), gets that comment and stays open. A case whose issue could
+# not be closed or its line taken out, or whose state was unread, is kept
 # for the next read; so is the whole record when main's tracked files cannot be read.
 flakyprune() {
   local lock rec tracked c f k w n s why m out gone='[]' files own tests=()
@@ -156,6 +157,7 @@ flakyprune() {
     if [ -n "$n" ]; then
       s=$(timeout 20 gh issue view "$n" --json state 2>/dev/null </dev/null | jq -r '.state // ""' 2>/dev/null) || s=''
       if [ "$s" = OPEN ] && jq -e --arg c "$c" --argjson n "$n" --argjson g "$gone" 'any(.filed[]?; .issue == $n and .case != $c and (.case | IN($g[]) | not))' <<<"$rec" >/dev/null; then
+        out=$(flakyunline "$c" "$n") || { echo "conveyor: flaky test $c: $why, but its Done-when line could not be taken out of #$n; kept: $out" >&2; continue; }
         out=$(gh_write issue comment "$n" --body "Conveyor: the flaky-test record dropped the case \`$c\`: $why. Nothing is kept off card test steps for it now; the other cases of this issue stay." 2>&1 </dev/null) \
           || { echo "conveyor: flaky test $c: $why, but #$n could not be told; kept: $out" >&2; continue; }
       elif [ "$s" = OPEN ]; then
@@ -171,6 +173,23 @@ flakyprune() {
     | .filed = [.filed[]? | select(IN(.case; $g[]) | not)]' <<<"$rec")" \
     || { exec {lock}>&-; echo "conveyor: the flaky-test record could not be written; nothing dropped" >&2; return 1; }
   exec {lock}>&-
+}
+# The Done-when line of <case> on a bundle of its area (flakybundle() adds it, flakyunline() takes it out).
+flakydwline() { printf -- '- `%s` fails no more for the cause found, and a case forces that cause.' "$1"; } # <case>
+# The Done-when line of the case an issue was filed for (flakyfile()), which names no case: its body opens with
+# "The test case `<case>` failed".
+FLAKYDWFIRST='- The case fails no more for the cause found, and a case forces that cause.'
+# The Done-when line of <case> taken out of the body of <issue>: flakybundle()'s line of it, and FLAKYDWFIRST when the
+# issue was filed for <case>. For a case flakyprune() drops while the issue stays open for its other cases (bugs: the
+# line stayed, and the builder was asked to make a removed case reliable; the first case's line, with no name, stayed),
+# and for a case flakybundle() could not add. A body with no such line is not written. Prints why and fails when the
+# body cannot be read or written. The body goes to jq on its input, never as an argument, as flakybundle()'s does.
+flakyunline() { # <case> <issue>
+  local ob nb out
+  ob=$(timeout 20 gh issue view "$2" --json body 2>/dev/null </dev/null | jq -er '.body | strings' 2>/dev/null) || { echo "its body could not be read"; return 1; }
+  nb=$(printf '%s' "$ob" | jq -Rrs --arg c "$1" --arg l "$(flakydwline "$1")" --arg f "$FLAKYDWFIRST" '. as $b | ($b | startswith("The test case `" + $c + "` failed")) as $first
+    | [$b | splits("\n") | select(. != $l and ($first and . == $f | not))] | join("\n")') || return 1
+  [ "$nb" = "$ob" ] || out=$(printf '%s\n' "$nb" | gh_write issue edit "$2" --body-file - 2>&1 >/dev/null) || { echo "${out:0:300}"; return 1; }
 }
 # One issue for a case whose entries come from FLAKY_SOURCES different sources within FLAKY_DAYS days, unless the one
 # filed for it last is open; its state unread files none (it may be open), and the next entry asks again. When that
@@ -216,26 +235,31 @@ flakyfile() { # <case> <now>, under flaky()'s lock
   title="Flaky test: $1 fails at random"
   [ ${#b[@]} = 0 ] || title="Flaky tests: $a"
   title=${title:0:200}
-  body=$(jq -rn --arg c "$1" --arg l "$list" --argjson d "$FLAKY_DAYS" --argjson k "$FLAKY_SOURCES" '
+  body=$(jq -rn --arg c "$1" --arg l "$list" --arg f "$FLAKYDWFIRST" --argjson d "$FLAKY_DAYS" --argjson k "$FLAKY_SOURCES" '
     "The test case `\($c)` failed and then passed (when run again with nothing changed, or on the code of main, in a file the card did not change), from \($k) or more different sources within \($d) days. Until this issue is closed, card test steps are told to keep the case off: it runs only in the full test suite and the whole test on main.\n\nIts entries in the flaky-test record of Conveyor:\n"
-    + $l + "\n\nMake the test reliable, or remove it.\n\n## Done when\n- The case fails no more for the cause found, and a case forces that cause."') || return 1
+    + $l + "\n\nMake the test reliable, or remove it.\n\n## Done when\n" + $f') || return 1
   mapfile -t labels < <(flakylabels "$1")
   out=$(gh_write issue create --title "$title" "${labels[@]}" --body "$body" 2>&1); n=$(grep -oE '/issues/[0-9]+' <<<"$out" | tail -n 1); n=${n##*/}
   [ -n "$n" ] || { echo "conveyor: flaky test $1: its issue could not be filed: $out" >&2; return 1; }
   flakyput "$(jq -c --arg c "$1" --argjson n "$n" --arg a "$a" '.filed = [.filed[] | select(.case != $c)] + [{case: $c, issue: $n, area: $a}]' <<<"$rec")"
 }
 # A case added to the open flaky issue <issue> of its area (flakyfile()): a Done-when line for it at the end of the
-# issue's "## Done when" section (before the next heading; the section is added at the end when there is none), then a
-# comment with its entries, then its filed item {case, issue, area}. The item is written last, so a case is on an issue
-# only once both are there: a body that could not be read or written (gh_write may refuse it), or a comment GitHub did
-# not take, keeps nothing and is said, and the next entry asks again. A body that has the case's line already (an
-# earlier ask whose comment failed) is not written again.
+# issue's first Done-when section, a "#" or "##" heading as the card reads it (DWSECT's dwat(), lib/issueform.sh; bug:
+# a "# Done when" section was not found, and the line went to a second section the card does not read), before the
+# next heading; the section is added at the end when there is none. Then a comment with its entries, then its filed
+# item {case, issue, area}. The item is written last, so a case is on an issue only once both are there: a body that
+# could not be read or written (gh_write may refuse it), or a comment GitHub did not take, keeps nothing and is said,
+# and the next entry asks again. A refused comment takes the case's line out of the body (flakyunline()), also one an
+# earlier ask left there (bugs: a note the privacy check refused at each ask left the line on the issue with no filed
+# item; one left by an earlier ask stayed, as the body was put back as this ask read it). A body that has the case's
+# line already is not written again. The body goes to jq on its input, never as an argument (bug: as one, a private
+# issue's body was in the process list, which each user of the host reads).
 flakybundle() { # <case> <issue> <area> <the entries, a Markdown list> <the record>, under flaky()'s lock
   local out nb ob
   ob=$(timeout 20 gh issue view "$2" --json body 2>/dev/null </dev/null | jq -er '.body | strings' 2>/dev/null) \
     || { echo "conveyor: flaky test $1: #$2's body could not be read; not added to it, asked again at the next entry" >&2; return 1; }
-  nb=$(jq -rn --arg b "$ob" --arg l "- \`$1\` fails no more for the cause found, and a case forces that cause." '[$b | splits("\n")] as $s
-    | ([range($s | length) | select($s[.] | test("^## Done when\\s*$"))] | first) as $i
+  nb=$(printf '%s' "$ob" | jq -Rrs --arg l "$(flakydwline "$1")" "$DWSECT"'. as $b | [$b | splits("\n")] as $s
+    | dwat($s; false) as $i
     | if $i == null then $b + "\n\n## Done when\n" + $l
       elif any($s[]; . == $l) then $b
       else ([range($i + 1; $s | length) | select($s[.] | test("^\\s*#{1,6}\\s"))] | first // ($s | length)) as $e
@@ -246,7 +270,10 @@ flakybundle() { # <case> <issue> <area> <the entries, a Markdown list> <the reco
   out=$(gh_write issue comment "$2" --body "The test case \`$1\` of the area $3 failed and then passed, from $FLAKY_SOURCES or more different sources within $FLAKY_DAYS days. It is added to this issue: until this issue is closed, card test steps are told to keep the case off.
 
 Its entries in the flaky-test record of Conveyor:
-$4" 2>&1 </dev/null) || { echo "conveyor: flaky test $1: it could not be added to #$2: ${out:0:300}" >&2; return 1; }
+$4" 2>&1 </dev/null) || {
+    echo "conveyor: flaky test $1: it could not be added to #$2: ${out:0:300}" >&2
+    out=$(flakyunline "$1" "$2") || echo "conveyor: flaky test $1: #$2's body could not be put back, so it keeps the case's Done-when line: ${out:0:300}" >&2
+    return 1; }
   flakyput "$(jq -c --arg c "$1" --argjson n "$2" --arg a "$3" '.filed = [.filed[] | select(.case != $c)] + [{case: $c, issue: $n, area: $a}]' <<<"$5")"
 }
 # The test file a case counts for, for the area label of its issue (filearea(), lib/areas.sh; flakylabels(); fullfix(),

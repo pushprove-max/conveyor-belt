@@ -164,6 +164,20 @@ t_parentcollab() {
     || fail "the slice of #5, a collaborator's split issue with no released entry and no kept text, got its text now or did not say it could not be read: $b"
 }
 
+# Bug it catches (review of self-heals entry hefd5eef2d23f): a collaborator's #4, queued and split with no release
+# (no released sum, no kept text), whose card start's read failed (SLICEJ ""). cardmockup() (lib/mockup.sh) read #4
+# again through relbody() alone, which gives that text unchanged, so the collaborator's edit to follow up #2 gave the
+# slice #2's stored mockup as the approved spec. It is refused as sliceget() refuses it: the slice gets no mockup.
+t_parentcollabmockup() {
+  setup "$(jq -cs . <(issue 4 2026-01-01 | jq -c '.body = "Follow-up to #2 (Conveyor card c1-2)" | .authorAssociation = "COLLABORATOR" | .author = {login: "x"}'))"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'mkdir -p "$MOCKUPS" && echo "<p>m</p>" > "$MOCKUPS/2.html" || exit 9
+    SLICEP=4 SLICEJ=""
+    cardmockup "$T/$CASE/wt" 5 "{\"number\": 5, \"body\": \"Follow-up of #4: slice 1 of 2. Conveyor card c1-4\"}"; echo "cardmockup rc $?"'
+  grep -qx 'cardmockup rc 0' "$T/$CASE/run.out" && [ ! -e "$T/$CASE/wt.mockup.html" ] \
+    || fail "a slice whose never-released collaborator parent names #2 got #2's mockup: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches (review E6, P0): the owner released a collaborator's #5 and a card split it and closed; `control
 # hold 5` took the released entry out, and a later pick's cleanup (rehold(), lib/pick.sh) removed the kept text of the
 # yes, as #5 was closed with no open card. relbody() then gave the text now, so a retried part got the title and body

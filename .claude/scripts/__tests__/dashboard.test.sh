@@ -109,7 +109,8 @@ answer() {
 }
 # An ssh remote, its host apart: written out, git@<host> is an email hit of conveyor/privacy/check.sh.
 GH=github.com
-P_URL=git@$GH:example/sample-project.git C_URL=https://github.com/example/WidgetShop
+# C_URL ends in /, an origin ghslug() (conveyor/lib/ghremote.sh) reads: the collector must read it too.
+P_URL=git@$GH:example/sample-project.git C_URL=https://github.com/example/WidgetShop/
 quiet() { answer "$(snap)" "$P_URL" 1794000000 "$(snap)" "$C_URL" 0; }
 
 # A collect in the same second as the last one would be answered from that cycle's own request cache: a cache is
@@ -183,6 +184,9 @@ q '.panels.health.data.records | all(.[]; .ghReached == false)' "a record's GitH
 # Issue 151: Health gives today's cost (the Board's own project's sessions alone) on the row of the record on the
 # host's main only; without steered on each record it could not tell that record from the others.
 q '[.panels.health.data.records[] | .steered] == [true, false]' "each record says whether it is the one on the host's main"
+# Review E6 of self-heals entry hcd1c947548f9. Bug caught: the collector's own copy of the URL parser gave no repoUrl
+# for a GitHub origin that ends in / (C_URL), which the engine's one parser reads.
+q '[.panels.health.data.records[] | .repoUrl] == ["https://github.com/example/sample-project", "https://github.com/example/WidgetShop"]' "each record's origin, one ending in /, gives its repository's address"
 q '.panels.board.data | .repo == "sample" and .control == null and .modelSettings == null and .held == null and .queue == null and (.issuesError | test("did not list"))
   and ([.building, .review, .waiting, .blocked, .landed] | all(. == []))' "a snapshot from before the control record: the Board says the queue was not listed, and its cards are measured empty lists"
 q '.panels.rules.data | .repo == "sample" and .control == null and .queue == null and (.issuesError | test("did not list")) and .building == 0 and .forecast == null' "a snapshot from before the control record: the Rules part has no record, no queue and no forecast"
@@ -608,6 +612,11 @@ o=$(orun widgetshop 'a b.test.sh') || fail "--older exited non-zero"
   || fail "--older does not give the file's older runs, each with its card's link: $o"
 [ "$(wc -l < "$T/ssh-calls")" = 1 ] && grep -q "CONVEYOR_MAIN='/srv/cd' bash .*conveyor.sh' history test 'a b.test.sh'" "$T/ssh-calls" \
   || fail "--older does not ask the host once, for the named record and the file quoted: $(cat "$T/ssh-calls")"
+# Self-heals entry hcd1c947548f9. Bug caught: the Board's own copy of the URL parser gave no link for a GitHub origin
+# that ends in /, which the engine's one parser (ghslug(), conveyor/lib/ghremote.sh) reads.
+{ head -n 1 "$T/ssh-out" && echo 'https://github.com/o/w/'; } > "$T/ssh-out.new" && mv -f "$T/ssh-out.new" "$T/ssh-out" || fail "the host's answer could not be changed"
+o=$(orun widgetshop 'a b.test.sh') && [ "$(jq -r '.olderRuns[0].url' <<<"$o")" = https://github.com/o/w/issues/11 ] \
+  || fail "--older gave no issue link for the origin https://github.com/o/w/: $o"
 o=''; ! o=$(orun nosuch a.test.sh 2>/dev/null) && [ -z "$o" ] || fail "a record the host file does not name gave older runs: $o"
 : > "$T/ssh-out"
 o=''; ! o=$(orun widgetshop a.test.sh 2>/dev/null) && [ -z "$o" ] || fail "a host that gave no older runs was passed off as a file with none: $o"

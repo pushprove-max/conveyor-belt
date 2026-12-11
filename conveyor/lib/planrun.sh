@@ -24,7 +24,7 @@
 #                       {run, kind: end, time, state, reason}. A
 #                       reader keeps the count of lines it has read as its cursor and reads on from there.
 #   <id>/runs/<n>.out   run n's CLI output as it came, and <n>.err its errors; <n>.cap when the run was cut at the
-#                       plan's cap (planwatch()).
+#                       plan's cap (planwatch()); <n>.prompt its prompt from its start (plango()) until it ends.
 # A run reads only: it works in a detached worktree of main ($CARDS/plans/<id>.<n>) that no one may write, with the
 # CLI's read-only tools (planexec()), and is sent the whole talk each time, so no CLI resumes a session for it. A plan's
 # runs, errors and spend are written under PLANS alone: no card record, control record or limit mark, so a plan that
@@ -48,20 +48,21 @@ PLANDRAFT='Write the plan and its issues from the decisions as chosen and the ne
 PLANTEXT="($TATEXT) as \$t | {run: \$n, kind: \"text\", time: (now | todate), text: \$t}"
 plandie() { echo "conveyor: $1" >&2; return "${2:-2}"; } # <why> [exit]
 planok() { [[ ${1:-} =~ ^[0-9a-f]{12}$ ]] && [ -f "$PLANS/$1/plan.json" ]; } # <id>: a plan of this host
-# The plans folder made, it and each folder under it open to its owner alone (an older one made with the umask too, at
-# each plan command: plancmd()): the talks are private, and only the planner may change a record or the ledger. Bug:
-# with the umask 0002 another user of the host read the talks and one of the checkout's group could edit plan.json and
-# spend.jsonl, and a folder made before the fix stayed open until a plan started or changed; with the plans folder
-# alone closed, a user who had opened a plan's folder before kept reading and editing it through that handle. Only
-# folders are closed: a file in a closed folder is reached through it alone, and a file is renamed into place while
-# this runs (prvput(), plansave()). A folder that goes while this runs (a filing's, commands/plan-file.sh) is no
-# fault. Bug: `chmod -R` that met a file renamed away failed the command, so a Board refresh failed during a save.
+# The plans folder made, it and each folder and file under it open to its owner alone (an older one made with the umask
+# too, at each plan command: plancmd()): the talks are private, and only the planner may change a record or the ledger.
+# Bug: with the umask 0002 another user of the host read the talks and one of the checkout's group could edit plan.json
+# and spend.jsonl, and a folder made before the fix stayed open until a plan started or changed; with the plans folder
+# alone closed, a user who had opened a plan's folder before kept reading and editing it through that handle. Files are
+# closed too: a hard link to one from outside the plans folder reaches it with no folder of it. Bug: with folders alone
+# closed, such a link to a mode-664 spend.jsonl kept its group write. A file or folder that goes while this runs (one
+# renamed away by prvput() or plansave(), a filing's folder, commands/plan-file.sh) is no fault. Bug: `chmod -R` that
+# met a file renamed away failed the command, so a Board refresh failed during a save.
 planhome() {
   local x
   mkdir -p "$PLANS" || return 1
   while IFS= read -r -d '' x; do
     chmod go-rwx "$x" 2> /dev/null || [ ! -e "$x" ] || return 1
-  done < <(find "$PLANS" -type d -perm /077 -print0 2> /dev/null)
+  done < <(find "$PLANS" \( -type d -o -type f \) -perm /077 -print0 2> /dev/null)
 }
 # <id> <command...>: the command run with the plans' index lock held, then the plan's own: always in that order.
 planlocked() {
@@ -174,6 +175,10 @@ plango() {
     [ "$last" = user ] || { plandie "the last turn of plan $id has its answer: send a new message (plan step $id <message file>); nothing started"; return; }
   fi
   n=$((n + 1)); mkdir -p "$d/runs" || return 1
+  # The run's prompt, made here under the lock with draftOf's hash (above), not by the runner: an artifact replaced
+  # while the runner made its worktree, then put back, left the hash as it was. Bug: such a draft read the replacement
+  # and its batch was still fresh. The runner reads this file and removes it (planrun()).
+  planprompt "$id" > "$d/runs/$n.prompt" || return 1
   # The start event goes in before the runner starts. Bug: written after, a fast run's text came before its start.
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg c "$(jq -r .cli "$d/plan.json")" --arg m "$(jq -r .model "$d/plan.json")" --arg e "$(jq -r .effort "$d/plan.json")" \
     --arg sh "${PLANSHARED:-}" '{run: $n, kind: "start", time: $now, cli: $c, model: $m, effort: $e} + (if $sh == "" then {} else {sharedAccount: true} end)')" || return 1
@@ -222,7 +227,7 @@ plandecnames() {
   done
 }
 # <id>: the prompt of its next run, PLANASK, the talk, then the plan's decisions as they are now (plandecnames(), read
-# when the run starts), so a decision saved after the last turn reaches it, then its newest mockup version
+# as plango() starts the run, under the plan's lock), so a decision saved after the last turn reaches it, then its newest mockup version
 # (planmockvs()), whole up to PLANMOCKUPBYTES, else a line that it is too large.
 planprompt() {
   local x hd='' f s
@@ -379,7 +384,7 @@ plandecnote() {
 plandecfile() {
   local x i taken=''
   while IFS= read -r x; do
-    i=$(jq -Rr 'try (fromjson | .id | strings) catch empty' "$1/artifacts/decision/$x") || return 1
+    i=$(jq -Rsr 'try (fromjson | .id? | strings) catch empty' "$1/artifacts/decision/$x") || return 1 # the whole file, as plan list reads it, of the form or not (a turn repairs one with fields missing). Bugs: read a line at a time, a decision of JSON over several lines had no id; read by its form, one with fields missing had none
     [ "$i" != "$2" ] || { printf '%s\n' "$x"; return 0; }
     [ "${x,,}" != "${2,,}" ] || taken=1
   done < <(plandecnames "$1")
@@ -489,8 +494,8 @@ planwatch() {
     cut=1; : > "$d/runs/$2.cap"; kill -TERM "$7" 2> /dev/null
   done
 }
-# <id> <run> <dollars left of the cap>: one run, in the background (plango()): its worktree made, its CLI run with
-# its output going to runs/<n>.out and its text to the events as it comes (planwatch()), then the worktree removed and
+# <id> <run> <dollars left of the cap>: one run, in the background (plango()): its worktree made, its CLI run on the
+# prompt plango() saved (runs/<n>.prompt, removed as the run ends) with its output going to runs/<n>.out and its text to the events as it comes (planwatch()), then the worktree removed and
 # the run ended (planfinish()), so a record that says the run ended has no worktree left. A TERM (`plan stop`, which
 # ends the whole tree, or planwatch() at the cap) ends the CLI, and the run ends stopped.
 planrun() {
@@ -504,7 +509,7 @@ planrun() {
     st=failed why="the read-only worktree could not be made: ${x:0:400}"
   else
     exec {tx}> >(planwatch "$id" "$n" "$cli" "$model" "$effort" "$3" "$me"); txp=$!
-    ( planexec "$cli" "$model" "$effort" "$wt" ) < <(planprompt "$id") 1>&"$tx" 2>> "$d/runs/$n.err" & tp=$!
+    ( planexec "$cli" "$model" "$effort" "$wt" ) < "$d/runs/$n.prompt" 1>&"$tx" 2>> "$d/runs/$n.err" & tp=$!
     [ -n "$stopped" ] || { wait "$tp"; rc=$?; }
     if [ -n "$stopped" ]; then trap '' TERM; kill -TERM -- "-$tp" "$tp" 2>/dev/null; wait "$tp" 2>/dev/null; rc=$?; fi
     exec {tx}>&-; wait "$txp" 2>/dev/null
@@ -517,6 +522,7 @@ planrun() {
   elif [ -n "$stopped" ]; then st=stopped why="stopped by plan stop"; fi
   trap '' TERM
   [ ! -e "$wt" ] || tadrop "$wt"
+  rm -f "$d/runs/$n.prompt"
   planlocked "$id" planfinish "$id" "$n" "$st" "$why"
 }
 # <id> [<run>] [<planRev>]: its live run ended with the whole tree it started (taend(), lib/testaction.sh), and the run

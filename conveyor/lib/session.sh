@@ -385,7 +385,7 @@ OPENCODEANSWER='[inputs | fromjson? // empty | objects | select(.type == "step_s
 # a line of its step, result stopped (its model the one the live file names, else, with no live file, the one the tries saved so far name (<worktree>.spent, or a review's first attempt), else the one its output names; an Antigravity one's the model its output's init event names first, as agystopped() in lib/agy.sh reads it, else those; its seconds from its start line), so
 # it is priced and counted when the card's lines move to the retried file. Called by the loop before the worktree
 # goes; a line that cannot be written is said, and the stop goes on. A Claude build, fix or rebase gets its prompt-cache misses from its transcript (cachemisses(), lib/claudelast.sh), as a session's own line does, with those of the step's tries before the running one (<worktree>.out.tried, session1(): their misses, requests and readBands) added. A build, fix or rebase whose output holds no usage yet is read from its transcript (transcribed()), unless the running try is a fix that resumed the card's last session warm (<worktree>.out.resumed warm: its transcript holds the answers of the step that ran it; bug: a warm fix stopped before its first answer counted the build's requests), on the account its worktree line names (the loop's own ACCT is the default), and one still with no price keeps its output (outkeep()), as a session's line does; a review still with no price keeps its events and err (reviewkeep()), and one stopped before its first event (its first attempt or one that runs again) keeps them when its err holds anything (clean() removes them next). A line with no usage read still names the model when the live file or its output names one, so the Board can price it at that model's median (estimate_rest()); when neither names one, the line has no model (an empty one is dropped). A review that got the security check (its <worktree>.trust, trustreview() in lib/trust.sh) has "trust": true, as its card's review line would.
-stopped() { # <card> <issue>
+stopuse() { # <card> <issue>
   local wt=$CARDS/$1 last of o f m e s x y rs tx roll run='' kn='' cl='' sc ft=$CARDS/$1.firsttry # cl: the session is Claude Code's; sc: the CLI its seat ran it on (the live record's seatCli, watch()), the line's cli
   last=$(stdb ask last "$1" 2>/dev/null)
   [ "$(jq -r '.step' <<<"${last:-null}" 2>/dev/null)" = start ] || return 0
@@ -429,6 +429,18 @@ stopped() { # <card> <issue>
   [ "$of" != review ] || { { ! x=$(jq -ce objects "$ft" 2>/dev/null) || f=$(jq -c --argjson f "$x" "$BOTHTRIES" <<<"$f"); }; [ -n "$kn" ] || [ ! -e "$wt.events" ] || ! jq -e "$UNPRICED" <<<"$f" >/dev/null 2>&1 || kn=$(reviewkeep "$wt" ""); }
   f=$(line "$1" "$2" "$of" stopped "$(jq -c --arg k "$kn" --arg sc "$sc" --arg tr "$([ "$of" != review ] || [ ! -e "$wt.trust" ] || echo y)" '. + {reason: ("stopped by control stop while it ran" + $k)} + (if $tr == "y" then {trust: true} else {} end) + (if $sc == "" then {} else {cli: $sc} end)' <<<"$f")") && locked append "$f" && { outkeep "$1" "$of" "$f" || :; } \
     || echo "conveyor: card $1 was stopped, but what its $of used could not be written to the card records" >&2
+}
+# A card that `control stop` ended: the line of what its running session or review used (stopuse()), then a warm line
+# for each keep-warm ping that ended before the stop and is still in <worktree>.warm (warmrec(), lib/claudelast.sh),
+# after that line, as stopuse() reads a review's usage only while its start is the card's last line. The card's shell,
+# which held the ping's handle (kwp), is gone, so no warmoff() records them. Bug: clean() removed <worktree>.warm, and
+# the pings' tokens and price were on no line.
+stopped() { # <card> <issue>
+  stopuse "$1" "$2"
+  [ -s "$CARDS/$1.warm" ] || return 0
+  # shellcheck disable=SC2034 # PICK and PICKCARD are read by line() in lib/records.sh
+  local PICK='' PICKCARD=''; heldpick "$1" # each warm line carries the card's pick, as the stopped line does
+  warmrec "$1" "$2" "$CARDS/$1"
 }
 # One headless session with the safety hooks only and no subagents; model and effort are read at each launch (seat(): the control record's).
 # Output goes to a file, not a pipe, so a killed session's children cannot hold the loop: the session's events, one
