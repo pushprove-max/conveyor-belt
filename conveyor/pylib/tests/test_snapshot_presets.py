@@ -55,9 +55,14 @@ jq -cn --argjson tdx "${TADEBUGMAX:-null}" --argjson tdl "${TADEBUGLIMIT:-null}"
 
 def want(d):
     """The presets field the bash snapshot gave of the fixture: each built-in of lib/presets.json as it is with builtin
-    true, then yours whole (the key this version does not know taken out), the two skipped and the preset in force."""
+    true, Factory default with a new project's batch size from lib/control-defaults.json (it is not in presets.json, so
+    a snapshot without it would leave a custom batch size in force on apply), then yours whole (the key this version
+    does not know taken out), the two skipped and the preset in force."""
+    with open(os.path.join(CONVEYOR, "lib", "control-defaults.json"), encoding="utf-8") as f:
+        size = json.load(f)["rules"]["batchsize"]
+    sized = lambda p: {**p, "set": {**p["set"], "rules": {**p["set"]["rules"], "batchsize": size}}} if p["id"] == "factory-default" else p
     with open(os.path.join(CONVEYOR, "lib", "presets.json"), encoding="utf-8") as f:
-        built = [{**p, "builtin": True} for p in jqv.loads(f.read())["presets"]]
+        built = [{**sized(p), "builtin": True} for p in jqv.loads(f.read())["presets"]]
     yours = [{"id": "mine", "name": "Mine", "version": 2, "set": {"cap": 3, "rules": {"P1": False}}, "builtin": False, "what": "", "from": None},
              {"id": "night", "name": "Night", "version": 1, "set": {"cap": 1}, "builtin": False, "what": "", "from": None}]
     return {"file": os.path.join(d, "cfg", "conveyor", "presets.json"), "unread": None, "presets": built + yours,

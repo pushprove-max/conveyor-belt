@@ -124,3 +124,24 @@ t_undokeptlanesrare() {
   out=$(CONVEYOR_UNDOES='[["judge",["rare","P2"]]]' loop control judge rare none 2>&1); [ $? = 3 ] && [ "$(rare)" = '["P2","P3"]' ] \
     || fail "CONVEYOR_UNDOES=[[judge,[rare,P2]]] control judge rare none over P3 was not refused with exit 3: $out; judgeRare $(rare)"
 }
+
+# Bug it catches (self-heals list): the Board's Undo of a lower cap sent the cap and the lanes that cap cut as two
+# steps, so a save made since that the host refused one step for left the other saved: at cap 3 with
+# [[],[],["test"]], cap 2 from the Board, then `control cap 4`, its lanes step put Card 3's kinds back and its cap step
+# was refused. One step, `cap <n> keep edit <lanes> from <lanes>`, now saves both, or nothing when either the cap
+# (exit 3, undokept()) or the lanes (exit 2, its from check) changed since.
+t_undokeptcapedit() {
+  setup '[]'
+  local out u='[["cap",["2"]]]'
+  rec() { loop control | jq -c '[.cap, .lanes]'; }
+  undo() { CONVEYOR_UNDOES=$u loop control cap 3 keep edit '[null,null,["test"]]' from '[[],[]]' 2>&1; }
+  loop control cap 3 > /dev/null && loop control lanes '[[],[],["test"]]' > /dev/null && loop control cap 2 > /dev/null \
+    || fail "the setup's cap and lanes were refused"
+  out=$(undo) && [ "$(rec)" = '[3,[[],[],["test"]]]' ] || fail "the Undo of cap 2 with no save since was refused, or did not put back both: $out; $(rec)"
+  loop control cap 2 > /dev/null && loop control cap 4 > /dev/null || fail "cap 2, then cap 4 from the command, were refused"
+  out=$(undo); [ $? = 3 ] && [ "$(rec)" = '[4,[[],[]]]' ] \
+    || fail "the Undo of cap 2 after \`control cap 4\` was not refused with exit 3, or saved its lanes alone: $out; $(rec)"
+  loop control cap 2 > /dev/null && loop control lanes '[["red"],[]]' > /dev/null || fail "cap 2, then Card 1's lanes from another tab, were refused"
+  out=$(undo); [ $? = 2 ] && [ "$(rec)" = '[2,[["red"],[]]]' ] \
+    || fail "the Undo of cap 2 after Card 1 changed was not refused with exit 2, or saved its cap alone: $out; $(rec)"
+}

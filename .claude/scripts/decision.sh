@@ -93,11 +93,12 @@ BAD_LINES='split("\n") | to_entries | map(select(.value | test("\\S")) | select(
   | not) | .key + 1 | tostring) | join(", ")'
 
 # The latest snapshot per id, in asking order. One malformed line fails the
-# whole read, naming the line: a corrupt ledger is never an empty one.
+# whole read, naming the line: a corrupt ledger is never an empty one. The line goes before the ledger's path: a
+# reader that cuts a long error (askfiling()'s block reason, conveyor/lib/decision.sh) keeps it under a long path.
 fold() {
   local bad
   bad=$(jq -Rrs "$BAD_LINES" "$L" 2>/dev/null) || die "malformed ledger $L"
-  [ -z "$bad" ] || die "malformed ledger $L (line $bad)"
+  [ -z "$bad" ] || die "malformed ledger (line $bad) $L"
   jq -cs '[to_entries[] | .value + {_i: .key}] | group_by(.id) | map(last + {_i: first._i}) | sort_by(._i) | map(del(._i))' "$L" 2>/dev/null \
     || die "malformed ledger $L"
 }

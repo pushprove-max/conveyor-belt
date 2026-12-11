@@ -572,7 +572,8 @@
   }
   // An Undo's steps u sent, from the line Last change here or from the line that says the change u undoes (what) was
   // done: the Undo of one setting is that setting's change, with its own Undo read from the record shown (as send's),
-  // so the value undone can be put back; of a preset write, or of many steps, "undid: <what>", with none. repo: the
+  // so the value undone can be put back; of a preset write, of many steps, or of a lower cap with the lanes it cut
+  // (capEdit, parts/rules-lanes.js: a cap read back alone would not cut them again), "undid: <what>", with none. repo: the
   // project of the change (undoAsk sends it only while that project shows); again: the Undo a refused one keeps.
   // of: the change's steps of settings (undoesOf); at: its time in Last change here (lastWrite). Each step of a setting
   // goes with them (undoes, post()), and the engine, under the lock of its write, refuses it when that change, made
@@ -585,7 +586,7 @@
     const steps = u.map((s) => (check && UNDO_CHECKED.has(s[0]) ? [s[0], s[1], s[2], check] : s));
     // rec: the record the Undo's own Undo is read from (undoOf): the one read first, else the one shown.
     const send = (rec) => {
-      if (u.length !== 1 || u[0][0] === 'preset') return run(steps, `undid: ${what}`, null, null, to, again);
+      if (u.length !== 1 || u[0][0] === 'preset' || capEdit(u[0])) return run(steps, `undid: ${what}`, null, null, to, again);
       const [action, args] = u[0], back = undoOf(rec, action, list(args));
       return run(steps, words(action, args), null, back ? [back] : null, to, again);
     };
@@ -795,7 +796,7 @@
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, orderUndoOld, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
-    presetsPanel, presetHeard, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
+    presetsPanel, presetHeard, capEdit, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
 
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part, then the Tests part's Card Spine (spineKey, rules-spine.js).
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);

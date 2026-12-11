@@ -325,15 +325,16 @@
     return el;
   }
   // Cards at once set to `to` ('off': the default, CAP0) from `back`, the cap in force (rulesCap(), parts/rules-rows.js).
-  // A lower cap drops the lanes past it (`control cap`), so its Undo puts the cap back, then those lanes alone, null
-  // for each lane kept (`lanes edit`): a whole list sent beside its `from` list went over the Board's control body
-  // limit (MAX_CONTROL_BODY, dashboard_server_base.py) at 100 lanes of every kind. The Undo's cap goes with keep: a
-  // `control lanes` saved since can list lanes with kinds past `back`, and the host then refuses the cap, rather than
-  // cut them before the `lanes ... from` check refuses the second step.
+  // A lower cap drops the lanes past it (`control cap`), so its Undo puts the cap back and those lanes alone, null for
+  // each lane kept, in one step (`cap <back> keep edit <lanes> from <lanes>`): a whole list sent beside its `from` list
+  // went over the Board's control body limit (MAX_CONTROL_BODY, dashboard_server_base.py) at 100 lanes of every kind.
+  // Bug: the cap and the lanes went as two steps, so when a save made since (another tab, `conveyor.sh`) refused one,
+  // the other stayed saved; in one step the host saves both or nothing. The cap goes with keep: a `control lanes`
+  // saved since can list lanes with kinds past `back`, and the host then refuses the cap rather than cut them.
   function capSend(c, back, to) {
-    const was = list(c.lanes), undo = [['cap', [back, 'keep']]], keep = to === 'off' ? CAP0 : Number(to);
-    if (was.length > keep) undo.push(['lanes', ['edit', JSON.stringify(Array(keep).fill(null).concat(was.slice(keep)))]]);
-    return run([['cap', [to]]], words('cap', [to]), null, undo);
+    const was = list(c.lanes), keep = to === 'off' ? CAP0 : Number(to);
+    const cut = was.length > keep ? ['edit', JSON.stringify(Array(keep).fill(null).concat(was.slice(keep)))] : [];
+    return run([['cap', [to]]], words('cap', [to]), null, [['cap', [back, 'keep'].concat(cut)]]);
   }
   // An Undo that sends a list of lanes (a Lanes change's, or a lower cap's) stands only while the record holds the
   // lanes its change left: sent after `control lanes` changed them, it would overwrite those lanes. lanesLeft: those
@@ -341,14 +342,16 @@
   // lanesHeld: whether that Undo stands now. lanesStill: go when it stands, else a note on why it sends nothing.
   // lanesFrom: the steps with each lanes list sent as `lanes <list> from <those lanes>`, so the host changes nothing
   // when the lanes changed since, even when the Board has not read that change yet (`control lanes ... from`).
-  // An edit's Undo keeps its form: `lanes edit <list> from <those lanes>` (`control lanes edit ... from`).
-  const isLanes = (s) => Array.isArray(s) && s[0] === 'lanes' && Array.isArray(s[1]) && s[1][0] !== 'lend';
+  // An edit's Undo keeps its form: `lanes edit <list> from <those lanes>` (`control lanes edit ... from`), and a lower
+  // cap's too: `cap <n> keep edit <list> from <those lanes>` (capEdit; capSend()).
+  const capEdit = (s) => Array.isArray(s) && s[0] === 'cap' && Array.isArray(s[1]) && s[1][2] === 'edit';
+  const isLanes = (s) => capEdit(s) || (Array.isArray(s) && s[0] === 'lanes' && Array.isArray(s[1]) && s[1][0] !== 'lend');
   const setsLanes = (u) => Array.isArray(u) && u.some(isLanes);
   const lanesText = (rec) => (rec && typeof rec === 'object' && Array.isArray(rec.lanes) ? JSON.stringify(rec.lanes) : null);
   const lanesLeft = (steps, rec) => (setsLanes(steps) ? lanesText(rec) : undefined);
   const lanesFrom = (steps, rec) => {
-    const held = lanesLeft(steps, rec);
-    return typeof held === 'string' ? steps.map((s) => (isLanes(s) ? ['lanes', s[1].slice(0, s[1][0] === 'edit' ? 2 : 1).concat(['from', held])] : s)) : steps;
+    const held = lanesLeft(steps, rec), head = (s) => s[1].slice(0, capEdit(s) ? 4 : s[1][0] === 'edit' ? 2 : 1);
+    return typeof held === 'string' ? steps.map((s) => (isLanes(s) ? [s[0], head(s).concat(['from', held])] : s)) : steps;
   };
   const lanesHeld = (steps, held) => !setsLanes(steps) || (typeof held === 'string' && held === lanesText(ctl()));
   const lanesStill = (steps, held, go) => () => {
@@ -368,6 +371,6 @@
     SH = shared;  // its paintViews, set later by parts/rules-studio.js
     // lanesCtl and LANE_KINDS (the kinds' names): the Presets editor's Lanes row and its preview; lanesIndex: index();
     // lanesBrief: dashboard-logic.ct2-rules.test.mjs.
-    return { rulesLanes, lanesIndex, capSend, lanesLeft, lanesFrom, lanesHeld, lanesStill, lanesCtl, lanesBrief, LANE_KINDS: KINDS };
+    return { rulesLanes, lanesIndex, capSend, capEdit, lanesLeft, lanesFrom, lanesHeld, lanesStill, lanesCtl, lanesBrief, LANE_KINDS: KINDS };
   });
 })();

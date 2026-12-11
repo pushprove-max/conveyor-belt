@@ -669,9 +669,12 @@ keptprune() { [ ! -e "$1.keptat" ] || { jq -c --rawfile k <(awk -F'\t' '$1 == "p
 # tested on): the ones .conveyor/test-links.json gives under "main:<file>" for each <file> main changed since, those
 # still there, each run whole. A file main changed whose tests no change of the card selects (the pack's map, whose own
 # tests run when main changes it) would otherwise never run on a list of one-file runs. With key: `<file><TAB>main:<file>` lines.
+# The part of a key after main: matches as a key of linksto() does (LINKRX's linkof: main:src/x/** links each file
+# under src/x). Bug: the key was looked up as the changed path alone, so a main: key with a * linked nothing.
 mainlinks() { # <worktree> <the commit last tested on> [key]
   git -C "$1" -c core.quotePath=false diff --name-only --no-renames "$2" HEAD -- 2>/dev/null \
-    | jq -Rr --arg key "${3:-}" --slurpfile m <(cat "$1/.conveyor/test-links.json" 2>/dev/null || echo '{}') '("main:" + .) as $p | $m[0][$p] | arrays[] | strings | if $key == "" then . else . + "\t" + $p end' 2>/dev/null \
+    | jq -Rr --arg key "${3:-}" --slurpfile m <(cat "$1/.conveyor/test-links.json" 2>/dev/null || echo '{}') "$RX$LINKRX"'. as $f | $m[0] | objects | to_entries[]
+      | .key as $p | select($p | startswith("main:") and (.[5:] | linkof($f))) | .value | arrays[] | strings | if $key == "" then . else . + "\t" + $p end' 2>/dev/null \
     | sort -u | while IFS=$'\t' read -r f k; do [ ! -f "$1/$f" ] || printf '%s\n' "$f${k:+$'\t'$k}"; done
 }
 # <worktree>'s .conveyor/test-links.json, on one line, less each link the last passes rule out (#1829). A link names a

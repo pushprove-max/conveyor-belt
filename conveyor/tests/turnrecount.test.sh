@@ -142,6 +142,25 @@ t_turnpausemid() {
   [ "$(grep -c '^started: issue' <<<"$out")" = 1 ] || fail "a pause saved after the turn's first pick: the turn picked $(grep -c '^started: issue' <<<"$out") cards, not 1: $out"
 }
 
+# Bug it catches (self-heals list): a pick waits in room() for the machine's lock, which another project can hold, and
+# `control pause` takes the control record's lock alone, so it was saved meanwhile; the pick then took the machine's
+# slot and wrote its picked line on the mode it had read. Here the host file names the machine (so room() takes the
+# lock), and the pause is saved under that lock just before roomed() grants the slot: no card is picked.
+t_turnpauseroom() {
+  setup "[$(issue 7 2026-01-01)]"
+  # shellcheck disable=SC2016 # expanded in the engine shell
+  fx_in 'cd "$R" || exit 8; cardrun() { echo "started: issue $2"; }; asked() { cat "$STUB/issues.json"; }; overlap() { OVL=$1; }
+    mkdir -p "${HOST%/*}" && echo "{}" > "$HOST" || exit 8
+    eval "real_$(declare -f roomed)"; roomed() { loop control pause > /dev/null && : > "$STUB/paused"; real_roomed "$@"; }
+    declare -A shuts=() took=() mine=(); asking="" urgent="" building=0 others=0 cap=3 left=5 pct="" now=running inuse=0 running=0 sampled=$SECONDS old="" nopack="" nocli="" mhold="" bhold="" guard="" serve=1 pusher="" started=0 waits="" ctl=$(ctl) issues=""
+    idles=0 self= why= blockrun=0 rev=0 tst=0 said= # as run() sets them: turnsay() reads them after each start
+    turnask > /dev/null 2>&1; [ "$asking" = 1 ] || echo "the turn did not ask"; turnpicks; wait; rm -f "$HOST"'
+  local out; out=$(cat "$T/$CASE/run.out")
+  [ -e "$STUB/paused" ] && ! grep -q 'did not ask' <<<"$out" || fail "the turn did not reach room(), or the pause was not saved there: $out"
+  ! grep -q '^started: issue' <<<"$out" && [ -z "$(st 'select(.step == "picked") | .card')" ] \
+    || fail "a pause saved while the pick waited in room(): the turn still picked a card: $out"
+}
+
 # Self-heals entry hd305d1846df3. Bug it catches: loop.json was written before a turn's picks and after them only, so
 # a snapshot made between two picks read the count from before the first (recordsNow.building 0) beside the card it
 # started on the belt, and /units showed 0/4 slots. Here stdbkeeps(), which turnpicks() runs between two picks, reads

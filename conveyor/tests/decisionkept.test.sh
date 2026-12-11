@@ -469,15 +469,17 @@ t_askfilingnone() {
 # a ledger that cannot be read (no ledger at), a missing ledger in a folder that cannot be written (could not create),
 # a flock that fails (could not lock), and a malformed line, which `decision.sh list` and the Board refuse too. Each
 # fails askfiling(), with that error (and the malformed line's number) in the first 200 characters of the build's
-# block reason, under a ledger path as long as a host checkout's, and adds no row.
+# block reason, under a ledger path as long as a host checkout's, and adds no row. The ledger's folder name alone is
+# 150 characters, so the path is past those 200 under any TMPDIR. Bug (self-heals list): decision.sh named the
+# malformed line after the path, so under a long TMPDIR the cut reason lost the line's number.
 t_askfilingrefusals() {
   local o d l r want
   o="FILE: three separate cards $(printf 'x%.0s' {1..400})"
-  tcsetup; d=$T/$CASE/led/$(printf 'd%.0s' {1..40})/.claude/metrics; mkdir -p "$d/ro"
+  tcsetup; d=$T/$CASE/led/$(printf 'd%.0s' {1..150})/.claude/metrics; mkdir -p "$d/ro"
   printf '%s\n' '{"id":"a","askedAt":"2026-11-01T00:00:00Z","question":"q","proposedDefault":"none","source":"s","answeredAt":null,"answer":null}' > "$d/locked.jsonl"
   cp "$d/locked.jsonl" "$d/unread.jsonl"; chmod 000 "$d/unread.jsonl"; chmod 555 "$d/ro"
   { cat "$d/locked.jsonl"; printf '%s\n' '{"id": "cut", "askedAt'; } > "$d/bad.jsonl"
-  for l in "unread.jsonl:no ledger at" "ro/decisions.jsonl:could not create" "locked.jsonl:could not lock" "bad.jsonl:malformed ledger $d/bad.jsonl (line 2)"; do
+  for l in "unread.jsonl:no ledger at" "ro/decisions.jsonl:could not create" "locked.jsonl:could not lock" "bad.jsonl:malformed ledger (line 2)"; do
     want=${l#*:} l=$d/${l%%:*}
     fx_in 'export CONVEYOR_LEDGER='"$(printf '%q' "$l")"'; [[ $CONVEYOR_LEDGER != */locked.jsonl ]] || { flock() { return 1; }; export -f flock; }
       askfiling c1-belt-7 '"$(printf '%q' "$o")"' "Split the change?"; echo "rc: $?"'

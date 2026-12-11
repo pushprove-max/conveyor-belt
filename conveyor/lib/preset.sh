@@ -176,7 +176,9 @@ presetundo() { presetwrites undo "$@"; } # [--at <time>]
 # changes none of them}), or null.
 presetlistsh() {
   local m b c
-  b=$(jq -c '.presets | map(. + {builtin: true})' "$PRESETS0" 2>/dev/null) || { echo "conveyor: the built-in presets, $PRESETS0, cannot be read" >&2; return 1; }
+  # Factory default's batch size is a new project's, read from the defaults, as factory() of pylib/control/presets.py does.
+  b=$(jq -c --slurpfile d "$CODE/lib/control-defaults.json" '.presets | map(if .id == "factory-default" and (.set.rules | type) == "object"
+    then .set.rules.batchsize = $d[0].rules.batchsize else . end + {builtin: true})' "$PRESETS0" 2>/dev/null) || { echo "conveyor: the built-in presets, $PRESETS0, cannot be read" >&2; return 1; }
   m=$(presetsmine) || return 1
   c=$(ctl 2>/dev/null) || c=null
   jq -c --argjson b "$b" --argjson m "$m" --arg f "$PRESETS" "$PRESETJQ"'(($b + $m.presets)) as $all | (.preset // null) as $h

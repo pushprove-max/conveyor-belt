@@ -27,7 +27,7 @@ from decimal import Decimal
 from .. import locks, tables
 from ..cardruns import epoch
 from ..schema import SchemaError, load_control
-from .checks import isnum, unwhole
+from .checks import isnum, lanes, unwhole
 
 # The most a number of the record may be, either way: past it jq compares two numbers as the same double.
 BIG = 2**53
@@ -342,18 +342,43 @@ def mode(c, a, args, o):
         c["signin"] = None
 
 
+def lanelist(text, o, edit):
+    """text as a list of lanes, as `control lanes` takes one (at most lanesmax, each a list of lanekinds with none
+    twice); with edit, as `control lanes edit` takes one (1 to lanesmax items, each such a lane or null). None when it
+    is not one."""
+    try:
+        v = json.loads(text)
+    except ValueError:
+        return None
+    shape = type(v) is list and (bool(v) or not edit) and all((edit and x is None) or (type(x) is list and all(type(k) is str for k in x)) for x in v)
+    # The kinds, each once, and the length: checks.lanes(), each null (an edit's lane kept) as an empty lane.
+    return v if shape and lanes([x or [] for x in v], o) else None
+
+
 def cap(c, a, args, o):
     """cap <1-100|off> [keep]: a lower cap drops the lanes past it; with keep, a cap that would drop a lane with kinds
-    is refused."""
-    if len(args) not in (1, 2) or args[1:] not in ([], ["keep"]) or not PERCENT.fullmatch(args[0]):
+    is refused. cap <n> keep edit <lanes> from <lanes> (the Board's Undo of a lower cap) also makes `lanes edit <lanes>
+    from <lanes>` (lib/control.sh) in the same write, the lanes first: refused whole when the record's lanes are not the
+    from list, or when the cap with keep is refused, so a save made since never leaves one of the two made alone."""
+    six = len(args) == 6 and args[1:3] == ["keep", "edit"] and args[4] == "from"
+    if not (six or (len(args) in (1, 2) and args[1:] in ([], ["keep"]))) or not PERCENT.fullmatch(args[0]):
         bad(a, args)
     n = o["cap0"] if args[0] == "off" else int(args[0])
-    cut = [f"Card {i + 1}" for i, lane in enumerate(c.get("lanes") or []) if i >= n and lane]
+    ls = c.get("lanes")
+    if six:
+        e, w = lanelist(args[3], o, True), lanelist(args[5], o, False)
+        if e is None or w is None:
+            bad(a, args)
+        if (ls or []) != w:
+            raise Refused(f"conveyor: control cap {args[0]} keep edit: the lanes are {dump(ls or [])} now, not {args[5]}: they changed since; nothing changed", 2)
+        r = ls or []
+        ls = [x if x is not None else r[i] if i < len(r) else [] for i, x in enumerate(e)] + r[len(e):]
+    cut = [f"Card {i + 1}" for i, lane in enumerate(ls or []) if i >= n and lane]
     if args[1:] and cut:
         raise Refused(f"conveyor: control cap {args[0]} keep: it would cut the kinds of {', '.join(cut)} (control lanes); nothing changed", 2)
     c["cap"] = None if args[0] == "off" else n
-    if c.get("lanes") is not None:
-        c["lanes"] = c["lanes"][:n]
+    if ls is not None:
+        c["lanes"] = ls[:n]
 
 
 def guard(c, a, args, o):

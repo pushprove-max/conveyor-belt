@@ -1478,7 +1478,8 @@ failure gets a verdict:
   From then on, a card that changes a linked file runs its linked test files too (a whole-only file in its card
   mode), and its log says so (`TESTRUN linked<TAB><test file><TAB><changed file>`); a link to a test file that no
   longer exists is dropped. A key `main:<file>` in the same file names test files that a card's run again adds to its
-  list when main changed `<file>` since the card last ran. When every failure is main's, the card neither goes to fix nor blocks: it gives way and waits in its
+  list when main changed `<file>` since the card last ran. `<file>` can hold `*` and `**` as other keys do
+  (`main:src/x/**` names a file under `src/x` at any depth). When every failure is main's, the card neither goes to fix nor blocks: it gives way and waits in its
   Test step, its live record saying so, until main is at another commit; then it is fitted onto main as it is now
   and its test step runs again (the same change keeps its passes, so the cases that failed run again). A main-red
   fix card does not wait for main, and neither does a Tests page card about the test file of a case it fails that a

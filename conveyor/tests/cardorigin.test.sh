@@ -24,3 +24,25 @@ t_cardoriginslice() {
   [ "$(cat "$T/$CASE/got")" = '["github-issue","split-slice","github-issue","review-followup","split-slice"]' ] \
     || fail "the origins of #4 (header, no label), #5 (a slice), #6 (full header, no label), #7 (label, header on line 2) and a split part were $(cat "$T/$CASE/got")"
 }
+
+# Bug it catches (self-heals list): an owner took the follow-up label off #6, a slice that card c1-2 filed for #2, and
+# the pick named its origin github-issue, though splitmade() still finds the slice. The pick reads the split lines of
+# the card records, the retried file and the ended list (pickslices()): #6, #7 and #8 are filed by a card of each.
+# The pick takes #6, the oldest, and names it a split slice.
+t_cardoriginunlabelled() {
+  local h='Follow-up of #2: slice 1 of 3. Conveyor card c1-2 split #2 under the rule Split large issues.' n is=()
+  for n in 6 7 8; do is+=("$(issue "$n" "2026-01-0$n" | jq -c --arg h "$h" '.body = "\($h)\n\nDo it."')"); done
+  setup "[$(IFS=,; echo "${is[*]}")]"
+  mkdir -p "$ST/archive" && for n in 6:cards.jsonl 7:retried.jsonl 8:archive/ended.jsonl; do
+    jq -cn --argjson n "${n%%:*}" '{card: "c\($n)-2", issue: 2, time: "2026-01-01T00:00:00Z", tokens: {claude: 0, codex: 0}, sha: "", reason: ""}
+      | (. + {step: "picked", result: "ok"}), (. + {step: "split", result: "split",
+        split: {hash: "h", mode: "on", size: {areas: 1, chars: 1, doneWhen: 1, files: 1}, verdict: "split", why: "parts", filed: [$n]}})' >> "$ST/${n#*:}" \
+      || fail "the split line of #${n%%:*} could not be written"
+  done
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'echo "filed $(pickslices 6 "$(cat "$STUB/issues.json")")"; locked pick "" "" "$(cat "$STUB/issues.json")"'
+  grep -qx 'filed \[6,7,8\]' "$T/$CASE/run.out" \
+    || fail "pickslices() did not read #6, #7 and #8 from the card records, the retried file and the ended list: $(cat "$T/$CASE/run.out")"
+  [ "$(st 'select(.step == "picked" and .issue != 2) | "\(.issue) \(.origin)"')" = '6 split-slice' ] \
+    || fail "the pick of #6, a slice with no follow-up label, did not name its origin split-slice: $(st 'select(.step == "picked") | tojson') $(cat "$T/$CASE/run.out")"
+}

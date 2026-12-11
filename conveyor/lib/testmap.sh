@@ -599,14 +599,16 @@ maplinked() { # <test file> <commit> <worktree>
 }
 # The documents (.md, .txt, .rst) <test file> reads, as git pathspecs (mainred.sh brokeby()): each name or glob its
 # <text> holds, in any folder, and each document the test map (maplinked()) or the links of <commit>
-# (.conveyor/test-links.json) give it, a link key that ends in * (docs/**) among them, as it can match a document.
+# (.conveyor/test-links.json) give it, each link key read as a glob among them (docs/**, docs/**/*.*d), as it can
+# match a document: such a glob that matches no document adds only commits that change other files, which brokeby()
+# counts already. Bug: a glob was kept only when it ended in * or a document's extension, so docs/**/*.*d was dropped.
 # Run in the main checkout.
 testdocs() { # <test file> <commit> <its text>
   local dx='\.([Mm][Dd]|[Tt][Xx][Tt]|[Rr][Ss][Tt])'
   grep -oE "[A-Za-z0-9_.*-]+$dx" <<<"$3" | sed 's|^|:(top,glob)**/|'
   { maplinked "$1" "$2" . | sed 's/^/:(top,literal)/'
     linkspecs "$1" "$2"
-  } | grep -E "($dx|\\*)\$"
+  } | grep -E "($dx|\\*)\$|^:\\(top,glob\\)"
 }
 # The keys of the links of <commit> (.conveyor/test-links.json) that link <test file>, as git pathspecs: a key with a *
 # (LINKRX, lib/prompts.sh) as a glob, whose * and ** git reads as the links do (its ? and [ escaped), any other key as

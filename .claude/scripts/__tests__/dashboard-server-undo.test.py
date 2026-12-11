@@ -47,6 +47,21 @@ class Undo(unittest.TestCase):
                 fresh_control()
                 self.assertEqual((dh.ctl(bad, self.ct).status, calls()), (400, ''), f'POST /control {bad} ran: {calls()!r}')
 
+    def test_lower_cap_undo_is_one_step(self):
+        # Bug it catches (self-heals list): the Undo of a lower cap went as a lanes step and a cap step, and a save made
+        # since that the host refused one for left the other saved. It is now one step, `cap <n> keep edit <lanes> from
+        # <lanes>`, which the engine saves whole or not at all: the server must pass that shape on, and refuse it with a
+        # lanes list that is not one.
+        cap = ['3', 'keep', 'edit', '[null,null,["test"]]', 'from', '[[],[]]']
+        fresh_control()
+        out = dh.ctl({**act('cap', *cap), 'undoes': [['cap', ['2']]]}, self.ct)
+        self.assertEqual((out.status, dh.lines(os.path.join(F, 'undoes-calls'))[0]), (200, f'[["cap", ["2"]]] control cap {" ".join(cap)}'),
+                         f'POST /control cap {cap} answered {out!r}')
+        for bad in (cap[:4] + ['from', '[null]'], cap[:3] + ['[]'] + cap[4:], cap[:2] + ['lanes'] + cap[3:]):
+            with self.subTest(args=bad):
+                fresh_control()
+                self.assertEqual((dh.ctl(act('cap', *bad), self.ct).status, calls()), (400, ''), f'POST /control cap {bad} ran: {calls()!r}')
+
     def test_record_read_logs_no_ruling(self):
         # Bug it catches: a read of the record (record), which changes nothing, wrote a "Board control: record" ruling
         # row with the whole record as its answer.

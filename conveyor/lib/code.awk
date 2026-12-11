@@ -15,10 +15,11 @@
 # (codehunks). With lit (codesame(), never with keep), each line is printed cut of the blanks that are not data, and a
 # line left empty is not printed: a line keeps its leading blanks when it starts inside a literal, or is Python code
 # (its indentation is syntax), and its trailing blanks when it ends inside a literal. With lit, a comment after code on
-# a line (`x=1 # note`, `f(); // note`, the rest of a line after a `/*` that does not close on it: cmc, where the
-# line's scan found it) is cut off too, and a JS block comment that opens after code and closes on the line (CS, CE:
-# where each begins and ends, ncs of them) is cut to one blank, so the words on each side stay apart. Bugs: an edit of
-# such a comment alone ran the file's tests again.
+# a line (`x=1 # note`, `f(); // note`: cmc, where the line's scan found it) is cut off too, and a JS block comment
+# that opens after code and closes on the line (CS, CE: where each begins and ends, ncs of them) is cut to one blank,
+# so the words on each side stay apart. Bugs: an edit of such a comment alone ran the file's tests again. A `/*` after
+# code that does not close on its line stays, with the rest of the line: it can make the next lines a comment, or the
+# file one that does not parse. Bug: `}()); /*` read as `}());`, so a run kept its pass for a file that no longer parsed.
 function out(kl, kt,   s, k, p, x) {
   if (!lit) { print; return }
   s = $0; if (cmc) s = substr(s, 1, cmc - 1)
@@ -73,7 +74,7 @@ function jsscan(s,   i, n, c, t, p, j) {
     if (c == "\"" || c == "\047") { i = jsend(s, i, c); p = "a"; continue }
     if (c == "`") { JS[++JT] = "T"; continue }
     if (substr(s, i, 2) == "//") { cmc = i; return }
-    if (substr(s, i, 2) == "/*") { j = index(substr(s, i + 2), "*/"); if (!j) { cmc = i; return }; CS[++ncs] = i; CE[ncs] = i + j + 2; i += j + 2; continue }
+    if (substr(s, i, 2) == "/*") { j = index(substr(s, i + 2), "*/"); if (!j) return; CS[++ncs] = i; CE[ncs] = i + j + 2; i += j + 2; continue }
     if (c == "/" && (p == "" || index("(,=:[!&|?{};+-*%<>~^", p))) { i = jsend(s, i, "/"); p = "a"; continue }
     if (c ~ /[A-Za-z_$0-9]/) {
       match(substr(s, i), /^[A-Za-z_$0-9]+/); j = substr(s, i, RLENGTH); i += RLENGTH - 1

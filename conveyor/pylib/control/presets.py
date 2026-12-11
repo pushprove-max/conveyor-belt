@@ -177,6 +177,16 @@ def mine(o):
     return {"presets": out, "unread": None, "skipped": sk}
 
 
+def factory(p, o):
+    """The built-in preset p; Factory default with the batch size a new project has, read from the defaults
+    (control-defaults.json), not kept a second time in presets.json."""
+    s = p.get("set")
+    r = s.get("rules") if isinstance(s, dict) else None
+    if p.get("id") != "factory-default" or not isinstance(r, dict):
+        return p
+    return {**p, "set": {**s, "rules": {**r, "batchsize": o["defaults"]["rules"]["batchsize"]}}}
+
+
 def builtins(o):
     """The built-in presets (PRESETS0), each marked builtin; Refused (1) when they cannot be read."""
     try:
@@ -187,7 +197,7 @@ def builtins(o):
         for p in ps.values() if isinstance(ps, dict) else ps:
             if p is not None and not isinstance(p, dict):
                 raise Fails("a preset is not an object")
-            out.append({**(p or {}), "builtin": True})
+            out.append({**factory(p or {}, o), "builtin": True})
         return out
     except Fails as e:
         raise Refused(f"conveyor: the built-in presets, {o['presets0']}, cannot be read") from e
