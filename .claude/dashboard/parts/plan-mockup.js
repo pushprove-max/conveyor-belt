@@ -84,7 +84,9 @@
   // taken or refused) or of the last PUT the host took, whichever came later (merge()); put.at, the same list as the
   // host gave or took it (rawPins()), is each PUT's base: the host keeps the PUT only while its pins are still that list.
   // put.made counts the changes and Undos sent on (keepPins()), and put.kept is put.made as it was when the last PUT the
-  // host took was sent: a change numbered up to put.kept reached the host. st.undid holds, by pin id, each pin an Undo put back:
+  // host took was sent: a change numbered up to put.kept reached the host. put.lost holds put.made as it was when each PUT
+  // whose answer was lost was sent while the browser was online: that PUT may have taken its last change, numbered so,
+  // to the host (a change that an Undo undid before a PUT was sent is not in it). st.undid holds, by pin id, each pin an Undo put back:
   // {to, made}, the copy it put back (canon()) and the number of the change it undid (undo(), merge()).
   const rawPins = (p) => (obj(p) && Array.isArray(p.pins) ? p.pins : []);
   function stateOf(dr, plan) {
@@ -93,7 +95,7 @@
       const pins = pinsOf(plan);
       dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
         draft: null, reply: null, undo: null, undid: new Map(), said: '', active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
-        seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), at: rawPins(plan), ended: 0, took: BEGAN.get(plan) || 0, stale: false, made: 0, kept: 0 } };
+        seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), at: rawPins(plan), ended: 0, took: BEGAN.get(plan) || 0, stale: false, made: 0, kept: 0, lost: new Set() } };
     }
     hostPins(dr.mock[plan.id], plan);
     return dr.mock[plan.id];
@@ -134,7 +136,7 @@
     if (began !== undefined || at < 0) { put.base = clone(host); put.at = rawPins(plan); }  // a newer read gives the host's list now, also one this lab sent
     if (at >= 0) { put.known = put.known.slice(at); return; }
     put.known = [text];
-    const undone = (m) => { const u = st.undid.get(m.id); return !!u && u.to === canon([m]) && u.made <= put.kept; };
+    const undone = (m) => { const u = st.undid.get(m.id); return !!u && u.to === canon([m]) && (u.made <= put.kept || put.lost.has(u.made)); };
     const pins = put.fail || mine ? merge(base, st.pins, host, st.seq, undone) : host;
     Object.assign(st, { pins, seq: Math.max(st.seq, ...pins.map((p) => p.num)), undo: null });
     if (!pins.some((p) => p.id === st.active)) st.active = '';
@@ -158,10 +160,13 @@
   // theirs has it; and a pin mine added or changed since base is kept whole: under its own number when theirs has no
   // pin of that number, else (theirs changed that pin, or gave its number to a new pin) under the next number above
   // seq and both lists, unless theirs has the same pin. A pin of mine that Undo put back after the host took the change
-  // it undid (undone(m): st.undid, put.kept) is no new change of mine but the Undo of one base holds: it gives way where
+  // it undid (undone(m): st.undid, put.kept, put.lost) is no new change of mine but the Undo of one base holds: it gives way where
   // theirs deleted or changed that pin. Bug: Undo (also a second one) before the PUT of its change answered put back a
-  // pin another tab deleted or replied to since, or kept it again under a new number. A pin Undo put back of a change
-  // the host never took, and a pin changed again after Undo, are changes of mine as any other.
+  // pin another tab deleted or replied to since, or kept it again under a new number. A change that a PUT sent online
+  // took, whose answer was lost, counts as taken here, as the host may have kept it (keepPins()): if it did not, the Undo
+  // gives way there too. A pin Undo put back of a change the host refused or was never sent (also one sent offline, or
+  // only in a lost PUT sent after the Undo), and a pin changed again after Undo, are changes of mine as any other. Bug:
+  // with each change up to a lost PUT's number counted as taken, the merge dropped a reply the host never got.
   function merge(base, mine, theirs, seq, undone) {
     const key = (p) => canon([p]), was = new Map(base.map((p) => [p.id, key(p)])), ours = new Map(mine.map((p) => [p.id, p]));
     const out = [], host = new Map(theirs.map((p) => [p.id, p]));
@@ -351,7 +356,9 @@
   // over as one that may be from before that end (put.stale), the plan list is read again (api.read()) and its record
   // taken first, so the PUT keeps a pin another page saved while the last PUT was in flight; a failed read is said as a
   // refusal. Each call takes the next number (put.made: a change, or an Undo), and a PUT the host took sets put.kept to
-  // the number as it was when that PUT was sent.
+  // the number as it was when that PUT was sent. A PUT sent online whose answer was lost (the fetch failed) adds that
+  // number to put.lost, as the host may have kept it; one sent while the browser said it was offline (navigator.onLine)
+  // never left it. Bug: Undo after such a PUT put back a pin another tab deleted since, and the next PUT stored it again.
   function keepPins(st, api) {
     st.put.made += 1;
     if (typeof window.fetch !== 'function') return;
@@ -380,13 +387,16 @@
       }
       put.busy = true; put.again = false; put.ended = Infinity;  // not ended: a read begun now may be from before it
       const pins = clone(st.pins), base = put.at, made = put.made;
+      const online = !(window.navigator && window.navigator.onLine === false);  // offline, the PUT never leaves the browser
+      let lost = false;  // no answer came (the fetch failed): the host may have kept the PUT
       put.known = put.known.concat(canon(pins)).slice(-KNOWN);
       window.fetch(`api/plans/${encodeURIComponent(id)}/pins`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repo, pins, base }) })
-        .then((res) => (res.ok ? '' : res.text().then((t) => String(t).trim() || `the server answered ${res.status}`)))
-        .catch((e) => (e && e.message) || String(e))
+        .then((res) => (res.ok ? '' : res.text().then((t) => String(t).trim() || `the server answered ${res.status}`)), (e) => { lost = true; return failure(e); })
+        .catch(failure)
         .then((why) => {
           put.busy = false; put.ended = mark();
           if (!why) { put.base = pins; put.at = pins; put.kept = made; }
+          if (lost && online) put.lost.add(made);  // for Undo alone (merge()): the base stays, as the host may not have the PUT
           if (why) refused(why);
           else if (put.fail) { if (st.said === put.fail) st.said = ''; put.fail = ''; api.paint(); }
           if (put.again && !put.waiting) send();

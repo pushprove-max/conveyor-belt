@@ -314,6 +314,32 @@ test('mockup lab: Undo before the PUT answers keeps another tab\'s reply and mak
   assert.deepEqual(took, [[[1, 'open', 0], [2, 'addressed', 1]]]);
 });
 
+// Bug it catches: tab A replied to pin 2 and marked it addressed in one PUT; the host stored it but the answer was
+// lost (fetch failed), tab B deleted pin 2, and tab A's Undo put back the open pin 2 with its reply, which the merge
+// at the next read kept as a new change of tab A, so the next PUT stored the deleted pin again.
+test('mockup lab: Undo after a PUT whose answer was lost does not put back a pin another tab deleted', async () => {
+  const dr = {}, st = MK.stateOf(dr, readAt(pins(1, 2), MK.mark())), host = { list: pins(1, 2) }, timers = [];
+  const api = { plan: { id: 'p1' }, repo: 'r', paint() {} };
+  const fire = async () => { timers.splice(0).forEach((fn) => fn()); await new Promise((done) => setImmediate(done)); };
+  Object.assign(MKW, { setTimeout: (fn) => timers.push(fn), fetch: (url, opt) => {
+    const b = JSON.parse(opt.body);
+    if (JSON.stringify(b.base) !== JSON.stringify(host.list)) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('changed') });
+    host.list = b.pins;
+    return Promise.reject(new TypeError('Failed to fetch'));     // stored, but the answer is lost
+  } });
+  try {
+    MK.change(st, api, 'Reply to pin #2', () => { st.pins[1] = Object.assign({}, st.pins[1], { replies: ['On it'] }); });
+    MK.change(st, api, 'Pin #2 addressed', () => { st.pins[1] = Object.assign({}, st.pins[1], { status: 'addressed' }); });
+    await fire();                                               // one PUT sends both changes
+    assert.deepEqual(host.list.map((p) => [p.num, p.status, p.replies.length]), [[1, 'open', 0], [2, 'addressed', 1]]);
+    host.list = host.list.filter((p) => p.num !== 2);           // tab B deletes pin 2
+    MK.undo(st, api);                                           // tab A reconnects and clicks Undo before its poll
+    await fire();                                               // Undo's PUT: refused, the host changed
+    MK.stateOf(dr, readAt(host.list, MK.mark()));               // tab A's poll
+  } finally { delete MKW.setTimeout; delete MKW.fetch; }
+  assert.deepEqual(Array.from(nums(st)), [1], 'the next PUT would store the deleted pin 2 again');
+});
+
 // Bug it catches: after a read passed over as one that may be from before the lab's last PUT ended (it may hold another
 // tab's pins), the plan list read again before the next PUT failed, and the lab sent its pins from before anyway.
 test('mockup lab: a failed read of the plans before a PUT is said, and the pins are not sent', async () => {
