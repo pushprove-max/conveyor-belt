@@ -121,8 +121,64 @@ test('the stages are one row of 5 buttons, and Decisions done shows a tick and 2
   assert.match($(w, '.plan-stepper').textContent, /3\/5 stages met/, 'the plan, its decisions and its mockup are saved');
   const cols = (width) => styled(width, () => w.getComputedStyle(rows[0]).gridTemplateColumns);
   assert.equal(cols(1440), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 on a wide window');
-  assert.equal(cols(700), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 at 700px: they wrap only under 700px');
-  assert.equal(cols(699), 'repeat(3, minmax(0px, 1fr))', 'under 700px the 5 buttons wrap to 2 rows');
+  assert.equal(cols(901), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 above 900px: they wrap only at 900px and below');
+  assert.equal(cols(900), 'repeat(2, minmax(0px, 1fr))', 'at 900px and below the 5 buttons are 2 columns, as the mockup');
+});
+
+// Issue 3266. Bugs it catches: at 660px the stage bar had 3 columns, the decision rail turned to one row of chips
+// (Setup's 900px rule), and the option cards sat 2 a row; the option's letter was plain text, not a badge in the
+// accent's colours when chosen. Then a re-read of the plan list with a new pick that did not reach the stage bar's
+// count or the rail row's letter, and "D1" or Start plan clicks that did not open their card or stage.
+test('at 660px the stages are 2 columns, the rail a list, the options one column; a new pick reaches the bar and the rail', async () => {
+  const opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
+  const dec = (b) => [{ id: 'D-01', title: 'Store', category: 'UX', options: opts, chosen: 'A' }, { id: 'D-02', title: 'Pager', options: opts, chosen: b }];
+  const plan = { ...PLAN, saved: { ...SAVED, decision: false }, decisions: dec(undefined) };
+  const w = await page(undefined, plan);
+  $(w, '#plan-stage-2').click(); await settle();
+  // D-02 first, so the card in view is not D-01 before the click on D-01's row (else a dead row would pass).
+  $(w, '#plan-dec-2').click(); await settle();
+  assert.doesNotMatch($(w, '.plan-dec-main').textContent, /Store/, 'D-02 is in view before the click on D-01');
+  $(w, '#plan-dec-1').click(); await settle();
+  assert.match($(w, '.plan-dec-main').textContent, /Store/, 'the click on "D-01 · UX" shows the card of D-01');
+  assert.equal($(w, '#plan-dec-1').getAttribute('aria-current'), 'step', 'the D-01 row is the one in view');
+  assert.equal($(w, '#plan-opt-A').getAttribute('aria-pressed'), 'true');
+  const s = w.document.createElement('style');
+  s.textContent = cssAt(660); w.document.head.append(s);
+  try {
+    const cs = (sel) => w.getComputedStyle($(w, sel));
+    assert.equal(cs('.plan-stepper .plan-steps').gridTemplateColumns, 'repeat(2, minmax(0px, 1fr))', 'the stage bar is 2 columns');
+    assert.equal(cs('.plan-dec-rail .onboard-steps').flexDirection, 'column', 'the rail is a list down the page');
+    assert.equal(cs('.plan-dec-main .options-grid').gridTemplateColumns, 'minmax(0px, 1fr)', 'the options are one column');
+    const on = cs('#plan-opt-A .opt-letter'), off = cs('#plan-opt-B .opt-letter');
+    assert.deepEqual([on.width, on.height, on.borderStyle, off.width, off.borderStyle], ['22px', '22px', 'solid', '22px', 'solid'], 'each letter is a framed badge');
+    // The stage in view's number badge has the accent's background and text colours: the chosen letter has the same.
+    const num = cs('#plan-stage-2 .plan-step-num');
+    assert.deepEqual([on.backgroundColor, on.color, on.borderColor], [num.backgroundColor, num.color, num.backgroundColor], 'the chosen letter takes the accent');
+    assert.notEqual(off.backgroundColor, num.backgroundColor, 'a letter not chosen keeps the plain badge');
+  } finally { s.remove(); }
+  const row = $(w, '#plan-dec-2');
+  assert.equal(row.lastChild.textContent, 'open');
+  assert.match($(w, '#plan-stage-2').textContent, /1\/2 decided/);
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...plan, decisions: dec('B') }]) });
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  assert.equal($(w, '#plan-dec-2').lastChild.textContent, 'B', 'the rail row shows the new chosen letter at its right');
+  assert.match($(w, '#plan-stage-2').textContent, /2\/2 decided/, 'the stage bar shows the new count');
+  $(w, '#plan-stage-1').click(); await settle();
+  assert.equal($(w, '.plan-stepper [aria-current="step"]').id, 'plan-stage-1');
+  assert.ok($(w, '.plan-start'), 'the click on Start plan opens stage 1');
+});
+
+// Issue 3266. Bug it catches: a fresh lab drew the mockup at its own 1280px (Fit off by default), wider than a 660px
+// page; Fit is on by default, and its scale keeps the stage's right edge inside the box.
+test('a fresh Mockup lab is on Fit, and Fit scales a 1280px stage inside a 660px box', async () => {
+  const w = await page();
+  assert.ok($(w, '.plan-mockup .mock-stage').classList.contains('fit'), 'the stage of a fresh draft has the class fit');
+  assert.ok($(w, '.plan-mockup .mock-scroll').classList.contains('fit'));
+  const scale = Number(/^scale\((.+)\)$/.exec(w.PLAN_MOCKUP.fitStyle(660, 1280, 900).transform)[1]);
+  assert.ok(scale < 1, `the scale ${scale} is below 1`);
+  assert.ok(1280 * scale <= 660, `the right edge ${1280 * scale} is inside 660px`);
 });
 
 // Bug it catches: a click on Mockup lab while it is shut (no decision saved) moving the page off the stage it was on.

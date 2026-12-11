@@ -703,7 +703,7 @@ in view. In **3D View** full screen, the dock is hidden. When you open **Plan**,
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 
 **Plan** shows the planner's five stages as one row of buttons across the top: **Start plan**, **Decisions**,
-**Mockup lab**, **Review plan** and **File held issues**. On a narrow window the row wraps to 2 rows. Each button shows
+**Mockup lab**, **Review plan** and **File held issues**. On a narrow window the buttons are in 2 columns. Each button shows
 the number of its stage, its name and its counts for the plan you opened: "2/3 decided" on **Decisions**, the mockup
 version and its open pins at the width and theme you see on **Mockup lab**, the findings and the open findings on **Review plan**, and the issues
 on **File held issues**. Above the row are the title of the plan, which is the first line of your first message, then
@@ -784,7 +784,8 @@ decision, and **!** for a decision in revisit. A decision is in revisit when a f
 accepted names it, and its text did not change after that review. A decision in revisit does not count as decided. The
 decision you are on shows its category as a chip. When the plan has a mockup, **Open Mockup lab** opens the third
 stage, even if a decision has no pick yet. The decision has 2 to 4 option cards, each with a small picture of its layout and its pros and cons, and a table that
-compares the options. Click a card, or press `Alt+1` to `Alt+4`, to pick an option. The keys use the place of the
+compares the options. On a narrow window, the list of decisions is above the cards, one row for each decision, and the
+cards are in one column. The letter of each option is in a small box, which is in the accent colour on the option picked. Click a card, or press `Alt+1` to `Alt+4`, to pick an option. The keys use the place of the
 key, so they are the same on each keyboard layout. They do nothing while you type in a field or while a window is
 open over the page. The Board keeps each pick on the plan at once, as
 `conveyor.sh plan pick <id> <decision> <option> --rev <planRev>` does, and then reads the plans again. The card
@@ -806,7 +807,7 @@ shown, for example one whose file is not JSON, and the stage tells you how many 
 **Mockup lab** is the third stage. A mockup version is one HTML page of the mockup. The planner writes it in a mockup
 turn, and the engine saves it as the plan's next version: `v1`, then `v2`, and so on. The stage shows the plan's mockup in a frame that runs no script and cannot read the
 Board. Pick the version, the width (**1280px**, **390px**, or **768px (preview)**) and the theme (**Dark** or
-**Light**). **Exact px** shows the mockup at its own size, and **Fit: on** makes it smaller to fit the page. With
+**Light**). **Fit: on** makes the mockup smaller to fit the page, and is on when you first open the lab for a plan. The lab keeps your choice for that plan. **Exact px** shows the mockup at its own size. With
 **Pin (Click)**, click the mockup to put a pin there. With **Box (Drag)**, drag to put a box. **Browse** lets you use
 the mockup with no pin. You can also click the mockup, move the mark with the arrow keys (`Shift` moves it more), and
 press `Enter`. A form opens below the toolbar. Type the change and click **Save**, or **Cancel**. While the form holds

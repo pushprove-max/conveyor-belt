@@ -93,7 +93,7 @@
     if (!obj(dr.mock)) dr.mock = {};
     if (!dr.mock[plan.id]) {
       const pins = pinsOf(plan);
-      dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
+      dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: true, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
         draft: null, reply: null, undo: null, undid: new Map(), said: '', dropped: [], keep: null, unkept: false, active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
         seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), at: rawPins(plan), ended: 0, took: BEGAN.get(plan) || 0, stale: false, made: 0, kept: 0, lost: new Set() } };
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan's stepper across the top of the Plan page (parts/plan-page.js draws it): the plan's head, its stages met, and
-// one row of the 5 stage buttons, each with the count line of its stage (countsOf).
+// the 5 stage buttons (one row on a wide page, 2 columns at 900px and below), each with the count line of its stage
+// (countsOf).
 // It loads before plan-page.js (panels/index.js DASH_PARTS), which reads window.PLAN_STEPPER at each draw.
 (() => {
   'use strict';
@@ -18,8 +19,8 @@
       findings: found.length, open: found.filter((f) => !window.PLAN_REVIEW.dispOf(f)).length, issues: b.refused ? null : b.list.length };
   }
   // The stepper across the top (the mockup's M2326-2351): the head (the plan's title, or its id with no title, and the
-  // chips of its id and planner; "No plan open yet" with none), "<n>/5 stages met" with its bar, then one row of the 5
-  // stage buttons, each with its number or tick, its name and its count line. A shut stage's button is disabled.
+  // chips of its id and planner; "No plan open yet" with none), "<n>/5 stages met" with its bar, then the 5 stage buttons
+  // (one row, or 2 columns at 900px and below), each with its number or tick, its name and its count line. A shut stage's button is disabled.
   // api: the page's button, seatWords and pick (the click of a stage button).
   function el(h, ctx, st, plan, r, dr, api) {
     const sec = h('section', 'plan-stepper'), top = h('div', 'plan-stepper-top'), row = h('div', 'plan-head');
