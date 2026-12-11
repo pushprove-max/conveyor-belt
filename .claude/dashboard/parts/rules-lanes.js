@@ -345,6 +345,13 @@
   // An edit's Undo keeps its form: `lanes edit <list> from <those lanes>` (`control lanes edit ... from`), and a lower
   // cap's too: `cap <n> keep edit <list> from <those lanes>` (capEdit; capSend()).
   const capEdit = (s) => Array.isArray(s) && s[0] === 'cap' && Array.isArray(s[1]) && s[1][2] === 'edit';
+  // capOne: the Undo u (isUndo, panels/rules.js) as Last change here sends it. An older page's capSend() kept the
+  // Undo of a lower cap as two steps, `cap <n> keep` then `lanes edit <list> [from <lanes>]`: sent so, the host saved the
+  // cap and then refused the lanes once they changed since. That Undo becomes the one step capSend() now keeps; any
+  // other Undo stays as it is.
+  const capOne = (u) => (u.length === 2 && u[0][0] === 'cap' && u[0][1].length === 2 && u[0][1][1] === 'keep' && u[1][0] === 'lanes'
+    && u[1][1][0] === 'edit' && (u[1][1].length === 2 || (u[1][1].length === 4 && u[1][1][2] === 'from'))
+    ? [['cap', u[0][1].concat(u[1][1])]] : u);
   const isLanes = (s) => capEdit(s) || (Array.isArray(s) && s[0] === 'lanes' && Array.isArray(s[1]) && s[1][0] !== 'lend');
   const setsLanes = (u) => Array.isArray(u) && u.some(isLanes);
   const lanesText = (rec) => (rec && typeof rec === 'object' && Array.isArray(rec.lanes) ? JSON.stringify(rec.lanes) : null);
@@ -371,6 +378,6 @@
     SH = shared;  // its paintViews, set later by parts/rules-studio.js
     // lanesCtl and LANE_KINDS (the kinds' names): the Presets editor's Lanes row and its preview; lanesIndex: index();
     // lanesBrief: dashboard-logic.ct2-rules.test.mjs.
-    return { rulesLanes, lanesIndex, capSend, capEdit, lanesLeft, lanesFrom, lanesHeld, lanesStill, lanesCtl, lanesBrief, LANE_KINDS: KINDS };
+    return { rulesLanes, lanesIndex, capSend, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, lanesCtl, lanesBrief, LANE_KINDS: KINDS };
   });
 })();

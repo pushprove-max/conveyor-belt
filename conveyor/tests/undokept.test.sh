@@ -144,4 +144,11 @@ t_undokeptcapedit() {
   loop control cap 2 > /dev/null && loop control lanes '[["red"],[]]' > /dev/null || fail "cap 2, then Card 1's lanes from another tab, were refused"
   out=$(undo); [ $? = 2 ] && [ "$(rec)" = '[2,[["red"],[]]]' ] \
     || fail "the Undo of cap 2 after Card 1 changed was not refused with exit 2, or saved its cap alone: $out; $(rec)"
+  # Bug it catches: a lane saved past the old cap (Card 4 at cap 3) made the one step refuse the cap, as its keep read
+  # the lanes after the edit; the two steps an older Board kept put back cap 3 and all four lanes.
+  loop control cap 3 > /dev/null && loop control lanes '[[],[],["test"],["red"]]' > /dev/null && loop control cap 2 > /dev/null \
+    || fail "cap 3, four lanes, then cap 2, were refused"
+  out=$(CONVEYOR_UNDOES=$u loop control cap 3 keep edit '[null,null,["test"],["red"]]' from '[[],[]]' 2>&1) \
+    && [ "$(rec)" = '[3,[[],[],["test"],["red"]]]' ] \
+    || fail "control cap 3 keep edit '[null,null,[\"test\"],[\"red\"]]' from '[[],[]]' did not put back cap 3 and Card 4: $out; $(rec)"
 }

@@ -177,6 +177,19 @@ test('Rules lanes: Undo of a lower cap sends one step, so a refusal leaves no pa
     'Undo of cap 2 (from 3), after Card 1 changed in another tab: one step, and nothing more once the host refuses it');
 });
 
+// Bug this guards: the older page kept the Undo of cap 3 lowered to 2 with [[],[],["test"]] in localStorage as two
+// steps (`cap 3 keep`, then `lanes edit ... from`). Read back after the update, it still went as two: once the lanes
+// changed in another tab, the host saved the cap and refused the lanes. It now goes as the one step capSend() saves.
+test('Rules lanes: an Undo of a lower cap an older page kept as two steps sends one step', async () => {
+  const old = { what: 'Cards at once 2', at: '2026-12-01T00:00:00.000Z', repo: 'sample', lanes: '[[],[]]', of: [['cap', ['2']]], rec: true,
+    undo: [['cap', ['3', 'keep']], ['lanes', ['edit', '[null,null,["test"]]', 'from', '[[],[]]']]] };
+  const w = v2({ query: '?tab=rules&view=lanes', store: { 'conveyor-board-rules-last': JSON.stringify({ sample: old }) } });  // LAST_KEY, panels/rules.js
+  deliver(w, data(2, [[], []]));
+  w.reply = { ok: false, status: 409, text: () => Promise.resolve('conveyor: control cap 3 keep edit: the lanes are [["red"],[]] now, not [[],[]]: they changed since; nothing changed') };
+  assert.deepEqual(await sent(w, () => rulesP(w).querySelector('.rules-last [data-act="undo"]').click()), capUndoSent('3', [null, null, ['test']], [[], []]),
+    'the kept Undo, sent after `control lanes` changed Card 1: one step, which the host refuses whole');
+});
+
 // Bug this guards: at 100 lanes of every kind, the Undo of Cards at once lowered to 99 sent the 100 lanes and the 99
 // left beside them, over the Board's control body limit (MAX_CONTROL_BODY, dashboard_server_base.py: 8192 bytes): the
 // server answered 413 and Card 100 stayed open.

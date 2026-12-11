@@ -208,8 +208,9 @@
     const v = Object.prototype.hasOwnProperty.call(lastAll(), repo) ? lastAll()[repo] : null;
     if (!(v && typeof v.what === 'string' && typeof v.at === 'string' && v.repo === repo)) return null;
     // One kept with no steps of its change (of: one an older page saved) has no Undo: sent, it would not be checked.
-    // An Undo of Order first an older page saved, with a hold step (orderUndoOld): kept with no Undo.
-    const undo = isUndo(v.undo) && !orderUndoOld(v.what, v.undo) && Array.isArray(v.of) && v.of.every(isStep) ? v.undo : null;
+    // An Undo of Order first an older page saved, with a hold step (orderUndoOld): kept with no Undo. One of a lower
+    // cap an older page saved as two steps goes as one (capOne, parts/rules-lanes.js).
+    const undo = isUndo(v.undo) && !orderUndoOld(v.what, v.undo) && Array.isArray(v.of) && v.of.every(isStep) ? capOne(v.undo) : null;
     return Object.assign({}, v, { undo, of: undo ? v.of : null });
   }
   const lastPut = (all) => { try { window.localStorage.setItem(LAST_KEY, JSON.stringify(all)); } catch { /* it then shows for no later visit */ } };
@@ -796,7 +797,7 @@
     held, rules, index, produce, STATES, ISORTS, IBY, filtersOf, openIssues, issueChoice, shownIssues,
     pinnedFirst, bulk, orderBack, orderUndoOld, issueRow, savedShown, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, pricesSection,
     onbSet, onbConfirm, onbClose, onbNext, onbBack, onbStudio, onbDraw, drawOnboard, onbLead,
-    presetsPanel, presetHeard, capEdit, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
+    presetsPanel, presetHeard, capEdit, capOne, lanesLeft, lanesFrom, lanesHeld, lanesStill, usdShut, spineKey } = shared;
 
   // The part as text without the readAt of each project's view (the part's own and each of others'), worked out once a part, then the Tests part's Card Spine (spineKey, rules-spine.js).
   const noRead = (p) => (p && typeof p === 'object' && !Array.isArray(p) ? Object.assign({}, p, { readAt: undefined }) : p);
