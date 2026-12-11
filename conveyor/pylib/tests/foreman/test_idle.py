@@ -98,6 +98,7 @@ PROBLEM = (
     ("waiting:c1\t", snap({"waiting": [dict(CARD, reason="r")]})),
     ("before:7\t", snap({"before": [{"issue": 7, "since": T, "title": "t"}]})),
     ("benefit:7\t", snap(open={"held": [{"issue": 7, "reasons": [{"kind": "standing", "rule": "r"}]}]})),
+    ("newheld:7\tnew, not released", snap(open={"held": [{"issue": 7, "title": "t", "reasons": [{"kind": "you", "new": True}]}]})),
     ("blocked:c1\t", snap({"blocked": [dict(CARD, reason="r")]})),
     ("stopped:engine:5\t", snap({"engineStopped": {"pid": 5, "since": T}})),
     ("stopped:c1:6\t", snap({"stuck": [dict(CARD, stopped={"pid": 6, "since": T})]})),

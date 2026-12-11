@@ -62,6 +62,9 @@ grep -qx 'conveyor/foreman/foreman.sh filed' "$T/marks" || fail "the filed line 
 grep -qx 'alpha control adopt 41' "$T/calls" || fail "the issue filed is not held: $(cat "$T/calls")"
 [ "$(tail -n 1 "$T/calls")" = 'alpha control start queue filed' ] || fail "new issues are not set back to the queue once the filed one is held: $(cat "$T/calls")"
 jq -e '.hookSpecificOutput.additionalContext | test("Held in Conveyor \\(alpha: 41\\)")' <<<"$out" >/dev/null || fail "filed did not say the issue is held: $out"
+# Bug caught: the watcher's wake of new held issues the Foreman did not file named the Foreman's own filing too, as
+# nothing noted which issues its filing hook filed (filed.txt, read by common.filed_of()).
+grep -qx 'alpha 41' "$T/fd/filed.txt" 2>/dev/null || fail "filed did not note issue 41 of alpha as the Foreman's own: $(cat "$T/fd/filed.txt" 2>&1)"
 out=$(run "$(line PreToolUse)" "$(input "$c" '{hook_event_name: "PreToolUse", tool_input: {command: $c, run_in_background: true}}')")
 jq -e '.hookSpecificOutput.permissionDecision == "deny"' <<<"$out" >/dev/null || fail "a filing command run in the background was not refused: $out"
 }

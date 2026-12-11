@@ -579,6 +579,30 @@ def pending_put(text):
     return True
 
 
+def filed_put(repo, nums):
+    """Notes in filed.txt, "<record> <issue>" a line, each issue nums names that the Foreman filed in the record repo
+    (its filing hook: filing.py _hold(); `foreman.sh ask`: common_filing.askfiling()), so the Conveyor watcher names no
+    such issue as a new held one it did not file (filed_of()). Nothing is said when it cannot be written: that issue then wakes as one the Foreman did not file."""
+    if not FD or not nums:
+        return
+    try:
+        with open(FD + "/filed.txt", "a", encoding="utf-8", errors="surrogateescape") as f:
+            f.write("".join(f"{repo} {n}\n" for n in nums))
+    except OSError:
+        pass
+
+
+def filed_of(repo):
+    """The issue numbers filed.txt notes for the record repo (filed_put()), a list of ints; a line of another shape is
+    not read. The number is the last word: a record's name can hold a space (a checkout folder's name)."""
+    out = []
+    for x in _read(FD + "/filed.txt", whole=True).split("\n"):
+        w = x.rsplit(" ", 1)
+        if len(w) == 2 and w[0] == repo and re.fullmatch(r"[1-9][0-9]*", w[1]):
+            out.append(int(w[1]))
+    return out
+
+
 def recmain(repo):
     """The main checkout of the record named repo, of mine first, then of every record; None when none names it."""
     for r, m in (mine(quiet=True) or []) + (records(quiet=True) or []):

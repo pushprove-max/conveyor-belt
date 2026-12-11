@@ -7,6 +7,8 @@ puts one wake in pending and exits; with two records or more, a card newly block
 at once, in a wake of its own, before another record or an idle record again is read (records()). The problems, each a
 record's own:
   a card waiting on the owner's yes       an issue waiting on the owner's yes before its build (health's before) or its benefit (open.held)
+  an issue the start rule held as new, not released (open.held, a you reason with new) that the Foreman did not
+    file (filed.txt: common.filed_put()), with its number, title and author; once an issue
   a card blocked; one blocked by its review, while the standing kind review-retry is on, the watcher retries itself
     and wakes nothing for, unless that retry fails, its reason holds a word of auto.reserved or an item of the
     owner's profile, `auto reserved` fails on the record's host (no retry runs then), or its card came after an
@@ -620,7 +622,8 @@ def status_lanes(repo, rec, now):
 def status_needs(repo, rec, now):
     """The status's "needs you" lines of the snapshot, and its cards not yet reported."""
     rc, probs = R.problems(rec, "--argjson", "push", "-1", "--argjson", "now", str(now), "--argjson", "poll", str(R.POLL), "--argjson", "await",
-                           "[]", "--argjson", "hist", "[null]", "--slurpfile", "kinds", R.KINDS, nowblocked=True)
+                           "[]", "--argjson", "hist", "[null]", "--argjson", "filed", json.dumps(common.filed_of(repo)),
+                           "--slurpfile", "kinds", R.KINDS, nowblocked=True)
     if rc != 0:
         print("needs you: unknown, the snapshot holds no health record")
         status_lanes(repo, rec, now)

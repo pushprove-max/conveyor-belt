@@ -156,11 +156,13 @@ def askfiling(repo, cmd, limit, parts, infile, plan=False):
     out = out.rstrip("\n")
     if out:
         print(out, flush=True)
+    links = [x for x in out.split("\n") if LINK.fullmatch(x)] if out else []
+    # Each issue it filed, ended well or not, is the Foreman's own: the watcher's wake of new held issues leaves it out.
+    common.filed_put(repo, [x.rsplit("/", 1)[1] for x in links])
     if rc == 0:
         return 0
     how = {124: f"was stopped at its {lim}-second limit", 137: f"was stopped at its {lim}-second limit",
            255: "lost its connection to the host"}.get(rc, f"ended {rc}")
-    links = [x for x in out.split("\n") if LINK.fullmatch(x)] if out else []
     u = " ".join("#" + x.rsplit("/", 1)[1] for x in links)  # the issues a split or a plan filed, "#<n>" each
     if parts and plan:
         return _planfailed(repo, how, rc, u)

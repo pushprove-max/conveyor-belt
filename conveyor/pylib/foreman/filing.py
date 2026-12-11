@@ -412,6 +412,8 @@ def _hold(gh, nums, pairs, bad, lists):
                    f"{common.HOSTF} to its main checkout on this machine, or run conveyor.sh setup in that checkout")
         return
     repo, main = rec
+    # Noted before the adopt, as the pick may hold them first: the watcher's wake of new held issues leaves them out.
+    common.filed_put(repo, nums)
     rc, c = ask(repo, main, "control", "adopt", *nums, capture=True, merge=True)
     # An engine before `control adopt` (a record's pack pins its own) refuses it as a usage error (2): hold them.
     if rc == 2 and "usage: conveyor.sh control" in c:

@@ -1,19 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 """The Foreman's Conveyor watcher (pylib/foreman/watch_conveyor.py Poll, watch_record.py Record.ok()), called directly
 where a poll's wake left out a reminder or its reported keys grew: the last record's early block wake with no "not
-yet reported" line, and a kept owed-check key added again on each history timeout. Run by conveyor/unit/unit.sh when
+yet reported" line, a kept owed-check key added again on each history timeout, and the wake of new held issues the
+Foreman did not file. Run by conveyor/unit/unit.sh when
 one of those files changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone: python3
 conveyor/pylib/tests/foreman/test_watch_wakes.py."""
 # unit: conveyor/pylib/foreman/watch_record.py
 # unit: conveyor/pylib/foreman/watch_conveyor.py
+# unit: conveyor/pylib/foreman/watch_jq.py
+# unit: conveyor/pylib/foreman/common_filing.py
 import calendar
 import importlib
+import io
 import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
@@ -22,8 +27,10 @@ if CODE not in sys.path:
     sys.path.insert(0, CODE)
 common = importlib.import_module("pylib.foreman.common")
 common_wake = importlib.import_module("pylib.foreman.common_wake")
+common_filing = importlib.import_module("pylib.foreman.common_filing")
 R = importlib.import_module("pylib.foreman.watch_record")
 W = importlib.import_module("pylib.foreman.watch_conveyor")
+watch_jq = importlib.import_module("pylib.foreman.watch_jq")
 NOW = calendar.timegm((2026, 12, 3, 10, 0, 0))
 
 
@@ -119,6 +126,57 @@ class OwedKeyOnce(Watcher):
         with mock.patch.object(R, "ask", return_value=(124, "")), mock.patch.object(R.Record, "asked", return_value=set()):
             r.ok()
         self.assertEqual(sorted(R.f(x, 0) for x in r.cur if R.f(x, 0).startswith("owed:")), ["owed:5:1", "owed:6:2"], r.cur)
+
+
+class NewHeldOnce(Watcher):
+    # Bug it catches: an issue the start rule held as new, not released, that another session filed woke nothing, so
+    # the Foreman could not ask the owner; the wake must also leave out the issues the Foreman's filing hook filed
+    # (filed.txt) and name each issue once. Polls of the real Record read, the snapshot asked through ask(). Review bugs
+    # it catches too: #44 closed for one poll (its reported key dropped) and reopened, still held as new, woke again; a
+    # record name with a space ("my acme", a checkout folder's) lost the Foreman's own #42; `foreman status`
+    # (status_needs()) named #42 as one the Foreman did not file.
+    def test_new_held_issues_wake_once_less_the_foremans_own(self):
+        for m, k in ((R, "KINDS"), (R, "PROBLEMS")):
+            self.addCleanup(setattr, m, k, getattr(m, k))
+        R.KINDS, R.PROBLEMS, R.RECS = f"{CODE}/../.claude/scripts/dashboard_needs.json", watch_jq.problems(), [("my acme", self.t)]
+        common.filed_put("my acme", ["42"])
+        common.filed_put("acme", ["41"])  # another record's issue 41 is not my acme's
+        new = [{"kind": "you", "new": True}]
+        held = [{"issue": 41, "title": "Log  each\naudit read", "by": {"login": "other-agent", "role": "you"}, "reasons": new},
+                {"issue": 44, "title": "Rotate keys", "by": {"login": "phone-user", "role": "you"}, "reasons": new},
+                {"issue": 42, "title": "Foreman's own", "by": {"login": "other-agent", "role": "you"}, "reasons": new},
+                {"issue": 43, "title": "Held by you", "by": {"login": "other-agent", "role": "you"}, "reasons": [{"kind": "you"}]}]
+        health = {"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "unpushed": [], "before": [],
+                  "time": "2026-12-03T09:00:00Z", "pushFailingSince": None}
+        snaps = [json.dumps({"belt": [], "queue": {"next": [7]}, "open": {"held": h}, "health": health})
+                 for h in (held, [x for x in held if x["issue"] != 44], held)]
+        puts, at = [], [0]
+        with mock.patch.object(R, "ask", side_effect=lambda repo, main, *a, **k: (0, snaps[at[0]]) if a[0] == "snapshot" else (1, "")), \
+                mock.patch.object(W, "ended", return_value=False), mock.patch.object(R.Record, "asked", return_value=set()), \
+                mock.patch.object(common, "pending_put", side_effect=lambda t: puts.append(t) or True):
+            for at[0] in range(3):
+                W.Poll(NOW + 60 * at[0]).run()
+        self.assertEqual(len(puts), 1, puts)
+        lines = puts[0].split("\n")
+        self.assertEqual(lines[0], "Conveyor: my acme: new, not released: #41 #44", puts[0])
+        self.assertIn("my acme: #41 is held as new, not released, and the Foreman did not file it: Log each audit read "
+                      "(opened by @other-agent)", puts[0])
+        self.assertIn("#44 is held as new, not released, and the Foreman did not file it: Rotate keys (opened by @phone-user)", puts[0])
+        self.assertNotIn("#42", puts[0])
+        self.assertNotIn("#43", puts[0])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            W.status_needs("my acme", snaps[0], NOW)
+        self.assertIn("needs you: #41 is held as new, not released", out.getvalue())
+        self.assertNotIn("#42", out.getvalue())
+
+    def test_an_issue_filed_through_ask_is_the_foremans_own(self):
+        # Review bug it catches: an issue the Foreman filed with `foreman.sh ask <project> card` (askfiling(), not the
+        # gh issue create hook) was not noted in filed.txt, so the watcher woke for it as one the Foreman did not file.
+        link = "https://github.com/example/acme/issues/45"
+        with mock.patch.object(common, "askrun", return_value=(0, f"Filed: Rotate keys\n{link}\n")), redirect_stdout(io.StringIO()):
+            self.assertEqual(common_filing.askfiling("my acme", "cmd", 45, 0, None), 0)
+        self.assertEqual(common.filed_of("my acme"), [45])
 
 
 if __name__ == "__main__":

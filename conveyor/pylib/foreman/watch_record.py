@@ -193,7 +193,8 @@ def _last(rec):
 
 
 def keepkeys(rec, hist=True):
-    """The reported keys that stay reported while the read cannot say whether their problem cleared: while gh did not
+    """The reported keys that stay reported while the read cannot say whether their problem cleared, and the new held
+    issues' keys always (each is named in one wake only, a closed and reopened one too): while gh did not
     list the open issues, health's before null (views.sh), the snapshot's open null (snapshot.sh); while the control
     record changed after the snapshot was made (controlNewer: idle.idle_of() calls no such snapshot idle) and the
     belt is still empty, the idle keys (a card on the belt ends the idle period: a kept key would hold the next idle
@@ -202,7 +203,9 @@ def keepkeys(rec, hist=True):
     again for the same check; while a follow-up is still in the queue (queue.cards), its file-change keys: a released
     card has no fileChanged (parts.fufiles() reads held cards only), so a hold again on the same commit woke again."""
     v = _last(rec)
-    keep = [] if hist else ["owed:"]
+    # A new held issue's key stays always: the engine keeps its hold while it is closed, so it reopened held as new
+    # and woke again.
+    keep = ["newheld:"] + ([] if hist else ["owed:"])
     if v is None:
         return "|".join(keep)
     h = v.get("health")
@@ -314,7 +317,7 @@ class Record:
         self.histread = self.history(limit)
         kept = self.kept() if self.histread else "[]"
         rc, self.cur = problems(self.rec, *self.args(), "--argjson", "await", self.awaited, "--argjson", "kept", kept,
-                                "--argjson", "owed", self.owed, "--slurpfile", "hist", self.histf, "--slurpfile", "kinds", KINDS, err=self.errf)
+                                "--argjson", "owed", self.owed, "--argjson", "filed", json.dumps(common.filed_of(self.repo)), "--slurpfile", "hist", self.histf, "--slurpfile", "kinds", KINDS, err=self.errf)
         return rc
 
     def reviewretry(self):

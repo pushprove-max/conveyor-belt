@@ -309,6 +309,12 @@ seconds again:
   gives no wake when it lands, unless the Foreman adds the issue to the list again.
 - An issue that an owed-check line of `state.md` names lands: the wake is `a check is owed for #<n>: <the line>`,
   one time for each line and issue.
+- In a project whose issues start held, the pick holds a new issue that nobody released, and the Foreman did not
+  file it: another session, the web page or your phone filed it. The wake names the number, title and author of
+  each such issue: `#<n> is held as new, not released, and the Foreman did not file it: <title> (opened by
+  @<login>)`. The issues that one read finds share one wake, and the watcher names each issue in one wake only. The
+  Foreman asks you about them, and `conveyor.sh control release <issue>` lets the loop build the ones you say yes to.
+  An issue that the Foreman filed, with `gh issue create` or with `foreman.sh ask`, is not in this wake.
 - The file of a held review follow-up card changed on main after the card was made (the part `its file changed on
   main <date>` of the `held cards:` line of `foreman status`): the wake is `check owed: the file of the held follow-up
   <card> changed on main (<commit>) after the card was made: see if its finding still holds, then release or shut
