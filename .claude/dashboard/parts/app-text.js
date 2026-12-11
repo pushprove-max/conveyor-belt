@@ -772,11 +772,18 @@
   const keptScope = (mod) => projectOnly() || (mod.projects === true ? '' : param('repo') || '');
   const keptName = (kind, scope, name) => `${kind}\n${scope}\n${name}`;
   const keptGet = (kind, scope, name) => { const k = keptName(kind, scope, name); return Object.hasOwn(kept, k) ? kept[k] : undefined; };
-  // keep(kind, scope, name, value): value '' or undefined forgets it.
+  // What the browser stored last (the entry's items): each write is it with one item changed, so an item the browser
+  // did not store is never written again with a later one. Bug: a too-large item stayed in each later write, and
+  // every later item (a Needs you draft) failed to store with it.
+  let stored = { ...kept };
+  // keep(kind, scope, name, value): value '' or undefined forgets it. False when the browser did not store it (its
+  // storage throws, or is full): the page keeps it for its own life only, and a reload loses it.
   function keep(kind, scope, name, value) {
-    const k = keptName(kind, scope, name);
-    if (value === undefined || value === '') delete kept[k]; else kept[k] = value;
-    try { window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ login: keptLogin, items: kept })); } catch { /* kept then for this page's life only */ }
+    const k = keptName(kind, scope, name), items = { ...stored };
+    if (value === undefined || value === '') { delete kept[k]; delete items[k]; } else { kept[k] = value; items[k] = value; }
+    try { window.sessionStorage.setItem(KEPT_KEY, JSON.stringify({ login: keptLogin, items })); } catch { return false; }
+    stored = items;
+    return true;
   }
   // A long list shows its first `size` items (ctx.more: the panel's length unless said; 5 for a panel of length 'all'),
   // then "Show <size> more" and "Show all (N)". The box says how many items the list holds (data-items)

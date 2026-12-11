@@ -94,7 +94,7 @@
     if (!dr.mock[plan.id]) {
       const pins = pinsOf(plan);
       dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
-        draft: null, reply: null, undo: null, undid: new Map(), said: '', dropped: [], active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
+        draft: null, reply: null, undo: null, undid: new Map(), said: '', dropped: [], keep: null, unkept: false, active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
         seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), at: rawPins(plan), ended: 0, took: BEGAN.get(plan) || 0, stale: false, made: 0, kept: 0, lost: new Set() } };
     }
     hostPins(dr.mock[plan.id], plan);
@@ -150,7 +150,22 @@
     closeGone(st, old);
     if (!lost.length) return;
     st.dropped.push(...lost);
+    if (st.keep) st.keep(st.dropped);
     if (st.said === said) st.said = droppedSaid(lost[0]);
+  }
+  // st.dropped through a reload of the page (the Board reloads itself on a new version when idle: app-feed.js newView):
+  // st.keep, set at the lab's first draw (el()), keeps it in what a reload keeps (ctx.keep: this tab only), and that
+  // draw puts back the list it kept, of the shape lostSaid() gives, in a new lab. Bug: a reload made a new lab with an
+  // empty list, and a reply only that list held was gone before the user copied it. When the browser does not store
+  // the list (its storage is full or throws), st.unkept is set: the page holds the reload by the list's name
+  // (ctx.holdReload) until a later write of it is stored, and says so under the boxes. Bug: a full storage dropped the
+  // write with no sign, and the next reload lost the newest texts.
+  const droppedOk = (d) => !!obj(d) && typeof d.head === 'string' && Array.isArray(d.texts) && d.texts.length > 0 && d.texts.every((t) => typeof t === 'string');
+  function keepDropped(ctx, api, st) {
+    if (st.keep) return;
+    const name = `mockup-dropped:${api.repo}:${api.plan.id}`, was = ctx.kept('draft', name);
+    if (Array.isArray(was) && was.every(droppedOk)) st.dropped.unshift(...was);
+    st.keep = (list) => { st.unkept = !ctx.keep('draft', name, list); ctx.holdReload(name, st.unkept); };
   }
   // The message of a dropped Undo d of lostSaid(): its head, with its text when it has one alone. The page draws a
   // message that is one of these as the box of st.dropped that holds it (el(), droppedEl()), so it is not shown twice.
@@ -450,6 +465,7 @@
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
     sec.dataset.stage = '3';
+    keepDropped(ctx, api, st);
     sec.append(h('h3', 'board-head', '3. Mockup lab'));
     if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
     const { v, vp, here, open } = inView(list, st);
@@ -475,6 +491,7 @@
     if (st.draft) sec.append(composer(h, ctx, st, api, v, doc));
     if (st.said && !st.dropped.some((d) => droppedSaid(d) === st.said)) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
     sec.append(...st.dropped.map((d) => droppedEl(h, ctx, d)));
+    if (st.unkept && st.dropped.length) sec.append(h('p', 'board-from mock-said mock-unkept', 'This browser tab could not store these texts, so a reload of the page loses them. Copy each text now. The Board loads a new version only when you click Reload two times.'));
     if (vp[3] && doc.failed) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), `The Board could not read ${v.name} (${doc.failed}): it may have been saved again. No pin or box can be put on it until the Board reads the plan again.`, '', new Set(), 'why'));
     const grid = h('div', 'mock-grid'), side = h('div', 'mock-pins');
     grid.append(canvas(h, ctx, st, api, v, vp, tool, here), side);

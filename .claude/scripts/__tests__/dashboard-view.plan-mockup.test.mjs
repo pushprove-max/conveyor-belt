@@ -6,7 +6,7 @@
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
-import { deliver, next, settle, full, cases, cssAt, advance } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, cssAt, advance, newCopy } from './dashboard-view.helpers.mjs';
 import { v2, key, $, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -26,10 +26,11 @@ const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opu
   created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12, saved: SAVED, mockups: MOCKUPS };
 // The page on Plan's stage 3. A GET of plan/mockup is answered with DOCS (kept in w.mockAsks); a prompt, alert or
 // confirm dialog is kept in w.blocking. The pin layer is 1000 by 500 at (100, 50), as jsdom lays nothing out. talk:
-// the plan's saved talk, {messages}, when it has one. plan: the record the plan list gives.
-async function page(talk, plan = PLAN) {
+// the plan's saved talk, {messages}, when it has one. plan: the record the plan list gives. session: the
+// sessionStorage of an earlier page of the same tab (the page reloaded), when given. open: the panels opened too.
+async function page(talk, plan = PLAN, session = null, open = []) {
   const d = full();
-  const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
+  const w = v2({ query: '?tab=plan', session, open }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
   if (talk) w.talkReply = () => talk;
   w.mockAsks = [];
@@ -828,10 +829,10 @@ test('a pin another tab deleted after a PUT with no change stays deleted at the 
 
 // Tab A's replies to pin 2 and pin 2 addressed go in one PUT that never reaches the host (a dropped VPN route while
 // the browser says it is online). Tab B deletes pin 2, tab A clicks Undo, its poll comes, and tab A saves an edit to
-// pin 1: the page then.
-async function lostReplies(replies) {
+// pin 1: the page then, with w.hostPins() the pins the host holds. session and open: as page()'s.
+async function lostPage(replies, session = null, open = []) {
   let list = [at(1, 'Host 1'), at(2, 'Host 2')], first = true;
-  const w = await page(undefined, { ...PLAN, pins: list }), fetch = w.fetch;
+  const w = await page(undefined, { ...PLAN, pins: list }, session, open), fetch = w.fetch;
   w.fetch = (url, opt) => {
     if (!opt || opt.method !== 'PUT') return fetch(url, opt);
     const b = JSON.parse(opt.body);
@@ -860,6 +861,11 @@ async function lostReplies(replies) {
   $(w, '#plan-pin-save').click();
   await settle(); await settle();
   assert.match(cards(w)[0], /Bigger/, 'the edit is saved');
+  w.hostPins = () => list;
+  return w;
+}
+// The boxes of the texts no Undo kept on page w (.mock-dropped), each as {head, copied: what its Copy buttons copy}.
+function droppedOn(w) {
   const copied = [];
   Object.defineProperty(w.navigator, 'clipboard', { configurable: true, value: { writeText: (s) => { copied.push(s); return Promise.resolve(); } } });
   return Array.from(w.document.querySelectorAll('.mock-dropped')).map((box) => {
@@ -867,6 +873,7 @@ async function lostReplies(replies) {
     return { head: box.querySelector('p').textContent, copied: copied.splice(0) };
   });
 }
+const lostReplies = async (replies) => droppedOn(await lostPage(replies));
 
 // Review E1 of the follow-up of a lost PUT. Bug it catches: tab A's reply "On it" and pin 2 addressed went in one PUT
 // that never reached the host. Tab B deleted pin 2, tab A clicked Undo, and its poll left the reply only in the
@@ -884,4 +891,50 @@ test('two replies a lost PUT held, dropped at Undo, each copy exactly as typed',
   const got = await lostReplies(['On it\nChecking logs', 'Will check']);
   assert.deepEqual(got.map((d) => d.copied), [['On it\nChecking logs', 'Will check']]);
   assert.match(got[0].head, /its 2 texts were:$/);
+});
+
+// Bug it catches: after that, the idle Board reloaded on a new version (app-feed.js newView), its new lab started with
+// an empty list of dropped texts, and the host never had "On it": the reply was gone before the user copied it.
+test('a reply a lost PUT held, dropped at Undo, stays on the stage after the Board reloads', async () => {
+  const w = await lostPage(['On it']);
+  const again = await page(undefined, { ...PLAN, pins: w.hostPins() }, w.sessionStorage);  // the same tab, reloaded
+  assert.deepEqual(droppedOn(again).map((d) => d.copied), [['On it']], 'the reply no page saved is still on the stage');
+});
+
+// A tab's sessionStorage that refuses a write that puts it over room characters, as a full browser storage does.
+function fullSession(room) {
+  const items = new Map();
+  return {
+    getItem: (k) => (items.has(k) ? items.get(k) : null),
+    removeItem: (k) => { items.delete(k); },
+    setItem: (k, v) => {
+      const other = Array.from(items).reduce((n, [x, s]) => n + (x === k ? 0 : s.length), 0);
+      if (other + String(v).length > room) throw new Error('QuotaExceededError');
+      items.set(k, String(v));
+    },
+  };
+}
+
+// Bugs it catches: a tab whose storage could not hold the dropped reply still reloaded on a new version and lost it;
+// the reply that did not fit stayed in each later write, so a Needs you draft typed after it was not stored; and
+// Reload never loaded the new version, even after the owner copied the reply.
+test('a dropped reply the tab cannot store holds a new version until two Reload clicks, and later drafts still store', async () => {
+  const big = 'x'.repeat(3000), session = fullSession(2000);
+  const w = await lostPage([big], session, ['needs']);
+  assert.match($(w, '.mock-unkept').textContent, /Copy each text now/, 'the stage says the reply was not stored');
+  newCopy(w);
+  assert.equal(w.navigations, 0, 'a new version does not reload the page away from the reply');
+  $(w, '[data-nav="live"]').click();  // to Overview, where Needs you asks
+  await settle();
+  const answer = $(w, '#panel-needs input[aria-label^="Answer to"]');
+  answer.value = 'Ship it';
+  answer.dispatchEvent(new w.Event('input', { bubbles: true }));
+  assert.match(session.getItem('conveyor-board-kept'), /Ship it/, 'a Needs you draft typed after it is stored');
+  answer.value = '';
+  answer.dispatchEvent(new w.Event('input', { bubbles: true }));
+  $(w, '#reload').click();
+  assert.equal(w.navigations, 0, 'the first Reload click does not load the new version');
+  assert.match($(w, '#new-view').textContent, /loses the texts/, 'it says a reload loses the reply');
+  $(w, '#reload').click();
+  assert.equal(w.navigations, 1, 'the second click loads it');
 });

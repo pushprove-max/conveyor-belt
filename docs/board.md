@@ -548,6 +548,9 @@ waits for you to confirm (a button in a collapsed panel does not count), or a re
 not count, as the new version reads it again as it loads. While you use the page, it shows **New version.** and a
 **Reload** button next to the status mark, and keeps what you did. The page loads again by itself when you finish, for example when you clear the
 field, or when you go to another browser tab. Click **Reload** to load the new version at once when nothing is lost.
+When the Mockup lab shows a text that the browser tab could not store, the page does not load the new version by
+itself, also when you go to another browser tab. A click on **Reload** then says that a reload loses those texts,
+and a second click loads the new version.
 While a field has text that you typed, the release notes box has an edit, a button waits for you to confirm, or a
 request has no answer yet, **Reload**
 does not load the page, and the notice says that it loads when you finish.
@@ -839,8 +842,10 @@ deleted or changed a pin after your change of it, **Undo** of that change keeps 
 never brings back an older copy of a pin that the other tab deleted or changed. This is also true when the connection
 failed while the Board sent your change, because the build host can have kept it. The Board cannot tell if the host
 got that change, so the stage shows each reply or text of the pin that **Undo** does not keep in a box of its own, as
-you typed it, with a **Copy the text** button. These boxes stay on the stage after your next changes, so you can add
-the text again.
+you typed it, with a **Copy the text** button. These boxes stay on the stage after your next changes, and after the
+Board reloads in the same browser tab, so you can add the text again. When the browser tab cannot store these texts
+(for example, its storage is full), the stage tells you to copy each text now, and the Board loads a new version
+only when you click **Reload** two times.
 When your browser was offline as
 the Board sent your change, the host did not get it, and **Undo** keeps your other changes of that pin. If the other tab
 deleted the pin whose reply or text you have open, the lab closes it and shows the text you typed. The lab never mixes
