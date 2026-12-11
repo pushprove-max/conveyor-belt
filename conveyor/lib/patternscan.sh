@@ -580,7 +580,7 @@ psend() { # <text file> <the record> <state>
 # proposed pattern that pslost() finds gone, then each that a GONE line of the scan names (its reason), then, after a
 # history scan of every file (no --area, no --diff) of both sources (source both) whose text the fence reader read, each whose writtenAt is 14 days or
 # more before (reason "not found again by the scan of <date>"), then, after a history scan of every file of any
-# source, each of the known list its prompt got (<id>.known, psfacts(); reason "the newest scan did not find it
+# source that read the whole history (since all), each of the known list its prompt got (<id>.known, psfacts(); reason "the newest scan did not find it
 # again"), each not one the scan gives
 # again, is set closed, with closedReason
 # and closedAt this write's time (a filed, landed or dismissed one keeps its status), and psstore() prints what it
@@ -633,11 +633,13 @@ psstore() { # <the record> <its proposals>
           | select(((.writtenAt | strings | fromdateiso8601?) // null) as $w | $w != null and $n - $w >= 14 * 86400)
           | {id, reason: "not found again by the scan of \($t[:10])"}]' <<<"$cur" 2>/dev/null) && [ -n "$stale" ] && lost=$stale
     fi
-    # Then (issue 3261), after a history scan of every file (no --area, no --diff) of any source, also one whose text
-    # the fence reader refused (a pattern the reader skips counts as not given): each proposed pattern of the known
-    # list this scan's prompt got (psfacts(), <id>.known) that it does not give again and no check above closed. A scan
-    # with no list that reads (one queued before the list was kept) closes none so.
-    if [ -n "$scope" ] && kn=$(jq -ce 'arrays | map(strings)' "$TESTACTS/$id.known" 2>/dev/null); then
+    # Then (issue 3261), after a history scan of every file (no --area, no --diff) of any source, of the whole history
+    # (since "all"; issue 3264: a scan of the commits since a SHA or a day count cannot find a pattern whose proof is
+    # older, so it closes none so), also one whose text the fence reader refused (a pattern the reader skips counts as
+    # not given): each proposed pattern of the known list this scan's prompt got (psfacts(), <id>.known) that it does
+    # not give again and no check above closed. A scan with no list that reads (one queued before the list was kept)
+    # closes none so.
+    if [ -n "$scope" ] && [ "$(jq -r '.since' <<<"$1" 2>/dev/null)" = all ] && kn=$(jq -ce 'arrays | map(strings)' "$TESTACTS/$id.known" 2>/dev/null); then
       told=$(jq -c --argjson p "$2" --argjson l "$lost" --argjson k "$kn" '[$p.patterns[]?.id] as $own
         | $l + [.patterns[] | select(.status == "proposed" and (.id | IN($k[])) and (.id | IN($own[]) | not) and (.id | IN($l[].id) | not))
           | {id, reason: "the newest scan did not find it again"}]' <<<"$cur" 2>/dev/null) && [ -n "$told" ] && lost=$told

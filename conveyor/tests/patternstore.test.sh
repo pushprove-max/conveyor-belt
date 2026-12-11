@@ -205,8 +205,8 @@ t_patternstorestale() {
 # find it again" and a closedAt, keep a-topic proposed and f-topic filed, and keep proposed c-topic, which another
 # scan wrote after this scan's prompt was made (a closure from the store at the scan's end would close it). Then the
 # scan's end (psend()) on a text that gives b-topic again sets it proposed with no reason; the end of that full scan's
-# record as failed leaves b-topic proposed, and so does a real scan with --area tests and the same answer. Last, a done scan of
-# the commits alone, whose text the fence reader refuses (a comment), closes b-topic too: the issue makes no exception.
+# record as failed leaves b-topic proposed, and so does a real scan of the whole history with --area tests and the same answer. Last, a done scan of
+# the whole history (since all) of the commits alone, whose text the fence reader refuses (a comment), closes b-topic too: the issue makes no exception.
 t_patternstoreknown() {
   local ta id c1 c2 out
   tasetup
@@ -238,15 +238,64 @@ t_patternstoreknown() {
   out=$(jq -c '.patterns[] | select(.id == "b-topic") | [.status, .closedReason]' "$ta/patterns.json")
   [ "$RC" = 0 ] && [ "$(tarec "$id" .area)" = null ] && [ "$out" = '["proposed",null]' ] \
     || fail "the end of a full scan that failed closed b-topic (exit $RC, area $(tarec "$id" .area)): $out"
-  id=$(loop testaction pattern-scan --area tests --model claude:m:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "the --area scan did not start: $id"
+  # Of the whole history (--since all), so only its --area can keep b-topic proposed.
+  id=$(loop testaction pattern-scan --area tests --since all --model claude:m:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "the --area scan did not start: $id"
   # wait_until: only the scan's record says it ended.
   wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "the --area scan did not end done"
   out=$(jq -c '.patterns[] | select(.id == "b-topic") | [.status, .closedReason]' "$ta/patterns.json")
-  [ "$(tarec "$id" .area)" = tests ] && [ "$out" = '["proposed",null]' ] \
-    || fail "a done scan with --area tests closed b-topic (area $(tarec "$id" .area)): $out"
+  [ "$(tarec "$id" .area)" = tests ] && [ "$(tarec "$id" .since)" = all ] && [ "$out" = '["proposed",null]' ] \
+    || fail "a done scan of the whole history with --area tests closed b-topic (area $(tarec "$id" .area), since $(tarec "$id" .since)): $out"
   { cat "$STUB/ta-last"; echo '<!-- a note -->'; } > "$T/$CASE/note.txt" || fail "the refused text could not be written"
-  fx_in 'psend "'"$T/$CASE/note.txt"'" "$(jq -c ".area = null | .source = \"commits\"" "$TESTACTS/'"$id"'.json")" done > /dev/null'
+  fx_in 'psend "'"$T/$CASE/note.txt"'" "$(jq -c ".area = null | .since = \"all\" | .source = \"commits\"" "$TESTACTS/'"$id"'.json")" done > /dev/null'
   out=$(jq -c '.patterns[] | select(.id == "b-topic") | [.status, .closedReason]' "$ta/patterns.json")
   [ "$RC" = 0 ] && [ "$out" = '["closed","the newest scan did not find it again"]' ] \
     || fail "a done scan of the commits alone, whose text the fence reader refused, did not close b-topic (exit $RC): $out"
+}
+
+# Bug it catches (issue 3264): a scan with no options after an earlier scan reads only the commits since that scan,
+# yet the rule of issue 3261 closed each known proposed pattern it did not give again, so a scan of 2 commits closed
+# all the proposed patterns. A first real scan (of the whole history) leaves its record and the store's watermark;
+# then main gets 2 more commits, which a-topic's card cites as proof. Real `testaction pattern-scan` runs, each from a
+# store of proposed a-topic and b-topic with that earlier scan and watermark, and an answer that gives a-topic alone:
+# with no options (the 2 new commits) and with --since 7d, the scan gives a-topic (its writtenAt is set) and b-topic
+# stays proposed; with --since all, b-topic is closed with the reason "the newest scan did not find it again". A scan
+# with no options whose answer holds a GONE line for b-topic closes it with that line's reason.
+t_patternstoresince() {
+  local ta c1 c2 w et eid x out got=''
+  tasetup
+  ta=$ST/testactions
+  pscard() { printf '%s\n' 'PATTERN: a-topic | LINT | P2 | tests/x.test.sh | none | 1 | a again' 'CARD: Lint it' 'FOR: a-topic' "PROOF: $c1, $c2" \
+    'Add a lint.' '## Done when' '- The lint fails it.' 'END CARD'; }
+  c1=$(git -C "$R" rev-parse HEAD) && c2=$(git -C "$R" rev-parse -q --verify HEAD~1) || fail "main has fewer than 2 commits"
+  mkdir -p "$ta" && : > "$STUB/ta-go" && pscard > "$STUB/ta-last" || fail "the earlier scan's answer could not be written"
+  eid=$(loop testaction pattern-scan --model claude:m:low 2>&1) && [[ $eid =~ ^[0-9a-f]{12}$ ]] || fail "the earlier scan did not start: $eid"
+  # wait_until: the scan's session runs in the background; only its record says it ended.
+  wait_until "[ \"\$(tarec $eid .state)\" = done ]" "cat '$ta/$eid.json' '$ta/$eid.err'" || fail "the earlier scan did not end done"
+  w=$(jq -r '.watermarkSha | strings' "$ta/patterns.json") && et=$(jq -r '.lastScanAt | strings' "$ta/patterns.json") && [ "$w" = "$c1" ] \
+    || fail "the earlier scan did not set the watermark to $c1: $w"
+  for x in 1 2; do echo "echo $x" > "$R/tests/x.test.sh" && git -C "$R" commit -qam "change $x" || fail "commit $x could not be made"; done
+  c1=$(git -C "$R" rev-parse HEAD) && c2=$(git -C "$R" rev-parse HEAD~1) || fail "the new commits could not be read"
+  # <the answer's extra line or ''> <option...>: prints the scan's since, then a-topic's writtenAt type and b-topic's
+  # [status, closedReason].
+  psrun() {
+    local x=$1 id; shift
+    { pscard; [ -z "$x" ] || echo "$x"; } > "$STUB/ta-last" \
+      && jq -n --arg w "$w" --arg e "$eid" --arg t "$et" '{watermarkSha: $w, lastScanId: $e, lastScanAt: $t, patterns: [
+        {id: "a-topic", status: "proposed", tier: "LINT", severity: "P2", target: "tests/x.test.sh", summary: "a", area: null},
+        {id: "b-topic", status: "proposed", tier: "LINT", severity: "P2", target: "tests/x.test.sh", summary: "b", area: null}]}' > "$ta/patterns.json" \
+      || fail "the store or the scan's answer could not be written"
+    id=$(loop testaction pattern-scan "$@" --model claude:m:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "the pattern scan $* did not start: $id"
+    # wait_until: the scan's session runs in the background; only its record says it ended.
+    wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "the pattern scan $* did not end done"
+    printf '%s %s\n' "$(tarec "$id" .since)" "$(jq -c '[(.patterns[] | select(.id == "a-topic") | .writtenAt | type)] + [.patterns[] | select(.id == "b-topic") | .status, .closedReason]' "$ta/patterns.json")"
+  }
+  out=$(psrun '') && got+="$out"$'\n'
+  out=$(psrun 'GONE: b-topic | the lint landed') && got+="$out"$'\n'
+  out=$(psrun '' --since 7d) && got+="$out"$'\n'
+  out=$(psrun '' --since all) && got+="$out"
+  [ "$got" = "$w [\"string\",\"proposed\",null]
+$w [\"string\",\"closed\",\"the lint landed\"]
+7d [\"string\",\"proposed\",null]
+all [\"string\",\"closed\",\"the newest scan did not find it again\"]" ] \
+    || fail "a scan of the commits since the last scan or of 7 days closed b-topic or did not give a-topic, or a GONE line or a scan of the whole history did not close b-topic: $got"
 }

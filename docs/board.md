@@ -2857,7 +2857,8 @@ counted landed patterns have the state "Lower after", as "Lower after: X of Y co
 
 Pick the commits to scan in **Scan**:
 
-- **Incremental**: the commits since the last scan, or all commits when no scan ran yet.
+- **Incremental**: the commits since the last **All commits** or **Incremental** scan, or all commits when no such
+  scan ran yet.
 - **Last 30d**: the commits of the last 30 days.
 - **All commits**: the whole history.
 - **Area / file**: the whole history of one path. Type the path, such as `src/`.
@@ -2919,8 +2920,8 @@ a proposed pattern in four ways:
 - The scan gives a line `GONE: <pattern id> | <reason>` for it.
 - A scan that is not **Area / file** or **Diff scan**, with the source **Commits + Self-heals**, does not find it
   again, and no scan found it in the 14 days before. The reason is "not found again by the scan of <date>".
-- A scan that is not **Area / file** or **Diff scan**, with any source, does not find it again with a card it can
-  read, and the scan's prompt named it as a known pattern. The reason is "the newest scan did not find it again".
+- An **All commits** scan, or an **Incremental** scan when no **All commits** or **Incremental** scan ran yet, with any source, does not find it again
+  with a card it can read, and the scan's prompt named it as a known pattern. The reason is "the newest scan did not find it again".
 
 A scan does not close a pattern that it also finds again. The pattern stays proposed, also when the scan gives a `GONE`
 line for it or its target file is gone.

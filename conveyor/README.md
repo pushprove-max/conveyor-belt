@@ -3132,7 +3132,8 @@ of the newest done scan that gave it, or the time of the scan when no scan recor
 `--diff`, no `--area` and no `--source commits` or `--source selfheals`, whose reply has no part that the scan cannot read
 (such as a comment), a proposed pattern that the scan does not give
 again, and whose `writtenAt` is 14 days or more before the scan, becomes `closed` with the reason "not found again by the scan of <date>".
-Last, after a done scan with no `--diff` and no `--area`, of any source, a proposed pattern that the scan's prompt named as
+Last, after a done scan with no `--diff` and no `--area` that reads the whole history (`--since all`, or no `--since`
+when the store has no `watermarkSha`), of any source, a proposed pattern that the scan's prompt named as
 known and that the scan does not give again, with a card the scan can read, also becomes `closed`, with the reason
 "the newest scan did not find it again". The store
 keeps a closed pattern. A later scan that gives a closed pattern again, with a card, sets it `proposed` again, and
