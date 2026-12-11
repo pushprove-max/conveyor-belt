@@ -495,7 +495,7 @@ class CardRecord(Shape):
     of: Any = ABSENT
     pass_: Any = key("pass", ABSENT)
     rounds: Any = ABSENT
-    followups: ANums = ABSENT
+    followups: Annotated[list[float | str], ALT] = ABSENT  # what its review filed (followups(), lib/followups.sh): an issue's number, a follow-up card's id
     asked: Annotated[list[float | str], ALT] = ABSENT  # what the owner's FILE answers filed (askedfiled(), lib/decision.sh; landfile(), lib/cardland.sh): an issue's number, a follow-up card's id
     outside: Annotated[list[Outside], nonempty] | None = ABSENT
     commitonly: Annotated[Strs, nonempty] | None = ABSENT  # findings only about the landed commit's message, never filed (commitonly(), lib/followups.sh)

@@ -8,6 +8,8 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+# shellcheck source=conveyor/tests/helpers/testcards.sh
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # nicards: the record of the cards with no GitHub issue
 
 # #3235 slice 1. Bug it catches: a card with no GitHub issue whose FILE answer became a follow-up card landed and then
 # ended blocked, as askedfiled() read only "#<issue>" lines and its kept filed list had the follow-up's card id. c7, at
@@ -131,14 +133,11 @@ t_askedfiledretrycard() {
     || fail "retry $c2 did not end it with one filed line naming #100101 and #100102 (those of its entry's earlier card too): $l $(cat "$T/$CASE/retry.out")"
 }
 
-# #3242. Bug it catches: a landed card whose landing left follow-ups to file (filing and leftover on its landed line),
-# blocked as its asked list could not be read and then pushed, stayed blocked for good: refiling() left it out, and
-# retry() refused it as landed, so the findings of its kept review were never filed. c, a card with no GitHub issue
-# and an entry in TACARDS, has a kept filed list with one card-id line (the engine's before #3231) and a kept review
-# with two P2 findings. `retry <c>` through the real command must end it landed: its blocked line moved out, one filed
-# line naming the follow-up filed (GitHub's stub) and the asked card id, and no build or landed line written again.
-t_askedfiledretryfiling() {
-  local c=c20261101T000000-belt-0 fu=c20261031T000000-main-0 l
+# The records of card <c>, with no GitHub issue and an entry in TACARDS, landed with follow-ups to file (filing and
+# leftover on its landed line), blocked as its asked list could not be read, then pushed: a kept filed list with one
+# card-id line, <fu> (the engine's before #3231), and a kept review with two P2 findings.
+refilingrecs() { # <c> <fu>
+  local c=$1 fu=$2
   setup "[]"
   export CONVEYOR_LEDGER=$T/$CASE/decisions.jsonl
   mkdir -p "$ST/kept/$c" && printf '%064d\t%s\n' 1 "$fu" > "$ST/kept/$c/filed" \
@@ -151,6 +150,16 @@ t_askedfiledretryfiling() {
     done
     mkdir -p "$TESTACTS" && jq -cn --arg c '"$c"' "{cards: [{id: \$c, card: \$c, title: \"t\", body: \"b\", time: \"2026-11-01T00:00:00Z\"}]}" > "$TACARDS"'
   [ "$RC" = 0 ] || fail "the records of $c could not be written (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# #3242. Bug it catches: a landed card whose landing left follow-ups to file, blocked as its asked list could not be
+# read and then pushed (refilingrecs()), stayed blocked for good: refiling() left it out, and retry() refused it as
+# landed, so the findings of its kept review were never filed. `retry <c>` through the real command must end it
+# landed: its blocked line moved out, one filed line naming the follow-up filed (GitHub's stub) and the asked card id,
+# and no build or landed line written again.
+t_askedfiledretryfiling() {
+  local c=c20261101T000000-belt-0 fu=c20261031T000000-main-0 l
+  refilingrecs "$c" "$fu"
   # A filing that fails again (GitHub refuses the create) leaves c blocked by its one blocked line, with no filed line:
   # landfail() under retry (REFILE) writes no second blocked line. Bug it catches: a retry that blocked the card twice.
   # stub: the gh stub sources this before each issue create, so the follow-up's create fails as GitHub's 502 does
@@ -164,6 +173,20 @@ t_askedfiledretryfiling() {
   [ "$l" = "[[\"build\",0,null],[\"landed\",0,null],[\"filed\",1,[\"$fu\"]]]" ] && [ -s "$STUB/filed" ] \
     && jq -e "select(.card == \"$c\" and .step == \"blocked\" and (.retriedAt | type) == \"string\")" "$ST/retried.jsonl" > /dev/null \
     || fail "retry $c did not end it landed, with one filed line naming its follow-up and $fu and no build or landing again: $l $(cat "$T/$CASE/retry.out")"
+}
+
+# Follow-up of #3242. Bug it catches: with rules.followupissues off, the follow-up that `retry` filed was a card with no
+# GitHub issue, but its filed line said followups: [], as followups() (lib/followups.sh) named issue numbers alone.
+# `retry <c>` of refilingrecs()'s card must write one filed line whose followups is the id of the card it started.
+t_askedfiledretrylocal() {
+  local c=c20261101T000000-belt-0 fu=c20261031T000000-main-0 l id
+  refilingrecs "$c" "$fu"
+  loop control rules followupissues=off > /dev/null || fail "control rules did not take followupissues=off"
+  loop retry "$c" > "$T/$CASE/retry.out" 2>&1 || fail "retry $c failed: $(cat "$T/$CASE/retry.out")"
+  id=$(jq -r --arg c "$c" '[.cards[] | select(.id != $c) | .id] | if length == 1 then .[0] else empty end' "$(nicards)")
+  l=$(st "select(.card == \"$c\" and .step == \"filed\") | .followups" | jq -sc .)
+  [ -n "$id" ] && [ "$l" = "[[\"$id\"]]" ] && [ ! -s "$STUB/filed" ] \
+    || fail "retry $c with followupissues off did not write one filed line naming its one follow-up card (${id:-none}) and no issue: $l $(cat "$T/$CASE/retry.out")"
 }
 
 # The records of land-branch card <card> of branch fix-word picked at <tip>, landed as <landed commit> with filing and

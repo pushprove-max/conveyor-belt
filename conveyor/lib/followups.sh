@@ -366,7 +366,7 @@ revlabel() { # <parent>
   printf 'Review follow-up of %s\n' "$1"
 }
 followups() { # <card> <issue json> <review file>
-  local f mark where n pn p2 nums=() more=() found=() pipe cost own='' free rsv rl rel held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
+  local f mark where n pn p2 nums=() cids=() more=() found=() pipe cost own='' free rsv rl rel held='' res pm g masked depth kind area fa nocard='' fc=${3%.review}.fucards
   local why ofc=${3%.review}.outfiled cof=${3%.review}.commitonly ek pk healed=0 lw from lv k kept=() go=() tcrel=() fg=() ff=() ft=() fz=() fl=() fb=() fw=() fr=() fm=() fx=(); local -A gi=(); [ -z "${rlfind:-}" ] || heldlist held || held='' # what waits for the owner, read for the finding of a retry by review-land (rl, below); none read holds it
   depth=$(fudepth "$2") && [[ $depth =~ ^[0-9]+$ ]] || depth=$MAX_DEPTH # one that cannot be read counts as the cap
   packget pipelineFiles pipe || { echo "cannot read the pack's pipeline files"; return 1; }
@@ -463,7 +463,7 @@ Kind: $ek$cost${why:+$'\n'"Why: the judge of that card's review found it real, b
     read -ra kept <<<"${gi[$g]}"
     for ((k = 0; k < ${#kept[@]}; k += FUMAX)); do fufile "$1" "$2" "$3" "$g" "$from" "${kept[@]:k:FUMAX}" || return 1; done
   done; furelease "$3" "${tcrel[@]}" || return 1
-  jq -cn '$ARGS.positional | map(tonumber)' --args "${nums[@]}"
+  fulist "${#nums[@]}" "${nums[@]}" "${cids[@]}"
 }
 
 # A finding whose Proof says it was seen in real logs or records (jq test(), case aside): harm whatever its judge
