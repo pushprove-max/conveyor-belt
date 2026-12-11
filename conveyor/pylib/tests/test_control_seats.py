@@ -494,7 +494,7 @@ class Parity(Base):
                 "routekey '{\"keyFile\":\"key\"}' service": "ask routekey", "codexargs": "ask codexroute",
                 "acctdir work": "ask acctdir", "acctenv work": "ask acctenv", "acctenv nobody": "ask acctenv",
                 "presetlist": "preset list", "presetget mine": "preset show", "presetget nope": "preset show",
-                "presetread diff solo": "preset diff", "presetapply mine": "preset apply",
+                "presetread diff factory-default": "preset diff", "presetapply mine": "preset apply",
                 "presetapply mine --version 1": "preset apply", "presetputback push": "preset putback", "presetundo": "preset undo"}
         lines = list(want)
         with open(os.path.join(self.dir, "lines"), "w", encoding="utf-8") as f:

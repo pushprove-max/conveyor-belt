@@ -283,6 +283,13 @@
   }
   // The name of the preset in force: its id when it is no longer in the list.
   const named = (f) => (f.p ? f.p.name : typeof f.field.id === 'string' && f.field.id ? f.field.id : 'the preset');
+  // What the line Preset in use says of a preset in force that the list no longer has: the list's own words for its id
+  // (here.note of `preset list`: a built-in preset that a release deleted), else that it is no longer in the list.
+  // It reads view d's own snapshot, not the list as shown: a save keeps the list of the project it was made in, with
+  // the here of that project (presetsShown, parts/rules-prices.js).
+  const goneSaid = (d, id) => { const bk = d && d.presets && typeof d.presets === 'object' ? d.presets : null;
+    const x = bk && bk.here && typeof bk.here === 'object' ? bk.here : null;
+    return x && x.id === id && typeof x.note === 'string' && x.note ? x.note : 'no longer in the list'; };
   const usedBy = (id) => projects().filter(([, rec]) => rec && rec.preset && rec.preset.id === id).map(([r]) => r);
   // Delete of a preset of yours, on its card, its side and in the editor (at): a second click, asked with how many projects use it, sends it; it closes the preset if open.
   const deleteBtn = (p, at) => { const n = usedBy(p.id).length, repo = S.d.repo, b = guarded(`preset-delete:${at}:${p.id}`, 'final', 'Delete', `Click again to delete ${p.name}: ${n ? `${plural(n, 'project uses', 'projects use')} it` : 'no project uses it'}`,
@@ -427,14 +434,14 @@
     sec.append(h('h5', 'rules-group-name', 'Presets on this machine'), scroll);
     return sec;
   }
-  // The line Preset in use: its chip (None with none; one no longer in the list by its id, said so), what this project has, Put back with rules changed since,
+  // The line Preset in use: its chip (None with none; one no longer in the list by its id, said so: goneSaid()), what this project has, Put back with rules changed since,
   // and the actions that start from the rules now or from nothing. Overwrite (overwrite(), with a preset of yours) saves the rules now over the one chosen (P.over)
   // as its next version: `preset save <name> --id <id> --version <n>`, no --set, which the host refuses after a save since. A built-in is not in its menu: the host refuses one.
   // Overwrite's box is last, where a phone draws it on a line of its own (ct-shell.css), so the keyboard reaches it last too.
   function inUseLine(rec, f) {
     const h = S.ctx.h, b = h('div', 'pre-bar'), repo = S.d.repo, on = !!f;
     b.append(h('span', 'board-label', 'Preset in use'), on ? S.ctx.chip(named(f), 'info') : S.ctx.chip('None', 'quiet'));
-    if (on && !f.p) b.append(S.ctx.chip('no longer in the list', 'warn'));
+    if (on && !f.p) b.append(S.ctx.chip(goneSaid(S.d, f.field.id), 'warn'));
     if (on && f.ready) b.append(S.ctx.chip(`version ${f.ready} is ready`, 'info'));
     b.append(h('span', 'board-from pre-grow', !on ? `${repo} has its own rules. Pick a preset in the list to see what it changes.`
       : f.changed.length ? `${plural(f.changed.length, 'rule', 'rules')} changed since it was applied.` : `${repo} has this preset's rules.`));
@@ -828,6 +835,6 @@
     window.DASH_APP.control.hear(heard);
     RULE.get('batchsize')[4] = shared.BATCH_SIZES.map((n) => [n, shared.batchEntries(n)]);
     RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]); ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
-    return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights, countOf, presetHeard };  // the setup's Step 0 cards show the chips too; its rail, countOf
+    return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights, countOf, presetHeard, goneSaid };  // the setup's Step 0 cards show the chips too; its rail, countOf
   });
 })();

@@ -2093,8 +2093,10 @@ file does not list, a seat whose CLI is not installed and a devbox for Release s
 
 The line **Preset in use** shows the preset that this project has applied, or **None**. When you changed a rule of the
 preset after you applied it, the line counts those rules and shows **Put back the preset**. When the preset is no
-longer in the list, the line names it by its id and says **no longer in the list**. **Put back the preset** still
-works. The buttons **Save its
+longer in the list, the line names it by its id and says **no longer in the list**. When it is a preset that is no
+longer a built-in preset, such as `solo`, the line says **no longer a built-in preset**. Such a preset has no card in
+the list and is not in the **Change preset** menu, so you cannot apply it again. **Put back the preset** still works.
+The buttons **Save its
 rules as a preset**, **Export these rules**, **Import** and **New preset** follow.
 
 **Overwrite** saves the rules of this project over one of your presets. Choose the preset in the menu after **New

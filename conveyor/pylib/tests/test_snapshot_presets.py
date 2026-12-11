@@ -33,9 +33,9 @@ MINE = {"conveyorPreset": 1, "presets": [
     {"id": "mine", "name": "Mine", "version": 2, "set": {"cap": 3, "rules": {"P1": False, "nosuchrule": True}}},
     {"id": "night", "name": "Night", "version": 1, "set": {"cap": 1}},
     {"id": "broken", "name": "Broken", "version": 1}]}
-# The record: the built-in solo in force, with its cap changed since, so here.changed names cap.
+# The record: the built-in Factory default (its version 1) in force, with its cap changed since, so here.changed names cap.
 CONTROL = {"cap": 4, "pushCheck": True, "rules": {"teststep": "solo", "teststeponly": False, "pushbatch": False},
-           "preset": {"id": "solo", "version": 1, "at": "2026-11-09T10:00:00Z", "set": {"cap": 1, "pushCheck": True,
+           "preset": {"id": "factory-default", "version": 1, "at": "2026-11-09T10:00:00Z", "set": {"cap": 1, "pushCheck": True,
                       "rules": {"teststep": "solo", "teststeponly": False, "pushbatch": False}}, "was": None}}
 # stub: gh (first on PATH, so the snapshot asks no real GitHub: no network in a test) and a CLI the host has installed
 # (codex, on the PATH after it); each gives nothing and adds its name and args to the fixture's calls file.
@@ -68,7 +68,8 @@ def want(d):
     return {"file": os.path.join(d, "cfg", "conveyor", "presets.json"), "unread": None, "presets": built + yours,
             "skipped": [{"id": "mine", "key": "nosuchrule", "why": "this version of Conveyor has no such rule"},
                         {"id": "broken", "key": None, "why": "not a whole preset: it needs an id, a name, a version and a set"}],
-            "here": {"id": "solo", "version": 1, "at": "2026-11-09T10:00:00Z", "name": "Solo", "now": 1, "changed": ["cap"]}}
+            "here": {"id": "factory-default", "version": 1, "at": "2026-11-09T10:00:00Z", "name": "Factory default", "now": 2,
+                     "changed": ["cap"], "note": None}}
 
 
 class Same(unittest.TestCase):

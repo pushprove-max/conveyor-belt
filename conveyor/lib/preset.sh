@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Rules presets: a named set of rule values applied to a project's control record in one write (`conveyor.sh preset`,
 # commands/preset.sh). The one reader and writer of the two preset files and of the record's preset field.
-# - The built-in presets: PRESETS0, a file of the engine. Read-only; a release updates it.
+# - The built-in presets: PRESETS0, a file of the engine. Read-only; a release updates it. Its gone list holds the ids
+#   of the built-in presets that a release deleted: no save gives one of them again, and the list says a record that
+#   names one has a preset that is no longer a built-in preset (presetlistsh()).
 # - Your presets: PRESETS, presets.json beside the host file (HOST, lib/paths.sh), so every project on the machine reads
 #   the same list. Its shape: {"conveyorPreset": 1, "presets": [{id, name, what, from, version, set, versions}], "gone": [ids]}.
 #   id is made from the name at the first save and never changed, nor given again after a delete (gone); each save
@@ -173,19 +175,23 @@ presetundo() { presetwrites undo "$@"; } # [--at <time>]
 # Every preset, the built-ins first: {file, unread, presets: [... builtin], skipped, here}. here: this project's
 # preset in force ({id, version, at, name (null: no preset of that id now), version now, changed: the rules of the
 # set it applied, the record's preset.set, that this record no longer has at that value: a save of a newer version
-# changes none of them}), or null.
+# changes none of them}, note: "no longer a built-in preset" when no preset of the list has its id and PRESETS0's
+# gone list names it, else null), or null.
 presetlistsh() {
-  local m b c
+  local m b c g
   # Factory default's batch size is a new project's, read from the defaults, as factory() of pylib/control/presets.py does.
   b=$(jq -c --slurpfile d "$CODE/lib/control-defaults.json" '.presets | map(if .id == "factory-default" and (.set.rules | type) == "object"
     then .set.rules.batchsize = $d[0].rules.batchsize else . end + {builtin: true})' "$PRESETS0" 2>/dev/null) || { echo "conveyor: the built-in presets, $PRESETS0, cannot be read" >&2; return 1; }
   m=$(presetsmine) || return 1
   c=$(ctl 2>/dev/null) || c=null
-  jq -c --argjson b "$b" --argjson m "$m" --arg f "$PRESETS" "$PRESETJQ"'(($b + $m.presets)) as $all | (.preset // null) as $h
+  # The ids of the built-in presets that a release deleted, as deleted() of pylib/control/presets.py reads them.
+  g=$(jq -c '[.gone | arrays | .[] | strings]' "$PRESETS0") || return 1
+  jq -c --argjson b "$b" --argjson m "$m" --argjson g "$g" --arg f "$PRESETS" "$PRESETJQ"'(($b + $m.presets)) as $all | (.preset // null) as $h
     | {file: $f, unread: $m.unread, presets: $all, skipped: $m.skipped,
        here: (if $h == null then null else ($all | map(select(.id == $h.id)) | first) as $p | . as $c
          | {id: $h.id, version: $h.version, at: $h.at, name: ($p.name // null), now: ($p.version // null),
-            changed: (if $p == null then [] else [$h.set | objects | pflat[] | select(. as $e | ($c | getpath($e.path)) != $e.value) | .key] end)} end)}' <<<"$c"
+            changed: (if $p == null then [] else [$h.set | objects | pflat[] | select(. as $e | ($c | getpath($e.path)) != $e.value) | .key] end),
+            note: (if $p == null and ($g | index([$h.id])) != null then "no longer a built-in preset" else null end)} end)}' <<<"$c"
 }
 
 # One preset by id, as the list has it; exit 1, saying so, when there is none.
@@ -533,9 +539,11 @@ presetsave() { # <name> [--id <id> [--version <n>]] [--what <text>] [--from <id>
   presetslocked presetsave_ "$nm" "$id" "$what" "$wh" "$from" "$fr" "$(jq -c .set <<<"$c")" "$ver"
 }
 presetsave_() { # <name> <id> <what> <what given> <from> <from given> <set> [<version the draft was of>]
-  local f b p v
+  local f b g p v
   f=$(presetsfile) || return 1
   b=$(jq -c '[.presets[].id]' "$PRESETS0") || return 1
+  # A built-in preset that a release deleted keeps its id too: a record that names it would else show your new preset.
+  g=$(jq -c '[.gone | arrays | .[] | strings]' "$PRESETS0") || return 1
   if [ -n "$2" ]; then
     ! jq -e --arg i "$2" 'index([$i])' <<<"$b" >/dev/null || { echo "conveyor: $2 is a built-in preset, which cannot be edited: duplicate it (preset save <name> --from $2); nothing saved" >&2; return 2; }
     jq -e --arg i "$2" 'any(.presets[]; .id == $i)' <<<"$f" >/dev/null || { echo "conveyor: there is no preset of yours $2; nothing saved" >&2; return 1; }
@@ -543,9 +551,9 @@ presetsave_() { # <name> <id> <what> <what given> <from> <from given> <set> [<ve
     [ -z "${8:-}" ] || [ "$v" = "$8" ] \
       || { echo "conveyor: preset $2 is at version $v now, not the version $8 that was edited: open it again; nothing saved" >&2; return 2; }
   fi
-  p=$(jq -c --argjson b "$b" --arg n "$1" --arg i "$2" --arg w "$3" --arg wg "$4" --arg fr "$5" --arg fg "$6" --argjson s "$7" --argjson k "$PRESETVERSIONS" '
+  p=$(jq -c --argjson b "$b" --argjson g "$g" --arg n "$1" --arg i "$2" --arg w "$3" --arg wg "$4" --arg fr "$5" --arg fg "$6" --argjson s "$7" --argjson k "$PRESETVERSIONS" '
     ($n | ascii_downcase | gsub("[^a-z0-9]+"; "-") | ltrimstr("-") | .[:50] | rtrimstr("-") | if . == "" then "preset" else . end) as $slug
-    | ($b + [.presets[].id] + (.gone // [])) as $taken
+    | ($b + $g + [.presets[].id] + (.gone // [])) as $taken
     | (if $i != "" then first(.presets[] | select(.id == $i)) else null end) as $o
     | (if $o then $o.id else first($slug, (range(2; 1000) | "\($slug)-\(.)") | select(. as $x | $taken | index([$x]) | not)) end) as $id
     | {id: $id, name: $n, what: (if $wg != "" then $w else ($o.what // "") end),

@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 60
 # Engine case: the built-in preset Factory default (conveyor/lib/presets.json), applied through `conveyor.sh preset`,
-# and the engine's own values for a rule that a record does not hold, which the preset does not change.
+# and the engine's own values for a rule that a record does not hold, which the preset does not change; the built-in
+# presets that a release deleted (the file's gone list).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -36,4 +37,33 @@ t_presetfactory() {
     || fail "preset apply factory-default did not set the recommended rules: $(cat "$T/$CASE/run.out") / $out"
   fx_in 'ctl | jq -c "[.model, .reviewer, .judge, .tests, .fix, .testFix, .account, .reviewAccount]"'
   [ "$(cat "$T/$CASE/run.out")" = "$seats" ] || fail "preset apply factory-default changed a seat or an account: $seats -> $(cat "$T/$CASE/run.out")"
+}
+
+# Bugs it catches: a built-in preset that a release deleted (solo) is still listed, or listed beside Factory default;
+# a record that names it shows no "no longer a built-in preset", can apply it again, or loses Put back or Undo of its
+# apply; a preset of yours whose from names it is dropped or rewritten by the list; or a new preset of yours named Solo
+# takes the id solo, so the record that names solo would show your preset in force.
+t_presetgone() {
+  local out f rec='{"cap":3,"preset":{"id":"solo","version":1,"at":"2026-11-01T00:00:00Z","set":{"cap":1},"was":{"preset":null,"cap":4}}}'
+  setup "[$(issue 7 2026-01-01)]"
+  out=$(loop preset list 2>&1) && f=$(jq -r .file <<<"$out") && [ ! -e "$f" ] \
+    && [ "$(jq -c '[.presets[] | [.id, .name, .version, .builtin]]' <<<"$out")" = '[["factory-default","Factory default",2,true]]' ] \
+    || fail "preset list with no presets file of this machine did not list Factory default version 2 alone: $out"
+  # A record that applied solo over cap 4, then set cap 3. CONVEYOR_PY_VERIFY: the shell's list must print the same.
+  echo "$rec" > "$ST/control.json"
+  out=$(CONVEYOR_PY_VERIFY=1 loop preset list 2>&1) && [ "$(jq -c '.here | [.id, .name, .note]' <<<"$out")" = '["solo",null,"no longer a built-in preset"]' ] \
+    || fail "preset list of a record $rec did not say solo is no longer a built-in preset: $out"
+  out=$(loop preset apply solo 2>&1) && fail "preset apply solo, a deleted built-in preset, was not refused: $out"
+  out=$(loop preset putback 2>&1) && [ "$(jq -c '[.cap, .preset.id]' "$ST/control.json")" = '[1,"solo"]' ] \
+    || fail "preset putback on a record $rec did not put back cap 1 of solo: $out / $(cat "$ST/control.json")"
+  echo "$rec" > "$ST/control.json"
+  out=$(loop preset undo 2>&1) && [ "$(jq -c '[.cap, .preset]' "$ST/control.json")" = '[4,null]' ] \
+    || fail "preset undo on a record $rec did not give back cap 4 from before the apply of solo: $out / $(cat "$ST/control.json")"
+  # Your presets: one copied from solo stays as it is, and a new one named Solo takes another id than solo.
+  out=$(loop preset save "Mine" --from solo --set '{"cap":2}' 2>&1) && cp "$f" "$T/$CASE/mine" \
+    && out=$(loop preset list 2>&1) && cmp -s "$f" "$T/$CASE/mine" \
+    && [ "$(jq -c '[.presets[] | select(.builtin | not) | [.id, .from, .set]]' <<<"$out")" = '[["mine","solo",{"cap":2}]]' ] \
+    || fail "preset list after preset save Mine --from solo did not list it as saved, or changed its file: $out"
+  out=$(loop preset save "Solo" --set '{"cap":2}' 2>&1) && [ "$(jq -r .id <<<"$out")" = solo-2 ] \
+    || fail "preset save Solo did not take another id than solo, the deleted built-in preset: $out"
 }

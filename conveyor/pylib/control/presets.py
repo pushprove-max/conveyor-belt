@@ -208,8 +208,17 @@ def record(o):
     return read(o["control"], o["defaults"], o)
 
 
+def deleted(o):
+    """The ids of the built-in presets that a release deleted: the strings of PRESETS0's gone list; [] when it has
+    none."""
+    g = dot(readvalue(o["presets0"]), "gone")
+    return [x for x in g if isinstance(x, str)] if isinstance(g, list) else []
+
+
 def listing(o):
-    """presetlist(): {file, unread, presets (the built-ins first), skipped, here (the preset in force, or null)}."""
+    """presetlist(): {file, unread, presets (the built-ins first), skipped, here (the preset in force, or null)}.
+    here's note: "no longer a built-in preset" when no preset of the list has its id and it is a built-in preset that
+    a release deleted (deleted()); else null."""
     b, m = builtins(o), mine(o)
     try:
         c = record(o)[0]
@@ -223,7 +232,8 @@ def listing(o):
         changed = [] if p is None or not isinstance(s, dict) else [e["key"] for e in pflat(s) if not same(getpath(c, e["path"]), e["value"])]
         here = {"id": dot(h, "id"), "version": dot(h, "version"), "at": dot(h, "at"),
                 "name": None if p is None else alt(p.get("name"), None), "now": None if p is None else alt(p.get("version"), None),
-                "changed": changed}
+                "changed": changed,
+                "note": "no longer a built-in preset" if p is None and any(same(x, dot(h, "id")) for x in deleted(o)) else None}
     return {"file": o["presets"], "unread": m["unread"], "presets": every, "skipped": m["skipped"], "here": here}
 
 

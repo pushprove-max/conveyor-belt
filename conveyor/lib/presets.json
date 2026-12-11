@@ -1,9 +1,6 @@
 {
   "conveyorPreset": 1,
   "presets": [
-    {"id": "solo", "name": "Solo", "from": null, "version": 1,
-      "what": "One card at a time. No two cards overlap, so the Test step is skipped. The session's own test runs and the test before a push are the checks.",
-      "set": {"cap": 1, "pushCheck": true, "rules": {"teststep": "solo", "teststeponly": false, "pushbatch": false}}},
     {"id": "factory-default", "name": "Factory default", "from": null, "version": 2,
       "what": "The rules that Conveyor recommends for a new project.",
       "set": {"cap": 8, "guard": null, "judgeOn": true, "depGuard": true, "pushCheck": true, "landAs": "pr", "prMerge": "release", "suiteAtOnce": 8, "suiteMode": "parallel",
@@ -16,30 +13,7 @@
           "testissues": false, "foremanissues": true, "followupissues": false, "releaseissues": false, "splitissues": false, "healsdays": 90,
           "followupdepth": 3, "blockrun": 3, "cardusd": 20, "issueusd": 50, "dayusd": 0, "failfast": false, "teststeponly": false, "testskip": false, "teststep": "on",
           "pushbatch": false, "pushbatchwhen": 2, "pushbatchtests": "linked", "flakyheld": false, "docsweeps": false, "harmbatch": false, "healbatch": false,
-          "mutwhen": "off", "mutmin": 70, "serena": [], "never": [], "reviewsmin": 3, "reviewsmax": 4}}},
-    {"id": "full-belt", "name": "Full belt", "from": null, "version": 1,
-      "what": "The most cards the machine holds. Sessions run no tests, the Test step runs them once, and landings are pushed together.",
-      "set": {"cap": 8, "guard": 98, "suiteMode": "parallel", "suiteAtOnce": 4,
-        "rules": {"teststep": "on", "teststeponly": true, "failfast": true, "push": true, "pushbatch": true, "pushbatchwhen": 5, "pushbatchtests": "linked", "split": "on"}}},
-    {"id": "careful", "name": "Careful", "from": null, "version": 1,
-      "what": "Few cards, every failure shown, nothing pushed or queued without you.",
-      "set": {"cap": 2, "pushCheck": true, "judgeOn": true, "depGuard": true, "start": "held",
-        "rules": {"teststep": "on", "failfast": false, "teststeponly": false, "push": false, "pushbatch": false, "lint": true, "visible": true, "cardusd": 20, "issueusd": 50}}},
-    {"id": "low-spend", "name": "Low spend", "from": null, "version": 1,
-      "what": "Small dollar limits, an early weekly pause, and no P3 or follow-up work.",
-      "set": {"cap": 2, "guard": 80,
-        "rules": {"cardusd": 5, "issueusd": 10, "P3": false, "followups": false, "teststeponly": true, "failfast": true, "split": "on"}}},
-    {"id": "overnight", "name": "Overnight", "from": null, "version": 1,
-      "what": "The belt runs alone. Nothing leaves the machine, and new issues wait for you.",
-      "set": {"cap": 6, "guard": 90, "start": "held",
-        "rules": {"push": false, "pushbatch": false, "visible": true, "P3": false, "failfast": true, "cardusd": 10, "issueusd": 25}}},
-    {"id": "pull-request-flow", "name": "Pull request flow", "from": null, "version": 1,
-      "what": "Landings go to one pull request that you merge with the button.",
-      "set": {"landAs": "pr", "prMerge": "button",
-        "rules": {"push": true, "pushbatch": true, "pushbatchwhen": 5, "pushbatchtests": "linked", "lint": true, "visible": true}}},
-    {"id": "hotfix", "name": "Hotfix", "from": null, "version": 1,
-      "what": "Only P0 and P1 issues, pushed as each one lands.",
-      "set": {"cap": 3, "pushCheck": true,
-        "rules": {"P2": false, "P3": false, "followups": false, "split": "off", "failfast": true, "push": true, "pushbatch": false}}}
-  ]
+          "mutwhen": "off", "mutmin": 70, "serena": [], "never": [], "reviewsmin": 3, "reviewsmax": 4}}}
+  ],
+  "gone": ["solo", "full-belt", "careful", "low-spend", "overnight", "pull-request-flow", "hotfix"]
 }

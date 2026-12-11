@@ -2090,15 +2090,18 @@ A `Visible change approved:` line does not release the issue.
 A Rules preset is a named set of rule values. You apply it to a project in one step, and one Undo puts every rule
 back. A preset holds only the rules that it sets. A rule that is not in the preset stays as the project has it.
 
-One list of presets serves every project on the machine. The built-in presets come with Conveyor, and a release
-updates them. You cannot edit a built-in preset: **Duplicate to edit** makes your copy. Your presets are in `presets.json` in the
+One list of presets serves every project on the machine. Factory default is the only built-in preset. It comes with
+Conveyor, and a release updates it. You cannot edit a built-in preset: **Duplicate to edit** makes your copy. Your presets are in `presets.json` in the
 folder of the host file (`$XDG_CONFIG_HOME/conveyor/`, else `$HOME/.config/conveyor/`). When that file is missing or
 cannot be read, the list has the built-in presets only, with a line that says so. A rule in the file that this version
 of Conveyor does not know is listed as skipped.
 
-The built-in presets are Solo, Factory default, Full belt, Careful, Low spend, Overnight, Pull request flow and Hotfix.
-Solo sets Cards at once to one, the rule Test step to `Off with 1 card`, Only the Test step runs tests to Off, Test
-before a push to On and Push after a combined test run to Off. No built-in preset sets a model.
+The presets `solo`, `full-belt`, `careful`, `low-spend`, `overnight`, `pull-request-flow` and `hotfix` are no longer
+built-in presets. A project that applied one of them keeps its id and the values it applied. `conveyor.sh preset list`
+shows that id with the note "no longer a built-in preset", and so does the Presets panel. You cannot apply it again.
+**Put back the preset** (`conveyor.sh preset putback`) and **Undo** (`conveyor.sh preset undo`) still work. Your
+presets stay as they are, also a preset that you copied from one of them. A new preset of yours never gets one of
+these ids. No built-in preset sets a model.
 
 Factory default (version 2) holds the rules that Conveyor recommends for a new project. It sets Cards at once (`cap`) to `8`.
 It sets 8 lanes: lanes 1 and 2 take `release`, `issue`, `followup`, `test`; lanes 3 and 4 take `release`, `issue`,
