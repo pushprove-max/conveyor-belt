@@ -140,21 +140,30 @@ t_patternstoregonetick() {
 # Bug it catches (issue 3258): a proposed pattern that no scan gave again for weeks stayed proposed for good. The scans
 # end as a real one does (psend() with the state done), at a fixed clock (CONVEYOR_NOW). s15, last written 15 days
 # before, must stay proposed after a scan with --diff and one with --area, and be closed by the history scan of every
-# file, with the reason "not found again by the scan of <date>", and listed in its closed; s13, last written 13 days
-# before, stays proposed; o1, with no time the store wrote it, stays proposed and takes this scan's time; f1, filed
-# 15 days before, keeps its status.
+# file and both sources, with the reason "not found again by the scan of <date>", and listed in its closed; s13, last
+# written 13 days before, stays proposed; o1, with no time the store wrote it, stays proposed and takes this scan's
+# time; f1, filed 15 days before, keeps its status.
+# Bugs it catches too (review of issue 3258): a history scan whose record has no source (queued before --source, which
+# psfacts() reads as a scan of the commits alone) closed s15 though it could not check its self-heals; and a full scan
+# of both sources that gave s15 again with a card, in a text that ends with a comment the fence reader refuses, kept
+# no card and closed s15. Each of the two must close nothing.
 t_patternstorestale() {
   setup '[]'
-  local ta=$ST/testactions now=1765497600 out
-  mkdir -p "$ta" && echo '{}' > "$ta/0000000000c7.facts" && : > "$ta/0000000000c7.txt" || fail "the scan could not be written"
+  local ta=$ST/testactions now=1765497600 out a b
+  a=$(printf 'a%.0s' {1..40}) b=$(printf 'b%.0s' {1..40})
+  mkdir -p "$ta" && echo '{}' > "$ta/0000000000c7.facts" && : > "$ta/0000000000c7.txt" && echo '{}' > "$ta/0000000000c8.facts" \
+    && printf '%s\n' "$a" "$b" > "$ta/0000000000c8.shas" || fail "the scan could not be written"
+  printf '%s\n' 'PATTERN: s15 | LINT | P2 | mx/a.sh | none | 1 | s15 again' 'CARD: Lint it' 'FOR: s15' "PROOF: $a, $b" 'Add a lint.' \
+    '## Done when' '- The lint fails it.' 'END CARD' '<!-- a note -->' > "$ta/0000000000c8.txt" || fail "the scan's text could not be written"
   jq -n --argjson n "$now" '($n - 15 * 86400 | todate) as $a | ($n - 13 * 86400 | todate) as $b
     | {watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "s15", status: "proposed", writtenAt: $a},
       {id: "s13", status: "proposed", writtenAt: $b}, {id: "o1", status: "proposed"}, {id: "f1", status: "filed", writtenAt: $a}]}' > "$ta/patterns.json" \
     || fail "the store could not be written"
-  fx_in 'export CONVEYOR_NOW='"$now"'; for r in "{\"mode\": \"diff\"}" "{\"mode\": \"history\", \"area\": \"mx\"}" "{\"mode\": \"history\"}"; do
-      psend "$TESTACTS/0000000000c7.txt" "$(jq -c ". + {id: \"0000000000c7\"}" <<<"$r")" done | jq -c .closed || exit 1; done'
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'[]\n[]\n[{"id":"s15","reason":"not found again by the scan of 2025-12-12"}]' ] \
-    || fail "the scans with --diff and --area did not leave s15, or the full history scan did not list s15 alone in closed (exit $RC): $(cat "$T/$CASE/run.out")"
+  fx_in 'export CONVEYOR_NOW='"$now"'; for r in "{\"mode\": \"diff\"}" "{\"mode\": \"history\", \"area\": \"mx\"}" "{\"mode\": \"history\"}" \
+      "{\"mode\": \"history\", \"source\": \"both\", \"id\": \"0000000000c8\"}" "{\"mode\": \"history\", \"source\": \"both\"}"; do
+      r=$(jq -c "{id: \"0000000000c7\"} + ." <<<"$r") && psend "$TESTACTS/$(jq -r .id <<<"$r").txt" "$r" done | jq -c .closed || exit 1; done'
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'[]\n[]\n[]\n[]\n[{"id":"s15","reason":"not found again by the scan of 2025-12-12"}]' ] \
+    || fail "the scans with --diff, --area, no source or a text the fence reader refuses did not leave s15, or the full history scan of both sources did not list s15 alone in closed (exit $RC): $(cat "$T/$CASE/run.out")"
   out=$(jq -c '[.patterns[] | [.id, .status, .closedReason, .writtenAt]]' "$ta/patterns.json")
   [ "$out" = '[["s15","closed","not found again by the scan of 2025-12-12","2025-11-27T00:00:00Z"],["s13","proposed",null,"2025-11-29T00:00:00Z"],["o1","proposed",null,"2025-12-12T00:00:00Z"],["f1","filed",null,"2025-11-27T00:00:00Z"]]' ] \
     || fail "the full history scan did not close s15 alone, or o1 did not take the scan's time: $out"

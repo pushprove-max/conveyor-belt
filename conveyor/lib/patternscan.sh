@@ -301,7 +301,9 @@ psmin() { if jq -e '.mode == "diff" and (.diffSpec | strings | contains("..") | 
 # one under another tier or a signature is skipped with why, and its pattern keeps what it has. Its match is tested
 # then (psmatches()). A GONE line (`GONE: <id> | <reason>`, outside a CARD block, where it is the card's text; one of an id; none
 # from a text the fence reader refuses) adds {id, reason} to
-# gone, the reason cut at 200 characters; psstore() reads it, and psend() leaves it out of the record.
+# gone, the reason cut at 200 characters; psstore() reads it, and psend() leaves it out of the record. fenceRefused is
+# the fence reader's refusal of the text (null when it read it), so psstore() closes no pattern as stale on a scan
+# that kept no card; psend() leaves it out of the record too.
 PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "");
   def skip($l; $w): .skipped += [{line: $l, why: $w}];
   def trimmed: until(length == 0 or (.[0] | test("\\S")); .[1:]) | until(length == 0 or (.[-1] | test("\\S")); .[:-1]);
@@ -428,7 +430,7 @@ PSPARSE='def lead: sub("^[\\s*`_>#-]+"; ""); def tag: lead | sub("[\\s*`_]+$"; "
         elif $k < $min then skip($c.proofLine; "CARD \($c.n) cites \($ok | length | count("commit"))\(if $hs == [] then "" else " and \($hs | length | count("self-heal"))" end) of the scanned range in PROOF, fewer than \($min)")
         elif ($p.target | ascii_downcase) == ($core | ascii_downcase) and (($ccw | type) != "number" or $ccw >= $coremax) then skip($c.line; "CARD \($c.n) adds to \($core), which has \($ccw // "an unknown number of") words: \($coremax) or more")
         else .cards += [$c | {n, line, title, pattern: $p.id, tier: $p.tier, target: $p.target, proof: ($ok + $hs), rule, body}] end)
-  | {patterns, cards, skipped, promoteHarm, dropStale, clusterBatches, gone}'
+  | {patterns, cards, skipped, promoteHarm, dropStale, clusterBatches, gone, fenceRefused: (if $fr == "" then null else $fr end)}'
 psparse() { # <text file> <the record>
   local id f plan ccw gone heals areas sigs n t b why x bad='{}' mk fr
   id=$(jq -r '.id | strings' <<<"$2") && [[ $id =~ ^[0-9a-f]{12}$ ]] || return 1
@@ -543,13 +545,13 @@ psprivate() { # <title> <text>
 psend() { # <text file> <the record> <state>
   local hv ok=1 cl='[]' none='{"patterns": [], "cards": [], "skipped": [], "promoteHarm": [], "dropStale": [], "clusterBatches": [], "closed": []}'
   hv=$(psparse "$1" "$2") || ok=''
-  [ -z "${stopped:-}" ] || { if [ -n "$ok" ]; then jq -c 'del(.gone)' <<<"$hv"; else echo "$none"; fi; return 3; }
+  [ -z "${stopped:-}" ] || { if [ -n "$ok" ]; then jq -c 'del(.gone, .fenceRefused)' <<<"$hv"; else echo "$none"; fi; return 3; }
   if [ -z "$ok" ]; then
     [ "$3" = "done" ] || { echo "$none"; return 0; }
     echo "the text of the scan could not be read"; return 1
   fi
   [ "$3" != "done" ] || cl=$(psstore "$2" "$hv") || { echo "the patterns of the scan could not be kept in $TESTACTS/$PSSTORE"; return 1; }
-  jq -c --argjson c "$cl" '. + {closed: $c} | del(.gone)' <<<"$hv"
+  jq -c --argjson c "$cl" '. + {closed: $c} | del(.gone, .fenceRefused)' <<<"$hv"
 }
 
 # The store ($TESTACTS/patterns.json), read and written whole under its lock ($TESTACTS/patterns.lock), so two scans
@@ -572,7 +574,7 @@ psend() { # <text file> <the record> <state>
 # no writtenAt that reads as a time takes the end of the newest done scan record ($TESTACTS/*.json) that gives its id,
 # or this write's time when none does. Each
 # proposed pattern that pslost() finds gone, then each that a GONE line of the scan names (its reason), then, after a
-# history scan of every file (no --area, no --diff) of both sources (not --source commits or selfheals), each whose writtenAt is 14 days or
+# history scan of every file (no --area, no --diff) of both sources (source both) whose text the fence reader read, each whose writtenAt is 14 days or
 # more before (reason "not found again by the scan of <date>"), each not one the scan gives
 # again, is set closed, with closedReason
 # and closedAt this write's time (a filed, landed or dismissed one keeps its status), and psstore() prints what it
@@ -582,9 +584,10 @@ psstore() { # <the record> <its proposals>
   id=$(jq -r '.id | strings' <<<"$1") || return 1
   now=$(clock)
   head=$(jq -r '.headSha | strings' "$TESTACTS/$id.facts" 2>/dev/null) rng=$(jq -r '.range | strings' "$TESTACTS/$id.facts" 2>/dev/null)
-  # history: a history scan of every file (no --area, no --diff); all: one not of a single source too (--source both,
-  # which pattern-scan sets when no --source is given); empty: any other scan.
-  scope=$(jq -r 'if .mode == "history" and .area == null then (if .source | IN("commits", "selfheals") then "history" else "all" end) else "" end' <<<"$1" 2>/dev/null)
+  # history: a history scan of every file (no --area, no --diff); all: one of both sources too (source both, which
+  # pattern-scan sets when no --source is given; a record with none, asked before --source, is one of the commits alone,
+  # as psfacts() reads it); empty: any other scan.
+  scope=$(jq -r 'if .mode == "history" and .area == null then (if .source == "both" then "all" else "history" end) else "" end' <<<"$1" 2>/dev/null)
   if [ -n "$scope" ] && [[ $head =~ ^[0-9a-f]{40,64}$ ]]; then
     if [ "$rng" = all ]; then adv=$head; elif [[ $rng == *"..$head" && ${rng%..*} =~ ^[0-9a-f]{40,64}$ ]]; then adv=$head from=${rng%..*}; fi
   fi
@@ -614,10 +617,11 @@ psstore() { # <the record> <its proposals>
       seen=$(jq -c --argjson s "$seen" --arg t "$now" '.patterns |= map(if .status == "proposed"
         and ((.writtenAt | strings | fromdateiso8601?) // null) == null then .writtenAt = ($s[.id] // $t) else . end)' <<<"$cur") && cur=$seen
     fi
-    # Last, after a history scan of every file (no --area, no --diff) of both sources (not --source commits or
-    # selfheals: a scan of one source cannot give again a pattern the other one shows): each proposed pattern that the scan does not give again
+    # Last, after a history scan of every file (no --area, no --diff) of both sources (source both, not commits, selfheals
+    # or none: a scan of one source cannot give again a pattern the other one shows), whose text the fence reader read
+    # (a text it refuses keeps no card, so gives no pattern again): each proposed pattern that the scan does not give again
     # and that no check above closed, whose writtenAt is 14 days or more before this scan.
-    if [ "$scope" = all ]; then
+    if [ "$scope" = all ] && jq -e '.fenceRefused == null' <<<"$2" > /dev/null 2>&1; then
       stale=$(jq -c --argjson p "$2" --argjson l "$lost" --arg t "$now" '($t | fromdateiso8601) as $n | [$p.patterns[]?.id] as $own
         | $l + [.patterns[] | select(.status == "proposed" and (.id | IN($own[]) | not) and (.id | IN($l[].id) | not))
           | select(((.writtenAt | strings | fromdateiso8601?) // null) as $w | $w != null and $n - $w >= 14 * 86400)

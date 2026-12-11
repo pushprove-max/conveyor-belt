@@ -3129,7 +3129,8 @@ the project" (one line, at most 200 characters) and `closedAt` is the time. Then
 does not give again, and that a `GONE` line of the scan names, becomes `closed` with the reason of that line. A scan
 sets `writtenAt` to its time on each pattern it writes. A proposed pattern that has no `writtenAt` gets the end time
 of the newest done scan that gave it, or the time of the scan when no scan record gives it. Last, after a scan with no
-`--diff`, no `--area` and no `--source commits` or `--source selfheals`, a proposed pattern that the scan does not give
+`--diff`, no `--area` and no `--source commits` or `--source selfheals`, whose reply has no part that the scan cannot read
+(such as a comment), a proposed pattern that the scan does not give
 again, and whose `writtenAt` is 14 days or more before the scan, becomes `closed` with the reason "not found again by the scan of <date>". The store
 keeps a closed pattern. A later scan that gives a closed pattern again, with a card, sets it `proposed` again, and
 clears `closedReason` and `closedAt`. `watermarkSha` moves forward to the newest commit scanned, but only after a scan with no
