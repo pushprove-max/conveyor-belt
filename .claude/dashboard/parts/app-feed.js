@@ -792,7 +792,8 @@
   // Each key a panel holds the reload by (ctx.holdReload): a text the page alone holds, as the browser did not store it
   // for a reload (the Mockup lab's texts no Undo kept). It holds the reload while the page is hidden too; a Reload click
   // then says that a reload loses those texts, and a second click (sure) loads it: the owner, who may have copied them,
-  // chooses. Bug: the hold stayed after the owner copied every text, and Reload never loaded the new version.
+  // chooses. Bug: the hold stayed after the owner copied every text, and Reload never loaded the new version. A busy
+  // click replaces the warning, so it clears sure. Bug: a later single click reloaded with no warning shown.
   const holds = new Set();
   let sure = false;
   function holdReload(key, on) {
@@ -807,7 +808,7 @@
   function watchView() {
     byId('reload').addEventListener('click', () => {
       const t = byId('new-view').firstChild;
-      if (busy()) t.textContent = 'New version. It loads once you finish. ';
+      if (busy()) { sure = false; t.textContent = 'New version. It loads once you finish. '; }
       else if (holds.size && !sure) { sure = true; t.textContent = 'New version. A reload loses the texts this browser tab could not store. Click Reload again to load it. '; }
       else { reload(); return; }
       app.say(t.textContent);

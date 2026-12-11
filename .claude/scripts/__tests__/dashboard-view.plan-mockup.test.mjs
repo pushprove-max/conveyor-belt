@@ -938,3 +938,42 @@ test('a dropped reply the tab cannot store holds a new version until two Reload 
   $(w, '#reload').click();
   assert.equal(w.navigations, 1, 'the second click loads it');
 });
+
+// Bugs it catches: (F1) after "On it" was stored, a second dropped reply too large to store grew the very array the
+// tab took as stored, so each later write (a Needs you draft) sent it again and failed; (F2) a Reload click while a
+// Needs you answer was typed replaced the warning, but the first warning still counted, so a later click reloaded.
+test('a second dropped reply the tab cannot store leaves later drafts stored, and Reload warns again after a busy click', async () => {
+  const session = fullSession(2000);
+  const w = await lostPage(['On it'], session, ['needs']);
+  assert.match(session.getItem('conveyor-board-kept'), /On it/, 'the first dropped reply is stored');
+  const fetch = w.fetch;
+  w.fetch = (url, opt) => (opt && opt.method === 'PUT' ? Promise.reject(new TypeError('Failed to fetch')) : fetch(url, opt));
+  $(w, '#plan-pin-reply-pin-1').click();                                    // a large reply to pin 1, lost the same way
+  typeIn(w, '#plan-reply-text', 'x'.repeat(3000));
+  $(w, '#plan-reply-save').click();
+  $(w, '#plan-pin-stat-pin-1').click();
+  advance(w, 1000); await settle(); await settle();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: [] }]) });  // tab B deletes pin 1
+  $(w, '#plan-pin-undo').click();
+  advance(w, 1000); await settle(); await settle(); await settle();
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  assert.match($(w, '.mock-unkept').textContent, /Copy each text now/, 'the stage says the second reply was not stored');
+  newCopy(w);
+  $(w, '[data-nav="live"]').click();
+  await settle();
+  $(w, '#reload').click();
+  assert.match($(w, '#new-view').textContent, /loses the texts/, 'the first Reload click warns');
+  const answer = $(w, '#panel-needs input[aria-label^="Answer to"]'), type = (v) => { answer.value = v; answer.dispatchEvent(new w.Event('input', { bubbles: true })); };
+  type('Ship it');
+  assert.match(session.getItem('conveyor-board-kept'), /Ship it/, 'F1: the Needs you draft is stored');
+  $(w, '#reload').click();
+  assert.match($(w, '#new-view').textContent, /loads once you finish/, 'a busy click waits');
+  type('');
+  $(w, '#reload').click();
+  assert.equal(w.navigations, 0, 'F2: the click after the busy one does not reload');
+  assert.match($(w, '#new-view').textContent, /loses the texts/, 'F2: it warns again');
+  $(w, '#reload').click();
+  assert.equal(w.navigations, 1, 'the next click loads it');
+});
