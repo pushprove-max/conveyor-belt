@@ -717,26 +717,40 @@ the project. Each project keeps its own stage, the plan you opened and its Start
 project.
 
 **Start plan** is the first stage. Pick the source: **New prompt**, **GitHub issue**, **Research report** or
-**Foreman note**. For a source other than **New prompt**, pick the record in **Select record**: the open issues of the
+**Foreman note**. Each source is a card with a badge: "Empty brief" for **New prompt**, and the count of open issues,
+reports or notes for the others. The badge says "not read" until the Board has read that list. For a source other than **New prompt**, pick the record in **Select record**: the open issues of the
 project, the reports in `reports/` of its research lane (but its `reports/INDEX.md`), or the notes of its Foreman. A
 pick puts a brief for that record in the brief box. The planner cannot read the issue or the report, so the brief of an
 issue has the first paragraph of its body, and the brief of a report has its line in `reports/INDEX.md`. If the Board has not read the list yet, or the list is empty, a line says so in place of the
-menu. When the Board reads a new list (an issue closed, a report or a note added), the menu shows it. When you change the source, the record is empty again. Then write or change the brief. Pick the CLI, model and effort of the **Planner**, **Reviewer** and
-**Judge** seats. For Claude and Codex, the list has only the models that a plan can run on. For another CLI, the list
+menu. When the Board reads a new list (an issue closed, a report or a note added), the menu shows it. When you change the source, the record is empty again. Then write or change the brief. Pick the CLI, model and effort of the **Planner** seat,
+the **Judge** seat and each reviewer row. The **Enabled** box turns the Judge on or off. Each reviewer row has a box
+that turns it on or off, and a chip: **Same family** when the reviewer's model is of the planner's family,
+**Other family** when it is not, and **Unknown family** when the Board cannot tell. The Board knows a model by the
+word `claude`, `gpt`, `gemini`, `deepseek` or `qwen` in its name, or by its CLI for Claude and Codex. For example,
+the OpenCode model `deepseek/deepseek-r1` is of the DeepSeek family. The
+Judge seat shows the estimate of the Judge. Under the reviewer rows, the stage shows the estimate of the reviewers
+that are on and the two estimates together. A seat on a model that this host has not used for a review yet has no
+estimate. **+ Add reviewer** adds a row, up
+to the most reviewers a review takes (6). These are the same reviewers and Judge that **Review plan** shows: a change
+in one stage shows in the other. For Claude and Codex, the list has only the models that a plan can run on. For another CLI, the list
 has the models of the CLI from the Rules tab, then **Other…** to type a name. A model that the list does not have
 shows "(not listed)". A seat that cannot start shows **Cannot start** and the reason, for example a Claude or Codex
 model that a plan does not run on. When you change the CLI, the seat keeps its effort if the new CLI takes it. The
 **Planner** seat runs the plan. A Claude planner uses the default login, or an account in the host file's `accounts`,
 that the cards do not use. If the cards use each of them, the planner uses the default login, and the plan shows "This plan spends the same
 Claude usage limit as the cards." under the planner. Then **Start plan** is refused while the usage guard holds back
-the cards. Through a Claude proxy, the planner uses the builder's account, and the plan shows no such line. The **Judge** seat is also the Judge of **Review plan**. The chat's `/review` runs on
-the **Reviewer** and **Judge** seats. While **Review plan** is locked, `/review` does nothing, and the chat tells you
+the cards. Through a Claude proxy, the planner uses the builder's account, and the plan shows no such line. The chat's `/review` runs on
+the reviewer rows that are on, and on the **Judge** seat while **Enabled** is on. While **Review plan** is locked, `/review` does nothing, and the chat tells you
 which stage is not done.
 
-**Start plan** makes a new plan. It refuses a blank brief, a source with no record picked, and a brief that is too
-long when the source's line is added to it. The refusal tells you how many characters to cut. After a start, the
-brief is empty again. The stages show no plan until the Board reads the plan list again, and then they show the new
-plan. **Saved plans** lists the project's plans. The stages show
+Type a cap in dollars in **Budget cap ($)**, and the chip **Budget cap: $<cap>** shows the cap that **Start plan**
+sends, with 2 decimals or more. The cap and **Start plan** are under the brief. With no cap typed, the
+plan has the default cap of the build machine.
+
+**Start plan** makes a new plan. It refuses a blank brief, a source with no record picked, a cap that is not a number
+of dollars from 0.0001, and a brief that is too long when the source's line is added to it. The refusal tells you how many
+characters to cut. After a start, the brief is empty again. The stages show no plan until the Board reads the plan
+list again, and then they show the new plan on the **Decisions** stage. **Saved plans** lists the project's plans. The stages show
 the newest plan until you click
 **Resume plan** on another one. **Resume plan** opens that plan on the **Decisions** stage and costs nothing.
 **Previous stage** goes back to **Saved plans**. The plan that the stages show says **in view**. **Run turn again**
@@ -799,9 +813,9 @@ versions, and makes the list again each time you pick a different pair. If it ca
 after the Board reads the plan again.
 
 **Review plan** is the fourth stage. Pick 1 to 6 reviewers, and a lens for each one. **+ Add reviewer** stops at 6,
-and **Remove** stops at 1. Each reviewer has its own CLI, model and effort. A new reviewer starts on the Reviewer seat
-of **Start plan**. The **Judge** uses the Judge seat of **Start plan**, and you can change it here. The Judge
-is not one of the reviewers, and you can turn it off. The stage shows the estimate for the reviewers and the estimate
+and **Remove** stops at 1. These are the reviewer rows of **Start plan**: each has its own CLI, model and effort, its
+box that turns it on or off, and its family chip. Only the reviewers that are on run. The **Judge** is the Judge seat
+of **Start plan**, and you can change it here. The Judge is not one of the reviewers, and you can turn it off. The stage shows the estimate for the reviewers and the estimate
 for the Judge apart. Each seat costs about what a review seat on its CLI, model and effort cost on this host until
 now. A seat on a model that this host has not used for a review yet has no estimate. **Review plan** asks you to
 confirm in the bar, then runs `plan review` on these seats. The reviewers on Claude, OpenCode and Antigravity run

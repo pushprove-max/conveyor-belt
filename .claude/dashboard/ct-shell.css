@@ -319,11 +319,15 @@ button, input { font: inherit; color: inherit; }
 .plan-step-text { display: flex; flex-direction: column; min-width: 0; max-width: 100%; overflow-wrap: break-word; }
 .plan-step-count { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
 .plan-stage { display: flex; flex-direction: column; gap: var(--sp-2); }
-/* Plan's Start plan (stage 1): the source buttons in a row of 4 (2 on a narrow window), the seats one a row, and the
-   one bar of the page (#plan-bar: the armed confirmation, Stop run, the last answer) as the mockup's confirm bar. */
+/* Plan's Start plan (stage 1): the source cards in a row of 4 (2 on a narrow window), each its name and count badge
+   on one line; the Planner and Judge beside the reviewer rows (one column on a narrow window), and the one bar of the
+   page (#plan-bar: the armed confirmation, Stop run, the last answer) as the mockup's confirm bar. */
 .plan-label { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .plan-sources { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2); }
+.plan-source { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1); text-align: left; }
 .plan-source[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); font-weight: 700; }
+.plan-start-seats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: var(--sp-3); align-items: start; }
+.plan-cap { width: 10ch; }
 .plan-brief { min-height: 6rem; resize: vertical; font-family: var(--mono); }
 .plan-seats { display: flex; flex-direction: column; gap: var(--sp-2); }
 .plan-seat, .plan-resume-row, .plan-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
@@ -333,7 +337,7 @@ button, input { font: inherit; color: inherit; }
 .plan-bar { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1.5px solid var(--warn);
   border-radius: var(--radius-sm); background: var(--warn-bg); }
 .plan-bar-what { flex: 1 1 20ch; min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 900px) { .plan-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .plan-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); } .plan-start-seats { grid-template-columns: minmax(0, 1fr); } }
 /* Plan's Decisions (stage 2, parts/plan-decisions.js): the decisions' checklist rail beside the one in view, its 2 to 4
    option cards in a row (one a row on a narrow window), the one picked marked as Setup's starter card is, and the
    comparison table with the picked option's column marked. */

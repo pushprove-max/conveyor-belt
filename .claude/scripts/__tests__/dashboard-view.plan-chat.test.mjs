@@ -191,7 +191,7 @@ test('a quick command keeps the text typed in the chat', async () => {
 // Bug it catches: a chat command that runs at once, or arms another action than its button (a review, a mockup,
 // more options or a filing sent with no confirmation bound to the plan's revision); a confirmed /review or
 // /mockup sent as a plain planner turn, which saves no review and no mockup: a review goes to its own route with the
-// seats Review plan arms (a new reviewer on Start plan's Reviewer seat, the Judge's), a mockup to the route whose
+// seats Review plan arms (the reviewer rows of Start plan, the Judge's), a mockup to the route whose
 // answer the engine saves as the plan's mockup; or /file armed past the gate that keeps File off (parts/plan-file.js
 // gate: here, a plan with no batch).
 test('more options, /review, /mockup and /file arm the same revision-bound confirmation as the buttons, and go to their routes', async () => {
@@ -199,7 +199,7 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   const w = await page([{ ...PLAN, saved: { ...NONE, decision: true, mockup: true }, batchFresh: true }]);
   await chat(w, '/review');  // the Reviewer's role runs gpt-6.1-sol, which page() lists for no plan
   assert.match(lastLine(w).textContent, /Reviewer 1 cannot start: a plan runs codex on gpt-6\.2-sol, not gpt-6\.1-sol/);
-  const m = $(w, '#plan-reviewer-model');
+  const m = $(w, '#plan-rv1-model');
   m.value = 'gpt-6.2-sol'; m.dispatchEvent(new w.Event('change', { bubbles: true }));
   $(w, '#plan-stage-2').click();
   $(w, '#plan-more').click();

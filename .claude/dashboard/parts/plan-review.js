@@ -87,14 +87,20 @@
     const rev = r.seats.filter((s) => s.role === 'reviewer');
     return { of: rev.length, ok: rev.filter((s) => s.status === 'ok').length };
   }
-  // The draft's review of plan id: the next round's reviewers ({lens, seat: {cli, model, effort, other} or null until
-  // the stage's drawing (armOf, keep) fills it from Start plan's Reviewer seat, else the Reviewer role}) and Judge, the
-  // round the dispositions are of (roundFor), the dispositions made and not sent (by finding id: {state, reason, over:
-  // the finding's write it was made over, writeOf}), the finding whose Decline form is open, its reason typed, why it
-  // was not kept, and the filter.
+  // The draft's one seat state, which Start plan and Review plan both draw (the mockup's M1801-1822): the reviewers
+  // ({lens, seat: {cli, model, effort, other} or null until a drawing (rowEl, armOf with keep) fills it from the
+  // Reviewer role, on: false for a row turned off}) and whether the Judge runs (the Judge's seat is the draft's judge).
+  function seatsOf(dr) {
+    if (!obj(dr.seats)) dr.seats = { reviewers: [{ lens: LENSES[0][0], seat: null, on: true }], judge: true };
+    return dr.seats;
+  }
+  const liveOf = (sv) => sv.reviewers.filter((r) => r.on !== false);  // the rows a review runs
+  // The draft's review of plan id: the round the dispositions are of (roundFor), the dispositions made and not sent (by
+  // finding id: {state, reason, over: the finding's write it was made over, writeOf}), the finding whose Decline form
+  // is open, its reason typed, why it was not kept, and the filter. Its seats are the draft's (seatsOf).
   function stateOf(dr, id) {
     if (!obj(dr.rev)) dr.rev = {};
-    if (!dr.rev[id]) dr.rev[id] = { reviewers: [{ lens: LENSES[0][0], seat: null }], judge: true, round: null, disp: {}, declining: '', reason: '', why: '', filter: 'all' };
+    if (!dr.rev[id]) dr.rev[id] = { round: null, disp: {}, declining: '', reason: '', why: '', filter: 'all' };
     return dr.rev[id];
   }
   // The draft's dispositions held to round n (null: no round): a new round numbers its findings from F1 again, so what
@@ -105,7 +111,7 @@
   }
   const addSeat = (st, max) => {
     if (st.reviewers.length >= max) return false;
-    st.reviewers.push({ lens: LENSES[st.reviewers.length % LENSES.length][0], seat: null });
+    st.reviewers.push({ lens: LENSES[st.reviewers.length % LENSES.length][0], seat: null, on: true });
     return true;
   };
   const dropSeat = (st, k) => { if (st.reviewers.length <= 1 || k < 0 || k >= st.reviewers.length) return false; st.reviewers.splice(k, 1); return true; };
@@ -196,11 +202,12 @@
     const each = seats.map((s) => seatUsd(p, s));
     return { reviewers: each.includes(null) ? null : each.reduce((a, x) => a + x, 0), judge: judge ? seatUsd(p, judge) : 0 };
   }
-  // The body of POST api/plans/<id>/review: each reviewer's seat and lens a --seat, the Judge's seat (null: none) the
-  // --judge; an OpenCode model as opencode:<provider>/<model> (CT_SHELL.sentModel(), parts/ct-shell-rules.js).
+  // The body of POST api/plans/<id>/review: each reviewer that is on (liveOf) with its seat (seats, in that order) and
+  // lens a --seat, the Judge's seat (null: none) the --judge; an OpenCode model as opencode:<provider>/<model>
+  // (CT_SHELL.sentModel(), parts/ct-shell-rules.js).
   function reviewBody(st, seats, judge) {
     const one = (s) => ({ cli: s.cli, model: window.CT_SHELL.sentModel(s.cli, s.model), effort: s.effort });
-    return Object.assign({ seats: st.reviewers.map((r, i) => Object.assign(one(seats[i]), { lens: r.lens })) }, judge ? { judge: one(judge) } : {});
+    return Object.assign({ seats: liveOf(st).map((r, i) => Object.assign(one(seats[i]), { lens: r.lens })) }, judge ? { judge: one(judge) } : {});
   }
   // The dispositions of round r made on the Board and not recorded, each {id, how, round, decided, reason?} for `plan
   // decide` (round: r's number, so `plan decide` refuses it once another round is the latest, whose same id is another
@@ -228,7 +235,7 @@
     const D = window.PLAN_DEC, decStale = D.stateOf(api.dr, api.plan.id).stale, why = staleOf(st, r, decStale, api.plan.saved);
     sec.dataset.stage = '4';
     sec.append(h('h3', 'board-head', '4. Review plan'), h('p', 'board-from', 'Blind read-only reviewers, each with a lens, then a Judge who is not one of them.'));
-    sec.append(seatsEl(h, ctx, api, st));
+    sec.append(seatsEl(h, ctx, api, seatsOf(api.dr)));
     if (got.bad) sec.append(h('p', 'board-from', `The latest review round could not be read: ${got.bad}.`));
     if (!r) { if (!got.bad) sec.append(h('p', 'board-from', 'The plan has no review yet. Pick the seats above and press Review plan.')); return sec; }
     sec.append(roundEl(h, ctx, r, why));
@@ -255,48 +262,61 @@
     sec.append(foot);
     return sec;
   }
-  // Why Review plan cannot be armed on draft review st, the cap max (capOf), the reviewers' seats rvs and the Judge's
-  // jd (each api.seat's), or ''.
+  // Why Review plan cannot be armed on the draft's seats st (seatsOf), the cap max (capOf), the seats rvs of the
+  // reviewers that are on and the Judge's jd (each api.seat's), or ''.
   function cannotOf(st, max, rvs, jd) {
     if (!max) return 'The plan list gives no reviewer cap, so the Board cannot arm a review.';
     if (st.reviewers.length > max) return `A review takes at most ${max} reviewers: remove ${st.reviewers.length - max}.`;
+    if (!rvs.length) return 'Each reviewer is off: turn one on.';
     if (rvs.includes(null)) return 'The build machine names no models for the Reviewer role yet.';
     const k = rvs.findIndex((s) => s.cannot);
-    if (k >= 0) return `Reviewer ${k + 1} cannot start: ${rvs[k].cannot}`;
+    if (k >= 0) return `Reviewer ${st.reviewers.indexOf(liveOf(st)[k]) + 1} cannot start: ${rvs[k].cannot}`;
     return st.judge && jd && jd.cannot ? `The Judge seat cannot start: ${jd.cannot}` : '';
   }
-  // The next round as Review plan arms it, from api {plan, dr, seat} (el's): its cap max (capOf), the reviewers' seats
-  // rvs and the Judge's jd (each api.seat's), the Judge's seat judge (null: none), why it cannot be armed (cannotOf, or
-  // ''), and the review's body (reviewBody; null when it cannot) and label. A reviewer with no seat yet starts on the
-  // Reviewer seat of Start plan (dr.reviewer), else on its Rules role's (api.seat). Only the stage's own drawing (keep)
-  // gives the reviewer that seat to keep: the chat's /review arms on a copy, so a /review armed (and cancelled) before
-  // the first visit to the stage does not fix the reviewer on a Start plan seat the operator changes after it. The
-  // stage's Review plan and the chat's /review (plan-page.js) both arm what this gives.
+  // The next round as Review plan arms it, from api {plan, dr, seat} (el's) and the draft's seats (seatsOf): its cap
+  // max (capOf), the seats rvs of the reviewers that are on and the Judge's jd (each api.seat's), the Judge's seat judge
+  // (null: none), why it cannot be armed (cannotOf, or ''), and the review's body (reviewBody; null when it cannot) and
+  // label. A reviewer with no seat yet starts on its Rules role's (api.seat). Only a drawing of the seats (keep, and
+  // rowEl) gives the reviewer that seat to keep: the chat's /review arms on a copy, so a /review armed (and cancelled)
+  // before the seats were drawn does not fix the reviewer on a seat. The stage's Review plan and the chat's /review
+  // (plan-page.js) both arm what this gives.
   function armOf(api, keep = false) {
-    const st = stateOf(api.dr, api.plan.id), max = capOf(api.plan), mine = obj(api.dr.reviewer);
+    const st = seatsOf(api.dr), max = capOf(api.plan), live = liveOf(st);
     const holder = (r) => (r.seat || keep ? r : { seat: null });
-    const rvs = st.reviewers.map((r) => {
-      const at = holder(r);
-      if (!at.seat && mine) at.seat = Object.assign({}, mine);
-      return api.seat(at, 'seat', 'reviewer');
-    }), jd = api.seat(api.dr, 'judge', 'judge');
-    const judge = st.judge && jd ? jd.seat : null, cannot = cannotOf(st, max, rvs, jd), n = st.reviewers.length;
+    const rvs = live.map((r) => api.seat(holder(r), 'seat', 'reviewer')), jd = api.seat(api.dr, 'judge', 'judge');
+    const judge = st.judge && jd ? jd.seat : null, cannot = cannotOf(st, max, rvs, jd), n = live.length;
     return { max, rvs, jd, judge, cannot, body: cannot ? null : reviewBody(st, rvs.map((s) => s.seat), judge),
       label: `Run plan review on plan ${api.plan.id} with ${n} reviewer${n === 1 ? '' : 's'}${judge ? ' and the Judge' : ''}` };
   }
-  // The next round's seats: each reviewer's CLI, model, effort and lens (+ Add reviewer up to the plan's cap, capOf,
-  // Remove down to 1), the Judge's, the two estimates apart, and Review plan. A change of the seats drops the action
-  // armed in the bar, as an edit of a Start plan seat does: Confirm and run never sends seats that are no longer shown.
+  // An edit of the draft's seats by fn (false: it changed nothing): the action armed in the bar is dropped and the page
+  // drawn again, as an edit of a Start plan seat does: Confirm and run never sends seats that are no longer shown.
+  const editOf = (api) => (fn) => { if (fn() === false) return false; api.dr.armed = null; api.dr.note = null; api.paint(); return true; };
+  // Reviewer row i of the draft's seats st (seatsOf), as Start plan and Review plan both draw it (M1810-1818): its
+  // checkbox (on), its seat menus (api.seatEl, which gives the row its seat) and its family chip against the seat of
+  // planner (CT_SHELL.planFamily).
+  function rowEl(h, ctx, api, st, i, planner) {
+    const rv = st.reviewers[i], on = h('input'), row = api.seatEl(h, ctx, `rv${i + 1}`, `Reviewer ${i + 1}`, rv, 'seat', 'reviewer');
+    on.type = 'checkbox'; on.id = `plan-rv-on-${i + 1}`; on.checked = rv.on !== false; on.setAttribute('aria-label', `Reviewer ${i + 1} on`);
+    on.addEventListener('change', () => editOf(api)(() => { rv.on = on.checked; }));
+    const f = window.CT_SHELL.planFamily(planner, rv.seat), chip = ctx.chip(f.text, f.tone);
+    chip.classList.add('plan-rv-family');
+    row.classList.add('plan-rv-row');
+    row.prepend(on);
+    row.append(chip);
+    return row;
+  }
+  // The next round's seats: each reviewer's checkbox, CLI, model, effort, family and lens (+ Add reviewer up to the
+  // plan's cap, capOf, Remove down to 1), the Judge's, the two estimates apart, and Review plan.
   function seatsEl(h, ctx, api, st) {
     const box = h('div', 'plan-seats'), { max, rvs, jd, judge, cannot } = armOf(api, true);
     const est = rvs.includes(null) ? { reviewers: null, judge: null } : estimate(api.plan, rvs.map((s) => s.seat), judge);
-    const edit = (fn) => { if (fn() === false) return false; api.dr.armed = null; api.dr.note = null; api.paint(); return true; };
+    const edit = editOf(api);
     const top = h('div', 'plan-seat'), of = `${st.reviewers.length}/${max || '?'}`;
     top.append(h('strong', 'plan-seat-name', `Reviewers (${of})`),
       btn(h, `+ Add reviewer (${of})`, 'btn', 'plan-rv-add', () => { if (edit(() => addSeat(st, max))) quiet(`plan-rv-lens-${st.reviewers.length}`); }, st.reviewers.length >= max));
     box.append(top);
     st.reviewers.forEach((rv, i) => {
-      const row = api.seatEl(h, ctx, `rv${i + 1}`, `Reviewer ${i + 1}`, rv, 'seat', 'reviewer'), s = h('select', 'field board-select');
+      const row = rowEl(h, ctx, api, st, i, api.plan), s = h('select', 'field board-select');
       s.id = `plan-rv-lens-${i + 1}`; s.setAttribute('aria-label', `Reviewer ${i + 1} lens`);
       LENSES.forEach(([k, label]) => { const o = h('option', null, label); o.value = k; o.selected = k === rv.lens; s.append(o); });
       s.addEventListener('change', () => edit(() => { rv.lens = s.value; }));
@@ -407,6 +427,6 @@
     box.append(row);
     return box;
   }
-  window.PLAN_REVIEW = { capOf, LENSES, roundOf, statusOf, returned, stateOf, roundFor, addSeat, dropSeat, dispOf, acceptOf, dispose, staleOf, linksOf, livePins, liveNames,
+  window.PLAN_REVIEW = { capOf, LENSES, roundOf, statusOf, returned, seatsOf, stateOf, roundFor, addSeat, dropSeat, editOf, rowEl, dispOf, acceptOf, dispose, staleOf, linksOf, livePins, liveNames,
     seatUsd, estimate, estWords, reviewBody, armOf, dispositions, el };
 })();

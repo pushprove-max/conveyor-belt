@@ -11,11 +11,13 @@
 // server's parts: this file registers it as it loads. Its tab asks for the steered project's Rules part, and waits for
 // it (app-tabs.js PART_TABS). CT_SHELL is read at each draw, as index.html loads parts/ct-shell-rules.js after
 // panels/index.js.
-// Stage 1, Start plan: a source (CT_SHELL.PLAN_SOURCES) with its list of records (CT_SHELL.planRecords: the Rules
-// part's open issues and research reports, the Health part's Foreman notes, read with reads), whose pick
-// fills the brief, the brief, and the Planner, Reviewer and Judge seats, each from its Rules role's CLIs and efforts
-// and the models a plan runs (CT_SHELL.planRoster, the Rules part's planModels); Start plan (POST api/plans, a new
-// plan). Saved plans has Resume plan for each plan, which opens it in the stepper and sends nothing, and Run turn again
+// Stage 1, Start plan: a source card (CT_SHELL.PLAN_SOURCES, with the count of its records: planSourceBadge) with its
+// list of records (CT_SHELL.planRecords: the Rules part's open issues and research reports, the Health part's Foreman
+// notes, read with reads), whose pick fills the brief, the brief, the Planner seat, the Judge seat with its Enabled box
+// and the reviewer rows (the one seat state Review plan shows too: PLAN_REVIEW.seatsOf), each seat from its Rules
+// role's CLIs and efforts and the models a plan runs (CT_SHELL.planRoster, the Rules part's planModels), and the budget
+// cap, drawn by parts/plan-start.js; Start plan (POST api/plans, a new plan, then stage 2 once the list holds it).
+// Saved plans has Resume plan for each plan, which opens it in the stepper and sends nothing, and Run turn again
 // (POST api/plans/<id>/resume) of each one whose last turn has no answer (CT_SHELL.planResumable). The bar above the
 // stage has Stop run (POST api/plans/<id>/stop, with the run it names) for each running plan. Each of the three that
 // send arms the bar first, bound to the plan's planRev (CT_SHELL.planArmedLive): Confirm and run reads the plan list
@@ -38,8 +40,10 @@
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
   const FAST_MS = 5000, SLOW_MS = 30000;  // the page's own timer reads it this often while something runs (CT_SHELL.planBusy), else
   const LOG_MS = 2000;  // a planner turn's log is read again this often while it has no end
-  // repo -> the project's own draft: {stage, open, wait (the id a start returned, until a list read holds it:
-  // CT_SHELL.planInView), source, record, brief, planner, reviewer, judge, armed, note, busy,
+  // repo -> the project's own draft: {stage (while wait is set, the stage to open once the list holds that plan), open,
+  // wait (the id a start returned, until a list read holds it: CT_SHELL.planInView), source, record, brief, cap (the
+  // budget cap typed), planner, judge (the Judge's seat), seats (the reviewer rows and the Judge's on/off, one state for
+  // stages 1 and 4: PLAN_REVIEW.seatsOf), armed, note, busy,
   // chat (the chat log, each line with the id of its plan), lines (by plan id, '' with no plan: the chat text typed and
   // not sent), live (the turn whose answer is read now), then (by plan id, {run, a}: the action a sent when that run
   // ends done: send(), readLog()), dec (stage 2's, by plan: parts/plan-decisions.js stateOf), rev
@@ -54,7 +58,7 @@
   // log was last read), shared and ran (by plan id, the run last followed: follow()), and unread (by plan id, true for
   // each plan whose list read after a pick failed, till a read succeeds: decide()).
   const draftOf = (repo) => {
-    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, wait: null, source: 'prompt', record: '', brief: '', planner: null, reviewer: null, judge: null, armed: null, note: null, busy: false, unread: {}, chat: [], lines: {}, live: null, dec: {}, talk: {} });
+    if (!drafts.has(repo)) drafts.set(repo, { stage: 1, open: null, wait: null, source: 'prompt', record: '', brief: '', cap: '', planner: null, judge: null, armed: null, note: null, busy: false, unread: {}, chat: [], lines: {}, live: null, dec: {}, talk: {} });
     return drafts.get(repo);
   };
   const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0 }); return reads.get(repo); };
@@ -354,8 +358,9 @@
     const id = j && typeof j.plan === 'string' ? j.plan : null;
     // The stepper goes to the plan the start made, by the id the server returned: the list's newest can be another
     // plan, as two plans started in one second tie on created.
-    // Until a list read holds it (dr.wait), the stepper shows no plan, not the list's newest, an older one.
-    if (act === 'start') { dr.brief = ''; dr.record = ''; dr.open = id; dr.wait = dr.open; }
+    // Until a list read holds it (dr.wait), the stepper shows no plan, not the list's newest, an older one. The page
+    // then opens stage 2, Decisions (the mockup's M1889-1895), which paint() keeps asked for while it waits.
+    if (act === 'start') { dr.brief = ''; dr.record = ''; dr.open = id; dr.wait = dr.open; dr.stage = 2; }
     // Run turn again opens the plan it runs, so its answer and its Stop show in that plan's chat (chatOf()).
     else if (act === 'resume' && id) dr.open = id;
   }
@@ -758,8 +763,8 @@
   });
   // ---- stage 1, Start plan ----
   // The seat holder[prop] ({seat, cannot: why it cannot start, or ''}), its Rules role's (role, a SEATS seat) at first;
-  // null when the build machine names no models for that role. The draft's own seats are dr[key]; a Review plan
-  // reviewer's is its own (parts/plan-review.js).
+  // null when the build machine names no models for that role. The Planner's and the Judge's seats are dr[key]; a
+  // reviewer row's is its own (PLAN_REVIEW.seatsOf, parts/plan-review.js).
   function seatFor(holder, prop, role = prop) {
     const r = roleOf(role), pm = planModels();
     if (!r) return null;
@@ -802,58 +807,26 @@
     return box;
   }
   const sourceOf = (dr) => CT().PLAN_SOURCES.find(([k]) => k === dr.source) || CT().PLAN_SOURCES[0];  // the draft's source
-  // The records of the draft's source, from the parts the page reads now (CT_SHELL.planRecords): null for a source of
-  // no record, or a list not read yet.
+  // The records of source key, from the parts the page reads now (CT_SHELL.planRecords): null for a list not read yet.
+  const recsFor = (key) => CT().planRecords(key, { health: window.DASH_APP.partData('health'), rules: view.d }, view.repo);
+  // The records of the draft's source: null for a source of no record, or a list not read yet.
   function recsOf(dr) {
     const src = sourceOf(dr);
-    return src[2] ? CT().planRecords(src[0], { health: window.DASH_APP.partData('health'), rules: view.d }, view.repo) : null;
+    return src[2] ? recsFor(src[0]) : null;
   }
-  // The record menu of source src (the mockup's Select record, M1773-1779): its list recs (recsOf()), and a pick that
-  // fills the brief with the record's (M1862-1865). A record picked that the list no longer has stays, marked so; a
-  // list not read, or with nothing in it, says so in place of the menu.
-  function recordEl(h, dr, src, recs) {
-    if (!recs) return [h('p', 'board-from plan-record-none', `The Board has not read the ${src[2]} list of this project yet.`)];
-    if (!recs.length && !dr.record) return [h('p', 'board-from plan-record-none', `No ${src[2]} is listed for this project.`)];
-    const lab = h('label', 'plan-label', 'Select record'), kept = dr.record && !recs.some((x) => x.id === dr.record);
-    const s = select(h, 'plan-record', `${src[1]} record`, [['', 'Choose a record…']].concat(recs.map((x) => [x.id, x.label]),
-      kept ? [[dr.record, `${dr.record} (no longer listed)`]] : []), dr.record);
-    lab.htmlFor = 'plan-record';
-    s.addEventListener('change', () => {
-      const rec = recs.find((x) => x.id === s.value);
-      dr.record = s.value;
-      if (rec) dr.brief = rec.brief;
-      dr.armed = null; dr.note = null; paint();
-    });
-    return [lab, s];
-  }
+  // The badge of each source's card (CT_SHELL.planSourceBadge), counted from the lists the record menu reads.
+  const badgesOf = () => CT().PLAN_SOURCES.map(([k, , what]) => CT().planSourceBadge(k, what ? recsFor(k) : null));
+  // What a new part must change for the page to be drawn again (show()): the record menu's list and the badges.
+  const recsKey = (dr) => JSON.stringify([recsOf(dr), badgesOf()]);
+  // The most reviewer rows Start plan takes: a plan record's seatsMax (PLAN_REVIEW.capOf, the engine's PRVSEATS), else,
+  // with no plan listed yet, SEATS_MAX, the same number (PRVSEATS of lib/planreview.sh, as the mockup's "6 max").
+  const SEATS_MAX = 6;
+  const startCap = () => plansIn(readOf(view.repo)).map(window.PLAN_REVIEW.capOf).find(Boolean) || SEATS_MAX;
+  // Stage 1 (parts/plan-start.js), on the draft dr.
   function startEl(h, ctx, dr) {
-    const card = h('section', 'plan-stage plan-start'), srcs = h('div', 'plan-sources');
-    const src = sourceOf(dr);
-    card.dataset.stage = '1';
-    card.append(h('h3', 'board-head', '1. Start plan'), h('p', 'board-from', 'Write what to build, or pick a record to plan from. Start plan makes a new plan. Resume plan below opens a saved one.'));
-    srcs.setAttribute('role', 'group'); srcs.setAttribute('aria-label', 'Starting source');
-    CT().PLAN_SOURCES.forEach(([k, label]) => {
-      // A new source starts with no record: the last source's (an issue number) is no report or note.
-      const b = button(h, label, 'btn plan-source', `plan-src-${k}`, false, () => {
-        if (dr.source !== k) dr.record = '';
-        dr.source = k; dr.armed = null; dr.note = null; paint();
-      });
-      b.setAttribute('aria-pressed', String(k === src[0]));
-      srcs.append(b);
-    });
-    card.append(h('span', 'plan-label', 'Starting source'), srcs);
-    if (src[2]) card.append(...recordEl(h, dr, src, recsOf(dr)));
-    const lab = h('label', 'plan-label', 'Brief (needed to start)'), brief = h('textarea', 'field plan-brief');
-    lab.htmlFor = 'plan-brief'; brief.id = 'plan-brief'; brief.rows = 4; brief.maxLength = CT().PLAN_MESSAGE_MAX; brief.value = dr.brief;
-    brief.placeholder = 'What the plan is for';
-    brief.addEventListener('input', () => { dr.brief = brief.value; edited(); });
-    const seats = h('div', 'plan-seats');
-    SEATS.forEach(([key, name]) => seats.append(seatEl(h, ctx, dr, key, name)));
-    const foot = h('div', 'plan-start-foot');
-    foot.append(h('span', 'board-from', 'The Planner seat runs the plan. The Reviewer and Judge seats are kept for Review plan.'),
-      button(h, 'Start plan', 'btn btn-primary', 'plan-start', dr.busy, start));
-    card.append(lab, brief, seats, foot);
-    return card;
+    // costs: a plan record, for its seatUsd (`plan list` gives each record the host's same list).
+    return window.PLAN_START.el(h, ctx, { dr, src: sourceOf(dr), recs: recsOf(dr), badges: badgesOf(), max: startCap(), costs: plansIn(readOf(view.repo))[0] || null, button, select, paint, edited, start,
+      seatEl: (hh, c, key, name, at) => seatEl(hh, c, dr, key, name, at) });
   }
   // Start plan: a blank brief or an unnamed record is refused in the bar; else the new plan is armed.
   function start() {
@@ -942,7 +915,9 @@
     const fg = dr.armed && dr.armed.act === 'file' && plan ? window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id)) : null;
     if (fg && !fg.ok) drop(`File is no longer armed: ${fg.why}`);
     const st = stagesOf(repo, dr.stage);
-    dr.stage = st.at; view.recs = JSON.stringify(recsOf(dr));
+    // A stage asked for while a started plan is not in the list yet stays asked for: it opens once the list holds it.
+    if (!dr.wait) dr.stage = st.at;
+    view.recs = recsKey(dr);
     const was = el.contains(document.activeElement) && document.activeElement.id ? document.activeElement.id : null;
     // A text field keeps its caret too, when it is drawn again with the same text: a list read or a log turn redraws
     // the page while the brief or a chat line is typed.
@@ -971,7 +946,7 @@
     view = { el, ctx, repo, d, recs: drawn };
     load(repo);
     if (!readOf(repo).busy) tick();  // a read started here sets the timer as it ends
-    if (!shows(el, repo) || JSON.stringify(recsOf(draftOf(repo))) !== drawn) paint();
+    if (!shows(el, repo) || recsKey(draftOf(repo)) !== drawn) paint();
   }
   window.DASH_APP.panel({
     id: 'plan',

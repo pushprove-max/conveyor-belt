@@ -343,7 +343,7 @@ test('/review in the chat arms the same review as the Review plan button', async
 });
 
 // Bug it catches: the chat's /review, armed and cancelled before the first visit to stage 4, fixed reviewer 1 on the
-// Reviewer seat of that moment, so a Reviewer seat picked in Start plan after it was ignored by Review plan.
+// seat of that moment, so a seat picked for reviewer 1 in Start plan after it was ignored by Review plan.
 test('a /review cancelled before stage 4 leaves the reviewer on the seat picked later in Start plan', async () => {
   const w = await page(1);
   const f = $(w, '#plan-chat-input');
@@ -353,12 +353,12 @@ test('a /review cancelled before stage 4 leaves the reviewer on the seat picked 
   assert.match($(w, '#plan-bar').textContent, /Run plan review/);
   $(w, '#plan-cancel').click();
   await settle();
-  pickIn(w, '#plan-reviewer-cli', 'claude');
+  pickIn(w, '#plan-rv1-cli', 'claude');
   await settle();
   $(w, '#plan-stage-4').click();
   await settle();
   await review(w);
-  assert.equal(w.planPosts.at(-1).body.seats[0].cli, 'claude', 'reviewer 1 on the Reviewer seat picked in Start plan');
+  assert.equal(w.planPosts.at(-1).body.seats[0].cli, 'claude', 'reviewer 1 on the seat picked for it in Start plan');
 });
 
 // Bug it catches: the chat's /review armed a review while Review plan was locked (the plan has no saved mockup, so

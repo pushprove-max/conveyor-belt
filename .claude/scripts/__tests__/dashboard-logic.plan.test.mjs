@@ -133,17 +133,39 @@ test('plan review: each disposition names its round, and a recorded one is chang
   assert.deepEqual(plain(RV.dispositions(free, { n: 2, findings: [open] })), [], 'an unsent defer reopened is nothing to send');
 });
 
-// Bug it catches: Review plan's reviewers put on the Rules role's seat, not on the Reviewer seat picked in Start plan,
-// so the review ran on a model the operator did not choose.
-test('plan review: a new reviewer starts on the Reviewer seat of Start plan', () => {
+// Bug it catches: Review plan's reviewers on other seats than the rows Start plan shows (two seat states, where the
+// mockup draws one, M1801-1822), a row turned off still sent or named in a refusal by its place among the rows on,
+// a Judge turned off still sent, or a reviewer with no seat put on another than its Rules role's.
+test('plan review: the review runs the rows of the draft\'s one seat state that are on', () => {
   const rules = { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', other: false }, picked = { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', other: false };
-  const seat = (holder, prop) => { if (!holder[prop]) holder[prop] = { ...rules }; return { seat: holder[prop], cannot: '' }; };
-  const dr = { reviewer: picked, judge: null };
+  const seat = (holder, prop) => { if (!holder[prop]) holder[prop] = { ...rules }; return { seat: holder[prop], cannot: holder[prop].cli === 'bad' ? 'no CLI' : '' }; };
+  const dr = { judge: null, seats: { reviewers: [{ lens: 'security', seat: { ...picked, cli: 'bad' }, on: false }, { lens: 'architecture', seat: picked, on: true }], judge: false } };
   const x = RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat });
-  assert.equal(x.cannot, '');
-  assert.deepEqual(plain(x.body.seats), [{ cli: 'claude', model: 'claude-opus-5-5', effort: 'high', lens: 'architecture' }]);
-  assert.deepEqual(plain(RV.armOf({ plan: { id: 'p2', seatsMax: 6 }, dr: { reviewer: null, judge: null }, seat }).body.seats[0]),
-    { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'architecture' }, 'with no Start plan seat, the Rules role\'s');
+  assert.equal(x.cannot, '', 'a row that is off does not stop the review');
+  assert.deepEqual(plain(x.body), { seats: [{ cli: 'claude', model: 'claude-opus-5-5', effort: 'high', lens: 'architecture' }] }, 'the row on, and no Judge');
+  assert.deepEqual(plain(RV.armOf({ plan: { id: 'p2', seatsMax: 6 }, dr, seat }).body), plain(x.body), 'another plan of the project: the same seats');
+  dr.seats.reviewers.push({ lens: 'ux', seat: { ...picked, cli: 'bad' }, on: true });
+  assert.equal(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat }).cannot, 'Reviewer 3 cannot start: no CLI', 'the row\'s own number');
+  dr.seats.reviewers.forEach((r) => { r.on = false; });
+  assert.match(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat }).cannot, /Each reviewer is off/);
+  assert.deepEqual(plain(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr: { judge: null }, seat }).body.seats[0]),
+    { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'architecture' }, 'a row with no seat: the Rules role\'s');
+});
+
+// Bug it catches: a family chip that calls an unknown model the planner's family (or another), against the rule of
+// the mockup's M539-554; a source badge counted from no list, or a cap sent that `plan start --usd` refuses.
+test('planFamily, planSourceBadge and planCap: the chips and the cap of Start plan', () => {
+  const claude = { cli: 'claude', model: 'claude-opus-5-5' };
+  assert.equal(CT.planFamily(claude, { cli: 'claude', model: 'claude-sonnet-5-5' }).text, 'Same family');
+  assert.equal(CT.planFamily(claude, { cli: 'codex', model: 'gpt-6.1-sol' }).text, 'Other family');
+  assert.equal(CT.planFamily(claude, { cli: 'opencode', model: 'acme/anthropic-claude-4' }).text, 'Same family', 'an OpenCode model by its name');
+  assert.equal(CT.planFamily(claude, { cli: 'opencode', model: 'acme/coder-9' }).text, 'Unknown family');
+  assert.equal(CT.planFamily(claude, null).text, 'Unknown family', 'a row with no seat yet');
+  assert.deepEqual(['prompt', 'issue', 'report', 'note'].map((k) => CT.planSourceBadge(k, [1, 2])), ['Empty brief', '2 open', '2 reports', '2 items']);
+  assert.equal(CT.planSourceBadge('issue', null), 'not read', 'a list not read is no count of 0');
+  assert.deepEqual(plain(CT.planCap(' ')), { usd: null });
+  assert.deepEqual(plain(CT.planCap('7.5')), { usd: 7.5 });
+  ['0', '-1', '1e3', '1234567', '1.1234567', 'abc'].forEach((t) => assert.match(CT.planCap(t).error, /budget cap/i, t));
 });
 
 // Bug it catches: Review plan sent an OpenCode seat picked from the model menu as its bare provider/model, which

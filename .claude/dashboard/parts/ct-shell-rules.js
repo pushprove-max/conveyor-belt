@@ -339,6 +339,47 @@
   // brief in the message the planner gets.
   const PLAN_SOURCES = Object.freeze([['prompt', 'New prompt', null], ['issue', 'GitHub issue', 'open issue'],
     ['report', 'Research report', 'research report'], ['note', 'Foreman note', 'Foreman note']]);
+  // The badge of source key's card (the mockup's M1762-1766), from recs, its record list (planRecords): "Empty brief"
+  // for a new prompt, else the count of the list with the source's word; "not read" while the list is not read.
+  const BADGE_WORDS = { issue: 'open', report: 'reports', note: 'items' };
+  function planSourceBadge(key, recs) {
+    if (!Object.prototype.hasOwnProperty.call(BADGE_WORDS, key)) return 'Empty brief';
+    return Array.isArray(recs) ? `${recs.length} ${BADGE_WORDS[key]}` : 'not read';
+  }
+  // The model family of seat ({cli, model}), by the rule of the mockup's M539-549: by its model's name (claude, gpt,
+  // gemini, and the OpenCode families of the mockup's model list: deepseek, qwen), else by its CLI's own models
+  // (Claude's, Codex's); 'unknown' for any other.
+  const FAMILY_NAMES = [['claude', 'anthropic'], ['gpt', 'openai'], ['gemini', 'google'], ['deepseek', 'deepseek'], ['qwen', 'qwen']];
+  function seatFamily(seat) {
+    const s = obj(seat) || {}, m = typeof s.model === 'string' ? s.model.toLowerCase() : '';
+    const named = FAMILY_NAMES.find(([word]) => m.includes(word));
+    if (named) return named[1];
+    return s.cli === 'claude' ? 'anthropic' : s.cli === 'codex' ? 'openai' : 'unknown';
+  }
+  // A reviewer seat's family chip against the planner's (M549-554), {text, tone}: Unknown family when either family is
+  // unknown, Same family (a warning: a reviewer of the planner's family shares its blind spots), else Other family.
+  function planFamily(planner, seat) {
+    const pf = seatFamily(planner), rf = seatFamily(seat);
+    if (pf === 'unknown' || rf === 'unknown') return { text: 'Unknown family', tone: 'quiet' };
+    return pf === rf ? { text: 'Same family', tone: 'warn' } : { text: 'Other family', tone: 'ok' };
+  }
+  // A plan's cap in dollars as `plan start --usd` takes it: PLAN_USD of dashboard_server_plans.py, from PLAN_USD_MIN.
+  const PLAN_USD = /^[0-9]{1,6}(\.[0-9]{1,6})?$/;
+  // The least cap: the route checks Python's str() of the number sent, which is in e-notation below 0.0001 (1e-05).
+  const PLAN_USD_MIN = 0.0001;
+  // The cap typed (text), as {usd} (null when none is typed: the host's default) or {error}.
+  function planCap(text) {
+    const t = typeof text === 'string' ? text.trim() : '';
+    if (!t) return { usd: null };
+    const usd = Number(t);
+    return PLAN_USD.test(t) && usd >= PLAN_USD_MIN ? { usd } : { error: `A budget cap is a number of dollars from ${PLAN_USD_MIN}, up to 6 digits and 6 decimals, not ${t}.` };
+  }
+  // The dollars of cap usd (a planCap usd) as its chip shows them: the number sent, with 2 decimals at least ($7.50,
+  // $0.001), never rounded to cents. PLAN_USD_MIN keeps String() out of e-notation.
+  function planCapText(usd) {
+    const s = String(usd);
+    return `$${(s.split('.')[1] || '').length > 2 ? s : usd.toFixed(2)}`;
+  }
   const RECORD_LABEL = 160;  // the most characters of a record's text in its menu entry
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   const text = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -440,10 +481,11 @@
     s.effort = es.includes(s.effort) ? s.effort : es.includes('high') ? 'high' : es[es.length - 1] || '';
     return s;
   }
-  // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner}), the planner's role and
-  // planModels: {body: {cli, model, effort, message}}, or {error} when the brief is blank, a source's record is not
-  // named, the message with its source's prefix is over PLAN_MESSAGE_MAX, or the planner seat is not whole or cannot
-  // start. An OpenCode model is sent as opencode:<provider>/<model>.
+  // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner, cap}), the planner's role and
+  // planModels: {body: {cli, model, effort, message, usd?}}, or {error} when the brief is blank, a source's record is not
+  // named, the message with its source's prefix is over PLAN_MESSAGE_MAX, the cap typed is no cap (planCap), or the
+  // planner seat is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>. With no cap
+  // typed, the body has no usd: the host's default cap holds.
   function planStartBody(draft, role, planModels) {
     const d = obj(draft) || {}, src = PLAN_SOURCES.find(([k]) => k === d.source) || PLAN_SOURCES[0];
     const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
@@ -451,8 +493,10 @@
     if (src[2] && !rec) return { error: `Name the ${src[1]} before you start a plan.` };
     const message = src[2] ? `From ${src[1]} ${rec}:\n\n${brief}` : brief, over = Array.from(message).length - PLAN_MESSAGE_MAX;
     if (over > 0) return { error: `The brief with its source is over ${PLAN_MESSAGE_MAX} characters: cut ${over} before you start a plan.` };
+    const cap = planCap(d.cap);
+    if (cap.error) return cap;
     const got = planSeatSent(d.planner, role, planModels, 'Planner', 'start a plan');
-    return got.error ? got : { body: Object.assign(got.seat, { message }) };
+    return got.error ? got : { body: Object.assign(got.seat, { message }, cap.usd === null ? {} : { usd: cap.usd }) };
   }
   // The most characters of one message to the planner: PLAN_MESSAGE_MAX of dashboard_server_plans.py, which counts
   // them as Python's len does (code points, not UTF-16 units). Start plan's brief box takes no more.
@@ -527,6 +571,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planBusy, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, planSeatOf, planRoster, planSeatMove, planStartBody, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planBusy, planTalk, planChat,
     planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();
