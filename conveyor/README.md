@@ -3,7 +3,8 @@
 ## Control
 
 `conveyor.sh control [<action>]` changes the control record; with no action it prints the record. When an action
-succeeds, it prints one line, `conveyor: control <action> <arguments>: saved`, and exits 0. To see the record after
+succeeds, it prints one line on stdout, `conveyor: control <action> <arguments>: saved`, and exits 0. A note, such as
+the line of a hold on an issue with a card in flight, goes to stderr. To see the record after
 the change, run `conveyor.sh control`. A refused action prints nothing on stdout: its error is on stderr. A new project starts
 on the values in `conveyor/lib/control-defaults.json`; a record keeps each value it sets.
 

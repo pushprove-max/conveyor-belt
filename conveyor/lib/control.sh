@@ -2172,6 +2172,7 @@ control() { # [action [arguments]]
   # askhold()), and a release (a now too) takes the note away (askunnote()). Bug it stops: an owner's hold on top of
   # the question's, or a hold set after a release, was released by a Foreman's retry (retryagain(), commands/retry.sh).
   case $a in hold) [ "${CONVEYOR_HOLDBY:-}" = ask ] || askother "$@" ;; release | now) askunnote "$@" ;; esac
+  [ "$a" != hold ] || [ -n "${CONVEYOR_HOLDBY:-}" ] || holdflight "$@"
   # A release of an issue the record's held does not list changes nothing there: it is held for another reason, or not
   # held. Say so on stderr (exit 0 stays), so the one who ran it does not take the issue for released. The Board's
   # release after it took the label off (CONVEYOR_UNLABELED) changed the label and released, so it says nothing.
@@ -2208,6 +2209,19 @@ control() { # [action [arguments]]
   [ -z "$pw" ] || ! x=$(jq -rn --argjson t "$pw" '$t + 1 - now | [., 1] | min | if . > 0 then . * 1000 | ceil / 1000 else 0 end') \
     || sleep "$x"
   if [ -z "$a" ]; then printf '%s\n' "$new"; else printf '%s\n' "$said"; fi
+}
+# The owner's hold of an issue whose card is in flight (open: no landed, closed or blocked line, opencards in
+# CARDPROCJQ, lib/run.sh) does not stop that card. One line on stderr for each such issue, as control()'s other
+# notes after a save, so the one who held it does not take the card for stopped: the hold counts for the parts of a
+# split of the card (they take the issue's hold) and for the issue's next card. Bug: the Foreman held issues a few
+# seconds after the loop picked them, and read the plain "saved" line as a stop. Records that do not read: no line.
+holdflight() { # <issue>...
+  local n c
+  for n; do
+    c=$(stdb ask issue cards "$n" 2>/dev/null | jq -rs --argjson n "$n" "$CARDPROCJQ"'map(select(.issue == $n))
+      | [opencards | .[0].card] | join(" ")' 2>/dev/null) || continue
+    [ -z "$c" ] || echo "conveyor: #$n has card $c in flight, and the hold does not stop it: the card runs on. The hold counts for the split parts of that card and for the next card of #$n" >&2
+  done
 }
 # control()'s write of an action it makes with jq (not CTLPY): the change f of the record c as read, checked for its
 # test rules, the span and issues of open added, and written (ctlput(), its dropped holds logged as <by>'s). Prints the

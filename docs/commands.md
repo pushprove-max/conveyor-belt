@@ -31,7 +31,9 @@
   an issue you released stays released. Release a held issue again to build it. A release of an issue that Split
   large issues cut into part cards keeps the issue held as their umbrella, and releases each part that the issue's
   hold held, with one line for each part. A part held for another reason (a wait on another part, a hold of its
-  own, or a wait for your yes to a visible change) stays held, and its line says why.
+  own, or a wait for your yes to a visible change) stays held, and its line says why. A hold of an issue that has a
+  card in flight does not stop that card: a line names the card and says that it runs on, and that the hold counts
+  for the split parts of that card and for the next card of the issue.
 - `conveyor.sh control now <issue>` puts one issue on the belt at the loop's next pick. It releases the issue as
   `control release` does, adds it to the `now` list of the control record and wakes the loop. The next pick takes a
   ready issue of `now` after a main-red fix card that a free lane starts, and before the queue order, with no lane or same-file check. When all slots are full, its card takes
@@ -250,10 +252,11 @@
   entry for each parent with its parts done (closed, or landed and not pushed) of all and its parts on the belt.
 - `conveyor.sh control` with no action prints the control record. Its other actions (pause, cap, order, rules, models,
   the judge, accounts, the dependency guard, the push check) are in `conveyor/README.md`, Control. When an action
-  succeeds, it prints one line, `conveyor: control <action> <arguments>: saved`, and exits 0: for example,
+  succeeds, it prints one line on stdout, `conveyor: control <action> <arguments>: saved`, and exits 0: for example,
   `conveyor.sh control hold 12` prints `conveyor: control hold 12: saved`. A hold or release of card IDs alone prints a
-  line for each card instead. A list of issues and card IDs together prints the one line. Run `conveyor.sh control` after it to see the record. A refused action prints nothing on
-  stdout: its error is on stderr.
+  line for each card instead. A list of issues and card IDs together prints the one line. A note, such as the line
+  of a hold on an issue with a card in flight, goes to stderr. Run `conveyor.sh control` after it to see the record.
+  A refused action prints nothing on stdout: its error is on stderr.
   `control order <issue>...` sets the whole order list, in the order given: it replaces the list, so give every
   issue that is to stay on it. With no issue, it is refused. `control order --was <json list> <issue>...` changes
   the list only when it holds the pins in the JSON list (each a string) now; else it is refused and the list stays as
