@@ -333,6 +333,10 @@ t_livehandoff() {
   status=$(COLUMNS=40 status_tail) || fail "status failed"
   kill -0 "$p" && ! grep -q " $p ended:" "$FD/waiter.log" || fail "live replacement marked dead: $(cat "$FD/waiter.log")"
   [[ $state = listening && $status = *'waiter: listening'* && $status != *'down since'* ]] || fail "$state / $status"
+  # Bug: macOS ps puts spaces after lstart. The untrimmed value never matched the trimmed one in waiter.pid, so the
+  # shell check took the live waiter for a different process and wrote its end line (watcher: down since).
+  state=$(ps() { if [[ " $* " == *" lstart= "* ]]; then printf '%s    \n' "$(command ps "$@")"; else command ps "$@"; fi; }; . "$SRC/lib.sh" && waiter_state)
+  [[ $state = listening ]] && ! grep -q " $p ended:" "$FD/waiter.log" || fail "a start time with spaces after it marked the live waiter: $state"
   echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $p Claude limit available" >> "$FD/waiter.log"
   kill -KILL "$p"
   wait "$p" 2>/dev/null
