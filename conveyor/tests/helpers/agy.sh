@@ -1,6 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
 # Case helpers of antigravity-opt.test.sh and antigravity.test.sh (agyruns() of healsengine39.test.sh too), kept apart so that the case files stay under their size limit.
 
+# A stub `agy` on PATH ($STUB): `agy models` lists two models, as agy does (a slug, then its name); `agy conversations
+# clean <id>` (tidy() after a card lands, agypurge() in lib/claudelast.sh) does nothing, so it does not write over the
+# session's files that the cases read; any other call
+# keeps its arguments, one a line (agy-args), its folder (agy-dir) and what it was given on stdin (agy-in), then runs
+# $STUB/agy-cmd, its output kept in agy-out too.
+agysetup() { # <issues json>
+  setup "$1"; agystub
+}
+agystub() {
+  # stub: agy is not installed where the tests run, and a real one would call Google's API
+  cat > "$STUB/agy" <<'EOF'
+#!/usr/bin/env bash
+set -o pipefail
+[ "$1" != models ] || { printf '%s\n' 'gem-1                Gem 1' 'gem-2-high           Gem 2 (High)'; exit 0; }
+[ "$1" != conversations ] || exit 0
+printf '%s\n' "$@" > "$STUB/agy-args"; pwd > "$STUB/agy-dir"; cat > "$STUB/agy-in"
+. "$STUB/agy-cmd" | tee "$STUB/agy-out"
+EOF
+  chmod +x "$STUB/agy"
+}
+
 # A card stopped by `control stop` in an agy session: the stopped line's model and usage, read from <worktree><file>
 # (the events on stdin) as stopped() (lib/session.sh) reads them, the step <of> and the live file naming gem-1; with
 # nolive, no live file (watch() removed it, as in session1()'s wait before a stalled step runs again).

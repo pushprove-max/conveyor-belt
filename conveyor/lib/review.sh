@@ -388,8 +388,8 @@ claudereview() { # <worktree> <brief> <instructions> <model> <effort>
 # default, another model family than the reviewer's), read-only, as a review does. A judge that
 # cannot run or fails, or whose answer holds no decision line that is read, changes nothing: every finding is accepted, as
 # with the judge off, and the line's judge says why (failed). No card is blocked by it. A decision line is read only when
-# it parses whole, names a finding of the review, and is the only decision line that names it (a summary line that starts
-# with its number does not count), and an accepted finding's line (an ACCEPT, or any answer for an always-accepted kind) holds a reason and its cost. Each finding with no such line is
+# it parses whole and names a finding of the review. The last such line for each finding counts. An accepted finding's
+# line (an ACCEPT, or any answer for an always-accepted kind) holds a reason and its cost. Each finding with no such line is
 # accepted (a line that names an unknown finding is dropped). An answer that is not read whole leaves the judge's line
 # with failed, decided (the findings decided from it) and raw (its last 2,000 characters).
 # Each accepted or outside finding also has its kind, effect (HARMRULE): what its failure does, never how likely it
@@ -510,6 +510,8 @@ judgemarks() { # <worktree> <the always-accepted kinds, a JSON array>
            place: (if ($ws | length) == 0 then "none" elif any($ws[]; changed) then "inside" else "outside" end),
            kind: ([$always[] | select(. as $k | $l | gsub("\\s*\\[E[0-9]+\\]"; "") | test("^\\[P[0-3]\\]\\[" + ($k | rx) + "\\]"; "i"))] | first)})'
 }
+# A refused tool matters only if the call fails or its answer cannot be read.
+JUDGEREFUSED='if .refused and .failed then .failed += ", the guard refused the tool \(.refused)" else . end | del(.refused)'
 # One judge call, read-only as a review is (claudereview(), codexreview(), opencodereview(), antigravityreview()): its answer in
 # <worktree>.judge. Prints its fields as one JSON object, {model, effort, sec} and, when they can be read, tokens,
 # usage and stats (turns, tool calls by name, models, as the review's line has them), and unread (why) when the usage
@@ -540,12 +542,12 @@ judgecall1() { # <worktree> <instructions> <the brief and the findings>: judgeca
   # the failed call too, so the step's time outside the calls (bookSec) does not hold it.
   ! loginfallback "$rc" "$agent" "$1.judge.events" "$1.judge.err" \
     || { f=$(PROXY_NOW=1 judgecall "$@"); rc=$?; plussec "$sec" "$f"; return $rc; }
-  jq -c --arg r "the judge call failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT")), or gave no answer" '. + {failed: $r}' <<<"$f"; return 1
+  jq -c --arg r "the judge call failed ($(exitsaid "$rc" "$REVIEW_TIMEOUT")), or gave no answer" '. + {failed: $r} | '"$JUDGEREFUSED" <<<"$f"; return 1
 }
 # One try of judgecall(), in its shell: it sets judgecall1()'s rc, sec (from s0, so a second try's holds the first's
 # too), f, mid and t; one that cannot start prints judgecall()'s failed line and fails.
 judgetry() { # <worktree> <instructions> <the brief and the findings>
-  local jl; rm -f "$1.judge" "$1.judge.events"
+  local jl answer; rm -f "$1.judge" "$1.judge.events"
   jqran jl judgelines.jq || { jq -cn '{failed: "the judge'\''s reading of its answer (jq/judgelines.jq) could not be read at this loop'\''s commit"}'; return 1; } # the file of the loop's commit, which fits its HEALSONE (lib/paths.sh)
   # Its live record names the step it is in: JUDGEGIT until its CLI starts (judgerun()); an agy judge's, CALLACT from the start.
   jq -cn --arg m "$model" --arg e "$effort" --arg s "${CALLSTEP:-review}" --arg a "$(if [ "$agent" = antigravity ]; then echo "${CALLACT:-the judge reads the findings}"; else echo "$JUDGEGIT"; fi)" '{step: $s, at: (now | todate), last: null, turns: 0, model: $m, action: $a} + (if $e == "" then {} else {effort: $e} end)' > "$1.live.tmp" && mv -f "$1.live.tmp" "$1.live"
@@ -568,7 +570,10 @@ judgetry() { # <worktree> <instructions> <the brief and the findings>
     # Its session, for tidy() to delete, as the review's (opencodereview()); not for the replay and sort judges, whose
     # worktrees are removed with no tidy() (lib/replay.sh, lib/heals.sh, lib/healsrejudge.sh), so nothing reads the file.
     case ${CALLSTEP:-} in replay | sort) ;; *) ocidkeep "$1" "$1.judge.events" ;; esac
-    [ $rc != 0 ] || jq -Rrn "$OPENCODEANSWER" "$1.judge.events" > "$1.judge" 2>/dev/null || rc=1
+    # A judge can decide before its last step. Other callers need just the final answer.
+    answer=$OPENCODEANSWER
+    [[ ${CALLSTEP:-review} != @(review|replay) ]] || answer='[inputs | fromjson? | objects | select(.type == "text") | .part.text? | strings] | join("\n") | select(. != "")'
+    [ $rc != 0 ] || jq -Rrn "$answer" "$1.judge.events" > "$1.judge" 2>/dev/null || rc=1
     git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
     f=$(jq -cRn --arg m "$model" --arg e "$effort" --argjson s "$sec" "$OCREVIEWREAD" "$1.judge.events" 2>/dev/null | tail -n 1 | jq -c '{model, effort, sec, tokens, usage, stats, unread} | .stats.models = [.model] | del(.[] | nulls)' 2>/dev/null) # OCREVIEWREAD gives model and stats in each object
   elif [ "$agent" = antigravity ]; then agyjudge "$1" "$2" "$3" "$model" "$effort" || return 1 # lib/agy.sh: it sets rc, sec and f
@@ -724,9 +729,9 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   elif [ -z "$before" ] || before="# Findings already declined on the cards of this issue"$'\n'"$before"$'\n\n'
     ! { light=$(judgelight) && lightok "$wt" || light=''
       j=$(fs=$(judgefindings "$wt" "${7:-}" "${8:-}"); JUDGEINLINE=$(judgeinlined "$fs") CALLSEAT=${light:-${CALLSEAT:-}} judgecall "$wt" "$(judgeprompt)" "$4"$'\n\n'"$back$before$outside$fs"); jr=$?; je=$(clock); [ "$jr" = 0 ]; }; then stood=1
-  # What it said of each finding: its one decision line that parses whole, an accepted one with its reason and cost,
-  # else the finding is accepted (a duplicate id, no decision line). Another line that starts with its number (a
-  # summary such as `F1 is a real problem`) does not cancel its one decision line. A line for no finding of the
+  # What it said of each finding: its last decision line, an accepted one with its reason and cost,
+  # else the finding is accepted. Another line that starts with its number (a
+  # summary such as `F1 is a real problem`) does not cancel its last decision line. A line for no finding of the
   # review is dropped. A line's bullet or list number (`- `, `1. `, `1) `) is not read. None read at all fails the answer. An always-accepted kind beats a decline and an OUTSIDE.
   # An ACCEPT or OUTSIDE reason's leading kind (`harm:`, `self-heals:`, `cleanup:`, `already guarded:` or `docs drift:`)
   # is its effect, taken off the reason (HARMRULE); heals marks the ones that go to a list (above, and HEALSEVERY). After `self-heals:`, a word of healways() and a colon is its heal, taken off too (any other word stays in the reason).
@@ -734,7 +739,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
       ($a | split("\n") | map(gsub("^([[:space:]`*-]|[0-9]+[.)])+|[[:space:]`*]+$"; "") | select(test("^F[0-9]+")))) as $said
       | ($said | map(capture(rx))) as $all
       | ($m[0] | map(. as $x | [$all[] | select((.n | tonumber) == $x.n)] as $d
-        | ((if ($d | length) == 1 then $d[0] as $d
+        | ((if ($d | length) > 0 then $d[-1] as $d
           | ($d.r | capture("^(?<r>.*?)[[:space:].;|,-]*Cost to every card:[[:space:]]*(?<c>.*[^[:space:]].*)$") // {r: $d.r, c: null}) as $rc
           | (if $d.d == "ACCEPT" then $rc.r elif $d.d == "OUTSIDE" then $d.r else "" end
             | capture("^(?<e>harm|self-heals|cleanup|already[ -]guarded|docs[ -]drift)[[:space:]]*:[[:space:]]*(?<r>.*[^[:space:]].*)$"; "i") // null
@@ -756,7 +761,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
           else null end)
           // {n: $x.n, finding: $x.finding, place: $x.place, accept: true, undecided: true, reason: "the judge gave no line for this finding that could be read", cost: null}))) as $s
       | ($fu == "" and any($s[]; .accept) and all($s[] | select(.accept); .effect | IN($k[])) and (any($s[]; .round1) | not)) as $every
-      | if all($s[]; .undecided) then error("none") else {whole: (all($s[]; .undecided | not) and ($all | length) == ($said | length) and ($said | length) == ($s | length)),
+      | if all($s[]; .undecided) then error("none") else {whole: (all($s[]; .undecided | not) and ($all | length) == ($said | length) and ($all | unique_by(.n | tonumber) | length) == ($s | length)),
         d: (if $every then $s | map(if .accept then .heals = true else . end) else $s end)} + (if $every then {every: true} else {} end) end' > "$wt.judge.said" 2>/dev/null; then
     j=$(jq -c --rawfile r "$wt.judge" '. + {failed: "the answer of the judge holds no decision line that could be read", decided: 0, raw: ($r | .[-2000:])}' <<<"$j"); stood=1
   elif ! guardsaid "$wt" || ! healsput "$1" "$2" "$area" "$wt.judge.said" "$wt"; then
@@ -803,7 +808,7 @@ judged() { # <card> <issue> <worktree> <brief> <the review's fields> [<the issue
   # E<n> ids), which the judge replay (lib/replay.sh) gives its judge in turn: the rounds file is not kept with the records.
   # It keeps the declined lines it was given (before, [] for none) and when it read them (read, before seatwait()): a
   # decline made or replaced while the judge waited for its CLI is newer than the list it read, and replay leaves it out. And judgedAt (je), when its call ended, before the lists' writes wait for their locks: the Board's judge bar ends there.
-  jq -ce --slurpfile j <(printf '%s' "${j:-null}") --arg b "$back" --arg d "$before" --arg rd "$readat" --arg je "$je" '. + {judge: ($j[0] | if . == null then . else . + {before: ($d | split("\n") | map(select(startswith("- ")))), read: $rd} + (if $je == "" then {} else {judgedAt: $je} end) end
+  jq -ce --slurpfile j <(printf '%s' "${j:-null}") --arg b "$back" --arg d "$before" --arg rd "$readat" --arg je "$je" '. + {judge: ($j[0] | '"$JUDGEREFUSED"' | if . == null then . else . + {before: ($d | split("\n") | map(select(startswith("- ")))), read: $rd} + (if $je == "" then {} else {judgedAt: $je} end) end
     | if $b == "" or . == null then . else . + {back: ($b | split("\n") | map(select(startswith("- "))))} end)}' <<<"$5" 2>/dev/null || printf '%s\n' "$5"
 }
 # The P3 findings the review still holds after the judge (judged()) are handled by the control record's rule P3 (the

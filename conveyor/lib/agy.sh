@@ -31,11 +31,15 @@ agystopped() { # <worktree> <build|fix|rebase|review> <model> <effort> <seconds>
   [ -z "$f" ] || ! jq -e '.usage == null' <<<"$f" >/dev/null 2>&1 || ! u=$(jq -cRne "$AGYSTEPS" "$o" 2>/dev/null) || f=$(jq -c --argjson u "$u" 'del(.unread) + $u' <<<"$f")
   printf '%s\n' "$f"
 }
-# The answer of an agy run: the response of its last result, its white space at the end cut (verdict() reads the last
-# line); nothing when it has none. AGYRESP: the jq function agyresp, of a result event's .result, its response with
-# the white space at the end cut: the one reader of it for AGYANSWER and agyjudge().
-AGYRESP='def agyresp: .response? | strings | sub("\\s+$"; "");'
-AGYANSWER=$AGYRESP'[inputs | fromjson? // empty | objects | select(.event == "result") | .result | agyresp] | last // "" | select(. != "")'
+# The last result and its text. With an empty response, use the agent's words since the previous result.
+AGYRESP='reduce (inputs | fromjson? | objects) as $e ({text: ""};
+  if $e.event == "step_update" and $e.step_update?.step_type? == "agent_response"
+    then .text += ($e.step_update.text_delta | strings // "")
+  elif $e.event == "result" then .answer = ($e.result | objects |
+    {structured_output, result: (.response | strings // "" | sub("\\s+$"; ""))})
+    | if .answer.result == "" then .answer.result = (.text | sub("\\s+$"; "")) else . end | .text = ""
+  else . end) | .answer | objects'
+AGYANSWER=$AGYRESP' | .result | select(. != "")'
 # One agy run, headless (agy -p), in the folder it is called in: the prompt on stdin, given to agy as one user message
 # of stream-JSON input (stdin then ends, so agy ends after that turn), with an empty -p prompt, as agy refuses a prompt
 # of words with stream-JSON input and takes the next flag for the prompt when -p has no value, its events as stream-JSON lines on stdout, on
@@ -49,6 +53,9 @@ agyexec() { # <time limit, in seconds> <model, or empty for agy's own (agysignin
   local m e=() mo=() t=$1; m=$(jq -Rsc '{event: "user", message: {content: sub("\n$"; "")}}') || exit 1
   [ -z "$2" ] || mo=(--model "$2"); [ -z "${3:-}" ] || e=(--effort "$3")
   shift $(($# < 3 ? $# : 3))
+  unset CONVEYOR_AGY_FORM
+  local flag
+  for flag in "$@"; do [ "$flag" != --json-schema ] || export CONVEYOR_AGY_FORM=1; done
   exec "${KEEP[@]}" timeout --kill-after=30 "$t" agy -p '' --input-format stream-json --output-format stream-json \
     --disable-slash-commands --settings "$AGYSETTINGS" --print-timeout "${t}s" "${mo[@]}" "${e[@]}" "$@" <<<"$m"
 }
@@ -97,13 +104,14 @@ agysay() {
 # that tracks its own .agents/hooks.json starts no agy session, as the guard's file would replace it.
 # With readonly (a review, a judge call, a test action or an ask: agyro()), the hook is the guard's read-only one,
 # which needs no settings file, with no Stop hook (it changes nothing to lint), and a folder that is no git worktree (an ask's scratch folder) has no exclude file.
-agyready() { # <worktree> [readonly]
+agyready() { # <worktree> [readonly] [refused tool file]
   local g=${AGY_GUARD%/*}/../opencode x c s='' ro=${2:-}
   command -v agy >/dev/null || { echo "agy is not on PATH, for the Antigravity model"; return 1; }
   command -v node >/dev/null || { echo "node is not on PATH, for the agy guard hook: an agy session would run without the command guards, so it does not start"; return 1; }
   [ -f "$AGY_GUARD" ] && [ -f "${AGY_GUARD%/*}/mcp.mjs" ] && [ -f "$g/screen.mjs" ] && [ -x "$g/guard.sh" ] \
     || { echo "the agy guard hook $AGY_GUARD (or mcp.mjs, opencode/screen.mjs or opencode/guard.sh beside it) is missing: an agy session would run without the command guards, so it does not start"; return 1; }
   if [ "$ro" = readonly ]; then c="node $(sq "$AGY_GUARD") --readonly $(sq "$1")"
+    [ -z "${3:-}" ] || c+=" $(sq "$3")"
   else [ -s "$1.settings" ] || { echo "the card's settings file $1.settings is missing: an agy session would run without the command guards, so it does not start"; return 1; }
     [ -f "${AGY_GUARD%/*}/stop.sh" ] || { echo "the agy Stop hook ${AGY_GUARD%/*}/stop.sh is missing: an agy session would end without its lint check, so it does not start"; return 1; }
     c="node $(sq "$AGY_GUARD") $(sq "$1.settings") $(sq "$1")" s="bash $(sq "${AGY_GUARD%/*}/stop.sh") $(sq "$1")"; fi
@@ -124,17 +132,19 @@ agyready() { # <worktree> [readonly]
 }
 # One agy review, called by review() (lib/review.sh) and ending as it does, run as opencodereview() runs an OpenCode
 # one: the same prompt, with its shell said by agysay() (noshell()) and no copy of AGENTS.md (agy reads the worktree's by itself), the
-# same answer file and spent file, its fields AGYREAD's, its answer the response of its result (AGYANSWER), read only
+# same answer file and spent file, its fields AGYREAD's, its answer the result's response or, if empty, the agent's text (AGYANSWER), read only
 # when the result says it succeeded. It runs read-only (agyro()), with <worktree>.rv added to its folders; should a
 # write get through all the same, the worktree is put back to the change review() was given.
 antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
-  local rc sec f s p no='' kn=''
-  s=$(agyready "$1" readonly) || { echo "the reviewer is the Antigravity model $4, and its session cannot start: $s; or set another reviewer (conveyor.sh control reviewer)"; return 1; }
+  local rc sec f s p no='' kn='' refused=''
+  s=$(agyready "$1" readonly "$1.rv/refused") || { echo "the reviewer is the Antigravity model $4, and its session cannot start: $s; or set another reviewer (conveyor.sh control reviewer)"; return 1; }
   p=$(noshell "$1" "$2" "$3" "$(agysay)" noagents) || { echo "$p"; return 1; }
   serenaargs "$1" review antigravity # Serena by the rule Serena (lib/serena.sh): its .agents/mcp_config.json and SERENA_SAY
   sec=$SECONDS
   (agyro "$1" "$4" "$5" --add-dir "$1.rv" <<<"$p$SERENA_SAY"$'\n\n'"$2" > "$1.events" 2> "$1.err" 8>&-) &
-  watch $! "$1.events" "$1.live" review "$4" antigravity "$5" antigravity; rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"; agyidkeep "$1" "$1.events" # its conversation, which tidy() cleans (lib/claudelast.sh)
+  watch $! "$1.events" "$1.live" review "$4" antigravity "$5" antigravity; rc=$?; sec=$((SECONDS - sec))
+  [ ! -s "$1.rv/refused" ] || refused=", the guard refused the tool $(<"$1.rv/refused")"
+  rm -rf "$1.rv"; agyidkeep "$1" "$1.events" # its conversation, which tidy() cleans (lib/claudelast.sh)
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || { echo "the worktree could not be put back after the review"; return 1; }
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.events" 2>/dev/null | tail -n 1)
   jq -e 'objects | has("ok")' <<<"$f" >/dev/null 2>&1 \
@@ -152,35 +162,37 @@ antigravityreview() { # <worktree> <brief> <instructions> <model> <effort>
     || { signinstop review; s=$(nostartkept "$kn"); f=$(jq -c --argjson s "$NOSTART_START" '. + {start: $s}' <<<"$f"); }
   jq -c '{step: "review"} + del(.ok)' <<<"$f" > "$1.spent"
   [ ! -e "$1.stalled" ] || { s="stalled at review: no progress since $(<"$1.stalled")$kn"; no=2; }
-  echo "$s"; return "${no:-1}"
+  echo "$s$refused"; return "${no:-1}"
 }
 # One agy judge call, judgecall()'s (lib/review.sh), run as an agy review is (agyro(), with --add-dir), with the staged change a file
 # given to it alone: its answer in <worktree>.judge, and judgecall1()'s rc, sec and f set (its fields, as judgecall()
 # prints them). One that cannot start prints judgecall()'s failed line and fails. The review's judge and its replay
 # get schema/judge.schema.json (--json-schema), as a Claude judge does: the structured_output of the last result
 # becomes the lines judged() reads (jq/judgelines.jq), and with none, or no decision line from it, the answer is the
-# result's response, its white space at the end cut (agyresp, AGYRESP, as AGYANSWER reads it).
+# result's response or the agent's text (AGYRESP).
 agyjudge() { # <worktree> <instructions> <the brief and the findings> <model> <effort>
-  local p js=() jl
+  local p js=() jl refused=''
   jqran jl judgelines.jq || { jq -cn '{failed: "the judge'\''s reading of its answer (jq/judgelines.jq) could not be read at this loop'\''s commit"}'; return 1; } # the file of the loop's commit, which fits its HEALSONE (lib/paths.sh)
-  p=$(agyready "$1" readonly) || { jq -cn --arg m "$4" --arg r "$p" '{model: $m, failed: "the judge is the Antigravity model \($m), and its session cannot start: \($r)"}'; return 1; }
+  p=$(agyready "$1" readonly "$1.rv/refused") || { jq -cn --arg m "$4" --arg r "$p" '{model: $m, failed: "the judge is the Antigravity model \($m), and its session cannot start: \($r)"}'; return 1; }
   [[ ${CALLSTEP:-review} != @(review|replay) ]] || { p=$(<"$CODE/schema/judge.schema.json") && js=(--json-schema "${p//$'\n'/}"); } \
     || { jq -cn '{failed: "the answer form of the judge (schema/judge.schema.json) could not be read"}'; return 1; }
   rm -rf "$1.rv"; mkdir "$1.rv" && git -C "$1" diff --cached > "$1.rv/staged.diff" || { jq -cn '{failed: "the staged change could not be written for the judge"}'; return 1; }
   serenaargs "$1" "$([ "${CALLSTEP:-review}" != review ] || echo judge)" antigravity # Serena for a card's judge, by the rule Serena (lib/serena.sh)
   # Told of the file of the staged change only when the message does not hold it whole (judgediffsay(), lib/judgerun.sh).
   p=$2$SERENA_SAY; [ -z "${JUDGEINLINE:-}" ] || p+=$'\n\n'"$(agysay)."; p+=$(judgediffsay "$1" "$(agysay)")
-  (agyro "$1" "$4" "$5" --add-dir "$1.rv" "${js[@]}" <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec)); rm -rf "$1.rv"
+  (agyro "$1" "$4" "$5" --add-dir "$1.rv" "${js[@]}" <<<"$p"$'\n\n'"$3" > "$1.judge.events" 2> "$1.judge.err" 8>&-); rc=$?; sec=$((SECONDS - sec))
+  [ ! -s "$1.rv/refused" ] || refused=$(<"$1.rv/refused")
+  rm -rf "$1.rv"
   # A card's judge call (review, fix or build) keeps its conversation for tidy() to clean; a replay's or sort's
   # folder is no card worktree, and tidy() never runs on it.
   [[ ${CALLSTEP:-review} != @(review|fix|build) ]] || agyidkeep "$1" "$1.judge.events"
   f=$(jq -cRn --arg m "$4" --arg e "$5" --argjson s "$sec" "$AGYREAD" "$1.judge.events" 2>/dev/null | tail -n 1)
   [ $rc != 0 ] || { [ "$(jq -r .ok <<<"$f" 2>/dev/null)" = true ] \
-    && jq -Rrn "$AGYRESP"'[inputs | fromjson? // empty | objects | select(.event == "result")] | last | .result | objects
-      | {structured_output, result: (agyresp // null)} | '"$HEALSONE$jl"' | select(. != "")' \
+    && jq -Rrn "$AGYRESP"' | '"$HEALSONE$jl"' | select(. != "")' \
       "$1.judge.events" > "$1.judge" 2>/dev/null; } || rc=1
   git -C "$1" restore -q --worktree -- . && git -C "$1" clean -fdq || rc=1
-  f=$(jq -c '{model, effort, sec, tokens, usage, stats, unread} | if .stats then .stats.models = [.model] else . end | del(.[] | nulls)' <<<"$f" 2>/dev/null)
+  [ -n "$f" ] || f='{}'
+  f=$(jq -c --arg refused "$refused" '{model, effort, sec, tokens, usage, stats, unread, refused: ($refused | select(. != "") // null)} | if .stats then .stats.models = [.model] else . end | del(.[] | nulls)' <<<"$f" 2>/dev/null)
   return 0
 }
 # The first line of the reason of an agy session that ended with an exit that is not 0 (session1() adds what the
