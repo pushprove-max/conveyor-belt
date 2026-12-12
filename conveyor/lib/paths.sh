@@ -375,15 +375,17 @@ cardaccts() { # <control record>
 # The guard's reading for the control record, {time, pct}: the highest of the readings of the accounts a card started
 # on it uses (cardaccts), so an account at its limit holds back every card that would use it. Asked for (reading)
 # with ask (with fresh: asked whatever the age of the last asking, reading fresh), else from the readings file alone
-# (lastread). Nothing when none of them has a reading. The weekly limit is
+# (guardlast). With health, a passed reset can give a state without a percent. The weekly limit is
 # Claude's: an OpenCode or Codex builder runs on no Claude account, so its account is not read unless a fix or testFix
 # seat runs on Claude (with a Codex reviewer and no Claude repair seat, none is, and Claude's limit holds no card back). Nor is the account of a role on an API route (subroles()): it is
 # billed per token and has no usage limit, so with every role on one the loop asks for no reading before a pick.
 # With SEATCARD set to an issue, the accounts of that issue's card, on the seats the record keeps for it (seat()):
 # pick holds that card alone when one of them is at the guard (cardheld(), lib/pick.sh).
-guardread() { # <control record> [ask | fresh]
+guardread() { # <control record> [ask | fresh | health]
   local a f=''; [ "${2:-}" != fresh ] || f=fresh
-  subaccts "$1" | cut -d ' ' -f 2- | sort -u | while IFS= read -r a; do if [ -n "${2:-}" ]; then ACCT=$a reading $f; else ACCT=$a lastread; fi; done \
+  subaccts "$1" | cut -d ' ' -f 2- | sort -u | while IFS= read -r a; do
+    if [ -n "${2:-}" ]; then ACCT=$a reading "$f" "$2"; else ACCT=$a guardlast; fi
+  done \
     | jq -cs 'max_by(.pct) // empty'
 }
 # The accounts of cardaccts() whose usage limit is read, each line as "<build|fix|review> <account>": the builder's (the
@@ -415,7 +417,7 @@ guardaccts() { # <control record>
   subaccts "$1" | while read -r s a; do
     if [ -n "$a" ]; then f=$(acctdir "$a") && f=$(claudejson "$f") || f=''; else f=$HOME/.claude.json; fi
     e=''; [ -z "$f" ] || e=$(jq -r '.oauthAccount.emailAddress | strings' "$f" 2>/dev/null) || e=''
-    r=$(ACCT=$a lastread); [ -n "$r" ] || r=null
+    r=$(ACCT=$a guardlast); [ -n "$r" ] || r=null
     jq -cn --arg a "$a" --arg s "$s" --arg e "$e" --argjson r "$r" \
       '{account: (if $a == "" then null else $a end), uses: [$s], pct: $r.pct, readAt: $r.time, email: (if $e == "" then null else $e end)}'
   done | jq -cs 'group_by(.account) | map(.[0] + {uses: map(.uses[])})'

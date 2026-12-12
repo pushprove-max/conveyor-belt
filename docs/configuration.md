@@ -1896,6 +1896,12 @@ It skips an account that only the judge uses.
 When Claude supplies them, Conveyor saves the weekly reset time, five-hour usage and five-hour reset time in
 `limit.jsonl`. In `conveyor.sh health`, `guard.fiveHourAvailable` is true if the selected weekly reading includes
 five-hour usage, even at 0%. It is false if that value or the reading is missing.
+
+`guard.state` is `fresh` while the reading is within `tunables.limitOld` in the project pack.
+If Claude stops answering, an older reading at or above the guard still pauses picks until the weekly reset
+(`stale-held`). At reset, picks can resume while Conveyor waits for a new reading (`reset-pending`).
+Without a valid reset time, an old reading cannot pause picks. Conveyor leaves old readings out of card results.
+
 A role on the second route is billed per token and has no usage limit. Conveyor does not read the usage limit of its
 account, and it does not wait for one before a pick. A `fallback` role's account is read, because each of its sessions
 starts on the CLI's own login. When no role runs on the subscription, the Usage limit row in Health says `API route: no

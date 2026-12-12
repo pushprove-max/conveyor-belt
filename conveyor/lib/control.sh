@@ -185,7 +185,7 @@ notwhole() {
   local e; e=$([ ! -s "$CONTROL" ] || ctlcheck --names "$CONTROL")
   echo "$CONTROL is not a whole control record${e:+ ($e)}; nothing is picked while it stands"
 }
-# The newest Claude weekly limit reading, as {time, pct}, or nothing when there is none younger than LIMIT_OLD.
+# The newest Claude weekly limit reading, within LIMIT_OLD for telemetry or until reset for the guard.
 # It first asks for a new one when the last asking is LIMIT_TTL old; one asker at a time, and never under the card
 # records' lock (the question goes over the network). A question that fails leaves no line. With fresh (the after
 # reading of a closing line) it asks whatever the age of the last asking, waiting for an asker already at it,
@@ -195,7 +195,7 @@ notwhole() {
 # The question has 30 s times the load factor (loadfactor(), LOADSCALE: lib/testrun.sh), as a push has its pushTimeout:
 # a busy machine answers more slowly, and a question cut off leaves no reading. A fresh caller waits
 # 10 s more than that for an asker already at it. Where testrun.sh is not loaded, the limit stays 30 s.
-reading() { # [fresh]
+reading() { # [fresh] [guard | health]
   local t0 asked=$LIMIT.asked${ACCT:+.$ACCT}; t0=$(date +%s)
   [ -n "$GITHUB" ] || ( lim=$(awk -v n=30 -v f="$(loadfactor 2>/dev/null)" "${LOADSCALE:-}" 2>/dev/null) && [[ $lim =~ ^[0-9]+$ ]] || lim=30
     if [ "${1:-}" = fresh ]; then flock -w $((lim + 10)) 7 || exit 0; [ "$(cat "$asked" 2>/dev/null || echo 0)" -le "$t0" ] || exit 0
@@ -214,7 +214,7 @@ reading() { # [fresh]
     stdb append limit <<<"$row"
     stdb keep limit 4000 2000
   ) 7>>"$LIMIT.lock"
-  lastread
+  if [ -n "${2:-}" ]; then guardlast "$2"; else lastread; fi
 }
 # What a pick does now, from the control record ("" when it does not read) and the reading's percent ("" for none):
 # running, paused, stopped, "paused by guard", "paused by daily limit" (below), "paused: free disk <n> GB under the <floor> GB floor" (the card folder's

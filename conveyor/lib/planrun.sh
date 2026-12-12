@@ -292,7 +292,7 @@ planacct() {
     [[ $g == *$'\n'"$a"$'\n'* ]] || { printf '%s\n' "$a"; return 0; }
     [ -n "$f" ] || f=$a$'\n'
   done < <(printf '\n'; acctnames | jq -r '.[]')
-  a=${f%$'\n'}; p=$(ACCT=$a lastread | jq -r '.pct // empty' 2>/dev/null)
+  a=${f%$'\n'}; p=$(ACCT=$a guardlast | jq -r '.pct // empty' 2>/dev/null)
   if [ -n "$p" ] && jq -en --argjson c "${c:-null}" --argjson p "$p" '$c.guard != null and $p >= $c.guard' > /dev/null 2>&1; then
     echo "the usage limit holds the cards back now: the plan can start when it lets them go on, or with an account for plans in the host file ($HOST)"
     return 1

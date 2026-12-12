@@ -113,6 +113,32 @@ t_control() {
   echo '{"mode":"sideways"}' > "$C"; loop run >/dev/null 2>&1 && fail "a run went on over a control record that does not read" # loop: the run's exit over the record
   [ -z "$(picks)" ] && [ "$(loop health | jq -r .state)" = "control record unreadable" ] || fail "an unreadable record: $(picks) $(loop health)"
 }
+# An outage dropped the hold before reset. Keeping it must not put stale usage on a closing line.
+t_guardoutage() {
+  local reset want state pick h snap
+  controlsetup "$(issue 5 2026-01-01 P2 | jq -s .)"
+  ctl guard 50 >/dev/null
+  export CONVEYOR_LIMIT_CMD='exit 1'
+  for reset in 3600 0; do
+    jq -cn --argjson s "$reset" '{time: (now - 7200 | todate), pct: 50,
+      resetsAt: (now + $s | todate | sub("Z$"; ".000000+00:00"))}' >> "$S/limit.jsonl"
+    if [ "$reset" = 0 ]; then
+      want=reset-pending state=running pick=5
+    else
+      want=stale-held state="paused by guard" pick=''
+    fi
+    h=$(loop health) || fail "health failed"
+    snap=$(loop snapshot --fresh | jq -c .health) || fail "snapshot failed"
+    fx_in 'ending && drypick "$STUB/issues.json" "${CONTROL%/*}"'
+    [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$(printf '{}\n%s' "$pick")" ] \
+      || fail "$want: ending and pick gave $(cat "$T/$CASE/run.out")"
+    for h in "$h" "$snap"; do
+      jq -e --arg s "$state" --arg w "$want" '.state == $s and .guard.state == $w and .guard.missing == ($w == "reset-pending")' <<<"$h" >/dev/null \
+        || fail "$want: $(jq -c '[.state,.guard]' <<<"$h")"
+    done
+  done
+}
+
 t_controlpick() {
   controlsetup "$(jq -cs . <(issue 5 2026-01-01 P2) <(issue 6 2026-02-01 P1 area:billing) <(issue 8 2026-03-01 P2) <(issue 9 2026-04-01 P0))"
   # The pick is the loop's own (drypick(), as `pick --dry`) on the case's records, in one engine shell (fx_in): no card
@@ -135,7 +161,7 @@ t_controlpick() {
   ctl order 9 >/dev/null; ctl guard 50 >/dev/null
   echo '{"seven_day":{"utilization":50}}' > "$STUB/limit"
   out=$(loop run 2>&1); [ -z "$(picks)" ] && grep -q 'the loop is paused by guard' <<<"$out" || fail "a reading at the guard did not pause the loop: $(picks) $out" # loop: the run's own guard message and recorded reading
-  [ "$(loop health | jq -c '[.state, .guard.at, .guard.reading, .guard.missing]')" = '["paused by guard",50,50,false]' ] || fail "health under the guard: $(loop health)"
+  [ "$(loop health | jq -c '[.state, .guard.at, .guard.reading, .guard.missing, .guard.state]')" = '["paused by guard",50,50,false,"fresh"]' ] || fail "health under the guard: $(loop health)"
   rm "$S/limit.jsonl"; rm "$STUB/limit"
   # No reading: running, and health says it is missing. A reading of 49, asked for as the loop asks (guardread): the
   # picks in order, each pick's issue then given a picked line as the loop writes it: #9 (ordered first), #5, then

@@ -154,7 +154,9 @@ the note under **Pause all projects** say what the button does, at each width.
     shows **Paused by guard**. A line under it shows the reading, the guard and when picks resume: "Picks held by the
     usage guard: 62% of 50%; picks resume when the weekly reading falls under 50%, or the guard is set above 62% or
     turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)." A guard of 55% does not
-    resume picks at a reading of 62%. Right after you save another guard or daily dollar limit in Rules, and until the
+    resume picks at a reading of 62%. If Claude stops answering, an old reading can keep picks paused until
+    the weekly reset time that Claude gave with the reading.
+    Right after you save another guard or daily dollar limit in Rules, and until the
     Board gets new data, the state, the line and the guard's mark on the **Weekly Claude limit used** bar keep the guard and the limit that the Board's data was read with. The project's row of **Projects and Foremen** shows no reading, so it says to set
     the guard above the weekly reading, or to turn it off.
     When you click **Resume** after you change the guard or the daily limit in Rules, and until the Board gets new

@@ -348,6 +348,11 @@ def subaccts(h):
 
 def lastread(f, acct):
     """lastread(): the account's last reading and five-hour availability, None when it has none LIMIT_OLD new."""
+    return guardlast(f, acct, "telemetry")
+
+
+def guardlast(f, acct, mode="guard"):
+    """Keep old readings until the weekly reset. Only health needs to know when it passed."""
     (lines,) = records.ask(f.st, [("limit", [acct])])
     if not lines:
         return None
@@ -357,9 +362,25 @@ def lastread(f, acct):
         return None
     t = fromdate_or(last.get("time"))
     old = f.tun("limitOld")
-    if t is None or old is None or time.time() - t > old:
+    now = time.time()
+    if t is None or old is None:
         return None
-    return {"time": last["time"], "pct": last["pct"], "fiveHourAvailable": isnum(last.get("fiveHourPct"))}
+    row = {"time": last["time"], "pct": last["pct"], "fiveHourAvailable": isnum(last.get("fiveHourPct"))}
+    stale = now - t > old
+    if mode == "telemetry":
+        return None if stale else row
+    if stale:
+        reset = last.get("resetsAt")
+        match = isinstance(reset, str) and re.fullmatch(r"([0-9-]{10}T[0-9:]{8})([.][0-9]+)?(?:Z|[+]00:00)", reset)
+        if not match:
+            return None
+        iso = match[1] + "Z"
+        end = fromdate_or(iso)
+        if end is None or todate(end) != iso:
+            return None
+        if now >= end + float(match[2] or 0):
+            return {"state": "reset-pending"} if mode == "health" else None
+    return {**row, "stale": stale}
 
 
 def acctdir(f, a):
@@ -375,7 +396,7 @@ def guardaccts(h):
             p = os.path.join(f.home, ".claude.json")
         e = readjson(p) if p != "/.claude.json" else None
         e = ((e or {}).get("oauthAccount") or {}).get("emailAddress") if isinstance(e, dict) else None
-        r = lastread(f, a) or {}
+        r = guardlast(f, a) or {}
         x = {"account": a or None, "uses": [s], "pct": r.get("pct"), "readAt": r.get("time"),
              "email": e if isinstance(e, str) and e else None}
         if x["account"] in by:
@@ -390,7 +411,7 @@ def reading(f, acct):
     lim = os.path.join(f.st, "limit.jsonl")
     if not f.github:
         _ask(f, acct, lim)
-    return lastread(f, acct)
+    return guardlast(f, acct, "health")
 
 
 def _ask(f, acct, lim):
@@ -438,7 +459,7 @@ def guardread(h, ask=False):
     """guardread(): the highest reading of the accounts the guard reads, None with none."""
     best = None
     for a in sorted({a for _, a in subaccts(h)}):
-        r = reading(h.f, a) if ask else lastread(h.f, a)
-        if r is not None and (best is None or r["pct"] >= best["pct"]):
+        r = reading(h.f, a) if ask else guardlast(h.f, a)
+        if r is not None and (best is None or "pct" not in best or ("pct" in r and r["pct"] >= best["pct"])):
             best = r
     return best

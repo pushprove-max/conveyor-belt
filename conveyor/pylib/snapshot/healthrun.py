@@ -349,7 +349,12 @@ def body(f, k, c, r, old, v):
     sk = stuck.stuck(x)
     lp_ = health.lineparts(r, old, set(v["ahead"]), now, c, yes, lintyes, f.o.get("privshut") or "")
     g = c.get("guard") if isinstance(c, dict) else None
-    rd = v["guard"]
+    rd = v["guard"] or {}
+    guardstate = rd.get("state")
+    if rd.get("stale") is False:
+        guardstate = "fresh"
+    elif rd.get("stale") and rd["pct"] >= g:
+        guardstate = "stale-held"
     try:
         tr = f.get("test.report")
     except PackError:
@@ -358,8 +363,8 @@ def body(f, k, c, r, old, v):
     red = k.redpush or []
     out = {"time": todate(now), "dayEnds": dayends(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
            "commit": m.commit, "state": m.state, "reason": m.why or None, "runState": m.runst, "nowMax": f.nowmax,
-           "guard": {"at": g, "reading": (rd or {}).get("pct"), "readAt": (rd or {}).get("time"), "missing": g is not None and rd is None,
-                     "fiveHourAvailable": (rd or {}).get("fiveHourAvailable", False), "said": m.gsaid or None},
+           "guard": {"at": g, "reading": rd.get("pct"), "readAt": rd.get("time"), "missing": g is not None and "pct" not in rd,
+                     "state": guardstate, "fiveHourAvailable": rd.get("fiveHourAvailable", False), "said": m.gsaid or None},
            "start": c.get("start") if isinstance(c, dict) else None, "newest": r[-1].get("time") if r else None,
            "blocked": lp_["blocked"], "waiting": lp_["waiting"], "asks": stuck.asks(cs), "stuck": sk, "longWait": stuck.waitlong(x, sk),
            "engineStopped": v["st"]["engine"], "waitingOnCard": stuck.waitingoncard(x), "unpushed": lp_["unpushed"],

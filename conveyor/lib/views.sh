@@ -607,7 +607,7 @@ health() {
   fi
   cap=$(capnow "$c") || cap=null
   # The guard's reading is that of the accounts the next card will use.
-  [ "$(jq -r .guard <<<"$c")" = null ] || r=$(guardread "$c" ask); [ -n "$r" ] || r=null
+  [ "$(jq -r .guard <<<"$c")" = null ] || r=$(guardread "$c" health); [ -n "$r" ] || r=null
   # The loop runs while its run lock is held and loop.json names no gone loop (saysloop(), lib/paths.sh: issue 2710).
   { ( flock -n 9 ) 9>>"$STATE.run" || { saysloop; [ $? = 1 ]; }; } && loop=false
   # The engine (the loop's own process, as loop.json names it, idle or running cards) while the loop runs, and each
@@ -787,7 +787,8 @@ health() {
              waitedOn: [(($v.waited.behind | arrays) // [$h])[] | strings | holder(.)]}];
     {time: ($now | todate), repo: $repo, loop: $loop, room: $room, machine: $machine, cores: $cores, commit: $commit, state: $state, reason: (if $why == "" then null else $why end),
        guard: {at: $ctl.guard, reading: $r.pct, readAt: $r.time, fiveHourAvailable: ($r.fiveHourAvailable // false),
-         missing: ($ctl.guard != null and $r == null), said: (if $gsaid == "" then null else $gsaid end)}, start: $ctl.start, newest: (last.time // null),
+         state: (if $r.stale == false then "fresh" elif $r.stale and $r.pct >= $ctl.guard then "stale-held" else $r.state end),
+         missing: ($ctl.guard != null and $r.pct == null), said: (if $gsaid == "" then null else $gsaid end)}, start: $ctl.start, newest: (last.time // null),
        # Not a card blocked to be shut at once for a privacy hit (PRIVSHUT, privshut(), lib/cardland.sh): the engine
        # shuts it, and nothing waits for the owner there, so the Foreman has nothing to wake for (needsask() too).
        blocked: ($b | map(select(.reason | startswith($yes) or startswith($lintyes) or ($priv != "" and startswith($priv)) | not))),

@@ -354,7 +354,9 @@ t_dry() {
   jq -c '.guard = 50' "$d/control.json" > "$STUB/c.new" && mv "$STUB/c.new" "$d/control.json"
   jq -cn '{time: (now | todate), pct: 50}' > "$d/limit.jsonl"
   [ "$(loop pick --dry --issues "$STUB/issues.json" --state "$d")" = '' ] || fail "a dry pick ignored the guard"
-  # A reading older than limitOld is no reading, as in the loop: the guard does not hold and 6 is picked.
+  # An old reading without a valid reset must not hold the queue indefinitely.
+  echo '{"time":"2020-01-01T00:00:00Z","pct":50,"resetsAt":"2099-02-31T00:00:00Z"}' > "$d/limit.jsonl"
+  [ "$(loop pick --dry --issues "$STUB/issues.json" --state "$d")" = 6 ] || fail "an impossible reset held a dry pick"
   echo '{"time":"2020-01-01T00:00:00Z","pct":50}' > "$d/limit.jsonl"
   [ "$(loop pick --dry --issues "$STUB/issues.json" --state "$d")" = 6 ] || fail "a dry pick held the guard on an expired reading"
   # A paused record picks nothing (the guard lifted, so only the pause can stop it); a missing state folder is a usage error.

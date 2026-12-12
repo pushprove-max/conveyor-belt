@@ -742,12 +742,25 @@ machinedaywhy() {
 # The measurements (README.md). The newest weekly limit reading's percent, from the readings file
 # only (nothing is asked here): nothing when none is younger than LIMIT_OLD. Each is the account's in use (ACCT): a
 # line names its account, and one that names none is the default login's.
-lastread() {
+lastread() { guardlast telemetry; }
+# Only health needs to distinguish a passed reset from a missing reading.
+guardlast() { # [telemetry | health]
   { if [ "$LIMIT" = "${STATE%/*}/limit.jsonl" ] && [ -z "${DRYPICK:-}" ]; then stdb ask limit "$ACCT"; else cat "$LIMIT"; fi; } 2>/dev/null \
-    | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" 'last(inputs | fromjson? | objects
+    | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" --arg mode "${1:-}" '
+      def reset:
+        strings | capture("^(?<t>[0-9-]{10}T[0-9:]{8})(?<frac>[.][0-9]+)?(Z|[+]00:00)$")
+        | (.t + "Z") as $iso | ($iso | fromdate?) as $sec
+        | select(($sec | todate) == $iso) | $sec + (("0" + .frac) | tonumber);
+      last(inputs | fromjson? | objects
         | select((.account // "") == $a and (.pct | type == "number") and (.time | type == "string")))
-      | select(now - (.time | fromdate) <= $old)
-      | {time, pct, fiveHourAvailable: (.fiveHourPct | type == "number")}' 2>/dev/null
+      | now as $now | ($now - (.time | fromdate) > $old) as $stale
+      | {time, pct, fiveHourAvailable: (.fiveHourPct | type == "number")} as $r
+      | if $mode == "telemetry" then $r | select($stale | not)
+        elif $stale | not then $r + {stale: false}
+        else (.resetsAt | reset) as $end
+          | if $now < $end then $r + {stale: true}
+            elif $mode == "health" then {state: "reset-pending"} else empty end
+        end' 2>/dev/null
 }
 lastpct() { lastread | jq -r .pct; }
 # The fields a closing line (landed, closed, blocked) adds: {limit} when there is a reading, else {}.
