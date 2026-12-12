@@ -101,6 +101,33 @@ t_mockupdiffplanlist() {
     || fail "mockup-diff.mjs --inert with --data did not name the command with no --inert (rc $rc): $out"
 }
 
+# Bug it catches (F1 of #3268's follow-up): a snapshot's api object took only api/ paths, so it could not hold the
+# plan's mockup source (GET plan/mockup?…&source=1, parts/plan-mockup.js fetchDoc), and stage 5's Mockup control map
+# never drew its rows: each `@k` chip of the map showed `only in mockup`. The snapshot's plan/mockup text is served as
+# text/plain, as the host serves it. One CLI run: main() reads the snapshot and the real Board page reads the source.
+t_mockupdiffplanmockup() {
+  command -v node >/dev/null || fail "node is needed to run mockup-diff.mjs"
+  local d=$T/$CASE md=$SRC/../.claude/scripts/mockup-diff.mjs b=$SRC/../.claude/dashboard/index.html out rc page
+  node -e 'require.resolve("jsdom", { paths: [process.argv[1]] })' "${md%/*}" 2>/dev/null \
+    || { echo "note [$CASE]: jsdom does not resolve from ${md%/*}, so the comparison is not run" >&2; return 0; }
+  printf '%s\n' '{"panels": {"rules": {"error": null, "data": {"repo": "sample", "repos": ["sample"]}}},' \
+    '"api": {"plan/mockup": "<button>Go</button>\n", "api/plans": [{"id": "0123456789ab", "planRev": 3, "cli": "claude",' \
+    '"model": "claude-opus-5-5", "effort": "high", "state": "done", "run": 1, "created": "2026-12-08T05:00:00Z", "decisions": [],' \
+    '"saved": {"decision": true, "mockup": true, "review": true, "filed": false},' \
+    '"mockups": [{"name": "v1", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}],' \
+    '"batch": [{"at": 1, "title": "Storage", "body": "## Done when\n- It is kept.", "ui": false, "mockupLines": null,' \
+    '"seen": "none", "section": null, "approved": false, "benefit": "ok"},' \
+    '{"at": 2, "title": "Plan view", "body": "## What customers or staff will see\nA view.\n\nMockup lines: M1-1\n\n## Done when\n- It shows.",' \
+    '"ui": true, "mockupLines": "Mockup lines: M1-1", "seen": "change", "section": "A view.", "approved": false, "benefit": "ok"}]}]}}' \
+    > "$d/snap.json" \
+    && printf '%s' '<body><button>Go</button><span class="chip">@2</span></body>' > "$d/mock.html" || fail "the case's files"
+  rc=0; out=$(node "$md" "$d/mock.html" "$b?tab=plan" --data "$d/snap.json" --page-click '5 File held issues' 2>&1) || rc=$?
+  [ "$rc" = 1 ] || fail "mockup-diff.mjs --data of the Board's Plan stage 5 did not exit 1 for its extra controls (rc $rc): $out"
+  page=$(sed -n '/^page /,$p' <<<"$out")
+  grep -qx '  chip @2' <<<"$page" && ! grep -qx 'only in mockup: chip @2' <<<"$out" \
+    || fail "mockup-diff.mjs --data with the snapshot's plan/mockup source did not draw the control map's @2 chip: $out"
+}
+
 # Bug it catches (F1 of #3223's follow-up): the approved mockup and the Board's Plan page both open on stage 1 and draw
 # the Review controls (stage 4) only on a click, and mockup-diff.mjs could not click, so no run compared them: the
 # evidence showed the Start plan stage. --mockup-click and --page-click open stage 4 in each, so its Accept, Decline

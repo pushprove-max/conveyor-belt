@@ -277,7 +277,11 @@ with `note: the mockup's scripts did not run` when the mockup has a script.
 To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. The snapshot can also have
 an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query, and
 its value is the JSON that the page gets for that path. For example, `{"api/plans": [<a plan>]}` shows the Plan page
-(`index.html?tab=plan`) with one plan. The page gets nothing for any other path. `--inert` runs no script of the page,
+(`index.html?tab=plan`) with one plan. The key `plan/mockup` holds the text of each mockup version by its sha256, as
+`{"<sha256>": "<text>"}`. The page gets the source of each version that it reads, so the Mockup control map of
+stage 5 shows its rows. The Mockup lab's view and Control diff show the cleaned page that the host sends. The snapshot
+does not hold that page, so they get nothing. When `api/plans` has one mockup version, the key can
+hold that text alone as a string. The page gets nothing for any other path. `--inert` runs no script of the page,
 so it takes no `--data`. When you give both, the command names the same command with no `--inert`.
 
 Some views open only on a click, such as a stage of the Plan page after stage 1. To compare such a view, add

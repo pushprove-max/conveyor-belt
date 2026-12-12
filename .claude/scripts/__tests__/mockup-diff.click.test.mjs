@@ -4,7 +4,8 @@
 // page, which jsdom does not open: each time the command went on and compared the view from before the click. Also
 // items() of a done Plan stage button, which click() names by either label. And shotViews(), the views of the mockup
 // that the shots command pictures: each stage a click opens, with no request of the mockup sent, and the file as read
-// in a copy with no jsdom.
+// in a copy with no jsdom. Also a snapshot's plan/mockup source as snapshotOf() takes it and load() serves it to the
+// page.
 // (The flags' own run through the CLI is in conveyor/tests/plansafe.test.sh, t_mockupdiffclick.)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,7 +15,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { JSDOM, VirtualConsole } from 'jsdom';
-import { click, items, shotViews } from '../mockup-diff.mjs';
+import { click, items, load, shotViews, snapshotOf } from '../mockup-diff.mjs';
 import { cases } from './dashboard-view.helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -133,5 +134,34 @@ test('shotViews in a copy with no jsdom gives the mockup file as read and a note
     assert.deepEqual(views, [{ clicks: [], html: LOCKED }]);
     assert.match(note, /^jsdom cannot be loaded beside mockup-diff\.mjs, so the mockup is pictured as its file is, with its scripts off/);
     assert.throws(() => copied(path.join(dir, 'mock.html'), ['Open example']), { message: /^its scripts failed: / });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Bug it catches (review E1 of the plan/mockup snapshot key): the snapshot's plan/mockup was one text, served for every
+// digest, so the Mockup lab's two versions read the same source and its Control diff showed no change. Each version's
+// read now gets its own text by its sha256 (a digest the snapshot lacks a 404), and one text is refused once the
+// plan list has two versions. Also review E2: a read with no source=1 (the lab's frame and Control diff) got the raw
+// source, where the host gives the page mockup_clean() writes (an external link's href dropped), so Control diff
+// could show a change the live Board does not; that read is now a 404.
+test("a snapshot's plan/mockup serves each version's own source to a source read only, and one text is refused for two versions", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mockup-diff-snap-'));
+  const [a, b, c] = ['a', 'b', 'c'].map((x) => x.repeat(64));
+  try {
+    const snap = path.join(dir, 'snap.json');
+    const plans = [{ id: 'p1', mockups: [{ name: 'v1', sha256: a }, { name: 'v2', sha256: b }] }];
+    fs.writeFileSync(snap, JSON.stringify({ panels: {}, api: { 'api/plans': plans, 'plan/mockup': '<button>Save</button>' } }));
+    assert.throws(() => snapshotOf(snap), { message: /"plan\/mockup" is one text, but api\/plans has 2 mockup versions/ });
+    fs.writeFileSync(snap, JSON.stringify({ panels: {}, api: { 'api/plans': plans, 'plan/mockup': { [a]: '<button>Save</button>', [b]: '<button>Send</button>' } } }));
+    const { text, api } = snapshotOf(snap);
+    // The page reads data.js as the Board does (app-feed.js removes the script in its load handler), then each version.
+    fs.writeFileSync(path.join(dir, 'page.html'), `<script>
+      const s = document.createElement('script'); s.src = 'data.js';
+      s.onload = () => { s.remove(); window.got = Promise.all(['${a}&source=1', '${b}&source=1', '${c}&source=1', '${a}'].map((q) => fetch('plan/mockup?id=p1&sha256=' + q)
+        .then((r) => (r.ok ? r.text() : String(r.status))))); };
+      document.head.appendChild(s);</script>`);
+    const dom = await load(path.join(dir, 'page.html'), text, 5000, api);
+    try {
+      assert.deepEqual([...await dom.window.got], ['<button>Save</button>', '<button>Send</button>', '404', '404']);
+    } finally { dom.window.close(); }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

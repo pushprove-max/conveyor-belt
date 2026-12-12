@@ -235,9 +235,17 @@ export function snapshot(file) {
 }
 // The shape of a key of a snapshot's api object: a path of the Board's host, with no query (`api/plans`).
 const API_KEY = /^api(\/[\w.-]+)+$/;
+// The one key of a snapshot's api object outside api/: the plan's stored mockup (parts/plan-mockup.js fetchDoc, GET
+// plan/mockup?…&sha256=<digest>&source=1), its value an object of each version's digest to that version's source, as
+// stored, which the host serves as text/plain, or one text, served for any digest, only while api/plans has one mockup
+// version at most: one text for two versions would give each version the same source. A read with no source=1 (the
+// lab's frame and Control diff) gets the page the host cleans (mockup_clean()), which the snapshot does not hold.
+const MOCKUP_KEY = 'plan/mockup';
+const SHA = /^[0-9a-f]{64}$/;  // a version's digest, as parts/plan-mockup.js takes it
 // snapshotOf(file): {text: snapshot()'s, api: the snapshot's api object, or {}}. The api object holds the replies of
 // the Board's host to the page's GET reads (served()): each key a path (API_KEY), each value the JSON the host answers,
-// as `{"api/plans": [<a plan record>]}` for the Plan page's plan list. Throws when the file cannot be read, is not JSON,
+// as `{"api/plans": [<a plan record>]}` for the Plan page's plan list, or MOCKUP_KEY with each mockup version's text by its
+// digest (`{"<sha256>": "<text>"}`), or one text, for the plan's mockup source. Throws when the file cannot be read, is not JSON,
 // is not an object, or has no panels object (the page refuses such data, app-feed.js apply(), and draws nothing from
 // it, so a report would compare its empty view), or when its api is not an object or has a key of another shape.
 export function snapshotOf(file) {
@@ -250,7 +258,18 @@ export function snapshotOf(file) {
   const { api = {}, ...dash } = d;
   if (!api || typeof api !== 'object' || Array.isArray(api)) throw new Error(`${file}: the snapshot's api is an object of host paths, as {"api/plans": []}`);
   for (const k of Object.keys(api)) {
-    if (!API_KEY.test(k)) throw new Error(`${file}: the snapshot's api key ${JSON.stringify(k)} is not a host path with no query, as api/plans`);
+    if (k === MOCKUP_KEY) {
+      const m = api[k], plans = Array.isArray(api['api/plans']) ? api['api/plans'] : [];
+      const shape = `as {"<sha256>": "<text>"}`;
+      if (typeof m === 'string') {
+        const n = plans.reduce((s, p) => s + (p && Array.isArray(p.mockups) ? p.mockups.length : 0), 0);
+        if (n > 1) throw new Error(`${file}: the snapshot's api key "${MOCKUP_KEY}" is one text, but api/plans has ${n} mockup versions: give each version's text by its sha256, ${shape}`);
+      } else if (!m || typeof m !== 'object' || Array.isArray(m) || Object.entries(m).some(([s, t]) => !SHA.test(s) || typeof t !== 'string')) {
+        throw new Error(`${file}: the snapshot's api key "${MOCKUP_KEY}" holds each mockup version's text by its sha256, ${shape}, or one text`);
+      }
+    } else if (!API_KEY.test(k)) {
+      throw new Error(`${file}: the snapshot's api key ${JSON.stringify(k)} is not a host path with no query, as api/plans or ${MOCKUP_KEY}`);
+    }
   }
   return { text: `window.DASH = ${JSON.stringify(dash)};`, api };
 }
@@ -260,7 +279,9 @@ export function snapshotOf(file) {
 const HOST = 'http://board.invalid/';
 // served(file, data, opts, at): sets opts to read page file at HOST: each file of the page's folder from disk, data.js
 // as data, any other address (outside the folder, another host) a 404; window.fetch, which jsdom lacks and the Board
-// reads its host with, answers a GET of a path of api (snapshotOf()'s, at HOST, any query) with its JSON, and any
+// reads its host with, answers a GET of a path of api (snapshotOf()'s, at HOST, any query) with its JSON (MOCKUP_KEY:
+// only a source=1 read, with the text of the version its sha256 names, or its one text, as text/plain; a digest it
+// lacks, or a read of the cleaned page, a 404), and any
 // other read or a write a 404. Returns a promise that ends once the page drew its data.js: the page draws it in the
 // load handler of that script, which removes the script first (app-feed.js).
 function served(file, data, opts, at, api = {}) {
@@ -285,9 +306,16 @@ function served(file, data, opts, at, api = {}) {
       try { u = new URL(String(url), win.location.href); } catch { /* an address that does not parse: a 404 */ }
       const k = u && u.origin === new URL(HOST).origin ? u.pathname.slice(1) : '';
       const get = !opt || !opt.method || String(opt.method).toUpperCase() === 'GET';
-      if (!get || !Object.hasOwn(api, k)) return Promise.resolve({ ok: false, status: 404, url: '', json: () => Promise.resolve(null), text: () => Promise.resolve('') });
-      const body = JSON.stringify(api[k]);
-      return Promise.resolve({ ok: true, status: 200, url: u.href, json: () => Promise.resolve(JSON.parse(body)), text: () => Promise.resolve(body) });
+      const plain = k === MOCKUP_KEY, one = plain && typeof api[k] === 'string', sha = plain ? u.searchParams.get('sha256') || '' : '';
+      // A snapshot answers a read only with the reply the host gives it: it holds the source, which the host gives
+      // only to a source=1 read; any other plan/mockup read is of the cleaned page, so a 404, never the raw source.
+      const held = !plain || (u.searchParams.get('source') === '1' && (one || Object.hasOwn(api[k], sha)));
+      if (!get || !Object.hasOwn(api, k) || !held) {
+        return Promise.resolve({ ok: false, status: 404, url: '', json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+      }
+      const body = one ? api[k] : plain ? api[k][sha] : JSON.stringify(api[k]);
+      const headers = new Headers({ 'Content-Type': plain ? 'text/plain; charset=utf-8' : 'application/json' });
+      return Promise.resolve({ ok: true, status: 200, url: u.href, headers, json: () => Promise.resolve(JSON.parse(body)), text: () => Promise.resolve(body) });
     };
     new win.MutationObserver((recs) => {
       if (recs.some((r) => Array.from(r.removedNodes).some((n) => n.tagName === 'SCRIPT' && (n.getAttribute('src') || '').split(/[?#]/)[0] === 'data.js'))) read();
