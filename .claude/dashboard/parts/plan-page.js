@@ -800,7 +800,7 @@
     dr.chatOpen = false;
     if (id) followLive(view.repo);
     paint();
-    view.ctx.focusQuiet(document.getElementById(id ? `plan-stage-${dr.sections[id]}` : name === 'new' ? 'plan-brief' : 'plan-project'));
+    view.ctx.focusInto(document.getElementById(id ? `plan-stage-${dr.sections[id]}` : name === 'new' ? 'plan-brief' : 'plan-project'));
   }
   function showChat() {
     const dr = draftOf(view.repo);
@@ -911,9 +911,14 @@
       } else studio.append(nav, window.PLAN_STEPPER.el(h, ctx, st, plan, r, dr, api), work(h, ctx, st, plan, r));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(studio, h, r, api);
     }
+    const previous = el.querySelector('details[data-choice]'), comparison = studio.querySelector('details[data-choice]');
+    const same = previous && comparison && previous.dataset.choice === comparison.dataset.choice;
+    const left = same && previous.scrollLeft;
+    if (same) comparison.open = previous.open;
     const kept = window.PLAN_FILE.hold(el);  // stage 5's scroll and open Markdown bodies
     window.PLAN_MOCKUP.swap(el, studio, ctx);  // the lab's mockup box and frame kept, with its scroll
     kept();
+    if (same) comparison.scrollLeft = left;
     restoreFocus(el, ctx, dr, was, caret);
   }
   function restoreFocus(el, ctx, dr, was, caret) {

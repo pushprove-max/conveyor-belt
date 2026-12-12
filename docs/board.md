@@ -731,8 +731,9 @@ list, **New plan** to open the project's draft. Neither button starts a run. If 
 You can read the last list but cannot change plans until the next good read. Only admins can change plans.
 
 The five buttons show the spend on **Brief**, the choices made on **Decisions**, the version on **Mockup**,
-the round status or open P0 count on **Review** and the draft count on **Issues**. On a narrow window the
-buttons are in 2 columns. You can inspect any section without starting a run.
+the round status or open P0 count on **Review** and the draft count on **Issues**. The buttons fit in one row
+above 550 px. At 550 px or less, the first row has three buttons and the second has two.
+You can inspect any section without starting a run.
 
 **Brief** shows your first message. You cannot edit it. Click **Request a change** or **Chat** to go to
 the plan's conversation without leaving the section. **Chat · draft** means you have unsent text.
@@ -815,6 +816,8 @@ key, so they are the same on each keyboard layout. They do nothing while you typ
 open over the page. The Board keeps each pick on the plan at once, as
 `conveyor.sh plan pick <id> <decision> <option> --rev <planRev>` does, and then reads the plans again. The card
 shows **✓ Saved** and the table marks its column when the plan has kept the pick. **Clear pick** removes it.
+**Compare options** stays open when the Board reads
+the same question again. Use **← Saved plans** above the sections to return to the list.
 If the plan changed after the Board read it, the host refuses the pick. **Open chat** shows the reason.
 A changed pick needs a fresh draft and review. Type up to 800 characters in the field below each choice.
 Picks and unsent notes cost nothing. When all decisions have a pick, **Send choices** asks you to confirm

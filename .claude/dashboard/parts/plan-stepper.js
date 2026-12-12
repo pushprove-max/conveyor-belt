@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Plan's stepper across the top of the Plan page (parts/plan-page.js draws it): the plan's head, its stages met, and
-// the 5 stage buttons (one row on a wide page, 2 columns at 900px and below), each with the count line of its stage
+// the 5 stage buttons (one row above 550px, then 3 and 2), each with the count line of its stage
 // (countsOf).
 // It loads before plan-page.js (panels/index.js DASH_PARTS), which reads window.PLAN_STEPPER at each draw.
 (() => {

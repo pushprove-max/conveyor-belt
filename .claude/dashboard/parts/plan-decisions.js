@@ -204,7 +204,10 @@
     d.options.forEach((o, i) => grid.append(card(h, ctx, d, o, i, api)));
     main.append(grid);
     const compare = h('details');
-    compare.append(h('summary', null, 'Compare options'));
+    const summary = h('summary', null, 'Compare options');
+    summary.id = 'plan-dec-compare';
+    compare.dataset.choice = JSON.stringify([api.plan.id, d.id]);
+    compare.append(summary);
     for (const o of d.options) {
       const row = h('div', 'bcard');
       row.append(ctx.text.fill(h('strong'), `${o.id} · ${o.name}`, '', new Set(), 'title'));

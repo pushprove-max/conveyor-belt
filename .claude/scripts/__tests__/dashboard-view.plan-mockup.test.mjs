@@ -201,15 +201,15 @@ test('the stages are one row of 5 buttons, and Decisions done shows a tick and 2
   assert.match($(w, '.plan-stepper').textContent, /3\/5 stages met/, 'the plan, its decisions and its mockup are saved');
   const cols = (width) => styled(width, () => w.getComputedStyle(rows[0]).gridTemplateColumns);
   assert.equal(cols(1440), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 on a wide window');
-  assert.equal(cols(901), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 above 900px: they wrap only at 900px and below');
-  assert.equal(cols(900), 'repeat(2, minmax(0px, 1fr))', 'at 900px and below the 5 buttons are 2 columns, as the mockup');
+  assert.equal(cols(551), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 above the phone breakpoint');
+  assert.equal(cols(550), 'repeat(3, minmax(0px, 1fr))', 'three then two keeps the last section off a third row');
 });
 
-// Issue 3266. Bugs it catches: at 660px the stage bar had 3 columns, the decision rail turned to one row of chips
-// (Setup's 900px rule), and the option cards sat 2 a row; the option's letter was plain text, not a badge in the
+// At 660px the stage bar and rail used extra rows even with room across the page.
+// The option's letter was plain text, not a badge in the
 // accent's colours when chosen. Then a re-read of the plan list with a new pick that did not reach the stage bar's
 // count or the rail row's letter, and "D1" or Start plan clicks that did not open their card or stage.
-test('at 660px the stages are 2 columns, the rail a list, the options one column; a new pick reaches the bar and the rail', async () => {
+test('at 660px the stages fit one row, questions and cards wrap, and a new pick reaches the bar and the rail', async () => {
   const opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
   const dec = (b) => [{ id: 'D-01', title: 'Store', category: 'UX', options: opts, chosen: 'A' }, { id: 'D-02', title: 'Pager', options: opts, chosen: b }];
   const plan = { ...PLAN, saved: { ...SAVED, decision: false }, decisions: dec(undefined) };
@@ -226,9 +226,10 @@ test('at 660px the stages are 2 columns, the rail a list, the options one column
   s.textContent = cssAt(660); w.document.head.append(s);
   try {
     const cs = (sel) => w.getComputedStyle($(w, sel));
-    assert.equal(cs('.plan-stepper .plan-steps').gridTemplateColumns, 'repeat(2, minmax(0px, 1fr))', 'the stage bar is 2 columns');
-    assert.equal(cs('.plan-dec-rail .onboard-steps').flexDirection, 'column', 'the rail is a list down the page');
-    assert.equal(cs('.plan-dec-main .options-grid').gridTemplateColumns, 'minmax(0px, 1fr)', 'the options are one column');
+    assert.equal(cs('.plan-stepper .plan-steps').gridTemplateColumns, 'repeat(5, minmax(0px, 1fr))');
+    const rail = cs('.plan-dec-rail .onboard-steps');
+    assert.deepEqual([rail.flexDirection, rail.flexWrap], ['row', 'wrap']);
+    assert.equal(cs('.plan-dec-main .options-grid').gridTemplateColumns, 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))');
     const on = cs('#plan-opt-A .opt-letter'), off = cs('#plan-opt-B .opt-letter');
     assert.deepEqual([on.width, on.height, on.borderStyle, off.width, off.borderStyle], ['22px', '22px', 'solid', '22px', 'solid'], 'each letter is a framed badge');
     // The stage in view's number badge has the accent's background and text colours: the chosen letter has the same.

@@ -2,8 +2,8 @@
 // Control Tower v2's Plan destination (parts/plan-page.js): the plan the stepper shows once Start plan is taken.
 // Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, advance, seen, $ } from './dashboard-view.helpers.mjs';
-import { v2, key } from './dashboard-view.ct2-helpers.mjs';
+import { deliver, next, settle, full, cases, advance, seen, cssAt, $ } from './dashboard-view.helpers.mjs';
+import { v2, key, resizeTo } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 const SAVED = { decision: false, filed: false, mockup: false, review: false };
@@ -384,6 +384,89 @@ const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, rev
     findings: [{ id: 'F1', seat: 1, severity: 'P1', title: 'D-01 keeps no backup', disposition: { state: 'accept' } }] } };
 const TALK = { messages: [{ run: 1, role: 'user', text: 'Plan it.' }, { run: 1, role: 'assistant', text: 'Two decisions.', usd: 0.06 },
   { run: 2, role: 'user', text: 'More.' }, { run: 2, role: 'assistant', text: 'Done.', usd: 0.10 }] };
+
+test('long names and four choices wrap without losing the comparison, note or return path on refresh', async () => {
+  const options = [
+    { id: 'A', name: 'Above the list', summary: 'The active filter stays visible.', cons: 'Uses one row.' },
+    { id: 'B', name: 'In a menu', summary: 'Leaves room for more cards.', cons: 'A filter can be easy to miss.' },
+    { id: 'C', name: 'Beside the count', summary: 'Shows why the count changed.', cons: 'Wraps on a phone.' },
+    { id: 'D', name: 'Below the list', summary: 'Keeps the header short.', cons: 'Needs a scroll.' },
+  ];
+  const second = { id: 'D2', title: 'Where should Clear filter go?', chosen: 'B', options };
+  const p = { ...PLAN, name: 'W'.repeat(80), saved: { ...SAVED, decision: true }, decisionNames: ['D1', 'D2'],
+    decisions: [{ ...DECIDED.decisions[0], id: 'D1' }, second] };
+  const w = await onPlan([p], TALK), style = w.document.createElement('style'), fetch = w.fetch;
+  w.document.head.append(style);
+  const click = (sel, label) => {
+    const b = $(w, sel);
+    assert.equal(b.textContent.trim(), label);
+    b.focus(); b.click();
+  };
+  const labels = options.map((o) => `${o.id} · ${o.name} ${o.summary} ${o.cons}`);
+  const posts = [];
+  w.fetch = (url, opt) => {
+    if (!opt || url !== `api/plans/${p.id}/pick`) return fetch(url, opt);
+    const { decision, option } = JSON.parse(opt.body);
+    posts.push([decision, option]);
+    second.chosen = option === 'none' ? null : option;
+    p.planRev++;
+    return Promise.resolve({ ok: true, text: async () => '' });
+  };
+  const pick = async (id, label) => {
+    click(id, label);
+    await settle(); await settle();
+  };
+  for (const [width, choice] of [[390, 'C'], [660, 'D'], [1280, 'C']]) {
+    resizeTo(w, width, 900);
+    // jsdom has no layout. Apply the matching media rules and check the grid and wrapping on the rendered controls.
+    style.textContent = cssAt(width);
+    const css = (sel) => w.getComputedStyle($(w, sel));
+    assert.equal($(w, '#plan-back').tabIndex, 0);
+    click('#plan-back', '← Saved plans');
+    assert.equal(w.document.activeElement.id, 'plan-project');
+    assert.equal($(w, '.plan-title').textContent, p.name);
+    assert.equal(css('.plan-title').overflowWrap, 'anywhere');
+    assert.equal(css('.plan-list-info').flexBasis, width < 960 ? '100%' : '375px');
+    assert.equal($(w, '#plan-brief'), null);
+    $(w, '.plan-title').click();
+    $(w, '#plan-stage-2').click();
+    assert.equal($(w, '.plan-head .plan-title').textContent, p.name);
+    assert.equal(css('.plan-head .plan-title').overflowWrap, 'anywhere');
+    if (width < 960) assert.equal(css('#plan-back').minHeight, '44px');
+    click('#plan-dec-1', 'D1 · A');
+    assert.equal($(w, '#plan-question').textContent, 'Store');
+    click('#plan-dec-2', `D2 · ${second.chosen}`);
+    assert.equal($(w, '#plan-question').textContent, second.title);
+    await pick(`#plan-opt-${choice}`, labels[options.findIndex((o) => o.id === choice)]);
+    assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (b) => b.textContent.trim()),
+      labels.map((label, i) => label + (options[i].id === choice ? ' ✓ Saved' : '')));
+    assert.equal(css('.opt-card').whiteSpace, 'normal');
+    assert.equal(css('.plan-studio').overflowWrap, 'anywhere');
+  }
+  await pick('#plan-opt-C', labels[2] + ' ✓ Saved');
+  click('#plan-dec-compare', 'Compare options');
+  const comparison = () => $(w, '#plan-dec-compare').parentElement;
+  assert.match(comparison().textContent, /Tradeoff · Wraps on a phone\./);
+  comparison().scrollLeft = 35;
+  const note = $(w, '#plan-dec-custom');
+  note.focus(); note.value = 'Keep it visible.'; note.setSelectionRange(2, 6);
+  note.dispatchEvent(new w.Event('input', { bubbles: true }));
+  advance(w, 30000); await settle(); await settle();
+  assert.ok(comparison().open);
+  assert.equal(comparison().scrollLeft, 35);
+  const kept = w.document.activeElement;
+  assert.deepEqual([kept.id, kept.value, kept.selectionStart, kept.selectionEnd], ['plan-dec-custom', 'Keep it visible.', 2, 6]);
+  click('#plan-send-choices', 'Send choices');
+  assert.match($(w, 'dialog[open]').textContent, /Option C, changed: Keep it visible/);
+  click('#plan-cancel', 'Cancel');
+  assert.equal(w.document.activeElement.id, 'plan-send-choices');
+  click('#plan-dec-lab', 'See mockup');
+  assert.ok($(w, '.plan-mockup'));
+  $(w, '#plan-stage-2').click();
+  await pick('#plan-clear', 'Clear pick');
+  assert.equal($(w, '.opt-card[aria-pressed="true"]'), null);
+  assert.deepEqual(posts, [['D2', 'C'], ['D2', 'D'], ['D2', 'C'], ['D2', 'none']]);
+});
 
 test('a saved pick in revisit does not block sending its change with the other picks', async () => {
   const [first, second] = DECIDED.decisions;

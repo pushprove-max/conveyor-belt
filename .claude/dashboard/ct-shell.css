@@ -288,17 +288,17 @@ button, input { font: inherit; color: inherit; }
 /* A checklist step not open yet (Plan's Decisions list, parts/plan-decisions.js) is shown but cannot be picked. */
 .onboard-steps .onboard-step:disabled { opacity: .5; cursor: not-allowed; }
 /* Plan's stepper (parts/plan-page.js, the mockup's .stepper-head): the head (title and chips, stages met and its bar)
-   over one row of 5 stage buttons, 2 rows under 700px; a stage not open yet (the stage before has no saved artifact)
+   over one row of 5 stage buttons, 2 rows at 550px and below; a stage not open yet (the stage before has no saved artifact)
    is shown but cannot be picked; a done stage out of view has a tick on green. The stage in view is under it; its foot
    (.plan-foot, after .onboard-foot below) has Previous, the line and Next across the row. */
-.plan-studio { display: flex; flex-direction: column; gap: var(--sp-3); }
+.plan-studio { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; overflow-wrap: anywhere; }
 .plan-studio .onboard-line { margin: 0; }
 .plan-stepper { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); background: var(--surface);
   border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .plan-stepper-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
-.plan-title { font-size: 1.05em; }
-.plan-met { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); }
+.plan-title { font-size: 1.05em; overflow-wrap: anywhere; }
+.plan-met { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); }
 .plan-met-bar { width: 90px; accent-color: var(--accent); }
 .plan-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-2); }
 .plan-step { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm);
@@ -307,8 +307,13 @@ button, input { font: inherit; color: inherit; }
 .plan-step:disabled { opacity: .45; cursor: not-allowed; }
 .plan-step[aria-current="step"] { border-color: var(--accent); background: color-mix(in srgb, var(--info-bg) 55%, var(--surface)); color: var(--text); font-weight: 700; }
 .plan-step-done { border-color: var(--ok); color: var(--text); }
-/* At 900 px and below the 5 stage buttons wrap to 2 columns, as the mockup's stepper. */
-@media (max-width: 900px) { .plan-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 959px) {
+  .plan-studio :is(button, .field, summary) { min-height: 44px; }
+  .plan-studio .chip, .plan-studio button { white-space: normal; }
+  .plan-steps { gap: 5px; }
+  .plan-step { flex-direction: column; gap: 2px; padding: 7px 2px; text-align: center; font-size: var(--fs-sm); }
+}
+@media (max-width: 550px) { .plan-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .plan-step-num { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
   font-family: var(--mono); font-size: var(--fs-xs); font-weight: 800; background: var(--surface-2); border: 1px solid var(--border); }
 .plan-step[aria-current="step"] .plan-step-num { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
@@ -384,13 +389,13 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
 @media (max-width: 900px) { .plan-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* Questions above the active decision, with the comparison folded below its cards. */
 .plan-dec-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
-.plan-dec-rail { display: grid; justify-items: start; gap: var(--sp-2); }
+.plan-dec-rail { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--sp-2); }
 .plan-dec-rail .onboard-steps { flex-direction: row; max-width: 100%; }
 .plan-dec-rail .onboard-steps li::before { content: none; }
 .plan-dec-rail .plan-dec-row { display: flex; justify-content: space-between; gap: var(--sp-2); width: 100%; }
 .plan-dec-main { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
-.options-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22ch), 1fr)); gap: var(--sp-2); }
-.opt-card { display: grid; justify-items: start; align-content: start; gap: var(--sp-1); text-align: left; white-space: normal; padding: var(--sp-3);
+.options-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+.opt-card { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; align-content: start; gap: 8px; text-align: left; white-space: normal; padding: var(--sp-3);
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
 .opt-card[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
 .opt-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
@@ -508,11 +513,6 @@ h4.plan-md-h { color: var(--muted); }
 .mock-curtain > .mock-frame { position: absolute; inset: 0; }
 .mock-diff { display: flex; flex-direction: column; gap: var(--sp-2); }
 @media (max-width: 900px) { .mock-grid, .mock-two { grid-template-columns: minmax(0, 1fr); } }
-/* At 900 px and below the rail changes from a row to a list and the option cards form one column. */
-@media (max-width: 900px) {
-  .plan-dec-rail .onboard-steps { flex-direction: column; }
-  .plan-dec-main .options-grid { grid-template-columns: minmax(0, 1fr); }
-}
 .plan-file-preview { min-width: 0; }
 .plan-file-pre { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .plan-file-issue { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--surface-2);
