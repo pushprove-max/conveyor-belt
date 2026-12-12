@@ -17,5 +17,13 @@
   const installedCode = (u) => (u && typeof u === 'object' && typeof u.install === 'string' && u.install
     ? { chip: 'Installed', tone: 'ok', text: u.install === 'install' ? "The Board runs from the plugin's install." : `The Board runs from the plugin's install ${u.install}.` }
     : null);
-  window.DASH_APP.part('health-snap', () => ({ oldMs, installedCode }));
+  const guardRow = (g) => {
+    const chip = ({
+      'no-subscription': 'No subscription', 'never-read': 'Never read', fresh: 'Fresh',
+      'stale-held': 'Held until reset', 'reset-pending': 'Awaiting reading after reset', backoff: 'Waiting after 429',
+    })[g?.state];
+    if (typeof chip !== 'string') return null;
+    return { chip, text: g.fiveHourAvailable ? 'Five-hour usage available' : 'Five-hour usage unavailable' };
+  };
+  window.DASH_APP.part('health-snap', () => ({ oldMs, installedCode, guardRow }));
 })();

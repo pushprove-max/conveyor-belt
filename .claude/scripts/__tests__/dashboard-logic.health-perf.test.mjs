@@ -21,7 +21,19 @@ test('anomalies: a /tmp at exactly its 40% limit is a bottleneck', () => {
 
 // The Health panel's Old limit of a kept snapshot (parts/health-snap.js), loaded as the page loads it.
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/health-snap.js', import.meta.url), 'utf8'), { window: { DASH_APP: { part: (name, fn) => { parts[name] = fn; } } } });
-const { oldMs, installedCode } = parts['health-snap']();
+const { oldMs, installedCode, guardRow } = parts['health-snap']();
+test('Health distinguishes an outage hold from a reset or 429 wait even without five-hour data', () => {
+  assert.equal(guardRow(null), null);
+  for (const [state, chip] of Object.entries({
+    'no-subscription': 'No subscription', 'never-read': 'Never read', fresh: 'Fresh',
+    'stale-held': 'Held until reset', 'reset-pending': 'Awaiting reading after reset', backoff: 'Waiting after 429',
+  })) {
+    const row = guardRow({ state, fiveHourAvailable: false });
+    assert.equal(row.chip, chip);
+    assert.equal(row.text, 'Five-hour usage unavailable');
+  }
+  assert.equal(guardRow({ state: 'stale-held', fiveHourAvailable: true }).text, 'Five-hour usage available');
+});
 
 // Bug it catches (#3227): a Board the plugin installed showed the project's unpushed commits as its own code "Not
 // updated", with a push by hand as the next step. An install record is Installed with the install's version and no

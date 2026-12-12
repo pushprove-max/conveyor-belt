@@ -1390,6 +1390,12 @@ When the data does not come, they say why.
   The Next step names only the buttons that can work now. When a push fails, the row has the same buttons while
   cards that landed wait for a push, also when the fix card is on main. When the fix card is on main and Conveyor
   does not run, the Next step says that Conveyor does not push it, and names the buttons to push it.
+- **Usage guard** in Health shows whether the project's weekly reading includes five-hour usage.
+  **No subscription** means no seat the guard checks uses a subscription. **Never read** means Conveyor has
+  no reading for those accounts. **Fresh** means the reading is within `tunables.limitOld` in the project pack.
+  If Claude stops answering, **Held until reset** means an older reading at or above the guard still pauses picks.
+  **Awaiting reading after reset** means the weekly reset cleared that hold. **Waiting after 429** means Claude
+  asked Conveyor to wait before it reads again and the guard does not hold picks.
 - **Weekly spend** in Health shows for a machine that pays by API. With a weekly spending cap, it shows a pace chip,
   for example **Under pace**, and the measure **Weekly cap spent**, for example "$412.50 of $1,000.00", with a bar of
   the share spent. With no cap, it shows **No cap set** and the measure **Spent this week**.

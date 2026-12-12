@@ -603,6 +603,39 @@ class CallerPath(unittest.TestCase):
 
 
 class Routes(unittest.TestCase):
+    def test_guard_outage_does_not_hide_a_hold_or_pause_after_reset(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(hostcli.time, "time", return_value=NOW), \
+                mock.patch.dict(os.environ, XDG_CACHE_HOME=d), mock.patch.object(hostcli, "subaccts") as seats:
+            f = mock.Mock(st=d, home=d, code=CONVEYOR, github=d)
+            f.tun.return_value = 600
+            c = {"guard": 80}
+            h = hostcli.Host(f, c)
+            usage = healthin.dashboard(f)
+            folder = os.path.join(d, "conveyor", "accounts")
+            os.makedirs(folder)
+            cache, _ = usage.account_cache(folder, hostcli.acctdir(f, ""))
+            script = snapfix.shfn("state", "lib/control.sh") + """
+packget() { return 1; }
+machinedaywhy() { return 1; }
+for pct in '' '' 80 80 '' ''; do state "$1" "$pct" ''; done"""
+            rc, out, err = snapfix.bash(script, "bash", enc(c))
+            self.assertEqual(rc, 0, err)
+            states = []
+            for want, age, reset in [("never-read", None, None), ("backoff", None, None), ("fresh", 0, 60),
+                                     ("stale-held", 601, 60), ("reset-pending", 601, 0), ("no-subscription", 0, 60)]:
+                seats.return_value = [] if want == "no-subscription" else [("build", "")]
+                if age is not None and reset is not None:
+                    hostcli.records.append(d, "limit", enc({"time": hostcli.todate(NOW - age), "pct": 80,
+                        "resetsAt": hostcli.todate(NOW + reset), "fiveHourPct": 0}))
+                until = NOW + 60 if want in ("backoff", "stale-held") else NOW
+                snapfix.write(cache, enc({"error": usage.RATE_LIMITED, "next": until}))
+                rd = hostcli.guardread(h, ask=True) or {}
+                with self.subTest(state=want):
+                    self.assertEqual(rd.get("state"), want)
+                    self.assertEqual(rd.get("fiveHourAvailable", False), want in ("fresh", "stale-held"))
+                states.append(healthin.statenow(f, c, rd.get("pct"), None, lambda: None, lambda: None))
+            self.assertEqual(states, out.splitlines())
+
     def test_routesnow(self):
         # The Claude routes: with no proxy set, the subscription serves both seats; with one, each seat's role.
         with tempfile.TemporaryDirectory() as d:

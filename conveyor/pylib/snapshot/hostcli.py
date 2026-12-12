@@ -13,7 +13,7 @@ import urllib.request
 from ..control import routes, seats
 from ..control.jq import Fails
 from ..views import enc
-from . import records
+from . import healthin, records
 from .facts import PackError, readjson, readtext, writeatomic
 from .jqv import fromdate_or, isnum, loads, todate, unique
 
@@ -455,11 +455,40 @@ def _ask(f, acct, lim):
         records.keep(f.st, "limit", 4000, 2000)
 
 
+def backoff(f, accounts):
+    cache = os.environ.get("XDG_CACHE_HOME") or os.path.join(f.home, ".cache")
+    folder = os.path.join(cache, "conveyor", "accounts")
+    try:
+        usage = healthin.dashboard(f)
+    except (ImportError, OSError):
+        return False
+    for a in accounts:
+        path = acctdir(f, a)
+        if path and usage.in_backoff(usage.account_cache(folder, path)[1], time.time()):
+            return True
+    return False
+
+
 def guardread(h, ask=False):
-    """guardread(): the highest reading of the accounts the guard reads, None with none."""
+    """The highest reading, with its guard state when health asks."""
+    accounts = sorted({a for _, a in subaccts(h)})
     best = None
-    for a in sorted({a for _, a in subaccts(h)}):
+    for a in accounts:
         r = reading(h.f, a) if ask else guardlast(h.f, a)
         if r is not None and (best is None or "pct" not in best or ("pct" in r and r["pct"] >= best["pct"])):
             best = r
-    return best
+    if not ask:
+        return best
+    if not accounts:
+        return {"state": "no-subscription"}
+    rd = best or {}
+    held = "pct" in rd and rd["pct"] >= h.control["guard"]
+    if not held and backoff(h.f, accounts):
+        return {**rd, "state": "backoff"}
+    if not rd:
+        return {"state": "never-read"}
+    if rd.get("stale") is False:
+        return {**rd, "state": "fresh"}
+    if rd.get("stale") and held:
+        return {**rd, "state": "stale-held"}
+    return rd

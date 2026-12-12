@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # A part of dashboard_limit.py, run in its namespace (run_part()), not a module of its own: the times, the Claude
 # accounts and their usage readings, the usage history and the transcripts' request rows.
-import math  # dashboard_limit.py imports both; named here so a linter reading this file alone finds them
+import math  # dashboard_limit.py imports these; named here so a linter reading this file alone finds them
+import re
 import sys
 
 
@@ -94,6 +95,11 @@ def token(folder):
         return None
 
 
+def in_backoff(kept, now):
+    err, nxt = kept.get("error"), kept.get("next")
+    return isinstance(err, str) and err.startswith(globals()["RATE_LIMITED"]) and isinstance(nxt, (int, float)) and now < nxt
+
+
 def fetch(folder=None, cache_dir=None):
     # One read of the account for the token and the label: a switch while the request is out must not relabel it.
     # With a folder (the engine's: the account a project's cards use), that account's, never the one written last.
@@ -107,9 +113,8 @@ def fetch(folder=None, cache_dir=None):
     if cache_dir:
         now = time.time()
         cache, kept = account_cache(cache_dir, account["folder"])
-        err = kept.get("error") if isinstance(kept.get("error"), str) else ""
-        if err.startswith(RATE_LIMITED) and isinstance(kept.get("next"), (int, float)) and now < kept["next"]:
-            err = re.sub(r"; retry after [0-9]+ s$", "", err)
+        if in_backoff(kept, now):
+            err = re.sub(r"; retry after [0-9]+ s$", "", kept["error"])
             # Rounded down, never to 0 (dashboard.sh reads 0 as no wait named): cached() adds it to NOW, the whole
             # second the collect began in, so the kept retry-at is never past the deadline's own second.
             print(f"{err}; retry after {max(1, math.floor(kept['next'] - now))} s", file=sys.stderr)
@@ -336,8 +341,7 @@ def note(cache, kept, now, body, why):
         err, nxt = kept.get("error"), kept.get("next")
         limited = globals()["RATE_LIMITED"]  # dashboard_limit.py's, run in this namespace: globals() names it for a linter
         mine = isinstance(new["error"], str) and new["error"].startswith(limited)
-        if isinstance(err, str) and err.startswith(limited) and isinstance(nxt, (int, float)) and nxt > now \
-                and (nxt > new["next"] or not mine):
+        if in_backoff(kept, now) and (nxt > new["next"] or not mine):
             new.update(next=nxt, error=err)
         tmp = "%s.%d" % (cache, os.getpid())
         with open(tmp, "w") as f:

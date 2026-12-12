@@ -1897,7 +1897,10 @@ When Claude supplies them, Conveyor saves the weekly reset time, five-hour usage
 `limit.jsonl`. In `conveyor.sh health`, `guard.fiveHourAvailable` is true if the selected weekly reading includes
 five-hour usage, even at 0%. It is false if that value or the reading is missing.
 
-`guard.state` is `fresh` while the reading is within `tunables.limitOld` in the project pack.
+In the snapshot, `health.guard.state` shows `no-subscription` if none of those seats uses a subscription.
+It shows `never-read` if Conveyor has no reading for the accounts it checks. If Claude asks Conveyor to wait
+after an HTTP 429 response and the guard does not hold picks, the state is `backoff`.
+Otherwise, `fresh` means the reading is within `tunables.limitOld` in the project pack.
 If Claude stops answering, an older reading at or above the guard still pauses picks until the weekly reset
 (`stale-held`). At reset, picks can resume while Conveyor waits for a new reading (`reset-pending`).
 Without a valid reset time, an old reading cannot pause picks. Conveyor leaves old readings out of card results.
