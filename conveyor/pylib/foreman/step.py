@@ -151,7 +151,7 @@ def _dispatch(sid, action_reader, request, confirmed, native):
     return action_reader(request)
 
 
-def turn(driver, prompt, action_reader, expected=None, confirmed=None):
+def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules=""):
     """The driver supplies default-model argv(id) and events(bytes). The action reader validates the
     value before use and returns the next prompt (including repairs), or None to finish."""
     sid = common_claim.terminal_sid
@@ -159,7 +159,7 @@ def turn(driver, prompt, action_reader, expected=None, confirmed=None):
         try:
             if not common.holds(sid):
                 raise Pause("this terminal no longer holds the role")
-            output = _run(driver, driver.argv(expected), INSTRUCTION + "\n" + prompt)
+            output = _run(driver, driver.argv(expected), INSTRUCTION + "\n" + rules + "\n" + prompt)
             expected, request = read_step(driver.events(output), expected)
         except (Pause, OSError, ValueError, TypeError, RecursionError) as exc:
             reason = str(exc) if isinstance(exc, Pause) else "could not verify the driver's answer"

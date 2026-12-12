@@ -38,10 +38,27 @@ def _save(record, native):
     return 0
 
 
+def _checks():
+    root = start.plugin_root()
+    _, tools = context._sh(["env", f"CLAUDE_PROJECT_DIR={run.MAIN}", "bash", root + "/hooks/ast-grep.sh"])
+    _, notice = context._sh(["env", f"CLAUDE_PLUGIN_ROOT={root}", "bash", root + "/hooks/stale.sh"])
+    if notice:
+        try:
+            print(json.loads(notice)["systemMessage"], flush=True)
+        except (ValueError, TypeError, KeyError):
+            pass
+    return context.stale() + tools
+
+
 def _session(driver, reader, record):
     sid = record["mark"]
     if common.locked(_save, record, record["nativeId"]):
         return 1
+    print(start.title() + start.named(), flush=True)
+    if not record["nativeId"] and (message := start.board_open()):
+        print(message, flush=True)
+    checks = _checks()
+    context.terminal_text(checks)
     while common.holds(sid):
         if sys.stdin.isatty() and not select.select([sys.stdin], [], [], 1)[0]:
             continue
@@ -53,13 +70,15 @@ def _session(driver, reader, record):
         if line == "/clear":
             if common.locked(_save, record, None):
                 return 1
+            context.terminal_text(checks)
             continue
         if not line:
             continue
         native = record["nativeId"]
-        if native is None:
-            line = context.rules_text(run.RULES_LIMIT) + context.context_state() + "\n" + line
-        step.turn(driver, line, reader, native, None if native else lambda value: _save(record, value))
+        parts = context.terminal_text(checks)
+        prompt = parts["state"] + "\n" + line
+        step.turn(driver, prompt, reader, native, None if native else lambda value: _save(record, value),
+                  rules=parts["start"] + "\n" + parts["rules"])
     common.locked(common_claim.told, sid)
     print("This terminal no longer holds the Foreman role.", file=sys.stderr)
     return 1

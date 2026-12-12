@@ -373,6 +373,17 @@ def cleared_(sid):
 
 # --- claim, off and words -------------------------------------------------------------------------------------------
 
+def board_open():
+    try:
+        r = subprocess.run(["bash", "-c", '. "$1" && board_open "$2"', "_",
+                            os.path.join(common.CODE, "..", ".claude/hooks/lib/board-open.sh"), run.MAIN],
+                           stdin=subprocess.DEVNULL, capture_output=True, check=False)
+        sys.stderr.write(r.stderr.decode("utf-8", "surrogateescape"))
+        return run.sub(r.stdout.decode("utf-8", "surrogateescape"))
+    except OSError:
+        return ""
+
+
 def claim_cmd(sid, claim_add=0, observed=None):
     """claim <session id> (/conveyor-belt:foreman): this session becomes the Foreman; its watchers start at its next
     stop. A session that was not the Foreman before asks board_open to open the Board, which opens it at most once per
@@ -391,14 +402,7 @@ def claim_cmd(sid, claim_add=0, observed=None):
         pre += (f"\nThe Foreman runs with the prompt cache time {ttl}, not 1h: a restart of this session takes the 1-hour "
                 f"cache from {run.MAIN}/.claude/settings.local.json, which /conveyor-belt:setup --foreman writes.")
     if was != sid:
-        try:
-            r = subprocess.run(["bash", "-c", '. "$1" && board_open "$2"', "_",
-                                os.path.join(common.CODE, "..", ".claude/hooks/lib/board-open.sh"), run.MAIN],
-                               stdin=subprocess.DEVNULL, capture_output=True, check=False)
-            sys.stderr.write(r.stderr.decode("utf-8", "surrogateescape"))
-            b = run.sub(r.stdout.decode("utf-8", "surrogateescape"))
-        except OSError:
-            b = ""
+        b = board_open()
         if b:
             pre += "\n" + b
     run.out(pre + "\n\n")

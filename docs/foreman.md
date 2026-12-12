@@ -4,6 +4,11 @@ The Foreman is a Claude Code session in a project's main checkout. It watches th
 what needs you: blocked cards, changes that wait for your yes, stuck cards and push errors. There is one Foreman per
 project.
 
+In a terminal, the Foreman shows the project, its role name and a live summary. The summary names each
+source it could not read. A fresh claim uses the Board's Open at start setting. Resume and `/clear` leave
+the Board alone. The Foreman reads the rules and state again for each message or wake. Each step gets
+the rules. Opening the terminal or clearing the conversation costs no model turn.
+
 If the Foreman driver cannot confirm which conversation answered, it pauses and leaves the work pending.
 It ignores progress messages. It accepts one final request after the CLI exits successfully. Each step has
 5 minutes and 4 MiB of output. A turn has up to 32 steps, including corrections. If the driver reaches a

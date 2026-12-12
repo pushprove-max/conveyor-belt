@@ -15,7 +15,18 @@ import unittest
 from contextlib import redirect_stderr
 from unittest import mock
 
-from pylib.foreman import common, common_claim, main, note, run, start, step, terminal
+from pylib.foreman import (
+    common,
+    common_claim,
+    context,
+    live,
+    main,
+    note,
+    run,
+    start,
+    step,
+    terminal,
+)
 
 GLOBALS = ("CONVEYOR_MAIN", "HOSTF", "FD", "NAME", "MARK", "PENDING")
 
@@ -355,13 +366,25 @@ class Holder(Base):
 class Terminal(Base):
     def setUp(self):
         super().setUp()
-        os.environ.update(CLAUDE_CONFIG_DIR=self.t, XDG_STATE_HOME=self.t)
+        os.environ.update(CLAUDE_CONFIG_DIR=self.t, XDG_STATE_HOME=self.t, XDG_DATA_HOME=self.t)
         self.driver = mock.Mock(cli="codex")
         self.driver.exists.return_value = True
         self.driver.argv.side_effect = lambda native: [native]
         self.reader = mock.Mock(return_value=None)
         self.output = io.StringIO()
+        shell = context._sh
+
+        def local(argv, merge=False):
+            return shell(argv, merge) if argv[0] == "python3" else (0, "")
+
+        self.board = mock.Mock(return_value="Board unavailable")
+        self.standing = mock.Mock(return_value=(0, ""))
+        self.shell = mock.Mock(side_effect=local)
         for patch in (mock.patch.dict(terminal.DRIVERS, {"codex": lambda path: (self.driver, self.reader)}),
+                      mock.patch.object(start, "board_open", self.board),
+                      mock.patch.object(context, "_sh", self.shell),
+                      mock.patch.object(context, "ask", self.standing),
+                      mock.patch.object(live, "ask", return_value=(255, "")),
                       mock.patch.object(run, "MAIN", common.CONVEYOR_MAIN),
                       mock.patch.object(main, "_launch_ok", return_value="codex"),
                       mock.patch("sys.stdout", self.output), mock.patch("sys.stderr", self.output)):
@@ -372,6 +395,73 @@ class Terminal(Base):
     def launch(self, lines, *args):
         with mock.patch("sys.stdin", io.StringIO(lines)):
             return main.launch(["--cli", "codex", *args])
+
+    def test_group_start(self):
+        """A new conversation must see only its group's current state, even when one snapshot fails."""
+        beta = self.main("beta")
+        records = [{"repo": os.path.basename(m), "main": m} for m in (common.CONVEYOR_MAIN, beta, self.main("third"))]
+        self.host({"records": records, "foreman": {"groups": [["alpha", "beta"]]}})
+        for m in (common.CONVEYOR_MAIN, beta):
+            os.mkdir(m + "/.conveyor")
+            with open(m + "/.conveyor/project.json", "w", encoding="utf-8") as f:
+                json.dump({}, f)
+            os.symlink(common.CODE, m + "/conveyor")
+        os.mkdir(common.FD)
+        with open(common.FD + "/state.md", "w", encoding="utf-8") as f:
+            f.write("- DONE obsolete\n- 2001-01-01 still open\n" + "界" * 3100 + "\n")
+        with open(common.FD + "/rules.md", "w", encoding="utf-8") as f:
+            f.write("Project rule\n")
+
+        def snapshot(repo, main, *args, **kwargs):
+            if repo == "alpha":
+                return 0, "{}"
+            with open(kwargs["err"], "w", encoding="utf-8") as f:
+                f.write("ssh failed")
+            return 255, ""
+
+        def standing(repo, main, *args, **kwargs):
+            self.assertEqual((args[:2], kwargs["limit"]), (("auto", "standing"), 10))
+            return 0, "standing for " + repo
+
+        self.reader.side_effect = ["next step", None]
+        self.driver.events.return_value = [{"id": "one", "finished": True, "error": False, "text": '{"reply":"ok"}'}]
+        with mock.patch.object(common, "NAME", "Lead"), mock.patch.object(live, "ask", snapshot), \
+                mock.patch.object(context, "ask", standing), mock.patch.object(step, "_run") as paid:
+            self.assertEqual(self.launch("\nwork\n"), 0, self.output.getvalue())
+        first, second = [call.args[2] for call in paid.call_args_list]
+        for prompt in (first, second):
+            self.assertLess(prompt.index("Working with the owner"), prompt.index("Project rule"))
+        for text in ("standing for alpha", "standing for beta", "still open", "older than 7 days",
+                     "Read the rest from", "picker (ask)", "read for procedures", "with edit"):
+            self.assertIn(text, first)
+        for text in ("obsolete", "third", "界", "AskUserQuestion"):
+            self.assertNotIn(text, first)
+        self.assertIn("alpha - foreman (Lead)", self.output.getvalue())
+        for text in (first, self.output.getvalue()):
+            self.assertIn("beta: unavailable: ssh failed", text)
+        self.board.assert_called_once()
+        for check in ("stale", "ast-grep.sh", "stale.sh"):
+            self.assertEqual(sum(os.path.basename(c.args[0][-1]) == check for c in self.shell.call_args_list), 1)
+
+    def test_turn_refresh(self):
+        """A later message and its repairs need current standing rules, even after the start overflowed."""
+        self.reader.side_effect = [None, "repair", None]
+        self.driver.events.return_value = [{"id": "one", "finished": True, "error": False, "text": '{"reply":"ok"}'}]
+        prompts = []
+
+        def answer(driver, argv, prompt):
+            prompts.append(prompt)
+            self.standing.return_value = (0, "Current standing rule")
+
+        self.standing.return_value = (0, "Long rule " * run.CTX_LIMIT)
+        with mock.patch.object(step, "_run", side_effect=answer):
+            self.assertEqual(self.launch("first\nnext\n"), 0, self.output.getvalue())
+        first, next_turn, repair = prompts
+        self.assertIn("start-rest.md", first)
+        self.assertNotIn("Claude Code cuts", first)
+        self.assertIn("Long rule", common._read(common.FD + "/start-rest.md"))
+        for prompt in (next_turn, repair):
+            self.assertIn("Current standing rule", prompt)
 
     def test_live_claude(self):
         """A transcript must not let the launcher reopen a live Claude session before asking."""
@@ -432,6 +522,8 @@ class Terminal(Base):
             self.assertEqual(self.launch("fresh\n"), 0)
         self.assertEqual([native for _, native, _ in seen], [None, "one", None, None])
         self.assertNotEqual(seen[0][0], seen[1][0])
+        self.assertEqual(self.board.call_count, 2)
+        self.assertIn("Working with the owner", seen[1][2])
         self.assertEqual(seen[1][0], seen[2][0])
         for file in ("state.md", "rules.md"):
             self.assertIn("updated " + file, seen[2][2])
