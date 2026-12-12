@@ -576,7 +576,8 @@ class Load(unittest.TestCase):
         del seed["defaults"]  # Only the control seed goes into the record.
         c = schema.load_control({**seed, "laterKey": 1})
         self.assertEqual((c.mode, c.held, c.extra), (seed["mode"], seed["held"], {"laterKey": 1}))
-        for k, v in (("mode", "running"), ("cap", "6"), ("held", ["7"]), ("model", {"effort": "high"}), ("judgeLight", {"effort": "low"})):
+        # Bug: guard5h went into extra, so even a text threshold passed the schema check.
+        for k, v in (("mode", "running"), ("cap", "6"), ("guard5h", "80"), ("held", ["7"]), ("model", {"effort": "high"}), ("judgeLight", {"effort": "low"})):
             with self.assertRaises(schema.SchemaError, msg=f"load_control of {k}: {v!r}") as e:
                 schema.load_control({**seed, k: v})
             self.assertEqual(e.exception.field, k)
