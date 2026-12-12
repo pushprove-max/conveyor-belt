@@ -29,7 +29,7 @@ launch [--cli <name>] [--new] (`conveyor.sh foreman`): only Claude starts in the
   of the host file is "inherit" (none) or a file's path (with --mcp-config <its full path>; a relative path is read
   from the main checkout), or the claude arguments before
   a "--" name their own; a bad foreman.mcpConfig fails launch and setup, and setup then writes no file (_mcp_config).
-claim <session id> (/conveyor-belt:foreman, with the session's own id): makes that session the Foreman, one per
+claim <session id> [observed holder] (the picker checks its answer against that holder): makes the session Foreman, one per
   project or group (common_claim.claim), says so in one line, then gives the session what start gives it. off
   (/conveyor-belt:foreman off): ends the role.
 words (UserPromptSubmit): the owner asks for the role in words, a prompt that is only "start your role" or "you are
@@ -39,8 +39,8 @@ words (UserPromptSubmit): the owner asks for the role in words, a prompt that is
   words anywhere else, claims nothing; but the first other prompt of a Foreman session that start did not name (one
   that took the role by claim, a Bash command) names it "<project> - foreman" (sessionTitle, see start.title), once.
 start (SessionStart): in the launcher's session (CONVEYOR_FOREMAN=1), at its first start, fresh or resumed, first
-  marks it the Foreman. A resumed session given a new id whose transcript is the Foreman session's takes the mark
-  over, unless it is a session that lost the role; so does the new session a /clear starts in the Foreman's own
+  asks before replacing a live terminal, otherwise marks it the Foreman. A resumed session given a new id whose
+  transcript is the Claude Foreman's takes the mark over, unless it lost the role; so does a /clear in the Foreman's own
   Claude Code process (start.cleared_). Then, for the Foreman session only, the Foreman's rules (with auto's rules and
   the standing kinds of routine yes each record's pack turns on, asked of the record: `conveyor.sh auto standing`),
   then its saved state: the DONE items of state.md archived (archive.py), a warning line when the project runs an old
@@ -378,7 +378,7 @@ def launch(args):
     if cli is None:
         cli = "claude"
     run.out(f"foreman: {cli} in {run.MAIN}\n")
-    if cli not in ("claude", "codex", "opencode", "antigravity"):
+    if cli != "claude" and cli not in common.CLIENTS:
         _err("foreman: --cli needs claude, codex, opencode or antigravity")
         return 2
     if extra and cli != "claude":
@@ -444,7 +444,7 @@ def _claude(args, new):
     sid, enc = common.marked(), re.sub(r"[^A-Za-z0-9]", "-", main)
     enc = enc if len(enc) <= 200 else enc[:200] + "-*"
     argv = ["claude", "--settings", fd + "/settings.json", *mcp]
-    if not new and sid:
+    if not new and sid and not common.terminal(sid):
         pat = f"{glob.escape(run.cc())}/projects/{enc}/{glob.escape(sid)}.jsonl"
         if any(os.path.isfile(f) for f in glob.glob(pat)):
             argv += ["--resume", sid]
@@ -551,8 +551,8 @@ def _usage(argv):
     """The check of the command and its arguments: 2, said, when they are wrong; note runs note.sh in this process's
     place. None when the command goes on."""
     cmd = argv[0] if argv else ""
-    if cmd == "claim" and (len(argv) != 2 or not re.fullmatch(r"[A-Za-z0-9-]+", argv[1])):
-        _err("usage: foreman.sh claim <session id>")
+    if cmd == "claim" and (len(argv) not in (2, 3) or any(not re.fullmatch(r"[A-Za-z0-9-]+", s) for s in argv[1:])):
+        _err("usage: foreman.sh claim <session id> [observed holder]")
         return 2
     if cmd == "ask" and (len(argv) < 3 or not re.fullmatch(r"[A-Za-z0-9._-]+", argv[1])):
         _err("usage: foreman.sh ask <repo> <command> [<argument>...]")
@@ -609,7 +609,8 @@ def main(argv):
     if cmd == "start":
         run.RULES_APART = "--rules-apart" in argv[1:]
         run.STATE_APART = "--state-apart" in argv[1:]
-    with_args = {"claim": lambda a: start.claim_cmd(a[0]), "ask": ask_cmd, "live": _live, "setup": setup,
+    with_args = {"claim": lambda a: start.claim_cmd(a[0], observed=a[1] if len(a) > 1 else None),
+                 "ask": ask_cmd, "live": _live, "setup": setup,
                  "launch": launch, "procedures": procedures, "plan-drop": filing_plan.drop}
     if cmd in with_args:
         return with_args[cmd](argv[1:])

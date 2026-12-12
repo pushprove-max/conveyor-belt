@@ -41,7 +41,7 @@ def put(sid, card, kind, text, recs):
     """Under claim.lock: the role checked again, the note kept on the record's host, then its repo in NOTED. Two
     projects can have one tag (so-lo-1 and so_lo.1): each is asked in turn until one has the card (exit 4: it has
     none). 0 when the note is kept."""
-    if common.marked() != sid:
+    if not common.holds(sid):
         print(f"foreman.sh note: this session no longer holds the {common.NAME} role", file=sys.stderr)
         return 1
     rc, out, repo = 4, "", ""
@@ -91,7 +91,7 @@ def main(argv):
     common.init()
     pid = common.cc_pid()
     sid = session_of(pid) if pid else ""
-    if not sid or sid != common.marked():
+    if not common.holds(sid):
         print(f"foreman.sh note: run it in the {common.NAME}'s own session: only that session writes a note", file=sys.stderr)
         return 1
     tag = card[17:].rsplit("-", 1)[0]

@@ -9,11 +9,13 @@ former: the sessions that held the role and lost it, one a line: "<id>" until it
 import fcntl
 import os
 import re
+import secrets
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 
 from ..snapshot.jqv import enc
 from ..snapshot.timesplan import bashq
@@ -173,20 +175,56 @@ def markdrop(old, new):
             pass
 
 
-def claude_rec():
+def claude_rec(terminal=False):
     """Records the Claude process of the marked session in $FD/claude.pid (empty when none is found)."""
     try:
         with open(common.FD + "/claude.pid.new", "w", encoding="utf-8") as f:
-            f.write(common.cc_pid() or "")
+            f.write("" if terminal else common.cc_pid() or "")
         os.replace(common.FD + "/claude.pid.new", common.FD + "/claude.pid")
     except OSError:
         return False
     return True
 
 
-def claim(sid):
+def claim(sid, observed=None):
     """Marks that session the Foreman under claim.lock; an empty id turns the role off. 0 once done."""
-    return common.locked(claim_, sid or "")
+    return common.locked(claim_, sid or "", observed)
+
+
+_terminal_fd = None
+terminal_sid = ""
+
+
+def _close_terminal():
+    global _terminal_fd, terminal_sid
+    if _terminal_fd is not None:
+        os.close(_terminal_fd)
+        _terminal_fd = None
+        terminal_sid = ""
+
+
+os.register_at_fork(after_in_child=_close_terminal)
+
+
+@contextmanager
+def terminal_claim(cli, observed):
+    """Hold one fresh lock for the terminal's lifetime. Pass "" for an unoccupied role."""
+    global _terminal_fd, terminal_sid
+    if cli not in common.CLIENTS or _terminal_fd is not None or not isinstance(observed, str):
+        raise ValueError("invalid Foreman terminal claim")
+    sid = f"fm-{cli}-{secrets.token_hex(16)}"
+    os.makedirs(common.FD, exist_ok=True)
+    _terminal_fd = os.open(f"{common.FD}/{sid}.lock", os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(_terminal_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if common.locked(claim_, sid, observed, True) != 0:
+            raise RuntimeError("Foreman claim failed. Check the current holder and try again.")
+        terminal_sid = sid
+        yield sid
+    finally:
+        if _terminal_fd is not None:
+            _close_terminal()
+            common.locked(lambda: common.terminal_live(sid, retire=True))
 
 
 def _lockfile(path, wait):
@@ -236,19 +274,33 @@ def _remark(sid):
     except OSError:
         return False
     markdrop(old, sid)
+    if old != sid:
+        common.terminal_live(old, retire=True)
     return True
 
 
-def claim_(sid):
+def claim_(sid, observed=None, terminal=False):
     """The claim (under claim.lock): the mark moves to sid (empty: the role off); the session that held it goes on
     former, and its waiter is stopped now, so its watchers exit before the new Foreman's waiter starts: two Foremen
     never run the same watchers. A claim by the session that holds the role replaces its Stop hook's waiter
     (_waiter_end). Refused while mine is not understood (groups): which folder is the Foreman's cannot be told then,
     and a mark in the wrong one would make a second Foreman. 0 once done."""
-    if common.mine() is None or not _remark(sid):
+    if observed is not None and common.marked() != observed:
+        print("foreman: the holder changed. Check who holds the role before you try again.", file=sys.stderr)
+        return 1
+    records = common.mine()
+    if records is None or common.terminal(sid) != terminal:
+        return 1
+    if terminal and len(records) > 1:
+        for _, main in records:
+            if common._out(["bash", "-c", common.engine_at(main) + ' && test "$e" -ef "$1"', "_", common.ENGINE]) is None:
+                print("foreman: set every project in the group to the same Conveyor engine before you try again.",
+                      file=sys.stderr)
+                return 1
+    if not _remark(sid):
         return 1
     # The Claude process of the session just marked, so a /clear in it keeps the role (start.py cleared_).
-    if not claude_rec():
+    if not claude_rec(terminal):
         return 1
     return _waiter_stop(sid)
 

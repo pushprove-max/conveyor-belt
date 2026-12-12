@@ -46,7 +46,7 @@ def _private(parent, name):
 
 
 def profile(cli):
-    if cli not in ("codex", "opencode", "antigravity") or not common.FD:
+    if cli not in common.CLIENTS or not common.FD:
         raise ValueError("unknown Foreman client or missing state folder")
     root = os.path.realpath(common.FD)
     home = _private(_private(root, "clients"), cli)

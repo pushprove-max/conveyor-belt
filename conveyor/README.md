@@ -3815,9 +3815,13 @@ opened in a project's main checkout, on the owner's machine or the host:
 - when another live session holds it, claims nothing, and the new session asks you by the picker, as its first act:
   "Session <short id> (started <time>, last active <time>) is the Foreman of <project>. Make this session the
   Foreman instead?". "Take over" claims the role, as `/conveyor-belt:foreman` does, and the other session's watchers
-  stop; "Leave it" leaves it a normal session, and it is not asked again.
+  stop. If the holder has changed since the question, the answer has no effect. "Leave it" keeps the current Foreman.
 
-The holder is gone when no running Claude process holds its session id (Claude Code's `sessions/<pid>.json` under
+A terminal Foreman holds the role while it holds its session lock and the group still names it. Even an explicit
+Claude launch asks before it takes the role from a live terminal. All projects in the group must use the same
+Conveyor engine before a terminal can take the role.
+
+A Claude holder is gone when no running Claude process holds its session id (Claude Code's `sessions/<pid>.json` under
 `~/.claude`, or `CLAUDE_CONFIG_DIR`, names it and that pid runs), or when its transcript has not been written for 24
 hours (a live Foreman's waiter wakes it at least every 23). A session in a worktree (a card's, a lane's, a
 reviewer's) or one the engine starts for a card or a lane never claims or asks; a resumed or continued Foreman
@@ -3855,7 +3859,6 @@ the project of each item it is woken for, reads every project's decisions, and k
 the first-named project's state folder, with the issues it awaits listed per project. A project is in one group at
 most: groups that name a project twice are refused, as that project would have two Foremen.
 
-By default, `conveyor.sh foreman` starts `claude` with `CONVEYOR_FOREMAN=1`, which makes its session the
-Foreman too. When the Foreman's session is marked and its transcript is still there, the launcher reopens that
-conversation (`claude --resume <id>`); with none, or with `conveyor.sh foreman --new`, it starts a fresh session,
-which takes the mark.
+By default, `conveyor.sh foreman` starts `claude` with `CONVEYOR_FOREMAN=1`. When the Claude Foreman's transcript
+is still there, the launcher reopens that conversation (`claude --resume <id>`). With no transcript or with
+`conveyor.sh foreman --new`, it starts a fresh session. That session asks before it replaces a live terminal.

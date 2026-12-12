@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -300,6 +301,41 @@ def marked():
     except OSError:
         return ""
     return w[0] if w else ""
+
+
+CLIENTS = ("codex", "opencode", "antigravity")
+
+
+def terminal(sid):
+    return bool(sid and re.fullmatch(r"fm-(" + "|".join(CLIENTS) + r")-[0-9a-f]{32}", sid))
+
+
+def terminal_live(sid, *, retire=False):
+    """Only an exclusive lock blocks a shared probe. Retire under claim.lock after the mark moves."""
+    if not terminal(sid):
+        return False
+    path = f"{FD}/{sid}.lock"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return False
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size:
+            return False
+        try:
+            fcntl.flock(fd, (fcntl.LOCK_EX if retire else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        if retire and marked() != sid:
+            os.unlink(path)
+        return False
+    finally:
+        os.close(fd)
+
+
+def holds(sid):
+    return bool(sid and sid == marked() and (not terminal(sid) or terminal_live(sid)))
 
 
 def cc_pid():
@@ -630,9 +666,7 @@ def recmain(repo):
 def foreman(sid):
     """Whether session sid is the Foreman: the marked one, or, while no session was ever marked, any when the launcher
     set CONVEYOR_FOREMAN=1."""
-    if sid and sid == marked():
-        return True
-    return not os.path.exists(MARK) and os.environ.get("CONVEYOR_FOREMAN") == "1"
+    return holds(sid) or (not terminal(sid) and not os.path.exists(MARK) and os.environ.get("CONVEYOR_FOREMAN") == "1")
 
 
 def filing_now():

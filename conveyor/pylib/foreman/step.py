@@ -11,7 +11,7 @@ import tempfile
 import time
 
 from ..snapshot.procs import started
-from . import client
+from . import client, common, common_claim
 
 SECONDS = 300
 MAX_BYTES = 4_194_304
@@ -138,18 +138,31 @@ def _child(argv, prompt, cwd, env):
                 _stop(child.pid, birth)
 
 
+def _dispatch(sid, action_reader, request):
+    """Under claim.lock so a takeover cannot slip between the check and the action or reply."""
+    if sid != common_claim.terminal_sid or not common.holds(sid):
+        return 1
+    return action_reader(request)
+
+
 def turn(driver, prompt, action_reader, expected=None):
     """The driver supplies default-model argv(id) and events(bytes). The action reader validates the
     value before use and returns the next prompt (including repairs), or None to finish."""
+    sid = common_claim.terminal_sid
     for _ in range(MAX_STEPS):
         try:
+            if not common.holds(sid):
+                raise Pause("this terminal no longer holds the role")
             output = _run(driver, driver.argv(expected), INSTRUCTION + "\n" + prompt)
             expected, request = read_step(driver.events(output), expected)
         except (Pause, OSError, ValueError, TypeError, RecursionError) as exc:
             reason = str(exc) if isinstance(exc, Pause) else "could not verify the driver's answer"
             print(f"Foreman paused: {reason}. The work is pending.", file=sys.stderr)
             return None
-        prompt = action_reader(request)
+        prompt = common.locked(_dispatch, sid, action_reader, request)
+        if prompt == 1:
+            print("Foreman paused: could not confirm the holder. The work is pending.", file=sys.stderr)
+            return None
         if prompt is None:
             return expected
     print("Foreman paused at the step limit. The work is pending.", file=sys.stderr)

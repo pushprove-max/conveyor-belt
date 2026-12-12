@@ -5,6 +5,7 @@ its own and puts back the module's globals, the environment and the working fold
 pylib/foreman/common.py changes: PYTHONPATH=conveyor python3 -S -m unittest."""
 import io
 import json
+import multiprocessing
 import os
 import shutil
 import subprocess
@@ -14,7 +15,7 @@ import unittest
 from contextlib import redirect_stderr
 from unittest import mock
 
-from pylib.foreman import common
+from pylib.foreman import common, common_claim, main, note, run, start
 
 GLOBALS = ("CONVEYOR_MAIN", "HOSTF", "FD", "NAME", "MARK", "PENDING")
 
@@ -212,6 +213,126 @@ class Marked(Base):
         with open(common.MARK, "w", encoding="utf-8") as f:
             f.write("")
         self.assertEqual(common.marked(), "", "an empty session file (the role off): no mark")
+
+
+class Holder(Base):
+    def setUp(self):
+        super().setUp()
+        os.environ.update(XDG_STATE_HOME=self.t, CLAUDE_CONFIG_DIR=self.t)
+
+    def test_simultaneous(self):
+        """Two terminals observing no holder cannot both win. A reused PID cannot revive the winner."""
+        ctx = multiprocessing.get_context("fork")
+        ready = ctx.Barrier(2, timeout=10)
+        release = ctx.Event()
+        reader, writer = ctx.Pipe(False)
+
+        def compete(cli):
+            ready.wait()
+            try:
+                with common_claim.terminal_claim(cli, "") as sid:
+                    writer.send(sid)
+                    release.wait(10)
+            except RuntimeError:
+                writer.send("")
+
+        # Separate processes exercise the OS lock and its release on exit.
+        workers = [ctx.Process(target=compete, args=(cli,)) for cli in ("codex", "opencode")]
+        for worker in workers:
+            worker.start()
+        writer.close()
+        try:
+            results = [reader.recv(), reader.recv()]
+            sid = common.marked()
+            self.assertRegex(sid, r"^fm-(codex|opencode)-[0-9a-f]{32}$")
+            self.assertCountEqual(results, [sid, ""])
+            self.assertTrue(common.foreman(sid))
+        finally:
+            reader.close()
+            release.set()
+            for worker in workers:
+                worker.join()
+        self.assertEqual([w.exitcode for w in workers], [0, 0])
+        os.mkdir(self.t + "/sessions")
+        with open(f"{self.t}/sessions/{os.getpid()}.json", "w", encoding="utf-8") as f:
+            json.dump({"sessionId": sid, "pid": os.getpid()}, f)
+        self.assertFalse(common.foreman(sid))
+        with mock.patch.object(common, "ask", return_value=(0, "")) as ask:
+            self.assertEqual(note.put(sid, "card", "", "text", common.mine()), 1)
+            ask.assert_not_called()
+        self.assertEqual(os.stat(f"{common.FD}/{sid}.lock").st_size, 0)
+        self.assertEqual(common.locked(start.auto_, "next"), (0, ""))
+        self.assertEqual(common.marked(), "next")
+        self.assertFalse(os.path.exists(f"{common.FD}/{sid}.lock"))
+
+    def test_child_cannot_keep_role(self):
+        """A child still running after its terminal exits must not keep the holder lock alive."""
+        ctx = multiprocessing.get_context("fork")
+        started = ctx.Event()
+        release = ctx.Event()
+
+        def wait():
+            started.set()
+            release.wait(10)
+
+        # Only a fork without an exec exposes an inherited open lock descriptor.
+        child = ctx.Process(target=wait)
+        try:
+            with common_claim.terminal_claim("codex", "") as sid:
+                child.start()
+                self.assertTrue(started.wait(10))
+            self.assertTrue(child.is_alive())
+            self.assertFalse(common.holds(sid))
+            with common_claim.terminal_claim("codex", sid) as new:
+                self.assertNotEqual(new, sid)
+                self.assertTrue(common.holds(new))
+        finally:
+            release.set()
+            child.join()
+
+    def test_picker(self):
+        """An explicit launch cannot bypass the question or apply its answer to a third holder."""
+        os.environ.update(CONVEYOR_FOREMAN="1", CONVEYOR_PIN="1")
+        with common_claim.terminal_claim("antigravity", "") as sid:
+            with mock.patch.multiple(run, SID="new", VALS=[{"source": "startup"}]), mock.patch.object(run, "say") as say:
+                self.assertEqual(start.start(), 0)
+            question = say.call_args.args[0]["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("Leave it", question)
+            self.assertIn(f"claim new {sid}`", question)
+            self.assertTrue(common.foreman(sid))
+            self.assertEqual(common.locked(start.auto_, "ordinary"), (0, sid))
+            self.assertEqual(common_claim.claim("third", sid), 0)
+            self.assertFalse(common.foreman(sid))
+            self.assertTrue(os.path.exists(f"{common.FD}/{sid}.lock"))
+            self.assertIn(sid, common._read(common.FD + "/former").splitlines())
+            self.assertFalse(os.path.exists(common_claim.markfile(sid)))
+            with mock.patch.object(common, "init"), mock.patch.object(run, "out"), mock.patch.object(run, "MAIN"), \
+                    mock.patch.multiple(main.common_filing, SF="", TID=""):
+                self.assertEqual(main.main(["claim", "new", sid]), 1)
+            self.assertEqual(common.marked(), "third")
+        self.assertFalse(os.path.exists(f"{common.FD}/{sid}.lock"))
+
+    def test_group_pin(self):
+        """A mixed group cannot publish a terminal mark. An unrelated pin must not block or lose its holder."""
+        beta = self.main("beta")
+        other = self.main("other")
+        records = [{"repo": os.path.basename(m), "main": m} for m in (common.CONVEYOR_MAIN, beta, other)]
+        self.host({"records": records, "foreman": {"groups": [["alpha", "beta"]]}})
+        for rec in records:
+            os.mkdir(rec["main"] + "/.conveyor")
+            with open(rec["main"] + "/.conveyor/project.json", "w", encoding="utf-8") as f:
+                json.dump({}, f)
+        with mock.patch.multiple(common, FD=other, MARK=other + "/session", CONVEYOR_MAIN=other):
+            self.assertEqual(common_claim.claim("separate"), 0)
+        os.symlink(common.CODE, common.CONVEYOR_MAIN + "/conveyor")
+        with self.assertRaises(RuntimeError), common_claim.terminal_claim("codex", ""):
+            self.fail("mixed engines claimed")
+        self.assertFalse(os.path.exists(common.MARK))
+        os.symlink(common.CODE, beta + "/conveyor")
+        with common_claim.terminal_claim("codex", "") as sid:
+            self.assertTrue(common.holds(sid))
+            self.assertEqual(common._read(common_claim.markfile(sid)), common.FD)
+        self.assertEqual(common._read(other + "/session").split()[0], "separate")
 
 
 class CcPid(Base):

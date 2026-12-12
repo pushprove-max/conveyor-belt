@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from pylib.foreman import common, step
+from pylib.foreman import common, common_claim, step
 
 
 def event(text='{"act":"approve"}', **changes):
@@ -24,9 +24,16 @@ class Turn(unittest.TestCase):
         self.driver.inspect.side_effect = lambda argv, cwd, env: {"cwd": cwd, "env": env, **self.policy}
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        roots = mock.patch.multiple(common, FD=tmp.name, CONVEYOR_MAIN=tmp.name + "/project")
+        roots = mock.patch.multiple(common, FD=tmp.name, MARK=tmp.name + "/session", HOSTF=tmp.name + "/host.json",
+                                    CONVEYOR_MAIN=tmp.name + "/project")
         roots.start()
         self.addCleanup(roots.stop)
+        env = mock.patch.dict(os.environ, XDG_STATE_HOME=tmp.name)
+        env.start()
+        self.addCleanup(env.stop)
+        holder = common_claim.terminal_claim("codex", "")
+        holder.__enter__()
+        self.addCleanup(holder.__exit__, None, None, None)
         self.driver.events = json.loads
         self.reader = mock.Mock(return_value=None)
         self.err = io.StringIO()
@@ -63,6 +70,28 @@ class Turn(unittest.TestCase):
             self.assertEqual(step.turn(self.driver, "prompt", self.reader), "a-1")
         self.assertEqual(self.driver.argv.call_args_list, [mock.call(None), mock.call("a-1")])
         self.assertEqual(self.reader.call_args_list, [mock.call({"read": "file"}), mock.call({"reply": "done"})])
+
+    def test_takeover_during_reply(self):
+        """A verified answer from a displaced terminal must never reach the reader or start another wake."""
+        def replace(*args):
+            self.assertEqual(common_claim.claim("other"), 0)
+            return json.dumps([event('{"reply":"done"}')])
+
+        with mock.patch.object(step, "_run", side_effect=replace) as run:
+            self.assertIsNone(step.turn(self.driver, "prompt", self.reader))
+            self.assertIsNone(step.turn(self.driver, "wake", self.reader))
+        run.assert_called_once()
+        self.reader.assert_not_called()
+
+    def test_action_excludes_takeover(self):
+        """A claimant must not be able to move the mark while the checked action starts."""
+        def act(request):
+            self.assertEqual(request, {"act": "approve"})
+            self.assertFalse(common_claim._free(common.FD + "/claim.lock", 0))
+
+        with mock.patch.object(step, "_run", return_value=json.dumps([event()])):
+            self.assertEqual(step.turn(self.driver, "prompt", act), "a-1")
+        self.assertTrue(common_claim._free(common.FD + "/claim.lock", 0))
 
     def test_repairs_cannot_restart_budget(self):
         """An endless repair must stop before the 33rd launch."""
