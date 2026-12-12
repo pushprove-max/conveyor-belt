@@ -444,15 +444,5 @@
       ".conveyor/lint-traps.sh",
       ".conveyor/lint-py-traps.py"
     ]
-  },
-  "prices": {
-    "gpt-6.3-astra": {
-      "name": "GPT-6.3 Astra",
-      "provider": "openai",
-      "input": 8,
-      "output": 40,
-      "cacheRead": 0.4,
-      "cacheWrite": 10
-    }
   }
 }

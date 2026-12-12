@@ -257,7 +257,7 @@ t_patternstoreknown() {
 # all the proposed patterns. A first real scan (of the whole history) leaves its record and the store's watermark;
 # then main gets 2 more commits, which a-topic's card cites as proof. Real `testaction pattern-scan` runs, each from a
 # store of proposed a-topic and b-topic with that earlier scan and watermark, and an answer that gives a-topic alone:
-# with no options (the 2 new commits) and with --since 7d, the scan gives a-topic (its writtenAt is set) and b-topic
+# with no options (the 2 new commits) and with --since 7d, the scan updates a-topic's summary and b-topic
 # stays proposed; with --since all, b-topic is closed with the reason "the newest scan did not find it again". A scan
 # with no options whose answer holds a GONE line for b-topic closes it with that line's reason.
 t_patternstoresince() {
@@ -275,8 +275,7 @@ t_patternstoresince() {
     || fail "the earlier scan did not set the watermark to $c1: $w"
   for x in 1 2; do echo "echo $x" > "$R/tests/x.test.sh" && git -C "$R" commit -qam "change $x" || fail "commit $x could not be made"; done
   c1=$(git -C "$R" rev-parse HEAD) && c2=$(git -C "$R" rev-parse HEAD~1) || fail "the new commits could not be read"
-  # <the answer's extra line or ''> <option...>: prints the scan's since, then a-topic's writtenAt type and b-topic's
-  # [status, closedReason].
+  # Require the new summary because the store fills in writtenAt even when the scan drops a-topic.
   psrun() {
     local x=$1 id; shift
     { pscard; [ -z "$x" ] || echo "$x"; } > "$STUB/ta-last" \
@@ -287,7 +286,7 @@ t_patternstoresince() {
     id=$(loop testaction pattern-scan "$@" --model claude:m:low 2>&1) && [[ $id =~ ^[0-9a-f]{12}$ ]] || fail "the pattern scan $* did not start: $id"
     # wait_until: the scan's session runs in the background; only its record says it ended.
     wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ta/$id.json' '$ta/$id.err'" || fail "the pattern scan $* did not end done"
-    printf '%s %s\n' "$(tarec "$id" .since)" "$(jq -c '[(.patterns[] | select(.id == "a-topic") | .writtenAt | type)] + [.patterns[] | select(.id == "b-topic") | .status, .closedReason]' "$ta/patterns.json")"
+    printf '%s %s\n' "$(tarec "$id" .since)" "$(jq -c '[(.patterns[] | select(.id == "a-topic" and .summary == "a again") | .writtenAt | type)] + [.patterns[] | select(.id == "b-topic") | .status, .closedReason]' "$ta/patterns.json")"
   }
   out=$(psrun '') && got+="$out"$'\n'
   out=$(psrun 'GONE: b-topic | the lint landed') && got+="$out"$'\n'

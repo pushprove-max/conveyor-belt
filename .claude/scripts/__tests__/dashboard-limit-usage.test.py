@@ -13,6 +13,19 @@ limit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(limit)
 
 
+class UsagePricing(unittest.TestCase):
+    def test_project_prices_keep_astra_long_prompt_rate(self):
+        # A pack entry that repeats the short rate also overrides the long rate.
+        board = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(board)
+        pack = Path(__file__).parents[3] / ".conveyor/project.json"
+        board.use_prices(json.loads(pack.read_text()).get("prices", {}))
+        row = [0, "gpt-6.3-astra", 270_000, 1000, 0, 1000, 1000]
+        self.assertAlmostEqual(board.price(row), 2.2104)
+        row[2] += 1
+        self.assertAlmostEqual(board.price(row), 4.400816)
+
+
 class UsageHistory(unittest.TestCase):
     def test_poll_keeps_five_hour_samples_once_without_changing_weekly_rows(self):
         with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):

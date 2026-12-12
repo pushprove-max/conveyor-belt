@@ -1995,7 +1995,8 @@ the input price. A price shows up to 4 decimal places.
 (Input, Output, Cache read and Cache write, each "$ per 1M"). **Save** saves the changes and **Cancel** drops them. A
 price set here has **Reset to built-in**, which puts back the built-in price. When two seats have one model, a change
 shows in both tiles at once. Your price wins over the built-in price for every prompt size, in step costs and in the cost of
-the day. Fast mode then costs twice your price, until you give it a price of its own with **Edit :fast** and
+the day. For example, **Reset to built-in** restores the higher rate for GPT-6.3 Astra prompts over 272,000 tokens.
+With your own price, fast mode costs twice that price until you give it a price of its own with **Edit :fast** and
 **Save :fast**.
 **Reset :fast** takes that price off: fast mode costs twice your price again, or the built-in price when the model
 has no price of yours. The button shows that price. **Remove :fast price** also takes your fast mode price off. It
