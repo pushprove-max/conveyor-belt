@@ -11,6 +11,21 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/mainred.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
 
+# Bug it catches: the brief let a session rename a case and leave the proof with no result for its old name.
+t_redbriefnames() {
+  setup '[]'
+  echo '{"reds":[
+    {"card":"c1","sha":"a","cases":[{"case":"a.test: one","by":"c7","files":["a.test"],"last":""}]},
+    {"card":"c2","sha":"b","cases":[],"push":{"check":"lint","card":"c8"}}
+  ]}' > "$ST/mainred.json"
+  fx_in 'cardissueof c1 0 "" "" && cardissueof c2 0 "" ""'
+  [ "$RC" = 0 ] && jq -se 'length == 2 and
+    (.[0].body | contains("proves the fix by each case") and contains("keep the name of each case")
+      and contains("do not remove a case or fold it") and contains("blocks this card")) and
+    (.[1].body | contains("case") | not)' "$T/$CASE/run.out" >/dev/null \
+    || fail "the brief must explain the proof by name only for the entry with cases: $(cat "$T/$CASE/run.out")"
+}
+
 # --- The flaky-test record (verdicts(), lib/mainred.sh; flakycard(), lib/flaky.sh): fix 091c66998d (#2968). A case
 # that failed in a card and passed on main is one sighting on the record, unless the card changed a file the case reads.
 mrflc() { printf 'c20260101T000000-repo-%s' "$1"; } # the id of the card of issue <n>

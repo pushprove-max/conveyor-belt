@@ -92,6 +92,7 @@ redissue() { # <card, or main's commit>
          + (if .cases == [] then "" else "These test cases fail on main at \(.sha[0:12]). A card'"'"'s test step failed each on its run and its run again, and it failed again when run on main, without the card'"'"'s change. A card that fails only cases that fail on main waits (no fix session, no block) until main changes, then tests again.\n\n"
          + ([.cases[] | "- `\(.case)`, found by card \(.by). The last commit that changed \(if .files == [] then "its file" else .files | join(", ") end): \(if .last == "" then "none found" else .last end)."
            + if .landing == null then "" else " The landing that broke it: \(.landing.sha[0:12]) (card \(.landing.card), #\(.landing.issue)), whose test step did not run \(.files[0])." + if $sp then "" else " This card links \(.files[0]) to the files that landing changed, in .conveyor/test-links.json, so later cards that change them run it: \(.links | keys | join(", "))." end end] | join("\n"))
+         + "\n\nThe engine proves the fix by each case'"'"'s name: keep the name of each case as it is here, and do not remove a case or fold it into an other one. A case whose name is not in the run with your change blocks this card."
          + "\n\nMake the cases pass on main." end)
          + "\n\nDone when: \([if .push then "the check \(.push.check) passes on main" else empty end, if .cases != [] then "the cases pass on main" else empty end] | join(", and "))."
          + ((.yes // []) | map("\n\n" + .) | join(""))

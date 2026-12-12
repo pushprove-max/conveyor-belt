@@ -351,9 +351,9 @@ def _waiter_stop(sid):
 def _waiter_birth_matches(pid, lines, written):
     birth = common._out(["ps", "-o", "lstart=", "-p", pid])
     if not birth:
-        return False
+        return None
     if len(lines) != 1:
-        return len(lines) == 2 and birth == lines[1]
+        return birth == lines[1] if len(lines) == 2 and lines[1] else None
     # A legacy waiter must already have been running when it wrote its one-line record.
     try:
         return time.mktime(time.strptime(birth.strip())) <= written
@@ -362,28 +362,33 @@ def _waiter_birth_matches(pid, lines, written):
 
 
 def waiter_matches(pid, *, signaling=False):
+    """True for the waiter, False for a different process, None when identity is uncertain."""
     try:
         with open(common.FD + "/waiter.pid", encoding="utf-8", errors="surrogateescape") as f:
             lines = f.read().splitlines()
             written = os.fstat(f.fileno()).st_mtime
     except OSError:
-        return False
+        return None
     if not re.fullmatch("[1-9][0-9]*", pid) or not lines or lines[0].split()[:1] != [pid]:
-        return False
-    if "/conveyor/foreman/waiter.sh" not in (common._out(["ps", "-o", "args=", "-p", pid]) or ""):
+        return None
+    args = common._out(["ps", "-ww", "-o", "args=", "-p", pid])
+    if not args:
+        return None
+    if "/conveyor/foreman/waiter.sh" not in args:
         return False
     if len(lines) == 1 and not signaling:
         return True
-    if not _waiter_birth_matches(pid, lines, written):
-        return False
+    matches = _waiter_birth_matches(pid, lines, written)
+    if not matches:
+        return matches
     try:
         with open(common.FD + "/waiter.lock", "rb") as lock:
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
     except BlockingIOError:
         return True
     except OSError:
-        return False
-    return False
+        return None
+    return None
 
 
 def _waiter_end(sid, pid, wsid):

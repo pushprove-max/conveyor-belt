@@ -59,6 +59,12 @@ def profile(cli):
     return env
 
 
+def command(path):
+    bindir = _outside_checkout(os.path.dirname(path))
+    _outside_checkout(path)
+    return ["/usr/bin/env", f"PATH={os.defpath}{os.pathsep}{bindir}", path]
+
+
 def login(cli, binary):
     bindir = _outside_checkout(os.path.dirname(binary))
     binary = _outside_checkout(binary)

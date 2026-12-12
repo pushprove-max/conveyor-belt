@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 CODE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__)))))
@@ -340,6 +341,37 @@ class StatusTail(unittest.TestCase):
     def log(self, *lines):
         with open(self.t + "/waiter.log", "w", encoding="utf-8") as f:
             f.write("".join(x + "\n" for x in lines))
+
+    def test_live_waiter_during_takeover(self):
+        # A failed ps used to log a live waiter's death. Let the next stop publish its pid during that same probe.
+        folder = Path(self.t)
+        pid = folder / "waiter.pid"
+        ps = folder / "ps"
+        ps.write_text('#!/bin/sh\n'
+                      '[ -z "$replacement" ] || echo "$replacement" > "$CONVEYOR_FOREMAN_DIR/waiter.pid"\n'
+                      'exit 1\n')
+        ps.chmod(0o700)
+        start = f"2026-12-06T14:37:00Z {os.getpid()} started from /v/a"
+        self.log(start)
+
+        def shell_state():
+            return subprocess.check_output(["bash", "-c", '. "$1" && waiter_state', "bash",
+                                            CODE + "/foreman/lib.sh"], text=True).strip()
+
+        env = {"PATH": self.t + os.pathsep + os.environ["PATH"], "CONVEYOR_FOREMAN_DIR": self.t,
+               "CONVEYOR_MAIN": self.t, "HOME": self.t}
+        def python_state():
+            return self.status()[-1].removeprefix("waiter: ")
+
+        for reader in (shell_state, python_state):
+            for replacement, expected in (("", "down: cannot verify the waiter"),
+                                          (str(os.getppid()), "starting again")):
+                env["replacement"] = replacement
+                with self.subTest(reader=reader.__name__, replacement=replacement), mock.patch.dict(os.environ, env):
+                    pid.write_text(f"{os.getpid()}\n")
+                    self.assertEqual(reader(), expected)
+                    self.assertEqual(pid.read_text().strip(), replacement or str(os.getpid()))
+                    self.assertEqual((folder / "waiter.log").read_text(), start + "\n")
 
     def test_down_since_from_the_move_to_a_new_install(self):
         # Bug caught: waiter.sh stops the watchers, logs "moves to the install <v>" and clears its EXIT trap before it

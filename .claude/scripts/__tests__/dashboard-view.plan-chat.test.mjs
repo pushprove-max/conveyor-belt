@@ -29,9 +29,9 @@ const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opu
 // step with w.stepAnswer ([status, text]) when set; a
 // read of a run's log is the shared fake server's (w.logReply, w.logAsks); talk, when given, is the saved talk
 // (w.talkReply's messages) of the first read.
-async function page(plans = [PLAN], talk = undefined) {
-  const d = full();
-  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
+async function page(plans = [PLAN], talk = undefined, d = full()) {
+  const { builder } = d.panels.rules.data.modelSettings;
+  builder.clis.codex.models = ['gpt-6.2-sol'];
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   if (talk) w.talkReply = () => ({ messages: talk });
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(plans) });
@@ -71,6 +71,46 @@ const pressed = (w) => Array.from(w.document.querySelectorAll('.opt-card[aria-pr
 const chosenCol = (w) => Array.from(w.document.querySelectorAll('.cmp-table .chosen-cell'), (c) => c.textContent);
 const alt = (w, n, target = w.document.body) => key(w, '¡', target, { altKey: true, code: `Digit${n}` });  // key: what a layout types; code: the place
 const stale = (w) => /Review stale/.test($(w, '.plan-decisions').textContent);
+
+test('Plan menus and /model keep roster-only Codex models and use each role’s CLI and effort lists', async () => {
+  const d = full(), { builder, reviewer } = d.panels.rules.data.modelSettings;
+  const model = 'gpt-6.3-astra';
+  builder.allowed.codex.push(model);
+  reviewer.clis.codex.models.push(model);
+  reviewer.clis.codex.efforts = ['medium', 'high'];
+  reviewer.allowed.claude.push('claude-opus-5-5');
+  const w = await page([{ ...PLAN, saved: { ...NONE, decision: true, mockup: true } }], undefined, d);
+  const check = (key, role) => {
+    const menu = (kind) => $(w, `#plan-${key}-${kind}`);
+    const values = (kind) => Array.from(menu(kind).options, (o) => o.value);
+    const expected = Object.entries(role.clis).flatMap(([cli, of]) =>
+      Array.from(w.CT_SHELL.roleModels(role, cli, of), (m) => cli + ' ' + m));
+    assert.deepEqual(values('model').filter((v) => !v.endsWith(' *other')), expected, key);
+    assert.ok(values('model').includes('codex ' + model), key);
+    for (const [cli, of] of Object.entries(role.clis)) {
+      const pick = menu('model');
+      pick.value = expected.find((v) => v.startsWith(cli + ' '));
+      pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+      assert.deepEqual(values('effort'), of.efforts, key + ' ' + cli);
+    }
+  };
+  check('chat', builder);
+  await chat(w, '/model codex ' + model + ' high');
+  assert.equal(seat(w), 'codex ' + model + ' high');
+  $(w, '#plan-stage-4').click();
+  check('rv1', reviewer);
+  $(w, '#plan-back').click();
+  $(w, '#plan-new').click();
+  check('planner', builder);
+});
+
+test('a saved chat seat whose model left the roster cannot send a turn', async () => {
+  const w = await page([{ ...PLAN, cli: 'codex', model: 'gone' }]);
+  assert.equal($(w, '#plan-chat-model').selectedOptions[0].textContent, 'Pick a model');
+  await chat(w, 'Why B?');
+  assert.match(lastLine(w).textContent, /a plan runs codex on gpt-6\.2-sol, not gone/);
+  assert.deepEqual(w.planPosts, []);
+});
 
 // Bug it catches: /model matching a CLI, model or effort by its start (cod, gpt-6.2, lo), or putting a default in
 // for one, so the Planner runs a model the owner never named.
@@ -264,11 +304,15 @@ test('a quick command keeps the text typed in the chat', async () => {
 // gate: here, a plan with no batch).
 test('more options, /review, /mockup and /file arm the same revision-bound confirmation as the buttons, and go to their routes', async () => {
   // Review plan is open: /review arms; batchFresh, so the review goes with no draft first
-  const w = await page([{ ...PLAN, saved: { ...NONE, decision: true, mockup: true }, batchFresh: true }]);
-  await chat(w, '/review');  // the Reviewer's role runs gpt-6.1-sol, which page() lists for no plan
+  const d = full(), { reviewer } = d.panels.rules.data.modelSettings;
+  reviewer.allowed.codex = [];
+  reviewer.clis.codex.models = ['gpt-6.2-sol'];
+  const w = await page([{ ...PLAN, saved: { ...NONE, decision: true, mockup: true }, batchFresh: true }], undefined, d);
+  await chat(w, '/review');  // The saved reviewer model has left the roster.
   assert.match(lastLine(w).textContent, /Reviewer 1 cannot start: a plan runs codex on gpt-6\.2-sol, not gpt-6\.1-sol/);
   $(w, '#plan-stage-4').click();
   const m = $(w, '#plan-rv1-model');
+  assert.equal(m.selectedOptions[0].textContent, 'Pick a model');
   m.value = 'codex gpt-6.2-sol'; m.dispatchEvent(new w.Event('change', { bubbles: true }));
   $(w, '#plan-stage-2').click();
   $(w, '#plan-more').click();

@@ -7,6 +7,21 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/mainredproof.sh"
+
+# A passing file hid a renamed red case behind the same reason as a run with no file result.
+t_bugproofrename() {
+  local got w=$T/$CASE/cards/cfix
+  redsetup ''
+  got=$(redcheck $'rename:one\nc.test')
+  [[ $got == "exit 2"$'\n'*"a.test: one"*"renamed or removed the case"* ]] || fail "rename: $got"
+  git -C "$R" worktree remove --force "$w"
+  got=$(redcheck $'one\nc.test')
+  [[ $got == "exit 0"$'\n'*"passes with it"*"a.test: one"* ]] || fail "same name: $got"
+  git -C "$R" worktree remove --force "$w"
+  got=$(redcheck $'stop:one\nc.test')
+  [[ $got == "exit 2"$'\n'*'with the change gave no result for `a.test: one`, so it proves nothing either way'* ]] || fail "no file result: $got"
+}
 
 # The files given, each line indented, for a failure message: the fixture's own run logs `== a.test.sh` and
 # `-- ok a.test.sh` lines, which the Test step running this file would read as a second test file and stop the run.

@@ -103,6 +103,7 @@ Next: [set up, start and start the Foreman](#quick-start).
 <td width="50%" valign="middle">
 
 **The Foreman.** A Claude Code session watches the belt and wakes only when something needs attention. It investigates blocked cards, approvals and push errors, then retries or files fixes under your rules.
+Run `conveyor.sh foreman --cli codex` or `conveyor.sh foreman --cli opencode` to select a CLI for one session. Neither CLI has passed the [Foreman checks](docs/foreman.md) yet.
 
 [Docs](docs/foreman.md#status-and-wakes)
 

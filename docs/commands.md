@@ -906,7 +906,7 @@ Plans:
 
 - `plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | ->` starts a new plan
   with one model and prints its id. You choose the CLI (`claude`, `codex`, `opencode` or `antigravity`), the model
-  and the effort. No seat of the belt is used. A Claude or Codex model must be one of the engine's own list. An
+  and the effort. No seat of the belt is used. For Claude or Codex, choose a model on the Models page. An
   OpenCode model is `opencode:<provider>/<model>`. The effort must be one that the model takes. For `antigravity`,
   `agy models` must give its list. The CLI must be installed on this host. If one of these is wrong, nothing starts
   and the command exits 2. `plan step`, `plan mockup` and `plan resume` check the plan's CLI, model and effort again
@@ -1146,9 +1146,11 @@ Lanes and the Foreman:
   for this launch only. The builder and reviewer keep their settings. Only Claude accepts extra arguments.
   It resumes the last session if it can, unless you give `--new`.
   For the other three commands, Conveyor makes a private folder under `clients/<name>` in the group's Foreman
-  folder. It prints the command to sign in there. Run it in a terminal. Keep your usual settings and credentials
-  where they are. This version cannot check that these clients have all native tools off, so it stops before
-  it sends project text, even after sign-in. Use `conveyor.sh foreman --cli claude` to start a session.
+  folder. Run `conveyor.sh foreman --cli codex` or `conveyor.sh foreman --cli opencode` to check the installed
+  version. Neither CLI has passed
+  the [live check](foreman.md) yet. An unlisted version stops before it takes the role. If Conveyor prints
+  a sign-in command, run it in a terminal. Keep your usual settings and credentials where they are.
+  Antigravity also needs the live check before it can take the role.
 - `foreman status [<project>]` prints the state of the Foreman's projects as short text ([Foreman](foreman.md)).
 - `foreman note-drop <line>` removes each line equal to `<line>` from the Foreman's `plugin-bugs.md` and prints how
   many it removed. `<line>` is one note line that starts with `- `. When it removes none, it prints 0, and this is not
