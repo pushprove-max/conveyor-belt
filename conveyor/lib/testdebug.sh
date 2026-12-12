@@ -48,6 +48,9 @@ tamodel() { # <what it is, in the messages> <CLIs, space-separated> <cli>:<model
   [[ " $2 " == *" $cli "* ]] || { echo "conveyor: a $1 runs on $l, not $cli; no session started" >&2; return 2; }
   jq -e --arg c "$cli" --arg e "$effort" '.[$c] | index($e)' <<<"$EFFORTS" > /dev/null \
     || { echo "conveyor: $cli takes the effort $(jq -r --arg c "$cli" '.[$c] | join(", ")' <<<"$EFFORTS"), not $effort; no session started" >&2; return 2; }
+  if [[ $cli == claude || $cli == codex ]]; then
+    modelallowed "$cli" "$model" out || { echo "conveyor: $out; no session started" >&2; return 2; }
+  fi
   out=$(seatready "$1" "$(jq -cn --arg m "$model" --arg a "$cli" '{model: $m, agent: $a}')") || { echo "conveyor: $out; no session started" >&2; return 2; }
   [ "$cli" != codex ] || model=$(codexmodel "$model") || { echo "conveyor: $model; no session started" >&2; return 2; }
 }

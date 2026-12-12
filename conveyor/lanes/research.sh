@@ -4,7 +4,7 @@
 # 11b). The lane is a worktree of the project where a Claude session researches and reports; it changes nothing
 # tracked, and work it wants built becomes an issue that starts held until the owner says yes.
 # create (`conveyor.sh lane research create`, re-runnable; CONVEYOR_MAIN names the main checkout, CONVEYOR_STATE_DIR
-#   the state folder): first runs the lane's shell (research-bash, of the pinned install) once, and makes nothing when
+#   the state folder): checks the model, runs the lane's shell (research-bash, of the pinned install) once, and makes nothing when
 #   it cannot run here (no sandbox on this host) or runs as root, saying why in one line. Then makes the worktree when
 #   it is not there (detached at the pack's defaultBranch), at the host file's lanes.research.worktree (~/ is the
 #   home), else <main checkout>-research beside the main checkout; makes its reports/ folder untracked (a .gitignore of *); and writes its
@@ -63,11 +63,17 @@ lanenote() { # <main checkout> <the lane's folder>
   esac
 }
 
-create() {
+create() { # <models in force>
   local main=${CONVEYOR_MAIN:?} pack lane pin shim jail pd err w b ld f
   pack=$main/.conveyor/project.json
   lane=$("$HERE/../lib/pack.sh" get lanes.research "$pack") || return 1
   [ -n "$lane" ] || { echo "conveyor: the pack $pack names no lanes.research (the lane's model and effort)" >&2; return 1; }
+  err=$(jq -er --argjson lane "$lane" '
+    .claude | arrays | select(all(.[]; type == "string" and length > 0))
+    | if any(.[]; . == $lane.model) then ""
+      else "\($lane.model) is not one of the models in force (\(if length == 0 then "none" else join(", ") end))" end' <<<"$1") \
+    || { echo "conveyor: could not read the Claude models in force for the research lane" >&2; return 1; }
+  [ -z "$err" ] || { echo "conveyor: the research lane's model $err" >&2; return 1; }
   # The project's engine: the pin, or the current engine on this machine of a pack that follows the plugin's main.
   pin=$("$HERE/../lib/pack.sh" get plugin.commit "$pack") || return 1
   [ -z "$("$HERE/../lib/pack.sh" get plugin.follow "$pack")" ] || pin=$(jq -r '.commit // empty' "$main/.git/conveyor-engine.json" 2>/dev/null)
@@ -318,6 +324,7 @@ guard() {
 }
 
 case ${1:-} in
-  create | start | guard) "$1" ;;
-  *) echo "usage: research.sh create | start | guard" >&2; exit 2 ;;
+  create) create "${2:-}" ;;
+  start | guard) "$1" ;;
+  *) echo "usage: research.sh create <models in force> | start | guard" >&2; exit 2 ;;
 esac

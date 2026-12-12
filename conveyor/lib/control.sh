@@ -395,6 +395,15 @@ modelsallowed() { # <variable>
   printf -v "$1" '%s' "$m_"
 }
 allowedpy() { ctlask allowed pack="$1" report="$2" models0="$MODELS0"; } # <the pack's list> <the host's report>
+
+modelallowed() { # <claude|codex> <model> <variable for the refusal>
+  local allowed list
+  modelsallowed allowed && list=$(jq -er --arg c "$1" --arg m "$2" '
+    .[$c] | arrays | select(all(.[]; type == "string" and length > 0))
+    | if index($m) then "" elif length == 0 then "none" else join(", ") end' <<<"$allowed") \
+    || { printf -v "$3" '%s' "the models in force could not be read"; return 1; }
+  [ -z "$list" ] || { printf -v "$3" '%s' "$1 runs the models $list, not $2"; return 1; }
+}
 # A model the belt runs or offers that has no price (docs/configuration.md, Models): the Board cannot show its cost.
 # The Board lists it under Rules, Model prices, and Needs you counts it: $NOPRICE keeps {missing: [model ID]}, which
 # the snapshot gives as needsYou.prices. Conveyor files no issue for it in the project's repository: a missing price

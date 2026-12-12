@@ -641,19 +641,20 @@
   // What the seat k offers with v picked: {clis, cur, of: the CLI picked as installed, listed: its models, alone, typed};
   // null when the build machine names no models. alone: a fix seat with no CLI, which names a model alone, one of the
   // pack's models.allowed under any CLI (presetcheck(), lib/preset.sh): listed are those.
-  function seatOffer(k, v) {
-    const ms = obj(S.d.modelSettings) || {}, s = ms[SEATOF[k]] || ms.reviewer, clis = obj(s && s.clis);
+  function seatOffer(ms, k, v, other) {
+    const s = ms[SEATOF[k]] || ms.reviewer, clis = obj(s && s.clis);
     if (!clis) return null;
     const o = obj(v) || {}, cur = { cli: o.cli || '', model: o.model || '', effort: o.effort || null }, of = cur.cli ? obj(clis[cur.cli]) : null;
-    const allowed = obj(s.allowed) || {}, alone = FIXSEATS.includes(k) && !cur.cli;
-    const pool = alone ? Object.values(allowed).flatMap((x) => list(x)) : list(of && of.models).concat(list(allowed[cur.cli]));
-    const listed = Array.from(new Set(pool.filter((m) => typeof m === 'string' && m)));
-    return { clis, cur, of, listed, alone, typed: !!of && (!listed.length || P.edit.other.has(k) || (cur.model !== '' && !listed.includes(cur.model))) };
+    const alone = FIXSEATS.includes(k) && !cur.cli;
+    const listed = alone
+      ? Array.from(new Set(Object.values(obj(s.allowed) || {}).flatMap((x) => list(x)).filter((m) => typeof m === 'string' && m)))
+      : window.CT_SHELL.roleModels(s, cur.cli, of || {}); // Keep pack models for a saved CLI that is no longer installed.
+    return { clis, cur, of, listed, alone, typed: !!of && (!listed.length || other || (cur.model !== '' && !listed.includes(cur.model))) };
   }
   const seatSel = (k, name, part) => { const x = S.ctx.h('select', 'field board-select'); x.dataset.act = `preset-seat-${k}-${part}`; x.setAttribute('aria-label', `${name} ${part}`); return x; };
   const seatOpt = (x, value, text, on) => { const o = S.ctx.h('option', null, text); o.value = value; o.selected = on; x.append(o); };
   function editSeat(k, name, v, put) {
-    const f = seatOffer(k, v);
+    const f = seatOffer(obj(S.d.modelSettings) || {}, k, v, P.edit.other.has(k));
     if (!f) return [S.ctx.h('span', 'board-from', 'The build machine names no models yet.')];
     const { clis, cur, of } = f, cli = seatSel(k, name, 'cli');
     seatOpt(cli, '', 'Default', !cur.cli);
@@ -835,6 +836,6 @@
     window.DASH_APP.control.hear(heard);
     RULE.get('batchsize')[4] = shared.BATCH_SIZES.map((n) => [n, shared.batchEntries(n)]);
     RULE.get('mutwhen')[4] = shared.MUT_WHEN; RULE.get('mutmin')[4] = shared.MUT_MIN.map((n) => [n, `${n}%`]); ['cardusd', 'issueusd'].forEach((k) => { RULE.get(k)[4] = [0, ...shared.USD_STEPS].map((n) => [n, usd(n)]); });
-    return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights, countOf, presetHeard, goneSaid };  // the setup's Step 0 cards show the chips too; its rail, countOf
+    return { presetMarks, presetsPanel, presetNow, presetHighlights: highlights, countOf, seatOffer, presetHeard, goneSaid };  // the setup's Step 0 cards show the chips too; its rail, countOf
   });
 })();

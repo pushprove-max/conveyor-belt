@@ -189,7 +189,8 @@ waiter_matches() {
     birth=$(p_started "$pid") && [ -n "$birth" ] || return 1
     [ "$(LC_ALL=C p_date "$birth" +%s)" -le "$written" ] || return 1
   else
-    actual=$(ps -o lstart= -p "$pid" 2>/dev/null) && [ -n "$actual" ] || return 1
+    # macOS ps puts spaces after lstart; the waiter writes it trimmed (waiter.sh started()), so trim it the same way.
+    actual=$(ps -o lstart= -p "$pid" 2>/dev/null) && read -r actual <<<"$actual" && [ -n "$actual" ] || return 1
     [ "$actual" = "$birth" ] || return 2
   fi
   [ -f "$FD/waiter.lock" ] || return 1

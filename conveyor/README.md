@@ -1044,7 +1044,9 @@ date.
 `conveyor.sh lane research create`, run in the project's checkout, makes the research lane: a worktree at the host
 file's `lanes.research.worktree` (default: `<main checkout>-research`), whose `.claude/settings.local.json` sets the
 model and effort of the pack's `lanes.research`, the 1-hour prompt cache, the lane's shell and the lane's hooks. Run
-again, it rewrites the settings and keeps the worktree. Start the lane with `claude` in that worktree.
+again, it rewrites the settings and keeps the worktree. If `lanes.research.model` is outside the Claude models in
+force, `create` lists those models and stops before it changes the worktree or settings. Start the lane with
+`claude` in that worktree.
 
 Each `lane ... create` (`lane fast create` too) writes the lane's folder into the host file, in the record of the
 project's checkout: `records[].lanes.research.worktree` or `records[].lanes.fast.worktree`. The Board reads each

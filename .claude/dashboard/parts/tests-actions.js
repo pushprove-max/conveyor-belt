@@ -23,7 +23,7 @@
     const of = v.cli ? obj(clis[v.cli]) : null;
     // An installed CLI offers its own models with the pack's models for it (testActions.allowed) after them, each
     // once, as the Rules tab's roles do: the pack's list adds models to the CLI's; then Other… for a name typed in.
-    const listed = !of ? [] : Array.from(new Set(list(of.models).concat(list((obj(ta().allowed) || {})[v.cli])).filter((m) => typeof m === 'string' && m)));
+    const listed = window.CT_SHELL.roleModels(ta(), v.cli, of);
     const typed = !!v.cli && (v.other || (v.model !== '' && !listed.includes(v.model)) || !listed.length);
     const unsaved = () => { const d = S.tmodel.get(repo); return !!d && (d.cli !== set.cli || d.model.trim() !== set.model || d.effort !== set.effort); };
     const edit = (o) => {
