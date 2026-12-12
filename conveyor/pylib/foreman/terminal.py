@@ -16,6 +16,7 @@ from . import (
     context,
     delivery,
     history,
+    opencode,
     picker,
     procedures,
     run,
@@ -24,7 +25,7 @@ from . import (
 )
 
 # Each supported CLI supplies a driver and an action reader for its executable.
-DRIVERS = {"codex": codex.connect}
+DRIVERS = {"codex": codex.connect, "opencode": opencode.connect}
 
 
 def _previous(cli, root, new):

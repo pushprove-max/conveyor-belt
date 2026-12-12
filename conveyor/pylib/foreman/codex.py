@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Codex exec in the Foreman's private profile."""
 import json
-import os
 import subprocess
 import tempfile
 import uuid
@@ -64,10 +63,8 @@ class Codex:
     cli = "codex"
 
     def __init__(self, path):
-        bindir = client._outside_checkout(os.path.dirname(path))
-        client._outside_checkout(path)
         self.path = path
-        self.command = ["/usr/bin/env", f"PATH={os.defpath}{os.pathsep}{bindir}", path]
+        self.command = client.command(path)
 
     def _check(self, cwd, env):
         try:
