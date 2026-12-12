@@ -190,7 +190,7 @@ if [ -z "${CONVEYOR_FOREMAN_SESSION_PID:-}" ]; then
   export CONVEYOR_FOREMAN_SESSION_PID=${p:-1}
 fi
 # held <pid>: 0 when that process is a waiter that listens until the next stop.
-held() { [[ $1 =~ ^[0-9]+$ ]] && ps -o args= -p "$1" 2>/dev/null | grep -q '/conveyor/foreman/waiter\.sh --held'; }
+held() { [[ $1 =~ ^[0-9]+$ ]] && ps -ww -o args= -p "$1" 2>/dev/null | grep -q '/conveyor/foreman/waiter\.sh --held'; }
 # waiter.pid (in the Foreman's folder, lib.sh FD), "<pid> <commit it runs from, - from a checkout> <session's process>
 # <session>" on line one and the waiter's process start time on line two, names the live waiter. A claim by another
 # session of the same Foreman stops it (common_claim.py claim), and an update keeps that commit's install. The session
