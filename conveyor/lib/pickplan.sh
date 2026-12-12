@@ -191,7 +191,7 @@ planissue() { # <issue> <the control record read under the lock> <the open issue
   local w='' l
   ! plantaken "$1" || return 1
   w=$(planctl "$2" "$1") && l=$(stdb ask issue cards "$1") || w='its records could not be read'
-  [ -n "$w" ] || ! cardheld "$2" "$1" || w='held by the weekly limit guard'
+  [ -n "$w" ] || ! cardheld "$2" "$1" || w='held by the usage guard'
   [ -n "$w" ] || planissueas "$1" "${3:-[]}" || w='its issue changed'
   [ -n "$w" ] || [ "$(jq -Rcn "$PLANSUM"'[inputs | fromjson? | objects] | plansum' <<<"$l")" = "$(jq -c --arg k "$1" '.[$k] // []' "$GHPLAN/reads/pick.lines" 2>/dev/null)" ] || w='picked, shut or given back'
   [ -z "$w" ] || planfail "#$1: $w"

@@ -594,6 +594,6 @@ t_pickplanpauseheld() {
   grep -qxF 'guarded: [1] [] false' <<<"$out" || fail "paused, with the reading over the guard, the turn asked for the open issues, or its machine slot file still wants a slot (it keeps its place in the machine's queue): $out"
   [ "$(jq -sc '[.[] | select(.step == "picked") | if .issue == 0 then .entry else .issue end]' "$ST/cards.jsonl")" = '["cX"]' ] \
     || fail "paused, #21's seat at the guard, the picks did not take cX alone: $(jq -sc '[.[] | select(.step == "picked")]' "$ST/cards.jsonl"): $out"
-  ! grep -qF '#21: held by the weekly limit guard' <<<"$out" || fail "paused, the plan's queue (upnext()) did not leave out #21, its seat at the guard, as its commit does: $out"
+  ! grep -qF '#21: held by the usage guard' <<<"$out" || fail "paused, the plan's queue (upnext()) did not leave out #21, its seat at the guard, as its commit does: $out"
   grep -qxF 'limit: {"issues": [], "cards": []}' <<<"$out" || fail "paused, with no fix of the run waiting, the release limit was not one of no card: $out"
 }

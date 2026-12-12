@@ -2,7 +2,7 @@
 """The host's CLIs and the seats, as the snapshot reads them (lib/control.sh, lib/paths.sh): the host's report of the
 installed CLIs and their models (hostclis(), its due read and climodels()), the models.allowed in force
 (modelsallowed()), the seats (seat(), modelsettings(), inforce(), homes()), the Claude routes (routesnow()) and the
-accounts the guard reads with their last weekly-limit readings (guardaccts(), guardread(), reading(), lastread())."""
+accounts the guard reads with their last usage readings (guardaccts(), guardread(), reading(), lastread())."""
 import json
 import os
 import re
@@ -351,8 +351,19 @@ def lastread(f, acct):
     return guardlast(f, acct, "telemetry")
 
 
+def reset_time(reset):
+    match = isinstance(reset, str) and re.fullmatch(r"([0-9-]{10}T[0-9:]{8})([.][0-9]+)?(?:Z|[+]00:00)", reset)
+    if not match:
+        return None
+    iso = match[1] + "Z"
+    sec = fromdate_or(iso)
+    if sec is None or todate(sec) != iso:
+        return None
+    return sec + float(match[2] or 0)
+
+
 def guardlast(f, acct, mode="guard"):
-    """Keep old readings until the weekly reset. Only health needs to know when it passed."""
+    """A stale reading can hold only until its own window resets."""
     (lines,) = records.ask(f.st, [("limit", [acct])])
     if not lines:
         return None
@@ -369,18 +380,22 @@ def guardlast(f, acct, mode="guard"):
     stale = now - t > old
     if mode == "telemetry":
         return None if stale else row
-    if stale:
-        reset = last.get("resetsAt")
-        match = isinstance(reset, str) and re.fullmatch(r"([0-9-]{10}T[0-9:]{8})([.][0-9]+)?(?:Z|[+]00:00)", reset)
-        if not match:
+
+    def window(name, pct, reset):
+        if not isnum(pct):
             return None
-        iso = match[1] + "Z"
-        end = fromdate_or(iso)
-        if end is None or todate(end) != iso:
+        end = reset_time(reset)
+        if stale and end is None:
             return None
-        if now >= end + float(match[2] or 0):
-            return {"state": "reset-pending"} if mode == "health" else None
-    return {**row, "stale": stale}
+        if end is not None and now >= end and (stale or name == "five_hour"):
+            return {"window": name, "state": "reset-pending"} if mode == "health" else None
+        return {**row, "pct": pct, "window": name, "account": acct, "stale": stale,
+                "resetsAt": reset if end is not None else None}
+
+    week = window("seven_day", last["pct"], last.get("resetsAt"))
+    if mode == "guard":
+        return week
+    return week, window("five_hour", last.get("fiveHourPct"), last.get("fiveHourResetsAt"))
 
 
 def acctdir(f, a):
@@ -469,20 +484,35 @@ def backoff(f, accounts):
     return False
 
 
-def guardread(h, ask=False):
-    """The highest reading, with its guard state when health asks."""
-    accounts = sorted({a for _, a in subaccts(h)})
-    best = None
+def guardleaders(f, accounts, ask):
+    week, five = {}, {}
     for a in accounts:
-        r = reading(h.f, a) if ask else guardlast(h.f, a)
-        if r is not None and (best is None or "pct" not in best or ("pct" in r and r["pct"] >= best["pct"])):
-            best = r
+        rows = reading(f, a) if ask else guardlast(f, a, "stored")
+        if rows:
+            for best, row in zip((week, five), rows):
+                if row and ("pct" not in best or ("pct" in row and row["pct"] >= best["pct"])):
+                    best.clear()
+                    best.update(row)
+    return week, five
+
+
+def guardread(h, ask=False):
+    """Compare each window independently, preferring a weekly hold."""
+    accounts = sorted({a for _, a in subaccts(h)})
+    week, five = guardleaders(h.f, accounts, ask)
+    g, short = h.control.get("guard"), h.control.get("guard5h")
+    weekly = g is not None and "pct" in week and week["pct"] >= g
+    burst = short is not None and "pct" in five and five["pct"] >= short
+    use_five = short is not None and (g is None or (burst and not weekly))
+    rd = five if use_five else week
+    if rd:
+        rd = {**rd, "threshold": short if use_five else g, "fiveHourReading": five.get("pct"),
+              "fiveHourResetsAt": five.get("resetsAt"), "fiveHourAvailable": "pct" in five or rd.get("fiveHourAvailable", False)}
     if not ask:
-        return best
+        return rd or None
     if not accounts:
         return {"state": "no-subscription"}
-    rd = best or {}
-    held = "pct" in rd and rd["pct"] >= h.control["guard"]
+    held = weekly or burst
     if not held and backoff(h.f, accounts):
         return {**rd, "state": "backoff"}
     if not rd:

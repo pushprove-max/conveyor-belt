@@ -226,7 +226,7 @@ swe_guarded() { # [an arm that is not the engine's: any non-empty word] [a conve
 # With fresh, the reading is asked for whatever the age of the last asking (reading fresh).
 swe_pct() { # <control record> [an arm that is not the engine's: any non-empty word] [fresh]: the week's use the guard reads, "" for none
   local f=''; [ "${3:-}" != fresh ] || f=fresh
-  if [ -n "${2:-}" ]; then ACCT=$(ctlacct "$1") reading $f | jq -r '.pct // empty'; else guardread "$1" "${f:-ask}" | jq -r '.pct // empty'; fi
+  if [ -n "${2:-}" ]; then ACCT=$(ctlacct "$1") reading $f | jq -r '.pct // empty'; else guardread "$(jq -c 'del(.guard5h)' <<<"$1")" "${f:-ask}" | jq -r '.pct // empty'; fi
 }
 # The share of the week left at which the guard stops new trials (100 less its percent; "off" for no guard, which stops
 # nothing), null when the control record does not read. The Board's Plan keeps a plan's use of the week above it.

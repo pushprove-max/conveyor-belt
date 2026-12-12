@@ -259,6 +259,9 @@
   <parent> --new ...` refuses a body with no `## Done when` section before it runs the command: it names the part, ends
   with exit 2, and files no part. The Board and `/units` get the parent of each issue in the queue, on the belt and in Needs you, and one
   entry for each parent with its parts done (closed, or landed and not pushed) of all and its parts on the belt.
+- `conveyor.sh control guard-5h <1-100|off>` sets the five-hour Claude usage guard. For example,
+  `conveyor.sh control guard-5h 80` pauses new picks at 80% even if the weekly guard is off.
+  Use `conveyor.sh control guard-5h off` to turn it off. Set the weekly guard with `conveyor.sh control guard <1-100|off>`.
 - `conveyor.sh control` with no action prints the control record. Its other actions (pause, cap, order, rules, models,
   the judge, accounts, the dependency guard, the push check) are in `conveyor/README.md`, Control. When an action
   succeeds, it prints one line on stdout, `conveyor: control <action> <arguments>: saved`, and exits 0: for example,

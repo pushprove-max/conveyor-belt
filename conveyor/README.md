@@ -705,13 +705,13 @@ next card will use (its build account and, with a Claude reviewer, its review ac
 its own folder), so an account at its limit holds back only the projects that use it. An issue with its own builder or
 reviewer (`conveyor.sh control card`) that runs on Claude has the accounts of those seats read too: when one is at its
 limit, only that issue's card waits, and the next ready issue is picked. The Board shows that issue as skipped by the
-rule `the weekly limit guard` until its accounts are below the limit. It does not read the account of
+rule `the weekly limit guard` (`the usage guard` when the five-hour guard is on). It does not read the account of
 a role on an API route, which has no usage limit (see `roles` in [docs/configuration.md](../docs/configuration.md)). The Board's Health panel lists
 every account it can read, on its own machine and on the host, each with its own usage and what it is used for.
 
 In the state folder, `guard-transitions.jsonl` records when the guard stops new picks (`hold`), when another
 account or window holds them (`change`) and when the guard releases them (`clear`). A rise in usage alone adds
-no line. Each line gives the time, event, account alias (empty for the default login), window (`seven_day`),
+no line. Each line gives the time, event, account alias (empty for the default login), window (`seven_day` or `five_hour`),
 usage and guard percentages, reading age in seconds, reading state and reset time. If you turn the guard off,
 the line names the last account and gives `null` for the threshold and reading details. Once the file has
 more than 2,000 lines, Conveyor keeps the last 1,000.

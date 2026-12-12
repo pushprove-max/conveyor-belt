@@ -184,10 +184,9 @@ class Machine:
         self.says = healthin.says(f) if self.loop else None
         procs.snaphook(f, "health")
         self.free = procs.dfk(f.cards)
-        pct = guard.get("pct") if guard else None
         # The all-projects limit, read at most once: it runs `conveyor.sh state-dir` for each other project.
         mday = functools.cache(lambda: healthin.machinedaywhy(f, spent))
-        st = healthin.statenow(f, c, pct, self.free, spent, mday)
+        st = healthin.statenow(f, c, guard, self.free, spent, mday)
         why = "" if isinstance(c, dict) else f"{f.path('CONTROL')} is not a whole control record; nothing is picked while it stands"
         if st == "paused":
             why = c.get("signin") or ""
@@ -203,8 +202,8 @@ class Machine:
         self.state, self.why = st, why
         # The state a record of mode run gives, by the same checks (the Board's line for a Run the host took before
         # the next snapshot); None with no whole record.
-        self.runst = healthin.statenow(f, {**c, "mode": "run"}, pct, self.free, spent, mday) if isinstance(c, dict) else None
-        self.gsaid = healthin.guardhold(st, (c or {}).get("guard") if isinstance(c, dict) else None, pct)
+        self.runst = healthin.statenow(f, {**c, "mode": "run"}, guard, self.free, spent, mday) if isinstance(c, dict) else None
+        self.gsaid = healthin.guardhold(st, guard)
         self.commit = sy.get("commit") if self.loop and isinstance(sy.get("commit"), str) else None
         # The running loop is limited by --only (turnsay()'s only, lib/run.sh): it picks no fix card.
         self.only = bool(self.loop and isinstance(sy.get("only"), list) and sy["only"])
@@ -311,7 +310,7 @@ def health_(f, k, c, issues, host, files, pool):
     cyc = bf = None
     if issues is not None:
         cyc, bf = cycles(r, issues), befores(f, issues, r, c)
-    guard = hostcli.guardread(host, ask=True) if isinstance(c, dict) and c.get("guard") is not None else None
+    guard = hostcli.guardread(host, ask=True) if isinstance(c, dict) and (c.get("guard") or c.get("guard5h")) else None
     now = f.clock()
     spent = {}
 
@@ -348,8 +347,9 @@ def body(f, k, c, r, old, v):
         carried = [by[q] for q in sorted(by, key=lambda q: (q is not None, q or ""))]
     sk = stuck.stuck(x)
     lp_ = health.lineparts(r, old, set(v["ahead"]), now, c, yes, lintyes, f.o.get("privshut") or "")
-    g = c.get("guard") if isinstance(c, dict) else None
     rd = v["guard"] or {}
+    short = c.get("guard5h") if isinstance(c, dict) else None
+    g = rd.get("threshold") or (c.get("guard") or short if isinstance(c, dict) else None)
     try:
         tr = f.get("test.report")
     except PackError:
@@ -359,6 +359,8 @@ def body(f, k, c, r, old, v):
     out = {"time": todate(now), "dayEnds": dayends(now), "repo": f.repo, "loop": m.loop, "room": m.room, "machine": m.mhost, "cores": cores(f, v["pool"]),
            "commit": m.commit, "state": m.state, "reason": m.why or None, "runState": m.runst, "nowMax": f.nowmax,
            "guard": {"at": g, "reading": rd.get("pct"), "readAt": rd.get("time"), "missing": g is not None and "pct" not in rd,
+                     "account": rd.get("account"), "window": rd.get("window"), "resetsAt": rd.get("resetsAt"),
+                     "fiveHourAt": short, "fiveHourReading": rd.get("fiveHourReading"), "fiveHourResetsAt": rd.get("fiveHourResetsAt"),
                      "state": rd.get("state"), "fiveHourAvailable": rd.get("fiveHourAvailable", False), "said": m.gsaid or None},
            "start": c.get("start") if isinstance(c, dict) else None, "newest": r[-1].get("time") if r else None,
            "blocked": lp_["blocked"], "waiting": lp_["waiting"], "asks": stuck.asks(cs), "stuck": sk, "longWait": stuck.waitlong(x, sk),

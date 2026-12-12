@@ -754,15 +754,17 @@ guardlast() { # [telemetry | health | ask]
       last(inputs | fromjson? | objects
         | select((.account // "") == $a and (.pct | type == "number") and (.time | type == "string")))
       | now as $now | ($now - (.time | fromdate) > $old) as $stale
-      | ({time, pct, fiveHourAvailable: (.fiveHourPct | type == "number")}
-         + if $mode == "ask" then {account: $a, window: "seven_day",
-             resetsAt: (if ((.resetsAt | reset) // false) then .resetsAt else null end)}
-           else {} end) as $r
+      | {time, pct, fiveHourAvailable: (.fiveHourPct | type == "number")} as $r
       | if $mode == "telemetry" then $r | select($stale | not)
-        elif $stale | not then $r + {stale: false}
-        else (.resetsAt | reset) as $end
-          | if $now < $end then $r + {stale: true}
-            elif $mode == "health" then {state: "reset-pending"} else empty end
+        else ({window:"seven_day", pct, resetsAt},
+              (select($mode != "" and $r.fiveHourAvailable)
+               | {window:"five_hour", pct:.fiveHourPct, resetsAt:.fiveHourResetsAt}))
+          | ((.resetsAt | reset) // null) as $end
+          | if $end != null and $now >= $end and ($stale or .window == "five_hour") then
+              select($mode == "health") | {window, state:"reset-pending"}
+            elif ($stale | not) or $end != null then
+              $r + {account:$a, window, pct, stale:$stale, resetsAt:(if $end then .resetsAt else null end)}
+            else empty end
         end' 2>/dev/null
 }
 lastpct() { lastread | jq -r .pct; }
@@ -833,7 +835,7 @@ ASKSOWNER='the session changed nothing and asks the owner: ' NEEDSOWNER="the ses
 # wait, while the loop runs or the weekly limit guard pauses it and an issue waits: {"<issue>": <cause>} for the issues
 # of the line (upnext's whole list, less those a rule other than the guard leaves out, that wait for the owner's yes
 # before their build or that are stuck) up to and with the first one the pick would take. Each issue before that one
-# waits on its own cause: "held" (the control record holds it), "guard" (the weekly limit guard holds its seats) or a
+# waits on its own cause: "held" (the control record holds it), "guard" (the usage guard holds its seats) or a
 # dependency, "overlap" when this loop's same-file check added its Depends on: line (overlap(), OVL_SEEN; after a
 # restart it reads "Depends on"), else "Depends on". The one the pick would take waits on "guard" while the guard
 # pauses the loop (state "paused by guard"), else on "machine hold" while the machine hold stands (a fault of the
@@ -855,9 +857,10 @@ sample() { # <slots in use> <cap> <loop state> [the machine hold, while one stan
     room=$(jq -r '.issue | numbers' "$ROOMF" 2>/dev/null) || room=''
     full=false; [[ ${2:-} =~ ^[0-9]+$ && $1 =~ ^[0-9]+$ ]] && [ "$2" -gt 0 ] && [ "$1" -ge "$2" ] && full=true
     w=$(jq -c --argjson ovl "$ovl" --arg room "$room" --arg st "$3" --arg mhold "${4:-}" --argjson full "$full" '
-      def why: if .hold then "held" elif .rule == "the weekly limit guard" then "guard"
+      def guarded: .rule | IN("the weekly limit guard", "the usage guard");
+      def why: if .hold then "held" elif guarded then "guard"
         elif .waits != [] and (.forced | not) then (if .number | IN($ovl[]) then "overlap" else "Depends on" end) else null end;
-      [.[] | select((.rule == null or .rule == "the weekly limit guard") and (.stuck | not) and (.before | not))] as $l
+      [.[] | select((.rule == null or guarded) and (.stuck | not) and (.before | not))] as $l
       | ([range($l | length) | select($l[.] | why == null)] | first) as $i
       | [$l[:(if $i == null then ($l | length) else $i + 1 end)][]
         | {key: (.number | tostring), value: (why // (if $st == "paused by guard" then "guard" elif $mhold != "" then "machine hold" elif $full or (.number | tostring) == $room then "cap" else null end))}

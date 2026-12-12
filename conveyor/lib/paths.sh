@@ -373,8 +373,8 @@ cardaccts() { # <control record>
   local s; ctlacct "$1"
   s=$(seat reviewer "${1:-null}") && [ "$(jq -r .agent <<<"$s")" = claude ] && jq -r '.reviewAccount // .account // ""' <<<"${1:-null}" || :
 }
-# The guard returns the reading with the highest pct among the accounts a card uses (cardaccts). It includes
-# time, pct, fiveHourAvailable and stale. An account at its limit holds back every card that would use it. Asked for (reading)
+# Select the highest reading per window. A weekly hold takes precedence over a five-hour hold.
+# An account at its limit holds back every card that would use it. Asked for (reading)
 # with ask (with fresh: asked whatever the age of the last asking, reading fresh), else from the readings file alone
 # (guardlast). With health, a passed reset can give a state without a percent. The weekly limit is
 # Claude's: an OpenCode or Codex builder runs on no Claude account, so its account is not read unless a fix or testFix
@@ -385,9 +385,18 @@ cardaccts() { # <control record>
 guardread() { # <control record> [ask | fresh | health]
   local a f=''; [ "${2:-}" != fresh ] || f=fresh
   subaccts "$1" | cut -d ' ' -f 2- | sort -u | while IFS= read -r a; do
-    if [ -n "${2:-}" ]; then ACCT=$a reading "$f" "$2"; else ACCT=$a guardlast; fi
-  done \
-    | jq -cs 'max_by(.pct) // empty'
+    if [ -n "${2:-}" ]; then ACCT=$a reading "$f" "$2"; else ACCT=$a guardlast stored; fi
+  done | jq -cs --argjson c "${1:-null}" '
+    def best($w): map(select(.window == $w)) | max_by(.pct);
+    best("seven_day") as $week | best("five_hour") as $five
+    | (if $c.guard5h != null and ($c.guard == null or ($week.pct < $c.guard and $five.pct >= $c.guard5h))
+       then $five else $week end) // empty
+    | . + {threshold:(if .window == "five_hour" then $c.guard5h else $c.guard end),
+           weeklyReading:$week.pct, fiveHourReading:$five.pct, fiveHourResetsAt:$five.resetsAt,
+           fiveHourAvailable:($five.pct != null or .fiveHourAvailable == true)}
+    | if .window == "seven_day" and $c.guard5h != null then
+        .fiveHour = ($five + {threshold:$c.guard5h})
+      else . end'
 }
 # The accounts of cardaccts() whose usage limit is read, each line as "<build|fix|review> <account>": the builder's (the
 # first line) when the builder runs on Claude ("build"), or else when only a fix or testFix seat does ("fix": seat(); a

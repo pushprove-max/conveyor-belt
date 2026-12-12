@@ -530,7 +530,7 @@ turnopen() {
   why=''; if ctlread 2>/dev/null; then ctl=$CTL_V; else ctl=''; why=$(notwhole); fi
   # A record that does not read keeps the last cap read; with none read, nothing is picked. One that names no cap
   # has the seed's.
-  IFS=, read -r cap guard <<<"$(jq -r --argjson d "$CAP0" '"\(if . == null then "" else .cap // $d end),\(.guard // "")"' <<<"${ctl:-null}" 2>/dev/null)"
+  IFS=, read -r cap guard <<<"$(jq -r --argjson d "$CAP0" '"\(if . == null then "" else .cap // $d end),\(.guard // .guard5h // "")"' <<<"${ctl:-null}" 2>/dev/null)"
   if [ -n "$cap" ]; then base=$cap; else cap=${base:-0}; fi
   [ -z "$lim" ] || [ "$cap" -le "$lim" ] || cap=$lim
   # The guard reads the account the next card will use (a record that does not read keeps the last one read).
@@ -538,7 +538,8 @@ turnopen() {
   pct=''
   if [ -n "$guard" ]; then
     guardrow=$(guardread "$ctl" ask)
-    read -r pct binding <<<"$(jq -r '"\(.pct) \(.window) \(.account)"' <<<"$guardrow")"
+    pct=$guardrow
+    binding=$(jq -r '"\(.window) \(.account)"' <<<"$guardrow")
   fi
   dayspend=$STATE.day; : 2>/dev/null > "$dayspend" || dayspend=''; now=$(DAYNOTE=1 DAYSPENT=$dayspend state "$ctl" "$pct") # dayspend: the file of the turn's day's spend (dayspent(), lib/records.sh: one loop a checkout, under the run lock), emptied here, so the first read of the turn, by its state or by a pick (turnpick() gives it as DAYSPENT) after a rule dayusd set since, is its only one but each pick's commit, which prices the day again under the records' lock (pick(), lib/pickplan.sh); "" for none. DAYNOTE: the daily limit's word on unpriced steps, once a turn (daywhy(), lib/records.sh); guardtell: the guard's hold, in the loop log as it starts and ends (lib/control.sh)
   guardtell "$binding" "$guardrow"

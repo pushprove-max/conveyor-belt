@@ -236,7 +236,7 @@ def rule(x, k, o):
     if o["loud"] and (x.get("title") or "").startswith("Test-speed survey, "):
         return "the survey hour"
     if x.get("number") in o["guarded"]:
-        return "the weekly limit guard"
+        return "the usage guard" if ctl.get("guard5h") else "the weekly limit guard"
     return k.splitwait(x) or badrule(x.get("body")) or (o["nobenefit"] if benefitwait(x) else None)
 
 

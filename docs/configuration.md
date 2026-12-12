@@ -1246,7 +1246,7 @@ reason and the clamp for each seat the judge chose ([Settings for one card](boar
 With On, the card uses these seats, with these exceptions:
 
 - A seat that you set for the issue (`control card`) keeps your setting.
-- When a seat of the judge's choice runs on a Claude account at the weekly limit guard, the card uses the project's
+- When a seat of the judge's choice runs on a Claude account at either usage limit, the card uses the project's
   seats, and `asked` has `guard` with the reason.
 
 The judge's call has a card line of its own, step `seats`, with its tokens. The Board counts its cost in the cost of
@@ -1903,15 +1903,23 @@ route, the subscription login and the second route, with its state: works, expir
 The usage guard watches Claude subscription accounts for the builder, fix, test-fix and reviewer seats.
 It checks each account's latest reading in the saved history, even if another account has many newer readings.
 It skips an account that only the judge uses.
-When Claude supplies them, Conveyor saves the weekly reset time, five-hour usage and five-hour reset time in
-`limit.jsonl`. In `conveyor.sh health`, `guard.fiveHourAvailable` is true if the selected weekly reading includes
-five-hour usage, even at 0%. It is false if that value or the reading is missing.
+
+In the control record, `guard` sets the weekly percentage. `guard5h` sets the five-hour percentage.
+The five-hour guard is off by default (`null`). Use `conveyor.sh control guard-5h 80` to pause new picks
+when any of those accounts reaches 80% in five hours. Cards in progress continue.
+Each guard works with the other one off. A missing five-hour reading cannot pause picks.
+
+`conveyor.sh health` shows the account, window, reading, threshold (`at`) and reset time (`resetsAt`) under
+`guard`. If both windows hold picks, `seven_day` comes first. Check `fiveHourAt`, `fiveHourReading` and
+`fiveHourResetsAt` for the five-hour limit, highest reading and its reset time.
+`fiveHourAvailable` is true when an account reports five-hour usage, even at 0%.
+Conveyor saves the readings and reset times in `limit.jsonl`.
 
 In the snapshot, `health.guard.state` shows `no-subscription` if none of those seats uses a subscription.
 It shows `never-read` if Conveyor has no reading for the accounts it checks. If Claude asks Conveyor to wait
 after an HTTP 429 response and the guard does not hold picks, the state is `backoff`.
 Otherwise, `fresh` means the reading is within `tunables.limitOld` in the project pack.
-If Claude stops answering, an older reading at or above the guard still pauses picks until the weekly reset
+If Claude stops answering, an older reading at or above the guard still pauses picks until that window resets
 (`stale-held`). At reset, picks can resume while Conveyor waits for a new reading (`reset-pending`).
 Without a valid reset time, an old reading cannot pause picks. Conveyor leaves old readings out of card results.
 

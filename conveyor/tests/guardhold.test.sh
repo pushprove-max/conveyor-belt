@@ -13,6 +13,86 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/reviewacct.sh"
 
+# A weekly guard that is off must not let a burst start more cards or stop one already running.
+t_guardburst() {
+  local p rc
+  setup "[$(issue 5 2026-01-01 P2)]"
+  loop control | jq -e 'has("guard5h") and .guard5h == null' >/dev/null || fail "five-hour guard on by default"
+  for p in 0 101; do
+    rc=0
+    loop control guard-5h "$p" >/dev/null 2>&1 || rc=$?
+    [ "$rc" = 2 ] || fail "guard-5h $p exited $rc"
+  done
+  loop control guard off >/dev/null && loop control guard-5h 80 >/dev/null || fail "five-hour guard refused"
+  tune '.tunables.limitTtl = 0'
+  export CONVEYOR_LIMIT_CMD='exit 1'
+  jq -cn '{time:(now|todate),pct:20,fiveHourPct:85,fiveHourResetsAt:(now+3600|todate)}' > "$ST/limit.jsonl"
+  sleep 600 & p=$! # sleep: stand-in for the card process that turnended must leave alone
+  fx_in "declare -A mine=([$p]='c20260101T000000-t-7 7') took=() ranon=() kids=()
+    c=\$(ctl); r=\$(guardread \"\$c\" ask); now=\$(state \"\$c\" \"\$r\")
+    turnended
+    [ \"\$now\" = 'paused by guard' ] && kill -0 $p"
+  kill "$p" 2>/dev/null
+  wait "$p" 2>/dev/null || :
+  [ "$RC" = 0 ] || fail "burst failed to hold only new picks: $(cat "$T/$CASE/run.out")"
+  for p in stale below reset missing; do
+    jq -cn --arg p "$p" '{time:(now - (if $p == "stale" then 7200 else 0 end)|todate),pct:20,
+      fiveHourPct:(if $p == "below" then 79 else 85 end),
+      fiveHourResetsAt:(now + (if $p == "reset" then -60 else 3600 end)|todate)}
+      | if $p == "missing" then del(.fiveHourPct) else . end' >> "$ST/limit.jsonl"
+    loop health | jq -e --arg p "$p" 'if $p == "stale" then .state == "paused by guard" and .guard.state == "stale-held"
+      else .state == "running" and ($p != "missing" or .guard.fiveHourAvailable == false) end' >/dev/null || fail "wrong health for $p"
+    fx_in 'drypick "$STUB/issues.json" "${CONTROL%/*}"'
+    [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "$([ "$p" = stale ] || echo 5)" ] || fail "$p pick: $(cat "$T/$CASE/run.out")"
+  done
+  ctlrec guard-5h off | jq -e '.guard5h == null' >/dev/null || fail "guard-5h off refused"
+}
+
+# The weekly leader hid the reviewer's burst, including when only one issue used that reviewer.
+t_guardleaders() {
+  local h reset
+  reviewacctsetup "[$(issue 10 2026-01-01 P2)]"
+  ctl guard 98 >/dev/null && ctl guard-5h 80 >/dev/null && ctl review-account second >/dev/null || fail "guards refused"
+  export CONVEYOR_LIMIT_CMD='exit 1'
+  reset=$(jq -nr 'now+3600|todate')
+  jq -cn --arg reset "$reset" '{time:(now|todate),fiveHourResetsAt:$reset} +
+    ({account:"first",pct:70,fiveHourPct:20},{account:"second",pct:30,fiveHourPct:85})' > "$ST/limit.jsonl"
+  fx_in 'drypick "$STUB/issues.json" "${CONTROL%/*}"'
+  [ "$RC" = 0 ] && [ ! -s "$T/$CASE/run.out" ] || fail "picked through reviewer burst"
+  loop run >/dev/null || fail "guarded turn failed" # loop: only a turn records the binding chosen before the pick
+  jq -e --arg t "$reset" '[.event,.window,.account,.pct,.threshold,.resetsAt] == ["hold","five_hour","second",85,80,$t]' \
+    "$ST/guard-transitions.jsonl" >/dev/null || fail "audit missed the five-hour hold"
+  for h in "$(loop health)" "$(snapfresh | jq -c .health)"; do
+    jq -e --arg t "$reset" '.state == "paused by guard" and (.guard |
+      [.window,.account,.reading,.at,.resetsAt] == ["five_hour","second",85,80,$t] and (.said | contains($t)))' <<<"$h" >/dev/null \
+      || fail "wrong binding: $(jq -c .guard <<<"$h")"
+  done
+  ctl guard 70 >/dev/null
+  loop health | jq -e --arg t "$reset" '.guard | [.window,.account,.reading,.at,.fiveHourAt,.fiveHourReading,.fiveHourResetsAt]
+    == ["seven_day","first",70,70,80,85,$t]' >/dev/null || fail "weekly hold lost priority or burst details"
+  ctl guard off >/dev/null && ctl reviewer default >/dev/null && ctl card 10 reviewer claude-sonnet-5-5 >/dev/null || fail "card seat refused"
+  fx_in 'c=$(ctl) && [ "$(state "$c" "$(guardread "$c")")" = running ] && cardheld "$c" 10'
+  [ "$RC" = 0 ] || fail "card reviewer burst did not hold just its issue"
+  # The minute sample dropped the wait cause when the queue called it the usage guard.
+  fx_in 'sample 0 4 running; stdb ask samples'
+  jq -se 'last.wait == {"10":"guard"}' "$T/$CASE/run.out" >/dev/null || fail "sample lost the reviewer guard wait"
+  fx_in 'GHPLAN=$T/$CASE/plan; mkdir -p "$GHPLAN/reads"; c=$(ctl); PICKPASS=plan planput ctl "$c"
+    planissue 10 "$c"'
+  grep -qxF '#10: held by the usage guard' "$T/$CASE/plan/failed" || fail "plan blamed a weekly guard that was off"
+}
+
+# Clearing a burst while the weekly guard is on recorded the weekly reading against the wrong window.
+t_guardburstclear() {
+  setup '[]'
+  export CONVEYOR_LIMIT_CMD='exit 1'
+  loop control guard-5h 80 >/dev/null || fail "guard-5h refused"
+  jq -cn '{time:(now|todate),pct:30,fiveHourPct:79,fiveHourResetsAt:(now+3600|todate)}' > "$ST/limit.jsonl"
+  echo 'five_hour ' > "$ST/guardtold"
+  fx_in 'c=$(ctl); r=$(guardread "$c" ask); now=$(state "$c" "$r"); guardtell "" "$r"'
+  [ "$RC" = 0 ] && jq -e '[.event,.window,.pct,.threshold] == ["clear","five_hour",79,80]' \
+    "$ST/guard-transitions.jsonl" >/dev/null || fail "clear lost the burst reading"
+}
+
 # An empty role list restored both seats, and a busy account hid another's reading beyond the 400-line tail.
 t_guardhistory() {
   reviewacctsetup '[]'
@@ -95,7 +175,7 @@ t_guardlog() {
   done
   log=$(grep -v '^$' <<<"$log"); one=${log%%$'\n'---*} two=${log#*---$'\n'}
   line='conveyor: picks held by the usage guard: 62% of 50%; picks resume when the weekly reading falls under 50%, or the guard is set above 62% or turned off (conveyor.sh control guard, or Pause at the weekly Claude limit in Rules)'
-  [ "$(sed -n 1p <<<"$one")" = "$line" ] && [ "$(wc -l <<<"$one")" = 2 ] \
+  [ "$(sed -n 1p <<<"$one")" = "$line (seven_day resets at 2030-01-07T00:00:00Z)" ] && [ "$(wc -l <<<"$one")" = 2 ] \
     && [ "$(sed -n 2p <<<"$one")" = "conveyor: the usage guard no longer holds back the picks: the weekly reading is 30% of 60%" ] \
     || fail "runs at readings and guard changes$turns (guard 50 first) did not log one start line, at 62, and one end line, at 30: $log"
   line=${line//62%/70%}; [ "$(sed -n 1p <<<"$two")" = "${line//50%/60%}" ] \

@@ -181,7 +181,7 @@ def build(f, err):
 
 def guarded(f, c, iss, lines):
     """upread()'s guarded: each open issue with seats of its own whose accounts are at the guard (cardheld())."""
-    if c.get("guard") is None or not isinstance(c.get("cards"), dict):
+    if (c.get("guard") or c.get("guard5h")) is None or not isinstance(c.get("cards"), dict):
         return []
     open_ = {tostring(x.get("number")) for x in iss}
     out = []
@@ -189,7 +189,7 @@ def guarded(f, c, iss, lines):
         if not re.fullmatch("[0-9]+", n) or n not in open_:
             continue
         r = hostcli.guardread(hostcli.Host(f, c, n))
-        st = healthin.statenow(f, c, (r or {}).get("pct"), procs.dfk(f.cards), lambda: healthin.dayspent(f, lines))
+        st = healthin.statenow(f, c, r, procs.dfk(f.cards), lambda: healthin.dayspent(f, lines))
         if st == "paused by guard":
             out.append(int(n))
     return out
