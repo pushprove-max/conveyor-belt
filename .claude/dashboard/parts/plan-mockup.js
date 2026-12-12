@@ -544,7 +544,6 @@
       sec.append(row);
       return sec;
     }
-    top.append(review);
     st.version = v.name;
     // A version the server refused (saved again since the plan list was read) takes no pin or box: its frame shows
     // the server's error page, not the text of v.digest.
@@ -576,7 +575,7 @@
       () => api.iterate(`Update mockup ${v.name} (${vp[1]}, ${st.theme} theme) from these open pins:\n${msg}`, n), api.busy || !n);
     const estimate = h('span', 'board-from', sendText(ctx, (api.dr.talk[api.plan.id] || {}).messages, api.plan));
     estimate.id = 'plan-pins-estimate';
-    top.append(send, estimate);
+    top.append(send, estimate, review);
     sec.append(grid);
     return sec;
   }

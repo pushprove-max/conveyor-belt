@@ -852,7 +852,8 @@ does not answer in time, it keeps nothing and tells you so: click **Save** again
 also keeps a pin or a box only if the frame you put it on showed that version, not the error. This is also true when
 the Board restarted after you put the pin. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change. A note or reply can have up to 1,000 characters.
-**Update from 2 open pins**, for example, sends the two open pins in this view after you confirm the cost.
+The update button sits beside the **Mockup** heading. For example, **Update from 2 open pins** sends the two
+open pins in this view after you confirm the cost.
 With no open pins in this view, the button is off. Beside it you see the mean cost of a run or **no estimate**
 when no run has a price. Its answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
 change of a pin or a box, the Board keeps the pins on the build host (`conveyor.sh plan pins`). When you open the plan
