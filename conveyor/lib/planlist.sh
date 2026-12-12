@@ -16,7 +16,6 @@ planvisible() {
 # Read the same batch as the preview, before heldform adds its footer and replaces dependencies.
 planreaddraft() (
   local d=$PLANS/$1 a=$PLANS/$1/artifacts/decision b
-  exec {PIX}>>"$PLANS/index.lock" && flock -s "$PIX" || exit 1
   if [ -f "$d/filing/batch.json" ]; then
     a=$d/filing/plan
     b=$(jq -c '{plan: .plan.name, mockup: .mockup.name, issues: [.issues[] | {title, body}]}' "$d/filing/batch.json") || exit 1
@@ -53,8 +52,8 @@ plantrash() {
 # frozen (whether filing/batch.json exists), ground (the record's, pending when it has none); [] with none.
 # Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
 # bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
-# The reads hold the index lock shared, and each writer of a plan holds it (planlocked()), so each value of a plan is
-# of one state of it. Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
+# Readers share the index lock unless a pending edit needs recovery. Writers take it exclusively (planlocked()).
+# Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
 # --rev` made on that list wrote over the newer choice; or a Decisions tick that its decisions did not give.
 planlist() {
   local f id state u b frozen out=()
@@ -62,9 +61,18 @@ planlist() {
   u=$(planseatusd) || return 1
   (
     exec {PIX}>>"$PLANS/index.lock" && flock -s "$PIX" || exit 1
+    # Upgrade before reading any record. Another writer can enter during the upgrade.
+    for f in "$PLANS"/*/.edit.pending; do
+      [[ -e $f || -L $f ]] || continue
+      flock "$PIX" || exit 1
+      break
+    done
     for f in "$PLANS"/*/plan.json; do
       [ -f "$f" ] || continue
       id=${f%/plan.json}; id=${id##*/}
+      if [[ -e $PLANS/$id/.edit.pending || -L $PLANS/$id/.edit.pending ]]; then
+        ( exec {PLK}>>"$PLANS/$id/lock" && flock "$PLK" && planeditfinish "$id" ) || exit 1
+      fi
       if [ -z "${1:-}" ]; then
         state=$(planvisibility "$id") || exit 1
         [ "$state" = active ] || continue

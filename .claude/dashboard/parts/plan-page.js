@@ -841,7 +841,7 @@
     // column and sticky preview (parts/plan-file.js).
     let tail = [chatEl(h, ctx, dr, plan), foot];
     if (s.n === 5 && s.open) {
-      body = [window.PLAN_FILE.el(h, ctx, { plan, repo: view.repo, dr, busy, paint: () => redraw(view.repo), preflight, file: () => run('file', false), draft: armDraft, approve: approveVisible, decision: toDecision }, tail)];
+      body = [window.PLAN_FILE.el(h, ctx, { plan, button, reread, repo: view.repo, dr, busy, paint: () => redraw(view.repo), preflight, file: () => run('file', false), draft: armDraft, approve: approveVisible, decision: toDecision }, tail)];
       tail = [];
     }
     right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...body, ...tail);

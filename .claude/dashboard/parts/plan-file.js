@@ -151,17 +151,24 @@
     return source != null && source.rev === p.planRev && typeof source.markdown === 'string' && p.batchFresh === true
       && !p.deletedAt && !p.frozen && p.filing == null && !window.CT_SHELL.planBusy([p]);
   }
+  async function fetchSource({ plan: p, repo }, n) {
+    const hint = 'Could not read this revision. Reload the page to try again.';
+    try {
+      const res = await window.fetch(`api/plans/${encodeURIComponent(p.id)}/draft?repo=${encodeURIComponent(repo)}`);
+      const source = res.ok && sourceOf(p, await res.json(), n);
+      if (source) return source;
+    } catch (cause) {
+      throw new Error(hint, { cause });
+    }
+    throw new Error(hint);
+  }
   function readSource(api, st, n) {
-    const { plan: p, repo } = api;
+    const p = api.plan;
     if (st.read?.rev === p.planRev && st.read.frozen === p.frozen) return st.read;
     const read = { rev: p.planRev, frozen: p.frozen, message: 'Reading the saved draft…' };
     st.read = read;
-    window.fetch(`api/plans/${encodeURIComponent(p.id)}/draft?repo=${encodeURIComponent(repo)}`)
-      .then((res) => res.ok ? res.json() : null)
-      .then((data) => {
-        read.source = sourceOf(p, data, n);
-        if (!read.source) throw new Error();
-      }).catch(() => { read.message = 'Could not read this revision. Reload the page to try again.'; })
+    fetchSource(api, n).then((source) => { read.source = source; })
+      .catch((error) => { read.message = error.message; })
       .finally(api.paint);
     return read;
   }
@@ -171,29 +178,75 @@
     d.append(h('summary', null, label), h('pre', 'plan-file-body', body));
     return d;
   }
-  function editor(h, api, source) {
-    const { dr, plan: p } = api;
-    dr.edit ||= {};
-    if (dr.edit[p.id]?.rev !== source.rev) dr.edit[p.id] = { ...source, issues: source.issues.map((x) => ({ ...x })) };
-    const edit = dr.edit[p.id], box = h('div', 'plan-stage');
-    function field(label, item, key, id) {
-      const row = h('label', null, label), input = h(key === 'title' ? 'input' : 'textarea', 'field');
+  async function saveDraft(ctx, api, edit, box, error, close) {
+    const { dr, plan: p, repo } = api;
+    const controls = box.querySelectorAll('input, textarea, button');
+    controls.forEach((el) => { el.disabled = true; });
+    dr.busy = true;
+    error.replaceChildren();
+    try {
+      const { rev, markdown, issues } = edit;
+      const res = await ctx.post(`api/plans/${p.id}/edit`, { repo, rev, markdown, issues });
+      if (res.status === 400) throw new Error('Use nonblank text without NUL, up to 131071 UTF-8 bytes per field.');
+      if (res.status === 413) throw new Error('Reduce the draft to 16 MiB or less.');
+      const text = await res.text();
+      if (!res.ok) throw new Error(text || `The server answered ${res.status}.`);
+      dr.note = { word: 'Draft', tone: 'ok', text };
+      dr.armed = null;
+      await api.reread(repo);
+      close();
+    } catch (e) {
+      fill(ctx, error, e.message);
+      controls.forEach((el) => { el.disabled = false; });
+    } finally {
+      dr.busy = false;
+      api.paint();
+    }
+  }
+  async function editor(h, ctx, api, n) {
+    const { dr, plan: p, button } = api;
+    const box = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
+    const heading = h('h2', 'grow', `Edit draft · rev ${p.planRev}`), error = h('div');
+    heading.id = 'plan-edit-heading';
+    box.setAttribute('aria-labelledby', heading.id);
+    error.setAttribute('role', 'alert');
+    function close() {
+      box.remove();
+      ctx.focusQuiet(document.getElementById('plan-edit') || document.getElementById('plan-project'));
+    }
+    head.append(heading, button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close));
+    box.append(head, error);
+    box.addEventListener('cancel', (e) => { e.preventDefault(); if (!dr.busy) close(); });
+    document.body.append(box);
+    if (box.showModal) box.showModal();
+    else box.open = true;
+    function field(parent, label, item, key, id) {
+      const row = h('label', 'plan-name', label), input = h(key === 'title' ? 'input' : 'textarea', 'field');
       input.id = `plan-edit-${id}`;
       if (key !== 'title') input.rows = 6;
       input.value = item[key];
       input.addEventListener('input', () => { item[key] = input.value; });
       row.append(input);
-      box.append(row);
+      parent.append(row);
     }
-    box.append(h('h3', null, `Edit draft · rev ${edit.rev}`), h('small', null, 'Changes stay in this tab. The preview and filing use the saved draft.'));
-    field('Plan Markdown', edit, 'markdown', 'plan');
-    edit.issues.forEach((x, i) => {
-      field(`${i + 1} · Issue title`, x, 'title', `title-${i}`);
-      field('Issue body', x, 'body', `body-${i}`);
-    });
-    return box;
+    try {
+      const edit = await fetchSource(api, n);
+      if (!box.isConnected) return;
+      if (!canEdit(p, edit)) throw new Error('Reload the page to check this draft.');
+      field(box, 'Plan Markdown', edit, 'markdown', 'plan');
+      edit.issues.forEach((x, i) => {
+        const group = h('div', 'plan-stage');
+        field(group, `${i + 1} · Issue title`, x, 'title', `title-${i}`);
+        field(group, 'Issue body', x, 'body', `body-${i}`);
+        box.append(group);
+      });
+      const actions = h('div', 'plan-name-actions');
+      actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, close),
+        button(h, 'Save draft', 'btn btn-primary', 'plan-save-draft', false, () => saveDraft(ctx, api, edit, box, error, close)));
+      box.append(h('div', 'plan-bar plan-name-info', 'Save the plan and issues together. A change needs another review. This does not run a model.'), actions, error);
+    } catch (e) { fill(ctx, error, e.message); }
   }
-  function planSource(h, api, read) {
+  function planSource(h, ctx, api, read) {
     const { plan: p } = api, { source } = read;
     if (!source) return h('p', 'board-from', read.message);
     const card = h('article', 'plan-stage'), top = h('div', 'plan-bar-row');
@@ -206,12 +259,8 @@
     else {
       card.append(disclosure(h, 'Read plan Markdown', source.markdown, 'plan'));
       if (!frozen) {
-        const enabled = !api.busy && canEdit(p, source), open = enabled && read.editing;
-        const button = h('button', 'btn', open ? 'Close' : 'Edit draft');
-        button.type = 'button'; button.id = 'plan-edit'; button.disabled = !enabled;
-        button.addEventListener('click', () => { read.editing = !open; api.paint(); });
-        top.append(button);
-        if (open) card.append(editor(h, api, source));
+        top.append(api.button(h, 'Edit draft', 'btn', 'plan-edit', api.busy || !canEdit(p, source),
+          () => editor(h, ctx, api, source.issues.length)));
       }
     }
     return card;
@@ -422,7 +471,7 @@
     if (filing) box.append(receiptEl(h, ctx, p, filing));
     if (list.length) {
       const read = readSource(api, st, list.length);
-      box.append(planSource(h, api, read));
+      box.append(planSource(h, ctx, api, read));
       list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1])));
     } else if (refused) box.append(h('p', 'board-from', REFUSED));
     else if (!error) box.append(h('p', 'board-from', 'Open Review to draft the issues.'));

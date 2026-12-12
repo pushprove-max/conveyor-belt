@@ -13,6 +13,7 @@
 #   POST /api/plans/<id>/mockup {repo, message}          `plan mockup`: a step whose answer is saved as the mockup
 #   POST /api/plans/<id>/draft {repo, rev}               `plan draft --rev <rev>`: the batch of issues drafted again
 #   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
+#   POST /api/plans/<id>/edit {repo, rev, markdown, issues}       `plan edit <id> --rev <rev> -`
 #   POST /api/plans/<id>/rename or /copy {repo, rev, name}        `plan rename | copy <id> --rev <rev> -`
 #   POST /api/plans/<id>/stop {repo, rev, run | round}   `plan stop --rev <rev>` requires exactly one target,
 #                                                        a run number or a review round (`--round <round>`)
@@ -62,7 +63,7 @@ PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, 
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
 PLAN_DRAFT = re.compile(r'/api/plans/([^/]*)/draft')
 PLAN_TALK = re.compile(r'/api/plans/([^/]*)/talk')
-PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|draft|resume|stop|preflight|file|review|decide|rename|copy|delete|restore|pick)')
+PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|draft|edit|resume|stop|preflight|file|review|decide|rename|copy|delete|restore|pick)')
 PLAN_PINS = re.compile(r'/api/plans/([^/]*)/(pins)')  # the one PUT route: a POST of pins is no route (404)
 PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, mockup, draft, resume or review may take on the host: under the handler's timeout of 30
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
@@ -98,14 +99,15 @@ PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
              'delete': ({'repo', 'rev'}, set()), 'restore': ({'repo', 'rev'}, set()),
              'rename': ({'repo', 'rev', 'name'}, set()),
+             'edit': ({'repo', 'rev', 'markdown', 'issues'}, set()),
              'copy': ({'repo', 'rev', 'name'}, set()),
              'pick': ({'repo', 'decision', 'option', 'rev'}, set()), 'pins': ({'repo', 'pins', 'base'}, set())}
 PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume|draft|file --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'mockup': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
-               'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
+               'edit': PLAN_PREFLIGHT_LIMIT, 'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
                'decide': PLAN_READ_LIMIT, 'rename': PLAN_READ_LIMIT, 'copy': PLAN_READ_LIMIT, 'delete': PLAN_READ_LIMIT, 'restore': PLAN_READ_LIMIT,
                'pick': PLAN_READ_LIMIT, 'pins': PLAN_READ_LIMIT}
-PLAN_ANSWERS = ('stop', 'preflight', 'file', 'decide', 'rename', 'copy', 'delete', 'restore', 'pick', 'pins')  # the acts whose reply is the host's answer, with no run started
+PLAN_ANSWERS = ('edit', 'stop', 'preflight', 'file', 'decide', 'rename', 'copy', 'delete', 'restore', 'pick', 'pins')  # the acts whose reply is the host's answer, with no run started
 PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of a review of the {repo, reviewer, judge} form (plan_review_body())
 PLAN_RUN_MAX = 999999999  # the most a run's number may be, as plancmd() (lib/planrun.sh) takes a stop's run
 
@@ -148,11 +150,20 @@ def plan_keys_ok(act, body):
             and ('rev' not in need or (type(body['rev']) is int and 0 <= body['rev'] <= PLAN_REV_MAX)))
 
 
+def plan_edit_ok(body):
+    issues = body['issues']
+    return (isinstance(issues, list) and 2 <= len(issues) <= 40
+            and all(isinstance(x, dict) and x.keys() == {'title', 'body'} for x in issues)
+            and all(isinstance(s, str) and s.strip() and not re.search(r'[\x00\ud800-\udfff]', s)
+                    and len(s.encode('utf-8')) <= 131071
+                    for s in [body['markdown'], *(v for x in issues for v in x.values())]))
+
+
 def plan_body_ok(act, body):
     """Whether body is the JSON object act takes (PLAN_KEYS): each key it needs, no other, each value of its shape. A
     review's count of seats is the host's to check (prvseats()): the cap is its PRVSEATS."""
     g = globals()  # REPO, SEAT_CLIS, MODEL and EFFORTS: the base part's, run in this namespace
-    if not plan_keys_ok(act, body):
+    if not plan_keys_ok(act, body) or (act == 'edit' and not plan_edit_ok(body)):
         return False
     if act in ('rename', 'copy'):
         name = body['name']
@@ -193,8 +204,8 @@ def plan_script(act, conv, plan, body):
                 + (f' --round {int(body["round"])}' if 'round' in body else ''))
     if act == 'preflight':
         return f'{conv} plan preflight {q(plan)}'
-    if act in ('file', 'rename', 'copy', 'delete', 'restore'):  # on the planRev the owner confirmed
-        stdin = ' -' if act in ('rename', 'copy') else ''
+    if act in ('file', 'edit', 'rename', 'copy', 'delete', 'restore'):  # on the planRev the owner confirmed
+        stdin = ' -' if act in ('edit', 'rename', 'copy') else ''
         return f'{conv} plan {act} {q(plan)} --rev {int(body["rev"])}{stdin}'
     if act == 'decide':
         # The reason file `-` only with a reason to give on stdin: a null reason of an accept or a defer has none, and
@@ -798,7 +809,7 @@ class Plans:
         return self.json_reply(200, {'served': True}, {'Cache-Control': 'no-store'})
 
     def plans_post(self, path, put=False):
-        """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|draft|resume|stop|preflight|file|review|decide|rename|copy|delete|restore|pick>,
+        """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|draft|edit|resume|stop|preflight|file|review|decide|rename|copy|delete|restore|pick>,
         and with put, PUT /api/plans/<id>/pins: an admin's, from the Board's page."""
         if not self.own_page():
             return self.send_error(403)
@@ -813,7 +824,7 @@ class Plans:
         act, plan = (m.group(2), m.group(1)) if m else ('start', None)
         if plan is not None and not PLAN_ID.fullmatch(plan):
             return self.reply(400, 'no plan id of the shape the Board names')
-        body = self.json_body(PLAN_PINS_BODY if put else 4096 if act in ('rename', 'copy', 'delete', 'restore') else PLAN_BODY)
+        body = self.json_body(16 << 20 if act == 'edit' else PLAN_PINS_BODY if put else 4096 if act in ('rename', 'copy', 'delete', 'restore') else PLAN_BODY)
         if body is None:
             return None
         body = plan_review_body(act, body)
@@ -834,6 +845,8 @@ class Plans:
             return None
         print(f'dashboard: plan {act} {plan or "new"} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
         given = json.dumps({'pins': body['pins'], 'base': body['base']}, separators=(',', ':'), ensure_ascii=False) if act == 'pins' else body.get('message', body.get('reason', body.get('name')))
+        if act == 'edit':
+            given = json.dumps({k: body[k] for k in ('markdown', 'issues')}, separators=(',', ':'), ensure_ascii=False)
         run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body), PLAN_LIMITS[act], given)
         if run is None:
             return None

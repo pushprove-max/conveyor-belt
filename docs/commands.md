@@ -950,7 +950,12 @@ Plans:
   **Read plan Markdown** or **Issue Markdown** to see the source. The filing preview shows the footer and the issue
   numbers that replace `@1`, `@2` and so on. For a batch that names a file other than `plan`, only the issue source
   is available. Once filing starts, you can read the frozen batch.
-  **Edit draft** keeps your changes in this tab while the draft is current and idle. Filing uses the saved draft.
+  Choose **Edit draft** while the draft is current and idle. **Close** and **Cancel** discard your edits.
+  **Save draft** checks the plan and issues together. If a check fails, correct the text in the editor.
+  A change saves one new revision without a model run. Review it and run **Preflight** again before filing.
+- `plan edit <id> --rev <planRev> -` reads a JSON object with `markdown` and `issues` from standard input.
+  Keep the same 2 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.
+  Each field takes up to 131071 bytes of nonblank UTF-8 text without NUL. The JSON limit is 16 MiB.
 - `plan draft <id> [--rev <planRev>]` starts a turn that asks the planner to write the plan and its issues from the
   decisions as you chose them and the newest mockup: one fenced block that starts with three backticks and the word
   `plan`, and one that starts with three backticks and the word `issues` and holds a JSON array of issues with

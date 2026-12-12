@@ -2,7 +2,7 @@
 # The planner: `conveyor.sh plan start | step | mockup | draft | resume | stop | list` (commands/plan.sh). A plan is a talk between the
 # owner and one model, on the CLI, model and effort the owner names at its start (planseat()): no belt seat, no
 # askmodel() (lib/pick.sh), no builder model in its place. The plan's state is this host's, in PLANS:
-#   index.lock          the lock of the plans folder, taken first (planlocked()); `plan list` holds it shared.
+#   index.lock          taken first (planlocked()). `plan list` upgrades from shared to exclusive for pending edits.
 #   spend.jsonl         the planning spend ledger, one line a run: {plan, run, time, cli, model, effort, usd, step};
 #                       usd null when the run's usage could not be priced (stepsusd(), lib/records.sh). A review seat's
 #                       line has review and seat in place of run (lib/planreview.sh).
@@ -97,7 +97,7 @@ planlocked() {
   local id=$1; shift
   planhome || return 1
   ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && exec {PLK}>>"$PLANS/$id/lock" && flock "$PLK" \
-      && planvisible "$id" "$1" && "$@" )
+      && planeditfinish "$id" && planvisible "$id" "$1" && "$@" )
 }
 # <id> <jq filter> [jq option...]: plan.json changed by the filter, written to a new file then moved over it. The
 # caller holds the plan's lock.
@@ -919,6 +919,7 @@ plantitle() {
   jq -Rn --argjson k "$PLANTITLE" 'first(inputs | fromjson? | select(type == "object" and .role == "user") | .text | strings) // null
     | if . == null then . else split("\n")[0] | rtrimstr("\r") | .[0:$k] end' "$m"
 }
+. "$HERE/lib/planedit.sh" || exit 1
 . "$HERE/lib/planlist.sh" || exit 1
 # <subcommand> <its arguments>: the one plancmd names; a wrong form is refused (exit 2) with the forms conveyor.sh's
 # command table gives (`conveyor.sh` with no command prints them).
@@ -930,7 +931,7 @@ plancmd() {
     start:*) planstart "$@" ;;
     list:0) planlist ;;
     list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
-    read-draft:1 | delete:3 | restore:3 | rename:4 | copy:4 | step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
+    edit:4 | read-draft:1 | delete:3 | restore:3 | rename:4 | copy:4 | step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -958,7 +959,8 @@ plancmd() {
           if [ "$c" = restore ]; then planlocked "$1" planrestore "$1" "$3"
           else planlocked "$1" planat "$1" "$3" plantrash "$1" '$now'; fi ;;
         rename|copy) planname "$c" "$@" ;;
-        read-draft) planreaddraft "$1" ;;
+        edit) planedit "$@" ;;
+        read-draft) planlocked "$1" planreaddraft "$1" ;;
         step) m=$(planmsg "${!#}") || return; planlocked "$1" plango "$1" "$m" "" "" "${3:-}" "${5:-}" "${7:-}" ;;
         mockup) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" mockup ;;
         draft) m=$(plandraftmsg) || return; planlocked "$1" planat "$1" "${3:-}" plango "$1" "$m" draft ;;
@@ -969,10 +971,10 @@ plancmd() {
         artifact) prvartifact "$@" ;;
         pins) planpinsput "$@" ;;
         decide) prvdecide "$@" ;;
-        gate) prvgate "$1" ;;
+        gate) planlocked "$1" prvgate "$1" ;;
         preflight) pfpreflight "$1" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], rename <id> --rev <planRev> -, copy <id> --rev <planRev> -, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], edit <id> --rev <planRev> -, rename <id> --rev <planRev> -, copy <id> --rev <planRev> -, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

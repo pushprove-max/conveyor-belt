@@ -11,6 +11,37 @@
 # The case helpers: pf_setup and pf_bodies.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 
+# A rejected edit must not publish either artifact. A crash must not let the old review file a mixed draft.
+t_planedit() {
+  local d a old rev input changed bad got
+  pf_setup
+  d=$ST/plans/$PFID a=$d/artifacts/decision
+  old=$(loop plan read-draft "$PFID") && rev=$(jq .rev <<<"$old") && input=$(jq -c '{markdown,issues}' <<<"$old") || fail "read draft"
+  loop plan edit "$PFID" --rev "$rev" - <<<"$input" && loop plan preflight "$PFID" || fail "unchanged draft lost review"
+  changed=$(jq -c '.markdown |= sub("# Plan";"# Revised") | .issues[1].title += " revised"' <<<"$input")
+  bad=$(jq -c '.issues[2].body |= sub("M1-5";"M1-2")' <<<"$changed")
+  ! loop plan edit "$PFID" --rev "$rev" - <<<"$bad" > "$T/$CASE/out" 2>&1 &&
+    grep -q 'mockup line 3: <button>Start</button>' "$T/$CASE/out" &&
+    [ "$(loop plan read-draft "$PFID")" = "$old" ] || fail "uncovered control saved or lost its reason: $(cat "$T/$CASE/out")"
+  # Two-byte characters can pass a character limit and still exceed the command argument limit.
+  ! jq '.markdown = ("é" * 65536)' <<<"$changed" | loop plan edit "$PFID" --rev "$rev" - > "$T/$CASE/out" 2>&1 &&
+    grep -q '131071 bytes' "$T/$CASE/out" || fail "oversized Markdown reached filing validation"
+  printf '%s' "$changed" > "$d/input"
+  # Stop the command between the two renames. A direct call of the finisher cannot check recovery on the next read.
+  fx_in "set -- plan edit $PFID --rev $rev -
+    mv() { [[ \${*: -1} != '$a/batch' ]] || exit 77; command mv \"\$@\"; }
+    . \"\$HERE/commands/plan.sh\" < '$d/input'"
+  [ "$RC" = 77 ] && grep -q '^# Revised' "$a/plan" && ! grep -q revised "$a/batch" && [ -f "$d/.edit.pending" ] ||
+    fail "save did not stop between replacements: $RC $(cat "$T/$CASE/run.out")"
+  got=$(loop plan read-draft "$PFID") && jq -e --slurpfile x "$d/input" --argjson rev "$rev" \
+    '. == ($x[0] + {mockup:"ui", rev:($rev+1)})' <<<"$got" >/dev/null && [ ! -e "$d/.edit.pending" ] &&
+    jq -e .stale "$d/reviews/1/round.json" >/dev/null || fail "read exposed a partial draft or wrong revision: $got"
+  ! loop plan file "$PFID" --rev "$rev" && ! loop plan preflight "$PFID" || fail "old approval still usable"
+  pf_nowrite "old preflight"
+  printf 'broken\n' > "$d/.edit.pending"
+  ! loop plan list && ! loop plan edit "$PFID" --rev "$((rev + 1))" - <<<"$input" || fail "damaged edit ignored"
+}
+
 # Bug it catches: the editor got the filed footer or a later draft in place of the frozen source.
 t_planreaddraft() {
   local d b

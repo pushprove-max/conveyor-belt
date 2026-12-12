@@ -40,6 +40,7 @@ case $2 in
     echo $$ >> "F/runner-pid"; exec sleep 30 ;;
   decide) [ "$6" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: finding $4 of review round 1: $5" ;;
   rename) cat > "F/plan-stdin" ;;
+  edit) cat > "F/plan-stdin"; echo 'Draft saved · rev 4' ;;
   copy) cat > "F/plan-stdin"; echo fedcba987654 ;;
   pick) echo "conveyor: plan $3: the decision $4 stored; planRev $(($7 + 1))" ;;
   pins) [ "$4" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: pins stored; planRev unchanged" ;;
@@ -285,6 +286,19 @@ class PlanRoutes(unittest.TestCase):
         r = dh.get(path, self.adm)
         self.assertEqual((r.status, r.headers.get('Cache-Control')), (200, 'no-store'))
         self.assertEqual(r.json()['markdown'], '# Plan')
+
+    def test_edit_refuses_extra_fields_and_streams_large_drafts_on_the_given_revision(self):
+        path = f'/api/plans/{ID}/edit'
+        issue = {'title': 'Keep filters', 'body': 'é' * 65000}
+        draft = {'markdown': '# Plan', 'issues': [issue, issue]}
+        body = dict(draft, repo='sample', rev=3)
+        for bad in (dict(body, mockup='other'), dict(body, issues=[issue, dict(issue, at=1)]),
+                    dict(body, markdown='é' * 65536), dict(body, markdown='\0')):
+            self.assertEqual(dh.post(path, bad, self.adm).status, 400)
+        self.assert_nothing_ran('bad_edit_runs_nothing')
+        self.assertEqual(dh.post(path, body, self.adm).status, 200)
+        self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} plan edit {ID} --rev 3 -')
+        self.assertEqual(json.loads(dh.read(os.path.join(F, 'plan-stdin'))), draft)
 
     def test_talk_read_gives_the_saved_messages(self):
         # Bug it catches: a plan resumed after a reload showed an empty chat, as no route gave its saved talk

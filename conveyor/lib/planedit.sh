@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: Apache-2.0
+# Bound and decode before locking. jq alone replaces invalid UTF-8 with U+FFFD.
+planedit() {
+  local input
+  [[ $2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$ && $4 = - ]] || { plandie "Use plan edit $1 --rev <planRev> -."; return; }
+  input=$(python3 -c '
+import json, sys
+limit = 16 << 20
+data = sys.stdin.buffer.read(limit + 1)
+if len(data) > limit:
+    sys.exit("The draft exceeds 16 MiB.")
+def unique(pairs):
+    if len(dict(pairs)) != len(pairs):
+        sys.exit("Remove duplicate fields from the draft.")
+    return dict(pairs)
+try:
+    value = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+    sys.stdout.buffer.write(json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8"))
+except (ValueError, RecursionError):
+    sys.exit("Give the draft as one UTF-8 JSON object.")
+') || return 2
+  planlocked "$1" planat "$1" "$3" planeditsave "$1" "$3" "$input"
+}
+
+planeditsave() (
+  local d=$PLANS/$1 a=$PLANS/$1/artifacts/decision b md why edit digest tmp
+  planidle "$1" || return
+  [[ ! -e $d/filing && ! -L $d/filing && -f $a/plan && ! -L $a/plan && -f $a/batch && ! -L $a/batch ]] &&
+    [ "$(planbatchfresh "$1")" = true ] || { plandie "Edit a current draft before filing. Run plan list to check the plan."; return; }
+  b=$(pfbatch "$a/batch") && [ -n "$b" ] || { plandie "Run plan draft $1 to make a readable batch."; return; }
+  edit=$(jq -ce --argjson max "$PFARGMAX" --arg id "$1" --argjson rev "$2" --slurpfile old <(printf '%s' "$b") '
+    def field: type == "string" and test("\\S") and (test("\u0000") | not) and utf8bytelength <= $max;
+    select(keys == ["issues","markdown"] and (.markdown | field) and $old[0].plan == "plan"
+      and (.issues | type == "array" and length == ($old[0].issues | length)
+        and all(.[]; keys == ["body","title"] and (.title | field) and (.body | field))))
+    | {id: $id, target: ($rev + 1), markdown, batch: ($old[0] + {issues})}' <<<"$3") ||
+    { plandie "Keep the issue count. Give Markdown and each title and body nonblank text without NUL, up to $PFARGMAX bytes each."; return; }
+  b=$(pfbatch <(jq -c .batch <<<"$edit")) && [ -n "$b" ] || { plandie "The batch must be $PFBATCHFORM."; return; }
+  md=$(jq -j '.markdown, "."' <<<"$edit") || return 1
+  why=$(pfdraftcheck "$1" "${md%.}" "$b") || { plandie "${why:-Could not check the draft.}"; return; }
+  if jq -e --rawfile md "$a/plan" --slurpfile old "$a/batch" '.markdown == $md and .batch == $old[0]' <<<"$edit" >/dev/null; then
+    echo "Draft unchanged · rev $2"
+    return 0
+  fi
+  digest=$(p_sha256 <<<"$edit") && tmp=$(mktemp "$d/.edit.XXXXXX") || return 1
+  printf '%s\n%s\n' "$digest" "$edit" > "$tmp" && mv -f "$tmp" "$d/.edit.pending" || { rm -f "$tmp"; return 1; }
+  planeditfinish "$1" && echo "Draft saved · rev $(( $2 + 1 ))"
+)
+
+# Only under both exclusive locks. Replay the same target even after plan.json was replaced.
+planeditfinish() {
+  local d=$PLANS/$1 f=$PLANS/$1/.edit.pending a=$PLANS/$1/artifacts/decision digest edit target tmp key
+  [[ -e $f || -L $f ]] || return 0
+  [[ -f $f && ! -L $f && ! -L $d && ! -L $d/artifacts && ! -L $a && ! -e $d/filing && ! -L $d/filing ]] &&
+    { IFS= read -r digest && IFS= read -r edit && ! IFS= read -r key && [ -z "$key" ]; } < "$f" &&
+    [[ $digest =~ ^[a-f0-9]{64}$ && $(p_sha256 <<<"$edit") = "$digest" ]] &&
+    target=$(jq -er --arg id "$1" --slurpfile p "$d/plan.json" --slurpfile old "$a/batch" "$PFOK"'
+      select(.id == $id and (.batch | batchok) and .batch.plan == "plan" and (.markdown | type == "string")
+        and (.batch.issues | length) == ($old[0].issues | length) and .batch.mockup == $old[0].mockup
+        and (.target == $p[0].planRev or .target == $p[0].planRev + 1)) | .target' <<<"$edit") ||
+    { plandie "Plan $1 has a damaged pending edit. Restore the plan from backup." 1; return; }
+  for key in plan batch; do
+    [[ -f $a/$key && ! -L $a/$key ]] || { plandie "Restore the missing or damaged $key of plan $1." 1; return; }
+    tmp=$(mktemp "$a/.$key.XXXXXX") || return 1
+    jq -cj --arg k "$key" 'if $k == "plan" then .markdown else .batch, "\n" end' <<<"$edit" > "$tmp" &&
+      mv -f "$tmp" "$a/$key" || { rm -f "$tmp"; return 1; }
+  done
+  prvstale "$1" "The draft changed at revision $target." &&
+    planwrite "$1" '.planRev = $rev | .updated = $now' --argjson rev "$target" --arg now "$(clock)" && rm -f "$f"
+}

@@ -53,6 +53,7 @@ async function page(plan, hold = Promise.resolve(), label) {
   w.planPosts = [];
   w.preflight = { status: 200, text: `conveyor: plan ${ID} passes each check of its filing; nothing filed` };
   w.draftReply = (url) => {
+    w.draftReads = (w.draftReads || 0) + 1;
     assert.equal(url, `api/plans/${ID}/draft?repo=sample`);
     const issues = batch(WORDS).map(({ title, body }) => ({ title, body }));
     issues[2].body += '\nDepends on: @2\n';
@@ -71,7 +72,7 @@ async function page(plan, hold = Promise.resolve(), label) {
     }
     if (!opt || !/^api\/plans\//.test(url)) return fetch(url, opt);
     w.planPosts.push({ url, body: JSON.parse(opt.body) });
-    const a = /\/preflight$/.test(url) ? w.preflight : { status: 200, text: 'done' };
+    const a = /\/preflight$/.test(url) ? w.preflight : /\/edit$/.test(url) ? w.editReply : { status: 200, text: 'done' };
     if (/\/file$/.test(url)) {
       const was = w.plansReply;
       w.plansReply = () => ({ ...was(), json: () => was().json().then((l) => l.map((p) => ({ ...p, filing: filed(p) }))) });
@@ -96,17 +97,72 @@ test('Issues 3 issues keeps the saved @2 out of the filed preview and its footer
     assert.ok(d.open);
     assert.equal(d.querySelector('pre').textContent, text);
   }
-  $(w, '#plan-edit').click();
-  const input = $(w, '#plan-edit-body-2');
-  assert.equal(input.value, B3 + '\nDepends on: @2\n');
-  input.value = 'local';
-  input.dispatchEvent(new w.Event('input'));
-  $(w, '#plan-edit').click();
-  $(w, '#plan-edit').click();
-  assert.equal($(w, '#plan-edit-body-2').value, 'local');
+  // Neither dismissal may leak the abandoned buffer into the next read.
+  for (const action of ['close', 'cancel', 'close']) {
+    const reads = w.draftReads;
+    $(w, '#plan-edit').click();
+    await settle();
+    assert.equal(w.draftReads, reads + 1);
+    const input = $(w, '#plan-edit-body-2');
+    assert.equal(input.value, B3 + '\nDepends on: @2\n');
+    input.value = 'local';
+    input.dispatchEvent(new w.Event('input'));
+    $(w, `#plan-${action}`).click();
+    assert.equal($(w, '#plan-edit-body-2'), null);
+  }
   assert.equal($(w, '[data-markdown="source-3"][open] pre').textContent, B3 + '\nDepends on: @2\n');
   assert.equal($(w, '[data-markdown="@3"] pre').textContent, items[2].body);
   assert.deepEqual(w.planPosts, []);
+});
+
+test('draft reads show the reload hint instead of network and JSON errors', async () => {
+  const w = await page({ ...PLAN, batchFresh: true });
+  const hint = 'Could not read this revision. Reload the page to try again.';
+  const fetch = w.fetch;
+  w.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+  $(w, '#plan-edit').click();
+  await settle();
+  assert.equal($(w, 'dialog [role="alert"]').textContent, hint);
+  $(w, '#plan-close').click();
+  w.fetch = fetch;
+  w.draftReply = () => JSON.parse('<html>');
+  w.plansReply = () => ({ ok: true, status: 200, json: async () => [{ ...PLAN, planRev: 4 }] });
+  await preflight(w, 409, 'The plan changed');
+  assert.ok($(w, '#plan-file-preview').textContent.includes(hint));
+});
+
+test('Save draft keeps both edits on an uncovered control and shows the revision after correction', async () => {
+  const w = await page({ ...PLAN, batchFresh: true });
+  const set = (id, value) => {
+    const input = $(w, `#plan-edit-${id}`);
+    input.value = value;
+    input.dispatchEvent(new w.Event('input'));
+  };
+  $(w, '#plan-edit').click();
+  await settle();
+  const bad = B2(WORDS).replace('M1-5', 'M1-2');
+  set('plan', '# Changed');
+  set('title-1', 'New title');
+  set('body-1', bad);
+  w.editReply = { status: 409, text: 'mockup line 3: Send now' };
+  $(w, '#plan-save-draft').click();
+  await settle();
+  const { url, body } = w.planPosts[0];
+  assert.equal(url, `api/plans/${ID}/edit`);
+  const issues = w.draftReply(`api/plans/${ID}/draft?repo=sample`).issues;
+  issues[1] = { title: 'New title', body: bad };
+  assert.deepEqual(body, { repo: 'sample', rev: 3, markdown: '# Changed', issues });
+  assert.match($(w, 'dialog.plan-confirm [role=alert]').textContent, /mockup line 3/);
+  assert.equal($(w, '#plan-edit-plan').value, '# Changed');
+  assert.equal($(w, '#plan-edit-body-1').value, bad);
+  assert.equal($(w, '[data-markdown=plan] pre').textContent, '# Saved\n');
+  assert.equal($(w, '[data-markdown=source-2] pre').textContent, B2(WORDS));
+  set('body-1', B2(WORDS));
+  w.editReply = { status: 200, text: 'Draft saved · rev 4' };
+  $(w, '#plan-save-draft').click();
+  await settle();
+  assert.equal($(w, '#plan-edit-plan'), null);
+  assert.match($(w, '#plan-bar').textContent, /Draft saved · rev 4/);
 });
 
 test('Issues No draft explains the empty preview without offering edits', async () => {
