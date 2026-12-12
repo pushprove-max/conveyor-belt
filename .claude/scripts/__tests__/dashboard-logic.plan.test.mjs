@@ -696,6 +696,24 @@ test('PLAN_MD.el: a rule inside a list item stays in the item and keeps the nest
   assert.deepEqual(kidTags(saved('- Back up\n- - -\n- Restore')), ['ul', 'hr', 'ul'], 'a rule at the list\'s indent still ends it');
 });
 
+for (const rule of ['***', '---']) {
+  test(`PLAN_MD.el: a blank line before an indented ${rule} must not split the list`, () => {
+    const l = saved(`- Back up\n\n  ${rule}\n  - Restore`);
+    assert.equal(l.kids.length, 1);
+    const item = l.kids[0].kids[0];
+    assert.equal(item.kids[1].tag, 'hr');
+    assert.equal(item.kids[2].tag, 'ul');
+  });
+}
+
+test('PLAN_MD.el: a rule under a nested item must not become another bullet', () => {
+  const l = saved('- Back up\n  - Copy\n    - - -\n  - Restore');
+  const nested = l.kids[0].kids[0].kids[1];
+  assert.equal(nested.kids.length, 2);
+  assert.equal(nested.kids[0].kids[1].tag, 'hr');
+  assert.equal(mdText(l), 'Back upCopyRestore');
+});
+
 // The element maker with a click hook, for the lines of saved blocks (buttons); the texts of the nodes of one tag.
 const linkH = (tag, cls, text) => Object.assign(mdH(tag, cls, text), { addEventListener() {} });
 const mdAll = (n, tag) => (typeof n === 'string' ? [] : [...(n.tag === tag ? [mdText(n)] : []), ...n.kids.flatMap((k) => mdAll(k, tag))]);

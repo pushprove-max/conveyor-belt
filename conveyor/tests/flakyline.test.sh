@@ -27,7 +27,7 @@ t_flakyprunefirst() {
 # Bug it catches (review E4 of self-heals entry h7d94d660679a): an earlier ask left `b.test.sh: two`'s Done-when line on
 # #9, its comment refused (a note the privacy check refuses). The next ask found the line there, so it wrote no body,
 # and when the comment was refused again it put back the body as it read it, line and all: the line stayed on #9 with
-# no filed item. The line goes, and the case is not on #9.
+# no filed item. The line goes, and the case is not on #9. Neither body editor may expose the body in jq's arguments.
 t_flakybundleleft() {
   setup '[]'
   local c='b.test.sh: two' e
@@ -39,7 +39,9 @@ t_flakybundleleft() {
     || fail "the fixture could not be written"
   echo 'echo "refused: a private address" >&2; exit 1' > "$STUB/comment-cmd" # stub: a comment the write path refuses
   # shellcheck disable=SC2016 # expanded in fx_in's shell
-  fx_in 'flaky s3 "$(jq -cn --arg c "'"$c"'" "[{case: \$c}]")"'
+  fx_in 'jq() { local a; for a; do [[ $a != *"Fix it."* ]] || printf "%s\n" "$a" >> "$T/$CASE/argv"; done; command jq "$@"; }
+    flaky s3 "$(jq -cn --arg c "'"$c"'" "[{case: \$c}]")"'
+  [ ! -e "$T/$CASE/argv" ] || fail "#9's body was given to jq as an argument: $(cat "$T/$CASE/argv")"
   [ "$RC" != 0 ] && [ "$(jq -r '.body' "$STUB/filed")" = $'Fix it.\n\n## Done when\n- The case fails no more.' ] \
     && [ "$(jq -c --arg c "$c" '[.filed[] | select(.case == $c)]' "$ST/flaky.json")" = '[]' ] \
     || fail "a refused comment left the line an earlier ask wrote on #9, or the case on it (rc $RC): $(jq -r .body "$STUB/filed"; cat "$ST/flaky.json" "$T/$CASE/run.out")"
