@@ -42,13 +42,17 @@ def _request(text):
     return obj
 
 
+def valid_id(sid):
+    return isinstance(sid, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid) is not None
+
+
 def read_step(events, expected):
     final = None
     for event in events:
         if not isinstance(event, dict) or event.keys() != {"id", "text", "finished", "error"}:
             raise Pause("the driver returned an unknown event")
         sid = event["id"]
-        if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid):
+        if not valid_id(sid):
             raise Pause("the driver did not identify the conversation")
         if expected is not None and expected != sid:
             raise Pause("the answer came from a different conversation")
@@ -138,14 +142,16 @@ def _child(argv, prompt, cwd, env):
                 _stop(child.pid, birth)
 
 
-def _dispatch(sid, action_reader, request):
+def _dispatch(sid, action_reader, request, confirmed, native):
     """Under claim.lock so a takeover cannot slip between the check and the action or reply."""
     if sid != common_claim.terminal_sid or not common.holds(sid):
         return 1
+    if confirmed:
+        confirmed(native)
     return action_reader(request)
 
 
-def turn(driver, prompt, action_reader, expected=None):
+def turn(driver, prompt, action_reader, expected=None, confirmed=None):
     """The driver supplies default-model argv(id) and events(bytes). The action reader validates the
     value before use and returns the next prompt (including repairs), or None to finish."""
     sid = common_claim.terminal_sid
@@ -159,7 +165,8 @@ def turn(driver, prompt, action_reader, expected=None):
             reason = str(exc) if isinstance(exc, Pause) else "could not verify the driver's answer"
             print(f"Foreman paused: {reason}. The work is pending.", file=sys.stderr)
             return None
-        prompt = common.locked(_dispatch, sid, action_reader, request)
+        prompt = common.locked(_dispatch, sid, action_reader, request, confirmed, expected)
+        confirmed = None
         if prompt == 1:
             print("Foreman paused: could not confirm the holder. The work is pending.", file=sys.stderr)
             return None

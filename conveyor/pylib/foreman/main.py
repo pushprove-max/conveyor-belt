@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> [<argument>...]
-| note <card> [--ask] <what you do> | off | start | rules | state | words | live | filing | filed
+| note <card> [--ask] <what you do> | off [session id] | start | rules | state | words | live | filing | filed
 | procedures ["<section>"] | plan-drop <plan file>
 Foreman mode (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b), run by conveyor/foreman/foreman.sh, a
 wrapper that execs this module with the same arguments, stdin, exit codes and output. The Foreman is a Claude session
@@ -24,14 +24,14 @@ setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main 
   is not set.
 launch [--cli <name>] [--new] (`conveyor.sh foreman`): only Claude starts in the main checkout.
   Claude gets CONVEYOR_FOREMAN=1, uses those settings and resumes the marked
-  session (`--resume <id>`) while its transcript exists. With --new, Claude starts fresh.
+  session (`--resume <id>`) when its holder is gone and its transcript exists. With --new, Claude starts fresh.
   With --strict-mcp-config (when the claude's --help lists it), so no user MCP server loads, unless foreman.mcpConfig
   of the host file is "inherit" (none) or a file's path (with --mcp-config <its full path>; a relative path is read
   from the main checkout), or the claude arguments before
   a "--" name their own; a bad foreman.mcpConfig fails launch and setup, and setup then writes no file (_mcp_config).
 claim <session id> [observed holder] (the picker checks its answer against that holder): makes the session Foreman, one per
   project or group (common_claim.claim), says so in one line, then gives the session what start gives it. off
-  (/conveyor-belt:foreman off): ends the role.
+  (/conveyor-belt:foreman off): ends the role unless a former holder tries to stop its successor.
 words (UserPromptSubmit): the owner asks for the role in words, a prompt that is only "start your role" or "you are
   the Foreman" (any case, a closing . or !): in a session in a project's main checkout (one with a pack,
   .conveyor/project.json; never a worktree, as a card's), it claims the role as claim does, and tells the session to
@@ -39,7 +39,7 @@ words (UserPromptSubmit): the owner asks for the role in words, a prompt that is
   words anywhere else, claims nothing; but the first other prompt of a Foreman session that start did not name (one
   that took the role by claim, a Bash command) names it "<project> - foreman" (sessionTitle, see start.title), once.
 start (SessionStart): in the launcher's session (CONVEYOR_FOREMAN=1), at its first start, fresh or resumed, first
-  asks before replacing a live terminal, otherwise marks it the Foreman. A resumed session given a new id whose
+  asks before replacing a live holder, otherwise marks it the Foreman. A resumed session given a new id whose
   transcript is the Claude Foreman's takes the mark over, unless it lost the role; so does a /clear in the Foreman's own
   Claude Code process (start.cleared_). Then, for the Foreman session only, the Foreman's rules (with auto's rules and
   the standing kinds of routine yes each record's pack turns on, asked of the record: `conveyor.sh auto standing`),
@@ -132,11 +132,12 @@ from . import (
     live,
     run,
     start,
+    terminal,
 )
 from .common_wake import status_tail
 
 USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> "
-         "[<argument>...] | note <card> [--ask] <what you do about it> | off | start | rules | state | words | live | "
+         "[<argument>...] | note <card> [--ask] <what you do about it> | off [session id] | start | rules | state | words | live | "
          "filing | filed | procedures [\"<section>\"] | plan-drop <plan file>")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
 
@@ -396,7 +397,9 @@ def _launch_cli(cli, new, extra):
         return _claude(extra, new)
     if not _state(common.FD):
         return 1
-    # No native driver yet verifies a deny-all policy. Never fall back to the interactive CLI.
+    if cli in terminal.DRIVERS:
+        return terminal.launch(cli, path, new)
+    # Never fall back to the interactive CLI.
     try:
         login = client.login(cli, path)
     except (OSError, ValueError) as e:
@@ -408,7 +411,7 @@ def _launch_cli(cli, new, extra):
 
 
 def _claude(args, new):
-    """Claude in the main checkout, resuming the marked session while
+    """Claude in the main checkout, resuming the marked session when its holder is gone and
     its transcript (Claude Code's, under the main checkout's project folder) is still there; else, or with --new, a
     fresh session, which its start marks. Claude Code names the folder for the path, every other character a dash, cut
     past 200 characters to those and a dash and a hash."""
@@ -444,7 +447,7 @@ def _claude(args, new):
     sid, enc = common.marked(), re.sub(r"[^A-Za-z0-9]", "-", main)
     enc = enc if len(enc) <= 200 else enc[:200] + "-*"
     argv = ["claude", "--settings", fd + "/settings.json", *mcp]
-    if not new and sid and not common.terminal(sid):
+    if not new and sid and not common.terminal(sid) and not start.running(sid):
         pat = f"{glob.escape(run.cc())}/projects/{enc}/{glob.escape(sid)}.jsonl"
         if any(os.path.isfile(f) for f in glob.glob(pat)):
             argv += ["--resume", sid]
@@ -551,6 +554,9 @@ def _usage(argv):
     """The check of the command and its arguments: 2, said, when they are wrong; note runs note.sh in this process's
     place. None when the command goes on."""
     cmd = argv[0] if argv else ""
+    if cmd == "off" and (len(argv) > 2 or len(argv) == 2 and not re.fullmatch(r"[A-Za-z0-9-]+", argv[1])):
+        _err("usage: foreman.sh off [session id]")
+        return 2
     if cmd == "claim" and (len(argv) not in (2, 3) or any(not re.fullmatch(r"[A-Za-z0-9-]+", s) for s in argv[1:])):
         _err("usage: foreman.sh claim <session id> [observed holder]")
         return 2
@@ -610,11 +616,11 @@ def main(argv):
         run.RULES_APART = "--rules-apart" in argv[1:]
         run.STATE_APART = "--state-apart" in argv[1:]
     with_args = {"claim": lambda a: start.claim_cmd(a[0], observed=a[1] if len(a) > 1 else None),
-                 "ask": ask_cmd, "live": _live, "setup": setup,
+                 "off": lambda a: start.off(*a), "ask": ask_cmd, "live": _live, "setup": setup,
                  "launch": launch, "procedures": procedures, "plan-drop": filing_plan.drop}
     if cmd in with_args:
         return with_args[cmd](argv[1:])
-    return {"start": start.start, "off": start.off, "words": start.words, "rules": context.rules, "state": context.state,
+    return {"start": start.start, "words": start.words, "rules": context.rules, "state": context.state,
             "filing": filing.filing, "filed": filing.filed}[cmd]()
 
 

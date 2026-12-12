@@ -165,14 +165,14 @@ def _launched():
 
 def _launch(sid):
     m = common.marked()
-    if common.terminal_live(m):
+    if m and m != sid and running(m):
         return m
     return claim_(sid)
 
 
 def _take(sid, src):
     """The claim, adoption or clear the start makes for the session: 0, or 1 when it failed. The launcher's first start
-    returns the live terminal's mark for the picker or marks its session, fresh or resumed. A /clear or /resume later in that
+    returns the live holder's mark for the picker or marks its session, fresh or resumed. A /clear or /resume later in that
     session, after a claim elsewhere or off, does not."""
     launched = _launched()
     if os.environ.get("CONVEYOR_FOREMAN") == "1" and sid and (src == "startup" or launched):
@@ -287,7 +287,7 @@ def picker(m):
     cmd = f"{bashq(plugin_root())}/shim.sh conveyor/foreman/foreman.sh claim {bashq(run.SID)} {bashq(m)}"
     out = ("# Foreman: another live session holds the role, so this session did not take it. As your first act, before "
            "anything else, ask the owner by the picker (AskUserQuestion), with this question and two options, \"Take "
-           "over\" and \"Leave it\":\n"
+           "over\" and \"Leave it\" (default):\n"
            f"Session {m[:8]} (started {st}, last active {w}) is the Foreman of {p}. Make this session the Foreman instead?\n"
            f"- On \"Take over\": run `{cmd}`. Its first line says this session is now the Foreman (the other session's "
            "watchers stop): reply with that one line, and with the line on the prompt cache time when there is one, and "
@@ -340,8 +340,7 @@ def adopt_(sid, transcript):
         if not (isinstance(v, dict) and v.get("pid") == int(rec) and v.get("sessionId") == m):
             claude_rec()
         return 0
-    former = [(x.split() or [""])[0] for x in common._read(common.FD + "/former").split("\n")]
-    if m and os.path.isfile(transcript) and sid not in former and _holds(transcript, m):
+    if m and os.path.isfile(transcript) and not _former(sid) and _holds(transcript, m):
         return claim_(sid)
     rec = _first(common.FD + "/claude.pid")
     if rec and rec == common.cc_pid():
@@ -409,9 +408,19 @@ def claim_cmd(sid, claim_add=0, observed=None):
     return 0
 
 
-def off():
+def _former(sid):
+    return any(line.split()[:1] == [sid] for line in common._read(common.FD + "/former").splitlines())
+
+
+def off(sid=None):
     """off (/conveyor-belt:foreman off): ends the role."""
-    if claim("") != 0:
+    def off_():
+        holder = common.marked()
+        if holder and sid and holder != sid and (common.terminal(sid) or _former(sid)):
+            return 1
+        return claim_("")
+
+    if common.locked(off_) != 0:
         run.out(f"foreman: Foreman mode could not be turned off ({common.MARK})\n")
         return 1
     run.out("Foreman mode is off: no session is the Foreman, and its watchers have stopped.\n")

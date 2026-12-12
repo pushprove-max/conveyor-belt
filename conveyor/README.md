@@ -3818,7 +3818,7 @@ opened in a project's main checkout, on the owner's machine or the host:
   stop. If the holder has changed since the question, the answer has no effect. "Leave it" keeps the current Foreman.
 
 A terminal Foreman holds the role while it holds its session lock and the group still names it. Even an explicit
-Claude launch asks before it takes the role from a live terminal. All projects in the group must use the same
+Claude launch asks before it takes the role from a live holder. All projects in the group must use the same
 Conveyor engine before a terminal can take the role.
 
 A Claude holder is gone when no running Claude process holds its session id (Claude Code's `sessions/<pid>.json` under
@@ -3859,6 +3859,7 @@ the project of each item it is woken for, reads every project's decisions, and k
 the first-named project's state folder, with the issues it awaits listed per project. A project is in one group at
 most: groups that name a project twice are refused, as that project would have two Foremen.
 
-By default, `conveyor.sh foreman` starts `claude` with `CONVEYOR_FOREMAN=1`. When the Claude Foreman's transcript
-is still there, the launcher reopens that conversation (`claude --resume <id>`). With no transcript or with
-`conveyor.sh foreman --new`, it starts a fresh session. That session asks before it replaces a live terminal.
+By default, `conveyor.sh foreman` starts `claude` with `CONVEYOR_FOREMAN=1`. When the Claude Foreman is gone and its
+transcript is still there, the launcher reopens that conversation (`claude --resume <id>`). With no transcript or with
+`conveyor.sh foreman --new`, it starts a fresh session. If a live session holds the role, the launcher starts
+a fresh session and asks you whether to take over. The default is **Leave it**.

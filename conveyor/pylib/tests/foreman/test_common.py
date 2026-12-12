@@ -15,7 +15,7 @@ import unittest
 from contextlib import redirect_stderr
 from unittest import mock
 
-from pylib.foreman import common, common_claim, main, note, run, start
+from pylib.foreman import common, common_claim, main, note, run, start, step, terminal
 
 GLOBALS = ("CONVEYOR_MAIN", "HOSTF", "FD", "NAME", "MARK", "PENDING")
 
@@ -312,6 +312,23 @@ class Holder(Base):
             self.assertEqual(common.marked(), "third")
         self.assertFalse(os.path.exists(f"{common.FD}/{sid}.lock"))
 
+    def test_off_session(self):
+        """Off must pass the caller's ID, protect a successor even after notice and allow a new session to stop it."""
+        self.assertEqual(common_claim.claim("old"), 0)
+        self.assertEqual(common_claim.claim("dead"), 0)
+        self.assertEqual(common_claim.told("old"), 0)
+        with mock.patch.object(common, "init"), mock.patch.object(run, "out") as out, mock.patch.object(run, "MAIN"), \
+                mock.patch.multiple(main.common_filing, SF="", TID=""), mock.patch("sys.stderr", io.StringIO()) as err:
+            for args in (["bad/id"], ["new", "extra"]):
+                self.assertEqual(main.main(["off", *args]), 2)
+            self.assertIn("usage: foreman.sh off", err.getvalue())
+            self.assertEqual(main.main(["off", "old"]), 1)
+            self.assertEqual(common.marked(), "dead")
+            self.assertEqual(main.main(["off", "new"]), 0)
+            self.assertEqual(common.marked(), "")
+            self.assertEqual(main.main(["off", "new"]), 0)
+            self.assertIn("Foreman mode is off", out.call_args.args[0])
+
     def test_group_pin(self):
         """A mixed group cannot publish a terminal mark. An unrelated pin must not block or lose its holder."""
         beta = self.main("beta")
@@ -333,6 +350,128 @@ class Holder(Base):
             self.assertTrue(common.holds(sid))
             self.assertEqual(common._read(common_claim.markfile(sid)), common.FD)
         self.assertEqual(common._read(other + "/session").split()[0], "separate")
+
+
+class Terminal(Base):
+    def setUp(self):
+        super().setUp()
+        os.environ.update(CLAUDE_CONFIG_DIR=self.t, XDG_STATE_HOME=self.t)
+        self.driver = mock.Mock(cli="codex")
+        self.driver.exists.return_value = True
+        self.driver.argv.side_effect = lambda native: [native]
+        self.reader = mock.Mock(return_value=None)
+        self.output = io.StringIO()
+        for patch in (mock.patch.dict(terminal.DRIVERS, {"codex": lambda path: (self.driver, self.reader)}),
+                      mock.patch.object(run, "MAIN", common.CONVEYOR_MAIN),
+                      mock.patch.object(main, "_launch_ok", return_value="codex"),
+                      mock.patch("sys.stdout", self.output), mock.patch("sys.stderr", self.output)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.path = common.FD + "/client.json"
+
+    def launch(self, lines, *args):
+        with mock.patch("sys.stdin", io.StringIO(lines)):
+            return main.launch(["--cli", "codex", *args])
+
+    def test_live_claude(self):
+        """A transcript must not let the launcher reopen a live Claude session before asking."""
+        self.assertEqual(common_claim.claim("live"), 0)
+        with open(common.FD + "/settings.json", "w", encoding="utf-8") as f:
+            f.write("{}")
+        self.addCleanup(os.chdir, os.getcwd())
+        with mock.patch.object(start, "holders", return_value=[("1", "")]), \
+                mock.patch.object(main, "_mcp_config", return_value=[]), \
+                mock.patch.object(main.glob, "glob", return_value=[common.MARK]), \
+                mock.patch.object(os, "execvp") as execute, \
+                mock.patch.multiple(run, SID="fresh", VALS=[{"source": "startup"}]), mock.patch.object(run, "say") as say:
+            main.launch([])
+            self.assertNotIn("--resume", execute.call_args.args[1])
+            self.assertEqual(start.start(), 0)
+            question = say.call_args.args[0]["hookSpecificOutput"]["additionalContext"]
+            self.assertIn('"Leave it" (default)', question)
+            self.assertEqual(common.marked(), "live")
+
+    def test_other_group_root(self):
+        """A group shares a role, but another checkout must not receive its native history."""
+        with common_claim.terminal_claim("codex", "") as sid:
+            record = {"mark": sid, "root": self.t + "/other", "cli": "codex", "nativeId": "private"}
+            self.assertTrue(common_claim._rewrite(self.path, [json.dumps(record)]))
+        self.assertEqual(self.launch(""), 0)
+        self.driver.exists.assert_not_called()
+        self.assertIsNone(json.loads(common._read(self.path))["nativeId"])
+
+    def test_restart_clear_off(self):
+        """Resume the confirmed ID, reload changed state on clear and never revive an off conversation."""
+        os.mkdir(common.FD)
+        self.assertEqual(common_claim.claim("claude-id"), 0)
+        seen = []
+
+        def answer(driver, argv, prompt):
+            record = json.loads(common._read(self.path))
+            self.assertEqual(record["mark"], common.marked())
+            self.assertEqual(record["nativeId"], argv[0])
+            seen.append((record["mark"], argv[0], prompt))
+            if len(seen) == 2:
+                for file in ("state.md", "rules.md"):
+                    with open(common.FD + "/" + file, "w", encoding="utf-8") as f:
+                        f.write("updated " + file)
+
+        self.driver.events.side_effect = [
+            [{"id": native, "finished": True, "error": False, "text": '{"reply":"ok"}'}]
+            for native in ("one", "one", "two", "three")]
+        with mock.patch.object(step, "_run", side_effect=answer):
+            self.assertEqual(self.launch("first\n"), 0)
+            self.assertFalse(common.holds(common.marked()))
+            self.assertEqual(self.launch("next\n/clear\nagain\n"), 0)
+            self.assertIn("Resume", self.output.getvalue())
+            self.driver.exists.assert_called_once_with("one", terminal.client.profile("codex"))
+            self.assertEqual(json.loads(common._read(self.path))["nativeId"], "two")
+            self.assertEqual(self.launch("/foreman off\n"), 0)
+            self.assertFalse(os.path.exists(self.path))
+            self.assertEqual(common.marked(), "")
+            self.assertEqual(self.launch("fresh\n"), 0)
+        self.assertEqual([native for _, native, _ in seen], [None, "one", None, None])
+        self.assertNotEqual(seen[0][0], seen[1][0])
+        self.assertEqual(seen[1][0], seen[2][0])
+        for file in ("state.md", "rules.md"):
+            self.assertIn("updated " + file, seen[2][2])
+
+    def test_missing_conversation(self):
+        """A missing profile entry must stop before the prompt or a new claim."""
+        with common_claim.terminal_claim("codex", "") as sid:
+            record = {"mark": sid, "root": run.MAIN, "cli": "codex", "nativeId": "missing"}
+            self.assertTrue(common_claim._rewrite(self.path, [json.dumps(record)]))
+        self.driver.exists.return_value = False
+        self.assertEqual(self.launch("secret\n"), 1)
+        self.assertIn("--new", self.output.getvalue())
+        self.assertEqual(common.marked(), sid)
+        self.driver.argv.assert_not_called()
+        self.assertEqual(self.launch("", "--new"), 0)
+        self.assertIsNone(json.loads(common._read(self.path))["nativeId"])
+        self.assertEqual(self.launch("secret\n"), 1)
+        self.driver.argv.assert_not_called()
+
+    def test_takeover(self):
+        """Leave a live holder alone by default. A displaced terminal cannot save a reply or turn off its successor."""
+        self.assertEqual(common_claim.claim("live"), 0)
+        with mock.patch.object(start, "running", return_value=True):
+            self.assertEqual(self.launch("\n", "--new"), 0)
+            self.assertEqual(common.marked(), "live")
+            self.assertIn("Leave it", self.output.getvalue())
+
+            def replace(*args):
+                self.assertEqual(common_claim.claim("successor"), 0)
+
+            self.driver.events.return_value = [{"id": "late", "finished": True, "error": False, "text": '{"reply":"ok"}'}]
+            with mock.patch.object(step, "_run", side_effect=replace):
+                self.assertEqual(self.launch("Take over\ngo\n/foreman off\n"), 1)
+        self.driver.argv.assert_called_once_with(None)
+        self.reader.assert_not_called()
+        record = json.loads(common._read(self.path))
+        self.assertIsNone(record["nativeId"])
+        self.assertIn(record["mark"] + " told", common._read(common.FD + "/former").splitlines())
+        self.assertEqual(start.off("live"), 1)
+        self.assertEqual(common.marked(), "successor")
 
 
 class CcPid(Base):

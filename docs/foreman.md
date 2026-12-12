@@ -21,6 +21,7 @@ The session that takes the role says so in one line: `This session is now the Fo
 the Foreman a name in `foreman.name`, the line shows it in brackets: `This session is now the Foreman (Ada): …`.
 The session stays the Foreman when you continue or resume it, and after `/clear` in it. `/clear` in another session
 does not give it the role. `/conveyor-belt:foreman off` ends the role, and it stays off after `/clear`.
+You can run it from a new session if the Foreman stops. A session that lost the role cannot end it for its successor.
 
 The Foreman's session is named `<project> - foreman` at its start, for example `conveyor-belt - foreman`. A Foreman of
 several projects uses the name of the first one. A session that takes the role with `/conveyor-belt:foreman` gets the

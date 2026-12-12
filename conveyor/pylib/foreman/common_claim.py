@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 from ..snapshot.jqv import enc
 from ..snapshot.timesplan import bashq
@@ -297,6 +298,11 @@ def claim_(sid, observed=None, terminal=False):
                 print("foreman: set every project in the group to the same Conveyor engine before you try again.",
                       file=sys.stderr)
                 return 1
+    if not sid:
+        try:
+            Path(common.FD, "client.json").unlink(missing_ok=True)
+        except OSError:
+            return 1
     if not _remark(sid):
         return 1
     # The Claude process of the session just marked, so a /clear in it keeps the role (start.py cleared_).
