@@ -29,8 +29,6 @@
     forced: 'state: the issues let past their open dependencies',
     onboarded: 'the setup\'s own record',
     preset: 'state: the Rules preset in force, set by the preset bar; the rules it sets are asked by their own rows',
-    pickBack: 'state: why Auto-pick models by card group was turned back',
-    picks: 'state: the trial and promotion decisions of Auto-pick models by card group',
     released: 'state: when each issue was last released',
     signin: 'state: why the loop paused itself',
     startHeld: 'state: the spans in which new issues started held',

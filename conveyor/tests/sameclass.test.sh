@@ -43,7 +43,7 @@ t_sameclassafterlint() {
   fx_in "$(declare -f told)"'
     c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" vmode="" pass=1 rounds=0 rv=$REVIEW prv="" refix="" fixtree=""
     issue=$(jq -c ".[0]" "$STUB/issues.json")
-    redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }; judgeon() { return 1; }
+    redbrief() { :; }; lintgate() { return 0; }; began() { :; }; reusable() { return 1; }; minor() { :; }; judgeon() { return 1; }
     healsnone() { echo "whole=${REVIEWWHOLE:-}" >> "$T/$CASE/whole"; }
     reviewed() { printf "%s\n" "[P1] a.txt:1 the lock is read late" "USER-VISIBLE: no" "VERDICT: NO-GO" > "$1.review"; echo "{}"; }
     mark() { cardreview && jq -r ".sameClass // false" <<<"$rline"; } # rline: the review line, which card() writes after it (reviewlines()); it has sameClass only when true

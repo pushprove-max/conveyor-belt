@@ -112,27 +112,7 @@ class Onboarded(Shape):
     rules: list[str]
 
 
-class PickChoice(Shape):
-    effort: str
-    model: str
-
-
-class SeatPromoted(Shape):
-    """A pick of the reviewer or the judge (picks: by seat)."""
-    at: str
-    choice: PickChoice
-    decision: Literal["promote"]
-
-
-class GroupPick(Shape):
-    """A pick of a group of cards (picks: by group)."""
-    at: str
-    decision: Literal["promote", "keep", "drop", "add", "next"]
-    challenger: PickChoice | None = ABSENT
-    promoted: PickChoice | None = ABSENT
-
-
-class PickBack(Shape):
+class NightlyNote(Shape):
     at: str
     reason: str
 
@@ -207,10 +187,8 @@ class ControlRecord(Shape):
     landAs: Literal["main", "pr"] | None = ABSENT
     prMerge: Literal["button", "release", "idle"] | None = ABSENT
     onboarded: Onboarded | None = ABSENT
-    picks: dict[str, SeatPromoted | GroupPick] = ABSENT
-    pickBack: PickBack | None = ABSENT
     nightlyAsked: bool | None = ABSENT
-    nightlyNote: PickBack | None = ABSENT  # the same {at, reason} as pickBack
+    nightlyNote: NightlyNote | None = ABSENT
     testsFrom: str | None = ABSENT
     suiteAtOnce: float = ABSENT
     suiteMode: Literal["serial", "parallel"] = ABSENT

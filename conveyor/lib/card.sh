@@ -4,7 +4,7 @@
 # With a branch and its tip (land-branch) the card skips the build: that commit is merged into the worktree, staged
 # and uncommitted, in place of a session's work. Issue 0 is a branch that names no issue: branchissue() stands in.
 # Once the worktree is made and holds no stray staged change (cardtree()), the rule Split large issues checks the card's issue (splitcheck(), lib/slices.sh): an issue it splits ends its card there, closed, its slices filed, its worktree removed.
-# Then the rule Pick settings records the card's group and builder choice on each of its lines from there on, and with the rule On sets a trial card's builder (modelpick(), lib/modelpick.sh).
+# Then the rule Pick settings records the card's group and builder choice on each of its lines from there on, and with the rule On sets the judge's seats (modelpick(), lib/modelpick.sh).
 . "$HERE/lib/slices.sh" && . "$HERE/lib/willcheck.sh" || exit 1 # willcheck(), the section `# What the review will check` of the build's and the fix's prompts
 . "$HERE/lib/modelpick.sh" && . "$HERE/lib/tuningdocs.sh" || exit 1 # tuningdocs.sh: the size of the card's rules and brief, for tuning (tn_briefsize())
 . "$HERE/lib/lint.sh" || exit 1
@@ -304,7 +304,7 @@ card() { # <card> <issue> [<branch> <tip>]
   trap 'warmoff; trap - RETURN' RETURN; go=end; cardtree; sx=$?; [ "$go" != end ] || return $sx # the trap: no keep-warm ping outlives card(), on any return (it runs in card()'s scope, which its steps do not inherit)
   [ -n "$br" ] || [ "$n" = 0 ] || splitcheck "$c" "$n" || { clean "$wt"; return 0; }
   # shellcheck disable=SC2034 # PICK and PICKCARD are read by line() in lib/records.sh, PICKSEAT and PICKSEATS by seat() in lib/control.sh
-  local PICK='' PICKCARD='' PICKSEAT='' PICKSEATS='' # the card's pick (modelpick(), lib/modelpick.sh), which line() puts on each of its lines, a trial's builder and the promoted reviewer and judge
+  local PICK='' PICKCARD='' PICKSEAT='' PICKSEATS='' # the card's pick (modelpick(), lib/modelpick.sh), which line() puts on each of its lines, and the judge's seats
   [ -n "$br" ] || [ "$n" = 0 ] || modelpick "$c" "$n"
   go=end; cardopen; sx=$?; [ "$go" != end ] || return $sx
   go=end; cardbuild; sx=$?; [ "$go" != end ] || return $sx
@@ -531,7 +531,6 @@ cardreview() {
   # A staged change that is no change (emptychange(): a main-red fix card's links alone too) goes to nochange().
   ! emptychange "$c" "$n" "$wt" "$br" || { ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; nochange "$c" "$n" "$wt" "$sprompt"; return; }
   # The review gate (lintgate(), lib/lint.sh): a fix of lint findings changed the change, so a kept review, a kept patch's review (land) and a test pass no longer stand for it, and the review of this pass reads all of it; a fix that left no change goes to nochange() as above.
-  trialflag "$wt" # a trial card's pick names the pipeline files its change touches (lib/push.sh): on the gate's lines and its fix's, then on what that fix left
   # A pending parse check of a merge onto main (mergeparse(), lib/cardland.sh) runs before the review gate, on a pass with a kept review or a kept patch's landing too: a pack's
   # lint reads a file that does not parse as a finding, and its lint fix would run with no word of the merge. Its fix session is a fix round with no review (go next, pass not counted),
   # and, as a lint fix does, it changed the change: no kept review or kept patch's landing stands for it (bug: the next pass kept the review of the merge before the fix).
@@ -553,8 +552,8 @@ cardreview() {
     # or when an ordered card went past it and main moved meanwhile (then even when its patch still applies).
     # A change grown past the pack's split.growFiles, or a split part's past split.partFiles (growcheck(), lib/slices.sh): asked once a card; split, its one
     # fix session dropped the slices' parts, so this review reads the whole change, not that fix alone, and the
-    # review gate runs again on what that fix left; a change it left empty goes to nochange(), and a trial card's pipeline files are those it left, on the gate's lines too. Once asked (grown), each later review, and the review after a lint fix of the split's pass, first checks the change against the open slices of a stopped grown filing (growbeside(), lib/grow.sh), as growcheck() does: not a split part's (issue 0), which has no GitHub follow-ups. Bug: a fix session added a file of such a slice after the one check, and the change landed beside it.
-    if [ -z "$grown" ] && [ -z "$br" ]; then growcheck "$c" "$n" "$wt" "$issue" "$sprompt"; case $? in 1) return ;; 2) refix=''; cardgit "$wt" add -A || ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; trialflag "$wt"
+    # review gate runs again on what that fix left; a change it left empty goes to nochange(). Once asked (grown), each later review, and the review after a lint fix of the split's pass, first checks the change against the open slices of a stopped grown filing (growbeside(), lib/grow.sh), as growcheck() does: not a split part's (issue 0), which has no GitHub follow-ups. Bug: a fix session added a file of such a slice after the one check, and the change landed beside it.
+    if [ -z "$grown" ] && [ -z "$br" ]; then growcheck "$c" "$n" "$wt" "$issue" "$sprompt"; case $? in 1) return ;; 2) refix=''; cardgit "$wt" add -A || ! cardhung "$c" "$n" "$wt" "review $pass" || return 0
       lintgate "$c" "$n" "$wt" "$issue" "$sprompt" "$br"; case $? in 1) return ;; 2) lintfixed=1; parsecheck=$pc; [ "$n" = 0 ] || growbeside "$c" "$n" "$wt" || return ;; esac; docpass=''; ! emptychange "$c" "$n" "$wt" "$br" || { ! cardhung "$c" "$n" "$wt" "review $pass" || return 0; nochange "$c" "$n" "$wt" "$sprompt"; return; }
       # The split's fix and this lint fix may change a proved test after the check above (a lint finding unlocks it, lintgate()): its proof runs again before this review. Bug: a proved test changed here went to review unproved.
       bugreproof "$c" "$n" "$wt" "$issue" "review $pass" || return ;; esac; elif [ -z "$br" ] && [ "$n" != 0 ]; then growbeside "$c" "$n" "$wt" || return; fi

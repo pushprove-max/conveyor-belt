@@ -18,7 +18,7 @@ t_lintpretestpass() {
   # shellcheck disable=SC2016 # expanded in fx_in's shell
   fx_in 'P=0
     cardtree() { go=""; }; splitcheck() { return 0; }; modelpick() { :; }; cardopen() { issue="{}" sprompt=prompt go=""; }; cardbuild() { go=""; }
-    cardsubject() { echo subject; }; redbrief() { :; }; emptychange() { return 1; }; trialflag() { :; }; growcheck() { return 0; }
+    cardsubject() { echo subject; }; redbrief() { :; }; emptychange() { return 1; }; growcheck() { return 0; }
     reviewseen() { echo; }; reusable() { return 1; }; prereview() { go=""; }; checkedgate() { return 0; }
     lintrun() { LINT_WHY=""; : > "$4"; return 0; }
     pretest() { P=$((P + 1)); if [ $P = 1 ]; then go=next; else go=end; fi; return 0; }

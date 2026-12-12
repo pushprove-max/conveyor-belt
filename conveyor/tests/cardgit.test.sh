@@ -71,7 +71,7 @@ t_cardgitreviewhang() {
     printf 'exec %q "$@"\n' "$g"; } > "$T/$CASE/bin/git" && chmod +x "$T/$CASE/bin/git" || fail "the git stand-in could not be written"
   # shellcheck disable=SC2016 # expanded where fx_in runs it, with the engine loaded
   fx_in 'export PATH='"$T/$CASE/bin"':$PATH; STUCK=2 c=c7 n=7 wt=$FXWT br="" sprompt="Build it." sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" pass=1 issue="{}" docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" from="" refix=""
-    o=$STUB/order; eval "real$(declare -f optproof)"; redbrief() { :; }; trialflag() { :; }; growbeside() { :; }; bugreproof() { :; }; lintgate() { return 0; }; reviewseen() { :; }; reusable() { return 1; }
+    o=$STUB/order; eval "real$(declare -f optproof)"; redbrief() { :; }; growbeside() { :; }; bugreproof() { :; }; lintgate() { return 0; }; reviewseen() { :; }; reusable() { return 1; }
     optproof() { echo proof >> "$o"; }; nochange() { echo nochange >> "$o"; }; pretest() { echo review >> "$o"; exit 0; }
     block() { echo "block: $4 (${BLOCKLEAVE:+left})" >> "$o"; }
     echo add > "$STUB/hang"; s=$SECONDS; cardreview; echo "rc=$? in $((SECONDS - s))s" >> "$o"

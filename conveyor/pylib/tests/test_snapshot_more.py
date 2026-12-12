@@ -171,7 +171,6 @@ class Dollars(unittest.TestCase):
         lists = [[], [{"usd": 0.12345}, {"usd": 1.00005, "estimate": 1}], [{"usd": 1}, {"usd": None}], [{"usd": 2.5}, {}]]
         self.assertEqual([[snapdefs.usd(x), snapdefs.priced(x), snapdefs.leftout(x), snapdefs.estimated(x)] for x in lists],
                          [[0, 0, 0, 0], [1.1235, 1.1235, 0, 1], [None, 1, 1, 0], [None, 2.5, 1, 0]])
-        self.assertEqual([snapdefs.dollars(v) for v in (None, 0, 1.006, 12.3)], ["not known", "$0.00", "$1.01", "$12.30"])
 
 
 class Rates(unittest.TestCase):

@@ -13,7 +13,7 @@ jpasses() { # <passes> [<before>]
     || fail "the card's change could not be staged"
   fx_in 'c=c7 n=7 wt=$FXWT br="" sprompt="" sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pretold="" refix="" fixtree="" vmode="" rounds=0 rv=$REVIEW prv="" fixed=0 finend="{}" finrev="" earlier="" rebased="" tfix="" lfix="" privfix="" p1fix="" isfu="" why=""
     issue=$(jq -c ".[0]" "$STUB/issues.json")
-    redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }
+    redbrief() { :; }; lintgate() { return 0; }; began() { :; }
     reviewed() { echo run >> "$T/$CASE/reviewruns"; cp "$T/$CASE/said" "$1.review" && echo "{\"model\":\"m\",\"effort\":\"medium\",\"usage\":{\"input\":7,\"output\":1},\"sec\":9}"; }
     '"${2:-}"'
     for pass in $(seq 1 '"$1"'); do go=end; cardreview; [ "$go" != end ] || break; go=end; cardfix; [ -z "$go" ] || break; done'

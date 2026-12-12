@@ -1123,7 +1123,7 @@ its last output. The Card Inspector has four tabs. The arrow keys move between t
   closed while the Card Inspector shows this card. On the Board's card rows the check stays closed until you open it.
 - The last tab, of the seats and the card's buttons: the builder, the reviewer and the judge of the card, with the
   Judge's reason for each seat, "Clamped:" when a limit changed the Judge's choice, and a note when the rule Auto-pick
-  models by card group is in Shadow, for a trial seat and for the weekly limit guard. **Pick for me** asks the judge for the seats. **Apply**
+  models by card group is in Shadow, and for the weekly limit guard. **Pick for me** asks the judge for the seats. **Apply**
   sets them with one click. The card's buttons, such as **Stop, keep work**, are under the seats. Each acts on the
   second click. When the card leaves the belt, the Card Inspector says so and shows no buttons.
 
@@ -2051,8 +2051,8 @@ does the same as `conveyor.sh split-limits`. With an older Conveyor on the build
 **Auto-pick models by card group** has three settings per project: Off, Shadow and On. Off is the default. Shadow and On record the
 group of each card, the builder that the rule chooses for it, and the Judge's choice of seats. With Shadow, the card
 builds on its builder as before, and the tab says "shadow: the pick is recorded, and the card builds on its builder
-as before". With On, the card builds and is reviewed on the Judge's seats, and a card of an eligible group can build
-on the group's challenger as a trial. A trial card is reviewed on the project's reviewer and judge. A seat that you set for a card always wins. With Shadow or On, the row shows
+as before". With On, the card builds and is reviewed on the Judge's seats. A seat that you set for a card always wins.
+With Shadow or On, the row shows
 the three seats side by side under the setting (one under another on a narrow screen): **Builder**, **Reviewer** and
 **Judge**. Each seat has a box with the models that it is set to now, and a table of the models that the Judge can give
 the seat. In the table, choose the lowest and the highest effort of each model (**Any** for no limit), or click
@@ -2076,9 +2076,6 @@ builder, with its cards, the spend per landed card, the share of cards that land
 per landed card and the cards still open. The spend is all the steps of those cards, also the steps of the earlier
 blocked, stopped and retried cards of the same issue. A card is still open when it is on the belt or blocked; a card
 that you retried or stopped is not. When one of the steps has no price, the spend is "unknown" ([Pick settings](configuration.md#pick-settings)).
-
-Under that table, each group with no more trials shows its project, a **no more trials** chip, the measures
-**Group**, **Builder** and **Effort**, a red count tile of the blocked trial cards and each of those cards.
 
 Beside that table, the **Cost** panel shows **Judge replay** for each project. It shows the last replay as measures:
 **Model**, **Effort**, **Ran**, **Agreed with the recorded judge** (the findings that the replay judge ruled on as
@@ -2404,8 +2401,6 @@ project. When you save from a card's row, the result shows under that card. The 
 
 - **this card**: you set the seat for the card. Your setting always wins.
 - **Judge's pick**: the rule Auto-pick models by card group is On and the Judge chose the seat.
-- **trial**: the card is a trial, and builds on the group's challenger.
-- **promoted**: the seat is a challenger or a seat that you promoted.
 - **project's**: the project's seat. When the Judge's pick failed, or the weekly limit guard stopped it, a box under
   the list says why the card runs on the project's seats.
 

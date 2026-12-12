@@ -283,7 +283,7 @@ tcfree() { # <the record's cards json>
 testpick() { # <the open issues json> [the first ready issue]
   local lock rec i k card have h=1 old fuoff never open at iss cards gone c far parts ord rl keep key='' rows dl look='' off
   [ -s "$TACARDS" ] || return 0
-  if [ "${PICKPASS:-}" = commit ] || { [ -z "${LOCKHELD:-}" ] && [ -n "${TCPROBE:-}${TCKEEP:-}" ]; }; then look=1; fi; pickbackf || return 1 # a look, and the pick's plan and commit: each card due to be given back is read as given back; the commit asks for its give-backs after it (pickbackf(), lib/pickplan.sh)
+  if [ "${PICKPASS:-}" = commit ] || { [ -z "${LOCKHELD:-}" ] && [ -n "${TCPROBE:-}${TCKEEP:-}" ]; }; then look=1; fi; tcbackfile || return 1 # a look, and the pick's plan and commit: each card due to be given back is read as given back; the commit asks for its give-backs after it (tcbackfile(), lib/pickplan.sh)
   { exec {lock}>>"$TACARDS.lock"; } 2>/dev/null && { { [ -n "${TCKEEP:-}" ] && [ -z "${LOCKHELD:-}${TCPROBE:-}" ]; } || flock "$lock"; } || { echo "conveyor: the record of the Tests page's cards could not be locked; its cards wait" >&2; return 1; } # the pick's plan writes nothing and takes no lock: its commit reads the record again
   rec=$(jq -ce '.cards | arrays' "$TACARDS" 2>/dev/null) || rec='[]'
   c=$(ctl 2>/dev/null) || c=null

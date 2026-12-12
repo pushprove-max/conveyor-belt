@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What needs the owner, as the snapshot gives it (needsYou), and the groups of the rule Pick settings that had trial
-cards ($pg). The comments in lib/snapshot.sh say what each item means."""
+"""What needs the owner (needsYou). See lib/snapshot.sh for each item."""
 import re
 
 from . import cards
@@ -13,11 +12,9 @@ from .jqv import (
     each,
     fromdate,
     g,
-    group_by,
     isnum,
     jcmp,
     ltrimstr,
-    r4,
     sort_by,
     sub,
     test,
@@ -25,74 +22,9 @@ from .jqv import (
     tostring,
     truth,
 )
-from .metrics import landed
-from .snapdefs import dollars, seatsof, usd
+from .snapdefs import seatsof
 from .snapopen import onbelt, queued, shutcard
 from .track import reviews
-
-
-def pickcard(s, c):
-    rs = alt(s.runsOf.get(c.get("card")), [c])
-    ps = [g(r, "x", "pick") for r in rs if isinstance(g(r, "x", "pick"), dict)]
-    if not any(p.get("by") == "auto" for p in ps):
-        return None
-    tp = [p for p in ps if p.get("trial") is True or p.get("promoted") is True]
-    chc = tp[-1].get("choice") if tp else None
-    cm = [g(chc, "model"), g(chc, "effort")]
-
-    def other(r):
-        p = g(r, "x", "pick")
-        return isinstance(p, dict) and (p.get("trial") is True or p.get("promoted") is True) and [g(p, "choice", "model"), g(p, "choice", "effort")] != cm
-
-    st = [{**x, "usd": None} if x.get("estimate") is not None else x for r in rs if not other(r) for x in each(r.get("steps"))]
-    return {"group": ps[-1].get("group"), "trial": any(p.get("trial") is True for p in ps), "promoted": ps[-1].get("promoted") is True,
-            "by": ps[-1].get("by"), "challenger": chc, "landed": landed(c), "ended": c.get("result") != "" and not truth(g(c, "x", "retried")),
-            "end": g(c, "x", "endAt"), "usd": usd(st)}
-
-
-def side(xs):
-    us = [x["usd"] for x in xs]
-    u = None if any(v is None for v in us) else r4(sum(us) if us else 0)
-    n = sum(1 for x in xs if x["landed"])
-    return {"cards": len(xs), "landed": n, "ended": sum(1 for x in xs if x["ended"]), "usd": u,
-            "perLanded": r4(u / n) if n > 0 and u is not None else None}
-
-
-def same(a, b):
-    return [g(a, "model"), g(a, "effort")] == [g(b, "model"), g(b, "effort")]
-
-
-def pickgroup(s, grp):
-    gn = grp[0]["group"]
-    d = g(alt(g(alt(s.ctl, {}), "picks"), {}), alt(gn, ""))
-    ch = alt(g(d, "challenger"), next((x["challenger"] for x in grp if isinstance(x["challenger"], dict)), None))
-    grp = [x for x in grp if not x["trial"] or g(d, "challenger") is None or same(x["challenger"], ch)]
-    since = sort_by([x for x in grp if x["trial"] and x["ended"] and (d is None or jcmp(x["end"], d.get("at")) > 0)], lambda x: x["end"])
-    rest = [x for x in grp if not x["trial"]]
-    pc = d["promoted"] if g(d, "promoted") is not None else ch if g(d, "decision") == "promote" else None
-    r = {"group": gn, "model": g(ch, "model"), "effort": g(ch, "effort"), "decision": alt(g(d, "decision"), None), "decidedAt": alt(g(d, "at"), None),
-         "trial": side([x for x in grp if x["trial"]]), "default": side([x for x in rest if not x["promoted"] and x["by"] == "auto"]),
-         "promoted": side([x for x in rest if x["promoted"] and pc is not None and same(x["challenger"], pc)]),
-         "due": None if alt(g(d, "decision"), "") in ("promote", "drop") or len(since) < 10 else since[9]["end"]}
-    pl, dl = r["promoted"]["perLanded"], r["default"]["perLanded"]
-    r["over"] = pc is not None and pl is not None and dl is not None and pl > dl
-    if r["over"]:
-        gs = tostring(r["group"])
-        r["back"] = (f"Promoted cards of {gs} on {tostring(g(pc, 'model'))} at {tostring(g(pc, 'effort'))} effort cost {dollars(pl)} for each landed card, "
-                     f"more than the {dollars(dl)} of its default cards. Conveyor set Pick settings to Shadow. Before you set it to On again, ")
-        if g(d, "promoted") is not None:
-            r["back"] += (f"choose promote or drop for the group. promote builds on {tostring(g(ch, 'model'))} at {tostring(g(ch, 'effort'))} effort in its "
-                          f"place: conveyor.sh control pick {gs} promote. drop, two times, ends the trials and builds on the defaults: conveyor.sh control "
-                          f"pick {gs} drop, then conveyor.sh control pick {gs} drop.")
-        else:
-            r["back"] += f"choose keep or drop for the group: conveyor.sh control pick {gs} keep or drop."
-    return r
-
-
-def pickgroups(s):
-    """$pg: the groups of the rule Pick settings that had a trial or a promoted card."""
-    xs = [p for p in (pickcard(s, c) for c in s.all0 if not truth(s.laterk.get(tostring(c.get("card"))))) if p is not None]
-    return [pickgroup(s, grp) for grp in group_by(xs, lambda x: x["group"]) if any(x["trial"] or x["promoted"] for x in grp)]
 
 
 def isyes(s, c):
@@ -213,19 +145,6 @@ def stopped(h):
             "since": es.get("since"), "pid": es.get("pid"), "pids": es.get("pids")}
 
 
-def picks(s, pg):
-    out = [{"group": x["group"], "title": f"Pick settings: decide on {tostring(x['model'])} at {tostring(x['effort'])} effort for {tostring(x['group'])} cards",
-            "reason": f"Trial cards on {tostring(x['model'])}: {x['trial']['cards']}, {x['trial']['landed']} landed, {dollars(x['trial']['perLanded'])} for each "
-                      f"landed card. Default cards: {x['default']['cards']}, {x['default']['landed']} landed, {dollars(x['default']['perLanded'])} for each "
-                      f"landed card. Conveyor does not promote by itself. Choose promote, keep or drop: conveyor.sh control pick {tostring(x['group'])} "
-                      "promote, keep or drop.", "since": x["due"], "time": x["due"], "trial": x["trial"], "default": x["default"]}
-           for x in pg if x["due"] is not None]
-    pb = g(alt(s.ctl, {}), "pickBack")
-    if isinstance(pb, dict):
-        out.append({"group": None, "title": "Pick settings went back to Shadow", "reason": pb.get("reason"), "since": pb.get("at"), "time": pb.get("at")})
-    return out
-
-
 def pipeline(s):
     op = s.i["iss"]
     if op is None:
@@ -321,7 +240,7 @@ def shutdeps(s):
     return sort_by(out, lambda r: [r["issue"], r["dependency"]])
 
 
-def needsyou(s, pg):
+def needsyou(s):
     """needsYou: the asks, the cards waiting for a yes, the blocked ones (the failing push among them) and the rest."""
     i, h = s.i, s.h
     return {"asks": [{"card": c.get("card"), "issue": c.get("issue"), "name": alt(c.get("name"), None), "title": c.get("title"),
@@ -332,7 +251,7 @@ def needsyou(s, pg):
             # waits for the owner there.
             "blocked": [blocked(s, c) for c in s.c if c.get("step") == "blocked" and not isyes(s, c)
                         and not privshut(c, i.get("privshut", ""))] + pushitem(s),
-            "before": h.get("before"), "engine": i["eng"], "testRules": i["tr"], "prices": i["np"], "stopped": stopped(h), "pick": picks(s, pg),
+            "before": h.get("before"), "engine": i["eng"], "testRules": i["tr"], "prices": i["np"], "stopped": stopped(h),
             "pipeline": pipeline(s), "farDeps": fardeps(s), "shutDeps": shutdeps(s), "nightly": nightly(s),
             # The parents whose whole-feature review did not run (wholefailed(), parts.py).
             "whole": alt(i.get("wh"), [])}

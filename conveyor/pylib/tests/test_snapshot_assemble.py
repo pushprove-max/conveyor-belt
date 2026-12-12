@@ -80,6 +80,9 @@ class Assemble(unittest.TestCase):
         rc, out, err = self.run_(self.args)
         self.assertEqual(rc, 0, err)
         r = json.loads(out)
+        # Retired trials must neither enter costs nor ask the owner for a decision.
+        self.assertNotIn("trials", r["cost"])
+        self.assertNotIn("pick", r["needsYou"])
         self.assertEqual([c["card"] for c in r["landed"]], [LANDED], out[:600])
         self.assertEqual([c["card"] for c in r["belt"]], [OPEN], out[:600])
         self.assertEqual([x["issue"] for x in r["queue"]["order"]], [11], out[:600])

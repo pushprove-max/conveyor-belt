@@ -40,7 +40,7 @@ def line(step, result="ok", **kw):
 GOOD = [
     line("picked", repo="r", lane=2, cardKind="issue", lockSec=0.012, dependsOn=[6, "o/r#2", "c20261101T000000-r-7"], entry="e", noIssue="Split part", testFile="t.test.sh", tip="a" * 40,
          beyond="control now", pick={
-             "by": "auto", "choice": {"model": "m", "effort": None}, "group": "g", "mode": "on", "trial": False, "judged": True,
+             "by": "auto", "choice": {"model": "m", "effort": None}, "group": "g", "mode": "on", "judged": True,
              "seats": {"reviewer": {"model": "m", "effort": "high"}},
              "asked": {"model": "j", "guard": None,
                        "builder": {"model": "m", "effort": "e", "why": None, "asked": {"model": "m", "effort": "e"}, "clamp": "c"},
@@ -582,7 +582,7 @@ class Load(unittest.TestCase):
             self.assertEqual(e.exception.field, k)
 
     def test_reads_the_control_records_objects_by_their_fields(self):
-        """Bug: rules, cards, startHeld, released, onboarded, picks, pickBack, suiteMachine and preset were read as any
+        """Bug: rules, cards, startHeld, released, onboarded, suiteMachine and preset were read as any
         object, so a setting of the wrong type inside one (rules.push "yes", which ctlcheck() refuses) read as good. Each
         of their shapes ctlcheck() accepts still reads, and a rule a newer engine added is kept."""
         with open(os.path.join(CONVEYOR, "lib", "control-defaults.json"), encoding="utf-8") as f:
@@ -590,9 +590,7 @@ class Load(unittest.TestCase):
         choice = {"model": "m", "effort": "high"}
         good = {**seed, "rules": {**seed["rules"], "laterRule": 1}, "cards": {"7": {"builder": {"model": "m"}, "judge": choice}},
                 "startHeld": [{"from": 1, "to": 2}, {"from": 3, "to": None}], "released": {"7": "t", "8": {"at": "t", "sum": "0" * 64}},
-                "onboarded": {"at": "t", "rules": ["push"]}, "pickBack": {"at": "t", "reason": "r"},
-                "picks": {"reviewer": {"at": "t", "choice": choice, "decision": "promote"},
-                          "small docs": {"at": "t", "decision": "keep", "challenger": choice, "promoted": None}},
+                "onboarded": {"at": "t", "rules": ["push"]},
                 "preset": {"at": "t", "id": "p", "set": {}, "version": 1, "was": None}}
         for machine in ({"kind": "local"}, {"kind": "devbox", "idleStop": "1h", "size": "s", "tag": "t", "box": "b"},
                         {"kind": "ssh", "dir": "~/x", "target": "h"}):
@@ -601,9 +599,8 @@ class Load(unittest.TestCase):
         self.assertEqual(schema.load_control(good).rules, good["rules"], "load_control dropped rules.laterRule")
         for k, v in (("rules", {**seed["rules"], "push": "yes"}), ("rules", {"serena": ["lint"]}), ("cards", {"7": {"builder": {"model": 1}}}),
                      ("cards", {"7": {"tester": choice}}), ("startHeld", [{"from": "1", "to": None}]), ("released", {"7": 5}),
-                     ("released", {"7": {"at": "t"}}), ("onboarded", {"at": 1, "rules": []}), ("pickBack", {"at": "t"}),
-                     ("picks", {"reviewer": {"at": "t", "choice": {"model": "m"}, "decision": "promote"}}),
-                     ("picks", {"small docs": {"at": "t", "decision": "maybe"}}), ("suiteMachine", {"kind": "cloud"}),
+                     ("released", {"7": {"at": "t"}}), ("onboarded", {"at": 1, "rules": []}),
+                     ("suiteMachine", {"kind": "cloud"}),
                      ("suiteMachine", {"kind": "ssh", "dir": "~/x"}), ("preset", {"at": "t", "id": "p", "set": {}, "version": "1"})):
             with self.assertRaises(schema.SchemaError, msg=f"load_control of {k}: {v!r}") as e:
                 schema.load_control({**good, k: v})

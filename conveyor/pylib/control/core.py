@@ -175,6 +175,8 @@ def parse(raw, path, d, facts):
         r = load(raw.decode("utf-8"))
         if not isinstance(r, dict):
             raise Refused("it is not a JSON object")
+        r.pop("picks", None)
+        r.pop("pickBack", None)
         c = merge(d, r)
         load_control(c)
         why = unwhole(c, facts)

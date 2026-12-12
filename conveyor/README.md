@@ -178,15 +178,7 @@ its own, and the Board's Rules tab sets all of them but the light judge in its J
   Claude Code's auto memory left on (`acctrun ... bare`, `lib/paths.sh`): through an API proxy, such a call with
   `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` came back empty too. That is safe: the call has no tool to write a memory with,
   runs one or two turns, and runs in a new scratch folder with no memory of its own. In Shadow, the card builds on its builder as before. In On, the card uses the judge's
-  seats, but a seat that you set for the issue keeps your setting. 1 small card in 5 that names no pipeline file is
-  a trial on the group's challenger. The challenger is Sonnet 5.5 at first, then the one that `next` puts on trial.
-  The card builds at the judge's effort, fitted to its range in the builder's pick list. When the builder has a pick
-  list that does not name the group's challenger, no card of the group is a trial. After ten trial cards of a
-  group, Needs you asks for your decision: `conveyor.sh control pick <group> <promote|keep|drop>`. Only your
-  decision adds a medium group (`add`), tries the next challenger of a promoted group (`next`), or gives the cards a
-  reviewer or judge from a replay result (`control pick <reviewer|judge> promote <model>`). When the
-  promoted cards of a group cost more for each landed card than its default cards, the rule goes back to Shadow
-  ([Pick settings](../docs/configuration.md#pick-settings)).
+  seats, but a seat that you set for the issue keeps your setting ([Pick settings](../docs/configuration.md#pick-settings)).
 - `healsdays`: the days an entry of the self-heals list can go unfixed and unseen before it leaves the list, a whole
   number from 1 to 3650 (`conveyor.sh control rules healsdays=<days>`; [Self-heals expiry](../docs/configuration.md#self-heals-expiry)).
 - `batchsize`: the rule Batch card size, the most entries one batch card of the self-heals list holds, a whole number

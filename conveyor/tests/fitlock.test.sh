@@ -85,7 +85,7 @@ t_fitlocklint() {
   fx_in 'cd "$R" || exit 9; LR=0 o=$T/$CASE/order
     c=c7 n=7 wt=$FXWT br="" sprompt="Build it." sf="" sk="" pk="" pt="" mode="" kept="" grown=1 fin="" pass=1 issue="{}" docpass="" tsess="" cfix="" pfix="" parsecheck="" pretested="" from="" refix="" lintfixed=""
     buglock "$FXWT" t.test.sh o.test.sh && bugkeep "$FXWT" t.test.sh || exit 7
-    redbrief() { :; }; trialflag() { :; }; growbeside() { :; }; locked() { :; }; reviewseen() { :; }; reusable() { return 1; }
+    redbrief() { :; }; growbeside() { :; }; locked() { :; }; reviewseen() { :; }; reusable() { return 1; }
     lintrun() { LR=$((LR + 1)); LINT_WHY=""; : > "$4"; [ "$LR" = 1 ] || return 0
       echo "{\"n\": 1, \"run\": \"true\", \"result\": \"findings\", \"sec\": 0, \"triggered\": false, \"reported\": [{\"file\": \"t.test.sh\", \"line\": 2, \"text\": \"I001\"}]}" > "$4"; return 1; }
     checkedgate() { ownerwait "$1" "$2" "$3" "$6"; }
@@ -141,7 +141,7 @@ declock() { # <answer> <new text> <how: fix or testfix> [<after>] [<body>]
     git -C "$R" worktree add -q --detach "$wt" && resumeplan && [ "$from" = c7 ] || { echo "c8 did not take up the kept patch of c7: $err"; exit 3; }
     printf "grep -qx two a.txt\n" > "$wt/t.test.sh"; printf "grep -qx two a.txt\n" > "$wt/o.test.sh"; git -C "$wt" add -A || exit 4
     bugproofed c8 "$wt" "$issue" || { echo "the proof of c8 did not hold: $(cat "$wt.unfixed")"; exit 5; }
-    redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }
+    redbrief() { :; }; lintgate() { return 0; }; began() { :; }
     reviewed() { cp "$T/$CASE/said" "$1.review" && echo "{\"model\":\"m\",\"effort\":\"medium\",\"usage\":{\"input\":7,\"output\":1},\"sec\":9}"; }
     session() {
       local f; for f in t.test.sh o.test.sh; do

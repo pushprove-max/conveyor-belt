@@ -731,9 +731,7 @@ lintgate() { # <card> <issue> <worktree> <issue json> <the sessions' prompt> <br
   # change one of those makes is another session's, and gets a new fix at the next landing gate.
   [ -z "$land" ] || { git -C "$wt" add -A 2>/dev/null; lfix=$(cardpatch "$wt") || lfix=''; }
   checkedgate "$c" "$n" "$wt" "$4" "$5" fix "$(jq -c --arg r "lint: $k finding(s) of the change${land:+ on main as it is now}" '. + {reason: $r}' <<<"$t")" || { rm -f "$o"; return 1; }
-  # A trial card's pick names the pipeline files of what the fix left (trialflag(), lib/push.sh), so the lint line below
-  # and a block line carry them, not those of the change before the fix.
-  git -C "$wt" add -A 2>/dev/null; trialflag "$wt"
+  git -C "$wt" add -A 2>/dev/null
   [ -z "$land" ] || { rm -f "$o"; return 2; }
   betweenstart "$c" "$n" lint "$([ -n "${lrelint:-}" ] || echo pre)"; lintrun "$wt" "$base" "$c" "$o"; rc=$?; lintline "$c" "$n" "$o" $rc review # the run after the fix round: its start line, marked as above
   lintfound "$wt" "$([ $rc != 1 ] || echo "$o")" || rc=2 LINT_WHY="the engine could not write its findings to $wt.briefs/lint.found"

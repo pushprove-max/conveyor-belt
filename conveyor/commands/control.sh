@@ -19,8 +19,6 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 . "$HERE/lib/slices.sh" || exit 1
-# `pick <group> next` reads the challengers (PICKTRIAL, PICKLADDER).
-. "$HERE/lib/modelpick.sh" || exit 1
 # A card's reviewer and judge seats, the light judge and Pick for me check models against the host's report (modelsallowed()), whose
 # only list a CLI gives is Codex's: Codex is read afresh first, so a model it took on since the last report is not refused.
 cardclis() { ! command -v codex >/dev/null || hostclis codex >/dev/null; }

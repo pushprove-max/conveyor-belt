@@ -47,7 +47,7 @@ class NoPaths(unittest.TestCase):
     def test_no_card_of_needsyou_gives_paths(self):
         # Bug it catches: the snapshot still writes paths (test, log, changed, finding) on an ask, a card waiting for a
         # yes, a blocked card or the push item, though no view reads them.
-        n = needs.needsyou(S(), [])
+        n = needs.needsyou(S())
         got = {k: [c["card"] for c in n[k]] for k in ("asks", "waiting", "blocked")}
         self.assertEqual(got, {"asks": ["c1"], "waiting": ["c2"], "blocked": ["c3", "c4"]})
         for k in ("asks", "waiting", "blocked"):
