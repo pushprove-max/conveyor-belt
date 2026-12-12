@@ -11,6 +11,18 @@
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 
+# A stale research model used to reach the lane settings and fail only when Claude started.
+t_researchmodel() {
+  local out models
+  setup '[]'
+  tune '.lanes.research = {model:"claude-stale", effort:"medium"}'
+  models=$(jq -r '.models.allowed.claude | join(", ")' "$R/.conveyor/project.json")
+  out=$(loop lane research create 2>&1) && fail "lane research create accepted claude-stale"
+  [[ $out == *"the research lane's model claude-stale is not one of the models in force ($models)"* ]] \
+    || fail "lane research create did not name claude-stale and the Claude models ($models): $out"
+  [ ! -e "$R-research" ] || fail "lane research create made a worktree for claude-stale"
+}
+
 # Bugs: a branch landed by land-branch runs a build session, skips the review, the visible-change check or the
 # changed tests, or lands on a NO-GO without its fix session; its lines are not a card's (no card id, no branch on the
 # picked line, the wrong issue); the branch itself is moved; a refusal (no branch, no change, a conflict with main, an

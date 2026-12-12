@@ -25,7 +25,10 @@
 . "$HERE/lib/machine.sh" || exit 1
 . "$HERE/lib/install.sh" || exit 1
 case ${2:-}:${3:-}:$#:${4:-} in
-  research:create:3:) CONVEYOR_MAIN=$MAIN CONVEYOR_STATE_DIR=$ST exec bash "$HERE/lanes/research.sh" create ;;
+  research:create:3:)
+    allowed=''
+    modelsallowed allowed || { echo "conveyor: could not read the models in force for the research lane" >&2; exit 1; }
+    CONVEYOR_MAIN=$MAIN CONVEYOR_STATE_DIR=$ST exec bash "$HERE/lanes/research.sh" create "$allowed" ;;
   fast:create:3: | fast:review:3: | fast:land:3: | fast:reset:3: | fast:reset:5:--drop) names || exit 1; "lane$3" "${@:4}" ;;
   # A message to the project's Foreman, from a session in the fast lane (lib/lane.sh lanetell).
   fast:tell:4:*) lanetell "$4" ;;
