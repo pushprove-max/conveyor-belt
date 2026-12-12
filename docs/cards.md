@@ -489,6 +489,8 @@ session left, or names a file that is no longer in the worktree.
 
 A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
 card going. When every case passes that run, the card ends as `closed` with no session.
+If a case then fails on the same commit, Conveyor opens a new fix card. Other cases that fail on that commit
+join the open card.
 
 The brief lists the cases that failed on main. The engine proves the fix by each case's name: keep the name of
 each case as it is here, and do not remove a case or fold it into an other one. A case whose name is not in the

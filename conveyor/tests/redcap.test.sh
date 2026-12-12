@@ -10,6 +10,51 @@
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/reviewacct.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/testcards.sh" # tcsetup: the records of the cards with no GitHub issue
 
+# A closed fix left new cases on the same commit without a card, even at the next pick.
+t_redafterclose() {
+  setup '[]'
+  mkdir -p "$T/$CASE/cards"
+  fx_in 'cd "$R" || exit 8
+    s=$(git rev-parse HEAD)
+    mainred c1 "a.test: one" a.test "$s" || exit 8
+    first=$(locked redpick) && [ -n "$first" ] || exit 8
+    append "$(line "${first%% *}" 0 closed ok "{\"reason\":\"closed as already done\"}")" || exit 8
+    append "$(line c7 7 picked ok)" && append "$(line c7 7 start ok "{\"of\":\"test\"}")" || exit 8
+    mainred c7 "b.test: two" b.test "$s" || exit 8
+    mainwaitsay "$CARDS/c7" 2026-12-01T00:00:00Z "b.test: two" "$s" "b.test: two" || exit 8
+    echo "ready: $(redfix c7)"
+    locked redpick || exit 8
+    mainred c8 "b.test: two" b.test "$s" || exit 8
+    locked redpick'
+  local s c
+  read -r s c < <(jq -r '.reds[0] | [.sha, .card] | @tsv' "$ST/mainred.json")
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = "ready: $s
+$c 0 false" ] && [ "$(st 'select(.step == "picked" and .issue == 0) | "\(.mainRed) \(.title)"')" = "$s Main is red: a.test: one
+$s Main is red: b.test: two" ] \
+    || fail "new case after closure did not get exactly one fix card: $(cat "$T/$CASE/run.out") $(cat "$ST/mainred.json")"
+
+  # Both fixes have the same wake name. Only the replacement may supply it at either wake.
+  loop snapshot --fresh | PYTHONPATH="$SRC" python3 -S -c '
+import json, sys
+from datetime import datetime
+from pylib.foreman import watch_jq, watch_record
+
+card, sha, kinds = sys.argv[1:]
+text = sys.stdin.read()
+belt = json.loads(text)["belt"]
+name = f"Main is red ({sha[:12]})"
+assert [b["card"] for b in belt if b.get("name") == name] == [card], belt
+at = next(b["live"]["at"] for b in belt if b["card"] == "c7")
+since = int(datetime.fromisoformat(at.replace("Z", "+00:00")).timestamp())
+watch_record.PROBLEMS = watch_jq.problems()
+for minutes in (10, 20):
+    rc, rows = watch_record.problems(text, "--argjson", "now", str(since + minutes * 60),
+        "--argjson", "push", "600", "--argjson", "poll", "60", "--argjson", "await", "[]",
+        "--argjson", "hist", "[null]", "--slurpfile", "kinds", kinds)
+    assert rc == 0 and any(row.startswith("wait:c7:") and f"main-red fix card {name}" in row for row in rows), (minutes, rows)
+' "$c" "$s" "$SRC/../.claude/scripts/dashboard_needs.json" || fail "the wait on main did not name the new fix at both wakes"
+}
+
 # Issue 612. Bug it catches: a main-red fix card was picked only below the cap, so with every slot held by cards that
 # wait for main to go green it never started, and nothing moved. Cap 1, #1 on the belt (its build holds until let go),
 # #5 queued: one card holds every slot as well as two would (the cap is reached either way), without a second card's
