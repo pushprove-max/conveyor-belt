@@ -1121,13 +1121,15 @@ codexmcpnames() { # <file>
     END { for (i = 1; i <= m; i++) print o[i], t[o[i]] }' "$1" 2>/dev/null; } || echo "codex config not read: $1" >&2
 }
 # The sandbox of a Codex session that runs commands (a build's, a review's, a judge's), in the array CODEX_SB: Codex's
-# own (-s <mode>), except in a benchmark's task container (CONVEYOR_BENCH_BOX, which the bench sets on a conveyor arm's
+# own (-s <mode>), with the approval policy never (no person answers `codex exec`, which refuses each command it would
+# ask about, and codexiso() keeps the user's config.toml, where one could set it, away), except in a benchmark's task
+# container (CONVEYOR_BENCH_BOX, which the bench sets on a conveyor arm's
 # run, bench/swe_arms.sh swe_trial()): there Codex's Linux sandbox cannot start a command, and the container, with only
 # the task mounted, is the sandbox, so the session runs without Codex's (a review's or judge's worktree is put back
 # after it, codexreview() and judgecall()).
 codexsb() { # <sandbox mode: read-only or workspace-write>
   # shellcheck disable=SC2034 # read by lib/review.sh and lib/session.sh
-  if [ -n "${CONVEYOR_BENCH_BOX:-}" ]; then CODEX_SB=(--dangerously-bypass-approvals-and-sandbox); else CODEX_SB=(-s "$1"); fi
+  if [ -n "${CONVEYOR_BENCH_BOX:-}" ]; then CODEX_SB=(--dangerously-bypass-approvals-and-sandbox); else CODEX_SB=(-s "$1" -c 'approval_policy="never"'); fi
 }
 # Codex's -c settings of the provider conveyor-proxy at <base URL> on the Responses API, in CODEX_PX, its env_key the
 # variable named when one is.

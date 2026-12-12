@@ -841,7 +841,8 @@ in force, with the same prompt (the brief and the card rules) on stdin as a Clau
 their output and status files, and a test run its scratch folder), and, given with `--add-dir`, the machine's test
 slots folder (the host file's `testSlotsDir`, else `/tmp/conveyor-test-slots`), in which a test run takes a slot, and
 the card's briefs folder (`CONVEYOR_BRIEFS`, where long command output is kept). A command that writes anywhere else
-fails. Codex reads the user's own `~/.codex` config, as a Codex review does (its
+fails. The engine sets the approval policy to `never` (`-c approval_policy="never"`), because no person can answer the
+session: Codex does not ask, and a command runs in the sandbox or fails there with the sandbox's error. Codex reads the user's own `~/.codex` config, as a Codex review does (its
 provider and sign-in are there). Codex's web search is turned off (`web_search="disabled"`) in a build, a review, a
 judge, a pick question and a test action: it is a tool Codex runs on its side, which no hook is given.
 A build, fix or rebase session, a Codex review and a Codex judge compact their context at 240000 tokens
@@ -976,6 +977,7 @@ date.
 | `exec`, the prompt on stdin (`-`) | `lib/session.sh`: `builder()`, `startcheck()`; `lib/review.sh`: `codexreview()`, `judgecall()`; `lib/pick.sh`: `askmodel()`; `lib/control.sh`: `routecall()`; `lib/testaction.sh`: `tarun()` | 0.171.0 | 2026-12-02 |
 | `--json` | `builder()`, `codexreview()`, `judgecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02 |
 | `-s read-only`, `-s workspace-write` | `lib/control.sh`: `codexsb()`, for `builder()`, `codexreview()`, `judgecall()`; `startcheck()`, `routecall()`, `askmodel()`, `tarun()` | 0.171.0 | 2026-12-02: `tarun()`'s check, with `read-only`, was refused a write; its debugger, with `workspace-write`, wrote a file |
+| `-c approval_policy="never"`, after `-s` | `lib/control.sh`: `codexsb()`, for `builder()`, `codexreview()`, `judgecall()` | none | not run: the stub Codex reads its arguments |
 | `--dangerously-bypass-approvals-and-sandbox` | `lib/control.sh`: `codexsb()`, in a bench box only | 0.171.0 | 2026-12-02: `builder()`'s call in a bench box ran a shell command |
 | `-C <worktree>`, `--add-dir` (the slot folder, the briefs folder) | `lib/session.sh`: `builder()` | 0.171.0 | 2026-12-02 |
 | `-m` | all the calls above (`routecall()` only when a model is named) | 0.171.0 | 2026-12-02 |

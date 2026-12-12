@@ -113,7 +113,7 @@ echo '{"type":"thread.started","thread_id":"th-3"}'
 echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":1}}'
 EOF
   fx_in 'cardsettings "$FXWT.settings" && session "$FXWT" "Build issue 7."'; [ "$RC" = 0 ] || fail "the Codex build session exited $RC: $(cat "$T/$CASE/run.out")"
-  [ "$(grep -v '^hooks.PreToolUse=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json -s workspace-write -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.briefs" -c 'notify=[]' -m cx-1 -c 'model_reasoning_effort="medium"' \
+  [ "$(grep -v '^hooks.PreToolUse=' "$STUB/cx-args")" = "$(printf '%s\n' exec --json -s workspace-write -c 'approval_policy="never"' -C "$wt" --add-dir "$T/$CASE/slots" --add-dir "$wt.briefs" -c 'notify=[]' -m cx-1 -c 'model_reasoning_effort="medium"' \
       -c 'web_search="disabled"' -c model_auto_compact_token_limit=240000 \
       --enable hooks --dangerously-bypass-hook-trust --disable unified_exec_tty -c -)" ] && [ "$(cat "$STUB/cx-pwd")" = "$wt" ] && [ "$(cat "$STUB/cx-brief")" = 'Build issue 7.' ] \
     || fail "Codex was not run on the model, in the worktree, writing in it, /tmp, \$TMPDIR, the test slots folder and the card's briefs folder, with hooks on, no terminal for its commands and the prompt: $(cat "$STUB/cx-args" "$STUB/cx-pwd" "$STUB/cx-brief")"
@@ -566,7 +566,7 @@ t_codexcachehitreview() {
 # record then lost the thread or its session file (cxwarm() checks the build's record).
 t_codexresume() {
   cxwarm :; local wt=$T/$CASE/cards/c7 a b; a=$(sed -n 1p "$STUB/cx-calls"); b=$(sed -n 2p "$STUB/cx-calls")
-  [[ $b == "exec -s workspace-write -C $wt "*" --add-dir $wt.briefs resume th-1 --json "* ]] && [ "${b/ resume th-1 --json/}" = "${a/exec --json /exec }" ] \
+  [[ $b == "exec -s workspace-write -c approval_policy=\"never\" -C $wt "*" --add-dir $wt.briefs resume th-1 --json "* ]] && [ "${b/ resume th-1 --json/}" = "${a/exec --json /exec }" ] \
     || fail "the warm Codex fix did not resume th-1 with the build's flags:"$'\n'"build: $a"$'\n'"fix:   $b"
   [ "$(jq -c '[.resumedFix, .resumeLost]' "$T/$CASE/fix")" = '[true,null]' ] && grep -qF 'the fix brief' "$STUB/cx-brief" \
     || fail "the resumed Codex fix's line or prompt: $(cat "$T/$CASE/fix"); $(head -c 300 "$STUB/cx-brief")"
