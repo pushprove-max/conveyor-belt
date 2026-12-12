@@ -60,7 +60,7 @@
       const title = titleOf(plan);
       row.append(ctx.text.fill(h('strong', 'plan-title'), title, '', new Set(), 'title'), ctx.chip(plan.id, 'quiet'));
       if (seat) row.append(ctx.chip(seat, 'info'));
-      row.append(api.rename(plan));
+      window.PLAN_LIST.actions(row, api, plan);
     } else row.append(h('strong', 'plan-title', 'No plan open yet'), ctx.chip('Start or resume a plan to open stages 2 to 5', 'warn'));
     if (r.failed) row.append(h('span', 'board-from', `The Board could not read the plans: ${r.failed}`));
     else if (!Array.isArray(r.list)) row.append(h('span', 'board-from', 'Reading the plans'));

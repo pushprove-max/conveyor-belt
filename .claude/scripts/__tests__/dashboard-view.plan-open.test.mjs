@@ -499,12 +499,51 @@ test('Rename dismissals send nothing, refusal keeps input and saved names reopen
   assert.ok($(w, `#plan-rename-${p.id}`));
 });
 
+test('Delete dismissals never write and Restore reopens the same plan with its original cost', async () => {
+  const p = { ...PLAN, title: 'Queue filters for the old layout', spent: 0.32 }, w = await onPlan([p]);
+  const fetch = w.fetch, posts = [], click = (id) => $(w, '#' + id).click();
+  w.fetch = (url, opt) => {
+    if (!opt || !url.startsWith('api/plans/')) return fetch(url, opt);
+    const body = JSON.parse(opt.body);
+    posts.push([url, body.rev]);
+    w.listNow = [{ ...p, planRev: body.rev + 1, deletedAt: url.endsWith('/delete') ? p.updated : null }];
+    return Promise.resolve({ ok: true, status: 200 });
+  };
+  click('plan-back');
+  for (const dismiss of ['plan-cancel', 'plan-close']) {
+    click('plan-delete-' + p.id);
+    click(dismiss);
+    assert.equal(w.document.querySelector('dialog'), null);
+  }
+  assert.deepEqual(posts, []);
+  w.listNow = [{ ...p, planRev: 8 }];
+  advance(w, 30000); await settle(); await settle();
+  click('plan-delete-' + p.id);
+  assert.match($(w, 'dialog').textContent, /rev 8.*No automatic purge/);
+  assert.equal($(w, '#plan-confirm-trash').textContent, 'Move to Trash');
+  click('plan-confirm-trash'); await settle(); await settle();
+  assert.match(w.plansAsks.at(-1), /&includeTrash=1/);
+  assert.match($(w, '.plan-trash-status').textContent, /Moved to Trash/);
+  assert.equal(w.document.querySelector('.plan-resume-row'), null);
+  click('plan-filter-Trash');
+  assert.match($(w, '.plan-resume-row').textContent, /Restore to open.*\$0\.32.*rev 9/);
+  click('plan-restore-' + p.id);
+  assert.equal($(w, '#plan-confirm-trash').textContent, 'Restore');
+  assert.equal(posts.length, 1);
+  click('plan-confirm-trash'); await settle(); await settle();
+  assert.deepEqual(posts, [[`api/plans/${p.id}/delete`, 8], [`api/plans/${p.id}/restore`, 9]]);
+  assert.equal($(w, '#plan-filter-All').getAttribute('aria-pressed'), 'true');
+  assert.match($(w, '.plan-resume-row').textContent, /\$0\.32.*rev 10/);
+  click('plan-title-' + p.id);
+  assert.equal($(w, '.plan-head .plan-title').textContent, p.title);
+});
+
 // A done turn with one choice left disappeared from Needs you. Counts also have to follow reads, not the visible subset.
 test('Saved plans filters keep unfinished choices and recount active and trashed rows after refresh', async () => {
   const batch = [1, 2].map((at) => ({ at, title: 'Part', body: 'Work', ui: false, mockupLines: null, mockupRanges: null,
     batchMockup: null, seen: 'none', section: null, approved: true, benefit: 'ok' }));
   const ready = { saved: { ...SAVED, decision: true, review: true, mockup: true }, batch, batchFresh: true };
-  const trash = { trashedAt: PLAN.updated };
+  const trash = { deletedAt: PLAN.updated };
   const items = [{ ...ready, decisions: DECIDED.decisions }, {}, {}, {}, RUNNING, ready, { saved: { ...SAVED, filed: true } }, trash]
     .map((p, i) => ({ ...PLAN, ...p, id: 'abcdef00000' + i, title: 'Plan ' + i }));
   const w = await onPlan(items);
@@ -531,7 +570,7 @@ test('Saved plans filters keep unfinished choices and recount active and trashed
   assert.equal($(w, '.plan-stage').dataset.stage, '5');
   assert.ok($(w, '#plan-preflight'));
   $(w, '#plan-back').click();
-  await refresh([...items.slice(0, 7), { ...items[7], trashedAt: null }]);
+  await refresh([...items.slice(0, 7), { ...items[7], deletedAt: null }]);
   check([8, 5, 1, 1, 1, 0], [[0, 1, 2, 3, 4, 5, 6, 7], [0, 1, 2, 3, 7], null, null, null, []]);
   assert.equal($(w, '.plan-list-status h2').textContent, 'Trash is empty');
   await refresh(items.slice(0, 1));
@@ -545,7 +584,7 @@ test('Saved plans filters keep unfinished choices and recount active and trashed
 test('Saved plans sorts independently of feed order, preserves ID input and clears a zero-match search and status', async () => {
   const w = await onPlan([{ ...OLDER, title: 'Alpha', updated: '2026-12-09T00:00:00Z' }, { ...PLAN, title: 'Zulu' },
     { ...PLAN, id: '111111111111', title: 'Beta', created: PLAN.updated, updated: PLAN.created },
-    { ...PLAN, id: '222222222222', title: 'Hidden', trashedAt: PLAN.updated }]);
+    { ...PLAN, id: '222222222222', title: 'Hidden', deletedAt: PLAN.updated }]);
   $(w, '#plan-back').click();
   const titles = () => Array.from(w.document.querySelectorAll('.plan-title'), (b) => b.textContent);
   const change = (selector, value, event) => {

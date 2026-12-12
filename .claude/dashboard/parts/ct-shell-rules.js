@@ -353,7 +353,7 @@
   }
   // Ready opens File for preflight. Only File can decide whether the batch may be filed.
   function planDestination(p) {
-    if (p.trashedAt) return ['Trash', null];
+    if (p.deletedAt) return ['Trash', null];
     const saved = planSaved(p);
     if (saved.filed) return ['Filed', 5];
     if (planBusy([p])) return ['Running', p.filing?.running ? 5 : p.round?.state === 'running' ? 4 : 2];
@@ -591,7 +591,7 @@
     if (!obj(armed) || armed.rev !== planRevOf(list, armed.id)) return null;
     if (!armed.id) return armed;
     const p = planInView(list, armed.id);
-    if (!p || p.trashedAt || !Number.isInteger(p.planRev)) return null;
+    if (!p || p.deletedAt || !Number.isInteger(p.planRev)) return null;
     if (armed.act === 'resume' && (!planResumable(p) || planAtCap(p))) return null;
     if (armed.act === 'stop' && !planStops(p).some(({ body }) =>
       body.run === armed.body?.run && body.round === armed.body?.round)) return null;

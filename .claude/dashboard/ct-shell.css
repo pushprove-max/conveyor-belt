@@ -379,6 +379,8 @@ dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px;
 .plan-confirm .plan-name { display: grid; gap: 5px; font-size: var(--fs-sm); font-weight: 600; }
 .plan-name .field { width: 100%; font-size: var(--fs-md); }
 .plan-confirm .plan-name-info { background: var(--info-bg); border-color: var(--info); }
+.plan-confirm .plan-delete-info { background: var(--bad-bg); border-color: var(--bad); }
+.plan-resume .plan-trash-status { background: var(--ok-bg); border-color: var(--ok); }
 .plan-name-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .plan-confirm [role="alert"] { color: var(--bad); }
 .plan-confirm [role="alert"]:empty { display: none; }

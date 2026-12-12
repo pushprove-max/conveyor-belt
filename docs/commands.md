@@ -988,7 +988,11 @@ Plans:
   or control characters. After Conveyor trims spaces at both ends, the name must have 1 to 80 characters.
   If the plan is busy or the revision has changed, the command changes nothing and exits 2.
   A new name keeps the id, brief and review. Run **Preflight** again before you file.
-- `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `runUsd` is
+- `plan delete <id> --rev <planRev>` moves a plan to Trash. Only `plan restore <id> --rev <planRev>` can
+  change it there. Both commands need the current revision. Wait for runs and reviews to end and finish any filing first.
+  Conveyor keeps the files, costs and issue numbers. It sets `deletedAt` to the UTC time on delete and to `null` on restore.
+- `plan list` prints active plans as a JSON array, newest first, with what each one spent. Use `plan list --all`
+  to include Trash and read the revision for a restore. A plan's `runUsd` is
   the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
   the first line of the first message you sent to the plan, 80 characters at most. If you rename the plan,
   `plan list` also returns `name`. The Board shows `name` in place of `title`. Its `ground` is the grounding

@@ -714,6 +714,10 @@ Choose **Needs you** for unfinished choices, **Running** for work in progress, *
 check with **Preflight**, or **Filed** for plans with filed issues. If nothing matches, **Clear filters**
 clears the search and shows all active plans.
 
+Click **Delete**, then **Move to Trash**. Conveyor keeps the files, costs and GitHub issues indefinitely.
+To bring a plan back, choose **Trash**, click **Restore** and confirm with **Restore**. Both actions
+return you to **All**. **Cancel** or **Close** leaves the plan as it was.
+
 Click the title or **Open →** to read the plan at its current stage for free. When you return to the plan, it
 opens at the section you last read. **← Saved plans** keeps your search, filter and sort order. If the plan
 disappears, the Board takes you back to the list. Your unsent text stays with that plan.

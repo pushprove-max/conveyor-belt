@@ -91,7 +91,7 @@
   // Project repo's plan list read now into its read: a promise that ends once it is kept, or its failure is.
   function readNow(repo) {
     const r = readOf(repo), began = window.PLAN_MOCKUP.mark();  // the Mockup lab holds its pins to the order reads began (listRead)
-    return window.fetch(`api/plans?repo=${encodeURIComponent(repo)}`)  // the server answers with Cache-Control: no-store
+    return window.fetch(`api/plans?repo=${encodeURIComponent(repo)}&includeTrash=1`)  // the server answers with Cache-Control: no-store
       .then(async (res) => {
         if (!res.ok) throw new Error(String(await res.text()).trim() || `the server answered ${res.status}`);
         const list = await res.json();
@@ -836,7 +836,7 @@
   }
   function screen(name, id = null, stage = 2) {
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, note: null, missing: null });
+    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, note: null, missing: null, listNotice: null });
     if (id) dr.sections[id] ??= stage;
     if (name === 'new') Object.assign(dr, { source: 'prompt', record: '', brief: '', cap: '' });
     if (id) followLive(view.repo);
@@ -911,7 +911,7 @@
   function paint() {
     const { el, ctx, repo } = view, h = ctx.h, dr = draftOf(repo), r = readOf(repo), plan = planOf(repo);
     dropStaleArm(dr, r, plan);
-    if (dr.open && !dr.wait && (!plan || plan.trashedAt)) {
+    if (dr.open && !dr.wait && (!plan || plan.deletedAt)) {
       dr.missing = dr.open;
       dr.screen = 'list';
       dr.open = null;
@@ -927,9 +927,9 @@
     const studio = h('div', 'plan-studio');
     studio.dataset.repo = repo;
     const api = { button, seatWords, select, pick, screen, retry: () => { r.at = 0; load(repo); } };
-    api.rename = (p) => button(h, 'Rename', 'btn btn-quiet', `plan-rename-${p.id}`,
+    api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p])),
-      (event) => window.PLAN_LIST.rename(h, ctx, button, repo, dr, p, reread, event.currentTarget));
+      (event) => window.PLAN_LIST.confirm(h, ctx, button, repo, dr, p, reread, event.currentTarget, act));
     if (dr.screen === 'list') studio.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr, paint));
     else {
       studio.append(window.PLAN_STEPPER.nav(h, api, repo, plan, dr, showChat),

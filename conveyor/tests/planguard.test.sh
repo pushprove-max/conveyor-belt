@@ -12,6 +12,31 @@
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 
+# A review can start without changing the revision the owner saw. Trash must also keep the ledger and block steps.
+t_plantrash() {
+  local d rev
+  pf_setup
+  d=$ST/plans/$PFID
+  printf '{"plan":"%s","usd":0.32}\n' "$PFID" >> "$ST/plans/spend.jsonl"
+  rev=$(loop plan list | jq -er '.[0].planRev') || fail "no active plan"
+  loop plan delete "$PFID" --rev "$((rev - 1))" && fail "stale delete accepted"
+  printf '{"state":"running","round":1,"pid":%s}\n' "$$" > "$d/reviews/1/round.json"
+  loop plan delete "$PFID" --rev "$rev" && fail "deleted during review"
+  pf_round '[]'
+  mkdir -p "$d/filing"
+  printf '{"state":"stopped","issues":[]}\n' > "$d/filing/journal.json"
+  loop plan delete "$PFID" --rev "$rev" && fail "hid an unfinished filing"
+  printf '{"state":"done","issues":[]}\n' > "$d/filing/journal.json"
+  loop plan delete "$PFID" --rev "$rev" || fail "delete refused"
+  [ "$(loop plan list)" = '[]' ] || fail "Trash in default list"
+  loop plan list --all | jq -e --argjson rev "$rev" '.[0] | (.deletedAt | fromdateiso8601) and .planRev == $rev+1 and .spent == 0.32' >/dev/null || fail "lost Trash record"
+  printf 'Continue' | loop plan step "$PFID" - > "$T/$CASE/step" 2>&1 && fail "stepped in Trash"
+  grep -q 'in Trash' "$T/$CASE/step" || fail "step failed for another reason"
+  loop plan restore "$PFID" --rev "$rev" && fail "stale restore accepted"
+  loop plan restore "$PFID" --rev "$((rev + 1))" || fail "restore refused"
+  loop plan list | jq -e --arg id "$PFID" --argjson rev "$rev" '.[0] | .id == $id and .deletedAt == null and .planRev == $rev+2 and .spent == 0.32' >/dev/null || fail "restore lost identity or cost"
+}
+
 # A rename must not rewrite the brief, invalidate the review, or touch the record on refusal or a repeat.
 t_planrename() {
   local f rev name bad

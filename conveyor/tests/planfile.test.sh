@@ -400,7 +400,9 @@ t_planfilerepo() {
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100095)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took as @1 an umbrella that another plan's ambiguous filing may own: $(cat "$T/$CASE/out2"; pf_journal .)"
   # Bug it catches: plan 0123456789ad records #100096 (opened before plan 0123456789ac's filing began) as its own, but
-  # its frozen title is not ours, so --found took it.
+  # its frozen title is not ours. Moving it to Trash must not free its number for --found.
+  printf '{"id":"0123456789ad","state":"done","planRev":1}\n' > "${p%/filing}/plan.json"
+  loop plan delete 0123456789ad --rev 1 || fail "could not trash the filed plan"
   ! GH_REPO=x/y loop plan file "$PFID" --found https://github.com/x/y/issues/100096 > "$T/$CASE/out2" 2>&1 && grep -q '#100096 may be an issue of plan 0123456789ad' "$T/$CASE/out2" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100096)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took as @1 an issue another plan's filing records as its own: $(cat "$T/$CASE/out2"; pf_journal .)"

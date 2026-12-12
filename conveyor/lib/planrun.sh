@@ -96,7 +96,8 @@ planhome() {
 planlocked() {
   local id=$1; shift
   planhome || return 1
-  ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && exec {PLK}>>"$PLANS/$id/lock" && flock "$PLK" && "$@" )
+  ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && exec {PLK}>>"$PLANS/$id/lock" && flock "$PLK" \
+      && planvisible "$id" "$1" && "$@" )
 }
 # <id> <jq filter> [jq option...]: plan.json changed by the filter, written to a new file then moved over it. The
 # caller holds the plan's lock.
@@ -918,34 +919,7 @@ plantitle() {
   jq -Rn --argjson k "$PLANTITLE" 'first(inputs | fromjson? | select(type == "object" and .role == "user") | .text | strings) // null
     | if . == null then . else split("\n")[0] | rtrimstr("\r") | .[0:$k] end' "$m"
 }
-# The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()),
-# mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
-# review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
-# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()), pins (planpins()),
-# ground (the record's, pending when it has none); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
-# bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
-# The reads hold the index lock shared, and each writer of a plan holds it (planlocked()), so each value of a plan is
-# of one state of it. Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
-# --rev` made on that list wrote over the newer choice; or a Decisions tick that its decisions did not give.
-planlist() {
-  local f id u b out=()
-  [ -d "$PLANS" ] || { echo '[]'; return 0; }
-  u=$(planseatusd) || return 1
-  (
-    exec {PIX}>>"$PLANS/index.lock" && flock -s "$PIX" || exit 1
-    for f in "$PLANS"/*/plan.json; do
-      [ -f "$f" ] || continue
-      id=${f%/plan.json}; id=${id##*/}
-      b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" && planshared "$id" \
-        && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id" && planpins "$id") \
-        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 13 then .[0] + {ground: (.[0].ground // "pending"), spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
-          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11], pins: .[12]} else error("not 13 values") end' <<<"$b")") \
-        || exit 1
-    done
-    [ ${#out[@]} -gt 0 ] || { echo '[]'; exit 0; }
-    printf '%s\n' "${out[@]}" | jq -cs 'sort_by(.created) | reverse'
-  )
-}
+. "$HERE/lib/planlist.sh" || exit 1
 # <subcommand> <its arguments>: the one plancmd names; a wrong form is refused (exit 2) with the forms conveyor.sh's
 # command table gives (`conveyor.sh` with no command prints them).
 plancmd() {
@@ -955,7 +929,8 @@ plancmd() {
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
-    rename:4 | step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
+    list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
+    delete:3 | restore:3 | rename:4 | step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -978,6 +953,10 @@ plancmd() {
       [ -z "$rs" ] || [[ $run =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a run is a number from 1, not \"$run\"; nothing stopped"; return; }
       [ -z "$ks" ] || [[ $rnd =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a review round is a number from 1, not \"$rnd\"; nothing stopped"; return; }
       case $c in
+        delete|restore)
+          [[ $2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$ ]] || { plandie "Use plan $c <id> --rev <planRev>."; return; }
+          if [ "$c" = restore ]; then planlocked "$1" planrestore "$1" "$3"
+          else planlocked "$1" planat "$1" "$3" plantrash "$1" '$now'; fi ;;
         rename) planrename "$@" ;;
         step) m=$(planmsg "${!#}") || return; planlocked "$1" plango "$1" "$m" "" "" "${3:-}" "${5:-}" "${7:-}" ;;
         mockup) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" mockup ;;

@@ -144,6 +144,21 @@ class PlanRoutes(unittest.TestCase):
         r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 1}, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: run 1 stopped'), f'admin_stops: POST stop by an admin answered {r!r}')
 
+    def test_trash_is_opt_in_and_writes_cannot_omit_the_revision_or_exceed_limits(self):
+        limits = self.launch_limits()
+        for act in ('delete', 'restore'):
+            path = f'/api/plans/{ID}/{act}'
+            self.assertEqual(dh.post(path, {'repo': 'sample'}, self.adm).status, 400)
+            self.assertEqual(dh.post(path, {'repo': 'sample', 'rev': 'x' * 4096}, self.adm).status, 413)
+        self.assert_nothing_ran('invalid trash requests')
+        for suffix in ('', '&includeTrash=1'):
+            self.assertEqual(dh.get('/api/plans?repo=sample' + suffix, self.adm).status, 200)
+        for act in ('delete', 'restore'):
+            self.assertEqual(dh.post(f'/api/plans/{ID}/{act}', {'repo': 'sample', 'rev': 3}, self.adm).status, 200)
+        self.assertEqual(calls().splitlines(), [f'CONVEYOR_MAIN={HM} plan {args}' for args in
+                         ('list', 'list --all', f'delete {ID} --rev 3', f'restore {ID} --rev 3')])
+        self.assertEqual(limits, [20] * 4)
+
     def test_rename_bounds_the_body_and_keeps_the_name_out_of_the_command(self):
         path = f'/api/plans/{ID}/rename'
         body = {'repo': 'sample', 'rev': 3, 'name': "Queue ' $(filters)"}

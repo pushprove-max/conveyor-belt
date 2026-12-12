@@ -51,16 +51,25 @@
     controls.append(fields, group);
     return controls;
   }
+  function actions(row, api, p) {
+    if (p.deletedAt) row.append(api.manage(p, 'restore', 'Restore', 'btn'));
+    else row.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), api.manage(p, 'delete', 'Delete', 'btn btn-quiet board-danger'));
+  }
   function planRow(h, ctx, api, { p, title, stage }) {
     const row = h('article', 'plan-resume-row'), info = h('div', 'plan-list-info'), open = () => api.screen('work', p.id, stage);
     const name = stage ? api.button(h, '', 'plan-title', `plan-title-${p.id}`, false, open) : h('span', 'plan-title');
     const ms = Date.parse(p.updated), when = Number.isFinite(ms) ? ctx.stamp(ms, { date: true }) : 'Time unknown';
-    info.append(ctx.text.fill(name, title, '', new Set(), 'title'),
-      h('span', 'board-from', `${when} · ${window.PLAN_STEPPER.spendOf(ctx, p, ' of ')}`),
+    const meta = h('span', 'board-from');
+    if (!stage) meta.append(h('strong', null, 'Restore to open'), ' · ');
+    meta.append(`${when} · ${window.PLAN_STEPPER.spendOf(ctx, p, ' of ')}`);
+    ctx.text.fill(name, title, '', new Set(), 'title');
+    const titleRow = stage ? name : h('div', 'plan-bar-row');
+    if (!stage) titleRow.append(ctx.chip('Trash', 'quiet'), name);
+    info.append(titleRow, meta,
       h('span', 'board-from num', `${p.id} · rev ${p.planRev ?? '—'}`));
     row.append(info);
     if (stage) row.append(api.button(h, 'Open →', 'btn btn-primary', `plan-resume-${p.id}`, false, open));
-    if (stage) row.append(api.rename(p));
+    actions(row, api, p);
     return row;
   }
   function renderList(h, ctx, view, r, api, draft, paint) {
@@ -72,6 +81,11 @@
     if (r.list) heading.append(h('span', 'panel-count', String(counts.All)));
     const start = (label, id) => api.button(h, label, 'btn btn-primary', id, Boolean(!r.list || r.failed || r.readOnly), () => api.screen('new'));
     head.append(heading, picker(h, view, api.select), start('+ New plan', 'plan-new'));
+    if (draft.listNotice) {
+      const status = h('div', 'plan-bar plan-trash-status', draft.listNotice);
+      status.setAttribute('role', 'status');
+      box.append(status);
+    }
     box.append(head, filters(h, api, state, counts, paint));
     if (draft.missing) box.append(h('p', 'plan-list-status', `Plan ${draft.missing} is no longer available. Your draft stays with that plan.`));
     if (r.failed || r.readOnly || !r.list) {
@@ -98,35 +112,48 @@
     for (const row of rows) box.append(planRow(h, ctx, api, row));
     return box;
   }
-  function rename(h, ctx, button, repo, dr, p, reread, from) {
+  async function saveChange(ctx, repo, dr, p, act, name) {
+    const rename = act === 'rename';
+    const body = { repo, rev: p.planRev };
+    if (rename) body.name = name;
+    const res = await ctx.post(`api/plans/${encodeURIComponent(p.id)}/${act}`, body);
+    if (rename && res.status === 400) throw new Error('Use one line of 1 to 80 characters.');
+    if (!res.ok) throw new Error(await res.text() || `The server answered ${res.status}.`);
+    if (!rename || p.name !== name.trim()) window.PLAN_FILE.stateOf(dr, p.id).pre = null;
+    if (!rename) {
+      Object.assign(dr, { screen: 'list', open: null, armed: null, missing: null,
+        listNotice: act === 'delete' ? 'Moved to Trash. Use Trash to restore this plan.' : 'Plan restored.' });
+      if (dr.list) Object.assign(dr.list, { filter: 'All', q: '' });
+    }
+  }
+  function confirm(h, ctx, button, repo, dr, p, reread, from, act) {
+    const rename = act === 'rename', remove = act === 'delete';
     const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
-    const heading = h('h2', null, 'Rename plan'), label = h('label', 'plan-name', 'Plan name · 1–80 characters');
+    const heading = h('h2', null, `${from.textContent} plan`), label = h('label', 'plan-name', 'Plan name · 1–80 characters');
     const field = h('input', 'field'), error = h('div'), actions = h('div', 'plan-name-actions');
-    heading.id = 'plan-rename-heading';
+    heading.id = `plan-${act}-heading`;
     dialog.setAttribute('aria-labelledby', heading.id);
     error.setAttribute('role', 'alert');
     field.value = window.PLAN_STEPPER.nameOf(p) || p.id;
     label.append(field);
     function close() {
       dialog.remove();
-      ctx.focusQuiet(document.getElementById(from.id));
+      ctx.focusQuiet(document.getElementById(from.id) || document.getElementById('plan-project'));
     }
     const dismiss = button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
     const cancel = button(h, 'Cancel', 'btn', 'plan-cancel', false, close);
-    const save = button(h, 'Save name', 'btn btn-primary', 'plan-save-name', false, async () => {
+    const save = button(h, rename ? 'Save name' : remove ? 'Move to Trash' : 'Restore',
+      remove ? 'btn btn-final' : 'btn btn-primary', rename ? 'plan-save-name' : 'plan-confirm-trash', false, async () => {
       save.disabled = cancel.disabled = dismiss.disabled = field.disabled = true;
       try {
-        const res = await ctx.post(`api/plans/${encodeURIComponent(p.id)}/rename`, { repo, rev: p.planRev, name: field.value });
-        if (res.status === 400) throw new Error('Use one line of 1 to 80 characters.');
-        if (!res.ok) throw new Error(await res.text() || `The server answered ${res.status}.`);
-        if (p.name !== field.value.trim()) window.PLAN_FILE.stateOf(dr, p.id).pre = null;
+        await saveChange(ctx, repo, dr, p, act, field.value);
         await reread(repo);
         close();
       } catch (e) {
         error.replaceChildren();
         ctx.text.fill(error, e.message, '', new Set(), 'reason');
         save.disabled = cancel.disabled = dismiss.disabled = field.disabled = false;
-        ctx.focusQuiet(field);
+        ctx.focusQuiet(rename ? field : cancel);
       }
     });
     dialog.addEventListener('cancel', (event) => {
@@ -136,12 +163,16 @@
     head.append(heading, dismiss);
     actions.append(cancel, save);
     dialog.append(head, ctx.text.fill(h('strong'), window.PLAN_STEPPER.titleOf(p), '', new Set(), 'title'),
-      h('small', 'board-from', `${repo} · ${p.id} · rev ${p.planRev}`), label,
-      h('div', 'plan-bar plan-name-info', 'Only the name changes. The brief stays as written.'), actions, error);
+      h('small', 'board-from', `${repo} · ${p.id} · rev ${p.planRev}`));
+    if (rename) dialog.append(label);
+    dialog.append(h('div', remove ? 'plan-bar plan-delete-info' : 'plan-bar plan-name-info',
+      rename ? 'Only the name changes. The brief stays as written.' : remove
+        ? 'Move to Trash. Restore any time. This keeps all files, costs and GitHub issues. No automatic purge.'
+        : 'Return this plan to Saved plans.'), actions, error);
     document.body.append(dialog);
     if (dialog.showModal) dialog.showModal();
     else dialog.open = true;
-    ctx.focusQuiet(field);
+    ctx.focusQuiet(rename ? field : cancel);
   }
-  window.PLAN_LIST = { rename, renderList, lock, picker };
+  window.PLAN_LIST = { actions, confirm, renderList, lock, picker };
 })();
