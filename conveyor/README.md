@@ -1053,7 +1053,7 @@ project's lanes from there, on the machine it runs on. The record is the one who
 such record nothing is written and the command says which entry to add by hand. A host file that cannot be written
 fails the command.
 
-The lane is read-only by its shell, `lanes/research-bash`, which Claude Code runs for every Bash call: an
+The research lane is read-only by its shell, `lanes/research-bash`, which Claude Code runs for every Bash call: an
 operating-system sandbox (bubblewrap on Linux, `sandbox-exec` on macOS) in which only `reports/`, the lane's folder and
 the temp folder can be written, whatever the command; it runs nothing while one of those folders holds the worktree
 (a TMPDIR above it) or git tracks a file in `reports/`. Where the sandbox cannot run, `create` makes nothing and says
@@ -3799,6 +3799,16 @@ the owner what needs them. Set it up once with `/conveyor-belt:setup --foreman`,
 `/conveyor-belt:foreman` in any session in the main checkout: that session becomes the Foreman at once, and its
 watchers start at the end of that turn. It stays the Foreman however it is continued or resumed (`claude --continue`,
 `claude --resume`, an IDE, a session manager) and after `/clear` in it; nothing needs to be set.
+
+In a marked Foreman session or a Fast lane worktree, stage files by name with `git add -- <file1> <file2>`.
+The Git hook blocks `git add` and `git stage` with `-A`, `--all`, `-u`, `--update` or `--no-ignore-removal`.
+The same rule applies to short forms such as `--upd` for `--update`.
+The hook also blocks the paths `.`, `./`, `:/`, `:(top)` and `*`, even after `--`.
+For `git commit`, it blocks `-a` and `--all`, including combinations such as `-am`.
+Card sessions outside the Fast lane keep their usual staging commands. The engine stages its own files outside the hook.
+
+The hook reads the submitted command. It does not expand aliases, run scripts or check which files a pattern matches.
+If a `cd` or `git -C` leaves the folder unknown, the hook treats it as a possible Fast lane.
 
 The Foreman's commands and hooks run `conveyor/foreman/foreman.sh`, which is Python: the script runs
 `conveyor/pylib/foreman/main.py` with the same arguments, input, output and exit status. The other Foreman scripts in

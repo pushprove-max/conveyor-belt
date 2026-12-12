@@ -15,6 +15,15 @@ engine and reads the main checkout's `.conveyor/project.json`, whatever commit t
   temp folder. The lane files issues only through its own filing command, and they stay held until the owner releases
   them (`conveyor/README.md`, Research lane).
 
+## Stage only the files you changed
+
+In a marked Foreman session or a Fast lane worktree, use `git add -- <file1> <file2>`, then `git commit`.
+The Git hook blocks commands that can include someone else's edits, such as `git add .`, `git stage -A`
+and `git commit -am "message"`.
+
+The hook checks the command you enter. It cannot see inside scripts or expand Git aliases.
+If it cannot tell where a `cd` or `git -C` leads, it treats the folder as a possible Fast lane.
+
 ## Each session starts on current main
 
 When a session starts in a lane, the lane gets the project's main from origin first. A session that goes on after a

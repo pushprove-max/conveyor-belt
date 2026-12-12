@@ -53,7 +53,7 @@ gs_scratch() { # <path>: a directory strictly inside ${TMPDIR:-/tmp}/conveyor/, 
 # here; one missing from this list is never screened at all.
 P=${COMMAND//[\'\"\\]/}
 case "$P" in *git*) ;; *) exit 0 ;; esac
-case "$P" in *push*|*reset*|*checkout*|*switch*|*restore*|*clean*|*stash*|*branch*|*worktree*|*reflog*|*gc*) ;; *) exit 0 ;; esac
+case "$P" in *add*|*stage*|*commit*|*push*|*reset*|*checkout*|*switch*|*restore*|*clean*|*stash*|*branch*|*worktree*|*reflog*|*gc*) ;; *) exit 0 ;; esac
 
 # Quoted text is not a command. A commit message or an echo that merely NAMES a
 # dangerous operation must not trip the force/reset checks (a commit message
@@ -111,7 +111,14 @@ case "$COMMAND" in
 esac
 # The reader's own reading, of every command: with a backtick it is the third
 # one, and the only one that follows a `$(...)` into a quoted string.
-ARGV+=$(strip_quoted "$COMMAND" "$Q" | sed -E "s/${Q}([;&|()[:space:]]|\$)/QUOTED\1/g; s/${Q}//g")
+# Keep Git's top pathspec in one word. Parentheses otherwise mark prose or split the command.
+TOP=$'\x02'
+WORDS=${COMMAND//:(top)/$TOP}
+# An empty message still takes a slot. Otherwise -m "" -a loses the -a as the message.
+case "$WORDS" in
+  *'""'*|*"''"*) WORDS=$(sed -E "s/([[:blank:]])(\"\"|'')([[:blank:]])/\1QUOTED\3/g" <<<"$WORDS") ;;
+esac
+ARGV+=$(strip_quoted "$WORDS" "$Q" | sed -E "s/${Q}([;&|()[:space:]]|\$)/QUOTED\1/g; s/${Q}//g")
 
 # A git invocation ANYWHERE in the command, not only at position one. The old
 # `^git ` prefix test meant `cd x && git push --force`, `FOO=1 git ...` and a
@@ -244,7 +251,77 @@ gs_cd() { # <word>: add to GS_DS the folders a cd to it reaches from each folder
   done
   for x in "${t[@]}"; do [[ " ${GS_DS[*]/#/|} " == *" |$x "* ]] || GS_DS+=("$x"); done
 }
-gs_seg() { # SEG = one simple command's words: a cd adds to GS_DS; a git push where any is the lane or unknown exits 2
+gs_foreman() (
+  [ -z "${CONVEYOR_CARD+x}" ] || return 1
+  local sid
+  sid=$(jq -er '.session_id | strings | select(length > 0)' <<<"$INPUT") || return 1
+  . "${BASH_SOURCE[0]%/*}/../../conveyor/foreman/lib.sh" && [ "$sid" = "$(marked)" ]
+)
+# git takes any unambiguous start of a long option (`--har`, `--forc`), so a
+# long option is matched by its start. A start git itself would call
+# ambiguous is refused here too, which costs nothing: git refuses it as well.
+opt_is() { # <--long-option>...: an argument is one of these, or the start of one
+  local A O
+  for A in "${ARGS[@]}"; do
+    A=${A%%=*}
+    [[ $A == --?* ]] || continue
+    for O in "$@"; do [[ $O == "$A"* ]] && return 0; done
+  done
+  return 1
+}
+gs_stage() { # <possible directory> <git arguments>
+  local d=$1 sub w paths=0
+  local -a ARGS
+  shift
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -C) d=$(gs_dir "$d" "${2-}"); case "${2-}" in QUOTED|BT) d="" ;; esac; shift ;;
+      -C*) d="" ;;
+      -c|--namespace|--config-env|--git-dir|--work-tree) shift ;;
+      --) return ;;
+      -*) ;;
+      *) break ;;
+    esac
+    shift || return
+  done
+  sub=${1-}
+  case "$sub" in add|stage|commit) shift ;; *) return ;; esac
+  while [ $# -gt 0 ]; do
+    w=$1
+    shift
+    if [ "$sub" = commit ]; then
+      case "$w" in
+        --) return ;;
+        --message|--file|--reuse-message|--reedit-message|--author|--date|--template|--trailer|--cleanup|--fixup|--squash)
+          shift || return; continue ;;
+        --*) ARGS=("$w"); opt_is --all || continue ;;
+        -*) # A value attached to a short option ends the cluster.
+          if ! [[ $w =~ ^-[^mFCctuS]*a ]]; then
+            [[ $w =~ ^-[^mFCctuS]*[mFCct]$ ]] && shift
+            continue
+          fi ;;
+        *) continue ;;
+      esac
+    else
+      case "$w" in
+        .|./|:/|'*') ;;
+        "$TOP") w=':(top)' ;;
+        --) paths=1; continue ;;
+        --*)
+          ARGS=("$w")
+          [ "$paths" = 0 ] && opt_is --all --update --no-ignore-removal || continue ;;
+        -*[Au]*) [ "$paths" = 0 ] || continue ;;
+        *) continue ;;
+      esac
+    fi
+    if [ -z "$d" ] || gs_lane "$d" || gs_foreman 2>/dev/null; then
+      echo "Blocked: git $sub $w can stage unrelated changes in the Foreman or Fast lane. Name the files with git add -- <file1> <file2> and commit the staged changes." >&2
+      exit 2
+    fi
+    return
+  done
+}
+gs_seg() { # SEG = one simple command's words: a cd adds to GS_DS for staging and push checks
   # A redirection's descriptor is a number or a {name} (bash's named descriptor: {fd}>/dev/null cd ...).
   local i=0 n=${#SEG[@]} CALL D how w a=() keep=0 F='([0-9]*|\{[A-Za-z_][A-Za-z0-9_]*\})'
   local R='^('$F'[<>]|'$'\x1f''>)' OP='^'$F'[<>'$'\x1f'']+$'
@@ -255,14 +332,14 @@ gs_seg() { # SEG = one simple command's words: a cd adds to GS_DS; a git push wh
     elif ! [[ $w =~ ^([A-Za-z_][A-Za-z0-9_]*=.*|-.*|[{}!]|then|do|else|elif|if|while|until|time|builtin|command)$ ]]; then break; fi
     i=$((i + 1))
   done
-  case "${SEG[i]-}" in
+  how=${SEG[i]-}
+  for ((; i < n; i++)); do # command and arguments without redirections
+    w=${SEG[i]}
+    if [[ $w =~ $R ]]; then [[ $w =~ $OP ]] && i=$((i + 1)); else a+=("$w"); fi
+  done
+  case "$how" in
     cd|pushd|popd)
-      how=${SEG[i]}
-      for ((i = i + 1; i < n; i++)); do # its words, without redirections
-        w=${SEG[i]}
-        if [[ $w =~ $R ]]; then [[ $w =~ $OP ]] && i=$((i + 1)); else a+=("$w"); fi
-      done
-      i=0
+      i=1
       while [ "$i" -lt "${#a[@]}" ] && [[ ${a[i]} == -?* && ${a[i]} != -[0-9]* ]]; do
         [ "${a[i]}" = -- ] && { i=$((i + 1)); break; }
         [ "$how" != cd ] && [[ ${a[i]} == *n* ]] && keep=1 # pushd -n, popd -n: no cd
@@ -273,6 +350,14 @@ gs_seg() { # SEG = one simple command's words: a cd adds to GS_DS; a git push wh
       elif [ "$i" -ge "${#a[@]}" ]; then if [ "$how" = cd ]; then gs_cd '~'; else GS_DS+=(""); fi
       else gs_cd "${a[i]}"; fi
       return 0 ;;
+  esac
+  case "$P" in
+    *add*|*stage*|*commit*)
+      for i in "${!a[@]}"; do
+        case "${a[i]}" in git|*/git)
+          for D in "${GS_DS[@]}"; do gs_stage "$D" "${a[@]:i+1}"; done ;;
+        esac
+      done ;;
   esac
   while IFS= read -r CALL; do
     CALL=${CALL#[;\&|(/]} # the separator before git
@@ -335,18 +420,6 @@ DISCARD="(^|[;&|(/]|[[:space:]])git${GITOPTS}[[:space:]]+(reset|checkout|switch|
 arg_is() { # <ERE>: one of the call's arguments is exactly this
   local A
   for A in "${ARGS[@]}"; do [[ $A =~ ^($1)$ ]] && return 0; done
-  return 1
-}
-# git takes any unambiguous start of a long option (`--har`, `--forc`), so a
-# long option is matched by its start. A start git itself would call
-# ambiguous is refused here too, which costs nothing: git refuses it as well.
-opt_is() { # <--long-option>...: an argument is one of these, or the start of one
-  local A O
-  for A in "${ARGS[@]}"; do
-    A=${A%%=*}
-    [[ $A == --?* ]] || continue
-    for O in "$@"; do [[ $O == "$A"* ]] && return 0; done
-  done
   return 1
 }
 while IFS= read -r CALL; do
