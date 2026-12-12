@@ -210,6 +210,9 @@ the note under **Pause all projects** say what the button does, at each width.
     sum over its running hours. The tiles and the two trend charts compare with the period before: the 24 hours or the
     7 days before those. **Projection** gives four figures: when the queue is empty, the day's spend at midnight, the
     weekly limit at the reset, and the cards before the reset, with a chart of the weekly limit since the last reset.
+    The Board keeps 30 days of weekly readings in `limit-history.jsonl` and five-hour readings in
+    `limit-5h-history.jsonl` in its cache folder. Each five-hour reading includes the reset time and, when known,
+    the account folder.
     The projection is the one estimate of what is to come in the panel. A `~` before dollars shows a price that is an
     estimate. It uses the rates of the last 24 hours, in both tabs, and
     counts every hour to come as a running hour. A project whose snapshot has no rates shows the 7-day tiles and charts

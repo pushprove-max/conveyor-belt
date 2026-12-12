@@ -40,8 +40,8 @@ Every figure comes from that reading or from Claude Code's own transcripts; a
 figure with no source is null, never 0 or an estimate. Dollars are list-price
 equivalents of the transcripts' token counts: what the same
 usage would cost on the pay-as-you-go API. The reading carries no
-history, so each new sample is appended to <cache-dir>/limit-history.jsonl and
-the chart draws from that file.
+history, so the chart reads weekly samples from <cache-dir>/limit-history.jsonl.
+Five-hour samples go in limit-5h-history.jsonl beside it.
 """
 import email.utils
 import fcntl
@@ -74,7 +74,7 @@ DAY = 86400
 WEEK = 7 * DAY
 FIVE_HOURS = 5 * 3600
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
-HISTORY_KEEP = 14 * 86400
+HISTORY_KEEP = 30 * DAY
 ACCOUNT_TTL = 300  # accounts(): each account's usage is read again once its last answer is this old (dashboard.sh's TTL),
 # and after a failed read not before the `retry after <n> s` it named when that is longer
 RATE_LIMITED = "rate limited (429)"  # how usage() begins the reason of a 429: the one failure fetch() and note() wait out
@@ -248,14 +248,20 @@ run_part(PARTS[1])
 run_part(PARTS[2])
 
 
-def build(status, usage_path, now, cache_dir, projects, sessions=None, roots=None):
-    usage = None
+def cached_usage(status, usage_path):
     if status in ("fresh", "stale"):
         try:
             with open(usage_path) as f:
-                usage = json.load(f)
+                # Reused readings keep the same whole-second timestamp as their history row.
+                return json.load(f), int(os.fstat(f.fileno()).st_mtime)
         except (OSError, ValueError):
-            usage = None
+            return None, None
+    return None, None
+
+
+def build(status, usage_path, now, cache_dir, projects, sessions=None, roots=None):
+    usage, read_at = cached_usage(status, usage_path)
+    at = min(read_at, int(now)) if read_at is not None else None
     seven = (usage or {}).get("seven_day") or {}
     five = (usage or {}).get("five_hour") or {}
     # The account the reading was made for (fetch() writes it); history is kept and drawn per account.
@@ -268,10 +274,13 @@ def build(status, usage_path, now, cache_dir, projects, sessions=None, roots=Non
     live = out["usedPct"] is not None
     start = reset - WEEK if live else None
     hist_path = os.path.join(cache_dir, "limit-history.jsonl")
+    five_reset = globals()["epoch"](five.get("resets_at"))
+    five_used = five.get("utilization") if isinstance(five.get("utilization"), (int, float)) else None
+    five_live = five_reset is not None and five_reset > now
+    if five_live and five_used is not None:
+        globals()["record_five_hour"](os.path.join(cache_dir, "limit-5h-history.jsonl"), at, five_used, five_reset, now, folder)
     if live:
-        # The sample time is the reading's own (its cache file's), so a reused copy never re-records.
-        # Whole seconds: the row stores whole-second ISO, and the duplicate check compares against it.
-        rows = record(hist_path, min(int(os.stat(usage_path).st_mtime), now), used, now, folder)
+        rows = globals()["record"](hist_path, at, used, now, folder)
     else:
         rows = read_history(hist_path, folder)
     # The cache write share is a rolling 24 h, so the first day after a reset reads back before the window start.
@@ -279,16 +288,14 @@ def build(status, usage_path, now, cache_dir, projects, sessions=None, roots=Non
     places, api_places = [], []
     loaded = requests(projects, os.path.join(cache_dir, "limit-requests.json"), since, now, places=places) if live else None
     reqs = [r for r in loaded if r[0] >= start] if loaded is not None else None
-    five_reset = epoch(five.get("resets_at"))
-    five_used = five.get("utilization") if isinstance(five.get("utilization"), (int, float)) else None
     out.update({
         "account": account,
         # When the figures were read: the usage file's own time (dashboard.sh's cached() replaces it only on a read that worked).
-        "readAt": iso(int(os.stat(usage_path).st_mtime)) if live else None,
+        "readAt": globals()["iso"](read_at) if live else None,
         "windowStart": iso(start) if live else None,
         "resetsAt": iso(reset) if live else None,
         "fiveHour": {"start": iso(five_reset - FIVE_HOURS), "end": iso(five_reset), "usedPct": five_used}
-        if live and five_reset is not None and five_reset > now else None,
+        if live and five_live else None,
         "history": [{"at": iso(a), "pct": p} for a, p in rows if live and start <= a <= now],
         "requests": len(reqs) if reqs is not None else None,
         "cost": cost(reqs, used, start, now) if reqs is not None else None,
