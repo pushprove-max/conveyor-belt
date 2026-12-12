@@ -386,7 +386,10 @@ see only that project. It shows:
   `<time>` is when the first waiter of this stop ended, or stopped its watchers to move to a new install. Tries to start it again do not change that time, and a new waiter that stops before it starts
   its watchers does not change it either. With a
   waiter that leaves the `conveyor` watcher out, `<time>` is when the waiter wrote it down
-- last, the Foreman's waiter: `waiter: listening`, `waiter: starting again` or `waiter: down: <why>`
+- last, the Foreman's waiter: `waiter: listening`, `waiter: starting again` or `waiter: down: <why>`.
+  When the process still runs but Conveyor cannot tell if it is the waiter, the reason is
+  `cannot verify the waiter`. Conveyor does not record a stop for that process. If the process started at a
+  different time from the one Conveyor recorded, the waiter has stopped and another process has its PID.
 
 The Foreman uses this command for its status checks. Its rules also tell it to run short commands in the foreground,
 to put several checks into one command, and to read an image only when you ask or a check needs it.

@@ -173,13 +173,15 @@ lockfree() { printf '%s\n' "$BASHPID $EPOCHREALTIME" > "$FD/claim.turn"; exec 9>
 ended_line() { case ${1#* * } in 'ended: '*) return 0 ;; esac; return 1; }
 # Old Claude waiters wrote only the first line. New ones also identify the process by its start time.
 waiter_matches() {
-  local pid birth='' written
+  # Return 2 only when ps identifies a different process, 1 when unsure.
+  local pid birth='' written args actual
   {
     read -r pid _ || return 1
     if read -r birth; then [ -n "$birth" ] || return 1; fi
   } 2>/dev/null < "$FD/waiter.pid" || return 1
   [[ $pid =~ ^[1-9][0-9]*$ && $pid = "$1" ]] || return 1
-  [[ $(ps -o args= -p "$pid" 2>/dev/null) = *"/conveyor/foreman/waiter.sh"* ]] || return 1
+  args=$(ps -ww -o args= -p "$pid" 2>/dev/null) && [ -n "$args" ] || return 1
+  [[ $args = *"/conveyor/foreman/waiter.sh"* ]] || return 2
   if [ -z "$birth" ]; then
     [ "${2:-}" = signal ] || return 0
     # A legacy waiter must already have been running when it wrote its one-line record.
@@ -187,22 +189,31 @@ waiter_matches() {
     birth=$(p_started "$pid") && [ -n "$birth" ] || return 1
     [ "$(LC_ALL=C p_date "$birth" +%s)" -le "$written" ] || return 1
   else
-    [ "$(ps -o lstart= -p "$pid" 2>/dev/null)" = "$birth" ] || return 1
+    actual=$(ps -o lstart= -p "$pid" 2>/dev/null) && [ -n "$actual" ] || return 1
+    [ "$actual" = "$birth" ] || return 2
   fi
   [ -f "$FD/waiter.lock" ] || return 1
   flock -n "$FD/waiter.lock" true && return 1
   [ "$?" = 1 ]
 }
 last_waiter_line() { grep -Ev '^[^ ]+ [0-9]+ Claude limit ' "$FD/waiter.log" 2>/dev/null | tail -n 1; }
-# waiter_state: the Foreman's waiter now, one line. "listening" while the pid waiter.pid names runs waiter.sh; else,
-# from the last waiter line in waiter.log (skip limit polls), "starting again" for a minute after it was written, then
+# waiter_state: "listening" for a verified waiter. If verification fails, a pid change during the check gives
+# "starting again" and an unidentified live pid gives "down: cannot verify the waiter". Neither writes an end line.
+# For a gone waiter, the last waiter.log line (skip limit polls) gives "starting again" for a minute, then
 # "down: <why the waiter ended>". A waiter killed with no chance to write leaves another line last, which says nothing
 # of when it ended: the first read that finds it so writes its end line then, so the minute counts from that read.
 waiter_state() {
-  local pid='' line t
+  local pid='' current='' line t match
   { read -r pid _ < "$FD/waiter.pid"; } 2>/dev/null
-  if waiter_matches "$pid"; then echo listening; return; fi
+  if waiter_matches "$pid"; then echo listening; return; else match=$?; fi
   line=$(last_waiter_line)
+  # A takeover can change the pid during the check. A reused pid can still pass kill -0.
+  { read -r current _ < "$FD/waiter.pid"; } 2>/dev/null
+  [ "$current" = "$pid" ] || { echo 'starting again'; return; }
+  if [[ $match != 2 && $pid =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
+    echo 'down: cannot verify the waiter'
+    return
+  fi
   [ -n "$line" ] || { echo 'down: no waiter has run yet; the end of the next turn starts one'; return; }
   { ended_line "$line" || printf '%s %s ended: it was killed with no time to say why (its last line: %s)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${pid:--}" "${line#* * }" >> "$FD/waiter.log"; } 2>/dev/null
   line=$(last_waiter_line)
