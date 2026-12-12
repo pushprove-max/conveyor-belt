@@ -489,12 +489,17 @@ t_planstop() {
 # runner, which no longer takes a TERM then, recorded the run done. The case holds the plans' index lock so the
 # runner waits at it past that point; the stop is let go on once it has sent its TERM and waits for the runner.
 t_planstopdone() {
-  local id fd sp
+  local id fd sp g
   pl_setup
   mkfifo "$STUB/pl-gate" || fail "the gate could not be made"
   id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  # The open blocks until the run's CLI opens the gate. The runner takes the plans' index lock for its grounding
+  # writes before it starts the CLI (planrun()), so the case takes that lock only once the CLI waits at the gate. Bug
+  # of the case: it took the lock first, and the runner then never started the CLI. A CLI that never comes is ended
+  # by the file's timeout.
+  exec {g}> "$STUB/pl-gate"
   exec {fd}>>"$ST/plans/index.lock" && flock "$fd" || fail "the plans' index lock could not be taken"
-  timeout "$(loadlimit 60)" bash -c 'echo go > "$1"' _ "$STUB/pl-gate" || fail "the run's CLI never came to the gate: $(cat "$ST/plans/$id/runs/"*.err)"
+  echo go >&"$g"; exec {g}>&-
   wait_until "pl_under $(pl_rec "$id" .pid) flock" || fail "the runner never came to the plans' lock"
   loop plan stop "$id" > "$T/$CASE/stop" 2>&1 {fd}>&- & sp=$! # the lock's descriptor closed: a copy of it holds the lock
   # The stop's process is found by its command line: the case runner may start it in its zygote, not under $sp.
