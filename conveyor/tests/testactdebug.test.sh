@@ -73,10 +73,12 @@ cs=$(awk -F'\t' -v f="$1" '$1 == "fail" && $2 == f && $3 != "" { print $3 }' "$C
 [ -n "$cs" ] || cs=$(declare -F | sed -n 's/^declare -f t_//p')
 for c in $cs; do "t_$c" >> "$STUB/td-ran.${PWD##*/}"; done
 EOF
-  tune --arg c "bash $STUB/td-file" '.test.fileCommand = $c'
+  tune --arg c "bash $STUB/td-file" '.test.fileCommand = $c | .models.allowed.claude += ["m-debug", "sonnet"]
+    | .models.allowed.codex = ["x-debug1", "x-debug2"]'
   # stub: claude and codex as one debugger, so a case sees what each was given and did, and holds it running.
   cat > "$STUB/td-cli" <<'EOF'
 #!/usr/bin/env bash
+[ "$*" != "debug models" ] || exit 1 # Codex reports no models. This lookup starts no session.
 . "$STUB/wait-poll"
 id=${PWD##*/}
 printf '%s\n' "${0##*/} $*" > "$STUB/td-args.$id"; p=$(cat); printf '%s\n' "$p" > "$STUB/td-prompt.$id"
@@ -99,12 +101,15 @@ EOF
 # TAMAX running actions (two others run here, so the second debugger waits as queued).
 t_tadebug() {
   tdsetup; local ids a b sha wt id out
+  # A stale Codex model used to start the whole round, including the valid first debugger.
+  tdrefused 'codex runs the models x-debug1, x-debug2, not m-debug; no session started' \
+    tests/x.test.sh one claude:m-debug:high codex:m-debug:medium
   sha=$(git -C "$R" rev-parse HEAD)
   mkdir -p "$ST/testactions" || fail "the test actions' folder could not be made"
   for id in 0000000000r1 0000000000r2; do
     jq -cn --arg id "$id" --argjson p "$$" '{id: $id, action: "run", state: "running", pid: $p, asked: 1}' > "$ST/testactions/$id.json"
   done
-  ids=$(loop testaction debug tests/x.test.sh one claude:m-debug:high codex:x-debug1:low 2>&1) || fail "testaction debug tests/x.test.sh one claude:m-debug:high codex:x-debug1:low was refused: $ids"
+  ids=$(loop testaction debug tests/x.test.sh one claude:m-debug:high codex:x-debug1:medium 2>&1) || fail "testaction debug tests/x.test.sh one claude:m-debug:high codex:x-debug1:medium was refused: $ids"
   a=$(sed -n 1p <<<"$ids") b=$(sed -n 2p <<<"$ids")
   [[ $a =~ ^[0-9a-f]{12}$ && $b =~ ^[0-9a-f]{12}$ ]] && [ "$(wc -l <<<"$ids")" = 2 ] || fail "testaction debug with 2 debuggers did not print 2 ids: $ids"
   # Polled: each session runs in the background, apart from the ask; its record is the only sign of how far it is.
@@ -116,8 +121,8 @@ t_tadebug() {
     wait_until "[ \"\$(tarec $id .state)\" = done ]" "cat '$ST/testactions/$id.json' '$ST/testactions/$id.err'" || fail "testaction debug: the debugger $id did not end done"
   done
   out=$(jq -sc 'map([.action, .file, .case, .cli, .model, .effort, .commit, .round, .limit])' "$ST/testactions/$a.json" "$ST/testactions/$b.json")
-  [ "$out" = "[[\"debug\",\"tests/x.test.sh\",\"one\",\"claude\",\"m-debug\",\"high\",\"$sha\",\"$a\",2700],[\"debug\",\"tests/x.test.sh\",\"one\",\"codex\",\"x-debug1\",\"low\",\"$sha\",\"$a\",2700]]" ] \
-    || fail "testaction debug tests/x.test.sh one claude:m-debug:high codex:x-debug1:low: the records do not hold each debugger's action, case, CLI, model, effort, main's commit, one round and the 45-minute limit: $out"
+  [ "$out" = "[[\"debug\",\"tests/x.test.sh\",\"one\",\"claude\",\"m-debug\",\"high\",\"$sha\",\"$a\",2700],[\"debug\",\"tests/x.test.sh\",\"one\",\"codex\",\"x-debug1\",\"medium\",\"$sha\",\"$a\",2700]]" ] \
+    || fail "testaction debug tests/x.test.sh one claude:m-debug:high codex:x-debug1:medium: the records do not hold each debugger's action, case, CLI, model, effort, main's commit, one round and the 45-minute limit: $out"
   for id in "$a" "$b"; do
     wt=$T/$CASE/cards/testactions/$id
     [ "$(cat "$STUB/td-where.$id")" = "$wt"$'\n'"$sha"$'\ndetached\nwrite 0' ] || fail "the debugger $id did not work in a writable detached worktree of main at $wt: $(cat "$STUB/td-where.$id")"
@@ -140,7 +145,7 @@ t_tadebug() {
   jq -e --arg g "$(git -C "$R" rev-parse --path-format=absolute --git-common-dir)" '.sandbox | .enabled == true and .failIfUnavailable == true and .autoAllowBashIfSandboxed == true and .allowUnsandboxedCommands == false
     and (.filesystem.allowWrite | index("/tmp")) and .filesystem.denyWrite == [$g]' <<<"$out" > /dev/null \
     || fail "the claude debugger's commands do not run in a sandbox that holds them in its worktree, with main's Git folder denied: $(cat "$STUB/td-args.$a")"
-  grep -q -- '-s workspace-write .*-m x-debug1 -c model_reasoning_effort="low"' "$STUB/td-args.$b" || fail "the codex debugger was not started on its model and effort in a sandbox it may write: $(cat "$STUB/td-args.$b")"
+  grep -q -- '-s workspace-write .*-m x-debug1 -c model_reasoning_effort="medium"' "$STUB/td-args.$b" || fail "the codex debugger was not started on its model and effort in a sandbox it may write: $(cat "$STUB/td-args.$b")"
   # The brief asks for the report's headings in their order, in at most 80 lines, and names the case.
   out=$(cat "$STUB/td-prompt.$a")
   [ "$(grep -oE '^(Cause|Evidence|Fault|Runs|Fix):' <<<"$out" | paste -sd ' ')" = 'Cause: Evidence: Fault: Runs: Fix:' ] && grep -qF 'at most 80 lines' <<<"$out" \

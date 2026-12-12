@@ -3334,7 +3334,8 @@ Then the button names each case of the issue, and so does its result, because th
 Each case on a line of the Failures list of an open row, and each case that is kept off as flaky, has a Debug button.
 Debug opens the "Debug a case" box under that list. The box has 1 to 3 debugger rows, each with a CLI (claude or
 codex, when the build machine has it), a model and an effort. The first row shows the Tests model when it uses one
-of these CLIs. Under the rows, the box says how many debuggers you can start and how long each can run. Click
+of these CLIs. If a model is not in force for its CLI, Conveyor lists the models you can use and starts no
+debuggers. Under the rows, the box says how many debuggers you can start and how long each can run. Click
 "Start <n> debuggers" to start one debugger for each row (`conveyor.sh testaction debug`). Cancel starts
 nothing. The Debug run box of the file then shows the report of each debugger side by side (on a phone, one under
 the other): its CLI, model, effort and state, the Fault and Runs of its report as chips ("fault in the test",

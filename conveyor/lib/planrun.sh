@@ -144,16 +144,12 @@ planrunusd() {
 # A Claude plan runs on an account free of the cards' guard, else on the cards' own while the guard lets them go on
 # (planacct()); PLANSHARED is set (1) for the cards' own, read by plango() for the start event.
 planseat() {
-  local hc x es allowed
+  local hc x es
   [[ -n $1 && " $CLINAMES " == *" $1 "* ]] || { plandie "a plan runs on ${CLINAMES// /, }, not ${1:-no CLI}; nothing started"; return; }
   modelname "$2" || { plandie "\"$2\" is no model name; nothing started"; return; }
   case $1 in
     claude | codex)
-      modelsallowed allowed && x=$(jq -er --arg c "$1" --arg m "$2" '
-        .[$c] | arrays | select(all(.[]; type == "string" and length > 0))
-        | if index($m) then "" elif length == 0 then "none" else join(", ") end' <<<"$allowed") \
-        || { plandie "the models in force could not be read; nothing started"; return; }
-      [ -z "$x" ] || { plandie "$1 runs the models $x, not $2; nothing started"; return; } ;;
+      modelallowed "$1" "$2" x || { plandie "$x; nothing started"; return; } ;;
     opencode) [[ $2 =~ ^opencode:[^/[:space:]]+/[^[:space:]]+$ ]] || { plandie "an OpenCode model is named opencode:<provider>/<model>, not $2; nothing started"; return; } ;;
     antigravity) [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]] || { plandie "\"$2\" is no agy model; nothing started"; return; } ;;
   esac
