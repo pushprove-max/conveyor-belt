@@ -109,7 +109,7 @@ class MockupLeft(unittest.TestCase):
             fh.write("<html>" + "x" * (size - 6))
         return p
 
-    def transcript(self, *calls):
+    def transcript(self, *calls, timestamp=None):
         """Writes the transcript: a tool call an entry, each (tool name, input), or (tool name, input, (is_error,
         output)) with its result in the next entry."""
         parts = []
@@ -117,7 +117,8 @@ class MockupLeft(unittest.TestCase):
             parts.append({"type": "tool_use", "id": f"t{k}", "name": name, "input": inp})
             parts += [{"type": "tool_result", "tool_use_id": f"t{k}", "is_error": e, "content": out} for e, out in res]
         with open(self.tr, "w") as fh:
-            fh.writelines(json.dumps({"cwd": self.d, "message": {"content": [p]}}) + "\n" for p in parts)
+            fh.writelines(json.dumps({"cwd": self.d, "timestamp": timestamp, "message": {"content": [p]}}) + "\n"
+                          for p in parts)
 
     def left(self, args, session=None):
         with mock.patch.object(filing_plan, "_session", return_value=session or ("s1", [self.tr])):
@@ -131,6 +132,35 @@ class MockupLeft(unittest.TestCase):
         self.assertIn("--mockup <file>", why, "planissues with no --mockup after a 100 KiB + 1 HTML file was opened")
         self.assertIn(os.path.realpath(self.big), why)
         self.assertNotIn("edge.html", why, "an HTML file of 100 KiB exactly is no mockup by the size rule")
+
+    def test_another_plans_mockup_needs_only_this_plans_no_mockup_ruling(self):
+        # An earlier plan's HTML blocked even a plan the owner confirmed had no mockup.
+        plan = os.path.join(self.d, "plan.md")
+        opened = "2026-12-04T10:00:04Z"
+        self.transcript(("Read", {"file_path": self.big}), ("Read", {"file_path": plan}), timestamp=opened)
+        args = ("planissues", plan, "One", BODY)
+        question = "Does the plan `plan.md` have no mockup?"
+        row = dict(ask(question), answer="Yes")
+        log = os.path.join(self.d, "rulings.jsonl")
+        with mock.patch.object(filing_plan.common, "FD", self.d):
+            for bad in (None, dict(row, session="s2"), dict(row, void=True), dict(row, utc=opened),
+                        dict(row, utc="2026-12-04T10:00:03Z"), dict(row, question="No mockup for other-plan.md?"),
+                        dict(row, answer="No"), dict(row, question="File plan.md?"), typed("plan.md has no mockups")):
+                with open(log, "w") as fh:
+                    if bad:
+                        print(json.dumps(bad), file=fh)
+                self.assertIn(f'ask the owner by the picker "{question}" and run the ask again', self.left(args), bad)
+            with open(log, "a") as fh:
+                print(json.dumps(row), file=fh)
+            self.assertEqual(self.left(args), "")
+            with open(log, "w") as fh:
+                print(json.dumps(typed("plan.md has no mockup")), file=fh)
+            with mock.patch.object(filing_plan, "_session", return_value=("s1", [self.tr])), \
+                    mock.patch.object(common_filing.plugin_issue, "refusal", return_value=("", "")), \
+                    mock.patch.object(common_filing, "askfiling", return_value=0) as file_plan, \
+                    mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_ASK": ""}):
+                self.assertEqual(common_filing.ask("alpha", self.d, *args), (0, ""))
+                file_plan.assert_called_once()
 
     def test_line_continuation_inside_double_quotes_opens_the_file(self):
         # Bug this would catch: Bash takes a backslash and line break out inside double quotes too, so

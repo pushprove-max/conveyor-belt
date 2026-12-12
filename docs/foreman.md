@@ -721,7 +721,10 @@ stop the command before it files an issue. Without `--mockup`, the command refus
 and `foreman.sh ask` refuses the run when the Foreman's session opened an HTML file over 100 KiB, opened as a plan
 file is (see the list below). A file counts by the
 larger of its size now and the part of it that the session saw, and a file removed since counts too. Each refusal names
-`--mockup <file>`. The Foreman still stores the mockup with `ask <project> mockup` for each filed issue with a
+`--mockup <file>`. If the HTML file belongs to another plan, you can clear the session check after the Foreman
+opens this plan in the same session. Type `plan.md has no mockup` or answer Yes when the picker asks
+"Does the plan `plan.md` have no mockup?" Use the actual file name. The Foreman can then run the ask again.
+The Foreman still stores the mockup with `ask <project> mockup` for each filed issue with a
 `Mockup lines:` line.
 
 A body can write `Depends on: @<k>` for the k-th issue of the same command, where k is lower than the body's own

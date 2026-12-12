@@ -114,7 +114,8 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     (else nothing). Its stdout is this process's own, or comes back with capture (stderr with it with merge, else to
     err: this process's own by default). An issue it files (card, testissue, parts <parent> --new, planissues) is refused (exit
     2, nothing filed) when a body has no benefit line (benefit_line) or does not pass issueform, the mockup Controls check or the Data check (_bodies), a planissues with no
-    `--mockup <file>` when the session has opened a mockup (filing_plan.mockup_left), and one about Conveyor itself in
+    `--mockup <file>` when the session opened a mockup unless the owner confirmed this plan has none
+    (filing_plan.mockup_left), and one about Conveyor itself in
     a host project (plugin_issue.refusal, of all its words after the command), then runs as askfiling. (exit,
     stdout)."""
     e = dict(os.environ, **(envs or {}))
