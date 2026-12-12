@@ -161,6 +161,12 @@ test('a change of the visible wording cancels its yes, and File stays off until 
   assert.equal(chip(w, 2, 'visible'), 'Visible change needs your yes');
   assert.ok(fileOff(w));
   assert.equal(why(w), 'Approve the visible change of @2 first.');
+  // Bug it catches: the yes button drawn under the wording, apart from the card's chip row (the mockup puts it beside
+  // the state chips), or the wording block moved into the row with it.
+  const yes = $(w, '#plan-file-yes-2');
+  assert.equal(yes.textContent, 'Approve visible wording');
+  assert.ok(yes.parentElement.matches('.plan-file-issue[data-at="2"] > .plan-file-states'), 'the yes button is in @2\'s chip row');
+  assert.ok(yes.parentElement.nextElementSibling.matches('.plan-file-visible'), 'the wording block stays under the chip row');
   $(w, '.plan-file-issue[data-at="2"] details.plan-file-md').open = true;
   $(w, '#plan-file-preview').scrollTop = 40;
   $(w, '#plan-file-yes-2').click();

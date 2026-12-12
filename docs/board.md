@@ -937,7 +937,7 @@ If the plan changes while the preflight runs, the Board keeps no answer, and the
 If this stage closes while the preflight runs, the bar shows the answer.
 If the stored batch is not one that a filing takes, the box shows no issues, the stage gives no count of them, and its stage button says "Batch refused": run the preflight to see why. **File N held issues** is on only when the preflight of the plan's revision now passes, and you approved
 each visible change. An issue with a section `## What customers or staff will see` that names a change shows
-**Approve visible wording**. A `Visible change approved:` line in the body is not your yes. Your yes holds only for
+**Approve visible wording** in its row of chips, with the wording under that row. A `Visible change approved:` line in the body is not your yes. Your yes holds only for
 that wording. If the planner changes the wording, the yes is
 cancelled and the issue shows **Wording changed: approve it again**. The yes stays in this browser tab only, and puts
 no `Visible change approved:` line in the issue. **File** asks you to confirm in the bar, with the

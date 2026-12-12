@@ -139,13 +139,15 @@
       states.append(c);
     });
     card.append(top, states);
+    // The yes button sits in the chip row, beside the state chips (as the mockup has it); the wording stays under the row.
     if (s.need === 'ask' || s.need === 'changed') {
       const b = h('button', 'btn btn-sm', s.need === 'changed' ? 'Approve the new wording' : 'Approve visible wording');
       b.type = 'button'; b.id = `plan-file-yes-${x.at}`;
       b.addEventListener('click', () => api.approve(x.at, s.text));
+      states.append(b);
       const v = h('div', 'why-block plan-file-visible');
       v.append(h('strong', 'why-label', `${SEE.slice(3)}:`), fill(ctx, h('span'), s.text));
-      card.append(v, b);
+      card.append(v);
     }
     const d = h('details', 'plan-file-md'), pre = h('pre', 'plan-file-body', x.body);
     d.append(h('summary', null, 'Exact Markdown body, as it is filed (a Depends on line names @k by its number once @k is filed)'), pre);
