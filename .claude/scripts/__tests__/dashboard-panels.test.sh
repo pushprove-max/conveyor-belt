@@ -38,6 +38,10 @@ parts() {
 }
 q() { local o; o=$(panels | jq -c "$1") || fail "the parts were not built ($1)"; [ "$o" = "$2" ] || fail "$3: $1 gave $o, not $2"; }
 
+# Publishing must keep each Conveyor's guard windows even when another snapshot has none.
+parts '{"limit": null}' "$(snap)" "$(snap '{"metrics":{"guardWindows":[{"holds":2}]}}')"
+q '[.panels.metrics.data.records[].guardWindows]' '[[],[{"holds":2}]]' "guard windows lost or assigned to the wrong Conveyor"
+
 # Bug it catches: a --publish after the weekly reset sent last week's limit readings as this week's (limitHistory),
 # as the kept limit part still held them; a part whose reset is still ahead keeps its readings.
 ROWS='[{"at": "2026-12-08T10:00:00Z", "pct": 80}]'

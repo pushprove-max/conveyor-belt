@@ -30,7 +30,14 @@
     if (!Number.isFinite(lp.ptsPerHour)) return IDLE;  // Number.isFinite: false for a value of no number type too
     return Number.isFinite(lp.hoursToReset) ? why : 'the time of the reset was not read';
   }
-  window.DASH_METRICS_RULES = { resetWhy };
+  function guardRows(windows, stamp, sec, pct) {
+    const peak = (v) => pct(Number.isFinite(v) ? v / 100 : null);
+    return objs(windows).filter((w) => Number.isFinite(Date.parse(w.resetsAt))).map((w) => [
+      w.account || 'Default', stamp(Date.parse(w.resetsAt), { date: true }),
+      peak(w.peakFiveHourPct), peak(w.peakWeeklyPct), sec(w.guardSec), w.holds, w.warmPings, w.warmCold,
+    ]);
+  }
+  window.DASH_METRICS_RULES = { resetWhy, guardRows };
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
   const objs = (v) => (Array.isArray(v) ? v.filter(obj) : []);
   const h = (...a) => C.h(...a);
@@ -225,7 +232,7 @@
   }
 
   // A table of a head row and body rows; each cell [text, class] or a node.
-  function table(heads, rows) {
+  function table(heads, rows, h = C.h) {
     const t = h('table', 'metrics-table'), thead = h('thead'), top = h('tr'), body = h('tbody');
     heads.forEach((x, i) => top.append(h('th', i ? 'r' : null, x)));
     thead.append(top);
@@ -477,6 +484,6 @@
   }
   window.DASH_APP.part('metrics-rates', function (shared) {
     K = shared;
-    return { has, head, sections };
+    return { has, head, sections, table };
   });
 })();

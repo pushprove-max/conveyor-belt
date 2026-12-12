@@ -217,6 +217,11 @@ the note under **Pause all projects** say what the button does, at each width.
     estimate. It uses the rates of the last 24 hours, in both tabs, and
     counts every hour to come as a running hour. A project whose snapshot has no rates shows the 7-day tiles and charts
     in their place.
+  - **Five-hour guard windows** shows the last 20 windows for the selected Conveyor in both **Metrics** tabs.
+    Each row gives the account, reset time and highest readings of the five-hour and weekly limits during that window.
+    A dash means no reading. **Guard wait** estimates time on hold from samples. **Holds** counts holds that began
+    in the window. **Cold cache** counts how many keep-warm pings found the cache cold.
+    The table stays hidden if the snapshot has no windows in `metrics.guardWindows`.
   - **Metrics** data also splits the cards of the 24 hours and the 7 days by origin. The card's picked line gives
     the origin: `github-issue`, `split-slice` (a split part, as a GitHub issue or a card with no issue),
     `review-followup` (a review follow-up, as a GitHub issue or a card with no issue), `main-red`, `release-fix`
