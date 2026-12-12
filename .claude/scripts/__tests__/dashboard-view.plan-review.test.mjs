@@ -30,6 +30,8 @@ const ROUND = { round: 1, state: 'done', key: { commitSha: 'b'.repeat(40), planR
 // seats), and ROUND.
 const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 2,
   created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.6, saved: { decision: true, mockup: true, review: true, filed: false },
+  batch: [1, 2].map((at) => ({ at, title: 'Issue ' + at, body: 'Details', ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' })),
   decisions: [{ id: 'D-01', title: 'Store', options: [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }] }, { id: 'D-02', title: 'Layout', options: [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }] }],
   mockups: [{ name: 'v1', sha256: SHA }], seatsMax: 6, round: ROUND, batchFresh: true,
   seatUsd: [{ cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium', usd: 0.3, n: 2 }, { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 1.2, n: 1 }] };
@@ -40,7 +42,7 @@ const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opu
 // lays nothing out.
 async function page(stage = 4, plan = PLAN) {
   const d = full();
-  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.1-sol'] };
+  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.1-sol', 'gpt-6.2-sol'] };
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(Array.isArray(plan) ? plan : [plan]) });
   w.planPosts = [];
@@ -115,6 +117,18 @@ test('Stop review on a running round sends a stop that names the round, and the 
 // removed (a round needs 1); or a seat changed after Review plan was armed while the bar keeps the old seats to send.
 test('the reviewers are 1 to 6, each with its own lens', async () => {
   const w = await page();
+  const toggle = (label) => {
+    const s = $(w, '.plan-review summary'), before = s.parentNode.open;
+    assert.equal(s.textContent, 'Next review · ' + label);
+    s.click();
+    assert.equal(s.parentNode.open, !before);
+  };
+  toggle('1 seat + Judge');
+  pickIn(w, '#plan-rv-lens-1', 'architecture');
+  pickIn(w, '#plan-rv1-model', 'codex gpt-6.2-sol');
+  pickIn(w, '#plan-rv1-effort', 'low');
+  assert.equal($(w, '#plan-rv1-effort').value, 'low');
+  pickIn(w, '#plan-rv1-effort', 'medium');
   assert.deepEqual(lenses(w), ['architecture']);
   assert.ok($(w, '#plan-rv-del-1').disabled, 'the one reviewer cannot be removed');
   $(w, '#plan-rv-run').click();
@@ -122,10 +136,21 @@ test('the reviewers are 1 to 6, each with its own lens', async () => {
   assert.ok($(w, '#plan-confirm'), 'Review plan is armed in the bar');
   $(w, '#plan-rv-add').click();
   assert.ok(!w.document.getElementById('plan-confirm'), 'a seat added drops the armed review');
+  $(w, '#plan-rv-judge').click();
+  toggle('2 seats');
+  toggle('2 seats');
+  pickIn(w, '#plan-rv-lens-2', 'tests');
+  pickIn(w, '#plan-rv2-model', 'claude claude-opus-5-5');
   for (let n = 3; n <= 6; n += 1) $(w, '#plan-rv-add').click();
   assert.equal(lenses(w).length, 6);
   assert.ok($(w, '#plan-rv-add').disabled, '+ Add reviewer stops at 6');
-  assert.match($(w, '#plan-rv-add').textContent, /\(6\/6\)/);
+  toggle('6 seats');
+  toggle('6 seats');
+  assert.deepEqual(lenses(w).slice(0, 2), ['architecture', 'tests']);
+  assert.equal($(w, '#plan-rv1-model').value, 'codex gpt-6.2-sol');
+  assert.equal($(w, '#plan-rv1-effort').value, 'medium');
+  assert.equal($(w, '#plan-rv2-model').value, 'claude claude-opus-5-5');
+  assert.equal($(w, '#plan-rv-judge').checked, false);
   $(w, '#plan-rv-add').click();
   assert.equal(lenses(w).length, 6, 'a click on the stopped button adds none');
   pickIn(w, '#plan-rv-lens-2', 'scope');
@@ -143,22 +168,22 @@ test('each reviewer and the Judge have their own seat and estimate, and Review p
   $(w, '#plan-rv-add').click(); $(w, '#plan-rv-add').click();
   assert.equal($(w, '#plan-rv-est-reviewers').textContent, 'Reviewers ~$0.90', '3 Codex reviewers at $0.30 a seat');
   assert.equal($(w, '#plan-rv-est-judge').textContent, 'Judge ~$1.20', 'the Claude Judge at its own model\'s cost');
-  pickIn(w, '#plan-rv2-cli', 'claude');
-  assert.equal($(w, '#plan-rv2-model').value, 'claude-opus-5-5', 'reviewer 2 on its own seat');
-  assert.equal($(w, '#plan-rv1-cli').value, 'codex', 'reviewer 1 keeps its seat');
+  pickIn(w, '#plan-rv2-model', 'claude claude-opus-5-5');
+  assert.equal($(w, '#plan-rv2-model').value, 'claude claude-opus-5-5', 'reviewer 2 on its own seat');
+  assert.equal($(w, '#plan-rv1-model').value, 'codex gpt-6.1-sol', 'reviewer 1 keeps its seat');
   assert.equal($(w, '#plan-rv-est-reviewers').textContent, 'Reviewers ~$1.80', 'reviewer 2 at the Claude seat\'s cost');
-  pickIn(w, '#plan-rvjudge-cli', 'codex');
+  pickIn(w, '#plan-rvjudge-model', 'codex gpt-6.1-sol');
   assert.equal($(w, '#plan-rv-est-judge').textContent, 'Judge ~$0.30', 'the Judge at its new model\'s cost');
   await review(w);
   const effort = (k) => $(w, `#plan-${k}-effort`).value, post = w.planPosts.at(-1);
   assert.equal(post.url, `api/plans/${PLAN.id}/review`);
-  assert.deepEqual(post.body, { repo: post.body.repo, seats: [{ cli: 'codex', model: 'gpt-6.1-sol', effort: effort('rv1'), lens: 'architecture' },
-    { cli: 'claude', model: 'claude-opus-5-5', effort: effort('rv2'), lens: 'security' }, { cli: 'codex', model: 'gpt-6.1-sol', effort: effort('rv3'), lens: 'ux' }],
+  assert.deepEqual(post.body, { repo: post.body.repo, seats: [{ cli: 'codex', model: 'gpt-6.1-sol', effort: effort('rv1'), lens: 'scope' },
+    { cli: 'claude', model: 'claude-opus-5-5', effort: effort('rv2'), lens: 'architecture' }, { cli: 'codex', model: 'gpt-6.1-sol', effort: effort('rv3'), lens: 'accessibility' }],
   judge: { cli: 'codex', model: 'gpt-6.1-sol', effort: effort('rvjudge') } });
   assert.match($(w, '#plan-bar').textContent, /review round 2 started/);
   $(w, '#plan-rv-judge').click();
   await settle();
-  assert.equal($(w, '#plan-rv-est-judge').textContent, 'Judge ~$0.00', 'no Judge, no Judge cost');
+  assert.equal($(w, '#plan-rv-est-judge').textContent, 'Judge off', 'no Judge, no Judge cost');
   assert.equal($(w, '#plan-rv-est-reviewers').textContent, 'Reviewers ~$1.80', 'the reviewers\' estimate does not change with the Judge');
 });
 
@@ -435,13 +460,15 @@ test('/review on a plan whose Review plan is locked arms nothing and says why', 
   assert.deepEqual(w.planPosts, []);
 });
 
-// A plan whose batch is not drafted from its decisions and mockups as they are (`plan review` refuses it), on stage 4,
-// with Review plan clicked and confirmed (in list, PLAN with no fresh batch and the plans after it): its draft run
-// (run 3) is read first with its start event alone (the engine writes it before the draft runs).
-async function confirmDraft(list = [{ ...PLAN, batchFresh: false }]) {
+// A draft with no mockup uses the saved picks. Only its start event is available at first.
+const empty = { ...PLAN, batch: null, batchFresh: false, mockups: [], round: null, saved: { ...PLAN.saved, mockup: false, review: false } };
+async function confirmDraft(list = [empty]) {
   const w = await page(4, list);
   w.logReply = { events: [{ run: 3, kind: 'start', cli: 'claude' }], cursor: 1, more: false };
-  $(w, '#plan-rv-run').click();
+  const draft = $(w, '#plan-rv-draft');
+  assert.equal(draft.textContent, list[0].batch ? 'Draft again' : 'Draft issues');
+  draft.click();
+  assert.deepEqual(w.planPosts, []);
   await settle();
   const bar = $(w, '#plan-bar').textContent;
   $(w, '#plan-confirm').click();
@@ -454,43 +481,89 @@ async function endDraft(w, end) {
   advance(w, 2000); await settle(); await settle(); await settle();
   return w.planPosts.map((p) => p.url);
 }
-async function draftThenReview(end) {
+test('a draft without a mockup never buys a review until Run review is confirmed', async () => {
   const { w, bar } = await confirmDraft();
-  const before = w.planPosts.map((p) => p.url);
-  return { w, bar, before, urls: await endDraft(w, end) };
-}
-
-// Bug it catches: Review plan on a plan whose batch is stale sent `plan review` at once, which the engine refuses
-// ("run plan draft"), so the owner had to draft from the CLI; a review sent while the draft still runs (before its end
-// event); or a confirmation that hid the draft's cost or called what is left of the cap its most.
-test('Review plan with no fresh batch drafts it first and sends the review once the draft ends done', async () => {
-  const { w, bar, before, urls } = await draftThenReview('done');
-  assert.match(bar, /Draft the issues of plan 0123456789ab .*\(no estimate; the plan's cap has \$4\.40 left, and the draft stops when its reported cost gets to it, so it can cost more\), then run plan review .*\(reviewers ~\$\d+\.\d\d, Judge ~\$\d+\.\d\d\)/,
-    'one confirmation gives the cost of the draft and of the review');
-  assert.deepEqual(before, [`api/plans/${PLAN.id}/draft`], 'no review while the draft has only its start event');
-  assert.deepEqual(urls, [`api/plans/${PLAN.id}/draft`, `api/plans/${PLAN.id}/review`], 'the draft, then the review after its end event');
-  assert.deepEqual(w.planPosts[0].body, { repo: 'sample', rev: PLAN.planRev }, 'the draft on the planRev confirmed');
-  assert.ok(w.logAsks.includes(`api/plans/${PLAN.id}/log?repo=sample&cursor=0`), 'the page follows the draft\'s log');
+  assert.match(bar, /saved picks, no mockup and chat.*No estimate.*Final cost unknown/);
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/draft`, body: { repo: 'sample', rev: PLAN.planRev } }]);
+  assert.ok(w.logAsks.includes(`api/plans/${PLAN.id}/log?repo=sample&cursor=0`));
+  const current = { ...empty, batch: PLAN.batch, batchFresh: true, planRev: 4 };
+  w.plansReply = () => ({ ok: true, json: async () => [current] });
+  assert.deepEqual(await endDraft(w, 'done'), [`api/plans/${PLAN.id}/draft`]);
+  assert.match($(w, '.plan-review').textContent, /Current draft · 2 issues/);
+  $(w, '#plan-rv-run').click();
+  assert.equal(w.planPosts.length, 1);
+  assert.match($(w, '#plan-bar').textContent, /reviewers ~\$0.30, Judge ~\$1.20/);
+  assert.match($(w, 'dialog.plan-confirm').textContent, /Review seats can exceed the cap/);
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts[1].url, `api/plans/${PLAN.id}/review`);
 });
 
-// Bug it catches: a review sent after a draft that failed (the engine refuses it, or reviews a batch of other choices),
-// or a failed draft that leaves the chat silent.
-test('Review plan whose draft ends failed sends no review and the chat says why', async () => {
-  const { w, urls } = await draftThenReview('failed');
-  assert.deepEqual(urls, [`api/plans/${PLAN.id}/draft`], 'no review after a failed draft');
-  assert.match($(w, '#plan-chat-log').textContent, /The run ended failed: the batch block is not closed\. The review was not sent\./);
+test('a failed draft shows its reason and offers retry without launching reviewers', async () => {
+  const { w } = await confirmDraft();
+  w.plansReply = () => ({ ok: true, json: async () => [{ ...empty, state: 'failed', run: 3, draftRun: 3, reason: 'the batch block is not closed' }] });
+  assert.deepEqual(await endDraft(w, 'failed'), [`api/plans/${PLAN.id}/draft`]);
+  assert.match($(w, '#plan-chat-log').textContent, /The run ended failed: the batch block is not closed/);
+  assert.match($(w, '#plan-bar').textContent, /Draft · the batch block is not closed.*Retry last turn/);
 });
 
-// Bug it catches: a running plan opened from Saved plans while a draft runs took the page's one log reader, so the
-// draft's end event was never read and the confirmed review was never sent.
-test('a confirmed review still goes when another running plan is opened before its draft ends', async () => {
+test('Draft again warns about replacement and a changed pick disables review', async () => {
+  const { w, bar } = await confirmDraft([{ ...PLAN, mockups: [...PLAN.mockups, { name: 'v2', sha256: SHA }] }]);
+  assert.match(bar, /newest mockup v2.*replaces the existing draft/);
+  const updated = { ...PLAN, batch: [...PLAN.batch, { ...PLAN.batch[1], at: 3 }], planRev: 4 };
+  w.plansReply = () => ({ ok: true, json: async () => [updated] });
+  assert.deepEqual(await endDraft(w, 'done'), [`api/plans/${PLAN.id}/draft`]);
+  assert.match($(w, '.plan-review').textContent, /Current draft · 3 issues/);
+  updated.decisions = [{ ...PLAN.decisions[0], chosen: 'B' }];
+  updated.batchFresh = false;
+  updated.planRev++;
+  advance(w, 30000); await settle(); await settle();
+  assert.ok($(w, '#plan-rv-run').disabled);
+  const f = $(w, '#plan-chat-input');
+  typeIn(w, '#plan-chat-input', '/review');
+  key(w, 'Enter', f);
+  await settle();
+  assert.match($(w, '#plan-chat-log').textContent, /Save a current draft/);
+  assert.equal(w.planPosts.length, 1);
+});
+
+test('Review links open the requested section even before picks or a batch exist', async () => {
+  const p = { ...empty, saved: { ...empty.saved, decision: false } };
+  const w = await page(4, p);
+  const go = (label, stage) => {
+    const b = [...w.document.querySelectorAll('.plan-stage button')].find((x) => x.textContent === label);
+    assert.ok(b, label);
+    b.click();
+    assert.equal($(w, '.plan-stage').dataset.stage, String(stage), label);
+  };
+  assert.ok($(w, '#plan-rv-draft').disabled);
+  go('Open decisions', 2);
+  $(w, '#plan-stage-5').click();
+  go('Draft & review', 4);
+  w.plansReply = () => ({ ok: true, json: async () => [empty] });
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-stage-3').click();
+  go('Draft & review →', 4);
+  w.plansReply = () => ({ ok: true, json: async () => [PLAN] });
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-stage-2').click();
+  go('Draft & review →', 4);
+  $(w, '#plan-stage-3').click();
+  go('Draft & review →', 4);
+  go('Read & edit', 5);
+  assert.match($(w, '#plan-file-preview').textContent, /Issue 2/);
+  $(w, '#plan-stage-4').click();
+  go('Check issues →', 5);
+});
+
+test('switching plans during a draft cannot buy a review in the background', async () => {
   const other = { ...PLAN, id: 'fedcba987654', state: 'running', run: 5, batchFresh: true, created: '2026-12-08T04:00:00Z' };
   const { w } = await confirmDraft([{ ...PLAN, batchFresh: false }, other]);
   $(w, '#plan-back').click(); await settle();
   $(w, `#plan-resume-${other.id}`).click(); await settle(); await settle();
   advance(w, 5000); await settle(); await settle();  // the page's own 5 s list read, which follows the run in view
   assert.ok(w.logAsks.includes(`api/plans/${other.id}/log?repo=sample&cursor=0`), 'the opened plan\'s run is followed');
-  assert.deepEqual(await endDraft(w, 'done'), [`api/plans/${PLAN.id}/draft`, `api/plans/${PLAN.id}/review`]);
+  assert.deepEqual(await endDraft(w, 'done'), [`api/plans/${PLAN.id}/draft`]);
 });
 
 // Issue 3269 (D4, D9). Bug it catches: Review plan shows no cost, so the owner confirms a paid round without seeing
@@ -501,17 +574,19 @@ test('Review plan shows the round\'s estimate from the plan list and arms the re
     { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 0.5, n: 1 }] });
   const w = await page(4, costs(0.26));
   const btn = () => $(w, '#plan-rv-run');
-  assert.equal(btn().textContent, 'Review plan (~$0.76)');
-  assert.equal(btn().className, 'btn btn-primary', 'the button keeps its class');
-  assert.equal(btn().previousElementSibling, $(w, '#plan-rv-add'), 'beside + Add reviewer, in the mockup\'s order (M2454-2455)');
-  [...w.document.querySelectorAll('button')].find((b) => b.textContent === 'Review plan (~$0.76)').click();
+  assert.equal(btn().textContent, 'Run review');
+  btn().click();
   await settle();
   assert.ok($(w, '#plan-confirm'), 'the bar has its confirm');
-  assert.match($(w, '#plan-bar').textContent, /plan review/);
+  assert.match($(w, '#plan-bar').textContent, /plan review.*~\$0.76 total/);
+  $(w, '#plan-cancel').click();
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([costs(0.4)]) });
   advance(w, 30000); await settle(); await settle();  // the page's own 30 s list read, while no plan runs
-  assert.equal(btn().textContent, 'Review plan (~$0.90)', 'the next list read shows the new figure');
+  btn().click();
+  assert.match($(w, '#plan-bar').textContent, /~\$0.90 total/);
+  $(w, '#plan-cancel').click();
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([costs(null)]) });
   advance(w, 30000); await settle(); await settle();
-  assert.equal(btn().textContent, 'Review plan (no estimate)', 'a reviewer seat with no seatUsd gives no figure');
+  btn().click();
+  assert.match($(w, '#plan-bar').textContent, /no estimate total/);
 });

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Plan's stage 4, Review plan (parts/plan-page.js draws it): the seats of the next review, 1 to the plan record's
+// Plan's stage 4, Draft & review (parts/plan-page.js draws it): the seats of the next review, 1 to the plan record's
 // seatsMax reviewers (capOf), each with its own CLI, model, effort and lens, and the Judge apart from them, with the
-// reviewers' and the Judge's cost estimates apart (estimate); Review plan arms `plan review` on them in the page's bar
-// (POST api/plans/<id>/review). Then the plan's latest review round (GET api/plans, which `plan list` fills from
+// reviewers' and the Judge's cost estimates apart (estimate); Run review arms `plan review` on them in the page's bar
+// (POST api/plans/<id>/review). The plan's latest review round (GET api/plans, which `plan list` fills from
 // planround() in lib/planrun.sh), read whole or not at all (roundOf): each seat's status (completed, failed,
 // rate-limited, skipped or running), the reviewers that returned, and each finding with its quotes and its consensus
 // over the reviewers that returned (not over every seat), Accept into plan, Decline with reason (an inline form that
@@ -15,8 +15,8 @@
 (() => {
   'use strict';
   // The lenses, each [the word `plan review --seat` takes, its label].
-  const LENSES = [['architecture', 'Architecture & coupling'], ['security', 'Security, CSP & privacy'], ['ux', 'UX & edge cases'],
-    ['scope', 'Scope & belt fit'], ['general', 'General']];
+  const LENSES = [['scope', 'Scope'], ['architecture', 'Architecture'], ['accessibility', 'Accessibility'], ['tests', 'Tests'],
+    ['security', 'Security, CSP & privacy'], ['ux', 'UX & edge cases'], ['general', 'General']];
   const SEV = ['P0', 'P1', 'P2', 'P3'];
   const FILTERS = [['all', 'All'], ['open', 'Open'], ['P0', 'P0'], ['P1', 'P1']];
   const WORDS = { accept: 'accepted', defer: 'deferred', decline: 'declined' };
@@ -196,8 +196,7 @@
     const each = seats.map((s) => seatUsd(p, s));
     return { reviewers: each.includes(null) ? null : each.reduce((a, x) => a + x, 0), judge: judge ? seatUsd(p, judge) : 0 };
   }
-  // The figure of the Review plan button (M2455): the round's whole estimate, est's reviewers and judge (estimate()'s)
-  // added; null when either has none, as a sum without one seat would be too low.
+  // The confirmation gives no total when a seat has no estimate.
   function reviewUsd(est) {
     return est.reviewers === null || est.judge === null ? null : est.reviewers + est.judge;
   }
@@ -214,22 +213,47 @@
     b.addEventListener('click', fn);
     return b;
   };
-  // Stage 4 drawn from api: {plan, dr, busy, seat(holder, prop, role) (the page's seatFor: {seat, cannot} or null when
-  // the Rules role names no models), seatEl(h, ctx, key, name, holder, prop, role) (its seat menus), paint(),
-  // review(body, label) (`plan review` armed in the bar), decide(body, done) (one disposition, decideOf's body, recorded
-  // with `plan decide`, then done(true when the host recorded it)), decision(id), pin(pin) (a move to stage 2 or 3)}
-  // (plan-page.js's).
+  // saved.decision is the host's nonempty, all-picked check. Talk can raise planRev without changing batchFresh.
+  function draftWhy(p) {
+    if (!window.CT_SHELL.planSaved(p).decision) return 'Save each decision first.';
+    if (p.filing) return 'Filing has started.';
+    if (window.CT_SHELL.planBusy([p])) return 'Wait for the run to finish.';
+    return '';
+  }
+  function reviewWhy(p) {
+    return draftWhy(p) || (p.batchFresh === true ? '' : 'Save a current draft to enable review.');
+  }
+  function draftStatus(p) {
+    const count = window.PLAN_FILE.batchOf(p).list.length;
+    if (!count) return p.batch != null ? 'Draft unavailable' : 'No draft yet';
+    return `${p.batchFresh === true ? 'Current' : 'Outdated'} draft · ${count} issues`;
+  }
+  // Draw the draft and latest round before the seats for the next review.
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-review'), st = stateOf(api.dr, api.plan.id), got = roundOf(api.plan), r = got.round;
     roundFor(st, r ? r.n : null);
     const D = window.PLAN_DEC, decStale = D.stateOf(api.dr, api.plan.id).stale, why = staleOf(r, decStale, api.plan.saved);
     sec.dataset.stage = '4';
-    sec.append(h('h3', 'board-head', '4. Review plan'), h('p', 'board-from', 'Blind read-only reviewers, each with a lens, then a Judge who is not one of them.'));
-    sec.append(seatsEl(h, ctx, api, seatsOf(api.dr)));
+    const p = api.plan, has = p.batch != null, blocked = draftWhy(p);
+    sec.append(h('h2', 'board-head', 'Draft & review'));
+    if (!window.CT_SHELL.planSaved(p).decision) sec.append(h('p', 'board-from', blocked),
+      btn(h, 'Open decisions', 'btn', 'plan-rv-picks', () => api.pick(2)));
+    const row = h('div', 'plan-start-foot'), actions = h('div', 'plan-bar-row');
+    if (has) actions.append(btn(h, 'Read & edit', 'btn', 'plan-rv-read', () => api.pick(5)));
+    actions.append(btn(h, has ? 'Draft again' : 'Draft issues', 'btn btn-cost', 'plan-rv-draft', () => api.draft(p),
+      api.busy || Boolean(blocked) || window.CT_SHELL.planAtCap(p)));
+    row.append(h('strong', null, draftStatus(p)), actions);
+    sec.append(row);
+    const finish = () => {
+      sec.append(seatsEl(h, ctx, api, seatsOf(api.dr)));
+      return sec;
+    };
     if (got.bad) sec.append(h('p', 'board-from', `The latest review round could not be read: ${got.bad}.`));
-    if (!r) { if (!got.bad) sec.append(h('p', 'board-from', 'The plan has no review yet. Pick the seats above and press Review plan.')); return sec; }
-    sec.append(roundEl(h, ctx, r, why));
-    if (r.state !== 'done') return sec;
+    if (!r) return finish();
+    const round = roundEl(h, ctx, r, why);
+    if (has) round.firstChild.append(btn(h, 'Check issues →', 'btn', 'plan-rv-issues', () => api.pick(5)));
+    sec.append(round);
+    if (r.state !== 'done') return finish();
     if (got.left) sec.append(h('p', 'board-from', `${got.left} finding${got.left === 1 ? '' : 's'} of the round could not be read, so ${got.left === 1 ? 'it is' : 'they are'} not shown.`));
     const M = window.PLAN_MOCKUP, n = returned(r), decs = D.decisionsOf(api.plan), decIds = decs.list.map((d) => d.id);
     const pins = livePins(M.stateOf(api.dr, api.plan).pins, M.versionsOf(api.plan).list);
@@ -246,7 +270,7 @@
     else if (!shown.length) sec.append(h('p', 'board-from', 'No finding is of this filter.'));
     shown.forEach((f) => sec.append(findingEl(h, ctx, api, st, r, f, n, linksOf(f, decIds, pins, liveNames(decs.names, r, api.plan.planRev)))));
     if (r.stale) sec.append(h('p', 'board-from', `The round is stale, so it takes no more dispositions: ${r.staleWhy || 'review the plan again'}.`));
-    return sec;
+    return finish();
   }
   // Why Review plan cannot be armed on the draft's seats st (seatsOf), the cap max (capOf), the seats rvs of the
   // reviewers that are on and the Judge's jd (each api.seat's), or ''.
@@ -277,56 +301,55 @@
   // An edit of the draft's seats by fn (false: it changed nothing): the action armed in the bar is dropped and the page
   // drawn again, as an edit of a Start plan seat does: Confirm and run never sends seats that are no longer shown.
   const editOf = (api) => (fn) => { if (fn() === false) return false; api.dr.armed = null; api.dr.note = null; api.paint(); return true; };
-  // Reviewer row i of the draft's seats st (seatsOf): its
-  // checkbox (on), its seat menus (api.seatEl, which gives the row its seat) and its family chip against the seat of
-  // planner (CT_SHELL.planFamily).
+  // Compare the seat's model family with the planner's.
   function rowEl(h, ctx, api, st, i, planner) {
-    const rv = st.reviewers[i], on = h('input'), row = api.seatEl(h, ctx, `rv${i + 1}`, `Reviewer ${i + 1}`, rv, 'seat', 'reviewer');
-    on.type = 'checkbox'; on.id = `plan-rv-on-${i + 1}`; on.checked = rv.on !== false; on.setAttribute('aria-label', `Reviewer ${i + 1} on`);
-    on.addEventListener('change', () => editOf(api)(() => { rv.on = on.checked; }));
+    const rv = st.reviewers[i], row = api.seatEl(h, ctx, `rv${i + 1}`, `Reviewer ${i + 1}`, rv, 'seat', 'reviewer');
     const f = window.CT_SHELL.planFamily(planner, rv.seat), chip = ctx.chip(f.text, f.tone);
     chip.classList.add('plan-rv-family');
-    row.classList.add('plan-rv-row');
-    row.prepend(on);
-    row.append(chip);
-    return row;
+    const card = h('div', 'bcard plan-rv-row'), head = h('div', 'plan-start-foot');
+    head.append(row.firstChild);
+    card.append(head, row, chip);
+    return card;
   }
-  // The next round's seats: Review plan with the round's estimate beside + Add reviewer (up to the plan's cap, capOf),
-  // each reviewer's checkbox, CLI, model, effort, family and lens (Remove down to 1), the Judge's, and the two
-  // estimates apart.
   function seatsEl(h, ctx, api, st) {
     const box = h('div', 'plan-seats'), { max, rvs, jd, judge, cannot } = armOf(api, true);
     const est = rvs.includes(null) ? { reviewers: null, judge: null } : estimate(api.plan, rvs.map((s) => s.seat), judge);
     const edit = editOf(api);
-    const top = h('div', 'plan-seat'), of = `${st.reviewers.length}/${max || '?'}`, money = (v) => estWords(ctx, v);
-    // Review plan beside + Add reviewer, as the mockup has them (M2454-2455), with the round's whole estimate.
-    top.append(h('strong', 'plan-seat-name', `Reviewers (${of})`),
-      btn(h, `+ Add reviewer (${of})`, 'btn', 'plan-rv-add', () => { if (edit(() => addSeat(st, max))) quiet(`plan-rv-lens-${st.reviewers.length}`); }, st.reviewers.length >= max),
-      btn(h, `Review plan (${money(reviewUsd(est))})`, 'btn btn-primary', 'plan-rv-run', () => { const a = armOf(api); if (!a.cannot) api.review(a); }, api.busy || Boolean(cannot)));
-    box.append(top);
+    const n = rvs.length, money = (v) => estWords(ctx, v), details = h('details'), setup = h('div', 'plan-seats');
+    const state = stateOf(api.dr, api.plan.id);
+    details.open = state.expanded ?? !api.plan.round;
+    const summary = h('summary', null, `Next review · ${n} seat${n === 1 ? '' : 's'}${judge ? ' + Judge' : ''}`);
+    summary.addEventListener('click', () => { state.expanded = !details.open; });
+    details.append(summary, setup);
+    box.append(details);
     st.reviewers.forEach((rv, i) => {
       const row = rowEl(h, ctx, api, st, i, api.plan), s = h('select', 'field board-select');
       s.id = `plan-rv-lens-${i + 1}`; s.setAttribute('aria-label', `Reviewer ${i + 1} lens`);
       LENSES.forEach(([k, label]) => { const o = h('option', null, label); o.value = k; o.selected = k === rv.lens; s.append(o); });
       s.addEventListener('change', () => edit(() => { rv.lens = s.value; }));
-      row.append(s, btn(h, 'Remove', 'btn btn-quiet', `plan-rv-del-${i + 1}`, () => { if (edit(() => dropSeat(st, i))) quiet('plan-rv-add'); }, st.reviewers.length <= 1));
-      box.append(row);
+      row.firstChild.append(s, btn(h, 'Remove', 'btn btn-quiet', `plan-rv-del-${i + 1}`, () => { if (edit(() => dropSeat(st, i))) quiet('plan-rv-add'); }, st.reviewers.length <= 1));
+      setup.append(row);
     });
+    setup.append(btn(h, '+ Add reviewer', 'btn', 'plan-rv-add', () => {
+      if (edit(() => addSeat(st, max))) quiet(`plan-rv-lens-${st.reviewers.length}`);
+    }, st.reviewers.length >= max));
     const lab = h('label', 'plan-seat-name'), on = h('input'), jrow = h('div', 'plan-seat');
     on.type = 'checkbox'; on.id = 'plan-rv-judge'; on.checked = Boolean(judge); on.disabled = !jd;
     on.addEventListener('change', () => edit(() => { st.judge = on.checked; }));
-    lab.append(on, ' Judge');
-    jrow.append(lab, h('span', 'board-from', 'Not one of the reviewers: it reads their findings with no seat named.'));
-    box.append(jrow);
-    if (judge) box.append(api.seatEl(h, ctx, 'rvjudge', 'Judge', api.dr, 'judge', 'judge'));
-    const cost = h('div', 'plan-seat'), a = h('span', 'chip chip-info', `Reviewers ${money(est.reviewers)}`), b = h('span', 'chip chip-info', `Judge ${money(est.judge)}`);
+    lab.append(on, ' Judge after reviewers');
+    jrow.append(lab);
+    setup.append(jrow);
+    if (judge) setup.append(api.seatEl(h, ctx, 'rvjudge', 'Judge', api.dr, 'judge', 'judge'));
+    const cost = h('div', 'plan-bar-row'), a = h('small', null, `Reviewers ${money(est.reviewers)}`), b = h('small', null, `Judge ${judge ? money(est.judge) : 'off'}`);
     a.id = 'plan-rv-est-reviewers'; b.id = 'plan-rv-est-judge';
-    cost.append(a, b, h('span', 'board-from', est.reviewers === null || est.judge === null
-      ? 'A seat on a CLI and model this host has not reviewed on yet has no estimate.' : 'Each seat at what a review seat on its CLI, model and effort has cost on this host.'));
-    box.append(cost);
-    const run = h('div', 'plan-start-foot');
-    run.append(h('span', 'board-from', cannot || 'Review plan shows the cost. Confirm and run starts the review.'));
+    cost.append(a, ' · ', b);
+    const run = h('div', 'plan-start-foot'), why = reviewWhy(api.plan) || cannot;
+    run.append(cost, btn(h, 'Run review', 'btn btn-cost', 'plan-rv-run', () => {
+      const x = armOf(api);
+      if (!x.cannot) api.review(x);
+    }, api.busy || Boolean(why)));
     box.append(run);
+    if (why) box.append(h('small', 'board-from', why));
     return box;
   }
   const seatWords = (s) => [s.cli, s.model, s.effort].filter(Boolean).join(' · ');
@@ -418,5 +441,5 @@
     return box;
   }
   window.PLAN_REVIEW = { capOf, LENSES, roundOf, statusOf, returned, seatsOf, stateOf, roundFor, addSeat, dropSeat, editOf, rowEl, dispOf, decideOf, staleOf, linksOf, livePins, liveNames,
-    seatUsd, estimate, reviewUsd, estWords, reviewBody, armOf, el };
+    seatUsd, estimate, reviewUsd, estWords, reviewBody, armOf, draftWhy, reviewWhy, el };
 })();

@@ -744,8 +744,8 @@ a progress bar and **Plan spend**: the cost of the plan so far of its cap, as "$
 the cost is not known, and "no plan open" with no plan open. The stage you are on is under the row, with **Previous stage** and **Next stage**. A stage gets a
 tick in place of its number only when the plan has saved its result and you are not on that stage. **Next stage** opens a stage when the plan
 has saved the result of each stage before it. **Mockup** also opens when the plan has a mockup version, even if a
-decision has no pick yet. **Review** also opens when each decision has a choice, even with no mockup, so a plan
-that needs no mockup can be drafted and reviewed. **Issues** also opens when a filing of the plan has started, even if the review is
+decision has no pick yet. You can open **Review** to set up the seats before you finish the picks.
+**Issues** also opens when a filing of the plan has started, even if the review is
 stale, so you can see its journal and go on with it. It also opens when the plan has a batch of issues, so you can read
 the drafted issues while their review runs or after it fails. **File** stays off until a preflight passes, and a
 preflight needs a review that passed. **Mockup** gets a tick without a mockup when the plan's batch
@@ -830,7 +830,8 @@ shown, for example one whose file is not JSON, and the stage tells you how many 
 **Mockup** is the third stage. A mockup version is one HTML page of the mockup. The planner writes it in a mockup
 turn, and the engine saves it as the plan's next version: `v1`, then `v2`, and so on. The stage shows the plan's mockup in a frame that runs no script and cannot read the
 Board. Click **Choose options** to return to Decisions. When you have saved all choices, click **Create mockup**
-and confirm the cost to ask for the first version. The lab opens at **390** in **Browse**.
+and confirm the cost to ask for the first version. **Draft & review →** opens Review with or without a mockup.
+The lab opens at **390** in **Browse**.
 Pick the version, the width (**1280**, **390**, or **768** for a preview) and the theme (**Dark** or
 **Light**). **Fit ✓** makes the mockup smaller to fit the page, and is on when you first open the lab for a plan. The lab keeps your choice for that plan. **Exact px** shows the mockup at its own size. **Back to decisions**, beside the pins, opens the **Decisions** stage. With
 **Pin**, click the mockup to put a pin there. With **Box**, drag to put a box. **Browse** lets you use
@@ -889,27 +890,23 @@ versions, and makes the list again each time you pick a different pair. If it ca
 after the Board reads the plan again. Click **End comparison** to close the window. When you open **Compare**
 again, it keeps your pair if both versions are still available.
 
-**Review** is the fourth stage. Pick 1 to 6 reviewers, and a lens for each one. **+ Add reviewer** stops at 6,
-and **Remove** stops at 1. Each row has a CLI, model, effort and a chip that compares the model family with the planner's.
-Only the reviewers that are on run. You can turn off the **Judge** separately. The stage shows the estimate for the reviewers and the estimate
-for the Judge apart. Each seat costs about what a review seat on its CLI, model and effort cost on this host until
-now. A seat on a model that this host has not used for a review yet has no estimate. The button shows the two
-estimates added, as in **Review plan (~$0.76)**, and **Review plan (no estimate)** when a seat has none. **Review plan** asks you to
-confirm in the dialog, then runs `plan review` on these seats. The reviewers on Claude, OpenCode and Antigravity run
-together. Then the reviewers on Codex run one at a time, so each Codex reviewer makes the review take longer. The bar shows the number of the review round that
-started. A change to the seats clears the confirmation, so press **Review plan** again.
+Open **Review** and choose **Draft issues**. You need at least one decision and a pick for each one.
+**Open decisions** takes you back to the picks. The planner uses the saved picks, the chat and the newest
+mockup if you have one. The dialog shows the plan spend and cap. The draft has no estimate. Late costs can
+take the plan over its cap. Confirm to start the draft. If it fails, check the reason and use **Retry last turn**.
 
-`plan review` does not start until the plan has a current batch of issues. The draft is a planner turn that writes
-the plan and its batch of issues from the picks and the mockup. The engine saves the batch on the plan. A batch from a
-draft is current while the decisions and mockups stay as they were when the draft started. A batch that was stored
-with `conveyor.sh plan artifact`, on a plan that no draft has kept a batch for, is also current. When the plan has no current batch, **Review
-plan** makes a draft first (`conveyor.sh plan draft <id>`).
+**Read & edit** opens the draft in **Issues**. You can also use **Check issues →** beside a review round.
+A chat message leaves the draft available. Change a pick or a mockup and you need a new draft before review.
+**Draft again** asks you to confirm before the planner replaces the draft. Neither draft action starts a review.
 
-Before a draft, the confirmation gives the cost of the
-review and what is left of the plan's dollar cap for the draft. The draft has no estimate. It stops when the cost that
-its planner reports gets to the cap, so a planner that reports its cost late can spend more. The chat shows the draft as it is
-written. When the draft ends done, the review starts. When the draft fails, no review starts, and the chat tells you
-why.
+Open **Next review** to choose 1 to 6 reviewers. Pick a lens, CLI and model, and effort for each one.
+The chip compares the model family with the planner's. You can turn off **Judge after reviewers**.
+The estimates for the reviewers and the Judge use the costs of past seats on this host. A model that the
+host has never used for review has no estimate.
+
+With a current draft, choose **Run review**. Check the seats and costs in the dialog and confirm to start
+`plan review`. Changing a seat clears the confirmation. The reviewers on Claude, OpenCode and Antigravity
+run together. Then the reviewers on Codex run one at a time. The bar shows the round number.
 
 The stage then shows the last review of the plan. Each seat shows **completed**, **failed**, **rate-limited** (a
 failure from a rate limit), **skipped** or **running**. The count of reviewers that returned is shown, and the
@@ -995,7 +992,7 @@ see them. A command button below the chat keeps the text that you typed and did 
 - `Option A` to `Option D` picks that option of the decision on the Decisions stage, as a click on its card does.
 - `more options`, `/review`, `/mockup` and `/file` do not run at once. Each asks you to confirm in the dialog, with the
   plan's revision, as the button of the same action does. `more options` sends the request to the planner. `/review`
-  starts the same review as **Review plan** (`conveyor.sh plan review`), with the reviewers, lenses and Judge of the
+  starts the same review as **Run review** (`conveyor.sh plan review`), with the reviewers, lenses and Judge of the
   **Review** stage. The review continues on the host after the bar shows that it started. If a seat is not
   complete or cannot start, the chat tells you why and nothing is sent. `/mockup` asks the planner for the mockup,
   and the HTML page of its answer becomes the plan's next mockup version (`conveyor.sh plan mockup`). `/file` files the plan's held issues. When

@@ -127,6 +127,15 @@ test('planBusy: a running plan, review round or filing command makes the list bu
   [[done], [], null, 'x', [null, 'running']].forEach((list) => assert.equal(CT.planBusy(list), false, JSON.stringify(list)));
 });
 
+test('draft and review require saved picks, but talk alone leaves review available', () => {
+  const p = { id: '0123456789ab', saved: { decision: true, filed: false, review: false, mockup: false }, batchFresh: true };
+  assert.equal(RV.reviewWhy({ ...p, planRev: 9 }), '');
+  assert.ok(RV.reviewWhy({ ...p, batchFresh: false }));
+  assert.ok(RV.draftWhy({ ...p, saved: { ...p.saved, decision: false } }));
+  assert.ok(RV.draftWhy({ ...p, state: 'running' }));
+  assert.ok(RV.draftWhy({ ...p, filing: {} }));
+});
+
 // Bug it catches: the Board's own copy of the reviewer cap (it arms more reviewers than `plan review` takes once the
 // engine's PRVSEATS changes), or a review called current after the plan's planRev moved past its round's (a planner
 // turn), which the filing gate refuses.
@@ -160,7 +169,7 @@ test('plan review: each seat is estimated by its own model', () => {
   assert.deepEqual(plain(RV.estimate(p, [{ cli: 'claude', model: 'm3', effort: 'high' }], null)), { reviewers: null, judge: 0 });
 });
 
-// Issue 3269. Bug it catches: the Review plan button's figure without the Judge, or a figure when the Judge's seat has
+// Issue 3269. Bug it catches: the review confirmation's figure without the Judge, or a figure when the Judge's seat has
 // no estimate (too low, not "no estimate").
 test('plan review: the Review plan figure adds the reviewers and the Judge', () => {
   assert.equal(RV.reviewUsd({ reviewers: 0.26, judge: 0.5 }), 0.76);
@@ -211,7 +220,7 @@ test('plan review: the review runs the rows of the draft\'s one seat state that 
   dr.seats.reviewers.forEach((r) => { r.on = false; });
   assert.match(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat }).cannot, /Each reviewer is off/);
   assert.deepEqual(plain(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr: { judge: null }, seat }).body.seats[0]),
-    { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'architecture' }, 'a row with no seat: the Rules role\'s');
+    { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'scope' }, 'a row with no seat: the Rules role\'s');
 });
 
 // Bug it catches: a family chip that calls an unknown model the planner's family (or another), against the rule of

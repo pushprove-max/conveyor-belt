@@ -37,7 +37,7 @@
     const card = h('section', 'plan-stage');
     card.dataset.stage = String(s.n);
     card.append(h('h2', 'board-head', sections[s.n]), h('p', null, s.n === 5 ?
-      'No draft yet. Check the review before you draft issues.' : 'Choose an option for each decision first.'));
+      'Draft the plan and its issues first.' : 'Choose an option for each decision first.'));
     return card;
   }
   // The plan spend of the plan in view (the mockup's M1562), from its plan list record's spent and planusd (its cap):
@@ -102,10 +102,10 @@
     if (a.act === 'resume') detail.append(h('span', null, 'Run the unanswered turn again. This costs money.'));
     if (stop) detail.append(h('span', null, `Costs already incurred stay. Plan spend is ${spendOf(ctx, plan)}.`));
     if (paid) {
-      if (plan && !a.chat && api.seatWords(plan)) detail.append(h('span', null, api.seatWords(plan)));
+      if (plan && !a.chat && a.act !== 'review' && api.seatWords(plan)) detail.append(h('span', null, api.seatWords(plan)));
       const cap = a.body.usd ? CT().planCapText(a.body.usd) : 'the host’s default';
       const cost = plan ? `${spendOf(ctx, plan, ' spent of ')}. Late costs can exceed the cap.` : `Budget cap is ${cap}.`;
-      detail.append(h('span', null, `Final cost unknown. ${cost}`));
+      detail.append(h('span', null, `${a.act === 'review' ? 'Review seats can exceed the cap.' : 'Final cost unknown.'} ${cost}`));
     }
     const actions = h('div', 'plan-bar-row');
     actions.append(api.button(h, 'Cancel', 'btn', 'plan-cancel', false, api.disarm),
@@ -125,6 +125,9 @@
     const box = h('div', 'plan-bar');
     box.id = 'plan-bar';
     const { button, armOn } = api;
+    if (plan?.run && plan.draftRun === plan.run && CT().planResumable(plan)) {
+      box.append(ctx.text.fill(h('strong', 'why-block'), `Draft · ${plan.reason || plan.state}`, '', new Set(), 'why'));
+    }
     if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr.armed, api));
     if (dr.busy) box.append(ctx.chip('Working…', 'info'));
     if (plan && CT().planAtCap(plan)) {

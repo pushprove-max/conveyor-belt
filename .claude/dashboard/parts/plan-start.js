@@ -4,6 +4,10 @@
 (() => {
   'use strict';
   const CT = () => window.CT_SHELL;
+  function modelOptions(ctx, repo, role, pm, clis) {
+    return clis.flatMap((cli) => CT().planRoster(role, { cli }, pm).models.map((m) =>
+      [cli + ' ' + m, `${cli[0].toUpperCase() + cli.slice(1)} · ${ctx.modelName(m, repo)}`]));
+  }
   function plannerEl(h, ctx, dr, seat, id, { role, pm, view, select, paint }) {
     const box = h('div', 'plan-seat');
     box.append(h('strong', 'plan-seat-name', 'Planner'));
@@ -11,9 +15,7 @@
       box.append(h('span', 'board-from', 'The build machine names no models yet.'));
       return box;
     }
-    const ro = CT().planRoster(role, seat, pm), opts = ro.clis.flatMap((cli) =>
-      CT().planRoster(role, { cli }, pm).models.map((m) =>
-        [cli + ' ' + m, `${cli[0].toUpperCase() + cli.slice(1)} · ${ctx.modelName(m, view.repo)}`]));
+    const ro = CT().planRoster(role, seat, pm), opts = modelOptions(ctx, view.repo, role, pm, ro.clis);
     const value = seat.cli + ' ' + CT().bareModel(seat.cli, seat.model);
     if (!opts.some(([v]) => v === value)) opts.unshift(['', 'Pick a model']);
     const key = id ? 'chat' : 'planner';
@@ -159,5 +161,5 @@
       groundChip(ctx, plan.ground), groundSteps(h, ctx, plan.ground));
     return card;
   }
-  window.PLAN_START = { el, plannerEl, original, fillBrief };
+  window.PLAN_START = { el, plannerEl, modelOptions, original, fillBrief };
 })();

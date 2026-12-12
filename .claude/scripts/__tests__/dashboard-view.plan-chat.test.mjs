@@ -259,7 +259,7 @@ test('a quick command keeps the text typed in the chat', async () => {
 // Bug it catches: a chat command that runs at once, or arms another action than its button (a review, a mockup,
 // more options or a filing sent with no confirmation bound to the plan's revision); a confirmed /review or
 // /mockup sent as a plain planner turn, which saves no review and no mockup: a review goes to its own route with the
-// seats Review plan arms (the reviewer rows of Start plan, the Judge's), a mockup to the route whose
+// seats Run review arms, a mockup to the route whose
 // answer the engine saves as the plan's mockup; or /file armed past the gate that keeps File off (parts/plan-file.js
 // gate: here, a plan with no batch).
 test('more options, /review, /mockup and /file arm the same revision-bound confirmation as the buttons, and go to their routes', async () => {
@@ -269,7 +269,7 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   assert.match(lastLine(w).textContent, /Reviewer 1 cannot start: a plan runs codex on gpt-6\.2-sol, not gpt-6\.1-sol/);
   $(w, '#plan-stage-4').click();
   const m = $(w, '#plan-rv1-model');
-  m.value = 'gpt-6.2-sol'; m.dispatchEvent(new w.Event('change', { bubbles: true }));
+  m.value = 'codex gpt-6.2-sol'; m.dispatchEvent(new w.Event('change', { bubbles: true }));
   $(w, '#plan-stage-2').click();
   $(w, '#plan-more').click();
   const button = barText(w);
@@ -295,7 +295,7 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   assert.deepEqual(w.planPosts.map((p) => p.url), [`api/plans/${PLAN.id}/review`, `api/plans/${PLAN.id}/mockup`], 'the refused /file sends no filing');
   const [review, mockup] = w.planPosts;
   assert.deepEqual(review, { url: `api/plans/${PLAN.id}/review`, body: { repo: 'sample',
-    seats: [{ cli: 'codex', model: 'gpt-6.2-sol', effort: 'medium', lens: 'architecture' }], judge: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } });
+    seats: [{ cli: 'codex', model: 'gpt-6.2-sol', effort: 'medium', lens: 'scope' }], judge: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } });
   assert.equal(mockup.url, `api/plans/${PLAN.id}/mockup`);
   assert.match(mockup.body.message, /one HTML page/);
 });

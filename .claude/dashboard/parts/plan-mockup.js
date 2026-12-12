@@ -524,20 +524,27 @@
       btn(h, 'Choose options', 'btn', 'plan-mock-back', () => pick(2)));
     return row;
   }
-  function el(h, ctx, api) {
-    const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
-    sec.dataset.stage = '3';
-    keepDropped(ctx, api, st);
-    // The heading's row, where Update mockup goes once a version is in view, as the mockup has them (M2421).
+  function heading(h, sec, list, bad) {
     const top = h('div', 'mock-pins-head');
     top.append(h('h3', 'board-head', list.length ? 'Mockup' : 'Mockup · optional'));
     sec.append(top);
     if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
+    return top;
+  }
+  function el(h, ctx, api) {
+    const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
+    sec.dataset.stage = '3';
+    keepDropped(ctx, api, st);
+    const top = heading(h, sec, list, bad);
+    const review = btn(h, 'Draft & review →', 'btn btn-primary', 'plan-mock-review', () => api.pick(4));
     const { v, vp, here, open } = inView(list, st);
     if (!v) {
-      sec.append(choices(h, api.pick, api.create, api.busy));
+      const row = choices(h, api.pick, api.create, api.busy);
+      row.append(review);
+      sec.append(row);
       return sec;
     }
+    top.append(review);
     st.version = v.name;
     // A version the server refused (saved again since the plan list was read) takes no pin or box: its frame shows
     // the server's error page, not the text of v.digest.

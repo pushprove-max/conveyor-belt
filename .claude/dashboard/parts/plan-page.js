@@ -15,10 +15,8 @@
 // Saved plans opens each active plan for free. Confirmation reads the list again (CT_SHELL.planArmedLive).
 // Retry last turn needs an unanswered turn below the cap. Stop run and Stop review each need the same live target
 // on the selected plan. The host checks the revision on retry and stop, and the run or round on stop.
-// Stage 2, Decisions, is parts/plan-decisions.js's, stage 3, Mockup lab, parts/plan-mockup.js's, stage 4, Review
-// plan, parts/plan-review.js's (reviewer and Judge seats): its Review plan arms `plan
-// review` (POST api/plans/<id>/review, after a draft of the batch, POST api/plans/<id>/draft, that ends done when
-// the batch is not fresh), and each disposition is recorded at its click with `plan decide` (POST
+// Stage 2, Decisions, is parts/plan-decisions.js's, stage 3, Mockup lab, parts/plan-mockup.js's. Stage 4,
+// Draft & review, arms a draft and a review separately. Each disposition is recorded with `plan decide` (POST
 // api/plans/<id>/decide), and stage 5, File held issues, parts/plan-file.js's: File, from its button or /file, is
 // armed only while its gate holds. Each saved plan has the chat dialog of parts/plan-chat.js:
 // its commands and the page's buttons go through one dispatcher (run()), so a command arms the same confirmation as
@@ -245,11 +243,8 @@
   // chat, true for a chat turn, whose answer is told in the chat and not the bar}) sent to the server for project repo. A
   // start that the server takes clears the brief and the record it sent (the next plan starts from a fresh draft), and opens the
   // plan it started, so the stepper shows the new plan. A launch's answer is read into the chat (follow()); a review's,
-  // the host's line of its round, goes to the bar. A review armed with draft (armReview()) sends the draft route on
-  // that planRev first, and the review (a.then) waits in dr.then, under the plan's id, for the end of the draft's run
-  // (readLog()).
+  // the host's line of its round, goes to the bar.
   function send(repo, a) {
-    if (a.act === 'review' && Number.isInteger(a.draft)) return send(repo, { act: 'draft', id: a.id, body: { rev: a.draft }, then: { act: 'review', id: a.id, body: a.body } });
     const { ctx } = view, dr = draftOf(repo);
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
     const tell = (word, tone, text) => { if (a.chat) say(repo, tone === 'bad' ? 'error' : 'system', text, a.id || null); else dr.note = { word, tone, text }; };
@@ -286,7 +281,6 @@
       window.PLAN_CHAT.sentLine(dr, k, line, true);
     }
     if (a.reseat && dr.reseat[a.id] === a.reseat) delete dr.reseat[a.id];  // the plan keeps the seat now
-    if (a.then) (dr.then = dr.then || {})[j.plan] = { run: j.run, a: a.then };
     follow(repo, j.plan, j.run);
   }
   // The plan the stepper opens after the server took act, from its answer j (null when not JSON). A start clears the
@@ -340,7 +334,8 @@
       const st = stagesOf(repo, 4), shut = st.at !== 4 && st.stages.find((s) => s.n < 4 && !s.done);
       if (shut) return fail(`Review plan is locked: ${shut.name} is not done yet.`);
       const x = window.PLAN_REVIEW.armOf({ plan: p, dr, seat: seatFor });
-      return x.cannot ? fail(x.cannot) : armReview(x);
+      const why = x.cannot || window.PLAN_REVIEW.reviewWhy(p);
+      return why ? fail(why) : armReview(x);
     }
     const spec = ACTS[name], d = name === 'more' ? D.activeOf(D.stateOf(dr, p.id), D.decisionsOf(p).list) : null;
     if (name === 'more' && !d) return fail('The plan has no decision to give more options for.');
@@ -416,18 +411,12 @@
   // so a run whose end event was read, while the list still says it runs, is not read again with no end to come), its
   // answer is read into the chat as a turn's is, from the plan's cursor (0 when the page has read none of its log).
   // A log followed for another plan gives way to it; that plan's run is no longer marked as followed, so it is followed
-  // again from its cursor when it is back in view. A run with an action that waits for its end (dr.then: a confirmed
-  // review after its draft) stays marked: its log is still read to its end (readLog()), so it is not followed twice.
+  // again from its cursor when it is back in view.
   function followLive(repo) {
     const dr = draftOf(repo), p = planOf(repo);
     if (!p || p.state !== 'running' || !Number.isInteger(p.run) || p.run < 1 || (dr.live && dr.live.id === p.id) || (dr.ran && dr.ran[p.id] === p.run)) return;
-    if (dr.live && dr.ran && !waits(dr, dr.live)) delete dr.ran[dr.live.id];
+    if (dr.live && dr.ran) delete dr.ran[dr.live.id];
     follow(repo, p.id, p.run);
-  }
-  // Whether an action waits for the end of the run of live (dr.then, by its plan's id).
-  function waits(dr, live) {
-    const w = dr.then && dr.then[live.id];
-    return Boolean(w && w.run === live.run);
   }
   // The newest start event of mine (the log events of live's run) says whether the plan spends the cards' Claude account
   // (sharedAccount, lib/planrun.sh plango()), kept with its run: sharedEl() says so under the planner. Its time is the
@@ -440,22 +429,15 @@
     if (time) live.m.time = time;
     return was;
   }
-  // The end of the run followed (text: why it did not end done; none when it did) sends the action that waits for that
-  // run (dr.then, a review after its draft) only when the run ended done; else the chat says that it was not sent.
-  // A log that waits so is read on to its end after another log takes dr.live (followLive(), follow()), else the action
-  // would never be sent.
   function readLog(repo, live) {
-    const dr = draftOf(repo), reading = () => dr.live === live || waits(dr, live), stop = (text) => {
-      const next = waits(dr, live) ? dr.then[live.id].a : null;
-      if (next) delete dr.then[live.id];
+    const dr = draftOf(repo), reading = () => dr.live === live, stop = (text) => {
       live.m.live = false;
       if (dr.live === live) dr.live = null;
-      if (text) say(repo, 'error', next ? `${text} The review was not sent.` : text, live.id);
+      if (text) say(repo, 'error', text, live.id);
       redraw(repo);
       // The last answer can reach the log before the list shows a new revision.
       if (dr.talk[live.id]) dr.talk[live.id].at = null;
       reread(repo);
-      if (next && !text) send(repo, next);
     };
     if (!reading() || typeof window.fetch !== 'function') return;
     window.fetch(`api/plans/${encodeURIComponent(live.id)}/log?repo=${encodeURIComponent(repo)}&cursor=${live.cursor}`)
@@ -591,22 +573,20 @@
     if (!p) return;
     arm({ ...more, act, id: p.id, rev: CT().planRevOf(r.list, p.id), words: revWords(r.list, p.id), label, body });
   }
-  // Review plan x (PLAN_REVIEW.armOf) armed as one confirmation with its cost: the reviewers' and the Judge's estimates
-  // (PLAN_REVIEW.estimate). A plan whose batch is not drafted from its decisions and mockups as they are (batchFresh not
-  // true, which `plan review` refuses) is drafted first (draft: the planRev to draft on, send()). The draft is a planner
-  // run that the engine stops once the cost it has reported reaches the plan's cap (planwatch(), lib/planrun.sh), so
-  // what is left of that cap is no limit: a planner that reports its cost late can spend more.
   function armReview(x) {
     const p = planOf(view.repo), ctx = view.ctx;
     if (!p) return;
     const est = window.PLAN_REVIEW.estimate(p, x.rvs.map((s) => s.seat), x.judge), money = (v) => window.PLAN_REVIEW.estWords(ctx, v);
-    const review = `reviewers ${money(est.reviewers)}, Judge ${money(est.judge)}`;
-    if (p.batchFresh === true) return armNewest('review', x.body, `${x.label} (${review})`);
-    const left = typeof p.planusd === 'number' && typeof p.spent === 'number'
-      ? `no estimate; the plan's cap has ${ctx.money(Math.max(0, p.planusd - p.spent))} left, and the draft stops when its reported cost gets to it, so it can cost more`
-      : 'no estimate';
-    armNewest('review', x.body, `Draft the issues of plan ${p.id} from its decisions and mockups first (${left}), then ${x.label.charAt(0).toLowerCase()}${x.label.slice(1)} (${review})`,
-      { draft: p.planRev });
+    const review = `${money(window.PLAN_REVIEW.reviewUsd(est))} total, reviewers ${money(est.reviewers)}, Judge ${x.judge ? money(est.judge) : 'off'}`;
+    const seats = x.body.seats.map((s) => `${s.lens} · ${seatWords(s)}`);
+    if (x.judge) seats.push(`Judge · ${seatWords(x.judge)}`);
+    armNewest('review', x.body, `${x.label} (${review}). ${seats.join(', ')}`);
+  }
+  function armDraft(p) {
+    const newest = window.PLAN_MOCKUP.versionsOf(p).list.at(-1);
+    const inputs = `saved picks, ${newest ? 'newest mockup ' + newest.name : 'no mockup'} and chat`;
+    const warning = p.batch != null ? ' This replaces the existing draft.' : '';
+    armOn('draft', p, `Draft the issues of plan ${p.id} from ${inputs}.${warning} No estimate. No review will start.`);
   }
   // Update mockup from the n open pins: a mockup turn, whose answer the engine saves as the plan's mockup.
   function pinsTurn(message, n) {
@@ -744,24 +724,26 @@
     if (!holder[prop]) holder[prop] = CT().planSeatMove(r, CT().planSeatOf(r), {}, pm);
     return { seat: holder[prop], cannot: CT().planRoster(r, holder[prop], pm).cannot || '' };
   }
-  // Seat at.holder[at.prop] (the draft's dr[key] unless at names another), picked from its Rules role at.role and the
-  // models a plan runs: CLI, model (its list, a set model it lacks "(not listed)", then Other… with its field for a CLI
-  // that takes a name typed in) and effort, with ids plan-<key>-cli, -model, -other and -effort; a seat that cannot
-  // start says why.
+  // Review seats share the Planner menu and also accept typed models on CLIs that support them.
   function seatEl(h, ctx, dr, key, name, at = { holder: dr, prop: key, role: key }) {
     const role = roleOf(at.role), box = h('div', 'plan-seat'), pm = planModels(), { holder, prop } = at;
     box.append(h('strong', 'plan-seat-name', name));
     if (!seatFor(holder, prop, at.role)) { box.append(h('span', 'board-from', 'The build machine names no models yet.')); return box; }
     const seat = holder[prop], ro = CT().planRoster(role, seat, pm), on = seat.cli && ro.clis.includes(seat.cli);
     const move = (change) => { holder[prop] = CT().planSeatMove(role, holder[prop], change, pm); dr.armed = null; dr.note = null; paint(); };
-    const cli = select(h, `plan-${key}-cli`, `${name} CLI`, [['', 'Pick a CLI']].concat(ro.clis.map((c) => [c, c]),
-      seat.cli && !on ? [[seat.cli, `${seat.cli} (not installed)`]] : []), seat.cli);
-    cli.addEventListener('change', () => move({ cli: cli.value }));
-    const model = select(h, `plan-${key}-model`, `${name} model`, [['', 'Pick a model']].concat(ro.models.map((m) => [m, ctx.modelName(m, view.repo)]),
-      ro.unlisted ? [[seat.model, `${seat.model} (not listed)`]] : [], on && ro.typed ? [[OTHER, 'Other…']] : []), ro.other ? OTHER : seat.model);
-    model.disabled = !seat.cli;
-    model.addEventListener('change', () => move(model.value === OTHER ? { other: true, model: '' } : { other: false, model: model.value }));
-    box.append(cli, model);
+    const opts = window.PLAN_START.modelOptions(ctx, view.repo, role, pm, ro.clis);
+    for (const cli of ro.clis) {
+      if (CT().planRoster(role, { cli }, pm).typed) opts.push([cli + ' ' + OTHER, cli + ' · Other…']);
+    }
+    const value = seat.cli + ' ' + (ro.other ? OTHER : CT().bareModel(seat.cli, seat.model));
+    if (!opts.some(([v]) => v === value)) opts.unshift([value, on ? seat.model + ' (not listed)' : seat.cli + ' (not installed)']);
+    const model = select(h, `plan-${key}-model`, `${name} CLI and model`, opts, value);
+    model.addEventListener('change', () => {
+      const [cli, m] = model.value.split(' ');
+      holder[prop] = { ...holder[prop], cli };
+      move({ model: m === OTHER ? '' : m, other: m === OTHER });
+    });
+    box.append(model);
     if (ro.other) {
       const f = h('input', 'field plan-seat-other');
       f.type = 'text'; f.id = `plan-${key}-other`; f.value = seat.model; f.placeholder = `a ${seat.cli} model`;
@@ -829,8 +811,9 @@
       return right;
     }
     let body;
-    if (!s.open) {
+    if (!s.open && s.n !== 4) {
       const missing = window.PLAN_STEPPER.missing(h, s);
+      if (s.n === 5) missing.append(button(h, 'Draft & review', 'btn', 'plan-to-review', false, () => pick(4)));
       if (s.n === 3) missing.append(window.PLAN_MOCKUP.choices(h, pick, () => run('mockup', false), true));
       body = [missing];
     }
@@ -846,7 +829,7 @@
     } else if (s.n === 3) {
       body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy || Boolean(r.failed || r.readOnly), create: () => run('mockup', false), pin: toPin, paint: () => redraw(view.repo), iterate: pinsTurn, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
     } else if (s.n === 4) {
-      body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy: dr.busy, seat: seatFor,
+      body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy: dr.busy || Boolean(r.failed || r.readOnly), seat: seatFor, pick, draft: armDraft,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
         paint: () => redraw(view.repo), review: armReview, decide: decideFinding, decision: toDecision, pin: toPin })];
     } else body = [];
@@ -857,7 +840,7 @@
     // column and sticky preview (parts/plan-file.js).
     let tail = [chatEl(h, ctx, dr, plan), foot];
     if (s.n === 5 && s.open) {
-      body = [window.PLAN_FILE.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), preflight, file: () => run('file', false), arm: armNewest, approve: approveVisible, decision: toDecision }, tail)];
+      body = [window.PLAN_FILE.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), preflight, file: () => run('file', false), draft: armDraft, approve: approveVisible, decision: toDecision }, tail)];
       tail = [];
     }
     right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...body, ...tail);

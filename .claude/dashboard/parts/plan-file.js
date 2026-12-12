@@ -309,11 +309,8 @@
     });
     return card;
   }
-  // The words of the draft turn that Draft the issues again arms on plan p: the planner gets the whole talk, so what
-  // you asked in the chat (the wording of an issue, say) reaches it.
-  const draftLabel = (p) => `Draft the issues of plan ${p.id} again from its decisions, its newest mockup and what you said in the chat`;
-  // Stage 5 drawn from api: {plan, repo, dr, busy, paint(), preflight(), file(), arm(act, body, label), approve(at, text),
-  // decision(id)} (plan-page.js's; arm, its armNewest(): an action armed in the bar on the plan's planRev),
+  // Stage 5 drawn from api: {plan, repo, dr, busy, paint(), preflight(), file(), draft(plan), approve(at, text),
+  // decision(id)} (plan-page.js's),
   // in a node that holds the split (the left column, then the sticky preview) and, after it at full width, the nodes
   // of tail (the chat, then the stepper's foot), as the mockup orders them.
   function el(h, ctx, api, tail) {
@@ -338,11 +335,10 @@
       why.dataset.by = 'code';
       why.append(h('strong', 'why-label', 'First refusal from the batch validator:'));
       box.append(fill(ctx, why, st.pre.text));
-      // A batch drafted from decisions and mockups that did not change is fresh, so Review plan drafts it no more,
-      // and a chat turn cannot store a batch: this draft turn is the Board's way to write it again.
       const again = h('button', 'btn', 'Draft the issues again');
-      again.type = 'button'; again.id = 'plan-file-draft'; again.disabled = api.busy || Boolean(filing);
-      again.addEventListener('click', () => api.arm('draft', { rev: p.planRev }, draftLabel(p)));
+      again.type = 'button'; again.id = 'plan-file-draft';
+      again.disabled = api.busy || Boolean(window.PLAN_REVIEW.draftWhy(p)) || window.CT_SHELL.planAtCap(p);
+      again.addEventListener('click', () => api.draft(p));
       box.append(again);
     }
     const g = gate(p, st), foot = h('div', 'plan-bar-row'), file = h('button', 'btn btn-primary', g.label);
@@ -354,7 +350,7 @@
     if (filing) box.append(receiptEl(h, ctx, p, filing));
     list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api)));
     if (refused) box.append(h('p', 'board-from', REFUSED));
-    else if (!list.length && !error) box.append(h('p', 'board-from', 'The plan has no batch yet. Ask the planner in the chat to store one as its decision batch.'));
+    else if (!list.length && !error) box.append(h('p', 'board-from', 'Open Review to draft the issues.'));
     const page = h('div', 'plan-file-page');
     col.append(sec);
     split.append(col, box);

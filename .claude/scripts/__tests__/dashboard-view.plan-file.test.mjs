@@ -142,16 +142,13 @@ test('a refused preflight that drops an armed File keeps the validator\'s line i
   assert.ok(shown.includes(stale), `the validator's line is in stage 5, which stays open on the batch: ${shown}`);
 });
 
-// Bug it catches (review F1 of #3216): a batch the preflight refused, with its decisions and mockup unchanged, is
-// fresh, so Review plan drafts it no more, and a chat turn cannot store a batch: the Board had no way to draft it
-// again. The refusal offers a draft turn, armed in the bar, that Confirm sends to the draft route on the rev shown.
+// A refused batch needs a new draft on the revision shown, with a replacement warning.
 test('a refused preflight offers Draft the issues again, sent on its rev', async () => {
   const w = await page(PLAN);
   assert.ok(!$(w, '#plan-file-draft'), 'no draft before a refusal');
   await preflight(w, 409, 'conveyor: issue 2: the wording of its Done when names no check');
   $(w, '#plan-file-draft').click();
-  assert.equal($(w, '#plan-bar .plan-bar-what').textContent,
-    `Draft the issues of plan ${ID} again from its decisions, its newest mockup and what you said in the chat`);
+  assert.match($(w, '#plan-bar .plan-bar-what').textContent, /saved picks, no mockup and chat.*replaces the existing draft/);
   const posts = w.planPosts.length;
   $(w, '#plan-confirm').click();
   await settle(); await settle(); await settle();
