@@ -13,20 +13,57 @@
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/reviewacct.sh"
 
-# A busy second account pushed the first account's fresh high reading out of both guards' 400-line tail.
+# An empty role list restored both seats, and a busy account hid another's reading beyond the 400-line tail.
 t_guardhistory() {
-  local py
   reviewacctsetup '[]'
-  jq -cn 'now | todate as $t | {time:$t, account:"first", pct:95},
-    (range(450) | {time:$t, account:"second", pct:10})' > "$ST/limit.jsonl"
-  fx_in 'c=$(ctl); guardread "$c" | jq -r .pct
-    DRYPICK=1 guardread "$c" | jq -r .pct'
-  py=$(PYTHONPATH="$SRC" python3 -S -c 'import sys, types
+  ctl review-account second >/dev/null || fail "could not set the reviewer account"
+  jq -cn '
+    now as $t |
+    def reading($a; $p; $age): {account:$a, pct:$p, time:($t - $age | todate)};
+    [reading("first"; 40; 60), reading("second"; 98; 30)] as $both |
+    {defaults: [{}, $both, ["second",98]],
+     empty: [{roles:[]}, $both, null],
+     builder: [{roles:["builder"]}, $both, ["first",40]],
+     busy: [{}, [reading("first"; 95; 60), (range(450) | reading("second"; 10; 30))], ["first",95]],
+     expired: [{}, [reading("second"; 99; 86400) + {resetsAt:($t - 3600 | todate)}, $both[0]], ["first",40]],
+     replaced: [{}, [$both[], reading("second"; 55; 10)], ["second",55]]}' > "$STUB/history"
+  fx_in '
+    c=$(ctl) && modelsallowed allowed || exit 1
+    printf "%s\n" "$c" "$allowed" "$EFFORTS" "$LIMIT_OLD" | jq -cs . > "$STUB/settings"
+    routesnow() { echo "$route"; }
+    for name in $(jq -r "keys[]" "$STUB/history"); do
+      dir=$STUB/$name
+      mkdir "$dir" || exit 1
+      STATE=$dir/cards.jsonl
+      LIMIT=$dir/limit.jsonl
+      jq -c ".$name[1][]" "$STUB/history" > "$LIMIT" || exit 1
+      route=$(jq -c "{subscription: .$name[0]}" "$STUB/history") || exit 1
+      guardread "$c" > "$dir/store" || exit 1
+      DRYPICK=1 guardread "$c" > "$dir/dry" || exit 1
+    done'
+  [ "$RC" = 0 ] || fail "shell guard failed: $(cat "$T/$CASE/run.out")"
+  PYTHONPATH="$SRC" python3 -S -c 'import json, sys, types
+from pathlib import Path
 from pylib.snapshot import hostcli
-f = types.SimpleNamespace(st=sys.argv[1], tun=lambda name: 1800)
-print((hostcli.lastread(f, "first") or {}).get("pct"))' "$ST")
-  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'95\n95' ] && [ "$py" = 95 ] \
-    || fail "first account after 450 other readings, expected 95 from store, dry pick and Python, got $(cat "$T/$CASE/run.out") and $py"
+root = Path(sys.argv[1])
+c, allowed, efforts, old = json.loads((root / "settings").read_text())
+for name, (sub, rows, want) in json.loads((root / "history").read_text()).items():
+    d = root / name
+    f = types.SimpleNamespace(st=str(d), efforts=efforts, tun=lambda key: old)
+    h = hostcli.Host(f, c)
+    h.allowed = json.dumps(allowed)
+    hostcli.routesnow = lambda f: {"subscription": sub}
+    results = {k: json.loads((d / k).read_text() or "null") for k in ("store", "dry")}
+    results["snapshot"] = hostcli.guardread(h, ask=False)
+    if name == "busy":
+        results["telemetry"] = hostcli.lastread(f, "first")
+    # Stored guard results omit account. Each timestamp belongs to just one account.
+    accounts = {r["time"]: r["account"] for r in rows}
+    for reader, result in results.items():
+        got = None if result is None else [accounts[result["time"]], result["pct"]]
+        if got != want:
+            sys.exit(f"{name} {reader}: expected {want}, got {got}")
+' "$STUB" || fail "guard history mismatch"
 }
 
 # Bugs: the loop log had no line naming the guard for a hold, or one at every turn of it, or one more each time the
