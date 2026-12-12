@@ -13,13 +13,18 @@ idle() {
   at=$(stat -c %Y "$OUT/idle.json" 2>/dev/null) && [ $(( $(date +%s) - at )) -le "$IDLE_FRESH" ] \
     && jq -es 'length == 1 and (.[0] | type == "object" and keys == ["idle", "since"] and .idle == true and (.since | type == "string"))' "$OUT/idle.json" >/dev/null 2>&1
 }
-# pause -- --loop's wait between two cycles: one 60 s tick, then more while idle, up to IDLE_CYCLE s in all; the first
+# pause -- --loop waits 60 s. The watcher waits only the time left in its first tick after polling.
+# Both add 60 s ticks while idle, up to IDLE_CYCLE s in all; the first
 # tick after the flag clears ends it. Each sleep is waited for in the background: a foreground sleep would hold off the
 # TERM trap that stops the server. A command given runs at each tick that goes on waiting (the Foreman's watcher renews
 # its notes there: pollwait.sh); the Board gives none.
-pause() { # [<command> [args]]
-  local w=0
-  while sleep 60 & wait $!; w=$((w + 60)); [ "$w" -lt "$IDLE_CYCLE" ] && idle; do "$@"; done
+pause() { # [<seconds left in first tick> <command> [args]]
+  local w=0 delay=${1:-60}
+  if [ "$#" -gt 0 ]; then shift; fi
+  while sleep "$delay" & wait $!; w=$((w + 60)); [ "$w" -lt "$IDLE_CYCLE" ] && idle; do
+    delay=60
+    "$@"
+  done
 }
 
 # The launchd label prefix of the Mac's job (host-services.sh's HS_PREFIX): --restart and --uninstall find the job by it.

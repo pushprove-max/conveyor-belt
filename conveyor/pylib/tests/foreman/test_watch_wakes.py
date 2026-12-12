@@ -6,6 +6,9 @@ Foreman did not file. Run by conveyor/unit/unit.sh when
 one of those files changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone: python3
 conveyor/pylib/tests/foreman/test_watch_wakes.py."""
 # unit: conveyor/pylib/foreman/watch_record.py
+# unit: conveyor/pylib/foreman/common_wake.py
+# unit: conveyor/foreman/pollwait.sh
+# unit: .claude/scripts/dashboard_service.sh
 # unit: conveyor/pylib/foreman/watch_conveyor.py
 # unit: conveyor/pylib/foreman/watch_jq.py
 # unit: conveyor/pylib/foreman/common_filing.py
@@ -52,6 +55,53 @@ class Watcher(unittest.TestCase):
 
 
 class PollLog(Watcher):
+    def test_stale_health_delays_a_new_block_but_a_refresh_must_not_repeat_its_wake(self):
+        R.RECS = [("alpha", self.t)]
+        block = {"card": "c1", "issue": 7, "since": W.utc(NOW - 1), "reason": "tests failed"}
+        calls = []
+
+        def ask(repo, main, command, *args, **kwargs):
+            if command == "health":
+                calls.append(command)
+                return 0, json.dumps({"blocked": [dict(block, reason="fresh reason")], "waiting": []})
+            if command != "snapshot":
+                return 1, ""
+            calls.append(command)
+            self.assertFalse(args, "a full snapshot build can time out and count as an outage")
+            at = W.utc(NOW - 120)
+            return 0, json.dumps({"snapshotAt": at, "belt": [], "recordsNewer": True,
+                                  "recordsNow": {"blocked": [block], "waiting": []},
+                                  "health": {"loop": True, "gh": True, "time": at, "blocked": [],
+                                             "waiting": [], "stuck": [], "before": []}})
+
+        with mock.patch.object(R, "KINDS", f"{CODE}/../.claude/scripts/dashboard_needs.json"), \
+                mock.patch.object(R, "PROBLEMS", watch_jq.problems()), mock.patch.object(R, "ask", ask), \
+                mock.patch.object(common_wake, "ask", ask), \
+                mock.patch.object(W, "ended", return_value=False), mock.patch.object(R.Record, "asked", return_value=set()), \
+                mock.patch.object(common, "pending_put", return_value=True) as put:
+            rc = W.Poll(NOW).run()
+            W.plog(NOW, NOW + 1, rc)
+            self.assertEqual(calls, ["snapshot", "health"])
+            self.assertIn(f"snapshot {W.utc(NOW - 120)}, blocked 1; woke", common._read(self.t + "/conveyor-polls.log"))
+            self.assertIn("fresh reason", put.call_args.args[0])
+            self.assertIn("alpha: #7 is blocked", put.call_args.args[0])
+            W.Poll(NOW + 1799).run()
+            put.assert_called_once()
+            W.Poll(NOW + 1800).run()
+            self.assertIn("#7 has been blocked", put.call_args.args[0])
+
+    def test_poll_work_does_not_add_to_the_minute_between_starts(self):
+        self.addCleanup(setattr, R, "GAP", R.GAP)
+        # Only the real pollwait.sh shows whether both branches pass the remaining time to sleep.
+        self.put("env", 'if [[ $0 == units-feed ]]; then echo "$BOARD"; exit; fi\n'
+                        'sleep() { echo "$1" >> "$CONVEYOR_FOREMAN_DIR/delays"; }\n')
+        with mock.patch.object(W.time, "monotonic", return_value=125), \
+                mock.patch.dict(os.environ, BASH_ENV=self.t + "/env", BOARD=self.t, HOME=self.t):
+            W.waitpoll(100)
+            os.environ["BOARD"] = ""
+            W.waitpoll(50)
+            self.assertEqual(common._read(self.t + "/delays").splitlines(), ["35", "0"])
+
     def test_new_block_wakes_and_log_identifies_the_snapshot_and_count_per_project(self):
         # A late wake could not be traced to a stale snapshot or a block the watcher had already seen.
         R.RECS = [("alpha", self.t), ("beta", self.t)]

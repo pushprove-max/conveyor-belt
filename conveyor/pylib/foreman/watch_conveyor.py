@@ -16,7 +16,8 @@ record's own:
     common_wake.py, reviewretry()); a card still blocked 30 minutes after a poll first listed it, and once an hour after,
     while no open owner question names its issue (stillblocked()); of a snapshot made before the last change to the
     card records, only a card health still lists blocked, or, when health does not read, one the snapshot's
-    recordsNow still holds blocked (recheck()), its line ending "(as of <the snapshot's time>)"
+    recordsNow still holds blocked (recheck()). A new block refreshes the blocked and waiting lists together,
+    so only lines from the old lists end in "(as of <the snapshot's time>)"
   a card stuck (health's stuck: no new step and no output, its process gone, a wait on a card that is gone, or a
     test case that hangs, by name; a session says whether any live output
     was recorded and whether its process is gone, uses no CPU, runs no session now or has a program under it that used CPU, and when; one whose own process is alive, health's alive, names its pid and, when alive.shut is true, `conveyor.sh shut <card>` as the step that ends it, after which retry takes it, else that shut leaves it to finish its step); one whose step the engine ended
@@ -729,17 +730,17 @@ def plog(t0, t1, rc):
         pass
 
 
-def waitpoll():
-    """The wait between two polls, pollwait.sh's (bash: the Board's service shares it), run with POLL; GAP is then the
-    wait's length it gives. A wait a signal ends ends the watcher as that signal would."""
-    r = subprocess.run(["bash", "-c", '. "$1/lib.sh" && . "$1/pollwait.sh" || exit 1; RECS=$2 POLL=$3; waitpoll; echo "$GAP"', "_",
-                        common.FHERE, R.RECS_TEXT, str(R.POLL)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, check=False,
+def waitpoll(start):
+    """Count the poll's work toward the first tick. GAP keeps the full interval for consecutive-poll checks."""
+    delay = max(0, R.POLL - (time.monotonic() - start))
+    r = subprocess.run(["bash", "-c", '. "$1/lib.sh" && . "$1/pollwait.sh" || exit 1; RECS=$2 POLL=$3; waitpoll "$4"; echo "$GAP"', "_",
+                        common.FHERE, R.RECS_TEXT, str(R.POLL), str(delay)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, check=False,
                        env=dict(os.environ, CONVEYOR_FOREMAN_DIR=common.FD))
     if r.returncode < 0:
         sys.exit(128 - r.returncode)
     gap = r.stdout.decode("utf-8", "surrogateescape").strip().split("\n")[-1]
     if r.returncode != 0 or not R.DIGITS.fullmatch(gap):
-        time.sleep(R.POLL)
+        time.sleep(delay)
         gap = str(R.POLL)
     R.GAP = int(gap)
 
@@ -781,6 +782,7 @@ def main(argv):
     except OSError:
         return 1
     while True:
+        start = time.monotonic()
         t0 = int(time.time())
         R.truncate(common.FD + "/conveyor-poll.now")
         common_wake.renewnotes(R.RECS)  # the Foreman's notes on blocked cards
@@ -793,7 +795,7 @@ def main(argv):
             return 0
         if argv[:1] == ["--once"]:
             return 1
-        waitpoll()
+        waitpoll(start)
 
 
 if __name__ == "__main__":

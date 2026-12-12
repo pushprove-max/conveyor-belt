@@ -447,8 +447,11 @@ seconds again:
 - A snapshot or health read says that a set-aside card record passes the record check now: the wake is that note,
   one time. A note about a record that stays set aside because its card moved appears one time only. The wake is
   then the only place that you see it. When the watcher stops before it sends that wake, the next poll sends it.
-- A blocked card: the wake names the reason. When the snapshot fails or is slow, as when it is made anew from the
-  whole card records, the watcher reads `conveyor.sh health`. A blocked card, or a change that waits for your yes,
+- A blocked card wakes the Foreman at the first poll that starts after Conveyor records the block. The wake names
+  the reason. With the Board active, the next poll starts within 60 seconds. If a poll takes longer than that,
+  the next starts as soon as it ends. The limit applies to the start of the poll. If the snapshot predates the
+  block, the watcher reads `conveyor.sh health` once in that poll for the current list. When the snapshot fails or is slow, the watcher
+  reads `conveyor.sh health`. A blocked card, or a change that waits for your yes,
   then wakes the Foreman from health at that poll, and does not wait for the snapshot. An issue held for your yes on
   its benefit (its `Benefit:` or `Guards:` line) is the exception: only the snapshot shows that hold, so its wake
   comes with the next snapshot that works, not from health. With the standing kind
