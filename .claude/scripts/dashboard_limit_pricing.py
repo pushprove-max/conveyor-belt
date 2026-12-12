@@ -35,6 +35,10 @@ def write_rate(p):
     return p[3] if len(p) > 3 else p[0] * 1.25
 
 
+# A watch process prices many snapshots. Each pack replaces the previous one, including aliases and removed tiers.
+_BUILTINS = {name: globals()[name].copy() for name in ("PRICES", "ALIASES", "LONG_PRICES", "LONG_AT", "OVERRIDDEN")}
+
+
 def use_prices(prices):
     """The pack's model prices (its `prices`: {model: {input, output, cacheRead, cacheWrite, name, aliases}}, $ per
     million tokens) put over the table above, for card_costs and build. A model with the three prices (cacheWrite is
@@ -435,6 +439,8 @@ def card_costs(part, lines=None, kept=None, dest=None):
         d = round(split(n, rate_at(known(m), step.get("time"))), 4)
         return d, known(m), None, {known(m): {"usd": d, "tokens": n[0] + n[1] + n[2] + n[4]}}
 
+    for name, builtin in _BUILTINS.items():
+        globals()[name] = builtin.copy()
     table, aliases = {m: list(rate_at(m, None)) for m in globals()["PRICES"]}, dict(globals()["ALIASES"])
     pack = part.pop("prices", None)
     use_prices(pack)
