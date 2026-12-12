@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import unittest
 from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
@@ -95,8 +96,11 @@ class Procedures(Base):
         wake = f"alpha: push blocked: lint failed after #2; its fix card {card} is blocked\n"
         self.ask.side_effect = [(0, json.dumps({"pushError": {"kind": "check", "fix": {"card": card}}})), (0, "blocked")]
         self.assertEqual(self.turn.begin(None, None, lambda: wake), 0)
-        with self.assertRaisesRegex(step.Pause, "existing push fix"):
-            self.turn.dispatch(None, {"act": {"project": "alpha", "verb": "card", "args": ["fix", "body"], "rulingId": None}})
+        # Integer issue numbers used to crash the push check instead of pausing.
+        for verb, args in (("card", ["fix", "body"]), ("parts", [7, 8]),
+                           ("parts", [7, "--new", "first", "body", "second", "body"]), ("mockup", [7, "view.html"])):
+            with self.subTest(verb=verb, args=args), self.assertRaisesRegex(step.Pause, "Use the existing push fix card"):
+                self.turn.dispatch(None, {"act": {"project": "alpha", "verb": verb, "args": args, "rulingId": None}})
         reader = mock.Mock(return_value=None)
         with mock.patch.object(history.stop, "check_reply"):
             self.turn.dispatch(reader, {"reply": "Idle"})
@@ -258,3 +262,7 @@ class Procedures(Base):
         self.assertFalse(list(Path(common.PENDING).glob("*.wake")))
         self.assertEqual(state.read_text().count("pitfalls:"), 1)
         self.assertTrue(state.read_text().endswith("Findings that repeat)\n"))
+
+
+if __name__ == "__main__":
+    unittest.main()

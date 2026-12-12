@@ -114,7 +114,7 @@ def separate_filing(history, act, text, push):
     repo, args = act["project"], act["args"]
     if act["verb"] == "file":
         args = [args[0]["title"], args[0]["body"]]
-    body = "\n".join(args)
+    body = "\n".join(map(str, args))
     for line in text.splitlines():
         if line.startswith(f"{repo}: ") and re.search(r" has waited | is still waiting| is blocked since ", line):
             for ref in re.findall(rf"{note.CARD_RE.pattern}|#\d+", line):
