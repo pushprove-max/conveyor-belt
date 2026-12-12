@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 240
 # Engine cases: a plan run whose runner was killed alone (lib/planrun.sh, plango() and planstop()): its CLI, its spend
-# and its worktree after that kill.
+# and its worktree after that kill; and the grounding state, ground, that a run writes in plan.json (planrun()).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -46,4 +46,63 @@ t_planrunnerkilledwt() {
   loop plan resume "$id" > "$T/$CASE/out" 2>&1 || fail "the resume after the CLI ended failed: $(cat "$T/$CASE/out")"
   [ ! -e "$T/$CASE/cards/plans/$id.1" ] || fail "the resume left the worktree of the run whose runner was killed"
   pl_wait "$id" 'done'
+}
+# <id> <ground>: plan list gives the plan that ground.
+pl_ground() { [ "$(loop plan list | jq -r --arg id "$1" '.[] | select(.id == $id) | .ground')" = "$2" ] || fail "plan list does not give ground $2: $(pl_rec "$1" .)"; }
+# Issue 3271. Bug it catches: the plan engine kept no grounding state, so the Board's stage 1 had no grounding chip or
+# strip; or a run wrote running too late (after the CLI started), left running after a run that saved no decision, or
+# did not set complete once a run saved one; or plan list gave no ground, or none (not pending) for an older record.
+t_planground() {
+  local id g
+  pl_setup
+  mkfifo "$STUB/pl-gate" || fail "the gate could not be made"
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  # The open blocks until the run's CLI opens the gate, and the CLI then waits for a line on it: the barrier that the
+  # run lives. A CLI that never comes is ended by the file's timeout.
+  exec {g}> "$STUB/pl-gate"
+  [ "$(pl_rec "$id" '"\(.state) \(.ground)"')" = 'running running' ] || fail "ground is not running while run 1 lives: $(pl_rec "$id" .)"
+  pl_ground "$id" running
+  echo go >&"$g"; exec {g}>&-
+  pl_wait "$id" 'done'
+  [ "$(pl_rec "$id" .ground)" = failed ] || fail "ground is not failed after a run that saved no decision: $(pl_rec "$id" .)"
+  printf '```decision\n%s\n```\n' '{"id": "store", "title": "Store", "options": [{"id": "A", "name": "a", "pros": "p", "cons": "c"}, {"id": "B", "name": "b", "pros": "p", "cons": "c"}]}' > "$STUB/pl-answer"
+  loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  exec {g}> "$STUB/pl-gate"
+  [ "$(pl_rec "$id" .ground)" = running ] || fail "ground is not running while run 2, on a plan with no decision yet, lives: $(pl_rec "$id" .)"
+  echo go >&"$g"; exec {g}>&-
+  pl_wait "$id" 'done'
+  [ -f "$ST/plans/$id/artifacts/decision/store" ] || fail "run 2 saved no decision: $(cat "$ST/plans/$id/messages.jsonl")"
+  pl_ground "$id" complete
+  # A file where run 3's worktree goes: its worktree cannot be made, and ground is failed though the plan has a decision.
+  touch "$T/$CASE/cards/plans/$id.3" && loop plan step "$id" "$STUB/pl-msg" || fail "plan step failed"
+  pl_wait "$id" failed
+  [[ $(pl_rec "$id" '"\(.ground) \(.reason)"') == "failed the read-only worktree could not be made"* ]] \
+    || fail "ground is not failed after a run whose worktree could not be made: $(pl_rec "$id" .)"
+  jq 'del(.ground)' "$ST/plans/$id/plan.json" > "$T/$CASE/rec" && mv "$T/$CASE/rec" "$ST/plans/$id/plan.json" || fail "the record could not be written"
+  pl_ground "$id" pending
+}
+# Issue 3271. Bugs it catches: a decision saved by `plan artifact` while a run with its worktree lived left ground
+# running until the run ended; and each grounding write raised planRev, so `plan stop --rev` with the revision read
+# as the run started was refused. The held CLI is the barrier that the run lives with its worktree made.
+t_plangroundlive() {
+  local id g r
+  pl_setup
+  mkfifo "$STUB/pl-gate" || fail "the gate could not be made"
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  exec {g}> "$STUB/pl-gate"
+  pl_ground "$id" running
+  printf '%s\n' '{"id": "hand", "title": "Hand", "options": [{"id": "A", "name": "a", "pros": "p", "cons": "c"}, {"id": "B", "name": "b", "pros": "p", "cons": "c"}]}' > "$T/$CASE/dec"
+  loop plan artifact "$id" decision hand "$T/$CASE/dec" > /dev/null || fail "plan artifact failed"
+  pl_ground "$id" complete
+  echo go >&"$g"; exec {g}>&-
+  pl_wait "$id" 'done'
+  # Run 2, on a plan with a decision: its runner writes running and then complete, maybe before the step returns. So
+  # the revision is read before the step, and the one the step's own start write gives (plango()) is that plus 1.
+  r=$(( $(pl_rec "$id" .planRev) + 1 ))
+  loop plan step "$id" "$STUB/pl-msg" > /dev/null || fail "plan step failed"
+  exec {g}> "$STUB/pl-gate"
+  [ "$(pl_rec "$id" '"\(.ground) \(.planRev)"')" = "complete $r" ] || fail "the grounding writes changed planRev $r: $(pl_rec "$id" .)"
+  loop plan stop "$id" --rev "$r" > "$T/$CASE/out" 2>&1 || fail "plan stop --rev $r refused the same run: $(cat "$T/$CASE/out")"
+  exec {g}>&-
+  pl_wait "$id" stopped
 }

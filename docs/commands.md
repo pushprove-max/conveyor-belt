@@ -978,7 +978,11 @@ Plans:
   `plan list`) is not that number, for example when a run started after you read it.
 - `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `runUsd` is
   the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
-  the first line of the first message you sent to the plan, 80 characters at most. Its `saved` tells
+  the first line of the first message you sent to the plan, 80 characters at most. Its `ground` is the grounding
+  state of the plan's runs: `running` from the start of a run until it has its read-only worktree and the plan has 1
+  decision or more, then `complete`. It is `failed` when the worktree could not be made, or when a run ended and the
+  plan had no decision. It is `pending` before the first run starts, and on a plan that ran before you updated
+  Conveyor until its next run starts. A change of `ground` does not change the plan's `planRev`. Its `saved` tells
   if the plan has 1 decision or more and each has a choice (`plan pick`; a decision saved as `plan` does not count), a mockup, a review that is done and not stale, and its issues filed. Its `mockups`
   gives the `name` and `sha256` of each mockup, the last changed at the end. Its `decisions` has the text of each
   decision of the plan, by name, read as JSON, or `null` when the text is not JSON. Its `decisionNames` gives the name

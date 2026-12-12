@@ -86,7 +86,7 @@ PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
 # Python's default json.dumps writes it), and room for the rest of the body.
 PLAN_BODY = 12 * PLAN_MESSAGE_MAX + 4096
 # The most bytes of a pins PUT's body read: a bound of the transport alone, above the host's own limit of the pins file
-# (PLANPINSB, lib/planrun.sh), whose refusal names it.
+# (PLANPINSB, lib/planpins.sh), whose refusal names it.
 PLAN_PINS_BODY = 1 << 20
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, {'seat'}),
              'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
