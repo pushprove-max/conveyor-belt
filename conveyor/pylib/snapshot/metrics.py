@@ -4,6 +4,7 @@ helpers), and each card with its metrics and the sums of its issue's runs, with 
 kept by issue between builds: runskept.cardruns()). Each function has the name of the jq it stands for."""
 import bisect
 import math
+from datetime import datetime
 
 from .jqv import (
     JqError,
@@ -24,6 +25,7 @@ from .jqv import (
     sort_by,
     startswith,
     test,
+    todate,
     tostring,
     truth,
     unique,
@@ -406,6 +408,91 @@ def perlanded(ld):
                             "estimate": sum(1 for x in v if x["e"]), "tokens": jround((sum(x["tokens"] for x in v if isnum(x["tokens"])) or 0) / n),
                             "tokensLeftOut": sum(x["tokens"] is None for x in v), "steps": unique([x["k"] for x in v])}
                         for k, v in ((v[0]["m"], v) for v in group_by(by, lambda x: x["m"]))}}
+
+
+def guardresets(readings, transitions):
+    resets = []
+    for r in readings + transitions:
+        raw = r.get("resetsAt" if r.get("window") == "five_hour" else "fiveHourResetsAt")
+        if not isinstance(raw, str):
+            continue
+        try:
+            dt = datetime.fromisoformat(raw)
+        except ValueError:
+            continue
+        if dt.tzinfo is not None:
+            resets.append((int(dt.timestamp()), r))
+
+    return sorted(resets, key=lambda pair: pair[0], reverse=True)
+
+
+def guardpeaks(resets):
+    windows, latest = [], {}
+    for end, r in resets:
+        account = r.get("account") or ""
+        if not isinstance(account, str):
+            continue
+        if account not in latest or latest[account]["end"] - end > 120:
+            if len(windows) == 20:
+                continue
+            row = {"account": account, "resetsAt": todate(end), "peakFiveHourPct": None, "peakWeeklyPct": None,
+                   "guardSec": 0, "holds": 0, "warmPings": 0, "warmCold": 0}
+            row["end"] = end
+            latest[account] = row
+            windows.append(row)
+        row = latest[account]
+        # A ping at the first reading can precede the start implied by a later, jittered reset.
+        row["start"] = end - 5 * 3600
+        if r.get("window") == "five_hour":
+            continue
+        for key, field in (("fiveHourPct", "peakFiveHourPct"), ("pct", "peakWeeklyPct")):
+            value = r.get(key)
+            if isnum(value) and (row[field] is None or value > row[field]):
+                row[field] = value
+    return windows
+
+
+def guardwaits(find, transitions, samples, every):
+    """Attribute sampled waits to the binding account, never the elapsed gap between samples."""
+    changes = [r for r in transitions if r.get("event") in ("hold", "change", "clear") and fromdate_or(r.get("time")) is not None]
+    changes.sort(key=lambda r: r["time"])
+    times = [fromdate(r["time"]) for r in changes]
+    for t, r in zip(times, changes):
+        if r["event"] == "hold" and (w := find(r.get("account", ""), t)):
+            w["holds"] += 1
+    for s in samples:
+        wait = s.get("wait")
+        if s.get("state") != "paused by guard" and not (isinstance(wait, dict) and "guard" in wait.values()):
+            continue
+        t = fromdate(s["time"])
+        idx = bisect.bisect_right(times, t) - 1
+        binding = changes[idx] if idx >= 0 and changes[idx]["event"] != "clear" else {}
+        if w := find(binding.get("account", ""), t):
+            w["guardSec"] += every
+
+
+def guardwindows(readings, samples, transitions, lines, every):
+    windows = guardpeaks(guardresets(readings, transitions))
+    if not windows:
+        return []
+
+    def find(account, t):
+        return next((w for w in windows if w["start"] <= t < w["end"] and w["account"] == account), None)
+
+    guardwaits(find, transitions, samples, every)
+    accounts = {r["card"]: r.get("account") for r in lines if r.get("step") == "worktree" and isinstance(r.get("card"), str)}
+    for r in lines:
+        if r.get("step") != "warm":
+            continue
+        t = fromdate_or(r.get("pingedAt") or r.get("time"))
+        account = r.get("account") or accounts.get(r.get("card")) or ""
+        if t is not None and (w := find(account, t)):
+            w["warmPings"] += 1
+            if "cache had gone cold" in str(r.get("reason")):
+                w["warmCold"] += 1
+    for w in windows:
+        del w["start"], w["end"]
+    return windows
 
 
 def loop(smp, every):

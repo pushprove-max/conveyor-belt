@@ -48,6 +48,7 @@ from . import (
 from . import control as readcontrol
 from .facts import Facts, PackError, Refused, parse, readjson, readtext
 from .jqv import JqError, alt, enc, fromdate, isnum, tostring
+from .metrics import guardwindows
 from .rellimit import held as relheld
 from .rellimit import rellimit
 from .testfiles import testowners
@@ -408,6 +409,7 @@ def inputs(f, err):
             "pst": parts.presetlist(f), "ww": int(ww) if re.fullmatch("[1-9][0-9]*", ww) else 10, "ts": ts,
             "cr": release.checkrun(f), "soff": soff, "acts": acts.acts(f, records.loads(k.cards)), "allp": parts.yespaths(f, k.yes),
             "rp": growwaits.replaced(lines, iss, f.get("owners") or []), "unrec": cards.unrecorded(lines),
+            "guardWindows": guardwindows(k.readings, k.samples, k.guardlog, lines, every),
             "shots": parts.yesshots(f, k.yes), "onm": onm})
     with procs.stage("tests"):
         tp = tests.parts(f, ks, c, since, defs, refs)

@@ -716,6 +716,13 @@ usage and guard percentages, reading age in seconds, reading state and reset tim
 the line names the last account and gives `null` for the threshold and reading details. Once the file has
 more than 2,000 lines, Conveyor keeps the last 1,000.
 
+The snapshot lists the 20 newest five-hour windows in `metrics.guardWindows`, newest first. For each
+`account` (empty for the default login), Conveyor groups reset times up to 120 seconds apart and shows
+the latest as `resetsAt`. The highest readings are `peakFiveHourPct` and `peakWeeklyPct`. A missing peak
+is `null`. Each `hold` record adds one to `holds`. Each sample with a guard wait adds the sample interval
+to `guardSec` once, even if several issues wait. Time between samples while the loop is off adds nothing.
+`warmPings` counts keep-warm pings and `warmCold` counts those that found the cache cold.
+
 A Claude fix session for review findings or failed tests continues the card's last Claude session (`claude --resume`) only when both
 ran on the same account and model; an OpenCode fix session continues the card's last OpenCode session
 (`opencode run --session <id>`), and an Antigravity one the card's last `agy` conversation (`agy --conversation <id>`),

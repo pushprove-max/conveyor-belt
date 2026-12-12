@@ -264,6 +264,7 @@ def metrics(s):
          "cards": sort_by([{"card": c.get("card"), "issue": c.get("issue"), "title": c.get("title"), "state": state(c),
                             "at": alt(g(c, "x", "endAt"), c.get("stepAt")), "sha": c.get("sha"), "metrics": c.get("metrics")}
                            for c in s.all0 if day(alt(g(c, "x", "endAt"), c.get("stepAt"))) >= sn], lambda r: r["at"])[::-1],
+         "guardWindows": i.get("guardWindows", []),
          "blockedSpend": blockedspend(ended(s, lambda d: d >= sn), i["bwhy"], i["yes"], i["shuts"]),
          "splitOutcome": splitoutcome(splitgroups(s))}
     # resume and warm: the fixes and keep-warm pings of the cards that ended in the 7 days (resumeroll(), jq/metrics.jq).

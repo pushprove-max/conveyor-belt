@@ -92,21 +92,24 @@ def connect(folder):
         db = sqlite3.connect(os.path.join(folder, "state.db"), timeout=60, isolation_level=None)
     # No wait for the disk on each commit: a commit lost to a crash is taken from the files again at the next call.
     db.execute("PRAGMA synchronous=NORMAL")
-    if db.execute("PRAGMA user_version").fetchone()[0] == 0:
-        db.execute("PRAGMA journal_mode=WAL")
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version < 3:
+        if version == 0:
+            db.execute("PRAGMA journal_mode=WAL")
         db.execute("BEGIN IMMEDIATE")
+        # Another caller may have upgraded the database while we waited for the lock.
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version >= 3:
+            db.commit()
+            return db
+        # Version 3 adds guardlog to existing history tables.
         db.execute("CREATE TABLE IF NOT EXISTS files (name TEXT PRIMARY KEY, size INTEGER NOT NULL, sum TEXT NOT NULL)")
         for t in TABLES:
             db.execute(f'CREATE TABLE IF NOT EXISTS "{t}" (n INTEGER PRIMARY KEY, card TEXT, issue INTEGER, step TEXT, '
                        'time TEXT, line TEXT NOT NULL)')
             for c in ("card", "issue", "step", "time"):
                 db.execute(f'CREATE INDEX IF NOT EXISTS "{t}_{c}" ON "{t}" ({c})')
-        db.execute("PRAGMA user_version=1")
-        db.commit()
-    if db.execute("PRAGMA user_version").fetchone()[0] == 1:
-        db.execute("BEGIN IMMEDIATE")
-        # Another call can have made it between the read above and this lock: the version is read again under it.
-        if db.execute("PRAGMA user_version").fetchone()[0] == 1:
+        if version < 2:
             db.execute("CREATE TABLE IF NOT EXISTS cardlast (card TEXT PRIMARY KEY, n INTEGER NOT NULL, issue INTEGER, "
                        "step TEXT, time TEXT, line TEXT NOT NULL)")
             db.execute("CREATE INDEX IF NOT EXISTS cardlast_n ON cardlast (n)")
@@ -122,7 +125,7 @@ def connect(folder):
                        "DELETE FROM cardlast WHERE card = old.card AND n = old.n; "
                        "INSERT OR IGNORE INTO cardlast (card, n, issue, step, time, line) SELECT card, n, issue, step, "
                        "time, line FROM cards WHERE card = old.card ORDER BY n DESC LIMIT 1; END")
-            db.execute("PRAGMA user_version=2")
+        db.execute("PRAGMA user_version=3")
         db.commit()
     return db
 
