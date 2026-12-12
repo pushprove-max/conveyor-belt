@@ -10,7 +10,7 @@
 # annotations, pick}. pick: "recommended" (the option the picker marked "(Recommended)"), "option" (another option, or
 # several), "typed" (the owner's own words in a picker) or "prompt" (a typed message). The id is lib/rulings.sh's: two
 # answers can land in one second from one session or from two, so the second alone is not an id.
-# In --terminal mode this hook logs messages and answers, returning the ruling for a picker answer. The terminal
+# In --terminal mode this hook logs messages and answers and returns the ruling. The terminal
 # handles displaced questions and decision.sh closes the matching row. In Claude a picker answer prints its id(s)
 # and closes the decision ask-records-decision.sh opened. A typed message closes each earlier open picker as
 # "declined: the owner wrote a message instead" and prints nothing once logged. Both report log failures.
@@ -106,6 +106,7 @@ if [ "$EVENT" = UserPromptSubmit ]; then
              and .askedAt < $utc)
     | [.id, "declined: the owner wrote a message instead", true]'
   append_log "$PROW" || notlogged "could not write $LOG"
+  if [ "$MODE" = --terminal ]; then printf '%s\n' "$PROW"; fi
   exit 0
 fi
 

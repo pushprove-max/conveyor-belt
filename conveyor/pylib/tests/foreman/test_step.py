@@ -11,10 +11,22 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from pylib.foreman import common, common_claim, history, picker, run, step
+from pylib.foreman import (
+    actions,
+    common,
+    common_claim,
+    common_filing,
+    files,
+    history,
+    picker,
+    run,
+    step,
+)
+
+EDIT = '{"edit":{"path":"state.md","old":"","new":"started"}}'
 
 
-def event(text='{"act":"approve"}', **changes):
+def event(text='{"reply":"done"}', **changes):
     return {"id": "a-1", "text": text, "finished": True, "error": False, **changes}
 
 
@@ -67,11 +79,11 @@ class Turn(unittest.TestCase):
     def test_only_final_text_reaches_reader(self):
         """Ignoring progress must still allow a real answer and bind the repair to the first ID."""
         self.reader.side_effect = ["repair", None]
-        answers = [[event(finished=False), event('{"act":"status"}')], [event('{"reply":"done"}')]]
+        answers = [[event(finished=False), event('{"reply":"status"}')], [event('{"reply":"done"}')]]
         with mock.patch.object(step, "_run", side_effect=list(map(json.dumps, answers))):
             self.assertEqual(step.turn(self.driver, "prompt", self.reader), "a-1")
         self.assertEqual(self.driver.argv.call_args_list, [mock.call(None), mock.call("a-1")])
-        self.assertEqual(self.reader.call_args_list, [mock.call({"act": "status"}), mock.call({"reply": "done"})])
+        self.assertEqual(self.reader.call_args_list, [mock.call({"reply": "status"}), mock.call({"reply": "done"})])
 
     def test_takeover_during_reply(self):
         """A verified answer from a displaced terminal must never reach the reader or start another wake."""
@@ -96,8 +108,8 @@ class Turn(unittest.TestCase):
     def test_damaged_result_blocks_dispatch(self):
         """A result for another call must not make a pending write look safe to repeat."""
         path = common.FD + "/turns.jsonl"
-        with mock.patch.object(step, "_run", return_value=json.dumps([event()])) as run:
-            self.reader.side_effect = OSError("lost connection")
+        with mock.patch.object(step, "_run", return_value=json.dumps([event(EDIT)])) as run, \
+                mock.patch.object(files, "edit", side_effect=OSError("lost connection")):
             with self.assertRaises(OSError):
                 step.turn(self.driver, "go", self.reader)
             row = json.loads(common._read(path).splitlines()[-1])
@@ -110,8 +122,8 @@ class Turn(unittest.TestCase):
 
     def test_reconcile_before_retry(self):
         """A confirmed remote effect settles the original call without a second driver step."""
-        with mock.patch.object(step, "_run", return_value=json.dumps([event()])) as run:
-            self.reader.side_effect = OSError("lost connection")
+        with mock.patch.object(step, "_run", return_value=json.dumps([event(EDIT)])) as run, \
+                mock.patch.object(files, "edit", side_effect=OSError("lost connection")):
             with self.assertRaises(OSError):
                 step.turn(self.driver, "go", self.reader)
             self.reader.reconcile.return_value = True
@@ -126,8 +138,9 @@ class Turn(unittest.TestCase):
         Path(common.CONVEYOR_MAIN).mkdir()
         Path(common.CONVEYOR_MAIN, "plan.md").write_text("private tool output")
         answers = [event('{"read":{"root":"project","path":"plan.md","offset":0,"length":32}}'),
-                   event(json.dumps({"reply": "x" * 1500})), event(), event()]
-        with mock.patch.object(step, "_run", side_effect=[json.dumps([a]) for a in answers]) as run:
+                   event(json.dumps({"reply": "x" * 1500})), event(EDIT), event()]
+        with mock.patch.object(step, "_run", side_effect=[json.dumps([a]) for a in answers]) as run, \
+                mock.patch.object(files, "edit", return_value=None):
             with mock.patch.object(history, "LIMIT", 1024):
                 with mock.patch.object(picker, "owner"):
                     step.turn(self.driver, "private input", self.reader, owner="Read plan.md")
@@ -145,22 +158,25 @@ class Turn(unittest.TestCase):
 
     def test_retry_after_result(self):
         """A repeated step and a lost connection after a result must not dispatch the write again."""
-        self.reader.return_value = "receipt"
-        answer = json.dumps([event()])
-        with mock.patch.object(step, "_run", side_effect=[answer, answer, OSError("offline")]) as run:
+        answer = json.dumps([event(EDIT)])
+        with mock.patch.object(step, "_run", side_effect=[answer, answer, OSError("offline")]) as run, \
+                mock.patch.object(files, "edit", return_value="receipt") as edit:
             step.turn(self.driver, "go", self.reader)
             step.turn(self.driver, "retry", self.reader)
-        self.reader.assert_called_once_with({"act": "approve"})
+        edit.assert_called_once_with(json.loads(EDIT)["edit"])
         self.assertEqual(run.call_count, 3)
         self.assertIn("Call 2 already returned", self.err.getvalue())
 
     def test_compact_interrupted_wake(self):
-        """A failed wake and the drop it started must survive compaction until the wake is acknowledged."""
+        """A failed wake and its plan check must survive compaction until the wake is acknowledged."""
         path = common.FD + "/turns.jsonl"
-        self.reader.side_effect = ["receipt", None, None]
-        answers = [json.dumps([event('{"act":"plan-drop patch.md"}')]), OSError("offline"),
+        check = {"act": {"project": "project", "verb": "check-issue", "args": ["plan-drop.md"], "rulingId": None}}
+        answers = [json.dumps([event(json.dumps(check))]), OSError("offline"),
                    json.dumps([event()]), json.dumps([event()])]
-        with mock.patch.object(step, "_run", side_effect=answers):
+        self.group()
+        with mock.patch.object(step, "_run", side_effect=answers), mock.patch.object(actions, "guard"), \
+                mock.patch.object(history.stop, "check_reply"), \
+                mock.patch.object(common_filing, "ask", return_value=(0, "")):
             step.turn(self.driver, "wake", self.reader, wake="waiting")
             step.turn(self.driver, "retry", self.reader)
             with mock.patch.object(history, "LIMIT", os.path.getsize(path)):
@@ -171,6 +187,124 @@ class Turn(unittest.TestCase):
                 step.turn(self.driver, "next", self.reader)
             self.assertNotIn("waiting", common._read(path))
             self.assertIn("plan-drop", common._read(path))
+
+    def group(self):
+        Path(common.CONVEYOR_MAIN).mkdir()
+        records = [{"repo": repo, "main": str(Path(common.FD, repo))} for repo in ("project", "beta", "third")]
+        Path(common.HOSTF).write_text(json.dumps({"records": records, "ssh": "build.example.com",
+                                                 "foreman": {"groups": [["project", "beta"]]}}))
+
+    def test_checked_actions(self):
+        """Local guards must let status and one approved retry reach a checkout that exists only over ssh."""
+        self.group()
+        self.assertFalse(Path(common.FD, "beta").exists())
+        subprocess.run(["git", "init", "-q", common.CONVEYOR_MAIN], check=True)
+        status = {"project": "project", "verb": "status", "args": [], "rulingId": None}
+        retry = dict(status, project="beta", verb="retry", args=[7])
+        requests = iter([status, dict(status, project="beta"), retry, "approved", "again", None])
+
+        def answer(*_):
+            action = next(requests)
+            if not action:
+                return json.dumps([event()])
+            if isinstance(action, str):
+                action = dict(retry, rulingId=json.loads(Path(common.FD, "rulings.jsonl").read_text())["id"])
+            return json.dumps([event(json.dumps({"act": action}))])
+
+        card = "c20260101T000000-beta-7"
+        link = "https://github.com/example/beta/issues/7"
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME=common.FD, XDG_DATA_HOME=common.FD,
+                             CONVEYOR_LEDGER=common.FD + "/decisions.jsonl", CONVEYOR_HOOK_FIRE_LOG=common.FD + "/fires"), \
+                mock.patch.object(step, "_run", side_effect=answer) as paid, mock.patch.object(run, "MAIN", common.CONVEYOR_MAIN), \
+                mock.patch.object(picker, "_input", return_value=(["Approve"], "")), \
+                mock.patch.object(history.stop, "check_reply"), \
+                mock.patch.object(picker, "_call", wraps=picker._call) as guards, \
+                mock.patch.object(common, "askrun", side_effect=[(0, ""), (0, ""), (0, "界" * 12000 + " " + link + " " + card)]) as ask:
+            self.assertEqual(step.turn(self.driver, "go", self.reader), "a-1", self.err.getvalue())
+        self.assertEqual([c.args[0].split('bash "$e" ')[1] for c in ask.call_args_list],
+                         ["foreman status project", "foreman status beta", "retry 7"])
+        self.assertIn("CONVEYOR_MAIN=" + common.FD + "/beta ", ask.call_args.args[0])
+        self.assertEqual(ask.call_args.args[1], 45)
+        self.assertEqual(ask.call_args.kwargs["host"], "build.example.com")
+        self.assertEqual([c.kwargs["timeout"] for c in guards.call_args_list if "timeout" in c.kwargs],
+                         [30, 30, 30, 120, 60] * 3)
+        self.assertNotIn(link, paid.call_args_list[-2].args[2])
+        self.assertIn(link, paid.call_args.args[2])
+        rows = list(map(json.loads, Path(common.FD, "turns.jsonl").read_text().splitlines()))
+        self.assertEqual(rows[-3]["data"]["refs"], [link, card])
+        self.assertEqual(rows[-3]["data"]["call"], rows[-4]["seq"])
+        saved = history.History(common.marked())
+        saved._load()
+        self.assertEqual(saved.last, rows[-1])
+
+    def test_wrong_approval(self):
+        """Neither a typed option name nor a selection for a neighboring record authorizes a release."""
+        self.group()
+        subprocess.run(["git", "init", "-q", common.CONVEYOR_MAIN], check=True)
+        proposal = {"project": "project", "verb": "release", "args": [7], "rulingId": None}
+
+        def answer(_, __, prompt):
+            act = proposal
+            if '"pick":' in prompt:
+                pick = json.loads(prompt.splitlines()[-1])["pick"]
+                act = dict(proposal, project=target, rulingId=pick["rulingId"])
+            return json.dumps([event(json.dumps({"act": act}))])
+
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME=common.FD, CONVEYOR_LEDGER=common.FD + "/decisions.jsonl",
+                             CONVEYOR_HOOK_FIRE_LOG=common.FD + "/fires"), mock.patch.object(run, "MAIN", common.CONVEYOR_MAIN), \
+                mock.patch.object(step, "_run", side_effect=answer), mock.patch.object(common_filing, "ask") as ask:
+            for target, choice in (("project", ([], "Approve")), ("beta", (["Approve"], ""))):
+                with mock.patch.object(picker, "_input", return_value=choice), self.assertRaisesRegex(step.Pause, "Select Approve"):
+                    step.turn(self.driver, "go", self.reader)
+                proposal = dict(proposal, args=[8])
+            ask.assert_not_called()
+
+    def test_hold_authority(self):
+        """An owner hold cannot lift a hold or survive a guard crash and reach the engine."""
+        self.group()
+        subprocess.run(["git", "init", "-q", common.CONVEYOR_MAIN], check=True)
+        with mock.patch.dict(os.environ, XDG_CONFIG_HOME=common.FD, CONVEYOR_HOOK_FIRE_LOG=common.FD + "/fires"), \
+                mock.patch.object(run, "MAIN", common.CONVEYOR_MAIN), mock.patch.object(common_filing, "ask") as ask:
+            turn = history.History(common.marked())
+            self.assertEqual(turn.begin(self.reader, "hold project 7", None), 0)
+            order = {"project": "project", "verb": "hold", "args": [7], "rulingId": turn.prompt_id}
+            with self.assertRaisesRegex(step.Pause, "Select Approve"):
+                turn.dispatch(self.reader, {"act": dict(order, verb="release")})
+            with mock.patch.object(picker, "_call", side_effect=OSError("crash")), self.assertRaisesRegex(step.Pause, "guard"):
+                turn.dispatch(self.reader, {"act": order})
+            ask.assert_not_called()
+
+    def test_inspection(self):
+        """Pack inspection cannot commit, and an invalid SSH target cannot route an action locally."""
+        self.group()
+        act = {"project": "project", "verb": "pack-commit", "args": [], "rulingId": None}
+        with mock.patch.object(actions, "guard"), mock.patch.object(history.stop, "check_reply"), \
+                mock.patch.object(common_filing, "ask", return_value=(0, "inspection")) as ask:
+            prompts = self.files([{"act": act}, {"act": dict(act, verb="diag", args=[7])},
+                                  {"act": dict(act, verb="pitfalls")}, {"act": dict(act, verb="procedures", args=["Filing a plan"])}])
+            self.assertIn("## Filing a plan", prompts[-1])
+            self.assertEqual([c.args[2:] for c in ask.call_args_list], [("setup", "pack-commit"), ("diag", "7"), ("pitfalls",)])
+            host = Path(common.HOSTF)
+            host.write_text(json.dumps(dict(json.loads(host.read_text()), ssh="-o")))
+            with self.assertRaisesRegex(ValueError, "ssh"):
+                self.files([{"act": act}])
+            self.assertEqual(ask.call_count, 3)
+
+    def test_rejected_actions(self):
+        """Shell input, stale authority, foreign records and broken guards must never reach ask."""
+        self.group()
+        status = {"project": "project", "verb": "status", "args": [], "rulingId": None}
+        with mock.patch.object(common_filing, "ask") as ask:
+            for value in ("retry 7", dict(status, project="third"), dict(status, cwd="/tmp"),
+                          dict(status, verb="retry", args=["7; echo"]), dict(status, verb="sh", args=["echo"]),
+                          dict(status, verb="retry", args=[7], rulingId="old"), dict(status, verb="hold", args=[True]),
+                          dict(status, verb="diag", args=["c20260101T000000-beta-7"])):
+                with self.subTest(value=value), self.assertRaises(step.Pause):
+                    self.files([{"act": value}])
+            for output in (step.Pause("crash"), '{"hookSpecificOutput":{"hookEventName":"PreToolUse","updatedInput":{"command":"sh"}}}'):
+                with mock.patch.object(picker, "_call", side_effect=[output]), self.assertRaises(step.Pause):
+                    self.files([{"act": status}])
+            ask.assert_not_called()
 
     def files(self, requests, owner="Read src/file.py"):
         answers = [json.dumps([event(json.dumps(req))]) for req in [*requests, {"reply": "done"}]]
@@ -370,11 +504,12 @@ class Turn(unittest.TestCase):
     def test_action_excludes_takeover(self):
         """A claimant must not be able to move the mark while the checked action starts."""
         def act(request):
-            self.assertEqual(request, {"act": "approve"})
+            self.assertEqual(request, json.loads(EDIT)["edit"])
             self.assertFalse(common_claim._free(common.FD + "/claim.lock", 0))
 
-        with mock.patch.object(step, "_run", return_value=json.dumps([event()])):
-            self.assertEqual(step.turn(self.driver, "prompt", act), "a-1")
+        with mock.patch.object(step, "_run", return_value=json.dumps([event(EDIT)])), \
+                mock.patch.object(files, "edit", side_effect=act):
+            self.assertEqual(step.turn(self.driver, "prompt", self.reader), "a-1")
         self.assertTrue(common_claim._free(common.FD + "/claim.lock", 0))
 
     def test_repairs_cannot_restart_budget(self):

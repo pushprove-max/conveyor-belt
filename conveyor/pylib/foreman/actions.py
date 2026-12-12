@@ -1,0 +1,187 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Fixed terminal actions, under the Foreman claim lock."""
+import hashlib
+import json
+import re
+import shlex
+import subprocess
+from pathlib import Path
+
+from . import common, common_claim, common_filing, files, note, picker, step
+
+WRITES = ("retry", "decide", "shut", "hold", "release")
+REF = re.compile(rf"(?<![\w./-])(?:https://github\.com/[\w.-]+/[\w.-]+/issues/[1-9][0-9]*|{note.CARD_RE.pattern})(?![\w/-])")
+
+
+def valid(act):
+    if not isinstance(act, dict) or act.keys() != {"project", "verb", "args", "rulingId"}:
+        return False
+    repo, verb, args, rid = (act[k] for k in ("project", "verb", "args", "rulingId"))
+    if not (isinstance(repo, str) and common.REPO_RE.fullmatch(repo) and isinstance(args, list)):
+        return False
+    if rid is not None and not (verb in WRITES and isinstance(rid, str) and re.fullmatch(r"[\w.-]+", rid)):
+        return False
+    if verb in ("status", "pitfalls", "pack-commit"):
+        return not args
+    if verb == "procedures":
+        return not args or len(args) == 1 and isinstance(args[0], str) and bool(re.fullmatch(r"[\w][\w '-]*", args[0]))
+    if verb == "check-issue":
+        return (len(args) in (1, 2) and isinstance(args[0], str)
+                and all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", p) for p in args[0].split("/"))
+                and (len(args) == 1 or args[1] in ("fix", "feat")))
+    if not args:
+        return False
+    target = args[0]
+    card = isinstance(target, str) and note.CARD_RE.fullmatch(target) and note.matches(target, repo)
+    if verb == "decide":
+        return bool(card and len(args) == 2 and isinstance(args[1], str) and args[1].isprintable()
+                    and re.fullmatch(r"[\w][\w .,?!:'()-]*", args[1]))
+    return (verb in (*WRITES, "diag") and len(args) == 1
+            and (bool(card) or type(target) is int and 0 < target < 2**53))
+
+
+def receipt(act):
+    return {"act": act, "sha256": hashlib.sha256(json.dumps(act["args"], separators=(",", ":")).encode()).hexdigest()}
+
+
+def question(proposal):
+    act = proposal["act"]
+    return {"header": "Conveyor", "multiple": False,
+            "question": f'Run {act["verb"]} {json.dumps(act["args"])} for {act["project"]} '
+                        f'on {proposal["host"] or "this machine"} in {proposal["main"]}?',
+            "options": [{"label": "Approve", "description": "Run this action once"},
+                        {"label": "Decline", "description": "Leave the project as it is"}]}
+
+
+def valid_proposal(data):
+    p = data["proposal"]
+    return (isinstance(p, dict) and p.keys() == {"act", "host", "main"} and valid(p["act"])
+            and p["act"]["verb"] in WRITES and p["act"]["rulingId"] is None
+            and isinstance(p["host"], str) and (not p["host"] or common.SSH_RE.fullmatch(p["host"]))
+            and isinstance(p["main"], str) and common.MAIN_RE.fullmatch(p["main"]) and data.get("ask") == question(p))
+
+
+def approved(history, proposal, rid):
+    rows = history.active
+    try:
+        with open(common.FD + "/rulings.jsonl", encoding="utf-8") as log:
+            records = (json.loads(line, object_pairs_hook=step._unique) for line in log)
+            row, = [r for r in records if isinstance(r, dict) and r.get("id") == rid]
+    except (ValueError, OSError):
+        return False
+    if row.get("void") or row.get("session") != history.mark:
+        return False
+    act = proposal["act"]
+    if row.get("source") == "prompt":
+        order = f'hold {act["project"]} {act["args"][0]}'
+        return (act["verb"] == "hold" and rows[0]["kind"] == "owner" and rows[0]["data"].get("text") == order
+                and row.get("answer") == order and row.get("pick") == "prompt" and rid == history.prompt_id)
+    if len(rows) < 3 or rows[-1]["kind"] != "pick" or rows[-2]["data"].get("proposal") != proposal:
+        return False
+    pick = rows[-1]["data"]
+    return (pick.get("rulingId") == rid and pick["answer"] == "Approve"
+            and row.get("pick") == "option" and row.get("source") == "ask" and row.get("question") == question(proposal)["question"]
+            and row.get("answer") == pick["answer"])
+
+
+def arguments(verb, args):
+    if verb == "status":
+        return ["foreman", "status"]
+    if verb == "pack-commit":
+        return ["setup", "pack-commit"]
+    if verb == "check-issue":
+        return ["foreman", verb, args[0], *(["--kind", args[1]] if len(args) == 2 else [])]
+    if verb in ("hold", "release"):
+        return ["control", verb, str(args[0])]
+    return [verb, *map(str, args)]
+
+
+def guard(main, host, argv):
+    tool = {"command": shlex.join(argv)}
+    try:
+        with open(common.CODE + "/../hooks/hooks.json", encoding="utf-8") as f:
+            groups = json.load(f, object_pairs_hook=step._unique)["hooks"]["PreToolUse"]
+        hooks = next(g["hooks"] for g in groups if g.get("matcher") == "Bash")
+        for i, name in enumerate(("git-safety", "bash-guardrails", "machine-service-guard",
+                                  "adversarial-review-gate", "dependency-addition-guard")):
+            hook = hooks[i]
+            script = f"hooks/{name}.sh"
+            if not hook["command"].endswith("/shim.sh .claude/" + script) or hook["onFailure"] != "block":
+                raise ValueError
+            output = picker._call(script, main=main, host=host, timeout=hook["timeout"], hook_event_name="PreToolUse",
+                                  tool_name="Bash", tool_input=tool)
+            if output.strip():
+                result = json.loads(output, object_pairs_hook=step._unique)
+                info = result["hookSpecificOutput"]
+                if (result.keys() != {"hookSpecificOutput"} or info["hookEventName"] != "PreToolUse"
+                        or info.keys() - {"hookEventName", "permissionDecision", "permissionDecisionReason",
+                                          "additionalContext", "updatedInput"}
+                        or info.get("permissionDecision", "allow") != "allow" or info.get("updatedInput", tool) != tool):
+                    raise ValueError
+    except (StopIteration, OSError, ValueError, TypeError, KeyError, AttributeError, IndexError,
+            subprocess.TimeoutExpired) as exc:
+        raise step.Pause("A shell guard failed or changed the action. Check the guards.") from exc
+
+
+def valid_result(data):
+    return (data.keys() == {"call", "exit", "refs", "error"} and type(data["call"]) is int
+            and type(data["exit"]) is int and data["error"] == ("command failed" if data["exit"] else None)
+            and isinstance(data["refs"], list) and all(isinstance(r, str) and REF.fullmatch(r) for r in data["refs"]))
+
+
+def page(history, key):
+    body = history.sent[key]
+    if not body:
+        return "This action already returned."
+    more = "\n[more pages]" if len(body) > files.LIMIT else ""
+    text = body[:files.LIMIT - len(more)].decode("utf-8", "ignore")
+    history.sent[key] = body[len(text.encode()):]
+    return text + more
+
+
+def procedures(args):
+    from .main import procedure_section
+
+    try:
+        raw = Path(common.FHERE, "procedures.md").read_bytes()
+        return 0, (procedure_section(raw, args[0]) if args else raw).decode("utf-8", "replace")
+    except (OSError, ValueError) as exc:
+        return 2, str(exc)
+
+
+def dispatch(history, act):
+    from .history import SECRET
+    from .main import member
+
+    key = json.dumps(act, sort_keys=True)
+    if not valid(act) or SECRET.search(key):
+        raise step.Pause("Check the action, project and arguments.")
+    if key in history.sent:
+        return page(history, key)
+    repo, verb, args, rid = (act[k] for k in ("project", "verb", "args", "rulingId"))
+    main = member(repo, require_record=True)
+    if not main:
+        raise step.Pause("Choose one project in this Foreman group.")
+    proposal = {"act": dict(act, rulingId=None), "main": main, "host": common.host_ssh(strict=True)}
+    if verb in WRITES:
+        if rid is None:
+            return picker.open_question(history, question(proposal), proposal)
+        if not approved(history, proposal, rid):
+            raise step.Pause("Select Approve for this exact action first.")
+    argv = arguments(verb, args)
+    launcher = common_claim.launcher_path()
+    guard(main, proposal["host"], [launcher, *argv] if verb == "procedures" else [launcher, "ask", repo, *argv])
+    if member(repo, require_record=True) != main or common.host_ssh(strict=True) != proposal["host"]:
+        raise step.Pause("The project changed. Check its record.")
+    call = history._put("request", receipt(act))
+    if verb == "procedures":
+        rc, output = procedures(args)
+    else:
+        rc, output = common_filing.ask(repo, main, *argv, limit=45, capture=True, merge=True,
+                                       envs={"ASK_IN": "", "CONVEYOR_REVIEWRETRY": ""}, host=proposal["host"])
+    refs = list(dict.fromkeys(REF.findall(output)))
+    history._put("result", {"call": call["seq"], "exit": rc, "refs": refs, "error": "command failed" if rc else None})
+    if files.PRIVATE.search(output):
+        raise step.Pause("The action returned private data. Check it on the host.")
+    history.sent[key] = f"Exit {rc}\n{output}".encode("utf-8", "replace")
+    return page(history, key)

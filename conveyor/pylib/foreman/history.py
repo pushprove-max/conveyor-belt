@@ -9,7 +9,7 @@ import tempfile
 import time
 
 from ..tables import dirflushed, flushed
-from . import common, common_claim, files, filing_plan, picker, step, stop
+from . import actions, common, common_claim, files, filing_plan, picker, step, stop
 
 LIMIT = 16_777_216
 FIELDS = {"seq", "mark", "turn", "utc", "kind", "data"}
@@ -22,6 +22,10 @@ def _line(row):
 
 
 def _request(data):
+    if not isinstance(data, dict):
+        return False
+    if "sha256" in data:
+        return actions.valid(data.get("act")) and data == actions.receipt(data["act"]) and not SECRET.search(json.dumps(data))
     if len(data) != 1 or next(iter(data)) not in ("act", "edit"):
         return False
     value = next(iter(data.values()))
@@ -45,7 +49,8 @@ def _valid(kind, data):
     if kind == "owner":
         return not data or data.keys() == {"text"} and isinstance(data["text"], str) and not SECRET.search(data["text"])
     if kind == "ask":
-        return (data.keys() == {"ask", "decisionId", "askedAt", "root"} and picker.valid(data["ask"])
+        return (data.keys() - {"proposal"} == {"ask", "decisionId", "askedAt", "root"} and picker.valid(data["ask"])
+                and ("proposal" not in data or actions.valid_proposal(data))
                 and all(isinstance(data[k], str) and data[k] for k in ("decisionId", "askedAt", "root"))
                 and not SECRET.search(json.dumps(data["ask"])))
     if kind == "pick" and "call" in data:
@@ -58,8 +63,8 @@ def _valid(kind, data):
     if kind == "accepted":
         return not data or data.keys() == {"interrupted"} and data["interrupted"] is True
     if kind == "result":
-        return (data.keys() == {"call", "status"} and type(data["call"]) is int
-                and data["status"] in ("returned", "done", "absent"))
+        return actions.valid_result(data) or (data.keys() == {"call", "status"} and type(data["call"]) is int
+                                              and data["status"] in ("returned", "done", "absent"))
     if kind == "request":
         return _request(data)
     if kind == "read" and "root" in data:
@@ -85,6 +90,7 @@ class History:
         self.last = None
         self.pending = None
         self.sent = {}
+        self.prompt_id = None
 
     def current(self):
         return self.mark == common_claim.terminal_sid and common.holds(self.mark)
@@ -116,7 +122,8 @@ class History:
             raise ValueError
         elif self.pending:
             if (kind != "result" or data["call"] != self.pending["seq"]
-                    or data["status"] == "returned" and mark != self.pending["mark"]):
+                    or data.get("status", "returned") == "returned" and (
+                        mark != self.pending["mark"] or ("exit" in data) != ("sha256" in self.pending["data"]))):
                 raise ValueError
             self.pending = None
         elif self.active[-1]["kind"] == "ask":
@@ -156,7 +163,7 @@ class History:
         for i, item in enumerate(self.active):
             if item["kind"] == "read":
                 self._retain(item)
-            elif item["kind"] == "result" and item["data"]["status"] != "absent":
+            elif item["kind"] == "result" and item["data"].get("status") != "absent":
                 self._retain(item, self.active[i - 1]["data"])
 
     def _restore(self, row):
@@ -294,7 +301,7 @@ class History:
             if owner:
                 if SECRET.search(owner):
                     raise step.Pause("Remove credentials from the message.")
-                picker.owner(owner)
+                self.prompt_id = picker.owner(owner)
             self._put("owner", {"text": owner} if owner else {})
         else:
             self._put("wake", {"text": wake})
@@ -302,22 +309,18 @@ class History:
     def block(self, reason):
         raise Repair(reason)
 
-    def _write(self, reader, request):
+    def _edit(self, request):
         key = json.dumps(request, sort_keys=True)
         if key in self.sent:
             return self.sent[key]
-        if "edit" in request:
-            value = request["edit"]
-            if SECRET.search(key):
-                raise step.Pause("Remove credentials from the edit.")
-            if not files.valid_edit(value):
-                return "Use path, old and new strings for one Foreman edit. Give only the file name in path."
-            receipt = {"path": value["path"], "sha256": hashlib.sha256(key.encode()).hexdigest()}
-            call = self._put("request", {"edit": receipt})
-            prompt = files.edit(value)
-        else:
-            call = self._put("request", request)
-            prompt = reader(request)
+        value = request["edit"]
+        if SECRET.search(key):
+            raise step.Pause("Remove credentials from the edit.")
+        if not files.valid_edit(value):
+            return "Use path, old and new strings for one Foreman edit. Give only the file name in path."
+        receipt = {"path": value["path"], "sha256": hashlib.sha256(key.encode()).hexdigest()}
+        call = self._put("request", {"edit": receipt})
+        prompt = files.edit(value)
         self._put("result", {"call": call["seq"], "status": "returned"})
         self.sent[key] = prompt
         return prompt
@@ -328,8 +331,10 @@ class History:
             return picker.open_question(self, value)
         if name == "read":
             return files.read(self, value)
-        if name in ("act", "edit"):
-            prompt = self._write(reader, request)
+        if name == "act":
+            return actions.dispatch(self, value)
+        if name == "edit":
+            prompt = self._edit(request)
         else:
             text = value if isinstance(value, str) else json.dumps(value)
             if name == "reply":

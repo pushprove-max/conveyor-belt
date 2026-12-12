@@ -18,6 +18,12 @@ MAX_BYTES = 4_194_304
 MAX_STEPS = 32
 INSTRUCTION = """Return one JSON object with one key. Use read for information, edit for a change,
 act for an owner action, ask for a question or reply for the final answer. Do not run commands.
+act takes project (one group member), verb, args (array), rulingId (null for reads and proposals).
+Ask status separately for each project. status, pitfalls and pack-commit take no args. procedures takes
+an optional heading, check-issue a relative body path and optional fix or feat, diag an issue number or card ID.
+retry, shut, hold and release take one issue number or card ID. decide takes a card ID and answer.
+After Approve repeat the same act with the returned rulingId. Repeat for more pages only when indicated.
+For an exact owner message "hold <project> <target>" only, hold may cite that prompt's ID from rulings.jsonl.
 read takes root, path, offset and length (bytes, up to 32768). Use a project name and the exact path
 the owner requested, manual for installed pages, procedures for a section title, D for Foreman notes.
 edit takes path, old and new. Replace one exact match in state.md, rules.md or owner-way.md.
@@ -200,7 +206,7 @@ def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules=
             print(f"Foreman paused: {reason}. The work is pending.", file=sys.stderr)
             return None
         prompt = common.locked(_dispatch, history, action_reader, request, confirmed, expected)
-        if "ask" in request and prompt != 1:
+        if isinstance(prompt, dict) and prompt.get("kind") == "ask":
             prompt = picker.answer(history, prompt)
         confirmed = None
         if prompt == 1:

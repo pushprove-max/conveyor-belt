@@ -109,7 +109,7 @@ def _drawn(text, main, part, parts):
     return filing_actions.issue_no_actions(text) or filing_data.issue_no_data(text, main, part, parts)
 
 
-def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.INHERIT, envs=None):
+def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.INHERIT, envs=None, host=None):
     """lib.sh ask: one Conveyor command of a record, where the record is (common.ask), reading the file ASK_IN names
     (else nothing). Its stdout is this process's own, or comes back with capture (stderr with it with merge, else to
     err: this process's own by default). An issue it files (card, testissue, parts <parent> --new, planissues) is refused (exit
@@ -123,7 +123,7 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     lim = _limit(limit if limit is not None else e.get("ASK_LIMIT") or "45")
     kw = {"merge": merge, "err": None if merge else err, "envs": envs, "infile": infile, "inherit": not capture}
     if e.get("CONVEYOR_FOREMAN_ASK") or not common.files_issue(args):
-        return common.ask(repo, main, *args, limit=lim, files=True, **kw)
+        return common.ask(repo, main, *args, limit=lim, files=True, host=host, **kw)
     if not isinstance(lim, int):
         print(f"foreman: ask: ASK_LIMIT {lim} is not a whole number of seconds", file=sys.stderr)
         return 1, ""

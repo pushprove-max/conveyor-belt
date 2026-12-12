@@ -40,11 +40,14 @@ def valid(ask):
                                     for s in (ask["header"], ask["question"]))
 
 
-def _call(script, *args, **event):
-    env = dict(os.environ, CONVEYOR_MAIN=run.MAIN, CLAUDE_PROJECT_DIR=run.MAIN, CONVEYOR_FOREMAN_DIR=common.FD,
+def _call(script, *args, main=None, host="", timeout=None, **event):
+    root = main or run.MAIN
+    env = dict(os.environ, CONVEYOR_MAIN=root, CLAUDE_PROJECT_DIR=root, CONVEYOR_FOREMAN_DIR=common.FD,
                CONVEYOR_RULING_LOG=common.FD + "/rulings.jsonl")
-    payload = dict(event, cwd=run.MAIN, session_id=common.marked())
+    payload = dict(event, cwd=root, session_id=common.marked())
+    # Local hooks receive the remote checkout in the event but cannot chdir into it.
     result = subprocess.run(["bash", common.CODE + "/../.claude/" + script, *args], env=env,
+                            cwd=None if host else main, timeout=timeout,
                             input=json.dumps(payload), text=True, capture_output=True, check=False)
     if result.returncode:
         raise step.Pause(result.stderr.strip() or f"{script} failed")
@@ -52,7 +55,8 @@ def _call(script, *args, **event):
 
 
 def owner(text):
-    _call("hooks/ruling-log.sh", "--terminal", hook_event_name="UserPromptSubmit", prompt=text)
+    row = _call("hooks/ruling-log.sh", "--terminal", hook_event_name="UserPromptSubmit", prompt=text)
+    return json.loads(row)["id"] if row else None
 
 
 def pending(history):
@@ -71,7 +75,7 @@ def pending(history):
     return None
 
 
-def open_question(history, ask):
+def open_question(history, ask, proposal=None):
     from .history import SECRET
 
     if not valid(ask) or SECRET.search(json.dumps(ask)):
@@ -85,8 +89,10 @@ def open_question(history, ask):
     row = json.loads(_call("hooks/ask-records-decision.sh", "--terminal", **event))
     if row["question"] != ask["question"] or row["answeredAt"] is not None:
         raise step.Pause("Check the Board question.")
-    return history._put("ask", {"ask": ask, "decisionId": row["id"], "askedAt": row["askedAt"],
-                                "root": common._real(run.MAIN)})
+    data = {"ask": ask, "decisionId": row["id"], "askedAt": row["askedAt"], "root": common._real(run.MAIN)}
+    if proposal is not None:
+        data["proposal"] = proposal
+    return history._put("ask", data)
 
 
 def _key():

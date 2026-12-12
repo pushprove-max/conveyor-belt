@@ -23,6 +23,12 @@ The Foreman reads up to 32,768 bytes at a time. An image must fit in one read an
 attachments. The Foreman can also read the installed manual, a procedure by heading and its own notes.
 It records the path, size and time of a read. It leaves the file contents out of the turn log.
 
+Ask for status across the group or name a project and a blocked card to check. The terminal Foreman
+can also check an issue draft, show repeated findings and check whether the pack needs a commit.
+For a retry, decision, shut, hold or release, check the project, machine and arguments in the question.
+Select **Approve** to allow that action once. Typing the word does not approve it.
+You can also type `hold <project> <issue number>` as your whole message. That order can only set a hold.
+
 The terminal Foreman can change its own `state.md`, `rules.md` and `owner-way.md`. A rule or profile
 line must quote your answer and cite its ruling. To replace a line, the Foreman must ask what should
 replace it and show you the file name and the full line. Your answer supplies the new text.

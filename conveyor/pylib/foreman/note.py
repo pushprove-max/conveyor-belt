@@ -79,6 +79,10 @@ def put(sid, card, kind, text, recs):
     return 0
 
 
+def matches(card, repo):
+    return re.sub(r"[^A-Za-z0-9]", "-", repo) == card[17:].rsplit("-", 1)[0]
+
+
 def main(argv):
     card = argv[0] if argv else ""
     kind, rest = "--does", argv[1:]
@@ -94,8 +98,7 @@ def main(argv):
     if not common.holds(sid):
         print(f"foreman.sh note: run it in the {common.NAME}'s own session: only that session writes a note", file=sys.stderr)
         return 1
-    tag = card[17:].rsplit("-", 1)[0]
-    recs = [(r, m) for r, m in (common.mine(quiet=True) or []) if re.sub(r"[^A-Za-z0-9]", "-", r) == tag]
+    recs = [(r, m) for r, m in (common.mine(quiet=True) or []) if matches(card, r)]
     if not recs:
         print(f"foreman.sh note: {card} is a card of none of the {common.NAME}'s projects", file=sys.stderr)
         return 1

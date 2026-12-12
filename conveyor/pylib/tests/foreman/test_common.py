@@ -17,6 +17,7 @@ from contextlib import redirect_stderr
 from unittest import mock
 
 from pylib.foreman import (
+    actions,
     common,
     common_claim,
     context,
@@ -536,20 +537,26 @@ class Terminal(Base):
         """A replacement must not resend a remote write whose result died with the holder."""
         ctx = multiprocessing.get_context("fork")
         writes = ctx.RawValue("i", 0)
-        request = {"act": "approve"}
-        self.driver.events.return_value = [{"id": "one", "finished": True, "error": False, "text": json.dumps(request)}]
+        self.host({"records": [{"repo": "alpha", "main": common.CONVEYOR_MAIN}]})
 
-        def write(_):
+        def order(_):
+            act = {"project": "alpha", "verb": "hold", "args": [7], "rulingId": self.rows("rulings")[0]["id"]}
+            return [{"id": "one", "finished": True, "error": False, "text": json.dumps({"act": act})}]
+
+        self.driver.events.side_effect = order
+
+        def write(*args, **kwargs):
+            self.assertIn('bash "$e" control hold 7', args[0])
             writes.value += 1
             if writes.value == 1:
                 os.kill(os.getpid(), signal.SIGKILL)
 
-        self.reader.side_effect = write
         self.reader.reconcile.return_value = None
         path = common.FD + "/turns.jsonl"
-        with mock.patch.object(step, "_run") as run_step:
+        with mock.patch.object(step, "_run") as run_step, mock.patch.object(actions, "guard"), \
+                mock.patch.object(common, "askrun", side_effect=write):
             # Only process death drops the holder lock without running the terminal's cleanup.
-            child = ctx.Process(target=self.launch, args=("go\n",))
+            child = ctx.Process(target=self.launch, args=("hold alpha 7\n",))
             child.start()
             try:
                 child.join(10)
@@ -561,7 +568,8 @@ class Terminal(Base):
             before = common._read(path)
             rows = list(map(json.loads, before.splitlines()))
             self.assertEqual([r["kind"] for r in rows], ["owner", "request"])
-            self.assertEqual(rows[1]["data"], request)
+            request = rows[1]["data"]
+            self.assertEqual(request["act"]["verb"], "hold")
             self.assertEqual(self.launch("/clear\nretry\n"), 0, self.output.getvalue())
             self.reader.reconcile.assert_called_once_with(2, request)
             self.assertIn(json.dumps(request), self.output.getvalue())

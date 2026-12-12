@@ -459,10 +459,16 @@ def _claude(args, new):
         return 127
 
 
+def member(repo, *, require_record=False):
+    records = common.mine(require_record=True) if require_record else common.mine()
+    matches = [m for r, m in records or [] if r == repo]
+    return matches[0] if len(matches) == 1 else ""
+
+
 def ask_cmd(args):
     """foreman.sh ask <repo> <command> [<argument>...]: the command, by common_filing.ask, of this Foreman's record."""
     repo, rest = args[0], args[1:]
-    main = next((m for r, m in common.mine() or [] if r == repo), "")
+    main = member(repo)
     if not main:
         _err(f"foreman: ask: {repo} is not a record of this Foreman")
         return 1
