@@ -674,6 +674,9 @@
     if (why) { say(why); return; }
     priceRun([['add', m, f.provider, f.name.trim(), ...v.slice(0, 3), ...(v[3] ? [v[3]] : [])]], () => { S.priceAdd = null; });
   }
+  // The Plan view's Planner seat shows its model's price with these (parts/plan-page.js). They read num, list and S,
+  // which panels/rules.js gives this part as it loads.
+  window.RULES_PRICES = { priceFacts, pricesShown, priceOf, seatPrice, usd };
   window.DASH_APP.part('rules-prices', function (shared) {
     ({ MODEL, ROLES, S, num, list, ctl, plural, say, run, button, draw } = shared);
     return { savedShown, shownCopy, standingShown, pickShown, splitShown, pricesShown, presetsSavedFor, presetsShown, presetsAfter, applied, priceWords, priceUndo, pricesSection, priceFacts, priceRowOf, addSave };

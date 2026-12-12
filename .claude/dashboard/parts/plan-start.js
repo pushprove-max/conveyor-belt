@@ -135,5 +135,18 @@
     card.append(lab, brief, foot, seats, groundSteps(h, ctx, api.ground));
     return card;
   }
-  window.PLAN_START = { el };
+  // The price per 1M tokens of a seat's model, as its tile on Model prices gives it (parts/rules-prices.js seatPrice,
+  // from the project's prices d.prices): "$<in> / $<out> per 1M", or "No price (not listed)" when no row prices it;
+  // null with no model picked or no prices read. The model is priced by the ID Start plan sends (trimmed, then
+  // CT_SHELL.sentModel: an OpenCode model as opencode:<model>). Bug: a name typed in Other… with a trailing space
+  // missed its row. plan-page.js's seatEl draws it at the right of the Planner's name.
+  function seatPriceText(d, seat) {
+    const RP = window.RULES_PRICES, p = d && d.prices && typeof d.prices === 'object' ? d.prices : null;
+    const model = typeof seat.model === 'string' ? seat.model.trim() : '';
+    if (!RP || !p || !model) return null;
+    const id = CT().sentModel(seat.cli, model);
+    const P = RP.priceFacts(p, RP.pricesShown(d), {}, {}), { r } = RP.seatPrice(P, P.priceAs(id));
+    return r ? `${RP.usd(r.input)} / ${RP.usd(r.output)} per 1M` : 'No price (not listed)';
+  }
+  window.PLAN_START = { el, seatPriceText };
 })();

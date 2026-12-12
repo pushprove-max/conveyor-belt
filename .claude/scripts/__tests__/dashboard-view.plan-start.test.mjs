@@ -256,6 +256,28 @@ test('a Planner CLI switch keeps an effort the new CLI takes', async () => {
   assert.equal($(w, '#plan-planner-effort').value, 'low');
 });
 
+// Bug it catches: the Planner seat with no price beside its name, a price that is not the pack's row of its model
+// (the built-in row shown over the pack's), or an unpriced model with a made-up price in place of "No price (not listed)".
+test('the Planner seat shows its model\'s price per 1M tokens, or No price (not listed)', async () => {
+  const d = full(), rate = (m, i, o) => ({ model: m, input: i, output: o, cacheRead: i / 10 });
+  d.panels.rules.data.prices = { builtIn: [rate('claude-opus-5-5', 4, 20)], aliases: {}, names: {},
+    overrides: { 'claude-opus-5-5': { input: 5, output: 25, cacheRead: 0.5 } }, seen: [], missing: [] };
+  const w = await page('?tab=plan', {}, d), price = () => $(w, '#plan-planner-cli').parentElement.querySelector('.plan-seat-price');
+  assert.equal(price().textContent, '$5 / $25 per 1M', 'the pack\'s row of claude-opus-5-5');
+  assert.equal(price().previousElementSibling.textContent, 'Planner', 'the price is at the right of the strong Planner');
+  choose(w, '#plan-planner-model', 'claude-sonnet-5-5');
+  assert.equal(price().textContent, 'No price (not listed)', 'claude-sonnet-5-5 has no row');
+  // Bug it catches: a name typed in Other… with a trailing space priced as typed, so it missed the row of the model
+  // Start plan sends (trimmed, opencode:<model>).
+  d.panels.rules.data.prices.overrides['opencode:acme/coder-9'] = { input: 3, output: 15, cacheRead: 0.3 };
+  const w2 = await page('?tab=plan', {}, d), price2 = () => $(w2, '#plan-planner-cli').parentElement.querySelector('.plan-seat-price');
+  choose(w2, '#plan-planner-cli', 'opencode');
+  choose(w2, '#plan-planner-model', '*other');
+  type(w2, '#plan-planner-other', 'acme/coder-9 ');
+  $(w2, '#plan-planner-other').dispatchEvent(new w2.Event('change', { bubbles: true }));  // the field's blur
+  assert.equal(price2().textContent, '$3 / $15 per 1M', 'the row of opencode:acme/coder-9');
+});
+
 // Bug it catches: leaving an edited Other… field by a click on Start plan redrew the page on the field's change,
 // between mouse down and mouse up, so Start plan was replaced and the click lost: no confirmation opened.
 test('a click on Start plan that leaves the Other… field keeps its button and arms the start', async () => {

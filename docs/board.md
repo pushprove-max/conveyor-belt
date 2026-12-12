@@ -745,7 +745,9 @@ has the models of the CLI from the Rules tab, then **Other…** to type a name. 
 shows "(not listed)". Each model shows the name that the project's model prices give it. When they give none, it
 shows the name that the model prices of another project on the Board give it, or its id when no project names it. A seat that cannot start shows **Cannot start** and the reason, for example a Claude or Codex
 model that a plan does not run on. When you change the CLI, the seat keeps its effort if the new CLI takes it. The
-**Planner** seat runs the plan. A Claude planner uses the default login, or an account in the host file's `accounts`,
+**Planner** seat runs the plan. At the right of its name, the seat shows the price of its model in dollars per 1M input and output
+tokens, as **Model prices** on the Rules tab gives it, for example `$5 / $25 per 1M`. A model with no price shows
+"No price (not listed)". A Claude planner uses the default login, or an account in the host file's `accounts`,
 that the cards do not use. If the cards use each of them, the planner uses the default login, and the plan shows "This plan spends the same
 Claude usage limit as the cards." under the planner. Then **Start plan** is refused while the usage guard holds back
 the cards. Through a Claude proxy, the planner uses the builder's account, and the plan shows no such line. The chat's `/review` runs on

@@ -786,6 +786,8 @@
     box.append(h('strong', 'plan-seat-name', name));
     if (!seatFor(holder, prop, at.role)) { box.append(h('span', 'board-from', 'The build machine names no models yet.')); return box; }
     const seat = holder[prop], ro = CT().planRoster(role, seat, pm), on = seat.cli && ro.clis.includes(seat.cli);
+    const price = key === 'planner' ? window.PLAN_START.seatPriceText(view.d, seat) : null;  // the Planner's price, at the right of its name
+    if (price) box.append(h('span', 'board-from plan-seat-price', price));
     const move = (change) => { holder[prop] = CT().planSeatMove(role, holder[prop], change, pm); dr.armed = null; dr.note = null; paint(); };
     const cli = select(h, `plan-${key}-cli`, `${name} CLI`, [['', 'Pick a CLI']].concat(ro.clis.map((c) => [c, c]),
       seat.cli && !on ? [[seat.cli, `${seat.cli} (not installed)`]] : []), seat.cli);
