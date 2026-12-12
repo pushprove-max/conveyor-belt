@@ -519,7 +519,9 @@ card starts while paused", is a test of behaviour and needs no `Exceptions:` lin
 Each issue that the Foreman files needs a line `Benefit: <the live case it fixes, or the gain as measured>` or
 `Guards: <the risk>` in its body. The benefit hold reads that line to know why the issue is worth building. If the
 body has no such line, the filing command does not run, and the Foreman is told to add the line and file the issue
-again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`. The line and
+again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`. It also covers
+each body of `foreman.sh ask <project> parts <parent> --new` and of `foreman.sh ask <project> planissues`, and the
+message names the body as `part <k>:` or `issue <k>:`. The line and
 the `## Done when` section must be in the body file: text in the title does not count. A `--body-file` word that is
 the value of the option before it (`--title --body-file`) is the title, not a body file option.
 

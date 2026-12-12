@@ -634,6 +634,37 @@ class MockupLeft(unittest.TestCase):
         self.assertEqual((no, len(got)), ((2, ""), 1), "ask planissues with no --mockup after a mockup was opened")
         self.assertIn("--mockup <file>", err.getvalue())
 
+    def test_ask_finds_the_bodies_after_check_and_filed(self):
+        # Bug caught (issue 3293): the ask did not know --check or --filed <n>, so it read a title (after --check) or the
+        # number <n> (after --filed) as the first body, refused a valid plan with "the body has no line Benefit:" and
+        # named no issue. The stub engine records the arguments it got.
+        os.makedirs(self.d + "/.conveyor")
+        os.makedirs(self.d + "/conveyor")
+        with open(self.d + "/.conveyor/project.json", "w") as fh:
+            fh.write("{}")
+        got = self.d + "/got"
+        with open(self.d + "/conveyor/conveyor.sh", "w") as fh:
+            fh.write(f'printf "%s\\0" "$@" > {got}\n')
+        bad = "## Cause\nThe item.\n## Done when\n- It lands."
+        err = io.StringIO()
+        with mock.patch.object(filing_plan, "_session", return_value=("", [])), \
+                mock.patch.object(common_filing.plugin_issue, "refusal", return_value=("", "")), \
+                mock.patch.dict(os.environ, {"ASK_LIMIT": "45"}), redirect_stderr(err):
+            os.environ.pop("CONVEYOR_FOREMAN_ASK", None)  # patch.dict puts it back
+            for opts in (("--mockup", self.big, "--check"), ("--filed", "12")):
+                args = ("planissues", "plan.md", *opts, "One", BODY, "Two", BODY)
+                if os.path.exists(got):
+                    os.unlink(got)
+                self.assertEqual(common_filing.ask("alpha", self.d, *args), (0, ""), f"{opts}: {err.getvalue()}")
+                with open(got) as fh:
+                    self.assertEqual(tuple(fh.read().split("\0")[:-1]), args, f"{opts}: the engine got each argument")
+                os.unlink(got)
+                err.truncate(0)
+                rc = common_filing.ask("alpha", self.d, *args[:-1], bad)
+                self.assertEqual(rc, (2, ""), f"{opts}: a body with no Benefit line is refused")
+                self.assertIn("not filed: issue 2: the body has no line", err.getvalue(), opts)
+                self.assertFalse(os.path.exists(got), f"{opts}: the refused ask ran the engine")
+
     def test_a_name_quoted_inside_another_quoted_name_is_no_yes(self):
         # Bug caught: a backtick run was split (``draft `plan.md` notes.md`` read as `` then `plan.md`), and a quoted
         # span that was the name was a yes before an unpaired quote mark left in the text («, ») was checked, so a yes

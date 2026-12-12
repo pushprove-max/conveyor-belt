@@ -41,11 +41,12 @@ def has(path, line):
     return bool(t) and line in t.removesuffix("\n").split("\n")
 
 
-def benefit_line(body):
-    """Whether a line of body starts with `Benefit:` or `Guards:` and some text; else says so on stderr."""
+def benefit_line(body, who=""):
+    """Whether a line of body starts with `Benefit:` or `Guards:` and some text; else says so on stderr, after who (a
+    split's or plan's "part <k>: " or "issue <k>: ", so the refusal names the body)."""
     if any(re.match(r"[ \t\r\f\v]*(Benefit|Guards):\s*\S", x) for x in body.split("\n")):
         return True
-    print('foreman: not filed: the body has no line "Benefit: <the live case it fixes, or the gain as measured>" or '
+    print(f'foreman: not filed: {who}the body has no line "Benefit: <the live case it fixes, or the gain as measured>" or '
           '"Guards: <the risk>". Add one and file it again.', file=sys.stderr)
     return False
 
@@ -66,7 +67,7 @@ def _bodies(args, main):
     check (filing_actions.issue_no_actions; issueform has read the body's fences) and the Data check
     (filing_data.issue_no_data, read in the main checkout main, None when it is on the build host, filing_data.here; a body of `parts` or `planissues` may name another part
     of the same ask as a writer). The number of a split's parts (`parts <parent> --new <title> <body>...`) or of a
-    plan's issues (`planissues <plan file> <title> <body>...`), 0 for one issue; None, said on stderr, when one fails."""
+    plan's issues (`planissues <plan file> [<options>] <title> <body>...`, _first_title), 0 for one issue; None, said on stderr, when one fails."""
     if args[0] not in ("parts", "planissues"):
         if not benefit_line(args[-1]):
             return None
@@ -77,18 +78,30 @@ def _bodies(args, main):
             return None
         return 0
     k, w = 0, "part" if args[0] == "parts" else "issue"
-    # `planissues <plan file> --mockup <file> <title> <body>...`: the two words of the mockup come before the first title.
-    bodies = args[4::2] if args[0] == "parts" else args[5::2] if args[2:3] == ("--mockup",) else args[3::2]
+    bodies = args[4::2] if args[0] == "parts" else args[_first_title(args) + 1::2]
     for b in bodies:
-        if not benefit_line(b):
-            return None
         k += 1
+        if not benefit_line(b, f"{w} {k}: "):
+            return None
         ok, why, _ = issueform(b)
         why = why if not ok else _drawn(common.unfenced(b), main, k, len(bodies))
         if why:
             print(f"foreman: not filed: {w} {k}: {why}", file=sys.stderr)
             return None
     return k
+
+
+def _first_title(args):
+    """The place in args of a planissues' first title, after its options as commands/parts.sh planissues reads them:
+    `planissues <plan file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title> <body>...`."""
+    i = 2
+    if args[i:i + 1] == ("--mockup",):
+        i += 2
+    if args[i:i + 1] == ("--check",):
+        i += 1
+    elif args[i:i + 1] == ("--filed",):
+        i += 2
+    return i
 
 
 def _drawn(text, main, part, parts):
