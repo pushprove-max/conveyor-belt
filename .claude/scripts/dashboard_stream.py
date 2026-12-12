@@ -228,8 +228,9 @@ def figures_only(old, new):
 # is the Board's alone and grows with the Tests page's history. `declined` and `declinedRest` are cut to the judge's
 # lines, by id, who and time; `open` to the two lists /units reads; `control` to its order, the pins that put the
 # follow-up cards to build next in pick order, and its mode, which gives the pane's Actions tab Pause, Resume and Stop
-# now; `fullTest` to its command and running, which give it Push landed and Run full test suite, and runs, whose presence
-# tells it the engine writes a release record's suiteStarted (hooks/sources.ts suiteStarts); `release` to its tag, for
+# now. Of `fullTest` it keeps command and running for Push landed and Run full test suite. Only when runs is an array
+# does it send runs as [] to signal that the engine writes suiteStarted (hooks/sources.ts suiteStarts).
+# It cuts `release` to its tag, for
 # Release without tests, and drafts, the release notes drafts that give it Release notes <version>; `recordsNow` to its building and waitingCount, the
 # loop's counts now that /units gives while the snapshot is behind (the snapshot carries recordsNow then); `testMap` to the test map's
 # state (conveyor/lib/testmap.sh mapstate()), which /units shows from the feed while its stream is live and has a
@@ -242,7 +243,7 @@ UNITS_SUBPARTS = {
     'testMap': TEST_MAP_PARTS,
     'open': ('umbrellas', 'held'),
     'control': ('order', 'mode'),
-    'fullTest': ('command', 'running', 'runs'),
+    'fullTest': ('command', 'running'),
     'release': ('tag', 'drafts'),
 }
 
@@ -275,6 +276,8 @@ def units_snap(snap):
     for part, keys in UNITS_SUBPARTS.items():
         if isinstance(snap.get(part), dict):
             out[part] = {k: snap[part][k] for k in keys if k in snap[part]}
+    if isinstance(out.get('fullTest'), dict) and isinstance(snap['fullTest'].get('runs'), list):
+        out['fullTest']['runs'] = []
     if isinstance(snap.get('recordsNow'), dict):
         out['recordsNow'] = {k: snap['recordsNow'].get(k) for k in ('building', 'waitingCount')}
     if isinstance(snap.get('metrics'), dict):

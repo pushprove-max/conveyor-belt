@@ -658,6 +658,7 @@ test('a pin put on the 409 page is not saved when its version is restored before
   w.served.v3 = sha('e');  // v3 saved again before the frame's own read
   await settle();
   w.served.v3 = sha('c');  // v3 restored under the same name
+  const bad = $(w, '.plan-mockup iframe');
   clickAt(w, 350, 300);
   await settle();
   typeIn(w, '#plan-pin-text', 'Make the header shorter');
@@ -665,6 +666,17 @@ test('a pin put on the 409 page is not saved when its version is restored before
   await settle(); await settle();
   assert.deepEqual([pins(w), cards(w)], [[], []], 'no pin kept on the page the frame showed');
   assert.match($(w, '#plan-pin-composer').textContent, /not saved.*the frame was not served v3/, 'the composer says why');
+  // A rejected frame used to block every later pin even after the next list read.
+  $(w, '#plan-pin-cancel').click();
+  // The list read again, as the server's JSON gives it: new records of the same plan.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(JSON.stringify([PLAN]))) });
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  assert.notEqual($(w, '.plan-mockup iframe'), bad, 'a new frame, served v3, in place of the 409 page');
+  await pin(w, 350, 300, 'Make the header shorter');
+  await settle();
+  assert.equal(cards(w).length, 1, 'the pin on the new frame is saved');
 });
 
 // Bug it catches: Save asked only what the frame was served, so a pin put on a good frame of v3, with v3 saved again
@@ -684,28 +696,6 @@ test('a pin put on a good frame is not saved when its version is replaced while 
   const said = $(w, '#plan-pin-composer').textContent;
   assert.match(said, /not saved: v3 was saved again since you put it.*409/, 'the composer says why');
   assert.doesNotMatch(said, /in place of/, 'the pin was put on v3 itself, not on a page in its place');
-});
-
-// Bug it catches: Save clicked again after its read of v3 timed out kept the pin with no control, as the composer was
-// drawn again with the failed read (no controls) and kept the pin with those, not the controls the new read got.
-test('a pin saved again after a read that timed out keeps the control it is on', async () => {
-  const w = await page(), fetch = w.fetch;
-  w.fetch = (url, opt) => (w.down && /^plan\/mockup\?/.test(url) ? Promise.resolve({ ok: false, status: 504, text: () => Promise.resolve('') }) : fetch(url, opt));
-  $(w, '#plan-mock-vp-mobile').click();  // a new frame, served v3 at its sha256
-  await settle();
-  clickAt(w, 350, 300);
-  await settle();
-  typeIn(w, '#plan-pin-text', 'Bigger Save');
-  select(w, '#plan-pin-anchor', 'Save');
-  w.down = true;  // the build host times out on Save's read of v3
-  $(w, '#plan-pin-save').click();
-  await settle(); await settle();
-  assert.match($(w, '#plan-pin-composer').textContent, /could not be read again to check it \(the server answered 504\)/);
-  w.down = false;  // the host is back, before the plan list is read again
-  $(w, '#plan-pin-save').click();
-  await settle(); await settle();
-  assert.equal(cards(w).length, 1, 'the pin is kept on the second Save');
-  assert.match(cards(w)[0], /button "Save"/, 'with the control the second read of v3 found');
 });
 
 // Bug it catches: a Control diff (and a pin's control) that keeps a version's failed read after the plan list is read
@@ -913,6 +903,8 @@ test('a pin\'s open and save keep the mockup box\'s scroll and frame; a new vers
   same('the saved pin opened');
   clickAt(w, 350, 400);
   typeIn(w, '#plan-pin-text', 'Make the logo smaller');
+  // A retry used to lose the selected control when the first read timed out.
+  select(w, '#plan-pin-anchor', 'Save');
   w.down = true;  // Save's own read of v3 times out
   $(w, '#plan-pin-save').click();
   await settle(); await settle();
@@ -922,6 +914,7 @@ test('a pin\'s open and save keep the mockup box\'s scroll and frame; a new vers
   $(w, '#plan-pin-save').click();
   await settle(); await settle();
   assert.equal(cards(w).length, 2, 'the second note is saved');
+  assert.match(cards(w).find((card) => card.includes('Make the logo smaller')), /button "Save"/, 'the retry kept the control');
   same('the Save made again');
   w.down = true;  // the read of v3 for a new frame times out: v3 takes no pin until the plan list is read again
   $(w, '#plan-mock-fit').click(); await settle();
@@ -941,31 +934,6 @@ test('a pin\'s open and save keep the mockup box\'s scroll and frame; a new vers
   $(w, '#plan-mock-vp-mobile').click();
   assert.notEqual(frame(), v2, 'a new width draws a new frame');
   assert.equal(box().scrollTop, 0, 'a new width starts at the top');
-});
-
-// Bug it catches: a kept frame that got v3's 409 page while its own check read v3 was kept after the plan list was read
-// again, with its token the server never served v3, so each new pin on v3 at that width was refused until a new width
-// or version was picked. A frame the server did not serve v3 is drawn new under the next plan record.
-test('a frame the server did not serve its version is drawn new once the plan list is read again', async () => {
-  const w = await page();
-  $(w, '#plan-mock-vp-mobile').click();  // a new frame: its check reads v3 now, at the draw
-  w.served.v3 = sha('e');  // v3 saved again before the frame's own read
-  await settle();
-  w.served.v3 = sha('c');  // v3 restored under the same name
-  const bad = $(w, '.plan-mockup iframe');
-  await pin(w, 350, 300, 'Make the header shorter');
-  await settle();
-  assert.match($(w, '#plan-pin-composer').textContent, /the frame was not served v3/, 'the pin on the 409 page is refused');
-  $(w, '#plan-pin-cancel').click();
-  // The list read again, as the server's JSON gives it: new records of the same plan.
-  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(JSON.stringify([PLAN]))) });
-  w.clock += 60000;
-  next(w, full());
-  await settle(); await settle();
-  assert.notEqual($(w, '.plan-mockup iframe'), bad, 'a new frame, served v3, in place of the 409 page');
-  await pin(w, 350, 300, 'Make the header shorter');
-  await settle();
-  assert.equal(cards(w).length, 1, 'the pin on the new frame is saved');
 });
 
 // Bug it catches: a plan list read while the frame still loaded asked plan/mockup-seen before the server noted the

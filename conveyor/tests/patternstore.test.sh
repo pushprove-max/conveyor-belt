@@ -130,16 +130,19 @@ t_patternstoregone() {
   printf '%s\n' "$a" "$b" > "$ta/0000000000c6.shas" && echo '{}' > "$ta/0000000000c6.facts" || fail "the dossier could not be written"
   jq -n '{watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "x-topic", status: "proposed", target: "mx/a.sh"},
     {id: "y-topic", status: "proposed", target: "mx/b.sh"}, {id: "f1", status: "filed", target: "mx/c.sh"},
+    {id: "u-topic", status: "proposed", target: "mx/u.sh"},
     {id: "v-topic", status: "proposed", target: "mx/v.sh"}, {id: "w-topic", status: "proposed", target: "mx/w.sh"}]}' > "$ta/patterns.json" || fail "the store could not be written"
   pscard() { printf '%s\n' "PATTERN: $1 | LINT | P2 | mx/a.sh | none | 1 | $1 again" 'CARD: Lint it' "FOR: $1" "PROOF: $a, $b" 'Add a lint.' ${2:+"$2"} '## Done when' '- The lint fails it.' 'END CARD'; }
   { pscard y-topic 'GONE: w-topic | an example in a card'
-    printf '%s\n' '**GONE: x-topic | the gate is turned off**' 'GONE: y-topic | gone too' 'GONE: f1 | filed and gone' 'GONE: v-topic | the project removed `mx/v.sh`'; } > "$ta/0000000000c6.txt"
+    # A literal backtick in a code span used to leave the closing ** in the reason.
+    printf '%s\n' '**GONE: x-topic | the gate is turned off**' 'GONE: y-topic | gone too' 'GONE: f1 | filed and gone' 'GONE: v-topic | the project removed `mx/v.sh`' \
+      '**GONE: u-topic | the parser no longer accepts `` ` ``**'; } > "$ta/0000000000c6.txt"
   fx_in 'psend "$TESTACTS/0000000000c6.txt" "{\"id\": \"0000000000c6\", \"mode\": \"history\"}" done'
-  [ "$RC" = 0 ] && [ "$(jq -c '[.closed, (.cards | length)]' "$T/$CASE/run.out")" = '[[{"id":"x-topic","reason":"the gate is turned off"},{"id":"v-topic","reason":"the project removed `mx/v.sh`"}],1]' ] \
-    || fail "the scan's record does not list x-topic and v-topic alone in closed, with y-topic's card kept (exit $RC): $(cat "$T/$CASE/run.out")"
+  [ "$RC" = 0 ] && [ "$(jq -c '[.closed, (.cards | length)]' "$T/$CASE/run.out")" = '[[{"id":"x-topic","reason":"the gate is turned off"},{"id":"v-topic","reason":"the project removed `mx/v.sh`"},{"id":"u-topic","reason":"the parser no longer accepts `` ` ``"}],1]' ] \
+    || fail "the scan's record does not list x-topic, v-topic and u-topic alone in closed, with y-topic's card kept (exit $RC): $(cat "$T/$CASE/run.out")"
   out=$(jq -c '[.patterns[] | [.id, .status, .closedReason, (.closedAt | type)]] | sort' "$ta/patterns.json")
-  [ "$out" = '[["f1","filed",null,"null"],["v-topic","closed","the project removed `mx/v.sh`","string"],["w-topic","proposed",null,"null"],["x-topic","closed","the gate is turned off","string"],["y-topic","proposed",null,"null"]]' ] \
-    || fail "the store did not close x-topic and v-topic alone with the reasons of their GONE lines: $out"
+  [ "$out" = '[["f1","filed",null,"null"],["u-topic","closed","the parser no longer accepts `` ` ``","string"],["v-topic","closed","the project removed `mx/v.sh`","string"],["w-topic","proposed",null,"null"],["x-topic","closed","the gate is turned off","string"],["y-topic","proposed",null,"null"]]' ] \
+    || fail "the store did not close x-topic, v-topic and u-topic alone with the reasons of their GONE lines: $out"
   pscard x-topic > "$ta/0000000000c6.txt"; unset -f pscard
   fx_in 'psend "$TESTACTS/0000000000c6.txt" "{\"id\": \"0000000000c6\", \"mode\": \"history\"}" done > /dev/null'
   out=$(jq -c '.patterns[] | select(.id == "x-topic") | [.status, .closedReason, .closedAt]' "$ta/patterns.json")
@@ -149,22 +152,6 @@ t_patternstoregone() {
   out=$(jq -c '.patterns[] | select(.id == "w-topic") | .status' "$ta/patterns.json")
   [ "$RC" = 0 ] && [ "$out" = '"proposed"' ] && jq -e '.closed == [] and any(.skipped[]; .line == 2 and (.why | startswith("GONE: the fence reader")))' "$T/$CASE/run.out" > /dev/null \
     || fail "a GONE line in a comment the fence reader refuses closed w-topic, or was not skipped (exit $RC, w-topic $out): $(cat "$T/$CASE/run.out")"
-}
-
-# Bug it catches: a bold GONE line whose reason holds a code span of one literal backtick (five backticks in all) kept
-# its closing ** in the reason, as the reader cut the closing marks only when the backticks before them paired up,
-# though the marks were ** and held no backtick.
-t_patternstoregonetick() {
-  setup '[]'
-  local ta=$ST/testactions out
-  mkdir -p "$ta" && echo '{}' > "$ta/0000000000c8.facts" || fail "the dossier could not be written"
-  jq -n '{watermarkSha: null, lastScanId: null, lastScanAt: null, patterns: [{id: "x-topic", status: "proposed", target: "mx/a.sh"}]}' \
-    > "$ta/patterns.json" || fail "the store could not be written"
-  printf '%s\n' '**GONE: x-topic | the parser no longer accepts `` ` ``**' > "$ta/0000000000c8.txt" || fail "the scan could not be written"
-  fx_in 'psend "$TESTACTS/0000000000c8.txt" "{\"id\": \"0000000000c8\", \"mode\": \"history\"}" done > /dev/null'
-  out=$(jq -c '.patterns[0] | [.status, .closedReason]' "$ta/patterns.json")
-  [ "$RC" = 0 ] && [ "$out" = '["closed","the parser no longer accepts `` ` ``"]' ] \
-    || fail "the bold GONE line with a code span of one backtick did not close x-topic with the reason less its closing ** (exit $RC): $out"
 }
 
 # Bug it catches (issue 3258): a proposed pattern that no scan gave again for weeks stayed proposed for good. The scans

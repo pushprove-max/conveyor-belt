@@ -107,8 +107,9 @@ HOSTREAD = ('{ jq -c . "$s/control.json" 2>/dev/null || echo null; } && '
             '{ jq -c . "$s/testactions/cards.json" 2>/dev/null || echo null; } && '
             '{ jq -c . "$s/moved.json" 2>/dev/null || echo null; } && '
             '{ { grep -hE \'"step": ?"split"\' "$s/archive/ended.jsonl" "$s/cards.jsonl" 2>/dev/null || :; } | jq -cs '
-            '\'[.[] | select(.step == "split" and (.issue | type) == "number" and (.split | type) == "object" '
-            'and (.split.filed | type) == "array")] | group_by(.issue) | map(last | {issue, filed: .split.filed})\' '
+            '\'[.[] | select(.step == "split" and (.issue | type) == "number")] | group_by(.issue) '
+            '| map(last | select((.split | type) == "object" and (.split.filed | type) == "array") '
+            '| {issue, filed: .split.filed})\' '
             '2>/dev/null || echo null; }')
 
 

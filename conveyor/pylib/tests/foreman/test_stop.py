@@ -525,9 +525,12 @@ class ReleasedHeld(unittest.TestCase):
                  "/archive/ended.jsonl": "\n".join(json.dumps(x) for x in (
                      {"card": "c0", "step": "picked", "issue": 11, "entry": "c20261210T182707-acme-1"},
                      {"card": "c1", "step": "split", "issue": 7, "split": {"filed": [9]}},
+                     {"card": "c3", "step": "split", "issue": 8, "split": {"filed": [10]}},
                      {"card": "c0", "step": "landed", "issue": 11})) + "\nnot json\n",
                  "/cards.jsonl": "\n".join(json.dumps(x) for x in (
                      {"card": "c1", "step": "picked", "issue": 7},
+                     # A cards-only split must not revive the archived filing of #10.
+                     {"card": "c4", "step": "split", "issue": 8, "split": {"cards": ["part"]}},
                      {"card": "c2", "step": "split", "issue": 7, "split": {"filed": [11, 12]}})) + "\n"}
         for k, v in files.items():
             with open(st + k, "w", encoding="utf-8") as f:

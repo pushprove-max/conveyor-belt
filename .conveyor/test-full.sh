@@ -115,7 +115,13 @@ share_init "$tmp" > "$tmp/share.why" || { echo "test-full: $(cat "$tmp/share.why
 stopped=''
 trap 'trap "" TERM; stopped=1; exit 143' TERM
 # u+w: a file's temp folder may hold read-only folders (an install), which rm cannot empty.
-trap 'for p in "${!job[@]}"; do [ -z "$stopped" ] || wait "$p"; cat "$tmp/${job[$p]}.out" 2>/dev/null; [ ! -d "$LOG" ] || casecopy "$tmp/${job[$p]}.log" "$LOG"; done; chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
+pathdir=''
+trap 'for p in "${!job[@]}"; do [ -z "$stopped" ] || wait "$p"; cat "$tmp/${job[$p]}.out" 2>/dev/null; [ ! -d "$LOG" ] || casecopy "$tmp/${job[$p]}.log" "$LOG"; done; chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"; [ -z "$pathdir" ] || rm -rf "$pathdir"' EXIT
+# Keep PATH misses of each traced file and its children out of the manifest, as in the card runner.
+if [ -n "$DEPSDIR" ]; then
+  . "${BASH_SOURCE[0]%/*}/../conveyor/lib/fileeach.sh" && pathdir=$(mktemp -d /tmp/conveyor-path.XXXXXXXX) && tracepath=$(fe_tracepath "$pathdir" "$PATH") \
+    || { echo "test-full: cannot prepare PATH for traced files; nothing run" >&2; exit 2; }
+fi
 LOG=${CONVEYOR_TEST_LOG:-} # the run's test log folder; a file run in parallel names its cases in a folder of its own first (runone)
 # The run's own log in that folder, test-full.log: its `TESTRUN cases=|files=` lines and each file's `== <file>` and
 # `-- ok|FAIL <file>` lines, in the order the output prints the files (each file's output begins with its `== <file>`
@@ -201,9 +207,7 @@ runone() { # <test file> <n>
   # conveyor/tests/lib.sh: its cases' own, with the CPU its slot's Zygote spent on them), which is its time here, as
   # runpfr's runner prints it. The shell's own `times` has no CPU of the Zygote, which the runner does not wait for.
   ! share_casefile "$t" || { ct=$tmp/$2.ctimes; rm -f "$ct"; }
-  # Under the tracer the program is named by its full path: bash, node or python3 started by name looks for itself in
-  # each PATH folder, and a folder outside the repository (one under the home folder) made each manifest impure.
-  [ -z "$DEPSDIR" ] || c=(env LD_PRELOAD="$DEPSLIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$DEPSDIR/${t//\//:}" "$(type -P "${c[0]}" || echo "${c[0]}")" "${c[@]:1}")
+  [ -z "$DEPSDIR" ] || c=(env PATH="$tracepath" LD_PRELOAD="$DEPSLIB" CONVEYOR_DEPS_ROOT="$PWD" CONVEYOR_DEPS_OUT="$DEPSDIR/${t//\//:}" "${c[@]}")
   n=$(marks); touch "$stamp"; echo "== $t"
   if why=$(nostart); then
     echo "test-full: $t did not start: $why"; st=1 ns=1
