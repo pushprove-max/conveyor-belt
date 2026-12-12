@@ -325,6 +325,8 @@ button, input { font: inherit; color: inherit; }
 .plan-source[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); font-weight: 700; }
 .plan-start-seats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: var(--sp-3); align-items: start; }
 .plan-cap { width: 10ch; }
+.plan-ground-steps { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-xs); }
 .plan-brief { min-height: 6rem; resize: vertical; font-family: var(--mono); }
 .plan-seats { display: flex; flex-direction: column; gap: var(--sp-2); }
 .plan-seat, .plan-resume-row, .plan-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }

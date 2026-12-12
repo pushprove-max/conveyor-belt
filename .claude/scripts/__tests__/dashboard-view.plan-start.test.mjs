@@ -530,6 +530,28 @@ test('Recent saved plans show each plan\'s title, id chip and spend, and a new t
   assert.equal(rows()[1].querySelector('strong').textContent, 'Retry list, renamed', 'the second draw shows the new title');
 });
 
+// Issue 3271. Bug it catches: stage 1 with no grounding chip or strip (M1791, M1824-1832), a state taken from no
+// plan, or one that stays old after the plan list gives the plan in view a new `ground`.
+test('the grounding chip and steps show pending with no plan, then the plan in view\'s ground on each list read', async () => {
+  const plans = { sample: [] }, w = await page('?tab=plan', plans);
+  const chip = () => $(w, '#plan-ground-chip'), steps = () => [...w.document.querySelectorAll('.plan-start .plan-ground-steps .chip')];
+  const tone = (el, t) => el.classList.contains(`chip-${t}`);
+  assert.equal(chip().textContent, 'Grounding: pending');
+  assert.ok(tone(chip(), 'quiet'), 'pending is quiet');
+  assert.deepEqual(steps().map((s) => s.textContent), ['1. Sync read-only worktree', '2. Read pack and area rules', '3. Harvest :root CSS tokens', '4. Generate grounded decisions']);
+  assert.equal(w.document.querySelectorAll('.plan-ground-steps > .board-from').length, 3, 'an arrow between each 2 steps');
+  const read = async (ground) => { plans.sample = [{ ...PLAN, ground }]; advance(w, 30000); await settle(); await settle(); };
+  await read('running');
+  assert.equal(chip().textContent, 'Grounding: running');
+  assert.ok(tone(chip(), 'info') && tone(steps()[0], 'info'), 'running: the chip and step 1 are info');
+  assert.ok(steps().slice(1).every((s) => tone(s, 'quiet')), 'steps 2 to 4 stay quiet');
+  await read('complete');
+  assert.equal(chip().textContent, 'Grounding: complete');
+  assert.ok(tone(chip(), 'ok') && tone(steps()[0], 'quiet'), 'complete: the chip is ok and step 1 quiet');
+  await read('failed');
+  assert.ok(tone(chip(), 'bad') && tone(steps()[0], 'quiet'), 'failed: the chip is bad and step 1 quiet');
+});
+
 // Issue 3267. Bug it catches: the seat menus listed raw model ids (claude-opus-5-5), not the names the pack gives them.
 test('the Planner model menu shows the pack\'s model name, with the raw id as its value', async () => {
   const d = full();

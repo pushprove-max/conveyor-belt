@@ -205,6 +205,15 @@ test('planFamily, planSourceBadge and planCap: the chips and the cap of Start pl
   ['0', '-1', '1e3', '1234567', '1.1234567', 'abc'].forEach((t) => assert.match(CT.planCap(t).error, /budget cap/i, t));
 });
 
+// Bug it catches: a grounding chip or step 1 in the wrong tone for the plan's `ground` (M1791, M1825), or a value the
+// engine never writes (a stale or hand-edited record) shown as a state of its own in place of pending.
+test('planGround: the tone of the grounding chip and of step 1 for each `ground`', () => {
+  assert.deepEqual(['pending', 'running', 'complete', 'failed'].map((g) => plain(CT.planGround(g))), [
+    { state: 'pending', tone: 'quiet', step: 'quiet' }, { state: 'running', tone: 'info', step: 'info' },
+    { state: 'complete', tone: 'ok', step: 'quiet' }, { state: 'failed', tone: 'bad', step: 'quiet' }]);
+  [undefined, null, '', 'toString', 'grounding'].forEach((g) => assert.equal(CT.planGround(g).state, 'pending', String(g)));
+});
+
 // Bug it catches: Review plan sent an OpenCode seat picked from the model menu as its bare provider/model, which
 // `plan review` (planseat(), lib/planrun.sh) refuses: it takes opencode:<provider>/<model>, as Start plan sends it.
 test('plan review: an OpenCode reviewer or Judge seat is sent as opencode:<provider>/<model>', () => {

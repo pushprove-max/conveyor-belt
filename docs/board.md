@@ -755,6 +755,10 @@ Type a cap in dollars in **Budget cap ($)**, and the chip **Budget cap: $<cap>**
 sends, with 2 decimals or more. The cap and **Start plan** are under the brief. With no cap typed, the
 plan has the default cap of the build machine.
 
+The chip **Grounding: &lt;state&gt;** beside the cap chip shows the grounding state of the plan in view: **pending**,
+**running**, **complete** or **failed**. With no plan in view it shows **pending**. Under the start card, a strip shows
+the 4 grounding steps. Step 1, **1. Sync read-only worktree**, is blue while the plan's run grounds.
+
 **Start plan** makes a new plan. It refuses a blank brief, a source with no record picked, a cap that is not a number
 of dollars from 0.0001, and a brief that is too long when the source's line is added to it. The refusal tells you how many
 characters to cut. After a start, the brief is empty again, unless you changed it while the start was sent: then it keeps your text. The stages show no plan until the Board reads the plan

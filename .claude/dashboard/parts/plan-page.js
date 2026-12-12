@@ -831,7 +831,7 @@
   // Stage 1 (parts/plan-start.js), on the draft dr.
   function startEl(h, ctx, dr) {
     // costs: a plan record, for its seatUsd (`plan list` gives each record the host's same list).
-    return window.PLAN_START.el(h, ctx, { dr, src: sourceOf(dr), recs: recsOf(dr), badges: badgesOf(), max: startCap(), costs: plansIn(readOf(view.repo))[0] || null, button, select, paint, edited, start,
+    return window.PLAN_START.el(h, ctx, { dr, src: sourceOf(dr), recs: recsOf(dr), badges: badgesOf(), max: startCap(), costs: plansIn(readOf(view.repo))[0] || null, ground: (planOf(view.repo) || {}).ground, button, select, paint, edited, start,
       seatEl: (hh, c, key, name, at) => seatEl(hh, c, dr, key, name, at) });
   }
   // Start plan: a blank brief or an unnamed record is refused in the bar; else the new plan is armed.

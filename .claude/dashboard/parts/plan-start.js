@@ -2,8 +2,8 @@
 // Plan's stage 1, Start plan (parts/plan-page.js draws it), as the mockup's M1758-1822 draws it: the 4 source cards,
 // each with the count of its records (CT_SHELL.planSourceBadge), the record menu of the source picked, the brief, the
 // Planner seat, the Judge seat with its Enabled box and the reviewer rows (the draft's one seat state, which Review
-// plan shows too: PLAN_REVIEW.seatsOf), and the budget cap with its chip, then Start plan. The page keeps the draft and
-// sends the start; this file draws them. Every text is set by textContent or .value.
+// plan shows too: PLAN_REVIEW.seatsOf), and the budget cap with its chip and the grounding chip, then Start plan, and
+// last the 4 grounding steps (M1824-1832). The page keeps the draft and sends the start; this file draws them. Every text is set by textContent or .value.
 // It loads before plan-page.js (panels/index.js DASH_PARTS), which reads window.PLAN_START at each draw.
 (() => {
   'use strict';
@@ -75,9 +75,24 @@
     el.id = 'plan-cap-chip';
     return el;
   }
+  // The grounding chip (M1791) and the strip of its 4 steps under the start card (M1824-1832), from ground (the plan
+  // in view's, CT_SHELL.planGround): steps 2 to 4 are always quiet, as the engine keeps no state of their own.
+  function groundChip(ctx, ground) {
+    const g = CT().planGround(ground), el = ctx.chip(`Grounding: ${g.state}`, g.tone);
+    el.id = 'plan-ground-chip';
+    return el;
+  }
+  function groundSteps(h, ctx, ground) {
+    const row = h('div', 'plan-ground-steps'), step = CT().planGround(ground).step;
+    CT().PLAN_GROUND_STEPS.forEach((label, i) => {
+      if (i) row.append(h('span', 'board-from', '→'));
+      row.append(ctx.chip(label, i ? 'quiet' : step));
+    });
+    return row;
+  }
   // Stage 1 drawn from api (plan-page.js's): {dr (the draft), src (its source, a PLAN_SOURCES entry), recs (its record
   // list, recsOf()), badges (each source's, in PLAN_SOURCES order), max (the most reviewer rows), costs (a plan record,
-  // for the host's seat costs, or null), seatEl(h, ctx, key,
+  // for the host's seat costs, or null), ground (the plan in view's `ground`, undefined with none), seatEl(h, ctx, key,
   // name, at?) (a seat's menus), button, select (the page's controls), paint(), edited() (an edit of a text field: the
   // bar alone drawn again), start() (Start plan's click)}.
   function el(h, ctx, api) {
@@ -115,9 +130,9 @@
       api.edited();
     });
     foot.append(h('span', 'board-from', 'The Planner seat runs the plan. The reviewers and the Judge are the seats of Review plan.'),
-      capLab, cap, capChip(ctx, dr), api.button(h, 'Start plan', 'btn btn-primary', 'plan-start', dr.busy, api.start));
-    // The cap and Start plan come right after the brief, above the seats (M1789-1795).
-    card.append(lab, brief, foot, seats);
+      capLab, cap, groundChip(ctx, api.ground), capChip(ctx, dr), api.button(h, 'Start plan', 'btn btn-primary', 'plan-start', dr.busy, api.start));
+    // The cap and Start plan come right after the brief, above the seats (M1789-1795); the grounding steps last.
+    card.append(lab, brief, foot, seats, groundSteps(h, ctx, api.ground));
     return card;
   }
   window.PLAN_START = { el };
