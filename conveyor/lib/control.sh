@@ -195,7 +195,7 @@ notwhole() {
 # The question has 30 s times the load factor (loadfactor(), LOADSCALE: lib/testrun.sh), as a push has its pushTimeout:
 # a busy machine answers more slowly, and a question cut off leaves no reading. A fresh caller waits
 # 10 s more than that for an asker already at it. Where testrun.sh is not loaded, the limit stays 30 s.
-reading() { # [fresh] [guard | health]
+reading() { # [fresh] [guard | health | ask]
   local t0 asked=$LIMIT.asked${ACCT:+.$ACCT}; t0=$(date +%s)
   [ -n "$GITHUB" ] || ( lim=$(awk -v n=30 -v f="$(loadfactor 2>/dev/null)" "${LOADSCALE:-}" 2>/dev/null) && [[ $lim =~ ^[0-9]+$ ]] || lim=30
     if [ "${1:-}" = fresh ]; then flock -w $((lim + 10)) 7 || exit 0; [ "$(cat "$asked" 2>/dev/null || echo 0)" -le "$t0" ] || exit 0
@@ -252,13 +252,42 @@ guardhold() { # <state> <guard percent> <reading percent>
 # (guardhold()) and one as it stops, never at every turn: a hold of hours, its reading going up, is said once. The mark
 # is a file, not a variable, so a loop that restarts on new code (turnrestart(), lib/run.sh), or a `run` after
 # another, does not say the same hold again.
-# shellcheck disable=SC2154 # now, guard and pct are run()'s, set by turnopen() (lib/run.sh)
-guardtell() {
-  if [ "$now" = "paused by guard" ]; then
-    [ -e "$GUARDTOLD" ] || { : > "$GUARDTOLD" 2>/dev/null; echo "conveyor: $(guardhold "$now" "$guard" "$pct")"; }
-  elif [ -e "$GUARDTOLD" ]; then
-    rm -f "$GUARDTOLD"; echo "conveyor: the usage guard no longer holds back the picks${pct:+: the weekly reading is $pct%${guard:+ of $guard%}}"
+# GUARDTOLD names the window and account so a change also goes to the history, without another loop log line.
+# shellcheck disable=SC2154 # run() and turnopen() supply the state and the selected reading
+guardtell() { # <binding window and account> <reading>
+  local binding=$1 guardrow=$2 event previous='' row
+  if [ -e "$GUARDTOLD" ]; then
+    previous=$(<"$GUARDTOLD") || return 1
+    # Older loops marked a hold with an empty file. Learn its binding without announcing a transition.
+    if [ -z "$previous" ] && [ "$now" = "paused by guard" ]; then
+      echo "$binding" > "$GUARDTOLD"
+      return
+    fi
+    event=clear
+  else
+    [ "$now" = "paused by guard" ] || return 0
+    event=hold
   fi
+  if [ "$now" = "paused by guard" ]; then
+    [ "$previous" != "$binding" ] || return 0
+    [ "$event" = hold ] || event=change
+  fi
+  row=$(jq -cen --argjson r "${guardrow:-null}" --arg event "$event" --argjson threshold "${guard:-null}" --arg prev "$previous" '
+    now as $t | $r | {time: ($t | todate), event: $event,
+      account: (.account // ($prev | split(" ")[1] | strings | select(test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"))) // ""),
+      window: (.window // "seven_day"),
+      pct, threshold: $threshold, ageSec: (if .time then [0, ($t - (.time | fromdate) | floor)] | max else null end),
+      state: (if .stale == false then "fresh" elif .stale and .pct >= $threshold then "stale-held" else null end),
+      resetsAt}') || return 1
+  stdb append guardlog <<<"$row" || return 1
+  if [ "$event" = clear ]; then
+    rm -f "$GUARDTOLD"
+    echo "conveyor: the usage guard no longer holds back the picks${pct:+: the weekly reading is $pct%${guard:+ of $guard%}}"
+  else
+    echo "$binding" > "$GUARDTOLD"
+    [ "$event" != hold ] || echo "conveyor: $(guardhold "$now" "$guard" "$pct")"
+  fi
+  stdb keep guardlog 2000 1000
 }
 # The free space of the card folder ($CARDS), in KB, as df -Pk reads it (p_dfk); fails when df gives no number.
 diskfree() {

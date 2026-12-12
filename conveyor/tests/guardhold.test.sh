@@ -37,15 +37,21 @@ print((hostcli.lastread(f, "first") or {}).get("pct"))' "$ST")
 # says picks resume once the guard is set above the reading, not once it is raised at all (a guard of 60 still holds).
 t_guardlog() {
   local log='' turns='' g line
-  setup "[$(issue 5 2026-01-01)]"
-  tune '.tunables.limitTtl = 0'; export CONVEYOR_LIMIT_CMD='cat "$STUB/limit"'
+  reviewacctsetup "[$(issue 5 2026-01-01)]"
+  export CONVEYOR_LIMIT_CMD='cat "$STUB/limit"'
+  # The first hold crosses the trim threshold. A trim must keep that hold in the newest 1000 lines.
+  jq -cn 'range(2000) | {}' > "$ST/guard-transitions.jsonl"
   loop control hold 5 >/dev/null && loop control guard 50 >/dev/null || fail "hold 5 and guard 50 were refused" # nothing to pick: each run is one turn
-  for g in 40 62 70 guard=60 30 30 - 70 off; do
+  for g in 40 62 upgrade 70 second guard=60 70 30 30 - 70 off; do
     case $g in
+      # An empty pre-upgrade marker must not add a change or hide the next account switch.
+      upgrade) : > "$ST/guardtold"; continue ;;
       -) log+=$'---\n'; continue ;;
+      second) ctl account second >/dev/null || fail "could not switch accounts"; continue ;;
       guard=*) loop control guard "${g#guard=}" >/dev/null || fail "control guard ${g#guard=} was refused"; turns+=" $g"; continue ;;
       off) loop control guard off >/dev/null || fail "control guard off was refused" ;;
-      *) echo "{\"seven_day\":{\"utilization\":$g}}" > "$STUB/limit" ;;
+      *) jq -cn --argjson p "$g" '{seven_day:{utilization:$p, resets_at:
+           (if $p == 62 then "2030-01-07T00:00:00Z" else "private prompt user@example.com /tmp/private" end)}}' > "$STUB/limit" ;;
     esac
     turns+=" $g"
     log+=$(loop run 2>&1 | grep 'usage guard')$'\n' # loop: the log is what run() writes at its turn; a call of guardtell() alone shows nothing of it
@@ -58,6 +64,15 @@ t_guardlog() {
   line=${line//62%/70%}; [ "$(sed -n 1p <<<"$two")" = "${line//50%/60%}" ] \
     && [ "$(sed -n 2p <<<"$two")" = "conveyor: the usage guard no longer holds back the picks" ] && [ "$(wc -l <<<"$two")" = 2 ] \
     || fail "runs at reading 70 under guard 60, then with the guard off, did not log one start line and one end line: $log"
+  # A rising reading must not duplicate a hold, hide a switch at equal usage or leak raw reset text.
+  jq -Rse 'split("\n")[:-1] | length == 1004 and (.[-5:] | all(. == (fromjson | tojson)) and
+    (map(fromjson) | map([.event,.account,.pct,.threshold,.state,.resetsAt]) == [
+      ["hold","first",62,50,"fresh","2030-01-07T00:00:00Z"], ["change","second",70,60,"fresh",null],
+      ["clear","second",30,60,"fresh",null], ["hold","second",70,60,"fresh",null],
+      ["clear","second",null,null,null,null]]
+    and all(length == 9 and .window == "seven_day" and (.time | fromdate) and has("ageSec")
+      and (if .pct then (.ageSec | type == "number") and .ageSec >= 0 else .ageSec == null end))))' \
+    "$ST/guard-transitions.jsonl" >/dev/null || fail "wrong guard history: $(tail -5 "$ST/guard-transitions.jsonl")"
 }
 
 # Both writers dropped reset times and five-hour usage. Zero is a reading, and a later weekly-only row replaces it.

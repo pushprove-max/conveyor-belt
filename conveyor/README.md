@@ -709,6 +709,13 @@ rule `the weekly limit guard` until its accounts are below the limit. It does no
 a role on an API route, which has no usage limit (see `roles` in [docs/configuration.md](../docs/configuration.md)). The Board's Health panel lists
 every account it can read, on its own machine and on the host, each with its own usage and what it is used for.
 
+In the state folder, `guard-transitions.jsonl` records when the guard stops new picks (`hold`), when another
+account or window holds them (`change`) and when the guard releases them (`clear`). A rise in usage alone adds
+no line. Each line gives the time, event, account alias (empty for the default login), window (`seven_day`),
+usage and guard percentages, reading age in seconds, reading state and reset time. If you turn the guard off,
+the line names the last account and gives `null` for the threshold and reading details. Once the file has
+more than 2,000 lines, Conveyor keeps the last 1,000.
+
 A Claude fix session for review findings or failed tests continues the card's last Claude session (`claude --resume`) only when both
 ran on the same account and model; an OpenCode fix session continues the card's last OpenCode session
 (`opencode run --session <id>`), and an Antigravity one the card's last `agy` conversation (`agy --conversation <id>`),

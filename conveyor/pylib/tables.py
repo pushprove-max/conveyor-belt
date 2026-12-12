@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The tables of the state database (<state folder>/state.db) and their files, for pylib/state.py; foreman/archive.py uses syncerror() alone, the daemon and the snapshot turn().
 
-The history files of the state folder (cards.jsonl, retried.jsonl, declined.jsonl, samples.jsonl, limit.jsonl) are
+The history files of the state folder (TABLES below) are
 tables of one SQLite database there: one row per line, in the file's order, with the fields the engine asks by as
 columns (card, issue, step, time; indexed) and the whole line kept as it is in the file. The table cardlast holds the
 latest row of each card in cards (its n, columns and line), written by triggers on cards in the same transaction as
@@ -24,7 +24,7 @@ import sqlite3
 import sys
 
 TABLES = {"cards": "cards.jsonl", "retried": "retried.jsonl", "declined": "declined.jsonl",
-          "samples": "samples.jsonl", "limit": "limit.jsonl"}
+          "samples": "samples.jsonl", "limit": "limit.jsonl", "guardlog": "guard-transitions.jsonl"}
 # The end of an insert into cardlast: a card's row is replaced only by a later row (a higher n) of that card.
 LATER = ("ON CONFLICT (card) DO UPDATE SET n = excluded.n, issue = excluded.issue, step = excluded.step, "
          "time = excluded.time, line = excluded.line WHERE excluded.n > cardlast.n")

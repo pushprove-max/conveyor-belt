@@ -98,7 +98,7 @@ stdbrpc() { # <module> <sock> <n> <the caller's command: n words> <folder> [args
   if [ "$1" = views ]; then "${@:4:n}" "${@:5+n}"; else "${@:4:n}" "${@:4+n}"; fi
 }
 # The state database (pylib/state.py, run as the module pylib.state, PYMOD above): the only reader and writer of the history files (the card records, the retried
-# lines, the declined list, the samples and the limit readings). Every line is appended, and every rewrite written,
+# lines, the declined list, the samples, the limit readings and guard transitions). Every line is appended, and every rewrite written,
 # through it, to its table and its file both; every reader asks it, but check() (views.sh), which checks the card
 # records file's own bytes.
 # -S: it imports the standard library alone, and the site start-up was a fifth of each call's time.
@@ -744,7 +744,7 @@ machinedaywhy() {
 # line names its account, and one that names none is the default login's.
 lastread() { guardlast telemetry; }
 # Only health needs to distinguish a passed reset from a missing reading.
-guardlast() { # [telemetry | health]
+guardlast() { # [telemetry | health | ask]
   { if [ "$LIMIT" = "${STATE%/*}/limit.jsonl" ] && [ -z "${DRYPICK:-}" ]; then stdb ask limit "$ACCT"; else cat "$LIMIT"; fi; } 2>/dev/null \
     | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" --arg mode "${1:-}" '
       def reset:
@@ -754,7 +754,10 @@ guardlast() { # [telemetry | health]
       last(inputs | fromjson? | objects
         | select((.account // "") == $a and (.pct | type == "number") and (.time | type == "string")))
       | now as $now | ($now - (.time | fromdate) > $old) as $stale
-      | {time, pct, fiveHourAvailable: (.fiveHourPct | type == "number")} as $r
+      | ({time, pct, fiveHourAvailable: (.fiveHourPct | type == "number")}
+         + if $mode == "ask" then {account: $a, window: "seven_day",
+             resetsAt: (if ((.resetsAt | reset) // false) then .resetsAt else null end)}
+           else {} end) as $r
       | if $mode == "telemetry" then $r | select($stale | not)
         elif $stale | not then $r + {stale: false}
         else (.resetsAt | reset) as $end
