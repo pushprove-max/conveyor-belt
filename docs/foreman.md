@@ -1053,7 +1053,8 @@ start or a check hook takes over from it, a line names the take-over and why. Wh
 line says so: `the waiter <pid> did not stop in 10 s: killed`. When something
 else kills it, its start line is the last line. The file `conveyor-polls.log` in the same folder has a line for each poll of the Conveyor watcher: when it
 started and ended, how long it took, what it read for each project (the snapshot, health or nothing) and if it woke
-the Foreman. It keeps only its newest lines. Use it to find why a wake came late.
+the Foreman. After each project’s result it gives the snapshot time and the number of blocked cards in that snapshot.
+It says `unavailable` for each reading it lacks. It keeps only its newest lines. Use it to find why a wake came late.
 
 ## The Foreman on your own machine
 

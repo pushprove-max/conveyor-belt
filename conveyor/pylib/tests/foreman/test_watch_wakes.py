@@ -51,6 +51,29 @@ class Watcher(unittest.TestCase):
             fh.write(text)
 
 
+class PollLog(Watcher):
+    def test_new_block_wakes_and_log_identifies_the_snapshot_and_count_per_project(self):
+        # A late wake could not be traced to a stale snapshot or a block the watcher had already seen.
+        R.RECS = [("alpha", self.t), ("beta", self.t)]
+        at = "2026-12-03T09:59:00Z"
+        block = {"card": "c1", "issue": 7, "since": at, "reason": "tests failed"}
+        snap = json.dumps({"snapshotAt": at, "belt": [], "health": {"loop": True, "gh": True, "time": at,
+                           "blocked": [block], "waiting": [], "stuck": [], "before": []}})
+
+        def ask(repo, main, command, *args, **kwargs):
+            return (0, snap) if repo == "alpha" and command == "snapshot" else (1, "")
+
+        with mock.patch.object(R, "KINDS", f"{CODE}/../.claude/scripts/dashboard_needs.json"), \
+                mock.patch.object(R, "PROBLEMS", watch_jq.problems()), mock.patch.object(R, "ask", ask), \
+                mock.patch.object(W, "ended", return_value=False), mock.patch.object(R.Record, "asked", return_value=set()), \
+                mock.patch.object(common, "pending_put", return_value=True) as put:
+            rc = W.Poll(NOW).run()
+            W.plog(NOW, NOW + 1, rc)
+        self.assertIn("alpha: #7 is blocked", put.call_args.args[0])
+        self.assertIn(f"alpha: ok, read snapshot, snapshot {at}, blocked 1 | beta: failed, read none, "
+                      "snapshot unavailable, blocked unavailable; woke", common._read(self.t + "/conveyor-polls.log"))
+
+
 class LastBlockedReminds(Watcher):
     # Bug it catches: the last record's new block woke at once, in place of the poll's own end wake, with no
     # "not yet reported" line for alpha's block whose wake still waits in pending, so the Foreman lost that reminder.
