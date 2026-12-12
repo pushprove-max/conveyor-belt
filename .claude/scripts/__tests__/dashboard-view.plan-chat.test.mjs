@@ -341,7 +341,7 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   assert.deepEqual(review, { url: `api/plans/${PLAN.id}/review`, body: { repo: 'sample',
     seats: [{ cli: 'codex', model: 'gpt-6.2-sol', effort: 'medium', lens: 'scope' }], judge: { cli: 'claude', model: 'claude-opus-5-5', effort: 'medium' } } });
   assert.equal(mockup.url, `api/plans/${PLAN.id}/mockup`);
-  assert.match(mockup.body.message, /one HTML page/);
+  assert.equal(mockup.body.message, 'Create mockup');
 });
 
 // The pick POSTs sent, as [decision, option, rev].
@@ -577,7 +577,7 @@ test('a change typed to a decision marks the review stale', async () => {
 // the saved answer is kept and the page's live line of that run is left out.
 test('the chat reads the saved talk again when the plan changes, with a mockup turn\'s prompt and its answer once', async () => {
   const w = await page(), first = { run: 1, role: 'user', text: 'Plan the page.' };
-  const ask = 'Write the mockup of the plan from its decisions as they are now: one HTML page, with nothing before or after it. Your answer is saved as the plan\'s mockup.';
+  const ask = 'Create mockup';
   let talk = { messages: [first] };
   w.talkReply = () => talk;
   w.logReply = { events: [{ run: 2, kind: 'text', text: '<html>mock done</html>' }, { run: 2, kind: 'end', state: 'done', reason: null }], cursor: 3, more: false };
@@ -593,7 +593,7 @@ test('the chat reads the saved talk again when the plan changes, with a mockup t
   assert.equal(w.talkAsks.length, 2, 'the talk is read again once the plan record changed');
   assert.match(log, /Plan the page\.[\s\S]*One page, two panes\./, 'the answer saved since the first read shows');
   assert.equal(log.split('Plan the page.').length, 2, 'a saved line read again shows once');
-  assert.match(log, /Write the mockup of the plan from its decisions/, 'the saved prompt of the mockup turn shows');
+  assert.ok(log.includes(ask), 'the saved prompt of the mockup turn shows');
   assert.equal(log.split('<html>mock done</html>').length, 2, 'the answer the chat followed shows once');
 });
 

@@ -14,7 +14,7 @@ pl_draft() {
 }
 
 # The setup of a plan case: a main with no issue, and one stand-in for the four CLIs (claude, codex, opencode, agy),
-# which keeps each run's name and arguments ($STUB/pl-args), folder ($STUB/pl-dirs) and prompt ($STUB/pl-prompt), and
+# which reads a.txt with $STUB/pl-read, keeps each run's name and arguments ($STUB/pl-args), folder ($STUB/pl-dirs) and prompt ($STUB/pl-prompt), and
 # notes in pl-args a write it could make in its folder, and in $STUB/pl-env the Claude config folder it ran with. With
 # the FIFO $STUB/pl-gate it waits for a line on it first. With $STUB/pl-spend a Claude run first writes an answer that
 # spent $STUB/pl-tokens input tokens. With $STUB/pl-hold it starts a child and waits for it, the pids of both in
@@ -61,6 +61,13 @@ if [ -f "$STUB/pl-hold" ]; then tail -f /dev/null & echo "$$ $!" > "$STUB/pl-tre
 t="plan from $c" i=$(cat "$STUB/pl-tokens" 2>/dev/null || echo 100)
 [ ! -f "$STUB/pl-answer" ] || t=$(cat "$STUB/pl-answer")
 [ ! -x "$STUB/pl-answerer" ] || t=$("$STUB/pl-answerer" < "$STUB/pl-prompt")
+# Progress before a read used to hide the final page's leading From comment.
+if [ -f "$STUB/pl-read" ] && cat a.txt >/dev/null; then
+  if [ "$c" = codex ]; then
+    echo '{"type":"item.completed","item":{"type":"agent_message","text":"I will check the <html> element."}}'
+    echo '{"type":"item.completed","item":{"type":"command_execution","command":"/bin/bash -lc \"cat a.txt\"","exit_code":0}}'
+  else echo '{"type":"assistant","message":{"content":[{"type":"text","text":"I will read the page first."},{"type":"tool_use","name":"Read","input":{"file_path":"a.txt"}}]}}'; fi
+fi
 case $c in
   claude) printf '%s' "$t" | jq -Rsc '{type: "assistant", message: {content: [{type: "text", text: .}]}}'
     jq -cn --argjson i "$i" '{type: "result", is_error: false, result: "x", num_turns: 1, usage: {input_tokens: $i, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 10}}' ;;

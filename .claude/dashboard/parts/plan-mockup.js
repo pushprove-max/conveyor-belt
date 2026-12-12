@@ -39,7 +39,8 @@
     const raw = obj(p) && Array.isArray(p.mockups) ? p.mockups : [], seen = new Set(), list = [];
     raw.forEach((v) => {
       if (!obj(v) || typeof v.name !== 'string' || !NAME.test(v.name) || typeof v.sha256 !== 'string' || !SHA.test(v.sha256) || seen.has(v.name)) return;
-      seen.add(v.name); list.push({ name: v.name, digest: v.sha256 });
+      const from = Array.isArray(v.from) ? v.from.filter((s) => typeof s === 'string' && s.trim()) : [];
+      seen.add(v.name); list.push({ name: v.name, digest: v.sha256, ...(from.length ? { from } : {}) });
     });
     return { list, bad: raw.length - list.length };
   }
@@ -551,6 +552,7 @@
     // the server's error page, not the text of v.digest.
     const doc = readDoc(api.repo, api.plan, v, api.paint), pinnable = vp[3] && !doc.failed, tool = pinnable ? st.tool : 'browse';
     sec.append(toolbar(h, ctx, api, st, list, v, vp, tool, pinnable));
+    if (v.from) sec.append(ctx.text.fill(h('p', 'board-from'), `Started from: ${v.from.join(', ')}`, '', new Set(), 'why'));
     if (st.draft) sec.append(composer(h, ctx, st, api, v, doc));
     if (st.said && !st.dropped.some((d) => droppedSaid(d) === st.said)) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
     sec.append(...st.dropped.map((d) => droppedEl(h, ctx, d)));

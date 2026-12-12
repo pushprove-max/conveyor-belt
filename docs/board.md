@@ -842,8 +842,12 @@ long, not of the correct form, or over the limit of blocks in one turn or of dec
 a note that tells you why. A decision of the plan that the Board cannot read is not
 shown, for example one whose file is not JSON, and the stage tells you how many it left out.
 
-**Mockup** is the third stage. A mockup version is one HTML page of the mockup. The planner writes it in a mockup
-turn, and the engine saves it as the plan's next version: `v1`, then `v2`, and so on. The stage shows the plan's mockup in a frame that runs no script and cannot read the
+**Mockup** is the third stage. The planner starts from the project's page and adds the change you planned.
+For a new screen it starts from the nearest page in the same product. **Started from** lists the files under
+the version picker. Conveyor refuses a turn that read no project file or named no source file. It tries once
+more. If that turn also fails, the bar shows the reason and **Retry last turn**.
+
+Conveyor saves each page as the next version, `v1`, then `v2`, and so on. The stage shows the plan's mockup in a frame that runs no script and cannot read the
 Board. Click **Choose options** to return to Decisions. When you have saved all choices, click **Create mockup**
 and confirm the cost to ask for the first version. **Draft & review →** opens Review with or without a mockup.
 The lab opens at **390** in **Browse**.

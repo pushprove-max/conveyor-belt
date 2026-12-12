@@ -87,6 +87,15 @@ function select(w, selector, value) {
   field.dispatchEvent(new w.Event('change'));
 }
 
+test('a refused update must leave the saved sources visible and explain how to retry', async () => {
+  const reason = 'the mockup turn read no file of the project';
+  const w = await page(null, { ...PLAN, state: 'refused', reason, run: 3, mockupRun: 3,
+    mockups: [MOCKUPS[0], { ...MOCKUPS[1], from: ['page.html', 'style.css'] }] });
+  assert.match($(w, '.plan-mockup').textContent, /Started from: page\.html, style\.css/);
+  assert.ok($(w, '#plan-bar').textContent.includes(reason));
+  assert.equal($(w, '#plan-rerun-' + PLAN.id).textContent, 'Retry last turn');
+});
+
 test('Ctrl+Enter and Cmd+Enter must not bypass disabled pin and reply saves during a mockup run', async () => {
   const w = await page();
   await pin(w, 200, 150, 'Original note');

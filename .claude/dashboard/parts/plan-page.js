@@ -307,7 +307,7 @@
   const ACTS = {
     more: { act: 'step', label: (p, d) => `Ask the planner for 2 more options of ${d.id}`, message: (p, d) => `Give 2 more options for decision ${d.id}: ${d.title}.` },
     mockup: { act: 'mockup', label: (p) => `Ask the planner of plan ${p.id} for its mockup, saved as the plan's mockup`,
-      message: () => 'Write the mockup of the plan from its decisions as they are now: one HTML page, with nothing before or after it. Your answer is saved as the plan\'s mockup.' },
+      message: () => 'Create mockup' },
     file: { act: 'file', label: (p) => p.filing ? 'Finish the remaining work. Keep each issue already filed.' : `File the held issues of plan ${p.id}` },
   };
   // Line text of role (you, planner, system or error) added to project repo's chat, as a line of plan id (by default

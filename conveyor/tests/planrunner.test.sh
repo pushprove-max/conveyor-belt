@@ -10,6 +10,47 @@
 # pl_setup: a main with no issue and the stand-in for the four CLIs.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
 
+# A plausible page must not survive two attempts without a checkout read or a source comment.
+pl_refused() {
+  local id
+  pl_setup
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'
+  [ -n "$1" ] || touch "$STUB/pl-read"
+  printf '%s<html><body>Page</body></html>' "$1" > "$STUB/pl-answer"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
+  # The first refusal starts a new background run. Only its end proves the retry stopped.
+  wait_until "[ \"\$(pl_rec $id .run)\" -ge 3 ]" || fail "no retry started: $(pl_rec "$id" .)"
+  pl_wait "$id" refused
+  [ "$(pl_rec "$id" .state)" = refused ] && [[ $(pl_rec "$id" .reason) == *"$2"* ]] \
+    && grep -qF "$2" "$STUB/pl-prompt" && [ "$(wc -l < "$STUB/pl-args")" -eq 3 ] \
+    && [ "$(loop plan list | jq -c '.[0].mockups')" = '[]' ] || fail "expected one retry and no version for $2: $(pl_rec "$id" .)"
+}
+t_planmocknoread() { pl_refused '<!-- From: a.txt -->' 'read no file of the project'; }
+t_planmocknofrom() { pl_refused '' 'names no file it started from'; }
+
+# A nonexistent source must not take v1 away from the corrected answer on the automatic retry.
+t_planmockcorrected() {
+  local id
+  pl_setup
+  id=$(loop plan start --cli codex --model gpt-6.1-sol --effort low "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'
+  touch "$STUB/pl-read"
+  # stub: the answer must change only when the retry explains the missing file.
+  cat > "$STUB/pl-answerer" <<'EOF'
+#!/usr/bin/env bash
+if grep -qF 'names no file it started from'; then
+  echo '<!-- From: a.txt, .gitignore, nearest page --><html>corrected</html>'
+else echo '<!-- From: missing.html --><html>wrong</html>'; fi
+EOF
+  chmod +x "$STUB/pl-answerer"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "plan mockup failed"
+  # Only the background retry can save the corrected version.
+  pl_wait "$id" 'done'
+  loop plan list | jq -e '.[0] | .run == 3 and (.mockups | map([.name, .from])) == [["v1", ["a.txt", ".gitignore"]]]' >/dev/null \
+    && [ "$(cat "$ST/plans/$id/artifacts/mockup/v1")" = '<html>corrected</html>' ] || fail "the retry did not save the corrected page and sources as v1"
+}
+
 # A running record hid both the mockup's progress and the death of its runner.
 t_planlivemockup() {
   local id d a b before after

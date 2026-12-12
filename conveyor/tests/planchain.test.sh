@@ -44,7 +44,7 @@ esac
 m=${p##*$'## The owner\n\n'}
 case $m in
   'Give me the choices.'*) cat "$STUB/pl-ans-decision" ;;
-  Draw*) printf 'Here is the page.\n<html>\n<body>\n<button>Start</button>\n<p>%s</p>\n</body></html>\n' "${m%%$'\n'*}" ;;
+  Draw*) touch "$STUB/pl-read"; printf '<!-- From: a.txt -->\n<html>\n<body>\n<button>Start</button>\n<p>%s</p>\n</body></html>\n' "${m%%$'\n'*}" ;;
   'Write the plan and its issues'*) cat "$STUB/pl-ans-draft" ;;
   *) echo 'Noted.' ;;
 esac
@@ -227,7 +227,8 @@ t_planchainmockpick() {
   printf '<html><body><p>page %s</p></body></html>\n' one > "$T/$CASE/v1" && printf '<html><body><p>page %s</p></body></html>\n' two > "$T/$CASE/v2" \
     || fail "the pages could not be written"
   pc_mocks "$T/$CASE/v1" "$T/$CASE/v2"
-  printf '<html><body><p>page one, larger</p></body></html>\n' > "$STUB/pl-answer" \
+  touch "$STUB/pl-read"
+  printf '<!-- From: a.txt --><html><body><p>page one, larger</p></body></html>\n' > "$STUB/pl-answer" \
     && printf 'Update mockup v1 (Desktop, light theme) from these open pins:\n- #1 on "page one": make it larger\n' > "$T/$CASE/pins" || fail "the turn could not be written"
   loop plan mockup "$PCID" "$T/$CASE/pins" || fail "plan mockup failed"
   pl_wait "$PCID" 'done'

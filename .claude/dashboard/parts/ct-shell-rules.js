@@ -604,7 +604,7 @@
   const planCheckReview = (p) => ['failed', 'stopped'].includes(p?.round?.state);
   // Whether a plan record (GET api/plans) may be resumed: its last turn has no answer (plango(), lib/planrun.sh). A
   // run that ended done saved its answer (planfinish()). A lost runner can also leave a turn unanswered.
-  const PLAN_RESUMABLE = ['new', 'failed', 'stopped', 'timed out'];
+  const PLAN_RESUMABLE = ['new', 'failed', 'refused', 'stopped', 'timed out'];
   const planResumable = (p) => Boolean(obj(p)) && PLAN_RESUMABLE.includes(p.state);
   // The run a stop of plan record p names: the run of p whose answer the chat follows (live, {id, run}), never one of
   // another plan; with none, the run the plan list says runs; else null (no run of p runs).
