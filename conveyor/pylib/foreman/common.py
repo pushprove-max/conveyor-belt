@@ -76,6 +76,32 @@ def _field(v, k):
     return v.get(k) if isinstance(v, dict) else None
 
 
+MODEL_NAME = re.compile(r"[A-Za-z0-9._:-]+")
+
+
+def subagent_model():
+    """The host file's choice, before setup checks it against the served project."""
+    try:
+        return _field(_hostjson().get("foreman"), "subagentModel")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def subagent_model_missing(model):
+    """Only a readable list from the served project can rule out a model."""
+    own = mine(quiet=True, own_only=True)
+    if not own:
+        return False
+    rc, text = ask(*own[0], "snapshot", "--fresh", limit=10)
+    if rc:
+        return False
+    try:
+        models = json.loads(text)["modelSettings"]["builder"]["allowed"]["claude"]
+    except (ValueError, KeyError, TypeError):
+        return False
+    return isinstance(models, list) and all(isinstance(m, str) for m in models) and model not in models
+
+
 def host_file():
     """The host file: host.json in conveyor/ of $XDG_CONFIG_HOME (default ~/.config)."""
     return os.path.join(_env("XDG_CONFIG_HOME", _home() + "/.config"), "conveyor", "host.json")

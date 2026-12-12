@@ -262,7 +262,10 @@ that names `foreman.mcpConfig` ([Configuration](configuration.md#the-foremans-mc
 The Foreman's subagents use `claude-sonnet-5-5` by default, and the Foreman keeps its own model. Set
 `foreman.subagentModel` in the host file to choose a different model for them, or to `"inherit"` to give them the
 Foreman's own model. Run `/conveyor-belt:setup --foreman` again
-after you change it. A bad value stops setup with an error line that names `foreman.subagentModel`
+after you change it. If the project's Claude models do not include the name, the subagents use the Foreman's model.
+The Foreman warns you if it reads the list at startup and the name is still missing. If setup cannot read the
+list, it keeps your choice.
+A value with the wrong type or characters stops setup with an error line that names `foreman.subagentModel`
 ([Configuration](configuration.md#the-foremans-subagent-model)).
 
 While the Foreman is idle in Claude Code, the waiter sends it a short keepalive turn every 50 minutes. It sends

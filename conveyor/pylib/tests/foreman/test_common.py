@@ -522,7 +522,7 @@ class Terminal(Base):
         self.reader.reconcile.return_value = None
         path = common.FD + "/turns.jsonl"
         with mock.patch.object(step, "_run") as run_step, mock.patch.object(actions, "guard"), \
-                mock.patch.object(common, "askrun", side_effect=write):
+                mock.patch.object(terminal.procedures, "weekly"), mock.patch.object(common, "askrun", side_effect=write):
             # Only process death drops the holder lock without running the terminal's cleanup.
             child = ctx.Process(target=self.launch, args=("hold alpha 7\n",))
             child.start()

@@ -353,9 +353,49 @@ class SubagentModel(unittest.TestCase):
 
     def test_custom_model(self):
         # Bug it catches: the host file's model ignored for the default one.
-        rc, _, fs, ls = self.setup("claude-haiku-5-5")
+        snapshot = {"modelSettings": {"builder": {"allowed": {"claude": ["other", "claude-haiku-5-5"]}}}}
+        with mock.patch.object(common, "ask", return_value=(0, json.dumps(snapshot))):
+            rc, _, fs, ls = self.setup("claude-haiku-5-5")
         self.assertEqual((rc, fs["CLAUDE_CODE_SUBAGENT_MODEL"], ls["CLAUDE_CODE_SUBAGENT_MODEL"]),
                          (0, "claude-haiku-5-5", "claude-haiku-5-5"))
+
+    def test_missing_model_inherits_and_warns_only_with_readable_list(self):
+        # A stale name reached Claude, but an offline setup must still keep a configured name.
+        model = "old-model"
+        snapshot = {"modelSettings": {"builder": {"allowed": {"claude": ["other"]}}}}
+        key = "CLAUDE_CODE_SUBAGENT_MODEL"
+        ctx = main.context
+
+        def records(quiet=False, own_only=False):
+            own = [("alpha", self.tmp.name)]
+            return own if own_only else [("peer", "/peer"), *own]
+
+        with mock.patch.object(common, "ask", return_value=(0, json.dumps(snapshot))) as ask, \
+                mock.patch.object(common, "mine", records), \
+                mock.patch.object(common, "_hostjson", return_value={"foreman": {"subagentModel": model}}), \
+                mock.patch.object(ctx, "launcher", return_value=""), mock.patch.object(ctx, "context_head", return_value=""), \
+                mock.patch.object(ctx, "context_mid", return_value=""):
+            rc, _, fs, ls = self.setup(model)
+            self.assertEqual(ask.call_args.args[:2], ("alpha", self.tmp.name))
+            self.assertEqual(rc, 0)
+            self.assertNotIn(key, fs)
+            self.assertNotIn(key, ls)
+            head, _ = ctx._start_parts(None)
+            self.assertEqual(len(head.splitlines()), 1)
+            self.assertIn(model, head)
+            self.assertIn("Subagents use the Foreman's model", head)
+
+            # A host edit after inherit setup must not blame the project for rejecting a valid model.
+            self.assertEqual(self.setup("inherit")[0], 0)
+            snapshot["modelSettings"]["builder"]["allowed"]["claude"].append(model)
+            ask.return_value = (0, json.dumps(snapshot))
+            self.assertNotIn(model, ctx._start_parts(None)[0])
+
+            ask.return_value = (1, "")
+            self.assertNotIn(model, ctx._start_parts(None)[0])
+            rc, _, fs, ls = self.setup(model)
+            self.assertEqual((rc, fs[key], ls[key]), (0, model, model))
+            self.assertNotIn(model, ctx._start_parts(None)[0])
 
     def test_inherit_removes_prior_key(self):
         # Bug it catches: "inherit" leaving an earlier setup's model in settings.local.json, or dropping its other keys.

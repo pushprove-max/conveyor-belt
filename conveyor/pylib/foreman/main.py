@@ -204,19 +204,15 @@ def _compact():
 
 def _subagent_model():
     """foreman.subagentModel of the host file, the model of the Foreman's subagents: "claude-sonnet-5-5" with none (or
-    null), "" for "inherit" (subagents take the Foreman's own model), else the model name; None, said, for any other
+    null), "" for "inherit" or a name outside the project's Claude list, else the model name; None, said, for any other
     value: one not a text, an empty text, or a text with a character outside A-Z a-z 0-9 . _ : -."""
-    try:
-        fm = common._hostjson().get("foreman")
-    except (OSError, ValueError, AttributeError):
-        fm = None
-    v = common._field(fm, "subagentModel")
+    v = common.subagent_model()
     if v is None:
         return "claude-sonnet-5-5"
     if v == "inherit":
         return ""
-    if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9._:-]+", v):
-        return v
+    if isinstance(v, str) and common.MODEL_NAME.fullmatch(v):
+        return "" if common.subagent_model_missing(v) else v
     _err(f"foreman: foreman.subagentModel in {common.HOSTF} is "
          f"{json.dumps(v, ensure_ascii=False, separators=(',', ':'))}, not \"inherit\", null or a model name of the "
          "characters A-Z a-z 0-9 . _ : -")

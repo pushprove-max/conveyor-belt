@@ -1721,8 +1721,11 @@ model does not change. A less costly model for the subagents makes the Foreman c
 
 - Not set, or `null`: the subagents use `claude-sonnet-5-5`.
 - `"inherit"`: the subagents use the Foreman's own model.
-- A model name, such as `"claude-haiku-5-5"` or `"sonnet"`: the subagents use that model. A name has only letters,
+- A model name, such as `"claude-haiku-5-5"`: setup checks the name against the project's Claude models. A name has only letters,
   digits and the characters `.`, `_`, `:` and `-`.
+
+If the list lacks the name, setup uses `"inherit"`. The Foreman warns you if it reads the list at startup and
+the name is still missing. If setup cannot read the list, it keeps the name you gave.
 
 `/conveyor-belt:setup --foreman` writes the model as `CLAUDE_CODE_SUBAGENT_MODEL` in the `env` of the Foreman's
 settings and of `.claude/settings.local.json` in the main checkout, and `conveyor.sh foreman` starts the session with
