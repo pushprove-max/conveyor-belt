@@ -236,6 +236,34 @@ firstseat() {
   echo "${rcli[reviewer]} $(seat reviewer null | jq -r .model)"
 }
 
+# A stale first-run reviewer silently fell through to another model. The judge could also switch CLIs.
+t_clisdefaults() {
+  cliengine '{"clis":{"codex":["gpt-a","gpt-b"]}}' 'firstdefaults' || fail "first seats: $(cat "$STUB/eng.out")"
+  [ "$(cat "$STUB/eng.out")" = $'codex gpt-a\ngpt-b\nclaude build-a\nclaude judge-a\noriginal' ] \
+    || fail "wrong first seats or default: $(cat "$STUB/eng.out")"
+  [ "$(cat "$STUB/default.err")" = 'conveyor: the default model gpt-6.1-sol is not in force; gpt-a is used' ] \
+    || fail "wrong default warning: $(cat "$STUB/default.err")"
+  # The seat reader alone can pick both replacements silently.
+  local defaults=$SRC/lib/control-defaults.json
+  grep -Fxq "conveyor: the default model $(jq -r .model.model "$defaults") is not in force; build-a is used" "$STUB/other.err" \
+    || fail "missing builder warning: $(cat "$STUB/other.err")"
+  grep -Fxq "conveyor: the default model $(jq -r .judge.model "$defaults") is not in force; judge-a is used" "$STUB/other.err" \
+    || fail "missing judge warning: $(cat "$STUB/other.err")"
+}
+firstdefaults() {
+  local PACK=$STUB/project.json CONTROL=$STUB/control.json
+  PATH=$(on claude codex)
+  seat reviewer 2>"$STUB/default.err" | jq -er '.agent + " " + .model' || return 1
+  [ ! -e "$CONTROL" ] || return 1
+  defaultmodel codex gpt-b 2>>"$STUB/default.err"
+  printf '%s\n' "$CTL0" > "$CONTROL"
+  jq '.models.allowed = {claude:["build-a"],"claude-reviewer":["judge-a"],codex:["gpt-a"]}' "$R/.conveyor/project.json" > "$PACK"
+  { seat builder; seat judge; } 2>"$STUB/other.err" | jq -r '.agent + " " + .model'
+  echo '{' > "$PACK"
+  defaultmodel claude original 2>>"$STUB/default.err"
+  [ "$(<"$CONTROL")" = "$(jq -c . "$CODE/lib/control-defaults.json")" ]
+}
+
 # A Claude-only host dropped the login for the Codex reviewer the container installs.
 t_clisarm() {
   cliengine '{}' 'firstarm'

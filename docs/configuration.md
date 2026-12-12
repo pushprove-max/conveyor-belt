@@ -2343,8 +2343,12 @@ gets no warning when Codex has a model of that family. Doctor also shows a `warn
 CLI reports and the pack leaves out. Doctor does not compare the lists for Codex when `models.allowed.codex` is empty
 or not set, for OpenCode when the pack lists no OpenCode model, or for a CLI that gives no model list.
 
-The pack's `models.allowed` limits nothing. Its first model for a seat is the seat's default, run by the CLI it is
-listed under:
+On the first run, Conveyor reads the default models from `control-defaults.json` in the engine's `lib` folder.
+If a list has models but omits the default, Conveyor names the change and uses the first model in that list for the run.
+The builder uses `claude`, the reviewer uses `codex` and the judge uses `claude-reviewer`. The saved names stay the same.
+
+You can set a model outside the pack's `models.allowed`. When you clear a seat, Conveyor looks for a model
+in these lists, in order, with the judge skipping the reviewer's CLI:
 
 - for the builder: `claude`, `opencode` (as `opencode:<provider>/<model>`), `codex-builder`
   (`models.allowed["codex-builder"]`) and `antigravity`,

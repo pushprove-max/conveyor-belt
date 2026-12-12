@@ -339,7 +339,17 @@ seat() { # <builder|reviewer|judge|fix|testFix> [the control record, when the ca
 # The seats of seat(): the builder's, reviewer's, judge's, fix's and testFix's, each as JSON ("": none) and ended by a
 # NUL; nothing when they cannot be worked out.
 seatpy() { # <models.allowed> <control record> <issue or "">
-  ctlask seats a="$1" c="$2" n="$3" e="$EFFORTS" pick="${PICKSEAT:-}" picks="${PICKSEATS:-}"
+  # Setup copies the defaults into the record. Resolve only those seats, on the copy passed to the reader.
+  local c=$2 defaults key cli name model
+  defaults=$(jq -r --argjson d "$CTL0" '
+    [["model","claude"], ["reviewer","codex"], ["judge","claude-reviewer"]][] as [$k,$cli]
+    | select(.[$k] == $d[$k]) | [$k,$cli,$d[$k].model] | @tsv' <<<"$c") || return 1
+  while read -r key cli name; do
+    [ -n "$key" ] || break
+    model=$(defaultmodel "$cli" "$name" "$1")
+    [ "$model" = "$name" ] || c=$(jq -c --arg k "$key" --arg m "$model" '.[$k].model = $m' <<<"$c") || return 1
+  done <<<"$defaults"
+  ctlask seats a="$1" c="$c" n="$3" e="$EFFORTS" pick="${PICKSEAT:-}" picks="${PICKSEATS:-}"
 }
 # The model and effort the review's judge (judged()) runs on now, as {model, effort, agent}. The control record's
 # judge is the one when it names a model, on its CLI (cli, or for one named by its model alone the program the pack
@@ -400,6 +410,18 @@ modelsallowed() { # <variable> [container]
   printf -v "$1" '%s' "$m_"
 }
 allowedpy() { ctlask allowed pack="$1" report="$2" models0="$MODELS0"; } # <the pack's list> <the host's report>
+
+defaultmodel() { # <CLI list key> <default name> [models already read by seat]
+  local allowed=${3-} model
+  if { [ "$#" -ge 3 ] || modelsallowed allowed; } && model=$(jq -er --arg c "$1" --arg m "$2" '
+    .[$c] | arrays | select(all(.[]; type == "string" and length > 0))
+    | select(index($m) == null) | .[0] // empty' <<<"$allowed" 2>/dev/null); then
+    echo "conveyor: the default model $2 is not in force; $model is used" >&2
+    printf '%s\n' "$model"
+  else
+    printf '%s\n' "$2"
+  fi
+}
 
 modelallowed() { # <claude|codex> <model> <variable for the refusal>
   local allowed list
