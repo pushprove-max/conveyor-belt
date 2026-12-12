@@ -230,20 +230,21 @@ test('plan review: each disposition names its round and count, and a recorded on
 });
 
 // Bug it catches: Review plan's reviewers on other seats than the rows Start plan shows (two seat states, where the
-// mockup draws one, M1801-1822), a row turned off still sent or named in a refusal by its place among the rows on,
+// mockup draws one, M1801-1822), a refusal naming the wrong row,
 // a Judge turned off still sent, or a reviewer with no seat put on another than its Rules role's.
-test('plan review: the review runs the rows of the draft\'s one seat state that are on', () => {
+test('plan review: the review runs all reviewer rows from the draft in order', () => {
   const rules = { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', other: false }, picked = { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', other: false };
   const seat = (holder, prop) => { if (!holder[prop]) holder[prop] = { ...rules }; return { seat: holder[prop], cannot: holder[prop].cli === 'bad' ? 'no CLI' : '' }; };
-  const dr = { judge: null, seats: { reviewers: [{ lens: 'security', seat: { ...picked, cli: 'bad' }, on: false }, { lens: 'architecture', seat: picked, on: true }], judge: false } };
+  const dr = { judge: null, seats: { reviewers: [{ lens: 'security', seat: null }, { lens: 'architecture', seat: picked }], judge: false } };
   const x = RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat });
-  assert.equal(x.cannot, '', 'a row that is off does not stop the review');
-  assert.deepEqual(plain(x.body), { seats: [{ cli: 'claude', model: 'claude-opus-5-5', effort: 'high', lens: 'architecture' }] }, 'the row on, and no Judge');
+  assert.equal(x.cannot, '');
+  assert.deepEqual(plain(x.body), { seats: [
+    { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'security' },
+    { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', lens: 'architecture' },
+  ] }, 'both reviewers and no Judge');
   assert.deepEqual(plain(RV.armOf({ plan: { id: 'p2', seatsMax: 6 }, dr, seat }).body), plain(x.body), 'another plan of the project: the same seats');
-  dr.seats.reviewers.push({ lens: 'ux', seat: { ...picked, cli: 'bad' }, on: true });
+  dr.seats.reviewers.push({ lens: 'ux', seat: { ...picked, cli: 'bad' } });
   assert.equal(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat }).cannot, 'Reviewer 3 cannot start: no CLI', 'the row\'s own number');
-  dr.seats.reviewers.forEach((r) => { r.on = false; });
-  assert.match(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat }).cannot, /Each reviewer is off/);
   assert.deepEqual(plain(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr: { judge: null }, seat }).body.seats[0]),
     { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'scope' }, 'a row with no seat: the Rules role\'s');
 });

@@ -76,7 +76,8 @@ planlive() {
 # mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
 # review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
 # (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()), pins (planpins()),
-# frozen (whether filing/batch.json exists), ground (the record's, pending when it has none); [] with none.
+# frozen (whether filing/batch.json exists), ground (the record's, pending when it has none) and live (planlive())
+# for a running plan or review. Return [] with no plans.
 # Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
 # bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
 # Readers share the index lock unless a pending edit needs recovery. Writers take it exclusively (planlocked()).

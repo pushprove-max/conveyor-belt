@@ -278,6 +278,7 @@ MOVED=${STATE%/*}/moved.json
 # origins of the 24 hours and the 7 days ({h24, d7}: byOrigin of the snapshot's rates). `conveyor.sh history` prints it.
 # shellcheck disable=SC2034 # read by lib/snapshot.sh, which conveyor.sh sources beside this file
 HISTORY=${STATE%/*}/history.json
+# In addition to the two required fields below, a row can have account, resetsAt, fiveHourPct and fiveHourResetsAt.
 LIMIT=${STATE%/*}/limit.jsonl     # the Claude weekly limit readings taken for the guard: {time, pct}
 # The reading is the account's whose folder reading() sets CLAUDE_CONFIG_DIR to (ACCT's, else the default login's). It
 # keeps and honours the account's 429 deadline in the machine's one folder the Board's reads use too: asked with none,
@@ -372,8 +373,8 @@ cardaccts() { # <control record>
   local s; ctlacct "$1"
   s=$(seat reviewer "${1:-null}") && [ "$(jq -r .agent <<<"$s")" = claude ] && jq -r '.reviewAccount // .account // ""' <<<"${1:-null}" || :
 }
-# The guard's reading for the control record, {time, pct}: the highest of the readings of the accounts a card started
-# on it uses (cardaccts), so an account at its limit holds back every card that would use it. Asked for (reading)
+# The guard returns the reading with the highest pct among the accounts a card uses (cardaccts). It includes
+# time, pct, fiveHourAvailable and stale. An account at its limit holds back every card that would use it. Asked for (reading)
 # with ask (with fresh: asked whatever the age of the last asking, reading fresh), else from the readings file alone
 # (guardlast). With health, a passed reset can give a state without a percent. The weekly limit is
 # Claude's: an OpenCode or Codex builder runs on no Claude account, so its account is not read unless a fix or testFix

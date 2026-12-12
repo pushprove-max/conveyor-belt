@@ -13,7 +13,7 @@
 # - set: the rules a preset sets, in the control record's own shape ({cap, guard, start, ..., rules: {...}}): only the
 #   keys PRESETTOP and PRESETRULES name. A key this version does not know is listed as skipped, never dropped silently.
 #   A preset never holds the per-card settings (cards), filing, testsFrom or the record's state (held, order,
-#   now, picks, startHeld, preset...), nor a devbox suite machine's setupAt. Apply keeps an account the host file does
+#   now, startHeld, preset...), nor a devbox suite machine's setupAt. Apply keeps an account the host file does
 #   not list, a devbox suite machine on a machine with no devbox command or a named box the account does not have, a
 #   seat whose CLI is not installed and, from a Board member (CONVEYOR_PRESET_MEMBER), any suite machine (presetdiff()).
 #   A devbox suite machine is applied under this project's tag (suitetag(), lib/control.sh).

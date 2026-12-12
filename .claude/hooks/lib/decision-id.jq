@@ -1,6 +1,6 @@
-# The decisions-ledger id of one AskUserQuestion question: its header slug
-# plus the day it was asked. ask-records-decision.sh adds the row under this id
-# and ruling-log.sh answers it, so both derive it here and nowhere else.
+# ask-records-decision.sh and ruling-log.sh derive the base id from the
+# question's header slug and day. With --terminal the hook adds 16 random
+# hex digits after a hyphen. picker.py keeps the full id for the answer.
 def slug: ascii_downcase | gsub("[^a-z0-9]+"; "-") | gsub("^-+|-+$"; "");
 def decision_id($day):
   ((.header // "") | slug)

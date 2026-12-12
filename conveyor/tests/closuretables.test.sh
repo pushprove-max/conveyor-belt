@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # timeout: 120
 # Engine cases: the release set takes the files the run-time tables name (tools/closure.sh TABLES: the command table
-# of conveyor.sh, SNAPLIBS of commands/snapshot.sh, FETCH of hooks/units.tsx), the files a computed load declares and
-# the files hooks/hooks.json and .claude-plugin/plugin.json name, and fails on a missing one and an undeclared load.
+# of conveyor.sh, SNAPLIBS of commands/snapshot.sh, Foreman watchers of foreman/waiter.sh, FETCH of hooks/units.tsx),
+# the files a computed load declares and the files hooks/hooks.json and .claude-plugin/plugin.json name.
+# A missing file or an undeclared load fails the check.
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \

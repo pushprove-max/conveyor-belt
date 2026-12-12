@@ -185,7 +185,8 @@ notwhole() {
   local e; e=$([ ! -s "$CONTROL" ] || ctlcheck --names "$CONTROL")
   echo "$CONTROL is not a whole control record${e:+ ($e)}; nothing is picked while it stands"
 }
-# The newest Claude weekly limit reading, within LIMIT_OLD for telemetry or until reset for the guard.
+# The newest Claude weekly limit reading (time, pct, fiveHourAvailable), within LIMIT_OLD for telemetry
+# or until reset for the guard.
 # It first asks for a new one when the last asking is LIMIT_TTL old; one asker at a time, and never under the card
 # records' lock (the question goes over the network). A question that fails leaves no line. With fresh (the after
 # reading of a closing line) it asks whatever the age of the last asking, waiting for an asker already at it,

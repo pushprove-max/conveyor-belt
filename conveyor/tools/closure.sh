@@ -11,8 +11,8 @@
 # (git rev-parse --show-toplevel). A bare path such as 'src/x.ts' is the user's repository's, not ours (a hook's test
 # input, a check's pattern), and a path in a comment, a document or a data file is for its reader; neither is
 # followed. The command table, SNAPLIBS, Foreman watchers and FETCH (TABLES below) require each file they name. A missing or
-# untracked one fails, naming the file that holds the table, the name and the path it expects. So is a file a
-# computed load's declaration names (LOAD, below), each file a command of hooks/hooks.json runs and each ./ path of
+# untracked one fails, naming the file that holds the table, the name and the path it expects. The check also requires
+# each file a computed load declares (LOAD, below), each file a command of hooks/hooks.json runs and each ./ path of
 # hooks.json and of .claude-plugin/plugin.json (PLUGIN, below); a computed load with no table and no declaration
 # fails, naming its file, as does a declaration no computed load reads. The project pack (the
 # .conveyor/ folder: the host project's input, read at run time), the area rule files and the startup instructions stay in the host project (section 11): a reference to one is never followed. A page's relative
