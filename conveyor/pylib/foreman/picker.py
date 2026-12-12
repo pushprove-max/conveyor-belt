@@ -76,9 +76,9 @@ def pending(history):
 
 
 def open_question(history, ask, proposal=None):
-    from .history import SECRET
+    from .history import private_output
 
-    if not valid(ask) or SECRET.search(json.dumps(ask)):
+    if not valid(ask) or private_output(ask) or private_output(proposal):
         raise step.Pause("Check the question and its options.")
     event = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": {"questions": [ask]}}
     _call("hooks/worker-ask-guard.sh", **event)

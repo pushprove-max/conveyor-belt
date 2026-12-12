@@ -309,7 +309,38 @@ t_startline() {
   [ "$s" = 2026-01-02T00:00:01Z ] || fail "down_since is '$s', not the move's 2026-01-02T00:00:01Z, after a waiter ended before its watchers: $(cat "$FD/waiter.log")"
 }
 
-cases=(update stderr stalekill downkeep renew resumed startresumed off sessionend giveup longps oldindex oldclaimage startline)
+# A narrow ps listing hid the live replacement's script path. Both status readers logged its death.
+t_livehandoff() {
+  fixture livehandoff
+  local p previous watcher state status
+  # Only the real handoff publishes the replacement's pid and starts its watcher under the lock.
+  take_over() {
+    echo '{"session_id":"s1","stop_hook_active":false}' | CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2>&1 & p=$!
+    wait_until "grep -q ' $p started from ' $FD/waiter.log" || fail "no replacement: $(cat "$FD/waiter.log")"
+  }
+  take_over
+  previous=$p
+  take_over
+  wait "$previous"
+  grep -q " $p the stop takes over from the waiter $previous of an earlier stop" "$FD/waiter.log" || fail "no stop takeover"
+  read -r watcher _ < "$FD/watchers.pid" || fail "missing replacement watcher"
+  wait_until "grep -qx '$watcher' $T/polls.log" || fail "replacement watcher did not poll"
+  status_tail() { PYTHONPATH=$ROOT/conveyor python3 -c 'from pylib.foreman import common, common_wake; common.init(); common_wake.status_tail()'; }
+  state=$(export COLUMNS=40; . "$SRC/lib.sh" && waiter_state)
+  status=$(COLUMNS=40 status_tail) || fail "status failed"
+  kill -0 "$p" && ! grep -q " $p ended:" "$FD/waiter.log" || fail "live replacement marked dead: $(cat "$FD/waiter.log")"
+  [[ $state = listening && $status = *'waiter: listening'* && $status != *'down since'* ]] || fail "$state / $status"
+  echo "$(date -u +%Y-%m-%dT%H:%M:%SZ) $p Claude limit available" >> "$FD/waiter.log"
+  kill -KILL "$p"
+  wait "$p" 2>/dev/null
+  kill -TERM -- "-$watcher"
+  endsession
+  status=$(status_tail)
+  [[ $status = *'watcher: down since '* ]] && grep -q " $p ended: it was killed .*its last line: started from" "$FD/waiter.log" || fail "missed death: $status"
+  gone || fail "a waiter or watcher still runs"
+}
+
+cases=(update stderr stalekill downkeep renew resumed startresumed off sessionend giveup longps oldindex oldclaimage startline livehandoff)
 # The cases CONVEYOR_SHELL_TEST_CASE names (comma-separated), as the runner selects them; all of them with none set.
 SEL=${CONVEYOR_SHELL_TEST_CASE:-${cases[*]}}; SEL=${SEL//,/ }
 for c in $SEL; do case " ${cases[*]} " in *" $c "*) ;; *) echo "unknown case $c" >&2; exit 2 ;; esac; done

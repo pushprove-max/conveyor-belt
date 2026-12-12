@@ -718,7 +718,14 @@ redproof() { # <card> <worktree>
       wi=$(redrun "$mwt" "$cs") || wi=''; ki=$(redkeep "$1" "$mwt.test" with); lr='the run with the change'
       if [ -n "$wi" ] && [ -n "$(rednames fail "$wi")" ]; then out="$(rednames fail "$wi") still fails with the change"
       elif [ -z "$wi" ] || [ -n "$(rednames none "$wi")" ]; then
-        out="the run on main's code at $sha with the change gave no result for $(rednames none "${wi:-$cs}" | sed 's/^$/its cases/'), so it proves nothing either way"; kf=$ki
+        local missing renamed
+        missing=$(rednames none "$(jq -c 'map(select(.filePassed | not))' <<<"${wi:-$cs}")")
+        renamed=$(jq -r '[.[] | select(.filePassed) | "`\(.name)` has no result with the change, though its file passed: the change renamed or removed the case. Put its name back as it was"] | join(". ")' <<<"$wi")
+        out=$renamed
+        if [ -n "$missing" ] || [ -z "$renamed" ]; then
+          out+="${renamed:+. }The run on main's code at $sha with the change gave no result for ${missing:-its cases}, so it proves nothing either way"
+        fi
+        kf=$ki
       else out="each case main fails at $sha fails there without the change and passes with it: $(rednames pass "$wi")"; rc=0; fi
     fi
     [ -z "$kf" ] || out+=". The whole output of that run is kept in $kf"

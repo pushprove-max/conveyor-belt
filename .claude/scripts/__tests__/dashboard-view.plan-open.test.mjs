@@ -20,7 +20,6 @@ test('Start plan opens the plan the server says it started, not the list\'s newe
   rules.repo = 'Workshop';
   rules.repos = ['Workshop', 'Studio'];
   rules.others = { Studio: { repo: 'Studio' } };
-  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch, started = { ...PLAN, id: 'fedcba987654' };
   w.plansReply = reply([PLAN]);
   w.planPosts = [];
@@ -63,7 +62,6 @@ const OLDER = { ...PLAN, id: 'ba9876543210', created: '2026-12-07T05:00:00Z', sa
 // The page on Plan with the snapshot d and the plan list [PLAN, OLDER]. A POST to api/plans/<id>/… is kept in
 // w.planPosts and answered 202 with run 2 of that plan; a read of a run's log is the shared fake server's (w.logReply).
 async function page(d = full(), talk = null) {
-  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = reply([PLAN, OLDER]);
   if (talk) w.talkReply = talk;  // the saved talk of a plan, by its read's address (the shared fake server's)
@@ -190,7 +188,6 @@ test('a new snapshot redraws the record menu while Plan stays open, and keeps th
 // the reads of it and w.logAsks the reads of a run's log (the shared fake server's). talk: the saved talk, {messages}.
 async function onPlan(list, talk = null) {
   const d = full();
-  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
   const w = v2({ query: '?tab=plan' });
   if (talk) w.talkReply = () => talk;
   w.listNow = list;

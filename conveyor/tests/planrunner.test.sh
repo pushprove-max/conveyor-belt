@@ -10,6 +10,30 @@
 # pl_setup: a main with no issue and the stand-in for the four CLIs.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
 
+# A plan used MODELS0 and refused a Codex model the pack allows, then quoted the stale list.
+t_planmodels() {
+  local id out rc
+  pl_setup
+  tune '.models.allowed.codex += ["gpt-plan-test"]'
+  id=$(loop plan start --cli codex --model gpt-plan-test --effort high "$STUB/pl-msg") || fail "the pack's Codex model was refused"
+  # Only the separate runner records which model reached Codex.
+  pl_wait "$id" 'done'
+  grep -q -- '-m gpt-plan-test ' "$STUB/pl-args" || fail "Codex did not get the pack's model"
+  out=$(loop plan start --cli codex --model gpt-unlisted --effort high "$STUB/pl-msg" 2>&1); rc=$?
+  [ "$rc" = 2 ] && [[ $out == *"codex runs the models "*"gpt-plan-test"*", not gpt-unlisted; nothing started"* ]] \
+    || fail "the refusal did not name the Codex models in force (exit $rc): $out"
+}
+
+# A failed list read must stop even a built-in Claude model before a plan is saved.
+t_planmodelsread() {
+  setup '[]'
+  fx_in '. "$HERE/lib/planrun.sh" || exit 1
+    modelsallowed() { return 1; }
+    planstart --cli claude --model claude-sonnet-5-5 --effort high - <<< "plan this"'
+  [ "$RC" = 2 ] && grep -Fq "the models in force could not be read; nothing started" "$T/$CASE/run.out" \
+    && ! compgen -G "$ST/plans/*/" > /dev/null || fail "plan start on a failed read (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Issue 3237 (B8). Bug it catches: a resume after the runner alone was killed started a second run beside the old run's
 # CLI, which lived on, and a stop then left that CLI running and the old run with no ledger line. The runner is killed
 # for real, as only a real run has the tree of processes the bug needs.

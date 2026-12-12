@@ -4,18 +4,18 @@
 (() => {
   'use strict';
   const CT = () => window.CT_SHELL;
-  function modelOptions(ctx, repo, role, pm, clis) {
-    return clis.flatMap((cli) => CT().planRoster(role, { cli }, pm).models.map((m) =>
+  function modelOptions(ctx, repo, role, clis) {
+    return clis.flatMap((cli) => CT().planRoster(role, { cli }).models.map((m) =>
       [cli + ' ' + m, `${cli[0].toUpperCase() + cli.slice(1)} · ${ctx.modelName(m, repo)}`]));
   }
-  function plannerEl(h, ctx, dr, seat, id, { role, pm, view, select, paint }) {
+  function plannerEl(h, ctx, dr, seat, id, { role, view, select, paint }) {
     const box = h('div', 'plan-seat');
     box.append(h('strong', 'plan-seat-name', 'Planner'));
     if (!role || !seat) {
       box.append(h('span', 'board-from', 'The build machine names no models yet.'));
       return box;
     }
-    const ro = CT().planRoster(role, seat, pm), opts = modelOptions(ctx, view.repo, role, pm, ro.clis);
+    const ro = CT().planRoster(role, seat), opts = modelOptions(ctx, view.repo, role, ro.clis);
     const value = seat.cli + ' ' + CT().bareModel(seat.cli, seat.model);
     if (!opts.some(([v]) => v === value)) opts.unshift(['', 'Pick a model']);
     const key = id ? 'chat' : 'planner';
@@ -23,7 +23,7 @@
     const effort = select(h, `plan-${key}-effort`, 'Effort', ro.efforts.map((e) => [e, e]), seat.effort);
     const move = () => {
       const [cli, name] = model.value.split(' ');
-      const next = CT().planSeatMove(role, { cli, model: name, effort: effort.value }, {}, pm);
+      const next = CT().planSeatMove(role, { cli, model: name, effort: effort.value }, {});
       if (id) dr.reseat[id] = next;
       else dr.planner = next;
       dr.armed = null; dr.note = null; paint();

@@ -3863,3 +3863,10 @@ By default, `conveyor.sh foreman` starts `claude` with `CONVEYOR_FOREMAN=1`. Whe
 transcript is still there, the launcher reopens that conversation (`claude --resume <id>`). With no transcript or with
 `conveyor.sh foreman --new`, it starts a fresh session. If a live session holds the role, the launcher starts
 a fresh session and asks you whether to take over. The default is **Leave it**.
+
+`conveyor.sh foreman --cli codex` or `conveyor.sh foreman --cli opencode` selects the CLI for one launch.
+Conveyor checks the exact CLI version
+before it claims the role and again before each step. No version is available yet. Codex, OpenCode and
+Antigravity each need a separate [live check](../docs/foreman.md) with the owner's approval.
+For a listed version, sign in with the command shown for the private profile. Press a number
+and Enter to answer in the picker. Waiting costs no model turns. Each action can take another turn.

@@ -523,10 +523,27 @@ def _ended(line):
     return _cut(line, ".*? .*? ").startswith("ended: ")
 
 
+def _waiter_pid():
+    return (_read(common.FD + "/waiter.pid").split("\n")[0].split() or [""])[0]
+
+
+def _waiter_may_be_alive(pid):
+    if not re.fullmatch("[1-9][0-9]*", pid):
+        return False
+    try:
+        os.kill(int(pid), 0)
+    except (ProcessLookupError, OverflowError, ValueError):
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def waiter_state():
     """The Foreman's waiter now, one line: "listening", "starting again" or "down: <why>" (lib.sh waiter_state)."""
-    pid = (_read(common.FD + "/waiter.pid").split("\n")[0].split() or [""])[0]
-    if common_claim.waiter_matches(pid):
+    pid = _waiter_pid()
+    matches = common_claim.waiter_matches(pid)
+    if matches:
         return "listening"
     log = common.FD + "/waiter.log"
 
@@ -535,6 +552,11 @@ def waiter_state():
                      if not re.match(r"^[^ ]+ [0-9]+ Claude limit ", line)), "")
 
     line = last_waiter_line()
+    # A takeover can change the pid during the check. A reused pid can still pass kill -0.
+    if _waiter_pid() != pid:
+        return "starting again"
+    if matches is None and _waiter_may_be_alive(pid):
+        return "down: cannot verify the waiter"
     if not line:
         return "down: no waiter has run yet; the end of the next turn starts one"
     if not _ended(line):

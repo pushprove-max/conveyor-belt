@@ -136,7 +136,7 @@ planrunusd() {
 . "$HERE/lib/planpins.sh" || exit 1 # the Mockup lab's pins (planpinsput(), planpins())
 . "$HERE/lib/planrename.sh" || exit 1
 # <cli> <model> <effort>: 0 when a plan may run on them, else why not (exit 2). The CLI one of CLINAMES and installed
-# here (hostclis(), MISSING); a Claude or Codex model one of MODELS0; an OpenCode one opencode:<provider>/<model>; an
+# here (hostclis(), MISSING); a Claude or Codex model in modelsallowed(); an OpenCode one opencode:<provider>/<model>; an
 # Antigravity one an agy slug; the effort one that model takes (modeleffs(): an Antigravity model's are those the
 # host's report lists it with, else EFFORTS), as `control <seat>` checks a seat: agy's list asked afresh
 # (climodels()), as a report not yet read lists no Antigravity model and lets each effort through, and not written
@@ -144,12 +144,16 @@ planrunusd() {
 # A Claude plan runs on an account free of the cards' guard, else on the cards' own while the guard lets them go on
 # (planacct()); PLANSHARED is set (1) for the cards' own, read by plango() for the start event.
 planseat() {
-  local hc x es
+  local hc x es allowed
   [[ -n $1 && " $CLINAMES " == *" $1 "* ]] || { plandie "a plan runs on ${CLINAMES// /, }, not ${1:-no CLI}; nothing started"; return; }
   modelname "$2" || { plandie "\"$2\" is no model name; nothing started"; return; }
   case $1 in
-    claude | codex) jq -en --arg c "$1" --arg m "$2" --argjson l "$MODELS0" '$l[$c] | index($m)' > /dev/null \
-      || { plandie "$1 runs the models $(jq -r --arg c "$1" '.[$c] | join(", ")' <<<"$MODELS0"), not $2; nothing started"; return; } ;;
+    claude | codex)
+      modelsallowed allowed && x=$(jq -er --arg c "$1" --arg m "$2" '
+        .[$c] | arrays | select(all(.[]; type == "string" and length > 0))
+        | if index($m) then "" elif length == 0 then "none" else join(", ") end' <<<"$allowed") \
+        || { plandie "the models in force could not be read; nothing started"; return; }
+      [ -z "$x" ] || { plandie "$1 runs the models $x, not $2; nothing started"; return; } ;;
     opencode) [[ $2 =~ ^opencode:[^/[:space:]]+/[^[:space:]]+$ ]] || { plandie "an OpenCode model is named opencode:<provider>/<model>, not $2; nothing started"; return; } ;;
     antigravity) [[ $2 =~ ^[A-Za-z0-9][A-Za-z0-9._:-]*$ ]] || { plandie "\"$2\" is no agy model; nothing started"; return; } ;;
   esac

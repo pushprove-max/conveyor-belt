@@ -508,36 +508,29 @@
     const model = cli && typeof r.model === 'string' ? bareModel(cli, r.model) : '';
     return { cli, model, effort: model && typeof r.effort === 'string' ? r.effort : '', other: false };
   }
-  // The CLIs a plan runs only on the planner's own models: planModels, the Rules part's (MODELS0 of lib/paths.sh, as
-  // planseat() of lib/planrun.sh takes them). Another CLI's model is one of its role's roster, or a name typed in.
-  const PLAN_FIXED = ['claude', 'codex'];
   // Why the seat on cli (of: what the host's CLI offers) cannot start, from its role r, else null.
   const seatCannot = (r, cli, of) => (!cli ? null : !of ? `${cli} is not installed here` : (cli === r.agent && typeof r.missing === 'string' && r.missing) || null);
-  // Why an installed Claude or Codex seat cannot start on model, from models, the planModels of its cli, else null.
-  const fixedCannot = (cli, models, model, unlisted) => (!models.length ? `the build machine names no ${cli} models a plan runs on`
-    : unlisted ? `a plan runs ${cli} on ${models.join(', ')}, not ${model}` : null);
-  // What seat may pick, from its role (the Rules part's modelSettings.<role>: the host's CLIs and EFFORTS) and
-  // planModels: clis, those installed; models, a Claude or Codex CLI's planModels, another's roleModels; efforts, those
-  // the CLI takes (an Antigravity model's own when the host lists them); typed, whether the CLI takes a name typed in
-  // (Other…); other, Other… picked; unlisted, a model set that the list lacks; cannot, why the seat cannot start (its
-  // CLI not installed, the role's CLI missing on the host, or a Claude or Codex model the planner does not run), else
-  // null.
-  function planRoster(role, seat, planModels) {
-    const r = obj(role) || {}, s = obj(seat) || {}, clis = obj(r.clis) || {}, pm = obj(planModels);
-    const cli = typeof s.cli === 'string' ? s.cli : '', of = cli ? obj(clis[cli]) : null, fixed = PLAN_FIXED.includes(cli);
-    const models = !of ? [] : fixed ? strs(pm && pm[cli]) : roleModels(r, cli, of);
+  // Claude and Codex require a listed model. Other CLIs also take a name typed in.
+  function planRoster(role, seat) {
+    const r = obj(role) || {}, s = obj(seat) || {}, clis = obj(r.clis) || {};
+    const cli = typeof s.cli === 'string' ? s.cli : '', of = cli ? obj(clis[cli]) : null, typed = cli !== 'claude' && cli !== 'codex';
+    const models = roleModels(r, cli, of);
     const model = typeof s.model === 'string' ? s.model.trim() : '', own = ownEfforts(r, cli, model);
-    const unlisted = !(s.other && !fixed) && model !== '' && !models.includes(model);
-    const cannot = seatCannot(r, cli, of) || (fixed && of ? fixedCannot(cli, models, model, unlisted) : null);
+    const unlisted = !(s.other && typed) && model !== '' && !models.includes(model);
+    let cannot = seatCannot(r, cli, of);
+    if (!cannot && !typed) {
+      if (!models.length) cannot = `the build machine names no ${cli} models a plan runs on`;
+      else if (unlisted) cannot = `a plan runs ${cli} on ${models.join(', ')}, not ${model}`;
+    }
     return { clis: Object.keys(clis).filter((c) => obj(clis[c])), models, efforts: own ? strs(own) : of ? strs(of.efforts) : [],
-      typed: !fixed, other: !fixed && Boolean(s.other), unlisted, cannot };
+      typed, other: typed && Boolean(s.other), unlisted, cannot };
   }
   // The seat after change ({cli}, {model, other} or {effort}). A new CLI starts on its first model. The effort is kept
   // when the new seat takes it, else it is high, else the last one the seat takes ('' when it takes none).
-  function planSeatMove(role, seat, change, planModels) {
+  function planSeatMove(role, seat, change) {
     const s = Object.assign({ cli: '', model: '', effort: '', other: false }, obj(seat), obj(change));
-    if (obj(change) && 'cli' in change) Object.assign(s, { model: planRoster(role, { cli: s.cli }, planModels).models[0] || '', other: false });
-    const es = planRoster(role, s, planModels).efforts;
+    if (obj(change) && 'cli' in change) Object.assign(s, { model: planRoster(role, { cli: s.cli }).models[0] || '', other: false });
+    const es = planRoster(role, s).efforts;
     s.effort = es.includes(s.effort) ? s.effort : es.includes('high') ? 'high' : es[es.length - 1] || '';
     return s;
   }
@@ -547,12 +540,12 @@
     const message = src[2] && rec ? `From ${src[1]} ${rec}:\n\n${brief}` : brief;
     return { src, rec, brief, message, length: Array.from(message).length };
   }
-  // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner, cap}), the planner's role and
-  // planModels: {body: {cli, model, effort, message, usd?}}, or {error} when the brief is blank, a source's record is not
+  // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner, cap}), the planner's role:
+  // {body: {cli, model, effort, message, usd?}}, or {error} when the brief is blank, a source's record is not
   // named, the message with its source's prefix is over PLAN_MESSAGE_MAX, the cap typed is no cap (planCap), or the
   // planner seat is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>. With no cap
   // typed, the body has no usd: the host's default cap holds.
-  function planStartBody(draft, role, planModels) {
+  function planStartBody(draft, role) {
     const d = obj(draft) || {}, { src, rec, brief, message, length } = planStartText(d);
     if (!brief) return { error: 'Write a brief before you start a plan.' };
     if (src[2] && !rec) return { error: `Name the ${src[1]} before you start a plan.` };
@@ -560,7 +553,7 @@
     if (over > 0) return { error: `The brief with its source is over ${PLAN_MESSAGE_MAX} characters: cut ${over} before you start a plan.` };
     const cap = planCap(d.cap);
     if (cap.error) return cap;
-    const got = planSeatSent(d.planner, role, planModels, 'Planner', 'start a plan');
+    const got = planSeatSent(d.planner, role, 'Planner', 'start a plan');
     return got.error ? got : { body: Object.assign(got.seat, { message }, cap.usd === null ? {} : { usd: cap.usd }) };
   }
   // The brief and record of draft d once the server took the start that sent sent ({brief, record} as they were then):
@@ -572,8 +565,8 @@
   const PLAN_MESSAGE_MAX = 20000;
   // Seat (of the draft) as a request sends it, {seat: {cli, model, effort}}, or {error} naming the seat (name) and what
   // it is for (doing) when it is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>.
-  function planSeatSent(seat0, role, planModels, name, doing) {
-    const seat = obj(seat0) || {}, ro = planRoster(role, seat, planModels), model = typeof seat.model === 'string' ? seat.model.trim() : '';
+  function planSeatSent(seat0, role, name, doing) {
+    const seat = obj(seat0) || {}, ro = planRoster(role, seat), model = typeof seat.model === 'string' ? seat.model.trim() : '';
     if (!seat.cli || !model) return { error: `Pick the ${name}'s CLI and model before you ${doing}.` };
     if (ro.cannot) return { error: `The ${name} cannot start: ${ro.cannot}.` };
     if (!ro.models.includes(model)) return { error: `Pick a listed model for the ${name} before you ${doing}.` };

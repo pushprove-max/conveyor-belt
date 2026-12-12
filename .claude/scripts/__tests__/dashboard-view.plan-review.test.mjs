@@ -42,7 +42,9 @@ const PLAN = { id: '0123456789ab', planRev: 3, cli: 'claude', model: 'claude-opu
 // lays nothing out.
 async function page(stage = 4, plan = PLAN) {
   const d = full();
-  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5'], codex: ['gpt-6.1-sol', 'gpt-6.2-sol'] };
+  const { reviewer } = d.panels.rules.data.modelSettings;
+  reviewer.allowed.codex.push('gpt-6.2-sol');
+  reviewer.allowed.claude.push('claude-opus-5-5');
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve(Array.isArray(plan) ? plan : [plan]) });
   w.planPosts = [];
@@ -500,7 +502,6 @@ test('after cancelling /review, Review plan uses the updated Reviewer role from 
   await settle();
   const d = full(), rules = d.panels.rules.data;
   const current = w.DASH_APP.partData('rules');
-  rules.planModels = current.planModels;
   rules.modelSettings.reviewer = rules.modelSettings.builder;
   assert.notEqual(current.modelSettings.reviewer.agent, rules.modelSettings.reviewer.agent);
   next(w, d);

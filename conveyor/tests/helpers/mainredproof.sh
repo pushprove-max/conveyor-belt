@@ -4,8 +4,8 @@
 
 # Issue 181: the bug-card check of a main-red fix card (bugproof.sh redproof()) is main's own failing cases, not new tests. The
 # fixture's cases: `a.test: one` and the file c.test, failing naming no case; each passes when ok.txt holds its name
-# (`one`, `c.test`), a named case printing `ok <case>`; `gone:one` in ok.txt makes the case not run (as when the change
-# renames it) and its file pass. The run on main is a runner that logs each file a `fail` line of its list names, as the test step's
+# (`one`, `c.test`), a named case printing `ok <case>`; `rename:one` changes the name and `stop:one` ends the run
+# before the result. The run on main is a runner that logs each file a `fail` line of its list names, as the test step's
 # runner does, and keeps that list in $STUB/redlist. The fix card's entry holds both cases.
 redsetup() { # <ok.txt on main, or nothing>
   redrunner "$1"
@@ -25,6 +25,8 @@ redrunner() { # <ok.txt on main, or nothing>
     '  for c in "${cs[@]}"; do' \
     '    if grep -qx "${c:-$f}" ok.txt 2>/dev/null; then [ -z "$c" ] || echo "ok $c"' \
     '    elif [ -n "$c" ] && grep -qx "gone:$c" ok.txt 2>/dev/null; then :' \
+    '    elif grep -qx "rename:$c" ok.txt 2>/dev/null; then echo "ok renamed"' \
+    '    elif grep -qx "stop:$c" ok.txt 2>/dev/null; then exit 1' \
     '    else echo "FAIL [${c:-$f}]: broken"; r=FAIL; rc=1; fi' \
     '  done; echo "-- $r $f" >> "$L"' \
     'done < "$CONVEYOR_TEST_RERUN"' 'exit $rc' > "$STUB/mainrun-cmd"

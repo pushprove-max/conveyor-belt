@@ -18,15 +18,14 @@ const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opu
 const FAILED = { ...PLAN, state: 'failed', reason: 'exit 1' };
 const reply = (list) => () => ({ ok: true, status: 200, json: () => Promise.resolve(list) });
 // The page at query with the snapshot d, each project's plan list from plans ({repo: [records]}; none: no plan).
-// A POST to api/plans… (start, resume, stop) is kept in w.planPosts and answered 202 with a new plan's id. The Rules
-// part's planModels (MODELS0) lists a Codex model the host's list lacks, so a seat shows which list it reads. The
+// A POST to api/plans… (start, resume, stop) is kept in w.planPosts and answered 202 with a new plan's id. The
 // records Start plan lists: an open issue and a research report (the Rules part) and a Foreman note of this project
 // and one of another (the Health part). The Board part has no open issues, so an issue list read from it (a second
 // source of the Rules part's own open.issues) lists none.
 const REPORT = { path: 'reports/2026-12-06/audit.md', title: 'Webhook failure audit' };
 const NOTE = { at: '2026-12-07T10:00:00Z', card: 'c1-57', text: 'The retry loop drops a card', line: '- 2026-12-07T10:00:00Z · card c1-57 · The retry loop drops a card' };
 async function page(query, plans = {}, d = full(), talk) {
-  d.panels.rules.data.planModels = { claude: ['claude-opus-5-5', 'claude-sonnet-5-5'], codex: ['gpt-6.2-sol', 'gpt-6.1-sol'] };
+  d.panels.rules.data.modelSettings.builder.allowed.codex.push('gpt-6.2-sol');
   d.panels.rules.data.researchReports = [REPORT];
   d.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
   d.panels.board.data.open = null;

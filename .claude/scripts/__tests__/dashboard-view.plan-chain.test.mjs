@@ -114,7 +114,6 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
     const made = engine(dir, 'setup', DECISION);
     assert.equal(made.status, 0, `the engine's plan start and plan step failed: ${made.stderr}`);
     const d = full();
-    d.panels.rules.data.planModels = { claude: ['claude-sonnet-5-5'] };
     const w = v2({ query: '?tab=plan' }), fetch = w.fetch, picks = [];
     let lists = 0;
     w.plansReply = () => {

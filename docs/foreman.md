@@ -1,8 +1,27 @@
 # Foreman
 
-The Foreman is a Claude Code session in a project's main checkout. It watches that project's Conveyor and brings you
+By default, the Foreman runs in Claude Code in a project's main checkout. It watches that project's Conveyor and brings you
 what needs you: blocked cards, changes that wait for your yes, stuck cards and push errors. There is one Foreman per
 project.
+
+Run `conveyor.sh foreman --cli codex` or `conveyor.sh foreman --cli opencode` to select a CLI for this
+session. Neither CLI has passed the live check yet. An unlisted version leaves the role alone.
+Use `conveyor.sh foreman --cli claude` to start Claude Code.
+
+For a listed version, run the sign-in command that Conveyor shows for the private profile.
+Start the Foreman again. Codex uses a read-only sandbox and leaves your usual profile alone.
+The picker sends your answer back to the same thread. Use `--new` to start a new thread.
+Waiting for a wake costs no model turns. Each step that asks the model what to do next uses a turn.
+
+OpenCode v2 uses a private server with native tools off. It ignores project settings and the card plugin.
+Before it sends a wake or an answer, Conveyor checks the session ID in the private profile.
+If the session is missing, run `conveyor.sh foreman --cli opencode --new`.
+
+Before a release can list an exact version of Codex, OpenCode or Antigravity, the owner must authorize
+a separate live check in a disposable project. Use one conversation, one synthetic wake, one terminal
+answer and one resume. File no real issues. Record the version and compare the conversation ID before
+and after resume. Check the ruling log for only the terminal answer. Check that no inherited tool ran
+and that a second holder could not act.
 
 In a terminal, the Foreman shows the project, its role name and a live summary. The summary names each
 source it could not read. A fresh claim uses the Board's Open at start setting. Resume and `/clear` leave
@@ -367,7 +386,10 @@ see only that project. It shows:
   `<time>` is when the first waiter of this stop ended, or stopped its watchers to move to a new install. Tries to start it again do not change that time, and a new waiter that stops before it starts
   its watchers does not change it either. With a
   waiter that leaves the `conveyor` watcher out, `<time>` is when the waiter wrote it down
-- last, the Foreman's waiter: `waiter: listening`, `waiter: starting again` or `waiter: down: <why>`
+- last, the Foreman's waiter: `waiter: listening`, `waiter: starting again` or `waiter: down: <why>`.
+  When the process still runs but Conveyor cannot tell if it is the waiter, the reason is
+  `cannot verify the waiter`. Conveyor does not record a stop for that process. If the process started at a
+  different time from the one Conveyor recorded, the waiter has stopped and another process has its PID.
 
 The Foreman uses this command for its status checks. Its rules also tell it to run short commands in the foreground,
 to put several checks into one command, and to read an image only when you ask or a check needs it.

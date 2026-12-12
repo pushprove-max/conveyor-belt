@@ -58,7 +58,7 @@ t_plancodex() { pl_launch codex gpt-6.1-sol low ' -s read-only ' '-m gpt-6.1-sol
 t_planopencode() { pl_launch opencode opencode:prov/mod-1 high '--agent conveyor-readonly' '-m prov/mod-1#high'; }
 # Bug it catches: an Antigravity plan ran out of agy's sandbox, or with no effort.
 t_planagy() { pl_launch antigravity gemini-4-neon high '--model gemini-4-neon --effort high --sandbox'; }
-# Bug it catches: a seat the CLI cannot take (an effort not in EFFORTS, a Claude model not in MODELS0, an OpenCode
+# Bug it catches: a seat the CLI cannot take (an effort not in EFFORTS, a Claude model outside the list in force, an OpenCode
 # model with no provider, an Antigravity effort agy does not list the model with, on a host whose report agy had not
 # made yet) started a run, or left a plan behind.
 t_planseat() {
