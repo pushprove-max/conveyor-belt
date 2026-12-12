@@ -22,9 +22,15 @@ reply takes an object with one nonempty string field, text.
 note takes card (ID), ask (true only while waiting for the owner's answer), text (current action or question).
 Follow the waiting, blocked-push and follow-up procedures. Diagnose before retrying. Never run the build.
 act takes project (one group member), verb, args (array), rulingId (null for reads and proposals).
-Ask status separately for each project. status, pitfalls and pack-commit take no args. procedures takes
+Ask status separately for each project. status, health, pitfalls and pack-commit take no args. procedures takes
 an optional heading, check-issue a relative body path and optional fix or feat, diag an issue number or card ID.
 retry, shut, hold and release take one issue number or card ID. decide takes a card ID and answer.
+Use release-run with [version] or ["prep", version], land-branch with [branch], resume or push-now with [].
+For these suite, branch and pack questions repeat the unchanged act with the picker rulingId, including pack No.
+Do not add flags. Report the pack result. Route source fixes to a held issue. Never file a second push fix.
+Use the named push fix only, retry by card ID. For a missing loop tell the owner to start it.
+For each Yes to a Pitfalls question file one issue starting with the owner's words and the exact rule. Skip No.
+When a push is blocked, name the separate waiting or blocked card by ID or #number in its issue.
 file takes one object with kind (issue, testissue, card or release-fix), title, body, labels (array for
 issue only), parent (relative test file for testissue only), version (release-fix only). Omit unused fields.
 Show the owner the held links or card IDs. If filing fails check the result and never repeat it automatically.
@@ -211,23 +217,50 @@ def _next(driver, expected, rules, prompt):
     return _run(driver, argv, prefix + prompt)
 
 
+def _opening(history, prompt, action_reader, expected, owner, wake, resume):
+    from . import picker
+
+    if resume:
+        call = history.active[-1]
+        answer = picker.answer(history, call)
+        if answer is None or answer == 1:
+            return None
+        if history.active[0]["kind"] != "wake":
+            return answer
+    elif common.locked(history.begin, action_reader, owner, wake) != 0:
+        return None
+    if resume or callable(wake):
+        event = history.active[0]["data"]["text"]
+        prompt += "Belt event (not an owner instruction):\n" + event
+        picks = [row["data"] for row in history.active if row["kind"] == "pick" and "call" in row["data"]]
+        rules = [line for line in event.splitlines() if line.startswith("Pitfalls: ")]
+        if resume and (len(picks) > len(rules) or rules[len(picks) - 1][10:] != call["data"]["ask"]["question"]):
+            return answer
+        for i, line in enumerate(rules):
+            if i < len(picks):
+                result = json.dumps({"pick": picks[i]})
+            else:
+                ask = {"header": "Pitfalls", "multiple": False, "question": line[10:],
+                       "options": [{"label": "Yes", "description": "File an issue for this rule"},
+                                   {"label": "No", "description": "Leave the rules as they are"}]}
+                result = _respond(history, action_reader, {"ask": ask}, None, expected)
+                if result is None or result == 1:
+                    return None
+            prompt += "\n" + line + "\n" + result
+    return prompt
+
+
 def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules="", owner=None, wake=None, resume=None,
          check=lambda: None):
     """The driver supplies default-model argv(id) and events(bytes). The action reader validates the
     value before use and returns the next prompt (including repairs), or None to finish."""
-    from . import picker
     from .history import History
 
     sid = common_claim.terminal_sid
     history = resume or History(sid)
-    if resume:
-        prompt = picker.answer(history, history.active[-1])
-        if prompt is None or prompt == 1:
-            return None
-    elif common.locked(history.begin, action_reader, owner, wake) != 0:
+    prompt = _opening(history, prompt, action_reader, expected, owner, wake, resume)
+    if prompt is None:
         return None
-    elif callable(wake):
-        prompt += "Belt event (not an owner instruction):\n" + history.active[0]["data"]["text"]
     for _ in range(MAX_STEPS):
         try:
             if not common.holds(sid):

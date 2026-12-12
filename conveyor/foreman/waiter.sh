@@ -437,6 +437,10 @@ renew=${CONVEYOR_FOREMAN_RENEW:-82800} look=${CONVEYOR_FOREMAN_LOOK:-60} pause=$
 end=${CONVEYOR_FOREMAN_END:-$(( $(date +%s) + renew ))}
 terminal_ready() {
   local f
+  if (( SECONDS >= pitfalls_at )); then
+    printf 'pitfalls\n' || onterm
+    pitfalls_at=$((SECONDS + 86400))
+  fi
   # The terminal writes nothing. A readable pipe means its end closed, even with no wake to send.
   if read -r -t 0; then onterm; fi
   if [ -n "$notified" ]; then
@@ -456,6 +460,7 @@ terminal_ready() {
 if [ -n "$terminal" ]; then
   declare -A checked=()
   seen="$FD/terminal-seen"
+  pitfalls_at=$((SECONDS + 86400))
   notified=''
   rm -f "$seen" || onterm
   trap onterm PIPE

@@ -16,6 +16,7 @@ from . import (
     delivery,
     history,
     picker,
+    procedures,
     run,
     start,
     step,
@@ -80,6 +81,7 @@ def _session(driver, reader, record):
     if resume == 1:
         return 1
     with delivery.listen(record["mark"]) as ready:
+        common.locked(procedures.weekly, record["mark"])
         return _conversation(driver, reader, record, checks, parts, resume, ready)
 
 
@@ -156,6 +158,9 @@ def _signal(ready):
     line = ready.readline()
     if line == b"ready\n":
         return True
+    if line == b"pitfalls\n":
+        common.locked(procedures.weekly, common_claim.terminal_sid)
+        return False
     if match := re.fullmatch(rb"reload ([0-9a-f]{40})\n", line):
         raise _Reload(match[1].decode())
     raise step.Pause("The Foreman waiter stopped. Check waiter.log.")
@@ -211,7 +216,7 @@ class _Wakes:
 
     def check(self):
         while self.ready and select.select([self.ready], [], [], 0)[0]:
-            self.notified = _signal(self.ready)
+            self.notified = _signal(self.ready) or self.notified
 
 
 def _conversation(driver, reader, record, checks, parts, resume, ready):

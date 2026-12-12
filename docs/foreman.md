@@ -47,6 +47,15 @@ It records the path, size and time of a read. It leaves the file contents out of
 
 Ask for status across the group or name a project and a blocked card to check. The terminal Foreman
 can also check an issue draft, show repeated findings and check whether the pack needs a commit.
+For release prep or a release, choose **One by one** or **In parallel**. The picker shows how many
+files can run at once when the machine reports a count. For a pack commit, check the changes in the
+question. If they change, choose again. When you land a branch, give consent for its lint policy
+files only if you ordered those changes too.
+
+For a blocked push, the terminal checks the named fix card. You can approve a retry, resume the
+loop or use **Push now**. At startup and once a day the waiter checks the date of each project's
+last pitfalls report. After seven days it runs the check again. You get one question per proposed rule.
+
 The terminal checks each proposed retry against the project's current standing rules. For an eligible
 review block, it retries once and shows the **Done without asking** line, even when auto is off.
 For other retries, decisions, shut, hold or release, check the project, machine and arguments in the question.

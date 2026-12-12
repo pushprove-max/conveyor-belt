@@ -18,6 +18,7 @@ from . import (
     filing_plan,
     note,
     picker,
+    procedures,
     step,
     stop,
     terminal_filing,
@@ -60,8 +61,6 @@ def _request(data):
 def _valid(kind, data):
     if not isinstance(data, dict):
         return False
-    if kind == "owner":
-        return not data or data.keys() == {"text"} and isinstance(data["text"], str) and not SECRET.search(data["text"])
     if kind == "ask":
         return (data.keys() - {"proposal"} == {"ask", "decisionId", "askedAt", "root"} and picker.valid(data["ask"])
                 and ("proposal" not in data or actions.valid_proposal(data))
@@ -81,13 +80,16 @@ def _valid(kind, data):
                                               and data["status"] in ("returned", "done", "absent"))
     if kind == "request":
         return _request(data)
+    if kind == "push":
+        return (data.keys() == {"project", "card"} and isinstance(data["project"], str)
+                and (data["card"] is None or isinstance(data["card"], str)))
     if kind == "read" and "root" in data:
         return (data.keys() == {"root", "path", "size", "utc"}
                 and all(isinstance(data[k], str) and data[k] and not SECRET.search(data[k]) for k in ("root", "path"))
                 and type(data["size"]) is int and data["size"] >= 0 and type(data["utc"]) is int and data["utc"] > 0)
-    if kind in ("read", "wake", "pick", "reply"):
+    if kind in ("owner", "read", "wake", "pick", "reply"):
         text = data.get("text")
-        return (isinstance(text, str) and not SECRET.search(text)
+        return (kind == "owner" and not data) or (isinstance(text, str) and not SECRET.search(text)
                 and (data.keys() == {"text"} or (kind == "wake" and data.keys() == {"files", "text"}
                      and bool(text.strip()) and delivery.valid(data["files"]))))
     return kind == "correction" and data.keys() == {"check"} and data["check"] in ("state", "reply", "duty")
@@ -108,6 +110,7 @@ class History:
         self.last = None
         self.pending = None
         self.sent = {}
+        self.push_fixes = {}
         self.prompt_id = None
 
     def current(self):
@@ -165,10 +168,16 @@ class History:
         self.active.append(row)
         if kind == "request":
             self.pending = row
+        if kind == "push":
+            repo, card = row["data"]["project"], row["data"]["card"]
+            if repo in self.push_fixes or not procedures.matches_fix(procedures.push_lines(self).get(repo, ""), card):
+                raise ValueError
+            self.push_fixes[repo] = card
         if kind == "accepted":
             self._accepted(row["data"])
             self.last = row
             self.active = []
+            self.push_fixes.clear()
 
     def _accepted(self, interrupted):
         opening = self.active[0]
@@ -366,6 +375,8 @@ class History:
             delivery.save(wake)
         else:
             self._put("wake", {"text": wake})
+        if wake:
+            procedures.inspect_push(self)
 
     def block(self, reason, check="duty"):
         raise Repair(check, reason)
@@ -426,9 +437,17 @@ class History:
             return note.dispatch(value)
         if name == "edit":
             return self._edit(request)
+        return self._reply(reader, request)
+
+    def _reply(self, reader, request):
+        name, value = next(iter(request.items()))
         text = value["text"] if isinstance(value, dict) and value.keys() == {"text"} else value
         if not isinstance(text, str) or not text.strip() or SECRET.search(text):
             raise step.Pause("Give a nonempty reply without credentials.")
+        if outcome := procedures.outcome(self):
+            other = [line for line in text.splitlines() if line.strip() != "Idle" and not stop.PUSHL.search(line)]
+            text = "\n".join([*other, outcome])
+            request = {"reply": {"text": text}}
         correction = self._stop(text)
         if correction:
             return correction

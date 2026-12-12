@@ -23,9 +23,10 @@ from . import (
     step,
     terminal_filing,
 )
+from . import procedures as proc
 
 FILINGS = ("card", "parts", "planissues", "mockup")
-WRITES = ("retry", "decide", "shut", "hold", "release", "file", *FILINGS)
+WRITES = ("retry", "decide", "shut", "hold", "release", "file", *FILINGS, *proc.WRITES)
 REF = re.compile(rf"(?<![\w./-])(?:https://github\.com/[\w.-]+/[\w.-]+/issues/[1-9][0-9]*|{note.CARD_RE.pattern})(?![\w/-])")
 
 
@@ -80,7 +81,9 @@ def valid(act):
         return False
     if verb in (*FILINGS, "plan-drop", "file"):
         return filing_args(verb, args) and not (verb == "planissues" and rid and filing_plan.check_only(args))
-    if verb in ("status", "pitfalls", "pack-commit"):
+    if verb in proc.WRITES:
+        return proc.valid(verb, args)
+    if verb in ("status", "pitfalls", "health"):
         return not args
     if verb == "procedures":
         return not args or len(args) == 1 and isinstance(args[0], str) and bool(re.fullmatch(r"[\w][\w '-]*", args[0]))
@@ -88,6 +91,10 @@ def valid(act):
         return (len(args) in (1, 2) and isinstance(args[0], str)
                 and all(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", p) for p in args[0].split("/"))
                 and (len(args) == 1 or args[1] in ("fix", "feat")))
+    return _target_args(repo, verb, args)
+
+
+def _target_args(repo, verb, args):
     if not args:
         return False
     target = args[0]
@@ -123,6 +130,8 @@ def receipt(act, digest=None, target=None):
 
 def question(proposal):
     act = proposal["act"]
+    if "preview" in proposal:
+        return proc.question(proposal)
     return {"header": "Conveyor", "multiple": False,
             "question": f'Run {act["verb"]} {json.dumps(act["args"])} for {act["project"]} '
                         f'on {proposal["host"] or "this machine"} in {proposal["main"]}'
@@ -134,7 +143,8 @@ def question(proposal):
 
 def valid_proposal(data):
     p = data["proposal"]
-    return (isinstance(p, dict) and p.keys() - {"files", "target"} == {"act", "host", "main"} and valid(p["act"]) and valid_files(p)
+    return (isinstance(p, dict) and p.keys() - {"files", "target", "preview"} == {"act", "host", "main"}
+            and valid(p["act"]) and valid_files(p) and proc.valid_preview(p)
             and p["act"]["verb"] in WRITES and p["act"]["rulingId"] is None
             and isinstance(p["host"], str) and (not p["host"] or common.SSH_RE.fullmatch(p["host"]))
             and isinstance(p["main"], str) and common.MAIN_RE.fullmatch(p["main"]) and data.get("ask") == question(p))
@@ -152,8 +162,10 @@ def approved(history, proposal, rid):
         return False
     act = proposal["act"]
     if row.get("source") == "prompt":
+        if act["verb"] != "hold":
+            return False
         order = f'hold {act["project"]} {act["args"][0]}'
-        return (act["verb"] == "hold" and rows[0]["kind"] == "owner" and rows[0]["data"].get("text") == order
+        return (rows[0]["kind"] == "owner" and rows[0]["data"].get("text") == order
                 and row.get("answer") == order and row.get("pick") == "prompt" and rid == history.prompt_id)
     if act["verb"] == "planissues" and filing_plan.resuming(history, act, rid):
         return (row.get("pick") == "option" and row.get("source") == "ask" and row.get("answer") == "Approve"
@@ -161,8 +173,9 @@ def approved(history, proposal, rid):
     if len(rows) < 3 or rows[-1]["kind"] != "pick" or rows[-2]["data"].get("proposal") != proposal:
         return False
     pick = rows[-1]["data"]
-    return (pick.get("rulingId") == rid and pick["answer"] == "Approve"
-            and row.get("pick") == "option" and row.get("source") == "ask" and row.get("question") == question(proposal)["question"]
+    kind = "recommended" if pick["answer"].endswith(picker.MARK) else "option"
+    return (pick.get("rulingId") == rid and pick["answer"] in proc.answers(proposal)
+            and row.get("pick") == kind and row.get("source") == "ask" and row.get("question") == question(proposal)["question"]
             and row.get("answer") == pick["answer"])
 
 
@@ -171,6 +184,8 @@ def arguments(verb, args):
         return ["foreman", "status"]
     if verb == "pack-commit":
         return ["setup", "pack-commit"]
+    if verb == "resume":
+        return ["control", "resume"]
     if verb == "check-issue":
         return ["foreman", verb, args[0], *(["--kind", args[1]] if len(args) == 2 else [])]
     if verb in ("hold", "release"):
@@ -232,6 +247,8 @@ def procedures(args):
 
 
 def _ask(repo, proposal, argv, body, card=""):
+    if argv[0] == "release-run":
+        return common.ask(repo, proposal["main"], *argv, limit=None, merge=True, host=proposal["host"])
     env = {"ASK_IN": "", "CONVEYOR_REVIEWRETRY": card}
     out = io.StringIO()
     with ExitStack() as stack:
@@ -277,6 +294,8 @@ def _standing_retry(repo, proposal, target):
 def _propose(history, proposal, check, key):
     act = proposal["act"]
     repo = act["project"]
+    if act["verb"] in proc.PICKERS and (result := proc.preview(proposal, check)) is not None:
+        return _result(history, history._put("request", receipt(act)), key, *result)
     retry = _standing_retry(repo, proposal, act["args"][0]) if act["verb"] == "retry" else None
     if not retry:
         return picker.open_question(history, question(proposal), proposal)
@@ -297,6 +316,16 @@ def _propose(history, proposal, check, key):
     return _result(history, call, key, rc, output)
 
 
+def _authorize(history, proposal, rid, argv):
+    verb = proposal["act"]["verb"]
+    if verb in proc.PICKERS and len(history.active) >= 3:
+        proposal["preview"] = history.active[-2]["data"].get("proposal", {}).get("preview")
+    if not approved(history, proposal, rid):
+        raise step.Pause("Select Approve for this exact action first.")
+    if verb in proc.PICKERS:
+        argv.extend(proc.answers(proposal)[history.active[-1]["data"]["answer"]])
+
+
 def dispatch(history, act):
     from .history import SECRET
     from .main import member
@@ -311,6 +340,7 @@ def dispatch(history, act):
     if not main:
         raise step.Pause("Choose one project in this Foreman group.")
     proposal: dict = {"act": dict(act, rulingId=None), "main": main, "host": common.host_ssh(strict=True)}
+    proc.check_push(history, act)
     argv, body = _prepare(history, proposal, verb, args, rid)
 
     def check(command):
@@ -321,8 +351,7 @@ def dispatch(history, act):
     if verb in WRITES and not (verb == "planissues" and filing_plan.check_only(args)):
         if rid is None:
             return _propose(history, proposal, check, key)
-        if not approved(history, proposal, rid):
-            raise step.Pause("Select Approve for this exact action first.")
+        _authorize(history, proposal, rid, argv)
 
     data = receipt(act, proposal.get("files"), proposal.get("target"))
     if "target" in proposal:
@@ -330,7 +359,15 @@ def dispatch(history, act):
                                      lambda call, rc, text: _result(history, call, key, rc, text))
     launcher = common_claim.launcher_path()
     check([launcher, *argv] if verb in ("procedures", "plan-drop") else [launcher, "ask", repo, *argv])
+    if verb == "pack-commit":
+        _recheck_pack(proposal, check)
     return _execute(history, act, proposal, argv, body, key, history._put("request", data))
+
+
+def _recheck_pack(proposal, check):
+    shown = proposal["preview"]
+    if proc.preview(proposal, check) is not None or proposal["preview"] != shown:
+        raise step.Pause("The pack changed. Check the new diff and choose again.")
 
 
 def _prepare(history, proposal, verb, args, rid):
