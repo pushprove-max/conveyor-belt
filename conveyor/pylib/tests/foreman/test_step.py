@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Only a complete answer from the right Foreman conversation can reach the action reader."""
+import io
+import json
+import signal
+import sys
+import unittest
+from unittest import mock
+
+from pylib.foreman import step
+
+
+def event(text='{"act":"approve"}', **changes):
+    return {"id": "a-1", "text": text, "finished": True, "error": False, **changes}
+
+
+class Turn(unittest.TestCase):
+    def setUp(self):
+        self.driver = mock.Mock()
+        self.driver.events = json.loads
+        self.reader = mock.Mock(return_value=None)
+        self.err = io.StringIO()
+        patch = mock.patch("sys.stderr", self.err)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def refused(self, reason):
+        self.assertIsNone(step.turn(self.driver, "prompt", self.reader, "a-1"))
+        self.reader.assert_not_called()
+        self.driver.argv.assert_called_once_with("a-1")
+        self.assertIn(reason, self.err.getvalue())
+        self.assertIn("pending", self.err.getvalue())
+
+    def test_uncertain_answer_never_acts_or_retries(self):
+        """A plausible action in progress, a second answer or a changed ID could pass a first-match reader."""
+        for events in (
+            [event(finished=False)], [event(), event()], [event('{"act":1} {"act":2}')], [event('{"act":1,"act":2}')],
+            [event('{"read":1,"act":2}')], [event('{"shell":"echo"}')], [event(error=True)],
+            [event(id="")], [event(id="a" * 129)], [event(id="bad/id")], [event(finished=1)],
+            [event(finished=False), event(id="other")], [event(id="other")], [], None,
+        ):
+            with self.subTest(events=events), mock.patch.object(step, "_run", return_value=json.dumps(events)):
+                self.driver.reset_mock()
+                self.err.seek(0)
+                self.err.truncate()
+                self.refused("conversation" if events and events[-1]["id"] == "other" else "paused")
+
+    def test_only_final_text_reaches_reader(self):
+        """Ignoring progress must still allow a real answer and bind the repair to the first ID."""
+        self.reader.side_effect = ["repair", None]
+        answers = [[event(finished=False), event('{"read":"file"}')], [event('{"reply":"done"}')]]
+        with mock.patch.object(step, "_run", side_effect=list(map(json.dumps, answers))):
+            self.assertEqual(step.turn(self.driver, "prompt", self.reader), "a-1")
+        self.assertEqual(self.driver.argv.call_args_list, [mock.call(None), mock.call("a-1")])
+        self.assertEqual(self.reader.call_args_list, [mock.call({"read": "file"}), mock.call({"reply": "done"})])
+
+    def test_repairs_cannot_restart_budget(self):
+        """An endless repair must stop before the 33rd launch."""
+        self.reader.return_value = "repair"
+        with mock.patch.object(step, "_run", return_value=json.dumps([event()])) as run:
+            self.assertIsNone(step.turn(self.driver, "prompt", self.reader))
+        self.assertEqual(run.call_count, 32)
+        self.assertIn("pending", self.err.getvalue())
+
+    def test_failed_exit_discards_valid_answer(self):
+        """A real pipe and exit prove the prompt goes to stdin and EOF alone cannot authorize an action."""
+        code = f"import sys; assert sys.stdin.read().endswith('prompt'); print({json.dumps([event()])!r}); sys.exit(7)"
+        self.driver.argv.return_value = [sys.executable, "-c", code]
+        self.refused("status 7")
+
+    def test_timeout_rechecks_identity(self):
+        """A different leader at the end of the grace period must not receive KILL."""
+        self.driver.argv.return_value = [sys.executable, "-c", "import signal; signal.pause()"]
+        with mock.patch.object(step, "SECONDS", 0), mock.patch.object(step, "started", side_effect=["a", "a", "b"]), \
+                mock.patch.object(step.time, "sleep") as grace, mock.patch.object(step.os, "killpg", wraps=step.os.killpg) as send:
+            self.refused("timed out")
+            grace.assert_called_once_with(5)
+            send.assert_called_once_with(mock.ANY, signal.SIGTERM)
+
+    def test_overflow_discards_complete_prefix(self):
+        """A valid answer padded past the byte limit must be discarded even when the child ignores TERM."""
+        code = (f"import signal, sys; signal.signal(signal.SIGTERM, signal.SIG_IGN); sys.stdin.read(); "
+                f"print({json.dumps([event()])!r} + ' ' * 4096, flush=True); signal.pause()")
+        self.driver.argv.return_value = [sys.executable, "-c", code]
+        with mock.patch.object(step, "MAX_BYTES", 4096), mock.patch.object(step.time, "sleep"), \
+                mock.patch.object(step.os, "killpg", wraps=step.os.killpg) as send:
+            self.refused("output limit")
+            self.assertEqual([call.args[1] for call in send.call_args_list], [signal.SIGTERM, signal.SIGKILL])
+
+
+if __name__ == "__main__":
+    unittest.main()

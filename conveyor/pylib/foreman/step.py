@@ -1,0 +1,139 @@
+# SPDX-License-Identifier: Apache-2.0
+"""One Foreman turn. Only a verified final request reaches the action reader."""
+import json
+import os
+import re
+import selectors
+import signal
+import subprocess
+import sys
+import time
+
+from ..snapshot.procs import started
+
+SECONDS = 300
+MAX_BYTES = 4_194_304
+MAX_STEPS = 32
+INSTRUCTION = """Return one JSON object with one key. Use read for information, edit for a change,
+act for an owner action, ask for a question or reply for the final answer. Do not run commands."""
+
+
+class Pause(Exception):
+    """The caller must leave the work pending."""
+
+
+def _unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise Pause("the answer repeats a JSON key")
+    return obj
+
+
+def _invalid_number(_):
+    raise Pause("the answer contains an invalid JSON number")
+
+
+def _request(text):
+    obj = json.loads(text, object_pairs_hook=_unique, parse_constant=_invalid_number)
+    if not isinstance(obj, dict) or len(obj) != 1 or next(iter(obj)) not in ("read", "edit", "act", "ask", "reply"):
+        raise Pause("expected one Foreman request")
+    return obj
+
+
+def read_step(events, expected):
+    final = None
+    for event in events:
+        if not isinstance(event, dict) or event.keys() != {"id", "text", "finished", "error"}:
+            raise Pause("the driver returned an unknown event")
+        sid = event["id"]
+        if not isinstance(sid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid):
+            raise Pause("the driver did not identify the conversation")
+        if expected is not None and expected != sid:
+            raise Pause("the answer came from a different conversation")
+        expected = sid
+        if final is not None:
+            raise Pause("the driver returned more events after the answer")
+        if event["error"] is not False or not isinstance(event["finished"], bool) or not isinstance(event["text"], str):
+            raise Pause("the driver reported an error or an invalid event")
+        if event["finished"]:
+            final = event["text"]
+    if final is None:
+        raise Pause("the conversation ended without a final answer")
+    return expected, _request(final)
+
+
+def _stop(pid, birth):
+    # Keep the session leader unreaped through the grace period so its PID cannot be reused.
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            if os.getpgid(pid) != pid or (birth is not None and started(pid) != birth):
+                return
+            os.killpg(pid, sig)
+        except ProcessLookupError:
+            return
+        if sig == signal.SIGTERM:
+            time.sleep(5)
+
+
+def _exchange(child, prompt, deadline):
+    data = bytearray()
+    pending = memoryview(prompt.encode())
+    with selectors.DefaultSelector() as poll:
+        poll.register(child.stdout, selectors.EVENT_READ)
+        poll.register(child.stdin, selectors.EVENT_WRITE)
+        while poll.get_map():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise Pause("the driver timed out")
+            for key, _ in poll.select(left):
+                if key.fileobj is child.stdin:
+                    pending = pending[os.write(key.fd, pending[:512]):]
+                    if not pending:
+                        poll.unregister(key.fd)
+                        child.stdin.close()
+                else:
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
+                        poll.unregister(key.fd)
+                    data.extend(chunk)
+                    if len(data) > MAX_BYTES:
+                        raise Pause("the driver exceeded the output limit")
+    child.wait(timeout=deadline - time.monotonic())
+    if time.monotonic() > deadline:
+        raise Pause("the driver timed out")
+    if child.returncode:
+        raise Pause(f"the driver exited with status {child.returncode}")
+    return bytes(data)
+
+
+def _run(argv, prompt):
+    deadline = time.monotonic() + SECONDS
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          start_new_session=True) as child:
+        birth = None
+        try:
+            birth = started(child.pid)
+            return _exchange(child, prompt, deadline)
+        except subprocess.TimeoutExpired as exc:
+            raise Pause("the driver timed out") from exc
+        finally:
+            if child.returncode is None:
+                _stop(child.pid, birth)
+
+
+def turn(driver, prompt, action_reader, expected=None):
+    """The driver supplies default-model argv(id) and events(bytes). The action reader validates the
+    value before use and returns the next prompt (including repairs), or None to finish."""
+    for _ in range(MAX_STEPS):
+        try:
+            output = _run(driver.argv(expected), INSTRUCTION + "\n" + prompt)
+            expected, request = read_step(driver.events(output), expected)
+        except (Pause, OSError, ValueError, TypeError, RecursionError) as exc:
+            reason = str(exc) if isinstance(exc, Pause) else "could not verify the driver's answer"
+            print(f"Foreman paused: {reason}. The work is pending.", file=sys.stderr)
+            return None
+        prompt = action_reader(request)
+        if prompt is None:
+            return expected
+    print("Foreman paused at the step limit. The work is pending.", file=sys.stderr)
+    return None

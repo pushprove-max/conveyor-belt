@@ -4,6 +4,11 @@ The Foreman is a Claude Code session in a project's main checkout. It watches th
 what needs you: blocked cards, changes that wait for your yes, stuck cards and push errors. There is one Foreman per
 project.
 
+If the Foreman driver cannot confirm which conversation answered, it pauses and leaves the work pending.
+It ignores progress messages. It accepts one final request after the CLI exits successfully. Each step has
+5 minutes and 4 MiB of output. A turn has up to 32 steps, including corrections. If the driver reaches a
+limit, check the pending work before you try again. The driver does not retry the step.
+
 ## Start it
 
 Set it up once with `/conveyor-belt:setup --foreman`. Then type `/conveyor-belt:foreman` in a session in the main
