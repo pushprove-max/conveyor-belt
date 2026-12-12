@@ -1889,6 +1889,9 @@ route, the subscription login and the second route, with its state: works, expir
 The usage guard watches Claude subscription accounts for the builder, fix, test-fix and reviewer seats.
 It checks each account's latest reading in the saved history, even if another account has many newer readings.
 It skips an account that only the judge uses.
+When Claude supplies them, Conveyor saves the weekly reset time, five-hour usage and five-hour reset time in
+`limit.jsonl`. In `conveyor.sh health`, `guard.fiveHourAvailable` is true if the selected weekly reading includes
+five-hour usage, even at 0%. It is false if that value or the reading is missing.
 A role on the second route is billed per token and has no usage limit. Conveyor does not read the usage limit of its
 account, and it does not wait for one before a pick. A `fallback` role's account is read, because each of its sessions
 starts on the CLI's own login. When no role runs on the subscription, the Usage limit row in Health says `API route: no

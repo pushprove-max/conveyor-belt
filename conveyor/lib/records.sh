@@ -746,7 +746,8 @@ lastread() {
   { if [ "$LIMIT" = "${STATE%/*}/limit.jsonl" ] && [ -z "${DRYPICK:-}" ]; then stdb ask limit "$ACCT"; else cat "$LIMIT"; fi; } 2>/dev/null \
     | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" 'last(inputs | fromjson? | objects
         | select((.account // "") == $a and (.pct | type == "number") and (.time | type == "string")))
-      | select(now - (.time | fromdate) <= $old) | {time, pct}' 2>/dev/null
+      | select(now - (.time | fromdate) <= $old)
+      | {time, pct, fiveHourAvailable: (.fiveHourPct | type == "number")}' 2>/dev/null
 }
 lastpct() { lastread | jq -r .pct; }
 # The fields a closing line (landed, closed, blocked) adds: {limit} when there is a reading, else {}.

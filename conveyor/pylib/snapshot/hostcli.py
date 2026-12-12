@@ -347,7 +347,7 @@ def subaccts(h):
 
 
 def lastread(f, acct):
-    """lastread(): the account's last reading {time, pct}, None when it has none LIMIT_OLD new."""
+    """lastread(): the account's last reading and five-hour availability, None when it has none LIMIT_OLD new."""
     (lines,) = records.ask(f.st, [("limit", [acct])])
     if not lines:
         return None
@@ -359,7 +359,7 @@ def lastread(f, acct):
     old = f.tun("limitOld")
     if t is None or old is None or time.time() - t > old:
         return None
-    return {"time": last["time"], "pct": last["pct"]}
+    return {"time": last["time"], "pct": last["pct"], "fiveHourAvailable": isnum(last.get("fiveHourPct"))}
 
 
 def acctdir(f, a):
@@ -415,12 +415,21 @@ def _ask(f, acct, lim):
         try:
             r = subprocess.run(["bash", "-c", f.limitcmd], capture_output=True, text=True, env=env, timeout=30,
                                stdin=subprocess.DEVNULL, check=False)
-            pct = loads(r.stdout).get("seven_day", {}).get("utilization")
+            body = loads(r.stdout)
+            seven = body.get("seven_day", {})
+            pct = seven.get("utilization")
         except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
             return
-        if isinstance(pct, bool) or not isinstance(pct, (int, float)):
+        if not isnum(pct):
             return
         o = {"time": todate(time.time()), "pct": pct, **({"account": acct} if acct else {})}
+        if isinstance(seven.get("resets_at"), str):
+            o["resetsAt"] = seven["resets_at"]
+        five = body.get("five_hour") if isinstance(body.get("five_hour"), dict) else {}
+        if isnum(five.get("utilization")):
+            o["fiveHourPct"] = five["utilization"]
+        if isinstance(five.get("resets_at"), str):
+            o["fiveHourResetsAt"] = five["resets_at"]
         records.append(f.st, "limit", enc(o))
         records.keep(f.st, "limit", 4000, 2000)
 

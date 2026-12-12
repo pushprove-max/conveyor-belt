@@ -206,8 +206,12 @@ reading() { # [fresh]
     # CLAUDE_CONFIG_DIR the engine inherited: the Board marks ~/.claude as the default.
     if [ -n "$ACCT" ]; then CLAUDE_CONFIG_DIR=$(acctdir "$ACCT") || exit 0; else CLAUDE_CONFIG_DIR=$HOME/.claude; fi
     export CLAUDE_CONFIG_DIR
-    pct=$(CODE=$CODE timeout "$lim" bash -c "$LIMIT_CMD" 2>/dev/null 7>&- 8>&- < /dev/null | jq -e '.seven_day.utilization | numbers' 2>/dev/null) || exit 0
-    jq -cn --argjson p "$pct" --arg a "$ACCT" '{time: (now | todate), pct: $p} + (if $a == "" then {} else {account: $a} end)' | stdb append limit
+    row=$(CODE=$CODE timeout "$lim" bash -c "$LIMIT_CMD" 2>/dev/null 7>&- 8>&- < /dev/null | jq -cse --arg a "$ACCT" '
+      select(length == 1) | .[0] | (.five_hour | objects // {}) as $five
+      | {time: (now | todate), pct: (.seven_day.utilization | numbers), account: ($a | select(. != "") // null),
+         resetsAt: (.seven_day.resets_at | strings // null), fiveHourPct: ($five.utilization | numbers // null),
+         fiveHourResetsAt: ($five.resets_at | strings // null)} | map_values(select(. != null))' 2>/dev/null) || exit 0
+    stdb append limit <<<"$row"
     stdb keep limit 4000 2000
   ) 7>>"$LIMIT.lock"
   lastread

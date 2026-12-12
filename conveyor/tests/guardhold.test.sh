@@ -9,6 +9,7 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/snapboth.sh"
 
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/reviewacct.sh"
 
@@ -57,6 +58,26 @@ t_guardlog() {
   line=${line//62%/70%}; [ "$(sed -n 1p <<<"$two")" = "${line//50%/60%}" ] \
     && [ "$(sed -n 2p <<<"$two")" = "conveyor: the usage guard no longer holds back the picks" ] && [ "$(wc -l <<<"$two")" = 2 ] \
     || fail "runs at reading 70 under guard 60, then with the guard off, did not log one start line and one end line: $log"
+}
+
+# Both writers dropped reset times and five-hour usage. Zero is a reading, and a later weekly-only row replaces it.
+t_guardwindows() {
+  local h
+  setup "[]"
+  tune '.tunables.limitTtl = 0'; export CONVEYOR_LIMIT_CMD='cat "$STUB/limit"'
+  loop control guard 50 >/dev/null || fail "guard 50 was refused"
+  echo '{"seven_day":{"utilization":62,"resets_at":"2030-01-07T00:00:00Z"},"five_hour":{"utilization":0,"resets_at":"2030-01-01T05:00:00Z"}}' > "$STUB/limit"
+  h=$(loop health) || fail "health failed"
+  jq -e '.pct == 62 and .resetsAt == "2030-01-07T00:00:00Z" and .fiveHourPct == 0 and .fiveHourResetsAt == "2030-01-01T05:00:00Z"' "$ST/limit.jsonl" >/dev/null \
+    || fail "reading lost quota fields: $(tail -1 "$ST/limit.jsonl")"
+  jq -e '.guard.fiveHourAvailable == true' <<<"$h" >/dev/null || fail "health missed zero usage"
+  # The snapshot command asks in Bash and sets GITHUB, which skips the Python writer.
+  snapfresh | jq -e '.health.guard.fiveHourAvailable == true' >/dev/null || fail "snapshot missed zero usage"
+  jq -se 'length == 2 and (.[1] | del(.time)) == (.[0] | del(.time))' "$ST/limit.jsonl" >/dev/null \
+    || fail "snapshot did not save the same quota fields as health"
+  echo '{"seven_day":{"utilization":30}}' > "$STUB/limit"
+  loop health | jq -e '.guard | .reading == 30 and .fiveHourAvailable == false' >/dev/null || fail "health lost the weekly-only reading"
+  snapfresh | jq -e '.health.guard | .reading == 30 and .fiveHourAvailable == false' >/dev/null || fail "snapshot kept old usage"
 }
 
 # Bug: health, which `foreman status` reads, did not say the guard held the picks. The reading at the guard gives

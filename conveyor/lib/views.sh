@@ -366,7 +366,8 @@ cards() {
 # or more of its dayUsd (machinedaywhy()), or "control record unreadable"; a loop that is not running picks nothing, whatever `loop` says of there being one; the running loop's own "control record unreadable" stands over
 # this code's reading) and reason (why the record is unreadable, or, paused by a sign-in failure, that failure and what
 # to run: the record's signin; paused by either daily limit, what was spent of it; null otherwise), guard: at (the guard's percent, null for none), reading and
-# readAt (the reading it is held against, null when no guard is set or there is no reading) and missing (true when a
+# readAt (the reading it is held against, null when no guard is set or there is no reading), fiveHourAvailable
+# (the same reading includes five-hour usage) and missing (true when a
 # guard is set and there is no reading: the guard then pauses nothing), said (while the state is "paused by guard",
 # the line that says the guard holds back the picks: guardhold(), lib/control.sh; null otherwise), start (where new issues start: queue or held;
 # null when the record does not read), builderCap (the cap in force), building (the running loop's cards counted against that
@@ -785,7 +786,8 @@ health() {
           | {card, issue, step: "waiting", since: $v.at, waitsOn: holder($h), waitedMin: ($w / 60 | floor),
              waitedOn: [(($v.waited.behind | arrays) // [$h])[] | strings | holder(.)]}];
     {time: ($now | todate), repo: $repo, loop: $loop, room: $room, machine: $machine, cores: $cores, commit: $commit, state: $state, reason: (if $why == "" then null else $why end),
-       guard: {at: $ctl.guard, reading: $r.pct, readAt: $r.time, missing: ($ctl.guard != null and $r == null), said: (if $gsaid == "" then null else $gsaid end)}, start: $ctl.start, newest: (last.time // null),
+       guard: {at: $ctl.guard, reading: $r.pct, readAt: $r.time, fiveHourAvailable: ($r.fiveHourAvailable // false),
+         missing: ($ctl.guard != null and $r == null), said: (if $gsaid == "" then null else $gsaid end)}, start: $ctl.start, newest: (last.time // null),
        # Not a card blocked to be shut at once for a privacy hit (PRIVSHUT, privshut(), lib/cardland.sh): the engine
        # shuts it, and nothing waits for the owner there, so the Foreman has nothing to wake for (needsask() too).
        blocked: ($b | map(select(.reason | startswith($yes) or startswith($lintyes) or ($priv != "" and startswith($priv)) | not))),
