@@ -906,7 +906,7 @@ Plans:
 
 - `plan start --cli <cli> --model <model> --effort <effort> [--usd <dollars>] <message file | ->` starts a new plan
   with one model and prints its id. You choose the CLI (`claude`, `codex`, `opencode` or `antigravity`), the model
-  and the effort. No seat of the belt is used. A Claude or Codex model must be one of the engine's own list. An
+  and the effort. No seat of the belt is used. For Claude or Codex, choose a model on the Models page. An
   OpenCode model is `opencode:<provider>/<model>`. The effort must be one that the model takes. For `antigravity`,
   `agy models` must give its list. The CLI must be installed on this host. If one of these is wrong, nothing starts
   and the command exits 2. `plan step`, `plan mockup` and `plan resume` check the plan's CLI, model and effort again
