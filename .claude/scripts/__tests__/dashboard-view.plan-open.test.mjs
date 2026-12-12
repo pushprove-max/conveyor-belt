@@ -455,6 +455,50 @@ test('Chat leaves the section and filters intact and a disappearing plan cannot 
   assert.deepEqual(w.planPosts, []);
 });
 
+// A refused rename could lose the typed name before the user can retry.
+test('Rename dismissals send nothing, refusal keeps input and saved names reopen the original ID', async () => {
+  const p = { ...PLAN, title: 'Remember queue filters' }, w = await onPlan([p, OLDER]);
+  const fetch = w.fetch, posts = [], rename = () => $(w, `#plan-rename-${p.id}`).click();
+  w.fetch = (url, opt) => {
+    if (!opt || !url.startsWith('api/plans/')) return fetch(url, opt);
+    const body = JSON.parse(opt.body);
+    posts.push([url, body]);
+    if (posts.length === 1) return Promise.resolve({ ok: false, status: 409, text: async () => 'Refused' });
+    w.listNow = [{ ...p, name: body.name, planRev: body.rev + 1 }, OLDER];
+    return Promise.resolve({ ok: true, status: 200 });
+  };
+  rename();
+  assert.equal($(w, 'dialog input').value, p.title);
+  $(w, '#plan-close').click();
+  $(w, '#plan-back').click();
+  rename();
+  $(w, '#plan-cancel').click();
+  assert.equal(w.document.querySelector('dialog'), null);
+  assert.deepEqual(posts, []);
+  rename();
+  const save = async (name) => {
+    $(w, 'dialog input').value = name;
+    $(w, '#plan-save-name').click();
+    await settle(); await settle();
+  };
+  const long = '🐈'.repeat(80);
+  await save(long);
+  assert.equal($(w, 'dialog input').value, long);
+  assert.match($(w, 'dialog [role=alert]').textContent, /Refused/);
+  await save(long);
+  const title = () => $(w, `#plan-title-${p.id}`);
+  assert.equal(title().textContent, long);
+  rename();
+  assert.equal($(w, 'dialog input').value, long);
+  await save('Queue filters');
+  assert.equal(title().textContent, 'Queue filters');
+  assert.deepEqual(posts.map(([url, b]) => [url, b.rev, b.name]), [long, long, 'Queue filters'].map((name, i) =>
+    [`api/plans/${p.id}/rename`, i === 2 ? 2 : 1, name]));
+  title().click();
+  assert.equal($(w, '.plan-head .plan-title').textContent, 'Queue filters');
+  assert.ok($(w, `#plan-rename-${p.id}`));
+});
+
 // A done turn with one choice left disappeared from Needs you. Counts also have to follow reads, not the visible subset.
 test('Saved plans filters keep unfinished choices and recount active and trashed rows after refresh', async () => {
   const batch = [1, 2].map((at) => ({ at, title: 'Part', body: 'Work', ui: false, mockupLines: null, mockupRanges: null,

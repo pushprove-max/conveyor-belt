@@ -984,9 +984,14 @@ Plans:
   plan does not have, an option the decision does not have, or while a turn runs: pick again when it ends.
 - With `--rev`, `plan draft`, `plan resume`, `plan stop` and `plan pick` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
+- `plan rename <id> --rev <planRev> -` reads the name from standard input. Send one line without a final newline
+  or control characters. After Conveyor trims spaces at both ends, the name must have 1 to 80 characters.
+  If the plan is busy or the revision has changed, the command changes nothing and exits 2.
+  A new name keeps the id, brief and review. Run **Preflight** again before you file.
 - `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `runUsd` is
   the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
-  the first line of the first message you sent to the plan, 80 characters at most. Its `ground` is the grounding
+  the first line of the first message you sent to the plan, 80 characters at most. If you rename the plan,
+  `plan list` also returns `name`. The Board shows `name` in place of `title`. Its `ground` is the grounding
   state of the plan's runs: `running` from the start of a run until it has its read-only worktree and the plan has 1
   decision or more, then `complete`. It is `failed` when the worktree could not be made, or when a run ended and the
   plan had no decision. It is `pending` before the first run starts, and on a plan that ran before you updated

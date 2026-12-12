@@ -10,6 +10,29 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
+
+# A rename must not rewrite the brief, invalidate the review, or touch the record on refusal or a repeat.
+t_planrename() {
+  local f rev name bad
+  pf_setup
+  f=$ST/plans/$PFID/plan.json
+  rev=$(jq .planRev "$f")
+  printf '{"role":"user","text":"Original brief"}\n' > "$ST/plans/$PFID/messages.jsonl"
+  printf -v name '🐈%.0s' {1..80}
+  printf '  %s  ' "$name" | loop plan rename "$PFID" --rev "$rev" - || fail "80 characters refused"
+  loop plan list | jq -e --arg name "$name" --argjson rev "$rev" '.[0] | .name == $name and .title == "Original brief"
+    and .planRev == ($rev + 1) and .saved.review and .batchFresh' >/dev/null || fail "rename changed the brief or review"
+  cat "$f" > "$T/$CASE/before"
+  printf 'new' | loop plan rename "$PFID" --rev "$rev" - && fail "stale rename accepted"
+  for bad in "${name}a" $'line\n' $'a\tb' ' '; do
+    printf '%s' "$bad" | loop plan rename "$PFID" --rev "$((rev + 1))" - && fail "invalid name accepted: $bad"
+  done
+  printf '%s' "$name" | loop plan rename "$PFID" --rev "$((rev + 1))" - || fail "same name refused"
+  printf '{"state":"running"}\n' > "$ST/plans/$PFID/reviews/1/round.json"
+  printf 'busy' | loop plan rename "$PFID" --rev "$((rev + 1))" - && fail "renamed during review"
+  cmp "$f" "$T/$CASE/before" || fail "refusal or repeat changed plan.json"
+}
 
 # Self-heals entry h1c90c1ed1371 (review E1). Bug it catches: a plans folder made before the fix with the umask 0002
 # (mode 775) stayed open after it: `plan list`, a plan command that writes nothing, left another user of the host able

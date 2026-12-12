@@ -133,6 +133,7 @@ planrunusd() {
     | if length == 0 then null else add / length end' "$PLANS/spend.jsonl"
 }
 . "$HERE/lib/planpins.sh" || exit 1 # the Mockup lab's pins (planpinsput(), planpins())
+. "$HERE/lib/planrename.sh" || exit 1
 # <cli> <model> <effort>: 0 when a plan may run on them, else why not (exit 2). The CLI one of CLINAMES and installed
 # here (hostclis(), MISSING); a Claude or Codex model one of MODELS0; an OpenCode one opencode:<provider>/<model>; an
 # Antigravity one an agy slug; the effort one that model takes (modeleffs(): an Antigravity model's are those the
@@ -954,7 +955,7 @@ plancmd() {
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
-    step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
+    rename:4 | step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -977,6 +978,7 @@ plancmd() {
       [ -z "$rs" ] || [[ $run =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a run is a number from 1, not \"$run\"; nothing stopped"; return; }
       [ -z "$ks" ] || [[ $rnd =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a review round is a number from 1, not \"$rnd\"; nothing stopped"; return; }
       case $c in
+        rename) planrename "$@" ;;
         step) m=$(planmsg "${!#}") || return; planlocked "$1" plango "$1" "$m" "" "" "${3:-}" "${5:-}" "${7:-}" ;;
         mockup) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" mockup ;;
         draft) m=$(plandraftmsg) || return; planlocked "$1" planat "$1" "${3:-}" plango "$1" "$m" draft ;;
@@ -991,6 +993,6 @@ plancmd() {
         preflight) pfpreflight "$1" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], rename <id> --rev <planRev> -, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

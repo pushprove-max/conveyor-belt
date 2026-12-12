@@ -927,6 +927,9 @@
     const studio = h('div', 'plan-studio');
     studio.dataset.repo = repo;
     const api = { button, seatWords, select, pick, screen, retry: () => { r.at = 0; load(repo); } };
+    api.rename = (p) => button(h, 'Rename', 'btn btn-quiet', `plan-rename-${p.id}`,
+      Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p])),
+      (event) => window.PLAN_LIST.rename(h, ctx, button, repo, dr, p, reread, event.currentTarget));
     if (dr.screen === 'list') studio.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr, paint));
     else {
       studio.append(window.PLAN_STEPPER.nav(h, api, repo, plan, dr, showChat),

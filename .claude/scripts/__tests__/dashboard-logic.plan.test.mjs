@@ -394,6 +394,14 @@ test('Review counts only open P0 findings and never reports zero for an unreadab
   assert.equal(label([null]), 'Unreadable');
 });
 
+test('equal saved names remain searchable as separate plans and blank names fall back to the brief', () => {
+  const p = { id: 'bbbbbbbbbbbb', name: 'Queue filters', title: 'Remember' };
+  const feed = [p, { ...p, id: 'aaaaaaaaaaaa' }, { ...p, id: 'cccccccccccc', name: ' ' }];
+  const rows = (q) => plain(CT.planList(feed, { filter: 'All', q, sort: 'Name' }).rows.map((r) => [r.p.id, r.title]));
+  assert.deepEqual(rows('queue'), [['aaaaaaaaaaaa', p.name], [p.id, p.name]]);
+  assert.deepEqual(rows('remember'), [['cccccccccccc', p.title]]);
+});
+
 test('Saved plans breaks ties by ID without reordering the feed or sending a stale review to File', () => {
   const p = { id: 'bbbbbbbbbbbb', title: 'x'.repeat(128), saved: { decision: true, mockup: true, review: false, filed: false } };
   const feed = [p, { ...p, id: 'aaaaaaaaaaaa', round: { round: 1, state: 'done', stale: true, seats: [], key: { planRev: 1 } } }];

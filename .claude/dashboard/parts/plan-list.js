@@ -60,6 +60,7 @@
       h('span', 'board-from num', `${p.id} · rev ${p.planRev ?? '—'}`));
     row.append(info);
     if (stage) row.append(api.button(h, 'Open →', 'btn btn-primary', `plan-resume-${p.id}`, false, open));
+    if (stage) row.append(api.rename(p));
     return row;
   }
   function renderList(h, ctx, view, r, api, draft, paint) {
@@ -97,5 +98,50 @@
     for (const row of rows) box.append(planRow(h, ctx, api, row));
     return box;
   }
-  window.PLAN_LIST = { renderList, lock, picker };
+  function rename(h, ctx, button, repo, dr, p, reread, from) {
+    const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
+    const heading = h('h2', null, 'Rename plan'), label = h('label', 'plan-name', 'Plan name · 1–80 characters');
+    const field = h('input', 'field'), error = h('div'), actions = h('div', 'plan-name-actions');
+    heading.id = 'plan-rename-heading';
+    dialog.setAttribute('aria-labelledby', heading.id);
+    error.setAttribute('role', 'alert');
+    field.value = window.PLAN_STEPPER.nameOf(p) || p.id;
+    label.append(field);
+    function close() {
+      dialog.remove();
+      ctx.focusQuiet(document.getElementById(from.id));
+    }
+    const dismiss = button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close);
+    const cancel = button(h, 'Cancel', 'btn', 'plan-cancel', false, close);
+    const save = button(h, 'Save name', 'btn btn-primary', 'plan-save-name', false, async () => {
+      save.disabled = cancel.disabled = dismiss.disabled = field.disabled = true;
+      try {
+        const res = await ctx.post(`api/plans/${encodeURIComponent(p.id)}/rename`, { repo, rev: p.planRev, name: field.value });
+        if (res.status === 400) throw new Error('Use one line of 1 to 80 characters.');
+        if (!res.ok) throw new Error(await res.text() || `The server answered ${res.status}.`);
+        if (p.name !== field.value.trim()) window.PLAN_FILE.stateOf(dr, p.id).pre = null;
+        await reread(repo);
+        close();
+      } catch (e) {
+        error.replaceChildren();
+        ctx.text.fill(error, e.message, '', new Set(), 'reason');
+        save.disabled = cancel.disabled = dismiss.disabled = field.disabled = false;
+        ctx.focusQuiet(field);
+      }
+    });
+    dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      if (!save.disabled) close();
+    });
+    head.append(heading, dismiss);
+    actions.append(cancel, save);
+    dialog.append(head, ctx.text.fill(h('strong'), window.PLAN_STEPPER.titleOf(p), '', new Set(), 'title'),
+      h('small', 'board-from', `${repo} · ${p.id} · rev ${p.planRev}`), label,
+      h('div', 'plan-bar plan-name-info', 'Only the name changes. The brief stays as written.'), actions, error);
+    document.body.append(dialog);
+    if (dialog.showModal) dialog.showModal();
+    else dialog.open = true;
+    ctx.focusQuiet(field);
+  }
+  window.PLAN_LIST = { rename, renderList, lock, picker };
 })();

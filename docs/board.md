@@ -703,7 +703,11 @@ in view. In **3D View** full screen, the dock is hidden. When you open **Plan**,
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 
 **Plan** opens on **Saved plans**. Pick a project beside the count. This changes only Plan. Each row shows the
-title (or **Plan** and the id), when the plan last changed, its spend and cap, its id and its revision.
+name, when the plan last changed, its spend and cap, its id and its revision. A plan with no name shows
+the first line of the brief or, if that is empty, **Plan** and the id.
+Click **Rename** here or in the open plan. Enter 1 to 80 characters on one line and click **Save name**.
+Plans can share a name. The id, brief and review stay the same. Run **Preflight** again before you file.
+From the command line, send the name without a final newline to `conveyor.sh plan rename <id> --rev <revision> -`.
 Search by name or id. **Last changed** puts recent changes first. Choose **Newest** for creation order or
 **Name** for alphabetical order. The counts cover the whole project. **All** leaves out **Trash**.
 Choose **Needs you** for unfinished choices, **Running** for work in progress, **Ready** for plans to

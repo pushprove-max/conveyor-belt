@@ -39,6 +39,7 @@ case $2 in
     r="F/state/plans/$3/reviews/1"; mkdir -p "$r"; echo "{\"round\":1,\"state\":\"running\",\"pid\":$$}" > "$r/round.json"
     echo $$ >> "F/runner-pid"; exec sleep 30 ;;
   decide) [ "$6" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: finding $4 of review round 1: $5" ;;
+  rename) cat > "F/plan-stdin" ;;
   pick) echo "conveyor: plan $3: the decision $4 stored; planRev $(($7 + 1))" ;;
   pins) [ "$4" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: pins stored; planRev unchanged" ;;
   stop) echo "conveyor: plan $3: run 1 stopped" ;;
@@ -142,6 +143,17 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual(dh.get('/api/plans?repo=sample', self.adm).headers.get('X-Plan-Access'), 'write')
         r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 1}, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: run 1 stopped'), f'admin_stops: POST stop by an admin answered {r!r}')
+
+    def test_rename_bounds_the_body_and_keeps_the_name_out_of_the_command(self):
+        path = f'/api/plans/{ID}/rename'
+        body = {'repo': 'sample', 'rev': 3, 'name': "Queue ' $(filters)"}
+        for name, status in [(' ' * 4096 + 'x', 413), ('a\u2028b', 400), ('a' * 81, 400), (None, 400)]:
+            self.assertEqual(dh.post(path, dict(body, name=name), self.adm).status, status)
+        self.assert_nothing_ran('bad_name_runs_nothing')
+        self.assertEqual(dh.post(path, body, self.adm).status, 200)
+        self.end_runner()
+        self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} plan rename {ID} --rev 3 -')
+        self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), body['name'])
 
     def test_stop_and_resume_name_the_confirmed_rev_to_the_host(self):
         # Bug it catches: a Stop confirmed on run 1 that names only the plan, so a run started from the CLI between the
