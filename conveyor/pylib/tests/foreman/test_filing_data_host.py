@@ -103,5 +103,27 @@ class Host(unittest.TestCase):
                 self.assertEqual(check_issue.main([m + "/good.md"]), 0, err.getvalue())
 
 
+    def test_check_issue_reads_the_explicit_repos_writer_instead_of_the_local_one(self):
+        with tempfile.TemporaryDirectory() as m, mock.patch.dict(os.environ, {
+                "CONVEYOR_MAIN": m, "XDG_CONFIG_HOME": m, "PATH": self.path}):
+            os.mkdir(m + "/conveyor")
+            records = [{"repo": "alpha", "main": self.h}, {"repo": "beta", "main": m}]
+            with open(m + "/conveyor/host.json", "w") as f:
+                json.dump({"ssh": "build", "records": records}, f)
+            subprocess.run(["git", "init", "-q", m], check=True)
+            subprocess.run(["git", "-C", m, "remote", "add", "origin", "https://example.com/example/beta.git"], check=True)
+            with open(m + "/body.md", "w") as f:
+                f.write(BODY.replace("<k>", "lib/store.sh:store_put"))
+            with redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(check_issue.main([m + "/body.md", "-R", "example/alpha", "--kind", "feat"]), 0, err.getvalue())
+                self.assertEqual(check_issue.main([m + "/body.md", "--repo", "example/beta"]), 1, err.getvalue())
+                self.assertIn("store_put", err.getvalue())
+                # A broken host file must not make the target look like an unregistered repository.
+                with open(m + "/conveyor/host.json", "w") as f:
+                    f.write("{")
+                self.assertEqual(check_issue.main([m + "/body.md", "-R", "example/alpha"]), 1, err.getvalue())
+                self.assertIn("host.json", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -452,7 +452,8 @@ class ReleasedHeld(unittest.TestCase):
         for ask in ("Hold or release #12?", "Should I release beta #12?", "Release other/acme#12?"):
             with self.subTest(ask):
                 self.assertIn(line, self.reason((ask,)))
-        for ask in ("Should I release acme #12?", "Release example/acme#12?"):
+        # Inline code around the project used to hide an otherwise exact release question.
+        for ask in ("Should I release acme #12?", "Should I release `acme` #12?", "Release example/acme#12?"):
             with self.subTest(ask):
                 self.assertEqual(self.reason((ask,)), "")
         # Released and held again by the owner after #7's release: its time in Held is the new hold's.

@@ -515,9 +515,9 @@
   // ---- stage 2, Decisions (parts/plan-decisions.js) ----
   // The decision id of the plan in view (of plan pid in the plan list, with pid), its state in the draft and the
   // decisions read: null with no plan.
-  function decOf(id, pid) {
-    const D = window.PLAN_DEC, dr = draftOf(view.repo);
-    const p = pid ? plansIn(readOf(view.repo)).find((x) => x.id === pid) || null : planOf(view.repo);
+  function decOf(id, pid, repo = view.repo) {
+    const D = window.PLAN_DEC, dr = draftOf(repo);
+    const p = pid ? plansIn(readOf(repo)).find((x) => x.id === pid) || null : planOf(repo);
     if (!p) return null;
     const list = D.decisionsOf(p).list;
     return { D, dr, p, list, st: D.stateOf(dr, p.id), d: list.find((x) => x.id === id) || null };
@@ -531,11 +531,11 @@
   // lack the pick and the workspace stays read-only until a read succeeds. When the list shows o
   // chosen already, it is read again first (fresh is then the plan's id): the engine may hold a newer pick, and o is
   // sent to that same plan if it does, never to another plan the read puts in view; a failed read sends nothing.
-  function decide(id, o, fresh) {
-    const x = decOf(id, fresh);
-    if ((!x || !x.d) && fresh) { say(view.repo, 'error', `${id}: Option ${o} was not stored: plan ${fresh} is not in the plan list now.`, fresh); paint(); }
+  function decide(id, o, fresh, { repo, ctx } = view) {
+    const x = decOf(id, fresh, repo);
+    if ((!x || !x.d) && fresh) { say(repo, 'error', `${id}: Option ${o} was not stored: plan ${fresh} is not in the plan list now.`, fresh); redraw(repo); }
     if (!x || !x.d) return;
-    const { repo, ctx } = view, { dr, p, st } = x, got = x.D.pickOf(p, id, o);
+    const { dr, p, st } = x, got = x.D.pickOf(p, id, o);
     const fail = (why) => { say(repo, 'error', `${id}: Option ${o} was not stored: ${why}`, p.id); };
     const done = () => reread(repo).then(() => {
       const bad = readOf(repo).failed;
@@ -546,14 +546,14 @@
     if (inFlight(p)) return;
     if (got.cannot) fail(got.cannot);
     else if (dr.busy) fail('the Board is still sending an action: wait for its answer, then pick again.');
-    if (got.cannot || dr.busy || (got.none && fresh)) return paint();
+    if (got.cannot || dr.busy || (got.none && fresh)) return redraw(repo);
     dr.busy = true; dr.note = null;
-    paint();
+    redraw(repo);
     if (got.none) {
       return void done().then((bad) => {
-        if (!bad) return decide(id, o, p.id);
+        if (!bad) return decide(id, o, p.id, { repo, ctx });
         fail(`the Board could not read the plan list again to check it: ${bad}`);
-        paint();
+        redraw(repo);
       });
     }
     ctx.post(`api/plans/${encodeURIComponent(p.id)}/pick`, Object.assign({ repo }, got.body))

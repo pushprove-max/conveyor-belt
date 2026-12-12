@@ -3,7 +3,7 @@
 gh_write() checks each issue it files and heldcheck() (commands/parts.sh) each body of `parts` and `planissues` (plan
 preflight and plan file too), read in MAIN. The Foreman runs it after the mockup Controls check (filing_actions):
 the filing hook (filing.py _data) in the main checkout of the record the command files in, check_issue.check for
-`foreman check-issue` in CONVEYOR_MAIN (both on the build host when the host file names an ssh target: _on_host), and
+`foreman check-issue` in the target checkout (both on the build host when the host file names an ssh target: _on_host), and
 common_filing._bodies for an ask's bodies in the record's main checkout (the engine on the build host, here).
 
 It applies to a body that, with its fenced code out, has a line that starts `Mockup lines:` or a `## Controls` section.

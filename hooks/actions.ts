@@ -132,8 +132,7 @@ export const actionsOf = (snap: Snap, now: number, fixes: Fix[] = [], board = ''
     const unpushed = snap.pushes?.find(p => recOf(p.repo) === own)?.unpushed ?? 0
     // The newest whole-suite run of the project, a full test run or a release's suite; a release's names its version.
     // Every record ranks by its start (since), the newest wins: a release that publishes a kept pass keeps that pass's
-    // since (relstart(), commands/release-prep.sh). An ended full test's record has no since (suites(),
-    // pylib/snapshot/release.py): it ranks by its end, the latest its start can be.
+    // since (relstart(), commands/release-prep.sh). A full test with no recorded start ranks by its end.
     // A release record counts only for a suite it ran, as the record itself says: a suiteResult of its own (not a pass
     // reused whole, where no test ran), or a suiteStarted (its tests started: a stop by the owner drops the
     // suiteResult). Release without tests has neither. An older engine writes no suiteStarted (full.suiteStarts not

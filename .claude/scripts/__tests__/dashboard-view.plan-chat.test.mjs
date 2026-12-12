@@ -494,6 +494,26 @@ test('a pick the host refuses leaves the card as it was and says why in the chat
   assert.match(lastLine(w).textContent, /D-01: Option C was not stored: conveyor: plan 0123456789ab is at planRev 2, not 1/);
 });
 
+test('steering during the list read cannot drop a pick or send it to the new project', async () => {
+  const d = full(), r = d.panels.rules.data;
+  d.panels.machine.data.repos = ['sample', 'b'];
+  r.repos = ['sample', 'b']; r.others = { b: { ...JSON.parse(JSON.stringify(r)), repo: 'b', repos: undefined, others: undefined } };
+  const one = { ...PLAN, decisions: [{ ...DECISIONS[1], chosen: 'A' }], decisionNames: ['d1'] };
+  const w = await page([one], undefined, d);
+  $(w, '#plan-stage-2').click();
+  let give;
+  w.plansReply = () => ({ ok: true, status: 200, json: () => new Promise((resolve) => { give = resolve; }) });
+  $(w, '#plan-opt-A').click();
+  await settle();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([]) });
+  $(w, '[data-act="steer-project"][data-project="b"]').click();
+  await settle(); await settle();
+  assert.equal($(w, '.plan-studio').dataset.repo, 'b');
+  give([{ ...one, planRev: 2, decisions: [{ ...DECISIONS[1], chosen: 'B' }] }]);
+  await settle(); await settle();
+  assert.deepEqual(w.planPosts, [{ url: `api/plans/${PLAN.id}/pick`, body: { repo: 'sample', decision: 'd1', option: 'A', rev: 2 } }]);
+});
+
 // Bugs it catches: (1) a click on the option the page shows as chosen dropped, when the engine already holds another
 // (a `conveyor.sh plan pick` since the last read): the Board shows A and the engine keeps B. (2) Send choices let
 // through after the pick's answer but before the list read after it ends, so the turn names the option from before.

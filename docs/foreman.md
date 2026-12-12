@@ -586,7 +586,7 @@ When the Foreman files an issue with `gh issue create`, it writes the body to a 
 the issue with `gh issue create ... --body-file <path>`. This does not apply to the parts of an approved split: the
 Foreman files those with `ask <project> parts <parent> --new`. It does not apply to the issues of an approved plan
 either: see [Filing a plan](#filing-a-plan). Before it files, it can check the file with
-`conveyor.sh foreman check-issue <path> [--kind fix|feat]`. This command reads the file as the checks below read a body
+`conveyor.sh foreman check-issue <path> [--kind fix|feat] [-R owner/name]`. This command reads the file as the checks below read a body
 file. A section in a fenced code block does not count as that section. Conveyor does not read the code fences of a
 body that has a carriage return (CR) not in a CRLF line end, or a line that starts an HTML block or comment (such as
 `<!--`, `<details>`, or a tag alone on its line), or a code fence in a quote (a `>` line that opens a fence). The command and the filing hook refuse such a
@@ -725,8 +725,9 @@ Data check can still be refused here. A `plan file` that goes on after a stop do
 
 When the host file sets `ssh`, the checkout is on the build machine. Then `foreman.sh ask` checks the file and the
 function there, when the issue is filed. The filing check of a `gh issue create` that the Foreman runs itself, and
-`conveyor.sh foreman check-issue`, read the file and the function in that checkout over ssh. `check-issue` reads the
-checkout of the record that a `gh issue create` in your checkout files in: the record of its GitHub repository. When the build machine does not answer, the issue
+`conveyor.sh foreman check-issue`, read the file and the function in that checkout over ssh. If you file with
+`gh issue create -R owner/name`, give `check-issue` the same `-R` or `--repo` option. It checks the writers in that
+project's checkout. Without the option, it uses your checkout's repository. When the build machine does not answer, the issue
 is refused. This is also true when the hook cannot find the record of the issue's repository because a record's
 checkout is on the build machine. File it again when the machine answers, or name the writer as `#<issue number>`.
 

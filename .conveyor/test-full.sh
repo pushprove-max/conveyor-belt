@@ -119,6 +119,7 @@ pathdir=''
 trap 'for p in "${!job[@]}"; do [ -z "$stopped" ] || wait "$p"; cat "$tmp/${job[$p]}.out" 2>/dev/null; [ ! -d "$LOG" ] || casecopy "$tmp/${job[$p]}.log" "$LOG"; done; chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"; [ -z "$pathdir" ] || rm -rf "$pathdir"' EXIT
 # Keep PATH misses of each traced file and its children out of the manifest, as in the card runner.
 if [ -n "$DEPSDIR" ]; then
+  # shellcheck source=conveyor/lib/fileeach.sh
   . "${BASH_SOURCE[0]%/*}/../conveyor/lib/fileeach.sh" && pathdir=$(mktemp -d /tmp/conveyor-path.XXXXXXXX) && tracepath=$(fe_tracepath "$pathdir" "$PATH") \
     || { echo "test-full: cannot prepare PATH for traced files; nothing run" >&2; exit 2; }
 fi

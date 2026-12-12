@@ -5,7 +5,7 @@
 # `conveyor.sh foreman note ...`: the Foreman's notes on this record's blocked cards (commands/foreman-note.sh).
 # `conveyor.sh foreman note-drop <line>`: each line equal to <line> taken out of the Foreman's plugin-bugs.md, and how
 # many printed (notedrop(), lib/control.sh).
-# `conveyor.sh foreman check-issue <body-file> [--kind fix|feat]`: checks an issue body file before the Foreman files it
+# `conveyor.sh foreman check-issue <body-file> [--kind fix|feat] [-R owner/name]`: checks an issue body file before the Foreman files it
 # (foreman/check-issue.sh).
 shift
 [ "${1:-}" != status ] || { shift; CONVEYOR_MAIN=$MAIN exec bash "$HERE/foreman/watch-conveyor.sh" --status "$@"; }
