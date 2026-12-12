@@ -355,6 +355,7 @@ async function undoAfterLost(stored) {
     return Promise.reject(new TypeError('Failed to fetch'));     // no answer comes
   } });
   try {
+    if (!stored) MK.change(st, api, 'Reply to pin #1', () => { st.pins[0] = Object.assign({}, st.pins[0], { replies: ['Still local'] }); });
     MK.change(st, api, 'Reply to pin #2', () => { st.pins[1] = Object.assign({}, st.pins[1], { replies: ['On it'] }); });
     MK.change(st, api, 'Pin #2 addressed', () => { st.pins[1] = Object.assign({}, st.pins[1], { status: 'addressed' }); });
     await fire(timers);                                         // one PUT sends both changes
@@ -376,10 +377,13 @@ test('mockup lab: Undo after a PUT whose answer was lost does not put back a pin
 // Bug it catches: the PUT never reached the host, and the merge dropped the Undo's pin 2 as one the host may hold, so
 // the reply "On it" that no page ever saved was gone with no word. The lab cannot tell this case from the one above,
 // so the pin stays deleted and the reply's text is said.
-test('mockup lab: Undo after a lost PUT the host never got says the reply text the merge drops', async () => {
+test('mockup lab: recovering a dropped reply after a lost PUT leaves the refusal for the unsaved reply visible', async () => {
   const st = await undoAfterLost(false);
   assert.deepEqual(Array.from(nums(st)), [1]);
-  assert.equal(st.said, 'Pin #2 was deleted in another tab after a save whose answer was lost, so your Undo of it is not kept. If that save did not reach the host, its text was: On it');
+  assert.equal(st.pins[0].replies[0], 'Still local');
+  assert.match(st.said, /^The pins are not kept on the host: changed\./);
+  assert.equal(st.dropped[0].head, 'Pin #2 was deleted in another tab after a save whose answer was lost, so your Undo of it is not kept. If that save did not reach the host, its text was:');
+  assert.deepEqual(Array.from(st.dropped[0].texts), ['On it']);
 });
 
 // Bug it catches: after a read passed over as one that may be from before the lab's last PUT ended (it may hold another

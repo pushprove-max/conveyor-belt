@@ -897,6 +897,7 @@ again, also after a reload or in another browser, the lab shows them. If the bui
 you why, and the Board sends them again at your next change. Until then, the lab keeps your pins. When another tab
 keeps other pins on the host, the lab adds them to yours and **Undo** goes away, so your next change does not remove
 them. If the lab gives your selected pin a new number, the highlight stays on your pin.
+When you delete a pin, the lab closes any open edit or reply on that pin.
 While a reply or a pin's text is open, or in the second before the lab sends a change, the lab shows the other
 tab's pins only when you close it, change a pin, or the lab sends your pins. Then the lab adds those pins to your
 pins and **Undo** goes away. If you click **Undo** then, the lab shows those pins and changes nothing else. But if you
@@ -913,7 +914,8 @@ deleted or changed a pin after your change of it, **Undo** of that change keeps 
 never brings back an older copy of a pin that the other tab deleted or changed. This is also true when the connection
 failed while the Board sent your change, because the build host can have kept it. The Board cannot tell if the host
 got that change, so the stage shows each reply or text of the pin that **Undo** does not keep in a box of its own, as
-you typed it, with a **Copy the text** button. These boxes stay on the stage after your next changes, and after the
+you typed it, with a **Copy the text** button. If the host refused the save, the stage shows the reason above the boxes.
+These boxes stay on the stage after your next changes, and after the
 Board reloads in the same browser tab, so you can add the text again. When the browser tab cannot store these texts
 (for example, its storage is full), the stage tells you to copy each text now, and the Board loads a new version
 only when you click **Reload** two times.

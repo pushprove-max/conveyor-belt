@@ -144,16 +144,13 @@
     if (!pins.some((p) => p.id === st.active)) st.active = '';
     sayDropped(st, old, base, host);
   }
-  // What the new pins of lab st dropped of old said: an edit or reply closed on a deleted pin (closeGone()), else the
-  // first Undo the merge gave way to (lostSaid(), droppedSaid()), in st.said; each such Undo is kept in st.dropped too, as
-  // the next message (a Save's) replaces st.said, and the lab holds no other copy of its texts.
+  // Keep dropped Undo texts in their own boxes so they do not replace a save refusal in st.said.
   function sayDropped(st, old, base, host) {
-    const said = st.said, lost = lostSaid(st, old, base, host);
+    const lost = lostSaid(st, old, base, host);
     closeGone(st, old);
     if (!lost.length) return;
     st.dropped.push(...lost);
     if (st.keep) st.keep(st.dropped);
-    if (st.said === said) st.said = droppedSaid(lost[0]);
   }
   // st.dropped through a reload of the page (the Board reloads itself on a new version when idle: app-feed.js newView):
   // st.keep, set at the lab's first draw (el()), keeps it in what a reload keeps (ctx.keep: this tab only), and that
@@ -169,9 +166,6 @@
     if (Array.isArray(was) && was.every(droppedOk)) st.dropped.unshift(...was);
     st.keep = (list) => { st.unkept = !ctx.keep('draft', name, list); ctx.holdReload(name, st.unkept); };
   }
-  // The message of a dropped Undo d of lostSaid(): its head, with its text when it has one alone. The page draws a
-  // message that is one of these as the box of st.dropped that holds it (el(), droppedEl()), so it is not shown twice.
-  const droppedSaid = (d) => (d.texts.length === 1 ? `${d.head} ${d.texts[0]}` : d.head);
   // What the merge of lab st dropped of old, its pins before, that only a lost PUT may have kept: each pin Undo put
   // back of a change sent only in a PUT whose answer was lost (put.lost, not put.kept), which the merge gave way to host
   // (another tab deleted or changed it), as { head, texts }: head says why, texts are the note and replies it holds that
@@ -562,7 +556,7 @@
     sec.append(toolbar(h, ctx, api, st, list, v, vp, tool, pinnable));
     if (v.from) sec.append(ctx.text.fill(h('p', 'board-from'), `Started from: ${v.from.join(', ')}`, '', new Set(), 'why'));
     if (st.draft) sec.append(composer(h, ctx, st, api, v, doc));
-    if (st.said && !st.dropped.some((d) => droppedSaid(d) === st.said)) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
+    if (st.said) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), st.said, '', new Set(), 'why'));
     sec.append(...st.dropped.map((d) => droppedEl(h, ctx, d)));
     if (st.unkept && st.dropped.length) sec.append(h('p', 'board-from mock-said mock-unkept', 'This browser tab could not store these texts, so a reload of the page loses them. Copy each text now. The Board loads a new version only when you click Reload two times.'));
     if (vp[3] && doc.failed) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), `The Board could not read ${v.name} (${doc.failed}): it may have been saved again. No pin or box can be put on it until the Board reads the plan again.`, '', new Set(), 'why'));
@@ -875,8 +869,9 @@
       st.draft = { kind: p.kind, x: p.x, y: p.y, w: p.w, h: p.h, editId: p.id, text: p.note, anchor: p.control, why: '' };
       st.reply = null; api.paint(); quiet('plan-pin-text');
     }), btn(h, 'Delete', 'btn btn-quiet', `plan-pin-del-${p.id}`, () => {
-      change(st, api, `Deleted pin #${p.num}.`, () => { st.pins = st.pins.filter((x) => x.id !== p.id); });
       if (st.draft && st.draft.editId === p.id) st.draft = null;
+      if (st.reply && st.reply.id === p.id) st.reply = null;
+      change(st, api, `Deleted pin #${p.num}.`, () => { st.pins = st.pins.filter((x) => x.id !== p.id); });
       api.paint(); quiet('plan-pin-undo');
     }), btn(h, 'Reply', 'btn btn-quiet', `plan-pin-reply-${p.id}`, () => { st.reply = { id: p.id, text: '' }; api.paint(); quiet('plan-reply-text'); }),
     btn(h, p.status === 'open' ? 'Mark addressed' : 'Reopen', 'btn btn-quiet', `plan-pin-stat-${p.id}`, () => {

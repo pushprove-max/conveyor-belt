@@ -1143,6 +1143,19 @@ test('a pin another tab deleted after a PUT with no change stays deleted at the 
   assert.equal(puts[1].find((x) => x.id === 'pin-4').status, 'addressed', 'the next PUT keeps tab A\'s change');
 });
 
+test('Delete with a reply open does not blame another tab that added a pin', async () => {
+  const pinsA = [at(1, 'Host 1')];
+  const w = await page(undefined, { ...PLAN, pins: pinsA });
+  $(w, '#plan-pin-reply-pin-1').click();
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, pins: pinsA.concat(at(2, 'Tab B')) }]) });
+  w.clock += 60000;
+  next(w, full());
+  await settle(); await settle();
+  $(w, '#plan-pin-del-pin-1').click();
+  assert.deepEqual(pins(w), ['2']);
+  assert.doesNotMatch(w.document.body.textContent, /deleted in another tab/);
+});
+
 // Tab A's replies to pin 2 and pin 2 addressed go in one PUT that never reaches the host (a dropped VPN route while
 // the browser says it is online). Tab B deletes pin 2, tab A clicks Undo, its poll comes, and tab A saves an edit to
 // pin 1: the page then, with w.hostPins() the pins the host holds. session and open: as page()'s.
