@@ -302,7 +302,9 @@ test('Update mockup shows the plan\'s mean run cost, arms a mockup turn, and tak
   const w = await page(null, { ...PLAN, runUsd: 0.24 });
   await pin(w, 350, 300, 'Make the header shorter');
   await pin(w, 700, 400, 'Move the footer up');
-  assert.equal($(w, '#plan-pins-send').textContent, 'Update mockup from 2 open pins (~$0.24)');
+  assert.equal($(w, '#plan-pins-send').textContent, 'Update mockup from 2 open pin(s) (~$0.24)');
+  // Bug it catches: the button below the pin list, out of the mockup's order (M2421: beside the stage heading).
+  assert.equal($(w, '#plan-pins-send').previousElementSibling.textContent, '3. Mockup lab');
   assert.equal($(w, '#plan-pins-send').className, 'btn btn-primary');
   $(w, '#plan-pins-send').click();
   assert.match($(w, '#plan-bar .plan-bar-what').textContent, /update its mockup from 2 open pins/);
@@ -312,7 +314,7 @@ test('Update mockup shows the plan\'s mean run cost, arms a mockup turn, and tak
   w.clock += 60000;
   next(w, full());
   await settle(); await settle();
-  assert.equal($(w, '#plan-pins-send').textContent, 'Update mockup from 2 open pins (~$0.50)');
+  assert.equal($(w, '#plan-pins-send').textContent, 'Update mockup from 2 open pin(s) (~$0.50)');
 });
 
 // Bug it catches: placing, editing, replying or deleting through a blocking prompt, an edit or a delete with no way

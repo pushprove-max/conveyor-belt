@@ -841,7 +841,7 @@ the Board restarted after you put the pin. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change.
 **Update mockup from open pins** asks you to confirm in the bar, then sends the open pins to the planner, with the
 mockup version that you put them on. It shows the mean cost of the plan's runs up to now, for example **Update mockup
-from 2 open pins (~$0.24)**, and **(no estimate)** when no run has a price. Its answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
+from 2 open pin(s) (~$0.24)**, and **(no estimate)** when no run has a price. Its answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
 change of a pin or a box, the Board keeps the pins on the build host (`conveyor.sh plan pins`). When you open the plan
 again, also after a reload or in another browser, the lab shows them. If the build host refuses them, the stage tells
 you why, and the Board sends them again at your next change. Until then, the lab keeps your pins. When another tab
@@ -881,7 +881,8 @@ and **Remove** stops at 1. These are the reviewer rows of **Start plan**: each h
 box that turns it on or off, and its family chip. Only the reviewers that are on run. The **Judge** is the Judge seat
 of **Start plan**, and you can change it here. The Judge is not one of the reviewers, and you can turn it off. The stage shows the estimate for the reviewers and the estimate
 for the Judge apart. Each seat costs about what a review seat on its CLI, model and effort cost on this host until
-now. A seat on a model that this host has not used for a review yet has no estimate. **Review plan** asks you to
+now. A seat on a model that this host has not used for a review yet has no estimate. The button shows the two
+estimates added, as in **Review plan (~$0.76)**, and **Review plan (no estimate)** when a seat has none. **Review plan** asks you to
 confirm in the bar, then runs `plan review` on these seats. The reviewers on Claude, OpenCode and Antigravity run
 together. Then the reviewers on Codex run one at a time, so each Codex reviewer makes the review take longer. The bar shows the number of the review round that
 started. A change to the seats clears the confirmation, so press **Review plan** again.

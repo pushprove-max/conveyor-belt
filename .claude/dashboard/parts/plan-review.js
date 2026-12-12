@@ -196,6 +196,11 @@
     const each = seats.map((s) => seatUsd(p, s));
     return { reviewers: each.includes(null) ? null : each.reduce((a, x) => a + x, 0), judge: judge ? seatUsd(p, judge) : 0 };
   }
+  // The figure of the Review plan button (M2455): the round's whole estimate, est's reviewers and judge (estimate()'s)
+  // added; null when either has none, as a sum without one seat would be too low.
+  function reviewUsd(est) {
+    return est.reviewers === null || est.judge === null ? null : est.reviewers + est.judge;
+  }
   // The body of POST api/plans/<id>/review: each reviewer that is on (liveOf) with its seat (seats, in that order) and
   // lens a --seat, the Judge's seat (null: none) the --judge; an OpenCode model as opencode:<provider>/<model>
   // (CT_SHELL.sentModel(), parts/ct-shell-rules.js).
@@ -286,15 +291,18 @@
     row.append(chip);
     return row;
   }
-  // The next round's seats: each reviewer's checkbox, CLI, model, effort, family and lens (+ Add reviewer up to the
-  // plan's cap, capOf, Remove down to 1), the Judge's, the two estimates apart, and Review plan.
+  // The next round's seats: Review plan with the round's estimate beside + Add reviewer (up to the plan's cap, capOf),
+  // each reviewer's checkbox, CLI, model, effort, family and lens (Remove down to 1), the Judge's, and the two
+  // estimates apart.
   function seatsEl(h, ctx, api, st) {
     const box = h('div', 'plan-seats'), { max, rvs, jd, judge, cannot } = armOf(api, true);
     const est = rvs.includes(null) ? { reviewers: null, judge: null } : estimate(api.plan, rvs.map((s) => s.seat), judge);
     const edit = editOf(api);
-    const top = h('div', 'plan-seat'), of = `${st.reviewers.length}/${max || '?'}`;
+    const top = h('div', 'plan-seat'), of = `${st.reviewers.length}/${max || '?'}`, money = (v) => estWords(ctx, v);
+    // Review plan beside + Add reviewer, as the mockup has them (M2454-2455), with the round's whole estimate.
     top.append(h('strong', 'plan-seat-name', `Reviewers (${of})`),
-      btn(h, `+ Add reviewer (${of})`, 'btn', 'plan-rv-add', () => { if (edit(() => addSeat(st, max))) quiet(`plan-rv-lens-${st.reviewers.length}`); }, st.reviewers.length >= max));
+      btn(h, `+ Add reviewer (${of})`, 'btn', 'plan-rv-add', () => { if (edit(() => addSeat(st, max))) quiet(`plan-rv-lens-${st.reviewers.length}`); }, st.reviewers.length >= max),
+      btn(h, `Review plan (${money(reviewUsd(est))})`, 'btn btn-primary', 'plan-rv-run', () => { const a = armOf(api); if (!a.cannot) api.review(a); }, api.busy || Boolean(cannot)));
     box.append(top);
     st.reviewers.forEach((rv, i) => {
       const row = rowEl(h, ctx, api, st, i, api.plan), s = h('select', 'field board-select');
@@ -311,15 +319,13 @@
     jrow.append(lab, h('span', 'board-from', 'Not one of the reviewers: it reads their findings with no seat named.'));
     box.append(jrow);
     if (judge) box.append(api.seatEl(h, ctx, 'rvjudge', 'Judge', api.dr, 'judge', 'judge'));
-    const money = (v) => estWords(ctx, v);
     const cost = h('div', 'plan-seat'), a = h('span', 'chip chip-info', `Reviewers ${money(est.reviewers)}`), b = h('span', 'chip chip-info', `Judge ${money(est.judge)}`);
     a.id = 'plan-rv-est-reviewers'; b.id = 'plan-rv-est-judge';
     cost.append(a, b, h('span', 'board-from', est.reviewers === null || est.judge === null
       ? 'A seat on a CLI and model this host has not reviewed on yet has no estimate.' : 'Each seat at what a review seat on its CLI, model and effort has cost on this host.'));
     box.append(cost);
     const run = h('div', 'plan-start-foot');
-    run.append(h('span', 'board-from', cannot || 'Review plan arms the review in the bar above; Confirm and run starts it.'),
-      btn(h, 'Review plan', 'btn btn-primary', 'plan-rv-run', () => { const a = armOf(api); if (!a.cannot) api.review(a); }, api.busy || Boolean(cannot)));
+    run.append(h('span', 'board-from', cannot || 'Review plan arms the review in the bar above; Confirm and run starts it.'));
     box.append(run);
     return box;
   }
@@ -412,5 +418,5 @@
     return box;
   }
   window.PLAN_REVIEW = { capOf, LENSES, roundOf, statusOf, returned, seatsOf, stateOf, roundFor, addSeat, dropSeat, editOf, rowEl, dispOf, decideOf, staleOf, linksOf, livePins, liveNames,
-    seatUsd, estimate, estWords, reviewBody, armOf, el };
+    seatUsd, estimate, reviewUsd, estWords, reviewBody, armOf, el };
 })();

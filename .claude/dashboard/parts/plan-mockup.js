@@ -476,11 +476,12 @@
     window.setTimeout(() => { if (gen === put.gen) { put.waiting = false; send(); } }, KEEP_MS);
   }
   const where = (p) => p.anchor || `${p.kind} (${Math.round(p.x)}%, ${Math.round(p.y)}%)`;
-  // The text of Update mockup from n open pins, with the mean cost of a run of plan p (PLAN_DEC.moreUsd: its runUsd,
-  // or of messages, its saved talk, for a record with none), or "no estimate" when it has none.
+  // The text of Update mockup from n open pins, as the mockup words it ("pin(s)", M2421), with the mean cost of a run
+  // of plan p (PLAN_DEC.moreUsd: its runUsd, or of messages, its saved talk, for a record with none), or "no estimate"
+  // when it has none.
   function sendText(ctx, n, messages, p) {
     const u = window.PLAN_DEC.moreUsd(messages, p);
-    return `Update mockup from ${n} open pin${n === 1 ? '' : 's'} (${u === null ? 'no estimate' : ctx.money(u, true)})`;
+    return `Update mockup from ${n} open pin(s) (${u === null ? 'no estimate' : ctx.money(u, true)})`;
   }
   // A dropped Undo d of st.dropped (lostSaid()) drawn: its head, then each text in a box of its own with its own Copy.
   function droppedEl(h, ctx, d) {
@@ -513,7 +514,10 @@
     const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
     sec.dataset.stage = '3';
     keepDropped(ctx, api, st);
-    sec.append(h('h3', 'board-head', '3. Mockup lab'));
+    // The heading's row, where Update mockup goes once a version is in view, as the mockup has them (M2421).
+    const top = h('div', 'mock-pins-head');
+    top.append(h('h3', 'board-head', '3. Mockup lab'));
+    sec.append(top);
     if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
     const { v, vp, here, open } = inView(list, st);
     if (!v) { sec.append(h('p', 'board-from', 'The plan has no mockup to show yet. Ask the planner in the chat below.')); return sec; }
@@ -546,7 +550,7 @@
     const send = btn(h, sendText(ctx, n, (api.dr.talk[api.plan.id] || {}).messages, api.plan), 'btn btn-primary', 'plan-pins-send',
       () => api.iterate(`Update mockup ${v.name} (${vp[1]}, ${st.theme} theme) from these open pins:\n${msg}`, n), api.busy || !n);
     send.dataset.pins = String(n);  // the count the saved talk's arrival writes the text again with (plan-page.js)
-    side.append(send);
+    top.append(send);
     sec.append(grid);
     return sec;
   }

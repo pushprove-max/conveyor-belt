@@ -144,6 +144,15 @@ test('plan review: each seat is estimated by its own model', () => {
   assert.deepEqual(plain(RV.estimate(p, [{ cli: 'claude', model: 'm3', effort: 'high' }], null)), { reviewers: null, judge: 0 });
 });
 
+// Issue 3269. Bug it catches: the Review plan button's figure without the Judge, or a figure when the Judge's seat has
+// no estimate (too low, not "no estimate").
+test('plan review: the Review plan figure adds the reviewers and the Judge', () => {
+  assert.equal(RV.reviewUsd({ reviewers: 0.26, judge: 0.5 }), 0.76);
+  assert.equal(RV.reviewUsd({ reviewers: 0.26, judge: 0 }), 0.26, 'no Judge counts nothing');
+  assert.equal(RV.reviewUsd({ reviewers: 0.26, judge: null }), null, 'a Judge with no estimate: no figure');
+  assert.equal(RV.reviewUsd({ reviewers: null, judge: 0.5 }), null, 'a reviewer with no estimate: no figure');
+});
+
 // Bug it catches: an OpenCode seat with "no estimate" after a paid review on its model, in Start plan and Review plan:
 // the spend ledger keeps the model as sent (opencode:<provider>/<model>), the draft seat keeps it bare, and seatUsd
 // compared the two texts as they are.
