@@ -562,3 +562,20 @@ test('the Planner model menu shows the pack\'s model name, with the raw id as it
   assert.equal(opts.find((o) => o.value === 'claude-opus-5-5').textContent, 'Claude Opus 5.5');
   assert.equal(opts.find((o) => o.value === 'claude-sonnet-5-5').textContent, 'claude-sonnet-5-5', 'a model the pack does not name keeps its id');
 });
+
+// Issue 3269 (D5, D6). Bug it catches: the stepper draws no plan spend on stage 1 (M1562), or keeps an old figure after
+// the plan list gives the plan in view a new `spent`.
+test('the stepper shows the plan in view\'s spend of its cap on stage 1, and the new spend on the next list read', async () => {
+  const plans = { sample: [] }, w = await page('?tab=plan', plans);
+  const spend = () => [...w.document.querySelectorAll('.plan-stepper-top .fact-measure')].find((m) => m.querySelector('.fact-label').textContent === 'Plan spend');
+  const value = () => spend().querySelector('.fact-value').textContent;
+  assert.equal(value(), 'no plan open');
+  const read = async (spent) => { plans.sample = [{ ...PLAN, spent }]; advance(w, 30000); await settle(); await settle(); };
+  await read(1.25);
+  assert.equal(at(w), '1', 'the stepper is on stage 1');
+  assert.equal(value(), '$1.25 / $5.00');
+  await read(2.5);
+  assert.equal(value(), '$2.50 / $5.00', 'the next list read shows the new spend');
+  await read(null);
+  assert.equal(value(), 'not priced');
+});

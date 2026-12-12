@@ -707,8 +707,9 @@ hides it there. When you leave **Plan**, the dock is open or closed again as it 
 the number of its stage, its name and its counts for the plan you opened: "2/3 decided" on **Decisions**, the mockup
 version and its open pins at the width and theme you see on **Mockup lab**, the findings and the open findings on **Review plan**, and the issues
 on **File held issues**. Above the row are the title of the plan, which is the first line of your first message, then
-the plan's id and its planner. With no plan open it says "No plan open yet". At the right are the count of stages met
-and a progress bar. The stage you are on is under the row, with **Previous stage** and **Next stage**. A stage gets a
+the plan's id and its planner. With no plan open it says "No plan open yet". At the right are the count of stages met,
+a progress bar and **Plan spend**: the cost of the plan so far of its cap, as "$1.25 / $5.00". It says "not priced" when
+the cost is not known, and "no plan open" with no plan open. The stage you are on is under the row, with **Previous stage** and **Next stage**. A stage gets a
 tick in place of its number only when the plan has saved its result and you are not on that stage. You can open a stage only when the plan
 has saved the result of each stage before it. **Mockup lab** also opens when the plan has a mockup version, even if a
 decision has no pick yet. **Review plan** also opens when each decision has a choice, even with no mockup, so a plan

@@ -18,8 +18,15 @@
     return { decided: D.decidedOf(dec, D.revisitOf(plan)), decisions: dec.length, version: v ? v.name : '', pins: pins.length,
       findings: found.length, open: found.filter((f) => !window.PLAN_REVIEW.dispOf(f)).length, issues: b.refused ? null : b.list.length };
   }
+  // The plan spend of the plan in view (the mockup's M1562), from its plan list record's spent and planusd (its cap):
+  // "$1.25 / $5.00"; "not priced" when spent is not a number, "no plan open" with no plan in view.
+  function spendOf(ctx, plan) {
+    if (!plan) return 'no plan open';
+    return Number.isFinite(plan.spent) ? `${ctx.money(plan.spent)} / ${ctx.money(plan.planusd)}` : 'not priced';
+  }
   // The stepper across the top (the mockup's M2326-2351): the head (the plan's title, or its id with no title, and the
-  // chips of its id and planner; "No plan open yet" with none), "<n>/5 stages met" with its bar, then the 5 stage buttons
+  // chips of its id and planner; "No plan open yet" with none), "<n>/5 stages met" with its bar and the plan spend
+  // (spendOf), then the 5 stage buttons
   // (one row, or 2 columns at 900px and below), each with its number or tick, its name and its count line. A shut stage's button is disabled.
   // api: the page's button, seatWords and pick (the click of a stage button).
   function el(h, ctx, st, plan, r, dr, api) {
@@ -34,7 +41,7 @@
     if (r.failed) row.append(h('span', 'board-from', `The Board could not read the plans: ${r.failed}`));
     else if (!Array.isArray(r.list)) row.append(h('span', 'board-from', 'Reading the plans'));
     bar.max = st.stages.length; bar.value = st.met;
-    met.append(h('span', 'board-from', `${st.met}/${st.stages.length} stages met`), bar);
+    met.append(h('span', 'board-from', `${st.met}/${st.stages.length} stages met`), bar, ctx.text.measure('Plan spend', spendOf(ctx, plan)));
     top.append(row, met);
     steps.setAttribute('aria-label', 'Plan stages');
     st.stages.forEach((s) => {
