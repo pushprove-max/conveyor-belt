@@ -278,6 +278,12 @@ message from you counts as use, also when it holds a copy of the keepalive text.
 stop adds a line with the turn's usage to `keepalive.log` in the Foreman's folder. When the usage cannot be read, the
 keepalive turns go on, up to that limit.
 
+The waiter pauses keepalive turns when the Foreman's Claude subscription reaches **90%** of its weekly or
+5-hour limit. It checks the saved figures for that login once a minute, without asking Claude for a new reading.
+It writes the limit, usage and ceiling to `keepalive.log` once per idle spell. A skipped turn does not count
+toward the 10 turns. Turns resume when neither limit holds them back, after a reset or a lower reading.
+Set `foreman.keepaliveMaxPct` in the host file to change the ceiling. API and proxy sessions skip this check.
+
 When `/conveyor-belt:foreman` or your words make a session the Foreman, the Board opens in your default browser at
 `https://localhost:<port>/`. It opens at most once for each Claude Code session start. A claim in a Claude Code
 session that opened the Board already, a claim by the session that is already the Foreman, a resume, `/clear` or a

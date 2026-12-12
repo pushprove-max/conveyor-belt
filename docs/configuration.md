@@ -1618,6 +1618,16 @@ of test slots that are left. To change the setting, edit the host file.
 macOS cannot keep a process off a core, so the setting is not available there. Doctor and the Rules tab say so, with
 the reason. On Linux, the setting needs `taskset` (util-linux).
 
+## The Foreman's keepalive ceiling
+
+Set `foreman.keepaliveMaxPct` in the host file to a whole number from 1 to 100. At that percent of either
+the weekly or the 5-hour Claude subscription limit, the waiter pauses idle keepalive turns. The default is
+90% if the setting is missing or invalid. Set it to 0 to turn off this check.
+
+The waiter uses saved readings for the Foreman's Claude login until each limit resets. Without a reset time,
+it uses a weekly reading for up to 30 minutes and ignores a 5-hour reading. It skips the check when it has
+no reading or the session uses an API key or a proxy.
+
 ## The Foreman's compact point
 
 The host file's `foreman.compactAt` sets when Claude Code makes the Foreman's session short. It is a whole number from

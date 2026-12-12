@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from pylib.foreman import common, watch_idle
@@ -39,8 +40,15 @@ class Poll(unittest.TestCase):
                               CONVEYOR_FOREMAN_NOW=str(NOW))
         env.start()
         self.addCleanup(env.stop)
+        os.environ.update(HOME=self.t, XDG_CACHE_HOME=self.t)
+        for key in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"):
+            os.environ.pop(key, None)
+        host = mock.patch.object(common, "HOSTF", self.t + "/host.json")
+        host.start()
+        self.addCleanup(host.stop)
         self.tr = f"{self.t}/cfg/projects/{re.sub(r'[^A-Za-z0-9]', '-', proj)}/s1.jsonl"
         os.makedirs(os.path.dirname(self.tr))
+        self.write(self.tr, self.line("assistant", AT + 70))
 
     @staticmethod
     def write(p, text):
@@ -63,6 +71,72 @@ class Poll(unittest.TestCase):
         watch_idle.poll()
         with open(common.FD + "/keepalive.txt", encoding="utf-8") as f:
             return f.read()
+
+    def usage(self, window, pct, reset=True, folder="cfg"):
+        root = self.t + "/conveyor/accounts"
+        os.makedirs(root, exist_ok=True)
+        path, _ = watch_idle.dashboard().account_cache(root, os.path.realpath(self.t + "/" + folder))
+        data = {"utilization": pct}
+        if reset:
+            data["resets_at"] = time.strftime("%Y-%m-%dT%H:%M:%S.000+00:00", time.gmtime(NOW + 120))
+        self.write(path, json.dumps({"body": {window: data}, "at": NOW, "bodyAt": NOW - 1800}))
+
+    def paused(self, window, pct, ceiling=90):
+        with mock.patch("urllib.request.urlopen") as fetch:
+            self.assertFalse(watch_idle.poll())
+            os.environ["CONVEYOR_FOREMAN_NOW"] = str(NOW + 60)
+            self.assertFalse(watch_idle.poll())
+            fetch.assert_not_called()
+        self.assertEqual(os.listdir(common.PENDING), [])
+        self.assertEqual(watch_idle.pings(common.FD + "/keepalive.txt"), (1, AT))
+        line, = Path(common.FD, "keepalive.log").read_text().splitlines()
+        self.assertIn(f"{window} {pct}%, ceiling {ceiling}%", line)
+        self.assertNotIn("@", line)
+        self.assertNotIn(self.t, line)
+
+    def test_weekly_ceiling_pauses_once_until_reset(self):
+        self.usage("seven_day", 90)
+        self.paused("seven_day", 90)
+        os.environ["CONVEYOR_FOREMAN_NOW"] = str(NOW + 120)
+        self.assertTrue(watch_idle.poll())
+        self.assertEqual(watch_idle.pings(common.FD + "/keepalive.txt"), (2, NOW + 120))
+
+    def test_five_hour_pause_lifts_on_lower_reading(self):
+        self.usage("five_hour", 95)
+        self.paused("five_hour", 95)
+        self.usage("five_hour", 89)
+        self.assertTrue(watch_idle.poll())
+
+    def test_only_mapped_limit_pauses_and_board_reading_takes_priority(self):
+        self.write(common.HOSTF, json.dumps({"accounts": [{"name": "mine", "configDir": "~/cfg"}],
+                                            "foreman": {"keepaliveMaxPct": 80}}))
+        self.write(self.t + "/limit.jsonl", json.dumps({"account": "mine", "pct": 10, "fiveHourPct": 82,
+                                                       "fiveHourResetsAt": "2026-12-02T00:00:00Z"}) + "\n"
+                   + json.dumps({"account": "other", "pct": 99, "resetsAt": "2026-12-02T00:00:00Z"}) + "\n")
+        self.paused("five_hour", 82, 80)
+        self.usage("seven_day", 20)
+        self.assertTrue(watch_idle.poll())
+
+    def test_missing_weekly_reset_uses_body_age_even_after_failed_refresh(self):
+        self.write(common.HOSTF, '{"foreman":{"keepaliveMaxPct":true}}')
+        self.usage("seven_day", 91, reset=False)
+        self.assertFalse(watch_idle.poll())
+        os.environ["CONVEYOR_FOREMAN_NOW"] = str(NOW + 1)
+        self.assertTrue(watch_idle.poll())
+
+    def test_no_reading_for_this_folder_leaves_ping_due(self):
+        self.usage("seven_day", 99, folder="other")
+        self.assertTrue(watch_idle.poll())
+
+    def test_zero_disables_quota_pause(self):
+        self.usage("seven_day", 99)
+        self.write(common.HOSTF, '{"foreman":{"keepaliveMaxPct":0}}')
+        self.assertTrue(watch_idle.poll())
+
+    def test_api_route_ignores_subscription_ceiling(self):
+        self.usage("seven_day", 99)
+        os.environ["ANTHROPIC_BASE_URL"] = "https://example.com"
+        self.assertTrue(watch_idle.poll())
 
     def test_owner_quoting_the_whole_ping_is_the_owner(self):
         # Bug caught: a user line that held the whole ping anywhere, in the owner's own words, was taken for the ping,
