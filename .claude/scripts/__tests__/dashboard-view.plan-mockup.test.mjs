@@ -117,7 +117,7 @@ test('the stages are one row of 5 buttons, and Decisions done shows a tick and 2
   assert.ok($(w, '.plan-mockup'), 'the click on Mockup lab with stage 3 open shows the Mockup lab');
   assert.equal($(w, '#plan-stage-3').getAttribute('aria-current'), 'step');
   assert.equal($(w, '#plan-stage-2 .plan-step-num').textContent, '✓', 'Decisions is done and not in view');
-  assert.match($(w, '#plan-stage-2').textContent, /2\/2 decided/);
+  assert.match($(w, '#plan-stage-2').textContent, /Decisions 2\/2/);
   assert.equal($(w, '#plan-stage-3 .plan-step-num').textContent, '3', 'the stage in view shows its number, done or not');
   assert.match($(w, '.plan-stepper').textContent, /3\/5 stages met/, 'the plan, its decisions and its mockup are saved');
   const cols = (width) => styled(width, () => w.getComputedStyle(rows[0]).gridTemplateColumns);
@@ -159,16 +159,16 @@ test('at 660px the stages are 2 columns, the rail a list, the options one column
   } finally { s.remove(); }
   const row = $(w, '#plan-dec-2');
   assert.equal(row.lastChild.textContent, 'open');
-  assert.match($(w, '#plan-stage-2').textContent, /1\/2 decided/);
+  assert.match($(w, '#plan-stage-2').textContent, /Decisions 1\/2/);
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...plan, decisions: dec('B') }]) });
   w.clock += 60000;
   next(w, full());
   await settle(); await settle();
   assert.equal($(w, '#plan-dec-2').lastChild.textContent, 'B', 'the rail row shows the new chosen letter at its right');
-  assert.match($(w, '#plan-stage-2').textContent, /2\/2 decided/, 'the stage bar shows the new count');
+  assert.match($(w, '#plan-stage-2').textContent, /Decisions 2\/2/, 'the stage bar shows the new count');
   $(w, '#plan-stage-1').click(); await settle();
   assert.equal($(w, '.plan-stepper [aria-current="step"]').id, 'plan-stage-1');
-  assert.ok($(w, '.plan-start'), 'the click on Start plan opens stage 1');
+  assert.ok($(w, '#plan-original'), 'the click on Brief opens stage 1');
 });
 
 // Issue 3266. Bug it catches: a fresh lab drew the mockup at its own 1280px (Fit off by default), wider than a 660px
@@ -199,16 +199,14 @@ test('Fit: on toggles to Exact px and back with the stage class, and Back to dec
   assert.ok($(w, '.plan-decisions'), 'Decisions is drawn');
 });
 
-// Bug it catches: a click on Mockup lab while it is shut (no decision saved) moving the page off the stage it was on.
-// It starts on Start plan: from Decisions, the last open stage, an enabled button's ask is cut back to Decisions
-// (planStages), so the page would stay put even if the button let the click through.
-test('Mockup lab clicked while stage 3 is shut leaves the page on Start plan', async () => {
+test('inspecting Mockup without saved choices explains what is missing and keeps the lab shut', async () => {
   const w = await page(undefined, { ...PLAN, saved: { ...SAVED, decision: false, mockup: false } });
   $(w, '#plan-stage-1').click();
   $(w, '#plan-stage-3').click();
   await settle();
-  assert.equal($(w, '.plan-stepper [aria-current="step"]').id, 'plan-stage-1');
-  assert.ok($(w, '.plan-start') && !$(w, '.plan-decisions') && !$(w, '.plan-mockup'), 'Start plan stays in view');
+  assert.equal($(w, '.plan-stepper [aria-current="step"]').id, 'plan-stage-3');
+  assert.match($(w, '.plan-stage[data-stage="3"]').textContent, /Choose an option/);
+  assert.ok(!$(w, '.plan-mockup'), 'the lab stays shut');
 });
 
 // Bug it catches: the Mockup lab button counting the open pins of every width and theme of the version, so a pin put
@@ -216,9 +214,9 @@ test('Mockup lab clicked while stage 3 is shut leaves the page on Start plan', a
 test('the Mockup lab button counts the open pins of the width and theme in view', async () => {
   const w = await page();
   await pin(w, 350, 300, 'Make the header shorter');
-  assert.match($(w, '#plan-stage-3').textContent, /v3 · 1 open pins/);
+  assert.match($(w, '#plan-stage-3').title, /v3 · 1 open pins/);
   $(w, '#plan-mock-vp-mobile').click();
-  assert.match($(w, '#plan-stage-3').textContent, /v3 · 0 open pins/);
+  assert.match($(w, '#plan-stage-3').title, /v3 · 0 open pins/);
 });
 
 // Bug it catches: a mockup frame let run its scripts or read the Board's origin (allow-scripts, allow-same-origin, or
@@ -522,7 +520,7 @@ test('Decisions with an open decision: Open Mockup lab is live on a saved mockup
   assert.deepEqual([lab.disabled, lab.title], [false, ''], 'stage 3 is open on the saved mockup while D-02 has no pick');
   assert.equal($(w, '#plan-more').textContent, '+ More options (~$0.08)', 'the ledger\'s mean, not the talk\'s');
   assert.equal(sec.querySelector('.plan-dec-rail strong').textContent, 'Decisions (0/2 decided)');
-  assert.match($(w, '#plan-stage-2').textContent, /0\/2 decided/);
+  assert.match($(w, '#plan-stage-2').textContent, /Decisions 0\/2/);
   assert.deepEqual([chip.textContent, chip.querySelector('code').textContent], ['Data store', 'store'], 'the chip draws the code span');
   assert.deepEqual([row.firstChild.textContent, row.firstChild.querySelector('code').textContent, row.lastChild.textContent], ['! D-01 · Data store', 'store', 'revisit']);
   // ct-shell.css in a style element: jsdom lays nothing out, but it applies the rules.

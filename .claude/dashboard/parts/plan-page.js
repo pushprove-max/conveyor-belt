@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Plan tab's page, the Board's destination 4 (parts/ct-shell-rules.js DESTS): the planner's Guided Stepper, its 5
 // stages (CT_SHELL.PLAN_STAGES) as one row of stage buttons across the top (parts/plan-stepper.js) and the stage in view under
-// it, with Previous and Next. A stage is done when the plan has saved its artifact, and is open only when each stage before it
-// is done (CT_SHELL.planStages): a click never marks one done. The plans are the project's, from GET api/plans?repo=
+// it, with Previous and Next. A saved plan's sections can be inspected before their actions open (CT_SHELL.planStages).
+// A click never marks one done. The plans are the project's, from GET api/plans?repo=
 // (`conveyor.sh plan list`, dashboard_server_plans.py). Each project keeps its own screen and draft (the stage
 // and plan in view, and stage 1's source, record, brief, seats
 // and armed action) while another is steered. It is drawn from the Rules part, as
@@ -39,7 +39,7 @@
   const READ_MS = 30000;  // a project's plan list is read again on a draw at most this often
   const FAST_MS = 5000, SLOW_MS = 30000;  // the page's own timer reads it this often while something runs (CT_SHELL.planBusy), else
   const LOG_MS = 2000;  // a planner turn's log is read again this often while it has no end
-  // repo -> the project's own draft: {stage (while wait is set, the stage to open once the list holds that plan), open,
+  // repo -> the project's own draft: {sections (last section by plan id), open,
   // wait (the id a start returned, until a list read holds it), source, record, brief, cap (the
   // budget cap typed), planner, judge (the Judge's seat), seats (the reviewer rows and the Judge's on/off, one state for
   // stages 1 and 4: PLAN_REVIEW.seatsOf), armed, note, busy,
@@ -57,7 +57,7 @@
   // log was last read), shared and ran (by plan id, the run last followed: follow()), and the chat's chatMin, sent
   // and hist (chatEl()).
   const draftOf = (repo) => {
-    if (!drafts.has(repo)) drafts.set(repo, { screen: 'list', stage: 1, open: null, wait: null, source: 'prompt', record: '', brief: '', cap: '', planner: null, judge: null, armed: null, note: null, busy: false, chat: [], lines: {}, live: null, dec: {}, talk: {}, reseat: {} });
+    if (!drafts.has(repo)) drafts.set(repo, { screen: 'list', sections: {}, open: null, wait: null, source: 'prompt', record: '', brief: '', cap: '', planner: null, judge: null, armed: null, note: null, busy: false, chat: [], lines: {}, live: null, dec: {}, talk: {}, reseat: {} });
     return drafts.get(repo);
   };
   const readOf = (repo) => { if (!reads.has(repo)) reads.set(repo, { list: null, failed: null, busy: false, again: false, at: 0 }); return reads.get(repo); };
@@ -171,11 +171,12 @@
       r.at = 0; load(repo);
     });
   }
-  // Stage n picked (a stage button, Previous or Next): kept only when it is open (planStages cuts it).
+  // Inspecting a section does not unlock its actions.
   function pick(n) {
-    draftOf(view.repo).stage = n;
+    const dr = draftOf(view.repo);
+    if (dr.open && !dr.wait) dr.sections[dr.open] = n;
     paint();
-    view.ctx.focusQuiet(document.getElementById(`plan-stage-${stagesOf(view.repo, n).at}`));
+    view.ctx.focusQuiet(document.getElementById(`plan-stage-${n}`));
   }
   function button(h, text, cls, id, off, fn) {
     const b = h('button', cls, text);
@@ -323,7 +324,7 @@
     // plan, as two plans started in one second tie on created.
     // Until a list read holds it (dr.wait), the stepper shows no plan, not the list's newest, an older one. The page
     // then opens stage 2, Decisions (the mockup's M1889-1895), which paint() keeps asked for while it waits.
-    if (act === 'start') { Object.assign(dr, CT().planStartLeft(dr, sent)); dr.screen = 'work'; dr.open = id; dr.wait = dr.open; dr.stage = 2; }
+    if (act === 'start') { Object.assign(dr, CT().planStartLeft(dr, sent)); dr.screen = 'work'; dr.open = id; dr.wait = dr.open; dr.sections[id] = 2; }
     // Run turn again opens the plan it runs, so its answer and its Stop show in that plan's chat (chatOf()).
     else if (act === 'resume' && id) dr.open = id;
   }
@@ -534,7 +535,10 @@
         dr.talk[id] = { at: null, messages: token.messages, failed: true };
         if (!token.failed) say(repo, 'error', `The Board could not read the saved talk of plan ${id}: ${(e && e.message) || e}`, id);
       })
-      .finally(() => relog(repo));
+      .finally(() => {
+        relog(repo);
+        if (view?.repo === repo && dr.open === id && document.getElementById('plan-original')) window.PLAN_START.fillBrief(view.ctx, dr.talk[id]);
+      });
   }
   // The chat's log drawn again in place, at its end: a line typed keeps its caret.
   function relog(repo) {
@@ -847,17 +851,24 @@
   }
   function screen(name, id = null, stage = 2) {
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, note: null, stage: id ? stage : 1 });
+    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, note: null, missing: null });
+    if (id) dr.sections[id] ??= stage;
     if (name === 'new') Object.assign(dr, { source: 'prompt', record: '', brief: '', cap: '' });
     if (id) followLive(view.repo);
     paint();
-    view.ctx.focusQuiet(document.getElementById(id ? `plan-stage-${dr.stage}` : name === 'new' ? 'plan-brief' : 'plan-project'));
+    view.ctx.focusQuiet(document.getElementById(id ? `plan-stage-${dr.sections[id]}` : name === 'new' ? 'plan-brief' : 'plan-project'));
+  }
+  function showChat() {
+    const dr = draftOf(view.repo);
+    if (dr.chatMin) { dr.chatMin = false; paint(); }
+    view.ctx.focusInto(document.getElementById('plan-chat-input'));
   }
   function work(h, ctx, st, plan, r) {
     const s = st.stages[st.at - 1], next = st.stages[st.at], dr = draftOf(view.repo);
     const foot = h('div', 'onboard-foot plan-foot'), right = h('div', 'onboard-work');
     let body;
-    if (s.n === 1) body = [startEl(h, ctx, dr)];
+    if (!s.open) body = [window.PLAN_STEPPER.missing(h, s)];
+    else if (s.n === 1) body = [plan ? window.PLAN_START.original(h, ctx, plan, dr.talk[plan.id], button, showChat, pick) : startEl(h, ctx, dr)];
     else if (s.n === 2) {
       body = [window.PLAN_DEC.el(h, ctx, { plan, dr, busy: dr.busy || Boolean(r.failed || r.readOnly), talk: (dr.talk[plan.id] || {}).messages, labOpen: CT().planStages(window.PLAN_MOCKUP.savedOf(plan), 3).at === 3, run: (name) => run(name, false), pick: decide,
         custom: customize, send: sendChoices, stage: pick, go: (id) => { window.PLAN_DEC.stateOf(dr, plan.id).active = id; paint(); } })];
@@ -867,22 +878,14 @@
       body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy: dr.busy, seat: seatFor,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
         paint: () => redraw(view.repo), review: armReview, decide: decideFinding, decision: toDecision, pin: toPin })];
-    } else if (s.n === 5) {
-      body = [];
-    } else {
-      const card = h('section', 'plan-stage');
-      card.dataset.stage = String(s.n);
-      card.append(h('h3', 'board-head', `${s.n}. ${s.name}`), h('p', 'board-from', s.line),
-        h('p', null, s.done ? 'Its artifact is saved.' : 'Its artifact is not saved yet.'));
-      body = [card];
-    }
+    } else body = [];
     foot.append(button(h, 'Previous stage', 'btn', 'plan-prev', false, () => st.at <= 2 ? screen('list') : pick(st.at - 1)),
       h('span', 'board-from', `Stage ${st.at} of ${st.stages.length} · Progress comes from saved artifacts, not clicks`),
       button(h, 'Next stage', 'btn btn-primary', 'plan-next', !next || !next.open, () => pick(st.at + 1)));
     // Every stage draws the chat, then the foot, as the mockup orders them; stage 5 draws both after its split of left
     // column and sticky preview (parts/plan-file.js).
     let tail = [chatEl(h, ctx, dr, plan), foot];
-    if (s.n === 5) {
+    if (s.n === 5 && s.open) {
       body = [window.PLAN_FILE.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), preflight, file: () => run('file', false), arm: armNewest, approve: approveVisible, decision: toDecision }, tail)];
       tail = [];
     }
@@ -894,11 +897,17 @@
   // Minimize (dr.chatMin) and the lines sent from the page (dr.sent) are the project's, on every plan. The walk through
   // them is each plan's own (parts/plan-chat.js walkTo()).
   function chatEl(h, ctx, dr, plan) {
-    const seat = seatWords(plan || dr.planner || {}), k = lineKey(plan);
-    readTalk(view.repo, plan);
-    const recall = (dir, line) => { const v = window.PLAN_CHAT.walkTo(dr, k, dir, line); if (v !== null) dr.lines[k] = v; return v; };
+    const { repo } = view, seat = seatWords(plan || dr.planner || {}), k = lineKey(plan);
+    readTalk(repo, plan);
+    const typed = (v) => {
+      dr.lines[k] = v;
+      const b = document.getElementById('plan-show-chat');
+      if (b && view?.repo === repo && dr.open === k) b.textContent = window.PLAN_STEPPER.chatText(v);
+    };
+    const recall = (dir, line) => { const v = window.PLAN_CHAT.walkTo(dr, k, dir, line); if (v !== null) typed(v); return v; };
     return window.PLAN_CHAT.el(h, ctx, { title: plan ? `plan ${plan.id}` : 'no plan yet', seat, chat: chatOf(dr, plan), line: dr.lines[k] || '', busy: dr.busy,
-      send: chatSend, stop: () => run('stop', true), typed: (v) => { dr.lines[k] = v; }, to: chatTo(plan), recall,
+      send: (...args) => { if (view?.repo === repo && dr.open === idOf(plan)) chatSend(...args); }, stop: () => run('stop', true),
+      typed, to: chatTo(plan), recall,
       min: !!dr.chatMin, toggle: () => { dr.chatMin = !dr.chatMin; paint(); } });
   }
   function dropStaleArm(dr, r, plan) {
@@ -915,9 +924,14 @@
   function paint() {
     const { el, ctx, repo } = view, h = ctx.h, dr = draftOf(repo), r = readOf(repo), plan = planOf(repo);
     dropStaleArm(dr, r, plan);
-    const st = stagesOf(repo, dr.stage);
-    // A stage asked for while a started plan is not in the list yet stays asked for: it opens once the list holds it.
-    if (!dr.wait) dr.stage = st.at;
+    if (dr.open && !dr.wait && (!plan || plan.trashedAt)) {
+      dr.missing = dr.open;
+      dr.screen = 'list';
+      dr.open = null;
+      dr.armed = null;
+    }
+    const st = stagesOf(repo, 1);
+    if (plan) st.at = dr.sections[plan.id] || 2;
     view.recs = recsKey(dr);
     const was = el.contains(document.activeElement) && document.activeElement.id ? document.activeElement.id : null;
     // A text field keeps its caret too, when it is drawn again with the same text: a list read or a log turn redraws
@@ -928,7 +942,7 @@
     const api = { button, seatWords, select, pick, screen, retry: () => { r.at = 0; load(repo); } };
     if (dr.screen === 'list') studio.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr, paint));
     else {
-      studio.append(button(h, 'Saved plans', 'btn', 'plan-back', false, () => screen('list')),
+      studio.append(window.PLAN_STEPPER.nav(h, api, repo, plan, dr, showChat),
         window.PLAN_STEPPER.el(h, ctx, st, plan, r, dr, api), work(h, ctx, st, plan, r));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(studio, h, r, api);
     }

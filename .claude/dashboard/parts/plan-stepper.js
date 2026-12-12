@@ -10,28 +10,51 @@
   // it, and the open pins the lab shows (PLAN_MOCKUP.inView); null with no plan. A finding is open while the plan list
   // gives it no disposition (PLAN_REVIEW.dispOf). issues is null for a refused batch, whose count is not known (bug: its
   // button said 0 issues).
-  function countsOf(plan, dr) {
+  function countsOf(plan, dr, ctx) {
     if (!plan) return null;
     const M = window.PLAN_MOCKUP, D = window.PLAN_DEC, dec = D.decisionsOf(plan).list, b = window.PLAN_FILE.batchOf(plan);
-    const { v, open: pins } = M.inView(M.versionsOf(plan).list, M.stateOf(dr, plan)), round = window.PLAN_REVIEW.roundOf(plan).round;
+    const { v, open: pins } = M.inView(M.versionsOf(plan).list, M.stateOf(dr, plan)), review = window.PLAN_REVIEW.roundOf(plan), { round } = review;
     const found = round ? round.findings : [];
-    return { decided: D.decidedOf(dec, D.revisitOf(plan)), decisions: dec.length, version: v ? v.name : '', pins: pins.length,
-      findings: found.length, open: found.filter((f) => !window.PLAN_REVIEW.dispOf(f)).length, issues: b.refused ? null : b.list.length };
+    return { spend: spendOf(ctx, plan, ''), decided: D.decidedOf(dec, D.revisitOf(plan)), decisions: dec.length, version: v ? v.name : '', pins: pins.length,
+      review: reviewText(review, plan.saved), findings: found.length, open: found.filter((f) => !window.PLAN_REVIEW.dispOf(f)).length, issues: b.refused ? null : b.list.length };
+  }
+  function reviewText({ round, bad, left }, saved) {
+    if (bad || left) return 'Unreadable';
+    if (!round) return 'No round';
+    if (round.state !== 'done') return round.state[0].toUpperCase() + round.state.slice(1);
+    if (window.PLAN_REVIEW.staleOf(round, false, saved)) return 'Stale';
+    return `${round.findings.filter((f) => f.severity === 'P0' && !window.PLAN_REVIEW.dispOf(f)).length} P0`;
+  }
+  const chatText = (line) => line ? 'Chat · draft' : 'Chat';
+  function nav(h, api, repo, plan, dr, showChat) {
+    const row = h('div', 'row');
+    row.append(api.button(h, '← Saved plans', 'btn btn-quiet', 'plan-back', false, () => api.screen('list')));
+    if (plan) row.append(h('strong', 'grow', repo), api.button(h, chatText(dr.lines[plan.id]), 'btn', 'plan-show-chat', false, showChat));
+    return row;
+  }
+  const sections = ['', 'Brief', 'Decisions', 'Mockup', 'Review', 'Issues'];
+  function missing(h, s) {
+    const card = h('section', 'plan-stage');
+    card.dataset.stage = String(s.n);
+    card.append(h('h2', 'board-head', sections[s.n]), h('p', null, s.n === 5 ?
+      'No draft yet. Check the review before you draft issues.' : 'Choose an option for each decision first.'));
+    return card;
   }
   // The plan spend of the plan in view (the mockup's M1562), from its plan list record's spent and planusd (its cap):
   // "$1.25 / $5.00"; "not priced" when spent is not a number, "no plan open" with no plan in view.
   function spendOf(ctx, plan, sep = ' / ') {
     if (!plan) return 'no plan open';
-    return Number.isFinite(plan.spent) ? `${ctx.money(plan.spent)}${sep}${ctx.money(plan.planusd)}` : 'not priced';
+    if (!Number.isFinite(plan.spent)) return 'not priced';
+    return ctx.money(plan.spent) + (sep ? sep + ctx.money(plan.planusd) : '');
   }
   // The stepper across the top (the mockup's M2326-2351): the head (the plan's title, or its id with no title, and the
   // chips of its id and planner; "No plan open yet" with none), "<n>/5 stages met" with its bar and the plan spend
   // (spendOf), then the 5 stage buttons
-  // (one row, or 2 columns at 900px and below), each with its number or tick, its name and its count line. A shut stage's button is disabled.
+  // Saved sections can be inspected before their actions are available.
   // api: the page's button, seatWords and pick (the click of a stage button).
   function el(h, ctx, st, plan, r, dr, api) {
     const sec = h('section', 'plan-stepper'), top = h('div', 'plan-stepper-top'), row = h('div', 'plan-head');
-    const met = h('div', 'plan-met'), bar = h('progress', 'plan-met-bar'), steps = h('nav', 'plan-steps'), c = countsOf(plan, dr);
+    const met = h('div', 'plan-met'), bar = h('progress', 'plan-met-bar'), steps = h('nav', 'plan-steps'), c = countsOf(plan, dr, ctx);
     if (plan) {
       const seat = api.seatWords(plan);
       const title = titleOf(plan);
@@ -43,13 +66,16 @@
     bar.max = st.stages.length; bar.value = st.met;
     met.append(h('span', 'board-from', `${st.met}/${st.stages.length} stages met`), bar, ctx.text.measure('Plan spend', spendOf(ctx, plan)));
     top.append(row, met);
-    steps.setAttribute('aria-label', 'Plan stages');
+    steps.setAttribute('aria-label', 'Plan sections');
     st.stages.forEach((s) => {
-      const { num, line } = CT().planStepLine(s, st.at, c), name = h('span', 'plan-step-text');
-      const b = api.button(h, '', `plan-step${s.done && s.n !== st.at ? ' plan-step-done' : ''}`, `plan-stage-${s.n}`, !s.open, () => api.pick(s.n));
+      const { num, line, count = line } = CT().planStepLine(s, st.at, c), name = h('span', 'plan-step-text');
+      const b = api.button(h, '', `plan-step${s.done && s.n !== st.at ? ' plan-step-done' : ''}`, `plan-stage-${s.n}`, !plan && !s.open, () => api.pick(s.n));
       b.dataset.stage = String(s.n);
       if (s.n === st.at) b.setAttribute('aria-current', 'step');
-      name.append(h('span', 'plan-step-name', s.name), h('span', 'plan-step-count', line));
+      const label = plan ? sections[s.n] : s.name;
+      b.setAttribute('aria-label', `${label} ${count}`);
+      if (plan && s.n > 1) b.title = line;
+      name.append(h('span', 'plan-step-name', label), ' ', h('span', 'plan-step-count', count));
       b.append(h('span', 'plan-step-num', num), name);
       steps.append(b);
     });
@@ -57,5 +83,5 @@
     return sec;
   }
   const titleOf = (plan) => typeof plan.title === 'string' && plan.title.trim() ? plan.title : `Plan ${plan.id}`;
-  window.PLAN_STEPPER = { countsOf, el, titleOf, spendOf };
+  window.PLAN_STEPPER = { countsOf, el, titleOf, spendOf, nav, missing, chatText, reviewText };
 })();

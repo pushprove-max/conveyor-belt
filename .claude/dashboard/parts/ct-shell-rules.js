@@ -323,15 +323,19 @@
     return { stages, at, met: stages.filter((x) => x.done).length };
   }
   // Stage s's button (the mockup's M2340-2347) with stage at in view: num, a tick when s is done and not in view, else
-  // its number; line, its count line from c, the plan in view's counts ({decided, decisions, version, pins, findings,
-  // open, issues}, of its plan list record), or s's own line with no plan (c null) and for Start plan. issues null: a
-  // refused batch, whose count is not known.
+  // its number. A saved plan shows a short count and keeps the full line for the tooltip.
   function planStepLine(s, at, c) {
     const num = s.done && s.n !== at ? '✓' : String(s.n);
-    if (!obj(c) || s.n === 1) return { num, line: s.line };
-    const lines = { 2: `${c.decided}/${c.decisions} decided`, 3: `${c.version || 'No version yet'} · ${c.pins} open pins`,
-      4: `${c.findings} findings · ${c.open} open`, 5: c.issues === null ? 'Batch refused' : `${c.issues} issues` };
-    return { num, line: lines[s.n] || s.line };
+    if (!obj(c)) return { num, line: s.line };
+    if (s.n === 1) return { num, count: c.spend, line: s.line };
+    if (s.n === 2) {
+      const count = `${c.decided}/${c.decisions}`;
+      return { num, count, line: `${count} decided` };
+    }
+    if (s.n === 3) return { num, count: c.version || 'Optional', line: `${c.version || 'No version yet'} · ${c.pins} open pins` };
+    if (s.n === 4) return { num, count: c.review, line: `${c.findings} findings · ${c.open} open` };
+    const line = c.issues === null ? 'Batch refused' : `${c.issues} issues`;
+    return { num, count: c.issues === 0 ? 'No draft' : line, line };
   }
   // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;
   // decision, mockup, review and filed from its saved ({decision, mockup, review, filed}, lib/planrun.sh plansaved()),

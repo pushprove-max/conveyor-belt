@@ -247,6 +247,7 @@ test('more options, /review, /mockup and /file arm the same revision-bound confi
   const w = await page([{ ...PLAN, saved: { ...NONE, decision: true, mockup: true }, batchFresh: true }]);
   await chat(w, '/review');  // the Reviewer's role runs gpt-6.1-sol, which page() lists for no plan
   assert.match(lastLine(w).textContent, /Reviewer 1 cannot start: a plan runs codex on gpt-6\.2-sol, not gpt-6\.1-sol/);
+  $(w, '#plan-stage-4').click();
   const m = $(w, '#plan-rv1-model');
   m.value = 'gpt-6.2-sol'; m.dispatchEvent(new w.Event('change', { bubbles: true }));
   $(w, '#plan-stage-2').click();
@@ -648,6 +649,10 @@ test('a running plan opened while another plan\'s run is followed has its own lo
 test('a timed list read keeps the caret where it was in the brief and in the chat draft', async () => {
   const w = await page([{ ...PLAN, state: 'running', run: 2 }]);
   for (const id of ['#plan-brief', '#plan-chat-input']) {
+    if (id === '#plan-brief') {
+      $(w, '#plan-back').click();
+      $(w, '#plan-new').click();
+    }
     const f = $(w, id);
     assert.ok(f, `${id} is on the page`);
     f.value = 'keep the queue'; f.dispatchEvent(new w.Event('input', { bubbles: true }));

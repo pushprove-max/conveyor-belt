@@ -710,25 +710,32 @@ Choose **Needs you** for unfinished choices, **Running** for work in progress, *
 check with **Preflight**, or **Filed** for plans with filed issues. If nothing matches, **Clear filters**
 clears the search and shows all active plans.
 
-Click the title or **Open →** to read the plan at its current stage for free. Click **+ New plan** or, on an empty
+Click the title or **Open →** to read the plan at its current stage for free. When you return to the plan, it
+opens at the section you last read. **← Saved plans** keeps your search, filter and sort order. If the plan
+disappears, the Board takes you back to the list. Your unsent text stays with that plan.
+Click **+ New plan** or, on an empty
 list, **New plan** for a blank brief. Neither button starts a run. If the read fails, click **Retry list**.
 You can read the last list but cannot change plans until the next good read. Only admins can change plans.
 
-The planner shows five stages as one row of buttons across the top: **Start plan**, **Decisions**,
-**Mockup lab**, **Review plan** and **File held issues**. On a narrow window the buttons are in 2 columns. Each button shows
-the number of its stage, its name and its counts for the plan you opened: "2/3 decided" on **Decisions**, the mockup
-version and its open pins at the width and theme you see on **Mockup lab**, the findings and the open findings on **Review plan**, and the issues
-on **File held issues**. Above the row are the title of the plan, which is the first line of your first message, then
+The five buttons show the spend on **Brief**, the choices made on **Decisions**, the version on **Mockup**,
+the round status or open P0 count on **Review** and the draft count on **Issues**. On a narrow window the
+buttons are in 2 columns. You can inspect any section without starting a run.
+
+**Brief** shows your first message. You cannot edit it. Click **Request a change** or **Chat** to go to
+the plan's conversation without leaving the section. **Chat · draft** means you have unsent text.
+**See decisions** opens the choices.
+
+Above the row are the title of the plan, which is the first line of your first message, then
 the plan's id and its planner. With no plan open it says "No plan open yet". At the right are the count of stages met,
 a progress bar and **Plan spend**: the cost of the plan so far of its cap, as "$1.25 / $5.00". It says "not priced" when
 the cost is not known, and "no plan open" with no plan open. The stage you are on is under the row, with **Previous stage** and **Next stage**. A stage gets a
-tick in place of its number only when the plan has saved its result and you are not on that stage. You can open a stage only when the plan
-has saved the result of each stage before it. **Mockup lab** also opens when the plan has a mockup version, even if a
-decision has no pick yet. **Review plan** also opens when each decision has a choice, even with no mockup, so a plan
-that needs no mockup can be drafted and reviewed. **File held issues** also opens when a filing of the plan has started, even if the review is
+tick in place of its number only when the plan has saved its result and you are not on that stage. **Next stage** opens a stage when the plan
+has saved the result of each stage before it. **Mockup** also opens when the plan has a mockup version, even if a
+decision has no pick yet. **Review** also opens when each decision has a choice, even with no mockup, so a plan
+that needs no mockup can be drafted and reviewed. **Issues** also opens when a filing of the plan has started, even if the review is
 stale, so you can see its journal and go on with it. It also opens when the plan has a batch of issues, so you can read
 the drafted issues while their review runs or after it fails. **File** stays off until a preflight passes, and a
-preflight needs a review that passed. **Mockup lab** gets a tick without a mockup when the plan's batch
+preflight needs a review that passed. **Mockup** gets a tick without a mockup when the plan's batch
 names no mockup and no issue has a `Mockup lines:` line. **Decisions** gets a tick when the plan has saved 1 decision
 or more that the Board can read, and each decision it saved has a choice, also a second copy of a decision that the
 Board does not show. A decision saved under the name `plan` or `batch` does not count. A click does not mark a stage done: it only moves
@@ -736,7 +743,7 @@ you to that stage, so that stage shows its number until you leave it. Plan shows
 the project. Each project keeps its own stage, the plan you opened and its Start plan draft when you change to another
 project.
 
-**Start plan** is the first stage. Pick the source: **New prompt**, **GitHub issue**, **Research report** or
+For a new plan, **Start plan** is the first stage. Pick the source: **New prompt**, **GitHub issue**, **Research report** or
 **Foreman note**. Each source is a card with a badge: "Empty brief" for **New prompt**, and the count of open issues,
 reports or notes for the others. The badge says "not read" until the Board has read that list. For a source other than **New prompt**, pick the record in **Select record**: the open issues of the
 project, the reports in `reports/` of its research lane (but its `reports/INDEX.md`), or the notes of its Foreman. A
@@ -751,7 +758,7 @@ the OpenCode model `deepseek/deepseek-r1` is of the DeepSeek family. The
 Judge seat shows the estimate of the Judge. Under the reviewer rows, the stage shows the estimate of the reviewers
 that are on and the two estimates together. A seat on a model that this host has not used for a review yet has no
 estimate. **+ Add reviewer** adds a row, up
-to the most reviewers a review takes (6). These are the same reviewers and Judge that **Review plan** shows: a change
+to the most reviewers a review takes (6). These are the same reviewers and Judge that **Review** shows: a change
 in one stage shows in the other. For Claude and Codex, the list has only the models that a plan can run on. For another CLI, the list
 has the models of the CLI from the Rules tab, then **Other…** to type a name. A model that the list does not have
 shows "(not listed)". Each model shows the name that the project's model prices give it. When they give none, it
@@ -763,7 +770,7 @@ tokens, as **Model prices** on the Rules tab gives it, for example `$5 / $25 per
 that the cards do not use. If the cards use each of them, the planner uses the default login, and the plan shows "This plan spends the same
 Claude usage limit as the cards." under the planner. Then **Start plan** is refused while the usage guard holds back
 the cards. Through a Claude proxy, the planner uses the builder's account, and the plan shows no such line. The chat's `/review` runs on
-the reviewer rows that are on, and on the **Judge** seat while **Enabled** is on. While **Review plan** is locked, `/review` does nothing, and the chat tells you
+the reviewer rows that are on, and on the **Judge** seat while **Enabled** is on. While **Review** is locked, `/review` does nothing, and the chat tells you
 which stage is not done.
 
 Type a cap in dollars in **Budget cap ($)**, and the chip **Budget cap: $<cap>** shows the cap that **Start plan**
@@ -825,7 +832,7 @@ long, not of the correct form, or over the limit of blocks in one turn or of dec
 a note that tells you why. A decision of the plan that the Board cannot read is not
 shown, for example one whose file is not JSON, and the stage tells you how many it left out.
 
-**Mockup lab** is the third stage. A mockup version is one HTML page of the mockup. The planner writes it in a mockup
+**Mockup** is the third stage. A mockup version is one HTML page of the mockup. The planner writes it in a mockup
 turn, and the engine saves it as the plan's next version: `v1`, then `v2`, and so on. The stage shows the plan's mockup in a frame that runs no script and cannot read the
 Board. Pick the version, the width (**1280px**, **390px**, or **768px (preview)**) and the theme (**Dark** or
 **Light**). **Fit: on** makes the mockup smaller to fit the page, and is on when you first open the lab for a plan. The lab keeps your choice for that plan. **Exact px** shows the mockup at its own size. **Back to decisions**, beside the pins, opens the **Decisions** stage. With
@@ -884,7 +891,7 @@ the two. **Curtain slider** shows the version before on the left of the slider a
 versions, and makes the list again each time you pick a different pair. If it cannot read a version, it tries again
 after the Board reads the plan again.
 
-**Review plan** is the fourth stage. Pick 1 to 6 reviewers, and a lens for each one. **+ Add reviewer** stops at 6,
+**Review** is the fourth stage. Pick 1 to 6 reviewers, and a lens for each one. **+ Add reviewer** stops at 6,
 and **Remove** stops at 1. These are the reviewer rows of **Start plan**: each has its own CLI, model and effort, its
 box that turns it on or off, and its family chip. Only the reviewers that are on run. The **Judge** is the Judge seat
 of **Start plan**, and you can change it here. The Judge is not one of the reviewers, and you can turn it off. The stage shows the estimate for the reviewers and the estimate
@@ -931,7 +938,7 @@ a mockup version that was saved again since has no button. When a new review rou
 closed. If the Board cannot read the review, the stage tells you why. If it cannot read some findings, the stage tells
 you how many it did not show.
 
-**File held issues** is the fifth stage. It shows the plan's batch of issues in a box that stays in view when you
+**Issues** is the fifth stage. It shows the plan's batch of issues in a box that stays in view when you
 scroll in a wide window: `@1` is the umbrella, and `@2` to `@N` are its children, in the order they are filed. Beside the box,
 **Decisions locked in this batch** shows each saved decision with its chosen option. Before the planner stores a
 batch, its name is **Decisions saved in the plan**. Click **Edit** to open that decision on the Decisions stage.
@@ -974,7 +981,7 @@ on from the first step that is not done. If the filing command ended before the 
 on with the filing** goes on. A filed issue shows **Hold not confirmed yet** until the filing holds it and takes its
 built label off.
 
-Each stage has the plan chat below it, then **Previous stage** and **Next stage**. On **File held issues**, the chat is under the box and the cards, the full width of the page. Each plan has its own chat: when you open another plan, the chat shows only
+Each stage has the plan chat below it, then **Previous stage** and **Next stage**. On **Issues**, the chat is under the box and the cards, the full width of the page. Each plan has its own chat: when you open another plan, the chat shows only
 what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. The saved talk includes each note from `conveyor plan`, for example why a decision block was not kept. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. While the planner still writes its answer, or with no plan in view, the question is not sent: it stays in the input, and the chat says why. When the server
 refuses the question, it goes back to the input, above any text that you typed after you sent it, and the chat shows why. The answer comes into the chat while the planner writes it, with **Stop**. While the planner writes a code block, the answer shows the line "writing a block" in its place until the block is complete. **Stop** asks you to confirm in the
 bar, as **Stop run** does, a stop of the run of the plan in view. Each message shows its time. A planner's answer
@@ -988,7 +995,7 @@ see them. A command button below the chat keeps the text that you typed and did 
 - `more options`, `/review`, `/mockup` and `/file` do not run at once. Each asks you to confirm in the bar, with the
   plan's revision, as the button of the same action does. `more options` sends the request to the planner. `/review`
   starts the same review as **Review plan** (`conveyor.sh plan review`), with the reviewers, lenses and Judge of the
-  **Review plan** stage. The review continues on the host after the bar shows that it started. If a seat is not
+  **Review** stage. The review continues on the host after the bar shows that it started. If a seat is not
   complete or cannot start, the chat tells you why and nothing is sent. `/mockup` asks the planner for the mockup,
   and the HTML page of its answer becomes the plan's next mockup version (`conveyor.sh plan mockup`). `/file` files the plan's held issues. When
   **File** is off, `/file` tells you why and does nothing.
@@ -1017,8 +1024,8 @@ The blocks that `conveyor plan` saves from an answer show as one line each:
   the plan no longer has shows as plain text. A mockup turn and a draft turn save no decision block: their decision
   blocks show as code.
 - The plan block of a draft turn shows as Markdown under the line **Plan draft**.
-- The issues block of a draft turn shows as the button **Issues draft: \<n\> issues**. It opens **File held issues**.
-- The line `[mockup v<n> saved]` shows as the button **Mockup v\<n\>**. It opens **Mockup lab** at that version. If a
+- The issues block of a draft turn shows as the button **Issues draft: \<n\> issues**. It opens **Issues**.
+- The line `[mockup v<n> saved]` shows as the button **Mockup v\<n\>**. It opens **Mockup** at that version. If a
   pin form is open on another version, the form closes and keeps no pin. A version that the plan no longer keeps
   shows as plain text.
 

@@ -408,8 +408,12 @@ test('a /review cancelled before stage 4 leaves the reviewer on the seat picked 
   assert.match($(w, '#plan-bar').textContent, /Run plan review/);
   $(w, '#plan-cancel').click();
   await settle();
+  $(w, '#plan-back').click();
+  $(w, '#plan-new').click();
   pickIn(w, '#plan-rv1-cli', 'claude');
   await settle();
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${PLAN.id}`).click();
   $(w, '#plan-stage-4').click();
   await settle();
   await review(w);

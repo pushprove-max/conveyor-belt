@@ -84,9 +84,11 @@ test('planStages: a stage past the last open is cut back to it, an invalid stage
 // a stage not done, or counts with no plan open.
 test('planStepLine: each stage\'s count line from the plan\'s counts, and a tick only on a done stage out of view', () => {
   const st = plain(CT.planStages(Object.fromEntries(ARTS.map((a) => [a, true])), 3).stages);
-  const c = { decided: 1, decisions: 3, version: 'v2', pins: 4, findings: 5, open: 2, issues: 7 };
-  assert.deepEqual(st.map((s) => plain(CT.planStepLine(s, 3, c))), [{ num: '✓', line: 'Brief and seats' }, { num: '✓', line: '1/3 decided' },
-    { num: '3', line: 'v2 · 4 open pins' }, { num: '✓', line: '5 findings · 2 open' }, { num: '✓', line: '7 issues' }]);
+  const c = { spend: '$1.62', decided: 1, decisions: 3, version: 'v2', pins: 4, review: '1 P0', findings: 5, open: 2, issues: 7 };
+  assert.deepEqual(st.map((s) => plain(CT.planStepLine(s, 3, c))), [{ num: '✓', count: '$1.62', line: 'Brief and seats' },
+    { num: '✓', count: '1/3', line: '1/3 decided' }, { num: '3', count: 'v2', line: 'v2 · 4 open pins' },
+    { num: '✓', count: '1 P0', line: '5 findings · 2 open' }, { num: '✓', count: '7 issues', line: '7 issues' }]);
+  assert.equal(CT.planStepLine(st[2], 3, { ...c, version: '' }).count, 'Optional');
   const none = plain(CT.planStages({}, 1).stages);
   assert.deepEqual(none.map((s) => plain(CT.planStepLine(s, 1, null))), plain(CT.PLAN_STAGES).map(([n, , line]) => ({ num: String(n), line })), 'no plan: each stage\'s own line, no tick');
 });
@@ -96,7 +98,9 @@ test('planStepLine: each stage\'s count line from the plan\'s counts, and a tick
 test('planStepLine: a refused batch (issues null) says Batch refused, not a count', () => {
   const s5 = plain(CT.planStages(Object.fromEntries(ARTS.map((a) => [a, true])), 5).stages).find((s) => s.n === 5);
   const c = { decided: 1, decisions: 3, version: 'v2', pins: 4, findings: 5, open: 2, issues: null };
+  assert.equal(CT.planStepLine(s5, 5, c).count, 'Batch refused');
   assert.equal(CT.planStepLine(s5, 5, c).line, 'Batch refused');
+  assert.equal(CT.planStepLine(s5, 5, { ...c, issues: 0 }).count, 'No draft');
   assert.equal(CT.planStepLine(s5, 5, { ...c, issues: 0 }).line, '0 issues', 'an empty batch that is known keeps its count');
 });
 
@@ -372,9 +376,25 @@ const pfCtx = { window: { DOMParser: new JSDOM('').window.DOMParser } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), pfCtx);
 const PF = pfCtx.window.PLAN_FILE;
 
+Object.assign(ctx.window, { PLAN_DEC: rvCtx.window.PLAN_DEC, PLAN_REVIEW: RV, PLAN_FILE: PF });
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-stepper.js', import.meta.url), 'utf8'), ctx);
+
+test('Brief omits the cap but keeps the same unpriced text as the plan header', () => {
+  const { spendOf } = ctx.window.PLAN_STEPPER, money = (n) => '$' + n.toFixed(2);
+  assert.equal(spendOf({ money }, { spent: 0, planusd: 5 }, ''), '$0.00');
+  assert.equal(spendOf({ money }, {}, ''), spendOf({ money }, {}));
+});
+
+test('Review counts only open P0 findings and never reports zero for an unreadable round', () => {
+  const label = (findings) => ctx.window.PLAN_STEPPER.reviewText(RV.roundOf({
+    round: { round: 1, state: 'done', seats: [], key: { planRev: 1 }, findings },
+  }), { review: true });
+  const f = { id: 'F1', seat: 1, severity: 'P0', title: 'Lost change' };
+  assert.equal(label([f, { ...f, id: 'F2', severity: 'P1' }, { ...f, id: 'F3', disposition: { state: 'decline', reason: 'Covered' } }]), '1 P0');
+  assert.equal(label([null]), 'Unreadable');
+});
+
 test('Saved plans breaks ties by ID without reordering the feed or sending a stale review to File', () => {
-  Object.assign(ctx.window, { PLAN_DEC: rvCtx.window.PLAN_DEC, PLAN_REVIEW: RV, PLAN_FILE: PF });
-  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-stepper.js', import.meta.url), 'utf8'), ctx);
   const p = { id: 'bbbbbbbbbbbb', title: 'x'.repeat(128), saved: { decision: true, mockup: true, review: false, filed: false } };
   const feed = [p, { ...p, id: 'aaaaaaaaaaaa', round: { round: 1, state: 'done', stale: true, seats: [], key: { planRev: 1 } } }];
   for (const sort of ['Last changed', 'Newest', 'Name']) {

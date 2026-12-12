@@ -85,7 +85,7 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
     await settle();
     assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (c) => c.dataset.opt), ['A', 'B', 'C'], 'one card for each option of the decision');
     assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, false, false], 'no option is chosen before a pick');
-    assert.ok($(w, '#plan-stage-3').disabled, 'stage 3 stays shut while the decision has no choice');
+    assert.ok($(w, '#plan-next').disabled, 'Next stays shut while the decision has no choice');
     const before = lists;
     $(w, '#plan-opt-B').click();
     await settle(); await settle();
@@ -96,7 +96,7 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
     await settle();
     const two = $(w, '#plan-stage-2');
     assert.ok(two.classList.contains('plan-step-done'), 'the rail marks stage 2 done');
-    assert.deepEqual([two.querySelector('.plan-step-num').textContent, two.querySelector('.plan-step-count').textContent], ['✓', '1/1 decided']);
+    assert.deepEqual([two.querySelector('.plan-step-num').textContent, two.querySelector('.plan-step-count').textContent], ['✓', '1/1']);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   }

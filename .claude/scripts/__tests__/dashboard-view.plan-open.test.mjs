@@ -153,7 +153,8 @@ test('a new snapshot redraws the record menu while Plan stays open, and keeps th
   const d = full();
   d.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
   const w = await page(d);
-  $(w, '#plan-stage-1').click();
+  $(w, '#plan-back').click();
+  $(w, '#plan-new').click();
   $(w, '#plan-src-issue').click();
   const brief = $(w, '#plan-brief');
   brief.value = 'Half a brief'; brief.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -362,6 +363,98 @@ const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, rev
 const TALK = { messages: [{ run: 1, role: 'user', text: 'Plan it.' }, { run: 1, role: 'assistant', text: 'Two decisions.', usd: 0.06 },
   { run: 2, role: 'user', text: 'More.' }, { run: 2, role: 'assistant', text: 'Done.', usd: 0.10 }] };
 
+function serveMockup(w) {
+  const fetch = w.fetch;
+  w.fetch = (url, opt) => (!opt && /^plan\/mockup(-seen)?\?/.test(url) ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('<main></main>') }) : fetch(url, opt));
+}
+
+test('inspecting saved sections never writes or keeps old progress and the old original brief after refresh', async () => {
+  let talk = TALK;
+  const w = await page(full(), () => talk);
+  serveMockup(w);
+  const inspect = (label, n) => {
+    const b = $(w, `#plan-stage-${n}`);
+    assert.equal(b.getAttribute('aria-label'), label);
+    b.click();
+    assert.ok($(w, `.plan-stage[data-stage="${n}"]`), label);
+  };
+  const refresh = async (changes) => {
+    w.plansReply = reply([{ ...DECIDED, ...changes }]);
+    advance(w, 30000);
+    await settle(); await settle();
+  };
+  const round = { ...DECIDED.round, findings: [] };
+  const saved = { ...DECIDED.saved, decision: true };
+  const decisions = DECIDED.decisions.map((d) => ({ ...d, chosen: 'A' }));
+  await refresh({ saved, decisions, mockups: [{ name: 'v2', sha256: sha('c') }],
+    round: { ...round, findings: [{ id: 'F1', seat: 1, severity: 'P0', title: 'Missing check' }] } });
+  inspect('Decisions 2/2', 2);
+  inspect('Mockup v2', 3);
+  inspect('Review 1 P0', 4);
+  await refresh({ round: null, saved: SAVED, mockups: [], decisions: decisions.map(({ chosen, ...d }) => d) });
+  inspect('Review No round', 4);
+  inspect('Decisions 0/2', 2);
+  inspect('Mockup Optional', 3);
+  $(w, '#plan-stage-1').click();
+  assert.equal($(w, '#plan-original').textContent, 'Plan it.');
+  assert.equal($(w, '#plan-brief'), null);
+  talk = { messages: [{ run: 1, role: 'user', text: 'Updated brief.' }, ...TALK.messages] };
+  await refresh({ planRev: 2, round: null });
+  assert.equal($(w, '#plan-original').textContent, 'Updated brief.');
+  assert.equal($(w, '#plan-see').textContent, 'See decisions');
+  $(w, '#plan-see').click();
+  assert.ok($(w, '.plan-decisions'));
+  inspect('Decisions 1/2', 2);
+  await refresh({ saved, decisions, round: { ...round, state: 'failed' } });
+  inspect('Review Failed', 4);
+  await refresh({ saved, decisions, round });
+  inspect('Review 0 P0', 4);
+  await refresh({ saved, decisions, round: { ...round, stale: true } });
+  inspect('Review Stale', 4);
+  assert.deepEqual(w.planPosts, []);
+});
+
+test('Chat leaves the section and filters intact and a disappearing plan cannot send its draft to another plan', async () => {
+  const w = await page(full(), (url) => url.includes(PLAN.id) ? TALK : { messages: [{ role: 'user', run: 1, text: 'Other plan.' }] });
+  $(w, '#plan-back').click();
+  $(w, '#plan-filter-Needs-you').click();
+  const q = $(w, '#plan-query');
+  q.value = PLAN.id;
+  q.dispatchEvent(new w.Event('input'));
+  $(w, `#plan-resume-${PLAN.id}`).click();
+  $(w, '#plan-stage-1').click();
+  for (const label of ['Chat', 'Request a change', 'Chat · draft']) {
+    if (label === 'Chat · draft') await chat(w, 'Unsent question', false);
+    const b = $(w, label === 'Request a change' ? '#plan-change' : '#plan-show-chat');
+    assert.equal(b.textContent, label);
+    b.click();
+    assert.equal(w.document.activeElement, $(w, '#plan-chat-input'));
+    assert.ok($(w, '#plan-original'));
+    assert.match(log(w), /Plan it/);
+    assert.doesNotMatch(log(w), /Other plan/);
+  }
+  assert.equal($(w, '#plan-back').textContent, '← Saved plans');
+  $(w, '#plan-back').click();
+  assert.equal($(w, '#plan-query').value, PLAN.id);
+  assert.ok($(w, '#plan-filter-Needs-you.active'));
+  assert.equal(w.document.querySelectorAll('.plan-resume-row').length, 1);
+  $(w, `#plan-resume-${PLAN.id}`).click();
+  assert.ok($(w, '#plan-original'));
+  assert.equal($(w, '#plan-chat-input').value, 'Unsent question');
+  const form = $(w, '#plan-chat-form');
+  w.plansReply = reply([OLDER]);
+  advance(w, 30000); await settle(); await settle();
+  assert.match($(w, '.plan-resume').textContent, /no longer available/);
+  $(w, '#plan-clear').click();
+  $(w, `#plan-resume-${OLDER.id}`).click();
+  await settle(); await settle();
+  form.dispatchEvent(new w.Event('submit', { cancelable: true }));
+  assert.equal($(w, '#plan-chat-input').value, '');
+  assert.match(log(w), /Other plan/);
+  assert.doesNotMatch(log(w), /Plan it|Unsent question/);
+  assert.deepEqual(w.planPosts, []);
+});
+
 // A done turn with one choice left disappeared from Needs you. Counts also have to follow reads, not the visible subset.
 test('Saved plans filters keep unfinished choices and recount active and trashed rows after refresh', async () => {
   const batch = [1, 2].map((at) => ({ at, title: 'Part', body: 'Work', ui: false, mockupLines: null, mockupRanges: null,
@@ -447,8 +540,7 @@ test('stage 2 shows the category chip, revisit and open rows, the cost of + More
   $(w, '#plan-more').click();
   assert.match($(w, '#plan-bar').textContent, /Confirm \(plan 0123456789ab at rev 1\):Ask the planner for 2 more options of D-02/);
   $(w, '#plan-cancel').click();
-  const fetch = w.fetch;  // the lab reads its version's page (GET plan/mockup) and asks whether its frame was served
-  w.fetch = (url, opt) => (!opt && /^plan\/mockup(-seen)?\?/.test(url) ? Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve('<main></main>') }) : fetch(url, opt));
+  serveMockup(w);
   $(w, '#plan-dec-lab').click();
   assert.equal($(w, '.plan-decisions'), null, 'stage 2 is gone');
   assert.ok($(w, '.plan-stage[data-stage="3"]'), 'stage 3 is in view');

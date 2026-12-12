@@ -15,7 +15,7 @@
     notice(h, box, r, api);
     studio.querySelectorAll('.onboard-work button, .onboard-work input, .onboard-work select, .onboard-work textarea').forEach((b) => {
       // Decisions disables its own Next button when it would send choices.
-      if (!b.matches(`#plan-prev, #plan-next, #plan-cancel, #plan-chat-toggle, .plan-dec-row, #plan-dec-next, #plan-dec-lab,
+      if (!b.matches(`#plan-prev, #plan-next, #plan-cancel, #plan-chat-toggle, #plan-change, #plan-see, .plan-dec-row, #plan-dec-next, #plan-dec-lab,
         .plan-rv-link, [id^="plan-rv-filter-"], [id^="plan-file-dec-"], [data-pin], #plan-compare, #plan-mock-ver,
         #plan-mock-fit, #plan-mock-back, [id^="plan-mock-vp-"], [id^="plan-mock-theme-"]`)) b.disabled = true;
     });
@@ -72,6 +72,7 @@
     const start = (label, id) => api.button(h, label, 'btn btn-primary', id, Boolean(!r.list || r.failed || r.readOnly), () => api.screen('new'));
     head.append(heading, picker(h, view, api.select), start('+ New plan', 'plan-new'));
     box.append(head, filters(h, api, state, counts, paint));
+    if (draft.missing) box.append(h('p', 'plan-list-status', `Plan ${draft.missing} is no longer available. Your draft stays with that plan.`));
     if (r.failed || r.readOnly || !r.list) {
       const status = h('div', 'plan-list-status');
       notice(h, status, r, api);

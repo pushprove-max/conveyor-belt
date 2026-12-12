@@ -51,6 +51,10 @@ async function page(query, plans = {}, d = full()) {
   return w;
 }
 const step = (w, n) => $(w, `#plan-stage-${n}`);
+function newPlan(w) {
+  $(w, '#plan-back').click();
+  $(w, '#plan-new').click();
+}
 const at = (w) => $(w, '.plan-studio [aria-current="step"]').dataset.stage;
 
 // Bug it catches: the strip drawn out of the owner's order, or a key that opens a destination other than the one at
@@ -108,12 +112,11 @@ test('the stepper foot spaces its controls across the row', async () => {
   assert.equal(w.getComputedStyle($(w, '.plan-foot')).justifyContent, 'space-between');
 });
 
-// Bug it catches: completion counted from the stage reached rather than from the saved artifacts: Mockup lab opening
-// once Decisions is shown, though no decision is saved.
-test('a saved plan opens Decisions and nothing after it', async () => {
+// Bug it catches: inspecting the mockup counts as saving decisions and unlocks Next.
+test('a saved plan opens Decisions without unlocking the next action', async () => {
   const w = await page('?tab=plan', { sample: [PLAN] });
   assert.ok(!step(w, 2).disabled, 'Decisions opens');
-  assert.ok(step(w, 3).disabled, 'Mockup lab stays shut');
+  assert.ok(!step(w, 3).disabled, 'Mockup can be inspected');
   $(w, '#plan-next').click();
   assert.equal(at(w), '2');
   assert.ok(step(w, 1).classList.contains('plan-step-done'), 'Start plan is done from the saved record');
@@ -223,6 +226,7 @@ test('Start plan refuses a blank brief: the bar says why and nothing is armed or
 // and the brief kept after a start, so the next plan starts from the last one's draft.
 test('Start plan makes a new plan from a fresh draft, apart from Run turn again of a saved one', async () => {
   const w = await page('?tab=plan', { sample: [FAILED] });
+  newPlan(w);
   type(w, '#plan-brief', 'Add a retry list');
   $(w, '#plan-start').click();
   $(w, '#plan-confirm').click();
@@ -243,6 +247,7 @@ test('Start plan makes a new plan from a fresh draft, apart from Run turn again 
 // the start was in flight was lost with no word. The start's answer is held on a promise until the text is typed.
 test('a brief edited while Start plan is in flight keeps the edit when the start is taken', async () => {
   const w = await page('?tab=plan', { sample: [FAILED] }), post = w.fetch;
+  newPlan(w);
   let go;
   const held = new Promise((r) => { go = r; });
   w.fetch = (url, opt) => (opt && url === 'api/plans' ? held.then(() => post(url, opt)) : post(url, opt));
@@ -325,6 +330,7 @@ test('an armed confirmation ends when the plan\'s planRev changes, and nothing i
 // while a run was live still started a paid run once that run had ended (a new planRev) inside that window.
 test('Confirm and run reads the plan list again and sends nothing once the rev changed there', async () => {
   const w = await page('?tab=plan', { sample: [{ ...PLAN, state: 'running', planRev: 2 }] });
+  newPlan(w);
   type(w, '#plan-brief', 'Add a retry list');
   $(w, '#plan-start').click();
   assert.match(barText(w), /Confirm \(plan 0123456789ab at rev 2\)/);
@@ -365,6 +371,9 @@ test('each running plan has its own Stop run, armed on its rev, and a run starte
 // and a record typed for one source kept for the next (an issue number sent as a research report).
 test('Stage 1 draws no inline style, and a plan\'s text shows as text', async () => {
   const w = await page('?tab=plan', { sample: [{ ...PLAN, title: '<img src=x>' }] });
+  const p = $(w, '#panel-plan');
+  assert.ok(!p.querySelector('img') && p.textContent.includes('<img src=x>'));
+  newPlan(w);
   $(w, '#plan-src-issue').click();
   choose(w, '#plan-record', '#41');
   $(w, '#plan-src-report').click();
@@ -374,10 +383,8 @@ test('Stage 1 draws no inline style, and a plan\'s text shows as text', async ()
   choose(w, '#plan-rv1-cli', 'opencode');  // a CLI that takes a model typed in (Other…)
   choose(w, '#plan-rv1-model', '*other');
   $(w, '#plan-start').click();
-  const p = $(w, '#panel-plan');
   assert.ok($(w, '#plan-record') && $(w, '#plan-rv1-other') && $(w, '#plan-confirm'), 'the record, Other… field and bar are drawn');
   assert.deepEqual(Array.from(p.querySelectorAll('[style]'), (e) => e.outerHTML.slice(0, 80)), []);
-  assert.ok(!p.querySelector('img') && p.textContent.includes('<img src=x>'));
 });
 
 // Bug it catches: GitHub issue, Research report and Foreman note showed a text field, so the owner typed the record
@@ -416,11 +423,12 @@ test('Open opens an older plan in the stepper and sends nothing', async () => {
   const plans = { sample: [{ ...PLAN, saved: { decision: false, filed: false, mockup: false, review: false } }, older] };
   const w = await page('?tab=plan', plans);
   assert.match($(w, '.plan-head').textContent, /Plan 0123456789ab/);
-  assert.ok(step(w, 3).disabled, 'the newest plan has no decision: Mockup lab is shut');
+  step(w, 2).click();
+  assert.ok($(w, '#plan-next').disabled, 'the newest plan has no decision: Next is shut');
   $(w, '#plan-back').click();
   $(w, `#plan-resume-${older.id}`).click();
   assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/);
-  assert.ok(!step(w, 3).disabled, 'the older plan\'s saved decision opens Mockup lab');
+  assert.ok(!$(w, '#plan-next').disabled, 'the older plan\'s saved decision opens Mockup lab');
   assert.equal(at(w), '2', 'Open shows Decisions');
   assert.ok($(w, '.plan-decisions'), 'Decisions is drawn');
   $(w, '#plan-prev').click();
@@ -616,6 +624,7 @@ test('the stepper shows the plan in view\'s spend of its cap on stage 1, and the
 test('Start plan shows the mean runUsd of the plan list, no estimate with none, and the new mean on the next list read', async () => {
   const plans = { sample: [{ ...PLAN, runUsd: 0.1 }, { ...PLAN, id: 'ba9876543210', runUsd: 0.3 }, { ...PLAN, id: 'abcdefabcdef', runUsd: null }] };
   const w = await page('?tab=plan', plans);
+  newPlan(w);
   const btn = () => $(w, '#plan-start');
   assert.equal(btn().textContent, 'Start plan (est. ~$0.20)');
   assert.equal(btn().className, 'btn btn-primary', 'the button keeps its class');
@@ -630,6 +639,7 @@ test('Start plan shows the mean runUsd of the plan list, no estimate with none, 
 // Issue 3269 (D2). Bug it catches: the button with its estimate no longer arms the start of a new plan in the bar.
 test('a click on Start plan with its estimate shows the confirm of a new plan in the bar', async () => {
   const w = await page('?tab=plan', { sample: [{ ...PLAN, runUsd: 0.16 }] });
+  newPlan(w);
   type(w, '#plan-brief', 'Add a retry list');
   const btn = [...w.document.querySelectorAll('button')].find((b) => b.textContent === 'Start plan (est. ~$0.16)');
   btn.click();

@@ -161,5 +161,25 @@
     const P = RP.priceFacts(p, RP.pricesShown(d), {}, {}), { r } = RP.seatPrice(P, P.priceAs(id));
     return r ? `${RP.usd(r.input)} / ${RP.usd(r.output)} per 1M` : 'No price (not listed)';
   }
-  window.PLAN_START = { el, seatPriceText, startUsd };
+  function fillBrief(ctx, talk, box = document.getElementById('plan-original')) {
+    const first = CT().planTalk(talk?.messages).find((m) => m.role === 'you');
+    const text = first ? first.text : talk?.failed ? 'Could not read the original brief.' :
+      talk?.messages ? 'No original brief was saved.' : 'Reading the original brief…';
+    box.replaceChildren();
+    ctx.text.fill(box, text, '', new Set(), 'why');
+  }
+  function original(h, ctx, plan, talk, button, chat, pick) {
+    const card = h('section', 'plan-stage plan-start'), box = h('p'), actions = h('div', 'row');
+    card.dataset.stage = '1';
+    box.id = 'plan-original';
+    box.className = 'why-full';
+    fillBrief(ctx, talk, box);
+    actions.append(button(h, 'Request a change', 'btn', 'plan-change', false, chat),
+      button(h, 'See decisions', 'btn btn-primary', 'plan-see', false, () => pick(2)));
+    card.append(h('h2', 'board-head', 'Original brief'), box,
+      h('p', null, 'Keep the original. Send a change to the planner, then check the new draft.'), actions,
+      groundChip(ctx, plan.ground), groundSteps(h, ctx, plan.ground));
+    return card;
+  }
+  window.PLAN_START = { el, seatPriceText, startUsd, original, fillBrief };
 })();
