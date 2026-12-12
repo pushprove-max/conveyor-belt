@@ -880,17 +880,17 @@ const mkPut = async (st, ok) => {
   return sent[0];
 };
 // Tab A's lab of host list host, after the change made by edit and the host's refusal of it, then tab B's list theirs
-// read by tab A, and a change of tab A that the host takes (pin 201 deleted): the pin 1 that PUT sent, and tab A's
-// copy of pin 1 under the next free number (202) when tab B changed pin 1 too.
+// read by tab A. Tab A deletes pins 200 and 201 so the retry fits the host's limit with both tab B's pin 1
+// and tab A's copy under the next free number (202).
 const mkRound = async (host, edit, theirs) => {
   const dr = {}, st = MK.stateOf(dr, { id: 'p1', pins: host });
   st.pins = st.pins.concat(mkPin(200), mkPin(201));
   edit(st.pins[0]);
   await mkPut(st, false);                                       // the host refuses the 201 pins
   MK.stateOf(dr, MK.listRead([{ id: 'p1', pins: theirs }], MK.mark())[0]);  // tab B's save; tab A reads it
-  st.pins = st.pins.filter((p) => p.num !== 201);
+  st.pins = st.pins.filter((p) => p.num !== 200 && p.num !== 201);
   const sent = await mkPut(st, true), copy = sent.find((p) => p.id === 'pin-202');
-  assert.equal(sent.length, copy ? 201 : 200);
+  assert.equal(sent.length, 200);
   return [sent.find((p) => p.id === 'pin-1'), copy];
 };
 const mkHost = () => Array.from({ length: 199 }, (_, i) => mkPin(i + 1));
