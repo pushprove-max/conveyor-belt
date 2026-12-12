@@ -140,7 +140,83 @@
     return [`@${j.at}`, [said].concat(more).join(' · ')];
   }
   const fill = (ctx, el, s) => ctx.text.fill(el, s, '', new Set(), 'why');
-  function issueEl(h, ctx, x, j, st, api) {
+  function sourceOf(p, data, n) {
+    if (!obj(data) || !Number.isInteger(data.rev) || data.rev !== p.planRev
+      || !(data.markdown === null || typeof data.markdown === 'string')
+      || data.mockup !== p.batch[0].batchMockup || !Array.isArray(data.issues) || data.issues.length !== n
+      || !data.issues.every((x) => obj(x) && typeof x.body === 'string' && typeof x.title === 'string')) return null;
+    return data;
+  }
+  function canEdit(p, source) {
+    return source != null && source.rev === p.planRev && typeof source.markdown === 'string' && p.batchFresh === true
+      && !p.deletedAt && !p.frozen && p.filing == null && !window.CT_SHELL.planBusy([p]);
+  }
+  function readSource(api, st, n) {
+    const { plan: p, repo } = api;
+    if (st.read?.rev === p.planRev && st.read.frozen === p.frozen) return st.read;
+    const read = { rev: p.planRev, frozen: p.frozen, message: 'Reading the saved draft…' };
+    st.read = read;
+    window.fetch(`api/plans/${encodeURIComponent(p.id)}/draft?repo=${encodeURIComponent(repo)}`)
+      .then((res) => res.ok ? res.json() : null)
+      .then((data) => {
+        read.source = sourceOf(p, data, n);
+        if (!read.source) throw new Error();
+      }).catch(() => { read.message = 'Could not read this revision. Reload the page to try again.'; })
+      .finally(api.paint);
+    return read;
+  }
+  function disclosure(h, label, body, key) {
+    const d = h('details', 'plan-file-md');
+    d.dataset.markdown = key;
+    d.append(h('summary', null, label), h('pre', 'plan-file-body', body));
+    return d;
+  }
+  function editor(h, api, source) {
+    const { dr, plan: p } = api;
+    dr.edit ||= {};
+    if (dr.edit[p.id]?.rev !== source.rev) dr.edit[p.id] = { ...source, issues: source.issues.map((x) => ({ ...x })) };
+    const edit = dr.edit[p.id], box = h('div', 'plan-stage');
+    function field(label, item, key, id) {
+      const row = h('label', null, label), input = h(key === 'title' ? 'input' : 'textarea', 'field');
+      input.id = `plan-edit-${id}`;
+      if (key !== 'title') input.rows = 6;
+      input.value = item[key];
+      input.addEventListener('input', () => { item[key] = input.value; });
+      row.append(input);
+      box.append(row);
+    }
+    box.append(h('h3', null, `Edit draft · rev ${edit.rev}`), h('small', null, 'Changes stay in this tab. The preview and filing use the saved draft.'));
+    field('Plan Markdown', edit, 'markdown', 'plan');
+    edit.issues.forEach((x, i) => {
+      field(`${i + 1} · Issue title`, x, 'title', `title-${i}`);
+      field('Issue body', x, 'body', `body-${i}`);
+    });
+    return box;
+  }
+  function planSource(h, api, read) {
+    const { plan: p } = api, { source } = read;
+    if (!source) return h('p', 'board-from', read.message);
+    const card = h('article', 'plan-stage'), top = h('div', 'plan-bar-row');
+    const frozen = p.frozen || p.filing != null, current = frozen || p.batchFresh === true;
+    top.append(h('h3', 'grow', current ? 'Plan · current' : 'Plan · outdated'));
+    card.append(top);
+    if (frozen) card.append(h('small', null, 'Filing froze this batch. You can read it here.'));
+    else if (!current) card.append(h('small', null, 'The decisions or mockup changed. Draft the issues again in Review.'));
+    if (source.markdown === null) card.append(h('small', null, 'This batch names another plan file. You can read its issues below.'));
+    else {
+      card.append(disclosure(h, 'Read plan Markdown', source.markdown, 'plan'));
+      if (!frozen) {
+        const enabled = !api.busy && canEdit(p, source), open = enabled && read.editing;
+        const button = h('button', 'btn', open ? 'Close' : 'Edit draft');
+        button.type = 'button'; button.id = 'plan-edit'; button.disabled = !enabled;
+        button.addEventListener('click', () => { read.editing = !open; api.paint(); });
+        top.append(button);
+        if (open) card.append(editor(h, api, source));
+      }
+    }
+    return card;
+  }
+  function issueEl(h, ctx, x, j, st, api, raw) {
     const s = statesOf(x, j, st.yes[x.at]), card = h('article', `plan-file-issue${x.at === 1 ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
     card.dataset.at = String(x.at);
     top.append(h('strong', 'plan-file-pos', x.pos));
@@ -163,9 +239,8 @@
       v.append(h('strong', 'why-label', `${SEE.slice(3)}:`), fill(ctx, h('span'), s.text));
       card.append(v);
     }
-    const d = h('details', 'plan-file-md'), pre = h('pre', 'plan-file-body', x.body);
-    d.append(h('summary', null, 'Exact Markdown body, as it is filed (a Depends on line names @k by its number once @k is filed)'), pre);
-    card.append(d);
+    card.append(disclosure(h, 'Exact Markdown body, as it is filed (a Depends on line names @k by its number once @k is filed)', x.body, x.pos));
+    if (raw) card.append(disclosure(h, 'Issue Markdown', raw.body, `source-${x.at}`));
     return card;
   }
   // The filing journal of plan p: what to do next, then an issue a line.
@@ -183,14 +258,11 @@
     const box = root.querySelector('#plan-file-preview');
     if (!box) return () => {};
     const top = box.scrollTop, plan = box.dataset.plan;
-    const open = new Set(Array.from(box.querySelectorAll('.plan-file-issue'), (c) => (c.querySelector('details.plan-file-md[open]') ? c.dataset.at : null)).filter(Boolean));
+    const open = new Set(Array.from(box.querySelectorAll('[data-markdown][open]'), (d) => d.dataset.markdown));
     return () => {
       const now = root.querySelector('#plan-file-preview');
       if (!now || now.dataset.plan !== plan) return;
-      now.querySelectorAll('.plan-file-issue').forEach((c) => {
-        const d = c.querySelector('details.plan-file-md');
-        if (d && open.has(c.dataset.at)) d.open = true;
-      });
+      now.querySelectorAll('[data-markdown]').forEach((d) => { d.open = open.has(d.dataset.markdown); });
       now.scrollTop = top;
     };
   }
@@ -348,14 +420,17 @@
     if (g.why) foot.append(h('span', 'board-from', g.why));
     box.append(foot);
     if (filing) box.append(receiptEl(h, ctx, p, filing));
-    list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api)));
-    if (refused) box.append(h('p', 'board-from', REFUSED));
-    else if (!list.length && !error) box.append(h('p', 'board-from', 'Open Review to draft the issues.'));
+    if (list.length) {
+      const read = readSource(api, st, list.length);
+      box.append(planSource(h, api, read));
+      list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1])));
+    } else if (refused) box.append(h('p', 'board-from', REFUSED));
+    else if (!error) box.append(h('p', 'board-from', 'Open Review to draft the issues.'));
     const page = h('div', 'plan-file-page');
     col.append(sec);
     split.append(col, box);
     page.append(split, ...tail);
     return page;
   }
-  window.PLAN_FILE = { batchOf, filingOf, visibleNeed, statesOf, stateOf, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, el };
+  window.PLAN_FILE = { sourceOf, canEdit, batchOf, filingOf, visibleNeed, statesOf, stateOf, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, el };
 })();

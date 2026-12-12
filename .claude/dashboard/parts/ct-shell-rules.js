@@ -335,7 +335,7 @@
     if (s.n === 3) return { num, count: c.version || 'Optional', line: `${c.version || 'No version yet'} · ${c.pins} open pins` };
     if (s.n === 4) return { num, count: c.review, line: `${c.findings} findings · ${c.open} open` };
     const line = c.issues === null ? 'Batch refused' : `${c.issues} issues`;
-    return { num, count: c.issues === 0 ? 'No draft' : line, line };
+    return { num, count: c.held ? 'Held' : c.issues === 0 ? 'No draft' : line, line };
   }
   // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;
   // decision, mockup, review and filed from its saved ({decision, mockup, review, filed}, lib/planrun.sh plansaved()),

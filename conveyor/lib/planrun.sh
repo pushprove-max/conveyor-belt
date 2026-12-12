@@ -930,7 +930,7 @@ plancmd() {
     start:*) planstart "$@" ;;
     list:0) planlist ;;
     list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
-    delete:3 | restore:3 | rename:4 | copy:4 | step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
+    read-draft:1 | delete:3 | restore:3 | rename:4 | copy:4 | step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -958,6 +958,7 @@ plancmd() {
           if [ "$c" = restore ]; then planlocked "$1" planrestore "$1" "$3"
           else planlocked "$1" planat "$1" "$3" plantrash "$1" '$now'; fi ;;
         rename|copy) planname "$c" "$@" ;;
+        read-draft) planreaddraft "$1" ;;
         step) m=$(planmsg "${!#}") || return; planlocked "$1" plango "$1" "$m" "" "" "${3:-}" "${5:-}" "${7:-}" ;;
         mockup) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" mockup ;;
         draft) m=$(plandraftmsg) || return; planlocked "$1" planat "$1" "${3:-}" plango "$1" "$m" draft ;;

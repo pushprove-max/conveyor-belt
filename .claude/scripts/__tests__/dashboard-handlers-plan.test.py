@@ -47,6 +47,7 @@ case $2 in
   preflight) [ ! -e "F/preflight-refuse" ] || { echo "conveyor: mockup line 3: <button>Start</button>" >&2; echo "conveyor: planissues: 1 line(s) of the mockup ui draw a control" >&2; exit 1; }
     echo "conveyor: plan $3 passes each check of its filing; nothing filed" ;;
   file) echo "conveyor: plan $3 is filed" ;;
+  read-draft) echo '{"rev":3,"markdown":"# Plan","issues":[],"mockup":null}' ;;
   list) echo '[{"id":"0123456789ab","run":1}]' ;;
 esac
 '''
@@ -275,6 +276,15 @@ class PlanRoutes(unittest.TestCase):
         path = '/api/plans/aaaaaaaaaaaa/log?repo=sample&cursor=0'
         r = dh.get(path, self.adm)
         self.assertEqual(r.status, 404, f'no_such_plan: GET {path} answered {r!r}')
+
+    def test_draft_requires_login_and_never_caches_source(self):
+        path = f'/api/plans/{ID}/draft?repo=sample'
+        self.assertEqual(dh.get(path).status, 401)
+        self.assertIn(dh.get(path.replace(ID, '..'), self.adm).status, (400, 404))
+        self.assert_nothing_ran('bad_draft_runs_nothing')
+        r = dh.get(path, self.adm)
+        self.assertEqual((r.status, r.headers.get('Cache-Control')), (200, 'no-store'))
+        self.assertEqual(r.json()['markdown'], '# Plan')
 
     def test_talk_read_gives_the_saved_messages(self):
         # Bug it catches: a plan resumed after a reload showed an empty chat, as no route gave its saved talk

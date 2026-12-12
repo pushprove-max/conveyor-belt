@@ -810,6 +810,7 @@
       right.append(bar(h, ctx, dr));
       return right;
     }
+    const busy = dr.busy || Boolean(r.failed || r.readOnly);
     let body;
     if (!s.open && s.n !== 4) {
       const missing = window.PLAN_STEPPER.missing(h, s);
@@ -819,7 +820,7 @@
     }
     else if (s.n === 1) body = [window.PLAN_START.original(h, ctx, plan, dr.talk[plan.id], button, showChat, pick)];
     else if (s.n === 2) {
-      body = [window.PLAN_DEC.el(h, ctx, { plan, dr, button, showChat, busy: dr.busy || Boolean(r.failed || r.readOnly), talk: (dr.talk[plan.id] || {}).messages,
+      body = [window.PLAN_DEC.el(h, ctx, { plan, dr, button, showChat, busy, talk: (dr.talk[plan.id] || {}).messages,
         labOpen: st.stages[2].open, reviewOpen: st.stages[3].open, run: (name) => run(name, false), pick: decide,
         custom: customize, turn, paint, stage: pick, go: (id) => {
           window.PLAN_DEC.stateOf(dr, plan.id).active = id;
@@ -827,9 +828,9 @@
           ctx.focusInto(document.getElementById('plan-question'));
         } })];
     } else if (s.n === 3) {
-      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy || Boolean(r.failed || r.readOnly), create: () => run('mockup', false), pin: toPin, paint: () => redraw(view.repo), iterate: pinsTurn, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
+      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy, create: () => run('mockup', false), pin: toPin, paint: () => redraw(view.repo), iterate: pinsTurn, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
     } else if (s.n === 4) {
-      body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy: dr.busy || Boolean(r.failed || r.readOnly), seat: seatFor, pick, draft: armDraft,
+      body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy, seat: seatFor, pick, draft: armDraft,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
         paint: () => redraw(view.repo), review: armReview, decide: decideFinding, decision: toDecision, pin: toPin })];
     } else body = [];
@@ -840,7 +841,7 @@
     // column and sticky preview (parts/plan-file.js).
     let tail = [chatEl(h, ctx, dr, plan), foot];
     if (s.n === 5 && s.open) {
-      body = [window.PLAN_FILE.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), preflight, file: () => run('file', false), draft: armDraft, approve: approveVisible, decision: toDecision }, tail)];
+      body = [window.PLAN_FILE.el(h, ctx, { plan, repo: view.repo, dr, busy, paint: () => redraw(view.repo), preflight, file: () => run('file', false), draft: armDraft, approve: approveVisible, decision: toDecision }, tail)];
       tail = [];
     }
     right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...body, ...tail);

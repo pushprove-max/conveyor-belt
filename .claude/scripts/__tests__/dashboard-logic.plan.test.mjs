@@ -402,9 +402,21 @@ test('planStages: a plan with a filing journal keeps stage 5 open though its rev
 
 // Stage 5's rules (parts/plan-file.js, window.PLAN_FILE), loaded on their own: they reach no page until el() draws.
 // controlRows reads a mockup's labels with the browser's HTML parser, here jsdom's.
-const pfCtx = { window: { DOMParser: new JSDOM('').window.DOMParser } };
+const pfCtx = { window: { CT_SHELL: CT, DOMParser: new JSDOM('').window.DOMParser } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), pfCtx);
 const PF = pfCtx.window.PLAN_FILE;
+
+test('a stale read, legacy batch, live run or frozen filing cannot seed an editable draft', () => {
+  const p = { planRev: 3, batchFresh: true, batch: [{ batchMockup: null }, { batchMockup: null }] };
+  const source = { rev: 3, markdown: '# Plan', mockup: null, issues: [1, 2].map((i) => ({ title: String(i), body: 'raw' })) };
+  assert.ok(PF.canEdit(p, PF.sourceOf(p, source, 2)));
+  assert.equal(PF.sourceOf(p, { ...source, rev: 2 }, 2), null);
+  assert.equal(PF.sourceOf(p, { ...source, issues: [] }, 2), null);
+  assert.ok(!PF.canEdit(p, { ...source, markdown: null }));
+  for (const change of [{ batchFresh: false }, { state: 'running' }, { round: { state: 'running' } }, { filing: {} }, { frozen: true }]) {
+    assert.ok(!PF.canEdit({ ...p, ...change }, source), JSON.stringify(change));
+  }
+});
 
 Object.assign(ctx.window, { PLAN_DEC: rvCtx.window.PLAN_DEC, PLAN_REVIEW: RV, PLAN_FILE: PF });
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-stepper.js', import.meta.url), 'utf8'), ctx);

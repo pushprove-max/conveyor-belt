@@ -16,7 +16,8 @@
     const { v, open: pins } = M.inView(M.versionsOf(plan).list, M.stateOf(dr, plan)), review = window.PLAN_REVIEW.roundOf(plan), { round } = review;
     const found = round ? round.findings : [];
     return { spend: spendOf(ctx, plan, ''), decided: D.decidedOf(dec, D.revisitOf(plan)), decisions: dec.length, version: v ? v.name : '', pins: pins.length,
-      review: reviewText(review, plan.saved), findings: found.length, open: found.filter((f) => !window.PLAN_REVIEW.dispOf(f)).length, issues: b.refused ? null : b.list.length };
+      review: reviewText(review, plan.saved), findings: found.length, open: found.filter((f) => !window.PLAN_REVIEW.dispOf(f)).length, held: window.PLAN_FILE.filingOf(plan, b.list.length).filing?.state === 'done',
+      issues: b.refused ? null : b.list.length };
   }
   function reviewText({ round, bad, left }, saved) {
     if (bad || left) return 'Unreadable';

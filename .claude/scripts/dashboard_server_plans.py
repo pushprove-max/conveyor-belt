@@ -60,6 +60,7 @@ PLAN_ID = re.compile(r'[0-9a-f]{12}')  # a plan's id, as planok() (lib/planrun.s
 PLAN_CURSOR = re.compile(r'0|[1-9][0-9]{0,8}')  # the count of events.jsonl lines the page has read
 PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, as planstart() takes --usd
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
+PLAN_DRAFT = re.compile(r'/api/plans/([^/]*)/draft')
 PLAN_TALK = re.compile(r'/api/plans/([^/]*)/talk')
 PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|draft|resume|stop|preflight|file|review|decide|rename|copy|delete|restore|pick)')
 PLAN_PINS = re.compile(r'/api/plans/([^/]*)/(pins)')  # the one PUT route: a POST of pins is no route (404)
@@ -708,22 +709,24 @@ class Plans:
 
     def plans_get(self, path):
         """GET /api/plans (the list), GET /api/plans/<id>/log (a run's events from the cursor) and GET
-        /api/plans/<id>/talk (the saved talk): any logged-in user's."""
+        /api/plans/<id>/talk (the saved talk) or /api/plans/<id>/draft (saved Markdown): any logged-in user's."""
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to see the plans')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, cursor = (query.get('repo') or [''])[0], (query.get('cursor') or [''])[0]
         log, talk = PLAN_LOG.fullmatch(path), PLAN_TALK.fullmatch(path)
-        if path != '/api/plans' and not log and not talk:
+        draft = PLAN_DRAFT.fullmatch(path)
+        if path != '/api/plans' and not log and not talk and not draft:
             return self.send_error(404)
         if (not globals()['REPO'].fullmatch(repo) or log and not (PLAN_ID.fullmatch(log.group(1)) and PLAN_CURSOR.fullmatch(cursor))
-                or talk and not PLAN_ID.fullmatch(talk.group(1))):
+                or talk and not PLAN_ID.fullmatch(talk.group(1)) or draft and not PLAN_ID.fullmatch(draft.group(1))):
             return self.reply(400, 'no repo, plan id or cursor of the shape the Board names')
         rec = self.plan_record(repo)
         if rec is None:
             return None
         script = (plan_log_script(rec[2], log.group(1), cursor) if log else plan_talk_script(rec[2], talk.group(1)) if talk
+                  else f'{rec[2]} plan read-draft {draft.group(1)}' if draft
                   else f'{rec[2]} plan list' + (' --all' if query.get('includeTrash') == ['1'] else ''))
         run = self.plan_host(rec[0], rec[1], script, PLAN_READ_LIMIT)
         if run is None:
@@ -735,7 +738,7 @@ class Plans:
         try:
             plans = json.loads(run.stdout)
         except ValueError:
-            return self.reply(502, 'the host gave no list of plans')
+            return self.reply(502, 'the host gave no draft' if draft else 'the host gave no list of plans')
         return self.json_reply(200, plans, {'Cache-Control': 'no-store', 'X-Plan-Access': 'write' if globals()['is_admin'](user) else 'read'})
 
     def plan_mockup(self):

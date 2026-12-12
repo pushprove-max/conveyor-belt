@@ -946,6 +946,11 @@ Plans:
   mockup from open pins** sends it, and the plan has that mockup, the turn gets that one in its place, under "The
   mockup of the plan that the owner's last message names". Each is the whole page when it is 300,000 bytes or less,
   else a line that says it is too large to give.
+- `plan read-draft <id>` reads the saved revision, plan Markdown, issues and mockup name. In **Issues**, open
+  **Read plan Markdown** or **Issue Markdown** to see the source. The filing preview shows the footer and the issue
+  numbers that replace `@1`, `@2` and so on. For a batch that names a file other than `plan`, only the issue source
+  is available. Once filing starts, you can read the frozen batch.
+  **Edit draft** keeps your changes in this tab while the draft is current and idle. Filing uses the saved draft.
 - `plan draft <id> [--rev <planRev>]` starts a turn that asks the planner to write the plan and its issues from the
   decisions as you chose them and the newest mockup: one fenced block that starts with three backticks and the word
   `plan`, and one that starts with three backticks and the word `issues` and holds a JSON array of issues with

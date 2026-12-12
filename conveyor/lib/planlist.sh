@@ -13,6 +13,26 @@ planvisible() {
     [ "$state" = active ] || plandie "Plan $1 is in Trash. Restore it first."
   fi
 }
+# Read the same batch as the preview, before heldform adds its footer and replaces dependencies.
+planreaddraft() (
+  local d=$PLANS/$1 a=$PLANS/$1/artifacts/decision b
+  exec {PIX}>>"$PLANS/index.lock" && flock -s "$PIX" || exit 1
+  if [ -f "$d/filing/batch.json" ]; then
+    a=$d/filing/plan
+    b=$(jq -c '{plan: .plan.name, mockup: .mockup.name, issues: [.issues[] | {title, body}]}' "$d/filing/batch.json") || exit 1
+    b=$(pfbatch <(printf '%s\n' "$b")) || b=''
+  elif [ -f "$a/batch" ] && [ ! -L "$a/batch" ]; then
+    b=$(pfbatch "$a/batch") || b=''
+  fi
+  [ -n "${b:-}" ] || { plandie "No readable draft. Run plan draft $1."; exit 2; }
+  local source=/dev/null
+  if jq -e '.plan == "plan"' <<<"$b" >/dev/null; then
+    source=$a/plan
+    [ -f "$source" ] && [ ! -L "$source" ] || { plandie "No saved plan Markdown. Run plan draft $1."; exit 2; }
+  fi
+  jq -c --slurpfile record "$d/plan.json" --rawfile md "$source" \
+    '{rev: $record[0].planRev, markdown: (if .plan == "plan" then $md else null end), issues, mockup}' <<<"$b"
+)
 planrestore() { planat "$1" "$2" plantrash "$1" null; }
 planidle() {
   local id=$1 filing
@@ -30,13 +50,14 @@ plantrash() {
 # mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
 # review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
 # (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()), pins (planpins()),
-# ground (the record's, pending when it has none); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
+# frozen (whether filing/batch.json exists), ground (the record's, pending when it has none); [] with none.
+# Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
 # bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
 # The reads hold the index lock shared, and each writer of a plan holds it (planlocked()), so each value of a plan is
 # of one state of it. Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
 # --rev` made on that list wrote over the newer choice; or a Decisions tick that its decisions did not give.
 planlist() {
-  local f id state u b out=()
+  local f id state u b frozen out=()
   [ -d "$PLANS" ] || { echo '[]'; return 0; }
   u=$(planseatusd) || return 1
   (
@@ -48,9 +69,11 @@ planlist() {
         state=$(planvisibility "$id") || exit 1
         [ "$state" = active ] || continue
       fi
+      frozen=false
+      [ ! -f "$PLANS/$id/filing/batch.json" ] || frozen=true
       b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" && planshared "$id" \
         && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id" && planpins "$id") \
-        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 13 then .[0] + {ground: (.[0].ground // "pending"), spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
+        && out+=("$(jq -cs --argjson frozen "$frozen" --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 13 then .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
           seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11], pins: .[12]} else error("not 13 values") end' <<<"$b")") \
         || exit 1
     done

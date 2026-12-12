@@ -47,11 +47,17 @@ const mapped = (r2, r3) => [item(1, 'Plan stepper', B1), item(2, 'Inbox', `${B1}
 // The page on Plan's stage 5 with plan as the list's newest. A POST to api/plans… is kept in w.planPosts; a preflight
 // is answered with w.preflight ({status, text}), any other with 200. After a File (POST …/file), the plan list holds
 // the plan as filed, as the host's does. A read of a mockup is answered once hold resolves.
-async function page(plan, hold = Promise.resolve()) {
+async function page(plan, hold = Promise.resolve(), label) {
   const w = v2({ query: '?tab=plan' }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
   w.planPosts = [];
   w.preflight = { status: 200, text: `conveyor: plan ${ID} passes each check of its filing; nothing filed` };
+  w.draftReply = (url) => {
+    assert.equal(url, `api/plans/${ID}/draft?repo=sample`);
+    const issues = batch(WORDS).map(({ title, body }) => ({ title, body }));
+    issues[2].body += '\nDepends on: @2\n';
+    return { rev: plan.planRev, markdown: '# Saved\n', issues, mockup: 'v1' };
+  };
   w.fetch = (url, opt) => {
     // GET plan/mockup&source=1: a mockup version's source (PLAN_MOCKUP.readDoc), counted in w.mockupReads, its name
     // kept in w.mockupNames; without it, the page as the server cleans it, which has no control (bug: the map counted
@@ -75,10 +81,48 @@ async function page(plan, hold = Promise.resolve()) {
   deliver(w, full());
   await settle(); await settle();
   $(w, '.plan-resume-row .btn').click();
-  $(w, '#plan-stage-5').click();
+  $(w, label ? `[aria-label="Issues ${label}"]` : '#plan-stage-5').click();
   await settle();
   return w;
 }
+test('Issues 3 issues keeps the saved @2 out of the filed preview and its footer out of the editor', async () => {
+  const items = batch(WORDS);
+  items[2].body += '\nDepends on: #202\nPlan: plan abcd';
+  const w = await page({ ...PLAN, batch: items, batchFresh: true }, undefined, '3 issues');
+  for (const [key, label, text] of [['plan', 'Read plan Markdown', '# Saved\n'], ['source-3', 'Issue Markdown', B3 + '\nDepends on: @2\n']]) {
+    const d = $(w, `[data-markdown="${key}"]`);
+    assert.equal(d.querySelector('summary').textContent, label);
+    d.querySelector('summary').click();
+    assert.ok(d.open);
+    assert.equal(d.querySelector('pre').textContent, text);
+  }
+  $(w, '#plan-edit').click();
+  const input = $(w, '#plan-edit-body-2');
+  assert.equal(input.value, B3 + '\nDepends on: @2\n');
+  input.value = 'local';
+  input.dispatchEvent(new w.Event('input'));
+  $(w, '#plan-edit').click();
+  $(w, '#plan-edit').click();
+  assert.equal($(w, '#plan-edit-body-2').value, 'local');
+  assert.equal($(w, '[data-markdown="source-3"][open] pre').textContent, B3 + '\nDepends on: @2\n');
+  assert.equal($(w, '[data-markdown="@3"] pre').textContent, items[2].body);
+  assert.deepEqual(w.planPosts, []);
+});
+
+test('Issues No draft explains the empty preview without offering edits', async () => {
+  const w = await page({ ...PLAN, batch: null }, undefined, 'No draft');
+  assert.match($(w, '#plan-file-preview').textContent, /Open Review to draft the issues/);
+  assert.equal($(w, '#plan-edit'), null);
+});
+
+test('Issues Held reads the filed numbers and frozen source without reopening the editor', async () => {
+  const w = await page({ ...PLAN, batchFresh: true, frozen: true, filing: filed(PLAN) }, undefined, 'Held');
+  assert.equal(chip(w, 3, 'created'), 'Created #100103');
+  assert.equal(chip(w, 3, 'held'), 'Held');
+  assert.equal($(w, '[data-markdown="plan"] pre').textContent, '# Saved\n');
+  assert.equal($(w, '#plan-edit'), null);
+});
+
 async function preflight(w, status, text) {
   w.preflight = { status, text };
   $(w, '#plan-preflight').click();
