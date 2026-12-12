@@ -10,11 +10,13 @@
 # annotations, pick}. pick: "recommended" (the option the picker marked "(Recommended)"), "option" (another option, or
 # several), "typed" (the owner's own words in a picker) or "prompt" (a typed message). The id is lib/rulings.sh's: two
 # answers can land in one second from one session or from two, so the second alone is not an id.
-# A picker answer prints one short line with its id(s) and closes the Board's open decision ask-records-decision.sh
-# opened for it. A typed message closes each open picker decision asked before it, answered "declined: the owner
-# wrote a message instead", and prints nothing once logged. Either says so when it could not be logged.
+# In --terminal mode this hook logs messages and answers, returning the ruling for a picker answer. The terminal
+# handles displaced questions and decision.sh closes the matching row. In Claude a picker answer prints its id(s)
+# and closes the decision ask-records-decision.sh opened. A typed message closes each earlier open picker as
+# "declined: the owner wrote a message instead" and prints nothing once logged. Both report log failures.
 set -uo pipefail
 INPUT=$(cat)
+MODE=${1:-}
 . "${BASH_SOURCE[0]%/*}/lib/hook-fire-log.sh" 2>/dev/null && hook_fire_log_arm "$INPUT"
 . "${BASH_SOURCE[0]%/*}/lib/rulings.sh"
 
@@ -26,7 +28,7 @@ ROOT=${CLAUDE_PROJECT_DIR:-$(printf '%s' "$INPUT" | jq -r '.cwd // empty' 2>/dev
 # Hook feedback and local-command text are machine text, as is a message that is nothing but notification blocks.
 # Hook feedback is only the harness's own opening, "<Event>[:<tool>] hook feedback:" or "... hook error:": the
 # owner's words about a hook ("Fix hook error handling") are theirs and are logged.
-[ "$EVENT" = UserPromptSubmit ] && printf '%s' "$INPUT" | jq -e '(.prompt // "")
+[ "$MODE" != --terminal ] && [ "$EVENT" = UserPromptSubmit ] && printf '%s' "$INPUT" | jq -e '(.prompt // "")
     | test("^\\s*(<(local-command-|user-prompt-submit-hook)|(Stop|SubagentStop|PreToolUse|PostToolUse|UserPromptSubmit|SessionStart|SessionEnd|PreCompact|Notification)(:[A-Za-z0-9_-]+)? hook (feedback|error):)")
       or (gsub("<(task-notification|system-notification|system-reminder)>[\\s\\S]*?</\\1>"; "") | test("\\A\\s*\\z"))' \
     >/dev/null 2>&1 && exit 0
@@ -34,6 +36,7 @@ ROOT=${CLAUDE_PROJECT_DIR:-$(printf '%s' "$INPUT" | jq -r '.cwd // empty' 2>/dev
 notlogged() { # <why>
   HOOK_FIRE_ADVISE=1
   local m="ruling NOT logged: $1. Record the answer by hand; there is no id to cite."
+  if [ "$MODE" = --terminal ]; then printf '%s\n' "$m" >&2; exit 1; fi
   if [ "$EVENT" = PostToolUse ]; then jq -cn --arg m "$m" '{hookSpecificOutput:{hookEventName:"PostToolUse", additionalContext:$m}}'
   else printf '%s\n' "$m"; fi
   exit 0
@@ -63,6 +66,7 @@ RND=$(od -An -N3 -tx1 /dev/urandom | tr -d ' \n')
 # one. Empty elsewhere. The ledger is the project's, the one its Board reads, never the plugin install's own checkout.
 DECIDE="${BASH_SOURCE[0]%/*}/../scripts/decision.sh"
 OPEN_ROWS=$(
+  [ "$MODE" != --terminal ] || exit 0
   owner_session "${ROOT:-.}" || exit 0
   rows=$(bash "$DECIDE" list 2>/dev/null) || rows='[]'
   jq -c 'map(select(.answeredAt == null))' <<<"$rows" 2>/dev/null || echo '[]'
@@ -107,7 +111,7 @@ fi
 
 # The answer is a label, a comma-joined list of labels (multiSelect), or text the owner typed. "(Recommended)" marks
 # the suggested option. A whole-label match comes first: a label may itself hold ", ".
-ROWS=$(printf '%s' "$INPUT" | jq -c --arg pre "$PREFIX" --arg stamp "$STAMP" --arg rnd "$RND" --arg utc "$UTC" --arg time "$TIME" '
+ROWS=$(printf '%s' "$INPUT" | jq -c --arg mode "$MODE" --arg pre "$PREFIX" --arg stamp "$STAMP" --arg rnd "$RND" --arg utc "$UTC" --arg time "$TIME" '
   . as $in | ($in.tool_response // {}) as $r
   | ($r.questions // $in.tool_input.questions // []) | to_entries[]
   | .key as $k | .value as $q
@@ -117,13 +121,15 @@ ROWS=$(printf '%s' "$INPUT" | jq -c --arg pre "$PREFIX" --arg stamp "$STAMP" --a
   | {id:"\($pre)-\($stamp)-\($k + 1)-\($rnd)", utc:$utc, time:$time, session:$in.session_id, cwd:$in.cwd,
      source:"ask", header:($q.header // null), question:$q.question, answer:$a,
      annotations:(($r.annotations // $in.tool_input.annotations // {})[$q.question]),
-     pick:((if $labels | index($a) then [$a] elif $a != "" and ($parts | all(. as $p | $labels | index($p))) then $parts
+     pick:((if $mode == "--terminal" then $r.selected
+            elif $labels | index($a) then [$a] elif $a != "" and ($parts | all(. as $p | $labels | index($p))) then $parts
             else null end) as $chosen
            | if $chosen == null then "typed" elif any($chosen[]; test("\\(Recommended\\)")) then "recommended"
              else "option" end)}' 2>/dev/null)
 [ -n "$ROWS" ] || exit 0
 # An id is only announced once it is on disk: a note citing an id the log never received would fail the gate.
 append_log "$ROWS" || notlogged "could not write $LOG"
+if [ "$MODE" = --terminal ]; then printf '%s\n' "$ROWS"; exit 0; fi
 # Each answered question closes the row ask-records-decision.sh opened for it (same id rule, on any day: a picker asked
 # before midnight is answered after it). A reused header names an older row asking something else: that row is not
 # this answer's, so the question must match too; of several, the latest asked. With no such row, the open decision a

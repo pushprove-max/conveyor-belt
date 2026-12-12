@@ -4,7 +4,7 @@ import json
 import select
 import sys
 
-from . import client, common, common_claim, context, run, start, step
+from . import client, common, common_claim, context, history, picker, run, start, step
 
 # Each supported CLI supplies a driver and an action reader for its executable.
 DRIVERS = {}
@@ -51,18 +51,27 @@ def _checks():
 
 
 def _session(driver, reader, record):
-    sid = record["mark"]
     if common.locked(_save, record, record["nativeId"]):
         return 1
     print(start.title() + start.named(), flush=True)
     if not record["nativeId"] and (message := start.board_open()):
         print(message, flush=True)
     checks = _checks()
-    context.terminal_text(checks)
+    parts = context.terminal_text(checks)
+    resume = common.locked(picker.pending, history.History(record["mark"]))
+    if resume == 1:
+        return 1
+    return _conversation(driver, reader, record, checks, parts, resume)
+
+
+def _conversation(driver, reader, record, checks, parts, resume):
+    sid = record["mark"]
+    message = None
     while common.holds(sid):
-        if sys.stdin.isatty() and not select.select([sys.stdin], [], [], 1)[0]:
+        if not resume and not message and sys.stdin.isatty() and not select.select([sys.stdin], [], [], 1)[0]:
             continue
-        line = input().strip()
+        line = None if resume else message or input().strip()
+        message = None
         if not common.holds(sid):
             break
         if line == "/foreman off":
@@ -72,13 +81,18 @@ def _session(driver, reader, record):
                 return 1
             context.terminal_text(checks)
             continue
-        if not line:
+        if line == "":
             continue
         native = record["nativeId"]
-        parts = context.terminal_text(checks)
-        prompt = parts["state"] + "\n" + line
-        step.turn(driver, prompt, reader, native, None if native else lambda value: _save(record, value),
-                  rules=parts["start"] + "\n" + parts["rules"], owner=line)
+        if not resume:
+            parts = context.terminal_text(checks)
+        prompt = parts["state"] + "\n" + (line or "")
+        try:
+            step.turn(driver, prompt, reader, native, None if native else lambda value: _save(record, value),
+                      rules=parts["start"] + "\n" + parts["rules"], owner=line, resume=resume)
+        except picker.Message as exc:
+            message = str(exc)
+        resume = None
     common.locked(common_claim.told, sid)
     print("This terminal no longer holds the Foreman role.", file=sys.stderr)
     return 1

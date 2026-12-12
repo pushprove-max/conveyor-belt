@@ -17,7 +17,9 @@ SECONDS = 300
 MAX_BYTES = 4_194_304
 MAX_STEPS = 32
 INSTRUCTION = """Return one JSON object with one key. Use read for information, edit for a change,
-act for an owner action, ask for a question or reply for the final answer. Do not run commands."""
+act for an owner action, ask for a question or reply for the final answer. Do not run commands.
+ask takes header, question, options (2-4 objects with distinct label and description), and multiple (boolean).
+End at most one label with (Recommended). The terminal supplies free text."""
 
 
 class Pause(Exception):
@@ -151,14 +153,19 @@ def _dispatch(history, action_reader, request, confirmed, native):
     return history.dispatch(action_reader, request)
 
 
-def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules="", owner=None, wake=None):
+def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules="", owner=None, wake=None, resume=None):
     """The driver supplies default-model argv(id) and events(bytes). The action reader validates the
     value before use and returns the next prompt (including repairs), or None to finish."""
+    from . import picker
     from .history import History
 
     sid = common_claim.terminal_sid
-    history = History(sid)
-    if common.locked(history.begin, action_reader, owner, wake) != 0:
+    history = resume or History(sid)
+    if resume:
+        prompt = picker.answer(history, history.active[-1])
+        if prompt is None or prompt == 1:
+            return None
+    elif common.locked(history.begin, action_reader, owner, wake) != 0:
         return None
     for _ in range(MAX_STEPS):
         try:
@@ -171,6 +178,8 @@ def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules=
             print(f"Foreman paused: {reason}. The work is pending.", file=sys.stderr)
             return None
         prompt = common.locked(_dispatch, history, action_reader, request, confirmed, expected)
+        if "ask" in request and prompt != 1:
+            prompt = picker.answer(history, prompt)
         confirmed = None
         if prompt == 1:
             print("Foreman paused: could not confirm the holder. The work is pending.", file=sys.stderr)

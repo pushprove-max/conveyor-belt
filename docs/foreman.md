@@ -9,6 +9,13 @@ source it could not read. A fresh claim uses the Board's Open at start setting. 
 the Board alone. The Foreman reads the rules and state again for each message or wake. Each step gets
 the rules. Opening the terminal or clearing the conversation costs no model turn.
 
+When the Foreman asks a question, the Board shows the same choices. Press a number to select an option.
+For several choices, press each number once. Press Tab to type an answer or add a note to several choices.
+Press Enter to confirm. The terminal shows the ruling ID. Escape cancels without approval.
+If you type a message instead, the Foreman declines the question and reads your message.
+If you close the terminal, the open question comes back when you restart. An answer on the Board takes
+precedence over a later answer in the terminal.
+
 If the Foreman driver cannot confirm which conversation answered, it pauses and leaves the work pending.
 It ignores progress messages. It accepts one final request after the CLI exits successfully. Each step has
 5 minutes and 4 MiB of output. A turn has up to 32 steps, including corrections. If the driver reaches a

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>]
-#           | answer <id> <answer> [--asked-at <askedAt> | --correct] [--by <who>]
+#           | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>]
 #           | reopen <id> | list | rulings <term>... | growth <unit> <ruling-id> <subject> +<n>...
 #           | digest [<YYYY-MM-DD>] [--no-picks | --picks <ledger>...]
 # digest: the owner's day's page; dashboard.sh writes it beside data.js.
-# answer and answer --correct record the answer in the ledger and do nothing else: no answer is delivered to any pane
+# answer records the answer in the ledger. --picker also writes the ruling log. No answer is delivered to any pane
 # or session. The Foreman session and the dashboard read answers from the ledger.
 # --by <who>: who gave the answer (the Board's /answer gives `owner`), kept as a line {"by": <who>, "row": <the row it
 # wrote>} in the mark file beside the ledger (<ledger without .jsonl>.answeredby.jsonl), not in the row: an engine of
@@ -38,7 +38,7 @@
 # again: add exits 3 naming the earlier decision and its answer, prints that
 # decision's snapshot, and appends nothing. --reask with the new facts, logged in
 # the source, adds it anyway; a --reask of an existing id appends a fresh open
-# snapshot. Exit 1 is every other failure. ask-records-decision.sh refuses no
+# snapshot. Exit 1 is every other failure. In Claude, ask-records-decision.sh refuses no
 # picker on 3: it asks an open decision it repeats afresh with --reask, else adds
 # the picker's row with --reask.
 # --unit: the unit the decision holds, stored as the row's `unit`; the units mod reads it, never the id. Every
@@ -48,8 +48,9 @@
 # Test seams: CONVEYOR_MAIN; XDG_CONFIG_HOME (where the host file is); CONVEYOR_RULING_LOG.
 set -uo pipefail
 DIGEST_USAGE='digest [<YYYY-MM-DD>] [--no-picks | --picks <ledger>...]'
-USAGE="usage: decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] | answer <id> <answer> [--asked-at <askedAt> | --correct] [--by <who>] | reopen <id> | list | rulings <term>... | growth <unit> <ruling-id> <subject> +<n>... | $DIGEST_USAGE
-answer (and --correct) records the answer in the ledger only; it is delivered to no pane or session."
+USAGE="usage: decision.sh add <id> <question> <proposedDefault> <source> [--options '<JSON array>'] [--reask <what is new>] [--unit <unit>] | answer <id> <answer> [--asked-at <askedAt> | --correct] [--question <question>] [--picker] [--by <who>] | reopen <id> | list | rulings <term>... | growth <unit> <ruling-id> <subject> +<n>... | $DIGEST_USAGE
+answer records the answer in the ledger without sending it to a pane or session. --question checks the question text.
+--picker requires --asked-at and --question. It reads the picker event from stdin and also writes the ruling log."
 case ${1:-} in
   --help|-h) printf '%s\nexample: decision.sh add push-sample-project-abc123 "Push 3 commits?" "yes" "main, 2026-10-19"\n' "$USAGE"; exit 0 ;;
 esac
@@ -232,18 +233,21 @@ case "${1:-}" in
     # --asked-at: answer only the snapshot the caller read. A hook that read
     # its open rows before a reopen must not close the reopened ask.
     # ponytail: whole-second stamps; a reopen in the ask's own second passes.
-    asked="" correct=0 by=""
+    asked="" correct=0 by="" question="" picker=0
     [ $# -ge 3 ] || usage
     i=4
     while [ $i -le $# ]; do
       case ${!i} in
         --asked-at) j=$((i + 1)); [ $j -le $# ] && [ $correct = 0 ] || usage; asked=${!j}; i=$((i + 2)) ;;
+        --question) j=$((i + 1)); [ $j -le $# ] || usage; question=${!j}; i=$((i + 2)) ;;
+        --picker) picker=1; i=$((i + 1)) ;;
         --correct) [ -z "$asked" ] || usage; correct=1; i=$((i + 1)) ;;
         --by) j=$((i + 1)); [ $j -le $# ] && [[ ${!j} =~ ^[a-z][a-z0-9-]{0,31}$ ]] || usage; by=${!j}; i=$((i + 2)) ;;
         *) usage ;;
       esac
     done
     [ -n "$3" ] || die "an answer is required"
+    [ "$picker" = 0 ] || { [ -n "$asked" ] && [ -n "$question" ]; } || usage
     lock -x
     cur=$(fold) || exit 1
     prev=$(jq -c --arg id "$2" '.[] | select(.id == $id)' <<<"$cur")
@@ -258,6 +262,17 @@ case "${1:-}" in
     jq -e '.answeredAt == null' <<<"$prev" >/dev/null || die "decision $2 is already answered (to fix a wrong answer: answer $2 <answer> --correct)"
     [ -z "$asked" ] || jq -e --arg a "$asked" '.askedAt == $a' <<<"$prev" >/dev/null \
       || die "decision $2 was reopened after this answer read it"
+    [ -z "$question" ] || jq -e --arg q "$question" '.question == $q' <<<"$prev" >/dev/null \
+      || die "decision $2 changed its question"
+    # Hold the Board lock through the ruling write. A losing terminal must leave no approval.
+    if [ "$picker" = 1 ]; then
+      ruling=$(bash "${BASH_SOURCE[0]%/*}/../hooks/ruling-log.sh" --terminal) || exit 1
+      rid=$(jq -er --arg q "$question" --arg a "$3" 'select(.question == $q and .answer == $a) | .id' <<<"$ruling") \
+        || die "could not log the picker answer"
+      answered "" "$(jq -c --arg a "$3 ($rid)" --arg at "$(now)" '.answeredAt = $at | .answer = $a' <<<"$prev")" >/dev/null
+      printf '%s\n' "$ruling"
+      exit 0
+    fi
     # A growth grant is read by its ruling id; an answer without one grants nothing, so say so now, never refuse.
     ! jq -e --arg a "$3" '(.question | test("\\bgrow\\b.*[+][0-9]"; "i")) and ($a | test("r-[0-9]{8}-[0-9]{6}-[0-9a-z]+-[0-9a-z]+") | not)' <<<"$prev" >/dev/null \
       || echo "decision: warning: $2 asks to grow a test count and the answer holds no ruling id (r-YYYYMMDD-HHMMSS-...), so new-test-count.sh will read it as no grant" >&2

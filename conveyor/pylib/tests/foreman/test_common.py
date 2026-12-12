@@ -23,6 +23,7 @@ from pylib.foreman import (
     live,
     main,
     note,
+    picker,
     run,
     start,
     step,
@@ -368,6 +369,8 @@ class Terminal(Base):
     def setUp(self):
         super().setUp()
         os.environ.update(CLAUDE_CONFIG_DIR=self.t, XDG_STATE_HOME=self.t, XDG_DATA_HOME=self.t)
+        self.ledger = self.t + "/decisions.jsonl"
+        os.environ.update(XDG_CONFIG_HOME=self.t, CONVEYOR_HOOK_FIRE_LOG=self.t + "/fires", CONVEYOR_LEDGER=self.ledger)
         self.driver = mock.Mock(cli="codex")
         self.driver.exists.return_value = True
         self.driver.argv.side_effect = lambda native: [native]
@@ -396,6 +399,138 @@ class Terminal(Base):
     def launch(self, lines, *args):
         with mock.patch("sys.stdin", io.StringIO(lines)):
             return main.launch(["--cli", "codex", *args])
+
+    def question(self, multiple=False, question="Publish now?"):
+        ask = {"header": "Release", "question": question, "multiple": multiple,
+               "options": [{"label": "Yes (Recommended)", "description": "Publish"},
+                           {"label": "No", "description": "Wait"}]}
+        self.driver.events.side_effect = [[{"id": "one", "finished": True, "error": False, "text": json.dumps(req)}]
+                                          for req in ({"ask": ask}, {"reply": "OK"})]
+        return ask
+
+    def rows(self, name):
+        return [json.loads(line) for line in common._read(common.FD + "/" + name + ".jsonl", whole=True).splitlines()]
+
+    @mock.patch.object(step, "_run")
+    def test_picker_restart(self, paid):
+        """A new day and a reused header must not move a typed answer to the other question."""
+        ask = self.question()
+        wake = "<task-notification>ready</task-notification>"
+        with mock.patch.dict(os.environ, TZ="UTC+12"):
+            self.assertEqual(self.launch(wake + "\n"), 0, self.output.getvalue())
+        first = json.loads(common._read(self.ledger))
+        self.assertEqual(first["proposedDefault"], "Yes")
+        with mock.patch.dict(os.environ, TZ="UTC-12"):
+            ask["question"] = "Check docs?"
+            other = json.loads(picker._call("hooks/ask-records-decision.sh", "--terminal",
+                                            tool_input={"questions": [ask]}))
+            self.assertEqual(self.launch("\tWait for tests\n"), 0, self.output.getvalue())
+        owner, ruling = self.rows("rulings")
+        self.assertEqual((owner["pick"], owner["answer"]), ("prompt", wake))
+        self.assertEqual((ruling["pick"], ruling["answer"]), ("typed", "Wait for tests"))
+        rows = self.rows("turns")
+        self.assertEqual(rows[0]["data"], {"text": wake})
+        pick = rows[2]["data"]
+        self.assertEqual(pick, {"call": 2, "answer": ruling["answer"], "annotations": None,
+                                "rulingId": ruling["id"], "decisionId": first["id"]})
+        self.assertIn(ruling["id"], paid.call_args.args[2])
+        closed, untouched = json.loads(picker._call(picker.DECIDE, "list"))
+        self.assertEqual(closed["answer"], f"Wait for tests ({ruling['id']})")
+        self.assertEqual(untouched, other)
+
+    @mock.patch.object(step, "_run")
+    def test_picker_cancel(self, paid):
+        """Escape after selecting Yes must grant no release or further model step."""
+        self.question()
+        self.assertEqual(self.launch("ask\n1\x1b"), 0, self.output.getvalue())
+        self.assertEqual([r["source"] for r in self.rows("rulings")], ["prompt"])
+        self.assertEqual(json.loads(picker._call(picker.DECIDE, "list"))[0]["answer"], "declined: cancelled")
+        paid.assert_called_once()
+        self.reader.assert_not_called()
+
+    @mock.patch.object(step, "_run")
+    def test_picker_race(self, paid):
+        """A Board answer during input must prevent even a stray approval in the ruling log."""
+        self.question()
+
+        def board(_):
+            row = json.loads(common._read(self.ledger))
+            picker._call(picker.DECIDE, "answer", row["id"], "No", "--asked-at", row["askedAt"])
+            return ["Yes (Recommended)"], ""
+
+        with mock.patch.object(picker, "_input", board):
+            self.assertEqual(self.launch("ask\n"), 1, self.output.getvalue())
+        self.assertIn("already answered", self.output.getvalue())
+        self.assertEqual([r["source"] for r in self.rows("rulings")], ["prompt"])
+        self.assertEqual(json.loads(picker._call(picker.DECIDE, "list"))[0]["answer"], "No")
+        paid.assert_called_once()
+
+    @mock.patch.object(step, "_run")
+    def test_picker_notes(self, paid):
+        """Multi-select notes must stay attached to the selected labels, never become another prompt."""
+        self.question(True)
+        self.assertEqual(self.launch("ask\n12\tboth\n"), 0, self.output.getvalue())
+        _, row = self.rows("rulings")
+        self.assertEqual((row["pick"], row["answer"]), ("recommended", "Yes (Recommended), No"))
+        self.assertEqual(self.rows("turns")[2]["data"]["annotations"], {"notes": "both"})
+
+    @mock.patch.object(step, "_run")
+    def test_picker_message(self, paid):
+        """A separate instruction declines even a picker opened in the same second."""
+        self.question()
+        self.assertEqual(self.launch("ask\ncheck docs\n"), 0, self.output.getvalue())
+        self.assertEqual([r["pick"] for r in self.rows("rulings")], ["prompt", "prompt"])
+        self.assertEqual(self.rows("turns")[3]["data"], {"text": "check docs"})
+        self.assertIn("declined", json.loads(picker._call(picker.DECIDE, "list"))[0]["answer"])
+
+    @mock.patch.object(step, "_run")
+    def test_picker_log_failure(self, paid):
+        """A failed ruling append must leave the Board open and the driver without approval."""
+        self.question()
+        read = picker._input
+
+        def unavailable(ask):
+            path = common.FD + "/rulings.jsonl"
+            os.rename(path, path + ".saved")
+            os.mkdir(path)
+            return read(ask)
+
+        with mock.patch.object(picker, "_input", unavailable):
+            self.assertEqual(self.launch("ask\n1\n"), 1, self.output.getvalue())
+        self.assertIn("ruling NOT logged", self.output.getvalue())
+        self.assertIsNone(json.loads(picker._call(picker.DECIDE, "list"))[0]["answer"])
+        paid.assert_called_once()
+
+    @mock.patch.object(step, "_run")
+    def test_picker_same_header(self, paid):
+        """Reusing today's header for another question must not pause or replace the first answer."""
+        self.question()
+        self.assertEqual(self.launch("ask\n2\n"), 0, self.output.getvalue())
+        self.question(question="Check docs?")
+        self.assertEqual(self.launch("again\n1\n"), 0, self.output.getvalue())
+        first, second = json.loads(picker._call(picker.DECIDE, "list"))
+        self.assertTrue(first["answer"].startswith("No ("))
+        self.assertTrue(second["answer"].startswith("Yes (Recommended) ("))
+
+    @mock.patch.object(step, "_run")
+    def test_picker_repeat(self, paid):
+        """A second request cannot reopen a recent answer, even if the typed answer matches a label."""
+        self.question()
+        self.assertEqual(self.launch("ask\n\tNo\n"), 0, self.output.getvalue())
+        self.question()
+        self.assertEqual(self.launch("again\n"), 1, self.output.getvalue())
+        self.assertIn("this repeats", self.output.getvalue())
+        self.assertEqual([r["pick"] for r in self.rows("rulings")], ["prompt", "typed", "prompt"])
+        self.assertEqual(len(common._read(self.ledger).splitlines()), 2)
+
+    def test_picker_shape(self):
+        """A duplicate button or two defaults make the owner's selection ambiguous."""
+        ask = self.question()
+        self.assertTrue(picker.valid(ask))
+        for label in ("Yes", "No (Recommended)", ""):
+            ask["options"][1]["label"] = label
+            self.assertFalse(picker.valid(ask), ask)
+        self.assertFalse(picker.valid([ask, ask]))
 
     def test_write_survives_killed_terminal(self):
         """A replacement must not resend a remote write whose result died with the holder."""

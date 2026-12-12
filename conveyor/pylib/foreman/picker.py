@@ -1,0 +1,200 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Terminal input is the only source of owner messages and picker answers."""
+import json
+import os
+import subprocess
+import sys
+import termios
+import tty
+
+from . import common, run, step
+
+DECIDE = "scripts/decision.sh"
+MARK = "(Recommended)"
+
+
+class Message(Exception):
+    """A new instruction displaced the question."""
+
+
+def valid(ask):
+    if not isinstance(ask, dict) or ask.keys() != {"header", "question", "options", "multiple"}:
+        return False
+    options = ask["options"]
+    if not (isinstance(options, list) and 2 <= len(options) <= 4 and isinstance(ask["multiple"], bool)):
+        return False
+    labels = set()
+    recommended = 0
+    for opt in options:
+        if not isinstance(opt, dict) or opt.keys() != {"label", "description"}:
+            return False
+        if not all(isinstance(s, str) and s.isprintable() for s in opt.values()):
+            return False
+        label = opt["label"].strip()
+        name = label.removesuffix(MARK).strip()
+        if not name or name in labels or MARK in name or len(name) > 500:
+            return False
+        recommended += label.endswith(MARK)
+        labels.add(name)
+    return recommended <= 1 and all(isinstance(s, str) and s.strip() and s.isprintable()
+                                    for s in (ask["header"], ask["question"]))
+
+
+def _call(script, *args, **event):
+    env = dict(os.environ, CONVEYOR_MAIN=run.MAIN, CLAUDE_PROJECT_DIR=run.MAIN, CONVEYOR_FOREMAN_DIR=common.FD,
+               CONVEYOR_RULING_LOG=common.FD + "/rulings.jsonl")
+    payload = dict(event, cwd=run.MAIN, session_id=common.marked())
+    result = subprocess.run(["bash", common.CODE + "/../.claude/" + script, *args], env=env,
+                            input=json.dumps(payload), text=True, capture_output=True, check=False)
+    if result.returncode:
+        raise step.Pause(result.stderr.strip() or f"{script} failed")
+    return result.stdout
+
+
+def owner(text):
+    _call("hooks/ruling-log.sh", "--terminal", hook_event_name="UserPromptSubmit", prompt=text)
+
+
+def pending(history):
+    history._load()
+    if not history.active or history.active[-1]["kind"] != "ask":
+        return None
+    data = history.active[-1]["data"]
+    if data["root"] != common._real(run.MAIN):
+        raise step.Pause("Answer the pending question in its original project.")
+    for row in json.loads(_call(DECIDE, "list")):
+        if (row["id"] == data["decisionId"] and row["question"] == data["ask"]["question"]
+                and row["askedAt"] == data["askedAt"] and row["answeredAt"] is None):
+            return history
+    history._put("accepted", {"interrupted": True})
+    print("The Board question changed. Check its answer.", flush=True)
+    return None
+
+
+def open_question(history, ask):
+    from .history import SECRET
+
+    if not valid(ask) or SECRET.search(json.dumps(ask)):
+        raise step.Pause("Check the question and its options.")
+    event = {"hook_event_name": "PreToolUse", "tool_name": "AskUserQuestion", "tool_input": {"questions": [ask]}}
+    _call("hooks/worker-ask-guard.sh", **event)
+    if os.path.exists(common.FD + "/rulings.jsonl"):
+        previous = _call(DECIDE, "rulings", ask["question"])
+        if previous:
+            print(previous, end="", flush=True)
+    row = json.loads(_call("hooks/ask-records-decision.sh", "--terminal", **event))
+    if row["question"] != ask["question"] or row["answeredAt"] is not None:
+        raise step.Pause("Check the Board question.")
+    return history._put("ask", {"ask": ask, "decisionId": row["id"], "askedAt": row["askedAt"],
+                                "root": common._real(run.MAIN)})
+
+
+def _key():
+    c = sys.stdin.read(1)
+    if not c or c == "\x04":
+        raise EOFError
+    return c
+
+
+def _text(c):
+    text = ""
+    while c not in "\r\n":
+        if c == "\x1b":
+            return None
+        if c in "\b\x7f" and text:
+            text = text[:-1]
+            print("\b \b", end="", flush=True)
+        elif c.isprintable():
+            text += c
+            print(c, end="", flush=True)
+        c = _key()
+    return text.strip()
+
+
+def _toggle(chosen, label, multiple):
+    if not multiple:
+        return [label]
+    if label in chosen:
+        return [item for item in chosen if item != label]
+    return [*chosen, label]
+
+
+def _select(labels, multiple):
+    chosen = []
+    while True:
+        c = _key()
+        if c == "\x1b":
+            return None
+        if c in "\r\n":
+            if chosen:
+                return chosen, ""
+        elif c in "1234"[:len(labels)]:
+            chosen = _toggle(chosen, labels[int(c) - 1], multiple)
+            print(", ".join(chosen), flush=True)
+        else:
+            if c == "\t":
+                print("Answer: ", end="", flush=True)
+            text = _text(c)
+            if text is None:
+                return None
+            if text:
+                if c != "\t":
+                    raise Message(text)
+                return chosen if multiple else [], text
+
+
+def _input(ask):
+    print(ask["header"], ask["question"], sep="\n")
+    labels = []
+    for i, option in enumerate(ask["options"], 1):
+        labels.append(option["label"])
+        print(f'{i}. {option["label"]}  {option["description"]}')
+    print("Number to select, Enter to confirm, Tab for text, Esc to cancel.", flush=True)
+    saved = termios.tcgetattr(sys.stdin) if sys.stdin.isatty() else None
+    try:
+        if saved:
+            tty.setcbreak(sys.stdin, termios.TCSANOW)
+        return _select(labels, ask["multiple"])
+    finally:
+        if saved:
+            termios.tcsetattr(sys.stdin, termios.TCSANOW, saved)
+        print(flush=True)
+
+
+def _finish(history, call, choice, decline):
+    from .history import SECRET
+
+    if not history.current():
+        raise step.Pause("This terminal no longer holds the role.")
+    data = call["data"]
+    ask = data["ask"]
+    q = ask["question"]
+    args = ("--asked-at", data["askedAt"], "--question", q)
+    if choice is None:
+        _call(DECIDE, "answer", data["decisionId"], decline, *args)
+        history._put("accepted", {"interrupted": True})
+        return None
+    labels, text = choice
+    answer = ", ".join(labels) or text
+    if SECRET.search(text):
+        raise step.Pause("Remove credentials from the answer.")
+    response = {"answers": {q: answer}, "selected": labels or None,
+                "annotations": {q: {"notes": text} if labels and text else None}}
+    row = json.loads(_call(DECIDE, "answer", data["decisionId"], answer, *args, "--picker",
+                           hook_event_name="PostToolUse", tool_name="AskUserQuestion",
+                           tool_input={"questions": [ask]}, tool_response=response))
+    pick = {"call": call["seq"], "answer": row["answer"], "annotations": row["annotations"],
+            "rulingId": row["id"], "decisionId": data["decisionId"]}
+    history._put("pick", pick)
+    print("Ruling", row["id"], flush=True)
+    return json.dumps({"pick": pick})
+
+
+def answer(history, call):
+    try:
+        choice = _input(call["data"]["ask"])
+    except Message:
+        if common.locked(_finish, history, call, None, "declined: the owner wrote a message instead") == 1:
+            raise step.Pause("Could not confirm the holder.") from None
+        raise
+    return common.locked(_finish, history, call, choice, "declined: cancelled")

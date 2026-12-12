@@ -5,7 +5,8 @@
 #
 # Row: id = the header slug plus today's date (lib/decision-id.jq), proposed default = the option marked
 # "(Recommended)" without the marker, else "none"; options = the labels without the marker when there are 2 to 4 valid
-# ones (the card's buttons). The hook refuses no picker: there is no check for a repeat. A question that repeats one
+# ones (the card's buttons). --terminal adds a random suffix so a header can be reused today. It stops on a repeat
+# or a failed add and returns the new row on success. Claude shows every picker. A question that repeats one
 # still open, or answered in the last 24 hours (decision.sh exit 3), goes to the owner like any other. A repeat of an
 # open decision asks that same decision afresh (--reask under its own id, with the picker's question), so the owner's
 # answer closes it and no second open row is made; a repeat of an answered one gets its row under the picker's id with
@@ -42,6 +43,12 @@ while IFS= read -r row; do
   [ -n "$row" ] || continue
   id=$(jq -r '.[0]' <<<"$row") q=$(jq -r '.[1]' <<<"$row") d=$(jq -r '.[2]' <<<"$row")
   opts=(); jq -e '.[3] != null' <<<"$row" >/dev/null && opts=(--options "$(jq -c '.[3]' <<<"$row")")
+  # A terminal needs the exact snapshot and must stop on a repeat or a failed add.
+  if [ "${1:-}" = --terminal ]; then
+    [ -n "$q" ] && [ ${#opts[@]} -gt 0 ] || exit 1
+    suffix=$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n') || exit 1
+    exec bash "$DECIDE" add "$id-$suffix" "$q" "$d" AskUserQuestion "${opts[@]}"
+  fi
   # On exit 3, the line that is JSON is the earlier decision's snapshot; the rest is decision.sh's reason.
   res=$(bash "$DECIDE" add "$id" "$q" "$d" AskUserQuestion ${opts[@]+"${opts[@]}"} 2>&1) && continue
   rc=$? prev=$(grep '^{' <<<"$res" | tail -n 1) err=$(grep -v '^{' <<<"$res")

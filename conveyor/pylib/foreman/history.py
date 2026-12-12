@@ -8,7 +8,7 @@ import tempfile
 import time
 
 from ..tables import dirflushed, flushed
-from . import common, common_claim, filing_plan, step, stop
+from . import common, common_claim, filing_plan, picker, step, stop
 
 LIMIT = 16_777_216
 FIELDS = {"seq", "mark", "turn", "utc", "kind", "data"}
@@ -38,7 +38,18 @@ def _valid(kind, data):
     if not isinstance(data, dict):
         return False
     if kind == "owner":
-        return not data
+        return not data or data.keys() == {"text"} and isinstance(data["text"], str) and not SECRET.search(data["text"])
+    if kind == "ask":
+        return (data.keys() == {"ask", "decisionId", "askedAt", "root"} and picker.valid(data["ask"])
+                and all(isinstance(data[k], str) and data[k] for k in ("decisionId", "askedAt", "root"))
+                and not SECRET.search(json.dumps(data["ask"])))
+    if kind == "pick" and "call" in data:
+        notes = data.get("annotations")
+        return (data.keys() == {"call", "answer", "annotations", "rulingId", "decisionId"}
+                and type(data["call"]) is int and all(isinstance(data[k], str) and data[k]
+                                                      for k in ("answer", "rulingId", "decisionId"))
+                and (notes is None or isinstance(notes, dict) and notes.keys() == {"notes"}
+                     and isinstance(notes["notes"], str)))
     if kind == "accepted":
         return not data or data.keys() == {"interrupted"} and data["interrupted"] is True
     if kind == "result":
@@ -90,29 +101,38 @@ class History:
             return
         self._advance(row)
 
-    def _advance(self, row):
-        seq, turn, mark, kind, data = (row[k] for k in ("seq", "turn", "mark", "kind", "data"))
-        if seq != self.seq + 1 or self.keep and self.last is None:
-            raise ValueError
-        if not self.active:
-            if kind not in ("owner", "wake") or turn != seq:
-                raise ValueError
-            self.turn = seq
-        elif turn != self.turn or kind in ("owner", "wake"):
+    def _check_continuation(self, row):
+        kind, data, mark = row["kind"], row["data"], row["mark"]
+        if row["turn"] != self.turn or kind in ("owner", "wake"):
             raise ValueError
         elif self.pending:
             if (kind != "result" or data["call"] != self.pending["seq"]
                     or data["status"] == "returned" and mark != self.pending["mark"]):
                 raise ValueError
             self.pending = None
-        elif kind == "result" or (kind != "accepted" and mark != self.active[0]["mark"]):
+        elif self.active[-1]["kind"] == "ask":
+            if kind != "accepted" and (kind != "pick" or data.get("call") != self.seq
+                                       or data["decisionId"] != self.active[-1]["data"]["decisionId"]):
+                raise ValueError
+        elif kind == "result" or kind == "pick" and "call" in data or (kind != "accepted" and mark != self.active[-1]["mark"]):
             raise ValueError
+
+    def _advance(self, row):
+        seq, kind = row["seq"], row["kind"]
+        if seq != self.seq + 1 or self.keep and self.last is None:
+            raise ValueError
+        if self.active:
+            self._check_continuation(row)
+        else:
+            if kind not in ("owner", "wake") or row["turn"] != seq:
+                raise ValueError
+            self.turn = seq
         self.seq = seq
         self.active.append(row)
         if kind == "request":
             self.pending = row
         if kind == "accepted":
-            self._accepted(data)
+            self._accepted(row["data"])
             self.last = row
             self.active = []
 
@@ -250,20 +270,29 @@ class History:
                     print(f'Call {call["seq"]} already returned: {json.dumps(call["data"])}', file=sys.stderr)
                 print("Check the result before entering another instruction.", file=sys.stderr)
                 return 1
+        self._open_turn(owner, wake)
+        return 0
+
+    def _open_turn(self, owner, wake):
         if self.size >= LIMIT:
             self._compact()
         self.turn = self.seq + 1
         if wake is None:
-            self._put("owner", {})
+            if owner:
+                if SECRET.search(owner):
+                    raise step.Pause("Remove credentials from the message.")
+                picker.owner(owner)
+            self._put("owner", {"text": owner} if owner else {})
         else:
             self._put("wake", {"text": wake})
-        return 0
 
     def block(self, reason):
         raise Repair(reason)
 
     def dispatch(self, reader, request):
         name, value = next(iter(request.items()))
+        if name == "ask":
+            return picker.open_question(self, value)
         if name in ("act", "edit"):
             key = json.dumps(request, sort_keys=True)
             if key in self.sent:
@@ -276,14 +305,15 @@ class History:
             text = value if isinstance(value, str) else json.dumps(value)
             if name == "reply":
                 opening = self.active[0]
-                wake = opening["data"].get("text", "")
-                turn = {"uuid": str(self.turn), "opening": wake, "meta": bool(wake), "owner": False,
-                        "asks": [r["data"]["text"] for r in self.active if r["kind"] == "pick"], "reply": text}
+                wake = opening["data"]["text"] if opening["kind"] == "wake" else ""
+                turn = {"uuid": str(self.turn), "opening": wake, "meta": bool(wake),
+                        "owner": any(r["kind"] == "pick" for r in self.active),
+                        "asks": [json.dumps(r["data"]["ask"]) for r in self.active if r["kind"] == "ask"], "reply": text}
                 try:
                     stop.check_reply(self, turn, wake)
                 except Repair as exc:
                     return str(exc)
-            self._put("pick" if name == "ask" else name, {"text": text})
+            self._put(name, {"text": text})
             prompt = reader(request)
         if prompt is None:
             self._put("accepted", {})
