@@ -178,7 +178,9 @@ t_packfileshare() {
   packcopy .conveyor/test-file.sh .conveyor/test-share.sh
   tune --arg c 'bash .conveyor/test-file.sh' '.test.fileCommand = $c'
   pyfx
-  mkdir -p "$XDG_CONFIG_HOME/conveyor" && printf '{"testTmpMB": 9999999, "testTmpWaitSec": 0}\n' > "$XDG_CONFIG_HOME/conveyor/host.json" \
+  # A share held by the outer suite makes the runner wait even with testTmpWaitSec 0.
+  mkdir -p "$XDG_CONFIG_HOME/conveyor" && jq -cn --arg d "$T/$CASE/slots" \
+    '{testSlotsDir: $d, testTmpMB: 9999999, testTmpWaitSec: 0}' > "$XDG_CONFIG_HOME/conveyor/host.json" \
     || fail "the host file could not be written"
   fx_in "tests \"$FXWT\" test.fileCommand alone; r=\$?; echo \"\$r\" > \"$T/$CASE/rc\"; voidrun \"$FXWT\" \"\$r\" > \"$T/$CASE/void\""
   RC=$(cat "$T/$CASE/rc" 2>/dev/null)
