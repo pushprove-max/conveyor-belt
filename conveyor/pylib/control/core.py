@@ -152,6 +152,7 @@ def defaults(path):
         raise Refused(f"conveyor: the control record's defaults, {path}, cannot be read: {e}") from e
     if not isinstance(d, dict):
         raise Refused(f"conveyor: the control record's defaults, {path}, are not a JSON object")
+    d.pop("defaults", None)  # Model defaults stay out of the control record, as in lib/control.sh.
     return d
 
 

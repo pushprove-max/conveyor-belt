@@ -86,6 +86,7 @@ class Read(Base):
         that changed nothing wrote the file (ctlput() writes only a change)."""
         with open(DEFAULTS, encoding="utf-8") as f:
             want = json.load(f)
+        del want["defaults"]  # Model defaults must never become control settings.
         rc, out, _ = self.act("pause")
         self.assertEqual((rc, json.loads(out)["mode"], os.path.exists(self.path)), (0, "pause", True))
         os.remove(self.path)

@@ -276,7 +276,7 @@
 #   null when git cannot list main's files), estimate (the pack's heals.fix.estimate, HEALSFIXEST when not set, null
 #   when it is no number)}; stepModels, the model each Self-heals step runs on when the control record's heals sets
 #   none ({check.first, check.second, fix.fixer, fix.judge, fix.second}: a fix step's pack heals.fix.<step>, else
-#   HEALSDEFAULT, lib/control.sh, which the snapshot is given as its fact healsdefault; null when it is not given).
+#   the resolved defaults of control-defaults.json in the fact healsdefault; null when it is not given).
 # branches: the cards land-branch made that landed or closed, on any day (landed and cost.cards drop a card after
 #   today and after the 7 days; a lane left as it was still has to be told its change landed): card, issue,
 #   title, step, time. Only the newest of those that share an issue and a title, so a branch landed again is one row;
@@ -520,7 +520,13 @@ blockwhy() {
 # The build's pause hook goes as the fact snaphook, as the daemon's build has not this environment (snaphook(),
 # lib/views.sh), and PATH as the fact path, so the CLIs the build looks for and runs are those on this PATH.
 snapfacts() {
-  local k cb bw rv
+  local k cb bw rv a hd m
+  modelsallowed a 2>/dev/null || a='{}'
+  hd=$(jq -ce '.heals' <<<"$MODELDEFAULTS") || return 1
+  for k in $(jq -r 'keys[]' <<<"$hd"); do
+    m=$(healsdefault "$k" "$a" 2>/dev/null) || return 1
+    hd=$(jq -c --arg k "$k" --arg m "$m" '.[$k] = $m' <<<"$hd") || return 1
+  done
   cb=$(for k in "${!CLIBIN[@]}"; do printf '%s\0%s\0' "$k" "${CLIBIN[$k]}"; done \
     | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {(.[$i]): .[$i + 1]}] | add // {}') && bw=$(blockwhy) || return 1
   rv=$(reviewrules 2>/dev/null) || rv=$MAX_REVIEWS # the reviewsmax in force, as a review reads it (reviewsnow(), lib/control.sh)
@@ -535,7 +541,7 @@ snapfacts() {
     "cache=${XDG_CACHE_HOME:-}" "testpool=${CONVEYOR_TEST_POOL:-}" "benchsource=${CONVEYOR_BENCH_SOURCE:-}"
     "presets0=$PRESETS0" "presets=$PRESETS" "presettop=$PRESETTOP" "presetrules=$PRESETRULES" "suitetag=$(suitetag)"
     "snaphook=${CONVEYOR_SNAP_HOOK:-}" "path=$PATH" "quiet=${SNAPQUIET:-}"
-    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$HEALSDEFAULT" "privshut=$PRIVSHUT"
+    "nightlyoff=$NIGHTLYOFF" "releasestale=$RELEASESTALE" "healsdefault=$hd" "privshut=$PRIVSHUT"
     "movedout=$MOVEDOUT" "healsfixre=$HEALSFIXRE" "healsfixest=$HEALSFIXEST")
 }
 # history -- the lists the snapshot cuts, whole, and the card origins (HISTORY); a state with none yet has a snapshot

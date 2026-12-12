@@ -813,8 +813,9 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   drops the entries that main fixed. One run reads the two lists, and writes each verdict to the entry's own list. It runs in the background and returns at once. The first reader reads the entries in a read-only copy
   of main, 10 entries to a call and 4 calls at once. It calls each entry open, fixed or unsure. The second reader then
   reads each entry that the first reader did not call open, and the verdict of the second reader counts for it. The
-  first reader alone never drops an entry. By default the first reader is Haiku (`claude-haiku-5-5`) and the second
-  reader is Sonnet (`claude-sonnet-5-5`), both on Claude at medium effort. `control heals` sets another model for each. A fixed entry leaves the list as fixed when main changed the first file that its
+  first reader alone never drops an entry. Both readers use the defaults in `control-defaults.json`
+  on Claude at medium effort. `control heals` sets another model for each.
+  A fixed entry leaves the list as fixed when main changed the first file that its
   finding names after the entry was listed, or when main no longer has that file. A fixed entry whose file did not
   change stays on the list, marked `fixed-unchanged`, for you to read. Each other entry stays, marked `open` or
   `unsure`, with the reason of the model. A verdict with no reason counts as no verdict: when the second reader gives none, the
@@ -865,8 +866,8 @@ The self-heals list and the docs list ([Harm or self-heals](cards.md#harm-or-sel
   other entry of the run stays on the list with the mark `fix` and the reason. When a landing fails, no entry of the
   run leaves the list, and the record gives the reason. The models are the ones that `control heals fix.fixer`,
   `fix.judge` and `fix.second` set, else the pack's `heals.fix.fixer`, `heals.fix.judge` and `heals.fix.second`
-  ([Self-heals fix](configuration.md#self-heals-fix)), else `claude-haiku-5-5`, `claude-haiku-5-5` and
-  `claude-opus-5-5`, at medium effort when no effort is set. Each session runs on the CLI of its model: claude, codex or
+  ([Self-heals fix](configuration.md#self-heals-fix)), else the defaults in `control-defaults.json`,
+  at medium effort when no effort is set. Each session runs on the CLI of its model: claude, codex or
   opencode. The fixer and the second model can change files only in their worktree, and the judge only reads. A
   session that fails or gives no answer is started one more time. A Claude session is not started again when its
   output says a usage limit or a refused login. When the pack's model is not in a list of `models.allowed` for its

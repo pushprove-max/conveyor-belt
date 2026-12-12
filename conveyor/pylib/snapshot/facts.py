@@ -46,7 +46,7 @@ The keys, each <key>=<value>, as the shell has them:
                               (snaptail.testsin()); empty or left out for none
   releasestale                RELEASESTALE (lib/spine.sh), the days after which the last whole-suite run is old: the
                               staleDays of tests.releaseTier (tests.releasetier()); left out: null there
-  healsdefault                HEALSDEFAULT (lib/control.sh), the default model of each Self-heals step: {check.first,
+  healsdefault                The resolved defaults of control-defaults.json, the default model of each Self-heals step: {check.first,
                               check.second, fix.fixer, fix.judge, fix.second}, each a model name; left out: selfheals'
                               stepModels is null (heals.stepmodels())
   privshut                    PRIVSHUT (lib/paths.sh), the start of the reason of a card blocked to be shut at once for a
@@ -82,7 +82,7 @@ PRESETKEYS = ("presets", "presettop", "presetrules", "suitetag")
 NUMBERS = ("cap0", "lanesmax", "maxreviews", "snapkeep", "pushkeep", "flakydays", "locklimit", "tamax", "tadebugmax",
            "tadebuglimit", "nowmax", "clittl")
 JSONS = ("efforts", "lanekinds", "clibin", "bwhy", "healsdefault")
-# The steps of healsdefault, each a model name (HEALSDEFAULT, lib/control.sh).
+# The steps of healsdefault, each a model name (control-defaults.json).
 HEALSSTEPS = ("check.first", "check.second", "fix.fixer", "fix.judge", "fix.second")
 # The one shape of bwhy: each of its keys a text or a list of texts, as blockwhy() (lib/snapshot.sh) prints it.
 BWHY = {"ownshut": str, "gone": list, "stall": str, "asks": list}
@@ -130,7 +130,7 @@ def value(k, v, a):
         if k == "bwhy" and not bwhyok(v):
             raise Refused(f"pylib.snapshot: bwhy is not {{ownshut, gone, stall, asks}} of texts not empty (blockwhy(), lib/snapshot.sh): {a}")
         if k == "healsdefault" and not (isinstance(v, dict) and sorted(v) == sorted(HEALSSTEPS) and all(isinstance(x, str) and x for x in v.values())):
-            raise Refused(f"pylib.snapshot: healsdefault is not {{{', '.join(HEALSSTEPS)}}} of model names (HEALSDEFAULT, lib/control.sh): {a}")
+            raise Refused(f"pylib.snapshot: healsdefault is not {{{', '.join(HEALSSTEPS)}}} of model names (control-defaults.json): {a}")
     if k in ("healsfixest", "healsfixre"):
         return healsfix(k, v, a)
     return v

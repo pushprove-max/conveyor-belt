@@ -261,7 +261,7 @@ firstdefaults() {
   { seat builder; seat judge; } 2>"$STUB/other.err" | jq -r '.agent + " " + .model'
   echo '{' > "$PACK"
   defaultmodel claude original 2>>"$STUB/default.err"
-  [ "$(<"$CONTROL")" = "$(jq -c . "$CODE/lib/control-defaults.json")" ]
+  [ "$(<"$CONTROL")" = "$(jq -c 'del(.defaults)' "$CODE/lib/control-defaults.json")" ]
 }
 
 # A Claude-only host dropped the login for the Codex reviewer the container installs.

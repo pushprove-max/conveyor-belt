@@ -919,11 +919,15 @@ filed before keeps its entries. A docs sweep stays one card for its area.
 The pack's `heals.fix` sets the default models of `conveyor.sh heals fix` ([Commands](commands.md)).
 `conveyor.sh control heals fix.fixer|fix.judge|fix.second <model> [<effort>]` sets a model in the control record, and
 that setting wins over the pack. The rows **Fix: fixer**, **Fix: judge** and **Fix: larger model** of **Self-heals**
-on the Rules tab set it too, and their **Default** entry names the pack's model ([Board](board.md)):
+on the Rules tab set it too. **Default** shows the model the step will use ([Board](board.md)).
 
-- `fixer`: the model that fixes the entries first. Not set: `claude-haiku-5-5`.
-- `judge`: the model that grades each fixed entry. Not set: `claude-haiku-5-5`.
-- `second`: the model that takes each entry the first steps did not pass. Not set: `claude-opus-5-5`.
+For both check readers and each fix step the pack leaves unset, Conveyor reads `defaults.heals` in
+`control-defaults.json`. If the default is absent from the Claude models in force, Conveyor names
+the first Claude model in that list and uses it for the run. This leaves your settings unchanged.
+
+- `fixer`: the model that fixes the entries first.
+- `judge`: the model that grades each fixed entry.
+- `second`: the model that takes each entry the first steps did not pass.
 - `estimate`: the dollars that one entry is estimated to cost, with the three steps on these models. Not set: 0.10.
   With a `control heals fix.*` setting, the Board gives no estimate until a run on it is done.
 

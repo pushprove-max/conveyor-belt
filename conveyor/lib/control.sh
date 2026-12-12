@@ -79,7 +79,10 @@ CTL_K=()
 # `control fix-session`, session1() in lib/session.sh).
 # buildPrompt is not in the defaults: a record without it reads as full (`control build-prompt full|lean`, buildlean()
 # in lib/buildprompt.sh).
+# Keep model defaults out of the control record, as pylib.control.core.defaults does.
 CTL0=$(jq -c . "$CODE/lib/control-defaults.json" 2>/dev/null) || CTL0=
+MODELDEFAULTS=$(jq -c '.defaults' <<<"$CTL0")
+CTL0=$(jq -c 'del(.defaults)' <<<"$CTL0")
 ctl() { local CTL_V; ctlread || return 1; printf '%s\n' "$CTL_V"; }
 ctlread() { # sets CTL_V to the control record, as ctl prints it
   local t a=''
@@ -290,10 +293,11 @@ jqget() { # <json> <key> <variable> [<key> <variable>]...
       --args "${k_[@]}" <<<"$j_" 2>/dev/null) && [ "${#x_[@]}" = "${#k_[@]}" ] || return 1
   for i_ in "${!v_[@]}"; do printf -v "${v_[i_]}" '%s' "${x_[i_]}"; done
 }
-# The default model of each Self-heals step, run on claude at medium effort: read by healsmodel() (lib/healscheck.sh)
-# and given to the snapshot as its fact healsdefault (snapfacts(), lib/snapshot.sh; its selfheals.stepModels).
-# shellcheck disable=SC2034 # read by lib/healscheck.sh and lib/snapshot.sh, which are sourced beside this file
-HEALSDEFAULT='{"check.first": "claude-haiku-5-5", "check.second": "claude-sonnet-5-5", "fix.fixer": "claude-haiku-5-5", "fix.judge": "claude-haiku-5-5", "fix.second": "claude-opus-5-5"}'
+healsdefault() { # <step> [models already read]
+  local name
+  name=$(jq -er --arg k "$1" '.heals[$k] // error("no Self-heals step \($k)")' <<<"$MODELDEFAULTS") || return 1
+  defaultmodel claude "$name" "${@:2}"
+}
 # What `heals fix` takes (healsfixentries(), lib/healsfix.sh): a finding that holds one of HEALSFIXRE, case ignored; and
 # its usd an entry when the pack sets no heals.fix.estimate. Given to the snapshot as its facts healsfixre and
 # healsfixest (snapfacts(), lib/snapshot.sh; its selfheals.fixable), so the Board's button offers what a run takes.

@@ -573,6 +573,7 @@ class Load(unittest.TestCase):
         raises SchemaError naming it."""
         with open(os.path.join(CONVEYOR, "lib", "control-defaults.json"), encoding="utf-8") as f:
             seed = json.load(f)
+        del seed["defaults"]  # Only the control seed goes into the record.
         c = schema.load_control({**seed, "laterKey": 1})
         self.assertEqual((c.mode, c.held, c.extra), (seed["mode"], seed["held"], {"laterKey": 1}))
         for k, v in (("mode", "running"), ("cap", "6"), ("held", ["7"]), ("model", {"effort": "high"}), ("judgeLight", {"effort": "low"})):

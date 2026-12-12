@@ -44,7 +44,8 @@
     'rules.blockrun': 'no row sets it: conveyor.sh control rules blockrun=<0-100> sets how many cards blocked in a row pause the picks',
     'rules.p2followups':'no row sets it: conveyor.sh control rules p2followups=queue|hold|batch sets what Conveyor does with the follow-ups of a review with no P0 or P1 finding',
     judgeLight: 'no row sets it: conveyor.sh control judge light <model> [effort] sets the light judge, and default takes it off',
-    'heals-models': 'a row of no key of control-defaults.json: each step of the Self-heals tab\'s two runs starts on its default model',
+    defaults: 'Conveyor reads the model defaults from control-defaults.json outside the control record',
+    'heals-models': 'each Self-heals step starts on its default model',
   };
   const GUARD0 = 98;  // the guard of control-defaults.json
   const own = (o, k) => !!o && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);

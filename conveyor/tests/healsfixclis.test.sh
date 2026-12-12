@@ -84,6 +84,28 @@ hfc_run() { # one fix, to its runner's end: it holds the list's check lock until
 }
 hfc_why() { echo "record: $(cat "$ST/healsfix.json" 2>&1) run: $(cat "$ST"/healsfix-*.jsonl 2>&1) log: $(tail -c 2000 "$ST/healsfix.log" 2>&1)"; }
 
+# Bug it catches: an unset fixer ran a model no longer in force, or the Board named a different default.
+t_healsfixdefaults() {
+  local d want out
+  hfc_setup
+  d=$(jq -r '.defaults.heals["fix.fixer"]' "$SRC/lib/control-defaults.json")
+  tune --arg d "$d" '.models.allowed.claude -= [$d]'
+  for want in "$(jq -r '.models.allowed.claude[0]' "$R/.conveyor/project.json")" "$d"; do
+    if [ "$want" = "$d" ]; then tune --arg d "$d" '.models.allowed.claude += [$d]'; fi
+    # Only a real fix shows the model passed to the CLI and the warning the operator sees.
+    hfc_run
+    [[ $(head -1 "$STUB/sessions") == *"--model $want "* ]] || fail "expected fixer $want: $(cat "$STUB/sessions")"
+    out=$(<"$T/$CASE/run.out")
+    if [ "$want" = "$d" ]; then
+      [[ $out != *"is not in force"* ]] || fail "unexpected fallback for $d: $out"
+    else
+      [[ $out == *"$d is not in force; $want is used"* ]] || fail "missing fallback for $d: $out"
+    fi
+    out=$(loop snapshot --fresh) || fail "snapshot failed for fixer $want"
+    [ "$(jq -r '.selfheals.stepModels["fix.fixer"]' <<<"$out")" = "$want" ] || fail "Board default differs from fixer $want"
+  done
+}
+
 # Bug it catches: the fix's three steps ran `claude` with the pack's models whatever the owner set; a step that reads
 # only took a builder's model, or one that changes files a reviewer's; a write step on OpenCode could write out of its
 # worktree, or the judge on Codex could write.

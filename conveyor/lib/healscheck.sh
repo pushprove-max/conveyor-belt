@@ -34,14 +34,14 @@ HEALSCHECKGROUP=10 HEALSCHECKAT=4 HEALSCHECKLIMIT=1800 HEALSCHECKAGAIN=20
 # the pack's models.allowed still lists its model for the step's kind on claude, codex or opencode, at its effort,
 # else medium (an OpenCode one at none, no variant, as the builder seat takes it); else, for a fix step, the pack's
 # heals.fix.<step>, on the CLI whose list of that kind holds it, or on claude when models.allowed.claude holds it, at
-# medium (OpenCode: none); else the step's HEALSDEFAULT model (lib/control.sh) on claude at medium. Fails for a step it does not know,
+# medium (OpenCode: none); else the default from control-defaults.json on claude at medium. Fails for a step it does not know,
 # and with 2, saying why, for a pack's heals.fix.<step> that no such list holds.
 healsmodel() { # <check.first | check.second | fix.fixer | fix.judge | fix.second>
-  local c a p='' r w
+  local c a p='' r w d
   c=$(ctl 2>/dev/null) || c=null; modelsallowed a 2>/dev/null && [ -n "$a" ] || a='{}'
   [[ $1 != fix.* ]] || packget "heals.$1" p 2>/dev/null || { echo "conveyor: the project pack could not be read" >&2; return 1; }
-  r=$(jq -ce --argjson c "$c" --arg s "$1" --arg p "$p" --argjson d "$HEALSDEFAULT" "$SEATNOW"'($d[$s] // error("no Self-heals step \($s)")) as $def
-    | . as $a | ($s | split(".")) as [$k, $n] | (try $c.heals[$k][$n] catch null) as $o
+  r=$(jq -ce --argjson c "$c" --arg s "$1" --arg p "$p" "$SEATNOW"'
+    . as $a | ($s | split(".")) as [$k, $n] | (try $c.heals[$k][$n] catch null) as $o
     | (if $s | IN("fix.fixer", "fix.second") then "builder" else "reviewer" end) as $kind | (okmodels($kind) | {claude, codex, opencode}) as $ok
     | def cli($m): [$ok | to_entries[] | select(.value | index($m)) | .key] | first;
       def run($g; $m; $e): {agent: $g, model: $m, effort: ($e // (if $g == "opencode" then "" else "medium" end))} | ocmark;
@@ -50,7 +50,11 @@ healsmodel() { # <check.first | check.second | fix.fixer | fix.judge | fix.secon
       elif $p != "" then (cli($p) // (if ($a.claude // []) | index($p) then "claude" else null end)) as $h
         | if $h != null then run($h; $p; null)
           else {why: "heals.\($s) is \($p), which the pack'"'"'s models.allowed does not list for the \($kind) on claude, codex or opencode (it lists \([$ok[][]] | join(", ") | if . == "" then "none" else . end))"} end
-      else run("claude"; $def; null) end' <<<"$a") || return 1
+      else run("claude"; null; null) end' <<<"$a") || return 1
+  if jq -e 'has("model") and .model == null' <<<"$r" > /dev/null; then
+    d=$(healsdefault "$1" "$a") || return 1
+    r=$(jq -c --arg d "$d" '.model = $d' <<<"$r") || return 1
+  fi
   if w=$(jq -er '.why | strings' <<<"$r" 2>/dev/null); then echo "conveyor: $w" >&2; return 2; fi
   printf '%s\n' "$r"
 }

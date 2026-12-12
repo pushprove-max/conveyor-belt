@@ -1741,8 +1741,8 @@ one control, and the value in force is the selected part.
    - **Self-heals**: the models of the two buttons of the Self-heals tab, **Check which are fixed** and **Fix
      comments**, one row for each step: **Check: first reader**, **Check: second reader**, **Fix: fixer**, **Fix:
      judge** and **Fix: larger model**. Each row has a model menu and an effort menu. The first entry of the model menu
-     is **Default** with the model that the step uses when you set none: Haiku and Sonnet for the check, and for the
-     fix the pack's `heals.fix.fixer`, `heals.fix.judge` and `heals.fix.second`, or Haiku, Haiku and Opus
+     is **Default** with the model that the step uses when you set none. A fix step uses the pack's model if set.
+     Other steps use the defaults in `control-defaults.json` or the first Claude model in force
      ([Self-heals fix](configuration.md#self-heals-fix)). The other entries are the models that the pack allows on
      claude, codex or opencode: the reviewer's models for the two readers and the judge, which only read, and the
      builder's models for the fixer and the larger model, which change files. The effort menu shows when a model is
