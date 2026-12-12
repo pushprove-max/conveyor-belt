@@ -7,6 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { fire, pin, undoInFlight } from './dashboard-logic.plan-helpers.mjs';
 
 const load = (file, win) => { const ctx = { window: win }; vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${file}`, import.meta.url), 'utf8'), ctx); return ctx.window; };
 const MKW = load('plan-mockup.js', { addEventListener() {} }), MK = MKW.PLAN_MOCKUP;  // its load adds a resize listener alone
@@ -104,9 +105,6 @@ test('plan chat: no item after "===" with no paragraph above it, and no pre bloc
 
 // Mockup lab pins against the plan list's (stateOf() calls hostPins() at each draw). A pin as keepPins() PUTs it, and
 // each plan record a new object, as each plan list read gives one.
-const DIG = 'a'.repeat(64);
-const pin = (num) => ({ id: `pin-${num}`, num, digest: DIG, viewport: 'desktop', theme: 'dark', kind: 'pin', x: 10, y: 10, w: 0, h: 0,
-  note: `Note ${num}`, anchor: '', control: '', status: 'open', replies: [] });
 const pins = (...nums) => nums.map(pin);
 const rec = (list) => ({ id: 'p1', pins: list });
 const nums = (st) => st.pins.map((p) => p.num);
@@ -133,11 +131,6 @@ test('mockup lab: a host that goes back to a list from before the lab\'s last ke
   MK.stateOf(dr, rec(pins(1)));        // another tab deletes pin 2
   assert.deepEqual(nums(st), [1]);
 });
-
-async function fire(timers) {
-  timers.splice(0).forEach((fn) => fn());
-  await new Promise((done) => setImmediate(done));
-}
 
 // The PUT of lab st's pins run by keepPins(), its one-second wait ended at once (a timer called by hand) and fetch
 // answering res. Return the request once keepPins() has read the answer (setImmediate runs after its promise steps), with the
@@ -265,10 +258,14 @@ function tabA() {
     return Promise.resolve({ ok: true, status: 200 });
   } });
   st.reply = { id: 'pin-1', text: '' };
+  markTwo(st, api);
+  return { dr, st, host, api };
+}
+
+function markTwo(st, api) {
   st.undo = { pins: st.pins.map((p) => Object.assign({}, p, { replies: p.replies.slice() })), words: 'Pin #2 addressed' };
   st.pins[1] = Object.assign({}, st.pins[1], { status: 'addressed' });
   MK.keepPins(st, api);
-  return { dr, st, host, api };
 }
 
 // F1 of the fifth follow-up. Bug it catches: Undo clicked before tab A read pin 3 that tab B saved sent pins 1 and 2
@@ -299,36 +296,7 @@ test('mockup lab: a read during the wait after Undo is merged into the PUT, so a
   } finally { delete MKW.setTimeout; delete MKW.fetch; }
 });
 
-// Tab A marks pin 2 of pins 1 and 2 addressed; the host stores that PUT, but its answer waits until answer() is
-// called. tabB(list) is tab B's save, which tab A's poll then reads while the PUT is in flight; tab A clicks Undo
-// before the answer. Returns the lists the host took after the first PUT.
-async function undoBeforeAnswer(tabB) {
-  const dr = {}, st = MK.stateOf(dr, readAt(pins(1, 2), MK.mark())), host = { list: pins(1, 2), timers: [], took: [] };
-  let answer;
-  const api = { plan: { id: 'p1' }, repo: 'r', paint() {}, read: () => Promise.resolve({ list: [readAt(host.list, MK.mark())] }) };
-  Object.assign(MKW, { setTimeout: (fn) => host.timers.push(fn), fetch: (url, opt) => {
-    const b = JSON.parse(opt.body);
-    if (JSON.stringify(b.base) !== JSON.stringify(host.list)) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('changed') });
-    host.list = b.pins;
-    if (answer === undefined) return new Promise((done) => { answer = () => done({ ok: true, status: 200 }); });
-    host.took.push(b.pins);
-    return Promise.resolve({ ok: true, status: 200 });
-  } });
-  try {
-    st.undo = { pins: st.pins.map((p) => Object.assign({}, p, { replies: p.replies.slice() })), words: 'Pin #2 addressed' };
-    st.pins[1] = Object.assign({}, st.pins[1], { status: 'addressed' });
-    MK.keepPins(st, api);
-    await fire(host.timers);                                    // the PUT is sent and stored; no answer yet
-    host.list = tabB(host.list);
-    MK.stateOf(dr, readAt(host.list, MK.mark()));               // tab A's poll sees tab B's save
-    MK.undo(st, api);
-    await fire(host.timers);
-    answer();
-    await new Promise((done) => setImmediate(done));
-    await fire(host.timers);
-    return host.took.map((l) => l.map((p) => [p.num, p.status, p.replies.length]));
-  } finally { delete MKW.setTimeout; delete MKW.fetch; }
-}
+const undoBeforeAnswer = (tabB) => undoInFlight(MKW, markTwo, tabB);
 
 // Bug it catches: Undo sent the old open pin 2 after tab B deleted it while the PUT was in flight, and the merge kept
 // it as a change of this tab, so the host stored the deleted pin again.

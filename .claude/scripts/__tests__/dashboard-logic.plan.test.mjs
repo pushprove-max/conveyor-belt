@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { JSDOM } from 'jsdom';
+import { pin as mkPin, undoInFlight } from './dashboard-logic.plan-helpers.mjs';
 
 const src = readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', import.meta.url), 'utf8');
 const ctx = { window: { DASH_BENCH_PAGES: [] } };  // the Benchmarks views come from panels/index.js, loaded before it
@@ -866,8 +867,6 @@ test('PLAN_CHAT.remember keeps the last 50 lines sent; recall steps inside them 
 const mkWin = { addEventListener() {} };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-mockup.js', import.meta.url), 'utf8'), { window: mkWin });
 const MK = mkWin.PLAN_MOCKUP, mkApi = { plan: { id: 'p1' }, repo: 'r', paint() {} };
-const mkPin = (num) => ({ id: `pin-${num}`, num, digest: 'a'.repeat(64), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 10, y: 10,
-  w: 0, h: 0, note: `Note ${num}`, anchor: '', control: '', status: 'open', replies: [] });
 // keepPins()'s PUT of lab st, answered ok or refused: the pins it sent.
 const mkPut = async (st, ok) => {
   const timers = [], sent = [];
@@ -944,39 +943,8 @@ test('mockup lab: after a refused delete, a pin another tab deleted and put back
   assert.deepEqual((await mkPut(st, true)).map((p) => p.id), ['pin-1', 'pin-2']);
 });
 
-// Tab A makes change edit(st, api) (by default it marks pin 2 of pins 1 and 2 addressed); the host stores that PUT,
-// but its answer waits. tabB(list) is tab B's save, which tab A's poll reads while the PUT is in flight; tab A clicks
-// Undo, takes step then(st), and the PUT answers. Returns the lists the host took after the first PUT, each pin as
-// [num, status, replies].
 const mkMarkTwo = (st, api) => MK.change(st, api, 'Marked addressed pin #2.', () => { st.pins[1].status = 'addressed'; });
-async function mkUndoInFlight(tabB, then = () => {}, edit = mkMarkTwo) {
-  const dr = {}, mkRead = (list) => MK.listRead([{ id: 'p1', pins: list }], MK.mark())[0];
-  const st = MK.stateOf(dr, mkRead([mkPin(1), mkPin(2)])), host = { list: [mkPin(1), mkPin(2)], timers: [], took: [] };
-  let answer;
-  const api = { ...mkApi, read: () => Promise.resolve({ list: [mkRead(host.list)] }) };
-  const fire = async () => { host.timers.splice(0).forEach((fn) => fn()); await new Promise((done) => setImmediate(done)); };
-  Object.assign(mkWin, { setTimeout: (fn) => host.timers.push(fn), fetch: (url, o) => {
-    const b = JSON.parse(o.body);
-    if (JSON.stringify(b.base) !== JSON.stringify(host.list)) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('changed') });
-    host.list = b.pins;
-    if (answer === undefined) return new Promise((done) => { answer = () => done({ ok: true, status: 200 }); });
-    host.took.push(b.pins);
-    return Promise.resolve({ ok: true, status: 200 });
-  } });
-  try {
-    edit(st, api);
-    await fire();                                   // the PUT is sent and stored; no answer yet
-    host.list = tabB(host.list);
-    MK.stateOf(dr, mkRead(host.list));              // tab A's poll sees tab B's save
-    MK.undo(st, api);
-    then(st, api);
-    await fire();
-    answer();
-    await new Promise((done) => setImmediate(done));
-    await fire();
-    return host.took.map((l) => l.map((p) => [p.num, p.status, p.replies.length]));
-  } finally { delete mkWin.setTimeout; delete mkWin.fetch; }
-}
+const mkUndoInFlight = (tabB, then, edit = mkMarkTwo) => undoInFlight(mkWin, edit, tabB, then);
 
 // Bug it catches: a change after that Undo copied the pins for its own Undo, and undoing it put back a copy of the
 // open pin 2 that the merge took as a change of tab A, so the host stored the pin tab B deleted again.

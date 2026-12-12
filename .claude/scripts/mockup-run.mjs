@@ -26,7 +26,6 @@ net.Socket.prototype.connect = function noNet() {
 // argument (the body) and throws its SyntaxError, and gives back no function to run.
 globalThis.Function = new Proxy(Function, {
   apply(target, self, args) { vm.compileFunction(String(args.at(-1) ?? '')); },
-  construct(target, args) { vm.compileFunction(String(args.at(-1) ?? '')); return {}; },
 });
 
 const [mode, ...labels] = process.argv.slice(2);
