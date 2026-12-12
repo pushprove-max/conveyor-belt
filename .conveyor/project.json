@@ -74,6 +74,7 @@
     "conveyor/tests/helpers/records.sh",
     "conveyor/tests/helpers/release.sh",
     "conveyor/tests/helpers/releaseboard.sh",
+    "conveyor/tests/helpers/reviewacct.sh",
     "conveyor/tests/helpers/serena.sh",
     "conveyor/tests/helpers/shaccel.sh",
     "conveyor/tests/helpers/slices.sh",

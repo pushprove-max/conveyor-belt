@@ -13,7 +13,7 @@ planmocktext() {
 
 # <checkout> <run output>: check this attempt alone, before its worktree goes away.
 planmockcheck() {
-  planmocktext "$2" | python3 -I -S -c 'import json, pathlib, re, shlex, sys
+  planmocktext "$2" | python3 -I -S -c 'import itertools, json, pathlib, re, shlex, sys
 root = pathlib.Path(sys.argv[1]).resolve()
 
 def inside(name, search=False):
@@ -26,18 +26,41 @@ def inside(name, search=False):
         return False
 
 def shell(cmd):
+    # One command line can hold several simple commands (cd dir; sed ... file; rg ...): each is judged, and a path
+    # is read from the folder the last cd went to. Bug: only the first word of the whole line was judged, so
+    # `cd .claude/dashboard && sed -n 1,9p parts/page.js` counted as no read and the turn was refused.
     try:
         args = shlex.split(cmd)
         if len(args) >= 3 and pathlib.Path(args[0]).name in ("bash", "sh", "zsh") and args[1] in ("-c", "-lc"):
-            args = shlex.split(args[2])
+            cmd = args[2]
+        lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|\n")
+        lex.whitespace = " \t\r"
+        lex.whitespace_split = True
+        words = list(lex)
     except ValueError:
         return False
-    if not args:
-        return False
-    tool = pathlib.Path(args[0]).name
-    if tool in ("rg", "grep") or args[0:2] == ["git", "grep"]:
-        return len(args) > 1 and not any((a.startswith("/") or ".." in pathlib.Path(a).parts) and not inside(a, True) for a in args[1:])
-    return tool in ("cat", "head", "tail", "sed", "awk", "nl", "less", "more", "cut", "wc") and any(inside(a) for a in args[1:])
+    here = root
+
+    def at(a):
+        if not a or a.startswith("/"):
+            return a
+        return str(here / a) if here is not None else None
+
+    for separator, group in itertools.groupby(words, lambda w: bool(w) and not w.strip(";&|\n")):
+        if separator:
+            continue
+        args = list(group)
+        tool = pathlib.Path(args[0]).name
+        if tool == "cd":
+            dest = at(args[1]) if len(args) == 2 and not args[1].startswith(("-", "~")) else None
+            here = pathlib.Path(dest) if inside(dest, True) and pathlib.Path(dest).is_dir() else None
+            continue
+        if tool in ("rg", "grep") or args[0:2] == ["git", "grep"]:
+            if here is not None and len(args) > 1 and not any((a.startswith("/") or ".." in pathlib.Path(a).parts) and not inside(at(a), True) for a in args[1:]):
+                return True
+        elif tool in ("cat", "head", "tail", "sed", "awk", "nl", "less", "more", "cut", "wc") and any(inside(at(a)) for a in args[1:]):
+            return True
+    return False
 
 def read(event):
     kind = event.get("type")

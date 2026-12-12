@@ -61,11 +61,13 @@ if [ -f "$STUB/pl-hold" ]; then tail -f /dev/null & echo "$$ $!" > "$STUB/pl-tre
 t="plan from $c" i=$(cat "$STUB/pl-tokens" 2>/dev/null || echo 100)
 [ ! -f "$STUB/pl-answer" ] || t=$(cat "$STUB/pl-answer")
 [ ! -x "$STUB/pl-answerer" ] || t=$("$STUB/pl-answerer" < "$STUB/pl-prompt")
+# The Codex read is a line of several commands, as a real planner writes them (ls; cd dir && cat file | head): a
+# check that judged only the first word of the line refused each real mockup turn as one that read no file.
 # Progress before a read used to hide the final page's leading From comment.
 if [ -f "$STUB/pl-read" ] && cat a.txt >/dev/null; then
   if [ "$c" = codex ]; then
     echo '{"type":"item.completed","item":{"type":"agent_message","text":"I will check the <html> element."}}'
-    echo '{"type":"item.completed","item":{"type":"command_execution","command":"/bin/bash -lc \"cat a.txt\"","exit_code":0}}'
+    echo '{"type":"item.completed","item":{"type":"command_execution","command":"/bin/bash -lc \"ls; cd .conveyor && cat test-links.json | head -2\"","exit_code":0}}'
   else echo '{"type":"assistant","message":{"content":[{"type":"text","text":"I will read the page first."},{"type":"tool_use","name":"Read","input":{"file_path":"a.txt"}}]}}'; fi
 fi
 case $c in

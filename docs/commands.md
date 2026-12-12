@@ -930,7 +930,9 @@ Plans:
   at most, and a block over 16,384 bytes is not kept. For a block that is not kept, the talk gets a line with the
   role `note` that names the block and the reason. The turn still ends done. The blocks of a `plan mockup` turn are
   not read.
-- `plan mockup <id> <message file | ->` starts a turn as `plan step` does. When the turn ends with an answer, the
+- `plan mockup <id> <message file | ->` starts a turn as `plan step` does. The planner must read a project file.
+  A read after `cd` on the same command line counts if the file is in the project. A search from outside
+  the project does not count. When the turn ends with an answer, the
   plan keeps the HTML page of the answer as the next mockup version, `v<n>`: the text from the first
   `<!doctype html` or `<html` (any case) to the last `</html>`, with `n` one more than the highest version of the
   plan. The plan keeps 10 versions: when it keeps an 11th, the lowest goes. A mockup that has another name, such as

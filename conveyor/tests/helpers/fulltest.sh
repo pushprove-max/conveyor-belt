@@ -12,7 +12,7 @@ ftlines() { cat "$ST/fulltest.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
 ftengine() {
   local f
   mkdir -p "$1/conveyor/tests" "$1/.conveyor" && cp "$SRC/../.conveyor/test-full.sh" "$SRC/../.conveyor/test-share.sh" "$1/.conveyor/" || return 1
-  for f in "$SRC"/*; do case ${f##*/} in conveyor.test.sh) ;; tests | *.test.sh | conveyor.slowest) continue ;; esac; ln -s "$f" "$1/conveyor/" || return 1; done
+  for f in "$SRC"/*; do case ${f##*/} in conveyor.test.sh) ;; state | tests | *.test.sh | conveyor.slowest) continue ;; esac; ln -s "$f" "$1/conveyor/" || return 1; done
   ln -s "$SRC/tests/lib.sh" "$SRC/tests/wait.sh" "$SRC/tests/zygcall.sh" "$SRC/tests/casemarks.sh" "$SRC/tests/zygote.sh" "$SRC/tests/ckpt.sh" "$SRC/tests/stubs" "$1/conveyor/tests/"
 }
 # Issue 7's card has landed with the push rule off, as a card run lands it (t_landonly runs one whole): main gains its

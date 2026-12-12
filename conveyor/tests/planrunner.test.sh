@@ -29,6 +29,19 @@ pl_refused() {
 t_planmocknoread() { pl_refused '<!-- From: a.txt -->' 'read no file of the project'; }
 t_planmocknofrom() { pl_refused '' 'names no file it started from'; }
 
+# A cd outside the checkout must not leave searches or relative reads rooted in the project.
+t_planmockoutside() {
+  setup '[]'
+  cat > "$STUB/events" <<'EOF'
+{"type":"item.completed","item":{"type":"command_execution","command":"/bin/bash -lc \"cd /tmp && rg html\"","exit_code":0}}
+{"type":"item.completed","item":{"type":"command_execution","command":"cd /tmp && cat a.txt","exit_code":0}}
+{"type":"item.completed","item":{"type":"command_execution","command":"cd && cat a.txt; cd ~/x && rg html; cd - && cat a.txt","exit_code":0}}
+{"type":"item.completed","item":{"type":"agent_message","text":"<!-- From: a.txt --><html>Page</html>"}}
+EOF
+  fx_in ". \"\$HERE/lib/planmock.sh\" && planmockcheck '$R' '$STUB/events'"
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 'the mockup turn read no file of the project' ] || fail "outside reads counted as project reads"
+}
+
 # A nonexistent source must not take v1 away from the corrected answer on the automatic retry.
 t_planmockcorrected() {
   local id
