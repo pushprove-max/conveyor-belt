@@ -9,6 +9,52 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/serve.sh"
+
+# Only serve's turns show whether the job spans the card and is gone before the next idle wait.
+t_sleepactive() {
+  setup "[$(issue 7 2026-01-01)]"; tune '.tunables.preventSleep = true'
+  inhibit() { echo "$BASHPID" >> "$STUB/starts"; ev_signal awake; exec sleep 300; } # sleep: stand in for the inhibitor until the loop stops it
+  serveeng "$SRC" 'nojobs
+    card() { ev_wait awake 10 && record "$1" "$2" closed ok; }
+    eval "orig_$(declare -f turnask)"
+    turnask() { if [ -e "$STUB/ready" ]; then orig_turnask; else asking=""; fi; }
+    turnwait() {
+      [ "$running" = 0 ] || { wait "${!mine[@]}"; return; }
+      if [ ! -e "$STUB/ready" ]; then
+        [ ! -e "$STUB/starts" ] || exit 2
+        : > "$STUB/ready"
+        return
+      fi
+      kill "$timer"; wait "$timer" 2>/dev/null
+      [ -s "$STUB/starts" ] && ! kill -0 "$(cat "$STUB/starts")" 2>/dev/null || exit 3
+      exit 0
+    }
+    CONVEYOR_INHIBIT_CMD=inhibit run 1 serve' > "$STUB/run.out" 2>&1 &&
+    [ "$(wc -l < "$STUB/starts")" -eq 1 ] && [ -n "$(st 'select(.issue == 7 and .step == "closed")')" ] \
+    || fail "serve did not hold one inhibitor just for the running card: $(tail "$STUB/run.out")"
+}
+
+# A real pick and end exercise both counts where a default pack could start the command.
+t_sleepdefault() {
+  setup "[$(issue 7 2026-01-01)]"
+  serveeng "$SRC" 'nojobs
+    inhibit() { : > "$STUB/unwanted"; }
+    card() { record "$1" "$2" closed ok; }
+    CONVEYOR_INHIBIT_CMD=inhibit run 1' > "$STUB/run.out" 2>&1 &&
+    [ -n "$(st 'select(.issue == 7 and .step == "closed")')" ] && [ ! -e "$STUB/unwanted" ] \
+    || fail "a default run did not finish without an inhibitor: $(tail "$STUB/run.out")"
+}
+
+t_sleepunavailable() {
+  setup "[$(issue 7 2026-01-01)]"; tune '.tunables.preventSleep = true'
+  echo "$GO" > "$STUB/review.1"
+  # loop: a failed inhibitor must neither flood later turns with notices nor prevent a real landing.
+  CONVEYOR_INHIBIT_CMD=false CONVEYOR_MAIN=$R CONVEYOR_CARDS=$T/$CASE/cards bash "$SRC/conveyor.sh" run 1 > "$STUB/run.out" 2>&1 &&
+    [ "$(grep -c 'cannot prevent idle sleep' "$STUB/run.out")" = 1 ] && # sleep: count the notice about idle sleep
+    [ -n "$(st 'select(.issue == 7 and .step == "landed" and .result == "ok")')" ] \
+    || fail "failed inhibitor did not warn once and let #7 land: $(tail "$STUB/run.out"); $(tail -1 "$ST/cards.jsonl")"
+}
+
 # The engine folder, as lib.sh sets it: named here too, so the release closure (tools/closure.sh) follows this file's paths.
 SRC=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 

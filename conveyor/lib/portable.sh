@@ -14,6 +14,25 @@
 P_OS=''
 p_darwin() { [ -n "$P_OS" ] || P_OS=$(uname -s); [ "$P_OS" = Darwin ]; }
 
+# Keep the job in the calling shell so it can wait for it. Give systemd-inhibit and its sleep one process group.
+p_inhibit_start() { # <loop pid>
+  local -a cmd
+  if [ -n "${CONVEYOR_INHIBIT_CMD:-}" ]; then cmd=("$CONVEYOR_INHIBIT_CMD")
+  elif p_darwin; then cmd=(caffeinate -i -w "$1")
+  else cmd=(systemd-inhibit --what=idle:sleep --who=conveyor --why="Conveyor cards running" --mode=block sleep infinity)
+  fi
+  set -m
+  "${cmd[@]}" 8>&- </dev/null >/dev/null 2>&1 &
+  set +m
+  echo "$!"
+}
+
+p_inhibit_stop() { # <inhibitor pid>
+  [ -n "${1:-}" ] || return 0
+  kill -- "-$1" 2>/dev/null
+  wait "$1" 2>/dev/null || :
+}
+
 # Whole seconds awake. Darwin's CLOCK_UPTIME_RAW is 8 even on Python builds that omit its name.
 p_awake() {
   if [ -n "${CONVEYOR_AWAKE_CMD:-}" ]; then

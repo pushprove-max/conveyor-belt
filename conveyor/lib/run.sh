@@ -682,11 +682,28 @@ turncount() {
   fi
   [ -z "$why" ] || [ -z "$old" ] || why+="; the loop $([ -n "$serve" ] && echo "restarts on the $([ -n "$FOLLOW" ] && echo "checkout's new code" || echo "project's Conveyor commit") once its push is done" || echo "ends once its cards and push are done")"; blockhold; turnsay # blockhold: the pause of the picks after cards blocked in a row (lib/blockrun.sh)
 }
+# The loop's own running count includes cards it took over and excludes other loops' cards.
+turnsleep() {
+  [ -z "${inhibitfailed:-}" ] || return 0
+  if [ -n "${inhibitor:-}" ] && ! p_jobruns "$inhibitor"; then
+    wait "$inhibitor" 2>/dev/null || :
+    inhibitor='' inhibitfailed=1
+    echo "conveyor: cannot prevent idle sleep on this host. Cards will continue." >&2
+  elif [ "${PREVENTSLEEP:-}" != true ] || [ "$running" = 0 ]; then
+    p_inhibit_stop "${inhibitor:-}"
+    inhibitor=''
+  elif [ -z "${inhibitor:-}" ]; then
+    p_inhibit_start "$BASHPID" >/dev/null
+    inhibitor=$!
+  fi
+}
+
 turnsay() { # What the loop says of itself (SAYS, loop.json), from run()'s own variables: by turncount(), after each pick that starts a card (turnpicks(), lib/pick.sh), and again after a turn's picks (turnpickstep()), so the cards they started count before the next pick and the next turn. Written only when it changed (said).
   # building: the cards counted against the cap, and waiting: those left out of the machine's count as they only wait (health()); reviewing and testing: those in their review (with the judge) or test step and not waiting (offcap());
   # running: every card of the loop in progress, waiting or not, in whatever step (the Foreman's count on the belt); cards: their card ids (cardsrun()), so the snapshot tells one landed since this turn from one landed before it.
   # others: the ids of the `land-branch` cards building counts (cardsother()), so the snapshot does not count one again (recordsnow(), commands/snapshot.sh).
   # only: the issues of a run limited by --only (ONLY), null for none: such a loop picks no fix card (pick(), lib/pick.sh), which health says.
+  turnsleep
   say=$(jq -cn --argjson p "$$" --arg t "$self" --arg s "$now" --arg r "$why" --arg c "$RAN" --arg h "$([ -n "$OWN" ] || echo "$HERE")" --argjson b "$building" --argjson w "$idles" \
     --argjson rv "$rev" --argjson ts "$tst" --argjson n "$running" --arg cs "$runcards" --argjson br "$blockrun" --arg bp "$bhold" --argjson o "${ONLY:-null}" \
     --arg oc "${othercards:-}" \
@@ -721,6 +738,7 @@ turnrestart() {
   local c=${new%/conveyor/conveyor.sh}
   if [ -n "$FOLLOW" ]; then sayself "$(git -C "$HERE" rev-parse -q --verify HEAD 2>/dev/null)" "$HERE"; else sayself "${c##*/}" ''; fi
   echo "conveyor: restarting on the new code; ${#mine[@]} cards in flight carry on on $( (for k in "${!mine[@]}"; do echo "${on[$k]}"; done; [ -n "${!mine[*]}" ] || echo "$RAN") | sort -u | paste -sd' ' - | sed 's/ /, /g')$([ -z "${!mine[*]}" ] || echo "; a stop of this loop or of the machine's Conveyor, or a restart of its service, ends them")"
+  p_inhibit_stop "${inhibitor:-}"
   # Without its copy of stderr (LOGFD): the new code makes its own, so each restart kept one more, and after some
   # hundreds every card's test runner got fd 255, bash's own.
   turnlog; CONVEYOR_KIDS=$held CONVEYOR_ADOPT=$(for k in "${!mine[@]}"; do echo "$k ${mine[$k]} ${on[$k]}"; done) exec "$BASH" "$new" serve {LOGFD}>&-
@@ -870,6 +888,7 @@ turnpick() {
   [ "$again" = true ] || left=$((left - 1)); started=$((started + 1))
 }
 run() { # [max-cards] [serve]
+  local inhibitor='' inhibitfailed=''
   local left=${1:--1} serve=${2:-} cap base='' picked running building idles started=0 c n again timer pusher='' owed tried='' triedat=0 ctl pct now='' p k lim='' waits sampled=-1000000 guard issues='' asking urgent red
   local redtc why say said='' old='' nopack told='' nocli self adopt='' held='' new due='' t tester='' mtried=-1000000 stried=-1000000 taker='' ttook=-1000000 f muter='' sorter='' utried=-1000000 nudged='' runcards=''
   local dayspend='' blockrun='[]' bhold='' mhold htold='' prober='' htried=-1000000 gone gs merger='' gtried=-1000000 keeper='' ktried=-1000000 fixer='' rtried=-1000000 asker='' atried=-1000000
@@ -906,7 +925,8 @@ run() { # [max-cards] [serve]
   # this shell's own may read its status as a job's (the cards' and other jobs' are subshells, where the trap is not set).
   trap 'nudged=$((${nudged:-0} + 1)); [ -z "${timer:-}" ] || kill "$timer" 2>/dev/null' URG
   # A stop (TERM) ends the Self-heals upkeep job with the loop (upkeepend()); the loop then ends as a TERM ends it.
-  trap 'upkeepend; trap - TERM; kill -TERM "$BASHPID"' TERM
+  trap 'p_inhibit_stop "${inhibitor:-}"' EXIT
+  trap 'p_inhibit_stop "${inhibitor:-}"; inhibitor=""; upkeepend; trap - TERM; kill -TERM "$BASHPID"' TERM
   speedretry
   [ -n "$OWN" ] || [ -z "$RAN" ] || FOLLOW=$serve; for p in upnext.jq judgelines.jq ranlines.jq linkslive.jq mutants.jq misses.jq; do jqran p "$p" || exit 1; done # the jq program files its picks and cards run, read once at RAN (jqran(), lib/paths.sh)
   if [ -n "$ONLY" ] && [ -z "$serve" ]; then [ "$left" -le 0 ] || lim=$left; left=-1; onlyreport; ONLYNAMED=$ONLY; fi

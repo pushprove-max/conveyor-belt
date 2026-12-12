@@ -144,6 +144,10 @@ Some pack settings that this site names:
 - `worktree.setup`: a command that each new worktree runs once, from its top, before the build and the tests, for
   example `npm ci`. Use it in place of `linkFromMain` when a card can change a lockfile. When it fails, the card is
   blocked with the end of its output.
+- `tunables.preventSleep`: set this to `true` in the project pack to keep the computer awake while `run` or `serve`
+  runs local cards. The default is `false`. Conveyor uses `caffeinate` on macOS and `systemd-inhibit` on Linux.
+  When the last card ends, the computer can sleep again, even if `serve` waits for work. If the tool cannot keep
+  the computer awake, the loop warns once and the cards continue.
 - `tunables.pushRetry`: the seconds between two tries of a push that failed for the network or the remote, or
   because the pre-push hook stopped its checks at its time limit.
 - `tunables.minFreeDiskGb`: the free disk floor, in GB, of the folder that holds the card worktrees. The default is
