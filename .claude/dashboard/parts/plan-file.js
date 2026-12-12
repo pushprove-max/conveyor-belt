@@ -279,8 +279,8 @@
   const draftLabel = (p) => `Draft the issues of plan ${p.id} again from its decisions, its newest mockup and what you said in the chat`;
   // Stage 5 drawn from api: {plan, repo, dr, busy, paint(), preflight(), file(), arm(act, body, label), approve(at, text),
   // decision(id)} (plan-page.js's; arm, its armNewest(): an action armed in the bar on the plan's planRev),
-  // with the nodes of tail (the stepper's foot and the chat) under it in the left column; the preview is the right
-  // column, the full height of both, so it stays in view while the page scrolls down to the chat.
+  // in a node that holds the split (the left column, then the sticky preview) and, after it at full width, the nodes
+  // of tail (the chat, then the stepper's foot), as the mockup orders them.
   function el(h, ctx, api, tail) {
     const p = api.plan, st = stateOf(api.dr, p.id), b = batchOf(p), { list, error, refused } = b, f = filingOf(p, list.length), filing = f.filing;
     const sec = h('section', 'plan-stage plan-file'), box = h('div', 'plan-file-preview'), pre = h('div', 'plan-file-pre');
@@ -320,9 +320,11 @@
     list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api)));
     if (refused) box.append(h('p', 'board-from', REFUSED));
     else if (!list.length && !error) box.append(h('p', 'board-from', 'The plan has no batch yet. Ask the planner in the chat to store one as its decision batch.'));
-    col.append(sec, ...tail);
+    const page = h('div', 'plan-file-page');
+    col.append(sec);
     split.append(col, box);
-    return split;
+    page.append(split, ...tail);
+    return page;
   }
   window.PLAN_FILE = { batchOf, filingOf, visibleNeed, statesOf, stateOf, gate, recovery, hold, decisionsHead, controlRows, el };
 })();

@@ -244,17 +244,26 @@ test('a filing whose command ended shows what to do next, and File goes on with 
   assert.equal($(w, '#plan-file').textContent, 'Go on with the filing');
 });
 
-// Bug it catches: the sticky preview drawn as the last child of its own section, so it scrolls away before the chat
-// (sticky holds only within its grid row, so the foot and the chat must be in that row); the saved decisions not
-// beside it, or an Edit that does not open its decision in stage 2; or visible wording shown with its backticks, not
-// as a code span. The page's layout is not tested (jsdom has none): this checks where each part is drawn.
-test('the preview sits beside the decisions and the chat, Edit opens a decision, and the wording shows code spans', async () => {
+// Bug it catches: the parts out of the mockup's order: the preview not beside the left column of the decisions, or
+// before it (on one column the filing panel then comes before the decisions), or the foot and the chat inside the
+// split's left column rather than after the split at full width, or the foot before the chat; an Edit that does not open its decision in stage 2;
+// or visible wording shown with its backticks, not as a code span. The page's layout is not tested (jsdom has none):
+// this checks where each part is drawn.
+test('the split holds the decisions then the preview, the foot and the chat follow it, and Edit opens a decision', async () => {
   const opts = [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }];
   const w = await page({ ...PLAN, batch: batch('The `Start` button shows.'),
     decisions: [{ id: 'D-01', title: 'Store', options: opts }, { id: 'D-02', title: 'Layout', chosen: 'B', options: opts }] });
-  const split = $(w, '#plan-file-preview').parentElement;
+  const split = $(w, '#plan-file-preview').parentElement, node = split.parentElement;
   assert.ok(split.classList.contains('plan-file-split'), 'the preview is a column of the split');
-  assert.ok(split.querySelector('.plan-file-col #plan-chat-log') && split.querySelector('.plan-file-col #plan-next'), 'the foot and the chat share the preview\'s row');
+  assert.equal(node.firstElementChild, split, 'the split comes first in stage 5\'s node');
+  assert.deepEqual(Array.from(split.children, (c) => c.id || c.className), ['plan-file-col', 'plan-file-preview'],
+    'the left column comes before the preview');
+  assert.ok(split.querySelector('.plan-file-col .plan-file-dec'), 'the decisions are in the left column');
+  const after = (sel) => { const n = $(w, sel); return Boolean(n) && !split.contains(n) && node.contains(n)
+    && Boolean(split.compareDocumentPosition(n) & w.Node.DOCUMENT_POSITION_FOLLOWING); };
+  assert.ok(after('#plan-next') && after('#plan-chat-log'), 'the foot and the chat come after the split, not in it');
+  assert.ok($(w, '#plan-chat-log').compareDocumentPosition($(w, '#plan-next')) & w.Node.DOCUMENT_POSITION_FOLLOWING,
+    'the foot comes after the chat, as in the mockup');
   assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-file-dec'), (r) => r.textContent),
     ['D-01Store: Option openEdit', 'D-02Layout: Option BEdit']);
   const v = $(w, '.plan-file-issue[data-at="2"] .plan-file-visible');

@@ -899,9 +899,10 @@
       h('span', 'board-from', `Stage ${st.at} of ${st.stages.length} · Progress comes from saved artifacts, not clicks`),
       button(h, 'Next stage', 'btn btn-primary', 'plan-next', !next || !next.open, () => pick(st.at + 1)));
     let tail = [foot, chatEl(h, ctx, dr, plan)];
-    // Stage 5 holds the foot and the chat in its left column, beside its sticky preview (parts/plan-file.js).
+    // Stage 5 draws the chat, then the foot, after its split of left column and sticky preview (parts/plan-file.js), as
+    // the mockup orders them.
     if (s.n === 5) {
-      body = [window.PLAN_FILE.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), preflight, file: () => run('file', false), arm: armNewest, approve: approveVisible, decision: toDecision }, tail)];
+      body = [window.PLAN_FILE.el(h, ctx, { plan, repo: view.repo, dr, busy: dr.busy, paint: () => redraw(view.repo), preflight, file: () => run('file', false), arm: armNewest, approve: approveVisible, decision: toDecision }, [tail[1], foot])];
       tail = [];
     }
     right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr, r), ...body, ...tail);
