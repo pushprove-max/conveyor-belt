@@ -9,14 +9,27 @@ import vm from 'node:vm';
 
 const read = (f) => readFileSync(new URL(`../../dashboard/${f}`, import.meta.url), 'utf8');
 // One global, as the page has: app-followups.js sets DASH_FOLLOWUPS (the pick place of a card) on it, and
-// rules-produce.js gives its part to DASH_APP.part, which these rules do not use.
-const ctx = vm.createContext({ DASH_APP: { part: () => {} } });
+// rules-produce.js gives its part to DASH_APP.part.
+let produce;
+const ctx = vm.createContext({ DASH_APP: { part: (_, factory) => { produce = factory; } } });
 ctx.window = ctx;
 vm.runInContext(read('parts/app-followups.js'), ctx);
 vm.runInContext(read('parts/rules-produce.js'), ctx);
 const { nextPlan } = ctx.DASH_PRODUCE_RULES;
 // The plan as text, in an array of this realm (the vm's arrays are not deepEqual to this one's).
 const said = (plan) => Array.from(plan, (p) => (p.cards ? p.cards.map((x) => x.card).join(',') : `#${p.issue.issue}`));
+
+test('openIssues: the control hold of a split must not show as Held by you', () => {
+  const cards = ['ca', 'cb'], issue = 7;
+  const held = [{ issue, sliceCards: cards.map((card) => ({ card, state: 'waiting' })), reasons: [{ kind: 'split', cards, waiting: 2 }] }];
+  const S = { d: { open: { issues: [{ issue }], held } } };
+  const { openIssues, STATES } = produce({ S, ctl: () => ({ held: [issue] }), list: (xs) => xs || [], num: Number, isArea: () => false });
+  const [row] = openIssues();
+  assert.equal(new Map(STATES).get(row.state), 'Split into parts');
+  assert.equal(row.waiting, 2);
+  assert.equal(row.split, true);
+  assert.equal(row.plainHold, false);
+});
 
 // Bug it catches: with the pins [C, 7, 5], #7 waiting on #5 and C and #5 ready, Builds next drew #7, C, #5: card C went
 // in only when the list reached the ready pinned issue #5, though pick takes C first.

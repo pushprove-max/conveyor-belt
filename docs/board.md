@@ -334,7 +334,7 @@ the note under **Pause all projects** say what the button does, at each width.
     one to show only the issues it counts: **queued** shows the queued issues in the Queue, **held by you** the
     issues that only you hold, **held by a label or skipped by a rule** each other held issue (an issue that you
     and a label hold, or that waits on another issue, is here), and **on the belt** a list of the open issues with
-    a card in work, with the step of each and **Show its card**. An issue that is on the belt and still in the
+    a card in work, with the step of each and **Show its card**. An issue held only by its split counts here while a part is queued or in work. An issue that is on the belt and still in the
     queue shows under **on the belt** only. An issue that you release on the Board shows under **queued**, and an issue
     that you hold shows under **held by you**, and the tiles and the line under them count it there, until the next
     update says its count. On a phone, a press on a held tile opens **Held**. A column or group with no issue under the filter, the row of filters and
@@ -2255,7 +2255,7 @@ these cards wait.
 
 ## Held issues and dependencies
 
-**Held and queued issues** has two columns: **Held (not built)** and **Queue (builds next)**. An issue that is not being built is in Held (not built) for one of four reasons: **Held by you**, **Held by a label**,
+**Held and queued issues** has two columns: **Held (not built)** and **Queue (builds next)**. An issue that is not being built is in Held (not built) for one of these reasons: **Held by you**, **Split into parts**, **Held by a label**,
 **Skipped by a rule** or **Waiting on #N**. "Waiting on" shows a yellow **Waiting** chip, then each issue as a link to it.
 An issue in another repository ("owner/repo#7", or "repo #7" for a repository of the same owner) is a link to that
 repository's issue. Each issue that the snapshot
@@ -2312,16 +2312,16 @@ in Held until each slice lands, and then Conveyor closes it. Its card says "Spli
 and lists each slice with its state as a chip: landed, building with its step (for example "building: testing"),
 blocked, waiting or held. A part of a parent that the parent's row shows as landed is landed here too. Each slice number is a link to its issue. The umbrella has no **Queue**, and
 a drag to Queue does not release it: queue its slices, which keep their own **Queue**. An issue that waits on an umbrella says so, as "Waiting on #12 (its slices
-#20, #21)". Each slice is a link to it. More than 3 slices show 3 and an **N more** button that shows the others in the line. When the slices are cards with no GitHub issue, the umbrella shows "Held as the umbrella of a split: waits
-for <card ids>" in place of **Held by you**, and has no **Queue**. Each card id is a chip. The card ids are the slices that the umbrella
+#20, #21)". Each slice is a link to it. More than 3 slices show 3 and an **N more** button that shows the others in the line. When the slices are cards with no GitHub issue, the umbrella shows **Split into parts** and "waits
+for <n> parts" with their card ids, and has no **Queue**. Each card id is a chip. The card ids are the slices that the umbrella
 waits for: a slice whose current card you shut with a plain `conveyor.sh shut <card id>` is not in the list. A slice
 that a grown slice was cut into stays in the list until it lands, and so does a slice whose card Conveyor shut. While the split holds the umbrella,
 `conveyor.sh control release <umbrella issue>` of a split into GitHub issues refuses it and changes nothing, as does a **Queue** pressed on the Board
 before it showed the split, and a release that names the umbrella with card ids: it says "#<umbrella issue> is the umbrella of the split of card <card id>", and you queue its slices instead.
 When the slices are cards with no GitHub issue, **Order first** refuses the umbrella in the same way. A plain release saves your release on the umbrella, which stays held, and releases each slice
 that the umbrella's hold held: it prints one line for each slice with its card id. A slice that waits on another slice that has not landed stays held by that wait,
-and its line says so: it is picked after that slice lands. A slice that has a hold of its own, or whose card waits for your yes to a visible change, stays as it is, and its line says why. A slice whose card is blocked on a slice that was shut without landing stays blocked: its line names that card, and you retry it or shut the slice. A shut slice that the umbrella still waits for has "(shut)" after its id. Its card is
-in the group of its closed card, not in **Held by you**, and All open issues does not list it as held by you. When each
+and its line says so: it is picked after that slice lands. A slice that has a hold of its own, or whose card waits for your yes to a visible change, stays as it is, and its line says why. A slice whose card is blocked on a slice that was shut without landing stays blocked: its line names that card, and you retry it or shut the slice. A shut slice that the umbrella still waits for has "(shut)" after its id. The umbrella is
+in **Split into parts**. **All open issues** shows the same state. If you held it before the split, it keeps your hold too. When each
 slice has landed, it says "each slice landed; the loop closes it at its next turn", or "each slice landed or was shut"
 when you shut one.
 

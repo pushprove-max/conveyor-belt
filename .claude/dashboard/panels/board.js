@@ -69,7 +69,7 @@
   const STEP = { brief: 'getting ready', build: 'building', fix: 'fixing', tests: 'testing', landing: 'landing', push: 'pushing', issue: 'closing the issue' };
   // The reasons an issue is held, in the order its group is drawn: the first reason of an issue is its group (landedOpen: groupOf()).
   // approve: it waits for the owner's yes before its build, answered in Needs you.
-  const KINDS = ['you', 'label', 'rule', 'standing', 'approve', 'card', 'parent', 'waits', 'other', 'landedOpen'];
+  const KINDS = ['split', 'you', 'label', 'rule', 'standing', 'approve', 'card', 'parent', 'waits', 'other', 'landedOpen'];
   const S = { d: null, ctl: null, kept: new Map(), at: new Map(), from: 'board', heard: new WeakSet(), raw: null, ctx: null, armed: false, unarm: null, dragging: null, out: new Set(), keep: null, ctlAt: null, ctlHolds: false, moved: new Map(), floor: null, read: null, turned: false, lanesOpen: {}, lanesShown: {},
     groups: new Map(), filter: { text: '' }, text: null, unlabeled: new Set(), released: new Set(),
     dep: null, depText: '', depSaid: new Map(), idle: null, bare: null, bareFor: null,  // render: the part that drew nothing, and the last part's text without readAt
@@ -111,6 +111,7 @@
   function reasonsOf(x, mine) {
     const base = issues(x.reasons).filter((r) => r && KINDS.includes(r.kind) && r.kind !== 'you');
     if (x.rule && !base.some((r) => r.kind === 'rule')) base.push({ kind: 'rule', rule: x.rule });
+    if (base.some((r) => r.kind === 'split')) return issues(x.reasons);
     const you = issues(x.reasons).find((r) => r && r.kind === 'you') || { kind: 'you' };
     return mine.has(x.issue) ? [you].concat(base) : base;
   }

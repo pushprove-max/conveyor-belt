@@ -752,7 +752,8 @@
       const st = partState(`#${x.issue}`, [], raw), li = h('li', 'board-part'), open = drawerButton(st);
       li.dataset.issue = String(x.issue); li.dataset.state = st.state;
       if (open) open.dataset.card = JSON.stringify(st.card);
-      li.append(S.ctx.issueLink(x), window.DASH_APP.text.fill(h('span', 'board-part-title'), x.title || 'untitled', null, new Set(), 'title'), partChip(st), ...(open ? [open] : []));
+      const split = issues(st.card?.reasons).some((r) => r?.kind === 'split');
+      li.append(S.ctx.issueLink(x), window.DASH_APP.text.fill(h('span', 'board-part-title'), x.title || 'untitled', null, new Set(), 'title'), split ? SHARED.splitChip(st.card, 'quiet') : partChip(st), ...(open ? [open] : []));
       return li;
     }));
     return [p, ul];

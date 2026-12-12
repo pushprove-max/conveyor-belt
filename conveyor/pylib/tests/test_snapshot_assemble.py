@@ -114,9 +114,8 @@ class Assemble(unittest.TestCase):
                          "today's spend of every project, $0.90, is 90% or more of the $1 all-projects daily limit"))
 
     def test_start_plan_inputs_reach_the_record(self):
-        """Bug caught: assemble gives snapmain.out() no MODELS0 (m0 empty, or another fact), so the real snapshot's
-        planModels is null and Start plan's Claude and Codex menus are empty; or the research lane's reports never
-        reach researchReports, so Start plan's Research report lists none: the newest first, with its "# " title, and
+        """Bug caught: the snapshot still publishes a separate model list that can go stale, or Start plan loses
+        the research lane's reports. Check the newest first, with its "# " title, and
         a link in reports/ left out. The host file's one record is this project, with its research lane."""
         rw = os.path.join(self.dir, "research")
         host = os.path.join(self.dir, "host.json")
@@ -128,11 +127,10 @@ class Assemble(unittest.TestCase):
         os.symlink(host, os.path.join(rw, "reports", "link.md"))
         self.addCleanup(os.remove, host)
         self.addCleanup(shutil.rmtree, rw, True)
-        m0 = '{"claude":["claude-opus-5-5"],"codex":["gpt-6.2-sol"]}'
-        rc, out, err = self.run_([a if not a.startswith("models0=") else f"models0={m0}" for a in self.args])
+        rc, out, err = self.run_(self.args)
         self.assertEqual(rc, 0, err)
         r = json.loads(out)
-        self.assertEqual(r["planModels"], {"claude": ["claude-opus-5-5"], "codex": ["gpt-6.2-sol"]})
+        self.assertNotIn("planModels", r)
         self.assertEqual(r["researchReports"], [{"path": "reports/audit.md", "title": ""},
                                                 {"path": "reports/2026-12-05/queue.md", "title": "Queue latency"}])
 

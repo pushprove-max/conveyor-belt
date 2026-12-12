@@ -3,6 +3,7 @@
 import os
 import shlex
 import stat
+import subprocess
 from pathlib import Path
 
 from . import common
@@ -63,6 +64,17 @@ def command(path):
     bindir = _outside_checkout(os.path.dirname(path))
     _outside_checkout(path)
     return ["/usr/bin/env", f"PATH={os.defpath}{os.pathsep}{bindir}", path]
+
+
+def probe(driver, cwd, env, *args):
+    from .step import Pause
+
+    try:
+        return subprocess.run([*driver.command, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=10, check=True).stdout
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise Pause(f"{driver.cli} cannot start. Sign in to the private profile with\n"
+                    + login(driver.cli, driver.path)) from exc
 
 
 def login(cli, binary):

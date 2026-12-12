@@ -346,9 +346,8 @@ q '(.panels.declined.data.heals | map(.readAt)) == ["2026-01-02T03:04:05Z"] and 
 # Self-heals rows named no default model.
 q '(.panels.declined.data.heals | map(.stepModels)) == [{"fix.fixer": "m1"}] and .panels.rules.data.healsModels == {"fix.fixer": "m1"}' \
   "--publish keeps the default model of each Self-heals step, on the Self-heals tab and the Rules tab"
-# Bug caught: the publisher left out the snapshot's planModels, so the Plan tab's Start plan offered no Claude or Codex
-# model a plan runs, and said each such seat cannot start.
-q '.panels.rules.data.planModels == {"claude": ["c1"], "codex": ["g1"]}' "--publish gives the Rules tab the models a plan runs"
+# An older feed could pass a stale Plan model list through to the Board.
+q '(.panels.rules.data | has("planModels") | not)' "--publish drops the old Plan model list"
 # Bug caught: the publisher left out the snapshot's researchReports, so Start plan's Research report listed no report.
 q '.panels.rules.data.researchReports == [{"path": "reports/a.md", "title": "A"}]' "--publish gives the Rules tab the research lane's reports"
 # Bug caught (#3087): the Self-heals tab had no models a step may take, so it named a saved fixer the pack no longer

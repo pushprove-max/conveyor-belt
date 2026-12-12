@@ -440,10 +440,6 @@ class Record(unittest.TestCase):
         # No landing of the 7 days had a review: no share, and the whole GO count (the Board's percent is of it, as the
         # share to 3 places is not exact) is 0, as lib/snapshot.sh gives it.
         self.assertEqual([r["cost"][k] for k in ("firstGo", "firstGoCount", "firstGoOf")], [None, 0, 0])
-        # Bug it catches: the Board's Start plan offers the pack's Codex models in place of those a plan runs (MODELS0):
-        # planModels is MODELS0's Claude and Codex lists alone, and none from a MODELS0 that lacks one of them.
-        self.assertEqual(r["planModels"], {"claude": ["c1"], "codex": ["g1", "g2"]})
-        self.assertEqual([snapmain.planmodels(m) for m in ('{"claude":["c1"]}', '{"claude":["c1"],"codex":[1]}', "nope")], [None] * 3)
         empty = snapmain.out(inputs([], []))
         self.assertEqual([empty["belt"], empty["landed"], empty["landedCount"]], [[], [], 0])
 

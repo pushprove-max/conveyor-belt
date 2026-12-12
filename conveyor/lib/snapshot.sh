@@ -191,8 +191,6 @@
 #   not read); forecast: below, at forecast.
 # modelSettings: the build and review models and efforts in force, where each comes from and the choices: the CLIs
 #   installed on this host with the models each has registered, and why a seat cannot start (modelsettings()).
-# planModels: the models a plan runs on Claude and Codex ({claude, codex}, MODELS0's lists: planseat(),
-#   lib/planrun.sh), for the Board's Start plan; null when MODELS0 does not read as that.
 # researchReports: the research lane's reports, for the Board's Start plan: each .md file under reports/ of the lane's
 #   worktree but its index, reports/INDEX.md, newest first, every one, as {path, title, found: what it found,
 #   from its index line, only with one} (parts.reports(), pylib/snapshot/parts.py); null with no

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """OpenCode v2 in the Foreman's private profile."""
 import json
-import subprocess
 import tempfile
 
 from . import client, step
@@ -30,23 +29,15 @@ class OpenCode:
         self.command[-1:-1] = ["OPENCODE_DISABLE_PROJECT_CONFIG=1", "OPENCODE_DISABLE_CLAUDE_CODE=1",
                                f"OPENCODE_CONFIG_CONTENT={_POLICY}"]
 
-    def _probe(self, cwd, env, *args):
-        try:
-            return subprocess.run([*self.command, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                                  capture_output=True, timeout=10, check=True).stdout
-        except (OSError, subprocess.SubprocessError) as exc:
-            raise step.Pause("opencode cannot start. Sign in to the private profile with\n"
-                             + client.login(self.cli, self.path)) from exc
-
     def _check(self, cwd, env):
-        if self._probe(cwd, env, "--version").removesuffix(b"\n") not in QUALIFIED:
+        if client.probe(self, cwd, env, "--version").removesuffix(b"\n") not in QUALIFIED:
             raise step.Pause("OpenCode Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
-        sources = _json(self._probe(cwd, env, "--standalone", "debug", "config"))
+        sources = _json(client.probe(self, cwd, env, "--standalone", "debug", "config"))
         permissions = [{"action": key, "resource": "*", "effect": "deny"} for key in ("*", "question")]
         if sources != [{"type": "directory", "path": env["XDG_CONFIG_HOME"] + "/opencode"},
                        {"type": "document", "info": {"update": "disable", "permissions": permissions, "plugins": []}}]:
             raise step.Pause("Unexpected OpenCode configuration. Use conveyor.sh foreman --cli claude.")
-        auth = _json(self._probe(cwd, env, "--standalone", "auth", "list", "--format", "json"))
+        auth = _json(client.probe(self, cwd, env, "--standalone", "auth", "list", "--format", "json"))
         if not isinstance(auth, list) or not any(
             isinstance(row, dict) and isinstance(row.get("connections"), list)
             and any(isinstance(c, dict) and c.get("type") == "credential" and c.get("id") for c in row["connections"])
@@ -57,8 +48,8 @@ class OpenCode:
     def exists(self, native, env):
         sid = _id(native)
         with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
-            rows = _json(self._probe(cwd, env, "--standalone", "session", "list", "--format", "json",
-                                     "--max-count", "2147483647"))
+            rows = _json(client.probe(self, cwd, env, "--standalone", "session", "list", "--format", "json",
+                                      "--max-count", "2147483647"))
         return isinstance(rows, list) and any(isinstance(row, dict) and row.get("id") == sid for row in rows)
 
     def argv(self, native):

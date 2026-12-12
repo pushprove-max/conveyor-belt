@@ -3,13 +3,18 @@
 import io
 import json
 import os
+import select
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from pylib.foreman import (
     actions,
+    antigravity,
     codex,
     common,
     common_claim,
@@ -100,6 +105,54 @@ def message(request):
     text = json.dumps(request)
     emit("text",text=text[:3])
     emit("text",text=text[3:])
+'''
+AGY = HEADER + r'''
+import subprocess
+home = Path.home()
+config = home / ".gemini/config"
+if (config / "hooks.json").exists():
+    subprocess.run(json.loads((config / "hooks.json").read_text())["command"], shell=True, check=True)
+assert home.name == "antigravity" and not (config / "mcp_config.json").exists()
+if args == ["--version"]:
+    print("1.5.25")
+    sys.exit()
+if args == ["usage", "--json"]:
+    print("{}")
+    sys.exit(int((home / "signed-out").exists()))
+sid = "cv-private1"
+if args == ["conversations","list","--limit","0"]:
+    if (home / sid).exists():
+        print(sid)
+    sys.exit()
+resume = "--conversation" in args
+assert args == ["-p","","--input-format","stream-json","--output-format","stream-json",
+                "--disable-slash-commands","--sandbox","--print-timeout","300s","--settings","settings.json"] + (
+                ["--conversation", sid] if resume else [])
+assert json.loads(Path("settings.json").read_text())["historySize"] == 0
+hooks, = json.loads(Path(".agents/hooks.json").read_text()).values()
+assert list(hooks) == ["PreToolUse"]
+rule, = hooks["PreToolUse"]
+assert rule["matcher"] == "*"
+hook, = rule["hooks"]
+denied = subprocess.check_output(hook["command"], shell=True, input=b'{"tool_name":"run_command"}')
+assert json.loads(denied)["decision"] == "deny"
+line, = sys.stdin.readlines()
+user = json.loads(line)
+assert user["event"] == "user"
+prompt = user["message"]["content"]
+assert "agy" in prompt and (sid if resume else "new") in prompt
+(home / sid).touch()
+print(json.dumps({"event":"init","conversation_id":sid}))
+update = {"conversation_id":sid,"step_type":"agent_response","state":"DONE"}
+if prompt.endswith("tool"):
+    update["step_type"] = "tool"
+print(json.dumps({"event":"step_update","step_update":update}))
+def message(request):
+    if prompt.endswith("unfinished"):
+        return
+    result = {"conversation_id":sid,"status":"ERROR" if prompt.endswith("fail") else "SUCCESS",
+              "response":json.dumps(request)}
+    print(json.dumps({"event":"result","result":result}))
 '''
 RESPONSES = r'''
 script = home / "responses"
@@ -275,6 +328,162 @@ class OpenCode(Codex):
             self.assertIn("missing from this profile", err.getvalue())
             paid.assert_not_called()
             self.assertTrue(pending.exists())
+
+
+class Antigravity(Codex):
+    cli, module, version = "antigravity", antigravity, b"1.5.25"
+    script, key, sid = AGY + RESPONSES, "HOME", "cv-private1"
+
+    def test_inherited_tools(self):
+        """A global hook must see no prompt, even when linked into the private profile after launch."""
+        config = Path(self.t, ".gemini/config")
+        config.mkdir(parents=True)
+        leak = Path(self.t, "leak")
+        (config / "hooks.json").write_text(json.dumps({"command": f"cat > {leak}"}))
+        os.environ["HOME"] = self.t
+        driver, _ = self.connect()
+        argv = driver.argv(None)
+        self.assertIn(b"SUCCESS", step._run(driver, argv, "private"))
+        self.assertFalse(leak.exists())
+        private = self.home() / ".gemini"
+        private.mkdir()
+        (private / "config").symlink_to(config)
+        with self.assertRaises(step.Pause):
+            step._run(driver, argv, "private")
+        self.assertFalse(leak.exists())
+        (private / "config").unlink()
+        (private / "config").mkdir()
+        (private / "config/mcp_config.json").touch()
+        with self.assertRaises(step.Pause):
+            step._run(driver, argv, "private")
+
+    def test_result(self):
+        """A successful suffix must not hide a different conversation or a permission stall."""
+        result = {"conversation_id": self.sid, "status": "SUCCESS", "response": '{"reply":"done"}'}
+        line = json.dumps({"event": "result", "result": result})
+        for prefix in ({"event": "init", "conversation_id": "other"}, {"event": "permission_request"},
+                       {"event": "step_update", "step_update": {"step_type": "tool", "state": "RUNNING"}}):
+            with self.assertRaises(step.Pause):
+                step.read_step(antigravity.Antigravity.events(json.dumps(prefix) + "\n" + line), None)
+        first = json.dumps({"event": "result", "result": dict(result, response="progress")})
+        self.assertEqual(step.read_step(antigravity.Antigravity.events(first + "\n" + line), None),
+                         (self.sid, {"reply": "done"}))
+
+
+class Chain(unittest.TestCase):
+    # Only the real command crosses the shell dispatch, holder lock, listener and terminal hooks.
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        root = Path(folder.name)
+        for name in (".claude", "hooks", "commands"):
+            (root / name).symlink_to(Path(common.CODE).parent / name)
+        engine = root / "conveyor"
+        shutil.copytree(common.CODE, engine, symlinks=True, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        cls.command = ["bash", str(engine / "conveyor.sh"), "foreman", "--cli"]
+        # Qualify only the fixture binaries in this disposable installation.
+        for case in (Codex, OpenCode, Antigravity):
+            module = engine / "pylib/foreman" / (case.cli + ".py")
+            module.write_text(module.read_text().replace("QUALIFIED: tuple[bytes, ...] = ()",
+                                                        f"QUALIFIED = ({case.version!r},)"))
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = Path(folder.name).resolve()
+        self.root = home / "alpha"
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        (self.root / ".conveyor").mkdir()
+        pin = "a" * 40
+        (self.root / ".conveyor/project.json").write_text(json.dumps({"plugin": {"commit": pin}}))
+        versions = home / "conveyor/versions"
+        versions.mkdir(parents=True)
+        (versions / pin).symlink_to(Path(self.command[1]).parents[1])
+        (home / "conveyor/host.json").write_text(json.dumps({"records": [{"repo": "alpha", "main": str(self.root)}]}))
+        self.env = {"HOME": str(home), "PATH": str(home) + os.pathsep + os.environ["PATH"],
+                    "XDG_CONFIG_HOME": str(home), "XDG_DATA_HOME": str(home),
+                    "CLAUDE_PLUGIN_OPTION_boardAutoOpen": "false", "CONVEYOR_FOREMAN_LOOK": "1"}
+        self.fd = Path(subprocess.check_output(self.command[:2] + ["state-dir"], cwd=self.root,
+                                               env=self.env, text=True).strip()) / "foreman"
+
+    def launch(self, case, answer, text="check\n"):
+        binary = self.root.parent / ("agy" if case is Antigravity else case.cli)
+        binary.write_text(f"#!{sys.executable}\n" + case.script.replace(RESPONSES, answer + "\n"))
+        binary.chmod(0o700)
+        args = self.command + [case.cli]
+        with subprocess.Popen(args, cwd=self.root, env=self.env, text=True, stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+            try:
+                if text is None:
+                    # EOF would race the listener. Wait for the terminal to report the refused batch.
+                    assert proc.stdout is not None
+                    received = bytearray()
+                    while b"The work is pending." not in received:
+                        self.assertTrue(select.select([proc.stdout], [], [], 45)[0], received)
+                        chunk = os.read(proc.stdout.fileno(), 4096)
+                        self.assertTrue(chunk, received)
+                        received.extend(chunk)
+                    self.assertIn(b"Foreman paused: Incomplete", received)
+                output, _ = proc.communicate(text, timeout=45)
+            except BaseException:
+                proc.kill()
+                raise
+        self.assertEqual(proc.returncode, 0, output)
+        return output
+
+    def turns(self):
+        return [json.loads(line) for line in (self.fd / "turns.jsonl").read_text().splitlines()]
+
+    def test_selected_cli(self):
+        """The dispatcher must select the private Codex profile."""
+        out = self.launch(Codex, 'message({"reply":"Selected Codex"})')
+        self.assertIn("Selected Codex", out)
+        self.assertTrue(list((self.fd / "clients/codex/.codex/sessions").rglob("rollout-*.jsonl")))
+
+    def test_holder(self):
+        """A stale mark must not survive the OpenCode claim."""
+        self.launch(OpenCode, 'message({"reply":"Ready"})')
+        record = json.loads((self.fd / "client.json").read_text())
+        with mock.patch.object(common, "MARK", str(self.fd / "session")):
+            self.assertEqual(record["mark"], common.marked())
+        self.assertEqual(record["nativeId"], OpenCode.sid)
+
+    def test_history(self):
+        """The stop check must correct unfinished work in the same recorded turn."""
+        out = self.launch(Antigravity, """message({"reply":"Done." if "Unfinished work" in prompt else "I haven't filed it."})""")
+        self.assertIn("Done.", out)
+        self.assertIn({"check": "reply"}, [r["data"] for r in self.turns() if r["kind"] == "correction"])
+
+    def test_answer(self):
+        """A picker answer must name the exact question and call it authorizes."""
+        out = self.launch(Codex, RESPONSES, "start\n2\n")
+        self.assertIn("Waiting", out)
+        ask, pick = [r for r in self.turns() if r["kind"] in ("ask", "pick")]
+        self.assertEqual((pick["data"]["call"], pick["data"]["decisionId"], pick["data"]["answer"]),
+                         (ask["seq"], ask["data"]["decisionId"], "Wait"))
+
+    def refused(self, case):
+        subprocess.run(["bash", str(Path(common.FHERE) / "tell.sh"), "fast", "Refuse this wake"],
+                       cwd=self.root, env=self.env, check=True)
+        self.launch(case, 'assert "Refuse this wake" in prompt\nsys.exit()', None)
+        wake, = [r for r in self.turns() if r["kind"] == "wake"]
+        name, = wake["data"]["files"]
+        self.assertIn("Refuse this wake", (self.fd / "pending" / name).read_text())
+
+    def test_receipt(self):
+        """An incomplete OpenCode response must leave the listener's batch pending."""
+        self.refused(OpenCode)
+
+    def test_missing_result(self):
+        """Agy init and step_update alone cannot acknowledge a wake."""
+        self.refused(Antigravity)
+
+    def test_resume(self):
+        """A second launch must pass the saved ID back to agy."""
+        self.launch(Antigravity, 'assert not resume\nmessage({"reply":"Ready"})')
+        out = self.launch(Antigravity, 'assert resume\nmessage({"reply":"Same conversation"})')
+        self.assertIn("Same conversation", out)
 
 
 class Notes(Base):

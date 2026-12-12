@@ -625,7 +625,8 @@ def _x(s, at, end, consts):
             "lane": alt(g(f, "lane"), None), "cardKind": alt(g(f, "cardKind"), None), "origin": alt(g(f, "origin"), None),
             "entry": alt(g(f, "entry"), None),
             "split": None if sp is None else {"result": g(sp, "result"), "slices": jlen(alt(g(sp, "split", "slices"), [])),
-                                              "filed": alt(g(sp, "split", "filed"), None), "cards": alt(g(sp, "split", "cards"), None)},
+                                              "filed": alt(g(sp, "split", "filed"), None), "cards": alt(g(sp, "split", "cards"), None),
+                                              **({"held": True} if g(sp, "split", "held") is True else {})},
             "pick": s.get("pk"), "log": s.get("log")}
 
 

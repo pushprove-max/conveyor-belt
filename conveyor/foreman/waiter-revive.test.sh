@@ -159,7 +159,8 @@ t_startresumed() {
   local tr=$T/transcript.jsonl
   printf '%s\n' '{"type":"assistant","uuid":"k1"}' > "$tr" && mkdir -p "$FD/pending" && echo s1 > "$FD/started" \
     && echo 'a start wake' > "$FD/pending/20261206T000000Z-1-t.wake" || fail "the fixture's wake was not made"
-  jq -cn --arg t "$tr" '{session_id: "s1", transcript_path: $t}' | CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" --start > /dev/null 2> "$T/start.err"
+  # A narrow ps listing hid --held after the long install path, so start skipped takeover and missed the wake.
+  jq -cn --arg t "$tr" '{session_id: "s1", transcript_path: $t}' | COLUMNS=40 CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" --start > /dev/null 2> "$T/start.err"
   rc=$?
   [ "$rc" = 2 ] && grep -q 'a start wake' "$T/start.err" || fail "the start waiter did not relay the wake (exit $rc): $(cat "$T/start.err")"
   [ "$(cat "$FD/sent-stop")" = k1 ] || fail "the start waiter's sent-stop is '$(cat "$FD/sent-stop")', not the transcript's last reply k1"
@@ -318,7 +319,9 @@ t_livehandoff() {
     echo '{"session_id":"s1","stop_hook_active":false}' | CONVEYOR_FOREMAN_WATCHERS=$W bash "$V/$OLD/conveyor/foreman/waiter.sh" > /dev/null 2>&1 & p=$!
     wait_until "grep -q ' $p started from ' $FD/waiter.log" || fail "no replacement: $(cat "$FD/waiter.log")"
   }
-  take_over
+  # A narrow ps listing made the stop mistake the held waiter for an earlier stop.
+  COLUMNS=40 take_over
+  grep -q " $p the stop takes over from the waiter $H, which listened during the turn" "$FD/waiter.log" || fail "stop did not recognize the held waiter"
   previous=$p
   take_over
   wait "$previous"

@@ -98,6 +98,7 @@
     if (what === 'release') {
       if (r.card ? x.held === true : later.movesOf(x, r.col).mine) return null;
       if (r.card || r.col !== 'held') return 'not held';
+      if (kinds(x).includes('split')) return 'Split into parts';
       return kinds(x).includes('you') ? 'not built itself' : 'not held by you';
     }
     if (what === 'hold') return (r.card ? x.held !== true : r.col === 'queue' || waitsOnly(x)) ? null : 'already held';

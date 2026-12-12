@@ -129,6 +129,16 @@ class OwedKeyOnce(Watcher):
 
 
 class NewHeldOnce(Watcher):
+    def test_status_names_waiting_slices_instead_of_an_owner_hold(self):
+        cards = ["ca", "cb"]
+        held = {"issue": 7, "reasons": [{"kind": "split", "cards": cards, "waiting": 2}],
+                "sliceCards": [{"card": c, "state": "waiting"} for c in cards]}
+        out = io.StringIO()
+        with redirect_stdout(out):
+            W.status_belt("acme", json.dumps({"belt": [], "open": {"held": [held]}}), NOW, 0)
+        self.assertIn("held as the umbrella of a split: waits for ca cb", out.getvalue())
+        self.assertNotIn("your hold", out.getvalue())
+
     # Bug it catches: an issue the start rule held as new, not released, that another session filed woke nothing, so
     # the Foreman could not ask the owner; the wake must also leave out the issues the Foreman's filing hook filed
     # (filed.txt) and name each issue once. Polls of the real Record read, the snapshot asked through ask(). Review bugs
