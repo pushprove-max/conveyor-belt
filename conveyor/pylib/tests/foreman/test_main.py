@@ -106,6 +106,65 @@ class AskPlanMockup(unittest.TestCase):
         self.assertIn(f"the mockup {gone} is not a file that can be read: nothing filed", err)
 
 
+class Launch(unittest.TestCase):
+    def test_refusals_leave_no_marks_and_other_clis_never_write_claude_settings(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp, "PATH": os.environ["PATH"]},
+                                                                  clear=True):
+            root = os.path.realpath(tmp) + "/alpha"
+            fd, linked = tmp + "/fd", tmp + "/linked"
+            os.environ.update(XDG_CONFIG_HOME=tmp, CONVEYOR_FOREMAN_DIR=fd)
+            subprocess.run(["git", "init", "-q", root], check=True)
+            self.addCleanup(os.chdir, os.getcwd())
+            os.chdir(root)
+            subprocess.run(["git", "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q",
+                            "--allow-empty", "-m", "one"], check=True)
+            subprocess.run(["git", "worktree", "add", "-q", "--detach", linked], check=True)
+            os.mkdir(".conveyor")
+            with open(".conveyor/project.json", "w", encoding="utf-8") as f:
+                json.dump({"plugin": {"follow": "main"}}, f)
+            os.mkdir(tmp + "/conveyor")
+            host = common.host_file()
+            with open(host, "w", encoding="utf-8") as f:
+                json.dump({"records": [{"repo": "alpha", "main": root}]}, f)
+            # Only the dispatcher changes directory before launch and can hide a linked checkout.
+            result = subprocess.run(["bash", common.ENGINE, "foreman"], cwd=linked,
+                                    capture_output=True, text=True, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("main checkout root", result.stderr)
+            self.assertFalse(os.path.exists(fd))
+            with mock.patch.object(common, "CONVEYOR_MAIN", root), mock.patch.object(common, "HOSTF", host), \
+                    mock.patch.object(common, "FD", fd), mock.patch.object(run, "MAIN", root), \
+                    mock.patch("shutil.which", return_value=None) as which, mock.patch("os.execvp") as execute, \
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                self.assertEqual(main.launch([]), 1)
+                self.assertIn("install claude", err.getvalue())
+                which.return_value = "/bin/cli"
+                for args in (["--cli"], ["--cli", "agy"], ["--cli=codex"], ["--new", "--new"],
+                             ["--cli", "claude"] * 2, ["--cli", "codex", "-p"]):
+                    self.assertEqual(main.launch(args), 2, args)
+                for key in ("CONVEYOR_CARD", "CONVEYOR_LANE"):
+                    with mock.patch.dict(os.environ, {key: "active"}):
+                        self.assertEqual(main.launch(["--cli", "codex"]), 1)
+                with mock.patch.object(common, "_hostjson", return_value={"records": []}):
+                    self.assertEqual(main.launch(["--cli", "codex"]), 1)
+                with mock.patch.object(common, "_hostjson", return_value={}):
+                    self.assertEqual(main.launch(["--cli", "codex"]), 1)
+                execute.assert_not_called()
+                self.assertFalse(os.path.exists(fd))
+                for cli, binary in (("codex", "codex"), ("opencode", "opencode"), ("antigravity", "agy")):
+                    main.launch(["--new", "--cli", cli])
+                    which.assert_called_with(binary)
+                    execute.assert_called_with(binary, [binary])
+                    self.assertEqual(os.listdir(fd), ["state.md"])
+                    with open(fd + "/state.md", "r+", encoding="utf-8") as f:
+                        if cli == "codex":
+                            self.assertIn("saved state", f.read())
+                            f.write("keep")
+                        else:
+                            self.assertTrue(f.read().endswith("keep"))
+                self.assertFalse(os.path.exists(".claude/settings.local.json"))
+
+
 class McpConfig(unittest.TestCase):
     """foreman.mcpConfig and --strict-mcp-config (issue 3133): the Foreman loaded every user MCP server's tools, about
     9.6K tokens a turn it never used. Each case runs main.launch (os.execvp caught, so no claude starts) or main.setup
@@ -118,6 +177,7 @@ class McpConfig(unittest.TestCase):
         self.addCleanup(os.chdir, os.getcwd())  # launch goes to the main checkout
         for p in (mock.patch.dict(os.environ), mock.patch.object(common, "FD", self.fd),
                   mock.patch.object(common, "HOSTF", "/host.json"), mock.patch.object(run, "MAIN", self.tmp.name),
+                  mock.patch.object(main, "_launch_ok", return_value=True),
                   mock.patch.object(common, "marked", return_value="")):
             p.start()
             self.addCleanup(p.stop)
@@ -241,6 +301,7 @@ class SubagentModel(unittest.TestCase):
         for p in (mock.patch.dict(os.environ), mock.patch.object(common, "FD", self.fd),
                   mock.patch.object(common, "HOSTF", "/host.json"), mock.patch.object(run, "MAIN", self.tmp.name),
                   mock.patch.object(common, "marked", return_value=""),
+                  mock.patch.object(main, "_launch_ok", return_value=True),
                   mock.patch.object(common, "mine", return_value=[("alpha", self.tmp.name)]),
                   mock.patch.object(main, "_pinned", return_value=True)):
             p.start()

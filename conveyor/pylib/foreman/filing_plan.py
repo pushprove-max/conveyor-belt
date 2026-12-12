@@ -33,7 +33,7 @@ is whole seconds, so a row of the same second as that entry does not count. It w
 
 The same transcript reading also serves the Foreman's `ask <project> planissues` (mockup_left, common_filing.ask): a run
 with no `--mockup <file>` after its plan file is refused while the session has opened, as above, an `.html` or `.htm`
-file now over 100 KiB."""
+file over 100 KiB or since removed, unless the owner confirmed this plan has no mockup."""
 import glob
 import hashlib
 import json
@@ -100,6 +100,7 @@ FILED_LINE = re.compile(r"^Plan filed: (/.*) ([0-9a-f]{12})[ \t]*$", re.MULTILIN
 CATSUB = re.compile(r"""\$\(cat (?:[A-Za-z0-9_./~+@%:,=-]+|'[^'\x00-\x1f\x7f]+'|"[^"$`\\\x00-\x1f\x7f]+")\)""")
 BRACE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 DROP_WORD = re.compile(r"\bdrop\b", re.IGNORECASE)
+NO_MOCKUP_WORDS = re.compile(r"\bno\s+mockup\b", re.IGNORECASE)
 # DROPPED_LINE: the line plan-drop (drop) prints when it ends with exit 0, after it read the owner's yes: the plan's
 # absolute path. A Bash result with no such line (a background launch's) is no proof that plan-drop ended.
 DROPPED_LINE = re.compile(r"^plan-drop: (/.*) is dropped in this session by the owner's yes ", re.MULTILINE)
@@ -139,11 +140,13 @@ NOYES = ('plan-drop: refused, nothing changed: %s holds no row of session %s log
 # file, opened, makes a planissues run need --mockup (mockup_left).
 HTML = re.compile(r"\.html?\Z", re.IGNORECASE)
 MOCKUP_MIN = 100 * 1024
-NO_MOCKUP = ('this session opened the HTML file %s, of over 100 KiB or not there now, so the plan was made from a '
-             'mockup, and this planissues run gives none. Give the mockup with --mockup <file> after the plan file, and put in '
+NO_MOCKUP = ('this session opened the HTML file %s, of over 100 KiB or not there now, and this planissues run gives '
+             'no mockup. Give the mockup with --mockup <file> after the plan file, and put in '
              'each body that builds part of the mockup a line "Mockup lines: M<a>-<b>, M<c>" of the mockup lines it '
              'builds: ask <project> planissues '
-             '<plan-file> --mockup <file> <title 1> <body 1> <title 2> <body 2>...')
+             '<plan-file> --mockup <file> <title 1> <body 1> <title 2> <body 2>... '
+             'If the plan has no mockup, open the plan in this session, ask the owner by the picker '
+             '"Does the plan `%s` have no mockup?" and run the ask again after a Yes.')
 NO_MOCKUP_UNREAD = ('the Foreman cannot read this session\'s transcript (%s), so it cannot tell whether the session '
                     'opened a mockup, and a planissues run with no --mockup <file> is refused. Give the mockup with '
                     '--mockup <file> after the plan file, or tell the owner.')
@@ -632,11 +635,16 @@ def _names(text, name):
     return any(first is None or p < first.start() for p in spots)
 
 
-def yes(row, sid, name, after):
-    """Whether the ruling row (a parsed rulings.jsonl line) is the owner's yes to drop the plan whose file name is name:
-    of session sid, logged after the epoch second after, not void, and a picker answer whose question names name
-    (_names) and whose answer starts with Drop (any case), or a typed message that names name and holds the word
-    drop."""
+def _rulings(log):
+    for line in common._read(log).split("\n"):
+        try:
+            yield json.loads(line)
+        except ValueError:
+            continue
+
+
+def yes(row, sid, name, after, *, no_mockup=False):
+    """A live ruling after the plan first opened in this session, to drop it or to confirm it has no mockup."""
     from ..cardruns import epoch
     from ..snapshot.jqv import truth
 
@@ -647,8 +655,13 @@ def yes(row, sid, name, after):
     if at is None or at <= after or not isinstance(a, str):
         return False
     if row.get("source") == "ask":
-        return isinstance(q, str) and _names(q, name) and a[:4].casefold() == "drop"
-    return row.get("source") == "prompt" and _names(a, name) and DROP_WORD.search(a) is not None
+        if not isinstance(q, str) or not _names(q, name):
+            return False
+        if no_mockup:
+            return NO_MOCKUP_WORDS.search(q) is not None and a[:3].casefold() == "yes"
+        return a[:4].casefold() == "drop"
+    words = NO_MOCKUP_WORDS if no_mockup else DROP_WORD
+    return row.get("source") == "prompt" and _names(a, name) and words.search(a) is not None
 
 
 def _session():
@@ -749,9 +762,9 @@ def mockup_left(args):
     """The refusal text of an ask of args that is `planissues` with no `--mockup <file>` after its plan file while the
     session this runs in (_session) has opened an HTML file (_shown) of over MOCKUP_MIN bytes: by its size now or by
     the bytes the transcript shows the session got from it, the larger, so a file made smaller since still counts. One
-    that is no file now (removed since) counts too, as its size when opened is not known. Such a session worked from a
-    mockup, which the plan's bodies must then build (commands/parts.sh planissues). "" for any other ask, and with no
-    Claude Code session, as none opened a file. A session whose transcript is not found or cannot be read refuses
+    that is no file now (removed since) counts too. The owner can confirm this plan has no mockup.
+    "" for any other ask, and with no Claude Code session, as none opened a file.
+    A session whose transcript is not found or cannot be read refuses
     (fail closed)."""
     if args[:1] != ("planissues",) or args[2:3] == ("--mockup",):
         return ""
@@ -761,14 +774,24 @@ def mockup_left(args):
     try:
         if not trs:
             raise Unread(f"no transcript of session {sid}")
-        calls, results = _calls(_entries(max(trs, key=os.path.getmtime)))
+        entries = _entries(max(trs, key=os.path.getmtime))
+        calls, results = _calls(entries)
     except (Unread, OSError) as e:
         return NO_MOCKUP_UNREAD % e
     big = [p for p, n in _shown(calls, results).items() if (s := _size(p)) is None or max(s, n) > MOCKUP_MIN]
     if not big:
         return ""
+    from .watch_idle import stamp
+
+    path = _abs(args[1], os.getcwd()) if len(args) > 1 else ""
+    name = os.path.basename(path)
+    k = _first(calls).get(path)
+    after = stamp(entries[k]) if k is not None else None
+    if after is not None and any(yes(row, sid, name, after, no_mockup=True)
+                                 for row in _rulings(common.FD + "/rulings.jsonl")):
+        return ""
     more = f" (and {len(big) - 3} more)" if len(big) > 3 else ""
-    return NO_MOCKUP % (", ".join(big[:3]) + more)
+    return NO_MOCKUP % (", ".join(big[:3]) + more, name or "<plan-file>")
 
 
 def drop(args):
@@ -801,13 +824,7 @@ def drop(args):
         print(f"plan-drop: refused: the transcript entry that first opened {path} gives no time", file=sys.stderr)
         return 1
     log = common.FD + "/rulings.jsonl"
-    rows = []
-    for line in common._read(log).split("\n"):
-        try:
-            rows.append(json.loads(line))
-        except ValueError:
-            continue
-    hit = next((r for r in rows if yes(r, sid, name, after)), None)
+    hit = next((r for r in _rulings(log) if yes(r, sid, name, after)), None)
     if hit is None:
         print(NOYES % (log, sid, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(after)), path, name, name, name),
               file=sys.stderr)

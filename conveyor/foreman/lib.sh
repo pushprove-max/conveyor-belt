@@ -219,15 +219,15 @@ down_since() {
 # and its arguments, space-separated) set (the tests' seam).
 # A card or testissue, an issue the Foreman files, is refused (exit 2, nothing filed) when its body (the last argument)
 # has no line `Benefit: <text>` or `Guards: <text>` (benefit_line): the benefit hold reads why the issue is worth building.
-# A split, `parts <parent> --new <title> <body>...`, or a plan's issues, `planissues <plan file> [--mockup <file>] <title> <body>...`, is
+# A split, `parts <parent> --new <title> <body>...`, or a plan's issues, `planissues <plan file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title> <body>...`, is
 # refused so when any of its bodies has none. Each of those bodies is
 # then refused so when it has no `## Done when` section with a `- <text>` bullet (issueform, lib/issueform.sh).
 host_ssh() { # the host file's ssh target, empty when it names none (or one that is not a plain host name)
   jq -er '.ssh | select(type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._@-]*$"))' "$HOSTF" 2>/dev/null || :
 }
-benefit_line() { # <body>: 0 when a line of it starts with `Benefit:` or `Guards:` and some text; else says so on stderr
+benefit_line() { # <body> [<who>]: 0 when a line of it starts with `Benefit:` or `Guards:` and some text; else says so on stderr, after who ("issue <k>: ")
   grep -qE '^[[:space:]]*(Benefit|Guards):[[:space:]]*[^[:space:]]' <<<"$1" && return 0
-  echo 'foreman: not filed: the body has no line "Benefit: <the live case it fixes, or the gain as measured>" or "Guards: <the risk>". Add one and file it again.' >&2
+  echo "foreman: not filed: ${2:-}"'the body has no line "Benefit: <the live case it fixes, or the gain as measured>" or "Guards: <the risk>". Add one and file it again.' >&2
   return 1
 }
 ask() {
@@ -240,11 +240,13 @@ ask() {
   # issueform's own text says why: no Done-when section, or a line the fence reader refuses (it names the line).
   case $3 in card | testissue) benefit_line "${@: -1}" || return 2; w=$(issueform "${@: -1}") || { echo "foreman: not filed: $w" >&2; return 2; } ;; esac
   if [ "$3" = parts ] && [ "${5:-}" = --new ]; then # parts <parent> --new <title> <body>...: each body is an issue's
-    for ((i = 7; i <= $#; i += 2)); do benefit_line "${!i}" || return 2; k=$((k + 1)); w=$(issueform "${!i}") || { echo "foreman: not filed: part $k: $w" >&2; return 2; }; done
+    for ((i = 7; i <= $#; i += 2)); do k=$((k + 1)); benefit_line "${!i}" "part $k: " || return 2; w=$(issueform "${!i}") || { echo "foreman: not filed: part $k: $w" >&2; return 2; }; done
   fi
-  if [ "$3" = planissues ]; then # planissues <plan file> [--mockup <file>] <title> <body>...: each body is an issue's
-    i=6; [ "${5:-}" != --mockup ] || i=8
-    for ((; i <= $#; i += 2)); do benefit_line "${!i}" || return 2; k=$((k + 1)); w=$(issueform "${!i}") || { echo "foreman: not filed: issue $k: $w" >&2; return 2; }; done
+  if [ "$3" = planissues ]; then # planissues <plan file> [--mockup <file>] [--filed <n>[,<n>...] | --check] <title> <body>...
+    # The first title comes after the options, read in the order commands/parts.sh planissues() reads them.
+    i=5; [ "${!i:-}" != --mockup ] || i=$((i + 2))
+    case ${!i:-} in --check) i=$((i + 1)) ;; --filed) i=$((i + 2)) ;; esac
+    for ((i += 1; i <= $#; i += 2)); do k=$((k + 1)); benefit_line "${!i}" "issue $k: " || return 2; w=$(issueform "${!i}") || { echo "foreman: not filed: issue $k: $w" >&2; return 2; }; done
   fi
   printf -v cmd '%s && %sCONVEYOR_MAIN=%q bash "$e"' "$(engine_at "$2")" "$fm" "$2"
   printf -v cmd '%s%s' "$cmd" "$(printf ' %q' "${@:3}")"

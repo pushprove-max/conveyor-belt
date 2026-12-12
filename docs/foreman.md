@@ -318,7 +318,9 @@ seconds again:
   each such issue: `#<n> is held as new, not released, and the Foreman did not file it: <title> (opened by
   @<login>)`. The issues that one read finds share one wake, and the watcher names each issue in one wake only. The
   Foreman asks you about them, and `conveyor.sh control release <issue>` lets the loop build the ones you say yes to.
-  An issue that the Foreman filed, with `gh issue create` or with `foreman.sh ask`, is not in this wake.
+  This wake leaves out issues the Foreman filed with `gh issue create` or `foreman.sh ask`.
+  `foreman.sh ask <project> foreman status` shows only that project. Its Needs-you lines leave out those issues
+  even when the project is on another machine.
 - The file of a held review follow-up card changed on main after the card was made (the part `its file changed on
   main <date>` of the `held cards:` line of `foreman status`): the wake is `check owed: the file of the held follow-up
   <card> changed on main (<commit>) after the card was made: see if its finding still holds, then release or shut
@@ -519,7 +521,9 @@ card starts while paused", is a test of behaviour and needs no `Exceptions:` lin
 Each issue that the Foreman files needs a line `Benefit: <the live case it fixes, or the gain as measured>` or
 `Guards: <the risk>` in its body. The benefit hold reads that line to know why the issue is worth building. If the
 body has no such line, the filing command does not run, and the Foreman is told to add the line and file the issue
-again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`. The line and
+again. This check also covers `foreman.sh ask <project> card` and `foreman.sh ask <project> testissue`. It also covers
+each body of `foreman.sh ask <project> parts <parent> --new` and of `foreman.sh ask <project> planissues`, and the
+message names the body as `part <k>:` or `issue <k>:`. The line and
 the `## Done when` section must be in the body file: text in the title does not count. A `--body-file` word that is
 the value of the option before it (`--title --body-file`) is the title, not a body file option.
 
@@ -717,7 +721,10 @@ stop the command before it files an issue. Without `--mockup`, the command refus
 and `foreman.sh ask` refuses the run when the Foreman's session opened an HTML file over 100 KiB, opened as a plan
 file is (see the list below). A file counts by the
 larger of its size now and the part of it that the session saw, and a file removed since counts too. Each refusal names
-`--mockup <file>`. The Foreman still stores the mockup with `ask <project> mockup` for each filed issue with a
+`--mockup <file>`. If the HTML file belongs to another plan, you can clear the session check after the Foreman
+opens this plan in the same session. Type `plan.md has no mockup` or answer Yes when the picker asks
+"Does the plan `plan.md` have no mockup?" Use the actual file name. The Foreman can then run the ask again.
+The Foreman still stores the mockup with `ask <project> mockup` for each filed issue with a
 `Mockup lines:` line.
 
 A body can write `Depends on: @<k>` for the k-th issue of the same command, where k is lower than the body's own

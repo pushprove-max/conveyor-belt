@@ -111,7 +111,7 @@ def init():
     PENDING = FD + "/pending"
 
 
-def records(quiet=False):
+def records(quiet=False, *, require_record=False):
     """Every record of the host file, [(repo, main)]; with no records key, or no host file (as the engine's projects() in
     lib/machine.sh reads it), the main checkout this runs for, named for its folder, any name with no tab or line break
     (OWNREPO_RE: a space too; a host record's name matches REPO_RE), its path any that starts with / (a host record's
@@ -129,6 +129,8 @@ def records(quiet=False):
         read = True
     if read:
         own = recs is None or recs is False
+        if own and require_record:
+            return []
         if own:
             recs = [{"repo": CONVEYOR_MAIN.split("/")[-1], "main": CONVEYOR_MAIN}]
         ok = (isinstance(recs, list)
@@ -253,11 +255,11 @@ def _real(p):
     return os.path.realpath(p) if p and os.path.isdir(p) and os.access(p, os.X_OK) else p
 
 
-def mine(quiet=False, own_only=False):
+def mine(quiet=False, own_only=False, *, require_record=False):
     """The records this checkout's Foreman watches, [(repo, main)], as lib.sh mine says; with own_only, this
     checkout's own record alone, never its group (lib.sh mine own). None, with the reason on stderr, when the records
-    or foreman.groups are not understood."""
-    recs = records(quiet)
+    or foreman.groups are not understood. Launch requires a host record for this exact checkout."""
+    recs = records(quiet, require_record=require_record)
     if recs is None:
         return None
     rs = [{"repo": r, "main": m, "real": _real(m)} for r, m in recs]
@@ -280,6 +282,8 @@ def mine(quiet=False, own_only=False):
         return None
     own = next((r for r in rs if r["main"] == CONVEYOR_MAIN or r["real"] == real), None) \
         or next((r for r in rs if n and r["repo"] == n), None)
+    if require_record and (own is None or own["real"] != real):
+        return []
     if own is None:
         return [(CONVEYOR_MAIN.split("/")[-1], CONVEYOR_MAIN)]
     if own_only:
@@ -452,15 +456,24 @@ def files_issue(args):
             or args[:1] == ("parts",) and len(args) > 2 and args[2] == "--new")
 
 
-def ask_line(main, args, e):
+def ask_line(repo, main, args, e):
     """The shell command an ask of args runs where the record is, in the environment e: the record's engine, with the
-    Foreman's mark for testissue and suite-plan, CONVEYOR_REVIEWRETRY when e sets it, and the Foreman's name as the
-    retry's for retry (lib.sh ask says why)."""
+    Foreman's mark for testissue and suite-plan, CONVEYOR_REVIEWRETRY when e sets it, the Foreman's name as the
+    retry's for retry (lib.sh ask says why), and for `foreman status` CONVEYOR_FOREMAN_FILED, the newest 500 issues
+    this machine's filed.txt notes for the record repo: the status runs where the record is, which has no filed.txt,
+    and leaves them out of its Needs-you lines (filed_of())."""
     fm = "CONVEYOR_FOREMAN=1 " if args[0] in ("testissue", "suite-plan") else ""
     if e.get("CONVEYOR_REVIEWRETRY"):
         fm += f"CONVEYOR_REVIEWRETRY={shlex.quote(e['CONVEYOR_REVIEWRETRY'])} "
     if args[0] == "retry":
         fm += "CONVEYOR_RETRYBY=foreman "
+    # An unqualified status would apply this record's issue numbers to every project on the host.
+    if args == ("foreman", "status"):
+        args = (*args, repo)
+    if args[:3] == ("foreman", "status", repo):
+        filed = filed_of(repo, env=False)[-500:]
+        if filed:
+            fm += f"CONVEYOR_FOREMAN_FILED={','.join(map(str, filed))} "
     return f'{engine_at(main)} && {fm}CONVEYOR_MAIN={shlex.quote(main)} bash "$e"' + "".join(" " + shlex.quote(a) for a in args)
 
 
@@ -476,7 +489,7 @@ def ask(repo, main, *args, limit=45, merge=False, err=None, envs=None, infile=No
     if e.get("CONVEYOR_FOREMAN_ASK"):
         env = dict(e, CONVEYOR_REPO=repo, CONVEYOR_MAIN=main, CONVEYOR_CMD=" ".join(args))
         return _limited(["bash", "-c", e["CONVEYOR_FOREMAN_ASK"]], None, merge, env, err, infile, inherit)
-    return askrun(ask_line(main, args, e), limit, merge, err, infile, inherit)
+    return askrun(ask_line(repo, main, args, e), limit, merge, err, infile, inherit)
 
 
 def _turn():
@@ -592,10 +605,13 @@ def filed_put(repo, nums):
         pass
 
 
-def filed_of(repo):
+def filed_of(repo, env=True):
     """The issue numbers filed.txt notes for the record repo (filed_put()), a list of ints; a line of another shape is
-    not read. The number is the last word: a record's name can hold a space (a checkout folder's name)."""
-    out = []
+    not read. The number is the last word: a record's name can hold a space (a checkout folder's name). With env, the
+    numbers of CONVEYOR_FOREMAN_FILED come first: the Foreman's own filed.txt for this record, which its ask sends
+    with `foreman status` (ask_line()); a value that is not numbers between commas is ignored."""
+    v = os.environ.get("CONVEYOR_FOREMAN_FILED", "") if env else ""
+    out = [int(n) for n in v.split(",")] if re.fullmatch(r"[1-9][0-9]*(,[1-9][0-9]*)*", v) else []
     for x in _read(FD + "/filed.txt", whole=True).split("\n"):
         w = x.rsplit(" ", 1)
         if len(w) == 2 and w[0] == repo and re.fullmatch(r"[1-9][0-9]*", w[1]):

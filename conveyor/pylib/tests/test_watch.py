@@ -511,5 +511,28 @@ class OriginUrl(unittest.TestCase):
             self.assertEqual(got, ['https://github.com/o/r', None], 'the links of a GitHub origin ending in / and of another host')
 
 
+class LivePrice(Base):
+    def test_running_steps_follow_each_snapshots_prices(self):
+        # The feed missed project prices on running steps, then kept removed prices until watch restarted.
+        s = self.stream()
+        models = {'c1': 'example-model-9', 'c2': 'claude-haiku-5-5'}
+        snapshot = snap('t', 0, *((c, 'build', False) for c in models))
+        for entry in snapshot['belt']:
+            entry['done'] = {'step': 'build', 'usd': 0, 'usdKnown': 0}
+            card = entry['card']
+            with open(os.path.join(self.cards, card + '.live'), 'w') as f:
+                json.dump({'step': 'build', 'model': models[card],
+                           'usage': {'input': 1000000, 'write': 0, 'write1h': 0, 'read': 0, 'output': 0}}, f)
+
+        def costs(overrides):
+            s.send_snapshot('refresh', time.monotonic(), dict(snapshot, prices={'overrides': overrides}))
+            self.assertEqual(self.send.call_args.args, ('live',))
+            return {c: (v['usd'], v['usdKnown'], v['notPriced']) for c, v in self.send.call_args.kwargs['cards'].items()}
+
+        rate = {'input': 8, 'output': 40, 'cacheRead': 0.4, 'cacheWrite': 10}
+        self.assertEqual(costs(dict.fromkeys(models.values(), rate)), {'c1': (8, 8, 0), 'c2': (8, 8, 0)})
+        self.assertEqual(costs({}), {'c1': (None, 0, 1), 'c2': (0.1, 0.1, 0)})
+
+
 if __name__ == '__main__':
     unittest.main()

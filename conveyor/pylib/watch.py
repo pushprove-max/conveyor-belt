@@ -462,6 +462,7 @@ class Stream:
         self.owed = None      # the reason of the last snapshot, when the kept one it got was built before it was asked
         self.belt = {}        # the last snapshot's belt, by card: what a live line is laid over
         self.models = None  # None until the first snapshot
+        self.prices = {}  # the project's own prices (the snapshot's prices.overrides): a running step is priced with them too
         self.sent_live = None
         self.sent_retried = None
         self.repo_url = self.origin()
@@ -602,6 +603,7 @@ class Stream:
             with self.cond:
                 self.belt = {b.get('card'): b for b in snap.get('belt') or [] if isinstance(b, dict)}
                 self.models = (snap.get('health') or {}).get('models') or {}
+                self.prices = (snap.get('prices') or {}).get('overrides') or {}
                 self.sent_live = None
             self.sent_at = time.time() - took
             Out.send('snapshot', why=why, took=round(took, 3), snap=snap, every=self.refresh_every(), **extra)
@@ -716,7 +718,7 @@ class Stream:
         """{card: the belt fields its live record changes}, for every card of the last snapshot with a running step."""
         out = {}
         with self.cond:
-            belt, models = dict(self.belt), dict(self.models or {})
+            belt, models, prices = dict(self.belt), dict(self.models or {}), dict(self.prices or {})
         try:
             names = [n for n in os.listdir(self.cards) if n.endswith('.live')]
         except OSError:
@@ -749,7 +751,7 @@ class Stream:
 
                 if stalewait(card, live, lives[on]):
                     live = dict(live, action=None)
-            out[card] = self.lay(live, done, models)
+            out[card] = self.lay(live, done, models, prices)
         # A bug card's proof run (bugproof.sh bugproof()) has a live record of its own, in mainrun/<card>.unfixed.live;
         # it counts while the last snapshot shows that card's proof (snapshot.sh: no step started, the record there).
         try:
@@ -767,11 +769,11 @@ class Stream:
             except (OSError, ValueError):
                 continue
             if isinstance(live, dict):
-                out[card] = self.lay(dict(live, usage=None), entry.get('done') or {}, models)  # it runs no model
+                out[card] = self.lay(dict(live, usage=None), entry.get('done') or {}, models, prices)  # it runs no model
         return out
 
     @staticmethod
-    def lay(live, done, models):
+    def lay(live, done, models, prices=None):
         u = live.get('usage') if isinstance(live.get('usage'), dict) else None
         tokens = dict(done.get('tokens') or {'claude': 0, 'codex': 0})
         if u:
@@ -784,7 +786,7 @@ class Stream:
         live_usd = None
         if u and card_costs is not None:
             try:
-                live_usd = card_costs({'cards': [{'steps': [], 'models': models, 'live': dict(live)}]})['cards'][0]['live']['usd']
+                live_usd = card_costs({'cards': [{'steps': [], 'models': models, 'live': dict(live)}], 'prices': dict(prices or {})})['cards'][0]['live']['usd']
             except Exception:  # noqa: BLE001
                 live_usd = None
         base = done.get('usd')

@@ -28,7 +28,7 @@ class Base(unittest.TestCase):
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
-        for k in ("CONVEYOR_FOREMAN_ASK", "CONVEYOR_REVIEWRETRY", "CONVEYOR_FOREMAN_LOCK_WAIT", "CONVEYOR_FOREMAN_DIR"):
+        for k in ("CONVEYOR_FOREMAN_ASK", "CONVEYOR_REVIEWRETRY", "CONVEYOR_FOREMAN_LOCK_WAIT", "CONVEYOR_FOREMAN_DIR", "CONVEYOR_FOREMAN_FILED"):
             os.environ.pop(k, None)
         common.HOSTF = self.t + "/host.json"
         common.FD = self.t + "/fd"
@@ -308,6 +308,25 @@ class Ask(Base):
         self.assertNotEqual(rc, 0, "a main that is not there: the ask fails")
         with self.assertRaises(ValueError):
             common.ask("beta", m, "card", "title", "body")
+
+    def test_status_ask_sends_the_filed_issues(self):
+        # Issue 3294. Bug caught: `foreman.sh ask <record> foreman status` sent no part of this machine's filed.txt, so
+        # the status, run where the record is with no filed.txt, named each issue the Foreman filed as one it did not.
+        m = self.main("beta")
+        os.makedirs(m + "/.conveyor")
+        os.makedirs(m + "/conveyor")
+        with open(m + "/.conveyor/project.json", "w", encoding="utf-8") as f:
+            f.write("{}")
+        with open(m + "/conveyor/conveyor.sh", "w", encoding="utf-8") as f:
+            f.write('printf "%s|%s" "${CONVEYOR_FOREMAN_FILED-unset}" "$*"\n')
+        os.makedirs(common.FD, exist_ok=True)
+        common.filed_put("beta", range(1, 503))  # 502 issues: the newest 500 (3 to 502) go
+        common.filed_put("other", [503])  # another record's issue is not beta's
+        rc, out = common.ask("beta", m, "foreman", "status")
+        # An unqualified status would hide #7 in every other project on beta's host.
+        self.assertEqual((rc, out), (0, ",".join(map(str, range(3, 503))) + "|foreman status beta"))
+        self.assertEqual(common.ask("beta", m, "foreman", "status", "other"), (0, "unset|foreman status other"))
+        self.assertEqual(common.ask("beta", m, "control"), (0, "unset|control"), "only foreman status gets the issues")
 
 
 class Lock(Base):

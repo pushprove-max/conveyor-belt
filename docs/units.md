@@ -235,7 +235,10 @@ A loop with too little free disk in the card folder shows `shop paused: free dis
 ### Estimates and gaps
 
 A card's cost is the sum of the costs of its steps. Each step is priced from the tokens it used, at the price of its
-model. Sometimes the tokens of a step cannot be read in full, for example when a review times out before its turn
+model. A running step uses the project's prices from the latest snapshot. If you remove a price, the next snapshot
+uses the built-in price for that model, if it has one.
+
+Sometimes the tokens of a step cannot be read in full, for example when a review times out before its turn
 ends. Such a step gets an estimate, and `/units` puts `~` before the dollars (`~$4.12`):
 
 - When the step counted some of its tokens, the estimate is those tokens at the price of the model that used them. The
