@@ -372,6 +372,18 @@ const pfCtx = { window: { DOMParser: new JSDOM('').window.DOMParser } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), pfCtx);
 const PF = pfCtx.window.PLAN_FILE;
 
+test('Saved plans breaks ties by ID without reordering the feed or sending a stale review to File', () => {
+  Object.assign(ctx.window, { PLAN_DEC: rvCtx.window.PLAN_DEC, PLAN_REVIEW: RV, PLAN_FILE: PF });
+  vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-stepper.js', import.meta.url), 'utf8'), ctx);
+  const p = { id: 'bbbbbbbbbbbb', title: 'x'.repeat(128), saved: { decision: true, mockup: true, review: false, filed: false } };
+  const feed = [p, { ...p, id: 'aaaaaaaaaaaa', round: { round: 1, state: 'done', stale: true, seats: [], key: { planRev: 1 } } }];
+  for (const sort of ['Last changed', 'Newest', 'Name']) {
+    const { rows } = CT.planList(feed, { filter: 'Needs you', q: p.title + 'y', sort });
+    assert.deepEqual(plain(rows.map((r) => [r.p.id, r.stage])), [['aaaaaaaaaaaa', 4], ['bbbbbbbbbbbb', 3]]);
+    assert.equal(feed[0], p);
+  }
+});
+
 // Bug it catches: a `Visible change approved:` line carried over in the batch body when the planner changed @2's
 // visible wording armed File with no yes of yours to the new wording.
 test('plan file gate: an approval line in the batch body is no yes to the visible wording', () => {

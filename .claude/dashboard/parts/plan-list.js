@@ -26,32 +26,75 @@
     project.addEventListener('change', () => view.choose(project.value));
     return project;
   }
-  function el(h, ctx, view, r, api) {
+  function filters(h, api, state, counts, paint) {
+    const controls = h('div', 'plan-filters'), fields = h('div', 'plan-search'), search = h('input', 'field');
+    search.id = 'plan-query';
+    search.type = 'search';
+    search.maxLength = window.CT_SHELL.PLAN_QUERY_MAX;
+    search.setAttribute('aria-label', 'Find a plan');
+    search.placeholder = 'Find by name or ID';
+    search.value = state.q;
+    search.addEventListener('input', () => { state.q = search.value.slice(0, search.maxLength); paint(); });
+    const sort = api.select(h, 'plan-sort', 'Sort plans', ['Last changed', 'Newest', 'Name'].map((s) => [s, s]), state.sort);
+    sort.addEventListener('change', () => { state.sort = sort.value; paint(); });
+    fields.append(search, sort);
+    const group = h('div', 'ct-seg');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', 'Plan status');
+    for (const [name, count] of Object.entries(counts)) {
+      const active = state.filter === name;
+      const b = api.button(h, `${name} ${count}`, active ? 'active' : '', `plan-filter-${name.replace(' ', '-')}`, false,
+        () => { state.filter = name; paint(); });
+      b.setAttribute('aria-pressed', String(active));
+      group.append(b);
+    }
+    controls.append(fields, group);
+    return controls;
+  }
+  function planRow(h, ctx, api, { p, title, stage }) {
+    const row = h('article', 'plan-resume-row'), info = h('div', 'plan-list-info'), open = () => api.screen('work', p.id, stage);
+    const name = stage ? api.button(h, '', 'plan-title', `plan-title-${p.id}`, false, open) : h('span', 'plan-title');
+    const ms = Date.parse(p.updated), when = Number.isFinite(ms) ? ctx.stamp(ms, { date: true }) : 'Time unknown';
+    info.append(ctx.text.fill(name, title, '', new Set(), 'title'),
+      h('span', 'board-from', `${when} · ${window.PLAN_STEPPER.spendOf(ctx, p, ' of ')}`),
+      h('span', 'board-from num', `${p.id} · rev ${p.planRev ?? '—'}`));
+    row.append(info);
+    if (stage) row.append(api.button(h, 'Open →', 'btn btn-primary', `plan-resume-${p.id}`, false, open));
+    return row;
+  }
+  function renderList(h, ctx, view, r, api, draft, paint) {
+    const state = draft.list ??= { q: '', filter: 'All', sort: 'Last changed' };
+    const { counts, rows } = window.CT_SHELL.planList(r.list || [], state);
     const box = h('section', 'plan-resume'), head = h('div', 'panel-head'), heading = h('h1', null, 'Saved plans ');
     heading.id = 'plan-resume-name';
     box.setAttribute('aria-labelledby', heading.id);
-    if (r.list) heading.append(h('span', 'panel-count', String(r.list.length)));
+    if (r.list) heading.append(h('span', 'panel-count', String(counts.All)));
     const start = (label, id) => api.button(h, label, 'btn btn-primary', id, Boolean(!r.list || r.failed || r.readOnly), () => api.screen('new'));
     head.append(heading, picker(h, view, api.select), start('+ New plan', 'plan-new'));
-    box.append(head);
-    if (r.failed || r.readOnly || !r.list?.length) {
+    box.append(head, filters(h, api, state, counts, paint));
+    if (r.failed || r.readOnly || !r.list) {
       const status = h('div', 'plan-list-status');
       notice(h, status, r, api);
       if (!r.failed && !r.list) status.append(h('h2', null, 'Reading plans…'), h('p', null, 'No plans loaded. Your drafts are safe.'));
-      if (!r.failed && r.list?.length === 0) status.append(h('h2', null, 'No saved plans yet'), h('p', 'board-from', 'Start with a brief. You can check the cost before you run it.'), start('New plan', 'plan-empty-new'));
       box.append(status);
     }
-    for (const p of r.list || []) {
-      const row = h('article', 'plan-resume-row'), info = h('div', 'plan-list-info'), open = () => api.screen('work', p.id);
-      const title = api.button(h, '', 'plan-title', `plan-title-${p.id}`, false, open);
-      const ms = Date.parse(p.updated), when = Number.isFinite(ms) ? ctx.stamp(ms, { date: true }) : 'Time unknown';
-      info.append(ctx.text.fill(title, window.PLAN_STEPPER.titleOf(p), '', new Set(), 'title'),
-        h('span', 'board-from', `${when} · ${window.PLAN_STEPPER.spendOf(ctx, p, ' of ')}`),
-        h('span', 'board-from num', `${p.id} · rev ${p.planRev ?? '—'}`));
-      row.append(info, api.button(h, 'Open →', 'btn btn-primary', `plan-resume-${p.id}`, false, open));
-      box.append(row);
+    if (!r.failed && r.list && !rows.length) {
+      const blank = h('div', 'plan-list-status');
+      if (!r.list.length && state.filter === 'All' && !state.q.trim()) {
+        blank.append(h('h2', null, 'No saved plans yet'), h('p', 'board-from', 'Start with a brief. You can check the cost before you run it.'), start('New plan', 'plan-empty-new'));
+      } else {
+        blank.append(h('h2', null, state.filter === 'Trash' && !counts.Trash ? 'Trash is empty' : 'No matching plans'),
+          h('p', 'board-from', 'Try another filter.'), api.button(h, 'Clear filters', 'btn', 'plan-clear', false, () => {
+            state.q = '';
+            state.filter = 'All';
+            paint();
+            ctx.focusQuiet(document.getElementById('plan-query'));
+          }));
+      }
+      box.append(blank);
     }
+    for (const row of rows) box.append(planRow(h, ctx, api, row));
     return box;
   }
-  window.PLAN_LIST = { el, lock, picker };
+  window.PLAN_LIST = { renderList, lock, picker };
 })();

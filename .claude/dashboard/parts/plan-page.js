@@ -16,7 +16,7 @@
 // and the reviewer rows (the one seat state Review plan shows too: PLAN_REVIEW.seatsOf), each seat from its Rules
 // role's CLIs and efforts and the models a plan runs (CT_SHELL.planRoster, the Rules part's planModels), and the budget
 // cap, drawn by parts/plan-start.js; Start plan (POST api/plans, a new plan, then stage 2 once the list holds it).
-// Saved plans opens each plan for free. The workspace offers Run turn again
+// Saved plans opens each active plan for free. The workspace offers Run turn again
 // (POST api/plans/<id>/resume) of each one whose last turn has no answer (CT_SHELL.planResumable). The bar above the
 // stage has Stop run (POST api/plans/<id>/stop, with the run it names) for each running plan. Each of the three that
 // send arms the bar first, bound to the plan's planRev (CT_SHELL.planArmedLive): Confirm and run reads the plan list
@@ -845,13 +845,13 @@
     const b = got.body;
     arm({ act: 'start', id: null, rev: CT().planRevOf(list, null), words: revWords(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b });
   }
-  function screen(name, id = null) {
+  function screen(name, id = null, stage = 2) {
     const dr = draftOf(view.repo);
-    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, note: null, stage: id ? 2 : 1 });
+    Object.assign(dr, { screen: name, open: id, wait: null, armed: null, note: null, stage: id ? stage : 1 });
     if (name === 'new') Object.assign(dr, { source: 'prompt', record: '', brief: '', cap: '' });
     if (id) followLive(view.repo);
     paint();
-    view.ctx.focusQuiet(document.getElementById(id ? 'plan-stage-2' : name === 'new' ? 'plan-brief' : 'plan-project'));
+    view.ctx.focusQuiet(document.getElementById(id ? `plan-stage-${dr.stage}` : name === 'new' ? 'plan-brief' : 'plan-project'));
   }
   function work(h, ctx, st, plan, r) {
     const s = st.stages[st.at - 1], next = st.stages[st.at], dr = draftOf(view.repo);
@@ -926,7 +926,7 @@
     const studio = h('div', 'plan-studio');
     studio.dataset.repo = repo;
     const api = { button, seatWords, select, pick, screen, retry: () => { r.at = 0; load(repo); } };
-    if (dr.screen === 'list') studio.append(window.PLAN_LIST.el(h, ctx, view, r, api));
+    if (dr.screen === 'list') studio.append(window.PLAN_LIST.renderList(h, ctx, view, r, api, dr, paint));
     else {
       studio.append(button(h, 'Saved plans', 'btn', 'plan-back', false, () => screen('list')),
         window.PLAN_STEPPER.el(h, ctx, st, plan, r, dr, api), work(h, ctx, st, plan, r));

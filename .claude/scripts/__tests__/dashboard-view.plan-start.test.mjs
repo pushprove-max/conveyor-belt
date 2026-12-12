@@ -540,7 +540,7 @@ test('the Budget cap chip shows the cap typed, and the start sends it', async ()
 // not tell saved plans apart (M1836-1845); and a title changed in the plan list stayed old until the page reloaded.
 test('Saved plans shows titles, revisions, updated times and spend, and reads a renamed title on refresh', async () => {
   const older = { ...PLAN, id: 'ba9876543210', title: 'Retry list', spent: 1.25 };
-  const plans = { sample: [{ ...PLAN, title: 'Settings layout' }, older, { ...PLAN, id: 'aaaaaaaaaaaa', title: '', spent: null }] };
+  const plans = { sample: [{ ...PLAN, title: 'Settings layout' }, older, { ...PLAN, id: 'aaaaaaaaaaaa', title: '', spent: null, updated: PLAN.created }] };
   const w = await page('?tab=plan', plans);
   $(w, '#plan-back').click();
   const rows = () => [...w.document.querySelectorAll('.plan-resume-row')];

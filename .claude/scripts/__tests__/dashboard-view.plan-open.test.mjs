@@ -362,6 +362,77 @@ const DECIDED = { ...PLAN, saved: { ...SAVED, decision: false, mockup: true, rev
 const TALK = { messages: [{ run: 1, role: 'user', text: 'Plan it.' }, { run: 1, role: 'assistant', text: 'Two decisions.', usd: 0.06 },
   { run: 2, role: 'user', text: 'More.' }, { run: 2, role: 'assistant', text: 'Done.', usd: 0.10 }] };
 
+// A done turn with one choice left disappeared from Needs you. Counts also have to follow reads, not the visible subset.
+test('Saved plans filters keep unfinished choices and recount active and trashed rows after refresh', async () => {
+  const batch = [1, 2].map((at) => ({ at, title: 'Part', body: 'Work', ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: null, seen: 'none', section: null, approved: true, benefit: 'ok' }));
+  const ready = { saved: { ...SAVED, decision: true, review: true, mockup: true }, batch, batchFresh: true };
+  const trash = { trashedAt: PLAN.updated };
+  const items = [{ ...ready, decisions: DECIDED.decisions }, {}, {}, {}, RUNNING, ready, { saved: { ...SAVED, filed: true } }, trash]
+    .map((p, i) => ({ ...PLAN, ...p, id: 'abcdef00000' + i, title: 'Plan ' + i }));
+  const w = await onPlan(items);
+  $(w, '#plan-back').click();
+  const labels = () => Array.from(w.document.querySelectorAll('.plan-filters button'), (b) => b.textContent);
+  const check = (counts, groups) => {
+    const names = ['All', 'Needs you', 'Running', 'Ready', 'Filed', 'Trash'].map((name, i) => name + ' ' + counts[i]);
+    for (const [i, ids] of groups.entries()) {
+      if (ids === null) continue;
+      const button = Array.from(w.document.querySelectorAll('.plan-filters button')).find((b) => b.textContent === names[i]);
+      button.click();
+      assert.deepEqual(labels(), names);
+      assert.equal($(w, '.plan-filters [aria-pressed=true]').textContent, names[i]);
+      assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-title'), (b) => b.textContent), ids.map((id) => items[id].title), names[i]);
+    }
+  };
+  const refresh = async (list) => {
+    w.listNow = list;
+    advance(w, 30000); await settle(); await settle();
+  };
+  check([7, 4, 1, 1, 1, 1], [[0, 1, 2, 3, 4, 5, 6], [0, 1, 2, 3], [4], [5], [6], [7]]);
+  $(w, '#plan-filter-Ready').click();
+  $(w, '.plan-resume-row .btn').click();
+  assert.equal($(w, '.plan-stage').dataset.stage, '5');
+  assert.ok($(w, '#plan-preflight'));
+  $(w, '#plan-back').click();
+  await refresh([...items.slice(0, 7), { ...items[7], trashedAt: null }]);
+  check([8, 5, 1, 1, 1, 0], [[0, 1, 2, 3, 4, 5, 6, 7], [0, 1, 2, 3, 7], null, null, null, []]);
+  assert.equal($(w, '.plan-list-status h2').textContent, 'Trash is empty');
+  await refresh(items.slice(0, 1));
+  check([1, 1, 0, 0, 0, 0], [[0], [0], [], [], []]);
+  await refresh([]);
+  check([0, 0, 0, 0, 0, 0], [[], []]);
+  await refresh(items.map((p, i) => i === 3 ? { ...p, ...trash } : p));
+  check([6, 3, 1, 1, 1, 2], [[0, 1, 2, 4, 5, 6], [0, 1, 2], null, null, null, [3, 7]]);
+});
+
+test('Saved plans sorts independently of feed order, preserves ID input and clears a zero-match search and status', async () => {
+  const w = await onPlan([{ ...OLDER, title: 'Alpha', updated: '2026-12-09T00:00:00Z' }, { ...PLAN, title: 'Zulu' },
+    { ...PLAN, id: '111111111111', title: 'Beta', created: PLAN.updated, updated: PLAN.created },
+    { ...PLAN, id: '222222222222', title: 'Hidden', trashedAt: PLAN.updated }]);
+  $(w, '#plan-back').click();
+  const titles = () => Array.from(w.document.querySelectorAll('.plan-title'), (b) => b.textContent);
+  const change = (selector, value, event) => {
+    const field = $(w, selector);
+    field.value = value;
+    field.dispatchEvent(new w.Event(event, { bubbles: true }));
+  };
+  for (const [sort, expected] of [['Newest', ['Beta', 'Zulu', 'Alpha']], ['Last changed', ['Alpha', 'Zulu', 'Beta']], ['Name', ['Alpha', 'Beta', 'Zulu']]]) {
+    change('#plan-sort', sort, 'change');
+    assert.deepEqual(titles(), expected);
+  }
+  const id = ' ' + PLAN.id.toUpperCase() + ' ';
+  change('#plan-query', id, 'input');
+  assert.equal($(w, '#plan-query').value, id);
+  assert.deepEqual(titles(), ['Zulu']);
+  change('#plan-query', 'alp', 'input');
+  assert.deepEqual(titles(), ['Alpha']);
+  $(w, '#plan-filter-Filed').click();
+  assert.equal($(w, '.plan-list-status h2').textContent, 'No matching plans');
+  $(w, '#plan-clear').click();
+  assert.equal($(w, '#plan-query').value, '');
+  assert.deepEqual(titles(), ['Alpha', 'Beta', 'Zulu']);
+});
+
 // Bug it catches: stage 2 drew no category chip and a rail row of the title, marked an accepted finding's decision
 // still decided (no "!" or "revisit"), showed + More options with no cost, or had no Open Mockup lab to stage 3.
 test('stage 2 shows the category chip, revisit and open rows, the cost of + More options, and Open Mockup lab', async () => {

@@ -704,7 +704,13 @@ hides it there. When you leave **Plan**, the dock is open or closed again as it 
 
 **Plan** opens on **Saved plans**. Pick a project beside the count. This changes only Plan. Each row shows the
 title (or **Plan** and the id), when the plan last changed, its spend and cap, its id and its revision.
-Click the title or **Open →** to read the plan on **Decisions** for free. Click **+ New plan** or, on an empty
+Search by name or id. **Last changed** puts recent changes first. Choose **Newest** for creation order or
+**Name** for alphabetical order. The counts cover the whole project. **All** leaves out **Trash**.
+Choose **Needs you** for unfinished choices, **Running** for work in progress, **Ready** for plans to
+check with **Preflight**, or **Filed** for plans with filed issues. If nothing matches, **Clear filters**
+clears the search and shows all active plans.
+
+Click the title or **Open →** to read the plan at its current stage for free. Click **+ New plan** or, on an empty
 list, **New plan** for a blank brief. Neither button starts a run. If the read fails, click **Retry list**.
 You can read the last list but cannot change plans until the next good read. Only admins can change plans.
 

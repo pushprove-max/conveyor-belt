@@ -343,6 +343,41 @@
     const ok = Boolean(s) && !Array.isArray(s) && Object.keys(s).sort().join() === SAVED_KEYS.join() && SAVED_KEYS.every((k) => typeof s[k] === 'boolean');
     return Object.assign({ plan, filing: plan && obj(rec.filing) !== null }, ...SAVED_KEYS.map((k) => ({ [k]: ok && s[k] })));
   }
+  function planReviewNeedsWork(p) {
+    const review = window.PLAN_REVIEW.roundOf(p);
+    return review.bad || review.left || review.round?.stale || review.round?.findings.some((f) => !window.PLAN_REVIEW.dispOf(f));
+  }
+  // Ready opens File for preflight. Only File can decide whether the batch may be filed.
+  function planDestination(p) {
+    if (p.trashedAt) return ['Trash', null];
+    const saved = planSaved(p);
+    if (saved.filed) return ['Filed', 5];
+    if (planBusy([p])) return ['Running', p.filing?.running ? 5 : p.round?.state === 'running' ? 4 : 2];
+    if (saved.filing) return ['Needs you', 5];
+    const D = window.PLAN_DEC, { list, bad } = D.decisionsOf(p);
+    if (planResumable(p) || !saved.decision || bad || D.decidedOf(list, D.revisitOf(p)) < list.length) return ['Needs you', 2];
+    if (planReviewNeedsWork(p)) return ['Needs you', 4];
+    if (saved.review && p.batchFresh === true && window.PLAN_FILE.batchOf(p).list.length) return ['Ready', 5];
+    return ['Needs you', p.round || p.batch ? 4 : saved.mockup ? 3 : 2];
+  }
+  const PLAN_QUERY_MAX = 128;
+  function planList(list, { q, filter, sort }) {
+    const counts = { All: 0, 'Needs you': 0, Running: 0, Ready: 0, Filed: 0, Trash: 0 }, rows = [];
+    const query = q.slice(0, PLAN_QUERY_MAX).trim().toLowerCase();
+    for (const p of list) {
+      const [status, stage] = planDestination(p);
+      counts[status]++;
+      if (status !== 'Trash') counts.All++;
+      if (filter === 'All' ? status === 'Trash' : status !== filter) continue;
+      const title = window.PLAN_STEPPER.titleOf(p);
+      if (!title.toLowerCase().includes(query) && !p.id.toLowerCase().includes(query)) continue;
+      const time = Date.parse(sort === 'Newest' ? p.created : p.updated);
+      rows.push({ p, title, stage, time: Number.isFinite(time) ? time : -Infinity });
+    }
+    rows.sort((a, b) => (sort === 'Name' ? a.title.localeCompare(b.title, 'en', { sensitivity: 'base' }) : b.time - a.time)
+      || a.p.id.localeCompare(b.p.id));
+    return { counts, rows };
+  }
   // ---- Plan's stage 1, Start plan (parts/plan-page.js) ----
   // The sources a plan starts from (the mockup's M1762-1766), each [key, label, what one record of it is called]: a new
   // prompt has no record; an issue, a report or a note is picked from its list (planRecords), and comes before the
@@ -615,5 +650,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
-    planRecords, planProject, planInView, bareModel, sentModel, roleModels, ownEfforts };
+    planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();

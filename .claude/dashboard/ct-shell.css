@@ -319,6 +319,12 @@ button, input { font: inherit; color: inherit; }
 .plan-resume { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow-wrap: anywhere; }
 .plan-resume h1 { flex: 1 1 150px; font-size: var(--fs-xl); line-height: 1.25; letter-spacing: -.025em; }
 .plan-resume select.field { flex: 0 1 auto; font-size: var(--fs-sm); }
+.plan-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 38%, transparent); }
+.plan-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.plan-search input.field { flex: 1 1 160px; }
+.plan-filters .ct-seg { flex-wrap: wrap; max-width: 100%; }
+.plan-filters .ct-seg button { min-height: 34px; font-size: var(--fs-sm); }
+@media (min-width: 960px) { .plan-filters { grid-template-columns: minmax(300px, 1fr) auto; align-items: center; } }
 .plan-list-status { display: grid; gap: 12px; padding: 36px 15px; text-align: center; justify-items: center; }
 .plan-list-status h2 { font-size: var(--fs-lg); }
 .plan-resume-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
@@ -329,17 +335,19 @@ button, input { font: inherit; color: inherit; }
 .plan-list-info .plan-title:hover { text-decoration: underline; }
 .plan-resume-row .btn { padding-inline: 10px; }
 @media (max-width: 959px) {
+  .plan-filters .ct-seg button, .plan-search .field { min-height: 44px; }
   .plan-list-info { flex-basis: 100%; }
   .plan-list-info .plan-title { min-height: 44px; }
 }
 @media (max-width: 700px) {
-  .plan-resume-row, .plan-resume .panel-head { padding: 12px; }
+  .plan-resume-row, .plan-resume .panel-head, .plan-filters { padding: 12px; }
   .plan-resume-row .btn { padding-inline: 9px; }
 }
 @media (max-width: 550px) {
   .plan-resume h1 { flex-basis: 100%; font-size: 1.23rem; }
-  .plan-resume select.field { flex: 1; }
-  .plan-resume-row, .plan-resume .panel-head { padding: 10px; }
+  .plan-resume .panel-head select.field { flex: 1; }
+  .plan-filters .ct-seg button { padding-inline: clamp(3px, 10vw - 36px, 7px); }
+  .plan-resume-row, .plan-resume .panel-head, .plan-filters { padding: 10px; }
   .plan-resume-row .btn { padding-inline: 7px; }
 }
 /* Plan's Start plan (stage 1): the source cards in a row of 4 (2 on a narrow window), each its name and count badge
