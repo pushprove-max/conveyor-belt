@@ -323,15 +323,19 @@
     return { stages, at, met: stages.filter((x) => x.done).length };
   }
   // Stage s's button (the mockup's M2340-2347) with stage at in view: num, a tick when s is done and not in view, else
-  // its number; line, its count line from c, the plan in view's counts ({decided, decisions, version, pins, findings,
-  // open, issues}, of its plan list record), or s's own line with no plan (c null) and for Start plan. issues null: a
-  // refused batch, whose count is not known.
+  // its number. A saved plan shows a short count and keeps the full line for the tooltip.
   function planStepLine(s, at, c) {
     const num = s.done && s.n !== at ? '✓' : String(s.n);
-    if (!obj(c) || s.n === 1) return { num, line: s.line };
-    const lines = { 2: `${c.decided}/${c.decisions} decided`, 3: `${c.version || 'No version yet'} · ${c.pins} open pins`,
-      4: `${c.findings} findings · ${c.open} open`, 5: c.issues === null ? 'Batch refused' : `${c.issues} issues` };
-    return { num, line: lines[s.n] || s.line };
+    if (!obj(c)) return { num, line: s.line };
+    if (s.n === 1) return { num, count: c.spend, line: s.line };
+    if (s.n === 2) {
+      const count = `${c.decided}/${c.decisions}`;
+      return { num, count, line: `${count} decided` };
+    }
+    if (s.n === 3) return { num, count: c.version || 'Optional', line: `${c.version || 'No version yet'} · ${c.pins} open pins` };
+    if (s.n === 4) return { num, count: c.review, line: `${c.findings} findings · ${c.open} open` };
+    const line = c.issues === null ? 'Batch refused' : `${c.issues} issues`;
+    return { num, count: c.held ? 'Held' : c.issues === 0 ? 'No draft' : line, line };
   }
   // The artifacts a plan record of GET api/plans (`conveyor.sh plan list`) shows saved: plan, for a record with its id;
   // decision, mockup, review and filed from its saved ({decision, mockup, review, filed}, lib/planrun.sh plansaved()),
@@ -342,6 +346,41 @@
     const plan = Boolean(obj(rec) && typeof rec.id === 'string' && /^[0-9a-f]{12}$/.test(rec.id)), s = plan ? obj(rec.saved) : null;
     const ok = Boolean(s) && !Array.isArray(s) && Object.keys(s).sort().join() === SAVED_KEYS.join() && SAVED_KEYS.every((k) => typeof s[k] === 'boolean');
     return Object.assign({ plan, filing: plan && obj(rec.filing) !== null }, ...SAVED_KEYS.map((k) => ({ [k]: ok && s[k] })));
+  }
+  function planReviewNeedsWork(p) {
+    const review = window.PLAN_REVIEW.roundOf(p);
+    return review.bad || review.left || review.round?.stale || review.round?.findings.some((f) => !window.PLAN_REVIEW.dispOf(f));
+  }
+  // Ready opens File for preflight. Only File can decide whether the batch may be filed.
+  function planDestination(p) {
+    if (p.deletedAt) return ['Trash', null];
+    const saved = planSaved(p);
+    if (saved.filed) return ['Filed', 5];
+    if (planBusy([p])) return ['Running', p.filing?.running ? 5 : p.round?.state === 'running' ? 4 : 2];
+    if (saved.filing) return ['Needs you', 5];
+    const D = window.PLAN_DEC, { list, bad } = D.decisionsOf(p);
+    if (planResumable(p) || !saved.decision || bad || D.decidedOf(list, D.revisitOf(p)) < list.length) return ['Needs you', 2];
+    if (planReviewNeedsWork(p)) return ['Needs you', 4];
+    if (saved.review && p.batchFresh === true && window.PLAN_FILE.batchOf(p).list.length) return ['Ready', 5];
+    return ['Needs you', p.round || p.batch ? 4 : saved.mockup ? 3 : 2];
+  }
+  const PLAN_QUERY_MAX = 128;
+  function planList(list, { q, filter, sort }) {
+    const counts = { All: 0, 'Needs you': 0, Running: 0, Ready: 0, Filed: 0, Trash: 0 }, rows = [];
+    const query = q.slice(0, PLAN_QUERY_MAX).trim().toLowerCase();
+    for (const p of list) {
+      const [status, stage] = planDestination(p);
+      counts[status]++;
+      if (status !== 'Trash') counts.All++;
+      if (filter === 'All' ? status === 'Trash' : status !== filter) continue;
+      const title = window.PLAN_STEPPER.titleOf(p);
+      if (!title.toLowerCase().includes(query) && !p.id.toLowerCase().includes(query)) continue;
+      const time = Date.parse(sort === 'Newest' ? p.created : p.updated);
+      rows.push({ p, title, stage, time: Number.isFinite(time) ? time : -Infinity });
+    }
+    rows.sort((a, b) => (sort === 'Name' ? a.title.localeCompare(b.title, 'en', { sensitivity: 'base' }) : b.time - a.time)
+      || a.p.id.localeCompare(b.p.id));
+    return { counts, rows };
   }
   // ---- Plan's stage 1, Start plan (parts/plan-page.js) ----
   // The sources a plan starts from (the mockup's M1762-1766), each [key, label, what one record of it is called]: a new
@@ -441,14 +480,16 @@
     }
     return null;
   }
-  // The plan the stepper shows from the plan list (GET api/plans, newest first): the one of id open picked in Saved
-  // plans while the list holds it, else the newest; null with none. wait: the id a start returned, open until a list
-  // read holds it: while open is that id and the list lacks it, null, as the newest in the list is an older plan.
-  function planInView(list, open, wait) {
-    const xs = Array.isArray(list) ? list.filter((x) => obj(x) && typeof x.id === 'string') : [];
-    const hit = open ? xs.find((x) => x.id === open) : null;
-    if (!hit && open && open === wait) return null;
-    return hit || xs[0] || null;
+  // Plan's local choice lasts until the Board scope changes or the project leaves the host.
+  function planProject(data, global, local) {
+    const repos = Array.isArray(data.repos) && data.repos.includes(global) ? data.repos : [global];
+    const repo = repos.includes(local) ? local : global;
+    const d = repo === data.repo ? data : Object.prototype.hasOwnProperty.call(data.others || {}, repo) && data.others[repo];
+    return { repos, repo, d: d && d.repo === repo ? d : null };
+  }
+  // A new draft or a missing selection must never borrow another plan's workspace.
+  function planInView(list, open) {
+    return open && Array.isArray(list) ? list.find((x) => obj(x) && x.id === open) || null : null;
   }
   const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
   const PLAN_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;  // a model name, as dashboard_server.py's MODEL takes it
@@ -500,17 +541,22 @@
     s.effort = es.includes(s.effort) ? s.effort : es.includes('high') ? 'high' : es[es.length - 1] || '';
     return s;
   }
+  function planStartText(d) {
+    const src = PLAN_SOURCES.find(([k]) => k === d.source) || PLAN_SOURCES[0];
+    const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
+    const message = src[2] && rec ? `From ${src[1]} ${rec}:\n\n${brief}` : brief;
+    return { src, rec, brief, message, length: Array.from(message).length };
+  }
   // The body of POST api/plans (with no repo) from draft ({source, record, brief, planner, cap}), the planner's role and
   // planModels: {body: {cli, model, effort, message, usd?}}, or {error} when the brief is blank, a source's record is not
   // named, the message with its source's prefix is over PLAN_MESSAGE_MAX, the cap typed is no cap (planCap), or the
   // planner seat is not whole or cannot start. An OpenCode model is sent as opencode:<provider>/<model>. With no cap
   // typed, the body has no usd: the host's default cap holds.
   function planStartBody(draft, role, planModels) {
-    const d = obj(draft) || {}, src = PLAN_SOURCES.find(([k]) => k === d.source) || PLAN_SOURCES[0];
-    const brief = typeof d.brief === 'string' ? d.brief.trim() : '', rec = typeof d.record === 'string' ? d.record.trim() : '';
+    const d = obj(draft) || {}, { src, rec, brief, message, length } = planStartText(d);
     if (!brief) return { error: 'Write a brief before you start a plan.' };
     if (src[2] && !rec) return { error: `Name the ${src[1]} before you start a plan.` };
-    const message = src[2] ? `From ${src[1]} ${rec}:\n\n${brief}` : brief, over = Array.from(message).length - PLAN_MESSAGE_MAX;
+    const over = length - PLAN_MESSAGE_MAX;
     if (over > 0) return { error: `The brief with its source is over ${PLAN_MESSAGE_MAX} characters: cut ${over} before you start a plan.` };
     const cap = planCap(d.cap);
     if (cap.error) return cap;
@@ -530,6 +576,7 @@
     const seat = obj(seat0) || {}, ro = planRoster(role, seat, planModels), model = typeof seat.model === 'string' ? seat.model.trim() : '';
     if (!seat.cli || !model) return { error: `Pick the ${name}'s CLI and model before you ${doing}.` };
     if (ro.cannot) return { error: `The ${name} cannot start: ${ro.cannot}.` };
+    if (!ro.models.includes(model)) return { error: `Pick a listed model for the ${name} before you ${doing}.` };
     if (!PLAN_MODEL.test(model)) return { error: 'A model is one word of letters, digits and . _ : / @ [ ] -, starting with a letter or a digit.' };
     if (!ro.efforts.includes(seat.effort)) return { error: `Pick the ${name}'s effort before you ${doing}.` };
     return { seat: { cli: seat.cli, model: sentModel(seat.cli, model), effort: seat.effort } };
@@ -544,9 +591,20 @@
     const p = (Array.isArray(list) ? list : []).find((x) => obj(x) && (id ? x.id === id : true));
     return p ? `${p.id}@${p.planRev}` : '';
   }
-  // The armed confirmation ({act, id, rev, ...}) while the plan it was armed on is at the same revision in list, else
-  // null: a planRev change (or a newer plan, for a start) ends it.
-  const planArmedLive = (armed, list) => (obj(armed) && armed.rev === planRevOf(list, armed.id) ? armed : null);
+  // A changed revision, a trashed plan or a newer plan for a start cancels confirmation. Even at the same revision,
+  // a stop needs the same live run or round and a retry needs an unanswered turn below the cap.
+  function planArmedLive(armed, list) {
+    if (!obj(armed) || armed.rev !== planRevOf(list, armed.id)) return null;
+    if (!armed.id) return armed;
+    const p = planInView(list, armed.id);
+    if (!p || p.deletedAt || !Number.isInteger(p.planRev)) return null;
+    if (armed.act === 'resume' && (!planResumable(p) || planAtCap(p))) return null;
+    if (armed.act === 'stop' && !planStops(p).some(({ body }) =>
+      body.run === armed.body?.run && body.round === armed.body?.round)) return null;
+    return armed;
+  }
+  const planAtCap = (p) => Number.isFinite(p?.planusd) && p.planusd > 0 && Number.isFinite(p.spent) && p.spent >= p.planusd;
+  const planCheckReview = (p) => ['failed', 'stopped'].includes(p?.round?.state);
   // Whether a plan record (GET api/plans) may be resumed: its last turn has no answer (plango(), lib/planrun.sh). A
   // run that ended done saved its answer (planfinish()); a running one is live. Only these states end with none.
   const PLAN_RESUMABLE = ['new', 'failed', 'stopped', 'timed out'];
@@ -557,15 +615,15 @@
   // The review round a stop of plan record p ends: its latest round, when that round runs, a planner turn of p live or
   // not (`plan stop <id> --round <n>` stops that round alone, planstop() in lib/planrun.sh); else null.
   const planStopRound = (p) => (obj(p) && obj(p.round) && p.round.state === 'running'
-    && Number.isInteger(p.round.round) && p.round.round > 0 ? p.round.round : null);
-  // The body of a stop of run n: {run: n} for a run of a positive whole number, else {} (no run named).
-  const planStopOf = (n) => (Number.isInteger(n) && n > 0 ? { run: n } : {});
+    && Number.isInteger(p.round.round) && p.round.round > 0 && p.round.round <= 999999 ? p.round.round : null);
+  // Only offer a stop for a run number the host accepts.
+  const planStopOf = (n) => (Number.isInteger(n) && n > 0 && n <= 999999999 ? { run: n } : {});
   // The stops the Plan page's bar offers for plan record p, one for its turn that runs and one for its review round that
   // runs (a plan can have both): {what, word, id, body} each, where body names the run or the round, so the engine stops
   // that one alone and refuses the stop when a newer one runs. A run of no number of the shape names none.
   const planStops = (p) => {
     const k = planStopRound(p), out = [];
-    if (obj(p) && p.state === 'running') out.push({ what: `run ${p.run}`, word: 'Stop run', id: `plan-stop-${p.id}`, body: planStopOf(p.run) });
+    if (obj(p) && p.state === 'running' && planStopOf(p.run).run) out.push({ what: `run ${p.run}`, word: 'Stop run', id: `plan-stop-${p.id}`, body: planStopOf(p.run) });
     if (k !== null) out.push({ what: `review round ${k}`, word: 'Stop review', id: `plan-stop-review-${p.id}`, body: { round: k } });
     return out;
   };
@@ -574,6 +632,8 @@
   // more often while one does. A list of another shape, or none, runs nothing.
   const planBusy = (list) => (Array.isArray(list) ? list : []).some((p) => obj(p) && (p.state === 'running'
     || (obj(p.round) && p.round.state === 'running') || (obj(p.filing) && p.filing.state === 'filing' && p.filing.running === true)));
+  const planCopyReady = (p) => p?.state === 'done' && (p.filing == null || p.filing.state === 'done');
+  const planCopyName = (title) => Array.from(title).slice(0, 73).join('') + ' (copy)';
   // The saved talk of plan id (GET api/plans/<id>/talk, its messages.jsonl, lib/planrun.sh: [{run, role: user or
   // assistant or note, text}]) as its chat lines, oldest first, each with its run: the owner's 'you', the planner's on
   // seat (in words), and the engine's note (a decision block not kept: plandecnote()) as an 'error' of conveyor plan.
@@ -612,6 +672,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
-    planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
+    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planCheckReview, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planCopyReady, planCopyName, planTalk, planChat,
+    planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();

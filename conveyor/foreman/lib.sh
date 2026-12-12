@@ -171,18 +171,41 @@ lockfree() { printf '%s\n' "$BASHPID $EPOCHREALTIME" > "$FD/claim.turn"; exec 9>
 # ended_line <line>: 0 for a waiter.log end line, "<time> <pid> ended: <why>" (waiter.sh's, or waiter_state's for a
 # waiter killed with no time to say why), as common_wake._ended reads it.
 ended_line() { case ${1#* * } in 'ended: '*) return 0 ;; esac; return 1; }
+# Old Claude waiters wrote only the first line. New ones also identify the process by its start time.
+waiter_matches() {
+  local pid birth='' written
+  {
+    read -r pid _ || return 1
+    if read -r birth; then [ -n "$birth" ] || return 1; fi
+  } 2>/dev/null < "$FD/waiter.pid" || return 1
+  [[ $pid =~ ^[1-9][0-9]*$ && $pid = "$1" ]] || return 1
+  [[ $(ps -o args= -p "$pid" 2>/dev/null) = *"/conveyor/foreman/waiter.sh"* ]] || return 1
+  if [ -z "$birth" ]; then
+    [ "${2:-}" = signal ] || return 0
+    # A legacy waiter must already have been running when it wrote its one-line record.
+    written=$(p_stat "$FD/waiter.pid" | cut -d' ' -f2)
+    birth=$(p_started "$pid") && [ -n "$birth" ] || return 1
+    [ "$(LC_ALL=C p_date "$birth" +%s)" -le "$written" ] || return 1
+  else
+    [ "$(ps -o lstart= -p "$pid" 2>/dev/null)" = "$birth" ] || return 1
+  fi
+  [ -f "$FD/waiter.lock" ] || return 1
+  flock -n "$FD/waiter.lock" true && return 1
+  [ "$?" = 1 ]
+}
+last_waiter_line() { grep -Ev '^[^ ]+ [0-9]+ Claude limit ' "$FD/waiter.log" 2>/dev/null | tail -n 1; }
 # waiter_state: the Foreman's waiter now, one line. "listening" while the pid waiter.pid names runs waiter.sh; else,
-# from the last line of waiter.log (waiter.sh log), "starting again" for a minute after it was written, then
+# from the last waiter line in waiter.log (skip limit polls), "starting again" for a minute after it was written, then
 # "down: <why the waiter ended>". A waiter killed with no chance to write leaves another line last, which says nothing
 # of when it ended: the first read that finds it so writes its end line then, so the minute counts from that read.
 waiter_state() {
   local pid='' line t
   { read -r pid _ < "$FD/waiter.pid"; } 2>/dev/null
-  if [[ $pid =~ ^[0-9]+$ ]] && ps -o args= -p "$pid" 2>/dev/null | grep -q '/conveyor/foreman/waiter\.sh'; then echo listening; return; fi
-  line=$(tail -n 1 "$FD/waiter.log" 2>/dev/null)
+  if waiter_matches "$pid"; then echo listening; return; fi
+  line=$(last_waiter_line)
   [ -n "$line" ] || { echo 'down: no waiter has run yet; the end of the next turn starts one'; return; }
   { ended_line "$line" || printf '%s %s ended: it was killed with no time to say why (its last line: %s)\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${pid:--}" "${line#* * }" >> "$FD/waiter.log"; } 2>/dev/null
-  line=$(tail -n 1 "$FD/waiter.log" 2>/dev/null)
+  line=$(last_waiter_line)
   t=$(p_stat "$FD/waiter.log" | cut -d' ' -f2)
   [ $(( $(date +%s) - ${t:-0} )) -gt 60 ] || { echo 'starting again'; return; }
   echo "down: ${line#* * ended: }"
@@ -267,22 +290,16 @@ engine_at() {
   printf 'cd %q && if jq -e ".plugin == null" .conveyor/project.json >/dev/null 2>&1; then e=$PWD/conveyor/conveyor.sh; else p=$(if jq -e .plugin.follow .conveyor/project.json >/dev/null 2>&1; then jq -er %q .git/conveyor-engine.json; else jq -er %q .conveyor/project.json; fi) && e=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$p/conveyor/conveyor.sh; fi' \
     "$1" '.commit | select(type == "string" and test("^[0-9a-f]{40}$"))' '.plugin.commit | select(type == "string" and test("^[0-9a-f]{40}$"))'
 }
-# renewnotes <records> (the Conveyor watcher, at each poll; <records> as mine prints them): the Foreman's notes on blocked
-# cards (note.sh) stay shown while they are renewed (commands/foreman-note.sh: the snapshot shows them for NOTELEASE
-# seconds after). Each record the session wrote one in (note.sh's NOTED) gets them renewed, by ask, while that session
-# holds the role and the Claude process recorded for it (claude.pid: pylib/foreman/common_claim.py claim_ and start.py
-# adopt_) runs and holds that session (its sessions/<pid>.json). A /resume of another session in that process, a claim
-# by another session, an off or the end of the process stops the renewal, so the notes end.
+# Idle ticks use the same holder check and claim lock as a full poll.
 renewnotes() {
-  local s='' m p='' repo main
-  { IFS= read -r s < "$FD/noted"; } 2>/dev/null && [ -n "$s" ] && m=$(marked) && [ "$s" = "$m" ] || return 0
-  { read -r p < "$FD/claude.pid"; } 2>/dev/null
-  [[ $p =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null \
-    && jq -e --arg m "$m" '.sessionId == $m' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$p.json" > /dev/null 2>&1 || return 0
-  tail -n +2 "$FD/noted" | while IFS= read -r repo; do
-    main=$(awk -F'\t' -v r="$repo" '$1 == r { print $2; exit }' <<<"$1")
-    [ -z "$main" ] || ASK_LIMIT=10 ask "$repo" "$main" foreman note "$m" renew > /dev/null 2>&1 || :
-  done
+  [ -s "$FD/noted" ] || return 0
+  CONVEYOR_FOREMAN_DIR="$FD" python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib.foreman import common, common_wake
+common.init()
+common_wake.renewnotes([line.split("\t", 1) for line in sys.argv[2].split("\n") if "\t" in line])
+' "$FHERE/.." "$1"
 }
 askrun() { # <command>: run where the record is, stopped at the ask limit (exit 124, or 137 once killed)
   local target
@@ -352,6 +369,7 @@ pending_put() { # stdin becomes one pending wake; nonzero when not written
     && mv "$f" "$PENDING/$(date -u +%Y%m%dT%H%M%SZ)-$$-${f##*.put.}.wake"
 }
 # pending_run <ack file> [<checked>]: prints each pending wake whole, oldest first, lists each in <ack file>; 0 when any.
+# An empty ack path lists just the basenames for the terminal to read under claim.lock.
 # With <checked> (idle-fresh.sh's list, a wake a line), a wake with an idle line it does not name waits. An idle line
 # (any form: idle, or paused with released cards that wait, each with or without released cards held) ends as $IDLERE, idle.py's ERE (`idle-fresh.sh --text`),
 # which the caller reads at its start (waiter.sh); when it is empty, every wake waits (nonzero, nothing printed): no
@@ -364,7 +382,9 @@ pending_run() {
       [ -n "${IDLERE-}" ] || return 1
       ! grep -qE -- "$IDLERE" "$f" || grep -qxF -- "$f" <<<"$2" || continue
     fi
-    cat "$f" && printf '%s\n' "$f" >> "$1" && n=$((n + 1))
+    if [ -z "$1" ]; then printf '%s\0' "${f##*/}"
+    else cat "$f" && printf '%s\n' "$f" >> "$1" || continue; fi
+    n=$((n + 1))
   done
   [ "$n" -gt 0 ]
 }

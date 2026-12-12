@@ -10,6 +10,110 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
+
+# A filed plan must not give its copy any approval, issues, spending or run files.
+t_plancopy() {
+  local d rev id dst
+  pf_setup
+  d=$ST/plans/$PFID
+  rev=$(jq .planRev "$d/plan.json")
+  mkdir "$d/filing" "$d/runs"
+  echo '{"state":"done","issues":[{"number":42}]}' > "$d/filing/journal.json"
+  echo '{"kind":"start"}' > "$d/events.jsonl"
+  echo '{"role":"user","text":"Brief","run":1}' > "$d/messages.jsonl"
+  printf 'New' | loop plan copy "$PFID" --rev "$rev" - && fail "copied without an answer"
+  echo '{"role":"assistant","text":"Reply","run":1}' >> "$d/messages.jsonl"
+  printf 'New' | loop plan copy "$PFID" --rev 0 - && fail "copied a newer revision"
+  jq '.state = "failed"' "$d/plan.json" > "$d/failed"
+  mv "$d/plan.json" "$d/done"
+  mv "$d/failed" "$d/plan.json"
+  printf 'New' | loop plan copy "$PFID" --rev "$rev" - && fail "old reply hid a failed turn"
+  mv "$d/done" "$d/plan.json"
+  ln -s "$d/plan.json" "$d/artifacts/mockup/link"
+  printf 'New' | loop plan copy "$PFID" --rev "$rev" - && fail "copied a link"
+  unlink "$d/artifacts/mockup/link"
+  jq -n '[range(201) | {}]' > "$d/pins.json"
+  printf 'New' | loop plan copy "$PFID" --rev "$rev" - && fail "copied excess pins"
+  echo '[{"x":1}]' > "$d/pins.json"
+  id=$(printf ' New ' | loop plan copy "$PFID" --rev "$rev" -) || fail "filed plan refused"
+  ! compgen -G "$ST/plans/.copy.*" >/dev/null || fail "copy left a private staging directory behind"
+  dst=$ST/plans/$id
+  loop plan list | jq -e --arg id "$id" 'length == 2 and (map(select(.id == $id))[0] |
+    .name == "New" and .title == "Brief" and .planRev == 1 and .spent == 0 and .state == "done"
+    and .saved.mockup and .pins == [{x:1}] and .filing == null and .round == null and .batch == null)' >/dev/null \
+    || fail "copy lost its title or context, or carried over filed work"
+  [[ ! -e $dst/events.jsonl && ! -e $dst/runs && ! -e $dst/artifacts/decision/plan && ! -e $dst/artifacts/decision/batch ]] \
+    || fail "copy kept events, runs or draft artifacts"
+  cmp "$d/artifacts/mockup/ui" "$dst/artifacts/mockup/ui" || fail "mockup changed"
+}
+
+# A pick on the copy must leave the original alone and its next reply must follow the copied talk.
+t_plancopyturn() {
+  local id=0123456789ab d copy
+  pl_setup
+  d=$ST/plans/$id
+  mkdir -p "$d/artifacts/decision"
+  jq -cn --arg id "$id" '{id:$id, planRev:4, state:"done", run:3, cli:"claude", model:"claude-sonnet-5-5", effort:"high", planusd:5}' > "$d/plan.json"
+  echo '{"run":3,"role":"assistant","text":"Earlier reply"}' > "$d/messages.jsonl"
+  echo '{"id":"D2","title":"Placement","chosen":"A","options":[{"id":"A","name":"Above"},{"id":"B","name":"Menu"}]}' > "$d/artifacts/decision/D2"
+  copy=$(printf 'Another' | loop plan copy "$id" --rev 4 -) || fail "copy refused"
+  loop plan pick "$copy" D2 B --rev 1 || fail "copy pick refused"
+  jq -e '.chosen == "A"' "$d/artifacts/decision/D2" >/dev/null || fail "source pick changed"
+  printf 'Continue' | loop plan step "$copy" - || fail "copy could not continue"
+  # Only the detached runner writes the reply and the prompt that reached the planner.
+  pl_wait "$copy" 'done'
+  grep -q 'Earlier reply' "$STUB/pl-prompt" && jq -se 'map(.run) == [3,4,4] and last.role == "assistant"' \
+    "$ST/plans/$copy/messages.jsonl" >/dev/null || fail "reply did not follow the copied talk"
+}
+
+# A review can start without changing the revision the owner saw. Trash must also keep the ledger and block steps.
+t_plantrash() {
+  local d rev
+  pf_setup
+  d=$ST/plans/$PFID
+  printf '{"plan":"%s","usd":0.32}\n' "$PFID" >> "$ST/plans/spend.jsonl"
+  rev=$(loop plan list | jq -er '.[0].planRev') || fail "no active plan"
+  loop plan delete "$PFID" --rev "$((rev - 1))" && fail "stale delete accepted"
+  printf '{"state":"running","round":1,"pid":%s}\n' "$$" > "$d/reviews/1/round.json"
+  loop plan delete "$PFID" --rev "$rev" && fail "deleted during review"
+  pf_round '[]'
+  mkdir -p "$d/filing"
+  printf '{"state":"stopped","issues":[]}\n' > "$d/filing/journal.json"
+  loop plan delete "$PFID" --rev "$rev" && fail "hid an unfinished filing"
+  printf '{"state":"done","issues":[]}\n' > "$d/filing/journal.json"
+  loop plan delete "$PFID" --rev "$rev" || fail "delete refused"
+  [ "$(loop plan list)" = '[]' ] || fail "Trash in default list"
+  loop plan list --all | jq -e --argjson rev "$rev" '.[0] | (.deletedAt | fromdateiso8601) and .planRev == $rev+1 and .spent == 0.32' >/dev/null || fail "lost Trash record"
+  printf 'Continue' | loop plan step "$PFID" - > "$T/$CASE/step" 2>&1 && fail "stepped in Trash"
+  grep -q 'in Trash' "$T/$CASE/step" || fail "step failed for another reason"
+  loop plan restore "$PFID" --rev "$rev" && fail "stale restore accepted"
+  loop plan restore "$PFID" --rev "$((rev + 1))" || fail "restore refused"
+  loop plan list | jq -e --arg id "$PFID" --argjson rev "$rev" '.[0] | .id == $id and .deletedAt == null and .planRev == $rev+2 and .spent == 0.32' >/dev/null || fail "restore lost identity or cost"
+}
+
+# A rename must not rewrite the brief, invalidate the review, or touch the record on refusal or a repeat.
+t_planrename() {
+  local f rev name bad
+  pf_setup
+  f=$ST/plans/$PFID/plan.json
+  rev=$(jq .planRev "$f")
+  printf '{"role":"user","text":"Original brief"}\n' > "$ST/plans/$PFID/messages.jsonl"
+  printf -v name '🐈%.0s' {1..80}
+  printf '  %s  ' "$name" | loop plan rename "$PFID" --rev "$rev" - || fail "80 characters refused"
+  loop plan list | jq -e --arg name "$name" --argjson rev "$rev" '.[0] | .name == $name and .title == "Original brief"
+    and .planRev == ($rev + 1) and .saved.review and .batchFresh' >/dev/null || fail "rename changed the brief or review"
+  cat "$f" > "$T/$CASE/before"
+  printf 'new' | loop plan rename "$PFID" --rev "$rev" - && fail "stale rename accepted"
+  for bad in "${name}a" $'line\n' $'a\tb' ' '; do
+    printf '%s' "$bad" | loop plan rename "$PFID" --rev "$((rev + 1))" - && fail "invalid name accepted: $bad"
+  done
+  printf '%s' "$name" | loop plan rename "$PFID" --rev "$((rev + 1))" - || fail "same name refused"
+  printf '{"state":"running"}\n' > "$ST/plans/$PFID/reviews/1/round.json"
+  printf 'busy' | loop plan rename "$PFID" --rev "$((rev + 1))" - && fail "renamed during review"
+  cmp "$f" "$T/$CASE/before" || fail "refusal or repeat changed plan.json"
+}
 
 # Self-heals entry h1c90c1ed1371 (review E1). Bug it catches: a plans folder made before the fix with the umask 0002
 # (mode 775) stayed open after it: `plan list`, a plan command that writes nothing, left another user of the host able

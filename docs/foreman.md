@@ -4,6 +4,89 @@ The Foreman is a Claude Code session in a project's main checkout. It watches th
 what needs you: blocked cards, changes that wait for your yes, stuck cards and push errors. There is one Foreman per
 project.
 
+In a terminal, the Foreman shows the project, its role name and a live summary. The summary names each
+source it could not read. A fresh claim uses the Board's Open at start setting. Resume and `/clear` leave
+the Board alone. The Foreman reads the rules and state again for each message or wake. Each step gets
+the rules. Opening the terminal or clearing the conversation costs no model turn.
+
+Leave the terminal open to receive lane messages and other belt events. If a question is open, the
+messages wait for your answer. The Foreman saves the batch in `last-wake.txt`. It removes those
+messages from the queue when it accepts the reply. If the terminal closes first, the next Foreman
+gets the pending messages.
+Only Claude Code sends cache pings and renews its hook. Usage alerts show Claude usage.
+The prompt names the CLI and shows the Conveyor, limit and alerts watchers. Claude Code also
+shows the idle watcher in `/units`. If the limit watcher cannot read Claude usage, you see
+`Claude limit unavailable`. The last poll and the waiter status follow the watcher list.
+When the project changes engines, the terminal finishes the current call and reloads with the
+same role. If the install is missing, the messages stay in the queue.
+If a watcher stops four times in an hour without a report, the terminal shows `WATCHER DOWN`.
+The waiter starts that watcher again after one polling interval.
+
+The prompt shows the auto mode and the number of decisions. When auto is off, the count is from
+the last run. Type `/auto` for status. Use `/auto narrow` for answers you gave before or `/auto on`
+for all eligible decisions. Both check the open questions at once. Reserved questions stay open.
+Type `/auto off` for a summary and the log path.
+
+Type `/away` to use the rules in the file that `foreman.away` names in your host file. If the file
+cannot be read, nothing changes. These rules give the Foreman no new permissions. Use `/back`
+to stop using them. They also stop when you type `/auto off` or leave the terminal.
+
+When the Foreman asks a question, the Board shows the same choices. Press a number to select an option.
+For several choices, press each number once. Press Tab to type an answer or add a note to several choices.
+Press Enter to confirm. The terminal shows the ruling ID. Escape cancels without approval.
+If you type a message instead, the Foreman declines the question and reads your message.
+If you close the terminal, the open question comes back when you restart. An answer on the Board takes
+precedence over a later answer in the terminal.
+
+To show the terminal Foreman a tracked file, name its project and give the exact path in your message.
+Put quotes around a path with spaces. For a plan or report, say which it is. You can also name an HTML
+mockup or an image. These files must be in the project.
+The Foreman reads up to 32,768 bytes at a time. An image must fit in one read and the CLI must accept
+attachments. The Foreman can also read the installed manual, a procedure by heading and its own notes.
+It records the path, size and time of a read. It leaves the file contents out of the turn log.
+
+Ask for status across the group or name a project and a blocked card to check. The terminal Foreman
+can also check an issue draft, show repeated findings and check whether the pack needs a commit.
+For release prep or a release, choose **One by one** or **In parallel**. The picker shows how many
+files can run at once when the machine reports a count. For a pack commit, check the changes in the
+question. If they change, choose again. When you land a branch, give consent for its lint policy
+files only if you ordered those changes too.
+
+For a blocked push, the terminal checks the named fix card. You can approve a retry, resume the
+loop or use **Push now**. At startup and once a day the waiter checks the date of each project's
+last pitfalls report. After seven days it runs the check again. You get one question per proposed rule.
+
+The terminal checks each proposed retry against the project's current standing rules. For an eligible
+review block, it retries once and shows the **Done without asking** line, even when auto is off.
+For other retries, decisions, shut, hold or release, check the project, machine and arguments in the question.
+Select **Approve** to allow that action once. Typing the word does not approve it.
+You can also type `hold <project> <issue number>` as your whole message. That order can only set a hold.
+
+You can ask the terminal Foreman to file an issue, an issue about a test file, a card or a release fix.
+Check the project, title and body before you approve. The Foreman shows the issue link or local card ID.
+The work stays held until you approve a release. If the command fails after it prints a link, check
+that issue before you ask for another. The terminal does not repeat the filing.
+
+The terminal Foreman can change its own `state.md`, `rules.md` and `owner-way.md`. A rule or profile
+line must quote your answer and cite its ruling. To replace a line, the Foreman must ask what should
+replace it and show you the file name and the full line. Your answer supplies the new text.
+It cannot delete a rule or profile line. The Foreman can append an issue number to
+`await-<project>.txt` to wait for it or a negative number to cancel. It cannot edit the checkout.
+
+If the Foreman driver cannot confirm which conversation answered, it pauses and leaves the work pending.
+It ignores progress messages. It accepts one final request after the CLI exits successfully. Each step has
+5 minutes and 4 MiB of output. A turn has up to 32 steps, including corrections. If the driver reaches a
+limit, check the pending work before you try again. The driver does not retry the step.
+
+If the terminal closes during a write, the Foreman checks the call on your next message. If it cannot
+confirm the result, it shows the call and waits. Check the change where it should appear. Enter
+`/settle <number> done` if the change took effect or `/settle <number> absent` if it did not. Neither
+command repeats the write. Then enter your next instruction.
+
+The Foreman keeps pending calls in `turns.jsonl` in its state folder, even after `/clear` or a takeover.
+At 16 MiB it removes old turns before it starts another. If the file stays full or a line is damaged,
+the Foreman stops and names the file. Keep the file until you have checked the outstanding work.
+
 ## Start it
 
 Set it up once with `/conveyor-belt:setup --foreman`. Then type `/conveyor-belt:foreman` in a session in the main
@@ -16,6 +99,7 @@ The session that takes the role says so in one line: `This session is now the Fo
 the Foreman a name in `foreman.name`, the line shows it in brackets: `This session is now the Foreman (Ada): …`.
 The session stays the Foreman when you continue or resume it, and after `/clear` in it. `/clear` in another session
 does not give it the role. `/conveyor-belt:foreman off` ends the role, and it stays off after `/clear`.
+You can run it from a new session if the Foreman stops. A session that lost the role cannot end it for its successor.
 
 The Foreman's session is named `<project> - foreman` at its start, for example `conveyor-belt - foreman`. A Foreman of
 several projects uses the name of the first one. A session that takes the role with `/conveyor-belt:foreman` gets the
@@ -134,7 +218,7 @@ The same second output starts with the rules on working with the owner. Every pr
     A wake reply of "Idle" keeps its fixed form, for 14 and 15.
 16. A link to an issue, a pull request or a commit is copied from a command's output, never built by hand.
 
-The Foreman uses the 1-hour prompt cache. `conveyor.sh foreman` starts its session with it. For a session in the main
+In Claude Code, the Foreman uses the 1-hour prompt cache. `conveyor.sh foreman` starts its session with it. For a session in the main
 checkout, `/conveyor-belt:setup --foreman` sets `CLAUDE_CODE_PROMPT_CACHE_TTL` to `1h` in the `env` of
 `.claude/settings.local.json` there, and keeps the other settings in that file. When that file is not a JSON object,
 setup leaves it as it is and says so. A session keeps the cache time it started with. When the session that takes the
@@ -156,7 +240,7 @@ Foreman's own model. Run `/conveyor-belt:setup --foreman` again
 after you change it. A bad value stops setup with an error line that names `foreman.subagentModel`
 ([Configuration](configuration.md#the-foremans-subagent-model)).
 
-While the Foreman is idle, the waiter sends it a short keepalive turn every 50 minutes, so the cache stays warm. It sends
+While the Foreman is idle in Claude Code, the waiter sends it a short keepalive turn every 50 minutes. It sends
 at most 10 keepalive turns in one idle spell: the count starts again when you use the Foreman. Before
 the next one, it reads the usage of the last keepalive turn. When the turn wrote the cache again and read none of it,
 the cache did not stay warm, so the waiter sends no more keepalive turns until the Foreman is active again. When you
@@ -746,7 +830,16 @@ block, for example `Labels: bug, area:engine`. The line holds the type label, on
 and gets the area label the line names. Any other `Labels:` line, or a second one in the same body, stops the command
 before it files an issue.
 
-The filing hook does not hold back a feature issue when the Foreman's session has opened a plan file. The Foreman
+In the terminal, name the project and the paths of your plan and mockup. Ask the Foreman to check the plan,
+then select **Approve** once for the whole plan. If filing stops, the Foreman uses its record of the issues
+it filed. With the same files and issue bodies, it can use your approval again. It checks all the bodies
+and resumes at the first unfiled title.
+
+Clearing the conversation leaves the plan open. A check alone leaves it open too. Until the Foreman files
+the plan, it cannot file a separate feature in that project. To set the plan aside, select **Drop** when
+the Foreman asks about that file. A mockup over 100 KiB when read still needs coverage if it shrinks.
+
+In Claude Code the filing hook does not hold back a feature issue when the Foreman's session has opened a plan file. The Foreman
 can still file a plan's issues one at a time with `gh issue create` or `foreman.sh ask <project> card`.
 `foreman.sh plan-drop <plan-file>` still runs, but no filing waits for it.
 
@@ -767,7 +860,8 @@ replaces the one before.
 The note is kept with the card's project, on the machine where the belt runs (`foreman-notes` in that project's state
 folder), so /units and the Board show it also when the Foreman runs on your own machine. A note shows only while its
 card stays blocked and the Foreman keeps the note alive. The Foreman's Conveyor watcher does this at each poll, while
-the Foreman session holds the role and runs in its Claude process. When the card is retried or held, lands or is
+the terminal holds the role or the Claude process runs the session that holds it. The watcher also renews
+the note once a minute while the Board is idle. When the card is retried or held, lands or is
 shut, the note goes away at once. When the session ends, another session takes the role, or you open another session in the
 Foreman's Claude process with `/resume`, the note goes away within five minutes. While the watcher is down, the notes
 go away too. A note that went away does not come back, also when the same session starts again: the Foreman writes
@@ -784,7 +878,11 @@ says that nothing is asked of you. When the push goes through after such a wake,
 answer a picker in that turn, the reply answers you, and these limits do not apply to it. But while a wake names a
 blocked card as `not yet reported`, or names it in its own first wake (`<project>: <card> is blocked since <time>:
 <why>`), the Foreman cannot end its turn until it takes a step on that card: it logs an act
-for it with `auto act`, it asks you about it, or the card moves (retried, shut or landed). The same holds on a turn
+for it with `auto act`, you answer a question about it, or the card moves (retried, shut or landed).
+If you cancel the picker, the wake stays pending. In a terminal, the Foreman checks the saved state and the reply
+before it shows you the answer. It can correct the state once and the reply once. If a card still needs a step or
+a plugin problem still needs an issue, it can try again, up to three corrections in all. Then it pauses and tells
+you what still needs attention. The same rule for blocked cards holds on a turn
 that you open, while `foreman status` names a card `not yet reported`, also when the build host is down and the
 status shows the last snapshot. A `retry` of the card counts as a step also when its health does not read and the
 last snapshot still shows it blocked. When the build host is down but the build host made the last snapshot after the wake and
@@ -878,7 +976,7 @@ it lists the cards of the issue and shows the newest. It changes nothing. The ou
   - `no waiter running`: the waiter that runs is not this session's.
   - `waiter on an old install`: the waiter runs from a version that the project does not use now.
   - `watcher: down since <time> (<name>)`: one of the watchers (`conveyor`, `limit`, `alerts` or `idle`) stopped too
-    many times in an hour, and the waiter does not start it again until the next stop. A `WATCHER DOWN` wake names
+    many times in an hour. Claude Code starts it again at the next stop. A `WATCHER DOWN` wake names
     it. `<time>` is when the waiter wrote it down, in UTC.
 
 `/units` and the pane show one more line under it: the session that has the role, the waiter's process and its
@@ -889,7 +987,9 @@ does not ask the host.
 
 ## The watcher recovers by itself
 
-The waiter wakes the Foreman by ending. Before it ends, it starts a new waiter. The new waiter listens while the
+In a terminal, the waiter stays open across turns. If it stops, check `waiter.log` and restart the terminal Foreman.
+
+In Claude Code, the waiter wakes the Foreman by ending. Before it ends, it starts a new waiter. The new waiter listens while the
 Foreman answers the wake. A wake that comes during that turn waits. The Foreman gets it when the turn ends, and gets
 it once.
 
@@ -967,7 +1067,9 @@ asks the host about the record over ssh. Open decisions for that record come fro
   and each `auto decide` of the Foreman sends them again. When the items of `owner-way.md` change, the end of the
   Foreman's next turn sends them to the host. This also occurs while auto is off, because the watcher on the host
   holds a card for `review-retry` by the items it got last ([Standing yes](#standing-yes)). If the host does not get
-  them, the Foreman tells you, because the engine and the watcher there decide by the items they got last. The end of each later turn sends them again. When the Foreman session starts again, it reads that log and
+  them, the Foreman tells you, because the engine and the watcher there decide by the items they got last.
+  The Foreman tries again at each stop. If the host stays offline, you can still get the corrected reply.
+  When the Foreman session starts again, it reads that log and
   tells you what the engine decided. What `auto.reserved` and `owner-way.md` hold, and anything against one of your
   rulings, still wait for you.
 - `owner-way.md`: a project can keep a written profile of how its owner decides. Make it from the ruling log, and put

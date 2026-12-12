@@ -2,7 +2,7 @@
 # The planner: `conveyor.sh plan start | step | mockup | draft | resume | stop | list` (commands/plan.sh). A plan is a talk between the
 # owner and one model, on the CLI, model and effort the owner names at its start (planseat()): no belt seat, no
 # askmodel() (lib/pick.sh), no builder model in its place. The plan's state is this host's, in PLANS:
-#   index.lock          the lock of the plans folder, taken first (planlocked()); `plan list` holds it shared.
+#   index.lock          taken first (planlocked()). `plan list` upgrades from shared to exclusive for pending edits.
 #   spend.jsonl         the planning spend ledger, one line a run: {plan, run, time, cli, model, effort, usd, step};
 #                       usd null when the run's usage could not be priced (stepsusd(), lib/records.sh). A review seat's
 #                       line has review and seat in place of run (lib/planreview.sh).
@@ -96,7 +96,8 @@ planhome() {
 planlocked() {
   local id=$1; shift
   planhome || return 1
-  ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && exec {PLK}>>"$PLANS/$id/lock" && flock "$PLK" && "$@" )
+  ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && exec {PLK}>>"$PLANS/$id/lock" && flock "$PLK" \
+      && planeditfinish "$id" && planvisible "$id" "$1" && "$@" )
 }
 # <id> <jq filter> [jq option...]: plan.json changed by the filter, written to a new file then moved over it. The
 # caller holds the plan's lock.
@@ -133,6 +134,7 @@ planrunusd() {
     | if length == 0 then null else add / length end' "$PLANS/spend.jsonl"
 }
 . "$HERE/lib/planpins.sh" || exit 1 # the Mockup lab's pins (planpinsput(), planpins())
+. "$HERE/lib/planrename.sh" || exit 1
 # <cli> <model> <effort>: 0 when a plan may run on them, else why not (exit 2). The CLI one of CLINAMES and installed
 # here (hostclis(), MISSING); a Claude or Codex model one of MODELS0; an OpenCode one opencode:<provider>/<model>; an
 # Antigravity one an agy slug; the effort one that model takes (modeleffs(): an Antigravity model's are those the
@@ -749,7 +751,7 @@ planstart() {
   planseat "$cli" "$model" "$effort" || return
   m=$(planmsg "$1") || return
   planhome || return 1
-  id=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
+  id=$(plannewid) || return 1
   ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && mkdir "$PLANS/$id" \
     && jq -cn --arg id "$id" --arg c "$cli" --arg m "$model" --arg e "$effort" --argjson u "$cap" --arg now "$(clock)" \
       '{id: $id, planRev: 0, cli: $c, model: $m, effort: $e, planusd: $u, state: "new", run: 0, pid: null, pstart: null, created: $now, updated: $now, reason: null}' > "$PLANS/$id/plan.json" ) \
@@ -889,16 +891,20 @@ planbatch() {
     benefit: (if (.body | benefitclaims) and (.benefitmarked | type != "string" or (benefitclaims and (benefitapproves | not))) then "hold"
       elif .body | test("(^|\n)[ \t]*(Benefit|Guards):[ \t]*[^[:space:]]") then "ok" else "missing" end)})' <<<"$x"
 }
-# <id>: the plan's filing journal as the Board's stage 5 reads it (parts/plan-file.js filingOf): {state, reason,
-# running, issues: [{at, title, state, url, number, ready, attached, ui, mockup}]}, running true while the filing
+# <id> [list]: the plan's filing journal as the Board's stage 5 reads it (parts/plan-file.js filingOf): {state, reason,
+# repo, digest, running, issues: [{at, title, state, url, number, ready, attached, ui, mockup}]}, running true while the filing
 # command its journal names runs (a filing whose command ended is stopped by the next `plan file`, pfclaim()), mockup
 # true once the UI child's mockup is stored; null with no journal.
 planfiling() {
-  local j=$PLANS/$1/filing/journal.json st pid ps r=false
+  local j=$PLANS/$1/filing/journal.json st pid ps r=false digest='' repo=''
   [ -f "$j" ] || { echo null; return 0; }
   jqget "$(<"$j")" state st pid pid pstart ps || return 1
   [ "$st" != filing ] || ! p_alive "$pid" "$ps" || r=true
-  jq -c --argjson r "$r" '{state, reason, running: $r, issues: [.issues[] | {at, title, state, url, number, ready, attached, ui, mockup: (.mockup != null)}]}' "$j"
+  if [ "${2-}" = list ]; then
+    digest=$(p_sha256 < "$j") && repo=$(pfrepo "$j" known) || return 1
+  fi
+  jq -c --argjson r "$r" --arg digest "$digest" --arg repo "$repo" '{state, reason, $repo, $digest, running: $r,
+    issues: [.issues[] | {at, title, state, url, number, ready, attached, ui, mockup: (.mockup != null)}]}' "$j"
 }
 # <id>: true when the plan's newest start event has sharedAccount (its run spends the cards' Claude account, plango()),
 # else false, as the Board's Plan page reads it after a reload. A line still being added is not JSON yet: it is
@@ -917,34 +923,8 @@ plantitle() {
   jq -Rn --argjson k "$PLANTITLE" 'first(inputs | fromjson? | select(type == "object" and .role == "user") | .text | strings) // null
     | if . == null then . else split("\n")[0] | rtrimstr("\r") | .[0:$k] end' "$m"
 }
-# The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()),
-# mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
-# review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
-# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()), pins (planpins()),
-# ground (the record's, pending when it has none); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
-# bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
-# The reads hold the index lock shared, and each writer of a plan holds it (planlocked()), so each value of a plan is
-# of one state of it. Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
-# --rev` made on that list wrote over the newer choice; or a Decisions tick that its decisions did not give.
-planlist() {
-  local f id u b out=()
-  [ -d "$PLANS" ] || { echo '[]'; return 0; }
-  u=$(planseatusd) || return 1
-  (
-    exec {PIX}>>"$PLANS/index.lock" && flock -s "$PIX" || exit 1
-    for f in "$PLANS"/*/plan.json; do
-      [ -f "$f" ] || continue
-      id=${f%/plan.json}; id=${id##*/}
-      b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" && planshared "$id" \
-        && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id" && planpins "$id") \
-        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 13 then .[0] + {ground: (.[0].ground // "pending"), spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
-          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11], pins: .[12]} else error("not 13 values") end' <<<"$b")") \
-        || exit 1
-    done
-    [ ${#out[@]} -gt 0 ] || { echo '[]'; exit 0; }
-    printf '%s\n' "${out[@]}" | jq -cs 'sort_by(.created) | reverse'
-  )
-}
+. "$HERE/lib/planedit.sh" || exit 1
+. "$HERE/lib/planlist.sh" || exit 1
 # <subcommand> <its arguments>: the one plancmd names; a wrong form is refused (exit 2) with the forms conveyor.sh's
 # command table gives (`conveyor.sh` with no command prints them).
 plancmd() {
@@ -954,7 +934,8 @@ plancmd() {
   case $c:$# in
     start:*) planstart "$@" ;;
     list:0) planlist ;;
-    step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5])
+    list:1) if [ "$1" = --all ]; then planlist --all; else plandie "Use plan list [--all]."; fi ;;
+    edit:4 | read-draft:1 | delete:3 | restore:3 | rename:4 | copy:4 | step:2 | step:8 | mockup:2 | draft:1 | draft:3 | resume:1 | resume:3 | stop:[1-5] | pick:3 | pick:5 | review:[1-9]* | artifact:4 | pins:2 | decide:[3-8] | gate:1 | preflight:1 | file:[1-5] | file:[89])
       planok "$1" || { plandie "$1 is no plan of this host; nothing changed"; return; }
       # A stop's run is its last word when it has two or four: `stop <id> [--rev <planRev>] [<run> | --round <n>]`; a
       # --round <n> ends it when it has three or five, and is taken off before the rest is read. Each given is checked
@@ -977,6 +958,13 @@ plancmd() {
       [ -z "$rs" ] || [[ $run =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a run is a number from 1, not \"$run\"; nothing stopped"; return; }
       [ -z "$ks" ] || [[ $rnd =~ ^[1-9][0-9]{0,8}$ ]] || { plandie "a review round is a number from 1, not \"$rnd\"; nothing stopped"; return; }
       case $c in
+        delete|restore)
+          [[ $2 = --rev && $3 =~ ^(0|[1-9][0-9]{0,8})$ ]] || { plandie "Use plan $c <id> --rev <planRev>."; return; }
+          if [ "$c" = restore ]; then planlocked "$1" planrestore "$1" "$3"
+          else planlocked "$1" planat "$1" "$3" plantrash "$1" '$now'; fi ;;
+        rename|copy) planname "$c" "$@" ;;
+        edit) planedit "$@" ;;
+        read-draft) planlocked "$1" planreaddraft "$1" ;;
         step) m=$(planmsg "${!#}") || return; planlocked "$1" plango "$1" "$m" "" "" "${3:-}" "${5:-}" "${7:-}" ;;
         mockup) m=$(planmsg "$2") || return; planlocked "$1" plango "$1" "$m" mockup ;;
         draft) m=$(plandraftmsg) || return; planlocked "$1" planat "$1" "${3:-}" plango "$1" "$m" draft ;;
@@ -987,10 +975,10 @@ plancmd() {
         artifact) prvartifact "$@" ;;
         pins) planpinsput "$@" ;;
         decide) prvdecide "$@" ;;
-        gate) prvgate "$1" ;;
+        gate) planlocked "$1" prvgate "$1" ;;
         preflight) pfpreflight "$1" ;;
         file) pffile "$@" ;;
       esac ;;
-    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev>] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
+    *) plandie "plan takes start, step <id> [--cli <cli> --model <model> --effort <effort>] <message file>, mockup <id> <message file>, draft <id> [--rev <planRev>], edit <id> --rev <planRev> -, rename <id> --rev <planRev> -, copy <id> --rev <planRev> -, resume <id> [--rev <planRev>], stop <id> [--rev <planRev>] [<run> | --round <n>], pick <id> <decision> <option | none> [--rev <planRev>], list, review <id> --seat ..., artifact <id> decision|mockup <name> <file>, pins <id> <file>, decide <id> <finding> accept|defer|decline|open [<reason file>] [--round <n> [--decided <k>]], gate <id>, preflight <id> or file <id> [--rev <planRev> [--journal-sha <sha> --at <k>]] [--found <issue link> | --not-filed], not: ${c:-nothing}${*:+ $*} (conveyor.sh with no command prints each form); nothing changed" ;;
   esac
 }

@@ -288,17 +288,17 @@ button, input { font: inherit; color: inherit; }
 /* A checklist step not open yet (Plan's Decisions list, parts/plan-decisions.js) is shown but cannot be picked. */
 .onboard-steps .onboard-step:disabled { opacity: .5; cursor: not-allowed; }
 /* Plan's stepper (parts/plan-page.js, the mockup's .stepper-head): the head (title and chips, stages met and its bar)
-   over one row of 5 stage buttons, 2 rows under 700px; a stage not open yet (the stage before has no saved artifact)
+   over one row of 5 stage buttons, 2 rows at 550px and below; a stage not open yet (the stage before has no saved artifact)
    is shown but cannot be picked; a done stage out of view has a tick on green. The stage in view is under it; its foot
    (.plan-foot, after .onboard-foot below) has Previous, the line and Next across the row. */
-.plan-studio { display: flex; flex-direction: column; gap: var(--sp-3); }
+.plan-studio { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; overflow-wrap: anywhere; }
 .plan-studio .onboard-line { margin: 0; }
 .plan-stepper { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); background: var(--surface);
   border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
 .plan-stepper-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); min-width: 0; }
-.plan-title { font-size: 1.05em; }
-.plan-met { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); }
+.plan-title { font-size: 1.05em; overflow-wrap: anywhere; }
+.plan-met { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); font-size: var(--fs-xs); }
 .plan-met-bar { width: 90px; accent-color: var(--accent); }
 .plan-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--sp-2); }
 .plan-step { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-sm);
@@ -307,8 +307,13 @@ button, input { font: inherit; color: inherit; }
 .plan-step:disabled { opacity: .45; cursor: not-allowed; }
 .plan-step[aria-current="step"] { border-color: var(--accent); background: color-mix(in srgb, var(--info-bg) 55%, var(--surface)); color: var(--text); font-weight: 700; }
 .plan-step-done { border-color: var(--ok); color: var(--text); }
-/* At 900 px and below the 5 stage buttons wrap to 2 columns, as the mockup's stepper. */
-@media (max-width: 900px) { .plan-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 959px) {
+  .plan-studio :is(button, .field, summary) { min-height: 44px; }
+  .plan-studio .chip, .plan-studio button { white-space: normal; }
+  .plan-steps { gap: 5px; }
+  .plan-step { flex-direction: column; gap: 2px; padding: 7px 2px; text-align: center; font-size: var(--fs-sm); }
+}
+@media (max-width: 550px) { .plan-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .plan-step-num { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
   font-family: var(--mono); font-size: var(--fs-xs); font-weight: 800; background: var(--surface-2); border: 1px solid var(--border); }
 .plan-step[aria-current="step"] .plan-step-num { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
@@ -316,37 +321,81 @@ button, input { font: inherit; color: inherit; }
 .plan-step-text { display: flex; flex-direction: column; min-width: 0; max-width: 100%; overflow-wrap: break-word; }
 .plan-step-count { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
 .plan-stage { display: flex; flex-direction: column; gap: var(--sp-2); }
-/* Plan's Start plan (stage 1): the source cards in a row of 4 (2 on a narrow window), each its name and count badge
-   on one line; the Planner and Judge beside the reviewer rows (one column on a narrow window), and the one bar of the
-   page (#plan-bar: the armed confirmation, Stop run, the last answer) as the mockup's confirm bar. */
+.plan-resume { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.plan-resume h1 { flex: 1 1 150px; font-size: var(--fs-xl); line-height: 1.25; letter-spacing: -.025em; }
+.plan-resume select.field { flex: 0 1 auto; font-size: var(--fs-sm); }
+.plan-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 38%, transparent); }
+.plan-search { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.plan-search input.field { flex: 1 1 160px; }
+.plan-filters .ct-seg { flex-wrap: wrap; max-width: 100%; }
+.plan-filters .ct-seg button { min-height: 34px; font-size: var(--fs-sm); }
+@media (min-width: 960px) { .plan-filters { grid-template-columns: minmax(300px, 1fr) auto; align-items: center; } }
+.plan-list-status { display: grid; gap: 12px; padding: 36px 15px; text-align: center; justify-items: center; }
+.plan-list-status h2 { font-size: var(--fs-lg); }
+.plan-resume-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.plan-resume-row:last-child { border-bottom: 0; }
+.plan-resume-row:hover, .plan-resume-row:focus-within { background: color-mix(in srgb, var(--surface-2) 54%, transparent); }
+.plan-list-info { display: grid; flex: 1 1 375px; gap: 6px; min-width: 0; }
+.plan-list-info .plan-title { justify-self: start; max-width: 100%; border: 0; background: none; font-weight: 650; color: var(--text); padding: 0; text-align: left; line-height: 1.4; font-size: 1rem; }
+.plan-list-info .plan-title:hover { text-decoration: underline; }
+.plan-resume-row .btn { padding-inline: 10px; }
+@media (max-width: 959px) {
+  .plan-filters .ct-seg button, .plan-search .field { min-height: 44px; }
+  .plan-list-info { flex-basis: 100%; }
+  .plan-list-info .plan-title { min-height: 44px; }
+}
+@media (max-width: 700px) {
+  .plan-resume-row, .plan-resume .panel-head, .plan-filters { padding: 12px; }
+  .plan-resume-row .btn { padding-inline: 9px; }
+}
+@media (max-width: 550px) {
+  .plan-resume h1 { flex-basis: 100%; font-size: 1.23rem; }
+  .plan-resume .panel-head select.field { flex: 1; }
+  .plan-filters .ct-seg button { padding-inline: clamp(3px, 10vw - 36px, 7px); }
+  .plan-resume-row, .plan-resume .panel-head, .plan-filters { padding: 10px; }
+  .plan-resume-row .btn { padding-inline: 7px; }
+}
+/* New plan's sources, planner and cap. Review has its own seats. */
 .plan-label { font-size: var(--fs-xs); font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .plan-sources { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-2); }
 .plan-source { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-1); text-align: left; }
 .plan-source[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); font-weight: 700; }
-.plan-start-seats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: var(--sp-3); align-items: start; }
 .plan-cap { width: 10ch; }
 .plan-ground-steps { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-xs); }
 .plan-brief { min-height: 6rem; resize: vertical; font-family: var(--mono); }
 .plan-seats { display: flex; flex-direction: column; gap: var(--sp-2); }
-.plan-seat, .plan-resume-row, .plan-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.plan-seat, .plan-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .plan-seat-name { min-width: 6rem; }
 .plan-seat .field.plan-seat-other { flex: 1 1 14ch; }
-.plan-start-foot, .plan-resume-head, .mock-pins-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.plan-start-foot, .mock-pins-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .plan-bar { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1.5px solid var(--warn);
   border-radius: var(--radius-sm); background: var(--warn-bg); }
 .plan-bar-what { flex: 1 1 20ch; min-width: 0; overflow-wrap: anywhere; }
-@media (max-width: 900px) { .plan-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); } .plan-start-seats { grid-template-columns: minmax(0, 1fr); } }
-/* Plan's Decisions (stage 2, parts/plan-decisions.js): the decisions' checklist rail beside the one in view, its 2 to 4
-   option cards in a row (one a row on a narrow window), the one picked marked as Setup's starter card is, and the
-   comparison table with the picked option's column marked. */
-.plan-dec-layout { display: grid; grid-template-columns: minmax(14rem, 18rem) minmax(0, 1fr); gap: var(--sp-3); align-items: start; }
-/* A rail row is one full-width button, its mark in its text (no ring of .onboard-steps) and its status at the right edge. */
+dialog.plan-confirm { width: min(570px, 95vw); max-height: 88dvh; padding: 18px; gap: 14px; overflow: auto; overflow-wrap: anywhere; }
+.plan-confirm h2 { margin: 0; font-size: var(--fs-lg); }
+.plan-confirm .plan-start-foot { align-items: start; }
+.plan-confirm .plan-bar { gap: 8px; padding: 12px; font-size: var(--fs-sm); border: 0; border-left: 3px solid var(--warn); border-radius: 4px; }
+.plan-confirm .plan-bar-what, .plan-confirm .plan-bar { flex: none; }
+.plan-confirm::backdrop { background: #03060bc4; }
+.plan-confirm .plan-name { display: grid; gap: 5px; font-size: var(--fs-sm); font-weight: 600; }
+.plan-name .field { width: 100%; font-size: var(--fs-md); }
+.plan-confirm .plan-name-info { background: var(--info-bg); border-color: var(--info); }
+.plan-confirm .plan-delete-info { background: var(--bad-bg); border-color: var(--bad); }
+.plan-resume .plan-trash-status { background: var(--ok-bg); border-color: var(--ok); }
+.plan-name-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.plan-confirm [role="alert"] { color: var(--bad); }
+.plan-confirm [role="alert"]:empty { display: none; }
+@media (max-width: 900px) { .plan-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Questions above the active decision, with the comparison folded below its cards. */
+.plan-dec-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+.plan-dec-rail { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; gap: var(--sp-2); }
+.plan-dec-rail .onboard-steps { flex-direction: row; max-width: 100%; }
 .plan-dec-rail .onboard-steps li::before { content: none; }
 .plan-dec-rail .plan-dec-row { display: flex; justify-content: space-between; gap: var(--sp-2); width: 100%; }
 .plan-dec-main { display: flex; flex-direction: column; gap: var(--sp-2); min-width: 0; }
-.options-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22ch), 1fr)); gap: var(--sp-2); }
-.opt-card { display: grid; justify-items: start; align-content: start; gap: var(--sp-1); text-align: left; white-space: normal; padding: var(--sp-3);
+.options-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 10px; }
+.opt-card { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; align-content: start; gap: 8px; text-align: left; white-space: normal; padding: var(--sp-3);
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
 .opt-card[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
 .opt-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
@@ -380,15 +429,17 @@ button, input { font: inherit; color: inherit; }
 .mini-w22 { width: 22%; }
 .mini-w45 { width: 45%; }
 .mini-w65 { width: 65%; }
-.opt-key { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); }
+.plan-dec-main details { overflow-x: auto; }
+.plan-dec-main summary { cursor: pointer; }
 .cmp-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .cmp-table th, .cmp-table td { padding: var(--sp-1) var(--sp-2); border: 1px solid var(--border); text-align: left; vertical-align: top; }
 .cmp-table .chosen-cell { background: var(--ok-bg); font-weight: 700; }
 .plan-dec-btns { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
-/* Plan's chat console (parts/plan-chat.js), below every stage: a terminal-like log that scrolls on its own, the quick
-   commands, and the line to type in after its > mark. */
-.cli-console { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--border);
-  border-radius: var(--radius-sm); background: var(--surface-2); }
+/* Plan chat keeps the live log in the dialog. */
+dialog.plan-chat:not([open]) { display: none; }
+dialog.plan-chat { padding: 18px; gap: 14px; overflow: auto; overflow-wrap: anywhere; }
+.plan-chat .cli-log { max-height: 42vh; flex-shrink: 0; }
+.plan-chat .cli-title { flex: 1; font-family: inherit; }
 .cli-head, .cli-quick, .cli-msg-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .cli-title { font-family: var(--mono); }
 .cli-log { display: flex; flex-direction: column; gap: var(--sp-2); max-height: 20rem; overflow-y: auto; }
@@ -462,24 +513,7 @@ h4.plan-md-h { color: var(--muted); }
 .mock-curtain > .mock-frame { position: absolute; inset: 0; }
 .mock-diff { display: flex; flex-direction: column; gap: var(--sp-2); }
 @media (max-width: 900px) { .mock-grid, .mock-two { grid-template-columns: minmax(0, 1fr); } }
-/* At 900 px and below the rail stays a list down the page (Setup's rail turns to a row there), and the option cards
-   are one column. */
-@media (max-width: 900px) {
-  .plan-dec-layout { grid-template-columns: minmax(0, 1fr); }
-  .plan-dec-rail .onboard-steps { flex-direction: column; }
-  .plan-dec-main .options-grid { grid-template-columns: minmax(0, 1fr); }
-}
-/* Plan's File held issues (stage 5, parts/plan-file.js): the batch preview stays in view under the head as the page
-   scrolls, and scrolls inside itself; each issue is a card with its states as chips and its exact Markdown body as
-   written, wrapped with no sideways scroll. */
-.plan-file-preview { position: sticky; top: calc(var(--head-h, 64px) + var(--sp-2)); max-height: calc(100vh - var(--head-h, 64px) - 2 * var(--sp-2));
-  overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2); }
-/* The split holds the left column (the stage's heading, decisions and control map) beside the preview; the foot and
-   the chat come after the split, full width (.plan-file-page). At 960 px and below the split is one column: the left
-   column first, then the preview. */
-.plan-file-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(22rem, 1.15fr); gap: var(--sp-3); align-items: start; }
-.plan-file-page, .plan-file-col { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
-@media (max-width: 960px) { .plan-file-split { grid-template-columns: minmax(0, 1fr); } .plan-file-preview { position: static; max-height: none; } }
+.plan-file-preview { min-width: 0; }
 .plan-file-pre { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .plan-file-issue { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--surface-2);
   border-radius: var(--radius-sm); }

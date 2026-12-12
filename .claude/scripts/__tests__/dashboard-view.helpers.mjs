@@ -540,6 +540,10 @@ export function boot({ doc = null, store = {}, reducedMotion = false, list = LIS
       (w.talkAsks = w.talkAsks || []).push(url);
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(w.talkReply ? w.talkReply(url) : { messages: [] }) });
     }
+    if (/^api\/plans\/[0-9a-f]{12}\/draft\?/.test(url)) {
+      assert.equal(opt, undefined, 'draft source is a GET');
+      return Promise.resolve({ ok: Boolean(w.draftReply), json: async () => w.draftReply(url) });
+    }
     // The Open at start choice the server keeps (GET open.json): w.openJson ({openAtStart}); with none, the server's
     // default, On, as dashboard_server_pages.py answers before any choice is set.
     if (url === 'open.json') {

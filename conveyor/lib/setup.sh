@@ -484,8 +484,13 @@ packcommit() {
   case ${1-ask} in
     ask)
       echo "ask: Commit the Conveyor pack ($f) on $BRANCH now?"
-      if git -C "$MAIN" cat-file -e "HEAD:$f" 2>/dev/null; then git -C "$MAIN" --no-pager diff HEAD -- "$f"
-      else git -C "$MAIN" --no-pager diff --no-index -- /dev/null "$f"; fi
+      for x in "${fs[@]}"; do
+        if git -C "$MAIN" cat-file -e "HEAD:$x" 2>/dev/null; then
+          git -C "$MAIN" --no-pager diff --no-ext-diff --full-index HEAD -- "$x" || return 1
+        else
+          git -C "$MAIN" --no-pager diff --no-index --no-ext-diff --full-index -- /dev/null "$x" || [ "$?" = 1 ] || return 1
+        fi
+      done
       [ ${#fs[@]} = 1 ] || echo "and the files that go with it (the exempt files of its size entries, the test reporters): ${fs[*]:1}"
       return 0 ;;
     no)

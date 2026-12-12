@@ -65,6 +65,10 @@ def reading(text):
 def poll(t, seen):
     """One poll at the threshold t (its digits, as given): True when a wake was put in pending."""
     r = reading(read_limit())
+    if waiter := os.environ.get("CONVEYOR_FOREMAN_WAITER"):
+        state = "unavailable" if r is None else "available"
+        with open(common.FD + "/waiter.log", "a", encoding="utf-8") as log:
+            log.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {waiter} Claude limit {state}\n")
     if r is None:
         return False
     used, reset, hour = r
@@ -83,7 +87,7 @@ def poll(t, seen):
                 return False
     except OSError:
         pass  # as `! grep -qxF` of a file that does not read: not seen
-    if not common.pending_put(f"7-day usage limit at {used:.0f}% (threshold {t}%; resets {reset})\n"):
+    if not common.pending_put(f"Claude 7-day usage limit at {used:.0f}% (threshold {t}%; resets {reset})\n"):
         return False
     try:
         with open(seen, "a", encoding="utf-8") as f:

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Plan's chat console, on every stage of the stepper (parts/plan-page.js draws it below the stage): the project's chat
+// Plan's chat dialog, available from every section of a saved plan: the plan's chat
 // log, the quick commands and the line to type in. parse() reads a line; plan-page.js does what it asks with the same
 // dispatcher as its buttons, so a command arms the same confirmation, bound to the plan's planRev, as its button.
 // Other text goes to the planner as a turn, whose answer comes into the log as it is written, with Stop. Every text is
@@ -44,9 +44,8 @@
     if (typed) delete walks[k];
     for (const wk of Object.values(walks)) if (Number.isInteger(wk.at)) wk.at = Math.max(-1, wk.at - dropped);
   }
-  // The field's text once a line sent from it (line) was refused, when the field now has now: the line, before a line
-  // of what was typed since it was sent (bug: a refused line was lost when the user had started the next one).
-  const unsentLine = (now, line) => (now ? `${line}\n${now}` : line);
+  // Only the accepted line can be cleared. A later edit stays in the field.
+  const acceptedLine = (now, line) => now === line ? '' : now;
   // The text that ArrowUp (dir -1) or ArrowDown (dir 1) puts in the field of the plan of key k, whose text is line, or
   // null where the arrow moves the caret: past either end, or in text with a line break that the walk did not put in.
   function walkTo(dr, k, dir, line) {
@@ -180,24 +179,16 @@
     chat.forEach((m) => log.append(msgEl(h, ctx, m, stop, to && m.role === 'planner' ? { ...to, ...savedAs(chat, m, to.draftRun, to.mockupRun) } : to)));
     return log;
   }
-  // The console from api: {title, seat (the planner's, in words), chat, line (the text typed and not sent), busy,
-  // send(line, typed: true from the line field, which a quick command leaves as it is), stop(), typed(line), to
-  // (logEl()'s), min (the log and the quick commands hidden), toggle() (Minimize or Expand chat), recall(dir, line):
-  // the line that ArrowUp (-1) or ArrowDown (1) puts in the field, or null to leave it} (plan-page.js's).
   function el(h, ctx, api) {
-    const sec = h('section', 'cli-console'), head = h('header', 'cli-head'), quick = h('div', 'cli-quick');
+    const sec = h('dialog', 'modal-card plan-chat'), head = h('header', 'cli-head'), quick = h('div', 'cli-quick');
     sec.id = 'plan-chat';
     sec.setAttribute('aria-label', 'Plan chat');
-    head.append(h('strong', 'cli-title', `conveyor plan > ${api.title}`));
-    if (api.seat) head.append(ctx.chip(api.seat, 'info'));
-    head.append(ctx.text.fill(h('span', 'board-from'), 'Type a question or a command (`/help`).', '', new Set(), 'why'));
-    const tog = h('button', 'btn btn-sm btn-quiet', api.min ? 'Expand chat' : 'Minimize');
-    tog.type = 'button'; tog.id = 'plan-chat-toggle';
-    tog.setAttribute('aria-expanded', String(!api.min));
-    tog.setAttribute('aria-controls', 'plan-chat-log');
-    tog.addEventListener('click', api.toggle);
-    head.append(tog);
-    quick.hidden = !!api.min;
+    sec.addEventListener('cancel', api.close);
+    head.append(ctx.text.fill(h('strong', 'cli-title'), `Plan chat · ${api.title}`, '', new Set(), 'title'),
+      api.button(h, 'Close', 'btn btn-quiet', 'plan-chat-toggle', false, api.close));
+    const links = h('div', 'row');
+    window.PLAN_STEPPER.sections.slice(2).forEach((name, i) =>
+      links.append(api.button(h, name, 'btn', 'plan-chat-stage-' + (i + 2), false, () => api.pick(i + 2))));
     quick.append(h('span', 'board-from', 'Commands:'));
     QUICK.forEach((c) => {
       const b = h('button', 'cli-chip', c);
@@ -205,9 +196,9 @@
       b.addEventListener('click', () => api.send(c));
       quick.append(b);
     });
-    const form = h('form', 'cli-input-bar'), input = h('textarea', 'field cli-input'), go = h('button', 'btn btn-primary', 'Send');
+    const form = h('form', 'cli-input-bar'), input = h('textarea', 'field cli-input'), go = h('button', 'btn btn-primary', 'Check & send');
     form.id = 'plan-chat-form';
-    input.id = 'plan-chat-input'; input.rows = 1; input.maxLength = 20000; input.value = api.line;
+    input.id = 'plan-chat-input'; input.rows = 3; input.maxLength = window.CT_SHELL.PLAN_MESSAGE_MAX; input.value = api.line;
     input.placeholder = 'Type a question, Option B, /model codex gpt-6.2-sol low, /review…';
     input.setAttribute('aria-label', 'Message or command for the plan');
     input.addEventListener('input', () => api.typed(input.value));
@@ -227,9 +218,11 @@
     form.addEventListener('submit', (e) => { e.preventDefault(); if (!api.busy) api.send(input.value, true); });
     form.append(h('span', 'cli-sigil', '>'), input, go);
     const log = logEl(h, ctx, api.chat, api.stop, api.to);
-    log.hidden = !!api.min;
-    sec.append(head, log, quick, form);
+    const label = h('label', 'plan-label', 'Change request or question');
+    label.htmlFor = input.id;
+    sec.append(head, log, links, quick, label, form,
+      h('small', 'board-from', 'Sending costs money. The message stays with this plan. Draft again to update issues.'), api.seat);
     return sec;
   }
-  window.PLAN_CHAT = { HELP, parse, savedAs, el, logEl, remember, recall, sentLine, unsentLine, walkTo };
+  window.PLAN_CHAT = { HELP, parse, savedAs, el, logEl, remember, recall, sentLine, acceptedLine, walkTo };
 })();

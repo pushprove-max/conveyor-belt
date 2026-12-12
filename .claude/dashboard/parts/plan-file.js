@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// Plan's stage 5, File held issues (parts/plan-page.js draws it): the sticky live preview of the plan's batch, @1 (the
-// umbrella) to @N in order, each with its exact Markdown body as it is filed, and its Created, Held, Visible change,
-// Benefit and Mockup registration states apart, beside the plan's saved decisions (each an Edit link to stage 2), the
-// Mockup control map (each control line of the batch's mockup with the issue that builds it), the stepper's foot and
-// the chat. The batch and the filing journal are the plan record's batch and
+// Plan's Issues stage shows the current check, the ordered batch with exact Markdown, saved picks and the mockup
+// control map. The batch and the filing journal are the plan record's batch and
 // filing (GET api/plans, which `plan list` fills from planbatch() and planfiling() in lib/planrun.sh), each read whole
 // or refused (batchOf, filingOf). Preflight (POST api/plans/<id>/preflight, `plan preflight`) runs each check of the
 // filing on the host and files nothing: its answer is kept on the plan's planRev, and its refusal, as a refusal of
-// File, is the batch validator's own text. File is armed only when the preflight of this planRev passed and each
+// File, is the batch validator's own text. A new filing is armed only when the preflight of this planRev passed and each
 // visible change has your yes to its wording now (gate): a yes is kept on the text of the section `## What customers
 // or staff will see` it was given to, so a change to that wording cancels it. A filing that stopped part way shows its
 // journal, an issue a line, and what to do next (recovery). Every text is set by textContent or the Board's text part,
@@ -41,15 +38,15 @@
     const b = obj(p) ? p.batch : null;
     if (b === null || b === undefined) return { list: [], error: '', refused: false };
     if (b === 'refused') return { list: [], error: '', refused: true };
-    const ok = Array.isArray(b) && b.length >= 2 && b.every((x, i) => obj(x) && x.at === i + 1 && typeof x.title === 'string' && typeof x.body === 'string'
+    const ok = Array.isArray(b) && b.length >= 2 && b.length <= 40 && b.every((x, i) => obj(x) && x.at === i + 1 && typeof x.title === 'string' && typeof x.body === 'string'
       && typeof x.ui === 'boolean' && (x.ui ? typeof x.mockupLines === 'string' && rangesOk(x.mockupRanges) : x.mockupLines === null && x.mockupRanges === null)
       && mockOk(x, b[0]) && (!x.ui || x.batchMockup !== null)
       && SEEN.includes(x.seen) && (x.section === null || typeof x.section === 'string') && typeof x.approved === 'boolean'
       && BENEFIT.includes(x.benefit));
-    if (!ok) return { list: [], error: 'The plan list gave a batch that is not a list of 2 or more issues of the shape the Board reads, in order, so none is shown.', refused: false };
+    if (!ok) return { list: [], error: 'The plan list gave a batch that is not a list of 2 to 40 issues of the shape the Board reads, in order, so none is shown.', refused: false };
     return { list: b.map((x) => ({ ...x, pos: `@${x.at}` })), error: '', refused: false };
   }
-  // The filing journal of plan record p for its batch of n issues: {state, reason, ended, issues by at}, null with none,
+  // The filing journal of plan record p for its batch of n issues: {state, reason, repo, digest, ended, issues by at}, null with none,
   // or error when it is of another shape. ended: its state is filing, but its command no longer runs.
   function filingOf(p, n) {
     const f = obj(p) ? p.filing : null;
@@ -58,10 +55,12 @@
       && (x.url === null || typeof x.url === 'string') && (x.number === null || Number.isInteger(x.number))
       && typeof x.ready === 'boolean' && (x.attached === null || typeof x.attached === 'boolean') && typeof x.ui === 'boolean' && typeof x.mockup === 'boolean';
     if (!obj(f) || !JOURNAL.includes(f.state) || !(f.reason === null || typeof f.reason === 'string') || typeof f.running !== 'boolean'
-      || !Array.isArray(f.issues) || f.issues.length !== n || !f.issues.every(issue)) {
+      || (f.digest !== undefined && (typeof f.digest !== 'string' || !/^[a-f0-9]{64}$/.test(f.digest)))
+      || (f.repo !== undefined && typeof f.repo !== 'string')
+      || !Array.isArray(f.issues) || f.issues.length !== n || !f.issues.every(issue) || f.issues.filter((j) => j.state === 'ambiguous').length > 1) {
       return { filing: null, error: 'The plan list gave a filing journal of a shape the Board does not read, or not of this batch, so its states are not shown.' };
     }
-    return { filing: { state: f.state, reason: f.reason || '', ended: f.state === 'filing' && !f.running, issues: f.issues }, error: '' };
+    return { filing: { ...f, reason: f.reason || '', ended: f.state === 'filing' && !f.running }, error: '' };
   }
   // What the visible change of issue x needs, as the engine reads it (seen): none (no section, or one that says
   // `Nothing visible changes.`), yes (your yes in the Board to this wording), changed (a yes to other wording:
@@ -86,10 +85,14 @@
       changed: ['Wording changed: approve it again', 'bad'], ask: ['Visible change needs your yes', 'warn'] }[v.need];
     const benefit = { hold: ['Benefit hold: no live benefit', 'warn'], missing: ['No Benefit line', 'bad'], ok: ['Benefit stated', 'ok'] }[x.benefit];
     const ui = j ? j.ui : x.ui;
-    const mockup = !ui ? ['No mockup lines', null] : j && j.mockup ? ['Mockup registered', 'ok'] : ['Mockup to register', 'info'];
-    return { created, held, visible, benefit, mockup, need: v.need, text: v.text };
+    const mockup = !ui ? ['No mockup lines', null] : j && j.mockup ? ['Mockup registered', 'ok'] : [j ? 'Mockup to register' : `Mockup ${x.batchMockup} to register`, 'info'];
+    const attached = j?.attached ? ['Attached to @1', 'ok'] : ['Not attached yet', null];
+    return { created, held, attached, visible, benefit, mockup, need: v.need, text: v.text };
   }
-  // The draft's state of plan id: {pre: the last preflight or File answer {rev, ok, text}, yes: your yes by issue at}.
+  // A disposition or new round can change the filing gate without advancing planRev.
+  const preKey = (p) => JSON.stringify([p.planRev, p.round, p.saved?.review, p.decisions, p.mockups, p.batch, p.batchFresh]);
+  const CHANGED = 'The plan or review changed. Run preflight again.';
+  // A superseded pass keeps only its rev so the gate can explain why another check is needed.
   function stateOf(dr, id) {
     if (!obj(dr.file)) dr.file = {};
     if (!dr.file[id]) dr.file[id] = { pre: null, yes: {} };
@@ -98,23 +101,31 @@
   // The words of the count of batch b (batchOf's): many(n) of its issues, or none for a refused batch, whose count is
   // not known (bug: it showed as a batch of 0 issues).
   const counted = (b, many, none) => (b.refused ? none : many(b.list.length));
+  function continueGate(filing, answer, no) {
+    const a = filing?.issues.find((j) => j.state === 'ambiguous');
+    if (answer?.resolution && (filing?.state !== 'stopped' || answer.journalSha !== filing.digest ||
+      a?.at !== answer.at)) return no('The filing changed. Check GitHub again.');
+    if (filing.state === 'done') return no('The batch is filed.');
+    if (filing.state === 'filing' && !filing.ended) return no('A filing of the batch runs now.');
+    if (a && !answer?.resolution) return no(`The filing stopped: say what GitHub holds for @${a.at} first, as below.`);
+    const left = filing.issues.filter((j) => j.state !== 'filed').length;
+    return { ok: true, why: '', label: 'Continue filing', count: `${left} of ${filing.issues.length} issues left to file` };
+  }
   // Whether File may be armed on plan p now, why not, and its button's words.
-  function gate(p, st) {
-    const b = batchOf(p), { list, error, refused } = b, { filing } = filingOf(p, list.length);
-    const no = (why) => ({ ok: false, why, label: counted(b, (n) => `File ${n} held issues`, 'File held issues') });
+  function gate(p, st, answer) {
+    const b = batchOf(p), { list, error, refused } = b, { filing, error: journalError } = filingOf(p, list.length);
+    const label = counted(b, (n) => `File ${n} held issues`, 'File held issues');
+    const no = (why) => ({ ok: false, why, label });
     if (refused) return no(REFUSED);
+    if (journalError) return no(journalError);
     if (error || !list.length) return no('The plan has no batch the Board can read: store one as its decision batch.');
-    if (filing && filing.state === 'done') return no('The batch is filed.');
-    if (filing && filing.state === 'filing' && !filing.ended) return no('A filing of the batch runs now.');
-    if (filing) {
-      const a = filing.issues.find((j) => j.state === 'ambiguous');
-      return a ? no(`The filing stopped: say what GitHub holds for @${a.at} first, as below.`) : { ok: true, why: '', label: 'Go on with the filing' };
-    }
+    if (filing || answer?.resolution) return continueGate(filing, answer, no);
     if (!st.pre || st.pre.rev !== p.planRev) return no(`Run Preflight on rev ${p.planRev} first.`);
+    if (st.pre.key !== preKey(p)) return no(CHANGED);
     if (!st.pre.ok) return no('The preflight refused the batch: fix it, then run Preflight again.');
     const ask = list.find((x) => !['none', 'yes'].includes(visibleNeed(x, st.yes[x.at]).need));
     if (ask) return no(`Approve the visible change of ${ask.pos} first.`);
-    return { ok: true, why: '', label: `File ${list.length} held issues` };
+    return { ok: true, why: '', label, count: `One parent and ${list.length - 1} ${list.length === 2 ? 'child' : 'children'}` };
   }
   // What to do after a filing that stopped or whose command ended, a line each; none for a journal that did neither.
   function recovery(p, filing) {
@@ -127,8 +138,7 @@
     if (filing.reason) out.push(`The filing stopped: ${filing.reason}`);
     if (a) {
       out.push(`@${a.at}, "${a.title}", may be on GitHub: its create was asked and gave no link. Look for it on GitHub.`);
-      out.push(`If it is there, run \`conveyor.sh plan file ${p.id} --found <its link>\`. If it is not, run \`conveyor.sh plan file ${p.id} --not-filed\`.`);
-      out.push('Then the filing goes on from the first issue not filed. No issue is filed twice.');
+      if (!filing.repo || !filing.digest) out.push(`If it is there, run \`conveyor.sh plan file ${p.id} --found <its link>\`. If it is not, run \`conveyor.sh plan file ${p.id} --not-filed\`.`);
     } else out.push(`Go on with the filing below, or run \`conveyor.sh plan file ${p.id}\`: it goes on from the first step not done.`);
     return out;
   }
@@ -140,40 +150,208 @@
     return [`@${j.at}`, [said].concat(more).join(' · ')];
   }
   const fill = (ctx, el, s) => ctx.text.fill(el, s, '', new Set(), 'why');
-  function issueEl(h, ctx, x, j, st, api) {
+  function sourceOf(p, data, n) {
+    if (!obj(data) || !Number.isInteger(data.rev) || data.rev !== p.planRev
+      || !(data.markdown === null || typeof data.markdown === 'string')
+      || data.mockup !== p.batch[0].batchMockup || !Array.isArray(data.issues) || data.issues.length !== n
+      || !data.issues.every((x) => obj(x) && typeof x.body === 'string' && typeof x.title === 'string')) return null;
+    return data;
+  }
+  function canEdit(p, source) {
+    return source != null && source.rev === p.planRev && typeof source.markdown === 'string' && p.batchFresh === true
+      && !p.deletedAt && !p.frozen && p.filing == null && !window.CT_SHELL.planBusy([p]);
+  }
+  async function fetchSource({ plan: p, repo }, n) {
+    const hint = 'Could not read this revision. Reload the page to try again.';
+    try {
+      const res = await window.fetch(`api/plans/${encodeURIComponent(p.id)}/draft?repo=${encodeURIComponent(repo)}`);
+      const source = res.ok && sourceOf(p, await res.json(), n);
+      if (source) return source;
+    } catch (cause) {
+      throw new Error(hint, { cause });
+    }
+    throw new Error(hint);
+  }
+  function readSource(api, st, n) {
+    const p = api.plan;
+    if (st.read?.rev === p.planRev && st.read.frozen === p.frozen) return st.read;
+    const read = { rev: p.planRev, frozen: p.frozen, message: 'Reading the saved draft…' };
+    st.read = read;
+    fetchSource(api, n).then((source) => { read.source = source; })
+      .catch((error) => { read.message = error.message; })
+      .finally(api.paint);
+    return read;
+  }
+  function disclosure(h, label, body, key) {
+    const d = h('details', 'plan-file-md');
+    d.dataset.markdown = key;
+    d.append(h('summary', null, label), h('pre', 'plan-file-body', body));
+    return d;
+  }
+  async function saveDraft(ctx, api, edit, box, error, close) {
+    const { dr, plan: p, repo } = api;
+    const controls = box.querySelectorAll('input, textarea, button');
+    controls.forEach((el) => { el.disabled = true; });
+    dr.busy = true;
+    error.replaceChildren();
+    try {
+      const { rev, markdown, issues } = edit;
+      const res = await ctx.post(`api/plans/${p.id}/edit`, { repo, rev, markdown, issues });
+      if (res.status === 400) throw new Error('Use nonblank text without NUL, up to 131071 UTF-8 bytes per field.');
+      if (res.status === 413) throw new Error('Reduce the draft to 16 MiB or less.');
+      const text = await res.text();
+      if (!res.ok) throw new Error(text || `The server answered ${res.status}.`);
+      dr.note = { word: 'Draft', tone: 'ok', text };
+      dr.armed = null;
+      await api.reread(repo);
+      close();
+    } catch (e) {
+      fill(ctx, error, e.message);
+      controls.forEach((el) => { el.disabled = false; });
+    } finally {
+      dr.busy = false;
+      api.paint();
+    }
+  }
+  async function editor(h, ctx, api, n) {
+    const { dr, plan: p, button } = api;
+    const box = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
+    const heading = h('h2', 'grow', `Edit draft · rev ${p.planRev}`), error = h('div');
+    heading.id = 'plan-edit-heading';
+    box.setAttribute('aria-labelledby', heading.id);
+    error.setAttribute('role', 'alert');
+    function close() {
+      box.remove();
+      ctx.focusQuiet(document.getElementById('plan-edit') || document.getElementById('plan-project'));
+    }
+    head.append(heading, button(h, 'Close', 'btn btn-quiet', 'plan-close', false, close));
+    box.append(head, error);
+    box.addEventListener('cancel', (e) => { e.preventDefault(); if (!dr.busy) close(); });
+    document.body.append(box);
+    if (box.showModal) box.showModal();
+    else box.open = true;
+    function field(parent, label, item, key, id) {
+      const row = h('label', 'plan-name', label), input = h(key === 'title' ? 'input' : 'textarea', 'field');
+      input.id = `plan-edit-${id}`;
+      if (key !== 'title') input.rows = 6;
+      input.value = item[key];
+      input.addEventListener('input', () => { item[key] = input.value; });
+      row.append(input);
+      parent.append(row);
+    }
+    try {
+      const edit = await fetchSource(api, n);
+      if (!box.isConnected) return;
+      if (!canEdit(p, edit)) throw new Error('Reload the page to check this draft.');
+      field(box, 'Plan Markdown', edit, 'markdown', 'plan');
+      edit.issues.forEach((x, i) => {
+        const group = h('div', 'plan-stage');
+        field(group, `${i + 1} · Issue title`, x, 'title', `title-${i}`);
+        field(group, 'Issue body', x, 'body', `body-${i}`);
+        box.append(group);
+      });
+      const actions = h('div', 'plan-name-actions');
+      actions.append(button(h, 'Cancel', 'btn', 'plan-cancel', false, close),
+        button(h, 'Save draft', 'btn btn-primary', 'plan-save-draft', false, () => saveDraft(ctx, api, edit, box, error, close)));
+      box.append(h('div', 'plan-bar plan-name-info', 'Save the plan and issues together. A change needs another review. This does not run a model.'), actions, error);
+    } catch (e) { fill(ctx, error, e.message); }
+  }
+  function planSource(h, ctx, api, read) {
+    const { plan: p } = api, { source } = read;
+    if (!source) return h('p', 'board-from', read.message);
+    const card = h('article', 'plan-stage'), top = h('div', 'plan-bar-row');
+    const frozen = p.frozen || p.filing != null, current = frozen || p.batchFresh === true;
+    top.append(h('h3', 'grow', current ? 'Plan · current' : 'Plan · outdated'));
+    card.append(top);
+    if (frozen) card.append(h('small', null, 'Filing froze this batch. You can read it here.'));
+    else if (!current) card.append(h('small', null, 'The decisions or mockup changed. Draft the issues again in Review.'));
+    if (source.markdown === null) card.append(h('small', null, 'This batch names another plan file. You can read its issues below.'));
+    else {
+      card.append(disclosure(h, 'Read plan Markdown', source.markdown, 'plan'));
+      if (!frozen) {
+        top.append(api.button(h, 'Edit draft', 'btn', 'plan-edit', api.busy || !canEdit(p, source),
+          () => editor(h, ctx, api, source.issues.length)));
+      }
+    }
+    return card;
+  }
+  function issueEl(h, ctx, x, j, st, api, raw) {
     const s = statesOf(x, j, st.yes[x.at]), card = h('article', `plan-file-issue${x.at === 1 ? ' plan-file-umbrella' : ''}`), top = h('div', 'plan-bar-row');
     card.dataset.at = String(x.at);
-    top.append(h('strong', 'plan-file-pos', x.pos));
-    if (x.at === 1) top.append(ctx.chip('Umbrella', 'info'));
+    top.append(ctx.chip(`${x.pos} · ${x.at === 1 ? 'Parent' : 'Child'}`, 'info'));
     top.append(fill(ctx, h('strong', 'plan-file-title'), x.title));
     const states = h('div', 'plan-bar-row plan-file-states');
-    [['created', 'Created'], ['held', 'Held'], ['visible', 'Visible change'], ['benefit', 'Benefit'], ['mockup', 'Mockup registration']].forEach(([k, label]) => {
-      const c = ctx.chip(s[k][0], s[k][1]);
+    [['created', 'Created'], ['held', 'Held'], ['attached', 'Attachment'], ['visible', 'Visible change'], ['benefit', 'Benefit'], ['mockup', 'Mockup registration']].forEach(([k, label]) => {
+      if (k === 'attached' && (!j || j.attached === null)) return;
+      const c = ctx.chip('', s[k][1]);
+      fill(ctx, c.lastChild, s[k][0]);
       c.dataset.state = k; c.title = label;
       states.append(c);
     });
     card.append(top, states);
-    // The yes button sits in the chip row, beside the state chips (as the mockup has it); the wording stays under the row.
-    if (s.need === 'ask' || s.need === 'changed') {
-      const b = h('button', 'btn btn-sm', s.need === 'changed' ? 'Approve the new wording' : 'Approve visible wording');
-      b.type = 'button'; b.id = `plan-file-yes-${x.at}`;
-      b.addEventListener('click', () => api.approve(x.at, s.text));
-      states.append(b);
+    if (!j && (s.need === 'ask' || s.need === 'changed')) {
       const v = h('div', 'why-block plan-file-visible');
-      v.append(h('strong', 'why-label', `${SEE.slice(3)}:`), fill(ctx, h('span'), s.text));
+      v.append(h('strong', 'why-label', `${SEE.slice(3)}:`), fill(ctx, h('span'), s.text),
+        api.button(h, 'Approve wording', 'btn btn-sm', `plan-file-yes-${x.at}`, api.busy, () => api.approve(x.at, s.text)));
       card.append(v);
     }
-    const d = h('details', 'plan-file-md'), pre = h('pre', 'plan-file-body', x.body);
-    d.append(h('summary', null, 'Exact Markdown body, as it is filed (a Depends on line names @k by its number once @k is filed)'), pre);
-    card.append(d);
+    card.append(disclosure(h, 'Exact Markdown body, as it is filed (a Depends on line names @k by its number once @k is filed)', x.body, x.pos));
+    if (j?.state === 'filed' && j.ready && issueNumber(j.url) === String(j.number)) {
+      const link = h('a', 'btn btn-quiet', `View #${j.number}`);
+      link.href = j.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      card.append(link);
+    }
+    if (raw) card.append(disclosure(h, 'Issue Markdown', raw.body, `source-${x.at}`));
     return card;
   }
+  const issueNumber = (url) => /^https:\/\/[\w.-]+(?::\d+)?\/[\w.-]+\/[\w.-]+\/issues\/([1-9]\d*)$/.exec(url)?.[1];
+  function resolveEl(h, ctx, api, filing, x) {
+    const { repo, digest } = filing, row = h('div', 'plan-bar-row');
+    const answer = { journalSha: digest, at: x.at };
+    function match() {
+      const box = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
+      const label = h('label', 'plan-name', 'Issue link'), input = h('input', 'field'), error = h('div', 'why-block');
+      input.type = 'url';
+      input.maxLength = 2048;
+      label.append(input);
+      error.setAttribute('role', 'alert');
+      const close = () => { box.remove(); ctx.focusQuiet(document.getElementById('plan-found')); };
+      box.setAttribute('aria-label', `Match ${x.pos}`);
+      head.append(h('h2', 'grow', `Match ${x.pos}`), api.button(h, 'Close', 'btn btn-quiet', 'plan-match-close', false, close));
+      box.append(head, label, error, api.button(h, 'Check link', 'btn btn-primary', 'plan-check-link', false, () => {
+        const url = input.value.trim(), n = issueNumber(url);
+        if (!n || url.length > 2048 || url !== `${repo}/issues/${n}` || filing.issues.some((j) => String(j.number) === n)) {
+          return fill(ctx, error, `Use the link of another issue in ${repo}.`);
+        }
+        close();
+        api.resolve({ ...answer, resolution: 'found', url }, `Claim issue #${n} for ${x.pos} after verification. Finish the remaining work.`);
+      }));
+      box.addEventListener('cancel', close);
+      document.body.append(box);
+      if (box.showModal) box.showModal();
+      else box.open = true;
+      ctx.focusQuiet(input);
+    }
+    row.append(api.button(h, 'Found issue', 'btn', 'plan-found', api.busy, match),
+      api.button(h, 'Checked · no issue', 'btn btn-primary', 'plan-absent', api.busy, () =>
+        api.resolve({ ...answer, resolution: 'absent' }, `You checked GitHub and found no ${x.pos}. Create it now. Finish the remaining work.`)));
+    return row;
+  }
   // The filing journal of plan p: what to do next, then an issue a line.
-  function receiptEl(h, ctx, p, filing) {
+  function receiptEl(h, ctx, api, filing, list) {
+    const p = api.plan;
     const stop = filing.state === 'stopped' || filing.ended, r = h('div', `why-block plan-file-receipt${stop ? ' plan-file-stopped' : ''}`);
     r.dataset.by = stop ? 'code' : 'owner';
     r.append(h('strong', 'why-label', `Filing journal (${filing.ended ? 'its command ended' : filing.state})`));
     recovery(p, filing).forEach((l) => r.append(fill(ctx, h('span', 'why-line plan-file-step'), l)));
+    const a = filing.issues.find((j) => j.state === 'ambiguous');
+    if (filing.state === 'stopped' && a && filing.repo && filing.digest) {
+      const x = list[a.at - 1];
+      r.append(fill(ctx, h('strong'), `Check the title and body in ${filing.repo} before you continue.`),
+        fill(ctx, h('span'), x.title), h('pre', 'plan-file-body', x.body), resolveEl(h, ctx, api, filing, x));
+    }
     filing.issues.forEach((j) => { const [at, said] = record(j), row = h('span', 'why-line plan-file-record'); row.dataset.at = String(j.at); row.append(h('strong', null, `${at} `), fill(ctx, h('span'), said)); r.append(row); });
     return r;
   }
@@ -183,14 +361,11 @@
     const box = root.querySelector('#plan-file-preview');
     if (!box) return () => {};
     const top = box.scrollTop, plan = box.dataset.plan;
-    const open = new Set(Array.from(box.querySelectorAll('.plan-file-issue'), (c) => (c.querySelector('details.plan-file-md[open]') ? c.dataset.at : null)).filter(Boolean));
+    const open = new Set(Array.from(box.querySelectorAll('[data-markdown][open]'), (d) => d.dataset.markdown));
     return () => {
       const now = root.querySelector('#plan-file-preview');
       if (!now || now.dataset.plan !== plan) return;
-      now.querySelectorAll('.plan-file-issue').forEach((c) => {
-        const d = c.querySelector('details.plan-file-md');
-        if (d && open.has(c.dataset.at)) d.open = true;
-      });
+      now.querySelectorAll('[data-markdown]').forEach((d) => { d.open = open.has(d.dataset.markdown); });
       now.scrollTop = top;
     };
   }
@@ -204,10 +379,11 @@
     card.append(h('strong', 'why-label', decisionsHead(n)));
     if (!list.length) card.append(h('span', 'why-line board-from', 'The plan has no saved decision.'));
     list.forEach((d) => {
-      const row = h('span', 'why-line plan-bar-row plan-file-dec'), b = h('button', 'btn btn-sm btn-quiet', 'Edit');
+      const row = h('span', 'why-line plan-bar-row plan-file-dec'), b = h('button', 'btn btn-sm btn-quiet');
+      fill(ctx, b, `${d.id} · ${d.chosen || 'open'}`);
       b.type = 'button'; b.id = `plan-file-dec-${d.id}`;
       b.addEventListener('click', () => api.decision(d.id));
-      row.append(h('strong', null, d.id), fill(ctx, h('span'), `${d.title}: Option ${d.chosen || 'open'}`), b);
+      row.append(b, fill(ctx, h('span'), d.title));
       card.append(row);
     });
     return card;
@@ -309,57 +485,45 @@
     });
     return card;
   }
-  // The words of the draft turn that Draft the issues again arms on plan p: the planner gets the whole talk, so what
-  // you asked in the chat (the wording of an issue, say) reaches it.
-  const draftLabel = (p) => `Draft the issues of plan ${p.id} again from its decisions, its newest mockup and what you said in the chat`;
-  // Stage 5 drawn from api: {plan, repo, dr, busy, paint(), preflight(), file(), arm(act, body, label), approve(at, text),
-  // decision(id)} (plan-page.js's; arm, its armNewest(): an action armed in the bar on the plan's planRev),
-  // in a node that holds the split (the left column, then the sticky preview) and, after it at full width, the nodes
-  // of tail (the chat, then the stepper's foot), as the mockup orders them.
-  function el(h, ctx, api, tail) {
-    const p = api.plan, st = stateOf(api.dr, p.id), b = batchOf(p), { list, error, refused } = b, f = filingOf(p, list.length), filing = f.filing;
-    const sec = h('section', 'plan-stage plan-file'), box = h('div', 'plan-file-preview'), pre = h('div', 'plan-file-pre');
-    const split = h('div', 'plan-file-split'), col = h('div', 'plan-file-col');
-    sec.dataset.stage = '5';
-    sec.append(h('h3', 'board-head', `5. File held issues (${counted(b, (n) => `${n} in batch`, 'batch refused')})`),
-      fill(ctx, h('p', 'board-from'), 'The batch is filed in order: @1 is the umbrella, and each child is attached to it. Each issue is filed held. A UI child gets the approved mockup.'));
-    [error, f.error].filter(Boolean).forEach((e) => sec.append(ctx.chip(e, 'bad')));
-    sec.append(decisionsEl(h, ctx, p, api, list.length), controlsEl(h, ctx, api, b));
-    box.id = 'plan-file-preview'; box.dataset.plan = p.id;
-    const run = h('button', 'btn', api.busy ? 'Checking…' : 'Run preflight');
-    run.type = 'button'; run.id = 'plan-preflight'; run.disabled = api.busy || !(list.length || refused) || Boolean(filing);
-    run.addEventListener('click', api.preflight);
-    pre.append(h('strong', null, `Preflight (${counted(b, (n) => `${n} issues, `, '')}rev ${p.planRev})`), run);
-    if (st.pre && st.pre.rev !== p.planRev) pre.append(ctx.chip(`The last answer is of rev ${st.pre.rev}: run it again`, 'warn'));
-    else if (st.pre && st.pre.ok) pre.append(ctx.chip('Checks pass', 'ok'));
-    box.append(pre);
-    if (st.pre && st.pre.rev === p.planRev && !st.pre.ok) {
-      const why = h('div', 'why-block plan-file-refusal');
-      why.dataset.by = 'code';
-      why.append(h('strong', 'why-label', 'First refusal from the batch validator:'));
-      box.append(fill(ctx, why, st.pre.text));
-      // A batch drafted from decisions and mockups that did not change is fresh, so Review plan drafts it no more,
-      // and a chat turn cannot store a batch: this draft turn is the Board's way to write it again.
-      const again = h('button', 'btn', 'Draft the issues again');
-      again.type = 'button'; again.id = 'plan-file-draft'; again.disabled = api.busy || Boolean(filing);
-      again.addEventListener('click', () => api.arm('draft', { rev: p.planRev }, draftLabel(p)));
-      box.append(again);
-    }
-    const g = gate(p, st), foot = h('div', 'plan-bar-row'), file = h('button', 'btn btn-primary', g.label);
-    file.type = 'button'; file.id = 'plan-file'; file.disabled = api.busy || !g.ok;
-    file.addEventListener('click', api.file);
-    foot.append(file);
-    if (g.why) foot.append(h('span', 'board-from', g.why));
-    box.append(foot);
-    if (filing) box.append(receiptEl(h, ctx, p, filing));
-    list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api)));
-    if (refused) box.append(h('p', 'board-from', REFUSED));
-    else if (!list.length && !error) box.append(h('p', 'board-from', 'The plan has no batch yet. Ask the planner in the chat to store one as its decision batch.'));
-    const page = h('div', 'plan-file-page');
-    col.append(sec);
-    split.append(col, box);
-    page.append(split, ...tail);
-    return page;
+  function refusalEl(h, ctx, api, text) {
+    const p = api.plan;
+    const why = h('div', 'why-block plan-file-refusal');
+    why.dataset.by = 'code';
+    why.append(h('strong', 'why-label', 'First refusal from the batch validator:'));
+    fill(ctx, why, text);
+    const fixes = h('div', 'plan-bar-row');
+    fixes.append(api.button(h, 'Ask for a fix', 'btn', 'plan-file-fix', false, api.showChat),
+      api.button(h, 'Draft again', 'btn', 'plan-file-draft',
+        api.busy || Boolean(window.PLAN_REVIEW.draftWhy(p)) || window.CT_SHELL.planAtCap(p), () => api.draft(p)));
+    why.append(fixes);
+    return why;
   }
-  window.PLAN_FILE = { batchOf, filingOf, visibleNeed, statesOf, stateOf, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, el };
+  function el(h, ctx, api) {
+    const p = api.plan, st = stateOf(api.dr, p.id), b = batchOf(p), { list, error, refused } = b, f = filingOf(p, list.length), filing = f.filing;
+    const box = h('section', 'plan-stage plan-file plan-file-preview'), head = h('div', 'plan-bar-row');
+    box.dataset.stage = '5';
+    box.id = 'plan-file-preview'; box.dataset.plan = p.id;
+    head.append(h('h2', 'board-head', 'Issues'), ctx.chip(`rev ${p.planRev}`, 'info'),
+      api.button(h, 'Review', 'btn', 'plan-file-review', false, () => api.pick(4)));
+    box.append(head);
+    [error, f.error].filter(Boolean).forEach((e) => box.append(ctx.chip(e, 'bad')));
+    const result = st.pre && st.pre.key === preKey(p) ? st.pre : null;
+    if (result && !result.ok && !filing) box.append(refusalEl(h, ctx, api, result.text));
+    const g = gate(p, st), pre = h('div', 'plan-file-pre');
+    pre.append(api.button(h, result?.ok ? '✓ Preflight passed' : 'Run preflight', 'btn', 'plan-preflight',
+      api.busy || !(list.length || refused) || Boolean(filing), api.preflight),
+      api.button(h, g.label, 'btn btn-primary', 'plan-file', api.busy || !g.ok, api.file));
+    if (g.why || !filing) pre.append(h('small', 'board-from', g.why || 'Ready. All issues will stay held.'));
+    box.append(pre);
+    if (filing) box.append(receiptEl(h, ctx, api, filing, list));
+    if (list.length) {
+      const read = readSource(api, st, list.length);
+      box.append(planSource(h, ctx, api, read));
+      list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api, read.source?.issues[x.at - 1])));
+    } else if (refused) box.append(h('p', 'board-from', REFUSED));
+    else if (!error) box.append(h('p', 'board-from', 'Open Review to draft the issues.'));
+    box.append(decisionsEl(h, ctx, p, api, list.length), controlsEl(h, ctx, api, b));
+    return box;
+  }
+  window.PLAN_FILE = { sourceOf, canEdit, batchOf, filingOf, visibleNeed, statesOf, stateOf, preKey, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, el };
 })();

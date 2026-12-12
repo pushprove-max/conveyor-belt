@@ -11,3 +11,8 @@ The owner is away. This is for the Foreman session (`/conveyor-belt:foreman`); i
    the file. When it names none, or the file cannot be read, reply that there are no away rules (Conveyor Belt ships
    none; the owner writes their own and names the file as `foreman.away` in the host file), and change nothing in how
    you work.
+
+## Terminal
+
+Use only the away rules supplied for this turn. They grant no new permissions. Disregard away
+rules from earlier turns, including after the owner returns.

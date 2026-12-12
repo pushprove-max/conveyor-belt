@@ -232,6 +232,18 @@ test("a stream that comes back on its kept snapshot during the fetch leaves the 
   assert.deepEqual((await state())?.testMap, MAP2)
 })
 
+test('a terminal holder shows its own listeners even in another Claude session', async () => {
+  const mark = 'fm-codex-' + 'a'.repeat(32)
+  const line = `foreman\t${mark}\t1\t-\t${mark}\t1\t\tconveyor:up limit:up alerts:up\tlistening\t\tClaude limit unavailable\n`
+  const files = { [`${FEED}/.named`]: { text: '' } }
+  const { fire, state } = await load({ files, fetch: mode => mode === 'foreman' ? line : `${PATHS}foremandir\t/fd\nhost\tbox\tlocal\t0\n` })
+  await fire(1000)
+  const row = (await state()).foreman
+  assert.equal(row?.ok, true)
+  assert.match(row.detail, /codex.*conveyor up, limit up, alerts up.*Claude limit unavailable/)
+  assert.doesNotMatch(row.detail, /idle/)
+})
+
 test('a watcher the waiter gives up on redraws the Foreman row within the second', async () => {
   // Bug: the second's Foreman check watched session, waiter.pid and watchers.pid only; a give-up writes watchers.down
   // alone, so the row said the watcher listened until the minute's fetch.

@@ -321,6 +321,18 @@ t_cardspineadd() {
     || fail "add did not put each file once in test.cardSpine and in pipelineFiles: $(jq -c '{s: .test.cardSpine, p: .pipelineFiles}' "$R/.conveyor/project.json")"
   grep -q '^ask: Commit the Conveyor pack' <<<"$out" || fail "add with no --commit did not ask setup pack-commit's question: $out"
 }
+# A reporter can change after the owner sees the pack. Its name alone leaves both previews identical.
+t_packreporterdiff() {
+  local out
+  setup '[]'
+  mkdir -p "$R/.conveyor/reporters"
+  echo first > "$R/.conveyor/reporters/sample"
+  git -C "$R" add -f .conveyor/project.json .conveyor/reporters/sample && git -C "$R" commit -qm pack || fail "cannot commit the sample pack"
+  echo second > "$R/.conveyor/reporters/sample"
+  out=$(cd "$R" && loop setup pack-commit 2>&1) || fail "pack preview failed: $out"
+  grep -qxF '+second' <<<"$out" || fail "pack preview omitted the changed reporter: $out"
+}
+
 # Bug it catches: `tests spine remove` or `clear` left a file in test.cardSpine or the pipelineFiles entry add wrote
 # for it, took out an entry pipelineFiles had before add (s2.test.sh's own entry, the folder t/), or a remove of a file
 # the list does not name changed the pack, or `add ... remove ...` wrote its add when its remove was refused. Also: add

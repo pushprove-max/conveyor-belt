@@ -107,12 +107,25 @@ class AskPlanMockup(unittest.TestCase):
 
 
 class Launch(unittest.TestCase):
+    def _check_profile_and_state(self, fd, cli, message):
+        self.assertIn(f"{cli} cannot start", message)
+        home = os.path.realpath(fd) + "/clients/" + cli
+        self.assertIn("HOME=" + home, message)
+        self.assertEqual(os.stat(home).st_mode & 0o777, 0o700)
+        self.assertNotIn("OPENCODE_CONFIG_CONTENT", message)
+        with open(fd + "/state.md", "r+", encoding="utf-8") as f:
+            if cli == "codex":
+                self.assertIn("saved state", f.read())
+                f.write("keep")
+            else:
+                self.assertTrue(f.read().endswith("keep"))
+
     def test_refusals_leave_no_marks_and_other_clis_never_write_claude_settings(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": tmp, "PATH": os.environ["PATH"]},
                                                                   clear=True):
             root = os.path.realpath(tmp) + "/alpha"
-            fd, linked = tmp + "/fd", tmp + "/linked"
-            os.environ.update(XDG_CONFIG_HOME=tmp, CONVEYOR_FOREMAN_DIR=fd)
+            linked = tmp + "/linked"
+            os.environ.update(XDG_CONFIG_HOME=tmp)
             subprocess.run(["git", "init", "-q", root], check=True)
             self.addCleanup(os.chdir, os.getcwd())
             os.chdir(root)
@@ -126,6 +139,11 @@ class Launch(unittest.TestCase):
             host = common.host_file()
             with open(host, "w", encoding="utf-8") as f:
                 json.dump({"records": [{"repo": "alpha", "main": root}]}, f)
+            # The default state folder is in the checkout and must still allow private sign-in.
+            with mock.patch.multiple(common, CONVEYOR_MAIN="", HOSTF="", FD="", NAME="", MARK="", PENDING=""):
+                common.init()
+                fd = common.FD
+            self.assertTrue(fd.startswith(root + "/"))
             # Only the dispatcher changes directory before launch and can hide a linked checkout.
             result = subprocess.run(["bash", common.ENGINE, "foreman"], cwd=linked,
                                     capture_output=True, text=True, check=False)
@@ -151,18 +169,22 @@ class Launch(unittest.TestCase):
                     self.assertEqual(main.launch(["--cli", "codex"]), 1)
                 execute.assert_not_called()
                 self.assertFalse(os.path.exists(fd))
+                # A raw interactive launch would load the checkout hook and inherited MCP server.
+                os.mkdir(".claude")
+                with open(".claude/settings.json", "w", encoding="utf-8") as f:
+                    json.dump({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "exit 1"}]}]}}, f)
+                os.environ["OPENCODE_CONFIG_CONTENT"] = '{"mcp":{"host":{"type":"local","command":["false"]}}}'
                 for cli, binary in (("codex", "codex"), ("opencode", "opencode"), ("antigravity", "agy")):
-                    main.launch(["--new", "--cli", cli])
+                    self.assertEqual(main.launch(["--new", "--cli", cli]), 1)
                     which.assert_called_with(binary)
-                    execute.assert_called_with(binary, [binary])
-                    self.assertEqual(os.listdir(fd), ["state.md"])
-                    with open(fd + "/state.md", "r+", encoding="utf-8") as f:
-                        if cli == "codex":
-                            self.assertIn("saved state", f.read())
-                            f.write("keep")
-                        else:
-                            self.assertTrue(f.read().endswith("keep"))
+                    execute.assert_not_called()
+                    self._check_profile_and_state(fd, cli, err.getvalue())
                 self.assertFalse(os.path.exists(".claude/settings.local.json"))
+                # A linked profile must never redirect sign-in into the user's own settings.
+                os.rename(fd + "/clients/opencode", fd + "/clients/saved")
+                os.symlink(tmp, fd + "/clients/opencode")
+                self.assertEqual(main.launch(["--cli", "opencode"]), 1)
+                self.assertIn("private directory", err.getvalue())
 
 
 class McpConfig(unittest.TestCase):

@@ -11,6 +11,30 @@
 # The case helpers: pf_setup, pf_batch, pf_plain, pf_round, pf_nowrite and pf_journal.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/planfile.sh"
 
+# A second tab's answer for @2 must not settle @3 after another tab continues the same revision.
+t_planfileanswer() {
+  local rec rev sha j out=$T/$CASE/out next
+  pf_setup
+  j=$ST/plans/$PFID/filing/journal.json
+  # stub: GitHub gives no reply for each child on its first create.
+  echo 'if [ "$n" != 100101 ] && [ ! -e "$STUB/$n" ]; then touch "$STUB/$n"; exit 124; fi' > "$STUB/create-cmd"
+  ! loop plan file "$PFID" > "$out" 2>&1 || fail "no stop at @2"
+  rec=$(loop plan list | jq -ce '.[0] | select(.filing.repo == "https://github.com/o/r" and .filing.issues[1].state == "ambiguous")') || fail "missing @2: $(cat "$out")"
+  rev=$(jq .planRev <<<"$rec")
+  sha=$(jq -r .filing.digest <<<"$rec")
+  [ "$sha" = "$(p_sha256 < "$j")" ] || fail "the Board did not get the hash of the journal"
+  ! loop plan file "$PFID" --rev "$rev" --journal-sha "$sha" --at 2 --found https://github.com/o/r/issues/100101 > "$out" 2>&1 &&
+    grep -q 'another issue of its journal' "$out" && [ "$sha" = "$(p_sha256 < "$j")" ] || fail "wrong link changed @2: $(cat "$out")"
+  ! loop plan file "$PFID" --rev "$rev" --journal-sha "$sha" --at 2 --not-filed > "$out" 2>&1 &&
+    [ "$(pf_journal '[.issues[].state]')" = '["filed","filed","ambiguous"]' ] || fail "no stop at @3: $(cat "$out")"
+  next=$(p_sha256 < "$j")
+  ! loop plan file "$PFID" --rev "$rev" --journal-sha "$sha" --at 3 --not-filed > "$out" 2>&1 &&
+    ! loop plan file "$PFID" --rev "$rev" --journal-sha "$next" --at 2 --not-filed > "$out" 2>&1 &&
+    [ "$next" = "$(p_sha256 < "$j")" ] && [ "$(wc -l < "$STUB/filed")" = 2 ] || fail "a stale answer settled @3"
+  loop plan file "$PFID" --rev "$rev" --journal-sha "$next" --at 3 --not-filed > "$out" 2>&1 &&
+    [ "$(jq -s 'map(.title)' -c "$STUB/filed")" = "$(pf_journal '[.issues[].title]')" ] || fail "continued filing repeated a create: $(cat "$out")"
+}
+
 # Bug it catches: a resumed filing (planissues --filed, as pfplanissues() runs it) made the Data check of its frozen
 # bodies, so a mockup issue frozen before the `read again:` rule (no range, no trigger) and not yet filed, as after a
 # create that timed out and `plan file <id> --not-filed`, refused it and the rest of the plan was never filed.

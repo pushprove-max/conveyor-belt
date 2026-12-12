@@ -1,0 +1,314 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Wake delivery across terminal turns and holder changes."""
+import io
+import json
+import os
+import select
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from pylib.foreman import (
+    common,
+    common_claim,
+    common_wake,
+    delivery,
+    history,
+    picker,
+    step,
+    terminal,
+    watch_idle,
+    watch_limit,
+)
+from pylib.tests.foreman.common_fixture import Base
+
+
+class Delivery(Base):
+    def setUp(self):
+        super().setUp()
+        os.environ.update(XDG_CONFIG_HOME=self.t, XDG_DATA_HOME=self.t, XDG_STATE_HOME=self.t,
+                          CONVEYOR_FOREMAN_WATCHERS="exec sleep 120", CONVEYOR_FOREMAN_LOOK="1",
+                          CONVEYOR_FOREMAN_ASK="exit 1")
+        self.pending = Path(common.PENDING)
+        self.driver = mock.Mock(cli="codex")
+        self.driver.events = json.loads
+        self.reader = mock.Mock(return_value=None)
+
+    def event(self, **request):
+        return json.dumps([{"id": "one", "finished": True, "error": False, "text": json.dumps(request)}])
+
+    def test_legacy_waiter_claim(self):
+        """An upgrade must let both Stop and a new claimant stop a waiter with a one-line PID file."""
+        # Only a live waiter can hold the lock through the claim and release it on TERM.
+        with common_claim.terminal_claim("codex", "") as sid, delivery.listen(sid):
+            path = Path(common.FD, "waiter.pid")
+            line = path.read_text().splitlines()[0]
+            pid = line.split()[0]
+            path.write_text(line + "\n")
+            check = ["bash", "-c", '. "$1/lib.sh" && waiter_matches "$2" signal', "_", common.FHERE, pid]
+            os.utime(path, (1, 1))
+            self.assertIsNone(common._out(check, env=delivery._env()))
+            self.assertFalse(common_claim.waiter_matches(pid, signaling=True))
+            os.utime(path)
+            self.assertEqual(common._out(check, env=delivery._env()), "")
+            self.assertEqual(common_claim.claim("claude"), 0)
+            self.assertTrue(common_claim._free(common.FD + "/waiter.lock", 0))
+
+    def test_listener_status(self):
+        """A reused waiter PID must neither report listening nor get TERM. A terminal never expects idle."""
+        # The fetch checks the real waiter's command, lock and process start time together.
+        with common_claim.terminal_claim("codex", "") as sid, delivery.listen(sid), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            path = Path(common.FD, "waiter.pid")
+            line = path.read_text().splitlines()[0]
+            pid = line.split()[0]
+            Path(common.FD, "watchers.down").write_text("watch-idle.sh\nwatch-alerts.sh\n")
+            terminal._health(sid)
+            self.assertIn("codex · conveyor:starting limit:starting alerts:down", out.getvalue())
+            self.assertNotIn("idle:", out.getvalue())
+            self.assertIn("WATCHER DOWN · Four failures in an hour. Waiting to restart.", out.getvalue())
+            self.assertNotIn("Claude limit unavailable", out.getvalue())
+            self.assertIn("waiter: listening", out.getvalue())
+            with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_WAITER=pid), \
+                    mock.patch.object(watch_limit, "read_limit", side_effect=["", '{"seven_day":{"utilization":10}}']):
+                watch_limit.poll("90", self.t + "/seen")
+                terminal._health(sid)
+                self.assertIn("Claude limit unavailable", out.getvalue())
+                watch_limit.poll("90", self.t + "/seen")
+            out.truncate(0)
+            out.seek(0)
+            terminal._health(sid)
+            self.assertNotIn("Claude limit unavailable", out.getvalue())
+            # Neither /units nor Foreman status should quote the last limit poll as the waiter's last words.
+            log = Path(common.FD, "waiter.log")
+            before = log.read_text()
+            path.write_text(line + "\nWed Dec  2 00:00:00 1970\n")
+            out.truncate(0)
+            out.seek(0)
+            terminal._health(sid)
+            self.assertIn("conveyor:down", out.getvalue())
+            self.assertNotIn("WATCHER DOWN", out.getvalue())
+            self.assertNotIn("waiter: listening", out.getvalue())
+            self.assertIn("its last line: started from", log.read_text())
+            log.write_text(before)
+            common_wake.waiter_state()
+            self.assertIn("its last line: started from", log.read_text())
+            with mock.patch.object(common_claim, "_free", side_effect=[False, True]), mock.patch("os.kill") as kill:
+                common_claim._waiter_end("", pid, sid)
+                kill.assert_not_called()
+
+    def test_reload_after_reply(self):
+        """An install switch during a call must leave its receipt and the same holder for the pinned terminal."""
+        # Only the real waiter detects the pin change while the driver has an outstanding wake.
+        versions = Path(self.t, "conveyor/versions")
+        old, new = versions / ("a" * 40), versions / ("b" * 40)
+        for folder in (old, new):
+            folder.mkdir(parents=True)
+            (folder / "conveyor").symlink_to(common.CODE)
+        pin = Path(common.CONVEYOR_MAIN, ".git/conveyor-engine.json")
+        pipe = -1
+
+        def prompt(sid, ready):
+            nonlocal pipe
+            self.assertTrue(common.pending_put("Message from the fast lane: ready\n"))
+            self.assertTrue(select.select([ready], [], [], 5)[0])
+            self.assertTrue(terminal._signal(ready))
+            self.assertTrue(common.holds(sid))
+            pipe = ready.fileno()
+
+        def reply(*args):
+            pin.write_text(json.dumps({"commit": new.name}))
+            self.assertTrue(select.select([pipe], [], [], 5)[0])
+            return self.event(reply="Idle")
+
+        def reload_hold(_bash, argv, env):
+            self.assertEqual(argv[1:], [str(new / "conveyor/foreman/foreman.sh"), "launch", "--cli", "codex"])
+            fd = int(env["CONVEYOR_FOREMAN_RELOAD_FD"])
+            self.assertTrue(os.get_inheritable(fd))
+            sid = common.marked()
+            self.assertTrue(common.holds(sid))
+            self.assertFalse(list(self.pending.iterdir()))
+            self.assertIn("ready", Path(common.FD, "last-wake.txt").read_text())
+            # Model exec's surviving descriptor without replacing the test process.
+            with mock.patch.object(common_claim, "_terminal_fd", None), \
+                    mock.patch.dict(os.environ, CONVEYOR_FOREMAN_RELOAD_FD=str(os.dup(fd))), \
+                    common_claim.terminal_claim("codex", sid) as resumed:
+                self.assertEqual(resumed, sid)
+                self.assertTrue(common.holds(resumed))
+            raise EOFError
+
+        with mock.patch.dict(terminal.DRIVERS, codex=lambda path: (self.driver, self.reader)), \
+                mock.patch.object(common, "FHERE", str(old / "conveyor/foreman")), \
+                mock.patch.object(terminal.run, "MAIN", common.CONVEYOR_MAIN), \
+                mock.patch.object(terminal.start, "board_open", return_value=""), mock.patch.object(terminal, "_checks"), \
+                mock.patch.object(step, "_run", side_effect=reply), mock.patch.object(terminal, "_prompt", prompt), \
+                mock.patch.object(terminal.context, "terminal_text", return_value={"start": "", "state": "", "rules": ""}), \
+                mock.patch("os.execvpe", side_effect=reload_hold) as switch:
+            self.assertEqual(terminal.launch("codex", "codex", False), 0)
+            switch.assert_called_once()
+
+    def test_missing_install(self):
+        """A pin with no installed waiter must leave the next message for the next launch."""
+        old = Path(self.t, "conveyor/versions", "a" * 40)
+        old.mkdir(parents=True)
+        (old / "conveyor").symlink_to(common.CODE)
+        # A real waiter must notice a missing pin even while its own install still exists.
+        with common_claim.terminal_claim("codex", "") as sid, \
+                mock.patch.object(common, "FHERE", str(old / "conveyor/foreman")), delivery.listen(sid) as ready:
+            Path(common.CONVEYOR_MAIN, ".git/conveyor-engine.json").write_text(json.dumps({"commit": "c" * 40}))
+            self.assertTrue(select.select([ready], [], [], 5)[0])
+            self.assertTrue(common.pending_put("Message from the fast lane: waiting\n"))
+            with self.assertRaisesRegex(terminal._Reload, "c" * 40):
+                terminal._signal(ready)
+            self.assertIn("waiting", next(self.pending.glob("*.wake")).read_text())
+
+    def test_waiter_retry_and_ready(self):
+        """A terminal has no Stop to revive a dead watcher. Restarts must not queue duplicate prompts."""
+        # Only a real waiter observes watcher exits while the terminal leaves the pipe unread.
+        for name in ("started", "exit"):
+            os.mkfifo(Path(self.t, name))
+        os.environ.update(CONVEYOR_FOREMAN_PAUSE="0", CONVEYOR_FOREMAN_WATCHERS=(
+            'echo up > "$XDG_CONFIG_HOME/started"; read -r status < "$XDG_CONFIG_HOME/exit"; exit "$status"'))
+        started = os.open(Path(self.t, "started"), os.O_RDWR)
+        self.addCleanup(os.close, started)
+        send = os.open(Path(self.t, "exit"), os.O_RDWR)
+        self.addCleanup(os.close, send)
+
+        def restart(status):
+            os.write(send, status)
+            self.assertTrue(select.select([started], [], [], 5)[0], "watcher did not restart")
+            self.assertEqual(os.read(started, 3), b"up\n")
+
+        with common_claim.terminal_claim("codex", "") as sid:
+            self.assertTrue(common.pending_put("Renew: 23 hours with nothing to report.\n"))
+            with delivery.listen(sid) as ready:
+                restart(b"")
+                for _ in range(4):
+                    restart(b"1\n")
+                self.assertFalse(Path(common.FD, "watchers.down").exists())
+                self.assertEqual(ready.readline(), b"ready\n")
+                self.assertFalse(select.select([ready], [], [], 0)[0])
+                batch = common.locked(delivery.batch)
+                self.assertIn("WATCHER DOWN", batch["text"])
+                # Two starts put a full waiter iteration between the batch read and the pipe check.
+                restart(b"0\n")
+                restart(b"0\n")
+                self.assertFalse(select.select([ready], [], [], 0)[0])
+                self.assertTrue(common.pending_put("Message from the fast lane: back\n"))
+                os.write(send, b"0\n")
+                self.assertTrue(select.select([ready], [], [], 5)[0])
+                self.assertEqual(ready.readline(), b"ready\n")
+
+    @mock.patch.object(step, "_run")
+    def test_paused_signal(self, paid):
+        """A paused owner turn must not consume the only ready signal before the batch can be read."""
+        paid.side_effect = ["[]", self.event(reply="Idle"), self.event(reply="Idle")]
+        with common_claim.terminal_claim("codex", "") as sid, \
+                mock.patch.object(terminal, "_prompt", side_effect=["start", None, "continue", EOFError]), \
+                mock.patch.object(terminal.context, "terminal_text", return_value={"start": "", "state": "", "rules": ""}), \
+                mock.patch.object(picker, "owner", return_value=None):
+            self.assertTrue(common.pending_put("Message from the fast lane: waiting\n"))
+            with self.assertRaises(EOFError):
+                terminal._conversation(self.driver, self.reader, {"mark": sid, "nativeId": "one"}, "", {}, None, None)
+            self.assertIn("continue", paid.call_args_list[1].args[2])
+            self.assertIn("fast lane: waiting", paid.call_args_list[2].args[2])
+            self.assertFalse(list(self.pending.iterdir()))
+
+    @mock.patch.object(step, "_run")
+    def test_idle_picker(self, paid):
+        """Only the inherited pipe can wake an idle prompt. A picker must keep the next wake out of its answer."""
+        ask = {"header": "Review", "question": "Proceed?", "multiple": False,
+               "options": [{"label": "Yes", "description": "Go"}, {"label": "No", "description": "Wait"}]}
+        decision = json.dumps({"question": ask["question"], "answeredAt": None, "id": "q", "askedAt": "today"})
+        ruling = json.dumps({"answer": "Yes", "annotations": None, "id": "r"})
+        paid.side_effect = [self.event(ask=ask), self.event(reply="Idle"), self.event(reply="Idle")]
+        first = "Message from the fast lane: ready\n"
+        second = "/foreman off\n"
+
+        def answer(_):
+            self.assertTrue(common.pending_put(second))
+            self.assertEqual(Path(common.FD, "last-wake.txt").read_text(), first)
+            return ["Yes"], ""
+
+        read, write = os.pipe()
+        with os.fdopen(read) as stdin, os.fdopen(write, "w") as writer, mock.patch("sys.stdin", stdin), \
+                mock.patch.object(terminal, "_band"), mock.patch.object(picker, "_input", answer), \
+                mock.patch.object(picker, "_call", side_effect=["", decision, ruling]), \
+                mock.patch.object(picker.run, "MAIN", common.CONVEYOR_MAIN), \
+                mock.patch.object(terminal.context, "terminal_text", return_value={"start": "", "state": "", "rules": ""}), \
+                common_claim.terminal_claim("codex", "") as sid, delivery.listen(sid) as ready:
+            self.assertTrue(common.pending_put(first))
+
+            def finish(request):
+                if self.reader.call_count == 2:
+                    writer.close()
+            self.reader.side_effect = finish
+            with self.assertRaises(EOFError):
+                terminal._conversation(self.driver, self.reader, {"mark": sid, "nativeId": "one"}, "", {}, None, ready)
+        self.assertEqual(self.driver.argv.call_args_list, [mock.call("one")] * 3)
+        self.assertIn(first, paid.call_args_list[0].args[2])
+        self.assertIn("Yes", paid.call_args_list[1].args[2])
+        self.assertIn(second, paid.call_args_list[2].args[2])
+        self.assertEqual(Path(common.FD, "last-wake.txt").read_text(), second)
+        self.assertFalse(list(self.pending.iterdir()))
+
+    @mock.patch.object(step, "_run")
+    def test_transfer(self, paid):
+        """Death before acceptance keeps the files. Death after it must not replay them or drop later work."""
+        self.assertTrue(common.pending_put("first\n"))
+        original = next(self.pending.iterdir())
+        original.rename(str(original) + ".sent-claude.1")
+        with common_claim.terminal_claim("codex", ""):
+            self.assertTrue(original.exists())
+            paid.return_value = "[]"
+            step.turn(self.driver, "", self.reader, "one", wake=delivery.batch)
+            self.reader.assert_not_called()
+            self.assertEqual(original.read_text(), "first\n")
+        with common_claim.terminal_claim("codex", common.marked()):
+            paid.return_value = self.event(reply="Idle")
+            with mock.patch.object(delivery, "settle", side_effect=InterruptedError), self.assertRaises(InterruptedError):
+                step.turn(self.driver, "", self.reader, "one", wake=delivery.batch)
+            self.assertTrue(common.pending_put("first\n"))
+            later = next(p for p in self.pending.iterdir() if p != original)
+            later.rename(str(later) + ".sent-" + common.marked() + ".2")
+        self.assertEqual(common_claim.claim("claude"), 0)
+        self.assertEqual(list(self.pending.iterdir()), [later])
+        self.reader.assert_called_once()
+
+    @mock.patch.object(step, "_run")
+    def test_usage_batch(self, paid):
+        """A full journal can hide a fitting batch. A Claude alert must not look like this driver's quota."""
+        paid.return_value = self.event(reply="Idle")
+        with common_claim.terminal_claim("codex", ""), mock.patch.object(
+                watch_limit, "read_limit", return_value='{"seven_day":{"utilization":92,"resets_at":"2030-01-01T00:00:00Z"}}'):
+            with mock.patch.object(picker, "owner", return_value=None):
+                step.turn(self.driver, "", self.reader, "one", owner="a" * 600)
+            path = Path(common.FD, "turns.jsonl")
+            self.assertTrue(watch_limit.poll("90", self.t + "/seen"))
+            self.assertTrue(common.pending_put("Message from the research lane: ready\n"))
+            files = sorted(self.pending.iterdir())
+            with mock.patch.object(history, "LIMIT", path.stat().st_size + 1):
+                self.assertEqual(step.turn(self.driver, "", self.reader, "one", wake=delivery.batch), "one")
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            self.assertEqual(rows[1]["data"]["files"], [p.name for p in files])
+            self.assertIn("Claude 7-day usage limit at 92%", paid.call_args.args[2])
+            self.assertIn("research lane: ready", paid.call_args.args[2])
+            self.assertFalse(list(self.pending.iterdir()))
+
+    @mock.patch.object(step, "_run")
+    def test_budget(self, paid):
+        """A cache ping or renewal cannot start a turn. An oversized batch cannot dispatch a prefix."""
+        with common_claim.terminal_claim("codex", ""):
+            self.assertTrue(common.pending_put(watch_idle.PING.format(idle=50, count=1, max=2)))
+            self.assertTrue(common.pending_put("Renew: 23 hours with nothing to report.\n"))
+            step.turn(self.driver, "", self.reader, "one", wake=delivery.batch)
+            for text in ("a" * 400, "b" * 400):
+                self.assertTrue(common.pending_put(text))
+            with mock.patch.object(history, "LIMIT", 750), self.assertRaisesRegex(step.Pause, "history limit"):
+                step.turn(self.driver, "", self.reader, "one", wake=delivery.batch)
+            self.assertEqual(len(list(self.pending.glob("*.wake"))), 4)
+            paid.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

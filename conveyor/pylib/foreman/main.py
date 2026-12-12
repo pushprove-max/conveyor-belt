@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> [<argument>...]
-| note <card> [--ask] <what you do> | off | start | rules | state | words | live | filing | filed
+| note <card> [--ask] <what you do> | off [session id] | start | rules | state | words | live | filing | filed
 | procedures ["<section>"] | plan-drop <plan file>
 Foreman mode (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b), run by conveyor/foreman/foreman.sh, a
 wrapper that execs this module with the same arguments, stdin, exit codes and output. The Foreman is a Claude session
@@ -22,16 +22,16 @@ setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main 
   1-hour cache; the claim says when its session runs with another. Another project's Foreman is set up by the same
   command there. Both files get env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE from foreman.compactAt, or neither has it when it
   is not set.
-launch [--cli <name>] [--new] (`conveyor.sh foreman`): starts the chosen CLI in the main checkout.
-  Every CLI gets CONVEYOR_FOREMAN=1. Only the default, `claude`, uses those settings and resumes the marked
-  session (`--resume <id>`) while its transcript exists. With --new, Claude starts fresh.
+launch [--cli <name>] [--new] (`conveyor.sh foreman`): only Claude starts in the main checkout.
+  Claude gets CONVEYOR_FOREMAN=1, uses those settings and resumes the marked
+  session (`--resume <id>`) when its holder is gone and its transcript exists. With --new, Claude starts fresh.
   With --strict-mcp-config (when the claude's --help lists it), so no user MCP server loads, unless foreman.mcpConfig
   of the host file is "inherit" (none) or a file's path (with --mcp-config <its full path>; a relative path is read
   from the main checkout), or the claude arguments before
   a "--" name their own; a bad foreman.mcpConfig fails launch and setup, and setup then writes no file (_mcp_config).
-claim <session id> (/conveyor-belt:foreman, with the session's own id): makes that session the Foreman, one per
+claim <session id> [observed holder] (the picker checks its answer against that holder): makes the session Foreman, one per
   project or group (common_claim.claim), says so in one line, then gives the session what start gives it. off
-  (/conveyor-belt:foreman off): ends the role.
+  (/conveyor-belt:foreman off): ends the role unless a former holder tries to stop its successor.
 words (UserPromptSubmit): the owner asks for the role in words, a prompt that is only "start your role" or "you are
   the Foreman" (any case, a closing . or !): in a session in a project's main checkout (one with a pack,
   .conveyor/project.json; never a worktree, as a card's), it claims the role as claim does, and tells the session to
@@ -39,8 +39,8 @@ words (UserPromptSubmit): the owner asks for the role in words, a prompt that is
   words anywhere else, claims nothing; but the first other prompt of a Foreman session that start did not name (one
   that took the role by claim, a Bash command) names it "<project> - foreman" (sessionTitle, see start.title), once.
 start (SessionStart): in the launcher's session (CONVEYOR_FOREMAN=1), at its first start, fresh or resumed, first
-  marks it the Foreman. A resumed session given a new id whose transcript is the Foreman session's takes the mark
-  over, unless it is a session that lost the role; so does the new session a /clear starts in the Foreman's own
+  asks before replacing a live holder, otherwise marks it the Foreman. A resumed session given a new id whose
+  transcript is the Claude Foreman's takes the mark over, unless it lost the role; so does a /clear in the Foreman's own
   Claude Code process (start.cleared_). Then, for the Foreman session only, the Foreman's rules (with auto's rules and
   the standing kinds of routine yes each record's pack turns on, asked of the record: `conveyor.sh auto standing`),
   then its saved state: the DONE items of state.md archived (archive.py), a warning line when the project runs an old
@@ -122,11 +122,22 @@ import sys
 import tempfile
 
 from ..snapshot.jqv import gsub
-from . import common, common_filing, context, filing, filing_plan, live, run, start
+from . import (
+    client,
+    common,
+    common_filing,
+    context,
+    filing,
+    filing_plan,
+    live,
+    run,
+    start,
+    terminal,
+)
 from .common_wake import status_tail
 
 USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> "
-         "[<argument>...] | note <card> [--ask] <what you do about it> | off | start | rules | state | words | live | "
+         "[<argument>...] | note <card> [--ask] <what you do about it> | off [session id] | start | rules | state | words | live | "
          "filing | filed | procedures [\"<section>\"] | plan-drop <plan file>")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
 
@@ -342,11 +353,12 @@ def _launch_ok(binary):
         _err(f"foreman: run from the main checkout root {main} after /conveyor-belt:setup")
     elif not common.mine(require_record=True):
         _err(f"foreman: check the record for {main} in {common.HOSTF}")
-    elif not shutil.which(binary):
-        _err(f"foreman: install {binary} or add it to PATH")
     else:
-        return True
-    return False
+        path = shutil.which(binary)
+        if path:
+            return os.path.abspath(path)
+        _err(f"foreman: install {binary} or add it to PATH")
+    return None
 
 
 def launch(args):
@@ -367,7 +379,7 @@ def launch(args):
     if cli is None:
         cli = "claude"
     run.out(f"foreman: {cli} in {run.MAIN}\n")
-    if cli not in ("claude", "codex", "opencode", "antigravity"):
+    if cli != "claude" and cli not in common.CLIENTS:
         _err("foreman: --cli needs claude, codex, opencode or antigravity")
         return 2
     if extra and cli != "claude":
@@ -378,22 +390,28 @@ def launch(args):
 
 def _launch_cli(cli, new, extra):
     binary = "agy" if cli == "antigravity" else cli
-    if not _launch_ok(binary):
+    path = _launch_ok(binary)
+    if not path:
         return 1
     if cli == "claude":
         return _claude(extra, new)
     if not _state(common.FD):
         return 1
-    os.environ.update(CONVEYOR_FOREMAN="1", CONVEYOR_FOREMAN_DIR=common.FD, CONVEYOR_MAIN=run.MAIN)
+    if cli in terminal.DRIVERS:
+        return terminal.launch(cli, path, new)
+    # Never fall back to the interactive CLI.
     try:
-        os.execvp(binary, [binary])
-    except OSError as e:
-        _err(f"foreman.sh: {binary}: {e.strerror}")
-        return 127
+        login = client.login(cli, path)
+    except (OSError, ValueError) as e:
+        _err(f"foreman: {cli} profile setup failed: {e}")
+        return 1
+    _err(f"foreman: {cli} cannot start. This engine cannot verify that all native tools are off. "
+         f"Use conveyor.sh foreman --cli claude. To sign in to the private {cli} profile, run\n{login}")
+    return 1
 
 
 def _claude(args, new):
-    """Claude in the main checkout, resuming the marked session while
+    """Claude in the main checkout, resuming the marked session when its holder is gone and
     its transcript (Claude Code's, under the main checkout's project folder) is still there; else, or with --new, a
     fresh session, which its start marks. Claude Code names the folder for the path, every other character a dash, cut
     past 200 characters to those and a dash and a hash."""
@@ -429,7 +447,7 @@ def _claude(args, new):
     sid, enc = common.marked(), re.sub(r"[^A-Za-z0-9]", "-", main)
     enc = enc if len(enc) <= 200 else enc[:200] + "-*"
     argv = ["claude", "--settings", fd + "/settings.json", *mcp]
-    if not new and sid:
+    if not new and sid and not common.terminal(sid) and not start.running(sid):
         pat = f"{glob.escape(run.cc())}/projects/{enc}/{glob.escape(sid)}.jsonl"
         if any(os.path.isfile(f) for f in glob.glob(pat)):
             argv += ["--resume", sid]
@@ -441,10 +459,16 @@ def _claude(args, new):
         return 127
 
 
+def member(repo, *, require_record=False):
+    records = common.mine(require_record=True) if require_record else common.mine()
+    matches = [m for r, m in records or [] if r == repo]
+    return matches[0] if len(matches) == 1 else ""
+
+
 def ask_cmd(args):
     """foreman.sh ask <repo> <command> [<argument>...]: the command, by common_filing.ask, of this Foreman's record."""
     repo, rest = args[0], args[1:]
-    main = next((m for r, m in common.mine() or [] if r == repo), "")
+    main = member(repo)
     if not main:
         _err(f"foreman: ask: {repo} is not a record of this Foreman")
         return 1
@@ -489,19 +513,25 @@ def procedures(args):
         _err(f"cat: {common.FHERE}/procedures.md: {e.strerror}")
         return 1
     if args:
-        lines = raw.decode("utf-8", "replace").splitlines(keepends=True)
-        heads = [i for i, x in enumerate(lines) if x.startswith("## ")]
-        hit = [i for i in heads if lines[i][3:].rstrip("\r\n").casefold() == args[0].casefold()]
-        if not hit:
-            _err(f'no section "{args[0]}"; sections:\n' + "".join(lines[i][3:].rstrip("\r\n") + "\n" for i in heads)
-                 .rstrip("\n"))
+        try:
+            raw = procedure_section(raw, args[0])
+        except ValueError as exc:
+            _err(str(exc))
             return 2
-        end = next((i for i in heads if i > hit[0]), len(lines))
-        raw = "".join(lines[hit[0]:end]).encode("utf-8")
     sys.stdout.flush()
     sys.stdout.buffer.write(raw)
     sys.stdout.flush()
     return 0
+
+
+def procedure_section(raw, name):
+    lines = raw.decode("utf-8", "replace").splitlines(keepends=True)
+    heads = [i for i, x in enumerate(lines) if x.startswith("## ")]
+    for i in heads:
+        if lines[i][3:].rstrip("\r\n").casefold() == name.casefold():
+            end = next((j for j in heads if j > i), len(lines))
+            return "".join(lines[i:end]).encode("utf-8")
+    raise ValueError(f'no section "{name}"; sections:\n' + "\n".join(lines[i][3:].rstrip("\r\n") for i in heads))
 
 
 def _words(raw):
@@ -536,8 +566,11 @@ def _usage(argv):
     """The check of the command and its arguments: 2, said, when they are wrong; note runs note.sh in this process's
     place. None when the command goes on."""
     cmd = argv[0] if argv else ""
-    if cmd == "claim" and (len(argv) != 2 or not re.fullmatch(r"[A-Za-z0-9-]+", argv[1])):
-        _err("usage: foreman.sh claim <session id>")
+    if cmd == "off" and (len(argv) > 2 or len(argv) == 2 and not re.fullmatch(r"[A-Za-z0-9-]+", argv[1])):
+        _err("usage: foreman.sh off [session id]")
+        return 2
+    if cmd == "claim" and (len(argv) not in (2, 3) or any(not re.fullmatch(r"[A-Za-z0-9-]+", s) for s in argv[1:])):
+        _err("usage: foreman.sh claim <session id> [observed holder]")
         return 2
     if cmd == "ask" and (len(argv) < 3 or not re.fullmatch(r"[A-Za-z0-9._-]+", argv[1])):
         _err("usage: foreman.sh ask <repo> <command> [<argument>...]")
@@ -594,11 +627,12 @@ def main(argv):
     if cmd == "start":
         run.RULES_APART = "--rules-apart" in argv[1:]
         run.STATE_APART = "--state-apart" in argv[1:]
-    with_args = {"claim": lambda a: start.claim_cmd(a[0]), "ask": ask_cmd, "live": _live, "setup": setup,
+    with_args = {"claim": lambda a: start.claim_cmd(a[0], observed=a[1] if len(a) > 1 else None),
+                 "off": lambda a: start.off(*a), "ask": ask_cmd, "live": _live, "setup": setup,
                  "launch": launch, "procedures": procedures, "plan-drop": filing_plan.drop}
     if cmd in with_args:
         return with_args[cmd](argv[1:])
-    return {"start": start.start, "off": start.off, "words": start.words, "rules": context.rules, "state": context.state,
+    return {"start": start.start, "words": start.words, "rules": context.rules, "state": context.state,
             "filing": filing.filing, "filed": filing.filed}[cmd]()
 
 

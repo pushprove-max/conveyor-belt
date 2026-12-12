@@ -114,20 +114,25 @@ def state():
     s = state_file()
     if run.SID:
         await_start(run.SID)
-    if not common.foreman(run.SID) or not run.size(s):
-        return 0
-    h = f"# {s} (your saved state)"
+    if common.foreman(run.SID):
+        run.out(state_text(s))
+    return 0
+
+
+def state_text(s, terminal=False):
+    if not run.size(s):
+        return ""
+    name = os.path.basename(s) if terminal else s
+    h = f"# {name} (your saved state)"
     for w in (run.sub(context_state_warn()), run.sub(state_old(s))):
         if w:
-            h += "\n" + w
+            h += "\n" + w.replace(s, name)
     n = run.size(s)
-    run.out(h + "\n")
-    if run.nb(h + "\n") + n <= run.STATE_LIMIT:
-        run.out(run.cat(s))
-        return 0
-    run.out(run.head(s, run.STATE_LIMIT - run.nb(h + "\n") - 300))
-    run.out(f"[cut to fit {run.STATE_LIMIT} bytes, {n} in the file; Read the rest from {s}]\n")
-    return 0
+    h += "\n"
+    if run.nb(h) + n <= run.STATE_LIMIT:
+        return h + run.cat(s)
+    tail = f"[cut to fit {run.STATE_LIMIT} bytes, {n} in the file; Read the rest from {name}]\n"
+    return h + run.head(s, run.STATE_LIMIT - run.nb(h + tail)) + tail
 
 
 # --- the rules ----------------------------------------------------------------------------------------------------
@@ -143,21 +148,25 @@ def rules():
     return 0
 
 
-def rules_text(limit):
+def rules_text(limit, terminal=False):
     """rules.md in at most limit bytes: whole, or cut at a whole line with a line that names the file and says to Read
     the rest. Nothing for a missing or empty file. The plugin's own rules on working with the owner (owner-rules.md,
     beside foreman.sh) come first, whole, and the limit left for rules.md is what they leave."""
     r, o, out = common.FD + "/rules.md", common.FHERE + "/owner-rules.md", ""
     if run.size(o):
         out = "\n" + run.cat(o)
-        limit -= run.size(o) + 1
+        if terminal:
+            out = out.replace("with Edit", "with edit")
+        limit -= run.nb(out)
     if not run.size(r):
         return out
-    head, n = f"# {r} (this project's Foreman rules)", run.size(r)
+    name = os.path.basename(r) if terminal else r
+    head, n = f"# {name} (this project's Foreman rules)", run.size(r)
     out += f"\n{head}\n"
-    if len(head) + 3 + n <= limit:
+    if run.nb(head) + 2 + n <= limit:
         return out + run.cat(r)
-    return out + run.head(r, limit - len(head) - 300) + f"[cut to fit {limit} bytes, {n} in the file; Read the rest from {r}]\n"
+    tail = f"[cut to fit {limit} bytes, {n} in the file; Read the rest from {name}]\n"
+    return out + run.head(r, limit - run.nb(head + tail) - 2) + tail
 
 
 # --- the start's text -----------------------------------------------------------------------------------------------
@@ -167,7 +176,7 @@ def context_read(path):
     return f"\n# {path} {FIT}: Read {path} now, before you act." if run.size(path) else ""
 
 
-def context_head():
+def context_head(terminal=False):
     """The fixed text of the start, and a warning when the DONE items of state.md were not archived."""
     s, q = state_file(), fq()
     # The manual's root: the folder above the conveyor/ of the engine that runs this Foreman (the checkout here, the
@@ -186,6 +195,10 @@ def context_head():
                 "repository): say it on its own line, \"Plugin problem (for the conveyor-belt repo): <the command or "
                 "step>, <what it did>, <what you expected>[, cause not checked: <what you think the cause is>], card "
                 "<card>, evidence <path>\"; a cause you checked goes in <what it did> with where you checked it.")
+    picker = "ask" if terminal else "AskUserQuestion"
+    folder = "" if terminal else common.FD + "/"
+    state = os.path.basename(s) if terminal else s
+    procedure = "use read for procedures" if terminal else f"run {q} procedures"
     out = (
         f"# Foreman mode: you are {common.NAME}, the Foreman of this project. File cards, watch Conveyor, clear blocked "
         "cards the same turn; ask only what \"Still ask the owner\" or rules name; never build or answer for them.\n"
@@ -197,8 +210,8 @@ def context_head():
         "so the issue starts held where the record is (rules.testissues false: a held card, released by its card ID). "
         "An order from the owner, or a release's fix card (card --release <version>): ask <project> card <title> "
         "<body>, held.\n"
-        "# Ask the owner only by the picker (AskUserQuestion), never by a question in your reply.\n"
-        f"# Procedures: run {q} procedures \"<section>\" (the section for that step) and follow what it prints before "
+        f"# Ask the owner only by the picker ({picker}), never by a question in your reply.\n"
+        f"# Procedures: {procedure} \"<section>\" (the section for that step) and follow what it prints before "
         "you run conveyor.sh release-run or take a blocked card, when conveyor.sh setup pack-commit (in a project's main "
         "checkout) does not print ok:, on a wake that a card waits for main to change or on another card, on a wake that a push is blocked or went through (a "
         "push wake), before you file an issue, and on a \"no live benefit\" hold.\n"
@@ -211,15 +224,17 @@ def context_head():
         "# Check status with conveyor.sh foreman status, not your own snapshot reads. Run a command that ends in under 2 "
         "minutes in the foreground, several checks in one command; start a background command only for a long run. "
         "Read an image (a screenshot, a GIF frame) only when the owner asks or a check needs it.\n"
-        f"# To be woken when a card's issue lands, append its number to {common.FD}/await-<project>.txt (append only; "
+        f"# To be woken when a card's issue lands, append its number to {folder}await-<project>.txt (append only; "
         "-<n> ends a wait); not for a batch, which the idle wake (\"Conveyor is idle\") awaits.\n"
-        f"# Your saved state is {s}: keep it current, its open lines under {run.CAP} bytes; begin the line of a finished "
+        f"# Your saved state is {state}: keep it current, its open lines under {run.CAP} bytes; begin the line of a finished "
         "item with \"- DONE\" to archive it at the next stop.\n")
+    if terminal:
+        out += "# Use read for evidence. Use root D for notes and only the file name for edit.\n"
     # An empty state.md still runs archive: only archive reports a late write kept beside it.
     if os.path.exists(s):
         rc, err = _sh(["python3", "-I", common.FHERE + "/archive.py", s], merge=True)
         if rc != 0:
-            out += f"# WARNING: the DONE items of {s} were not archived: {run.sub(err).rsplit(chr(10), 1)[-1]}\n"
+            out += f"# WARNING: the DONE items of {state} were not archived: {run.sub(err).rsplit(chr(10), 1)[-1]}\n"
     return out
 
 
@@ -272,7 +287,7 @@ def context_notes(room):
     return f"{warn}\n{out}" + ("" if shown == n else more(n - shown))
 
 
-def context_mid():
+def context_mid(checks=None):
     """The rest of the start: auto's rules, the standing kinds of each record, the old-engine warning, and the blank
     line the live summary comes after."""
     out = ""
@@ -295,19 +310,20 @@ def context_mid():
         else:
             out += (f"# WARNING: the standing kinds of routine yes of {repo} could not be read (conveyor.sh auto "
                     "standing failed), so take none without asking.\n")
-    # The project runs an old engine here, and why (`conveyor.sh take stale`, from this install: no remote is read).
+    out += stale() if checks is None else checks
+    return out + "\n"
+
+
+def stale():
     rc, t = _sh(["bash", common.ENGINE, "take", "stale"])
     if rc == 0 and run.sub(t):
-        out += f"# WARNING: {run.sub(t)}\n"
-    # The live summary follows, after this blank line: context() makes it, with the room this text leaves.
-    return out + "\n"
+        return f"# WARNING: {run.sub(t)}\n"
+    return ""
 
 
 def _tiers(st, stl, rdl, own):
     """context's tiers: what the state and rules need beyond the lines that may stand for them, best first; none with
     --rules-apart."""
-    if run.RULES_APART:
-        return []
     i = (run.nb(st + "\n") if st else 0) - run.nb(f"{stl}\n{rdl}\n\n")
     tiers = [i + run.nb(rules_text(run.CTX_LIMIT)), i + own]
     if own:
@@ -327,19 +343,38 @@ def _rest(mid):
     return True
 
 
-def context():
-    """The start's text, as foreman.sh start gives it (the module's text says how its parts share CTX_LIMIT)."""
+def terminal_text(checks):
+    """Build start first so state reflects its archive."""
+    return {"start": context(checks), "rules": rules_text(run.RULES_LIMIT, terminal=True),
+            "state": state_text(state_file(), terminal=True)}
+
+
+def _start_parts(checks):
+    terminal = checks is not None
     lw = launcher()  # a launcher not made: the start says so first
-    lw = "# WARNING: " + lw if lw else ""
+    head = (f"# WARNING: {lw}\n" if lw else "") + run.sub(context_head(terminal))
+    mid = context_mid(checks)
+    if terminal:
+        for line in (head + "\n" + mid).splitlines():
+            if line.startswith("# WARNING:"):
+                print(line)
+    return head, mid
+
+
+def context(checks=None):
+    """The start's text, as foreman.sh start gives it (the module's text says how its parts share CTX_LIMIT)."""
+    terminal = checks is not None
+    rules_apart = terminal or run.RULES_APART
+    state_apart = terminal or run.STATE_APART
     nb, fd = run.nb, common.FD
     own_rules = common.FHERE + "/owner-rules.md"
     # Without --rules-apart the owner rules come in this output too, so the saved state yields room for them.
-    own = run.size(own_rules) + 1 if not run.RULES_APART and run.size(own_rules) else 0
+    own = run.size(own_rules) + 1 if not rules_apart and run.size(own_rules) else 0
     # mid keeps the blank line context_mid ends with, which comes before the live summary.
-    head, mid = lw + ("\n" if lw else "") + run.sub(context_head()), context_mid()
+    head, mid = _start_parts(checks)
     # The lines that may stand for the state and owner rules below, which the room keeps space for; after head's
     # archive. With --state-apart the state hook (state) sends state.md and its warning, so neither is here.
-    stl = "" if run.STATE_APART else run.sub(context_state_warn() + context_read(state_file()))
+    stl = "" if state_apart else run.sub(context_state_warn() + context_read(state_file()))
     rdl = ""
     if own:
         both = run.size(fd + "/rules.md") > 0
@@ -351,8 +386,8 @@ def context():
     # (context_notes(0)) and live()'s cut line (lcut), printed at any cap. If under 0, or if a better tier then fits,
     # auto's rules and the standing kinds go to start-rest.md, named by a Read line. Bug: a start over the limit, or the
     # state or rules.md swapped or cut.
-    st = "" if run.STATE_APART else run.sub(context_state())
-    tiers = _tiers(st, stl, rdl, own)
+    st = "" if state_apart else run.sub(context_state())
+    tiers = [] if rules_apart else _tiers(st, stl, rdl, own)
 
     def tier(x):
         return next((k for k, t in enumerate(tiers) if t <= x), len(tiers))
@@ -363,7 +398,8 @@ def context():
         room = run.CTX_LIMIT - nb(f"{head}\n{m}{stl}\n{rdl}\n\n")
         return room, room - nb(context_notes(0)) - 1 - lcut
 
-    mrd = (f"\n# {fd}/start-rest.md (auto's rules and the standing kinds of routine yes) {FIT}: Read it now, before "
+    fit = "did not fit in this start" if terminal else FIT
+    mrd = (f"\n# {fd}/start-rest.md (auto's rules and the standing kinds of routine yes) {fit}: Read it now, before "
            "you act.\n\n")
     room, cap = room_of(mid)
     if (cap < 0 or tier(cap + nb(mid) - nb(mrd)) < tier(cap)) and _rest(mid):
@@ -372,6 +408,8 @@ def context():
     res = (tiers + [0])[tier(cap)]
     cap = max(min(cap - res + lcut, run.LIVE_CAP), 0)
     lv = run.sub("".join(x + "\n" for x in live(cap)))
+    if terminal:
+        print(lv, flush=True)
     mid += lv
     notes = run.sub(context_notes(room - res - nb(lv + "\n") - 1))
     if notes:
@@ -387,6 +425,6 @@ def context():
         rd = rdl
         out += rd + "\n\n"
     out += f"{head}\n{mid}\n" + (st + "\n" if st else "")
-    if run.RULES_APART or rd:
+    if rules_apart or rd:
         return out
     return out + rules_text(left)

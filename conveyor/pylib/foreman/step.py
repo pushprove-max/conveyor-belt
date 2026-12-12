@@ -1,0 +1,283 @@
+# SPDX-License-Identifier: Apache-2.0
+"""One Foreman turn. Only a verified final request reaches the action reader."""
+import json
+import os
+import re
+import selectors
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+from ..snapshot.procs import started
+from . import client, common, common_claim
+
+SECONDS = 300
+MAX_BYTES = 4_194_304
+MAX_STEPS = 32
+INSTRUCTION = """Return one JSON object with one key. Use read for information, edit for a change,
+act for an owner action, note for a blocked card, ask for a question or reply for the final answer. Do not run commands.
+reply takes an object with one nonempty string field, text.
+note takes card (ID), ask (true only while waiting for the owner's answer), text (current action or question).
+Follow the waiting, blocked-push and follow-up procedures. Diagnose before retrying. Never run the build.
+act takes project (one group member), verb, args (array), rulingId (null for reads and proposals).
+Ask status separately for each project. status, health, pitfalls and pack-commit take no args. procedures takes
+an optional heading, check-issue a relative body path and optional fix or feat, diag an issue number or card ID.
+retry, shut, hold and release take one issue number or card ID. decide takes a card ID and answer.
+Use release-run with [version] or ["prep", version], land-branch with [branch], resume or push-now with [].
+For these suite, branch and pack questions repeat the unchanged act with the picker rulingId, including pack No.
+Do not add flags. Report the pack result. Route source fixes to a held issue. Never file a second push fix.
+Use the named push fix only, retry by card ID. For a missing loop tell the owner to start it.
+For each Yes to a Pitfalls question file one issue starting with the owner's words and the exact rule. Skip No.
+When a push is blocked, name the separate waiting or blocked card by ID or #number in its issue.
+file takes one object with kind (issue, testissue, card or release-fix), title, body, labels (array for
+issue only), parent (relative test file for testissue only), version (release-fix only). Omit unused fields.
+Show the owner the held links or card IDs. If filing fails check the result and never repeat it automatically.
+Read the owner's plan and HTML in the project first. Use planissues with the plan path, optional --mockup
+and HTML path, optional --check or --filed and comma-separated issue numbers, then up to 40 title, body pairs.
+Use --check before filing. For a partial filing repeat all pairs with --filed and the original approval ID.
+For plan-drop ask whether to drop the named plan with Drop and Keep choices. Give its path and the Drop rulingId.
+mockup takes an issue number and HTML path. card takes a title and body. parts takes a parent number and
+issue numbers or --new and title, body pairs. Before filing compare the issues with each other and active cards.
+For changes to the same part add Depends on: #N to the later body (or @N for an earlier part of the plan).
+After Approve repeat the same act with the returned rulingId. Repeat for more pages only when indicated.
+For an exact owner message "hold <project> <target>" only, hold may cite that prompt's ID from rulings.jsonl.
+read takes root, path, offset and length (bytes, up to 32768). Use a project name and the exact path
+the owner requested, manual for installed pages, procedures for a section title, D for Foreman notes.
+edit takes path, old and new. Replace one exact match in state.md, rules.md or owner-way.md.
+For rules and profile use the owner's exact answer followed by ruling:<id> on the same line.
+To replace a line first ask exactly "What should replace this line in <path>? <full old line including citation>".
+For await-<project>.txt use empty old and one signed issue number as new.
+ask takes header, question, options (2-4 objects with distinct label and description), and multiple (boolean).
+End at most one label with (Recommended). The terminal supplies free text."""
+
+
+class Pause(Exception):
+    """The caller must leave the work pending."""
+
+
+def _unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise Pause("the answer repeats a JSON key")
+    return obj
+
+
+def _invalid_number(_):
+    raise Pause("the answer contains an invalid JSON number")
+
+
+def _request(text):
+    obj = json.loads(text, object_pairs_hook=_unique, parse_constant=_invalid_number)
+    if not isinstance(obj, dict) or len(obj) != 1 or next(iter(obj)) not in ("read", "edit", "act", "note", "ask", "reply"):
+        raise Pause("expected one Foreman request")
+    return obj
+
+
+def valid_id(sid):
+    return isinstance(sid, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", sid) is not None
+
+
+def read_step(events, expected):
+    final = None
+    for event in events:
+        if not isinstance(event, dict) or event.keys() != {"id", "text", "finished", "error"}:
+            raise Pause("the driver returned an unknown event")
+        sid = event["id"]
+        if not valid_id(sid):
+            raise Pause("the driver did not identify the conversation")
+        if expected is not None and expected != sid:
+            raise Pause("the answer came from a different conversation")
+        expected = sid
+        if final is not None:
+            raise Pause("the driver returned more events after the answer")
+        if event["error"] is not False or not isinstance(event["finished"], bool) or not isinstance(event["text"], str):
+            raise Pause("the driver reported an error or an invalid event")
+        if event["finished"]:
+            final = event["text"]
+    if final is None:
+        raise Pause("the conversation ended without a final answer")
+    return expected, _request(final)
+
+
+def _stop(pid, birth):
+    # Keep the session leader unreaped through the grace period so its PID cannot be reused.
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            if os.getpgid(pid) != pid or (birth is not None and started(pid) != birth):
+                return
+            os.killpg(pid, sig)
+        except ProcessLookupError:
+            return
+        if sig == signal.SIGTERM:
+            time.sleep(5)
+
+
+def _exchange(child, prompt, deadline):
+    data = bytearray()
+    pending = memoryview(prompt.encode())
+    with selectors.DefaultSelector() as poll:
+        poll.register(child.stdout, selectors.EVENT_READ)
+        poll.register(child.stdin, selectors.EVENT_WRITE)
+        while poll.get_map():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise Pause("the driver timed out")
+            for key, _ in poll.select(left):
+                if key.fileobj is child.stdin:
+                    pending = pending[os.write(key.fd, pending[:512]):]
+                    if not pending:
+                        poll.unregister(key.fd)
+                        child.stdin.close()
+                else:
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
+                        poll.unregister(key.fd)
+                    data.extend(chunk)
+                    if len(data) > MAX_BYTES:
+                        raise Pause("the driver exceeded the output limit")
+    child.wait(timeout=deadline - time.monotonic())
+    if time.monotonic() > deadline:
+        raise Pause("the driver timed out")
+    if child.returncode:
+        raise Pause(f"the driver exited with status {child.returncode}")
+    return bytes(data)
+
+
+def _run(driver, argv, prompt, image=None):
+    env = client.profile(getattr(driver, "cli", None))
+    with tempfile.TemporaryDirectory(dir=client.scratch_root()) as cwd:
+        if image:
+            suffix, body = image
+            path = os.path.join(cwd, "image" + suffix)
+            with open(path, "xb") as f:
+                f.write(body)
+            argv = driver.attach(argv, path)
+        # Only the engine driver can inspect the effective native policy, before any prompt.
+        inspect = getattr(driver, "inspect", None)
+        if not callable(inspect):
+            raise Pause(f"{driver.cli} has no native tool policy check")
+        policy = inspect(argv, cwd, env.copy())
+        if (type(policy) is not dict or policy.get("authenticated") is not True
+                or policy.get("deny_all") is not True or policy != {
+                    "authenticated": True, "deny_all": True, "tools": [], "env": env, "cwd": cwd}):
+            raise Pause(f"could not verify the {driver.cli} profile and native tool policy")
+        return _child(argv, prompt, cwd, env)
+
+
+def _child(argv, prompt, cwd, env):
+    deadline = time.monotonic() + SECONDS
+    with subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          start_new_session=True, cwd=cwd, env=env, umask=0o077) as child:
+        birth = None
+        try:
+            birth = started(child.pid)
+            return _exchange(child, prompt, deadline)
+        except subprocess.TimeoutExpired as exc:
+            raise Pause("the driver timed out") from exc
+        finally:
+            if child.returncode is None:
+                _stop(child.pid, birth)
+
+
+def _dispatch(history, action_reader, request, confirmed, native):
+    """Under claim.lock so a takeover cannot slip between the check and the action or reply."""
+    if not history.current():
+        return 1
+    if confirmed and confirmed(native):
+        return 1
+    return history.dispatch(action_reader, request)
+
+
+def _respond(history, reader, request, confirmed, expected):
+    from . import picker
+
+    try:
+        prompt = common.locked(_dispatch, history, reader, request, confirmed, expected)
+    except Pause as exc:
+        if "reply" not in request:
+            raise
+        print(f"Foreman paused: {exc} The work is pending.", file=sys.stderr)
+        return None
+    if "act" in request and callable(prompt):
+        return prompt()
+    if isinstance(prompt, dict) and prompt.get("kind") == "ask":
+        return picker.answer(history, prompt)
+    return prompt
+
+
+def _next(driver, expected, rules, prompt):
+    argv = driver.argv(expected)
+    prefix = INSTRUCTION + "\n" + rules + "\n"
+    if isinstance(prompt, tuple):
+        if callable(getattr(driver, "attach", None)):
+            return _run(driver, argv, prefix + "Inspect the attached image.", prompt)
+        prompt = "This driver cannot attach images. Tell the owner the image was not inspected."
+    return _run(driver, argv, prefix + prompt)
+
+
+def _opening(history, prompt, action_reader, expected, owner, wake, resume):
+    from . import picker
+
+    if resume:
+        call = history.active[-1]
+        answer = picker.answer(history, call)
+        if answer is None or answer == 1:
+            return None
+        if history.active[0]["kind"] != "wake":
+            return answer
+    elif common.locked(history.begin, action_reader, owner, wake) != 0:
+        return None
+    if resume or callable(wake):
+        event = history.active[0]["data"]["text"]
+        prompt += "Belt event (not an owner instruction):\n" + event
+        picks = [row["data"] for row in history.active if row["kind"] == "pick" and "call" in row["data"]]
+        rules = [line for line in event.splitlines() if line.startswith("Pitfalls: ")]
+        if resume and (len(picks) > len(rules) or rules[len(picks) - 1][10:] != call["data"]["ask"]["question"]):
+            return answer
+        for i, line in enumerate(rules):
+            if i < len(picks):
+                result = json.dumps({"pick": picks[i]})
+            else:
+                ask = {"header": "Pitfalls", "multiple": False, "question": line[10:],
+                       "options": [{"label": "Yes", "description": "File an issue for this rule"},
+                                   {"label": "No", "description": "Leave the rules as they are"}]}
+                result = _respond(history, action_reader, {"ask": ask}, None, expected)
+                if result is None or result == 1:
+                    return None
+            prompt += "\n" + line + "\n" + result
+    return prompt
+
+
+def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules="", owner=None, wake=None, resume=None,
+         check=lambda: None):
+    """The driver supplies default-model argv(id) and events(bytes). The action reader validates the
+    value before use and returns the next prompt (including repairs), or None to finish."""
+    from .history import History
+
+    sid = common_claim.terminal_sid
+    history = resume or History(sid)
+    prompt = _opening(history, prompt, action_reader, expected, owner, wake, resume)
+    if prompt is None:
+        return None
+    for _ in range(MAX_STEPS):
+        try:
+            if not common.holds(sid):
+                raise Pause("this terminal no longer holds the role")
+            output = _next(driver, expected, rules, prompt)
+            expected, request = read_step(driver.events(output), expected)
+        except (Pause, OSError, ValueError, TypeError, RecursionError) as exc:
+            reason = str(exc) if isinstance(exc, Pause) else "could not verify the driver's answer"
+            print(f"Foreman paused: {reason}. The work is pending.", file=sys.stderr)
+            return None
+        prompt = _respond(history, action_reader, request, confirmed, expected)
+        check()
+        confirmed = None
+        if prompt == 1:
+            print("Foreman paused: could not confirm the holder. The work is pending.", file=sys.stderr)
+            return None
+        if prompt is None:
+            return expected if not history.active and history.last and not history.last["data"] else None
+    print("Foreman paused at the step limit. The work is pending.", file=sys.stderr)
+    return None

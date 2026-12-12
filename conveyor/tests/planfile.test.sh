@@ -247,7 +247,9 @@ t_planfile() {
     && [ "$(pf_journal '[.state, [.issues[] | .ready]]')" = '["stopped",[true,true,false]]' ] && [ ! -e "$STUB/subs" ] \
     || fail "a filing with the built label still on #100103 did not stop before it attached a child: $(cat "$T/$CASE/out"; pf_journal .)"
   rm -f "$STUB/edit-fail"
-  loop plan file "$PFID" > "$T/$CASE/out" 2>&1 || fail "the batch was not filed: $(cat "$T/$CASE/out")"
+  # Continue filing sends --rev. A second parent would add another entry to GitHub's list of creates below.
+  jq -se '.[0].number == 100101 and .[0].title == "Plan stepper"' "$STUB/filed" > /dev/null || fail "missing parent before continuation"
+  loop plan file "$PFID" --rev "$(jq .planRev "$ST/plans/$PFID/plan.json")" > "$T/$CASE/out" 2>&1 || fail "the batch was not filed: $(cat "$T/$CASE/out")"
   # Each issue was filed with the built label (awaiting-deploy): it is off each one, and the priority label still on.
   [ "$(jq -sc 'map(.labels | map(.name) | [index("awaiting-deploy"), (index("P2") != null)])' "$STUB/filed")" = '[[null,true],[null,true],[null,true]]' ] \
     || fail "the built label is still on an issue, or another label was taken off, after the filing went on: $(cat "$STUB/filed")"
@@ -400,7 +402,9 @@ t_planfilerepo() {
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100095)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took as @1 an umbrella that another plan's ambiguous filing may own: $(cat "$T/$CASE/out2"; pf_journal .)"
   # Bug it catches: plan 0123456789ad records #100096 (opened before plan 0123456789ac's filing began) as its own, but
-  # its frozen title is not ours, so --found took it.
+  # its frozen title is not ours. Moving it to Trash must not free its number for --found.
+  printf '{"id":"0123456789ad","state":"done","planRev":1}\n' > "${p%/filing}/plan.json"
+  loop plan delete 0123456789ad --rev 1 || fail "could not trash the filed plan"
   ! GH_REPO=x/y loop plan file "$PFID" --found https://github.com/x/y/issues/100096 > "$T/$CASE/out2" 2>&1 && grep -q '#100096 may be an issue of plan 0123456789ad' "$T/$CASE/out2" \
     && [ "$(pf_journal '[.issues[] | .state]')" = '["ambiguous","unfiled","unfiled"]' ] && ! jq -e '.held | index(100096)' "$ST/control.json" > /dev/null 2>&1 \
     || fail "--found took as @1 an issue another plan's filing records as its own: $(cat "$T/$CASE/out2"; pf_journal .)"

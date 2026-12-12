@@ -88,6 +88,14 @@ def _archive():
 
 
 def state(hook):
+    reason = state_reason(hook.field("stop_hook_active", default=False) == "true")
+    if reason:
+        hook.block(reason)
+    return 0
+
+
+def state_reason(active=None, *, state_corrected=False):
+    """Only Claude supplies stop_hook_active. The terminal reports a failed send directly."""
     # An item the turn added to the owner's profile goes to the build hosts now (commands/auto.sh send), not at the
     # next `auto decide`: the engine there decides while this session is closed. A host it did not reach decides by the
     # items it last got, so the stop is refused once with why, for the owner; each later stop sends them again. Only
@@ -95,13 +103,15 @@ def state(hook):
     rc, sent = _run(["bash", common.ENGINE, "auto", "send"], False)
     # Every stop, the second one too, moves the finished items out, so the open lines counted below are what is left.
     arch = _archive()
-    if hook.field("stop_hook_active", default=False) == "true":
-        return 0
-    if rc == 1:
-        hook.block("The owner's profile items (owner-way.md) did not reach a build host, so that host still holds the "
-                   "items it last got: an item the owner added does not hold there, and one they took out still holds "
-                   "(for the engine's decisions and the watcher's review-retry, with auto on or off), until a later stop "
-                   f"sends them: {sent.replace(chr(10), ' ')} Tell the owner.")
+    if active:
+        return ""
+    if rc == 1 and active is None:
+        print(f"Could not send owner-way.md to a build host. Will retry at the next stop. {sent}", file=sys.stderr)
+    if rc == 1 and not state_corrected:
+        return ("The owner's profile items (owner-way.md) did not reach a build host, so that host still holds the "
+                "items it last got: an item the owner added does not hold there, and one they took out still holds "
+                "(for the engine's decisions and the watcher's review-retry, with auto on or off), until a later stop "
+                f"sends them: {sent.replace(chr(10), ' ')} Tell the owner.")
     cap, data = CAP, common.open_lines(common.FD + "/state.md") or b""
     msg = arch
     if len(data) > cap:
@@ -112,9 +122,7 @@ def state(hook):
     if over:
         msg = _join(msg, f"These open lines of state.md wait on something that is over: {over}. Do what each still "
                          "owes now, then begin its line with '- DONE', or write in it what is still owed")
-    if msg:
-        hook.block(msg)
-    return 0
+    return msg
 
 
 # --- reply: the turn -----------------------------------------------------------------------------------------------
@@ -541,6 +549,8 @@ def undone_hit(rest):
 
 def refuse(hook, uuid, reason):
     """Refuses the stop once per turn: the turn is marked in reply-mark, so its next stop passes."""
+    if uuid is None:
+        return hook.block(reason, "reply")
     try:
         os.makedirs(common.FD, exist_ok=True)
         with open(common.FD + "/reply-mark", "w", encoding="utf-8", errors="surrogateescape") as f:
@@ -558,6 +568,10 @@ def reply(hook):
     turn = read_turn(t, w)
     if turn is None or not turn["uuid"] or not turn["reply"]:
         return 0
+    return check_reply(hook, turn, w)
+
+
+def check_reply(hook, turn, w):
     notes = Notes()
     try:
         unfiled = note_lines(turn["reply"], notes)
@@ -575,7 +589,7 @@ def reply(hook):
     left = unreported(turn, w)
     if left:
         hook.block(left)
-    if common._read(common.FD + "/reply-mark") == turn["uuid"]:
+    if turn["uuid"] is not None and common._read(common.FD + "/reply-mark") == turn["uuid"]:
         return 0
     hit = wake_hit(rest) if w and w in turn["opening"] and not turn["owner"] and len(rest.split()) > pushw else ""
     if hit:

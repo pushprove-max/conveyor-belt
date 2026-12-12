@@ -5,7 +5,7 @@
 # login (401 with none). A POST or PUT is taken from the Board's own page only (own_page(), 403), and only from an admin (403
 # for a member): each starts a model's run or a review, stops one, stores a pick, records a finding's disposition or files cards. A GET (the list, a run's log by its cursor, the
 # saved talk, a mockup) is any logged-in user's, and needs no own_page(): a browser sends it with no JSON type.
-#   GET  /api/plans?repo=<repo>                          the plans, newest first (`plan list`)
+#   GET  /api/plans?repo=<repo>[&includeTrash=1]         the plans, newest first (`plan list`)
 #   GET  /api/plans/<id>/log?repo=<repo>&cursor=<n>      the plan's events after its first n lines (events.jsonl)
 #   GET  /api/plans/<id>/talk?repo=<repo>                the plan's saved talk, {messages} (messages.jsonl)
 #   POST /api/plans {repo, cli, model, effort, message[, usd]}   `plan start`, the message on stdin
@@ -13,10 +13,12 @@
 #   POST /api/plans/<id>/mockup {repo, message}          `plan mockup`: a step whose answer is saved as the mockup
 #   POST /api/plans/<id>/draft {repo, rev}               `plan draft --rev <rev>`: the batch of issues drafted again
 #   POST /api/plans/<id>/resume {repo, rev}              `plan resume --rev <rev>`
-#   POST /api/plans/<id>/stop {repo, rev[, run | round]} `plan stop --rev <rev>`, of that run only when run is given, of
-#                                                        that review round only when round is (`--round <round>`)
+#   POST /api/plans/<id>/edit {repo, rev, markdown, issues}       `plan edit <id> --rev <rev> -`
+#   POST /api/plans/<id>/rename or /copy {repo, rev, name}        `plan rename | copy <id> --rev <rev> -`
+#   POST /api/plans/<id>/stop {repo, rev, run | round}   `plan stop --rev <rev>` requires exactly one target,
+#                                                        a run number or a review round (`--round <round>`)
 #   POST /api/plans/<id>/preflight {repo}                `plan preflight`: each check of a filing, nothing filed
-#   POST /api/plans/<id>/file {repo, rev}                `plan file --rev <rev>`
+#   POST /api/plans/<id>/file {repo, rev}                recovery adds journalSha, at, resolution and a found issue's url
 #   POST /api/plans/<id>/review {repo, seats[, judge]}   `plan review`, each seat {cli, model, effort, lens} a --seat,
 #                                                        the judge {cli, model, effort} the --judge (plan_review_script())
 #   POST /api/plans/<id>/review {repo, reviewer, judge}  the same with one seat: the reviewer {cli, model, effort}, with
@@ -59,8 +61,9 @@ PLAN_ID = re.compile(r'[0-9a-f]{12}')  # a plan's id, as planok() (lib/planrun.s
 PLAN_CURSOR = re.compile(r'0|[1-9][0-9]{0,8}')  # the count of events.jsonl lines the page has read
 PLAN_USD = re.compile(r'[0-9]{1,6}(\.[0-9]{1,6})?')  # a plan's cap in dollars, as planstart() takes --usd
 PLAN_LOG = re.compile(r'/api/plans/([^/]*)/log')
+PLAN_DRAFT = re.compile(r'/api/plans/([^/]*)/draft')
 PLAN_TALK = re.compile(r'/api/plans/([^/]*)/talk')
-PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|draft|resume|stop|preflight|file|review|decide|pick)')
+PLAN_ACT = re.compile(r'/api/plans/([^/]*)/(step|mockup|draft|edit|resume|stop|preflight|file|review|decide|rename|copy|delete|restore|pick)')
 PLAN_PINS = re.compile(r'/api/plans/([^/]*)/(pins)')  # the one PUT route: a POST of pins is no route (404)
 PLAN_LAUNCH_LIMIT = 20  # seconds a start, step, mockup, draft, resume or review may take on the host: under the handler's timeout of 30
 PLAN_REVIEW_WAIT = 75  # the most checks, 0.2 s apart, a review's launch makes for its round: 15 s, under PLAN_LAUNCH_LIMIT
@@ -92,14 +95,20 @@ PLAN_BODY = 12 * PLAN_MESSAGE_MAX + 4096
 PLAN_PINS_BODY = 1 << 20
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, {'seat'}),
              'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
-             'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()), 'file': ({'repo', 'rev'}, set()),
+             'draft': ({'repo', 'rev'}, set()), 'preflight': ({'repo'}, set()),
+             'file': ({'repo', 'rev'}, {'journalSha', 'at', 'resolution', 'url'}),
              'review': ({'repo', 'seats'}, {'judge'}), 'decide': ({'repo', 'finding', 'how', 'round'}, {'reason', 'decided'}),
+             'delete': ({'repo', 'rev'}, set()), 'restore': ({'repo', 'rev'}, set()),
+             'rename': ({'repo', 'rev', 'name'}, set()),
+             'edit': ({'repo', 'rev', 'markdown', 'issues'}, set()),
+             'copy': ({'repo', 'rev', 'name'}, set()),
              'pick': ({'repo', 'decision', 'option', 'rev'}, set()), 'pins': ({'repo', 'pins', 'base'}, set())}
 PLAN_REV_MAX = 999999999  # the largest planRev `plan stop|resume|draft|file --rev` takes (plancmd(), lib/planrun.sh)
 PLAN_LIMITS = {'start': PLAN_LAUNCH_LIMIT, 'step': PLAN_LAUNCH_LIMIT, 'mockup': PLAN_LAUNCH_LIMIT, 'resume': PLAN_LAUNCH_LIMIT,
-               'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
-               'decide': PLAN_READ_LIMIT, 'pick': PLAN_READ_LIMIT, 'pins': PLAN_READ_LIMIT}
-PLAN_ANSWERS = ('stop', 'preflight', 'file', 'decide', 'pick', 'pins')  # the acts whose reply is the host's answer, with no run started
+               'edit': PLAN_PREFLIGHT_LIMIT, 'draft': PLAN_LAUNCH_LIMIT, 'stop': PLAN_STOP_LIMIT, 'preflight': PLAN_PREFLIGHT_LIMIT, 'file': PLAN_FILE_LIMIT, 'review': PLAN_LAUNCH_LIMIT,
+               'decide': PLAN_READ_LIMIT, 'rename': PLAN_READ_LIMIT, 'copy': PLAN_READ_LIMIT, 'delete': PLAN_READ_LIMIT, 'restore': PLAN_READ_LIMIT,
+               'pick': PLAN_READ_LIMIT, 'pins': PLAN_READ_LIMIT}
+PLAN_ANSWERS = ('edit', 'stop', 'preflight', 'file', 'decide', 'rename', 'copy', 'delete', 'restore', 'pick', 'pins')  # the acts whose reply is the host's answer, with no run started
 PLAN_REVIEW_LENS = 'general'  # the lens of the one seat of a review of the {repo, reviewer, judge} form (plan_review_body())
 PLAN_RUN_MAX = 999999999  # the most a run's number may be, as plancmd() (lib/planrun.sh) takes a stop's run
 
@@ -127,10 +136,10 @@ def plan_review_body(act, body):
 
 
 def plan_stop_ok(body):
-    """Whether a stop's body names a run or a review round (`plan stop <id> [<run> | --round <n>]`), never both."""
+    """Whether the request names exactly one valid run or review round."""
     if 'round' in body:
         return 'run' not in body and type(body['round']) is int and 1 <= body['round'] <= PLAN_ROUND_MAX
-    return 'run' not in body or (type(body['run']) is int and 1 <= body['run'] <= PLAN_RUN_MAX)
+    return type(body.get('run')) is int and 1 <= body['run'] <= PLAN_RUN_MAX
 
 
 def plan_keys_ok(act, body):
@@ -142,12 +151,38 @@ def plan_keys_ok(act, body):
             and ('rev' not in need or (type(body['rev']) is int and 0 <= body['rev'] <= PLAN_REV_MAX)))
 
 
+def plan_edit_ok(body):
+    issues = body['issues']
+    return (isinstance(issues, list) and 2 <= len(issues) <= 40
+            and all(isinstance(x, dict) and x.keys() == {'title', 'body'} for x in issues)
+            and all(isinstance(s, str) and s.strip() and not re.search(r'[\x00\ud800-\udfff]', s)
+                    and len(s.encode('utf-8')) <= 131071
+                    for s in [body['markdown'], *(v for x in issues for v in x.values())]))
+
+
+def plan_file_ok(body):
+    if len(body) == 2:  # plan_keys_ok already checked repo and rev
+        return True
+    sha, at, url = body.get('journalSha'), body.get('at'), body.get('url')
+    if not (isinstance(sha, str) and PLAN_SHA.fullmatch(sha) and type(at) is int and 1 <= at <= 40):
+        return False
+    if body.get('resolution') == 'absent':
+        return 'url' not in body
+    return (body.get('resolution') == 'found' and isinstance(url, str) and len(url) <= 2048
+            and re.fullmatch(r'https://[\w.-]+(?::[0-9]+)?/[\w.-]+/[\w.-]+/issues/[1-9][0-9]*', url, re.ASCII) is not None)
+
+
 def plan_body_ok(act, body):
     """Whether body is the JSON object act takes (PLAN_KEYS): each key it needs, no other, each value of its shape. A
     review's count of seats is the host's to check (prvseats()): the cap is its PRVSEATS."""
     g = globals()  # REPO, SEAT_CLIS, MODEL and EFFORTS: the base part's, run in this namespace
-    if not plan_keys_ok(act, body):
+    if (not plan_keys_ok(act, body) or (act == 'edit' and not plan_edit_ok(body))
+            or (act == 'file' and not plan_file_ok(body))):
         return False
+    if act in ('rename', 'copy'):
+        name = body['name']
+        return (isinstance(name, str) and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]', name)
+                and 1 <= len(name.strip()) <= 80)
     if act == 'stop':
         return plan_stop_ok(body)
     if act == 'step':  # the seat /model gave the plan in view, which the turn runs on (`plan step --cli`)
@@ -163,14 +198,22 @@ def plan_body_ok(act, body):
                 and (why is None if how != 'decline' else plan_message_ok(why)))
     if act == 'pins':  # two arrays of objects; their count and bytes are the host's to check (planpinsput())
         return all(isinstance(body[k], list) and all(isinstance(x, dict) for x in body[k]) for k in ('pins', 'base'))
-    if act == 'pick':  # a decision's saved name, and an option of the Board's (parts/plan-decisions.js LETTERS)
+    if act == 'pick':  # a decision's saved name, and an option or the engine's clear command
         d = body['decision']
-        return isinstance(d, str) and PLAN_ARTIFACT.fullmatch(d) is not None and body['option'] in ('A', 'B', 'C', 'D')
+        return isinstance(d, str) and PLAN_ARTIFACT.fullmatch(d) is not None and body['option'] in ('A', 'B', 'C', 'D', 'none')
     if act != 'start':
         return True
     usd, cli, model, effort = body.get('usd', 1), body['cli'], body['model'], body['effort']
     return (all(isinstance(x, str) for x in (cli, model, effort)) and cli in g['SEAT_CLIS'] and g['MODEL'].fullmatch(model) is not None
             and effort in g['EFFORTS'] and type(usd) in (int, float) and usd > 0 and PLAN_USD.fullmatch(str(usd)) is not None)
+
+
+def plan_rev_args(act, body):
+    rev = f'--rev {int(body["rev"])}'
+    if act == 'file' and 'resolution' in body:
+        answer = f'--found {shlex.quote(body["url"])}' if body['resolution'] == 'found' else '--not-filed'
+        return f'{rev} --journal-sha {body["journalSha"]} --at {body["at"]} {answer}'
+    return rev + (' -' if act in ('edit', 'rename', 'copy') else '')
 
 
 def plan_script(act, conv, plan, body):
@@ -183,8 +226,8 @@ def plan_script(act, conv, plan, body):
                 + (f' --round {int(body["round"])}' if 'round' in body else ''))
     if act == 'preflight':
         return f'{conv} plan preflight {q(plan)}'
-    if act == 'file':  # on the planRev the owner confirmed: a batch drafted again since is refused, not filed
-        return f'{conv} plan file {q(plan)} --rev {int(body["rev"])}'
+    if act in ('file', 'edit', 'rename', 'copy', 'delete', 'restore'):  # on the planRev the owner confirmed
+        return f'{conv} plan {act} {q(plan)} {plan_rev_args(act, body)}'
     if act == 'decide':
         # The reason file `-` only with a reason to give on stdin: a null reason of an accept or a defer has none, and
         # `plan decide` read stdin the server never gave it.
@@ -698,22 +741,25 @@ class Plans:
 
     def plans_get(self, path):
         """GET /api/plans (the list), GET /api/plans/<id>/log (a run's events from the cursor) and GET
-        /api/plans/<id>/talk (the saved talk): any logged-in user's."""
-        if not self.authed():
+        /api/plans/<id>/talk (the saved talk) or /api/plans/<id>/draft (saved Markdown): any logged-in user's."""
+        user = self.authed()
+        if not user:
             return self.reply(401, 'log in to see the plans')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, cursor = (query.get('repo') or [''])[0], (query.get('cursor') or [''])[0]
         log, talk = PLAN_LOG.fullmatch(path), PLAN_TALK.fullmatch(path)
-        if path != '/api/plans' and not log and not talk:
+        draft = PLAN_DRAFT.fullmatch(path)
+        if path != '/api/plans' and not log and not talk and not draft:
             return self.send_error(404)
         if (not globals()['REPO'].fullmatch(repo) or log and not (PLAN_ID.fullmatch(log.group(1)) and PLAN_CURSOR.fullmatch(cursor))
-                or talk and not PLAN_ID.fullmatch(talk.group(1))):
+                or talk and not PLAN_ID.fullmatch(talk.group(1)) or draft and not PLAN_ID.fullmatch(draft.group(1))):
             return self.reply(400, 'no repo, plan id or cursor of the shape the Board names')
         rec = self.plan_record(repo)
         if rec is None:
             return None
         script = (plan_log_script(rec[2], log.group(1), cursor) if log else plan_talk_script(rec[2], talk.group(1)) if talk
-                  else f'{rec[2]} plan list')
+                  else f'{rec[2]} plan read-draft {draft.group(1)}' if draft
+                  else f'{rec[2]} plan list' + (' --all' if query.get('includeTrash') == ['1'] else ''))
         run = self.plan_host(rec[0], rec[1], script, PLAN_READ_LIMIT)
         if run is None:
             return None
@@ -724,8 +770,8 @@ class Plans:
         try:
             plans = json.loads(run.stdout)
         except ValueError:
-            return self.reply(502, 'the host gave no list of plans')
-        return self.json_reply(200, plans, {'Cache-Control': 'no-store'})
+            return self.reply(502, 'the host gave no draft' if draft else 'the host gave no list of plans')
+        return self.json_reply(200, plans, {'Cache-Control': 'no-store', 'X-Plan-Access': 'write' if globals()['is_admin'](user) else 'read'})
 
     def plan_mockup(self):
         """GET /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>: any logged-in user's, and no own_page(),
@@ -784,7 +830,7 @@ class Plans:
         return self.json_reply(200, {'served': True}, {'Cache-Control': 'no-store'})
 
     def plans_post(self, path, put=False):
-        """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|draft|resume|stop|preflight|file|review|decide|pick>,
+        """POST /api/plans (a start) and /api/plans/<id>/<step|mockup|draft|edit|resume|stop|preflight|file|review|decide|rename|copy|delete|restore|pick>,
         and with put, PUT /api/plans/<id>/pins: an admin's, from the Board's page."""
         if not self.own_page():
             return self.send_error(403)
@@ -799,7 +845,7 @@ class Plans:
         act, plan = (m.group(2), m.group(1)) if m else ('start', None)
         if plan is not None and not PLAN_ID.fullmatch(plan):
             return self.reply(400, 'no plan id of the shape the Board names')
-        body = self.json_body(PLAN_PINS_BODY if put else PLAN_BODY)
+        body = self.json_body(16 << 20 if act == 'edit' else PLAN_PINS_BODY if put else 4096 if act in ('rename', 'copy', 'delete', 'restore') else PLAN_BODY)
         if body is None:
             return None
         body = plan_review_body(act, body)
@@ -819,10 +865,14 @@ class Plans:
         if rec is None:
             return None
         print(f'dashboard: plan {act} {plan or "new"} by {user} from {self.client_address[0]}', file=sys.stderr, flush=True)
-        given = json.dumps({'pins': body['pins'], 'base': body['base']}, separators=(',', ':'), ensure_ascii=False) if act == 'pins' else body.get('message', body.get('reason'))
+        given = json.dumps({'pins': body['pins'], 'base': body['base']}, separators=(',', ':'), ensure_ascii=False) if act == 'pins' else body.get('message', body.get('reason', body.get('name')))
+        if act == 'edit':
+            given = json.dumps({k: body[k] for k in ('markdown', 'issues')}, separators=(',', ':'), ensure_ascii=False)
         run = self.plan_host(rec[0], rec[1], plan_script(act, rec[2], plan, body), PLAN_LIMITS[act], given)
         if run is None:
             return None
+        if act == 'copy' and not PLAN_ID.fullmatch(run.stdout.strip()):
+            return self.reply(502, 'the host gave no copy id')
         if act in PLAN_ANSWERS:
             return self.reply(200, run.stdout.strip() or 'done')
         if act == 'review':

@@ -946,6 +946,16 @@ Plans:
   mockup from open pins** sends it, and the plan has that mockup, the turn gets that one in its place, under "The
   mockup of the plan that the owner's last message names". Each is the whole page when it is 300,000 bytes or less,
   else a line that says it is too large to give.
+- `plan read-draft <id>` reads the saved revision, plan Markdown, issues and mockup name. In **Issues**, open
+  **Read plan Markdown** or **Issue Markdown** to see the source. The filing preview shows the footer and the issue
+  numbers that replace `@1`, `@2` and so on. For a batch that names a file other than `plan`, only the issue source
+  is available. Once filing starts, you can read the frozen batch.
+  Choose **Edit draft** while the draft is current and idle. **Close** and **Cancel** discard your edits.
+  **Save draft** checks the plan and issues together. If a check fails, correct the text in the editor.
+  A change saves one new revision without a model run. Review it and run **Preflight** again before filing.
+- `plan edit <id> --rev <planRev> -` reads a JSON object with `markdown` and `issues` from standard input.
+  Keep the same 2 to 40 issues in order, each with only `title` and `body`. The mockup stays the same.
+  Each field takes up to 131071 bytes of nonblank UTF-8 text without NUL. The JSON limit is 16 MiB.
 - `plan draft <id> [--rev <planRev>]` starts a turn that asks the planner to write the plan and its issues from the
   decisions as you chose them and the newest mockup: one fenced block that starts with three backticks and the word
   `plan`, and one that starts with three backticks and the word `issues` and holds a JSON array of issues with
@@ -984,9 +994,21 @@ Plans:
   plan does not have, an option the decision does not have, or while a turn runs: pick again when it ends.
 - With `--rev`, `plan draft`, `plan resume`, `plan stop` and `plan pick` change nothing and exit 2 if the plan's `planRev` (in
   `plan list`) is not that number, for example when a run started after you read it.
-- `plan list` prints each plan of this host as a JSON array, newest first, with what each one spent. Its `runUsd` is
+- `plan rename <id> --rev <planRev> -` reads the name from standard input. Send one line without a final newline
+  or control characters. After Conveyor trims spaces at both ends, the name must have 1 to 80 characters.
+  If the plan is busy or the revision has changed, the command changes nothing and exits 2.
+  A new name keeps the id, brief and review. Run **Preflight** again before you file.
+- `plan copy <id> --rev <planRev> -` takes a name the same way as `plan rename` and prints the new id.
+  Wait for a planner reply and for any run, review or filing to finish. The copy keeps the conversation,
+  decisions, mockups, pins, planner and cap. It starts at revision 1 with no spend, draft, review or issues.
+- `plan delete <id> --rev <planRev>` moves a plan to Trash. Only `plan restore <id> --rev <planRev>` can
+  change it there. Both commands need the current revision. Wait for runs and reviews to end and finish any filing first.
+  Conveyor keeps the files, costs and issue numbers. It sets `deletedAt` to the UTC time on delete and to `null` on restore.
+- `plan list` prints active plans as a JSON array, newest first, with what each one spent. Use `plan list --all`
+  to include Trash and read the revision for a restore. A plan's `runUsd` is
   the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
-  the first line of the first message you sent to the plan, 80 characters at most. Its `ground` is the grounding
+  the first line of the first message you sent to the plan, 80 characters at most. If you rename the plan,
+  `plan list` also returns `name`. The Board shows `name` in place of `title`. Its `ground` is the grounding
   state of the plan's runs: `running` from the start of a run until it has its read-only worktree and the plan has 1
   decision or more, then `complete`. It is `failed` when the worktree could not be made, or when a run ended and the
   plan had no decision. It is `pending` before the first run starts, and on a plan that ran before you updated
@@ -1079,7 +1101,10 @@ Plans:
   (filed, with its link), ambiguous (asked of GitHub with no link back: look for it on GitHub) or not filed. After
   that, `plan file <id>` prints the journal and files nothing again, so no issue is filed twice. Look for the
   ambiguous issue on GitHub. Then run `plan file <id> --found <its link>` if it is there, or
-  `plan file <id> --not-filed` if it is not. The link must be an issue link of the repository of the filing: the
+  `plan file <id> --not-filed` if it is not. To answer only for the journal you read, put
+  `--rev <planRev> --journal-sha <sha> --at <k>` before either answer. Use `filing.digest` from `plan list`
+  and the position of the single ambiguous issue. If either changed, the command refuses your answer.
+  The link must be an issue link of the repository of the filing: the
   one `gh` filed in when the filing started (`GH_REPO`, else the repository of `gh repo set-default`). `--found`
   reads the issue from GitHub, and refuses it and changes nothing when its title or body is not that of the
   ambiguous issue as `plan file` files it, or when the issue was opened with another title and renamed since. It
@@ -1120,6 +1145,10 @@ Lanes and the Foreman:
   Use `foreman --cli <name> [--new]` to choose `claude`, `codex`, `opencode` or `antigravity` (the `agy` command)
   for this launch only. The builder and reviewer keep their settings. Only Claude accepts extra arguments.
   It resumes the last session if it can, unless you give `--new`.
+  For the other three commands, Conveyor makes a private folder under `clients/<name>` in the group's Foreman
+  folder. It prints the command to sign in there. Run it in a terminal. Keep your usual settings and credentials
+  where they are. This version cannot check that these clients have all native tools off, so it stops before
+  it sends project text, even after sign-in. Use `conveyor.sh foreman --cli claude` to start a session.
 - `foreman status [<project>]` prints the state of the Foreman's projects as short text ([Foreman](foreman.md)).
 - `foreman note-drop <line>` removes each line equal to `<line>` from the Foreman's `plugin-bugs.md` and prints how
   many it removed. `<line>` is one note line that starts with `- `. When it removes none, it prints 0, and this is not

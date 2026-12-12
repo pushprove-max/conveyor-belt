@@ -82,6 +82,8 @@
     "conveyor/tests/helpers/splitresume.sh",
     "conveyor/tests/helpers/testcards.sh",
     "conveyor/foreman/tests/casesreport-helper.sh",
+    "conveyor/foreman/tests/hookout-helper.sh",
+    "conveyor/foreman/tests/tplgit-helper.sh",
     ".claude/scripts/__tests__/dashboard-view.ct2-bench-4.test.mjs",
     ".claude/hooks/__tests__/lib/said.sh",
     ".claude/scripts/__tests__/dashboard_handlers.py",

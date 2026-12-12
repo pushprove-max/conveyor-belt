@@ -1114,17 +1114,19 @@ export const foremanOf = (f: string[] | null, sid: string): Foreman | null => {
   if (!f) return null
   const [mark = '', pid = '', commit = '', wsid = '', live = '', cur = '', watch = '', state = '', since = ''] = f
   const watchers = watch.split(' ').filter(Boolean).map(w => w.split(':'))
-  const running = live === '1' && !!sid && wsid === sid
+  const cli = /^fm-(.+)-[0-9a-f]{32}$/.exec(mark)?.[1] || 'claude'
+  const running = live === '1' && !!mark && wsid === mark
   const detail = [
-    `role: ${mark || 'no session'}${mark && mark === sid ? ' (this one)' : ''}`,
+    `role: ${mark ? cli + ' ' + mark : 'no session'}${mark && mark === sid ? ' (this one)' : ''}`,
     running || live === '1' ? `waiter ${pid} on ${COMMIT.test(commit) ? commit.slice(0, 7) : 'a checkout'}${running ? '' : ` for ${wsid || 'no session'}`}` : 'no waiter',
     ...(watchers.length ? [`watchers: ${watchers.map(([n, st]) => `${n} ${st}`).join(', ')}`] : []),
+    ...(f[9] ? [f[9]] : []),
   ].join(' · ')
   // A watcher the waiter has not started yet or starts again (starting, hooks/units-fetch.sh) is not down; any state
   // but up and starting is.
   const down = watchers.find(([, st]) => st !== 'up' && st !== 'starting')
   const waiter = state === 'starting again' ? 'waiter starting again' : state.startsWith('down: ') ? `waiter ${state}` : 'no waiter running'
-  const why = !sid || mark !== sid ? 'not the Foreman session'
+  const why = cli === 'claude' && (!sid || mark !== sid) ? 'not the Foreman session'
     : !running ? (live !== '1' && since ? `watcher: down since ${since} (${waiter})` : waiter)
     : COMMIT.test(commit) && COMMIT.test(cur) && commit !== cur ? 'waiter on an old install'
     : down ? (since ? `watcher: down since ${since} (${down[0]})` : `watcher down: ${down[0]}`)

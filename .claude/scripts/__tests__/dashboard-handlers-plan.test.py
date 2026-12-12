@@ -39,12 +39,16 @@ case $2 in
     r="F/state/plans/$3/reviews/1"; mkdir -p "$r"; echo "{\"round\":1,\"state\":\"running\",\"pid\":$$}" > "$r/round.json"
     echo $$ >> "F/runner-pid"; exec sleep 30 ;;
   decide) [ "$6" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: finding $4 of review round 1: $5" ;;
+  rename) cat > "F/plan-stdin" ;;
+  edit) cat > "F/plan-stdin"; echo 'Draft saved · rev 4' ;;
+  copy) cat > "F/plan-stdin"; echo fedcba987654 ;;
   pick) echo "conveyor: plan $3: the decision $4 stored; planRev $(($7 + 1))" ;;
   pins) [ "$4" != - ] || cat > "F/plan-stdin"; echo "conveyor: plan $3: pins stored; planRev unchanged" ;;
   stop) echo "conveyor: plan $3: run 1 stopped" ;;
   preflight) [ ! -e "F/preflight-refuse" ] || { echo "conveyor: mockup line 3: <button>Start</button>" >&2; echo "conveyor: planissues: 1 line(s) of the mockup ui draw a control" >&2; exit 1; }
     echo "conveyor: plan $3 passes each check of its filing; nothing filed" ;;
   file) echo "conveyor: plan $3 is filed" ;;
+  read-draft) echo '{"rev":3,"markdown":"# Plan","issues":[],"mockup":null}' ;;
   list) echo '[{"id":"0123456789ab","run":1}]' ;;
 esac
 '''
@@ -138,8 +142,46 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual(r.status, 200, f'member_reads_log: GET {LOG} by a member answered {r!r}')
         r = dh.get('/api/plans?repo=sample', ana)
         self.assertEqual((r.status, r.json()), (200, [{'id': ID, 'run': 1}]), f'member_reads_list: GET /api/plans by a member answered {r!r}')
-        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3}, self.adm)
+        self.assertEqual(r.headers.get('X-Plan-Access'), 'read', 'members must see a read-only plan list')
+        self.assertEqual(dh.get('/api/plans?repo=sample', self.adm).headers.get('X-Plan-Access'), 'write')
+        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 1}, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: run 1 stopped'), f'admin_stops: POST stop by an admin answered {r!r}')
+
+    def test_trash_is_opt_in_and_writes_cannot_omit_the_revision_or_exceed_limits(self):
+        limits = self.launch_limits()
+        for act in ('delete', 'restore'):
+            path = f'/api/plans/{ID}/{act}'
+            self.assertEqual(dh.post(path, {'repo': 'sample'}, self.adm).status, 400)
+            self.assertEqual(dh.post(path, {'repo': 'sample', 'rev': 'x' * 4096}, self.adm).status, 413)
+        self.assert_nothing_ran('invalid trash requests')
+        for suffix in ('', '&includeTrash=1'):
+            self.assertEqual(dh.get('/api/plans?repo=sample' + suffix, self.adm).status, 200)
+        for act in ('delete', 'restore'):
+            self.assertEqual(dh.post(f'/api/plans/{ID}/{act}', {'repo': 'sample', 'rev': 3}, self.adm).status, 200)
+        self.assertEqual(calls().splitlines(), [f'CONVEYOR_MAIN={HM} plan {args}' for args in
+                         ('list', 'list --all', f'delete {ID} --rev 3', f'restore {ID} --rev 3')])
+        self.assertEqual(limits, [20] * 4)
+
+    def test_copy_returns_only_the_new_id_without_starting_a_run(self):
+        path = f'/api/plans/{ID}/copy'
+        body = {'repo': 'sample', 'rev': 3, 'name': 'New (copy)'}
+        self.assertEqual(dh.post(path, dict(body, name=' ' * 4096 + 'x'), self.adm).status, 413)
+        self.assertEqual(dh.post(path, dict(body, name='a' * 81), self.adm).status, 400)
+        r = dh.post(path, body, self.adm)
+        self.assertEqual((r.status, r.text), (200, 'fedcba987654'))
+        self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} plan copy {ID} --rev 3 -')
+        self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), body['name'])
+
+    def test_rename_bounds_the_body_and_keeps_the_name_out_of_the_command(self):
+        path = f'/api/plans/{ID}/rename'
+        body = {'repo': 'sample', 'rev': 3, 'name': "Queue ' $(filters)"}
+        for name, status in [(' ' * 4096 + 'x', 413), ('a\u2028b', 400), ('a' * 81, 400), (None, 400)]:
+            self.assertEqual(dh.post(path, dict(body, name=name), self.adm).status, status)
+        self.assert_nothing_ran('bad_name_runs_nothing')
+        self.assertEqual(dh.post(path, body, self.adm).status, 200)
+        self.end_runner()
+        self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} plan rename {ID} --rev 3 -')
+        self.assertEqual(dh.read(os.path.join(F, 'plan-stdin')), body['name'])
 
     def test_stop_and_resume_name_the_confirmed_rev_to_the_host(self):
         # Bug it catches: a Stop confirmed on run 1 that names only the plan, so a run started from the CLI between the
@@ -152,12 +194,12 @@ class PlanRoutes(unittest.TestCase):
                 r = dh.post(path, body, self.adm)
                 self.assertEqual(r.status, 400, f'rev_refused: POST {path} {body} answered {r!r}')
         self.assert_nothing_ran('bad_rev_runs_nothing')
-        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 7}, self.adm)
+        r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 7, 'run': 1}, self.adm)
         self.assertEqual(r.status, 200, f'stop_rev: POST stop with rev 7 answered {r!r}')
         r = dh.post(f'/api/plans/{ID}/resume', {'repo': 'sample', 'rev': 8}, self.adm)
         self.assertEqual(r.status, 202, f'resume_rev: POST resume with rev 8 answered {r!r}')
         self.end_runner()
-        for want in (f'plan stop {ID} --rev 7', f'plan resume {ID} --rev 8'):
+        for want in (f'plan stop {ID} --rev 7 1', f'plan resume {ID} --rev 8'):
             self.assertIn(f'CONVEYOR_MAIN={HM} {want}\n', calls(), f'rev_sent: the host was not asked {want!r}')
 
     def test_file_names_the_confirmed_rev_to_the_host(self):
@@ -173,12 +215,28 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID} is filed'), f'file_rev: POST {path} with rev 9 answered {r!r}')
         self.assertIn(f'CONVEYOR_MAIN={HM} plan file {ID} --rev 9', calls().splitlines(), f'file_rev_sent: the host was asked {calls()!r}')
 
+    def test_file_never_turns_a_partial_answer_into_an_unconditional_retry(self):
+        path = f'/api/plans/{ID}/file'
+        base = {'repo': 'sample', 'rev': 3, 'journalSha': 'a' * 64, 'at': 2}
+        url = 'https://github.com/o/r/issues/202'
+        absent = dict(base, resolution='absent')
+        found = dict(base, resolution='found', url=url)
+        for bad in (base, dict(absent, url=url), dict(base, resolution='found'), dict(found, at=True),
+                    dict(found, at=41), dict(found, journalSha='A' * 64), dict(found, url=url + '?'),
+                    dict(found, url=url + '1' * 2048), dict(base, resolution='retry')):
+            self.assertEqual(dh.post(path, bad, self.adm).status, 400, bad)
+        self.assert_nothing_ran('bad_file_answer')
+        for body, flag in ((found, f'--found {url}'), (absent, '--not-filed')):
+            self.assertEqual(dh.post(path, body, self.adm).status, 200)
+            self.assertIn(f'plan file {ID} --rev 3 --journal-sha {base["journalSha"]} --at 2 {flag}', calls())
+
     def test_stop_of_a_review_round_names_the_round_to_the_host(self):
         # Bug it catches: Stop review confirmed on round 1 named no round, so a round 2 started since (same planRev) was
         # the one stopped: the host is given --round, which `plan stop` checks; a round with a run, or of another shape,
         # runs nothing.
         path = f'/api/plans/{ID}/stop'
-        for body in ({'repo': 'sample', 'rev': 3, 'round': 1, 'run': 1}, {'repo': 'sample', 'rev': 3, 'round': 0},
+        # An untargeted stop could end a replacement run.
+        for body in ({'repo': 'sample', 'rev': 3}, {'repo': 'sample', 'rev': 3, 'round': 1, 'run': 1}, {'repo': 'sample', 'rev': 3, 'round': 0},
                      {'repo': 'sample', 'rev': 3, 'round': '1'}, {'repo': 'sample', 'rev': 3, 'round': True}):
             r = dh.post(path, body, self.adm)
             self.assertEqual(r.status, 400, f'round_refused: POST {path} {body} answered {r!r}')
@@ -234,6 +292,28 @@ class PlanRoutes(unittest.TestCase):
         path = '/api/plans/aaaaaaaaaaaa/log?repo=sample&cursor=0'
         r = dh.get(path, self.adm)
         self.assertEqual(r.status, 404, f'no_such_plan: GET {path} answered {r!r}')
+
+    def test_draft_requires_login_and_never_caches_source(self):
+        path = f'/api/plans/{ID}/draft?repo=sample'
+        self.assertEqual(dh.get(path).status, 401)
+        self.assertIn(dh.get(path.replace(ID, '..'), self.adm).status, (400, 404))
+        self.assert_nothing_ran('bad_draft_runs_nothing')
+        r = dh.get(path, self.adm)
+        self.assertEqual((r.status, r.headers.get('Cache-Control')), (200, 'no-store'))
+        self.assertEqual(r.json()['markdown'], '# Plan')
+
+    def test_edit_refuses_extra_fields_and_streams_large_drafts_on_the_given_revision(self):
+        path = f'/api/plans/{ID}/edit'
+        issue = {'title': 'Keep filters', 'body': 'é' * 65000}
+        draft = {'markdown': '# Plan', 'issues': [issue, issue]}
+        body = dict(draft, repo='sample', rev=3)
+        for bad in (dict(body, mockup='other'), dict(body, issues=[issue, dict(issue, at=1)]),
+                    dict(body, markdown='é' * 65536), dict(body, markdown='\0')):
+            self.assertEqual(dh.post(path, bad, self.adm).status, 400)
+        self.assert_nothing_ran('bad_edit_runs_nothing')
+        self.assertEqual(dh.post(path, body, self.adm).status, 200)
+        self.assertEqual(calls(), f'CONVEYOR_MAIN={HM} plan edit {ID} --rev 3 -')
+        self.assertEqual(json.loads(dh.read(os.path.join(F, 'plan-stdin'))), draft)
 
     def test_talk_read_gives_the_saved_messages(self):
         # Bug it catches: a plan resumed after a reload showed an empty chat, as no route gave its saved talk
@@ -346,8 +426,12 @@ class PlanRoutes(unittest.TestCase):
         r = dh.post(f'/api/plans/{ID}/pick', pick, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: the decision d1 stored; planRev 4'), f'pick_200: POST pick {pick} answered {r!r}')
         self.assertIn(f'plan pick {ID} d1 B --rev 3', calls(), f'pick_command: POST pick {pick} ran {calls()!r}')
+        # Clear pick used to reject the engine's none option.
+        r = dh.post(f'/api/plans/{ID}/pick', dict(pick, option='none'), self.adm)
+        self.assertEqual(r.status, 200)
+        self.assertIn(f'plan pick {ID} d1 none --rev 3', calls())
         dh.write(os.path.join(F, 'conveyor-calls'), '')
-        for body in (dict(pick, option='none'), dict(pick, option='E'), dict(pick, decision='-x'), dict(pick, decision='a b'),
+        for body in (dict(pick, option=''), dict(pick, option='E'), dict(pick, decision='-x'), dict(pick, decision='a b'),
                      dict(pick, rev='3'), {k: v for k, v in pick.items() if k != 'rev'}):
             r = dh.post(f'/api/plans/{ID}/pick', body, self.adm)
             self.assertEqual(r.status, 400, f'bad_pick_refused: POST pick {body} answered {r!r}')
@@ -448,7 +532,7 @@ class PlanRoutes(unittest.TestCase):
             ds.change_store(lambda st: ds.user_action(st, 'role', 'max', 'member'))
             return got
         with mock.patch.object(ds.Handler, 'json_body', body_then_demote):
-            r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3}, self.adm)
+            r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3, 'run': 1}, self.adm)
         self.assertEqual(r.status, 403, f'demoted_mid_request: POST /api/plans/{ID}/stop by max, made a member as its body came, answered {r!r}')
         self.assert_nothing_ran('demoted_runs_nothing')
 

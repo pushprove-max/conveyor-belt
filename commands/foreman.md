@@ -6,7 +6,7 @@ allowed-tools: Bash
 
 Run from the main checkout this session runs in. The arguments given were: `$ARGUMENTS`.
 
-- When they are `off`, run `"${CLAUDE_PLUGIN_ROOT}/shim.sh" conveyor/foreman/foreman.sh off` and reply with its one
+- When they are `off`, run `"${CLAUDE_PLUGIN_ROOT}/shim.sh" conveyor/foreman/foreman.sh off ${CLAUDE_SESSION_ID}` and reply with its one
   line.
 - Otherwise run `CLAUDE_PLUGIN_OPTION_boardAutoOpen='${user_config.boardAutoOpen}' "${CLAUDE_PLUGIN_ROOT}/shim.sh" conveyor/foreman/foreman.sh claim ${CLAUDE_SESSION_ID}`.
   When it succeeds, its first line says this session is now the Foreman: reply with that one line, and with the line

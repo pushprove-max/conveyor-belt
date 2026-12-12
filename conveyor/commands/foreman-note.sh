@@ -4,7 +4,7 @@
 # machine that prints its snapshot (snapprint, commands/snapshot.sh, which names the file and NOTELEASE too), so
 # /units and the Board show them wherever the Foreman runs. The Foreman runs both by its ask (foreman/lib.sh), from its
 # own machine: `foreman.sh note` (foreman/note.sh) writes one, and its Conveyor watcher (watch-conveyor.sh renewnotes)
-# renews them at each poll while the Claude process it runs for holds the session that has the role.
+# renews them at each poll while the terminal or Claude session holds the role.
 # NOTES: line 1 "<session> <renewed: epoch seconds>", line 2 one JSON object {<card>: {note, ask, since}}. snapprint
 # shows them only while renewed is at most NOTELEASE seconds old: once the session is gone, nothing renews them, and a
 # renewal or a note after that (the same session resumed) does not bring them back: they are dropped.

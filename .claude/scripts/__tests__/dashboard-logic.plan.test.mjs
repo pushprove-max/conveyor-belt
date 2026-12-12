@@ -84,9 +84,11 @@ test('planStages: a stage past the last open is cut back to it, an invalid stage
 // a stage not done, or counts with no plan open.
 test('planStepLine: each stage\'s count line from the plan\'s counts, and a tick only on a done stage out of view', () => {
   const st = plain(CT.planStages(Object.fromEntries(ARTS.map((a) => [a, true])), 3).stages);
-  const c = { decided: 1, decisions: 3, version: 'v2', pins: 4, findings: 5, open: 2, issues: 7 };
-  assert.deepEqual(st.map((s) => plain(CT.planStepLine(s, 3, c))), [{ num: '✓', line: 'Brief and seats' }, { num: '✓', line: '1/3 decided' },
-    { num: '3', line: 'v2 · 4 open pins' }, { num: '✓', line: '5 findings · 2 open' }, { num: '✓', line: '7 issues' }]);
+  const c = { spend: '$1.62', decided: 1, decisions: 3, version: 'v2', pins: 4, review: '1 P0', findings: 5, open: 2, issues: 7 };
+  assert.deepEqual(st.map((s) => plain(CT.planStepLine(s, 3, c))), [{ num: '✓', count: '$1.62', line: 'Brief and seats' },
+    { num: '✓', count: '1/3', line: '1/3 decided' }, { num: '3', count: 'v2', line: 'v2 · 4 open pins' },
+    { num: '✓', count: '1 P0', line: '5 findings · 2 open' }, { num: '✓', count: '7 issues', line: '7 issues' }]);
+  assert.equal(CT.planStepLine(st[2], 3, { ...c, version: '' }).count, 'Optional');
   const none = plain(CT.planStages({}, 1).stages);
   assert.deepEqual(none.map((s) => plain(CT.planStepLine(s, 1, null))), plain(CT.PLAN_STAGES).map(([n, , line]) => ({ num: String(n), line })), 'no plan: each stage\'s own line, no tick');
 });
@@ -96,8 +98,22 @@ test('planStepLine: each stage\'s count line from the plan\'s counts, and a tick
 test('planStepLine: a refused batch (issues null) says Batch refused, not a count', () => {
   const s5 = plain(CT.planStages(Object.fromEntries(ARTS.map((a) => [a, true])), 5).stages).find((s) => s.n === 5);
   const c = { decided: 1, decisions: 3, version: 'v2', pins: 4, findings: 5, open: 2, issues: null };
+  assert.equal(CT.planStepLine(s5, 5, c).count, 'Batch refused');
   assert.equal(CT.planStepLine(s5, 5, c).line, 'Batch refused');
+  assert.equal(CT.planStepLine(s5, 5, { ...c, issues: 0 }).count, 'No draft');
   assert.equal(CT.planStepLine(s5, 5, { ...c, issues: 0 }).line, '0 issues', 'an empty batch that is known keeps its count');
+});
+
+test('Duplicate leaves room for the suffix without splitting a Unicode character', () => {
+  const prefix = 'x'.repeat(72) + '🐈';
+  assert.equal(CT.planCopyName(prefix + 'tail'), prefix + ' (copy)');
+});
+
+test('Duplicate needs an answered turn and accepts only finished filings', () => {
+  assert.equal(CT.planCopyReady({ state: 'failed', run: 2 }), false);
+  assert.equal(CT.planCopyReady({ state: 'done', filing: { state: 'filing', running: false } }), false);
+  assert.equal(CT.planCopyReady({ state: 'done', filing: { state: 'done' } }), true);
+  assert.equal(CT.planCopyReady({ state: 'done' }), true);
 });
 
 // Bug it catches: the Plan page read the list only every 30 seconds while a review round or a filing ran (they have no
@@ -109,6 +125,15 @@ test('planBusy: a running plan, review round or filing command makes the list bu
   assert.equal(CT.planBusy([{ ...done, filing: { state: 'filing', running: true } }]), true, 'a filing runs');
   assert.equal(CT.planBusy([{ ...done, filing: { state: 'filing', running: false } }]), false, 'a filing whose command ended runs no more');
   [[done], [], null, 'x', [null, 'running']].forEach((list) => assert.equal(CT.planBusy(list), false, JSON.stringify(list)));
+});
+
+test('draft and review require saved picks, but talk alone leaves review available', () => {
+  const p = { id: '0123456789ab', saved: { decision: true, filed: false, review: false, mockup: false }, batchFresh: true };
+  assert.equal(RV.reviewWhy({ ...p, planRev: 9 }), '');
+  assert.ok(RV.reviewWhy({ ...p, batchFresh: false }));
+  assert.ok(RV.draftWhy({ ...p, saved: { ...p.saved, decision: false } }));
+  assert.ok(RV.draftWhy({ ...p, state: 'running' }));
+  assert.ok(RV.draftWhy({ ...p, filing: {} }));
 });
 
 // Bug it catches: the Board's own copy of the reviewer cap (it arms more reviewers than `plan review` takes once the
@@ -144,7 +169,7 @@ test('plan review: each seat is estimated by its own model', () => {
   assert.deepEqual(plain(RV.estimate(p, [{ cli: 'claude', model: 'm3', effort: 'high' }], null)), { reviewers: null, judge: 0 });
 });
 
-// Issue 3269. Bug it catches: the Review plan button's figure without the Judge, or a figure when the Judge's seat has
+// Issue 3269. Bug it catches: the review confirmation's figure without the Judge, or a figure when the Judge's seat has
 // no estimate (too low, not "no estimate").
 test('plan review: the Review plan figure adds the reviewers and the Judge', () => {
   assert.equal(RV.reviewUsd({ reviewers: 0.26, judge: 0.5 }), 0.76);
@@ -173,6 +198,9 @@ test('plan review: each disposition names its round and count, and a recorded on
   assert.deepEqual(plain(RV.decideOf(r, f, 'open')), { body: { finding: 'F1', how: 'open', round: 7, decided: 2 } });
   assert.deepEqual(plain(RV.decideOf(r, open, 'decline', '  why ')), { body: { finding: 'F2', how: 'decline', round: 7, reason: 'why' } });
   assert.equal(RV.decideOf(r, open, 'decline', '   ').cannot, 'Enter a reason to decline');
+  const limit = '😀'.repeat(20000);
+  assert.equal(RV.decideOf(r, open, 'decline', limit).body.reason, limit);
+  assert.ok(RV.decideOf(r, open, 'decline', limit + 'x').cannot);
   assert.match(RV.decideOf(r, f, 'defer').cannot, /F1 is declined already: Reopen it first/);
   assert.match(RV.decideOf(r, open, 'open').cannot, /F2 is open already/);
   assert.match(RV.decideOf({ n: 7, stale: true }, open, 'accept').cannot, /stale/);
@@ -195,7 +223,7 @@ test('plan review: the review runs the rows of the draft\'s one seat state that 
   dr.seats.reviewers.forEach((r) => { r.on = false; });
   assert.match(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr, seat }).cannot, /Each reviewer is off/);
   assert.deepEqual(plain(RV.armOf({ plan: { id: 'p1', seatsMax: 6 }, dr: { judge: null }, seat }).body.seats[0]),
-    { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'architecture' }, 'a row with no seat: the Rules role\'s');
+    { cli: 'codex', model: 'gpt-6.1-sol', effort: 'low', lens: 'scope' }, 'a row with no seat: the Rules role\'s');
 });
 
 // Bug it catches: a family chip that calls an unknown model the planner's family (or another), against the rule of
@@ -333,9 +361,18 @@ test('PLAN_DEC: pickOf() gives the pick route\'s body under the saved name and p
   const D = rvCtx.window.PLAN_DEC, opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
   const p = { planRev: 4, decisions: [{ id: 'D-01', title: 'Store', options: opts }, { id: 'D-02', title: 'Layout', chosen: 'A', options: opts }], decisionNames: ['store', 'layout'] };
   assert.deepEqual(plain(D.pickOf(p, 'D-01', 'B')), { body: { decision: 'store', option: 'B', rev: 4 } });
+  assert.deepEqual(plain(D.pickOf(p, 'D-02', 'none')), { body: { decision: p.decisionNames[1], option: 'none', rev: 4 } }, 'Clear pick uses the same revision');
   assert.deepEqual(plain(D.pickOf(p, 'D-02', 'A')), { none: true }, 'the option chosen already');
   assert.match(D.pickOf(p, 'D-01', 'C').cannot, /D-01 has no Option C/);
   assert.match(D.pickOf({ ...p, decisionNames: undefined }, 'D-01', 'B').cannot, /no saved name .*Pick it with `conveyor\.sh plan pick`/);
+});
+
+// A gap before the active question was unreachable from the last question.
+test('Next open decision wraps past saved picks and includes revisit', () => {
+  const D = rvCtx.window.PLAN_DEC, list = [{ id: 'a', chosen: 'A' }, { id: 'b' }, { id: 'c', chosen: 'B' }];
+  assert.equal(D.nextOpen(list, list[2], new Set()), list[1]);
+  assert.equal(D.nextOpen(list, list[2], new Set(['a'])), list[0]);
+  assert.equal(D.nextOpen(list, list[1], new Set()), undefined);
 });
 
 // Bug it catches: the chat not put in run order (a note said after run 1 shown after run 2's saved prompt), a page line
@@ -368,9 +405,71 @@ test('planStages: a plan with a filing journal keeps stage 5 open though its rev
 
 // Stage 5's rules (parts/plan-file.js, window.PLAN_FILE), loaded on their own: they reach no page until el() draws.
 // controlRows reads a mockup's labels with the browser's HTML parser, here jsdom's.
-const pfCtx = { window: { DOMParser: new JSDOM('').window.DOMParser } };
+const pfCtx = { window: { CT_SHELL: CT, DOMParser: new JSDOM('').window.DOMParser } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), pfCtx);
 const PF = pfCtx.window.PLAN_FILE;
+
+test('a stale read, legacy batch, live run or frozen filing cannot seed an editable draft', () => {
+  const p = { planRev: 3, batchFresh: true, batch: [{ batchMockup: null }, { batchMockup: null }] };
+  const source = { rev: 3, markdown: '# Plan', mockup: null, issues: [1, 2].map((i) => ({ title: String(i), body: 'raw' })) };
+  assert.ok(PF.canEdit(p, PF.sourceOf(p, source, 2)));
+  assert.equal(PF.sourceOf(p, { ...source, rev: 2 }, 2), null);
+  assert.equal(PF.sourceOf(p, { ...source, issues: [] }, 2), null);
+  assert.ok(!PF.canEdit(p, { ...source, markdown: null }));
+  for (const change of [{ batchFresh: false }, { state: 'running' }, { round: { state: 'running' } }, { filing: {} }, { frozen: true }]) {
+    assert.ok(!PF.canEdit({ ...p, ...change }, source), JSON.stringify(change));
+  }
+});
+
+Object.assign(ctx.window, { PLAN_DEC: rvCtx.window.PLAN_DEC, PLAN_REVIEW: RV, PLAN_FILE: PF });
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-stepper.js', import.meta.url), 'utf8'), ctx);
+
+test('Brief omits the cap but keeps the same unpriced text as the plan header', () => {
+  const { spendOf } = ctx.window.PLAN_STEPPER, money = (n) => '$' + n.toFixed(2);
+  assert.equal(spendOf({ money }, { spent: 0, planusd: 5 }, ''), '$0.00');
+  assert.equal(spendOf({ money }, {}, ''), spendOf({ money }, {}));
+});
+
+test('Review counts deferred and unexplained P0s and never reports zero for an unreadable round', () => {
+  const label = (findings) => ctx.window.PLAN_STEPPER.reviewText(RV.roundOf({
+    round: { round: 1, state: 'done', seats: [], key: { planRev: 1 }, findings },
+  }), { review: true });
+  const f = { id: 'F1', seat: 1, severity: 'P0', title: 'Lost change' };
+  assert.equal(label([f, { ...f, id: 'F2', severity: 'P1' }, { ...f, id: 'F3', disposition: { state: 'decline', reason: 'Covered' } }]), '1 P0');
+  assert.equal(label([{ ...f, disposition: { state: 'defer' } }, { ...f, id: 'F2', disposition: { state: 'decline', reason: ' ' } }]), '2 P0');
+  assert.equal(label([null]), 'Unreadable');
+});
+
+test('equal saved names remain searchable as separate plans and blank names fall back to the brief', () => {
+  const p = { id: 'bbbbbbbbbbbb', name: 'Queue filters', title: 'Remember' };
+  const feed = [p, { ...p, id: 'aaaaaaaaaaaa' }, { ...p, id: 'cccccccccccc', name: ' ' }];
+  const rows = (q) => plain(CT.planList(feed, { filter: 'All', q, sort: 'Name' }).rows.map((r) => [r.p.id, r.title]));
+  assert.deepEqual(rows('queue'), [['aaaaaaaaaaaa', p.name], [p.id, p.name]]);
+  assert.deepEqual(rows('remember'), [['cccccccccccc', p.title]]);
+});
+
+test('Saved plans breaks ties by ID without reordering the feed or sending a stale review to File', () => {
+  const p = { id: 'bbbbbbbbbbbb', title: 'x'.repeat(128), saved: { decision: true, mockup: true, review: false, filed: false } };
+  const feed = [p, { ...p, id: 'aaaaaaaaaaaa', round: { round: 1, state: 'done', stale: true, seats: [], key: { planRev: 1 } } }];
+  for (const sort of ['Last changed', 'Newest', 'Name']) {
+    const { rows } = CT.planList(feed, { filter: 'Needs you', q: p.title + 'y', sort });
+    assert.deepEqual(plain(rows.map((r) => [r.p.id, r.stage])), [['aaaaaaaaaaaa', 4], ['bbbbbbbbbbbb', 3]]);
+    assert.equal(feed[0], p);
+  }
+});
+
+test('a confirmed absence expires on a journal change even when the same position stays ambiguous', () => {
+  const batch = [1, 2].map((at) => ({ at, title: 'Title', body: 'Body', ui: false, mockupLines: null, mockupRanges: null,
+    batchMockup: null, seen: 'none', section: null, approved: false, benefit: 'ok' }));
+  const issues = batch.map(({ at, title }) => ({ at, title, state: at === 1 ? 'ambiguous' : 'unfiled',
+    url: null, number: null, ready: false, attached: at === 1 ? null : false, ui: false, mockup: false }));
+  const filing = { state: 'stopped', reason: null, running: false, issues, digest: 'a'.repeat(64), repo: 'https://github.com/o/r' };
+  const p = { batch, filing }, answer = { resolution: 'absent', at: 1, journalSha: filing.digest };
+  assert.equal(PF.gate(p, {}, answer).ok, true);
+  assert.equal(PF.gate(p, {}, { ...answer, at: 2 }).ok, false);
+  filing.digest = 'b'.repeat(64);
+  assert.equal(PF.gate(p, {}, answer).ok, false);
+});
 
 // Bug it catches: a `Visible change approved:` line carried over in the batch body when the planner changed @2's
 // visible wording armed File with no yes of yours to the new wording.
@@ -379,7 +478,7 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
     approved: false, benefit: 'ok', ...more });
   const two = x(2, { seen: 'change', section: 'The list shows the new wording.', approved: true });
   const p = { id: '0123456789ab', planRev: 3, batch: [x(1), two], filing: null };
-  const st = { pre: { rev: 3, ok: true, text: '' }, yes: {} };
+  const st = { pre: { rev: 3, key: PF.preKey(p), ok: true, text: '' }, yes: {} };
   assert.equal(PF.visibleNeed(two).need, 'ask', 'a carried approval line still asks for your yes');
   assert.deepEqual(plain(PF.gate(p, st)).ok, false, 'File stays off with no yes to the wording now');
   st.yes[2] = 'The list shows the old wording.';
@@ -387,6 +486,18 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
   assert.equal(PF.gate(p, st).ok, false);
   st.yes[2] = two.section;
   assert.equal(PF.gate(p, st).ok, true, 'File is on once the wording now has your yes');
+  assert.equal(PF.gate({ ...p, filing: { state: 'done', issues: [] } }, st).ok, false, 'an incomplete journal must not allow a second filing');
+  // A pass cannot follow a changed review or artifact even when planRev stays at 3.
+  p.round = { round: 1, findings: [{ id: 'F1', decided: 0 }] };
+  st.pre.key = PF.preKey(p);
+  assert.equal(PF.gate(p, st).ok, true);
+  for (const change of [{ round: { ...p.round, round: 2 } }, { round: { ...p.round, findings: [{ id: 'F1', decided: 1 }] } },
+    { mockups: [{ name: 'v2' }] }, { batch: [x(1, { body: 'changed' }), two] }]) {
+    const gate = PF.gate({ ...p, ...change }, st);
+    assert.equal(gate.ok, false);
+    assert.equal(gate.why, 'The plan or review changed. Run preflight again.');
+  }
+  assert.equal(RV.evidence({ artifact: 'decision/batch', anchor: 'b' }, PF.batchOf(p).list), 'decision/batch', 'shared words cannot identify an issue');
 });
 
 // Bug it catches: the Mockup control map showed one issue of two whose ranges hold a line, a range line the filing
@@ -434,6 +545,9 @@ test('plan file batchOf: refuses a UI child with no ranges, bad ranges or anothe
     section: null, approved: false, benefit: 'ok', ...more });
   const ui = { ui: true, mockupLines: 'Mockup lines: M1-5' };
   const ok = (two) => PF.batchOf({ batch: [x(1), x(2, two)] }).error === '';
+  const batch = Array.from({ length: 41 }, (_, i) => x(i + 1));
+  assert.equal(PF.batchOf({ batch: batch.slice(0, 40) }).list.length, 40);
+  assert.ok(PF.batchOf({ batch }).error, 'a 41st issue must not reach filing');
   assert.ok(ok({ ...ui, mockupRanges: [[1, 5]] }));
   assert.ok(ok({ ...ui, mockupRanges: 'conveyor: planissues: issue 2: refused' }), 'the filing\'s refusal');
   assert.ok(!ok({ ...ui }), 'no ranges');
@@ -483,6 +597,8 @@ test('planStops: a stop for the turn that runs and one for the round that runs, 
   assert.deepEqual(JSON.parse(JSON.stringify(CT.planStops(p).map((s) => [s.word, s.id, s.what, s.body]))), [
     ['Stop run', 'plan-stop-0123456789ab', 'run 2', { run: 2 }],
     ['Stop review', 'plan-stop-review-0123456789ab', 'review round 3', { round: 3 }]]);
+  assert.equal(CT.planStops({ ...p, run: 1000000000, round: { state: 'running', round: 1000000 } }).length, 0, 'no untargeted stop');
+  assert.equal(CT.planStops({ ...p, run: 999999999, round: { state: 'running', round: 999999 } }).length, 2);
   assert.equal(CT.planStops({ ...p, state: 'done', round: { round: 3, state: 'done' } }).length, 0, 'nothing runs');
 });
 

@@ -17,7 +17,7 @@ const MOCKUPS = [{ name: 'v1', sha256: sha('a') }, { name: 'v2', sha256: sha('b'
 // server refuses any other with 409, as a version saved again under the name has another).
 const DOCS = {
   v1: '<main><button>Save</button><button>Cancel</button><a href="#h">Help</a></main>',
-  v2: '<main><button>Save</button><button>Delete</button></main>',
+  v2: '<main><button>Save</button><button>Delete</button><button>Clear filter</button></main>',
   v3: '<main><button>Save</button><input placeholder="Search"></main>',
 };
 const SAVED = { decision: true, filed: false, mockup: true, review: false };
@@ -28,7 +28,7 @@ const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opu
 // confirm dialog is kept in w.blocking. The pin layer is 1000 by 500 at (100, 50), as jsdom lays nothing out. talk:
 // the plan's saved talk, {messages}, when it has one. plan: the record the plan list gives. session: the
 // sessionStorage of an earlier page of the same tab (the page reloaded), when given. open: the panels opened too.
-async function page(talk, plan = PLAN, session = null, open = []) {
+async function page(talk, plan = PLAN, session = null, open = [], annotate = true) {
   const d = full();
   const w = v2({ query: '?tab=plan', session, open }), fetch = w.fetch;
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
@@ -37,7 +37,7 @@ async function page(talk, plan = PLAN, session = null, open = []) {
   // The sha256 of each version's file on the server now: a test changes it to save a version again before the plan
   // list is read again.
   w.served = Object.fromEntries(MOCKUPS.map((m) => [m.name, m.sha256]));
-  w.planPosts = [];  // each POST to api/plans/<id>/…, answered 202 with run 2
+  w.planPosts = [];  // each POST to api/plans/<id>/…, answered 202 with run 2 except a refused preflight
   // What the server gave each lab frame by its token, as the frame reads it once drawn (jsdom loads no frame): the
   // status of its version by w.served then (w.frameGot). GET plan/mockup-seen answers from it, 404 for a token not
   // served (frameSeen()).
@@ -47,6 +47,7 @@ async function page(talk, plan = PLAN, session = null, open = []) {
     if (got) return got;
     if (opt && /^api\/plans\/[0-9a-f]{12}\//.test(url)) {
       w.planPosts.push({ url, body: JSON.parse(opt.body) });
+      if (url.endsWith('/preflight')) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('Batch refused') });
       return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${PLAN.id}","run":2,"runId":"${PLAN.id}.2"}`) });
     }
     if (opt || !/^plan\/mockup\?/.test(url)) return fetch(url, opt);
@@ -63,8 +64,14 @@ async function page(talk, plan = PLAN, session = null, open = []) {
   };
   deliver(w, d);
   await settle(); await settle();
+  $(w, '.plan-resume-row .btn').click();
   $(w, '#plan-stage-3').click();
   await settle(); await settle();
+  if (annotate && $(w, '#plan-mock-layer')) {
+    $(w, '#plan-mock-vp-desktop').click();
+    $(w, '#plan-mock-tool-pin').click();
+    await settle();
+  }
   return w;
 }
 const frames = (el) => Array.from(el.querySelectorAll('iframe'));
@@ -72,6 +79,78 @@ const pins = (w) => Array.from(w.document.querySelectorAll('#plan-mock-layer [da
 const cards = (w) => Array.from(w.document.querySelectorAll('.mock-pin-card'), (c) => c.textContent);
 const typeIn = (w, sel, v) => { const f = $(w, sel); f.value = v; f.dispatchEvent(new w.Event('input', { bubbles: true })); };
 const clickAt = (w, x, y) => $(w, '#plan-mock-layer').dispatchEvent(new w.MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
+function select(w, selector, value) {
+  const field = $(w, selector);
+  field.value = value;
+  assert.equal(field.value, value);
+  field.dispatchEvent(new w.Event('change'));
+}
+
+test('Create mockup asks for cost confirmation before sending the first version', async () => {
+  const w = await page(null, { ...PLAN, mockups: [], saved: { ...SAVED, mockup: false } });
+  $(w, '#plan-mock-create').click();
+  assert.match($(w, 'dialog.plan-confirm').textContent, /Final cost unknown/);
+  assert.deepEqual(w.planPosts, []);
+  $(w, '#plan-confirm').click();
+  await settle();
+  assert.equal(w.planPosts[0].url, `api/plans/${PLAN.id}/mockup`);
+});
+
+// Bug it catches: Save accepts over 1000 characters or loses the selected control, 768 allows marks,
+// or Update stays enabled with no open pins in view.
+test('Show recovers the exact pin view and Fit and Exact px store the same point', async () => {
+  const w = await page(null, PLAN, null, [], false);
+  const click = (id) => $(w, '#plan-' + id).click();
+  const version = (v) => select(w, '#plan-mock-ver', v);
+  version('v2');
+  click('mock-vp-mobile');
+  click('mock-theme-dark');
+  click('mock-tool-pin');
+  await settle();
+  const layer = $(w, '#plan-mock-layer');
+  layer.getBoundingClientRect = () => ({ left: 100, top: 50, width: 195, height: 450 });
+  clickAt(w, 139, 275);
+  typeIn(w, '#plan-pin-text', 'x'.repeat(1001));
+  click('pin-save');
+  assert.match($(w, '.mock-why').textContent, /1000/);
+  typeIn(w, '#plan-pin-text', 'Check spacing');
+  select(w, '#plan-pin-anchor', 'Clear filter');
+  click('pin-save');
+  await settle();
+  assert.match(cards(w)[0], /Clear filter/);
+  click('mock-fit');
+  $(w, '#plan-mock-layer').getBoundingClientRect = () => ({ left: 100, top: 50, width: 390, height: 900 });
+  clickAt(w, 178, 500);
+  assert.equal($(w, '.mock-pin.draft').style.left, '20%');
+  assert.equal($(w, '.mock-pin.draft').style.top, '50%');
+  click('pin-close');
+  assert.deepEqual(pins(w), ['1']);
+  clickAt(w, 250, 250);
+  click('pin-cancel');
+  assert.equal($(w, '#plan-pin-composer'), null);
+  click('mock-tool-browse');
+  version('v1');
+  click('mock-vp-tablet');
+  assert.equal($(w, '.mock-stage').dataset.px, '768');
+  assert.ok($(w, '#plan-mock-tool-box').disabled);
+  click('mock-vp-desktop');
+  click('mock-theme-light');
+  assert.equal($(w, '.mock-stage').dataset.px, '1280');
+  assert.equal($(w, '.mock-frame').dataset.theme, 'light');
+  version('v3');
+  assert.ok($(w, '#plan-pins-send').disabled);
+  assert.equal($(w, '#plan-show-pin-1').textContent, 'Show #1 · v2 / 390 Dark');
+  click('show-pin-1');
+  assert.equal($(w, '#plan-mock-ver').value, 'v2');
+  assert.equal($(w, '.mock-stage').dataset.px, '390');
+  assert.equal($(w, '.mock-frame').dataset.theme, 'dark');
+  const mark = $(w, '.mock-pin.active');
+  assert.deepEqual([mark.style.left, mark.style.top], ['20%', '50%']);
+  click('pins-send');
+  assert.match($(w, 'dialog.plan-confirm').textContent, /Check spacing[\s\S]*Final cost unknown/);
+  click('cancel');
+  assert.deepEqual(w.planPosts, []);
+});
 // A pin put at (x, y) of the page with note, saved.
 async function pin(w, x, y, note) {
   clickAt(w, x, y);
@@ -99,7 +178,8 @@ test('the stages are one row of 5 buttons, and Decisions done shows a tick and 2
   const opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
   const w = await page(undefined, { ...PLAN, title: 'Fix retries. Keep the queue.', decisions: [{ id: 'D-01', title: 'Store', options: opts, chosen: 'A' }, { id: 'D-02', title: 'Pager', options: opts, chosen: 'B' }] });
   assert.deepEqual(Array.from($(w, '.plan-stepper .plan-head').children, (x) => x.textContent),
-    ['Fix retries. Keep the queue.', PLAN.id, 'claude · claude-opus-5-5 · high'], 'the title, then the chips of its id and its planner');
+    ['Fix retries. Keep the queue.', PLAN.id, 'claude · claude-opus-5-5 · high', 'Rename', 'Duplicate', 'Delete'],
+    'the title, id and planner chips, then the plan actions');
   const rows = w.document.querySelectorAll('.plan-stepper .plan-steps');
   // ct-shell.css at width (cssAt) in a style element while got(): jsdom lays nothing out, but it applies the rules.
   const styled = (width, got) => {
@@ -116,20 +196,20 @@ test('the stages are one row of 5 buttons, and Decisions done shows a tick and 2
   assert.ok($(w, '.plan-mockup'), 'the click on Mockup lab with stage 3 open shows the Mockup lab');
   assert.equal($(w, '#plan-stage-3').getAttribute('aria-current'), 'step');
   assert.equal($(w, '#plan-stage-2 .plan-step-num').textContent, '✓', 'Decisions is done and not in view');
-  assert.match($(w, '#plan-stage-2').textContent, /2\/2 decided/);
+  assert.match($(w, '#plan-stage-2').textContent, /Decisions 2\/2/);
   assert.equal($(w, '#plan-stage-3 .plan-step-num').textContent, '3', 'the stage in view shows its number, done or not');
   assert.match($(w, '.plan-stepper').textContent, /3\/5 stages met/, 'the plan, its decisions and its mockup are saved');
   const cols = (width) => styled(width, () => w.getComputedStyle(rows[0]).gridTemplateColumns);
   assert.equal(cols(1440), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 on a wide window');
-  assert.equal(cols(901), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 above 900px: they wrap only at 900px and below');
-  assert.equal(cols(900), 'repeat(2, minmax(0px, 1fr))', 'at 900px and below the 5 buttons are 2 columns, as the mockup');
+  assert.equal(cols(551), 'repeat(5, minmax(0px, 1fr))', 'one row of 5 above the phone breakpoint');
+  assert.equal(cols(550), 'repeat(3, minmax(0px, 1fr))', 'three then two keeps the last section off a third row');
 });
 
-// Issue 3266. Bugs it catches: at 660px the stage bar had 3 columns, the decision rail turned to one row of chips
-// (Setup's 900px rule), and the option cards sat 2 a row; the option's letter was plain text, not a badge in the
+// At 660px the stage bar and rail used extra rows even with room across the page.
+// The option's letter was plain text, not a badge in the
 // accent's colours when chosen. Then a re-read of the plan list with a new pick that did not reach the stage bar's
 // count or the rail row's letter, and "D1" or Start plan clicks that did not open their card or stage.
-test('at 660px the stages are 2 columns, the rail a list, the options one column; a new pick reaches the bar and the rail', async () => {
+test('at 660px the stages fit one row, questions and cards wrap, and a new pick reaches the bar and the rail', async () => {
   const opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
   const dec = (b) => [{ id: 'D-01', title: 'Store', category: 'UX', options: opts, chosen: 'A' }, { id: 'D-02', title: 'Pager', options: opts, chosen: b }];
   const plan = { ...PLAN, saved: { ...SAVED, decision: false }, decisions: dec(undefined) };
@@ -139,16 +219,17 @@ test('at 660px the stages are 2 columns, the rail a list, the options one column
   $(w, '#plan-dec-2').click(); await settle();
   assert.doesNotMatch($(w, '.plan-dec-main').textContent, /Store/, 'D-02 is in view before the click on D-01');
   $(w, '#plan-dec-1').click(); await settle();
-  assert.match($(w, '.plan-dec-main').textContent, /Store/, 'the click on "D-01 · UX" shows the card of D-01');
+  assert.match($(w, '.plan-dec-main').textContent, /Store/, 'the click on "D-01 · A" shows the card of D-01');
   assert.equal($(w, '#plan-dec-1').getAttribute('aria-current'), 'step', 'the D-01 row is the one in view');
   assert.equal($(w, '#plan-opt-A').getAttribute('aria-pressed'), 'true');
   const s = w.document.createElement('style');
   s.textContent = cssAt(660); w.document.head.append(s);
   try {
     const cs = (sel) => w.getComputedStyle($(w, sel));
-    assert.equal(cs('.plan-stepper .plan-steps').gridTemplateColumns, 'repeat(2, minmax(0px, 1fr))', 'the stage bar is 2 columns');
-    assert.equal(cs('.plan-dec-rail .onboard-steps').flexDirection, 'column', 'the rail is a list down the page');
-    assert.equal(cs('.plan-dec-main .options-grid').gridTemplateColumns, 'minmax(0px, 1fr)', 'the options are one column');
+    assert.equal(cs('.plan-stepper .plan-steps').gridTemplateColumns, 'repeat(5, minmax(0px, 1fr))');
+    const rail = cs('.plan-dec-rail .onboard-steps');
+    assert.deepEqual([rail.flexDirection, rail.flexWrap], ['row', 'wrap']);
+    assert.equal(cs('.plan-dec-main .options-grid').gridTemplateColumns, 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))');
     const on = cs('#plan-opt-A .opt-letter'), off = cs('#plan-opt-B .opt-letter');
     assert.deepEqual([on.width, on.height, on.borderStyle, off.width, off.borderStyle], ['22px', '22px', 'solid', '22px', 'solid'], 'each letter is a framed badge');
     // The stage in view's number badge has the accent's background and text colours: the chosen letter has the same.
@@ -157,23 +238,28 @@ test('at 660px the stages are 2 columns, the rail a list, the options one column
     assert.notEqual(off.backgroundColor, num.backgroundColor, 'a letter not chosen keeps the plain badge');
   } finally { s.remove(); }
   const row = $(w, '#plan-dec-2');
-  assert.equal(row.lastChild.textContent, 'open');
-  assert.match($(w, '#plan-stage-2').textContent, /1\/2 decided/);
+  assert.equal(row.lastChild.textContent, 'Open');
+  assert.match($(w, '#plan-stage-2').textContent, /Decisions 1\/2/);
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...plan, decisions: dec('B') }]) });
   w.clock += 60000;
   next(w, full());
   await settle(); await settle();
   assert.equal($(w, '#plan-dec-2').lastChild.textContent, 'B', 'the rail row shows the new chosen letter at its right');
-  assert.match($(w, '#plan-stage-2').textContent, /2\/2 decided/, 'the stage bar shows the new count');
+  assert.match($(w, '#plan-stage-2').textContent, /Decisions 2\/2/, 'the stage bar shows the new count');
   $(w, '#plan-stage-1').click(); await settle();
   assert.equal($(w, '.plan-stepper [aria-current="step"]').id, 'plan-stage-1');
-  assert.ok($(w, '.plan-start'), 'the click on Start plan opens stage 1');
+  assert.ok($(w, '#plan-original'), 'the click on Brief opens stage 1');
 });
 
 // Issue 3266. Bug it catches: a fresh lab drew the mockup at its own 1280px (Fit off by default), wider than a 660px
 // page; Fit is on by default, and its scale keeps the stage's right edge inside the box.
 test('a fresh Mockup lab is on Fit, and Fit scales a 1280px stage inside a 660px box', async () => {
-  const w = await page();
+  const w = await page(null, PLAN, null, [], false);
+  assert.equal($(w, '.mock-stage').dataset.px, '390');
+  assert.equal($(w, '#plan-mock-layer').dataset.tool, 'browse');
+  clickAt(w, 350, 300);
+  assert.equal($(w, '#plan-pin-composer'), null);
+  $(w, '#plan-mock-vp-desktop').click();
   assert.ok($(w, '.plan-mockup .mock-stage').classList.contains('fit'), 'the stage of a fresh draft has the class fit');
   assert.ok($(w, '.plan-mockup .mock-scroll').classList.contains('fit'));
   const scale = Number(/^scale\((.+)\)$/.exec(w.PLAN_MOCKUP.fitStyle(660, 1280, 900).transform)[1]);
@@ -183,14 +269,14 @@ test('a fresh Mockup lab is on Fit, and Fit scales a 1280px stage inside a 660px
 
 // Issue 3267. Bug it catches: a Fit button whose label or stage class does not follow its clicks (M1944), and a lab
 // with no Back to decisions (M2428), so the owner had to find stage 2 in the stepper.
-test('Fit: on toggles to Exact px and back with the stage class, and Back to decisions opens stage 2', async () => {
+test('Fit ✓ toggles to Exact px and back with the stage class, and Back to decisions opens stage 2', async () => {
   const w = await page();
   const fitBtn = () => $(w, '#plan-mock-fit'), fitOn = () => $(w, '.plan-mockup .mock-stage').classList.contains('fit');
-  assert.equal(fitBtn().textContent, 'Fit: on');
+  assert.equal(fitBtn().textContent, 'Fit ✓');
   fitBtn().click(); await settle();
   assert.deepEqual([fitBtn().textContent, fitOn()], ['Exact px', false], 'one click: Exact px, no fit class');
   fitBtn().click(); await settle();
-  assert.deepEqual([fitBtn().textContent, fitOn()], ['Fit: on', true], 'a second click switches it back');
+  assert.deepEqual([fitBtn().textContent, fitOn()], ['Fit ✓', true], 'a second click switches it back');
   const back = $(w, '#plan-mock-back');
   assert.equal(back.textContent, 'Back to decisions');
   back.click(); await settle();
@@ -198,16 +284,17 @@ test('Fit: on toggles to Exact px and back with the stage class, and Back to dec
   assert.ok($(w, '.plan-decisions'), 'Decisions is drawn');
 });
 
-// Bug it catches: a click on Mockup lab while it is shut (no decision saved) moving the page off the stage it was on.
-// It starts on Start plan: from Decisions, the last open stage, an enabled button's ask is cut back to Decisions
-// (planStages), so the page would stay put even if the button let the click through.
-test('Mockup lab clicked while stage 3 is shut leaves the page on Start plan', async () => {
+test('inspecting Mockup without saved choices explains what is missing and keeps the lab shut', async () => {
   const w = await page(undefined, { ...PLAN, saved: { ...SAVED, decision: false, mockup: false } });
   $(w, '#plan-stage-1').click();
   $(w, '#plan-stage-3').click();
   await settle();
-  assert.equal($(w, '.plan-stepper [aria-current="step"]').id, 'plan-stage-1');
-  assert.ok($(w, '.plan-start') && !$(w, '.plan-decisions') && !$(w, '.plan-mockup'), 'Start plan stays in view');
+  assert.equal($(w, '.plan-stepper [aria-current="step"]').id, 'plan-stage-3');
+  assert.match($(w, '.plan-stage[data-stage="3"]').textContent, /Choose an option/);
+  assert.ok(!$(w, '.plan-mockup'), 'the lab stays shut');
+  assert.ok($(w, '#plan-mock-create').disabled);
+  $(w, '#plan-mock-back').click();
+  assert.ok($(w, '.plan-decisions'));
 });
 
 // Bug it catches: the Mockup lab button counting the open pins of every width and theme of the version, so a pin put
@@ -215,9 +302,9 @@ test('Mockup lab clicked while stage 3 is shut leaves the page on Start plan', a
 test('the Mockup lab button counts the open pins of the width and theme in view', async () => {
   const w = await page();
   await pin(w, 350, 300, 'Make the header shorter');
-  assert.match($(w, '#plan-stage-3').textContent, /v3 · 1 open pins/);
+  assert.match($(w, '#plan-stage-3').title, /v3 · 1 open pins/);
   $(w, '#plan-mock-vp-mobile').click();
-  assert.match($(w, '#plan-stage-3').textContent, /v3 · 0 open pins/);
+  assert.match($(w, '#plan-stage-3').title, /v3 · 0 open pins/);
 });
 
 // Bug it catches: a mockup frame let run its scripts or read the Board's origin (allow-scripts, allow-same-origin, or
@@ -302,9 +389,10 @@ test('Update mockup shows the plan\'s mean run cost, arms a mockup turn, and tak
   const w = await page(null, { ...PLAN, runUsd: 0.24 });
   await pin(w, 350, 300, 'Make the header shorter');
   await pin(w, 700, 400, 'Move the footer up');
-  assert.equal($(w, '#plan-pins-send').textContent, 'Update mockup from 2 open pin(s) (~$0.24)');
+  assert.equal($(w, '#plan-pins-send').textContent, 'Update from 2 open pins');
+  assert.equal($(w, '#plan-pins-estimate').textContent, '~$0.24');
   // Bug it catches: the button below the pin list, out of the mockup's order (M2421: beside the stage heading).
-  assert.equal($(w, '#plan-pins-send').previousElementSibling.textContent, '3. Mockup lab');
+  assert.equal($(w, '#plan-pins-send').previousElementSibling.textContent, 'Mockup');
   assert.equal($(w, '#plan-pins-send').className, 'btn btn-primary');
   $(w, '#plan-pins-send').click();
   assert.match($(w, '#plan-bar .plan-bar-what').textContent, /update its mockup from 2 open pins/);
@@ -314,7 +402,7 @@ test('Update mockup shows the plan\'s mean run cost, arms a mockup turn, and tak
   w.clock += 60000;
   next(w, full());
   await settle(); await settle();
-  assert.equal($(w, '#plan-pins-send').textContent, 'Update mockup from 2 open pin(s) (~$0.50)');
+  assert.equal($(w, '#plan-pins-estimate').textContent, '~$0.50');
 });
 
 // Bug it catches: placing, editing, replying or deleting through a blocking prompt, an edit or a delete with no way
@@ -329,17 +417,20 @@ test('pins are placed from the keyboard and edited, replied to, deleted and undo
   $(w, '#plan-pin-save').click();
   assert.match($(w, '#plan-pin-composer').textContent, /an empty pin is not saved/, 'a blank pin is refused in place');
   typeIn(w, '#plan-pin-text', 'Bigger Save');
-  typeIn(w, '#plan-pin-anchor', 'save');
+  select(w, '#plan-pin-anchor', 'Save');
   $(w, '#plan-pin-save').click();
   await settle(); await settle();  // a new pin is kept once its version is read again
   assert.match(cards(w)[0], /button "Save"/, 'put on the control the version has');
   $(w, '#plan-pin-edit-pin-1').click();
   typeIn(w, '#plan-pin-text', 'Bigger Save, in green');
-  typeIn(w, '#plan-pin-anchor', 'Cancel');
+  select(w, '#plan-pin-anchor', '');
   $(w, '#plan-pin-save').click();
   assert.match(cards(w)[0], /Bigger Save, in green/);
-  assert.doesNotMatch(cards(w)[0], /button "/, 'v3 has no Cancel: no control is named');
-  assert.match($(w, '.mock-said').textContent, /this version has no control of that name/);
+  assert.doesNotMatch(cards(w)[0], /button "/, 'No control clears the saved anchor');
+  $(w, '#plan-pin-stat-pin-1').click();
+  assert.ok($(w, '#plan-pins-send').disabled);
+  $(w, '#plan-pin-stat-pin-1').click();
+  assert.equal($(w, '#plan-pins-send').disabled, false);
   $(w, '#plan-pin-reply-pin-1').click();
   typeIn(w, '#plan-reply-text', 'Use the brand green');
   $(w, '#plan-reply-save').click();
@@ -364,14 +455,19 @@ test('Compare works out its Control diff for the pair picked, and moves the focu
   $(w, '#plan-cmp-mode-diff').click();
   await settle(); await settle();
   const rows = () => Array.from(w.document.querySelectorAll('.mock-diff-row'), (r) => r.textContent);
-  assert.deepEqual(rows(), ['Removedbutton "Delete"', 'Addedinput "Search"']);
+  assert.deepEqual(rows(), ['Removedbutton "Delete"', 'Removedbutton "Clear filter"', 'Addedinput "Search"']);
   const a = $(w, '#plan-cmp-a');
   a.value = 'v1'; a.dispatchEvent(new w.Event('change'));
   await settle(); await settle();
   assert.deepEqual(rows(), ['Removedbutton "Cancel"', 'Removeda "Help"', 'Addedinput "Search"'], 'worked out again for v1 → v3');
   assert.equal(w.document.activeElement.id, 'plan-cmp-a', 'the focus stays on the field changed');
+  // Bug it catches: reopening Compare reset After to the version in view.
+  select(w, '#plan-cmp-a', 'v2');
+  select(w, '#plan-cmp-b', 'v1');
   $(w, '#plan-cmp-done').click();
   assert.equal(w.document.activeElement.id, 'plan-compare', 'Done gives the focus back to Compare');
+  $(w, '#plan-compare').click();
+  assert.deepEqual([$(w, '#plan-cmp-a').value, $(w, '#plan-cmp-b').value], ['v2', 'v1']);
   assert.ok(calls.length >= 3, 'the focus moved as the modal opened, was drawn again and closed');
   calls.forEach(([id, o]) => assert.equal(o && o.preventScroll, true, `the focus on #${id} left the page where it was`));
 });
@@ -444,7 +540,7 @@ test('a pin saved again after a read that timed out keeps the control it is on',
   clickAt(w, 350, 300);
   await settle();
   typeIn(w, '#plan-pin-text', 'Bigger Save');
-  typeIn(w, '#plan-pin-anchor', 'Save');
+  select(w, '#plan-pin-anchor', 'Save');
   w.down = true;  // the build host times out on Save's read of v3
   $(w, '#plan-pin-save').click();
   await settle(); await settle();
@@ -478,7 +574,7 @@ test('a version restored to its sha256 is read again once the plan list is read 
   $(w, '#plan-compare').click();
   await settle(); await settle();
   const rows = Array.from(w.document.querySelectorAll('.mock-diff-row'), (r) => r.textContent);
-  assert.deepEqual(rows, ['Removedbutton "Cancel"', 'Removeda "Help"', 'Addedbutton "Delete"'], 'worked out from the restored v1');
+  assert.deepEqual(rows, ['Removedbutton "Cancel"', 'Removeda "Help"', 'Addedbutton "Delete"', 'Addedbutton "Clear filter"'], 'worked out from the restored v1');
 });
 
 // Review F3 of issue 3221. Bug it catches: the chat's link to a mockup version changed the version in view but kept
@@ -503,11 +599,11 @@ test('the chat\'s Mockup v2 link closes the edit of a v3 pin, which keeps its sa
   assert.doesNotMatch(cards(w)[0], /Edited on v3/);
 });
 
-// Issue 3223, review E1 to E6. Bugs it catches: Open Mockup lab was off on a plan with a saved mockup while D-02 had
+// Issue 3223, review E1 to E6. Bugs it catches: See mockup was off on a plan with a saved mockup while D-02 had
 // no pick, so the mockup could not be opened; + More options took the talk's mean (0.50 here) in place of the ledger's runUsd; the rail's head and the stage
 // button counted D-01, in revisit, as decided; the category showed its backticks; a rail row had a second mark from the
 // CSS ring, or its status beside the label, not at the right edge.
-test('Decisions with an open decision: Open Mockup lab is live on a saved mockup, the cost is runUsd, a revisit row is not decided', async () => {
+test('Decisions with an open decision: See mockup is live on a saved mockup, the cost is runUsd, a revisit row is not decided', async () => {
   const opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
   const plan = { ...PLAN, saved: { ...SAVED, decision: false }, runUsd: 0.08,
     decisions: [{ id: 'D-01', title: 'Store', category: 'Data `store`', options: opts, chosen: 'A' }, { id: 'D-02', title: 'Pager', options: opts }],
@@ -519,9 +615,9 @@ test('Decisions with an open decision: Open Mockup lab is live on a saved mockup
   $(w, '#plan-stage-2').click(); await settle();
   const sec = $(w, '.plan-decisions'), lab = $(w, '#plan-dec-lab'), row = $(w, '#plan-dec-1'), chip = sec.querySelector('.onboard-line .chip');
   assert.deepEqual([lab.disabled, lab.title], [false, ''], 'stage 3 is open on the saved mockup while D-02 has no pick');
-  assert.equal($(w, '#plan-more').textContent, '+ More options (~$0.08)', 'the ledger\'s mean, not the talk\'s');
-  assert.equal(sec.querySelector('.plan-dec-rail strong').textContent, 'Decisions (0/2 decided)');
-  assert.match($(w, '#plan-stage-2').textContent, /0\/2 decided/);
+  assert.equal($(w, '#plan-more').textContent, 'More options (~$0.08)', 'the ledger\'s mean, not the talk\'s');
+  assert.equal(sec.querySelector('.plan-dec-rail strong').textContent, '0 of 2 saved');
+  assert.match($(w, '#plan-stage-2').textContent, /Decisions 0\/2/);
   assert.deepEqual([chip.textContent, chip.querySelector('code').textContent], ['Data store', 'store'], 'the chip draws the code span');
   assert.deepEqual([row.firstChild.textContent, row.firstChild.querySelector('code').textContent, row.lastChild.textContent], ['! D-01 · Data store', 'store', 'revisit']);
   // ct-shell.css in a style element: jsdom lays nothing out, but it applies the rules.
@@ -565,26 +661,28 @@ test('a plan whose list has 2 pins draws 2 pins, and an entry of another shape i
   assert.match(cards(w)[1], /Move this/);
 });
 
-// Review E3 of the follow-up of #3223. Bug it catches: the poll's plan list read and Confirm and run's read ran at
-// once; the newer one gave the list with pin 1 deleted in another tab, and the older one, ending last, put pin 1 back
-// in the lab, whose next change PUT it to the host again.
+// Bug it catches: a late poll restores a pin deleted in another tab after Preflight read the newer list.
 test('a plan list read that ends after a newer read does not bring back a pin deleted on the host', async () => {
   const one = { id: 'pin-1', num: 1, digest: sha('c'), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 30, y: 40, w: 0, h: 0,
     note: 'Bigger Save', anchor: '', control: '', status: 'open', replies: [] };
-  const w = await page(undefined, { ...PLAN, pins: [one] });
+  const plan = { ...PLAN, saved: { ...SAVED, review: true }, batch: 'refused', pins: [one] };
+  const w = await page(undefined, plan);
   assert.deepEqual(pins(w), ['1']);
   const reply = (got) => ({ ok: true, status: 200, json: () => got });
   let poll = null;
-  w.plansReply = () => reply(new Promise((done) => { poll = () => done([{ ...PLAN, pins: [one] }]); }));
+  w.plansReply = () => reply(new Promise((done) => { poll = () => done([{ ...plan }]); }));
   w.clock += 60000;
   next(w, full());
   await settle(); await settle();
   assert.ok(poll, 'the poll reads the plan list, and its answer waits');
-  w.plansReply = () => reply(Promise.resolve([{ ...PLAN, pins: [] }]));  // tab B deleted pin 1
-  $(w, '#plan-pins-send').click();
-  $(w, '#plan-confirm').click();
+  w.plansReply = () => reply(Promise.resolve([{ ...plan, pins: [] }]));  // tab B deleted pin 1
+  // Confirm queues behind a poll. Preflight still reads the list immediately.
+  $(w, '#plan-stage-5').click();
+  $(w, '#plan-preflight').click();
   await settle(); await settle();
-  assert.deepEqual(pins(w), [], 'Confirm and run read the list with pin 1 deleted');
+  $(w, '#plan-stage-3').click();
+  assert.ok($(w, '#plan-mock-layer'));
+  assert.deepEqual(pins(w), [], 'Preflight read the list with pin 1 deleted');
   w.plansReply = () => reply(new Promise(() => {}));  // a read after the poll gives nothing: only the poll's answer is drawn
   poll();
   await settle(); await settle();
@@ -1013,7 +1111,7 @@ function fullSession(room) {
 // the reply that did not fit stayed in each later write, so a Needs you draft typed after it was not stored; and
 // Reload never loaded the new version, even after the owner copied the reply.
 test('a dropped reply the tab cannot store holds a new version until two Reload clicks, and later drafts still store', async () => {
-  const big = 'x'.repeat(3000), session = fullSession(2000);
+  const big = 'x'.repeat(1000), session = fullSession(1000);
   const w = await lostPage([big], session, ['needs']);
   assert.match($(w, '.mock-unkept').textContent, /Copy each text now/, 'the stage says the reply was not stored');
   newCopy(w);
@@ -1037,13 +1135,13 @@ test('a dropped reply the tab cannot store holds a new version until two Reload 
 // tab took as stored, so each later write (a Needs you draft) sent it again and failed; (F2) a Reload click while a
 // Needs you answer was typed replaced the warning, but the first warning still counted, so a later click reloaded.
 test('a second dropped reply the tab cannot store leaves later drafts stored, and Reload warns again after a busy click', async () => {
-  const session = fullSession(2000);
+  const session = fullSession(1000);
   const w = await lostPage(['On it'], session, ['needs']);
   assert.match(session.getItem('conveyor-board-kept'), /On it/, 'the first dropped reply is stored');
   const fetch = w.fetch;
   w.fetch = (url, opt) => (opt && opt.method === 'PUT' ? Promise.reject(new TypeError('Failed to fetch')) : fetch(url, opt));
   $(w, '#plan-pin-reply-pin-1').click();                                    // a large reply to pin 1, lost the same way
-  typeIn(w, '#plan-reply-text', 'x'.repeat(3000));
+  typeIn(w, '#plan-reply-text', 'x'.repeat(1000));
   $(w, '#plan-reply-save').click();
   $(w, '#plan-pin-stat-pin-1').click();
   advance(w, 1000); await settle(); await settle();

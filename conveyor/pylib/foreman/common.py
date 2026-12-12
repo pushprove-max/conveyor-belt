@@ -14,6 +14,7 @@ import os
 import re
 import shlex
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -302,6 +303,41 @@ def marked():
     return w[0] if w else ""
 
 
+CLIENTS = ("codex", "opencode", "antigravity")
+
+
+def terminal(sid):
+    return bool(sid and re.fullmatch(r"fm-(" + "|".join(CLIENTS) + r")-[0-9a-f]{32}", sid))
+
+
+def terminal_live(sid, *, retire=False):
+    """Only an exclusive lock blocks a shared probe. Retire under claim.lock after the mark moves."""
+    if not terminal(sid):
+        return False
+    path = f"{FD}/{sid}.lock"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return False
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size:
+            return False
+        try:
+            fcntl.flock(fd, (fcntl.LOCK_EX if retire else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        if retire and marked() != sid:
+            os.unlink(path)
+        return False
+    finally:
+        os.close(fd)
+
+
+def holds(sid):
+    return bool(sid and sid == marked() and (not terminal(sid) or terminal_live(sid)))
+
+
 def cc_pid():
     """The pid (a string) of the Claude Code process this runs under: the nearest ancestor with a sessions/<pid>.json
     (Claude Code's file for a running session); None when there is none. It reads the process table once and walks the
@@ -327,13 +363,19 @@ def cc_pid():
     return None
 
 
-def host_ssh():
-    """The host file's ssh target; "" when it names none, or one that is not a plain host name."""
+def host_ssh(*, strict=False):
+    """The host file's ssh target. A checked action cannot fall back to local on a broken target."""
     try:
         t = _field(_hostjson(), "ssh")
     except (OSError, ValueError):
+        if strict:
+            raise
         return ""
-    return t if isinstance(t, str) and SSH_RE.fullmatch(t) else ""
+    if isinstance(t, str) and SSH_RE.fullmatch(t):
+        return t
+    if strict and t not in (None, ""):
+        raise ValueError(f"Check ssh in {HOSTF}.")
+    return ""
 
 
 def engine_at(main):
@@ -433,10 +475,10 @@ def _limited(argv, limit=None, merge=False, env=None, err=None, infile=None, inh
     return rc, (out or b"").decode("utf-8", "surrogateescape")
 
 
-def askrun(cmd, limit=45, merge=False, err=None, infile=None, inherit=False):
+def askrun(cmd, limit=45, merge=False, err=None, infile=None, inherit=False, *, host=None):
     """Runs the shell command where the record is (over ssh when the host file names a target), stopped at the limit.
     (exit, stdout); stdin, stdout and stderr as _limited takes them."""
-    t = host_ssh()
+    t = host_ssh() if host is None else host
     argv = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", t, cmd] if t else ["bash", "-c", cmd]
     return _limited(argv, limit, merge, err=err, infile=infile, inherit=inherit)
 
@@ -477,7 +519,7 @@ def ask_line(repo, main, args, e):
     return f'{engine_at(main)} && {fm}CONVEYOR_MAIN={shlex.quote(main)} bash "$e"' + "".join(" " + shlex.quote(a) for a in args)
 
 
-def ask(repo, main, *args, limit=45, merge=False, err=None, envs=None, infile=None, inherit=False, files=False):
+def ask(repo, main, *args, limit=45, merge=False, err=None, envs=None, infile=None, inherit=False, files=False, host=None):
     """`conveyor.sh <args>` of the record repo, whose main checkout is main, where the record is (askrun), or by
     CONVEYOR_FOREMAN_ASK, the tests' seam, with no limit. (exit, stdout); stdin, stdout and stderr as _limited takes
     them. envs: variables set for this ask alone, as `ASK_LIMIT=10 ask ...` sets them in bash (the seam sees them).
@@ -489,7 +531,7 @@ def ask(repo, main, *args, limit=45, merge=False, err=None, envs=None, infile=No
     if e.get("CONVEYOR_FOREMAN_ASK"):
         env = dict(e, CONVEYOR_REPO=repo, CONVEYOR_MAIN=main, CONVEYOR_CMD=" ".join(args))
         return _limited(["bash", "-c", e["CONVEYOR_FOREMAN_ASK"]], None, merge, env, err, infile, inherit)
-    return askrun(ask_line(repo, main, args, e), limit, merge, err, infile, inherit)
+    return askrun(ask_line(repo, main, args, e), limit, merge, err, infile, inherit, host=host)
 
 
 def _turn():
@@ -630,9 +672,7 @@ def recmain(repo):
 def foreman(sid):
     """Whether session sid is the Foreman: the marked one, or, while no session was ever marked, any when the launcher
     set CONVEYOR_FOREMAN=1."""
-    if sid and sid == marked():
-        return True
-    return not os.path.exists(MARK) and os.environ.get("CONVEYOR_FOREMAN") == "1"
+    return holds(sid) or (not terminal(sid) and not os.path.exists(MARK) and os.environ.get("CONVEYOR_FOREMAN") == "1")
 
 
 def filing_now():

@@ -24,20 +24,16 @@ from ..snapshot.jqv import (
     tostring,
 )
 from ..snapshot.release import cksum
-from . import common, watch_jq
+from . import common, common_claim, note, watch_jq
 from .common import (
     CODE,
-    _env,
     _errpipe,
-    _field,
-    _home,
     _out,
     _read,
     ask,
     ask_limit,
     askrun,
     engine_at,
-    marked,
 )
 
 # FRESHFORMS (lib.sh): the forms of a wake's card line after its "<repo>: ", each with its kind.
@@ -425,7 +421,7 @@ def heldin():
     return _HELDIN[0]
 
 
-def retryable(text, path, repo, main, err, seen):
+def retryable(text, path, repo, main, err, seen, *, host=None):
     """The cards of the blocked list at path (".blocked" of a health text, ".health.blocked" of a snapshot's) that the
     standing kind review-retry gives back, each "<card> TAB <issue>", and of all its review's blocks those that hold a
     word of auto.reserved or an item of the owner's profile, "<card> TAB held TAB <the words>". Given back: blocked by
@@ -444,10 +440,10 @@ def retryable(text, path, repo, main, err, seen):
     c = [(f[0], fld(f, 1), "" if f"{repo}/blocked:{f[0]}" in s else "new") for f in (x.split("\t") for x in cards.split("\n")) if f[0]]
     if not c:
         return []
-    rc, st = ask(repo, main, "auto", "standing", limit=ask_limit(), err=err)
+    rc, st = ask(repo, main, "auto", "standing", limit=ask_limit(), err=err, host=host)
     if rc != 0 or not re.search(r"(?m)^- review-retry:", st):
         return []
-    rc, res = ask(repo, main, "auto", "reserved", limit=ask_limit(), err=err)
+    rc, res = ask(repo, main, "auto", "reserved", limit=ask_limit(), err=err, host=host)
     if rc != 0 or jq("arrays", res, "-e")[0] != 0:
         return []
     rc, held = jq(heldin() + path + HELDNAMES, text, "-r", "--argjson", "r", res)
@@ -473,30 +469,37 @@ def rrheld(rr, rows):
     return out
 
 
+def _renew(sid, repo, main):
+    """Under claim.lock, since a late renewal can erase the next holder's notes."""
+    if not common.holds(sid):
+        return
+    if not common.terminal(sid):
+        pid = _read(common.FD + "/claude.pid").split("\n")[0].strip(" \t")
+        if not re.fullmatch(r"[1-9][0-9]*", pid):
+            return
+        try:
+            os.kill(int(pid), 0)
+        except (OSError, OverflowError, ValueError):
+            return
+        if note.session_of(pid) != sid:
+            return
+    ask(repo, main, "foreman", "note", sid, "renew", limit=10, envs={"ASK_LIMIT": "10"})
+
+
 def renewnotes(recs):
-    """The Foreman's notes on blocked cards, renewed by ask in each record the session wrote one in (its $FD/noted)
-    while that session holds the role and the Claude process recorded for it (claude.pid) runs and holds that session."""
+    """Renew only the records the holder wrote a note in."""
     try:
         with open(common.FD + "/noted", encoding="utf-8", errors="surrogateescape") as f:
             noted = f.read()
     except OSError:
         return
     s, nl, rest = noted.partition("\n")
-    m = marked()
-    p = _read(common.FD + "/claude.pid").split("\n")[0].strip(" \t")
-    if not nl or not s or s != m or not re.fullmatch(r"[0-9]+", p):
-        return
-    try:
-        os.kill(int(p), 0)
-        vs = values(_read(_env("CLAUDE_CONFIG_DIR", _home() + "/.claude") + f"/sessions/{p}.json"))
-    except (OSError, Bad):
-        return
-    if not vs or not all(v is None or isinstance(v, dict) for v in vs) or _field(vs[-1], "sessionId") != m:
+    if not nl or not s:
         return
     for repo in rest.split("\n")[:-1]:
         main = next((x for r, x in recs if r == repo), "")
         if main:
-            ask(repo, main, "foreman", "note", m, "renew", limit=10, envs={"ASK_LIMIT": "10"})
+            common.locked(_renew, s, repo, main)
 
 
 def _cut(line, pat):
@@ -523,10 +526,15 @@ def _ended(line):
 def waiter_state():
     """The Foreman's waiter now, one line: "listening", "starting again" or "down: <why>" (lib.sh waiter_state)."""
     pid = (_read(common.FD + "/waiter.pid").split("\n")[0].split() or [""])[0]
-    if re.fullmatch(r"[0-9]+", pid) and re.search(r"/conveyor/foreman/waiter\.sh", _out(["ps", "-o", "args=", "-p", pid]) or ""):
+    if common_claim.waiter_matches(pid):
         return "listening"
     log = common.FD + "/waiter.log"
-    line = last_line(_read(log))
+
+    def last_waiter_line():
+        return next((line for line in reversed(_read(log).splitlines())
+                     if not re.match(r"^[^ ]+ [0-9]+ Claude limit ", line)), "")
+
+    line = last_waiter_line()
     if not line:
         return "down: no waiter has run yet; the end of the next turn starts one"
     if not _ended(line):
@@ -536,7 +544,7 @@ def waiter_state():
                         f"time to say why (its last line: {_cut(line, '.*? .*? ')})\n")
         except OSError:
             pass
-    line = last_line(_read(log))
+    line = last_waiter_line()
     try:
         t = int(os.stat(log).st_mtime)
     except OSError:
