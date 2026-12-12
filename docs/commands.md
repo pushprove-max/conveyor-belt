@@ -1006,7 +1006,11 @@ Plans:
   change it there. Both commands need the current revision. Wait for runs and reviews to end and finish any filing first.
   Conveyor keeps the files, costs and issue numbers. It sets `deletedAt` to the UTC time on delete and to `null` on restore.
 - `plan list` prints active plans as a JSON array, newest first, with what each one spent. Use `plan list --all`
-  to include Trash and read the revision for a restore. A plan's `runUsd` is
+  to include Trash and read the revision for a restore.
+  While a run or review is in progress, `live` gives its number (`run`), `kind` (`start`, `chat`, `mockup` or
+  `review`) and start time (`startedAt`). `alive` is false if the runner has gone. `lastOutputAt` gives the last
+  write to the output file. `usd` gives the cost so far. Each is `null` until Conveyor can read it.
+  A plan's `runUsd` is
   the mean cost of one run of the plan, from the runs that have a price, or `null` when no run has one. Its `title` is
   the first line of the first message you sent to the plan, 80 characters at most. If you rename the plan,
   `plan list` also returns `name`. The Board shows `name` in place of `title`. Its `ground` is the grounding

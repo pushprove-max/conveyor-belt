@@ -10,6 +10,31 @@
 # pl_setup: a main with no issue and the stand-in for the four CLIs.
 . "$(dirname "${BASH_SOURCE[0]}")/helpers/plan.sh"
 
+# A running record hid both the mockup's progress and the death of its runner.
+t_planlivemockup() {
+  local id d a b before after
+  pl_setup
+  id=$(loop plan start --cli claude --model claude-sonnet-5-5 --effort high "$STUB/pl-msg") || fail "plan start failed"
+  pl_wait "$id" 'done'
+  d=$ST/plans/$id
+  touch "$STUB/pl-hold" "$STUB/pl-spend"
+  echo 10000 > "$STUB/pl-tokens"
+  loop plan mockup "$id" "$STUB/pl-msg" || fail "mockup failed to start"
+  # The watcher copies the CLI's usage asynchronously. Only the output file shows when list can price it.
+  wait_until "[ -s '$d/runs/2.out' ]" || fail "no mockup usage"
+  read -r a b < "$STUB/pl-tree"
+  before=$(loop plan list)
+  # Kill the runner first so it cannot mark the run finished when the stub exits.
+  kill -KILL "$(pl_rec "$id" .pid)" "$a" "$b" || fail "could not end the runner and stub"
+  after=$(loop plan list)
+  loop plan stop "$id" || fail "could not clean up the dead run"
+  jq -e '.[0] | .kind == "mockup" and .live.kind == .kind and .live.run == 2 and .live.alive == true
+    and .startedAt == .live.startedAt and (.live.startedAt | fromdate) > 0
+    and (.live.lastOutputAt | fromdate) >= (.startedAt | fromdate) and .live.usd > 0' <<<"$before" >/dev/null \
+    || fail "missing live mockup data: $before"
+  jq -e '.[0] | .state == "running" and .live.run == 2 and .live.alive == false' <<<"$after" >/dev/null \
+    || fail "a dead mockup runner still looked alive: $after"
+}
 # A plan used MODELS0 and refused a Codex model the pack allows, then quoted the stale list.
 t_planmodels() {
   local id out rc

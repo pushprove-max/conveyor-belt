@@ -11,7 +11,7 @@
 #   <id>/plan.json      its record, each write to a new file then moved over it (plansave()): {id, planRev (1 at the
 #                       start, one more at each write), cli, model, effort, planusd (its cap in dollars), state (running,
 #                       done, stopped, failed or timed out), run (the number of its last run), pid and pstart (its live
-#                       runner), created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
+#                       runner), kind and startedAt of that run, created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
 #                       there is one, draftRun (the last draft turn's run, plango()), draftFrom ({of: plandraftof(),
 #                       mockup: the newest mockup version or null}, at the start of that turn, before its prompt is
 #                       read, plango()) and draftOf (draftFrom's of, when a draft saved its batch, plandraftsave()),
@@ -259,14 +259,19 @@ plango() {
   # A step's seat goes in the record before the runner starts: the runner reads its seat there (planrun()).
   [ -z "${5:-}" ] || plansave "$id" '. + {cli: $c, model: $m, effort: $e}' --arg c "$cli" --arg m "$model" --arg e "$effort" || return 1
   # The start event goes in before the runner starts. Bug: written after, a fast run's text came before its start.
-  planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg c "$cli" --arg m "$model" --arg e "$effort" \
+  local started kind=chat
+  started=$(clock) || return 1
+  if [ "$mk" = mockup ]; then kind=mockup
+  elif [ "$n" = 1 ] || { [ -z "$2" ] && [ "$(jq -r .kind <<<"$r")" = start ]; }; then kind=start
+  fi
+  planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$started" --arg c "$cli" --arg m "$model" --arg e "$effort" \
     --arg sh "${PLANSHARED:-}" '{run: $n, kind: "start", time: $now, cli: $c, model: $m, effort: $e} + (if $sh == "" then {} else {sharedAccount: true} end)')" || return 1
   # The runner holds no lock of this process's, and no descriptor of the caller's: it lives on after the command ends.
   ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; planrun "$id" "$n" "$left" ) >> "$d/runs/$n.err" 2>&1 < /dev/null 8>&- {PIX}>&- {PLK}>&- &
   p=$!; ps=$(p_started "$p")
-  plansave "$id" '. + {state: "running", run: $n, pid: $p, pstart: $ps, reason: null}
+  plansave "$id" '. + {state: "running", run: $n, pid: $p, pstart: $ps, kind: $kind, startedAt: $started, reason: null}
     + (if $k == "mockup" then {mockupRun: $n} elif $k == "draft" then {draftRun: $n, draftFrom: {of: $of, mockup: (if $v == "" then null else "v\($v)" end)}} else {} end)' \
-    --argjson n "$n" --argjson p "$p" --arg ps "$ps" --arg k "$mk" --arg of "${df:-}" --arg v "${dv:-}" || return 1
+    --arg kind "$kind" --arg started "$started" --argjson n "$n" --argjson p "$p" --arg ps "$ps" --arg k "$mk" --arg of "${df:-}" --arg v "${dv:-}" || return 1
 }
 # The Claude account a plan's run uses, "" for the default login, else why there is none (exit 1). Through a proxy
 # (proxyroute(), the builder's route), which spends no usage limit, the builder's account; on the subscription the

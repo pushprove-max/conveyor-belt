@@ -44,6 +44,33 @@ planidle() {
 plantrash() {
   planidle "$1" && plansave "$1" ".deletedAt = $2"
 }
+# Read the runner from the same plan and round that planlist returns. A dead runner still needs a stop or retry.
+planlive() {
+  local r pid ps n kind cli model effort seat o mt u alive=false usd=null paid=null
+  r=$(jq -cs 'if .[5].state == "running" then .[5] |
+      {run: .round, kind: "review", startedAt: .created, pid, pstart} + ([.seats[]? | select(.role == "judge")][0] // {})
+    elif .[0].state == "running" then .[0] |
+      {run, kind, startedAt, pid, pstart, cli, model, effort}
+    else empty end') || return 1
+  [ -n "$r" ] || { echo '{}'; return 0; }
+  jqget "$r" pid pid pstart ps run n kind kind cli cli model model effort effort seat seat || return 1
+  p_alive "$pid" "$ps" && alive=true
+  o=$PLANS/$1/runs/$n.out
+  if [ "$kind" = review ]; then
+    # Blind reviewers post spend before the judge runs. Only the judge streams to a visible file.
+    o=$PLANS/$1/reviews/$n/seats/$seat.out
+    if [ -s "$PLANS/spend.jsonl" ]; then
+      paid=$(jq -cs --arg p "$1" --argjson n "$n" --arg k "$seat" '[.[] | objects |
+        select(.plan == $p and .review == $n and (.seat | tostring) != $k) | .usd] | add' "$PLANS/spend.jsonl") || return 1
+    fi
+  fi
+  mt=$(p_mtimes "$o") || mt=null
+  if [ -s "$o" ] && u=$(planuse "$cli" "$model" "$effort" "$o") && [ -n "$u" ]; then
+    usd=$(printf '[%s]' "$u" | stepsusd)
+  fi
+  jq -c --argjson alive "$alive" --argjson mt "${mt%% *}" --argjson usd "$usd" --argjson paid "$paid" \
+    '{live: {run, kind, startedAt, alive: $alive, lastOutputAt: ($mt | if . then todate else null end), usd: ($paid + $usd)}}' <<<"$r"
+}
 # List active plans by default. With --all, include plans in Trash.
 # Return one JSON array, newest first, each record with spent (planspent()), saved (plansaved()),
 # mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
@@ -56,7 +83,7 @@ plantrash() {
 # Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
 # --rev` made on that list wrote over the newer choice; or a Decisions tick that its decisions did not give.
 planlist() {
-  local f id state u b frozen out=()
+  local f id state u b live frozen out=()
   [ -d "$PLANS" ] || { echo '[]'; return 0; }
   u=$(planseatusd) || return 1
   (
@@ -81,8 +108,9 @@ planlist() {
       [ ! -f "$PLANS/$id/filing/batch.json" ] || frozen=true
       b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" list && planshared "$id" \
         && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id" && planpins "$id") \
+        && live=$(planlive "$id" <<<"$b") \
         && out+=("$(jq -cs --argjson frozen "$frozen" --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 13 then .[0] + {frozen: $frozen, ground: (.[0].ground // "pending"), spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
-          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11], pins: .[12]} else error("not 13 values") end' <<<"$b")") \
+          seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11], pins: .[12]} + $live else error("not 13 values") end' --argjson live "$live" <<<"$b")") \
         || exit 1
     done
     [ ${#out[@]} -gt 0 ] || { echo '[]'; exit 0; }
