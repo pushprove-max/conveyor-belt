@@ -479,7 +479,9 @@ function pkgs(name, from, seen = new Map()) {
 // (RUN) under the permission model: it may read RUN_READS and the folders of jsdom and its dependencies (pkgs()) alone,
 // write no file, start no process and no worker; its environment is empty, the HTML comes on stdin and it loads no
 // resource. Node's permission model does not limit the network, so the child fails each socket connect itself
-// (mockup-run.mjs's noNet). Throws as readCapped() does, when the child fails or
+// (mockup-run.mjs's noNet). The child's own realm makes no code from a string (--disallow-code-generation-from-strings),
+// so a mockup that takes the constructor of a host function jsdom gives it (setTimeout) gets no code run beside the
+// child's, and no node built-in (a UDP socket) that noNet does not cover. Throws as readCapped() does, when the child fails or
 // takes over wait ms (it is then killed with SIGKILL, which its code cannot catch), and when its output is not a list
 // of {kind, text} strings. A click the child refuses (its exit CLICK_EXIT) throws its message, with click set.
 export function ran(arg, wait = DATA_WAIT_MS, clicks = []) {
@@ -522,7 +524,7 @@ function runChild(arg, wait, mode, clicks) {
   const html = readCapped(address(arg).file);
   const mods = [...pkgs('jsdom', path.dirname(RUN))].flat();
   const reads = [...RUN_READS.flatMap((f) => [f, fs.realpathSync(f)]), ...mods];
-  const r = spawnSync(process.execPath, ['--permission', ...reads.map((f) => `--allow-fs-read=${f}`), RUN, mode, ...clicks],
+  const r = spawnSync(process.execPath, ['--permission', '--disallow-code-generation-from-strings', ...reads.map((f) => `--allow-fs-read=${f}`), RUN, mode, ...clicks],
     { input: html, env: {}, timeout: wait, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' });
   if (r.error && r.error.code === 'ETIMEDOUT') throw new Error(`its scripts did not finish in ${wait} ms`);
   if (r.error) throw r.error;

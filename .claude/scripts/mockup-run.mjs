@@ -6,8 +6,10 @@
 // (bare()) once it loaded and after each click, or with no labels the views walk() opens. A click click() refuses exits CLICK_EXIT with its message on stderr. A stored mockup is untrusted HTML: ran() starts
 // this file under node's permission model (no file write, no child process, no worker, reads of this file, the
 // code it imports and the folders of jsdom and its dependencies alone, and a SIGKILL at the timeout) with an empty environment, so its code reaches no other file.
-// Node's permission model leaves the network open, so this process connects to no host (noNet below).
+// Node's permission model leaves the network open, so this process connects to no host (noNet below). ran() also
+// starts it with --disallow-code-generation-from-strings, so a mockup reaches none of node's realm (syntaxOnly below).
 import net from 'node:net';
+import vm from 'node:vm';
 import { items, controls, jsdom, frame, click, CLICK_EXIT } from './mockup-diff.mjs';
 
 // noNet: every socket connect of this process fails, before its name lookup, as a refused connection does. jsdom's
@@ -17,6 +19,15 @@ net.Socket.prototype.connect = function noNet() {
   process.nextTick(() => this.destroy(new Error('mockup-run.mjs: a mockup connects to no host')));
   return this;
 };
+
+// syntaxOnly: node's realm makes no code from a string here, as jsdom's timers and other functions are of that realm,
+// and `setTimeout.constructor('return process')()` gave a mockup node's process and so a UDP socket noNet does not
+// block. jsdom checks an on... attribute's syntax with this realm's Function(body), so Function only compiles its last
+// argument (the body) and throws its SyntaxError, and gives back no function to run.
+globalThis.Function = new Proxy(Function, {
+  apply(target, self, args) { vm.compileFunction(String(args.at(-1) ?? '')); },
+  construct(target, args) { vm.compileFunction(String(args.at(-1) ?? '')); return {}; },
+});
 
 const [mode, ...labels] = process.argv.slice(2);
 if (mode !== 'items' && mode !== 'html') {
