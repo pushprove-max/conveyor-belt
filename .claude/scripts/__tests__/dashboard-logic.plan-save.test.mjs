@@ -220,6 +220,21 @@ test('mockup lab: a PUT that waited while another tab saved a pin sends that pin
   assert.deepEqual(sent.map((l) => l.map((p) => [p.num, p.status])), [[[1, 'open'], [2, 'addressed'], [3, 'open']]]);
 });
 
+test('mockup lab: a queued save after refusal must not move an open edit and reply to the other tab’s pin', async () => {
+  const { host, dr, st } = await refused(), timers = [];
+  Object.assign(MKW, { setTimeout: (fn) => timers.push(fn), fetch: async () => ({ ok: true, status: 200 }) });
+  try {
+    const api = { plan: { id: 'p1' }, repo: 'r', paint() {} };
+    MK.change(st, api, 'Edited pin #200', () => { st.pins[199].note = 'Tab A'; });
+    st.draft = { kind: 'pin', editId: 'pin-200', text: 'Another edit' };
+    st.reply = { id: 'pin-200', text: 'On it' };
+    MK.stateOf(dr, readAt(host.concat(pin(200)), MK.mark()));
+    await fire(timers);
+    assert.deepEqual([st.draft.editId, st.reply.id], ['pin-202', 'pin-202']);
+    assert.equal(st.pins.find((p) => p.id === st.reply.id).note, 'Tab A');
+  } finally { delete MKW.setTimeout; delete MKW.fetch; }
+});
+
 // Review E3 of the fourth follow-up. Bug it catches: a merge that dropped pin 1 (deleted in another tab) left its open
 // edit and reply on it: the composer said "New pin" and its Save failed, and the reply's text was lost unsaid.
 test('mockup lab: an edit and a reply open on a pin another tab deleted are closed, the reply\'s text said', async () => {

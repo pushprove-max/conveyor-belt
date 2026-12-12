@@ -903,7 +903,10 @@ pins and **Undo** goes away. If you click **Undo** then, the lab shows those pin
 click **Undo** before the Board kept your last change, it cancels that change, adds the other tab's pins to yours and
 keeps them. If the lab sends your pins before it reads the pins that another tab kept, the build host refuses them,
 so it does not remove those pins. The stage tells you why. The lab adds those pins at its next read of the plan and
-sends your pins again at your next change. If the Board read the plans while it sent your pins, the lab reads the
+sends your pins again at your next change. If two tabs use the same number for different pins, the lab gives your
+pin a new number. An open reply or edit stays with your pin.
+
+If the Board read the plans while it sent your pins, the lab reads the
 plans again before it sends your next change or **Undo**, so it also keeps the pins that another tab kept at that
 time. If that read fails, the stage tells you why, and the Board tries again at your next change. If the other tab
 deleted or changed a pin after your change of it, **Undo** of that change keeps the other tab's pin as it is. The lab

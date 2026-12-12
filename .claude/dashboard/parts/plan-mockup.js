@@ -234,6 +234,8 @@
         const id = `pin-${next}`;
         out.push({ ...m, num: next, id });
         if (st.active === m.id) st.active = id;
+        if (st.draft && st.draft.editId === m.id) st.draft.editId = id;
+        if (st.reply && st.reply.id === m.id) st.reply.id = id;
       }
     });
     return out;
