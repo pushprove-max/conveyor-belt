@@ -473,6 +473,7 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
   assert.equal(PF.gate(p, st).ok, false);
   st.yes[2] = two.section;
   assert.equal(PF.gate(p, st).ok, true, 'File is on once the wording now has your yes');
+  assert.equal(PF.gate({ ...p, filing: { state: 'done', issues: [] } }, st).ok, false, 'an incomplete journal must not allow a second filing');
   // A pass cannot follow a changed review or artifact even when planRev stays at 3.
   p.round = { round: 1, findings: [{ id: 'F1', decided: 0 }] };
   st.pre.key = PF.preKey(p);
@@ -531,6 +532,9 @@ test('plan file batchOf: refuses a UI child with no ranges, bad ranges or anothe
     section: null, approved: false, benefit: 'ok', ...more });
   const ui = { ui: true, mockupLines: 'Mockup lines: M1-5' };
   const ok = (two) => PF.batchOf({ batch: [x(1), x(2, two)] }).error === '';
+  const batch = Array.from({ length: 41 }, (_, i) => x(i + 1));
+  assert.equal(PF.batchOf({ batch: batch.slice(0, 40) }).list.length, 40);
+  assert.ok(PF.batchOf({ batch }).error, 'a 41st issue must not reach filing');
   assert.ok(ok({ ...ui, mockupRanges: [[1, 5]] }));
   assert.ok(ok({ ...ui, mockupRanges: 'conveyor: planissues: issue 2: refused' }), 'the filing\'s refusal');
   assert.ok(!ok({ ...ui }), 'no ranges');

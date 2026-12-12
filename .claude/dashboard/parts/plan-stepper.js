@@ -86,10 +86,12 @@
   }
   const nameOf = (plan) => [plan.name, plan.title].find((v) => typeof v === 'string' && v.trim());
   const titleOf = (plan) => nameOf(plan) || `Plan ${plan.id}`;
-  function confirmation(h, ctx, repo, plan, a, api) {
+  function confirmation(h, ctx, repo, plan, dr, api) {
+    const a = dr.armed;
+    const file = a.act === 'file' ? window.PLAN_FILE.gate(plan, window.PLAN_FILE.stateOf(dr, plan.id)) : null;
     const stop = a.act === 'stop', paid = !stop && a.act !== 'file';
     const titles = { start: 'Start plan', resume: 'Planner', stop: a.body.round ? 'Stop Review' : 'Stop Planner',
-      step: a.chat ? 'Message' : 'More options', mockup: 'Mockup', draft: 'Draft', review: 'Review', file: 'File' };
+      step: a.chat ? 'Message' : 'More options', mockup: 'Mockup', draft: 'Draft', review: 'Review', file: file?.label };
     const dialog = h('dialog', 'modal-card plan-confirm'), head = h('div', 'plan-start-foot');
     dialog.setAttribute('aria-labelledby', 'plan-confirm-title');
     dialog.addEventListener('cancel', api.disarm);
@@ -99,6 +101,8 @@
     const fill = (tag, cls, text) => ctx.text.fill(h(tag, cls), text, '', new Set(), 'why');
     const detail = h('div', 'plan-bar');
     detail.append(h('strong', null, `Confirm (${a.words}):`), fill('span', 'plan-bar-what', a.label));
+    if (file) detail.append(fill('div', 'why-block',
+      `Project ${repo} · ${file.count}. All stay held. This writes to GitHub.`));
     if (a.body.message) detail.append(fill('div', 'why-block', a.body.message));
     if (a.act === 'resume') detail.append(h('span', null, 'Run the unanswered turn again. This costs money.'));
     if (stop) detail.append(h('span', null, `Costs already incurred stay. Plan spend is ${spendOf(ctx, plan)}.`));
@@ -129,7 +133,7 @@
     if (plan?.run && plan.draftRun === plan.run && CT().planResumable(plan)) {
       box.append(ctx.text.fill(h('strong', 'why-block'), `Draft · ${plan.reason || plan.state}`, '', new Set(), 'why'));
     }
-    if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr.armed, api));
+    if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr, api));
     if (dr.busy) box.append(ctx.chip('Working…', 'info'));
     if (plan && CT().planAtCap(plan)) {
       box.append(h('strong', null, 'Run refused'), h('span', null, 'This plan reached its cap. Start a new plan with a new budget.'),

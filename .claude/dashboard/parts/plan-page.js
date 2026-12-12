@@ -666,7 +666,7 @@
   // a pass, or a refusal (409) with the batch validator's own line; any other answer (no host, a time limit) is no
   // answer of the validator, and goes to the bar. The host checks the plan as it is when the preflight runs, which may
   // be a later rev than the one shown: so the plan list is read again after the answer, and the answer is kept on the
-  // same rev. A pass also needs unchanged artifacts and review. A refusal still explains a concurrent accept.
+  // same rev with unchanged artifacts and review. The bar still explains a concurrent accept.
   function preflight() {
     const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p || dr.busy) return;
@@ -681,7 +681,7 @@
         return readNow(repo).then(() => {
           const r = readOf(repo), latest = plansIn(r).find((x) => x.id === p.id) || {}, now = latest.planRev;
           const key = window.PLAN_FILE.preKey(latest);
-          const kept = !r.failed && now === rev && (!res.ok || key === before);
+          const kept = !r.failed && now === rev && key === before;
           if (kept) st.pre = { rev, key, ok: res.ok, text };
           else if (!r.failed && now === rev) st.pre = { rev };
           // The answer shows in stage 5 only while it is kept and stage 5 is open; else it goes to the bar, so it is
@@ -836,18 +836,14 @@
       body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy, seat: seatFor, pick, draft: armDraft,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
         paint: () => redraw(view.repo), review: armReview, decide: decideFinding, decision: toDecision, pin: toPin })];
+    } else if (s.n === 5 && s.open) {
+      body = [window.PLAN_FILE.el(h, ctx, { plan, button, pick, showChat, reread, repo: view.repo, dr, busy,
+        paint: () => redraw(view.repo), preflight, file: () => run('file', false), draft: armDraft, approve: approveVisible, decision: toDecision })];
     } else body = [];
     foot.append(button(h, 'Previous stage', 'btn', 'plan-prev', false, () => st.at <= 2 ? screen('list') : pick(st.at - 1)),
       h('span', 'board-from', `Stage ${st.at} of ${st.stages.length} · Progress comes from saved artifacts, not clicks`),
       button(h, 'Next stage', 'btn btn-primary', 'plan-next', !next || !next.open, () => pick(st.at + 1)));
-    // Every stage draws the chat, then the foot, as the mockup orders them; stage 5 draws both after its split of left
-    // column and sticky preview (parts/plan-file.js).
-    let tail = [chatEl(h, ctx, dr, plan), foot];
-    if (s.n === 5 && s.open) {
-      body = [window.PLAN_FILE.el(h, ctx, { plan, button, reread, repo: view.repo, dr, busy, paint: () => redraw(view.repo), preflight, file: () => run('file', false), draft: armDraft, approve: approveVisible, decision: toDecision }, tail)];
-      tail = [];
-    }
-    right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...body, ...tail);
+    right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...body, chatEl(h, ctx, dr, plan), foot);
     return right;
   }
   // Each plan keeps its own unsent line and position in the project's history.

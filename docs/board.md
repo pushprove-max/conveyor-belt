@@ -937,10 +937,10 @@ a mockup version that was saved again since has no button. When a new review rou
 closed. If the Board cannot read the review, the stage tells you why. If it cannot read some findings, the stage tells
 you how many it did not show.
 
-**Issues** is the fifth stage. It shows the plan's batch of issues in a box that stays in view when you
-scroll in a wide window: `@1` is the umbrella, and `@2` to `@N` are its children, in the order they are filed. Beside the box,
-**Decisions locked in this batch** shows each saved decision with its chosen option. Before the planner stores a
-batch, its name is **Decisions saved in the plan**. Click **Edit** to open that decision on the Decisions stage.
+**Issues** is the fifth stage. Check the revision at the top. **Review** opens the review of this plan.
+The batch has 2 to 40 issues. Conveyor files the parent `@1` first, then its children in order.
+Below the issues, **Decisions locked in this batch** shows each saved decision with its chosen option. Before the planner stores a
+batch, its name is **Decisions saved in the plan**. Click a pick such as **D1 · A** to open that decision.
 Under it, **Mockup control map (verified MOCKUPCTL)** shows each line that draws a control, as
 `M<line> <tag> "<label>"`, with the chip `@k` of each issue whose `Mockup lines:` range holds that line. The map
 shows the mockup that the batch names, which is the mockup the filing checks. With no batch, or a batch with no
@@ -950,14 +950,13 @@ refused (for example, because the plan no longer has its mockup). A line that
 no issue's range holds has the chip **No issue**. When the filing will refuse the `Mockup lines:` line of an issue,
 because of its form or because a range goes past the last line of the batch's mockup, a chip shows the filing's
 reason. While the Board reads the mockup, the card says **Reading the
-mockup**. A plan with no mockup shows **The plan has no mockup.** The chat, then the stage buttons, are under the box and
-the cards, the full width of the page. In a narrow window, the box comes under the cards. Each issue shows its
+mockup**. A plan with no mockup shows **The plan has no mockup.** Each issue shows its
 title and its states: **Created**, **Held**, **Visible change**, **Benefit** and **Mockup registration**. Open **Exact
 Markdown body, as it is filed** to see the body as GitHub gets it, with the plan's line at its end. A `Depends on:`
 line names `@k` by its issue number once `@k` is filed. **Run preflight** does each check of the filing on the build
-machine, and files nothing. If a check fails, the box shows the first refusal of the batch validator, in its own words,
-with each line it gives, for example each mockup control that no issue builds. Under the refusal, **Draft the issues
-again** asks the planner to write the plan and its issues again. Tell the planner in the chat what to change first,
+machine and files nothing. Click **✓ Preflight passed** to check again. If a check fails, the first refusal appears
+above the issues with each line from the validator. **Ask for a fix** opens chat. **Draft again** asks the
+planner to write the plan and its issues again. Tell the planner in the chat what to change first,
 for example the wording of an issue: the draft reads the whole chat. It asks you to confirm in the dialog. When the draft
 stores a new batch, review the plan again, then run the preflight again.
 Run preflight again after a new review, a change to a finding or a change to the draft, decisions or mockups.
@@ -965,11 +964,12 @@ A pass expires even if the revision stays the same.
 If this stage closes while the preflight runs, the bar shows the answer.
 If the stored batch is not one that a filing takes, the box shows no issues, the stage gives no count of them, and its stage button says "Batch refused": run the preflight to see why. **File N held issues** is on only when the preflight of the plan's revision now passes, and you approved
 each visible change. An issue with a section `## What customers or staff will see` that names a change shows
-**Approve visible wording** in its row of chips, with the wording under that row. A `Visible change approved:` line in the body is not your yes. Your yes holds only for
+**Approve wording** beside the words. A `Visible change approved:` line in the body is not your yes. Your yes holds only for
 that wording. If the planner changes the wording, the yes is
 cancelled and the issue shows **Wording changed: approve it again**. The yes stays in this browser tab only, and puts
-no `Visible change approved:` line in the issue. **File** asks you to confirm in the dialog, with the
-plan's revision. If the plan is at another revision when the filing starts, for example because another session
+no `Visible change approved:` line in the issue. Check the project, count and revision in the dialog.
+**Confirm action** files the issues on GitHub and leaves them held. **Close** and **Cancel** send nothing.
+If the plan is at another revision when the filing starts, for example because another session
 drafted the batch again, nothing is filed and the bar shows why. Only an admin can run a preflight or file a plan.
 
 If a filing stops part way, the box shows the filing journal: a line for each issue that tells you if it is filed,
@@ -977,9 +977,9 @@ held, attached to `@1` and has its mockup, or is not filed. It also tells you wh
 issue that the filing did not get a link for, look for it on GitHub, then run `conveyor.sh plan file <id> --found <its
 link>` if it is there, or `conveyor.sh plan file <id> --not-filed` if it is not. The filing then goes on from the
 first issue that is not filed, and files no issue twice. When no issue waits for you, **Go on with the filing** goes
-on from the first step that is not done. If the filing command ended before the filing did, the box says so, and **Go
-on with the filing** goes on. A filed issue shows **Hold not confirmed yet** until the filing holds it and takes its
-built label off.
+on from the first step that is not done. Before you confirm, the Board shows how many issues are left to file.
+If the filing command ended before the filing did, the box says so, and **Go on with the filing** goes on.
+A filed issue shows **Hold not confirmed yet** until the filing holds it and takes its built label off.
 
 Click **Chat** in a saved plan to read its conversation. **Close** returns to the section without sending.
 **Decisions**, **Mockup**, **Review** and **Issues** close chat and open that section.

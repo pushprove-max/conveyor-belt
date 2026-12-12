@@ -35,7 +35,7 @@ const STOPPED = { state: 'stopped', reason: 'planissues ended with exit 124: gh:
 // The journal a filing that ended well leaves on plan p (commands/plan-file.sh writes state done): each issue filed
 // and held.
 const filed = (p) => ({ state: 'done', reason: null, running: false, issues: p.batch.map((x) =>
-  issue(x.at, x.title, { state: 'filed', url: `https://github.com/o/r/issues/${100100 + x.at}`, number: 100100 + x.at, ready: true })) });
+  issue(x.at, x.title, { state: 'filed', url: `https://github.com/o/r/issues/${100100 + x.at}`, number: 100100 + x.at, ready: true, attached: x.at === 1 ? null : true, mockup: x.ui })) });
 // A mockup version's text with 5 lines that MOCKUPCTL counts (2, 3, 5, 6 and 7), and the bodies of a batch whose @2
 // and @3 build lines 2-3 and 5-6 of it: line 7 is in no range.
 const MOCK = '<!doctype html>\n<h1>Inbox</h1>\n<button type="button">Send <b>now</b></button>\n<p>Text</p>\n<a href="#">Help</a>\n<div role="tab">Feed</div>\n<summary>More</summary>';
@@ -202,7 +202,11 @@ test('Preflight shows the batch validator\'s own refusal, and File stays off unt
   assert.equal(why(w), 'The preflight refused the batch: fix it, then run Preflight again.');
   await preflight(w, 200, `conveyor: plan ${ID} passes each check of its filing; nothing filed`);
   assert.ok(!$(w, '.plan-file-refusal'), 'a pass takes the refusal away');
-  assert.match($(w, '.plan-file-pre').textContent, /Checks pass/);
+  assert.equal($(w, '#plan-preflight').textContent, '✓ Preflight passed');
+  await preflight(w, 409, 'Missing `Clear filter` on @3');
+  assert.equal(w.planPosts.length, 3, 'the passed button checks again');
+  assert.equal($(w, '.plan-file-refusal code').textContent, 'Clear filter');
+  assert.equal($(w, '#plan-preflight').textContent, 'Run preflight');
 });
 
 // Bug it catches: the host's answer kept on the rev the page showed when Preflight was clicked, though another session
@@ -221,12 +225,13 @@ test('a preflight answer of a plan that changed while it ran is not kept on the 
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 4, round: { round: 2, state: 'running', key: { planRev: 4 }, seats: [] } }]) });
   await preflight(w, 200, 'passes');
   assert.equal(why(w), 'The plan or review changed. Run preflight again.');
-  assert.doesNotMatch($(w, '#plan-file-preview').textContent, /Checks pass/);
+  assert.equal($(w, '#plan-preflight').textContent, 'Run preflight');
   // `plan decide <id> <finding> accept` in another session: the review is stale, the rev is still 4.
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 4, saved: { ...PLAN.saved, review: false } }]) });
   await preflight(w, 409, 'conveyor: plan 0123456789ab: its last review is stale');
   assert.ok($(w, '#plan-file-preview'), 'stage 5 stays open on the plan\'s batch');
-  assert.match($(w, '.plan-file-refusal').textContent, /conveyor: plan 0123456789ab: its last review is stale/);
+  assert.ok(!$(w, '.plan-file-refusal'), 'a stale refusal cannot replace the current result');
+  assert.match($(w, '#plan-bar').textContent, /its last review is stale/);
 });
 
 // Bug it catches: with File armed, a refused preflight after another session's Accept made the review stale (no new
@@ -243,12 +248,12 @@ test('a refused preflight that drops an armed File keeps the validator\'s line i
   await preflight(w, 409, stale);
   assert.ok(!$(w, '#plan-confirm'), 'File is no longer armed');
   assert.match($(w, '#plan-bar').textContent, /File is no longer armed/);
-  const shown = $(w, '.plan-file-refusal').textContent;
-  assert.ok(shown.includes(stale), `the validator's line is in stage 5, which stays open on the batch: ${shown}`);
+  const shown = $(w, '#plan-bar').textContent;
+  assert.ok(shown.includes(stale), 'the bar explains the discarded refusal');
 });
 
 // A refused batch needs a new draft on the revision shown, with a replacement warning.
-test('a refused preflight offers Draft the issues again, sent on its rev', async () => {
+test('a refused preflight offers Draft again, sent on its rev', async () => {
   const w = await page(PLAN);
   assert.ok(!$(w, '#plan-file-draft'), 'no draft before a refusal');
   await preflight(w, 409, 'conveyor: issue 2: the wording of its Done when names no check');
@@ -270,12 +275,9 @@ test('a change of the visible wording cancels its yes, and File stays off until 
   assert.equal(chip(w, 2, 'visible'), 'Visible change needs your yes');
   assert.ok(fileOff(w));
   assert.equal(why(w), 'Approve the visible change of @2 first.');
-  // Bug it catches: the yes button drawn under the wording, apart from the card's chip row (the mockup puts it beside
-  // the state chips), or the wording block moved into the row with it.
   const yes = $(w, '#plan-file-yes-2');
-  assert.equal(yes.textContent, 'Approve visible wording');
-  assert.ok(yes.parentElement.matches('.plan-file-issue[data-at="2"] > .plan-file-states'), 'the yes button is in @2\'s chip row');
-  assert.ok(yes.parentElement.nextElementSibling.matches('.plan-file-visible'), 'the wording block stays under the chip row');
+  assert.equal(yes.textContent, 'Approve wording');
+  assert.ok(yes.closest('.plan-file-visible').textContent.includes(WORDS));
   $(w, '.plan-file-issue[data-at="2"] details.plan-file-md').open = true;
   $(w, '#plan-file-preview').scrollTop = 40;
   $(w, '#plan-file-yes-2').click();
@@ -289,7 +291,7 @@ test('a change of the visible wording cancels its yes, and File stays off until 
   next(w, full());
   await settle(); await settle();
   assert.equal(chip(w, 2, 'visible'), 'Wording changed: approve it again');
-  assert.equal($(w, '#plan-file-yes-2').textContent, 'Approve the new wording');
+  assert.equal($(w, '#plan-file-yes-2').textContent, 'Approve wording');
   await preflight(w, 200, 'passes');
   assert.ok(fileOff(w), 'the yes to the old wording does not arm File');
   assert.equal(why(w), 'Approve the visible change of @2 first.');
@@ -303,16 +305,29 @@ test('a change of the visible wording cancels its yes, and File stays off until 
   assert.equal(armed(), `File the held issues of plan ${ID}`, '/file arms File');
   $(w, '#plan-cancel').click();
   await settle();
-  // The button's File: its Confirm sends one filing, the only POST since the preflight.
+  for (const action of ['close', 'cancel']) {
+    const file = $(w, '#plan-file');
+    assert.equal(file.textContent, 'File 3 held issues');
+    file.click();
+    assert.equal(armed(), `File the held issues of plan ${ID}`, 'the button arms the same File');
+    assert.match($(w, 'dialog.plan-confirm').textContent, /File 3 held issues.*rev 4.*sample.*One parent and 2 children.*All stay held/);
+    $(w, '#plan-' + action).click();
+    assert.ok(!$(w, '#plan-confirm'));
+    assert.equal(w.planPosts.length, posts, action + ' sent nothing');
+  }
   $(w, '#plan-file').click();
-  assert.equal(armed(), `File the held issues of plan ${ID}`, 'the button arms the same File');
-  $(w, '#plan-confirm').click();
+  const confirm = $(w, '#plan-confirm');
+  assert.equal(confirm.textContent, 'Confirm action');
+  confirm.click();
+  confirm.click();
   await settle(); await settle(); await settle();
   // Review F3 of #3216: File named no rev, so a batch another session drafted again after this Confirm was filed.
   assert.deepEqual(w.planPosts.slice(posts), [{ url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 4 } }], 'Confirm sends File, on the rev confirmed, to the filing route');
   // The plan list read again holds the filed journal: File is off.
   assert.ok(fileOff(w), 'File is off once the batch is filed');
   assert.equal(why(w), 'The batch is filed.');
+  assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-file-record'), (row) => row.textContent),
+    [1, 2, 3].map((n) => `@${n} filed https://github.com/o/r/issues/${100100 + n} · held${n === 1 ? '' : ' · attached to @1'}${n === 2 ? ' · mockup registered' : ''}`));
 });
 
 // Bug it catches: a filing that stopped part way shown as not filed (so filed again from @1), with no record of which
@@ -357,36 +372,46 @@ test('a filing whose command ended shows what to do next, and File goes on with 
   assert.match($(w, '.plan-file-receipt').textContent, /The filing command ended before the filing did\./);
   assert.ok(!fileOff(w), 'File goes on with the filing');
   assert.equal($(w, '#plan-file').textContent, 'Go on with the filing');
+  // The confirmation used to count the filed parent again when resuming.
+  $(w, '#plan-file').click();
+  assert.equal($(w, '#plan-confirm-title').textContent, 'Go on with the filing');
+  assert.match($(w, 'dialog.plan-confirm').textContent, /2 of 3 issues left to file\. All stay held/);
 });
 
-// Bug it catches: the parts out of the mockup's order: the preview not beside the left column of the decisions, or
-// before it (on one column the filing panel then comes before the decisions), or the foot and the chat inside the
-// split's left column rather than after the split at full width, or the foot before the chat; an Edit that does not open its decision in stage 2;
-// or visible wording shown with its backticks, not as a code span. The page's layout is not tested (jsdom has none):
-// this checks where each part is drawn.
-test('the split holds the decisions then the preview, the foot and the chat follow it, and Edit opens a decision', async () => {
-  const opts = [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }];
-  const w = await page({ ...PLAN, batch: batch('The `Start` button shows.'),
-    decisions: [{ id: 'D-01', title: 'Store', options: opts }, { id: 'D-02', title: 'Layout', chosen: 'B', options: opts }] });
-  const split = $(w, '#plan-file-preview').parentElement, node = split.parentElement;
-  assert.ok(split.classList.contains('plan-file-split'), 'the preview is a column of the split');
-  assert.equal(node.firstElementChild, split, 'the split comes first in stage 5\'s node');
-  assert.deepEqual(Array.from(split.children, (c) => c.id || c.className), ['plan-file-col', 'plan-file-preview'],
-    'the left column comes before the preview');
-  assert.ok(split.querySelector('.plan-file-col .plan-file-dec'), 'the decisions are in the left column');
-  const after = (sel) => { const n = $(w, sel); return Boolean(n) && !split.contains(n) && node.contains(n)
-    && Boolean(split.compareDocumentPosition(n) & w.Node.DOCUMENT_POSITION_FOLLOWING); };
-  assert.ok(after('#plan-next') && after('#plan-chat-log'), 'the foot and the chat come after the split, not in it');
-  assert.ok($(w, '#plan-chat-log').compareDocumentPosition($(w, '#plan-next')) & w.Node.DOCUMENT_POSITION_FOLLOWING,
-    'the foot comes after the chat, as in the mockup');
-  assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-file-dec'), (r) => r.textContent),
-    ['D-01Store: Option openEdit', 'D-02Layout: Option BEdit']);
+test('Issues opens Review, chat and each saved pick without keeping a superseded choice', async () => {
+  const options = [{ id: 'A', name: 'Tabs' }, { id: 'B', name: 'Stack' }];
+  let plan = { ...PLAN, batchFresh: true, batch: batch('The `Start` button shows.'),
+    decisions: [{ id: 'D1', title: 'Store', chosen: 'A', options }, { id: 'D2', title: 'Layout', chosen: 'B', options }] };
+  const w = await page(plan);
+  const box = $(w, '#plan-file-preview');
+  assert.ok(box.compareDocumentPosition($(w, '#plan-chat-log')) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok($(w, '#plan-chat-log').compareDocumentPosition($(w, '#plan-next')) & w.Node.DOCUMENT_POSITION_FOLLOWING);
   const v = $(w, '.plan-file-issue[data-at="2"] .plan-file-visible');
   assert.deepEqual(Array.from(v.querySelectorAll('code'), (c) => c.textContent), ['Start'], 'the wording\'s `Start` is a code span');
   assert.ok(!v.textContent.includes('`'), 'no backtick shows in the approval panel');
-  $(w, '#plan-file-dec-D-02').click();
-  await settle();
-  assert.equal($(w, '#plan-dec-2').getAttribute('aria-current'), 'step', 'Edit opens D-02 in stage 2');
+  $(w, '#plan-file-review').click();
+  assert.match($(w, '.plan-review').textContent, /Current draft · 3 issues/);
+  $(w, '#plan-rv-read').click();
+  await preflight(w, 409, 'Missing control');
+  assert.ok($(w, '.plan-file-refusal').compareDocumentPosition($(w, '.plan-file-issue')) & w.Node.DOCUMENT_POSITION_FOLLOWING);
+  $(w, '#plan-file-fix').click();
+  assert.equal(w.document.activeElement, $(w, '#plan-chat-input'));
+  $(w, '#plan-chat-toggle').click();
+  for (const [id, choice] of [['D1', 'A'], ['D2', 'B'], ['D2', 'A']]) {
+    if (id === 'D2' && choice === 'A') {
+      plan = { ...plan, planRev: 4, batch: batch('Stack changed to tabs.'),
+        decisions: [plan.decisions[0], { ...plan.decisions[1], chosen: choice }] };
+      w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plan]) });
+      await preflight(w, 200, 'passes');
+    }
+    assert.equal($(w, '[data-markdown="@2"] pre').textContent, plan.batch[1].body);
+    const pick = $(w, '#plan-file-dec-' + id);
+    assert.equal(pick.textContent, id + ' · ' + choice);
+    pick.click();
+    assert.equal($(w, '#plan-dec-' + id.slice(1)).getAttribute('aria-current'), 'step');
+    assert.equal($(w, '#plan-opt-' + choice).getAttribute('aria-pressed'), 'true');
+    $(w, '#plan-stage-5').click();
+  }
 });
 
 // The Mockup control map card's rows, a row a control line of the newest mockup: its text and its chips.
@@ -412,13 +437,13 @@ test('the Mockup control map follows the decisions card, a row a control line wi
 // revision and another choice (the timer's or Preflight's read of the list): the rows and the choice must be the new ones.
 test('after the plan list changes the batch and a decision, the next draw shows the new rows and the new choice', async () => {
   const w = await page(MAPPED);
-  assert.equal($(w, '.plan-file-dec').textContent, 'D-01Store: Option openEdit');
+  assert.equal($(w, '.plan-file-dec').textContent, 'D-01 · openStore');
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...MAPPED, planRev: 4, batch: mapped('M2', 'M3, M5-7'),
     decisions: [{ ...MAPPED.decisions[0], chosen: 'B' }] }]) });
   await preflight(w, 200, 'passes');  // its answer reads the plan list again and draws the page
   assert.deepEqual(ctlRows(w), [['M2 h1 "Inbox"', '@2'], ['M3 button "Send now"', '@3'], ['M5 a "Help"', '@3'],
     ['M6 div "Feed"', '@3'], ['M7 summary "More"', '@3']]);
-  assert.equal($(w, '.plan-file-dec').textContent, 'D-01Store: Option BEdit');
+  assert.equal($(w, '.plan-file-dec').textContent, 'D-01 · BStore');
   assert.equal(w.mockupReads, 1, 'the same mockup version is read once');
 });
 

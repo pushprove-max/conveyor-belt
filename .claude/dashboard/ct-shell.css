@@ -513,17 +513,7 @@ h4.plan-md-h { color: var(--muted); }
   .plan-dec-rail .onboard-steps { flex-direction: column; }
   .plan-dec-main .options-grid { grid-template-columns: minmax(0, 1fr); }
 }
-/* Plan's File held issues (stage 5, parts/plan-file.js): the batch preview stays in view under the head as the page
-   scrolls, and scrolls inside itself; each issue is a card with its states as chips and its exact Markdown body as
-   written, wrapped with no sideways scroll. */
-.plan-file-preview { position: sticky; top: calc(var(--head-h, 64px) + var(--sp-2)); max-height: calc(100vh - var(--head-h, 64px) - 2 * var(--sp-2));
-  overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2); }
-/* The split holds the left column (the stage's heading, decisions and control map) beside the preview; the foot and
-   the chat come after the split, full width (.plan-file-page). At 960 px and below the split is one column: the left
-   column first, then the preview. */
-.plan-file-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(22rem, 1.15fr); gap: var(--sp-3); align-items: start; }
-.plan-file-page, .plan-file-col { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
-@media (max-width: 960px) { .plan-file-split { grid-template-columns: minmax(0, 1fr); } .plan-file-preview { position: static; max-height: none; } }
+.plan-file-preview { min-width: 0; }
 .plan-file-pre { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .plan-file-issue { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--surface-2);
   border-radius: var(--radius-sm); }
