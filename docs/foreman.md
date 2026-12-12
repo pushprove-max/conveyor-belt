@@ -259,7 +259,8 @@ costs less. To keep your servers, set `foreman.mcpConfig` in the host file to `"
 some servers, set it to the path of an MCP config file. A bad value stops setup and the launch with an error line
 that names `foreman.mcpConfig` ([Configuration](configuration.md#the-foremans-mcp-servers)).
 
-The Foreman's subagents use `claude-sonnet-5-5` by default, and the Foreman keeps its own model. Set
+The Foreman's subagents use `defaults.foremanSubagent` from `control-defaults.json`.
+If the project's Claude list lacks that default, setup tells you and uses the first model on the list. Set
 `foreman.subagentModel` in the host file to choose a different model for them, or to `"inherit"` to give them the
 Foreman's own model. Run `/conveyor-belt:setup --foreman` again
 after you change it. If the project's Claude models do not include the name, the subagents use the Foreman's model.

@@ -16,8 +16,15 @@
 PACK0='{labels: {built: "awaiting-deploy", followup: "conveyor-followup", type: "bug", priorities: ["P0", "P1", "P2"],
     areaPrefix: "area:", nonProductAreas: []},
   linkFromMain: [], push: {env: {}}, remote: "origin", models: {},
-  lanes: {research: {model: "claude-fable-5-2", effort: "medium"}},
+  lanes: {research: $research},
   privacy: {mode: "public"}, auto: {standing: []}}'
+
+researchdefault() {
+  local model
+  model=$(jq -er '.research.model' <<<"$MODELDEFAULTS") && model=$(defaultmodel claude "$model") &&
+    jq -ce --arg model "$model" '.research | .model = $model' <<<"$MODELDEFAULTS"
+}
+
 # The first test-speed survey (conveyor/README.md, The first survey): only --survey yes|no asks for it. Setup never asks
 # the question itself: with no --survey and no saved answer (test.firstSurvey) it takes no, so a new project files no
 # survey; a saved answer is kept unless --survey is given. Once the labels are there, yes files one survey issue
@@ -252,7 +259,8 @@ setup() { # as SETUP_USAGE
     b=$(git symbolic-ref --short -q refs/remotes/origin/HEAD) && b=${b#origin/} \
       || b=$(timeout 60 git ls-remote --symref origin HEAD 2>/dev/null | awk '$1 == "ref:" && $3 == "HEAD" {sub("^refs/heads/", "", $2); print $2}')
     [ -n "$b" ] || { echo "conveyor: origin's default branch could not be read; add the remote origin (git remote add origin <url>), then run setup again" >&2; return 1; }
-    mkdir -p "$(dirname "$PACK")" && jq -n --arg o "$owner" --arg t "$test" --arg b "$b" "$PACK0"' + {owner: {name: $o}, productPaths: $ARGS.positional,
+    x=$(researchdefault) || return 1
+    mkdir -p "$(dirname "$PACK")" && jq -n --argjson research "$x" --arg o "$owner" --arg t "$test" --arg b "$b" "$PACK0"' + {owner: {name: $o}, productPaths: $ARGS.positional,
         test: {command: $t, full: $t, slowIssues: false}, defaultBranch: $b}' --args "${prods[@]}" > "$PACK.new" \
       && "$HERE/lib/pack.sh" check "$PACK.new" && mv "$PACK.new" "$PACK" || { rm -f "$PACK.new"; return 1; }
     echo "conveyor: wrote the pack $PACK"
@@ -371,7 +379,7 @@ setup() { # as SETUP_USAGE
   if [ "$rl" = yes ]; then
     # A pack an earlier setup wrote has no lanes.research, which the lane's create needs: PACK0's is written in.
     packget lanes.research x || return 1
-    [ -n "$x" ] || { jq ".lanes.research = ($PACK0).lanes.research" "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
+    [ -n "$x" ] || { x=$(researchdefault) && jq --argjson research "$x" '.lanes.research = $research' "$PACK" > "$PACK.new" && pinreads "$p" "$PACK.new" && mv "$PACK.new" "$PACK" \
       && echo "conveyor: wrote the research lane's model and effort as the pack's lanes.research"; } \
       || { rm -f "$PACK.new"; echo "conveyor: the research lane's model and effort could not be written in the pack" >&2; return 1; }
     setuplane research || return 1

@@ -1044,6 +1044,10 @@ date.
 | `error` events with the provider's HTTP status as a number in `error.status`, with `error.type` and `error.message` (2.x), for a 429 or a 5xx of the model API, and `error.type` `provider.transport` for a lost connection | `APISAID` | 2.4.1 | 2026-12-02: read in the CLI's own code, which writes `status` from the provider's HTTP status; no rate limit or outage was met on the check machine |
 ## Research lane
 
+When setup first writes `lanes.research` in the pack, it takes the model and effort from
+`defaults.research` in `control-defaults.json`. If the project's Claude list lacks that model,
+setup names the first model on the list and writes it in the pack. Setup keeps a model you already set.
+
 `conveyor.sh lane research create`, run in the project's checkout, makes the research lane: a worktree at the host
 file's `lanes.research.worktree` (default: `<main checkout>-research`), whose `.claude/settings.local.json` sets the
 model and effort of the pack's `lanes.research`, the 1-hour prompt cache, the lane's shell and the lane's hooks. Run

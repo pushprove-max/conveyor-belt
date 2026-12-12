@@ -1723,12 +1723,14 @@ neither file. After a compact, the start text and the rules reach the session ag
 The host file's `foreman.subagentModel` sets the model of the subagents that the Foreman starts. The Foreman's own
 model does not change. A less costly model for the subagents makes the Foreman cost less.
 
-- Not set, or `null`: the subagents use `claude-sonnet-5-5`.
+- Not set, or `null`: setup reads `defaults.foremanSubagent` in `control-defaults.json`.
+  If the project's Claude list lacks the default, setup tells you and uses the first model on the list.
+  If setup cannot read the list, it keeps the default.
 - `"inherit"`: the subagents use the Foreman's own model.
 - A model name, such as `"claude-haiku-5-5"`: setup checks the name against the project's Claude models. A name has only letters,
   digits and the characters `.`, `_`, `:` and `-`.
 
-If the list lacks the name, setup uses `"inherit"`. The Foreman warns you if it reads the list at startup and
+If the list lacks a name you set, setup uses `"inherit"`. The Foreman warns you if it reads the list at startup and
 the name is still missing. If setup cannot read the list, it keeps the name you gave.
 
 `/conveyor-belt:setup --foreman` writes the model as `CLAUDE_CODE_SUBAGENT_MODEL` in the `env` of the Foreman's

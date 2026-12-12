@@ -53,7 +53,7 @@ CTL_K=()
 # beside this file, one key a line, read here into CTL0 (compact). A new key is a new line there; ctlcheck gives it to
 # every record that leaves it out. The defaults are the settings the plugin's own project runs on: nothing paused,
 # held, ordered or excluded; new issues start in the Queue; six cards at once; no new card starts at 98% of the
-# account's usage (guard); the builder and the judge on claude-opus-5-5 and the reviewer on gpt-6.1-sol, each at
+# account's usage (guard); the builder, judge and reviewer on the models in control-defaults.json, each at
 # medium effort and named by its model alone, so it runs on the CLI the pack's models.allowed lists it under (one the
 # pack does not list is the seed's, below; one whose CLI is not installed does not start, and doctor names it); the
 # judge reads the reviews (judgeOn) and always accepts no kind. A cap, seat or effort the record sets null is the
@@ -416,12 +416,9 @@ modelsallowed() { # <variable> [container]
 allowedpy() { ctlask allowed pack="$1" report="$2" models0="$MODELS0"; } # <the pack's list> <the host's report>
 
 defaultmodel() { # <CLI list key> <default name> [models already read by seat]
-  local allowed=${3-} model
-  if { [ "$#" -ge 3 ] || modelsallowed allowed; } && model=$(jq -er --arg c "$1" --arg m "$2" '
-    .[$c] | arrays | select(all(.[]; type == "string" and length > 0))
-    | select(index($m) == null) | .[0] // empty' <<<"$allowed" 2>/dev/null); then
-    echo "conveyor: the default model $2 is not in force; $model is used" >&2
-    printf '%s\n' "$model"
+  local allowed=${3-}
+  if [ "$#" -ge 3 ] || modelsallowed allowed; then
+    jq -er --arg c "$1" --arg m "$2" -f "$CODE/jq/defaultmodel.jq" <<<"$allowed" || printf '%s\n' "$2"
   else
     printf '%s\n' "$2"
   fi
