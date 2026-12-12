@@ -1115,8 +1115,11 @@ Lanes and the Foreman:
 
 - `lane fast create | review | land | reset [--drop <sha>] | tell <message>` and `lane research create`
   ([Lanes](lanes.md)).
-- `foreman [--new] [<claude argument>...]` starts the Foreman's Claude Code session in the main checkout. It resumes the
-  last one unless you give `--new`.
+- `foreman [--new] [<claude argument>...]` starts Claude Code by default. Run it at the root of the main checkout,
+  outside a card or lane. The project must have a pack and a record in the host file.
+  Use `foreman --cli <name> [--new]` to choose `claude`, `codex`, `opencode` or `antigravity` (the `agy` command)
+  for this launch only. The builder and reviewer keep their settings. Only Claude accepts extra arguments.
+  It resumes the last session if it can, unless you give `--new`.
 - `foreman status [<project>]` prints the state of the Foreman's projects as short text ([Foreman](foreman.md)).
 - `foreman note-drop <line>` removes each line equal to `<line>` from the Foreman's `plugin-bugs.md` and prints how
   many it removed. `<line>` is one note line that starts with `- `. When it removes none, it prints 0, and this is not

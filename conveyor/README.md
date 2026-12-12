@@ -3855,7 +3855,7 @@ the project of each item it is woken for, reads every project's decisions, and k
 the first-named project's state folder, with the issues it awaits listed per project. A project is in one group at
 most: groups that name a project twice are refused, as that project would have two Foremen.
 
-Advanced: the launcher `conveyor.sh foreman` starts `claude` with `CONVEYOR_FOREMAN=1`, which makes its session the
+By default, `conveyor.sh foreman` starts `claude` with `CONVEYOR_FOREMAN=1`, which makes its session the
 Foreman too. When the Foreman's session is marked and its transcript is still there, the launcher reopens that
 conversation (`claude --resume <id>`); with none, or with `conveyor.sh foreman --new`, it starts a fresh session,
 which takes the mark.

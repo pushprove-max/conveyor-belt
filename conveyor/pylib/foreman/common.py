@@ -111,7 +111,7 @@ def init():
     PENDING = FD + "/pending"
 
 
-def records(quiet=False):
+def records(quiet=False, *, require_record=False):
     """Every record of the host file, [(repo, main)]; with no records key, or no host file (as the engine's projects() in
     lib/machine.sh reads it), the main checkout this runs for, named for its folder, any name with no tab or line break
     (OWNREPO_RE: a space too; a host record's name matches REPO_RE), its path any that starts with / (a host record's
@@ -129,6 +129,8 @@ def records(quiet=False):
         read = True
     if read:
         own = recs is None or recs is False
+        if own and require_record:
+            return []
         if own:
             recs = [{"repo": CONVEYOR_MAIN.split("/")[-1], "main": CONVEYOR_MAIN}]
         ok = (isinstance(recs, list)
@@ -253,11 +255,11 @@ def _real(p):
     return os.path.realpath(p) if p and os.path.isdir(p) and os.access(p, os.X_OK) else p
 
 
-def mine(quiet=False, own_only=False):
+def mine(quiet=False, own_only=False, *, require_record=False):
     """The records this checkout's Foreman watches, [(repo, main)], as lib.sh mine says; with own_only, this
     checkout's own record alone, never its group (lib.sh mine own). None, with the reason on stderr, when the records
-    or foreman.groups are not understood."""
-    recs = records(quiet)
+    or foreman.groups are not understood. Launch requires a host record for this exact checkout."""
+    recs = records(quiet, require_record=require_record)
     if recs is None:
         return None
     rs = [{"repo": r, "main": m, "real": _real(m)} for r, m in recs]
@@ -280,6 +282,8 @@ def mine(quiet=False, own_only=False):
         return None
     own = next((r for r in rs if r["main"] == CONVEYOR_MAIN or r["real"] == real), None) \
         or next((r for r in rs if n and r["repo"] == n), None)
+    if require_record and (own is None or own["real"] != real):
+        return []
     if own is None:
         return [(CONVEYOR_MAIN.split("/")[-1], CONVEYOR_MAIN)]
     if own_only:

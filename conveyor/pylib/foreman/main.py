@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""foreman.sh setup | launch [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> [<argument>...]
+"""foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> [<argument>...]
 | note <card> [--ask] <what you do> | off | start | rules | state | words | live | filing | filed
 | procedures ["<section>"] | plan-drop <plan file>
 Foreman mode (plan docs/plans/conveyor-plugin-2026-11-10.md, section 11b), run by conveyor/foreman/foreman.sh, a
@@ -22,8 +22,9 @@ setup (`conveyor.sh setup --foreman`, re-runnable; CONVEYOR_MAIN names the main 
   1-hour cache; the claim says when its session runs with another. Another project's Foreman is set up by the same
   command there. Both files get env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE from foreman.compactAt, or neither has it when it
   is not set.
-launch [--new] (`conveyor.sh foreman`): runs `claude` in the main checkout with those settings and
-  CONVEYOR_FOREMAN=1, resuming the marked session (`--resume <id>`) while its transcript exists; --new starts fresh.
+launch [--cli <name>] [--new] (`conveyor.sh foreman`): starts the chosen CLI in the main checkout.
+  Every CLI gets CONVEYOR_FOREMAN=1. Only the default, `claude`, uses those settings and resumes the marked
+  session (`--resume <id>`) while its transcript exists. With --new, Claude starts fresh.
   With --strict-mcp-config (when the claude's --help lists it), so no user MCP server loads, unless foreman.mcpConfig
   of the host file is "inherit" (none) or a file's path (with --mcp-config <its full path>; a relative path is read
   from the main checkout), or the claude arguments before
@@ -114,6 +115,7 @@ import io
 import json
 import os
 import re
+import shutil
 import string
 import subprocess
 import sys
@@ -123,7 +125,7 @@ from ..snapshot.jqv import gsub
 from . import common, common_filing, context, filing, filing_plan, live, run, start
 from .common_wake import status_tail
 
-USAGE = ("usage: foreman.sh setup | launch [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> "
+USAGE = ("usage: foreman.sh setup | launch [--cli <name>] [--new] [<claude argument>...] | claim <session id> | ask <repo> <command> "
          "[<argument>...] | note <card> [--ask] <what you do about it> | off | start | rules | state | words | live | "
          "filing | filed | procedures [\"<section>\"] | plan-drop <plan file>")
 HOOKS = ("start", "rules", "state", "words", "filing", "filed")
@@ -257,15 +259,27 @@ def _strict_ok():
     return re.search(r"(^|[\s,])--strict-mcp-config([\s,=]|$)", h.decode("utf-8", "replace"), re.MULTILINE) is not None
 
 
-def _settings(fd, pct, sub):
-    """The Foreman's folder, its state file (once) and the launcher's settings.json: whether they were written. <pct> is
-    _compact()'s, <sub> _subagent_model()'s: each key left out when it is empty."""
+def _state(fd):
     try:
         os.makedirs(fd, exist_ok=True)
-        if not os.path.exists(fd + "/state.md"):
-            with open(fd + "/state.md", "w", encoding="utf-8") as f:
+        try:
+            with open(fd + "/state.md", "x", encoding="utf-8") as f:
                 f.write(f"# {common.NAME}: saved state\n")
             run.out(f"foreman: wrote the state file {fd}/state.md\n")
+        except FileExistsError:
+            if not os.path.isfile(fd + "/state.md"):
+                raise
+    except OSError as e:
+        _err(f"foreman: {e}")
+        return False
+    return True
+
+
+def _settings(fd, pct, sub):
+    """Write the launcher's settings.json, leaving out empty values."""
+    if not _state(fd):
+        return False
+    try:
         env = {"CONVEYOR_FOREMAN": "1", "CONVEYOR_FOREMAN_DIR": fd, "CLAUDE_CODE_PROMPT_CACHE_TTL": "1h"}
         if pct:
             env["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE"] = pct
@@ -320,13 +334,69 @@ def _local(main, pct, sub):
     return 0
 
 
+def _launch_ok(binary):
+    main = run.MAIN
+    if os.environ.get("CONVEYOR_CARD") or os.environ.get("CONVEYOR_LANE"):
+        _err("foreman: start outside a card or lane")
+    elif os.getcwd() != common._real(main) or common._real(common.git_main()) != os.getcwd() or not _pinned(main):
+        _err(f"foreman: run from the main checkout root {main} after /conveyor-belt:setup")
+    elif not common.mine(require_record=True):
+        _err(f"foreman: check the record for {main} in {common.HOSTF}")
+    elif not shutil.which(binary):
+        _err(f"foreman: install {binary} or add it to PATH")
+    else:
+        return True
+    return False
+
+
 def launch(args):
-    """foreman.sh launch [--new] [<claude argument>...]: claude in the main checkout, resuming the marked session while
+    cli, new, extra = None, False, []
+    it = iter(args)
+    for arg in it:
+        if arg == "--":
+            extra.extend([arg, *it])
+        elif arg == "--cli" and cli is None:
+            cli = next(it, "")
+        elif arg == "--new" and not new:
+            new = True
+        elif arg in ("--cli", "--new") or arg.startswith("--cli="):
+            _err("foreman: use --cli <name> and --new at most once each")
+            return 2
+        else:
+            extra.append(arg)
+    if cli is None:
+        cli = "claude"
+    run.out(f"foreman: {cli} in {run.MAIN}\n")
+    if cli not in ("claude", "codex", "opencode", "antigravity"):
+        _err("foreman: --cli needs claude, codex, opencode or antigravity")
+        return 2
+    if extra and cli != "claude":
+        _err("foreman: only claude accepts extra arguments")
+        return 2
+    return _launch_cli(cli, new, extra)
+
+
+def _launch_cli(cli, new, extra):
+    binary = "agy" if cli == "antigravity" else cli
+    if not _launch_ok(binary):
+        return 1
+    if cli == "claude":
+        return _claude(extra, new)
+    if not _state(common.FD):
+        return 1
+    os.environ.update(CONVEYOR_FOREMAN="1", CONVEYOR_FOREMAN_DIR=common.FD, CONVEYOR_MAIN=run.MAIN)
+    try:
+        os.execvp(binary, [binary])
+    except OSError as e:
+        _err(f"foreman.sh: {binary}: {e.strerror}")
+        return 127
+
+
+def _claude(args, new):
+    """Claude in the main checkout, resuming the marked session while
     its transcript (Claude Code's, under the main checkout's project folder) is still there; else, or with --new, a
     fresh session, which its start marks. Claude Code names the folder for the path, every other character a dash, cut
     past 200 characters to those and a dash and a hash."""
-    new = bool(args) and args[0] == "--new"
-    args = args[1:] if new else args
     fd, main = common.FD, run.MAIN
     # foreman.mcpConfig, read before the launch file is written, and before the setup test: setup refuses a bad value
     # too, so its instruction alone would not name what to fix.
