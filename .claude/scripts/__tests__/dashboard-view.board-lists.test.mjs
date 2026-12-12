@@ -8,6 +8,25 @@ import { v2, shown, $ } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
 
+// Drawing the row from the control record or filtering by the belt lost the split's reason.
+test('Board: a split stays out of Held by you and has no release action', () => {
+  const d = full(), open = clone(OPEN), row = open.held[0], cards = ['ca', 'cb'];
+  row.reasons = [{ kind: 'split', cards, waiting: 2 }];
+  row.sliceCards = cards.map((card) => ({ card, state: 'waiting' }));
+  open.issues = [{ issue: row.issue, title: row.title, url: row.url, countIn: 'belt' }];
+  open.split.you = 0;
+  open.split.belt++;
+  d.panels.board.data.open = open;
+  const w = v2({ query: '?tab=overview&view=board' }); next(w, d);
+  const card = bcard(w, row.issue);
+  assert.match(card.textContent, /Split into parts: waits for 2 parts/);
+  assert.doesNotMatch(card.textContent, /by you/i);
+  assert.equal(card.querySelector('[data-act="release"]'), null);
+  const board = shown(w, 'board');
+  board.querySelector('[data-filter="count:belt"]').click();
+  assert.match(board.querySelector('.board-count-belt').textContent, /Split into parts: waits for 2 parts/);
+});
+
 // Bug it catches: under a sort the Queue took a drag from the Queue as a drop (dragover's preventDefault, the column
 // marked .over), though the drop then moved nothing, and the footer said a drop onto a queued card puts it first.
 test('Board: under Number the Queue does not take a drag from the Queue as a drop', () => {

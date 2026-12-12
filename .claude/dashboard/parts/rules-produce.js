@@ -35,6 +35,7 @@
     const skip = new Map(list(d.skipped).map((x) => [x.issue, x.rule]));
     const held = new Map(list(d.open && d.open.held).map((x) => [x.issue, list(x.reasons).find((r) => r && r.kind !== 'waits' && r.kind !== 'you')]));
     const also = (x) => {
+      if (held.get(x.issue)?.kind === 'split') return 'also held by its split';
       if (mine.has(x.issue)) return 'also held by you';
       if (skip.has(x.issue)) return `also skipped: ${why(skip.get(x.issue))}`;
       const r = held.get(x.issue);
@@ -360,7 +361,7 @@
   // address with the project. Hold, Queue (a release), Order first and Retry act on the picked rows and name their count; hold
   // and release go RELEASE_MAX issues a request, retry one, as the host takes them.
   const NEXT = 5;
-  const STATES = [['next', 'Builds next'], ['queued', 'Queued'], ['you', 'Held by you'], ['label', 'Held by a label'], ['waits', 'Waiting on another card'], ['building', 'Building'],
+  const STATES = [['next', 'Builds next'], ['queued', 'Queued'], ['split', 'Split into parts'], ['you', 'Held by you'], ['label', 'Held by a label'], ['waits', 'Waiting on another card'], ['building', 'Building'],
     ['blocked', 'Blocked'], ['rule', 'Skipped by a rule'], ['approve', 'Waits for your yes'], ['landed', 'Landed, not pushed']];
   const ISORTS = [['priority', 'Priority'], ['number', 'Number'], ['age', 'Age'], ['area', 'Area'], ['state', 'State'], ['opened', 'Opened by']];
   // Opened by (the snapshot's by.role): the filter's choices, and the sort's order (outside, collaborators, you, then
@@ -392,7 +393,8 @@
       const at = q.indexOf(x.issue);
       // One not picked for any reason named here is skipped by a rule of Conveyor's own: one word for it, as on the Board.
       let state = 'rule';
-      if (belt.has(x.issue)) state = 'building';
+      if (k('split')) state = 'split';
+      else if (belt.has(x.issue)) state = 'building';
       else if (blocked.has(x.issue)) state = 'blocked';
       // Its card landed while push is off: done, waiting for the push, not open work.
       else if (k('card') && k('card').notPushed === true) state = 'landed';
@@ -406,7 +408,7 @@
       // A split umbrella (as held(): its held entry names slices in umbrella or sliceCards; or its card, still on the
       // belt, has filed its slices and holds it before it closes: splitting) is held by the split: a release would
       // clear that hold and build nothing, so Queue leaves it out (split). holdOf() works out split and plainHold.
-      return Object.assign({}, x, { state, mine: mine.has(x.issue), ...holdOf(x.issue), waitsFor: state === 'waits' ? list(k('waits').waitsFor) : [], areas: list(x.labels).filter(isArea).sort() });
+      return Object.assign({}, x, { state, mine: mine.has(x.issue), waiting: k('split')?.waiting, ...holdOf(x.issue), waitsFor: state === 'waits' ? list(k('waits').waitsFor) : [], areas: list(x.labels).filter(isArea).sort() });
     });
   }
   const stateWord = (x) => (x.state === 'waits' ? `Waiting on ${x.waitsFor.map(S.ctx.depRef).join(', ')}` : STATES.find(([k]) => k === x.state)[1]);
@@ -609,6 +611,7 @@
     const age = h('span', 'board-from rules-age', Number.isNaN(t0) ? 'age not known' : '');
     if (!Number.isNaN(t0)) age.append(S.ctx.since(x.created, ' old'));
     li.append(age, S.ctx.chip(stateWord(x), { blocked: 'bad', you: 'warn', label: 'warn', next: 'ok', building: 'info' }[x.state] || 'quiet'));
+    if (x.state === 'split' && x.waiting) li.append(S.ctx.chip(`waits for ${plural(x.waiting, 'part', 'parts')}`, 'quiet'));
     // Pinned in the order and still in the record's held list: the engine skips it until it is queued.
     const c = ctl() || {}, is = (n) => String(n) === String(x.issue);
     if (list(c.order).some(is) && list(c.held).some(is)) li.append(S.ctx.chip('Pinned, still held', 'warn'));

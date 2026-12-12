@@ -402,9 +402,9 @@ t_branchslice() {
     append "$(line '"$b"' 0 landed ok "{\"sha\":\"'"$sd"'\",\"product\":false}")"; umbrellas "$(asked)"'
   [ ! -e "$STUB/closed" ] || fail "the umbrella #7 closed with its slice $b landed off main: $(cat "$STUB/closed")"
   # Bugs: the snapshot counted b landed though main does not hold its commit (umbrellas() does not count it), and gave
-  # #7's own hold no mark of the split's, so the Board grouped it under Held by you. (Each slice entry may also carry
+  # #7's split hold to the owner, so the Board grouped it under Held by you. (Each slice entry may also carry
   # its card's name, which the snapshot adds to every object that names a card; only card and state are in question.)
-  [ "$(loop snapshot --fresh | jq -c '.open.held[] | select(.issue == 7) | [.reasons[0], (.sliceCards | map({card, state}))]')" = "[{\"kind\":\"you\",\"split\":true},[{\"card\":\"$a\",\"state\":\"ended\"},{\"card\":\"$b\",\"state\":\"waiting\"}]]" ] \
+  [ "$(loop snapshot --fresh | jq -c '.open.held[] | select(.issue == 7) | [.reasons, (.sliceCards | map({card, state}))]')" = "[[{\"kind\":\"split\",\"cards\":[\"$a\",\"$b\"],\"waiting\":1}],[{\"card\":\"$a\",\"state\":\"ended\"},{\"card\":\"$b\",\"state\":\"waiting\"}]]" ] \
     || fail "the snapshot does not give #7 the split's hold and its slice cards, $a ended (a plain shut) and $b waiting (its commit off main):$(loop snapshot --fresh | jq -c '.open.held')"
   git -C "$R" merge -q --ff-only side || fail "main could not take the side branch"
   # The land-branch of slice a, with two bugs forced. A competing writer of the record of the cards with no GitHub

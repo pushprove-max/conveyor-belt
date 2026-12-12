@@ -5,9 +5,12 @@ the card reason's open, pylib/snapshot/snapopen.py), which `foreman status` and 
 (its you reason's new), which the Board shows as "New, not released". Run by conveyor/unit/unit.sh when the module below
 changes, or from the repository's root: python3 -S -m unittest conveyor/pylib/tests/test_snapshot_landedopen.py."""
 # unit: conveyor/pylib/snapshot/snapopen.py
+# unit: conveyor/pylib/rowsview.py
 import importlib
+import json
 import os
 import sys
+import tempfile
 import types
 import unittest
 
@@ -17,6 +20,7 @@ if CONVEYOR not in sys.path:
 snapopen = importlib.import_module("pylib.snapshot.snapopen")
 snapdefs = importlib.import_module("pylib.snapshot.snapdefs")
 partsfx = importlib.import_module("pylib.tests.partsfx")
+asmfix = importlib.import_module("pylib.tests.asmfix")
 
 
 def row(n, step="landed", card=None, **x):
@@ -24,14 +28,14 @@ def row(n, step="landed", card=None, **x):
     return {**partsfx.row(n, step, card, **x), "result": "ok"}
 
 
-def part(rows, mine=(), **ctl):
+def part(rows, mine=(), splits=None, **ctl):
     """open of the open issues the rows name (none queued), with the owner's holds mine and the control record's other
     keys ctl."""
     nums = sorted({r["issue"] for r in rows})
     i = {"iss": [{"number": n, "title": f"t{n}", "labels": [], "body": ""} for n in nums], "ua": [], "q": {"order": []},
          "fu": "follow-up", "builtl": "built", "nobenefit": "no live benefit", "ow": [], "prio": ["P0", "P1", "P2"],
          "shuts": ["shut", "owner shut", "engine shut"], "soff": [], "rb": {}}
-    s = types.SimpleNamespace(i=i, c=rows, ctl={**ctl, "held": list(mine)}, splits={}, tid={}, byis=lambda x: {})
+    s = types.SimpleNamespace(i=i, c=rows, ctl={**ctl, "held": list(mine)}, splits=splits or {}, tid={}, byis=lambda x: {})
     return snapopen.openpart(s)
 
 
@@ -91,6 +95,37 @@ class LandedOpen(unittest.TestCase):
 
 
 class NewHeld(unittest.TestCase):
+    def test_engine_shut_slice_still_counts_as_outstanding_but_not_on_belt(self):
+        cards = ["ca", "cb"]
+        rows = [row(4, "closed", split={"cards": cards, "filed": []}), row(5, card="ca"),
+                {**row(6, "closed", card="cb"), "reason": "engine shut"}]
+        op = part(rows, mine=[4], splits={"4": cards})
+        parent = next(h for h in op["held"] if h["issue"] == 4)
+        self.assertEqual(parent["reasons"][0]["waiting"], 1)
+        self.assertEqual(op["split"]["belt"], 0)
+
+    def test_split_only_keeps_a_hold_that_predates_it(self):
+        # Start with the records because a card row used to drop split.held before the snapshot read it.
+        asmfix.putback(self)
+        lines = []
+        with tempfile.TemporaryDirectory() as d:
+            st, args = asmfix.fixture(d)
+            for n, card in ((4, asmfix.LANDED), (5, asmfix.OPEN)):
+                split = {"mode": "on", "hash": "h", "verdict": "split", "why": "w", "filed": [], "held": n == 5,
+                         "size": {"areas": 1, "chars": 10, "doneWhen": 2, "files": 1}, "cards": [f"a{n}", f"b{n}"]}
+                lines.extend([asmfix.line(card, n, "picked", "01:00:00"),
+                              asmfix.line(card, n, "split", "01:01:00", result="split", split=split),
+                              asmfix.line(card, n, "closed", "01:02:00", reason="split")])
+            asmfix.write(os.path.join(st, "cards.jsonl"), "\n".join(lines) + "\n")
+            asmfix.write(os.path.join(st, "control.json"), json.dumps({"held": [4, 5], "released": {"4": "2026-11-10T00:00:00Z"}}))
+            rc, out, err = asmfix.run_in(st, args)
+        self.assertEqual(rc, 0, err)
+        op = json.loads(out)["open"]
+        reasons = {h["issue"]: h["reasons"] for h in op["held"]}
+        self.assertEqual(reasons[4], [{"kind": "split", "cards": ["a4", "b4"], "waiting": 2}])
+        self.assertEqual(reasons[5], [{"kind": "split", "cards": ["a5", "b5"], "waiting": 2}, {"kind": "you"}])
+        self.assertEqual((op["split"]["you"], op["split"]["belt"]), (0, 1))
+
     # Bug it catches: a new issue that the pick held under the start rule (held and startSeen, adopted() in
     # lib/control.sh) with no release on record showed as "Held by you", as a hold the owner made. Its you reason now
     # says new. A hold made by hand (not in startSeen) and one with a release on record (a split's or ask's hold keeps

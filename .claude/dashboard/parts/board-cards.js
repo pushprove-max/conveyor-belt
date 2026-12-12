@@ -23,26 +23,27 @@
     if (!s.length) return null;
     const w = s.filter((c) => c.state !== 'landed' && c.state !== 'ended').map((c) => ({ card: c.card, shut: c.state === 'shut' }));
     // Each slice landed or was ended by a plain shut: the loop closes it at its next turn (umbrellas()).
-    return { w, done: `each slice landed${s.some((c) => c.state === 'ended') ? ' or was shut' : ''}; the loop closes it at its next turn` };
+    return { w, lead: `${SPLIT_HELD}: waits for ${w.length} part${w.length === 1 ? '' : 's'}`, done: `each slice landed${s.some((c) => c.state === 'ended') ? ' or was shut' : ''}; the loop closes it at its next turn` };
   }
-  const SPLIT_HELD = 'Held as the umbrella of a split: ';
+  const SPLIT_HELD = 'Split into parts';
   function splitHold(x) {
     const s = splitWaits(x);
-    return s && `${SPLIT_HELD}${s.w.length ? `waits for ${s.w.map((c) => (c.shut ? `${c.card} (shut)` : c.card)).join(', ')}` : s.done}`;
+    return s && (s.w.length ? `${s.lead} (${s.w.map((c) => (c.shut ? `${c.card} (shut)` : c.card)).join(', ')})` : `${SPLIT_HELD}: ${s.done}`);
   }
   // splitHold drawn as a chip (tone): each slice card it waits for a card chip, 3 and an "N more" button for the others.
   function splitChip(x, tone) {
-    const ctx = S.ctx, s = splitWaits(x), c = ctx.chip(SPLIT_HELD, tone);
-    if (!s.w.length) { c.lastChild.append(s.done); return c; }
+    const ctx = S.ctx, s = splitWaits(x), c = ctx.chip(s.w.length ? s.lead : SPLIT_HELD, tone);
+    if (!s.w.length) { c.lastChild.append(': ', s.done); return c; }
     const one = (w) => { const el = ctx.h('span', null); el.append(ctx.text.named('card', w.card), w.shut ? ' (shut)' : ''); return el; };
-    c.lastChild.append('waits for ', ctx.text.names(s.w, null, one, `${x.url} split`));
+    c.lastChild.append(' (', ctx.text.names(s.w, null, one, `${x.url} split`), ')');
     return c;
   }
   function chipsOf(x) {
     // The four states an owner can change, each in one word everywhere: Held by you, Held by a label, Skipped by a rule
     // (a standing rule of Conveyor's own and one not picked for a reason named too), Waiting on #N.
     return issues(x.reasons).map((r) => ({
-      you: splitHold(x) || (changedBy(r) ? changedText(changedBy(r)) : r.outside ?'Opened by someone outside the project: release it to build it' : r.new === true ? 'New, not released' : 'Held by you'), label: `Held by a label: ${r.label}`, rule: `Skipped by a rule: ${r.rule}`, standing: `Skipped by a rule: ${r.rule || 'Conveyor\'s own'}`,
+      split: splitHold(x),
+      you: r.split && splitHold(x) || (changedBy(r) ? changedText(changedBy(r)) : r.outside ?'Opened by someone outside the project: release it to build it' : r.new === true ? 'New, not released' : 'Held by you'), label: `Held by a label: ${r.label}`, rule: `Skipped by a rule: ${r.rule}`, standing: `Skipped by a rule: ${r.rule || 'Conveyor\'s own'}`,
       waits: `Waiting on ${issues(r.waitsFor).map(S.ctx.depRef).join(', ')}`,
       // A split's umbrella the record does not hold (its hold failed, or a release before control release refused it) is held by its closed card: that chip names the slices.
       card: r.step === 'blocked' ? 'Card blocked (Needs you)' : (r.step === 'closed' && !kinds(x).includes('you') && splitHold(x))
@@ -358,7 +359,7 @@
   // (splitChip), a rule's skip its rule as code; any other is its words. Your hold warns; the others are quiet.
   function heldChip(item, r, t) {
     const tone = r.kind === 'you' ? 'warn' : 'quiet';
-    if ((r.kind === 'you' || r.kind === 'card') && t === splitHold(item)) return splitChip(item, tone);
+    if ((r.kind === 'split' || r.kind === 'you' || r.kind === 'card') && t === splitHold(item)) return splitChip(item, tone);
     if ((r.kind !== 'rule' && r.kind !== 'standing') || typeof r.rule !== 'string' || !r.rule) return S.ctx.chip(t, tone);
     const c = S.ctx.chip('Skipped by a rule: ', tone);
     c.lastChild.append(S.ctx.text.named('rule', r.rule));
@@ -766,6 +767,6 @@
     ({ S, DEPENDS_MAX, num, issues, ctl, waiting, forced, waitsOf, kinds, waitsOnly, labelsOf,
       unlabelable, PART, elOf, relength, say, send, hold, release, shift, button, arm, slicesOf, sliceState, partChip, unshaped,
       ownCols, projectOf, seats, seatsNote, draw, guarded, sorted, selKey, selBox } = shared);
-    return { chipsOf, rulesLink, card, foot, footChanged, footNote, pickState, stateRecord, nowSaid, startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
+    return { chipsOf, splitChip, rulesLink, card, foot, footChanged, footNote, pickState, stateRecord, nowSaid, startOn, laneWait, drawn, startable, movesOf, depend, depNumbers, waitingChip };
   });
 })();

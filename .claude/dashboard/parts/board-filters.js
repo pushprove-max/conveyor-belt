@@ -125,7 +125,7 @@
     needs: issues(d.waiting).map((x) => Object.assign({ waiting: true }, x)).concat(issues(d.blocked)), landed: issues(d.landed) });
   // The group of a held card: its first reason; a label is a group of its own.
   // Conveyor's own standing rules and an issue not picked for a reason named are skipped by a rule too: one group.
-  // The hold a split puts on its umbrella (split: true, lib/snapshot.sh) is no hold of yours: it goes with its closed card.
+  // A split comes first even when the owner also held the issue.
   // An issue whose landed card is all that holds it, open for unmet Done-when items (the snapshot's landedOpen), waits
   // for no one: a group of its own, apart from those that wait for the owner.
   function groupOf(x) {
@@ -135,7 +135,7 @@
   }
   function groupTitle(key) {
     if (key.startsWith('label:')) return `Held by a label: ${key.slice(6)}`;
-    return { you: 'Held by you', rule: 'Skipped by a rule', card: 'Already has a card', parent: 'Follow-ups whose parent did not land yet', waits: 'Waiting on another card', approve: 'Waits for your yes', landedOpen: 'Landed, open for unmet items' }[key] || key;
+    return { split: 'Split into parts', you: 'Held by you', rule: 'Skipped by a rule', card: 'Already has a card', parent: 'Follow-ups whose parent did not land yet', waits: 'Waiting on another card', approve: 'Waits for your yes', landedOpen: 'Landed, open for unmet items' }[key] || key;
   }
   // The help line under a held group's heading, for a group whose heading alone does not say enough; null for the others.
   const groupHelp = (key) => ({ card: 'Each of these issues has a card that landed, is blocked or was stopped. The chip on the issue says which.' }[key] || null);

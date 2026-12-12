@@ -16,6 +16,26 @@ const SNAP = {
 }
 const state = snap => ({ now: NOW, ...boardOf(parseFetch(fetchedOf({ ...SNAP, ...snap }))), limit: null, fast: { state: 'unread' }, research: { state: 'none' } })
 const text = lines => lines.map(plain).join('\n')
+test('a split hold shows the parts it waits for without blaming the owner', () => {
+  const held = [{ issue: 7, reasons: [{ kind: 'split', cards: ['ca', 'cb'], waiting: 2 }] }]
+  const { snap } = state({ open: { held }, queue: { next: [], holding: [{ issue: 7 }] } })
+  const line = text(queueModel(snap, 100)).split('\n').find(x => x.includes('held back:'))
+  assert.match(line, /split: waits for 2 parts/)
+  assert.doesNotMatch(line, /you|1 held/)
+})
+
+
+test('a split waits for a shut part and never reports waiting for zero', () => {
+  const held = ['landed', 'shut'].map((state, issue) => ({
+    issue: issue + 1, reasons: [{ kind: 'split', cards: ['ca', 'cb'], waiting: state === 'shut' ? 1 : 0 }],
+    sliceCards: [{ card: 'ca', state: 'landed' }, { card: 'cb', state }],
+  }))
+  const { snap } = state({ open: { held } })
+  const line = text(queueModel(snap, 100)).split('\n').find(x => x.includes('held back:'))
+  assert.match(line, /split: ready to close/)
+  assert.match(line, /split: waits for 1 part\b/)
+  assert.doesNotMatch(line, /waits for 0/)
+})
 
 test('a BUILD MATRIX row of a four-digit part of a four-digit parent keeps its ID within 12 columns', () => {
   // Bug: the row's ID was `#1373 of #1372` (14 columns) and widened the ID column of every row past its limit.

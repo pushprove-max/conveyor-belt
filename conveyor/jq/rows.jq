@@ -94,8 +94,8 @@ def row: . as $s | $s.first as $f | $s.r as $r | $s.l as $l
              entry: ($f.entry // null),
              # Its split line (splitcheck(), lib/slices.sh): {result: kept or split, slices: how many the judge gave,
              # filed: the slices filed (the rule On), else null; cards: the slices made cards with no GitHub issue
-             # (splitcards()), else null}; null for a card the rule did not check.
-             split: ($s.sp | if . == null then null else {result, slices: (.split.slices // [] | length), filed: (.split.filed // null), cards: (.split.cards // null)} end),
+             # (splitcards()), else null; held: true if the issue was already held}; null for a card the rule did not check.
+             split: ($s.sp | if . == null then null else {result, slices: (.split.slices // [] | length), filed: (.split.filed // null), cards: (.split.cards // null)} + (if .split.held == true then {held: true} else {} end) end),
              # Its pick (modelpick(), lib/modelpick.sh): the one its last line with a pick holds; null for a card the
              # rule Pick settings did not pick.
              pick: $s.pk,

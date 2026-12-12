@@ -136,10 +136,15 @@ def heldrow(s, x, u, mine):
     rel = alt(g(alt(g(alt(s.ctl, {}), "released"), {}), tostring(n)), None)
     why = reasons(s, x, e, rel, mine)
     sc = slicecards(s, n)
-    if sc is not None and any(w.get("kind") == "card" and w.get("step") == "closed" for w in why):
-        why = [{**w, "split": True} if w.get("kind") == "you" else w for w in why]
+    split = g(lastcard(s, n, lambda c: isinstance(g(c, "x", "split", "filed"), list)), "x", "split")
+    if sc and any(w.get("kind") == "card" and w.get("step") == "closed" for w in why):
+        # The split records whether the parent was held before Conveyor held it for the slices.
+        before = g(split, "held")
+        why = [w for w in why if w["kind"] != "card" and (w["kind"] != "you" or before is True)]
+        why.insert(0, {"kind": "split", "cards": [c["card"] for c in sc],
+                       "waiting": sum(c["state"] not in ("landed", "ended") for c in sc)})
     pm = capture(alt(x.get("body"), ""), "^Follow-up to #(?<n>[0-9]+)")
-    fl = g(lastcard(s, n, lambda c: isinstance(g(c, "x", "split", "filed"), list)), "x", "split", "filed")
+    fl = g(split, "filed")
     pn = [p.get("number") for p in alt(x.get("parts"), []) if isinstance(p.get("number"), (int, float))]
     r = {"issue": n, "title": alt(x.get("title"), "")[:200], "priority": level(ls, i["prio"]), "followup": isfu(ls, i["fu"]), "labels": ls,
          "created": x.get("createdAt"), "parent": None if pm is None else tonumber(pm["n"]), "reasons": why,
@@ -151,10 +156,13 @@ def heldrow(s, x, u, mine):
 
 
 def heldcount(h):
-    """The count of the split a held row (heldrow()) is in: held by you when your hold is its one kind of reason, landed
+    """The count of the split a held row (heldrow()) is in: on the belt for a waiting split alone, held by you when your hold is its one kind of reason, landed
     (not pushed) when a reason is a landing not pushed, landedOpen when its pushed landing is all that keeps it open
     (landedopen()), else held by a label or skipped by a rule."""
-    if unique([w.get("kind") for w in h["reasons"]]) == ["you"]:
+    kinds = unique([w.get("kind") for w in h["reasons"]])
+    if kinds == ["split"] and any(c["state"] == "waiting" for c in h["sliceCards"]):
+        return "belt"
+    if kinds == ["you"]:
         return "you"
     if any(w.get("notPushed") is True for w in h["reasons"]):
         return "landed"

@@ -390,10 +390,19 @@ const mergeQueues = (queues: Queued[][]): Queued[] => {
 const BAD_DEPS_RULE = /^the line "[\s\S]*", not a list of issues in the form #N$/
 const BAD_DEPS = 'bad Depends on', BAD_DEPS_ROW = 'a Depends on line not in the form Depends on: #N'
 const ruleLabel = (rule: string) => (BAD_DEPS_RULE.test(rule) ? BAD_DEPS : rule)
-const heldCounts =(skipped: unknown, holding: unknown): Record<string, number> => {
+const heldCounts = (skipped: unknown, holding: unknown, held: unknown): Record<string, number> => {
   const out: Record<string, number> = {}
   for (const x of Array.isArray(skipped) ? skipped : []) if (x && typeof x === 'object' && one((x as any).rule)) { const k = ruleLabel(one((x as any).rule)); out[k] = (out[k] ?? 0) + 1 }
-  const n = (Array.isArray(holding) ? holding : []).filter(x => x && typeof x === 'object').length
+  const splits = new Set<number>()
+  for (const x of Array.isArray(held) ? held : []) {
+    const r = Array.isArray(x?.reasons) && x.reasons.find((v: any) => v?.kind === 'split')
+    if (!r || num(r.waiting) === null || num(x.issue) === null) continue
+    splits.add(x.issue)
+    const label = r.waiting ? `split: waits for ${r.waiting} part${r.waiting === 1 ? '' : 's'}`
+      : 'split: ready to close'
+    out[label] = (out[label] ?? 0) + 1
+  }
+  const n = (Array.isArray(holding) ? holding : []).filter(x => x && typeof x === 'object' && !splits.has(x.issue)).length
   if (n > 0) out.held = n
   return out
 }
@@ -551,7 +560,7 @@ export const parseRecord = (repo: string, json: unknown, retried: string[] = [])
         states: Object.fromEntries((Array.isArray(x.waitsOn) ? x.waitsOn : []).filter((w: any) => w && num(w.issue) !== null && one(w.state)).map((w: any) => [w.issue, one(w.state)])) }))
       .filter((x: Waiting) => x.waitsFor.length > 0),
     // What the record holds back, counted: the issues its rules skip, by rule (queue.skipped), and the issues it holds (queue.holding).
-    held: heldCounts(j.queue.skipped, j.queue.holding),
+    held: heldCounts(j.queue.skipped, j.queue.holding, j.open?.held),
     // How many cards with no GitHub issue wait to be picked (queue.cards); none when their record was not read.
     cards: Array.isArray(j.queue.cards) ? j.queue.cards.length : 0,
     followups: follow,
