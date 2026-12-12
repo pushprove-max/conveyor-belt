@@ -953,7 +953,7 @@ on from the first step that is not done. If the filing command ended before the 
 on with the filing** goes on. A filed issue shows **Hold not confirmed yet** until the filing holds it and takes its
 built label off.
 
-Each stage has the plan chat below it. On **File held issues**, the chat is beside the box. Each plan has its own chat: when you open another plan, the chat shows only
+Each stage has the plan chat below it, then **Previous stage** and **Next stage**. On **File held issues**, the chat is under the box and the cards, the full width of the page. Each plan has its own chat: when you open another plan, the chat shows only
 what you and its planner said. The chat starts with the plan's saved talk, also after you reload the Board. The saved talk includes each note from `conveyor plan`, for example why a decision block was not kept. An answer that the plan saves later comes into the chat when the plan list shows the change. Text that you typed and did not send stays with its plan. Type a question and press Enter: it goes to the planner of the plan in view at once. While the planner still writes its answer, or with no plan in view, the question is not sent: it stays in the input, and the chat says why. When the server
 refuses the question, it goes back to the input, above any text that you typed after you sent it, and the chat shows why. The answer comes into the chat while the planner writes it, with **Stop**. While the planner writes a code block, the answer shows the line "writing a block" in its place until the block is complete. **Stop** asks you to confirm in the
 bar, as **Stop run** does, a stop of the run of the plan in view. Each message shows its time. A planner's answer
