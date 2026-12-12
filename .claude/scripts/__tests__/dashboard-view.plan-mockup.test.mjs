@@ -37,7 +37,7 @@ async function page(talk, plan = PLAN, session = null, open = []) {
   // The sha256 of each version's file on the server now: a test changes it to save a version again before the plan
   // list is read again.
   w.served = Object.fromEntries(MOCKUPS.map((m) => [m.name, m.sha256]));
-  w.planPosts = [];  // each POST to api/plans/<id>/…, answered 202 with run 2
+  w.planPosts = [];  // each POST to api/plans/<id>/…, answered 202 with run 2 except a refused preflight
   // What the server gave each lab frame by its token, as the frame reads it once drawn (jsdom loads no frame): the
   // status of its version by w.served then (w.frameGot). GET plan/mockup-seen answers from it, 404 for a token not
   // served (frameSeen()).
@@ -47,6 +47,7 @@ async function page(talk, plan = PLAN, session = null, open = []) {
     if (got) return got;
     if (opt && /^api\/plans\/[0-9a-f]{12}\//.test(url)) {
       w.planPosts.push({ url, body: JSON.parse(opt.body) });
+      if (url.endsWith('/preflight')) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('Batch refused') });
       return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${PLAN.id}","run":2,"runId":"${PLAN.id}.2"}`) });
     }
     if (opt || !/^plan\/mockup\?/.test(url)) return fetch(url, opt);
@@ -100,7 +101,8 @@ test('the stages are one row of 5 buttons, and Decisions done shows a tick and 2
   const opts = [{ id: 'A', name: 'Files' }, { id: 'B', name: 'SQLite' }];
   const w = await page(undefined, { ...PLAN, title: 'Fix retries. Keep the queue.', decisions: [{ id: 'D-01', title: 'Store', options: opts, chosen: 'A' }, { id: 'D-02', title: 'Pager', options: opts, chosen: 'B' }] });
   assert.deepEqual(Array.from($(w, '.plan-stepper .plan-head').children, (x) => x.textContent),
-    ['Fix retries. Keep the queue.', PLAN.id, 'claude · claude-opus-5-5 · high'], 'the title, then the chips of its id and its planner');
+    ['Fix retries. Keep the queue.', PLAN.id, 'claude · claude-opus-5-5 · high', 'Rename', 'Duplicate', 'Delete'],
+    'the title, id and planner chips, then the plan actions');
   const rows = w.document.querySelectorAll('.plan-stepper .plan-steps');
   // ct-shell.css at width (cssAt) in a style element while got(): jsdom lays nothing out, but it applies the rules.
   const styled = (width, got) => {
@@ -564,26 +566,28 @@ test('a plan whose list has 2 pins draws 2 pins, and an entry of another shape i
   assert.match(cards(w)[1], /Move this/);
 });
 
-// Review E3 of the follow-up of #3223. Bug it catches: the poll's plan list read and Confirm and run's read ran at
-// once; the newer one gave the list with pin 1 deleted in another tab, and the older one, ending last, put pin 1 back
-// in the lab, whose next change PUT it to the host again.
+// Bug it catches: a late poll restores a pin deleted in another tab after Preflight read the newer list.
 test('a plan list read that ends after a newer read does not bring back a pin deleted on the host', async () => {
   const one = { id: 'pin-1', num: 1, digest: sha('c'), viewport: 'desktop', theme: 'dark', kind: 'pin', x: 30, y: 40, w: 0, h: 0,
     note: 'Bigger Save', anchor: '', control: '', status: 'open', replies: [] };
-  const w = await page(undefined, { ...PLAN, pins: [one] });
+  const plan = { ...PLAN, saved: { ...SAVED, review: true }, batch: 'refused', pins: [one] };
+  const w = await page(undefined, plan);
   assert.deepEqual(pins(w), ['1']);
   const reply = (got) => ({ ok: true, status: 200, json: () => got });
   let poll = null;
-  w.plansReply = () => reply(new Promise((done) => { poll = () => done([{ ...PLAN, pins: [one] }]); }));
+  w.plansReply = () => reply(new Promise((done) => { poll = () => done([{ ...plan }]); }));
   w.clock += 60000;
   next(w, full());
   await settle(); await settle();
   assert.ok(poll, 'the poll reads the plan list, and its answer waits');
-  w.plansReply = () => reply(Promise.resolve([{ ...PLAN, pins: [] }]));  // tab B deleted pin 1
-  $(w, '#plan-pins-send').click();
-  $(w, '#plan-confirm').click();
+  w.plansReply = () => reply(Promise.resolve([{ ...plan, pins: [] }]));  // tab B deleted pin 1
+  // Confirm queues behind a poll. Preflight still reads the list immediately.
+  $(w, '#plan-stage-5').click();
+  $(w, '#plan-preflight').click();
   await settle(); await settle();
-  assert.deepEqual(pins(w), [], 'Confirm and run read the list with pin 1 deleted');
+  $(w, '#plan-stage-3').click();
+  assert.ok($(w, '#plan-mock-layer'));
+  assert.deepEqual(pins(w), [], 'Preflight read the list with pin 1 deleted');
   w.plansReply = () => reply(new Promise(() => {}));  // a read after the poll gives nothing: only the poll's answer is drawn
   poll();
   await settle(); await settle();

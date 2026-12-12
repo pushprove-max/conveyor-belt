@@ -7,7 +7,7 @@
 // finding's links to its Decision (stage 2) and Mockup pin (stage 3). Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, settle, advance, full, cases } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, full, cases } from './dashboard-view.helpers.mjs';
 import { v2, $, key, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -397,9 +397,8 @@ test('/review in the chat arms the same review as the Review plan button', async
   assert.deepEqual(post, button, 'the same route, and the same reviewers (CLI, model, effort, lens) and Judge');
 });
 
-// Bug it catches: the chat's /review, armed and cancelled before the first visit to stage 4, fixed reviewer 1 on the
-// seat of that moment, so a seat picked for reviewer 1 in Start plan after it was ignored by Review plan.
-test('a /review cancelled before stage 4 leaves the reviewer on the seat picked later in Start plan', async () => {
+// Bug it catches: arming /review pins reviewer 1 to the old Rules seat before Review plan first opens.
+test('after cancelling /review, Review plan uses the updated Reviewer role from Rules', async () => {
   const w = await page(1);
   const f = $(w, '#plan-chat-input');
   f.value = '/review'; f.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -408,16 +407,17 @@ test('a /review cancelled before stage 4 leaves the reviewer on the seat picked 
   assert.match($(w, '#plan-bar').textContent, /Run plan review/);
   $(w, '#plan-cancel').click();
   await settle();
-  $(w, '#plan-back').click();
-  $(w, '#plan-new').click();
-  pickIn(w, '#plan-rv1-cli', 'claude');
+  const d = full(), rules = d.panels.rules.data;
+  const current = w.DASH_APP.partData('rules');
+  rules.planModels = current.planModels;
+  rules.modelSettings.reviewer = rules.modelSettings.builder;
+  assert.notEqual(current.modelSettings.reviewer.agent, rules.modelSettings.reviewer.agent);
+  next(w, d);
   await settle();
-  $(w, '#plan-back').click();
-  $(w, `#plan-resume-${PLAN.id}`).click();
   $(w, '#plan-stage-4').click();
   await settle();
   await review(w);
-  assert.equal(w.planPosts.at(-1).body.seats[0].cli, 'claude', 'reviewer 1 on the seat picked for it in Start plan');
+  assert.equal(w.planPosts.at(-1).body.seats[0].cli, 'claude', 'reviewer 1 follows the new Rules seat without a manual pick');
 });
 
 // Bug it catches: the chat's /review armed a review while Review plan was locked (a decision has no pick and the plan
