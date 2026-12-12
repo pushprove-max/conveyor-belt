@@ -377,26 +377,25 @@ t_shotscmdmockupwalk() {
   local d=$T/$CASE out rc n
   setup '[]'
   shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "the stub's browsers folder"
-  printf '%s\n' '<!DOCTYPE html><html><body><main id="app"></main><script>' \
-    'const app = document.getElementById("app"); const names = ["Start plan", "Decisions", "Mockup lab"]; let open = false, stage = 1;' \
-    'const draw = () => { app.innerHTML = names.map((s, i) => `<button data-stage="${i + 1}"${i && !open ? " disabled" : ""}><span>${i + 1}</span><span>${s}</span><span>note</span></button>`).join("")' \
-    '  + `<h1>${names[stage - 1]} stage</h1><button id="ex">Open example</button>`; };' \
-    'draw(); app.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return;' \
-    '  if (b.id === "ex") { open = true; stage = 2; } else stage = Number(b.dataset.stage); draw(); });' \
-    '</script></body></html>' > "$d/mock.html" || fail "the case's mockup"
-  rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$d/mock.html" "$d/other.html" 2>&1) || rc=$?
+  local mock=$SRC/../.claude/scripts/__tests__/plan-views.html
+  shotsnojsdom && fail "jsdom is required to verify the locked Plan views"
+  rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$mock" "$d/other.html" 2>&1) || rc=$?
   [ "$rc" = 0 ] || fail "shots with no --mockup-click failed (exit $rc): $out"
-  if shotsnojsdom; then
-    [[ $out == *"jsdom cannot be loaded"* && -s $R.shots/mockup-660.png && ! -e $R.shots/mockup-1-660.png ]] \
-      || fail "shots without jsdom must report and picture only the original mockup: $out"
-    return 0
-  fi
-  # Views in walk order: Start plan once loaded, Decisions (the unlock), Start plan with the plan open, Mockup lab.
-  for n in '|Start plan' '-1|Decisions' '-3|Mockup lab'; do
-    grep -qxF "$R.shots/mockup${n%%|*}-660.png" <<<"$out" && [ -s "$R.shots/mockup${n%%|*}-660.png" ] \
-      || fail "shots with no --mockup-click printed no 660 px picture mockup${n%%|*}-660.png of the ${n#*|} stage: $out"
-    jq -se --arg f "/mockup${n%%|*}.html" --arg h "<h1>${n#*|} stage</h1>" '[.[] | select(.fetched // "" | endswith($f))]
-      | length == 3 and all(.status == 200 and (.body | contains($h)) and (.body | contains("<script") | not))' "$d/cdp.log" >/dev/null \
-      || fail "the mockup tab mockup${n%%|*}.html was not served the drawn ${n#*|} stage with no script: $(grep -F fetched "$d/cdp.log" | head -c 1500)"
+  local w control
+  for n in '' -1 -2 -3; do
+    case $n in
+      '') control='Create plan' ;;
+      -1) control='Choose option' ;;
+      -2) control='Resume plan' ;;
+      -3) control='Save mockup' ;;
+    esac
+    for w in 1280 660 390; do
+      grep -qxF "$R.shots/mockup$n-$w.png" <<<"$out" && [ -s "$R.shots/mockup$n-$w.png" ] \
+        || fail "missing $w px picture of $control (mockup$n): $out"
+    done
+    jq -se --arg f "/mockup$n.html" --arg c "<button>$control</button>" '[.[] | select(.fetched // "" | endswith($f))]
+      | length == 3 and all(.status == 200 and (.body | contains($c)) and (.body | contains("<script") | not))' "$d/cdp.log" >/dev/null \
+      || fail "mockup$n.html must serve the drawn $control view without scripts at all three widths"
   done
+  [ "$(grep -c '\.png$' <<<"$out")" = 15 ] || fail "expected four mockup views and the page at three widths: $out"
 }

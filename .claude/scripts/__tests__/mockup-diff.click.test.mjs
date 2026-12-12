@@ -65,13 +65,7 @@ test('a done Plan stage button lists by its data-stage number and still takes a 
 
 // A mockup of the approved Plan mockup's shape: Plan stage buttons (data-stage) 2 and 3 disabled until "Open example"
 // is clicked, and a "Theme" button before it that unlocks nothing.
-const LOCKED = `<!DOCTYPE html><html><body><main id="app"></main><script>
-const app = document.getElementById('app'); const names = ['Start plan', 'Decisions', 'Mockup lab']; let open = false, stage = 1, dark = false;
-const draw = () => { app.innerHTML = names.map((s, i) => '<button data-stage="' + (i + 1) + '"' + (i && !open ? ' disabled' : '') + '><span>' + (i + 1) + '</span><span>' + s + '</span><span>note</span></button>').join('')
-  + '<h1>' + names[stage - 1] + ' stage' + (dark ? ' dark' : '') + '</h1><button id="t">Theme</button><button id="ex">Open example</button>'; };
-draw(); app.addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return;
-  if (b.id === 't') dark = !dark; else if (b.id === 'ex') { open = true; stage = 2; } else stage = Number(b.dataset.stage); draw(); });
-</script></body></html>`;
+const LOCKED = fs.readFileSync(new URL('./plan-views.html', import.meta.url), 'utf8');
 const heading = (h) => (/<h1>([^<]*)<\/h1>/.exec(h) || [])[1];
 
 // Bug it catches (E1 of #3266's second follow-up): the shots command with a mockup and a page and no --mockup-click pictured
