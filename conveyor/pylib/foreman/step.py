@@ -22,6 +22,7 @@ read takes root, path, offset and length (bytes, up to 32768). Use a project nam
 the owner requested, manual for installed pages, procedures for a section title, D for Foreman notes.
 edit takes path, old and new. Replace one exact match in state.md, rules.md or owner-way.md.
 For rules and profile use the owner's exact answer followed by ruling:<id> on the same line.
+To replace a line first ask exactly "What should replace this line in <path>? <full old line including citation>".
 For await-<project>.txt use empty old and one signed issue number as new.
 ask takes header, question, options (2-4 objects with distinct label and description), and multiple (boolean).
 End at most one label with (Recommended). The terminal supplies free text."""

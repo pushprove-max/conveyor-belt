@@ -24,7 +24,8 @@ attachments. The Foreman can also read the installed manual, a procedure by head
 It records the path, size and time of a read. It leaves the file contents out of the turn log.
 
 The terminal Foreman can change its own `state.md`, `rules.md` and `owner-way.md`. A rule or profile
-line must quote your answer and cite its ruling. To replace a line, the Foreman needs a new ruling.
+line must quote your answer and cite its ruling. To replace a line, the Foreman must ask what should
+replace it and show you the file name and the full line. Your answer supplies the new text.
 It cannot delete a rule or profile line. The Foreman can append an issue number to
 `await-<project>.txt` to wait for it or a negative number to cancel. It cannot edit the checkout.
 

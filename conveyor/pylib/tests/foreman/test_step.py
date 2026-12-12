@@ -215,6 +215,23 @@ class Turn(unittest.TestCase):
         self.assertGreater(opened.pop("utc"), 0)
         self.assertEqual(opened, {"root": "project", "path": "src/file.py", "size": 10})
 
+    def test_tracked_board_source(self):
+        """The CLI directory filter must not hide tracked Board source or expose untracked plans."""
+        root = Path(common.CONVEYOR_MAIN)
+        path = ".claude/dashboard/parts/plan-page.js"
+        plan = ".claude/plan.md"
+        (root / path).parent.mkdir(parents=True)
+        (root / path).write_text("Board source")
+        (root / plan).write_text("private plan")
+        subprocess.run(["git", "init", "-q", root], check=True)
+        subprocess.run(["git", "-C", root, "add", "--", path], check=True)
+        with mock.patch.object(common, "mine", return_value=[("conveyor-belt", str(root))]):
+            source, private = self.files([
+                {"read": {"root": "conveyor-belt", "path": p, "offset": 0, "length": 4096}}
+                for p in (path, plan)], f"Read {path} and plan {plan}")
+        self.assertIn("Board source", source)
+        self.assertNotIn("private plan", private)
+
     def test_project_evidence(self):
         """Apostrophes and source folder names must not hide tracked files or grant access outside the project."""
         root = Path(common.CONVEYOR_MAIN)
@@ -290,18 +307,29 @@ class Turn(unittest.TestCase):
         self.assertEqual((folder / "await-project.txt").read_text(), "42\n-42\n")
         self.assertNotIn("updated note", (folder / "turns.jsonl").read_text())
 
+    def test_unrelated_prompt_cannot_replace_rule(self):
+        folder = Path(common.FD)
+        note = folder / "rules.md"
+        note.write_text("A ruling:A")
+        (folder / "rulings.jsonl").write_text(json.dumps({"id": "p9", "source": "prompt", "answer": "ok"}))
+        self.files([{"edit": {"path": "rules.md", "old": "A ruling:A", "new": "ok ruling:p9"}}])
+        self.assertEqual(note.read_text(), "A ruling:A")
+
     def test_neighbor_ruling(self):
         """A neighboring citation cannot authorize deleting a rule or replacing it with a copy."""
         folder = Path(common.FD)
-        (folder / "rulings.jsonl").write_text("\n".join(
-            json.dumps({"id": key, "source": "prompt", "answer": key}) for key in "ABC"))
+        rows = [{"id": key, "source": "prompt", "answer": key} for key in "AB"]
+        rows.append({"id": "C", "source": "ask", "answer": "C",
+                     "question": "What should replace this line in rules.md? A ruling:A"})
+        (folder / "rulings.jsonl").write_text("\n".join(map(json.dumps, rows)))
         a, b, c = [f"{key} ruling:{key}\n" for key in "ABC"]
         (folder / "rules.md").write_text(a + b)
         (folder / "owner-way.md").write_text(a + b)
         requests = [{"edit": {"path": path, "old": old, "new": new}} for path, old, new in (
-            ("rules.md", a, ""), ("owner-way.md", a, b), ("rules.md", a + b, b + b), ("rules.md", a, c))]
+            ("rules.md", a, ""), ("owner-way.md", a, b), ("rules.md", a + b, b + b),
+            ("owner-way.md", a, c), ("rules.md", b, c), ("rules.md", a, c))]
         prompts = self.files(requests)
-        for prompt in prompts[:3]:
+        for prompt in prompts[:-1]:
             self.assertIn("Cannot edit", prompt)
         self.assertEqual((folder / "rules.md").read_text(), c + b)
         self.assertEqual((folder / "owner-way.md").read_text(), a + b)

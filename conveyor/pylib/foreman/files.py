@@ -74,7 +74,7 @@ def _project(root, path, owner):
                 ext in {".md", ".txt", ".log", ".csv", ".json"} and re.search(r"\b(plan|report)\b", owner, re.IGNORECASE))
     if os.path.isabs(path) or ext in {".pem", ".p12", ".pfx", ".key", ".env", ".kdbx"}:
         raise ValueError
-    if not selected and subprocess.run(
+    if (not selected or ".claude" in path.lower().split("/")) and subprocess.run(
             ["git", "-C", checkout, "--literal-pathspecs", "ls-files", "--error-unmatch", "--", path],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
         raise ValueError
@@ -93,7 +93,7 @@ def read(history, value):
             or any(not p or p in (".", "..") or root != "manual" and (
                    p.lower().startswith(".env") or p.lower() in {
                        ".git", ".ssh", ".aws", ".config", ".netrc", ".npmrc", ".gnupg", ".conveyor", ".foreman",
-                       ".claude", ".codex", ".opencode", ".antigravity", ".claude.json", "control", "host.json",
+                       ".codex", ".opencode", ".antigravity", ".claude.json", "control", "host.json",
                        "control.json", "auth.json", "settings.json", "id_rsa", "id_ed25519"})
                    for p in path.lstrip("/").split("/"))):
         return "Check the evidence path and byte range."
@@ -138,7 +138,7 @@ def _ruling(rows, line):
     answer = row.get("answer")
     if not isinstance(answer, str) or not answer.strip():
         raise ValueError
-    return rid, text.strip(), answer
+    return rid, text.strip(), answer, row.get("question") if row["source"] == "ask" else None
 
 
 def _citations(fd, path, before, changed, current):
@@ -146,15 +146,16 @@ def _citations(fd, path, before, changed, current):
         return
     with _open(fd, "rulings.jsonl") as f:
         rows = [json.loads(line) for line in f]
-    prior = [line for line in before.splitlines() if line.strip()]
+    prior = [] if path == "state.md" else [line for line in before.splitlines() if line.strip()]
     after = [line for line in changed.splitlines() if line.strip()]
-    if path != "state.md" and (not after or len(after) < len(prior)):
+    if path != "state.md" and not after:
         raise ValueError
+    replacements = []
     used = set(re.findall(r"ruling:\s*([\w.-]+)", current))
     for line in after:
         if path == "state.md" and "ruling:" not in line:
             continue
-        rid, text, answer = _ruling(rows, line)
+        rid, text, answer, question = _ruling(rows, line)
         if path != "state.md":
             if text not in (answer, "- " + answer):
                 raise ValueError
@@ -162,7 +163,11 @@ def _citations(fd, path, before, changed, current):
                 prior.remove(line)
             elif rid in used:
                 raise ValueError
+            else:
+                replacements.append(question)
             used.add(rid)
+    for line in prior:
+        replacements.remove(f"What should replace this line in {path}? {line}")
 
 
 def _replace(fd, path, body):
