@@ -4,10 +4,20 @@ By default, the Foreman runs in Claude Code in a project's main checkout. It wat
 what needs you: blocked cards, changes that wait for your yes, stuck cards and push errors. There is one Foreman per
 project.
 
-To use Codex 0.177.3, run `conveyor.sh foreman --cli codex`. If you need to sign in, run the command
-shown for the private profile, then start the Foreman again. Codex runs in a read-only sandbox.
-Answer questions in the Foreman picker. Your answer goes back to the same Codex thread.
-Use `--new` to start a new thread.
+Run `conveyor.sh foreman --cli codex` to select Codex for this session. No Codex version has passed
+the live check yet. An unlisted version reports that Codex is unavailable and leaves the role alone.
+Use `conveyor.sh foreman --cli claude` to start Claude Code.
+
+For a listed version, run the sign-in command that Conveyor shows for the private profile.
+Start the Foreman again. Codex uses a read-only sandbox and leaves your usual profile alone.
+The picker sends your answer back to the same thread. Use `--new` to start a new thread.
+Waiting for a wake costs no model turns. Each step that asks Codex what to do next uses a model turn.
+
+Before a release can list an exact version of Codex, OpenCode or Antigravity, the owner must authorize
+a separate live check in a disposable project. Use one conversation, one synthetic wake, one terminal
+answer and one resume. File no real issues. Record the version and compare the conversation ID before
+and after resume. Check the ruling log for only the terminal answer. Check that no inherited tool ran
+and that a second holder could not act.
 
 In a terminal, the Foreman shows the project, its role name and a live summary. The summary names each
 source it could not read. A fresh claim uses the Board's Open at start setting. Resume and `/clear` leave

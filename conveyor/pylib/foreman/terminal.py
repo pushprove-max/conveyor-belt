@@ -290,15 +290,15 @@ def _reload(cli, sid, move):
 def launch(cli, path, new):
     root = common._real(run.MAIN)
     try:
+        driver, reader = DRIVERS[cli](path)
+        if driver.cli != cli:
+            raise step.Pause("The driver does not match the selected CLI.")
         previous = common.locked(_previous, cli, root, new)
         if previous == 1:
             return 1
         mark, live, native = previous
         if live and input("Take over / Leave it [Leave it] ").strip().lower() != "take over":
             return 0
-        driver, reader = DRIVERS[cli](path)
-        if driver.cli != cli:
-            raise step.Pause("The driver does not match the selected CLI.")
         if native and driver.exists(native, client.profile(cli)) is not True:
             raise step.Pause("Conversation missing from this profile. Start again with --new.")
         with common_claim.terminal_claim(cli, mark) as sid:

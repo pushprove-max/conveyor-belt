@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Codex exec 0.177.3 in the Foreman's private profile."""
+"""Codex exec in the Foreman's private profile."""
 import json
 import os
 import subprocess
@@ -8,6 +8,9 @@ import uuid
 from pathlib import Path
 
 from . import client, step
+
+# Add an exact version only after the fixtures and owner-authorized live run in docs/foreman.md pass.
+QUALIFIED: tuple[bytes, ...] = ()
 
 
 def _object(**fields):
@@ -71,8 +74,8 @@ class Codex:
             for args in (["--version"], ["login", "status"]):
                 result = subprocess.run([*self.command, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                         capture_output=True, timeout=10, check=True)
-                if args == ["--version"] and result.stdout.strip() != b"codex-cli 0.177.3":
-                    raise step.Pause("Use Codex 0.177.3 or start conveyor.sh foreman --cli claude")
+                if args == ["--version"] and result.stdout.removesuffix(b"\n") not in QUALIFIED:
+                    raise step.Pause("Codex Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
         except (OSError, subprocess.SubprocessError) as exc:
             raise step.Pause("codex cannot start. Sign in to the private profile with\n"
                              + client.login(self.cli, self.path)) from exc
