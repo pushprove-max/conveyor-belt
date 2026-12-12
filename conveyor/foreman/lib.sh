@@ -267,22 +267,16 @@ engine_at() {
   printf 'cd %q && if jq -e ".plugin == null" .conveyor/project.json >/dev/null 2>&1; then e=$PWD/conveyor/conveyor.sh; else p=$(if jq -e .plugin.follow .conveyor/project.json >/dev/null 2>&1; then jq -er %q .git/conveyor-engine.json; else jq -er %q .conveyor/project.json; fi) && e=${XDG_DATA_HOME:-$HOME/.local/share}/conveyor/versions/$p/conveyor/conveyor.sh; fi' \
     "$1" '.commit | select(type == "string" and test("^[0-9a-f]{40}$"))' '.plugin.commit | select(type == "string" and test("^[0-9a-f]{40}$"))'
 }
-# renewnotes <records> (the Conveyor watcher, at each poll; <records> as mine prints them): the Foreman's notes on blocked
-# cards (note.sh) stay shown while they are renewed (commands/foreman-note.sh: the snapshot shows them for NOTELEASE
-# seconds after). Each record the session wrote one in (note.sh's NOTED) gets them renewed, by ask, while that session
-# holds the role and the Claude process recorded for it (claude.pid: pylib/foreman/common_claim.py claim_ and start.py
-# adopt_) runs and holds that session (its sessions/<pid>.json). A /resume of another session in that process, a claim
-# by another session, an off or the end of the process stops the renewal, so the notes end.
+# Idle ticks use the same holder check and claim lock as a full poll.
 renewnotes() {
-  local s='' m p='' repo main
-  { IFS= read -r s < "$FD/noted"; } 2>/dev/null && [ -n "$s" ] && m=$(marked) && [ "$s" = "$m" ] || return 0
-  { read -r p < "$FD/claude.pid"; } 2>/dev/null
-  [[ $p =~ ^[0-9]+$ ]] && kill -0 "$p" 2>/dev/null \
-    && jq -e --arg m "$m" '.sessionId == $m' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/sessions/$p.json" > /dev/null 2>&1 || return 0
-  tail -n +2 "$FD/noted" | while IFS= read -r repo; do
-    main=$(awk -F'\t' -v r="$repo" '$1 == r { print $2; exit }' <<<"$1")
-    [ -z "$main" ] || ASK_LIMIT=10 ask "$repo" "$main" foreman note "$m" renew > /dev/null 2>&1 || :
-  done
+  [ -s "$FD/noted" ] || return 0
+  CONVEYOR_FOREMAN_DIR="$FD" python3 -IS -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from pylib.foreman import common, common_wake
+common.init()
+common_wake.renewnotes([line.split("\t", 1) for line in sys.argv[2].split("\n") if "\t" in line])
+' "$FHERE/.." "$1"
 }
 askrun() { # <command>: run where the record is, stopped at the ask limit (exit 124, or 137 once killed)
   local target

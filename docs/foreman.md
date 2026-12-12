@@ -813,7 +813,8 @@ replaces the one before.
 The note is kept with the card's project, on the machine where the belt runs (`foreman-notes` in that project's state
 folder), so /units and the Board show it also when the Foreman runs on your own machine. A note shows only while its
 card stays blocked and the Foreman keeps the note alive. The Foreman's Conveyor watcher does this at each poll, while
-the Foreman session holds the role and runs in its Claude process. When the card is retried or held, lands or is
+the terminal holds the role or the Claude process runs the session that holds it. The watcher also renews
+the note once a minute while the Board is idle. When the card is retried or held, lands or is
 shut, the note goes away at once. When the session ends, another session takes the role, or you open another session in the
 Foreman's Claude process with `/resume`, the note goes away within five minutes. While the watcher is down, the notes
 go away too. A note that went away does not come back, also when the same session starts again: the Foreman writes

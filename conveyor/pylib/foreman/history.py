@@ -9,7 +9,17 @@ import tempfile
 import time
 
 from ..tables import dirflushed, flushed
-from . import actions, common, common_claim, files, filing_plan, picker, step, stop
+from . import (
+    actions,
+    common,
+    common_claim,
+    files,
+    filing_plan,
+    note,
+    picker,
+    step,
+    stop,
+)
 
 LIMIT = 16_777_216
 FIELDS = {"seq", "mark", "turn", "utc", "kind", "data"}
@@ -333,6 +343,10 @@ class History:
             return files.read(self, value)
         if name == "act":
             return actions.dispatch(self, value)
+        if name == "note":
+            if SECRET.search(json.dumps(value)):
+                raise step.Pause("Remove credentials from the note.")
+            return note.dispatch(value)
         if name == "edit":
             prompt = self._edit(request)
         else:

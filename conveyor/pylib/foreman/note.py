@@ -7,8 +7,8 @@ The note is kept where the card's record is, by ask (common.ask: over ssh when t
 `conveyor.sh foreman note` (commands/foreman-note.sh), which says what shows it and what ends it: the snapshot of that
 record carries it. The record is the one of the Foreman's (common.mine) whose tag the card ID names
 (c<time>-<tag>-<issue>, the tag the repo with each character but a letter or digit made "-": CTAG, lib/paths.sh) and
-that has the card. Only the Foreman's own session writes one: the Claude process it runs under (common.cc_pid) must
-hold the marked session. The text is made one line (tell.oneline), at most MAX characters.
+that has the card. Only the terminal holding the role or the marked Claude session writes one.
+The text is made one line (tell.oneline), at most MAX characters.
 NOTED, in the Foreman's folder: line 1 the session that wrote notes, then each repo it wrote one in, which the
 Conveyor watcher renews (watch-conveyor.sh renewnotes) while that session holds the role. The check of the role and
 the write are one step under claim.lock (common.locked), which a claim and an off take too: a note is never kept
@@ -18,7 +18,7 @@ import os
 import re
 import sys
 
-from . import common
+from . import common, common_claim
 from .tell import oneline
 
 MAX = 300
@@ -83,6 +83,19 @@ def matches(card, repo):
     return re.sub(r"[^A-Za-z0-9]", "-", repo) == card[17:].rsplit("-", 1)[0]
 
 
+def dispatch(value):
+    """The terminal already holds claim.lock in step._dispatch."""
+    if (not isinstance(value, dict) or value.keys() != {"card", "ask", "text"}
+            or not isinstance(value["card"], str) or not CARD_RE.fullmatch(value["card"])
+            or not isinstance(value["ask"], bool) or not isinstance(value["text"], str)
+            or not (text := oneline(value["text"])[:MAX]) or not text.isprintable()):
+        return "Give a blocked card ID, a boolean ask and a short line of text."
+    kind = "--ask" if value["ask"] else "--does"
+    if write(common_claim.terminal_sid, value["card"], kind, text):
+        return "No note kept. Check the blocked card and who holds the role."
+    return "The card waits for the owner's answer." if value["ask"] else "The Board shows the Foreman's action."
+
+
 def main(argv):
     card = argv[0] if argv else ""
     kind, rest = "--does", argv[1:]
@@ -95,14 +108,18 @@ def main(argv):
     common.init()
     pid = common.cc_pid()
     sid = session_of(pid) if pid else ""
-    if not common.holds(sid):
+    if common.terminal(sid) or not common.holds(sid):
         print(f"foreman.sh note: run it in the {common.NAME}'s own session: only that session writes a note", file=sys.stderr)
         return 1
+    return common.locked(write, sid, card, kind, text)
+
+
+def write(sid, card, kind, text):
     recs = [(r, m) for r, m in (common.mine(quiet=True) or []) if matches(card, r)]
     if not recs:
         print(f"foreman.sh note: {card} is a card of none of the {common.NAME}'s projects", file=sys.stderr)
         return 1
-    if common.locked(put, sid, card, kind, text, recs) != 0:
+    if put(sid, card, kind, text, recs) != 0:
         return 1
     if kind == "--ask":
         print(f"note: {card} waits for the owner's answer; /units and the Board say so while it stays blocked")

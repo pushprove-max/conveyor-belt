@@ -24,20 +24,16 @@ from ..snapshot.jqv import (
     tostring,
 )
 from ..snapshot.release import cksum
-from . import common, watch_jq
+from . import common, note, watch_jq
 from .common import (
     CODE,
-    _env,
     _errpipe,
-    _field,
-    _home,
     _out,
     _read,
     ask,
     ask_limit,
     askrun,
     engine_at,
-    marked,
 )
 
 # FRESHFORMS (lib.sh): the forms of a wake's card line after its "<repo>: ", each with its kind.
@@ -473,30 +469,37 @@ def rrheld(rr, rows):
     return out
 
 
+def _renew(sid, repo, main):
+    """Under claim.lock, since a late renewal can erase the next holder's notes."""
+    if not common.holds(sid):
+        return
+    if not common.terminal(sid):
+        pid = _read(common.FD + "/claude.pid").split("\n")[0].strip(" \t")
+        if not re.fullmatch(r"[1-9][0-9]*", pid):
+            return
+        try:
+            os.kill(int(pid), 0)
+        except (OSError, OverflowError, ValueError):
+            return
+        if note.session_of(pid) != sid:
+            return
+    ask(repo, main, "foreman", "note", sid, "renew", limit=10, envs={"ASK_LIMIT": "10"})
+
+
 def renewnotes(recs):
-    """The Foreman's notes on blocked cards, renewed by ask in each record the session wrote one in (its $FD/noted)
-    while that session holds the role and the Claude process recorded for it (claude.pid) runs and holds that session."""
+    """Renew only the records the holder wrote a note in."""
     try:
         with open(common.FD + "/noted", encoding="utf-8", errors="surrogateescape") as f:
             noted = f.read()
     except OSError:
         return
     s, nl, rest = noted.partition("\n")
-    m = marked()
-    p = _read(common.FD + "/claude.pid").split("\n")[0].strip(" \t")
-    if not nl or not s or s != m or not re.fullmatch(r"[0-9]+", p):
-        return
-    try:
-        os.kill(int(p), 0)
-        vs = values(_read(_env("CLAUDE_CONFIG_DIR", _home() + "/.claude") + f"/sessions/{p}.json"))
-    except (OSError, Bad):
-        return
-    if not vs or not all(v is None or isinstance(v, dict) for v in vs) or _field(vs[-1], "sessionId") != m:
+    if not nl or not s:
         return
     for repo in rest.split("\n")[:-1]:
         main = next((x for r, x in recs if r == repo), "")
         if main:
-            ask(repo, main, "foreman", "note", m, "renew", limit=10, envs={"ASK_LIMIT": "10"})
+            common.locked(_renew, s, repo, main)
 
 
 def _cut(line, pat):

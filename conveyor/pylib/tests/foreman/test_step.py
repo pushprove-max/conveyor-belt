@@ -16,8 +16,10 @@ from pylib.foreman import (
     common,
     common_claim,
     common_filing,
+    common_wake,
     files,
     history,
+    note,
     picker,
     run,
     step,
@@ -193,6 +195,87 @@ class Turn(unittest.TestCase):
         records = [{"repo": repo, "main": str(Path(common.FD, repo))} for repo in ("project", "beta", "third")]
         Path(common.HOSTF).write_text(json.dumps({"records": records, "ssh": "build.example.com",
                                                  "foreman": {"groups": [["project", "beta"]]}}))
+
+    def test_blocked_note_lease(self):
+        """An idle poll used to lose terminal notes. A late tick must not revive an expired one."""
+        self.group()
+        card = "c20261212T063917-project-7"
+        sid = common_claim.terminal_sid
+        host = Path(common.FD, "foreman-notes")
+        Path(common.FD, "state").write_text(json.dumps({"card": card, "step": "blocked"}) + "\n")
+        # Drive the host lease with a virtual clock. Only the shell wait tick exercises the idle renewal path.
+        ask = """
+        unset EPOCHSECONDS
+        EPOCHSECONDS=$NOW
+        ST=$CONVEYOR_FOREMAN_DIR MAIN=$CONVEYOR_MAIN STATE=$ST/state
+        locked() { "$@"; }
+        read -r _ _ holder card kind text <<< "$CONVEYOR_CMD"
+        set -- "$holder" "$card"
+        if [ "$card" != renew ]; then set -- "$@" "$kind" "$text"; fi
+        . "$ENGINE_DIR/commands/foreman-note.sh"
+        """
+        with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_ASK=ask, CONVEYOR_FOREMAN_DIR=common.FD,
+                             XDG_CONFIG_HOME=common.FD, ENGINE_DIR=common.CODE, NOW="1000"):
+            value = {"card": card, "ask": True, "text": "Which?\n" + "x" * 300}
+            prompts = self.files([{"note": dict(value, ask="false")}, {"note": value}])
+            self.assertIn("boolean", prompts[0])
+            self.assertIn("owner's answer", prompts[1])
+            row = json.loads(host.read_text().splitlines()[1])[card]
+            self.assertEqual((row["ask"], row["note"]), (True, "Which? " + "x" * 293))
+            subprocess.run(["bash", "-c", """
+                . "$1/lib.sh" && . "$1/pollwait.sh" || exit 1
+                RECS=$2
+                for NOW in 1060 1120 1180 1240 1300 1360; do waittick || exit 1; done
+            """, "_", common.FHERE, "project\t" + common.CONVEYOR_MAIN], check=True)
+            self.assertEqual(host.read_text().splitlines()[0], sid + " 1360")
+            os.environ["NOW"] = "1661"
+            common_wake.renewnotes(common.mine())
+            self.assertFalse(host.exists())
+
+    def test_note_takeover(self):
+        """A displaced terminal must neither overwrite a note nor renew it with the old mark."""
+        self.group()
+        value = {"card": "c20261212T063917-project-7", "ask": False, "text": "Checking the block"}
+
+        def takeover(*args):
+            self.assertEqual(common_claim.claim("other"), 0)
+            return json.dumps([event(json.dumps({"note": value}))])
+
+        with mock.patch.object(common, "ask", return_value=(0, "")) as put:
+            self.files([{"note": value}])
+            put.assert_any_call("project", common.CONVEYOR_MAIN, "foreman", "note", common_claim.terminal_sid,
+                                value["card"], "--does", value["text"], limit=20, merge=True)
+            with mock.patch.object(common_wake, "ask") as renew:
+                renew.side_effect = lambda *a, **kw: self.assertFalse(common_claim._free(common.FD + "/claim.lock", 0))
+                common_wake.renewnotes(common.mine())
+                renew.assert_called_once()
+                put.reset_mock()
+                with mock.patch.object(step, "_run", side_effect=takeover):
+                    self.assertIsNone(step.turn(self.driver, "again", self.reader))
+                put.assert_not_called()
+                common_wake.renewnotes(common.mine())
+                renew.assert_called_once()
+
+    def test_claude_note_process(self):
+        """A Claude session file cannot impersonate a terminal or renew after a different session resumes."""
+        self.group()
+        pid = str(os.getpid())
+        session = Path(common.FD, "sessions", pid + ".json")
+        session.parent.mkdir()
+        args = ["c20261212T063917-project-7", "Checking"]
+        with mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=common.FD), mock.patch.object(common, "init"), \
+                mock.patch.object(common, "cc_pid", return_value=pid), mock.patch.object(common, "ask", return_value=(0, "")), \
+                mock.patch.object(common_wake, "ask") as renew:
+            session.write_text(json.dumps({"sessionId": common_claim.terminal_sid}))
+            self.assertEqual(note.main(args), 1)
+            self.assertEqual(common_claim.claim("claude"), 0)
+            session.write_text('{"sessionId":"claude"}')
+            self.assertEqual(note.main(args), 0)
+            common_wake.renewnotes(common.mine())
+            renew.assert_called_once()
+            session.write_text('{"sessionId":"other"}')
+            common_wake.renewnotes(common.mine())
+            renew.assert_called_once()
 
     def test_checked_actions(self):
         """Local guards must let status and one approved retry reach a checkout that exists only over ssh."""

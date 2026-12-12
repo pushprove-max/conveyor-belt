@@ -17,7 +17,9 @@ SECONDS = 300
 MAX_BYTES = 4_194_304
 MAX_STEPS = 32
 INSTRUCTION = """Return one JSON object with one key. Use read for information, edit for a change,
-act for an owner action, ask for a question or reply for the final answer. Do not run commands.
+act for an owner action, note for a blocked card, ask for a question or reply for the final answer. Do not run commands.
+note takes card (ID), ask (true only while waiting for the owner's answer), text (current action or question).
+Follow the waiting, blocked-push and follow-up procedures. Diagnose before retrying. Never run the build.
 act takes project (one group member), verb, args (array), rulingId (null for reads and proposals).
 Ask status separately for each project. status, pitfalls and pack-commit take no args. procedures takes
 an optional heading, check-issue a relative body path and optional fix or feat, diag an issue number or card ID.
@@ -51,7 +53,7 @@ def _invalid_number(_):
 
 def _request(text):
     obj = json.loads(text, object_pairs_hook=_unique, parse_constant=_invalid_number)
-    if not isinstance(obj, dict) or len(obj) != 1 or next(iter(obj)) not in ("read", "edit", "act", "ask", "reply"):
+    if not isinstance(obj, dict) or len(obj) != 1 or next(iter(obj)) not in ("read", "edit", "act", "note", "ask", "reply"):
         raise Pause("expected one Foreman request")
     return obj
 
