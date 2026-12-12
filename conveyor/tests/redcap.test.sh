@@ -251,6 +251,18 @@ t_seatissuesbig() {
   [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = 7 ] || fail "with the open list over 128 KiB, the seats of open #7 were not named (exit $RC): $(cat "$T/$CASE/run.out")"
 }
 
+# Keeping only the default login made each named account ask the database again in a card's subshell.
+t_turnlimitcache() {
+  reviewacctsetup '[]'
+  jq -cn 'now | todate as $t | {time:$t, account:"first", pct:10}, {time:$t, account:"second", pct:95}' > "$ST/limit.jsonl"
+  fx_in 'stdbkeeps
+    CONVEYOR_STDB_DIRECT=1 PYMOD="raise SystemExit(1)"
+    ACCT=first ending
+    ACCT=second ending'
+  [ "$RC" = 0 ] && [ "$(jq -cs 'map(.limit)' "$T/$CASE/run.out")" = '[10,95]' ] \
+    || fail "named accounts lost their saved readings with the database offline: $(cat "$T/$CASE/run.out")"
+}
+
 # Issue 1569. Bug it catches: turnask() gave the open list, bodies and all, to the seat lookup as one argument; over
 # 128 KiB (here #13's 140 KiB body) jq did not start, and the turn never asked for the account of #10's own reviewer,
 # so pick saw no reading of it. #10's reviewer is Claude on the second account (95 %), the project's is Codex: only the

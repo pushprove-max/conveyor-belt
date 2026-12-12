@@ -148,7 +148,18 @@ stdb() {
   printf '%s' "${ASKED_V[$q]}" 2>/dev/null
 }
 # The answers the loop's turn and the cards it starts read: kept in this shell (stdb, above).
-stdbkeeps() { { stdb ask lines cards; stdb ask lines retried; stdb ask lines declined; stdb ask tail limit 400; } >/dev/null 2>&1; return 0; }
+stdbkeeps() {
+  local a
+  {
+    stdb ask lines cards
+    stdb ask lines retried
+    stdb ask lines declined
+    if [ -s "${STATE%/*}/limit.jsonl" ]; then
+      while IFS= read -r a; do stdb ask limit "$a"; done < <(printf '\n'; acctnames | jq -r '.[]')
+    fi
+  } >/dev/null 2>&1
+  return 0
+}
 # The card records as the loop's turn kept them (stdbkeeps, run()): read once a turn and passed on to the turn's own
 # readers (run(), reopened(), approved(), overlap(), checkheld(), stuckcard() with turn; only the loop calls them), as one reading for the whole turn. The
 # loop keeps them again after each line it writes in the turn, so those readers see the loop's own lines. Asked anew
@@ -732,8 +743,10 @@ machinedaywhy() {
 # only (nothing is asked here): nothing when none is younger than LIMIT_OLD. Each is the account's in use (ACCT): a
 # line names its account, and one that names none is the default login's.
 lastread() {
-  { if [ "$LIMIT" = "${STATE%/*}/limit.jsonl" ] && [ -z "${DRYPICK:-}" ]; then stdb ask tail limit 400; else tail -n 400 "$LIMIT"; fi; } 2>/dev/null | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" '[inputs | fromjson? | objects | select((.account // "") == $a)]
-    | last // empty | select((.pct | type == "number") and now - (.time | fromdate) <= $old) | {time, pct}' 2>/dev/null
+  { if [ "$LIMIT" = "${STATE%/*}/limit.jsonl" ] && [ -z "${DRYPICK:-}" ]; then stdb ask limit "$ACCT"; else cat "$LIMIT"; fi; } 2>/dev/null \
+    | jq -cRn --arg a "$ACCT" --argjson old "$LIMIT_OLD" 'last(inputs | fromjson? | objects
+        | select((.account // "") == $a and (.pct | type == "number") and (.time | type == "string")))
+      | select(now - (.time | fromdate) <= $old) | {time, pct}' 2>/dev/null
 }
 lastpct() { lastread | jq -r .pct; }
 # The fields a closing line (landed, closed, blocked) adds: {limit} when there is a reading, else {}.

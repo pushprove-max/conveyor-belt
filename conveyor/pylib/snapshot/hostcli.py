@@ -348,16 +348,12 @@ def subaccts(h):
 
 def lastread(f, acct):
     """lastread(): the account's last reading {time, pct}, None when it has none LIMIT_OLD new."""
-    (lines,) = records.ask(f.st, [("tail", ["limit", "400"])])
-    last = None
-    for x in lines:
-        try:
-            o = loads(x)
-        except ValueError:
-            continue
-        if isinstance(o, dict) and (o.get("account") or "") == acct:
-            last = o
-    if last is None or isinstance(last.get("pct"), bool) or not isinstance(last.get("pct"), (int, float)):
+    (lines,) = records.ask(f.st, [("limit", [acct])])
+    if not lines:
+        return None
+    try:
+        last = loads(lines[-1])
+    except ValueError:
         return None
     t = fromdate_or(last.get("time"))
     old = f.tun("limitOld")

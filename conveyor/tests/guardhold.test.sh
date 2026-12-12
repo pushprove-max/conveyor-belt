@@ -10,6 +10,24 @@
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
 
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/reviewacct.sh"
+
+# A busy second account pushed the first account's fresh high reading out of both guards' 400-line tail.
+t_guardhistory() {
+  local py
+  reviewacctsetup '[]'
+  jq -cn 'now | todate as $t | {time:$t, account:"first", pct:95},
+    (range(450) | {time:$t, account:"second", pct:10})' > "$ST/limit.jsonl"
+  fx_in 'c=$(ctl); guardread "$c" | jq -r .pct
+    DRYPICK=1 guardread "$c" | jq -r .pct'
+  py=$(PYTHONPATH="$SRC" python3 -S -c 'import sys, types
+from pylib.snapshot import hostcli
+f = types.SimpleNamespace(st=sys.argv[1], tun=lambda name: 1800)
+print((hostcli.lastread(f, "first") or {}).get("pct"))' "$ST")
+  [ "$RC" = 0 ] && [ "$(cat "$T/$CASE/run.out")" = $'95\n95' ] && [ "$py" = 95 ] \
+    || fail "first account after 450 other readings, expected 95 from store, dry pick and Python, got $(cat "$T/$CASE/run.out") and $py"
+}
+
 # Bugs: the loop log had no line naming the guard for a hold, or one at every turn of it, or one more each time the
 # loop restarted (a restart on new code runs run() anew in a new process, turnrestart(), lib/run.sh). The log here is
 # what real `run`s write, one turn each, so each turn is a loop of its own, as after a restart. One hold over five
