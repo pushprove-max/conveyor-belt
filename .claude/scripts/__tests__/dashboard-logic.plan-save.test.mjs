@@ -134,6 +134,11 @@ test('mockup lab: a host that goes back to a list from before the lab\'s last ke
   assert.deepEqual(nums(st), [1]);
 });
 
+async function fire(timers) {
+  timers.splice(0).forEach((fn) => fn());
+  await new Promise((done) => setImmediate(done));
+}
+
 // The PUT of lab st's pins run by keepPins(), its one-second wait ended at once (a timer called by hand) and fetch
 // answering res; it ends once keepPins() has read the answer (setImmediate runs after its promise steps), with the
 // window's fetch and timer taken away again.
@@ -142,8 +147,7 @@ const kept = async (st, res) => {
   Object.assign(MKW, { setTimeout: (fn) => timers.push(fn), fetch: () => Promise.resolve(res) });
   try {
     MK.keepPins(st, { plan: { id: 'p1' }, repo: 'r', paint() {} });
-    timers.splice(0).forEach((fn) => fn());
-    await new Promise((done) => setImmediate(done));
+    await fire(timers);
   } finally { delete MKW.setTimeout; delete MKW.fetch; }
 };
 // A plan record as a plan list read that began at time began gives it (plan-page.js readNow() hands it to listRead()).
@@ -204,8 +208,7 @@ test('mockup lab: a PUT that waited while another tab saved a pin sends that pin
     st.pins[1].status = 'addressed';                            // tab A marks pin 2 addressed: its PUT waits
     MK.keepPins(st, { plan: { id: 'p1' }, repo: 'r', paint() {} });
     MK.stateOf(dr, readAt(pins(1, 2, 3), MK.mark()));           // tab B saved pin 3; tab A reads it while the PUT waits
-    timers.splice(0).forEach((fn) => fn());
-    await new Promise((done) => setImmediate(done));
+    await fire(timers);
   } finally { delete MKW.setTimeout; delete MKW.fetch; }
   assert.deepEqual(sent.map((l) => l.map((p) => [p.num, p.status])), [[[1, 'open'], [2, 'addressed'], [3, 'open']]]);
 });
@@ -243,18 +246,17 @@ function tabA() {
   st.undo = { pins: st.pins.map((p) => Object.assign({}, p, { replies: p.replies.slice() })), words: 'Pin #2 addressed' };
   st.pins[1] = Object.assign({}, st.pins[1], { status: 'addressed' });
   MK.keepPins(st, api);
-  const fire = async () => { host.timers.splice(0).forEach((fn) => fn()); await new Promise((done) => setImmediate(done)); };
-  return { dr, st, host, api, fire };
+  return { dr, st, host, api };
 }
 
 // F1 of the fifth follow-up. Bug it catches: Undo clicked before tab A read pin 3 that tab B saved sent pins 1 and 2
 // with no base, and the host replaced its list with them, erasing pin 3.
 test('mockup lab: Undo sent before a read of another tab\'s pin is refused, and that pin is kept', async () => {
-  const { dr, st, host, api, fire } = tabA();
+  const { dr, st, host, api } = tabA();
   try {
     host.list = pins(1, 2, 3);                                  // tab B saves pin 3; tab A reads nothing yet
     MK.undo(st, api);
-    await fire();
+    await fire(host.timers);
     assert.deepEqual(host.list.map((p) => p.num), [1, 2, 3], 'the host keeps tab B\'s pin 3');
     assert.match(st.said, /^The pins are not kept on the host: .*changed since they were read/);
     MK.stateOf(dr, readAt(host.list, MK.mark()));               // tab A's next read
@@ -265,12 +267,12 @@ test('mockup lab: Undo sent before a read of another tab\'s pin is refused, and 
 // F2 of the fifth follow-up. Bug it catches: a read of tab B's pin 3 during the wait Undo started was skipped (the
 // PUT waited), and the timer then sent pins 1 and 2 alone, erasing pin 3.
 test('mockup lab: a read during the wait after Undo is merged into the PUT, so another tab\'s pin is kept', async () => {
-  const { dr, st, host, api, fire } = tabA();
+  const { dr, st, host, api } = tabA();
   try {
     MK.undo(st, api);                                           // before the save
     host.list = pins(1, 2, 3);                                  // tab B saves pin 3
     MK.stateOf(dr, readAt(host.list, MK.mark()));               // tab A's poll reads it while Undo's PUT waits
-    await fire();
+    await fire(host.timers);
     assert.deepEqual(host.took.map((l) => l.map((p) => [p.num, p.status])), [[[1, 'open'], [2, 'open'], [3, 'open']]]);
   } finally { delete MKW.setTimeout; delete MKW.fetch; }
 });
@@ -282,7 +284,6 @@ async function undoBeforeAnswer(tabB) {
   const dr = {}, st = MK.stateOf(dr, readAt(pins(1, 2), MK.mark())), host = { list: pins(1, 2), timers: [], took: [] };
   let answer;
   const api = { plan: { id: 'p1' }, repo: 'r', paint() {}, read: () => Promise.resolve({ list: [readAt(host.list, MK.mark())] }) };
-  const fire = async () => { host.timers.splice(0).forEach((fn) => fn()); await new Promise((done) => setImmediate(done)); };
   Object.assign(MKW, { setTimeout: (fn) => host.timers.push(fn), fetch: (url, opt) => {
     const b = JSON.parse(opt.body);
     if (JSON.stringify(b.base) !== JSON.stringify(host.list)) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('changed') });
@@ -295,14 +296,14 @@ async function undoBeforeAnswer(tabB) {
     st.undo = { pins: st.pins.map((p) => Object.assign({}, p, { replies: p.replies.slice() })), words: 'Pin #2 addressed' };
     st.pins[1] = Object.assign({}, st.pins[1], { status: 'addressed' });
     MK.keepPins(st, api);
-    await fire();                                               // the PUT is sent and stored; no answer yet
+    await fire(host.timers);                                    // the PUT is sent and stored; no answer yet
     host.list = tabB(host.list);
     MK.stateOf(dr, readAt(host.list, MK.mark()));               // tab A's poll sees tab B's save
     MK.undo(st, api);
-    await fire();
+    await fire(host.timers);
     answer();
     await new Promise((done) => setImmediate(done));
-    await fire();
+    await fire(host.timers);
     return host.took.map((l) => l.map((p) => [p.num, p.status, p.replies.length]));
   } finally { delete MKW.setTimeout; delete MKW.fetch; }
 }
@@ -325,7 +326,6 @@ test('mockup lab: Undo before the PUT answers keeps another tab\'s reply and mak
 async function undoAfterLost(stored) {
   const dr = {}, st = MK.stateOf(dr, readAt(pins(1, 2), MK.mark())), host = { list: pins(1, 2) }, timers = [];
   const api = { plan: { id: 'p1' }, repo: 'r', paint() {} };
-  const fire = async () => { timers.splice(0).forEach((fn) => fn()); await new Promise((done) => setImmediate(done)); };
   Object.assign(MKW, { setTimeout: (fn) => timers.push(fn), fetch: (url, opt) => {
     const b = JSON.parse(opt.body);
     if (JSON.stringify(b.base) !== JSON.stringify(host.list)) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('changed') });
@@ -335,11 +335,11 @@ async function undoAfterLost(stored) {
   try {
     MK.change(st, api, 'Reply to pin #2', () => { st.pins[1] = Object.assign({}, st.pins[1], { replies: ['On it'] }); });
     MK.change(st, api, 'Pin #2 addressed', () => { st.pins[1] = Object.assign({}, st.pins[1], { status: 'addressed' }); });
-    await fire();                                               // one PUT sends both changes
+    await fire(timers);                                         // one PUT sends both changes
     assert.deepEqual(host.list.map((p) => [p.num, p.status, p.replies.length]), stored ? [[1, 'open', 0], [2, 'addressed', 1]] : [[1, 'open', 0], [2, 'open', 0]]);
     host.list = host.list.filter((p) => p.num !== 2);           // tab B deletes pin 2
     MK.undo(st, api);                                           // tab A reconnects and clicks Undo before its poll
-    await fire();                                               // Undo's PUT: refused, the host changed
+    await fire(timers);                                         // Undo's PUT: refused, the host changed
     MK.stateOf(dr, readAt(host.list, MK.mark()));               // tab A's poll
   } finally { delete MKW.setTimeout; delete MKW.fetch; }
   return st;
@@ -372,8 +372,7 @@ test('mockup lab: a failed read of the plans before a PUT is said, and the pins 
   try {
     st.pins = pins(1, 3);
     MK.keepPins(st, { plan: { id: 'p1' }, repo: 'r', paint() {}, read: () => Promise.resolve({ list: [], failed: 'the server answered 500' }) });
-    timers.splice(0).forEach((fn) => fn());
-    await new Promise((done) => setImmediate(done));
+    await fire(timers);
   } finally { delete MKW.setTimeout; delete MKW.fetch; }
   assert.deepEqual(sent, [], 'no PUT is sent');
   assert.equal(st.said, 'The pins are not kept on the host: the server answered 500. They are kept at the next change.');
