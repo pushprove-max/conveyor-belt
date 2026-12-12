@@ -278,12 +278,11 @@
     if (!no) li.append(editor(c, pk, { cls: 'tests-patterns', act: 'pattern-card', max: BODY_MAX }));
     return li;
   }
-  // A pattern's state in the store, as a chip: filed (with its issue or card), landed, dismissed or closed (with the
+  // A pattern's state in the store, as a chip: filed (with its issue or card), dismissed or closed (with the
   // reason, as fill draws it: its code spans as code).
   function statusEls(p, repo) {
     const s = stored(p.id), st = s ? s.status : 'proposed';
     if (st === 'filed') return [S.ctx.chip(s.filedIssue === null || s.filedIssue === undefined ? 'Filed' : `Filed as ${typeof s.filedIssue === 'number' ? `#${s.filedIssue}` : s.filedIssue}`, 'info')];
-    if (st === 'landed') return [S.ctx.chip('Landed', 'ok')];
     if (st !== 'dismissed' && st !== 'closed') return [];
     const r = st === 'closed' ? s.closedReason : s.dismissReason;
     const why = typeof r === 'string' && r.trim() ? S.ctx.text.fill(S.ctx.h('span', 'tests-patterns-why'), r, repo, new Set(), 'notes') : null;

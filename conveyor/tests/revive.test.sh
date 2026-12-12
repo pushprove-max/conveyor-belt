@@ -272,7 +272,6 @@ t_retrystuck() {
   out=$(loop retry 7 2>&1) && fail "retry took #7, whose session runs: $out"
   grep -qF "issue #7 has a card that health lists as stuck, card $c7, its own process $p7 alive; nothing changed. To end it, run \`conveyor.sh shut $c7\`, then retry" <<<"$out" && kill -0 $p7 && [ "$(st "select(.card == \"$c7\") | .step" | tr '\n' ' ')" = "picked worktree start " ] \
     && [ -d "$T/$CASE/cards/$c7" ] || fail "retry touched #7, whose session runs: $out $(st "select(.card == \"$c7\")")"
-  fx_in "CONVEYOR_AWAKE_CMD='echo 100' stuckcard $c8"
   out=$(CONVEYOR_AWAKE_CMD='echo 102' loop retry 8 2>&1) || fail "retry of #8 exited non-zero: $out"
   [ ! -e "$T/$CASE/cards/$c8.awake" ] || fail "retry left the awake clock of $c8"
   why="review: no process of this step ran for 1s (the pack's stuck and reviewPause), so the engine stopped the card"
