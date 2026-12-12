@@ -37,7 +37,7 @@ async function page(talk, plan = PLAN, session = null, open = [], annotate = tru
   // The sha256 of each version's file on the server now: a test changes it to save a version again before the plan
   // list is read again.
   w.served = Object.fromEntries(MOCKUPS.map((m) => [m.name, m.sha256]));
-  w.planPosts = [];  // each POST to api/plans/<id>/…, answered 202 with run 2 except a refused preflight
+  w.planPosts = [];  // each POST to api/plans/<id>/…, answered 202 except a refused preflight or retry
   // What the server gave each lab frame by its token, as the frame reads it once drawn (jsdom loads no frame): the
   // status of its version by w.served then (w.frameGot). GET plan/mockup-seen answers from it, 404 for a token not
   // served (frameSeen()).
@@ -47,6 +47,7 @@ async function page(talk, plan = PLAN, session = null, open = [], annotate = tru
     if (got) return got;
     if (opt && /^api\/plans\/[0-9a-f]{12}\//.test(url)) {
       w.planPosts.push({ url, body: JSON.parse(opt.body) });
+      if (url.endsWith('/resume')) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('Its CLI still runs') });
       if (url.endsWith('/preflight')) return Promise.resolve({ ok: false, status: 409, text: () => Promise.resolve('Batch refused') });
       return Promise.resolve({ ok: true, status: 202, text: () => Promise.resolve(`{"plan":"${PLAN.id}","run":2,"runId":"${PLAN.id}.2"}`) });
     }
@@ -153,6 +154,30 @@ test('a live mockup must count up without a refresh and block conflicting action
   check('#plan-mock-create', false);
   check('#plan-mock-back', false);
   controls(false);
+  // A dead mockup runner used to leave only Stop run and block the retry at confirmation.
+  const dead = { ...idle, state: 'running', run: live.run, live: { ...live, alive: false } };
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([dead]) });
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-back').click();
+  $(w, '#plan-resume-' + PLAN.id).click();
+  assert.equal($(w, '.plan-bar-run .chip-warn').textContent, "the run's process is gone");
+  assert.doesNotMatch(bar(), /Stop run|process alive/);
+  const retry = $(w, '.plan-bar-run button');
+  assert.equal(retry.textContent, 'Retry last turn');
+  retry.click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts[0].url, `api/plans/${PLAN.id}/resume`);
+  assert.equal(w.planPosts[0].body.rev, PLAN.planRev);
+  // A surviving CLI blocks resume. The refusal used to leave no way to stop it.
+  const stopRun = $(w, '.plan-bar-run button');
+  assert.equal(stopRun.textContent, 'Stop run');
+  stopRun.click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts[1].url, `api/plans/${PLAN.id}/stop`);
+  assert.equal(w.planPosts[1].body.run, live.run);
+  assert.equal(w.planPosts[1].body.rev, PLAN.planRev);
 });
 
 test('Create mockup asks for cost confirmation before sending the first version', async () => {

@@ -89,6 +89,17 @@ test('a live run replaces only its own stage count and cancels conflicting confi
   const rev = CT.planRevOf([p], p.id);
   assert.equal(CT.planArmedLive({ id: p.id, rev, act: 'review' }, [p]), null);
   assert.equal(CT.planArmedLive({ id: null, rev, act: 'start' }, [p]), null);
+  // A dead turn's retry must not buy a replacement turn at the same revision.
+  const retry = { id: p.id, rev, act: 'resume', retryRun: 2 };
+  const dead = { ...p, state: 'running', run: 2, live: { kind: 'mockup', run: 2, alive: false } };
+  assert.equal(CT.planArmedLive(retry, [dead]), retry);
+  // A refused retry must not replace another plan's or a later run's retry with Stop.
+  assert.equal(CT.planRetryOnly(dead, 2, { id: 'other', run: 2 }), true);
+  assert.equal(CT.planRetryOnly(dead, 2, { id: p.id, run: 1 }), true);
+  // At the cap there is no retry to expose Stop.
+  assert.equal(CT.planRetryOnly({ ...dead, planusd: 1, spent: 1 }, 2), false);
+  assert.equal(CT.planArmedLive(retry, [{ ...dead, run: 3, live: { ...dead.live, run: 3 } }]), null);
+  assert.equal(CT.planArmedLive(retry, [{ ...dead, live: { ...dead.live, kind: 'review' } }]), null);
 });
 
 // Bug it catches: a stage button with its fixed line in place of the plan's counts, a tick on the stage in view or on

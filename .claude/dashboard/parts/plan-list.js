@@ -12,7 +12,7 @@
   }
   function lockRun(root) {
     root.querySelectorAll(`[id^="plan-rename-"], [id^="plan-copy-"], [id^="plan-delete-"],
-      #plan-start, #plan-rv-check, #plan-check-reviewers, [id^="plan-rerun-"], #plan-dec-custom,
+      #plan-start, #plan-rv-check, #plan-check-reviewers, #plan-bar > [id^="plan-rerun-"], #plan-dec-custom,
       .plan-seats select, .plan-seats input, .plan-seats button, #plan-chat select,
       .plan-stage button:disabled, #plan-chat-form button, [data-cli-cmd],
       #plan-pin-save, #plan-reply-save, #plan-pin-undo, [id^="plan-pin-del-"], [id^="plan-pin-stat-"]`).forEach((b) => {

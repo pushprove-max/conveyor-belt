@@ -147,6 +147,7 @@
         line.append(', last output ', output);
       }
     }
+    if (live.alive === false) line.append(' · ', ctx.chip("the run's process is gone", 'warn'));
     if (Number.isFinite(live.usd)) line.append(` · ${ctx.money(live.usd)} so far`);
     tick(line, ctx);
     return line;
@@ -160,19 +161,19 @@
     }
     if (dr.armed && !dr.busy) box.append(confirmation(h, ctx, repo, plan, dr, api));
     if (dr.busy) box.append(ctx.chip('Working…', 'info'));
+    const retry = () => button(h, 'Retry last turn', 'btn', `plan-rerun-${plan.id}`, dr.busy,
+      () => armOn('resume', plan, `Run the last turn of plan ${plan.id} again`));
     if (plan && CT().planAtCap(plan)) {
       box.append(h('strong', null, 'Run refused'), h('span', null, 'This plan reached its cap. Start a new plan with a new budget.'),
         button(h, 'New plan', 'btn', 'plan-at-cap', dr.busy, () => api.screen('new')));
-    } else if (CT().planResumable(plan)) {
-      box.append(button(h, 'Retry last turn', 'btn', `plan-rerun-${plan.id}`, dr.busy,
-        () => armOn('resume', plan, `Run the last turn of plan ${plan.id} again`)));
-    }
+    } else if (CT().planResumable(plan)) box.append(retry());
     if (CT().planCheckReview(plan)) box.append(button(h, 'Check reviewers', 'btn', 'plan-check-reviewers', false, () => api.pick(4)));
     CT().planStops(plan).forEach((s) => {
       const row = h('div', 'plan-bar-row plan-bar-run');
       const live = plan.live, match = live && live.run === (live.kind === 'review' ? s.body.round : s.body.run);
-      row.append(ctx.chip('running', 'info'), match ? progress(h, ctx, live) : h('span', 'plan-bar-what', `Plan ${plan.id}, ${s.what}, is running.`),
-        button(h, s.word, 'btn', s.id, dr.busy, () => armOn('stop', plan, `Stop plan ${plan.id}, ${s.what}`, s.body)));
+      row.append(ctx.chip('running', 'info'), match ? progress(h, ctx, live) : h('span', 'plan-bar-what', `Plan ${plan.id}, ${s.what}, is running.`));
+      if (CT().planRetryOnly(plan, s.body.run, dr.note?.refusedRetry)) row.append(retry());
+      else row.append(button(h, s.word, 'btn', s.id, dr.busy, () => armOn('stop', plan, `Stop plan ${plan.id}, ${s.what}`, s.body)));
       box.append(row);
     });
     if (dr.note) {

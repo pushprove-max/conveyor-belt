@@ -798,6 +798,9 @@ updates each second. For a live process, the bar shows when it last wrote output
 the cost so far if known. The stage shows **running**. You can change stages while you wait.
 During a mockup run, the Mockup stage says “The mockup is being created. It shows here when the run ends.”
 
+If the planner stops before it answers, the bar says “the run's process is gone”.
+Below the plan's spending cap, **Retry last turn** replaces **Stop run**.
+If the CLI still runs, Conveyor refuses the retry. Choose **Stop run** to stop the CLI.
 **Retry last turn** runs an unanswered turn again on the same plan. You pay for the new run.
 **Stop run** stops the planner. **Stop review** stops the review round. Both can run at the same time.
 You still pay for work already done. Only an admin can start, retry or stop a run.

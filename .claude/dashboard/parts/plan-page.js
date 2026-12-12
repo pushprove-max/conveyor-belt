@@ -190,7 +190,8 @@
     return p ? `plan ${p.id} at rev ${p.planRev}` : 'no plan yet';
   }
   // The host checks both the revision and the exact run or round after the Board's last read.
-  const armOn = (act, p, label, body = {}) => armNewest(act, { ...body, rev: p.planRev }, label);
+  const armOn = (act, p, label, body = {}) => armNewest(act, { ...body, rev: p.planRev }, label,
+    act === 'resume' ? { retryRun: CT().planDeadRun(p) } : {});
   function bar(h, ctx, dr) {
     return window.PLAN_STEPPER.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, pick, screen, confirm, disarm, seatWords, inFlight });
   }
@@ -249,14 +250,15 @@
   function send(repo, a) {
     const { ctx } = view, dr = draftOf(repo);
     const path = a.act === 'start' ? 'api/plans' : `api/plans/${encodeURIComponent(a.id)}/${a.act}`;
-    const tell = (word, tone, text) => { if (a.chat) say(repo, tone === 'bad' ? 'error' : 'system', text, a.id || null); else dr.note = { word, tone, text }; };
+    const tell = (word, tone, text, refusedRetry) => { if (a.chat) say(repo, tone === 'bad' ? 'error' : 'system', text, a.id || null); else dr.note = { word, tone, text, refusedRetry }; };
     const sent = { brief: dr.brief, record: dr.record };  // what a start sends: openTaken() clears only that
     dr.busy = true; dr.note = null;
     redraw(repo);
     ctx.post(path, Object.assign({ repo }, a.body))
       .then((res) => res.text().then((t) => ({ ok: res.ok, status: res.status, t: String(t || '').trim() })))
       .then(({ ok, status, t }) => {
-        if (!ok) { tell('refused', 'bad', t || `The server answered ${status}.`); return; }
+        if (!ok) return tell('refused', 'bad', t || `The server answered ${status}.`,
+          a.retryRun && { id: a.id, run: a.retryRun });
         let j;
         try { j = JSON.parse(t); } catch { j = null; }
         const run = j && typeof j.plan === 'string' && Number.isInteger(j.run) && SAID[a.act];
