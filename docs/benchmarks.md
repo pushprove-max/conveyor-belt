@@ -211,7 +211,8 @@ When you save the same name again with other choices, you get a new ID. The earl
 You can choose only the models that the project allows. The builder, `fix` and `testFix` take the builder models of the `models.allowed`
 setting in `.conveyor/project.json`: `claude`, `codex-builder` and `opencode`. The reviewer and the judge take the
 review models: `codex`, `claude-reviewer` and `opencode`. An agent arm takes the models of both lists for its CLI.
-When the project has no `models.allowed` setting, Conveyor uses its own default models. The effort must be one that
+Conveyor chooses logins from the [models in force](configuration.md#models) for the container. The container installs
+Codex, so a Codex reviewer needs a login even if the host has no Codex. The effort must be one that
 the CLI takes. Conveyor does not save an arm with a choice that is not permitted, and it tells you why. A saved arm
 does not add a model to the project's models. `bench swe history` shows the permitted choices under `choices`, and
 `source` tells you if they come from the project or from the defaults. It shows each saved arm under `arms`, with its

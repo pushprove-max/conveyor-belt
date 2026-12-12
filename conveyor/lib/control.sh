@@ -377,16 +377,21 @@ judgeon() { local c; c=$(ctl 2>/dev/null) && jq -ce 'select(.judgeOn) | .judgeAl
 # replace it (a pack with no codex list, or an empty one, keeps none, so its reviewer stays on the CLI it names).
 # With no pack list, the
 # models this host's CLIs report: Codex's as the host's report has them, none
-# when Codex is not installed, and for Claude, which reports none, the built-in MODELS0's, as are Codex's while an
+# when Codex is not installed, and for Claude, which reports none, the built-in models, as are Codex's while an
 # installed Codex has reported none (or the report cannot be read). Worked out in
 # one pylib.control call (allowed() of pylib/control/seats.py: allowedpy()) and kept, keyed on the pack's list and the
 # report's text (MODELS_K), so a step
-# that asks again starts no program for it. Fails when the pack does not read.
+# that asks again starts no program for it. First setup has no pack. An existing pack must read.
 MODELS_K=()
-modelsallowed() { # <variable>
-  local m_ p_
-  packget models.allowed p_ 2>/dev/null || return 1
-  hostclis >/dev/null 2>&1 || HOST_R=''
+modelsallowed() { # <variable> [container]
+  local m_ p_=''
+  packget models.allowed p_ 2>/dev/null || { [ ! -e "$PACK" ] && [ ! -L "$PACK" ]; } || return 1
+  if [ "${2-}" = container ]; then
+    # The arm installs Codex after login selection, so it has no report yet.
+    local HOST_R=''
+  else
+    hostclis >/dev/null 2>&1 || HOST_R=''
+  fi
   if [ "${#MODELS_K[@]}" = 2 ] && [ "${MODELS_K[0]}" = "$p_"$'\037'"$HOST_R" ]; then m_=${MODELS_K[1]}
   else
     m_=$(allowedpy "$p_" "$HOST_R") || return 1

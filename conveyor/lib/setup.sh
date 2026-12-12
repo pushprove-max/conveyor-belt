@@ -1320,7 +1320,7 @@ keyfileask() { # <variable> <key file> <option>
   KEY_V=$v KEY_FROM=$f
 }
 # setup()'s route questions, in its own variables (its locals, read and set here). Each role's CLI now, in rcli: the
-# pack's seat, or with no pack yet the seat the built-in models (MODELS0) give. Each of those CLIs, Claude or Codex, with no route set
+# pack's seat, or with no pack yet the first model in force for the role. Each of those CLIs, Claude or Codex, with no route set
 # (Claude: no claudeProxy in the host file or the pack; Codex: installed, no codexProxy in the host file) is checked:
 # first where its provider's API key is kept (ak, the key; akf, where: settings, a key file's path or none, as
 # --claude-key or --codex-key answers it, empty while a key is found and not answered). With no key found and no
@@ -1339,11 +1339,11 @@ keyfileask() { # <variable> <key file> <option>
 # own or readable by others, or an answer of settings with no key there, stops setup (exit 1), for an API key or a
 # proxy's.
 routeask() {
-  local c a r o t u k s cs=() asked=''
+  local c a r o t u k s cs=() asked='' record=''
   local -A off=() pxok=() desc=()
+  [ -e "$PACK" ] || record=null
   for r in builder reviewer; do
-    if [ -e "$PACK" ]; then s=$(seat "$r" 2>/dev/null) || s=''
-    else s=$(jq -c --arg r "$r" --argjson c null "$SEATNOW"'[try seatnow($r; $c)] | first // empty' <<<"$MODELS0" 2>/dev/null) || s=''; fi
+    s=$(seat "$r" "$record" 2>/dev/null) || s=''
     rcli[$r]=$(jq -r '.agent // empty' <<<"$s" 2>/dev/null)
   done
   for c in claude codex; do

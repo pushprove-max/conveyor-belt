@@ -319,7 +319,8 @@ When the pack already has a size entry, setup writes no new entry and changes no
 Setup asks these questions again on each run until the pack has a `lint` field.
 
 Setup also looks for a second route for the CLI of each role, the builder and the reviewer, when that CLI has no route
-in the host file. For Codex, it looks only when Codex is installed. A second route is one of these:
+in the host file. Before you have a pack, setup uses the first [model in force](configuration.md#models) for each role.
+For Codex, it looks only when Codex is installed. A second route is one of these:
 
 - A local API proxy. This is a proxy that listens on this machine, for example on port 4141. For Claude, it must
   answer the Anthropic Messages API. For Codex, it must answer the OpenAI Responses API. Setup looks at each proxy
