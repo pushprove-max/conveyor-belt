@@ -1,8 +1,13 @@
 # Foreman
 
-The Foreman is a Claude Code session in a project's main checkout. It watches that project's Conveyor and brings you
+By default, the Foreman runs in Claude Code in a project's main checkout. It watches that project's Conveyor and brings you
 what needs you: blocked cards, changes that wait for your yes, stuck cards and push errors. There is one Foreman per
 project.
+
+To use Codex 0.177.3, run `conveyor.sh foreman --cli codex`. If you need to sign in, run the command
+shown for the private profile, then start the Foreman again. Codex runs in a read-only sandbox.
+Answer questions in the Foreman picker. Your answer goes back to the same Codex thread.
+Use `--new` to start a new thread.
 
 In a terminal, the Foreman shows the project, its role name and a live summary. The summary names each
 source it could not read. A fresh claim uses the Board's Open at start setting. Resume and `/clear` leave

@@ -28,6 +28,16 @@ LIMIT = 16_777_216
 FIELDS = {"seq", "mark", "turn", "utc", "kind", "data"}
 SECRET = re.compile(r"(?i)bearer\s|password|credential|api[_-]?key|token|secret|gh[pousr]_|github_pat_|\bsk-|"
                     r"://[^/ ]+@|authorization|private[_ -]key|\breasoning\b|\bthinking\b|\b(?:stdout|stderr)\b")
+PRIVATE_OUTPUT = re.compile(files.PRIVATE.pattern + r"|authorization|\b(?:reasoning|thinking|stdout|stderr)['\"]?\s*[:=]")
+
+
+def private_output(value):
+    """Check the original text before JSON escaping can hide credential separators."""
+    if isinstance(value, dict):
+        return any(private_output(item) for item in value.values())
+    if isinstance(value, list):
+        return any(private_output(item) for item in value)
+    return isinstance(value, str) and bool(PRIVATE_OUTPUT.search(value))
 
 
 def _line(row):
@@ -40,7 +50,7 @@ def _request(data):
     if "sha256" in data:
         return (actions.valid(data.get("act")) and actions.valid_files(data)
                 and data == actions.receipt(data["act"], data.get("files"), data.get("target"))
-                and not SECRET.search(json.dumps(data)))
+                and not private_output(data))
     if len(data) != 1 or next(iter(data)) not in ("act", "edit"):
         return False
     value = next(iter(data.values()))
@@ -55,7 +65,7 @@ def _request(data):
             return False
     elif not isinstance(value, str) or not value.strip():
         return False
-    return not SECRET.search(json.dumps(data))
+    return not private_output(data)
 
 
 def _valid(kind, data):
@@ -65,7 +75,7 @@ def _valid(kind, data):
         return (data.keys() - {"proposal"} == {"ask", "decisionId", "askedAt", "root"} and picker.valid(data["ask"])
                 and ("proposal" not in data or actions.valid_proposal(data))
                 and all(isinstance(data[k], str) and data[k] for k in ("decisionId", "askedAt", "root"))
-                and not SECRET.search(json.dumps(data["ask"])))
+                and not private_output(data["ask"]) and not private_output(data.get("proposal")))
     if kind == "pick" and "call" in data:
         notes = data.get("annotations")
         return (data.keys() == {"call", "answer", "annotations", "rulingId", "decisionId"}
@@ -89,7 +99,8 @@ def _valid(kind, data):
                 and type(data["size"]) is int and data["size"] >= 0 and type(data["utc"]) is int and data["utc"] > 0)
     if kind in ("owner", "read", "wake", "pick", "reply"):
         text = data.get("text")
-        return (kind == "owner" and not data) or (isinstance(text, str) and not SECRET.search(text)
+        private = PRIVATE_OUTPUT if kind == "reply" else SECRET
+        return (kind == "owner" and not data) or (isinstance(text, str) and not private.search(text)
                 and (data.keys() == {"text"} or (kind == "wake" and data.keys() == {"files", "text"}
                      and bool(text.strip()) and delivery.valid(data["files"]))))
     return kind == "correction" and data.keys() == {"check"} and data["check"] in ("state", "reply", "duty")
@@ -412,9 +423,10 @@ class History:
         if key in self.sent:
             return self.sent[key]
         value = request["edit"]
-        if SECRET.search(key):
+        valid = files.valid_edit(value)
+        if private_output(value) or (valid and SECRET.search(value["path"])):
             raise step.Pause("Remove credentials from the edit.")
-        if not files.valid_edit(value):
+        if not valid:
             return "Use path, old and new strings for one Foreman edit. Give only the file name in path."
         receipt = {"path": value["path"], "sha256": hashlib.sha256(key.encode()).hexdigest()}
         call = self._put("request", {"edit": receipt})
@@ -432,7 +444,8 @@ class History:
         if name == "act":
             return actions.dispatch(self, value)
         if name == "note":
-            if SECRET.search(json.dumps(value)):
+            text = value.get("text") if isinstance(value, dict) else None
+            if private_output(text):
                 raise step.Pause("Remove credentials from the note.")
             return note.dispatch(value)
         if name == "edit":
@@ -442,7 +455,7 @@ class History:
     def _reply(self, reader, request):
         name, value = next(iter(request.items()))
         text = value["text"] if isinstance(value, dict) and value.keys() == {"text"} else value
-        if not isinstance(text, str) or not text.strip() or SECRET.search(text):
+        if not isinstance(text, str) or not text.strip() or private_output(text):
             raise step.Pause("Give a nonempty reply without credentials.")
         if outcome := procedures.outcome(self):
             other = [line for line in text.splitlines() if line.strip() != "Idle" and not stop.PUSHL.search(line)]

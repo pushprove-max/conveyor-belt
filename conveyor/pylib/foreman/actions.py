@@ -327,11 +327,11 @@ def _authorize(history, proposal, rid, argv):
 
 
 def dispatch(history, act):
-    from .history import SECRET
+    from .history import private_output
     from .main import member
 
     key = json.dumps(act, sort_keys=True)
-    if not valid(act) or SECRET.search(key):
+    if not valid(act) or private_output(act):
         raise step.Pause("Check the action, project and arguments.")
     if key in history.sent:
         return page(history, key)

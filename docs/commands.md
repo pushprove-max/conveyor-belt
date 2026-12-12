@@ -1147,8 +1147,9 @@ Lanes and the Foreman:
   It resumes the last session if it can, unless you give `--new`.
   For the other three commands, Conveyor makes a private folder under `clients/<name>` in the group's Foreman
   folder. It prints the command to sign in there. Run it in a terminal. Keep your usual settings and credentials
-  where they are. This version cannot check that these clients have all native tools off, so it stops before
-  it sends project text, even after sign-in. Use `conveyor.sh foreman --cli claude` to start a session.
+  where they are. With `--cli codex`, Codex 0.177.3 runs in a read-only sandbox. Answer questions in the
+  Foreman picker to continue the same thread. For opencode and Antigravity, Conveyor cannot check that
+  all native tools are off, so it stops before it sends project text, even after sign-in.
 - `foreman status [<project>]` prints the state of the Foreman's projects as short text ([Foreman](foreman.md)).
 - `foreman note-drop <line>` removes each line equal to `<line>` from the Foreman's `plugin-bugs.md` and prints how
   many it removed. `<line>` is one note line that starts with `- `. When it removes none, it prints 0, and this is not

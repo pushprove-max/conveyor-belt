@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import (
     client,
+    codex,
     common,
     common_claim,
     common_wake,
@@ -23,7 +24,7 @@ from . import (
 )
 
 # Each supported CLI supplies a driver and an action reader for its executable.
-DRIVERS = {}
+DRIVERS = {"codex": codex.connect}
 
 
 def _previous(cli, root, new):

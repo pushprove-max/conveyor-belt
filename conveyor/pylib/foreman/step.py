@@ -196,7 +196,7 @@ def _respond(history, reader, request, confirmed, expected):
     try:
         prompt = common.locked(_dispatch, history, reader, request, confirmed, expected)
     except Pause as exc:
-        if "reply" not in request:
+        if "reply" not in request and "note" not in request:
             raise
         print(f"Foreman paused: {exc} The work is pending.", file=sys.stderr)
         return None
