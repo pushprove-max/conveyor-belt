@@ -39,7 +39,7 @@
   const clis = () => obj(S.d.clis) || {};
   const installed = () => CLIS.filter((c) => obj(clis()[c]));
   const strs = (xs) => list(xs).filter((x) => typeof x === 'string' && x);
-  const modelsOf = (cli) => (obj(clis()[cli]) ? Array.from(new Set(strs(clis()[cli].models).concat(strs((obj(ta().allowed) || {})[cli])))) : []);
+  const modelsOf = (cli) => window.CT_SHELL.roleModels(ta(), cli, obj(clis()[cli]));
   const effortsOf = (cli) => (obj(clis()[cli]) ? strs(clis()[cli].efforts) : []);
   const effortFor = (cli, want) => { const es = effortsOf(cli); return es.includes(want) ? want : es.includes('medium') ? 'medium' : es[0] || ''; };
   // A new row: the Tests model when it runs on a CLI a debugger runs on, else the first such CLI with its first model.

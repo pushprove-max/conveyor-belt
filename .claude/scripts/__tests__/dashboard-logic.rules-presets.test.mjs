@@ -2,8 +2,7 @@
 // The Rules presets, data alone. The presets list as shown across the projects of one machine (presetsShown(),
 // parts/rules-prices.js): the part is run in a bare context with its state S and list as its shared helpers. The Presets
 // editor's rules that use no page (parts/rules-presets.js): countOf(), the "<n> of <all> <what>" count of an editor
-// group's head and of a Setup step on its rail (parts/rules-setup.js). The part is run in a bare context that gives it
-// only DASH_APP.part and DASH_APP.control.hear, with the shared fields its load reads, so no page is built.
+// group's head and of a Setup step on its rail (parts/rules-setup.js), and seatOffer(), the preset seat's model list.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -13,12 +12,33 @@ let factory = null;
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/rules-prices.js', import.meta.url), 'utf8'),
   { window: { DASH_APP: { part: (n, f) => { if (n === 'rules-prices') factory = f; } } } });
 const S = { d: null, read: null, presetsSaved: new Map() };
-const api = factory({ S, list: (v) => (Array.isArray(v) ? v : []) });
+const list = (v) => (Array.isArray(v) ? v : []);
+const api = factory({ S, list });
 
 let presets = null;
-const shared = { ROWKEYS: { cap: ['cap'] }, ROWCOPY: {}, BATCH_SIZES: [], MUT_WHEN: [], MUT_MIN: [], USD_STEPS: [] };
-vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/rules-presets.js', import.meta.url), 'utf8'),
-  { window: { DASH_APP: { part: (name, fn) => { presets = fn(shared); }, control: { hear: () => {} } } } });
+const shared = { list, ROWKEYS: { cap: ['cap'] }, ROWCOPY: {}, BATCH_SIZES: [], MUT_WHEN: [], MUT_MIN: [], USD_STEPS: [] };
+const window = { DASH_BENCH_PAGES: [], DASH_APP: { part: (name, fn) => { presets = fn(shared); }, control: { hear: () => {} } } };
+const load = (name, w) => vm.runInNewContext(readFileSync(new URL(`../../dashboard/parts/${name}.js`, import.meta.url), 'utf8'), { window: w });
+load('rules-presets', window);
+
+test('Debug and preset seats use the shared roster so pack-only models cannot disappear or move ahead of CLI models', (t) => {
+  load('ct-shell-rules', window);
+  const role = { clis: { codex: { models: ['second', 'first'] } }, allowed: { codex: ['first', 'pack'], claude: ['elsewhere'] } };
+  const expected = window.CT_SHELL.roleModels(role, 'codex', role.clis.codex);
+  assert.deepEqual([...expected], ['second', 'first', 'pack']);
+  const roster = t.mock.method(window.CT_SHELL, 'roleModels');
+  let debug;
+  load('tests-debug', { CT_SHELL: window.CT_SHELL, DASH_APP: { part: (name, fn) => {
+    debug = fn({ S: { d: role }, ta: () => role, obj: (v) => v });
+  } } });
+  assert.deepEqual(debug.modelsOf('codex'), expected);
+  assert.equal(roster.mock.callCount(), 1);
+  assert.deepEqual(presets.seatOffer({ reviewer: role }, 'tests', { cli: 'codex' }, false).listed, expected);
+  assert.equal(roster.mock.callCount(), 2);
+  const missing = presets.seatOffer({ reviewer: role }, 'reviewer', { cli: 'claude', model: '' }, false);
+  assert.deepEqual([...missing.listed], ['elsewhere'], 'an uninstalled saved CLI lost its pack models');
+  assert.deepEqual([...presets.seatOffer({ builder: role }, 'fix', null, false).listed], ['first', 'pack', 'elsewhere']);
+});
 
 // Bug it catches: a preset save was kept for the project it was made in only, so another project on the same machine
 // (all read one presets file), read before the host's answer, showed the deleted preset again in its list and badge.
