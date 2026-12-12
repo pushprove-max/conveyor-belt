@@ -141,6 +141,13 @@ t_closureforeman() {
     || fail "closure.sh --unreached named conveyor/foreman/pollwait.sh, which watch_conveyor.py waitpoll() sources by \$1 = common.FHERE"
   (cd "$SRC/.." && bash conveyor/tools/closure.sh) > "$o" || fail "closure.sh failed on this checkout: $(head -c 500 "$o")"
   grep -qxF conveyor/foreman/pollwait.sh "$o" || fail "the release set misses conveyor/foreman/pollwait.sh, which watch_conveyor.py waitpoll() sources"
+  grep -qxF conveyor/foreman/procedures.md "$o" || fail "the release set misses the procedures that actions.py reads with Path(common.FHERE, name)"
+  # The waiter builds filenames at run time. Following only literal paths dropped watch-idle.sh.
+  local watchers
+  watchers=$(bash "$SRC/foreman/waiter.sh" --watchers) || fail "cannot list the Foreman watchers"
+  for f in $watchers; do
+    grep -qxF "conveyor/foreman/watch-$f.sh" "$o" || fail "the release set misses the waiter's watch-$f.sh"
+  done
   for f in __init__ common tell note watch_alerts flaky_fresh watch_idle watch_limit stop overlines plugin_notes unreported; do
     grep -qxF "conveyor/pylib/foreman/$f.py" "$o" || fail "the release set misses conveyor/pylib/foreman/$f.py, which a Foreman wrapper runs or its module imports"
   done

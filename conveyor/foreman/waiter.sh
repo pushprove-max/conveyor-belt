@@ -76,9 +76,9 @@
 # CONVEYOR_FOREMAN_SESSION_PID (the session's process), CONVEYOR_FOREMAN_REVIVE (seconds between two looks of --revive, 30).
 set -u
 watchers() {
-  local idle=' idle'
-  [ "$1" != terminal ] || idle=''
-  echo "conveyor limit alerts$idle"
+  local names='conveyor limit alerts idle'
+  [ "$1" != terminal ] || names=${names% idle}
+  echo "$names"
 }
 MODE=${1:-}
 [ -n "$MODE" ] || [ "${CONVEYOR_WAITER_START:-}" != 1 ] || MODE=--start
