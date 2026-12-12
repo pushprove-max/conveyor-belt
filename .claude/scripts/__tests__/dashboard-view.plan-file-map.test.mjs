@@ -29,6 +29,7 @@ test('the Mockup control map shows a refused range line with its backticked valu
   };
   deliver(w, full());
   await settle(); await settle();
+  $(w, '.plan-resume-row .btn').click();
   $(w, '#plan-stage-5').click();
   for (let i = 0; i < 4; i++) await settle();
   const chip = Array.from(w.document.querySelectorAll('.plan-file-controls .chip')).find((c) => c.textContent.startsWith('The filing will refuse @2'));

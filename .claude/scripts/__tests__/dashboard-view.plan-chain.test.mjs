@@ -81,7 +81,7 @@ test('stage 2 draws the engine\'s decision from `plan list`, and a click on B is
     };
     deliver(w, d);
     await settle(); await settle();
-    $(w, '#plan-stage-2').click();
+    $(w, '.plan-resume-row .btn').click();
     await settle();
     assert.deepEqual(Array.from(w.document.querySelectorAll('.opt-card'), (c) => c.dataset.opt), ['A', 'B', 'C'], 'one card for each option of the decision');
     assert.deepEqual([chip(w, 'A'), chip(w, 'B'), chip(w, 'C')], [false, false, false], 'no option is chosen before a pick');

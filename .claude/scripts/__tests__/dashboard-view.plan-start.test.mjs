@@ -14,7 +14,7 @@ const dest = (w) => w.document.documentElement.dataset.ctDest;
 const dockShown = (w) => !$(w, '#action-dock').hidden;
 // A plan record as `conveyor.sh plan list` gives it (lib/planrun.sh plan.json, with spent).
 const PLAN = { id: '0123456789ab', planRev: 1, cli: 'claude', model: 'claude-opus-5-5', effort: 'high', planusd: 5, state: 'done', run: 1, created: '2026-12-08T05:00:00Z', updated: '2026-12-08T05:01:00Z', reason: '', spent: 0.12 };
-// A plan whose last run failed before it answered: one Resume plan may run again (CT_SHELL.planResumable).
+// A plan whose last run failed before it answered: one the user may run again (CT_SHELL.planResumable).
 const FAILED = { ...PLAN, state: 'failed', reason: 'exit 1' };
 const reply = (list) => () => ({ ok: true, status: 200, json: () => Promise.resolve(list) });
 // The page at query with the snapshot d, each project's plan list from plans ({repo: [records]}; none: no plan).
@@ -42,6 +42,12 @@ async function page(query, plans = {}, d = full()) {
   };
   deliver(w, d);
   await settle(); await settle();
+  if (query === '?tab=plan') {
+    if (plans.sample?.length) {
+      $(w, '.plan-resume-row .btn').click();
+      step(w, 1).click();
+    } else $(w, '#plan-new').click();
+  }
   return w;
 }
 const step = (w, n) => $(w, `#plan-stage-${n}`);
@@ -60,7 +66,7 @@ test('the strip draws the owner\'s order, keys 1 to 9 open it in that order, and
   assert.equal(dest(w), 'plan', 'key 4');
   assert.equal(new URL(w.location.href).searchParams.get('tab'), 'plan');
   assert.ok($(w, '#nav-plan').classList.contains('active'), 'the strip marks Plan');
-  assert.ok($(w, '#panel-plan .plan-stepper'), 'Plan draws its stepper');
+  assert.ok($(w, '#panel-plan .plan-resume'), 'Plan opens on Saved plans');
 });
 
 // Bug it catches: the dock stays open over the stepper, n stops toggling it on Plan, or leaving Plan opens a dock
@@ -126,7 +132,7 @@ test('each project keeps its own draft across steering', async () => {
   $(w, '[data-act="steer-project"][data-project="b"]').click();
   await settle(); await settle();
   assert.equal($(w, '.plan-studio').dataset.repo, 'b');
-  assert.equal(at(w), '1', 'b starts at its own first stage');
+  assert.ok($(w, '.plan-resume'), 'b starts on its own saved list');
   $(w, '[data-act="steer-project"][data-project="sample"]').click();
   await settle();
   assert.equal(at(w), '2', 'sample keeps its stage');
@@ -151,14 +157,14 @@ test('on the live feed Plan waits for the steered project\'s Rules part, then sh
   const es = w.sources[0];
   es.readyState = 1; es.emit('open'); es.emit('snapshot', d);
   await settle(); await settle();
-  $(w, '#plan-next').click();
+  $(w, '.plan-resume-row .btn').click();
   assert.equal(at(w), '2');
   $(w, '[data-act="steer-project"][data-project="b"]').click();
   await settle();
   assert.ok(!$(w, '#panel-plan .plan-studio'), 'no stepper is drawn while b\'s part is asked for');
   answer(); await settle(); await settle();
   assert.equal($(w, '.plan-studio').dataset.repo, 'b');
-  assert.equal(at(w), '1', 'b shows its own first stage');
+  assert.ok($(w, '.plan-resume'), 'b shows its own saved list');
 });
 
 // Bug it catches: Plan reading the Board part too (board in its reads), so on the live feed each steer asked for the
@@ -179,21 +185,23 @@ test('on the live feed Plan asks for the steered project\'s Rules part alone, an
   await settle();
   $(w, '[data-act="steer-project"][data-project="b"]').click();
   await settle(); await settle();
+  $(w, '#plan-new').click();
   $(w, '#plan-src-issue').click();
   assert.deepEqual(Array.from($(w, '#plan-record').options, (o) => o.textContent), ['Choose a record…', '#7 Only in b']);
   assert.deepEqual((w.partAsks || []).filter((u) => /[?&]repo=b&/.test(u)), ['part?repo=b&tab=rules'], 'no Overview part is asked for');
 });
 
 // Bug it catches: the plan list read again only when the Rules part changed, so on an idle project a plan started from
-// conveyor.sh never showed and Decisions stayed shut.
+// conveyor.sh never showed in Saved plans.
 test('the same Rules part again reads the plan list once it is 30 s old', async () => {
   const d = full();
   const w = await page('?tab=plan', {}, d);
-  assert.ok($(w, '#plan-next').disabled);
+  $(w, '#plan-back').click();
+  assert.ok(!$(w, '.plan-resume-row'));
   w.plansReply = () => reply([PLAN])();
   w.clock += 31000;
   next(w, d); await settle(); await settle();
-  assert.ok(!$(w, '#plan-next').disabled, 'the plan started since opens Decisions');
+  assert.ok($(w, `#plan-resume-${PLAN.id}`), 'the plan started since is listed');
 });
 
 // ---- Stage 1, Start plan ----
@@ -223,6 +231,8 @@ test('Start plan makes a new plan from a fresh draft, apart from Run turn again 
     body: { repo: 'sample', cli: 'claude', model: 'claude-opus-5-5', effort: 'high', message: 'Add a retry list' } }]);
   assert.equal($(w, '#plan-brief').value, '', 'the draft is fresh after the start');
   assert.match(barText(w), /Started plan fedcba987654, run 1/);
+  $(w, '#plan-back').click();
+  $(w, '.plan-resume-row .btn').click();
   $(w, `#plan-rerun-${PLAN.id}`).click();
   $(w, '#plan-confirm').click();
   await settle(); await settle();
@@ -328,7 +338,7 @@ test('Confirm and run reads the plan list again and sends nothing once the rev c
 // Bug it catches: Run turn again offered on a plan whose last turn has its answer, which `plan resume` refuses.
 test('a plan that answered has no Run turn again', async () => {
   const w = await page('?tab=plan', { sample: [PLAN] });
-  assert.ok($(w, '.plan-resume-row'), 'the plan is listed');
+  assert.match($(w, '.plan-head').textContent, /0123456789ab/);
   assert.ok(!$(w, `#plan-rerun-${PLAN.id}`));
 });
 
@@ -400,26 +410,26 @@ test('each record source lists the project\'s records, and a pick fills the brie
 });
 
 // Bug it catches: Saved plans let the owner reach an older plan only by Run turn again, a paid run, and the stepper
-// always showed the newest plan; Resume plan opens the plan picked (the mockup's M1905-1907) and sends nothing.
-test('Resume plan opens an older plan in the stepper and sends nothing', async () => {
+// always showed the newest plan; Open opens the plan picked (the mockup's M1905-1907) and sends nothing.
+test('Open opens an older plan in the stepper and sends nothing', async () => {
   const older = { ...PLAN, id: 'ba9876543210', created: '2026-12-07T05:00:00Z', saved: { decision: true, filed: false, mockup: false, review: false } };
   const plans = { sample: [{ ...PLAN, saved: { decision: false, filed: false, mockup: false, review: false } }, older] };
   const w = await page('?tab=plan', plans);
   assert.match($(w, '.plan-head').textContent, /Plan 0123456789ab/);
   assert.ok(step(w, 3).disabled, 'the newest plan has no decision: Mockup lab is shut');
+  $(w, '#plan-back').click();
   $(w, `#plan-resume-${older.id}`).click();
   assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/);
   assert.ok(!step(w, 3).disabled, 'the older plan\'s saved decision opens Mockup lab');
-  assert.equal(at(w), '2', 'Resume plan opens the plan on Decisions (the mockup\'s onOpened, M1906)');
+  assert.equal(at(w), '2', 'Open shows Decisions');
   assert.ok($(w, '.plan-decisions'), 'Decisions is drawn');
   $(w, '#plan-prev').click();
-  assert.equal(at(w), '1', 'Previous stage goes back to Saved plans');
-  assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/, 'the older plan stays in view');
-  // Every saved row keeps Resume plan, the plan in view's too (M1845): an "in view" chip in its place was not in the mockup.
-  assert.ok($(w, `#plan-resume-${PLAN.id}`) && $(w, `#plan-resume-${older.id}`), 'each saved plan, the one in view too, has Resume plan');
+  assert.ok($(w, '.plan-resume'), 'Previous stage goes back to Saved plans');
+  assert.ok($(w, `#plan-resume-${PLAN.id}`) && $(w, `#plan-resume-${older.id}`), 'both plans can be opened');
   assert.deepEqual(w.planPosts, [], 'opening a plan runs nothing');
   // A start opens the plan it made: the stepper must not stay on the older one opened before it. The host's list
   // holds the new plan once it is started (`plan list`, newest first).
+  $(w, '#plan-new').click();
   type(w, '#plan-brief', 'Add a retry list');
   $(w, '#plan-start').click();
   // The list read after the start waits for the test (gate), so the page is seen before it ends. Confirm and run's
@@ -528,28 +538,21 @@ test('the Budget cap chip shows the cap typed, and the start sends it', async ()
 
 // Issue 3267. Bug it catches: Saved plans showed "Plan <id>" alone, with no title and no spend, so the owner could
 // not tell saved plans apart (M1836-1845); and a title changed in the plan list stayed old until the page reloaded.
-test('Recent saved plans show each plan\'s title, id chip and spend, and a new title on the next list read', async () => {
+test('Saved plans shows titles, revisions, updated times and spend, and reads a renamed title on refresh', async () => {
   const older = { ...PLAN, id: 'ba9876543210', title: 'Retry list', spent: 1.25 };
   const plans = { sample: [{ ...PLAN, title: 'Settings layout' }, older, { ...PLAN, id: 'aaaaaaaaaaaa', title: '', spent: null }] };
   const w = await page('?tab=plan', plans);
+  $(w, '#plan-back').click();
   const rows = () => [...w.document.querySelectorAll('.plan-resume-row')];
-  const chips = (r) => [...r.querySelectorAll('.chip')].map((c) => c.textContent);
-  assert.match($(w, '.plan-resume').textContent, /Recent saved plans \(Resume without re-grounding\)Host folder: \$ST\/plans\//);
-  // A named region, so that a screen reader still reaches the saved plans once their h3 became the mockup's strong.
   const named = w.document.getElementById($(w, '.plan-resume').getAttribute('aria-labelledby'));
-  assert.equal(named && named.textContent, 'Recent saved plans (Resume without re-grounding)', 'the saved plans region has its name');
-  assert.deepEqual(rows().map((r) => r.querySelector('strong').textContent), ['Settings layout', 'Retry list', 'Plan aaaaaaaaaaaa'], 'a record with no title shows Plan <id>');
-  assert.deepEqual(rows().map((r) => chips(r)[0]), [PLAN.id, older.id, 'aaaaaaaaaaaa'], 'each row has its id chip');
-  assert.ok(rows()[1].querySelector('.chip').classList.contains('chip-quiet'), 'the id chip is quiet');
-  // Bug it catches (follow-up of 3267): the row had no M1842 chip; each Board plan is not the mockup's example, so
-  // each row shows "Fresh plan" in the ok tone.
-  assert.deepEqual(rows().map((r) => chips(r)[1]), ['Fresh plan', 'Fresh plan', 'Fresh plan'], 'each row has the Fresh plan chip');
-  assert.ok(rows()[1].querySelectorAll('.chip')[1].classList.contains('chip-ok'), 'the Fresh plan chip has the ok tone');
-  assert.match(rows()[1].textContent, /\$1\.25 spent/);
+  assert.equal(named.textContent, 'Saved plans 3');
+  assert.deepEqual(rows().map((r) => r.querySelector('.plan-title').textContent), ['Settings layout', 'Retry list', 'Plan aaaaaaaaaaaa']);
+  assert.deepEqual(rows().map((r) => r.querySelector('.num').textContent), plans.sample.map((p) => `${p.id} · rev ${p.planRev}`));
+  assert.match(rows()[1].textContent, /2026.*\$1\.25 of \$5\.00/);
   assert.match(rows()[2].textContent, /not priced/, 'a spend with no price says so');
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plans.sample[0], { ...older, title: 'Retry list, renamed' }, plans.sample[2]]) });
   advance(w, 30000); await settle(); await settle();  // the page's own 30 s list read, while no plan runs
-  assert.equal(rows()[1].querySelector('strong').textContent, 'Retry list, renamed', 'the second draw shows the new title');
+  assert.equal(rows()[1].querySelector('.plan-title').textContent, 'Retry list, renamed', 'the second draw shows the new title');
 });
 
 // Issue 3271. Bug it catches: stage 1 with no grounding chip or strip (M1791, M1824-1832), a state taken from no
@@ -564,6 +567,9 @@ test('the grounding chip and steps show pending with no plan, then the plan in v
   assert.equal(w.document.querySelectorAll('.plan-ground-steps > .board-from').length, 3, 'an arrow between each 2 steps');
   const read = async (ground) => { plans.sample = [{ ...PLAN, ground }]; advance(w, 30000); await settle(); await settle(); };
   await read('running');
+  $(w, '#plan-back').click();
+  $(w, '.plan-resume-row .btn').click();
+  step(w, 1).click();
   assert.equal(chip().textContent, 'Grounding: running');
   assert.ok(tone(chip(), 'info') && tone(steps()[0], 'info'), 'running: the chip and step 1 are info');
   assert.ok(steps().slice(1).every((s) => tone(s, 'quiet')), 'steps 2 to 4 stay quiet');
@@ -594,6 +600,9 @@ test('the stepper shows the plan in view\'s spend of its cap on stage 1, and the
   assert.equal(value(), 'no plan open');
   const read = async (spent) => { plans.sample = [{ ...PLAN, spent }]; advance(w, 30000); await settle(); await settle(); };
   await read(1.25);
+  $(w, '#plan-back').click();
+  $(w, '.plan-resume-row .btn').click();
+  step(w, 1).click();
   assert.equal(at(w), '1', 'the stepper is on stage 1');
   assert.equal(value(), '$1.25 / $5.00');
   await read(2.5);

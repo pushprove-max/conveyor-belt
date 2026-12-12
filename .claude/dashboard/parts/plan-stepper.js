@@ -20,9 +20,9 @@
   }
   // The plan spend of the plan in view (the mockup's M1562), from its plan list record's spent and planusd (its cap):
   // "$1.25 / $5.00"; "not priced" when spent is not a number, "no plan open" with no plan in view.
-  function spendOf(ctx, plan) {
+  function spendOf(ctx, plan, sep = ' / ') {
     if (!plan) return 'no plan open';
-    return Number.isFinite(plan.spent) ? `${ctx.money(plan.spent)} / ${ctx.money(plan.planusd)}` : 'not priced';
+    return Number.isFinite(plan.spent) ? `${ctx.money(plan.spent)}${sep}${ctx.money(plan.planusd)}` : 'not priced';
   }
   // The stepper across the top (the mockup's M2326-2351): the head (the plan's title, or its id with no title, and the
   // chips of its id and planner; "No plan open yet" with none), "<n>/5 stages met" with its bar and the plan spend
@@ -34,7 +34,7 @@
     const met = h('div', 'plan-met'), bar = h('progress', 'plan-met-bar'), steps = h('nav', 'plan-steps'), c = countsOf(plan, dr);
     if (plan) {
       const seat = api.seatWords(plan);
-      const title = typeof plan.title === 'string' && plan.title.trim() ? plan.title : `Plan ${plan.id}`;
+      const title = titleOf(plan);
       row.append(ctx.text.fill(h('strong', 'plan-title'), title, '', new Set(), 'title'), ctx.chip(plan.id, 'quiet'));
       if (seat) row.append(ctx.chip(seat, 'info'));
     } else row.append(h('strong', 'plan-title', 'No plan open yet'), ctx.chip('Start or resume a plan to open stages 2 to 5', 'warn'));
@@ -56,5 +56,6 @@
     sec.append(top, steps);
     return sec;
   }
-  window.PLAN_STEPPER = { countsOf, el };
+  const titleOf = (plan) => typeof plan.title === 'string' && plan.title.trim() ? plan.title : `Plan ${plan.id}`;
+  window.PLAN_STEPPER = { countsOf, el, titleOf, spendOf };
 })();

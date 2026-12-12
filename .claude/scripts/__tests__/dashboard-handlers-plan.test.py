@@ -138,6 +138,8 @@ class PlanRoutes(unittest.TestCase):
         self.assertEqual(r.status, 200, f'member_reads_log: GET {LOG} by a member answered {r!r}')
         r = dh.get('/api/plans?repo=sample', ana)
         self.assertEqual((r.status, r.json()), (200, [{'id': ID, 'run': 1}]), f'member_reads_list: GET /api/plans by a member answered {r!r}')
+        self.assertEqual(r.headers.get('X-Plan-Access'), 'read', 'members must see a read-only plan list')
+        self.assertEqual(dh.get('/api/plans?repo=sample', self.adm).headers.get('X-Plan-Access'), 'write')
         r = dh.post(f'/api/plans/{ID}/stop', {'repo': 'sample', 'rev': 3}, self.adm)
         self.assertEqual((r.status, r.text), (200, f'conveyor: plan {ID}: run 1 stopped'), f'admin_stops: POST stop by an admin answered {r!r}')
 

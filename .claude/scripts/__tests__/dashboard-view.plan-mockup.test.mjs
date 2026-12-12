@@ -63,6 +63,7 @@ async function page(talk, plan = PLAN, session = null, open = []) {
   };
   deliver(w, d);
   await settle(); await settle();
+  $(w, '.plan-resume-row .btn').click();
   $(w, '#plan-stage-3').click();
   await settle(); await settle();
   return w;

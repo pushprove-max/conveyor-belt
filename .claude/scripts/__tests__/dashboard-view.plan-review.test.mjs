@@ -64,6 +64,7 @@ async function page(stage = 4, plan = PLAN) {
   };
   deliver(w, d);
   await settle(); await settle();
+  $(w, '.plan-resume-row .btn').click();
   if (stage) { $(w, `#plan-stage-${stage}`).click(); await settle(); }
   return w;
 }
@@ -479,7 +480,7 @@ test('Review plan whose draft ends failed sends no review and the chat says why'
 test('a confirmed review still goes when another running plan is opened before its draft ends', async () => {
   const other = { ...PLAN, id: 'fedcba987654', state: 'running', run: 5, batchFresh: true, created: '2026-12-08T04:00:00Z' };
   const { w } = await confirmDraft([{ ...PLAN, batchFresh: false }, other]);
-  $(w, '#plan-stage-1').click(); await settle();
+  $(w, '#plan-back').click(); await settle();
   $(w, `#plan-resume-${other.id}`).click(); await settle(); await settle();
   advance(w, 5000); await settle(); await settle();  // the page's own 5 s list read, which follows the run in view
   assert.ok(w.logAsks.includes(`api/plans/${other.id}/log?repo=sample&cursor=0`), 'the opened plan\'s run is followed');

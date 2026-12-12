@@ -111,7 +111,7 @@
   function el(h, ctx, api) {
     const { dr, src } = api, card = h('section', 'plan-stage plan-start'), srcs = h('div', 'plan-sources');
     card.dataset.stage = '1';
-    card.append(h('h3', 'board-head', 'Start plan'), h('p', 'board-from', 'Write what to build, or pick a record to plan from. Start plan makes a new plan. Resume plan below opens a saved one.'));
+    card.append(h('h3', 'board-head', 'Start plan'), h('p', 'board-from', 'Write what to build, or pick a record to plan from. Start plan makes a new plan. Use Saved plans to open a plan.'));
     srcs.setAttribute('role', 'group'); srcs.setAttribute('aria-label', 'Starting source');
     // Each source is a card with the count of its records (M1758-1770).
     CT().PLAN_SOURCES.forEach(([k, label], i) => {

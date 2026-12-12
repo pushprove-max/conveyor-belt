@@ -49,6 +49,11 @@ async function page(plans = [PLAN], talk = undefined) {
   };
   deliver(w, d);
   await settle(); await settle();
+  if (plans.length) {
+    $(w, '.plan-resume-row .btn').click();
+    $(w, '#plan-stage-1').click();
+    await settle(); await settle();
+  } else $(w, '#plan-new').click();
   return w;
 }
 // Line v typed in the chat and sent with Enter.
@@ -192,6 +197,8 @@ test('Stop beside a rerun older plan\'s answer arms a stop of that plan\'s run, 
   const old = { ...PLAN, id: 'aaaaaaaaaaaa', planRev: 3, state: 'stopped', created: '2026-12-07T05:00:00Z' };
   const plans = [PLAN, old];
   const w = await page(plans);
+  $(w, '#plan-back').click();
+  $(w, `#plan-resume-${old.id}`).click();
   $(w, `#plan-rerun-${old.id}`).click();
   $(w, '#plan-confirm').click();
   await settle(); await settle(); await settle();
@@ -364,10 +371,8 @@ test('a click on the option shown as chosen is sent when the list read again hol
   assert.match(w.planPosts.filter((p) => /\/step$/.test(p.url)).map((p) => p.body.message).join('\n'), /D-02 \(Layout\): Option B/);
 });
 
-// Bugs it catches: the list read after a stored pick fails (a 504 from the host), the page keeps the list from before
-// it, and (1) Send choices sends the planner the old option A, or (2) a click on A, still shown as chosen, trusts that
-// old list and sends nothing with no word. Once a read succeeds, Send choices works again.
-test('a failed list read after a pick holds Send choices and says so on a click of the option shown as chosen', async () => {
+// A failed refresh must block stale choices until Retry list reads the stored pick.
+test('a failed list read disables picks and Send choices until Retry list succeeds', async () => {
   const one = { ...PLAN, decisions: [{ ...DECISIONS[1], chosen: 'A' }], decisionNames: ['d1'] }, w = await page([one]);
   const steps = () => w.planPosts.filter((p) => /\/step$/.test(p.url));
   $(w, '#plan-stage-2').click();
@@ -378,19 +383,21 @@ test('a failed list read after a pick holds Send choices and says so on a click 
   $(w, '#plan-dec-next').click();
   await settle();
   assert.deepEqual(steps(), [], 'no turn naming the old option');
-  assert.match(lastLine(w).textContent, /Choices not sent: the plan list read after the last pick failed \(the server answered 504\)/);
+  assert.ok($(w, '#plan-dec-next').disabled);
   $(w, '#plan-opt-A').click();
   await settle(); await settle();
   assert.equal(picks(w).length, 1, 'no pick on the old list');
-  assert.match(lastLine(w).textContent, /D-02: Option A was not stored: the Board could not read the plan list again to check it: the server answered 504/);
+  assert.ok($(w, '#plan-opt-A').disabled);
+  assert.match($(w, '.plan-studio').textContent, /Could not read plans/);
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...one, planRev: 2, decisions: [{ ...DECISIONS[1], chosen: 'B' }] }]) });
+  $(w, '#plan-retry').click();
+  await settle(); await settle();
   $(w, '#plan-opt-A').click();  // a read that succeeds: the engine holds B, so A is sent
   await settle(); await settle();
   assert.deepEqual(picks(w).slice(1), [['d1', 'A', 2]]);
 });
 
-// Bug it catches: a click on the chosen card of the newest plan (none opened) read the list again and retried on the
-// plan in view then, so a newer plan started in another tab, whose D-01 has A not chosen, got the pick.
+// A refresh during a pick must not send the choice to a newer plan started in another tab.
 test('a click on the chosen card never sends a pick to a newer plan the read puts in view', async () => {
   const w = await page();
   const newer = { ...PLAN, id: 'fedcba987654', created: '2026-12-08T06:00:00Z', decisions: [{ ...DECISIONS[0], chosen: null }, DECISIONS[1], null] };
@@ -412,7 +419,7 @@ test('a change typed to a decision marks the review stale', async () => {
 });
 
 // Bugs it catches: (1) the saved talk was read once a page, so an answer saved after that read (a plan opened while it
-// was answering) never showed, even on Resume plan again; it is read again once the plan record changes. (2) The saved
+// was answering) never showed, even after reopening; it is read again once the plan record changes. (2) The saved
 // talk left out the owner's message of every run the chat followed, so the prompt of a turn not sent from the chat box
 // (a confirmed mockup, Update mockup from open pins, Start plan) never showed. The answer the chat followed shows once:
 // the saved answer is kept and the page's live line of that run is left out.
@@ -536,6 +543,7 @@ test('a saved-talk read that failed is asked for again at the next draw, its err
   let down = true;
   w.talkReply = () => ({ messages: [{ run: 1, role: 'user', text: 'Plan the queue.' }, { run: 1, role: 'assistant', text: 'Two options.' }] });
   w.fetch = (url, opt) => (down && url.startsWith(`api/plans/${older.id}/talk?`) ? Promise.resolve({ ok: false, status: 504, json: () => Promise.resolve({}) }) : fetch(url, opt));
+  $(w, '#plan-back').click();
   $(w, `#plan-resume-${older.id}`).click();  // the talk request times out over SSH
   await settle(); await settle();
   assert.doesNotMatch($(w, '#plan-chat-log').textContent, /Two options/);
@@ -576,7 +584,7 @@ test('a plan whose start event has sharedAccount says under the planner that it 
   const other = { ...PLAN, id: 'cafe00000000', created: '2026-12-06T05:00:00Z', sharedAccount: false };
   const w = await page([{ ...PLAN, sharedAccount: false }, shared, other]);  // a new page: the Board as it is after a reload
   const line = () => $(w, '.plan-shared');
-  const open = async (id) => {  // Previous to Start plan (none there on the first draw), then Resume plan of plan id
+  const open = async (id) => {
     if ($(w, '#plan-prev')) $(w, '#plan-prev').click();
     $(w, `#plan-resume-${id}`).click(); await settle(); await settle();
   };
@@ -622,7 +630,7 @@ test('Send choices sends the choices the plan saved as one planner turn, and no 
   assert.match(w.planPosts[0].body.message, /D-02 \(Layout\): Option B, changed: keep two tabs/);
 });
 
-// Bug it catches: a running plan opened with Resume plan while the page followed another plan's run was never followed,
+// Bug it catches: a running plan opened while the page followed another plan's run was never followed,
 // as the page followed a live run only when it followed no log at all.
 test('a running plan opened while another plan\'s run is followed has its own log read', async () => {
   const newer = { ...PLAN, state: 'running', run: 2 }, older = { ...PLAN, id: 'fedcba987654', state: 'running', run: 3, created: '2026-12-08T04:00:00Z' };

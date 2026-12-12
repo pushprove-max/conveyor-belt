@@ -702,7 +702,13 @@ pixels wide. Under 560 pixels wide, it starts under the line of tiles while that
 in view. In **3D View** full screen, the dock is hidden. When you open **Plan**, the dock closes. `n` still shows and
 hides it there. When you leave **Plan**, the dock is open or closed again as it was before you opened **Plan**.
 
-**Plan** shows the planner's five stages as one row of buttons across the top: **Start plan**, **Decisions**,
+**Plan** opens on **Saved plans**. Pick a project beside the count. This changes only Plan. Each row shows the
+title (or **Plan** and the id), when the plan last changed, its spend and cap, its id and its revision.
+Click the title or **Open →** to read the plan on **Decisions** for free. Click **+ New plan** or, on an empty
+list, **New plan** for a blank brief. Neither button starts a run. If the read fails, click **Retry list**.
+You can read the last list but cannot change plans until the next good read. Only admins can change plans.
+
+The planner shows five stages as one row of buttons across the top: **Start plan**, **Decisions**,
 **Mockup lab**, **Review plan** and **File held issues**. On a narrow window the buttons are in 2 columns. Each button shows
 the number of its stage, its name and its counts for the plan you opened: "2/3 decided" on **Decisions**, the mockup
 version and its open pins at the width and theme you see on **Mockup lab**, the findings and the open findings on **Review plan**, and the issues
@@ -768,12 +774,8 @@ in the plan list. With no priced run it shows **Start plan (no estimate)**.
 **Start plan** makes a new plan. It refuses a blank brief, a source with no record picked, a cap that is not a number
 of dollars from 0.0001, and a brief that is too long when the source's line is added to it. The refusal tells you how many
 characters to cut. After a start, the brief is empty again, unless you changed it while the start was sent: then it keeps your text. The stages show no plan until the Board reads the plan
-list again, and then they show the new plan on the **Decisions** stage. **Recent saved plans** lists the project's plans, with
-the folder of the host that keeps them. Each plan shows its title (**Plan** and its id when it has none), its id, the
-chip **Fresh plan** and what it has spent ("not priced" when a run of it has no price). The stages show
-the newest plan until you click
-**Resume plan** on another one. **Resume plan** opens that plan on the **Decisions** stage and costs nothing.
-**Previous stage** goes back to **Recent saved plans**. **Run turn again**
+list again, and then they show the new plan on the **Decisions** stage. Click **Saved plans** to return to the list.
+**Previous stage** on **Decisions** also returns to the list. **Run turn again**
 shows only for a plan whose last run stopped or failed before it answered. It runs that turn again, which costs
 money, makes no new plan, and shows that plan in the stages. The bar above the stage has **Stop run**
 for each plan that runs, and **Stop review** for each plan whose review round runs. After a stop of a review, the

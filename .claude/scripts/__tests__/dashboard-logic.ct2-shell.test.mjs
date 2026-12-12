@@ -165,13 +165,21 @@ test('planRecords: each source lists project repo\'s own records, each id once; 
   assert.equal(CT.planRecords('prompt', { health, rules: steered }, 'b'), null);
 });
 
-// Bug it catches: the stepper always on the newest plan, so a plan opened in Saved plans never shows; or an opened
-// plan gone from the list (deleted on the host) leaves the stepper on nothing.
-test('planInView: the plan opened while the list holds it, else the newest', () => {
+test('planProject never uses another project’s settings while waiting for Rules or after removal', () => {
+  const data = { repo: 'a', repos: ['a', 'b'], others: {} };
+  assert.equal(CT.planProject(data, 'a', 'b').d, null);
+  data.others.b = { repo: 'b' };
+  assert.equal(CT.planProject(data, 'a', 'b').d, data.others.b);
+  data.repos.pop();
+  assert.equal(CT.planProject(data, 'a', 'b').d, data);
+});
+
+// A disappearing plan or a blank draft must not silently open the newest plan.
+test('planInView opens only the chosen plan', () => {
   const older = { ...PLAN, id: 'ba9876543210' };
   assert.equal(CT.planInView([PLAN, older], older.id), older);
-  assert.equal(CT.planInView([PLAN], older.id), PLAN);
-  assert.equal(CT.planInView([PLAN, older], null), PLAN);
+  assert.equal(CT.planInView([PLAN], older.id), null);
+  assert.equal(CT.planInView([PLAN, older], null), null);
   assert.equal(CT.planInView(null, older.id), null);
 });
 
@@ -179,9 +187,9 @@ test('planInView: the plan opened while the list holds it, else the newest', () 
 // plans, so the stepper showed the newest of them as the plan in view, and kept it when the next read failed.
 test('planInView: a started plan the list does not hold yet shows no plan, not the older newest', () => {
   const fresh = { ...PLAN, id: 'feedfacecafe' };
-  assert.equal(CT.planInView([PLAN], fresh.id, fresh.id), null, 'the list read before the start');
-  assert.equal(CT.planInView([fresh, PLAN], fresh.id, fresh.id), fresh, 'the read that holds it');
-  assert.equal(CT.planInView([PLAN], 'ba9876543210', fresh.id), PLAN, 'another plan picked since: the old fallback');
+  assert.equal(CT.planInView([PLAN], fresh.id), null, 'the list read before the start');
+  assert.equal(CT.planInView([fresh, PLAN], fresh.id), fresh, 'the read that holds it');
+  assert.equal(CT.planInView([fresh, PLAN], 'ba9876543210'), null, 'another plan picked since');
 });
 
 // Bug it catches: the textarea takes a brief of 20000 characters, but the source's "From <source> <record>:" prefix

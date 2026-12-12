@@ -699,7 +699,8 @@ class Plans:
     def plans_get(self, path):
         """GET /api/plans (the list), GET /api/plans/<id>/log (a run's events from the cursor) and GET
         /api/plans/<id>/talk (the saved talk): any logged-in user's."""
-        if not self.authed():
+        user = self.authed()
+        if not user:
             return self.reply(401, 'log in to see the plans')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, cursor = (query.get('repo') or [''])[0], (query.get('cursor') or [''])[0]
@@ -725,7 +726,7 @@ class Plans:
             plans = json.loads(run.stdout)
         except ValueError:
             return self.reply(502, 'the host gave no list of plans')
-        return self.json_reply(200, plans, {'Cache-Control': 'no-store'})
+        return self.json_reply(200, plans, {'Cache-Control': 'no-store', 'X-Plan-Access': 'write' if globals()['is_admin'](user) else 'read'})
 
     def plan_mockup(self):
         """GET /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>: any logged-in user's, and no own_page(),

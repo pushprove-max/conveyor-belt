@@ -74,6 +74,7 @@ async function page(plan, hold = Promise.resolve()) {
   };
   deliver(w, full());
   await settle(); await settle();
+  $(w, '.plan-resume-row .btn').click();
   $(w, '#plan-stage-5').click();
   await settle();
   return w;

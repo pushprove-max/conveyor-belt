@@ -316,6 +316,32 @@ button, input { font: inherit; color: inherit; }
 .plan-step-text { display: flex; flex-direction: column; min-width: 0; max-width: 100%; overflow-wrap: break-word; }
 .plan-step-count { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; font-variant-numeric: tabular-nums; }
 .plan-stage { display: flex; flex-direction: column; gap: var(--sp-2); }
+.plan-resume { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.plan-resume h1 { flex: 1 1 150px; font-size: var(--fs-xl); line-height: 1.25; letter-spacing: -.025em; }
+.plan-resume select.field { flex: 0 1 auto; font-size: var(--fs-sm); }
+.plan-list-status { display: grid; gap: 12px; padding: 36px 15px; text-align: center; justify-items: center; }
+.plan-list-status h2 { font-size: var(--fs-lg); }
+.plan-resume-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.plan-resume-row:last-child { border-bottom: 0; }
+.plan-resume-row:hover, .plan-resume-row:focus-within { background: color-mix(in srgb, var(--surface-2) 54%, transparent); }
+.plan-list-info { display: grid; flex: 1 1 375px; gap: 6px; min-width: 0; }
+.plan-list-info .plan-title { justify-self: start; max-width: 100%; border: 0; background: none; font-weight: 650; color: var(--text); padding: 0; text-align: left; line-height: 1.4; font-size: 1rem; }
+.plan-list-info .plan-title:hover { text-decoration: underline; }
+.plan-resume-row .btn { padding-inline: 10px; }
+@media (max-width: 959px) {
+  .plan-list-info { flex-basis: 100%; }
+  .plan-list-info .plan-title { min-height: 44px; }
+}
+@media (max-width: 700px) {
+  .plan-resume-row, .plan-resume .panel-head { padding: 12px; }
+  .plan-resume-row .btn { padding-inline: 9px; }
+}
+@media (max-width: 550px) {
+  .plan-resume h1 { flex-basis: 100%; font-size: 1.23rem; }
+  .plan-resume select.field { flex: 1; }
+  .plan-resume-row, .plan-resume .panel-head { padding: 10px; }
+  .plan-resume-row .btn { padding-inline: 7px; }
+}
 /* Plan's Start plan (stage 1): the source cards in a row of 4 (2 on a narrow window), each its name and count badge
    on one line; the Planner and Judge beside the reviewer rows (one column on a narrow window), and the one bar of the
    page (#plan-bar: the armed confirmation, Stop run, the last answer) as the mockup's confirm bar. */
@@ -329,10 +355,10 @@ button, input { font: inherit; color: inherit; }
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-xs); }
 .plan-brief { min-height: 6rem; resize: vertical; font-family: var(--mono); }
 .plan-seats { display: flex; flex-direction: column; gap: var(--sp-2); }
-.plan-seat, .plan-resume-row, .plan-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+.plan-seat, .plan-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .plan-seat-name { min-width: 6rem; }
 .plan-seat .field.plan-seat-other { flex: 1 1 14ch; }
-.plan-start-foot, .plan-resume-head, .mock-pins-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.plan-start-foot, .mock-pins-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .plan-bar { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1.5px solid var(--warn);
   border-radius: var(--radius-sm); background: var(--warn-bg); }
 .plan-bar-what { flex: 1 1 20ch; min-width: 0; overflow-wrap: anywhere; }

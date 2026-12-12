@@ -441,14 +441,16 @@
     }
     return null;
   }
-  // The plan the stepper shows from the plan list (GET api/plans, newest first): the one of id open picked in Saved
-  // plans while the list holds it, else the newest; null with none. wait: the id a start returned, open until a list
-  // read holds it: while open is that id and the list lacks it, null, as the newest in the list is an older plan.
-  function planInView(list, open, wait) {
-    const xs = Array.isArray(list) ? list.filter((x) => obj(x) && typeof x.id === 'string') : [];
-    const hit = open ? xs.find((x) => x.id === open) : null;
-    if (!hit && open && open === wait) return null;
-    return hit || xs[0] || null;
+  // Plan's local choice lasts until the Board scope changes or the project leaves the host.
+  function planProject(data, global, local) {
+    const repos = Array.isArray(data.repos) && data.repos.includes(global) ? data.repos : [global];
+    const repo = repos.includes(local) ? local : global;
+    const d = repo === data.repo ? data : Object.prototype.hasOwnProperty.call(data.others || {}, repo) && data.others[repo];
+    return { repos, repo, d: d && d.repo === repo ? d : null };
+  }
+  // A new draft or a missing selection must never borrow another plan's workspace.
+  function planInView(list, open) {
+    return open && Array.isArray(list) ? list.find((x) => obj(x) && x.id === open) || null : null;
   }
   const strs = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string' && x) : []);
   const PLAN_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@[\]-]{0,191}$/;  // a model name, as dashboard_server.py's MODEL takes it
@@ -613,5 +615,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
-    planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
+    planRecords, planProject, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();

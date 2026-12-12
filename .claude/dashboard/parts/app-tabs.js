@@ -628,6 +628,12 @@
       setTab, pickRepo, project, projectSort, tag, behind, tool, skeleton, machineWord, machineState, answerer, retryText,
       restartHere, panelFaults, details, unread, stateBlock, withOlder, shownData, needsPick, pickKey, pickBlock, remote, faultsChanged, setProject,
       setProjectSort, closeTip, tabFromAddress, anchored, address, wireTips, joined, askParts, askProject, waiting, keepAsked, lacks, feedAsk, refollow,
+      askRules(repo, retry) {
+        const why = partFailed.get(`rules ${repo}`);
+        if (why && !retry) return why;
+        askOne('rules', repo);
+        return '';
+      },
       get histVer() { return histVer; } };
   });
 })();

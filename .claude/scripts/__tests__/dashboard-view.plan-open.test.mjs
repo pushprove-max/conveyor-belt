@@ -28,6 +28,7 @@ test('Start plan opens the plan the server says it started, not the list\'s newe
   };
   deliver(w, d);
   await settle(); await settle();
+  $(w, '#plan-new').click();
   const brief = $(w, '#plan-brief');
   brief.value = 'Add a retry list';
   brief.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -56,6 +57,8 @@ async function page(d = full(), talk = null) {
   };
   deliver(w, d);
   await settle(); await settle();
+  $(w, '.plan-resume-row .btn').click();
+  await settle(); await settle();
   return w;
 }
 const log = (w) => $(w, '#plan-chat-log').textContent;
@@ -73,6 +76,7 @@ test('a plan opened from Saved plans shows its own chat, not the plan in view be
   assert.deepEqual(w.planPosts, [`api/plans/${PLAN.id}/step`]);
   assert.match(log(w), /Where is the queue kept\?/);
   assert.match(log(w), /Keep the queue in files\./);
+  $(w, '#plan-back').click();
   $(w, `#plan-resume-${OLDER.id}`).click();
   assert.match($(w, '#plan-chat .cli-title').textContent, /plan ba9876543210/);
   assert.doesNotMatch(log(w), /Where is the queue kept|Keep the queue in files/, 'the newest plan\'s talk is not under the older plan');
@@ -94,6 +98,7 @@ test('a plan resumed after a reload shows its saved talk, once', async () => {
   await settle(); await settle();
   assert.match(log(w), /Plan the queue\.[\s\S]*Two options\.[\s\S]*Where is the queue kept\?/);
   assert.equal(log(w).split('Where is the queue kept?').length, 2, 'the turn sent here shows once');
+  $(w, '#plan-back').click();
   $(w, `#plan-resume-${OLDER.id}`).click();
   await settle(); await settle();
   assert.match(log(w), /Plan the logout\.[\s\S]*One decision: where it goes\./);
@@ -118,6 +123,7 @@ test('/stop in an opened plan\'s chat never arms a stop of the plan still answer
   const w = await page();
   await chat(w, 'Where is the queue kept?');  // no log event comes: the turn of PLAN stays live
   assert.deepEqual(w.planPosts, [`api/plans/${PLAN.id}/step`]);
+  $(w, '#plan-back').click();
   $(w, `#plan-resume-${OLDER.id}`).click();
   await chat(w, '/stop');
   assert.ok(!$(w, '#plan-confirm'), 'no stop is armed');
@@ -130,6 +136,7 @@ test('/stop in an opened plan\'s chat never arms a stop of the plan still answer
 test('an unsent chat line stays with its plan when another plan is opened', async () => {
   const w = await page();
   await chat(w, 'Half a question', false);
+  $(w, '#plan-back').click();
   $(w, `#plan-resume-${OLDER.id}`).click();
   assert.equal($(w, '#plan-chat-input').value, '', 'the older plan\'s chat starts empty');
   key(w, 'Enter', $(w, '#plan-chat-input'));
@@ -146,6 +153,7 @@ test('a new snapshot redraws the record menu while Plan stays open, and keeps th
   const d = full();
   d.panels.rules.data.open = { count: 1, issues: [{ repo: 'sample', issue: 41, title: 'Slow release note scan', labels: [] }] };
   const w = await page(d);
+  $(w, '#plan-stage-1').click();
   $(w, '#plan-src-issue').click();
   const brief = $(w, '#plan-brief');
   brief.value = 'Half a brief'; brief.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -169,6 +177,8 @@ async function onPlan(list, talk = null) {
   w.plansReply = () => reply(w.listNow)();
   deliver(w, d);
   await settle(); await settle();
+  $(w, '.plan-resume-row .btn').click();
+  await settle(); await settle();
   return w;
 }
 const reads = (w) => w.plansAsks.length;
@@ -189,10 +199,8 @@ test('the end event of a run reads the plan list again, and stage 2 shows the de
   assert.match($(w, '.plan-decisions').textContent, /Pager/, 'the decision the read holds is shown');
 });
 
-// Bug it catches: the page kept the plan of a failed list read after a pick as one id, so a pick on a second plan
-// whose read also failed (a 504 from the host) took its place, and Send choices on the first plan sent the planner its
-// old option A, though the engine held B.
-test('a failed list read after a pick on a second plan keeps Send choices held on the first', async () => {
+// A failed refresh after a pick must block further writes on every stale row.
+test('a failed read after a pick blocks another pick and sending stale choices', async () => {
   const dec = { decisions: [{ ...RUNNING.decisions[0], chosen: 'A' }], decisionNames: ['d1'] };
   const w = await onPlan([{ ...PLAN, ...dec }, { ...OLDER, ...dec }]), fetch = w.fetch, posts = [];
   w.fetch = (url, opt) => {  // a pick the host stores, or a turn it starts; the list read stays the shared fake's
@@ -203,12 +211,112 @@ test('a failed list read after a pick on a second plan keeps Send choices held o
   const pickB = async () => { $(w, '#plan-stage-2').click(); $(w, '#plan-opt-B').click(); await settle(); await settle(); };
   const open = (id) => { $(w, '#plan-prev').click(); $(w, `#plan-resume-${id}`).click(); };  // Saved plans, then plan id
   w.plansReply = () => ({ ok: false, status: 504, text: () => Promise.resolve('') });
-  await pickB();  // PLAN, the newest, is in view on the first draw
+  await pickB();
   open(OLDER.id); await pickB();
-  assert.deepEqual(posts, [`api/plans/${PLAN.id}/pick`, `api/plans/${OLDER.id}/pick`], 'B is stored on each plan');
+  assert.ok($(w, '#plan-opt-B').disabled);
+  assert.deepEqual(posts, [`api/plans/${PLAN.id}/pick`], 'only the first pick used current data');
   open(PLAN.id); $(w, '#plan-stage-2').click(); $(w, '#plan-dec-next').click(); await settle();
   assert.deepEqual(posts.filter((u) => /\/step$/.test(u)), [], 'no turn naming the first plan\'s old option A');
-  assert.match($(w, '#plan-chat-log').textContent, /Choices not sent: the plan list read after the last pick failed/);
+  assert.ok($(w, '#plan-dec-next').disabled);
+});
+
+test('Saved plans isolates projects and opens each title, Open and both blank forms without a write', async () => {
+  const d = full(), rules = d.panels.rules.data, w = v2({ query: '?tab=plan' });
+  const names = ['Remember queue filters', 'Show why a card waits', 'Group the build log by step', 'Keep the last search',
+    'Fit the queue on a phone', 'Clear the queue filter', 'Keep filters between visits'];
+  const rows = {
+    Workshop: names.map((title, i) => ({ ...PLAN, id: `0123456789a${i}`, title })),
+    Studio: [{ ...OLDER, title: 'Keep the queue filter in Studio' }],
+    'Empty project': [],
+  };
+  rules.repo = 'Workshop';
+  rules.repos = Object.keys(rows);
+  rules.others = { 'Empty project': { repo: 'Empty project' } };
+  // The live feed leaves the other project's Rules out until Plan asks for them.
+  let available = false;
+  w.partBody = (url) => available && url === 'part?repo=Studio&tab=rules' ? { panels: { rules: { data: { repo: 'Studio' } } } } : null;
+  const writes = [], fetch = w.fetch;
+  w.fetch = (url, opt) => {
+    if (opt?.method && opt.method !== 'GET' && url.startsWith('api/plans')) writes.push(url);
+    return fetch(url, opt);
+  };
+  w.plansReply = (url) => reply(rows[new URLSearchParams(url.split('?')[1]).get('repo')])();
+  deliver(w, d);
+  await settle(); await settle();
+  const address = w.location.href;
+  const click = (label) => [...w.document.querySelectorAll('.plan-resume button')].find((b) => b.textContent === label).click();
+  // A failed Rules read must not strand the user in Studio.
+  for (const repo of ['Studio', 'Workshop', 'Studio', 'Empty project']) {
+    const project = $(w, '#plan-project');
+    project.value = repo;
+    project.dispatchEvent(new w.Event('change', { bubbles: true }));
+    await settle(); await settle();
+    if (repo === 'Studio') assert.ok(w.partAsks.includes('part?repo=Studio&tab=rules'));
+    assert.equal(w.location.href, address, 'the global filter stays put');
+    assert.equal($(w, '#plan-project').value, repo);
+    if (!available) {
+      assert.equal($(w, '#plan-retry').textContent, 'Retry list');
+      available = true;
+      continue;
+    }
+    assert.equal($(w, '#plan-resume-name').textContent, `Saved plans ${rows[repo].length}`);
+    assert.deepEqual(Array.from(w.document.querySelectorAll('.plan-resume-row .plan-title'), (b) => b.textContent), rows[repo].map((p) => p.title));
+    for (const p of rows[repo]) {
+      for (const label of p.title === names[0] ? [p.title, 'Open →'] : [p.title]) {
+        click(label);
+        assert.equal($(w, '.plan-head .plan-title').textContent, p.title);
+        assert.ok($(w, '.plan-head').textContent.includes(p.id));
+        assert.ok($(w, '.plan-decisions'));
+        $(w, '#plan-back').click();
+      }
+    }
+    if (repo === 'Studio') continue;
+    click(rows[repo].length ? '+ New plan' : 'New plan');
+    assert.equal($(w, '#plan-brief').value, '');
+    assert.ok(!$(w, '.plan-decisions'));
+    $(w, '#plan-back').click();
+  }
+  await settle();
+  assert.deepEqual(writes, []);
+});
+
+test('Retry list reads rows again after failure, never reporting an empty project or enabling stale writes', async () => {
+  const w = v2({ query: '?tab=plan' });
+  w.plansReply = () => ({ ok: false, status: 503, text: async () => 'unavailable' });
+  deliver(w, full());
+  assert.match($(w, '.plan-resume').textContent, /Reading plans…/);
+  await settle(); await settle();
+  const failed = () => {
+    assert.match($(w, '.plan-resume').textContent, /Could not read plans/);
+    assert.doesNotMatch($(w, '.plan-resume').textContent, /No saved plans yet/);
+    assert.ok($(w, '#plan-new').disabled);
+  };
+  failed();
+  w.plansReply = reply([PLAN]);
+  $(w, '#plan-retry').click();
+  await settle(); await settle();
+  assert.equal(reads(w), 2);
+  assert.ok($(w, `#plan-resume-${PLAN.id}`));
+  w.plansReply = reply(null);
+  advance(w, 30000); await settle(); await settle();
+  failed();
+  assert.ok($(w, `#plan-resume-${PLAN.id}`));
+  w.plansReply = () => ({ ...reply([DECIDED])(), headers: new Map([['X-Plan-Access', 'read']]) });
+  $(w, '#plan-retry').click();
+  await settle(); await settle();
+  assert.match($(w, '.plan-resume').textContent, /Read only/);
+  assert.ok($(w, '#plan-new').disabled);
+  $(w, `#plan-resume-${DECIDED.id}`).click();
+  // Read-only members can still navigate decisions and minimize chat.
+  assert.ok($(w, '#plan-chat-input').disabled);
+  $(w, '#plan-dec-2').click();
+  assert.equal($(w, '#plan-dec-2').getAttribute('aria-current'), 'step');
+  assert.ok($(w, '#plan-opt-A').disabled);
+  $(w, '#plan-dec-1').click();
+  $(w, '#plan-dec-next').click();
+  assert.equal($(w, '#plan-dec-2').getAttribute('aria-current'), 'step');
+  $(w, '#plan-chat-toggle').click();
+  assert.equal($(w, '#plan-chat-toggle').getAttribute('aria-expanded'), 'false');
 });
 
 // Bug it catches: the page had no timer of its own, so a running plan, review or filing showed old data for 30 to 45
