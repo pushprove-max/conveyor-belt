@@ -24,6 +24,9 @@ act takes project (one group member), verb, args (array), rulingId (null for rea
 Ask status separately for each project. status, pitfalls and pack-commit take no args. procedures takes
 an optional heading, check-issue a relative body path and optional fix or feat, diag an issue number or card ID.
 retry, shut, hold and release take one issue number or card ID. decide takes a card ID and answer.
+file takes one object with kind (issue, testissue, card or release-fix), title, body, labels (array for
+issue only), parent (relative test file for testissue only), version (release-fix only). Omit unused fields.
+Show the owner the held links or card IDs. If filing fails check the result and never repeat it automatically.
 Read the owner's plan and HTML in the project first. Use planissues with the plan path, optional --mockup
 and HTML path, optional --check or --filed and comma-separated issue numbers, then up to 40 title, body pairs.
 Use --check before filing. For a partial filing repeat all pairs with --filed and the original approval ID.
@@ -180,6 +183,17 @@ def _dispatch(history, action_reader, request, confirmed, native):
     return history.dispatch(action_reader, request)
 
 
+def _respond(history, reader, request, confirmed, expected):
+    from . import picker
+
+    prompt = common.locked(_dispatch, history, reader, request, confirmed, expected)
+    if "act" in request and callable(prompt):
+        return prompt()
+    if isinstance(prompt, dict) and prompt.get("kind") == "ask":
+        return picker.answer(history, prompt)
+    return prompt
+
+
 def _next(driver, expected, rules, prompt):
     argv = driver.argv(expected)
     prefix = INSTRUCTION + "\n" + rules + "\n"
@@ -214,9 +228,7 @@ def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules=
             reason = str(exc) if isinstance(exc, Pause) else "could not verify the driver's answer"
             print(f"Foreman paused: {reason}. The work is pending.", file=sys.stderr)
             return None
-        prompt = common.locked(_dispatch, history, action_reader, request, confirmed, expected)
-        if isinstance(prompt, dict) and prompt.get("kind") == "ask":
-            prompt = picker.answer(history, prompt)
+        prompt = _respond(history, action_reader, request, confirmed, expected)
         confirmed = None
         if prompt == 1:
             print("Foreman paused: could not confirm the holder. The work is pending.", file=sys.stderr)

@@ -15,23 +15,28 @@ from . import (
     common_claim,
     common_filing,
     files,
+    filing_cause,
     filing_plan,
     note,
     picker,
     step,
+    terminal_filing,
 )
 
 FILINGS = ("card", "parts", "planissues", "mockup")
-WRITES = ("retry", "decide", "shut", "hold", "release", *FILINGS)
+WRITES = ("retry", "decide", "shut", "hold", "release", "file", *FILINGS)
 REF = re.compile(rf"(?<![\w./-])(?:https://github\.com/[\w.-]+/[\w.-]+/issues/[1-9][0-9]*|{note.CARD_RE.pattern})(?![\w/-])")
 
 
-def filing_args(verb, args):
-    def issue(n):
-        return type(n) is int and 0 < n < 2**53
+def issue(n):
+    return type(n) is int and 0 < n < 2**53
 
+
+def filing_args(verb, args):
     if not args:
         return False
+    if verb == "file":
+        return len(args) == 1 and terminal_filing.valid(args[0])
     if verb == "parts" and len(args) >= 2 and all(map(issue, args)):
         return True
     if verb in ("mockup", "parts") and not issue(args[0]):
@@ -72,7 +77,7 @@ def valid(act):
         return False
     if rid is not None and not (verb in (*WRITES, "plan-drop") and isinstance(rid, str) and re.fullmatch(r"[\w.-]+", rid)):
         return False
-    if verb in (*FILINGS, "plan-drop"):
+    if verb in (*FILINGS, "plan-drop", "file"):
         return filing_args(verb, args) and not (verb == "planissues" and rid and filing_plan.check_only(args))
     if verb in ("status", "pitfalls", "pack-commit"):
         return not args
@@ -89,12 +94,15 @@ def valid(act):
     if verb == "decide":
         return bool(card and len(args) == 2 and isinstance(args[1], str) and args[1].isprintable()
                     and re.fullmatch(r"[\w][\w .,?!:'()-]*", args[1]))
-    return (verb in (*WRITES, "diag") and len(args) == 1
-            and (bool(card) or type(target) is int and 0 < target < 2**53))
+    return verb in (*WRITES, "diag") and len(args) == 1 and (bool(card) or issue(target))
 
 
 def valid_files(data):
     verb = data["act"]["verb"]
+    if verb == "file" and data["act"]["args"][0]["kind"] == "issue":
+        return isinstance(data.get("target"), str) and bool(filing_cause.REPO.fullmatch(data["target"])) and "files" not in data
+    if "target" in data:
+        return False
     if verb not in ("mockup", "planissues"):
         return "files" not in data
     pattern = "[a-f0-9]{12}" if verb == "planissues" else ""
@@ -103,10 +111,12 @@ def valid_files(data):
     return isinstance(data.get("files"), str) and bool(re.fullmatch(pattern, data["files"]))
 
 
-def receipt(act, digest=None):
+def receipt(act, digest=None, target=None):
     data = {"act": act, "sha256": hashlib.sha256(json.dumps(act["args"], separators=(",", ":")).encode()).hexdigest()}
     if digest:
         data["files"] = digest
+    if target:
+        data["target"] = target
     return data
 
 
@@ -115,6 +125,7 @@ def question(proposal):
     return {"header": "Conveyor", "multiple": False,
             "question": f'Run {act["verb"]} {json.dumps(act["args"])} for {act["project"]} '
                         f'on {proposal["host"] or "this machine"} in {proposal["main"]}'
+                        + (f' ({proposal["target"]})' if "target" in proposal else "")
                         + (f' (files {proposal["files"]})' if "files" in proposal else "") + "?",
             "options": [{"label": "Approve", "description": "Run this action once"},
                         {"label": "Decline", "description": "Leave the project as it is"}]}
@@ -122,7 +133,7 @@ def question(proposal):
 
 def valid_proposal(data):
     p = data["proposal"]
-    return (isinstance(p, dict) and p.keys() - {"files"} == {"act", "host", "main"} and valid(p["act"]) and valid_files(p)
+    return (isinstance(p, dict) and p.keys() - {"files", "target"} == {"act", "host", "main"} and valid(p["act"]) and valid_files(p)
             and p["act"]["verb"] in WRITES and p["act"]["rulingId"] is None
             and isinstance(p["host"], str) and (not p["host"] or common.SSH_RE.fullmatch(p["host"]))
             and isinstance(p["main"], str) and common.MAIN_RE.fullmatch(p["main"]) and data.get("ask") == question(p))
@@ -250,25 +261,37 @@ def dispatch(history, act):
     if not main:
         raise step.Pause("Choose one project in this Foreman group.")
     proposal: dict = {"act": dict(act, rulingId=None), "main": main, "host": common.host_ssh(strict=True)}
-    argv = arguments(verb, args)
-    body = None
-    if verb in (*FILINGS, "plan-drop"):
-        body = filing_plan.terminal(history, proposal, argv, rid)
+    argv, body = _prepare(history, proposal, verb, args, rid)
     if verb in WRITES and not (verb == "planissues" and filing_plan.check_only(args)):
         if rid is None:
             return picker.open_question(history, question(proposal), proposal)
         if not approved(history, proposal, rid):
             raise step.Pause("Select Approve for this exact action first.")
+
+    def check(command):
+        guard(main, proposal["host"], command)
+        if member(repo, require_record=True) != main or common.host_ssh(strict=True) != proposal["host"]:
+            raise step.Pause("The project changed. Check its record.")
+
+    data = receipt(act, proposal.get("files"), proposal.get("target"))
+    if "target" in proposal:
+        return terminal_filing.issue(history, data, proposal, check,
+                                     lambda call, rc, text: _result(history, call, key, rc, text))
     launcher = common_claim.launcher_path()
-    guard(main, proposal["host"], [launcher, *argv] if verb in ("procedures", "plan-drop") else [launcher, "ask", repo, *argv])
-    if member(repo, require_record=True) != main or common.host_ssh(strict=True) != proposal["host"]:
-        raise step.Pause("The project changed. Check its record.")
-    return _execute(history, act, proposal, argv, body, key)
+    check([launcher, *argv] if verb in ("procedures", "plan-drop") else [launcher, "ask", repo, *argv])
+    return _execute(history, act, proposal, argv, body, key, history._put("request", data))
 
 
-def _execute(history, act, proposal, argv, body, key):
+def _prepare(history, proposal, verb, args, rid):
+    if verb == "file":
+        return terminal_filing.prepare(history, proposal, args[0]), None
+    argv = arguments(verb, args)
+    body = filing_plan.terminal(history, proposal, argv, rid) if verb in (*FILINGS, "plan-drop") else None
+    return argv, body
+
+
+def _execute(history, act, proposal, argv, body, key, call):
     repo, verb, args, rid = (act[k] for k in ("project", "verb", "args", "rulingId"))
-    call = history._put("request", receipt(act, proposal.get("files")))
     if verb == "procedures":
         rc, output = procedures(args)
     elif verb == "plan-drop":
@@ -279,7 +302,12 @@ def _execute(history, act, proposal, argv, body, key):
         refs = [line for line in output.splitlines() if REF.fullmatch(line) and common_filing.LINK.fullmatch(line)]
         if not rc and rid and not filing_plan.filed(argv[1], proposal["files"], output):
             rc, output = 1, output + "\nCheck the filed plan path and checksum on the host."
-    else:
+        return _result(history, call, key, rc, output, refs)
+    return _result(history, call, key, rc, output)
+
+
+def _result(history, call, key, rc, output, refs=None):
+    if refs is None:
         refs = list(dict.fromkeys(REF.findall(output)))
     history._put("result", {"call": call["seq"], "exit": rc, "refs": refs, "error": "command failed" if rc else None})
     if files.PRIVATE.search(output):

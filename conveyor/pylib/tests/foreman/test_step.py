@@ -19,11 +19,13 @@ from pylib.foreman import (
     common_filing,
     common_wake,
     files,
+    filing,
     history,
     note,
     picker,
     run,
     step,
+    terminal_filing,
 )
 
 EDIT = '{"edit":{"path":"state.md","old":"","new":"started"}}'
@@ -420,6 +422,126 @@ class Turn(unittest.TestCase):
             plan.write_text(plan.read_text() + "\n- Third")
             with self.assertRaisesRegex(step.Pause, "work.md"):
                 turn.dispatch(self.reader, {"act": card})
+
+    def test_filing_guard_timeout(self):
+        """A guard timeout must leave no request for recovery to mistake for a launched issue."""
+        self.group()
+        turn = history.History(common.marked())
+        turn._open_turn(None, None)
+        item = {"kind": "issue", "title": "Show errors", "body": "Check the display"}
+        act = {"project": "project", "verb": "file", "args": [item], "rulingId": "approved"}
+        before = Path(turn.path).read_bytes()
+        with mock.patch.object(actions, "approved", return_value=True), \
+                mock.patch.object(common, "repo_slug", return_value="example/project"), \
+                mock.patch.object(picker, "_call", side_effect=subprocess.TimeoutExpired("guard", 1)), \
+                self.assertRaisesRegex(step.Pause, "shell guard"):
+            step._respond(turn, self.reader, {"act": act}, None, None)
+        self.assertEqual(Path(turn.path).read_bytes(), before)
+        self.assertFalse(terminal_filing._body({"mark": turn.mark, "seq": 2}).exists())
+
+    def test_failed_filing(self):
+        """A failure after the link must adopt it without undoing a release or ending a parallel filing."""
+        self.group()
+        subprocess.run(["git", "init", "-q", common.CONVEYOR_MAIN], check=True)
+        subprocess.run(["git", "-C", common.CONVEYOR_MAIN, "remote", "add", "origin",
+                        "https://github.com/example/project"], check=True)
+        folder = Path(common.FD, "filing")
+        folder.mkdir()
+        parallel = f"other\t{common.FD}\t2\t{common.filing_now()}\n"
+        (folder / "in").write_text(parallel)
+        (folder / "kept-2").write_text("earlier\nproject\n")
+        body = "Benefit: See the error.\n## Cause\nMissing check.\n## Done when\n- An error appears."
+        item = {"kind": "issue", "title": "Show errors", "body": body, "labels": ["bug", "area:server"]}
+        act = {"project": "project", "verb": "file", "args": [item], "rulingId": "approved"}
+        link = "https://github.com/example/project/issues/"
+        launched = []
+        controls = []
+
+        def control(_, main, *args, **kw):
+            controls.append(args)
+            return 0, '{"start":"queue","held":[7],"startSeen":[6,7]}'
+
+        def transfer(timeout):
+            self.assertTrue(common_claim._free(common.FD + "/claim.lock", 0))
+            self.assertTrue(common.locked(common_claim._remark, "other"))
+            self.assertFalse(turn.current())
+            return (link + "7").encode(), (link + "6").encode()
+
+        def launch(argv, *_):
+            self.assertEqual(argv[:5], ["gh", "issue", "create", "-R", "example/project"])
+            self.assertFalse(common_claim._free(common.FD + "/claim.lock", 0))
+            self.assertEqual(controls, [("control",), ("control", "filing", "on"), ("control", "start", "held")])
+            self.assertIn(f"{turn.mark}\t{common.FD}\t{turn.seq}\t", (folder / "in").read_text())
+            path = Path(argv[argv.index("--body-file") + 1])
+            self.assertEqual(path.read_text(), body)
+            self.assertFalse(path.stat().st_mode & 0o077)
+            launched.append(path)
+            child = mock.MagicMock(returncode=1)
+            child.communicate.side_effect = transfer
+            return child
+
+        turn = history.History(common.marked())
+        turn._open_turn(None, None)
+        with mock.patch.object(actions, "approved", return_value=True), mock.patch.object(actions, "guard"), \
+                mock.patch.object(common, "_start", side_effect=launch), mock.patch.object(common_filing, "ask", control), \
+                mock.patch.object(filing, "ask", control), mock.patch.object(filing.plugin_issue, "refusal", return_value=("", "")):
+            output = step._respond(turn, self.reader, {"act": act}, None, None)
+            self.assertIn("Held in Conveyor (project: 7)", output)
+            self.assertIn("released already (project: 6)", output)
+            self.assertIn(("control", "adopt", "6", "7"), controls)
+            self.assertEqual((folder / "in").read_text(), parallel)
+            self.assertTrue((folder / "kept-2").exists())
+            self.assertEqual((folder / "held").read_text(), "project\n")
+            self.assertEqual(turn.active[-1]["data"], {"call": 2, "exit": 1, "error": "command failed",
+                                                       "refs": [link + "7", link + "6"]})
+            self.assertTrue(common.locked(common_claim._remark, turn.mark))
+            self.assertEqual(history.History(turn.mark).begin(self.reader, "retry", None), 1)
+            self.assertIn("already returned", self.err.getvalue())
+            self.assertEqual(len(launched), 1)
+            self.assertFalse(launched[0].exists())
+
+    def test_interrupted_filing(self):
+        """A new holder must settle the dead terminal's ID without launching another create."""
+        turn = history.History(common.marked())
+        turn._open_turn(None, None)
+        item = {"kind": "issue", "title": "Show errors", "body": "Check the display"}
+        act = {"project": "project", "verb": "file", "args": [item], "rulingId": "approved"}
+        call = turn._put("request", actions.receipt(act, target="example/project"))
+        folder = Path(common.FD, "filing")
+        folder.mkdir()
+        entry = f"{turn.mark}\t{common.FD}\t2\t{common.filing_now()}\n"
+        (folder / "in").write_text(entry)
+        path = terminal_filing._body(call)
+        path.touch(exist_ok=False)
+        self.addCleanup(path.unlink, missing_ok=True)
+        with mock.patch.object(common_claim, "terminal_sid", "fm-codex-" + "a" * 32), \
+                mock.patch.object(common, "holds", return_value=True), mock.patch.object(common, "_start") as launch, \
+                mock.patch.object(common, "terminal_live", return_value=False), \
+                mock.patch.object(common, "records", return_value=[]), mock.patch("sys.stdout", io.StringIO()):
+            self.assertEqual(history.History(common_claim.terminal_sid).begin(self.reader, "retry", None), 1)
+            self.assertIn("/settle 2", self.err.getvalue())
+            self.assertEqual((folder / "in").read_text(), entry)
+            fresh = history.History(common_claim.terminal_sid)
+            self.assertEqual(fresh.begin(self.reader, "/settle 2 done", None), 1)
+            launch.assert_not_called()
+        self.assertFalse(path.exists())
+        self.assertEqual((folder / "in").read_text(), "")
+        self.assertIsNone(fresh.pending)
+
+    def test_file_kinds(self):
+        """A test file or version must reach its own held helper and cannot supply extra flags."""
+        turn = history.History(common.marked())
+        turn._open_turn(None, None)
+        item = {"kind": "card", "title": "Show errors",
+                "body": "Guards: Errors.\n## Cause\nMissing check.\n## Done when\n- An error appears."}
+        proposal = {"act": {"project": "project"}, "main": common.CONVEYOR_MAIN}
+        for draft, argv in ((item, ["card"]), (dict(item, kind="testissue", parent="test.py"), ["testissue", "test.py"]),
+                            (dict(item, kind="release-fix", version="1.0"), ["card", "--release", "1.0"])):
+            self.assertTrue(terminal_filing.valid(draft))
+            self.assertEqual(terminal_filing.prepare(turn, proposal, draft), [*argv, item["title"], item["body"]])
+            self.assertFalse(terminal_filing.valid(dict(draft, labels=["bug"])))
+        with self.assertRaisesRegex(step.Pause, "Cause"):
+            terminal_filing.prepare(turn, proposal, dict(item, kind="testissue", parent="test.py", body="Fix"))
 
     def test_checked_actions(self):
         """Local guards must let status and one approved retry reach a checkout that exists only over ssh."""

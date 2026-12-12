@@ -19,6 +19,7 @@ from . import (
     picker,
     step,
     stop,
+    terminal_filing,
 )
 
 LIMIT = 16_777_216
@@ -36,7 +37,8 @@ def _request(data):
         return False
     if "sha256" in data:
         return (actions.valid(data.get("act")) and actions.valid_files(data)
-                and data == actions.receipt(data["act"], data.get("files")) and not SECRET.search(json.dumps(data)))
+                and data == actions.receipt(data["act"], data.get("files"), data.get("target"))
+                and not SECRET.search(json.dumps(data)))
     if len(data) != 1 or next(iter(data)) not in ("act", "edit"):
         return False
     value = next(iter(data.values()))
@@ -260,7 +262,10 @@ class History:
             raise step.Pause(f"Check {self.path} line {n}. Missing accepted turn.")
 
     def _put(self, kind, data):
-        if not self.current():
+        settling = (kind == "result" and self.pending and "target" in self.pending["data"]
+                    and self.pending["mark"] == self.mark == common_claim.terminal_sid
+                    and data.get("call") == self.pending["seq"] and "exit" in data)
+        if not settling and not self.current():
             raise step.Pause("This terminal no longer holds the role.")
         row = {"seq": self.seq + 1, "mark": self.mark, "turn": self.turn,
                "utc": int(time.time()), "kind": kind, "data": data}
@@ -283,7 +288,10 @@ class History:
 
     def _recover(self, reader, owner, call):
         seq, request = call["seq"], call["data"]
-        reconcile = getattr(reader, "reconcile", None)
+        if "target" in request and call["mark"] != self.mark and common.terminal_live(call["mark"]):
+            print(f"Call {seq} is still filing. Wait for the other terminal to finish.", file=sys.stderr)
+            return
+        reconcile = None if "target" in request else getattr(reader, "reconcile", None)
         try:
             outcome = reconcile(seq, request) if reconcile else None
         except OSError:
@@ -294,6 +302,8 @@ class History:
                       f"or /settle {seq} absent if it did not.", file=sys.stderr)
                 return
             outcome = owner.endswith(" done")
+        if "target" in request:
+            terminal_filing.recover(call)
         status = "done" if outcome else "absent"
         self._put("result", {"call": seq, "status": status})
         self._put("accepted", {"interrupted": True})

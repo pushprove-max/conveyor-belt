@@ -10,7 +10,7 @@ import sys
 import time
 
 from ..snapshot.jqv import todate
-from . import common, filing_actions, filing_data, filing_plan, plugin_issue
+from . import common, filing_actions, filing_data, filing_plan, plugin_issue, run
 from .filing_donewhen import issueform
 
 SF: str = ""  # the folder of filings, beside the host file
@@ -359,7 +359,9 @@ def kept_file():
     time it began on its first line, a record a line after. No filing ends that Held, so no Queue of filed's holds what
     the command files there, and once its mark is off (unmark) the loop's own hold passes over a follow-up (adopted(),
     lib/control.sh): kept_hold holds them."""
-    return f"{SF}/kept-{re.sub(r'[^A-Za-z0-9_-]', '_', TID)}"
+    # Terminal call numbers repeat across projects sharing the host's filing folder.
+    key = f"{run.SID}-{TID}" if common.terminal(run.SID) else TID
+    return f"{SF}/kept-{re.sub(r'[^A-Za-z0-9_-]', '_', key)}"
 
 
 def kept_put(recs):

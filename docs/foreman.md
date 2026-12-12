@@ -29,6 +29,11 @@ For a retry, decision, shut, hold or release, check the project, machine and arg
 Select **Approve** to allow that action once. Typing the word does not approve it.
 You can also type `hold <project> <issue number>` as your whole message. That order can only set a hold.
 
+You can ask the terminal Foreman to file an issue, an issue about a test file, a card or a release fix.
+Check the project, title and body before you approve. The Foreman shows the issue link or local card ID.
+The work stays held until you approve a release. If the command fails after it prints a link, check
+that issue before you ask for another. The terminal does not repeat the filing.
+
 The terminal Foreman can change its own `state.md`, `rules.md` and `owner-way.md`. A rule or profile
 line must quote your answer and cite its ruling. To replace a line, the Foreman must ask what should
 replace it and show you the file name and the full line. Your answer supplies the new text.

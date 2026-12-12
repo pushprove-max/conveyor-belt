@@ -222,6 +222,11 @@ def _set_held(repo, main, bad, kept):
 
 
 def filing():
+    admit()
+    return 0
+
+
+def admit(expected=None):
     """Before a Bash call that files an issue: the filing checks (_cause), then the records the command files
     in (filing-target.sh targets), where a `gh issue create` about Conveyor itself in a host project is refused
     (_plugin: plugin_issue.refusal), as is one that draws data and names no writer in that project's checkout (_data),
@@ -230,18 +235,21 @@ def filing():
     command is refused, naming each record, its main and why (filing_bad)."""
     bad, kept = [], []
     if _refused():
-        return 0
+        return False
     recs = _targets(bad)
     if recs is None:
-        return 0
+        return False
+    if expected is not None and _pairs(recs) != [expected]:
+        deny("Check the project's GitHub repository and host record before filing.")
+        return False
     why, note = _plugin(_pairs(recs))
     why = why or _data(_pairs(recs))
     if why:
         deny(why)
-        return 0
+        return False
     sl = _enter()
     if sl is None:
-        return 0
+        return False
     for repo, main in _pairs(recs):
         _set_held(repo, main, bad, kept)
     os.close(sl)
@@ -250,11 +258,11 @@ def filing():
     if not bad:
         if note:  # the plugin-issue check did not run: the command goes on, and the Foreman and the owner are told
             run.say({"systemMessage": note, "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": note}})
-        return 0
+        return True
     queue_again()  # the command does not run; only the refusal is printed
     deny(f"Not run: new issues could not be set to start held in {' '.join(bad)}, so an issue you file there could be "
          "built before the owner's yes. Try again; if it fails again, tell the owner.")
-    return 0
+    return False
 
 
 def _locks(fds):
