@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The plan gate of the Foreman's filing hook (filing_cause.main): while the session has opened a plan that
-`planissues` has not filed, a feature issue (a body with no `## What happens now` section) filed any other way
-(`gh issue create`, `ask <project> card`, `ask <project> testissue`) is refused. Nothing is stored: the session's
-transcript (the hook input's `transcript_path`, Claude Code's JSONL of the session) is the record, and this is its one
-reader.
+"""The terminal checks plan and mockup reads against recorded action results. The Claude filing hook's
+plan gate is off. Its transcript reader and the terminal share the file checks and ruling rules.
 
 - Opened: a Read tool call of the path, or a Bash call that names the path as an argument of a cat, sed, head, tail,
   less, awk, grep, egrep, fgrep or rg word, or as a source of a cp word (OPENERS), anywhere in the command, or feeds it
@@ -37,6 +34,7 @@ file over 100 KiB or since removed, unless the owner confirmed this plan has no 
 import glob
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -576,6 +574,170 @@ def _first(calls, kind=MARKDOWN):
     return first
 
 
+def _options(args):
+    return 3 if args[1] == "--mockup" else 1
+
+
+def check_only(args):
+    return args[_options(args)] == "--check"
+
+
+def filed(path, digest, output):
+    return (path, digest[:12]) in FILED_LINE.findall(output)
+
+
+def original(act):
+    args = act["args"]
+    i = _options(args)
+    return dict(act, args=args[:i] + args[i + 2:]) if args[i] == "--filed" else act
+
+
+def resuming(history, act, rid):
+    args = act["args"]
+    i = _options(args)
+    if args[i] != "--filed":
+        return False
+    previous = None
+    for row, request in history.evidence():
+        if row["kind"] != "result" or "sha256" not in request:
+            continue
+        old = request["act"]
+        if old["verb"] == "planissues" and original(old) == dict(original(act), rulingId=rid):
+            previous = old["args"], row["data"]
+    if not previous:
+        return False
+    prior, result = previous
+    prefix = prior[i + 1].split(",") if prior[i] == "--filed" else []
+    return (bool(result.get("exit")) and bool(prefix or result["refs"])
+            and prefix + [r.rsplit("/", 1)[-1] for r in result["refs"]] == args[i + 1].split(","))
+
+
+def _terminal_reads(history, repo, main):
+    from .step import Pause
+
+    first, shown, closed = {}, {}, {}
+    for row, value in history.evidence():
+        if row["kind"] == "read":
+            if not isinstance(value, dict) or "root" not in value:
+                raise Pause("Incomplete read history. Check turns.jsonl before filing.")
+            if value["root"] != repo:
+                continue
+            path = os.path.join(main, value["path"])
+            if not path.startswith(main + "/") or os.path.normpath(path) != path:
+                raise Pause("Check the project path in turns.jsonl before filing.")
+            if MARKDOWN.search(path):
+                first.setdefault(path, value["utc"])
+            elif HTML.search(path):
+                shown[path] = max(shown.get(path, 0), value["size"])
+        elif row["kind"] == "result" and "sha256" in value and row["data"].get("exit") == 0:
+            act = value["act"]
+            if act["project"] == repo and act["rulingId"] and act["verb"] in ("planissues", "plan-drop"):
+                path = os.path.join(main, act["args"][0])
+                closed.update(_closure(path, first.get(path), row["mark"], value))
+    return first, shown, closed
+
+
+def _closure(path, after, mark, request):
+    if after is None:
+        return {}
+    act = request["act"]
+    if act["verb"] == "plan-drop":
+        return {path: None} if _drop_yes(act, mark, after) else {}
+    return {} if check_only(act["args"]) else {path: request["files"][:12]}
+
+
+def _drop_yes(act, mark, after):
+    name = os.path.basename(act["args"][0])
+    return any(yes(r, mark, name, after) and r.get("id") == act["rulingId"]
+               for r in _rulings(common.FD + "/rulings.jsonl"))
+
+
+def _ordinary(history, repo, main, verb, args):
+    from .. import fences
+    from .step import Pause
+
+    if verb == "parts" and args[1] != "--new":
+        return
+    try:
+        bodies = args[1::2] if verb == "card" else args[3::2]
+        if all(common.has_heading(common.unfenced(b), "What happens now") for b in bodies):
+            return
+    except fences.Unparsed as exc:
+        raise Pause(str(exc)) from exc
+    first, _, closed = _terminal_reads(history, repo, main)
+    for path in first:
+        if (path not in closed or closed[path] and closed[path] != _sha12(path)) and is_plan(path):
+            raise Pause(f"File {path} with planissues or ask the owner to drop it first.")
+
+
+def _mockup_max():
+    from .step import Pause
+
+    path = os.path.join(common.CODE, "commands", "mockup.sh")
+    try:
+        with open(path, encoding="utf-8") as f:
+            rows = [(n, s.rstrip("\n")) for n, s in enumerate(f, 1) if s.startswith("MOCKUP_MAX=")]
+        if len(rows) == 1:
+            m = re.fullmatch(r"MOCKUP_MAX=(?:\$\(\(([0-9]+(?: \* [0-9]+)*)\)\)|([0-9]+))", rows[0][1])
+            if m:
+                return math.prod(map(int, (m[1] or m[2]).split(" * ")))
+    except (OSError, ValueError) as exc:
+        raise Pause(f"Cannot read MOCKUP_MAX from {path}: {exc}") from exc
+    lines = ", ".join(str(n) for n, _ in rows) or "none"
+    raise Pause(f"{path}: expected one valid MOCKUP_MAX assignment, found on lines {lines}.")
+
+
+def _local(path, limit):
+    from . import files
+    from .step import Pause
+
+    try:
+        with files._directory(os.path.dirname(path)) as fd, files._open(fd, os.path.basename(path)) as f:
+            body = f.read(limit + 1)
+    except (OSError, ValueError) as exc:
+        raise Pause(f"Check {path} and read it again.") from exc
+    if len(body) > limit or files.PRIVATE.search(body.decode("utf-8", "replace")):
+        raise Pause(f"Check {path} for private data and the {limit} byte limit.")
+    return body
+
+
+def terminal(history, proposal, argv, rid):
+    from .step import Pause
+
+    act, main = proposal["act"], proposal["main"]
+    verb, args = act["verb"], act["args"]
+    if verb in ("card", "parts"):
+        _ordinary(history, act["project"], main, verb, args)
+        return None
+    first, shown, _ = _terminal_reads(history, act["project"], main)
+    if verb == "plan-drop":
+        path = os.path.join(main, args[0])
+        if path not in first or not rid or not _drop_yes(dict(act, rulingId=rid), history.mark, first[path]):
+            raise Pause("After reading the plan, ask the owner to Drop it by name and cite that ruling.")
+        return None
+    digest = ""
+    if verb == "planissues":
+        path = os.path.join(main, args[0])
+        if path not in first:
+            raise Pause("Read the plan in this project before filing.")
+        argv[1] = path
+        digest = hashlib.sha256(_local(path, PLAN_MAX)).hexdigest()[:12]
+        if args[1] != "--mockup":
+            why = _mockup(shown, history.mark, path, first[path])
+            if why:
+                raise Pause(why)
+            proposal["files"] = digest
+            return None
+    index = 2 if verb == "mockup" else 3
+    path = os.path.join(main, argv[index])
+    if path not in shown:
+        raise Pause("Read the mockup in this project before sending it.")
+    body = _local(path, _mockup_max())
+    proposal["files"] = digest + hashlib.sha256(body).hexdigest()
+    argv[index] = "-"
+    return body
+
+
 def unfiled(transcript):
     """The plans, by absolute path in the order first opened, that the transcript opened and no later successful
     planissues run filed as they are now, nor a later successful plan-drop run dropped; raises Unread."""
@@ -778,15 +940,19 @@ def mockup_left(args):
         calls, results = _calls(entries)
     except (Unread, OSError) as e:
         return NO_MOCKUP_UNREAD % e
-    big = [p for p, n in _shown(calls, results).items() if (s := _size(p)) is None or max(s, n) > MOCKUP_MIN]
-    if not big:
-        return ""
     from .watch_idle import stamp
 
     path = _abs(args[1], os.getcwd()) if len(args) > 1 else ""
-    name = os.path.basename(path)
     k = _first(calls).get(path)
     after = stamp(entries[k]) if k is not None else None
+    return _mockup(_shown(calls, results), sid, path, after)
+
+
+def _mockup(shown, sid, path, after):
+    big = [p for p, n in shown.items() if (s := _size(p)) is None or max(s, n) > MOCKUP_MIN]
+    if not big:
+        return ""
+    name = os.path.basename(path)
     if after is not None and any(yes(row, sid, name, after, no_mockup=True)
                                  for row in _rulings(common.FD + "/rulings.jsonl")):
         return ""

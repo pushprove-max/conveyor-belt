@@ -792,7 +792,16 @@ block, for example `Labels: bug, area:engine`. The line holds the type label, on
 and gets the area label the line names. Any other `Labels:` line, or a second one in the same body, stops the command
 before it files an issue.
 
-The filing hook does not hold back a feature issue when the Foreman's session has opened a plan file. The Foreman
+In the terminal, name the project and the paths of your plan and mockup. Ask the Foreman to check the plan,
+then select **Approve** once for the whole plan. If filing stops, the Foreman uses its record of the issues
+it filed. With the same files and issue bodies, it can use your approval again. It checks all the bodies
+and resumes at the first unfiled title.
+
+Clearing the conversation leaves the plan open. A check alone leaves it open too. Until the Foreman files
+the plan, it cannot file a separate feature in that project. To set the plan aside, select **Drop** when
+the Foreman asks about that file. A mockup over 100 KiB when read still needs coverage if it shrinks.
+
+In Claude Code the filing hook does not hold back a feature issue when the Foreman's session has opened a plan file. The Foreman
 can still file a plan's issues one at a time with `gh issue create` or `foreman.sh ask <project> card`.
 `foreman.sh plan-drop <plan-file>` still runs, but no filing waits for it.
 

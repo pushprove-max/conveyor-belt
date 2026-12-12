@@ -24,6 +24,13 @@ act takes project (one group member), verb, args (array), rulingId (null for rea
 Ask status separately for each project. status, pitfalls and pack-commit take no args. procedures takes
 an optional heading, check-issue a relative body path and optional fix or feat, diag an issue number or card ID.
 retry, shut, hold and release take one issue number or card ID. decide takes a card ID and answer.
+Read the owner's plan and HTML in the project first. Use planissues with the plan path, optional --mockup
+and HTML path, optional --check or --filed and comma-separated issue numbers, then up to 40 title, body pairs.
+Use --check before filing. For a partial filing repeat all pairs with --filed and the original approval ID.
+For plan-drop ask whether to drop the named plan with Drop and Keep choices. Give its path and the Drop rulingId.
+mockup takes an issue number and HTML path. card takes a title and body. parts takes a parent number and
+issue numbers or --new and title, body pairs. Before filing compare the issues with each other and active cards.
+For changes to the same part add Depends on: #N to the later body (or @N for an earlier part of the plan).
 After Approve repeat the same act with the returned rulingId. Repeat for more pages only when indicated.
 For an exact owner message "hold <project> <target>" only, hold may cite that prompt's ID from rulings.jsonl.
 read takes root, path, offset and length (bytes, up to 32768). Use a project name and the exact path

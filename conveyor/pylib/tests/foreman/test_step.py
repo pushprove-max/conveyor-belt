@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Only a complete answer from the right Foreman conversation can reach the action reader."""
+import hashlib
 import io
 import json
 import os
@@ -276,6 +277,149 @@ class Turn(unittest.TestCase):
             session.write_text('{"sessionId":"other"}')
             common_wake.renewnotes(common.mine())
             renew.assert_called_once()
+
+    def open_plan(self, name="work.md"):
+        self.group()
+        root = Path(common.CONVEYOR_MAIN)
+        subprocess.run(["git", "init", "-q", root], check=True)
+        plan = root / name
+        plan.parent.mkdir(exist_ok=True)
+        plan.write_text("## Done when\n- First\n## Done when\n- Second")
+        turn = history.History(common.marked())
+        with mock.patch.object(picker, "owner"):
+            turn._open_turn(f"Read plan {name} view.html", None)
+
+        self.read_evidence(turn, plan)
+        return turn, plan
+
+    def read_evidence(self, turn, path):
+        request = {"root": "project", "path": str(path.relative_to(common.CONVEYOR_MAIN)), "offset": 0, "length": 1}
+        self.assertIn("evidence", json.loads(turn.dispatch(self.reader, {"read": request})))
+
+    def restart(self, turn):
+        turn._put("accepted", {})
+        turn._compact()
+        fresh = history.History(common.marked())
+        self.assertEqual(fresh.begin(self.reader, None, None), 0)
+        return fresh
+
+    def test_incomplete_plan_read(self):
+        """Compaction must not turn an untraceable read into permission for a feature."""
+        self.group()
+        turn = history.History(common.marked())
+        turn._open_turn(None, None)
+        turn._put("read", {"text": "unavailable"})
+        turn = self.restart(turn)
+        card = {"project": "project", "verb": "card", "args": ["Title", "Feature"], "rulingId": None}
+        with self.assertRaisesRegex(step.Pause, "Incomplete read history"):
+            turn.dispatch(self.reader, {"act": card})
+
+    def test_plan_arguments(self):
+        """An extra issue or an invalid prefix could bypass the host's plan coverage check."""
+        pairs = ["Title", "Body"] * 40
+        plan = {"project": "project", "verb": "planissues", "args": ["work.md", *pairs], "rulingId": None}
+        self.assertTrue(actions.valid(plan))
+        for rest in (pairs + ["Extra", "Body"], ["--filed", "1,1", *pairs], ["--filed", "1", *pairs[:2]],
+                     ["--check", "--filed", "1", *pairs], ["--mockup", "-", *pairs], ["--check"]):
+            self.assertFalse(actions.valid(dict(plan, args=["work.md", *rest])), rest[:3])
+
+    def test_plan_drop(self):
+        """A valid ruling naming only the basename must release a nested plan, even after compaction."""
+        with mock.patch.object(history.time, "time", return_value=100):
+            name = "docs/work.md"
+            turn, _ = self.open_plan(name)
+        rid = str(turn.seq)
+        drop = {"project": "project", "verb": "plan-drop", "args": [name], "rulingId": rid}
+        card = dict(drop, verb="card", args=["Title", "Feature"], rulingId=None)
+        row = {"id": rid, "session": turn.mark, "source": "ask", "question": "Drop work.md?",
+               "answer": "Drop", "utc": "1970-01-01T00:01:41Z"}
+        log = Path(common.FD, "rulings.jsonl")
+        with mock.patch.object(actions, "guard"), mock.patch.object(picker, "open_question", return_value="ready"):
+            for change in ({"void": True}, {"session": "other"}, {"question": "Drop next.md?"},
+                           {"utc": "1970-01-01T00:01:40Z"}):
+                log.write_text(json.dumps(row | change))
+                with self.assertRaisesRegex(step.Pause, "Drop"):
+                    turn.dispatch(self.reader, {"act": drop})
+            log.write_text(json.dumps(row))
+            self.assertIn("Exit 0", turn.dispatch(self.reader, {"act": drop}))
+            turn = self.restart(turn)
+            self.assertEqual(turn.dispatch(self.reader, {"act": card}), "ready")
+            log.write_text(json.dumps(dict(row, void=True)))
+            with self.assertRaisesRegex(step.Pause, "work.md"):
+                turn.dispatch(self.reader, {"act": card})
+
+    def test_mockup_limit(self):
+        """A changed or ambiguous storage limit must not let the terminal offer an oversized upload."""
+        turn, plan = self.open_plan()
+        html = plan.with_name("view.html")
+        html.write_bytes(b"<html>")
+        self.read_evidence(turn, html)
+        act = {"project": "project", "verb": "mockup", "args": [1, html.name], "rulingId": None}
+        script = Path(common.FD, "commands", "mockup.sh")
+        script.parent.mkdir()
+        with mock.patch.object(common, "CODE", common.FD), mock.patch.object(actions, "guard"), \
+                mock.patch.object(picker, "open_question", return_value="ready"):
+            for source, reason in (("MOCKUP_MAX=$((2 * 2))", "4 byte limit"),
+                                   ("MOCKUP_MAX=6\nMOCKUP_MAX=7", "lines 1, 2"),
+                                   ("# limit\nMOCKUP_MAX=6+1", "lines 2")):
+                script.write_text(source)
+                with self.assertRaisesRegex(step.Pause, reason):
+                    turn.dispatch(self.reader, {"act": act})
+            script.write_text("MOCKUP_MAX=6")
+            self.assertEqual(turn.dispatch(self.reader, {"act": act}), "ready")
+
+    def test_plan_resume(self):
+        """Clearing a turn, rereading a smaller mockup or checking a plan must not release a lone issue."""
+        turn, plan = self.open_plan()
+        html = plan.with_name("view.html")
+        html.write_bytes(b"x" * 102401)
+        self.read_evidence(turn, html)
+        html.write_text("<html>Small</html>")
+        self.read_evidence(turn, html)
+        body = "Benefit: Both changes land.\n## Done when\n- First\n- Second"
+        pairs = ["One", body, "Two", body]
+        card = {"project": "project", "verb": "card", "args": pairs[:2], "rulingId": None}
+        base = [plan.name, "--mockup", html.name]
+        filing = dict(card, verb="planissues", args=base + pairs)
+        link = "https://github.com/example/project/issues/"
+        digest = hashlib.sha256(plan.read_bytes()).hexdigest()[:12]
+        results = iter([(0, "checked"), (1, link + "7\n"), (0, f"{link}8\nPlan filed: {plan} {digest}\n")])
+
+        def host(cmd, limit, **kwargs):
+            self.assertEqual(Path(kwargs["infile"]).read_bytes(), html.read_bytes())
+            self.assertIn("--mockup -", cmd)
+            return next(results)
+
+        with mock.patch.object(actions, "guard"), mock.patch.object(common, "askrun", side_effect=host) as ask, \
+                mock.patch.object(common_filing.plugin_issue, "refusal", return_value=("", "")), \
+                mock.patch.object(run, "MAIN", str(plan.parent)), mock.patch.object(picker, "_input", return_value=(["Approve"], "")), \
+                mock.patch.dict(os.environ, CONVEYOR_LEDGER=common.FD + "/decisions.jsonl", XDG_CONFIG_HOME=common.FD,
+                                XDG_DATA_HOME=common.FD, CONVEYOR_FOREMAN_ASK=""):
+            turn = self.restart(turn)
+            with self.assertRaisesRegex(step.Pause, "--mockup"):
+                turn.dispatch(self.reader, {"act": dict(filing, args=[plan.name, *pairs])})
+            self.assertIn("checked", turn.dispatch(self.reader, {"act": dict(filing, args=base + ["--check"] + pairs)}))
+            with self.assertRaisesRegex(step.Pause, "work.md"):
+                turn.dispatch(self.reader, {"act": card})
+            turn.dispatch(self.reader, {"act": filing})
+            pick = json.loads(picker.answer(turn, turn.active[-1]))["pick"]
+            approved = dict(filing, rulingId=pick["rulingId"])
+            self.assertIn(link + "7", turn.dispatch(self.reader, {"act": approved}))
+            turn = self.restart(turn)
+            with self.assertRaisesRegex(step.Pause, "work.md"):
+                turn.dispatch(self.reader, {"act": card})
+            rest = base + ["--filed", "7"] + pairs
+            resume = dict(approved, args=rest)
+            with self.assertRaises(step.Pause):
+                turn.dispatch(self.reader, {"act": dict(resume, args=rest[:-1] + ["changed"])})
+            self.assertIn("Exit 0", turn.dispatch(self.reader, {"act": resume}))
+            self.assertIn("--filed 7 One", ask.call_args.args[0])
+            turn = self.restart(turn)
+            with mock.patch.object(picker, "open_question", return_value="ready"):
+                self.assertEqual(turn.dispatch(self.reader, {"act": card}), "ready")
+            plan.write_text(plan.read_text() + "\n- Third")
+            with self.assertRaisesRegex(step.Pause, "work.md"):
+                turn.dispatch(self.reader, {"act": card})
 
     def test_checked_actions(self):
         """Local guards must let status and one approved retry reach a checkout that exists only over ssh."""

@@ -113,11 +113,10 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     """lib.sh ask: one Conveyor command of a record, where the record is (common.ask), reading the file ASK_IN names
     (else nothing). Its stdout is this process's own, or comes back with capture (stderr with it with merge, else to
     err: this process's own by default). An issue it files (card, testissue, parts <parent> --new, planissues) is refused (exit
-    2, nothing filed) when a body has no benefit line (benefit_line) or does not pass issueform, the mockup Controls check or the Data check (_bodies), a planissues with no
-    `--mockup <file>` when the session opened a mockup unless the owner confirmed this plan has none
-    (filing_plan.mockup_left), and one about Conveyor itself in
-    a host project (plugin_issue.refusal, of all its words after the command), then runs as askfiling. (exit,
-    stdout)."""
+    2, nothing filed) when a body has no benefit line (benefit_line), fails issueform, the mockup Controls check
+    or the Data check (_bodies), or concerns Conveyor itself in a host project (plugin_issue.refusal).
+    For planissues without --mockup, filing_plan.mockup_left checks the Claude session for a mockup or an
+    owner exemption. The terminal passes host after filing_plan.terminal checks its turn history. (exit, stdout)."""
     e = dict(os.environ, **(envs or {}))
     infile = e.get("ASK_IN") or None
     lim = _limit(limit if limit is not None else e.get("ASK_LIMIT") or "45")
@@ -130,7 +129,7 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     k = _bodies(args, filing_data.here(main))
     if k is None:
         return 2, ""
-    why = filing_plan.mockup_left(args)
+    why = "" if host is not None else filing_plan.mockup_left(args)
     if why:
         print(f"foreman: not filed: {why}", file=sys.stderr)
         return 2, ""
@@ -144,7 +143,7 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
     cmd = common.ask_line(repo, main, args, e)
     if args[0] in ("parts", "planissues") and k == 0:  # no body: nothing is filed, so it runs as any other ask
         return common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True)
-    return askfiling(repo, cmd, lim, k, infile, args[0] == "planissues"), ""
+    return askfiling(repo, cmd, lim, k, infile, args[0] == "planissues", host=host), ""
 
 
 def _planfailed(repo, how, rc, u):
@@ -160,13 +159,13 @@ def _planfailed(repo, how, rc, u):
     return rc
 
 
-def askfiling(repo, cmd, limit, parts, infile, plan=False):
+def askfiling(repo, cmd, limit, parts, infile, plan=False, *, host=None):
     """lib.sh askfiling: a filing ask, stopped at the ask limit and GHWAIT more for each gh_write() of each issue it
     files (GHWRITES, or GHWRITES_PART for a split's part; parts: a split's number of parts, or a plan's number of
     issues with plan, 0 for one issue). It prints the command's output; failed after the issue's link (or a split's
     parts, or a plan's issues), it says what was filed and must not be filed again."""
     lim = limit + GHWAIT * (GHWRITES_PART if parts and not plan else GHWRITES) * (parts or 1)
-    rc, out = common.askrun(cmd, lim, err=common.INHERIT, infile=infile)
+    rc, out = common.askrun(cmd, lim, err=common.INHERIT, infile=infile, host=host, merge=host is not None)
     out = out.rstrip("\n")
     if out:
         print(out, flush=True)

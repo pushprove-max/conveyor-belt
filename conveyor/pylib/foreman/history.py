@@ -35,7 +35,8 @@ def _request(data):
     if not isinstance(data, dict):
         return False
     if "sha256" in data:
-        return actions.valid(data.get("act")) and data == actions.receipt(data["act"]) and not SECRET.search(json.dumps(data))
+        return (actions.valid(data.get("act")) and actions.valid_files(data)
+                and data == actions.receipt(data["act"], data.get("files")) and not SECRET.search(json.dumps(data)))
     if len(data) != 1 or next(iter(data)) not in ("act", "edit"):
         return False
     value = next(iter(data.values()))
@@ -181,6 +182,7 @@ class History:
         value = data.pop("outstanding")
         if row["kind"] == "result":
             return (_valid("request", value) and _valid("result", data) and row["turn"] < data["call"] == row["seq"] - 1
+                    and ("exit" not in data or "sha256" in value)
                     and self._retain(dict(row, data=data), value))
         if row["kind"] == "read" and isinstance(value, dict) and not data and _valid("read", value):
             return self._retain(dict(row, data=value))
@@ -193,14 +195,29 @@ class History:
         text = json.dumps(value) if isinstance(value, dict) else value
         if row["kind"] == "read" and "root" in row["data"]:
             text = json.dumps([value["root"], value["path"]])
+            previous = self.keep.get(("read", text))
+            if previous and isinstance(previous["data"]["outstanding"], dict):
+                old = previous["data"]["outstanding"]
+                old["size"] = max(old["size"], value["size"])
+                return True
         paths = text.split('"')
-        if (row["kind"] == "wake" or re.search(r"\b(plan|drop|mockup)\b", text, re.IGNORECASE)
+        if (row["kind"] == "wake" or row["kind"] == "read" and "root" not in row["data"]
+                or re.search(r"\b(plan|drop|mockup)\b", text, re.IGNORECASE)
                 or any(filing_plan.MARKDOWN.search(p) or filing_plan.HTML.search(p) for p in paths)):
             data = row["data"].copy() if request else {}
-            data["outstanding"] = value
+            data["outstanding"] = value.copy() if isinstance(value, dict) else value
             self.keep[row["kind"], text] = dict(row, data=data)
             return True
         return False
+
+    def evidence(self):
+        for row in sorted(self.keep.values(), key=lambda r: r["seq"]):
+            yield row, row["data"]["outstanding"]
+        for i, row in enumerate(self.active):
+            if row["kind"] == "read":
+                yield row, row["data"]
+            elif row["kind"] == "result":
+                yield row, self.active[i - 1]["data"]
 
     def _compact(self):
         with tempfile.NamedTemporaryFile(dir=common.FD, delete=False) as f:
