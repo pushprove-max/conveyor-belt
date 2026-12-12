@@ -93,6 +93,7 @@
     cap: (a) => (a[0] === 'off' ? 'at once: the default' : `at once ${a[0]}`),
     lanes: (a) => (a[0] === 'lend' ? `a lane with nothing of its kinds queued ${a[1] === 'on' ? 'lends itself to any card' : 'stays free for them'}` : 'lanes changed'),
     guard: (a) => (a[0] === 'off' ? 'pause at: off' : `pause at ${a[0]}%`),
+    'guard-5h': (a) => (a[0] === 'off' ? '5-hour guard off' : `5-hour guard at ${a[0]}%`),
     atonce: (a) => `parallel suite: ${a[0]} test file${a[0] === '1' ? '' : 's'} at once`,
     'suite-mode': (a) => `release suite ${a[0] === 'parallel' ? 'in parallel' : 'one by one'}`,
     'fix-session': (a) => (a[0] === 'fresh' ? 'fixes start a new session' : 'fixes resume the build session'),
@@ -163,6 +164,7 @@
       return [r, 'lanes'];
     },
     guard: limitGuess,
+    'guard-5h': (r, action, a) => limitGuess(r, 'guard5h', a),
     atonce: (r, action, a) => { r.suiteAtOnce = Number(a[0]); return [r, action]; },
     'suite-mode': (r, action, a) => { r.suiteMode = a[0]; return [r, action]; },
     'fix-session': (r, action, a) => { r.fixSession = a[0]; return [r, action]; },
@@ -344,7 +346,7 @@
   // checks.
   const R = (...ks) => ks.map((k) => `rules.${k}`);
   const ROWKEYS = {
-    build: R('P0', 'P1', 'P2', 'P3', 'followups'), never: R('never'), cap: ['cap'], lanes: [], guard: ['guard'],
+    build: R('P0', 'P1', 'P2', 'P3', 'followups'), never: R('never'), cap: ['cap'], lanes: [], guard: ['guard'], guard5h: ['guard5h'],
     atonce: ['suiteAtOnce'], 'suite-mode': ['suiteMode'], 'fix-session': ['fixSession'], suite: ['suiteMachine'], failfast: R('failfast'), teststep: R('teststep'),
     teststeponly: R('teststeponly'), testskip: R('testskip'), mutation: R('mutwhen', 'mutmin'), cores: [], builder: ['model'], reviewer: ['reviewer'],
     judge: ['judge', 'judgeOn', 'judgeRare'], 'judge-always': ['judgeAlways'], account: ['account'],
@@ -358,7 +360,7 @@
   // The search words of a row (by its rule) that its name, help and choices do not say: row() puts them on the row it
   // draws, as its data-find, and Search rules reads them (index(), rules-rows.js).
   const ROWFIND = {
-    cardusd: 'budget dollars cost spend', issueusd: 'budget dollars cost spend', dayusd: 'budget dollars cost spend', guard: 'budget usage claude',
+    cardusd: 'budget dollars cost spend', issueusd: 'budget dollars cost spend', dayusd: 'budget dollars cost spend', guard: 'budget usage claude', guard5h: 'guard usage claude five hour',
     'land-as': 'PR github branch', 'pr-merge': 'PR github', push: 'github', 'push-check': 'tests', pushbatch: 'github tests',
     builder: 'claude codex opencode', reviewer: 'claude codex opencode', judge: 'claude codex opencode', account: 'claude login', 'review-account': 'claude login',
     cap: 'parallel concurrency', flakyheld: 'flaky', testissues: 'github', foremanissues: 'github', followupissues: 'github', releaseissues: 'github', splitissues: 'github',

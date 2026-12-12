@@ -15,6 +15,13 @@ class Setup(unittest.TestCase):
         dh.control_setup()
         self.ct = dh.login(trust=True, label='control-test')[1]
 
+    def test_copied_guard5h_and_its_undo_reach_control(self):
+        # The host refused both Setup and Undo even though a plain guard-5h save worked.
+        self.assertEqual(dh.ds.setup_rules('guard-5h', ['80']), ['guard5h'])
+        self.assertEqual(dh.ctl({**act('guard-5h', '80'), 'setup': True}, self.ct).status, 200)
+        undo = {**act('guard-5h', 'off'), 'undoes': [['guard-5h', ['80']]]}
+        self.assertEqual(dh.ctl(undo, self.ct).status, 200)
+
     def test_fix_session_is_a_setup_rule(self):
         # Bug it catches: the Setup box's Fix session step (parts/rules-setup.js) sends fix-session with setup: true,
         # and the host refused it (400, "the setup does not send fix-session"), as SETUP_SAME did not name it.

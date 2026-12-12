@@ -206,7 +206,7 @@
       if (src.lanes !== null && !Array.isArray(src.lanes)) return null;
       return [['lanes', [JSON.stringify(list(src.lanes))]], ['lanes', ['lend', src.laneLend ? 'on' : 'off']]];
     }
-    const top = { cap: 'cap', guard: 'guard', atonce: 'atonce', 'suite-mode': 'suite-mode', suite: 'suite-machine', builder: 'model',
+    const top = { cap: 'cap', guard: 'guard', guard5h: 'guard-5h', atonce: 'atonce', 'suite-mode': 'suite-mode', suite: 'suite-machine', builder: 'model',
       reviewer: 'reviewer', account: 'account', 'review-account': 'review-account', start: 'start', 'push-check': 'push-check', 'dep-guard': 'dep-guard',
       'fix-session': 'fix-session', 'build-prompt': 'build-prompt' };
     // undoOf gives the change that puts a record's value back: here, src's value. A seat that names no CLI (the

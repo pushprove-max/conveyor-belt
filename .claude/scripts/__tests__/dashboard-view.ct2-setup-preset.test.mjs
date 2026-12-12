@@ -140,6 +140,12 @@ test('Setup preset: Next on Models & AI sends a preset\'s Fix session fresh', as
   assert.deepEqual(sends.filter((p) => p.action === 'fix-session').map((p) => [p.args, p.setup]), [[['fresh'], true]],
     `Next on Models & AI (record fixSession resume, preset fresh) sends fix-session fresh: ${JSON.stringify(sends)}`);
 });
+test('Setup project: Next on Spend must not skip the copied 5-hour guard', async () => {
+  const w = await setupAt({}, [], 'other', /Spend/, { other: { ...clone(DEFAULTS), guard5h: 73 } });
+  const sends = await click(w, 'onboard-next');
+  assert.deepEqual(sends.filter((p) => p.action === 'guard-5h').map((p) => [p.args, p.setup]), [[['73'], true]]);
+});
+
 // Bug it catches: a project copied on Step 0 whose record has Fix session Fresh was set up at Resume.
 test('Setup project: Next on Models & AI sends the copied project\'s Fix session fresh', async () => {
   const w = await setupAt({}, [], 'other', /Models/, { other: { ...clone(DEFAULTS), fixSession: 'fresh' } });

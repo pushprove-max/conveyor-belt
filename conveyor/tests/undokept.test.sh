@@ -45,6 +45,14 @@ t_undokeptlock() {
     || fail "the Undo or the save that came to the lock while the Undo held it failed, or the save's 60 was not kept: $(cat "$T/$CASE/undo.out" "$T/$CASE/save.out" 2>&1); healsdays $(rul healsdays)"
 }
 
+# The engine refused the Board's checked Undo of the 5-hour guard even with no intervening save.
+t_undokeptguard5h() {
+  setup '[]'
+  loop control guard-5h 80 > /dev/null || fail "could not set the 5-hour guard"
+  CONVEYOR_UNDOES='[["guard-5h",["80"]]]' loop control guard-5h off > /dev/null &&
+    loop control | jq -e 'has("guard5h") and .guard5h == null' > /dev/null || fail "Undo did not turn off the 5-hour guard"
+}
+
 # Bug it catches: a Board Undo wrote its value over a newer save from another tab. Self-heals expiry 45 to 14 days,
 # its Undo (back to 45), 60 days saved in another tab, then the Undo of that Undo sent healsdays=14 over the 60. Also a
 # save that changed nothing (card limit 10 saved over 10), whose Undo wrote 10 over a later 20, and an Undo refused for

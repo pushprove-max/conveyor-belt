@@ -1536,7 +1536,7 @@ step is a group of the Rules tab, with the same name, the rules of that group an
    Release suite runs on and Nightly whole-suite test.
 5. **Landing & push**: Approve visible changes, Auto-push landed cards, Send landed cards to, Merge pull request, Test before a push
    and Batch pushes after combined tests.
-6. **Spend & limits**: Pause at the weekly Claude limit and the dollar limits.
+6. **Spend & limits**: Pause at the weekly or 5-hour Claude limit and set the dollar limits.
 7. **Automation & Foreman**: the rules of Foreman acts without asking, the switches of Skip GitHub issues for,
    Self-heals expiry, Auto-file docs sweeps, Batch card size, Auto-file harm batches and Auto-file self-heals batches.
 8. **Other rules**: a rule of the Rules tab that no group above has. This step shows only when there is such a rule.
@@ -1903,7 +1903,13 @@ one control, and the value in force is the selected part.
    - **Pre-push verification**: **Test before a push** and **Batch pushes after combined tests**.
 6. **Spend & limits**
    - **Usage & dollar guards**: **Pause at the weekly Claude limit**: Conveyor starts no new card when your weekly Claude
-     use reaches this percent. Beside it, the measure **Used** shows the use now, with a bar. Then **Card dollar limit**, **Issue dollar limit** and
+     use reaches this percent. Beside it, the measure **Used** shows the use now, with a bar.
+
+     **Pause at the 5-hour Claude limit** is **Off** by default. Pick a whole percent from 1 to 100 or select **Off**.
+     When an account reaches this share of its 5-hour limit, Conveyor starts no new card, even if the weekly guard is off.
+     Cards already at work continue.
+
+     **Card dollar limit**, **Issue dollar limit** and
      **Project daily dollar limit** ([Dollar
      limits](configuration.md#dollar-limits)). The card and issue limits are Off, $5, $10, $20, $50 or $100. The daily
      limit is Off, $50, $100, $200, $500 or $1000: near it, no new card starts until the next day, or until you raise

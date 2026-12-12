@@ -89,6 +89,19 @@ function answering(group, d) {
   return w;
 }
 
+test('Rules: changing the 5-hour guard offers Undo checked against the saved threshold', async () => {
+  const d = full();
+  d.panels.rules.data.control.guard5h = null;
+  const w = answering('spend', d);
+  const pick = act(rulesP(w), 'guard-5h');
+  pick.value = '80';
+  pick.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await settle(); await settle();
+  act(note(w), 'undo').click(); await settle(); await settle();
+  assert.deepEqual(w.posts.map(({ body: b }) => [b.action, b.args, b.undoes]),
+    [['guard-5h', ['80'], undefined], ['guard-5h', ['off'], [['guard-5h', ['80']]]]]);
+});
+
 // Bug it catches: the Undo of an Auto-pick models by card group save went with no change it undoes (pick-models was not
 // among the checked actions), so it wrote the old Reviewer list over a newer one saved in another tab
 // (t_undokeptpack runs the engine's refusal).

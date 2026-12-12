@@ -111,7 +111,7 @@
       ['mutation', 'Mutation testing', 'mutation'], ['suite', 'Release test suite', 'suite-mode', 'atonce', 'suite', 'nightly']]],
     ['landing', 'Landing & push', 'Decide how finished cards reach the repository.', [['publish', 'Approvals & publishing', 'visible', 'push', 'land-as', 'pr-merge'],
       ['prepush', 'Pre-push verification', 'push-check', 'pushbatch']]],
-    ['spend', 'Spend & limits', 'Set how much the belt can use and spend.', [['usage', 'Usage & dollar guards', 'guard', 'cardusd', 'issueusd', 'dayusd']]],
+    ['spend', 'Spend & limits', 'Set how much the belt can use and spend.', [['usage', 'Usage & dollar guards', 'guard', 'guard5h', 'cardusd', 'issueusd', 'dayusd']]],
     ['automation', 'Automation & Foreman', 'Choose what the Foreman and the belt do without asking.', [['standing', 'Foreman acts without asking & Skip GitHub issues', ...STANDING.map(([k]) => `standing-${k}`),
       'testissues', 'foremanissues', 'followupissues', 'releaseissues', 'splitissues'], ['heals', 'Self-heals & maintenance', 'healsdays', 'docsweeps', 'batchsize', 'harmbatch', 'healbatch']]],
   ];
@@ -243,7 +243,10 @@
     if (action === 'atonce') return num(c.suiteAtOnce) === null ? null : ['atonce', [String(c.suiteAtOnce)]];
     if (action === 'suite-mode') return ['suite-mode', [c.suiteMode === 'parallel' ? 'parallel' : 'serial']]; if (action === 'fix-session') return c.fixSession === 'resume' || c.fixSession === 'fresh' ? ['fix-session', [c.fixSession]] : null; if (action === 'build-prompt') return ['build-prompt', [c.buildPrompt === 'lean' ? 'lean' : 'full']];
     if (action === 'suite-machine') return ['suite-machine', suite.undoArgs(c)];
-    if (action === 'cap' || action === 'guard') return [action, [num(c[action]) === null ? 'off' : String(c[action])]];
+    if (action === 'cap' || action === 'guard' || action === 'guard-5h') {
+      const value = c[action === 'guard-5h' ? 'guard5h' : action];
+      return [action, [num(value) === null ? 'off' : String(value)]];
+    }
     if (action === 'judge' && (a[0] === 'on' || a[0] === 'off')) return ['judge', [c.judgeOn === true ? 'on' : 'off']];
     if (action === 'judge' && a[0] === 'always') return ['judge', ['always'].concat(list(c.judgeAlways).filter((k) => typeof k === 'string'))];
     if (action === 'judge' && a[0] === 'rare') { const lv = ['P0', 'P1', 'P2', 'P3'].filter((p) => list(c.judgeRare).includes(p)); return ['judge', ['rare'].concat(lv.length ? lv : ['none'])]; }
@@ -619,7 +622,7 @@
   // dashboard_server_base.py), and the steps of them among a change's steps, each [action, args], as its Undo sends them.
   // A lanes step goes without its `from <lanes>` (lanesFrom, parts/rules-lanes.js): made again now, over the lanes it
   // already saved, that guard would fail and the engine would refuse every Undo of it.
-  const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
+  const UNDO_CHECKED = new Set(['rules', 'cap', 'lanes', 'guard', 'guard-5h', 'atonce', 'suite-mode', 'fix-session', 'build-prompt', 'suite-machine', 'judge', 'model',
     'reviewer', 'account', 'review-account', 'start', 'dep-guard', 'land-as', 'pr-merge', 'push-check', 'standing', 'split-limits', 'pick-models']);
   const unguarded = (action, as) => (action === 'lanes' && as.indexOf('from') > 0 ? as.slice(0, as.indexOf('from')) : as);
   const undoesOf = (steps) => steps.filter((s) => UNDO_CHECKED.has(s[0])).map((s) => [s[0], unguarded(s[0], list(s[1]).map(String))]);

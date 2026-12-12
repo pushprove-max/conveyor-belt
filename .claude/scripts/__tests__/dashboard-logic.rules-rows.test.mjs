@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Rules panel's row rules that use no page (parts/rules-rows.js), run as plain data: the Default effort option's
-// words of a role, and the head count of a card of rules. The part is run in a bare context of its own, given only
-// plural of panels/rules.js.
+// words of a role, the head count of a card of rules and the 5-hour guard.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -12,6 +11,17 @@ const c = vm.createContext({ DASH_APP: { part: (n, f) => { if (n === 'rules-rows
 c.window = c;
 vm.runInContext(readFileSync(new URL('../../dashboard/parts/rules-rows.js', import.meta.url), 'utf8'), c);
 const api = factory({ plural: (k, one, many) => `${k} ${k === 1 ? one : many}` });
+
+test('5-hour choices read and change guard5h without sending the weekly guard command', () => {
+  const choices = api.guard5hChoices({ guard: 98, guard5h: 73 });
+  assert.equal(choices.find((o) => o.selected).label, '73%');
+  assert.equal(choices.length, 101);
+  for (const value of ['1', '80', '100', 'off']) {
+    const { command } = choices.find((o) => o.value === value);
+    assert.deepEqual(structuredClone(command), ['guard-5h', [value]]);
+  }
+  assert.equal(api.guard5hChoices({ guard: 98, guard5h: null }).find((o) => o.selected).label, 'Off');
+});
 
 // Bug it catches: with a default Claude builder seeded at medium, picking OpenCode showed "Default effort (medium)",
 // though the host runs an OpenCode builder at default with no effort (seatnow(), seats.py), as it does any Antigravity seat.

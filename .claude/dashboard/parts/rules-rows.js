@@ -341,6 +341,12 @@
       at === null ? newer(false) : stepper('test files at once', String(at), to(at - 1), to(at + 1), at > 1, at < 999),
       note ? h('span', 'board-from', note) : null));
   }
+  function guard5hChoices(c) {
+    return Array.from({ length: 101 }, (_, pct) => {
+      const value = pct ? String(pct) : 'off';
+      return { value, label: pct ? `${pct}%` : 'Off', selected: pct === (c.guard5h ?? 0), command: ['guard-5h', [value]] };
+    });
+  }
   function rulesGuard(el, d, c) {
     const h = S.ctx.h;
     // Pause at the weekly Claude limit: Off and three percents (and the one set, when it is another), beside the use now.
@@ -352,6 +358,13 @@
       seg('Pause at the weekly Claude limit', choice('Off', 'guard-off', 'Pause when the weekly limit reaches: off', guard === null, () => { if (guard !== null) send('guard', ['off'], null, ['guard', [String(guard)]]); }),
       ...pcts.map((p) => choice(`${p}%`, `guard-${p}`, `Pause Conveyor when the weekly limit reaches ${p} percent`, guard === p, () => { if (guard !== p) send('guard', [String(p)], null, ['guard', [guard === null ? 'off' : String(guard)]]); }))),
       reading, guard === null ? S.ctx.chip('no guard set', 'warn') : null));
+    const name = 'Pause at the 5-hour Claude limit', pick = h('select', 'field board-select');
+    pick.dataset.act = 'guard-5h';
+    pick.setAttribute('aria-label', name);
+    const choices = guard5hChoices(c);
+    choices.forEach((o) => opt(pick, o.value, o.label, o.selected));
+    pick.addEventListener('change', () => send(...choices[pick.selectedIndex].command));
+    el.append(row('guard5h', name, 'Conveyor starts no new card when your Claude use in the 5-hour window reaches this percent.', pick));
   }
   function rulesSeats(el, d) {
     const h = S.ctx.h;
@@ -801,6 +814,6 @@
     // capOf, roleInForce: the summary strip (rules-studio.js); pickModels: Copy from a project (rules-setup.js) copies only
     // the models allowed here; accountCtl and neverCtl: the Presets editor's rows (parts/rules-presets.js); effortDefault
     // and setCount: data alone, for their unit tests (dashboard-logic.rules-rows.test.mjs).
-    return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl, effortDefault, setCount };
+    return { rules, index, pickModels, capOf, roleInForce, accountCtl, ACCOUNT_DFLT, neverCtl, effortDefault, setCount, guard5hChoices };
   });
 })();
