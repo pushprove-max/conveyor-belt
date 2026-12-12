@@ -217,6 +217,11 @@ test('a preflight answer of a plan that changed while it ran is not kept on the 
   assert.ok(!$(w, '.plan-file-refusal'), 'no refusal is shown under rev 3');
   assert.match($(w, '#plan-bar').textContent, /The plan changed from rev 3 to rev 4 while Preflight ran/);
   assert.equal(why(w), 'Run Preflight on rev 4 first.');
+  // Another review can supersede a pass in flight without a revision bump.
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 4, round: { round: 2, state: 'running', key: { planRev: 4 }, seats: [] } }]) });
+  await preflight(w, 200, 'passes');
+  assert.equal(why(w), 'The plan or review changed. Run preflight again.');
+  assert.doesNotMatch($(w, '#plan-file-preview').textContent, /Checks pass/);
   // `plan decide <id> <finding> accept` in another session: the review is stale, the rev is still 4.
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, planRev: 4, saved: { ...PLAN.saved, review: false } }]) });
   await preflight(w, 409, 'conveyor: plan 0123456789ab: its last review is stale');

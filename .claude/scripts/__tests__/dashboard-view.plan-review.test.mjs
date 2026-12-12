@@ -118,7 +118,7 @@ test('Stop review on a running round sends a stop that names the round, and the 
 test('the reviewers are 1 to 6, each with its own lens', async () => {
   const w = await page();
   const toggle = (label) => {
-    const s = $(w, '.plan-review summary'), before = s.parentNode.open;
+    const s = $(w, '#plan-rv-setup'), before = s.parentNode.open;
     assert.equal(s.textContent, 'Next review · ' + label);
     s.click();
     assert.equal(s.parentNode.open, !before);
@@ -187,22 +187,62 @@ test('each reviewer and the Judge have their own seat and estimate, and Review p
   assert.equal($(w, '#plan-rv-est-reviewers').textContent, 'Reviewers ~$1.80', 'the reviewers\' estimate does not change with the Judge');
 });
 
-// Bug it catches: a seat stopped by a rate limit shown as a plain failure; a finding's consensus over every seat
-// (failed and skipped ones too), which makes a finding of the one reviewer that returned look weak; or a quote status
-// shown with no quote, so the owner cannot check the evidence.
-test('each seat shows its status, consensus counts the reviewers that returned, and a finding shows its quotes', async () => {
+// A failed seat must stay in the assigned count without inflating returns or hiding the source of a quote.
+test('each seat shows its status, assigned and returned counts stay separate, and a finding shows its quotes', async () => {
   const w = await page();
   const words = Array.from(w.document.querySelectorAll('.plan-rv-round [data-seat] .chip'), (c) => c.textContent);
   assert.deepEqual(words, ['completed', 'rate-limited', 'skipped', 'completed']);
   assert.equal($(w, '#plan-rv-returned').textContent, '1 of 3 reviewers returned');
-  assert.match(findingText(w, 'F1'), /1 of 1 returned/);
+  assert.match(findingText(w, 'F1'), /1 of 3 assigned raised this · 1 returned/);
+  assert.match($(w, '.plan-rv-round').textContent, /failed seat blocks filing/);
+  $(w, '#plan-rv-check').click();
+  assert.ok($(w, '#plan-rv-setup').parentElement.open);
   const quotes = Array.from(w.document.querySelectorAll('.plan-rv-finding[data-finding="F2"] .plan-rv-quote'));
   assert.deepEqual(quotes.map((q) => q.textContent), ['mockup/v1 Stage 1 of 5 (match)', 'docs/board.md:12 the rail (mismatch)']);
   assert.deepEqual(quotes.map((q) => (q.querySelector('code') || {}).textContent), ['mockup/v1', 'docs/board.md:12'], 'where each quote is from is a code span');
 });
 
+test('filters do not lose deferred findings or attach evidence to the wrong issue', async () => {
+  const findings = ['P0', 'P1', 'P2', 'P3'].map((severity, i) => ({
+    ...ROUND.findings[0], severity, id: `F${i + 1}`, disposition: i === 0 ? { state: 'defer' } : null,
+    quotes: i < 2 ? [{ artifact: 'decision/batch', anchor: `Quote ${i + 2}`, match: 'match' }] : [], quoteMatch: 'verified',
+  }));
+  const batch = [1, 2, 3].map((at) => ({ ...PLAN.batch[0], at, body: `Quote ${at}` }));
+  const w = await page(4, { ...PLAN, batch, round: { ...ROUND, findings } });
+  for (const [label, ids] of Object.entries({ Open: 'F2 F3 F4', P0: 'F1', P1: 'F2', P2: 'F3', P3: 'F4', All: 'F1 F2 F3 F4' })) {
+    const b = $(w, '#plan-rv-filter-' + label.replace(/^(Open|All)$/, (s) => s.toLowerCase()));
+    assert.equal(b.textContent, label);
+    b.click();
+    assert.equal(Array.from(w.document.querySelectorAll('.plan-rv-finding'), (c) => c.dataset.finding).join(' '), ids);
+  }
+  for (const at of [2, 3]) {
+    const s = $(w, `[data-finding="F${at - 1}"] summary`);
+    assert.equal(s.textContent, `Evidence · @${at}`);
+    assert.ok(!s.parentElement.open);
+    s.click();
+    assert.ok(s.parentElement.open);
+    assert.match(s.parentElement.textContent, new RegExp(`Quote ${at} \\(match\\)`));
+  }
+  const see = $(w, '[data-finding="F2"] details button');
+  assert.equal(see.textContent, 'See issues');
+  see.click();
+  await settle();
+  assert.ok($(w, '#plan-file-preview'));
+});
+
 // The page's decide requests: [finding, how, round, decided, reason] of each POST api/plans/<id>/decide.
 const decides = (w) => w.planPosts.filter((p) => p.url === `api/plans/${PLAN.id}/decide`).map((p) => [p.body.finding, p.body.how, p.body.round, p.body.decided, p.body.reason]);
+
+test('a custom option warns about stale review without hiding Decline or Reopen on a current round', async () => {
+  const findings = [ROUND.findings[0], { ...ROUND.findings[1], disposition: { state: 'defer' } }];
+  const w = await page(2, { ...PLAN, round: { ...ROUND, findings } });
+  typeIn(w, '#plan-dec-custom', 'keep a backup');
+  $(w, '#plan-stage-4').click();
+  assert.match($(w, '.plan-rv-round').textContent, /a decision changed since the last review/);
+  assert.ok(!$(w, '#plan-rv-reopen-1').disabled);
+  $(w, '#plan-rv-decline-0').click();
+  assert.ok($(w, '#plan-rv-reason'));
+});
 
 // Bug it catches: Accept into plan kept as a draft that waits for Send dispositions (the mockup applies it at the
 // click), so `plan decide` never recorded it; a decide with no round or count, which `plan decide` then cannot refuse
@@ -277,17 +317,41 @@ test('Cancel and Escape do nothing while a decline is sent', async () => {
 
 // Bug it catches: Defer or Reopen kept on the Board alone (the mockup records each at the click), or a Reopen sent
 // with the count from before the defer, which `plan decide --decided` refuses as a newer write.
-test('Defer then Reopen sends 2 decides, deferred then open', async () => {
-  const w = await page();
-  recording(w);
+test('deferring a P0 still blocks, only a reason clears it, and reopening restores the blocker until acceptance makes review stale', async () => {
+  const plan = { ...PLAN, round: { ...ROUND, seats: [ROUND.seats[0]] } };
+  const w = await page(4, plan);
+  recording(w, plan);
+  const status = () => $(w, '.plan-rv-round').textContent;
   $(w, '#plan-rv-defer-0').click();
   await settle(); await settle();
   assert.match(findingText(w, 'F1'), /deferred/);
+  assert.match(status(), /Round 1 · blocked.*1 blocking P0 · 1 open/);
   assert.equal(w.document.activeElement.id, 'plan-rv-reopen-0', 'the focus goes to Reopen once the defer is drawn');
   $(w, '#plan-rv-reopen-0').click();
   await settle(); await settle();
   assert.deepEqual(decides(w), [['F1', 'defer', 1, 0, undefined], ['F1', 'open', 1, 1, undefined]]);
   assert.ok($(w, '#plan-rv-accept-0'), 'the reopened finding takes a disposition again');
+  $(w, '#plan-rv-decline-0').click();
+  assert.equal($(w, '#plan-rv-decline-cancel').textContent, 'Close');
+  $(w, '#plan-rv-decline-cancel').click();
+  assert.equal(decides(w).length, 2);
+  assert.match(status(), /1 blocking P0 · 2 open/);
+  $(w, '#plan-rv-decline-0').click();
+  $(w, '#plan-rv-decline-save').click();
+  assert.match(status(), /1 blocking P0/);
+  typeIn(w, '#plan-rv-reason', 'Covered by tests');
+  $(w, '#plan-rv-decline-save').click();
+  await settle(); await settle();
+  assert.match(status(), /Round 1 · complete.*0 blocking P0 · 1 open/);
+  assert.match(findingText(w, 'F1'), /Covered by tests/);
+  $(w, '#plan-rv-reopen-0').click();
+  await settle(); await settle();
+  assert.match(status(), /Round 1 · blocked.*1 blocking P0/);
+  assert.equal($(w, '#plan-rv-accept-0').textContent, 'Accept & mark stale');
+  $(w, '#plan-rv-accept-0').click();
+  await settle(); await settle();
+  assert.match(status(), /Round 1 · stale/);
+  assert.equal(w.document.querySelector('.plan-rv-finding button[id^="plan-rv-accept"], .plan-rv-finding button[id^="plan-rv-reopen"], .plan-rv-finding button[id^="plan-rv-decline"], .plan-rv-finding button[id^="plan-rv-defer"]'), null);
 });
 
 // Bug it catches: a finding shown as decided when `plan decide` refused it (an old round, another tab's newer write),
@@ -350,7 +414,7 @@ test('a new round drops the Decline form of the last one', async () => {
   const next = { ...ROUND, round: 2, findings: [{ ...ROUND.findings[1], id: 'F1', title: 'Another finding' }, { ...ROUND.findings[0], id: 'F2' }] };
   w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, round: next }]) });
   await review(w);
-  assert.match($(w, '.plan-rv-round').textContent, /Review round 2/);
+  assert.match($(w, '.plan-rv-round').textContent, /Round 2 · blocked/);
   assert.ok($(w, '#plan-rv-accept-0') && $(w, '#plan-rv-accept-1'), 'both findings of round 2 are open');
   assert.ok(!w.document.getElementById('plan-rv-decline-form'), 'no Decline form of round 1 is left open');
 });

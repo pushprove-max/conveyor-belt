@@ -666,11 +666,11 @@
   // a pass, or a refusal (409) with the batch validator's own line; any other answer (no host, a time limit) is no
   // answer of the validator, and goes to the bar. The host checks the plan as it is when the preflight runs, which may
   // be a later rev than the one shown: so the plan list is read again after the answer, and the answer is kept on the
-  // rev shown only while the list still gives that rev (a planRev only grows, so the plan was at it all along).
+  // same rev. A pass also needs unchanged artifacts and review. A refusal still explains a concurrent accept.
   function preflight() {
     const { repo, ctx } = view, dr = draftOf(repo), p = planOf(repo);
     if (!p || dr.busy) return;
-    const st = window.PLAN_FILE.stateOf(dr, p.id), rev = p.planRev;
+    const st = window.PLAN_FILE.stateOf(dr, p.id), rev = p.planRev, before = window.PLAN_FILE.preKey(p);
     dr.busy = true; dr.note = null;
     paint();
     ctx.post(`api/plans/${encodeURIComponent(p.id)}/preflight`, { repo })
@@ -679,14 +679,17 @@
         st.pre = null;
         if (!res.ok && res.status !== 409) { dr.note = { word: 'not checked', tone: 'bad', text }; return null; }
         return readNow(repo).then(() => {
-          const r = readOf(repo), now = (plansIn(r).find((x) => x.id === p.id) || {}).planRev;
-          const kept = !r.failed && now === rev;
-          if (kept) st.pre = { rev, ok: res.ok, text };
+          const r = readOf(repo), latest = plansIn(r).find((x) => x.id === p.id) || {}, now = latest.planRev;
+          const key = window.PLAN_FILE.preKey(latest);
+          const kept = !r.failed && now === rev && (!res.ok || key === before);
+          if (kept) st.pre = { rev, key, ok: res.ok, text };
+          else if (!r.failed && now === rev) st.pre = { rev };
           // The answer shows in stage 5 only while it is kept and stage 5 is open; else it goes to the bar, so it is
           // never dropped unseen (stage 5 stays open while the plan has a batch, CT_SHELL.planStages, so an Accept that
           // another session stores, which makes the review stale with no new rev, leaves the answer in stage 5).
           if (kept && stagesOf(repo, 5).at === 5) return;
           const why = r.failed ? `The Board could not read the plans again, so it kept no answer of the preflight (${r.failed}).`
+            : !kept && now === rev ? 'The plan or review changed while Preflight ran. Run it again.'
             : !kept ? `The plan changed from rev ${rev} to rev ${now} while Preflight ran, so its answer is not kept: run it again.`
               : 'Stage 5 is shut, as a stage before it is no longer done.';
           dr.note = { word: res.ok ? 'not kept' : 'refused', tone: res.ok ? 'warn' : 'bad', text: `${why} Preflight said: ${text}` };

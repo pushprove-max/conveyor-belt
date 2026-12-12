@@ -198,6 +198,9 @@ test('plan review: each disposition names its round and count, and a recorded on
   assert.deepEqual(plain(RV.decideOf(r, f, 'open')), { body: { finding: 'F1', how: 'open', round: 7, decided: 2 } });
   assert.deepEqual(plain(RV.decideOf(r, open, 'decline', '  why ')), { body: { finding: 'F2', how: 'decline', round: 7, reason: 'why' } });
   assert.equal(RV.decideOf(r, open, 'decline', '   ').cannot, 'Enter a reason to decline');
+  const limit = '😀'.repeat(20000);
+  assert.equal(RV.decideOf(r, open, 'decline', limit).body.reason, limit);
+  assert.ok(RV.decideOf(r, open, 'decline', limit + 'x').cannot);
   assert.match(RV.decideOf(r, f, 'defer').cannot, /F1 is declined already: Reopen it first/);
   assert.match(RV.decideOf(r, open, 'open').cannot, /F2 is open already/);
   assert.match(RV.decideOf({ n: 7, stale: true }, open, 'accept').cannot, /stale/);
@@ -427,12 +430,13 @@ test('Brief omits the cap but keeps the same unpriced text as the plan header', 
   assert.equal(spendOf({ money }, {}, ''), spendOf({ money }, {}));
 });
 
-test('Review counts only open P0 findings and never reports zero for an unreadable round', () => {
+test('Review counts deferred and unexplained P0s and never reports zero for an unreadable round', () => {
   const label = (findings) => ctx.window.PLAN_STEPPER.reviewText(RV.roundOf({
     round: { round: 1, state: 'done', seats: [], key: { planRev: 1 }, findings },
   }), { review: true });
   const f = { id: 'F1', seat: 1, severity: 'P0', title: 'Lost change' };
   assert.equal(label([f, { ...f, id: 'F2', severity: 'P1' }, { ...f, id: 'F3', disposition: { state: 'decline', reason: 'Covered' } }]), '1 P0');
+  assert.equal(label([{ ...f, disposition: { state: 'defer' } }, { ...f, id: 'F2', disposition: { state: 'decline', reason: ' ' } }]), '2 P0');
   assert.equal(label([null]), 'Unreadable');
 });
 
@@ -461,7 +465,7 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
     approved: false, benefit: 'ok', ...more });
   const two = x(2, { seen: 'change', section: 'The list shows the new wording.', approved: true });
   const p = { id: '0123456789ab', planRev: 3, batch: [x(1), two], filing: null };
-  const st = { pre: { rev: 3, ok: true, text: '' }, yes: {} };
+  const st = { pre: { rev: 3, key: PF.preKey(p), ok: true, text: '' }, yes: {} };
   assert.equal(PF.visibleNeed(two).need, 'ask', 'a carried approval line still asks for your yes');
   assert.deepEqual(plain(PF.gate(p, st)).ok, false, 'File stays off with no yes to the wording now');
   st.yes[2] = 'The list shows the old wording.';
@@ -469,6 +473,17 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
   assert.equal(PF.gate(p, st).ok, false);
   st.yes[2] = two.section;
   assert.equal(PF.gate(p, st).ok, true, 'File is on once the wording now has your yes');
+  // A pass cannot follow a changed review or artifact even when planRev stays at 3.
+  p.round = { round: 1, findings: [{ id: 'F1', decided: 0 }] };
+  st.pre.key = PF.preKey(p);
+  assert.equal(PF.gate(p, st).ok, true);
+  for (const change of [{ round: { ...p.round, round: 2 } }, { round: { ...p.round, findings: [{ id: 'F1', decided: 1 }] } },
+    { mockups: [{ name: 'v2' }] }, { batch: [x(1, { body: 'changed' }), two] }]) {
+    const gate = PF.gate({ ...p, ...change }, st);
+    assert.equal(gate.ok, false);
+    assert.equal(gate.why, 'The plan or review changed. Run preflight again.');
+  }
+  assert.equal(RV.evidence({ artifact: 'decision/batch', anchor: 'b' }, PF.batchOf(p).list), 'decision/batch', 'shared words cannot identify an issue');
 });
 
 // Bug it catches: the Mockup control map showed one issue of two whose ranges hold a line, a range line the filing

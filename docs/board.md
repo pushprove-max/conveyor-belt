@@ -909,17 +909,22 @@ With a current draft, choose **Run review**. Check the seats and costs in the di
 run together. Then the reviewers on Codex run one at a time. The bar shows the round number.
 
 The stage then shows the last review of the plan. Each seat shows **completed**, **failed**, **rate-limited** (a
-failure from a rate limit), **skipped** or **running**. The count of reviewers that returned is shown, and the
-consensus of each finding counts only those reviewers. Each finding shows its quotes: the file and line, or the
-decision or mockup, with the quoted words and if they match. Each open finding has **Accept into plan**, **Decline
+failure from a rate limit), **skipped** or **running**. A failed seat blocks filing. Click **Check reviewers** to
+open the setup for the next round. The round counts blocking P0s separately from open findings. A deferred P0
+still blocks filing. Filter by **All**, **Open** or severity from **P0** to **P3**.
+Each finding shows how many assigned reviewers raised it, how many returned and the Judge's verdict if available.
+Open **Evidence** to read the quote, its source and the match result. **See issues** opens the draft.
+Each open finding has **Accept & mark stale**, **Decline
 with reason** and **Defer**. Each click records the finding at once with `plan decide`, on the review round you see,
 and the stage then shows the finding as the plan records it. **Decline with reason** opens a form below the finding,
-with the field **Recorded reason (required)**, **Cancel** and **Record decline**. **Record decline** with an empty
-field shows "Enter a reason to decline" and records nothing. **Cancel** closes the form and records nothing. After
-you click **Record decline**, **Cancel** is off until the server answers. The filing gate reads each decline and its reason. **Accept into plan** marks the review stale: change the plan, then
-review it again. The next planner turn gets each finding that you accepted after the planner's last answer, from any review. A stale review takes no more dispositions, so a review takes one accept. The review is also stale
-when a decision or a mockup changed after it. A planner turn that saves neither leaves the review valid. A finding with
-a recorded disposition has **Reopen** while the review is not stale: it opens the finding again, and you can then
+with the field **Recorded reason (required)**, **Close** and **Record decline**. Enter a reason of up to 20000
+characters. A blank reason leaves the finding open. **Close** dismisses the form without sending the reason.
+After you click **Record decline**, **Close** is off until the server answers. A decline with a reason clears
+that P0. **Accept & mark stale** makes the review stale. Change the plan, then
+review it again. The next planner turn gets each finding that you accepted after the planner's last answer, from any review.
+Once you accept a finding, the round takes no more dispositions. A change to a decision or mockup also
+shows a stale review warning. You can still record dispositions until Conveyor marks the round stale.
+A planner turn that saves neither leaves the review valid. **Reopen** opens a decided finding again, and you can then
 record another disposition. While the Board records one, the buttons of each finding are off. If a new review round
 started since, or someone recorded that finding again after the Board read it, Conveyor refuses the click: the finding
 keeps its state, and the chat shows why. A finding that names a decision (for
@@ -955,7 +960,8 @@ with each line it gives, for example each mockup control that no issue builds. U
 again** asks the planner to write the plan and its issues again. Tell the planner in the chat what to change first,
 for example the wording of an issue: the draft reads the whole chat. It asks you to confirm in the dialog. When the draft
 stores a new batch, review the plan again, then run the preflight again.
-If the plan changes while the preflight runs, the Board keeps no answer, and the bar asks you to run it again.
+Run preflight again after a new review, a change to a finding or a change to the draft, decisions or mockups.
+A pass expires even if the revision stays the same.
 If this stage closes while the preflight runs, the bar shows the answer.
 If the stored batch is not one that a filing takes, the box shows no issues, the stage gives no count of them, and its stage button says "Batch refused": run the preflight to see why. **File N held issues** is on only when the preflight of the plan's revision now passes, and you approved
 each visible change. An issue with a section `## What customers or staff will see` that names a change shows

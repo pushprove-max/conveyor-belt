@@ -89,7 +89,10 @@
     const mockup = !ui ? ['No mockup lines', null] : j && j.mockup ? ['Mockup registered', 'ok'] : ['Mockup to register', 'info'];
     return { created, held, visible, benefit, mockup, need: v.need, text: v.text };
   }
-  // The draft's state of plan id: {pre: the last preflight or File answer {rev, ok, text}, yes: your yes by issue at}.
+  // A disposition or new round can change the filing gate without advancing planRev.
+  const preKey = (p) => JSON.stringify([p.planRev, p.round, p.saved?.review, p.decisions, p.mockups, p.batch, p.batchFresh]);
+  const CHANGED = 'The plan or review changed. Run preflight again.';
+  // A superseded pass keeps only its rev so the gate can explain why another check is needed.
   function stateOf(dr, id) {
     if (!obj(dr.file)) dr.file = {};
     if (!dr.file[id]) dr.file[id] = { pre: null, yes: {} };
@@ -111,6 +114,7 @@
       return a ? no(`The filing stopped: say what GitHub holds for @${a.at} first, as below.`) : { ok: true, why: '', label: 'Go on with the filing' };
     }
     if (!st.pre || st.pre.rev !== p.planRev) return no(`Run Preflight on rev ${p.planRev} first.`);
+    if (st.pre.key !== preKey(p)) return no(CHANGED);
     if (!st.pre.ok) return no('The preflight refused the batch: fix it, then run Preflight again.');
     const ask = list.find((x) => !['none', 'yes'].includes(visibleNeed(x, st.yes[x.at]).need));
     if (ask) return no(`Approve the visible change of ${ask.pos} first.`);
@@ -448,10 +452,11 @@
     run.type = 'button'; run.id = 'plan-preflight'; run.disabled = api.busy || !(list.length || refused) || Boolean(filing);
     run.addEventListener('click', api.preflight);
     pre.append(h('strong', null, `Preflight (${counted(b, (n) => `${n} issues, `, '')}rev ${p.planRev})`), run);
-    if (st.pre && st.pre.rev !== p.planRev) pre.append(ctx.chip(`The last answer is of rev ${st.pre.rev}: run it again`, 'warn'));
+    const changed = st.pre && st.pre.key !== preKey(p);
+    if (changed) pre.append(ctx.chip(CHANGED, 'warn'));
     else if (st.pre && st.pre.ok) pre.append(ctx.chip('Checks pass', 'ok'));
     box.append(pre);
-    if (st.pre && st.pre.rev === p.planRev && !st.pre.ok) {
+    if (st.pre && !changed && !st.pre.ok) {
       const why = h('div', 'why-block plan-file-refusal');
       why.dataset.by = 'code';
       why.append(h('strong', 'why-label', 'First refusal from the batch validator:'));
@@ -481,5 +486,5 @@
     page.append(split, ...tail);
     return page;
   }
-  window.PLAN_FILE = { sourceOf, canEdit, batchOf, filingOf, visibleNeed, statesOf, stateOf, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, el };
+  window.PLAN_FILE = { sourceOf, canEdit, batchOf, filingOf, visibleNeed, statesOf, stateOf, preKey, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, el };
 })();

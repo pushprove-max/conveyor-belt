@@ -24,7 +24,7 @@
     if (!round) return 'No round';
     if (round.state !== 'done') return round.state[0].toUpperCase() + round.state.slice(1);
     if (window.PLAN_REVIEW.staleOf(round, false, saved)) return 'Stale';
-    return `${round.findings.filter((f) => f.severity === 'P0' && !window.PLAN_REVIEW.dispOf(f)).length} P0`;
+    return `${window.PLAN_REVIEW.blockers(round)} P0`;
   }
   const chatText = (line) => line ? 'Chat · draft' : 'Chat';
   function nav(h, api, repo, plan, dr, showChat) {
