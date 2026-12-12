@@ -19,13 +19,16 @@ def _env():
 @contextmanager
 def listen(sid):
     args = ["bash", common.FHERE + "/waiter.sh", "--terminal", sid]
-    with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, env=_env(), bufsize=0) as proc:
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=_env(), bufsize=0) as proc:
         try:
             if not proc.stdout or proc.stdout.readline() != b"listening\n":
                 raise step.Pause("The Foreman waiter did not start. Check waiter.log.")
             yield proc.stdout
         finally:
-            proc.terminate()
+            if proc.stdin:
+                proc.stdin.close()
+            if proc.poll() is None and common_claim.waiter_matches(str(proc.pid), signaling=True):
+                proc.terminate()
 
 
 def valid(names):

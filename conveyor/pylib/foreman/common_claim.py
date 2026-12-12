@@ -213,12 +213,21 @@ def terminal_claim(cli, observed):
     global _terminal_fd, terminal_sid
     if cli not in common.CLIENTS or _terminal_fd is not None or not isinstance(observed, str):
         raise ValueError("invalid Foreman terminal claim")
-    sid = f"fm-{cli}-{secrets.token_hex(16)}"
+    inherited = os.environ.pop("CONVEYOR_FOREMAN_RELOAD_FD", "")
+    sid = observed if inherited else f"fm-{cli}-{secrets.token_hex(16)}"
     os.makedirs(common.FD, exist_ok=True)
-    _terminal_fd = os.open(f"{common.FD}/{sid}.lock", os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+    path = f"{common.FD}/{sid}.lock"
+    if inherited:
+        fd = int(inherited)
+        if not common.terminal(sid) or not os.path.samefile(fd, path) or not common.holds(sid):
+            raise RuntimeError("The Foreman holder changed during reload.")
+        os.set_inheritable(fd, False)
+        _terminal_fd = fd
+    else:
+        _terminal_fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
     try:
         fcntl.flock(_terminal_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if common.locked(claim_, sid, observed, True) != 0:
+        if not inherited and common.locked(claim_, sid, observed, True) != 0:
             raise RuntimeError("Foreman claim failed. Check the current holder and try again.")
         terminal_sid = sid
         yield sid
@@ -339,6 +348,44 @@ def _waiter_stop(sid):
     return _waiter_end(sid, pid, wsid or ("" if re.fullmatch(r"[0-9]+", w3) else w3))
 
 
+def _waiter_birth_matches(pid, lines, written):
+    birth = common._out(["ps", "-o", "lstart=", "-p", pid])
+    if not birth:
+        return False
+    if len(lines) != 1:
+        return len(lines) == 2 and birth == lines[1]
+    # A legacy waiter must already have been running when it wrote its one-line record.
+    try:
+        return time.mktime(time.strptime(birth.strip())) <= written
+    except (ValueError, OverflowError):
+        return False
+
+
+def waiter_matches(pid, *, signaling=False):
+    try:
+        with open(common.FD + "/waiter.pid", encoding="utf-8", errors="surrogateescape") as f:
+            lines = f.read().splitlines()
+            written = os.fstat(f.fileno()).st_mtime
+    except OSError:
+        return False
+    if not re.fullmatch("[1-9][0-9]*", pid) or not lines or lines[0].split()[:1] != [pid]:
+        return False
+    if "/conveyor/foreman/waiter.sh" not in (common._out(["ps", "-o", "args=", "-p", pid]) or ""):
+        return False
+    if len(lines) == 1 and not signaling:
+        return True
+    if not _waiter_birth_matches(pid, lines, written):
+        return False
+    try:
+        with open(common.FD + "/waiter.lock", "rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
 def _waiter_end(sid, pid, wsid):
     """_waiter_stop's end of the waiter of pid, which waits for session wsid."""
     # The session's own waiter is left running, but for its Stop hook's (no --held), replaced by one that listens
@@ -351,7 +398,7 @@ def _waiter_end(sid, pid, wsid):
     lock = common.FD + "/waiter.lock"
     if _free(lock, 0):
         return 0  # no waiter alive
-    if re.fullmatch(r"[0-9]+", pid):
+    if waiter_matches(pid, signaling=True):
         try:
             os.kill(int(pid), signal.SIGTERM)
         except OSError:

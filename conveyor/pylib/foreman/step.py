@@ -211,7 +211,8 @@ def _next(driver, expected, rules, prompt):
     return _run(driver, argv, prefix + prompt)
 
 
-def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules="", owner=None, wake=None, resume=None):
+def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules="", owner=None, wake=None, resume=None,
+         check=lambda: None):
     """The driver supplies default-model argv(id) and events(bytes). The action reader validates the
     value before use and returns the next prompt (including repairs), or None to finish."""
     from . import picker
@@ -238,6 +239,7 @@ def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules=
             print(f"Foreman paused: {reason}. The work is pending.", file=sys.stderr)
             return None
         prompt = _respond(history, action_reader, request, confirmed, expected)
+        check()
         confirmed = None
         if prompt == 1:
             print("Foreman paused: could not confirm the holder. The work is pending.", file=sys.stderr)

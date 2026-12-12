@@ -14,6 +14,11 @@ messages wait for your answer. The Foreman saves the batch in `last-wake.txt`. I
 messages from the queue when it accepts the reply. If the terminal closes first, the next Foreman
 gets the pending messages.
 Only Claude Code sends cache pings and renews its hook. Usage alerts show Claude usage.
+The prompt names the CLI and shows the Conveyor, limit and alerts watchers. Claude Code also
+shows the idle watcher in `/units`. If the limit watcher cannot read Claude usage, you see
+`Claude limit unavailable`. The last poll and the waiter status follow the watcher list.
+When the project changes engines, the terminal finishes the current call and reloads with the
+same role. If the install is missing, the messages stay in the queue.
 If a watcher stops four times in an hour without a report, the terminal shows `WATCHER DOWN`.
 The waiter starts that watcher again after one polling interval.
 

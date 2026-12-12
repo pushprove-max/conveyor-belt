@@ -24,7 +24,7 @@ from ..snapshot.jqv import (
     tostring,
 )
 from ..snapshot.release import cksum
-from . import common, note, watch_jq
+from . import common, common_claim, note, watch_jq
 from .common import (
     CODE,
     _errpipe,
@@ -526,10 +526,15 @@ def _ended(line):
 def waiter_state():
     """The Foreman's waiter now, one line: "listening", "starting again" or "down: <why>" (lib.sh waiter_state)."""
     pid = (_read(common.FD + "/waiter.pid").split("\n")[0].split() or [""])[0]
-    if re.fullmatch(r"[0-9]+", pid) and re.search(r"/conveyor/foreman/waiter\.sh", _out(["ps", "-o", "args=", "-p", pid]) or ""):
+    if common_claim.waiter_matches(pid):
         return "listening"
     log = common.FD + "/waiter.log"
-    line = last_line(_read(log))
+
+    def last_waiter_line():
+        return next((line for line in reversed(_read(log).splitlines())
+                     if not re.match(r"^[^ ]+ [0-9]+ Claude limit ", line)), "")
+
+    line = last_waiter_line()
     if not line:
         return "down: no waiter has run yet; the end of the next turn starts one"
     if not _ended(line):
@@ -539,7 +544,7 @@ def waiter_state():
                         f"time to say why (its last line: {_cut(line, '.*? .*? ')})\n")
         except OSError:
             pass
-    line = last_line(_read(log))
+    line = last_waiter_line()
     try:
         t = int(os.stat(log).st_mtime)
     except OSError:

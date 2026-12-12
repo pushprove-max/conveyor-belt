@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """A terminal owns a mark for its lifetime and a native conversation until clear or off."""
 import json
+import os
+import re
 import select
 import sys
 from pathlib import Path
@@ -9,6 +11,7 @@ from . import (
     client,
     common,
     common_claim,
+    common_wake,
     context,
     delivery,
     history,
@@ -24,7 +27,8 @@ DRIVERS = {}
 
 def _previous(cli, root, new):
     mark = common.marked()
-    if mark and start.running(mark):
+    reload = os.environ.get("CONVEYOR_FOREMAN_RELOAD_FD")
+    if not reload and mark and start.running(mark):
         return mark, True, None
     if new or not common.terminal(mark) or not mark.startswith(f"fm-{cli}-"):
         return mark, False, None
@@ -36,7 +40,7 @@ def _previous(cli, root, new):
     if isinstance(record, dict) and record.keys() == {"mark", "cli", "nativeId", "root"}:
         if (record["mark"], record["cli"], record["root"]) != (mark, cli, root):
             return mark, False, None
-        if step.valid_id(record["nativeId"]):
+        if step.valid_id(record["nativeId"]) or (reload and record["nativeId"] is None):
             return mark, False, record["nativeId"]
     raise step.Pause("No verified conversation ID. Start again with --new.")
 
@@ -129,18 +133,44 @@ def _away():
     return ""
 
 
+def _health(sid):
+    fetch = Path(common.CODE).parent / "hooks/units-fetch.sh"
+    text = common._out(["bash", str(fetch), "foreman"], env=delivery._env()) or ""
+    row = next((line.split("\t") for line in text.splitlines() if line.startswith("foreman\t")), [])
+    if len(row) >= 10 and row[1] == sid:
+        print(f"{sid.split('-')[1]} · {row[7]}")
+        if "down" in row[7] and row[5] == "1":
+            print("WATCHER DOWN · Four failures in an hour. Waiting to restart.")
+        if len(row) > 10 and row[10]:
+            print(row[10])
+    else:
+        print("Listener status unavailable.")
+    common_wake.status_tail()
+
+
+class _Reload(Exception):
+    away = False
+
+
+def _signal(ready):
+    line = ready.readline()
+    if line == b"ready\n":
+        return True
+    if match := re.fullmatch(rb"reload ([0-9a-f]{40})\n", line):
+        raise _Reload(match[1].decode())
+    raise step.Pause("The Foreman waiter stopped. Check waiter.log.")
+
+
 def _prompt(sid, ready):
+    if ready:
+        _health(sid)
     _band()
     while ready:
         inputs = select.select([sys.stdin, ready], [], [], 1)[0]
         if not common.holds(sid):
             return ""
-        if ready in inputs:
-            signal = ready.readline()
-            if not signal:
-                raise step.Pause("The Foreman waiter stopped. Check waiter.log.")
-            if signal == b"ready\n":
-                return None
+        if ready in inputs and _signal(ready):
+            return None
         if sys.stdin in inputs:
             break
     return input().strip()
@@ -169,19 +199,39 @@ class _Modes:
         return True
 
 
-def _conversation(driver, reader, record, checks, parts, resume, ready):
-    sid = record["mark"]
-    message = None
-    modes = _Modes()
-    deferred = retry = False
+class _Wakes:
+    deferred = notified = False
 
-    def batch():
-        nonlocal deferred
-        deferred = False
+    def __init__(self, ready):
+        self.ready = ready
+
+    def batch(self):
+        self.deferred = False
         return delivery.batch()
 
+    def check(self):
+        while self.ready and select.select([self.ready], [], [], 0)[0]:
+            self.notified = _signal(self.ready)
+
+
+def _conversation(driver, reader, record, checks, parts, resume, ready):
+    modes = _Modes()
+    if os.environ.pop("CONVEYOR_FOREMAN_RELOAD_AWAY", ""):
+        modes.command(record["mark"], "/away")
+    try:
+        return _turns(driver, reader, record, checks, parts, resume, ready, modes)
+    except _Reload as move:
+        move.away = modes.away
+        raise
+
+
+def _turns(driver, reader, record, checks, parts, resume, ready, modes):
+    sid = record["mark"]
+    message = None
+    retry = False
+    wakes = _Wakes(ready)
     while common.holds(sid):
-        line = None if resume or retry else message or _prompt(sid, ready)
+        line = None if resume or retry or (wakes.notified and not message) else message or _prompt(sid, ready)
         message = None
         if not common.holds(sid):
             break
@@ -201,18 +251,34 @@ def _conversation(driver, reader, record, checks, parts, resume, ready):
         mode = "Away rules for this turn:\n" + modes.rules if modes.away else "Away mode is off."
         # A paused turn can refuse the signal before history.begin calls batch. Retry after owner input.
         wake = line is None and not resume
-        deferred = deferred or wake
+        if wake:
+            wakes.notified = False
+            wakes.deferred = True
         try:
             step.turn(driver, prompt, reader, native, None if native else lambda value: _save(record, value),
                       rules=parts["start"] + "\n" + parts["rules"] + "\n" + mode, owner=line, resume=resume,
-                      wake=batch if wake else None)
+                      wake=wakes.batch if wake else None, check=wakes.check)
         except picker.Message as exc:
             message = str(exc)
-        retry = deferred and not wake and not message
+        retry = wakes.deferred and not wake and not message
         resume = None
     common.locked(common_claim.told, sid)
     print("This terminal no longer holds the Foreman role.", file=sys.stderr)
     return 1
+
+
+def _reload(cli, sid, move):
+    folder = Path(common_claim.launcher_path()).parent / "versions" / str(move) / "conveyor/foreman"
+    fd = common_claim._terminal_fd
+    if fd is None or not common.holds(sid):
+        raise step.Pause("The Foreman holder changed during reload.") from move
+    if not (folder / "waiter.sh").is_file() or not (folder / "foreman.sh").is_file():
+        raise step.Pause(f"Install {move} is missing. Pending work is saved.") from move
+    print(f"Reloading {cli} from {move}.", flush=True)
+    os.set_inheritable(fd, True)
+    os.execvpe("bash", ["bash", str(folder / "foreman.sh"), "launch", "--cli", cli],
+               dict(os.environ, CONVEYOR_FOREMAN_RELOAD_FD=str(fd),
+                    CONVEYOR_FOREMAN_RELOAD_AWAY="1" if move.away else ""))
 
 
 def launch(cli, path, new):
@@ -232,7 +298,10 @@ def launch(cli, path, new):
         with common_claim.terminal_claim(cli, mark) as sid:
             if native:
                 print("Resume", flush=True)
-            return _session(driver, reader, {"mark": sid, "cli": cli, "root": root, "nativeId": native})
+            try:
+                return _session(driver, reader, {"mark": sid, "cli": cli, "root": root, "nativeId": native})
+            except _Reload as move:
+                _reload(cli, sid, move)
     except EOFError:
         return 0
     except (OSError, RuntimeError, ValueError, step.Pause) as exc:

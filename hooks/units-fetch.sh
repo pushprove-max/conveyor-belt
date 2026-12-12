@@ -62,10 +62,9 @@ feedf=/dev/null; [ "$mode" != feed ] && [ "$mode" != map ] || feedf=${1:-/dev/nu
 #   waiter), while the waiter runs> <the waiter's state: listening, starting again
 #   or down: <why>, as lib.sh waiter_state reads it from waiter.pid and waiter.log> <since when the watcher is down,
 #   UTC: while no waiter runs, the first end or move time of the outage (lib.sh down_since), else the time of watchers.down;
-#   empty when unknown or none>
-# The waiter writes waiter.pid only once it holds waiter.lock, and holds it while it runs, so a live waiter.sh by that
-# pid holds the lock: the lock is not tried here, as a try that held it while a waiter started would make that waiter
-# stand down. A watcher is up while a child of the waiter runs its watch-<name>.sh, or the Python module
+#   empty when unknown or none> <optional Claude limit warning>
+# waiter_state checks the lock and start time of a waiter that records its start time.
+# A watcher is up while a child of the waiter runs its watch-<name>.sh, or the Python module
 #   pylib.foreman.watch_<name> that script execs into. Nothing is started; a read writes only
 #   the waiter's end line, once, when waiter_state finds the waiter gone with no end line in waiter.log.
 # foremandir <FD> goes before it, and is printed in any Conveyor project (a checkout with .conveyor/project.json), with
@@ -84,7 +83,10 @@ foreman_line() {
     # third field is the session's process only when a fourth follows or it is a number, as a session id never is.
     { read -r wpid wcommit w3 wsid < "$fd/waiter.pid"; } 2>/dev/null
     [ -n "$wsid" ] || [[ $w3 =~ ^[0-9]+$ ]] || wsid=$w3
-    if [[ $wpid =~ ^[0-9]+$ ]]; then
+    kind=claude
+    [[ $mark != fm-*-* ]] || kind=terminal
+    expected=$(bash "${BASH_SOURCE[0]%/*}/../conveyor/foreman/waiter.sh" --watchers "$kind" 2>/dev/null) || expected='conveyor limit alerts idle'
+    if [[ $wpid =~ ^[0-9]+$ && $wstate = listening ]]; then
       procs=$(p_procs)
       if awk -v p="$wpid" '$1 == p && index($0, "/conveyor/foreman/waiter.sh") { f = 1 } END { exit !f }' <<<"$procs"; then
         live=1
@@ -97,7 +99,7 @@ foreman_line() {
         out='' ending=''
         [ ! -f "$fd/watchers.down" ] || out=$(cat "$fd/watchers.down" 2>/dev/null)
         { read -r ending _ < "$fd/waiter.ending"; } 2>/dev/null
-        for w in conveyor limit alerts idle; do
+        for w in $expected; do
           s=starting
           if [ "$ending" = "$wpid" ]; then watch="$watch${watch:+ }$w:$s"; continue; fi
           ! grep -qxF "watch-$w.sh" <<<"$out" || s=down
@@ -108,6 +110,9 @@ foreman_line() {
         done
       fi
     fi
+    if [ "$live" = 0 ]; then
+      for w in $expected; do watch="$watch${watch:+ }$w:down"; done
+    fi
     # Since when the watcher is down: with one running, the time watchers.down was last written; with none (so no
     # poller), the start of the outage lib.sh down_since read above, after waiter_state.
     if [ "$live" = 1 ]; then
@@ -116,7 +121,11 @@ foreman_line() {
     fi
     cur=$(jq -r '.plugin.commit // empty | strings' .conveyor/project.json 2>/dev/null)
     [ -n "$cur" ] || cur=$(jq -r '.commit // empty | strings' .git/conveyor-engine.json 2>/dev/null)
-    printf 'foreman\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$mark" "$wpid" "$wcommit" "$wsid" "$live" "$cur" "$watch" "$wstate" "$since"
+    limit_note=''
+    if [ "$live" = 1 ] && [[ $(grep -F " $wpid Claude limit " "$fd/waiter.log" 2>/dev/null | tail -1) = *" limit unavailable" ]]; then
+      limit_note=$'\tClaude limit unavailable'
+    fi
+    printf 'foreman\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s%s\n' "$mark" "$wpid" "$wcommit" "$wsid" "$live" "$cur" "$watch" "$wstate" "$since" "$limit_note"
   fi
 }
 [ "$mode" != foreman ] || { foreman_line; exit 0; }

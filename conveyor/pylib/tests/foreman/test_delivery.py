@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Wake delivery across terminal turns and holder changes."""
+import io
 import json
 import os
 import select
@@ -10,6 +11,7 @@ from unittest import mock
 from pylib.foreman import (
     common,
     common_claim,
+    common_wake,
     delivery,
     history,
     picker,
@@ -34,6 +36,131 @@ class Delivery(Base):
 
     def event(self, **request):
         return json.dumps([{"id": "one", "finished": True, "error": False, "text": json.dumps(request)}])
+
+    def test_legacy_waiter_claim(self):
+        """An upgrade must let both Stop and a new claimant stop a waiter with a one-line PID file."""
+        # Only a live waiter can hold the lock through the claim and release it on TERM.
+        with common_claim.terminal_claim("codex", "") as sid, delivery.listen(sid):
+            path = Path(common.FD, "waiter.pid")
+            line = path.read_text().splitlines()[0]
+            pid = line.split()[0]
+            path.write_text(line + "\n")
+            check = ["bash", "-c", '. "$1/lib.sh" && waiter_matches "$2" signal', "_", common.FHERE, pid]
+            os.utime(path, (1, 1))
+            self.assertIsNone(common._out(check, env=delivery._env()))
+            self.assertFalse(common_claim.waiter_matches(pid, signaling=True))
+            os.utime(path)
+            self.assertEqual(common._out(check, env=delivery._env()), "")
+            self.assertEqual(common_claim.claim("claude"), 0)
+            self.assertTrue(common_claim._free(common.FD + "/waiter.lock", 0))
+
+    def test_listener_status(self):
+        """A reused waiter PID must neither report listening nor get TERM. A terminal never expects idle."""
+        # The fetch checks the real waiter's command, lock and process start time together.
+        with common_claim.terminal_claim("codex", "") as sid, delivery.listen(sid), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            path = Path(common.FD, "waiter.pid")
+            line = path.read_text().splitlines()[0]
+            pid = line.split()[0]
+            Path(common.FD, "watchers.down").write_text("watch-idle.sh\nwatch-alerts.sh\n")
+            terminal._health(sid)
+            self.assertIn("codex · conveyor:starting limit:starting alerts:down", out.getvalue())
+            self.assertNotIn("idle:", out.getvalue())
+            self.assertIn("WATCHER DOWN · Four failures in an hour. Waiting to restart.", out.getvalue())
+            self.assertNotIn("Claude limit unavailable", out.getvalue())
+            self.assertIn("waiter: listening", out.getvalue())
+            with mock.patch.dict(os.environ, CONVEYOR_FOREMAN_WAITER=pid), \
+                    mock.patch.object(watch_limit, "read_limit", side_effect=["", '{"seven_day":{"utilization":10}}']):
+                watch_limit.poll("90", self.t + "/seen")
+                terminal._health(sid)
+                self.assertIn("Claude limit unavailable", out.getvalue())
+                watch_limit.poll("90", self.t + "/seen")
+            out.truncate(0)
+            out.seek(0)
+            terminal._health(sid)
+            self.assertNotIn("Claude limit unavailable", out.getvalue())
+            # Neither /units nor Foreman status should quote the last limit poll as the waiter's last words.
+            log = Path(common.FD, "waiter.log")
+            before = log.read_text()
+            path.write_text(line + "\nWed Dec  2 00:00:00 1970\n")
+            out.truncate(0)
+            out.seek(0)
+            terminal._health(sid)
+            self.assertIn("conveyor:down", out.getvalue())
+            self.assertNotIn("WATCHER DOWN", out.getvalue())
+            self.assertNotIn("waiter: listening", out.getvalue())
+            self.assertIn("its last line: started from", log.read_text())
+            log.write_text(before)
+            common_wake.waiter_state()
+            self.assertIn("its last line: started from", log.read_text())
+            with mock.patch.object(common_claim, "_free", side_effect=[False, True]), mock.patch("os.kill") as kill:
+                common_claim._waiter_end("", pid, sid)
+                kill.assert_not_called()
+
+    def test_reload_after_reply(self):
+        """An install switch during a call must leave its receipt and the same holder for the pinned terminal."""
+        # Only the real waiter detects the pin change while the driver has an outstanding wake.
+        versions = Path(self.t, "conveyor/versions")
+        old, new = versions / ("a" * 40), versions / ("b" * 40)
+        for folder in (old, new):
+            folder.mkdir(parents=True)
+            (folder / "conveyor").symlink_to(common.CODE)
+        pin = Path(common.CONVEYOR_MAIN, ".git/conveyor-engine.json")
+        pipe = -1
+
+        def prompt(sid, ready):
+            nonlocal pipe
+            self.assertTrue(common.pending_put("Message from the fast lane: ready\n"))
+            self.assertTrue(select.select([ready], [], [], 5)[0])
+            self.assertTrue(terminal._signal(ready))
+            self.assertTrue(common.holds(sid))
+            pipe = ready.fileno()
+
+        def reply(*args):
+            pin.write_text(json.dumps({"commit": new.name}))
+            self.assertTrue(select.select([pipe], [], [], 5)[0])
+            return self.event(reply="Idle")
+
+        def reload_hold(_bash, argv, env):
+            self.assertEqual(argv[1:], [str(new / "conveyor/foreman/foreman.sh"), "launch", "--cli", "codex"])
+            fd = int(env["CONVEYOR_FOREMAN_RELOAD_FD"])
+            self.assertTrue(os.get_inheritable(fd))
+            sid = common.marked()
+            self.assertTrue(common.holds(sid))
+            self.assertFalse(list(self.pending.iterdir()))
+            self.assertIn("ready", Path(common.FD, "last-wake.txt").read_text())
+            # Model exec's surviving descriptor without replacing the test process.
+            with mock.patch.object(common_claim, "_terminal_fd", None), \
+                    mock.patch.dict(os.environ, CONVEYOR_FOREMAN_RELOAD_FD=str(os.dup(fd))), \
+                    common_claim.terminal_claim("codex", sid) as resumed:
+                self.assertEqual(resumed, sid)
+                self.assertTrue(common.holds(resumed))
+            raise EOFError
+
+        with mock.patch.dict(terminal.DRIVERS, codex=lambda path: (self.driver, self.reader)), \
+                mock.patch.object(common, "FHERE", str(old / "conveyor/foreman")), \
+                mock.patch.object(terminal.run, "MAIN", common.CONVEYOR_MAIN), \
+                mock.patch.object(terminal.start, "board_open", return_value=""), mock.patch.object(terminal, "_checks"), \
+                mock.patch.object(step, "_run", side_effect=reply), mock.patch.object(terminal, "_prompt", prompt), \
+                mock.patch.object(terminal.context, "terminal_text", return_value={"start": "", "state": "", "rules": ""}), \
+                mock.patch("os.execvpe", side_effect=reload_hold) as switch:
+            self.assertEqual(terminal.launch("codex", "codex", False), 0)
+            switch.assert_called_once()
+
+    def test_missing_install(self):
+        """A pin with no installed waiter must leave the next message for the next launch."""
+        old = Path(self.t, "conveyor/versions", "a" * 40)
+        old.mkdir(parents=True)
+        (old / "conveyor").symlink_to(common.CODE)
+        # A real waiter must notice a missing pin even while its own install still exists.
+        with common_claim.terminal_claim("codex", "") as sid, \
+                mock.patch.object(common, "FHERE", str(old / "conveyor/foreman")), delivery.listen(sid) as ready:
+            Path(common.CONVEYOR_MAIN, ".git/conveyor-engine.json").write_text(json.dumps({"commit": "c" * 40}))
+            self.assertTrue(select.select([ready], [], [], 5)[0])
+            self.assertTrue(common.pending_put("Message from the fast lane: waiting\n"))
+            with self.assertRaisesRegex(terminal._Reload, "c" * 40):
+                terminal._signal(ready)
+            self.assertIn("waiting", next(self.pending.glob("*.wake")).read_text())
 
     def test_waiter_retry_and_ready(self):
         """A terminal has no Stop to revive a dead watcher. Restarts must not queue duplicate prompts."""
