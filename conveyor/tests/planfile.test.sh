@@ -281,14 +281,16 @@ t_planfile() {
 
 # Bug it catches: a "Mockup lines:" line in a fenced block is an example (planissues' range check skips it), but the
 # umbrella check refused it in @1, and the journal and plan list took a child with one for a UI child, so the filing
-# stored the approved mockup for an issue that builds none of it.
+# stored the approved mockup for an issue that builds none of it. And (mockupLines) stage 5's Mockup control map read
+# the ranges with a fence reader of its own, which missed a fence in a list item, so it showed No issue for M1-5.
 t_planfencedmockup() {
   local f=$'```\nMockup lines: M3\n```\n\n## Done when' x
   pf_setup
   PFB1=${PFB1/'## Done when'/$f}
-  pf_batch "${PFB2/'## Done when'/$f}" "$PFB3"
-  x=$(loop plan list | jq -c '[.[0].batch[].ui]')
-  [ "$x" = '[false,false,true]' ] || fail "plan list gave a child whose only Mockup lines line is fenced as a UI child: $x"
+  pf_batch "${PFB2/'## Done when'/$f}" "${PFB3/'Mockup lines:'/$'- An example:\n  ```\n  Mockup lines: M9\n  ```\n\nMockup lines:'}"
+  x=$(loop plan list | jq -c '[.[0].batch[] | .ui, .mockupLines]')
+  [ "$x" = '[false,null,false,null,true,"Mockup lines: M1-5"]' ] \
+    || fail "plan list gave a child whose only Mockup lines line is fenced as a UI child, or not the line outside the list item's fence: $x"
   # The filing stops at the label edit of #100103, before any mockup is stored.
   echo '[ "$n" != 100103 ] || { echo "gh: timed out" >&2; exit 124; }' > "$STUB/edit-cmd" # stub: an edit of #100103 that ends at its time limit
   ! loop plan file "$PFID" > "$T/$CASE/out" 2>&1 && [ "$(pf_journal '[.state, [.issues[].ui]]')" = '["stopped",[false,false,true]]' ] \

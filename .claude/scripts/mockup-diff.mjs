@@ -4,7 +4,8 @@
 // jsdom with no browser. It runs the mockup's scripts in a locked-down child process (ran(): its HTML is not trusted,
 // so the child reads no host file but its own code and jsdom's, writes none and loads none) and loads the page (its own scripts run, its
 // local files only: it asks nothing of the network); it prints, for each of the two in page order, the headings, the
-// button and link labels, the tab names, the panel titles (<summary>) and the text of each chip; then each item that
+// button and link labels (a Plan stage button's number and name, with no caption: stageName()), the tab names, the
+// panel titles (<summary>) and the text of each chip; then each item that
 // is in one page and not the other (`only in mockup: <kind> <text>`, `only in page: <kind> <text>`) and each item in
 // both whose place in the page order differs (`order: <kind> <text>`). When the mockup has a <script src>, a last line
 // (UNLOADED) says that a control that file draws is not in the mockup's list.
@@ -17,8 +18,8 @@
 // exit 2 (load(); inert() with --inert), as with no snapshot it draws whatever data.js lies beside it, or only its
 // loading view with none: not data the card chose.
 // --mockup-click <label> and --page-click <label> (each any number of times, after the two pages, as --data is) click
-// in that page, in their order, the button, link or tab whose text is label, as the list prints it after the kind,
-// once the page drew and each after the last click drew (click()): a view that a page opens on a click alone (the
+// in that page, in their order, the button, link or tab whose text is label, as the list prints it after the kind
+// (a done Plan stage button also by its tick: "✓ Review plan"), once the page drew and each after the last click drew (click()): a view that a page opens on a click alone (the
 // Plan page's stage 4) is then compared. A label that names no shown control, two, a disabled one or a link to
 // another page exits 2.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
@@ -90,16 +91,35 @@ function kindOf(el) {
   return '';
 }
 
-// found(document): [{kind, text, el}] in page order, of the shown part of the body. An item with no text uses its
-// aria-label; one with neither is left out.
+// The shown text pieces of a node, each its own text node's text, in page order, the empty ones left out.
+const piecesOf = (node) => [...node.childNodes].flatMap((c) => (c.nodeType === 3 ? [flat(c.data)]
+  : c.nodeType === 1 && shown(c) ? piecesOf(c) : [])).filter(Boolean);
+// A Plan stage button (a button with data-stage, of the Board's plan-stepper.js and of the approved mockup): its
+// data-stage number and its name, with no caption, when its shown text is exactly three pieces, the first its
+// data-stage or the done tick. The caption is the live count on the Board and a fixed line in the mockup before a plan
+// opens, and the tick shows on one page only once a stage is done, so the two are compared by number and name only
+// (the owner's ruling). Returns [that text, the shown first piece and name] (the second is what click() also takes),
+// or null for any other button, which keeps its whole text.
+function stageName(el) {
+  const n = el.getAttribute('data-stage');
+  const p = n ? piecesOf(el) : [];
+  return p.length === 3 && (p[0] === n || p[0] === '✓') ? [`${n} ${p[1]}`, `${p[0]} ${p[1]}`] : null;
+}
+
+// found(document): [{kind, text, shown, stage, el}] in page order, of the shown part of the body. An item with no text
+// uses its aria-label; one with neither is left out. A Plan stage button's text is its data-stage number and name
+// alone, its shown is its number or done tick and name (stageName()) and its stage is true; any other item's shown is
+// its text.
 function found(doc) {
   const out = [];
   const walk = (el) => {
     if (!shown(el)) return;
     const kind = kindOf(el);
     if (kind) {
-      const text = flat(el.tagName === 'INPUT' ? el.value : textOf(el)) || flat(el.getAttribute('aria-label') || '');
-      if (text) out.push({ kind, text, el });
+      const stage = kind === 'button' && stageName(el);
+      const text = stage ? stage[0]
+        : flat(el.tagName === 'INPUT' ? el.value : textOf(el)) || flat(el.getAttribute('aria-label') || '');
+      if (text) out.push({ kind, text, shown: stage ? stage[1] : text, stage: !!stage, el });
     }
     for (const c of el.children) walk(c);
   };
@@ -115,8 +135,14 @@ export const frame = (w) => new Promise((res) => w.requestAnimationFrame(() => s
 
 // The kinds of item a click (click()) may name.
 const CLICKED = new Set(['button', 'link', 'tab']);
+// offOf(el): el is disabled, in a disabled fieldset, or under aria-disabled="true", which the Board uses for a control
+// that ignores a click.
+const offOf = (el) => el.matches(':disabled') || !!el.closest('[aria-disabled="true"]');
+// controls(document): found()'s shown buttons, links and tabs, the items a click may name, each {kind, text, shown,
+// stage, off, el}, off when offOf() says click() refuses it.
+export const controls = (doc) => found(doc).filter((x) => CLICKED.has(x.kind)).map((x) => ({ ...x, off: offOf(x.el) }));
 // click(w, labels, flag, name): clicks in window w, in order, the control (found(): a button, link or tab) whose text
-// is each label, and waits for the frame() after each. Throws, naming flag, the label and page name, when a label
+// or shown text is each label (a done Plan stage button answers to "4 Review plan" and "✓ Review plan"), and waits for the frame() after each. Throws, naming flag, the label and page name, when a label
 // names no shown control of those kinds, two or more, or a disabled one (disabled, in a disabled fieldset, or under
 // aria-disabled="true", which the Board uses for a control that ignores a click): the click would open no view, or
 // one not chosen. Throws too when the click follows a link to another document, which jsdom does not open: the list
@@ -124,9 +150,8 @@ const CLICKED = new Set(['button', 'link', 'tab']);
 export async function click(w, labels, flag, name) {
   const noDoc = (u) => u.split('#')[0];
   for (const label of labels) {
-    const hit = found(w.document).filter((x) => CLICKED.has(x.kind) && x.text === label);
-    const off = (el) => el.matches(':disabled') || !!el.closest('[aria-disabled="true"]');
-    const why = !hit.length ? 'no shown button, link or tab' : hit.length > 1 ? `${hit.length} controls` : off(hit[0].el) ? 'only a disabled control' : '';
+    const hit = controls(w.document).filter((x) => x.text === label || x.shown === label);
+    const why = !hit.length ? 'no shown button, link or tab' : hit.length > 1 ? `${hit.length} controls` : hit[0].off ? 'only a disabled control' : '';
     if (why) {
       throw new Error(`${flag} ${JSON.stringify(label)}: ${why} of ${name} has that text once the clicks before it ran: give a button, link or tab text as the list prints it after the kind`);
     }
@@ -157,8 +182,15 @@ function outOfOrder(a, b) {
 
 // compare(mockup, page): the difference lines. Items are matched by kind and text, the n-th of one with the n-th of
 // the other; the matched items are then compared in page order, and those off the longest common order are named.
-export function compare(mock, page) {
+// stages are the page's Plan stage button texts (found()'s stage items): a mockup button with no data-stage whose
+// text is one of them and then a caption (`2 Decisions Choose options`) is matched as that stage button, as
+// stageName() leaves out the caption of one with data-stage.
+export function compare(mock, page, stages = []) {
   const lines = [];
+  mock = mock.map((x) => {
+    const s = x.kind === 'button' && stages.find((t) => x.text.startsWith(`${t} `));
+    return s ? { kind: x.kind, text: s } : x;
+  });
   const count = (list) => list.reduce((m, x) => m.set(key(x), (m.get(key(x)) || 0) + 1), new Map());
   const cm = count(mock), cp = count(page);
   const only = (list, theirs, side) => {
@@ -203,9 +235,17 @@ export function snapshot(file) {
 }
 // The shape of a key of a snapshot's api object: a path of the Board's host, with no query (`api/plans`).
 const API_KEY = /^api(\/[\w.-]+)+$/;
+// The one key of a snapshot's api object outside api/: the plan's stored mockup (parts/plan-mockup.js fetchDoc, GET
+// plan/mockup?…&sha256=<digest>&source=1), its value an object of each version's digest to that version's source, as
+// stored, which the host serves as text/plain, or one text, served for any digest, only while api/plans has one mockup
+// version at most: one text for two versions would give each version the same source. A read with no source=1 (the
+// lab's frame and Control diff) gets the page the host cleans (mockup_clean()), which the snapshot does not hold.
+const MOCKUP_KEY = 'plan/mockup';
+const SHA = /^[0-9a-f]{64}$/;  // a version's digest, as parts/plan-mockup.js takes it
 // snapshotOf(file): {text: snapshot()'s, api: the snapshot's api object, or {}}. The api object holds the replies of
 // the Board's host to the page's GET reads (served()): each key a path (API_KEY), each value the JSON the host answers,
-// as `{"api/plans": [<a plan record>]}` for the Plan page's plan list. Throws when the file cannot be read, is not JSON,
+// as `{"api/plans": [<a plan record>]}` for the Plan page's plan list, or MOCKUP_KEY with each mockup version's text by its
+// digest (`{"<sha256>": "<text>"}`), or one text, for the plan's mockup source. Throws when the file cannot be read, is not JSON,
 // is not an object, or has no panels object (the page refuses such data, app-feed.js apply(), and draws nothing from
 // it, so a report would compare its empty view), or when its api is not an object or has a key of another shape.
 export function snapshotOf(file) {
@@ -218,7 +258,18 @@ export function snapshotOf(file) {
   const { api = {}, ...dash } = d;
   if (!api || typeof api !== 'object' || Array.isArray(api)) throw new Error(`${file}: the snapshot's api is an object of host paths, as {"api/plans": []}`);
   for (const k of Object.keys(api)) {
-    if (!API_KEY.test(k)) throw new Error(`${file}: the snapshot's api key ${JSON.stringify(k)} is not a host path with no query, as api/plans`);
+    if (k === MOCKUP_KEY) {
+      const m = api[k], plans = Array.isArray(api['api/plans']) ? api['api/plans'] : [];
+      const shape = `as {"<sha256>": "<text>"}`;
+      if (typeof m === 'string') {
+        const n = plans.reduce((s, p) => s + (p && Array.isArray(p.mockups) ? p.mockups.length : 0), 0);
+        if (n > 1) throw new Error(`${file}: the snapshot's api key "${MOCKUP_KEY}" is one text, but api/plans has ${n} mockup versions: give each version's text by its sha256, ${shape}`);
+      } else if (!m || typeof m !== 'object' || Array.isArray(m) || Object.entries(m).some(([s, t]) => !SHA.test(s) || typeof t !== 'string')) {
+        throw new Error(`${file}: the snapshot's api key "${MOCKUP_KEY}" holds each mockup version's text by its sha256, ${shape}, or one text`);
+      }
+    } else if (!API_KEY.test(k)) {
+      throw new Error(`${file}: the snapshot's api key ${JSON.stringify(k)} is not a host path with no query, as api/plans or ${MOCKUP_KEY}`);
+    }
   }
   return { text: `window.DASH = ${JSON.stringify(dash)};`, api };
 }
@@ -228,7 +279,9 @@ export function snapshotOf(file) {
 const HOST = 'http://board.invalid/';
 // served(file, data, opts, at): sets opts to read page file at HOST: each file of the page's folder from disk, data.js
 // as data, any other address (outside the folder, another host) a 404; window.fetch, which jsdom lacks and the Board
-// reads its host with, answers a GET of a path of api (snapshotOf()'s, at HOST, any query) with its JSON, and any
+// reads its host with, answers a GET of a path of api (snapshotOf()'s, at HOST, any query) with its JSON (MOCKUP_KEY:
+// only a source=1 read, with the text of the version its sha256 names, or its one text, as text/plain; a digest it
+// lacks, or a read of the cleaned page, a 404), and any
 // other read or a write a 404. Returns a promise that ends once the page drew its data.js: the page draws it in the
 // load handler of that script, which removes the script first (app-feed.js).
 function served(file, data, opts, at, api = {}) {
@@ -253,9 +306,16 @@ function served(file, data, opts, at, api = {}) {
       try { u = new URL(String(url), win.location.href); } catch { /* an address that does not parse: a 404 */ }
       const k = u && u.origin === new URL(HOST).origin ? u.pathname.slice(1) : '';
       const get = !opt || !opt.method || String(opt.method).toUpperCase() === 'GET';
-      if (!get || !Object.hasOwn(api, k)) return Promise.resolve({ ok: false, status: 404, url: '', json: () => Promise.resolve(null), text: () => Promise.resolve('') });
-      const body = JSON.stringify(api[k]);
-      return Promise.resolve({ ok: true, status: 200, url: u.href, json: () => Promise.resolve(JSON.parse(body)), text: () => Promise.resolve(body) });
+      const plain = k === MOCKUP_KEY, one = plain && typeof api[k] === 'string', sha = plain ? u.searchParams.get('sha256') || '' : '';
+      // A snapshot answers a read only with the reply the host gives it: it holds the source, which the host gives
+      // only to a source=1 read; any other plan/mockup read is of the cleaned page, so a 404, never the raw source.
+      const held = !plain || (u.searchParams.get('source') === '1' && (one || Object.hasOwn(api[k], sha)));
+      if (!get || !Object.hasOwn(api, k) || !held) {
+        return Promise.resolve({ ok: false, status: 404, url: '', json: () => Promise.resolve(null), text: () => Promise.resolve('') });
+      }
+      const body = one ? api[k] : plain ? api[k][sha] : JSON.stringify(api[k]);
+      const headers = new Headers({ 'Content-Type': plain ? 'text/plain; charset=utf-8' : 'application/json' });
+      return Promise.resolve({ ok: true, status: 200, url: u.href, headers, json: () => Promise.resolve(JSON.parse(body)), text: () => Promise.resolve(body) });
     };
     new win.MutationObserver((recs) => {
       if (recs.some((r) => Array.from(r.removedNodes).some((n) => n.tagName === 'SCRIPT' && (n.getAttribute('src') || '').split(/[?#]/)[0] === 'data.js'))) read();
@@ -418,25 +478,59 @@ function pkgs(name, from, seen = new Map()) {
 // they draw is in the list. A stored mockup is untrusted HTML, so its scripts run only in a child node
 // (RUN) under the permission model: it may read RUN_READS and the folders of jsdom and its dependencies (pkgs()) alone,
 // write no file, start no process and no worker; its environment is empty, the HTML comes on stdin and it loads no
-// resource. Node's permission model does not limit the network. Throws as readCapped() does, when the child fails or
+// resource. Node's permission model does not limit the network, so the child fails each socket connect itself
+// (mockup-run.mjs's noNet). The child's own realm makes no code from a string (--disallow-code-generation-from-strings),
+// so a mockup that takes the constructor of a host function jsdom gives it (setTimeout) gets no code run beside the
+// child's, and no node built-in (a UDP socket) that noNet does not cover. Throws as readCapped() does, when the child fails or
 // takes over wait ms (it is then killed with SIGKILL, which its code cannot catch), and when its output is not a list
 // of {kind, text} strings. A click the child refuses (its exit CLICK_EXIT) throws its message, with click set.
 export function ran(arg, wait = DATA_WAIT_MS, clicks = []) {
+  const list = runChild(arg, wait, 'items', clicks);
+  if (!Array.isArray(list) || !list.every((x) => x && typeof x.kind === 'string' && typeof x.text === 'string' && Object.keys(x).length === 2)) {
+    throw new Error('its run gave no list of controls');
+  }
+  return list;
+}
+// drawn(arg, wait, clicks): the views of mockup argument arg as its scripts drew them, run as ran() runs it, each
+// {clicks, html}: the labels clicked to open it, in order, and its HTML with no <script> element and no on...
+// attribute (mockup-run.mjs's bare()), so conveyor.sh shots can picture a view that only a click opens with no code of
+// the mockup in the browser. The first is the view once loaded (no clicks). With clicks, the others are the view after
+// each label; with none, they are the views the child's walk opens (mockup-run.mjs's walk(): each stage and tab).
+// Throws as ran() does, and when the run gave no such list (with clicks, not one view more than the clicks).
+export function drawn(arg, wait = DATA_WAIT_MS, clicks = []) {
+  const list = runChild(arg, wait, 'html', clicks);
+  const ok = Array.isArray(list) && list.length >= 1 && (!clicks.length || list.length === clicks.length + 1)
+    && list.every((x) => x && typeof x.html === 'string' && Array.isArray(x.clicks) && x.clicks.every((c) => typeof c === 'string'))
+    && list[0].clicks.length === 0;
+  if (!ok) throw new Error('its run gave no drawn page for each view');
+  return list;
+}
+// shotViews(arg, clicks): {views, note}, the views of mockup argument arg that conveyor.sh shots pictures: drawn()'s,
+// with an empty note. A plugin copy where jsdom cannot be loaded from this file's folder, given no clicks, has one view,
+// the mockup's file as read (readCapped()), which shots shows with its scripts off, and a note that says so. Bug: such
+// a copy took no picture at all, as drawn()'s child needs jsdom. With clicks, drawn() throws there as it does.
+export function shotViews(arg, clicks = []) {
+  let found = true;
+  try { createRequire(import.meta.url).resolve('jsdom'); } catch { found = false; }
+  if (found || clicks.length) return { views: drawn(arg, DATA_WAIT_MS, clicks), note: '' };
+  return {
+    views: [{ clicks: [], html: readCapped(address(arg).file) }],
+    note: 'jsdom cannot be loaded beside mockup-diff.mjs, so the mockup is pictured as its file is, with its scripts off, and no view that a click opens is pictured',
+  };
+}
+// runChild(arg, wait, mode, clicks): the parsed JSON that RUN prints in mode (items or html) for mockup argument arg,
+// run as ran() says; null when its output is not JSON.
+function runChild(arg, wait, mode, clicks) {
   const html = readCapped(address(arg).file);
   const mods = [...pkgs('jsdom', path.dirname(RUN))].flat();
   const reads = [...RUN_READS.flatMap((f) => [f, fs.realpathSync(f)]), ...mods];
-  const r = spawnSync(process.execPath, ['--permission', ...reads.map((f) => `--allow-fs-read=${f}`), RUN, ...clicks],
+  const r = spawnSync(process.execPath, ['--permission', '--disallow-code-generation-from-strings', ...reads.map((f) => `--allow-fs-read=${f}`), RUN, mode, ...clicks],
     { input: html, env: {}, timeout: wait, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, encoding: 'utf8' });
   if (r.error && r.error.code === 'ETIMEDOUT') throw new Error(`its scripts did not finish in ${wait} ms`);
   if (r.error) throw r.error;
   if (r.status === CLICK_EXIT) throw Object.assign(new Error((r.stderr || '').trim().split('\n').slice(-1)[0]), { click: true });
   if (r.status !== 0) throw new Error(`its scripts failed: ${(r.stderr || '').trim().split('\n').slice(-1)[0] || `exit ${r.status ?? r.signal}`}`);
-  let list;
-  try { list = JSON.parse(r.stdout); } catch { list = null; }
-  if (!Array.isArray(list) || !list.every((x) => x && typeof x.kind === 'string' && typeof x.text === 'string' && Object.keys(x).length === 2)) {
-    throw new Error('its run gave no list of controls');
-  }
-  return list;
+  try { return JSON.parse(r.stdout); } catch { return null; }
 }
 
 // noBoard(arg, html): throws, with board set on the error, when html (of page argument arg) is the Board's page
@@ -496,7 +590,7 @@ export async function main(args) {
   if (snap !== null) { try { ({ text: data, api } = snapshotOf(snap)); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${e.message}` }; } }
   args = args.slice(0, 2);
   const lists = [];
-  let note = '';
+  let note = '', stages = [];
   for (const [n, file] of args.entries()) {
     let dom;
     // The mockup (n 0) is read inert, for its notes, and with no --inert its list is that of ran(): a stored mockup is
@@ -518,11 +612,12 @@ export async function main(args) {
           try { await click(dom.window, clicks['--page-click'], '--page-click', file); } catch (e) { return { code: 2, out: `mockup-diff: ${e.message}` }; }
         }
         lists.push(items(doc));
+        stages = found(doc).filter((x) => x.stage).map((x) => x.text);
       }
     } finally { dom.window.close(); }
   }
   const [mock, page] = lists;
-  const diff = compare(mock, page);
+  const diff = compare(mock, page, stages);
   const out = [`mockup ${args[0]}:`, ...mock.map((x) => `  ${key(x)}`), `page ${args[1]}:`, ...page.map((x) => `  ${key(x)}`), ...diff];
   if (note) out.push(note);
   return { code: diff.length ? 1 : 0, out: out.join('\n') };

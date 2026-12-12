@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+// Plan's stage 5 Mockup control map (parts/plan-file.js mockupOf, mapOf, batchOf): which mockup version the map
+// draws for the plan's batch, as planbatch() (lib/planrun.sh) gives its name and digest.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const ctx = { window: {} };
+vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), ctx);
+const PF = ctx.window.PLAN_FILE;
+const A = 'a'.repeat(64), C = 'c'.repeat(64);
+const item = (at, more) => ({ at, title: 't', body: 'b', ui: false, mockupLines: null, mockupRanges: null, batchMockup: 'ui', batchMockupSha: A,
+  seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
+
+// Bug it catches: a filed batch froze `ui` with Start on M3; `ui` was then saved again with Cancel on M3, and the map
+// matched the name alone, so the filed issue's chip went on Cancel. The digest the batch was filed with must match.
+test('plan map mockupOf: a version of the batch\'s name but another digest is not drawn', () => {
+  const list = [item(1), item(2)];
+  assert.deepEqual(JSON.parse(JSON.stringify(PF.mockupOf([{ name: 'ui', digest: C }], list))),
+    { why: 'The mockup `ui` was saved again after the batch was filed with it, so the map does not show it.' });
+  assert.equal(PF.mockupOf([{ name: 'ui', digest: A }, { name: 'v2', digest: C }], list).v.name, 'ui', 'the same digest is drawn');
+});
+
+// Bug it catches: plan list refuses a batch whose mockup the version limit removed, and the map then drew the newest
+// mockup with No issue chips, as if the batch named it.
+test('plan map mapOf: a refused batch draws no mockup and says why', () => {
+  const r = PF.mapOf([{ name: 'v11', digest: C }], { list: [], refused: true });
+  assert.equal(r.v, undefined, 'the newest is not drawn');
+  assert.match(r.why, /^The stored batch is refused, so the map shows no mockup\. Run preflight/);
+});
+
+// Bug it catches: a batch item whose digest is not a sha256, or differs from @1's, was read, so the map compared
+// the version with a digest the engine did not give.
+test('plan map batchOf: the batch mockup digest is a sha256, the same on each issue', () => {
+  const ok = (two) => PF.batchOf({ batch: [item(1), item(2, two)] }).error === '';
+  assert.ok(ok({}));
+  assert.ok(!ok({ batchMockupSha: C }), 'another digest than @1');
+  assert.notEqual(PF.batchOf({ batch: [item(1, { batchMockupSha: 'x' }), item(2, { batchMockupSha: 'x' })] }).error, '', 'not a sha256');
+  assert.ok(!ok({ batchMockup: null, batchMockupSha: null }), 'no mockup on @2 only');
+});

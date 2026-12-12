@@ -14,7 +14,11 @@
 #                       runner), created, updated, reason, and mockupRun (the last mockup turn's run, plango()) once
 #                       there is one, draftRun (the last draft turn's run, plango()), draftFrom ({of: plandraftof(),
 #                       mockup: the newest mockup version or null}, at the start of that turn, before its prompt is
-#                       read, plango()) and draftOf (draftFrom's of, when a draft saved its batch, plandraftsave())}.
+#                       read, plango()) and draftOf (draftFrom's of, when a draft saved its batch, plandraftsave()),
+#                       and ground, the grounding state of its runs once one has started: running (set as a run
+#                       starts, before its worktree is made), complete (its worktree made and the plan holds 1 or
+#                       more decisions, plangrounded()) or failed (no worktree, or a run ended with no decision in the plan),
+#                       planrun() and planfinish(), with no planRev more (planground()); plan list gives pending for a record with none}.
 #   <id>/messages.jsonl the talk, one message a line: {run, role (user or assistant, or note: the engine's, as a
 #                       decision block of the answer not saved, plandecsave()), text, time}, and on an assistant line
 #                       usd (the run's spend, planfinish(); none on a line written before it was added) and mockup:
@@ -27,7 +31,8 @@
 #                       reader keeps the count of lines it has read as its cursor and reads on from there.
 #   <id>/runs/<n>.out   run n's CLI output as it came, and <n>.err its errors; <n>.cap when the run was cut at the
 #                       plan's cap (planwatch()); <n>.prompt its prompt from its start (plango()) until it ends;
-#                       <n>.cli the pid of its CLI and its start (planrun(), planclilive()).
+#                       <n>.cli the pid of its CLI and its start (planrun(), planclilive()); <n>.wt once its worktree
+#                       is made (planrun(), plangrounded()).
 # A run reads only: it works in a detached worktree of main ($CARDS/plans/<id>.<n>) that no one may write, with the
 # CLI's read-only tools (planexec()), and is sent the whole talk each time, so no CLI resumes a session for it. A plan's
 # runs, errors and spend are written under PLANS alone: no card record, control record or limit mark, so a plan that
@@ -53,8 +58,6 @@ PLANDECMAX=20
 PLANDECBYTES=16384
 PLANMOCKUPS=10           # the mockup versions a plan keeps (planmocksave())
 PLANMOCKUPBYTES=300000   # the largest newest mockup a run's prompt gives whole (planprompt())
-PLANPINS=200             # the most pins and boxes `plan pins` keeps (planpinsput())
-PLANPINSB=262144         # the most bytes of the pins file `plan pins` takes (planpinsput())
 # The owner's message of a draft turn (`plan draft`, plancmd() and plango()), whose answer the engine saves as the plan
 # and its batch: the form of the answer. The rules of form that the filing's checks apply (pfdraftcheck(),
 # commands/plan-file.sh; planissues and heldcheck(), commands/parts.sh) are in PLANFORM, which plandraftmsg() puts
@@ -95,13 +98,16 @@ planlocked() {
   planhome || return 1
   ( exec {PIX}>>"$PLANS/index.lock" && flock "$PIX" && exec {PLK}>>"$PLANS/$id/lock" && flock "$PLK" && "$@" )
 }
-# <id> <jq filter> [jq option...]: plan.json changed by the filter, with planRev one more than the file on disk and
-# updated now. The caller holds the plan's lock.
-plansave() {
+# <id> <jq filter> [jq option...]: plan.json changed by the filter, written to a new file then moved over it. The
+# caller holds the plan's lock.
+planwrite() {
   local f=$PLANS/$1/plan.json n
   n=$f.$BASHPID
-  jq -c "${@:3}" --arg now "$(clock)" "($2) | .planRev += 1 | .updated = \$now" "$f" > "$n" && mv -f "$n" "$f" || { rm -f "$n"; return 1; }
+  jq -c "${@:3}" "$2" "$f" > "$n" && mv -f "$n" "$f" || { rm -f "$n"; return 1; }
 }
+# <id> <jq filter> [jq option...]: plan.json changed by the filter, with planRev one more than the file on disk and
+# updated now. The caller holds the plan's lock.
+plansave() { planwrite "$1" "($2) | .planRev += 1 | .updated = \$now" "${@:3}" --arg now "$(clock)"; }
 planevent() { printf '%s\n' "$2" >> "$PLANS/$1/events.jsonl"; } # <id> <event json>
 planrevdie() { plandie "plan $1 is at planRev $2, not $3: it changed since it was read; nothing changed"; } # <id> <rev> <wanted>
 # <id> <planRev, or "" for any> <command...>: the command run only while plan.json is at that planRev, else refused
@@ -126,41 +132,7 @@ planrunusd() {
   jq -sc --arg p "$1" '[.[] | objects | select(.plan == $p and .run != null and (.usd | type) == "number" and .usd >= 0) | .usd]
     | if length == 0 then null else add / length end' "$PLANS/spend.jsonl"
 }
-# <id> <file | ->: the pins and boxes of the plan's Mockup lab (the Board's), kept as pins.json in its folder: one JSON
-# array of PLANPINS entries at most, each an object, from a file of PLANPINSB bytes at most; exit 2 with nothing
-# changed on any other. Or the file is one JSON object of exactly pins (that array, of PLANPINSB bytes at most) and
-# base (an array of PLANPINS objects at most: the pins the sender last read from the host), the file twice PLANPINSB
-# bytes at most: the pins are kept only while the host's pins are still base (the Board's Mockup lab sends this, so a
-# tab that has not read the pins another tab saved does not erase them). Not an artifact: it changes no planRev and
-# makes no review stale.
-planpinsput() {
-  local m n v
-  m=$(prvread "$2" "the pins file") || return
-  n=$(printf '%s' "$m" | wc -c) || return 1
-  [ "$((n))" -le "$((2 * PLANPINSB + 64))" ] || { plandie "the pins file $2 is over $PLANPINSB bytes; nothing changed"; return; }
-  mapfile -t v < <(jq -sce --argjson k "$PLANPINS" 'def ok: type == "array" and length <= $k and all(.[]; type == "object");
-    if length != 1 then error("no pins") elif (.[0] | type) == "array" then .[0] | select(ok)
-    elif (.[0] | type == "object" and keys == ["base", "pins"] and (.pins | ok) and (.base | ok)) then .[0].pins, .[0].base
-    else error("no pins") end' <<<"$m" 2> /dev/null)
-  [ "${#v[@]}" -gt 0 ] || { plandie "the pins file $2 is not one JSON array of $PLANPINS objects at most, or an object of exactly pins and base, two such arrays; nothing changed"; return; }
-  [ "${#v[@]}" = 2 ] || [ "$((n))" -le "$PLANPINSB" ] || { plandie "the pins file $2 is over $PLANPINSB bytes; nothing changed"; return; }
-  [ "$(printf '%s' "${v[0]}" | wc -c)" -le "$PLANPINSB" ] || { plandie "the pins of the pins file $2 are over $PLANPINSB bytes; nothing changed"; return; }
-  planlocked "$1" planpinsw "$1" "${v[0]}" "${v[1]:-}"
-}
-# <id> <pins json> [<base json>]: pins.json written, by way of .pins.json.<pid> so a reader never sees half of it; with
-# base, only while the pins kept are base (none kept: []), else exit 2 with nothing changed. The caller holds the
-# plan's lock, so no other `plan pins` writes between the check and the write.
-planpinsw() {
-  local f=$PLANS/$1/pins.json t=$PLANS/$1/.pins.json.$BASHPID
-  if [ -n "${3:-}" ] && ! jq -sce '.[0] == .[1]' <(planpins "$1") <(printf '%s\n' "$3") > /dev/null 2>&1; then
-    plandie "the pins on the host changed since they were read; read the plan list again and send the pins with it as base; nothing changed"
-    return
-  fi
-  printf '%s\n' "$2" > "$t" && mv -f "$t" "$f" || { rm -f "$t"; return 1; }
-  echo "conveyor: plan $1: $(jq length <<<"$2") pins stored; planRev unchanged"
-}
-# <id>: the plan's pins (planpinsput()), [] when it has none.
-planpins() { if [ -f "$PLANS/$1/pins.json" ]; then cat "$PLANS/$1/pins.json"; else echo '[]'; fi; }
+. "$HERE/lib/planpins.sh" || exit 1 # the Mockup lab's pins (planpinsput(), planpins())
 # <cli> <model> <effort>: 0 when a plan may run on them, else why not (exit 2). The CLI one of CLINAMES and installed
 # here (hostclis(), MISSING); a Claude or Codex model one of MODELS0; an OpenCode one opencode:<provider>/<model>; an
 # Antigravity one an agy slug; the effort one that model takes (modeleffs(): an Antigravity model's are those the
@@ -584,9 +556,11 @@ PLANNOSAVE="its answer could not be saved in the plan's folder"
 # no longer running (its runner or `plan stop` ended it already). The caller holds the plan's lock. A save of the
 # answer that fails (a write the plan's folder refuses) ends the run failed with PLANNOSAVE, its end event and state
 # written all the same; and a run the ledger has a line of already is not priced again. Bug: the plan stayed running
-# with no process, and the stop after it added the run's spend a second time.
+# with no process, and the stop after it added the run's spend a second time. The record's ground is set with its
+# state: the fifth argument when given (failed, from a runner whose worktree could not be made), else complete when
+# the plan holds 1 or more decisions (plandecnames()) after the answer is saved, else failed.
 planfinish() {
-  local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out a rc usd
+  local id=$1 n=$2 st=$3 why=$4 d=$PLANS/$1 r cli model effort o=$PLANS/$1/runs/$2.out a rc usd gr
   r=$(<"$d/plan.json") && jq -e --argjson n "$n" '.state == "running" and .run == $n' <<<"$r" > /dev/null || return 0
   jqget "$r" cli cli model model effort effort || return 1
   usd=$(jq -rn --arg p "$id" --argjson n "$n" 'first(inputs | objects | select(.plan == $p and .run == $n) | .usd | tojson) // empty' "$PLANS/spend.jsonl" 2> /dev/null) || usd=''
@@ -605,8 +579,28 @@ planfinish() {
       [ "$rc" = 0 ] || st=failed
     else planline "$n" assistant "$a" "{\"usd\": $usd}" >> "$d/messages.jsonl" && plandecsave "$id" "$n" "$a" || st=failed why=$PLANNOSAVE; fi
   fi
+  gr=${5:-}
+  [ -n "$gr" ] || { gr=failed; [ -z "$(plandecnames "$d")" ] || gr=complete; }
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$(clock)" --arg s "$st" --arg w "$why" --argjson u "$usd" '{run: $n, kind: "end", time: $now, state: $s, reason: (if $w == "" then null else $w end), usd: $u}')" || return 1
-  plansave "$id" '. + {state: $s, pid: null, pstart: null, reason: (if $w == "" then null else $w end)}' --arg s "$st" --arg w "$why"
+  plansave "$id" '. + {state: $s, pid: null, pstart: null, reason: (if $w == "" then null else $w end), ground: $g}' --arg s "$st" --arg w "$why" --arg g "$gr"
+}
+# <id> <run> <ground>: the record's grounding state (plan.json's ground) set, only while run n is its live run, so a
+# runner late to the lock writes nothing over a stop or the next run. No planRev more: the state is the runner's, and
+# a reader's planRev (`plan stop --rev`) still names the same run. Bug: each grounding write raised planRev, and a stop
+# with the revision read as the run started was refused. The caller holds the plan's lock.
+planground() {
+  jq -e --argjson n "$2" '.state == "running" and .run == $n' "$PLANS/$1/plan.json" > /dev/null || return 0
+  planwrite "$1" '. + {ground: $g}' --arg g "$3"
+}
+# <id>: ground complete when its live run's worktree is made (runs/<n>.wt, planrun()) and the plan holds 1 or more
+# decisions (plandecnames()); else nothing. The runner calls it once its worktree is made, and each decision saved
+# (prvput(), lib/planreview.sh) calls it, so whichever comes second sets it. Bug: a decision saved by `plan artifact`
+# while the run lived left running until the run ended. The caller holds the plan's lock.
+plangrounded() {
+  local n
+  n=$(jq -r 'select(.state == "running") | .run // empty' "$PLANS/$1/plan.json") || return 1
+  [ -n "$n" ] && [ -e "$PLANS/$1/runs/$n.wt" ] && [ -n "$(plandecnames "$PLANS/$1")" ] || return 0
+  planground "$1" "$n" complete
 }
 # <id> <run> <cli> <model> <effort> <dollars left of the cap> <runner pid>: the run's output, a line at a time from
 # stdin, added to runs/<n>.out and its text to the events. Each line that can carry usage prices the output so far
@@ -650,15 +644,21 @@ planclilive() {
 # the run ended (planfinish()), so a record that says the run ended has no worktree left. A TERM (`plan stop`, which
 # ends the whole tree, or planwatch() at the cap) ends the CLI, and the run ends stopped.
 planrun() {
-  local id=$1 n=$2 d=$PLANS/$1 wt=$CARDS/plans/$1.$2 r cli model effort sha x tx txp tp rc=0 stopped='' st='done' why='' me=$BASHPID
+  local id=$1 n=$2 d=$PLANS/$1 wt=$CARDS/plans/$1.$2 r cli model effort sha x tx txp tp rc=0 stopped='' st='done' why='' gr='' me=$BASHPID
   trap 'stopped=1' TERM
   r=$(<"$d/plan.json") && jqget "$r" cli cli model model effort effort || return 1
   : > "$d/runs/$n.out"
   sha=$(git -C "$MAIN" rev-parse -q --verify "refs/heads/$BRANCH^{commit}" 2>/dev/null)
+  planlocked "$id" planground "$id" "$n" running || return 1
   if ! x=$( { [ -n "$sha" ] || { echo "$BRANCH has no commit"; false; }; } && mkdir -p "$CARDS/plans" \
     && git -C "$MAIN" worktree add -q --detach "$wt" "$sha" 2>&1 < /dev/null && { [ "$cli" != antigravity ] || agyready "$wt" readonly; } && chmod -R a-w "$wt" 2>&1); then
-    st=failed why="the read-only worktree could not be made: ${x:0:400}"
+    st=failed why="the read-only worktree could not be made: ${x:0:400}" gr=failed
   else
+    # A write that fails here leaves running, which the run's end sets again (planfinish()): the run goes on, as a
+    # return would leave its worktree behind. Its error is in runs/<n>.err.
+    # The mark goes in before the check, under no lock: a decision saved before the check is seen by it, and one
+    # saved after it sees the mark (plangrounded()).
+    : > "$d/runs/$n.wt" && planlocked "$id" plangrounded "$id" || :
     exec {tx}> >(planwatch "$id" "$n" "$cli" "$model" "$effort" "$3" "$me"); txp=$!
     ( planexec "$cli" "$model" "$effort" "$wt" ) < "$d/runs/$n.prompt" 1>&"$tx" 2>> "$d/runs/$n.err" & tp=$!
     printf '%s %s\n' "$tp" "$(p_started "$tp")" > "$d/runs/$n.cli"
@@ -675,7 +675,7 @@ planrun() {
   trap '' TERM
   [ ! -e "$wt" ] || tadrop "$wt"
   rm -f "$d/runs/$n.prompt"
-  planlocked "$id" planfinish "$id" "$n" "$st" "$why"
+  planlocked "$id" planfinish "$id" "$n" "$st" "$why" "$gr"
 }
 # <id> [<run>] [<planRev>] [<round>]: its live run ended with the whole tree it started (taend(), lib/testaction.sh), and the run
 # ended stopped (planfinish()); its talk, events and earlier runs' files are kept. No lock is held while the tree ends,
@@ -842,30 +842,36 @@ planseatusd() {
     | group_by([.cli, .model, .effort]) | map(.[0] + {usd: (map(.usd) | add / length), n: length})' "$PLANS/spend.jsonl"
 }
 # <id>: the plan's batch as the Board's stage 5 reads it (parts/plan-file.js batchOf), a JSON array of {at, title,
-# body, ui, seen, section, approved, benefit} in order: the batch its filing froze (filing/batch.json,
-# commands/plan-file.sh) once a filing has begun, else its decision batch while that is of the form a filing takes
-# (PFOK) and the plan it names is stored; "refused" for a stored decision batch that is not, so the Board sends you to
+# body, ui, mockupLines, mockupRanges, batchMockup, batchMockupSha, seen, section, approved, benefit} in order: the batch its filing
+# froze (filing/batch.json, commands/plan-file.sh) once a filing has begun, else its decision batch while that is of
+# the form a filing takes (PFOK) and the plan and mockup it names are stored; "refused" for a stored decision batch
+# that is not, so the Board sends you to
 # the preflight for the validator's refusal; null with neither. Each title and body is as `plan file` files it
 # (heldform() with the plan's line, then ghnamed(), lib/issues.sh: each `Depends on: @<k>` of an issue the journal has
 # filed as its number); ui is the journal's (a child with a `Mockup lines:` line outside fenced blocks, pfuiats(), of
-# a batch with a mockup); seen,
+# a batch with a mockup), mockupLines that line of a UI child (pfuilines()), else null, and mockupRanges its ranges in
+# the batch's mockup (pfuiranges()), else null; batchMockup is the name of the mockup the batch names, or null, and
+# batchMockupSha its sha256 (the frozen copy's once a filing has begun, so a mockup saved again under that name is not
+# taken for it), or null; seen,
 # section and approved (approvals > 0) are the engine's reading of its visible change (SEE, lib/prompts.sh); benefit is
 # hold (benefitwait, lib/benefit.sh, as the pick reads the filed text: a claim of no live benefit outside a code fence
 # with no approval line outside one, or a claim in a text the fence reader refuses), missing (no `Benefit:` or
 # `Guards:` line with text, as heldcheck() refuses, commands/parts.sh) or ok.
 planbatch() {
-  local d=$PLANS/$1 b p line mk ui x k t y tb=() ns=() out=()
+  local d=$PLANS/$1 b p line mk mn ms='' mf ui rs='[]' x k t y tb=() ns=() out=()
   if [ -f "$d/filing/batch.json" ]; then
     b=$(<"$d/filing/batch.json") && line=$(jq -r '"Plan: \(.plan.name) \(.plan.sha256[0:12])"' <<<"$b") || return 1
+    mn=$(jq -r '.mockup.name // empty' <<<"$b") && ms=$(jq -r '.mockup.sha256 // empty' <<<"$b") && mf=$d/filing/mockup.html || return 1
     [ ! -f "$d/filing/journal.json" ] || x=$(jq -r '.issues[] | select(.state == "filed") | .number' "$d/filing/journal.json") || return 1
     [ -z "${x:-}" ] || mapfile -t ns <<<"$x"
   else
     [ -f "$d/artifacts/decision/batch" ] || { echo null; return 0; }
     # The filing's own reader (pfbatch, commands/plan-file.sh): a batch it refuses is refused here, not an error of the list.
     b=$(pfbatch "$d/artifacts/decision/batch") || b=''
-    p=$(jq -r '.plan // empty' <<<"${b:-null}") || return 1
-    [ -n "$b" ] && [ -f "$d/artifacts/decision/$p" ] || { echo '"refused"'; return 0; }
+    p=$(jq -r '.plan // empty' <<<"${b:-null}") && mn=$(jq -r '.mockup // empty' <<<"${b:-null}") && mf=$d/artifacts/mockup/$mn || return 1
+    [ -n "$b" ] && [ -f "$d/artifacts/decision/$p" ] && { [ -z "$mn" ] || [ -f "$mf" ]; } || { echo '"refused"'; return 0; }
     line="Plan: $p $(p_sha256 < "$d/artifacts/decision/$p" | cut -c1-12)"
+    [ -z "$mn" ] || ms=$(p_sha256 < "$mf") || return 1
   fi
   # Each title and body to a NUL (jq -j), as $(...) would drop a body's last line ends.
   mk=$(jq '.mockup != null' <<<"$b") && x=$(jq '.issues | length' <<<"$b") && mapfile -d '' tb < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' <<<"$b") \
@@ -876,9 +882,10 @@ planbatch() {
   done
   x=$(printf '%s\0' "${out[@]}" | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {at: ($i / 2 + 1), title: .[$i], body: .[$i + 1]}]') \
     && x=$(benefitmarked "$x" 2> /dev/null) || return 1
-  ui='[]'; [ "$mk" = false ] || ui=$(pfuiats "$b") || return 1 # a fenced `Mockup lines:` line is an example
-  jq -c --argjson mk "$mk" --argjson ui "$ui" "$SEE$BENEFIT"'map({at, title, body} + {ui: ($mk and .at > 1 and (.at | IN($ui[]))),
-    seen: seen, section: section, approved: (approvals > 0),
+  ui='[]'; [ "$mk" = false ] || { ui=$(pfuilines "$b") && rs=$(pfuiranges "$ui" "$mf"); } || return 1 # a fenced `Mockup lines:` line is an example
+  jq -c --argjson mk "$mk" --argjson ui "$ui" --argjson rs "$rs" --arg mn "$mn" --arg ms "$ms" "$SEE$BENEFIT"'map(($mk and .at > 1 and $ui[.at - 1] != null) as $u | {at, title, body} + {ui: $u,
+    mockupLines: (if $u then $ui[.at - 1] else null end), mockupRanges: (if $u then $rs[.at - 1] else null end),
+    batchMockup: (if $mk then $mn else null end), batchMockupSha: (if $mk then $ms else null end), seen: seen, section: section, approved: (approvals > 0),
     benefit: (if (.body | benefitclaims) and (.benefitmarked | type != "string" or (benefitclaims and (benefitapproves | not))) then "hold"
       elif .body | test("(^|\n)[ \t]*(Benefit|Guards):[ \t]*[^[:space:]]") then "ok" else "missing" end)})' <<<"$x"
 }
@@ -913,7 +920,8 @@ plantitle() {
 # The plans, newest first, as one JSON array of their records, each with spent (planspent()), saved (plansaved()),
 # mockups (planmockups()), decisions, decisionNames and decisionShas (plandecisions()), round (planround()), seatsMax (PRVSEATS, the most reviewers a
 # review takes) and seatUsd (planseatusd()), the last three for the Board's Review plan, batch (planbatch()) and filing
-# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()), pins (planpins()); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
+# (planfiling()), sharedAccount (planshared()), batchFresh (planbatchfresh()), title (plantitle()), runUsd (planrunusd()), pins (planpins()),
+# ground (the record's, pending when it has none); [] with none. Each goes to jq on stdin, not as an argument: a round's findings and reasons have no
 # bound, a batch of 40 long bodies is over Linux's limit for one argument (128 KiB), and jq could not start.
 # The reads hold the index lock shared, and each writer of a plan holds it (planlocked()), so each value of a plan is
 # of one state of it. Bug: a pick between two reads gave a planRev with the decisions of before it, so a `plan pick
@@ -929,7 +937,7 @@ planlist() {
       id=${f%/plan.json}; id=${id##*/}
       b=$(cat "$f" && planspent "$id" && plansaved "$id" && planmockups "$id" && plandecisions "$id" && planround "$id" && planbatch "$id" && planfiling "$id" && planshared "$id" \
         && planbatchfresh "$id" && plantitle "$id" && planrunusd "$id" && planpins "$id") \
-        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 13 then .[0] + {spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
+        && out+=("$(jq -cs --argjson x "$PRVSEATS" --argjson u "$u" 'if length == 13 then .[0] + {ground: (.[0].ground // "pending"), spent: .[1], saved: .[2], mockups: .[3], decisions: .[4].decisions, decisionNames: .[4].names, decisionShas: .[4].shas, round: .[5],
           seatsMax: $x, seatUsd: $u, batch: .[6], filing: .[7], sharedAccount: .[8], batchFresh: .[9], title: .[10], runUsd: .[11], pins: .[12]} else error("not 13 values") end' <<<"$b")") \
         || exit 1
     done

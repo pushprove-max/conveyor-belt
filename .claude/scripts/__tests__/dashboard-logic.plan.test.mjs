@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { JSDOM } from 'jsdom';
 
 const src = readFileSync(new URL('../../dashboard/parts/ct-shell-rules.js', import.meta.url), 'utf8');
 const ctx = { window: { DASH_BENCH_PAGES: [] } };  // the Benchmarks views come from panels/index.js, loaded before it
@@ -143,6 +144,15 @@ test('plan review: each seat is estimated by its own model', () => {
   assert.deepEqual(plain(RV.estimate(p, [{ cli: 'claude', model: 'm3', effort: 'high' }], null)), { reviewers: null, judge: 0 });
 });
 
+// Issue 3269. Bug it catches: the Review plan button's figure without the Judge, or a figure when the Judge's seat has
+// no estimate (too low, not "no estimate").
+test('plan review: the Review plan figure adds the reviewers and the Judge', () => {
+  assert.equal(RV.reviewUsd({ reviewers: 0.26, judge: 0.5 }), 0.76);
+  assert.equal(RV.reviewUsd({ reviewers: 0.26, judge: 0 }), 0.26, 'no Judge counts nothing');
+  assert.equal(RV.reviewUsd({ reviewers: 0.26, judge: null }), null, 'a Judge with no estimate: no figure');
+  assert.equal(RV.reviewUsd({ reviewers: null, judge: 0.5 }), null, 'a reviewer with no estimate: no figure');
+});
+
 // Bug it catches: an OpenCode seat with "no estimate" after a paid review on its model, in Start plan and Review plan:
 // the spend ledger keeps the model as sent (opencode:<provider>/<model>), the draft seat keeps it bare, and seatUsd
 // compared the two texts as they are.
@@ -202,6 +212,15 @@ test('planFamily, planSourceBadge and planCap: the chips and the cap of Start pl
   assert.deepEqual(plain(CT.planCap(' ')), { usd: null });
   assert.deepEqual(plain(CT.planCap('7.5')), { usd: 7.5 });
   ['0', '-1', '1e3', '1234567', '1.1234567', 'abc'].forEach((t) => assert.match(CT.planCap(t).error, /budget cap/i, t));
+});
+
+// Bug it catches: a grounding chip or step 1 in the wrong tone for the plan's `ground` (M1791, M1825), or a value the
+// engine never writes (a stale or hand-edited record) shown as a state of its own in place of pending.
+test('planGround: the tone of the grounding chip and of step 1 for each `ground`', () => {
+  assert.deepEqual(['pending', 'running', 'complete', 'failed'].map((g) => plain(CT.planGround(g))), [
+    { state: 'pending', tone: 'quiet', step: 'quiet' }, { state: 'running', tone: 'info', step: 'info' },
+    { state: 'complete', tone: 'ok', step: 'quiet' }, { state: 'failed', tone: 'bad', step: 'quiet' }]);
+  [undefined, null, '', 'toString', 'grounding'].forEach((g) => assert.equal(CT.planGround(g).state, 'pending', String(g)));
 });
 
 // Bug it catches: Review plan sent an OpenCode seat picked from the model menu as its bare provider/model, which
@@ -348,14 +367,16 @@ test('planStages: a plan with a filing journal keeps stage 5 open though its rev
 });
 
 // Stage 5's rules (parts/plan-file.js, window.PLAN_FILE), loaded on their own: they reach no page until el() draws.
-const pfCtx = { window: {} };
+// controlRows reads a mockup's labels with the browser's HTML parser, here jsdom's.
+const pfCtx = { window: { DOMParser: new JSDOM('').window.DOMParser } };
 vm.runInNewContext(readFileSync(new URL('../../dashboard/parts/plan-file.js', import.meta.url), 'utf8'), pfCtx);
 const PF = pfCtx.window.PLAN_FILE;
 
 // Bug it catches: a `Visible change approved:` line carried over in the batch body when the planner changed @2's
 // visible wording armed File with no yes of yours to the new wording.
 test('plan file gate: an approval line in the batch body is no yes to the visible wording', () => {
-  const x = (at, more) => ({ at, title: `Issue ${at}`, body: 'b', ui: false, seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
+  const x = (at, more) => ({ at, title: `Issue ${at}`, body: 'b', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null,
+    approved: false, benefit: 'ok', ...more });
   const two = x(2, { seen: 'change', section: 'The list shows the new wording.', approved: true });
   const p = { id: '0123456789ab', planRev: 3, batch: [x(1), two], filing: null };
   const st = { pre: { rev: 3, ok: true, text: '' }, yes: {} };
@@ -366,6 +387,59 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
   assert.equal(PF.gate(p, st).ok, false);
   st.yes[2] = two.section;
   assert.equal(PF.gate(p, st).ok, true, 'File is on once the wording now has your yes');
+});
+
+// Bug it catches: the Mockup control map showed one issue of two whose ranges hold a line, a range line the filing
+// refuses as if it held no line, or a UI child's ranges read from its body rather than the engine's mockupRanges (the
+// engine's fence reader and range reader, planbatch()). Its labels were read from one line of text: a button whose
+// text is on its next line had none, a select showed all its options, and a `>` in a quoted attribute cut the label.
+test('plan file controlRows: each issue that holds a line, a refused range line named, labels as the filing reads them', () => {
+  const x = (at, ranges) => ({ at, pos: `@${at}`, body: 'Mockup lines: M1-9', ui: ranges !== null, mockupRanges: ranges });
+  const html = ['<p>a</p>', '<BUTTON title="Start > first">Go <b>now</b></BUTTON>', '<nav class="n">', '<h2 id=t>Title</h2>',
+    '<button>', '  &#83;top</button>', '<select><option>All</option><option selected label="My issues">Mine</option></select>',
+    '<script>v.innerHTML = "<div class=\'x\' role="tab">" + n + "</div>"</script>'].join('\n');
+  const no = 'conveyor: planissues: issue 3: "Mockup lines: L2": "L2" is not M<a>-<b> or M<a>; nothing filed';
+  const r = plain(PF.controlRows(html, [x(1, [[3, 3]]), x(2, [[3, 4], [7, 7]]), x(3, no), x(4, null)]));
+  assert.deepEqual(r.rows, [{ line: 2, tag: 'button', label: 'Go now', ats: [] }, { line: 3, tag: 'nav', label: '', ats: ['@1', '@2'] },
+    { line: 4, tag: 'h2', label: 'Title', ats: ['@2'] }, { line: 5, tag: 'button', label: 'Stop', ats: [] },
+    { line: 7, tag: 'select', label: 'My issues', ats: ['@2'] }, { line: 8, tag: 'div', label: '" + n + "', ats: [] }]);
+  assert.deepEqual(r.bad, [`The filing will refuse @3: ${no}`]);
+});
+
+// Bug it catches: the map read each label from the whole mockup parsed as one page, so an <iframe> named in a script's
+// comment swallowed the controls after it up to a closing iframe (and their labels showed empty).
+test('plan file controlRows: a tag left open elsewhere in the mockup does not empty a control\'s label', () => {
+  const html = ['<script>', '// a frame: <iframe sandbox="">', 'v.innerHTML = "<button>Theme</button>";', '</script>',
+    '<a href="#">Help</a>', '<p>x</iframe></p>'].join('\n');
+  assert.deepEqual(plain(PF.controlRows(html, []).rows), [{ line: 3, tag: 'button', label: 'Theme', ats: [] },
+    { line: 5, tag: 'a', label: 'Help', ats: [] }]);
+});
+
+// Bug it catches: the map read the newest mockup, so a batch drafted against v1 with `Mockup lines: M100` was mapped
+// onto a shorter v2 saved later, which the filing never checks it against. The map reads the version the batch names.
+test('plan file mockupOf: the version the batch names, not the newest; the newest only for a batch with none', () => {
+  const vs = [{ name: 'v1', digest: 'a'.repeat(64) }, { name: 'v2', digest: 'b'.repeat(64) }];
+  const x = (at, name) => ({ at, batchMockup: name });
+  assert.equal(PF.mockupOf(vs, [x(1, 'v1'), x(2, 'v1')]).v.name, 'v1', 'the batch names v1, v2 is newer');
+  assert.equal(PF.mockupOf(vs, [x(1, null), x(2, null)]).v.name, 'v2', 'a batch with no mockup');
+  assert.equal(PF.mockupOf(vs, []).v.name, 'v2', 'no batch');
+  assert.deepEqual(plain(PF.mockupOf(vs, [x(1, 'v9'), x(2, 'v9')])), { why: 'The batch names the mockup v9, which the plan does not list.' });
+  assert.deepEqual(plain(PF.mockupOf([], [])), {});
+});
+
+// Bug it catches: a batch item without the engine's mockupRanges or batchMockup, or with ranges of another shape, was
+// read, so the map drew chips from ranges the Board does not have.
+test('plan file batchOf: refuses a UI child with no ranges, bad ranges or another batch mockup', () => {
+  const x = (at, more) => ({ at, title: 't', body: 'b', ui: false, mockupLines: null, mockupRanges: null, batchMockup: 'v1', seen: 'none',
+    section: null, approved: false, benefit: 'ok', ...more });
+  const ui = { ui: true, mockupLines: 'Mockup lines: M1-5' };
+  const ok = (two) => PF.batchOf({ batch: [x(1), x(2, two)] }).error === '';
+  assert.ok(ok({ ...ui, mockupRanges: [[1, 5]] }));
+  assert.ok(ok({ ...ui, mockupRanges: 'conveyor: planissues: issue 2: refused' }), 'the filing\'s refusal');
+  assert.ok(!ok({ ...ui }), 'no ranges');
+  assert.ok(!ok({ ...ui, mockupRanges: [[5, 1]] }), 'b below a');
+  assert.ok(!ok({ ...ui, mockupRanges: [] }), 'no range');
+  assert.ok(!ok({ ...ui, mockupRanges: [[1, 5]], batchMockup: 'v2' }), 'another batch mockup than @1');
 });
 
 // Bug it catches: before the planner stored a batch, Stage 5 said "Decisions locked in this batch" beside a preview

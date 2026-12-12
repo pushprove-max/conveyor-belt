@@ -33,7 +33,9 @@
 #                                                        its sha256 is <sha256>, for the page's iframe: rewritten by
 #                                                        mockup_clean(), with PLAN_MOCKUP_CSP; with &frame=<token>
 #                                                        (PLAN_FRAME), the token is noted once the version is served
-#                                                        (plan_frame_note(): in memory and in PLAN_FRAMES_FILE)
+#                                                        (plan_frame_note(): in memory and in PLAN_FRAMES_FILE); with
+#                                                        &source=1 (no frame), its text as stored, as text/plain under
+#                                                        the same CSP, for stage 5's Mockup control map (plan-file.js)
 #   GET  /plan/mockup-seen?frame=<token>                 200 when the same user's GET of /plan/mockup with that token
 #                                                        was served the version, before a restart of the Board too, 404
 #                                                        if not (or not yet), for Save of a pin or box put on that
@@ -86,7 +88,7 @@ PLAN_MESSAGE_MAX = 20000  # the most characters of one message to the planner
 # Python's default json.dumps writes it), and room for the rest of the body.
 PLAN_BODY = 12 * PLAN_MESSAGE_MAX + 4096
 # The most bytes of a pins PUT's body read: a bound of the transport alone, above the host's own limit of the pins file
-# (PLANPINSB, lib/planrun.sh), whose refusal names it.
+# (PLANPINSB, lib/planpins.sh), whose refusal names it.
 PLAN_PINS_BODY = 1 << 20
 PLAN_KEYS = {'start': ({'repo', 'cli', 'model', 'effort', 'message'}, {'usd'}), 'step': ({'repo', 'message'}, {'seat'}),
              'mockup': ({'repo', 'message'}, set()), 'resume': ({'repo', 'rev'}, set()), 'stop': ({'repo', 'rev'}, {'run', 'round'}),
@@ -728,31 +730,35 @@ class Plans:
     def plan_mockup(self):
         """GET /plan/mockup?repo=<repo>&id=<id>&name=<name>&sha256=<sha256>: any logged-in user's, and no own_page(),
         as an iframe sends it; the version's text only while its sha256 is the one asked for (plan_mockup_script()).
-        The mockup is model-written HTML: it goes out only as mockup_clean() writes it, under PLAN_MOCKUP_CSP
-        (no script, no fetch, a sandbox of its own), and the page's address goes to no other site."""
+        The mockup is model-written HTML: as a page it goes out only as mockup_clean() writes it; with source=1, as the
+        stored text, as text/plain under nosniff, which no browser runs. Both go under PLAN_MOCKUP_CSP (no script, no
+        fetch, a sandbox of its own), and the page's address goes to no other site."""
         user = self.authed()
         if not user:
             return self.reply(401, 'log in to see the plan\'s mockup')
         query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
         repo, plan, name, sha = ((query.get(k) or [''])[0] for k in ('repo', 'id', 'name', 'sha256'))
-        frame = query.get('frame')
+        frame, source = query.get('frame'), query.get('source')
         if not (globals()['REPO'].fullmatch(repo) and PLAN_ID.fullmatch(plan) and PLAN_ARTIFACT.fullmatch(name)
-                and PLAN_SHA.fullmatch(sha) and (frame is None or len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0]))):
-            return self.reply(400, 'no repo, plan id, mockup name, sha256 or frame token of the shape the Board names')
+                and PLAN_SHA.fullmatch(sha) and (frame is None or len(frame) == 1 and PLAN_FRAME.fullmatch(frame[0]))
+                and (source is None or source == ['1'] and frame is None)):
+            return self.reply(400, 'no repo, plan id, mockup name, sha256, frame token or source=1 of the shape the Board names')
         with plan_frame_busy(user, frame[0]) if frame else contextlib.nullcontext():
-            self.plan_mockup_serve(user, repo, plan, name, sha, frame)
+            self.plan_mockup_serve(user, repo, plan, name, sha, frame, source is not None)
 
-    def plan_mockup_serve(self, user, repo, plan, name, sha, frame):
-        """plan_mockup() once its query is checked: the page of the version, and then the frame's token noted."""
+    def plan_mockup_serve(self, user, repo, plan, name, sha, frame, source=False):
+        """plan_mockup() once its query is checked: the page of the version, and then the frame's token noted; with
+        source, the version's text as it is stored, as text/plain: stage 5's Mockup control map counts the lines of the
+        source, as the filing does (a line that draws a control can be in a script mockup_clean() drops)."""
         rec = self.plan_record(repo)
         if rec is None:
             return
         run = self.plan_host(rec[0], rec[1], plan_mockup_script(rec[2], rec[3], plan, name, sha), PLAN_READ_LIMIT)
         if run is None:
             return
-        body = mockup_clean(run.stdout).encode()
+        body = (run.stdout if source else mockup_clean(run.stdout)).encode()
         self.send_response(200)
-        for k, v in (('Content-Type', 'text/html; charset=utf-8'), ('Content-Length', str(len(body))),
+        for k, v in (('Content-Type', f'text/{"plain" if source else "html"}; charset=utf-8'), ('Content-Length', str(len(body))),
                      ('Content-Security-Policy', PLAN_MOCKUP_CSP), ('X-Content-Type-Options', 'nosniff'),
                      ('Referrer-Policy', 'no-referrer'), ('Cache-Control', 'no-store')):
             self.send_header(k, v)

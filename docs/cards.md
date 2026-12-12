@@ -277,14 +277,19 @@ with `note: the mockup's scripts did not run` when the mockup has a script.
 To compare the Board's page, add `--data <snapshot.json>`: the page draws that snapshot. The snapshot can also have
 an `api` object that holds what the Board's host sends back to the page. Each key is a host path with no query, and
 its value is the JSON that the page gets for that path. For example, `{"api/plans": [<a plan>]}` shows the Plan page
-(`index.html?tab=plan`) with one plan. The page gets nothing for any other path. `--inert` runs no script of the page,
+(`index.html?tab=plan`) with one plan. The key `plan/mockup` holds the text of each mockup version by its sha256, as
+`{"<sha256>": "<text>"}`. The page gets the source of each version that it reads, so the Mockup control map of
+stage 5 shows its rows. The Mockup lab's view and Control diff show the cleaned page that the host sends. The snapshot
+does not hold that page, so they get nothing. When `api/plans` has one mockup version, the key can
+hold that text alone as a string. The page gets nothing for any other path. `--inert` runs no script of the page,
 so it takes no `--data`. When you give both, the command names the same command with no `--inert`.
 
 Some views open only on a click, such as a stage of the Plan page after stage 1. To compare such a view, add
 `--mockup-click <label>` and `--page-click <label>` after the two pages. You can give each flag more than one time.
 The command clicks the button, link or tab with that text in the mockup or the page, in the order you give, and
 compares the views after the clicks. The label is the control's text as the output lists it after the kind, for
-example `--page-click '✓ Review plan 1 findings · 1 open'`. The command stops with exit 2 when no shown control has
+example `--page-click '4 Review plan'`. The output lists a Plan stage button by its number and name only, with no
+caption, on both pages. A done stage also takes its label with the tick, such as `'✓ Review plan'`. The command stops with exit 2 when no shown control has
 that text, when two or more have it, when that control is off, or when the control is a link to another page. To
 compare that other page, give it as the argument. `--inert` takes no click.
 
@@ -1467,7 +1472,10 @@ proof, or an `UNPROVEN:` line, unlocks nothing. When main moved and the card's c
 locked test file that conflicts is unlocked before the session that fits the card onto main, so the session can merge
 it. A locked test file that does not conflict stays locked. When the Lint check finds a finding of the change in a
 locked test file, that file is unlocked before the lint fix session, so the session can correct it. A locked test file
-with no lint finding stays locked. When a session changes a proved test file, the check runs again before
+with no lint finding stays locked. When a blocked card asks you to unlock a test file, answer with
+`conveyor.sh decide <card id> <decision>` and name the file by its whole path, as the lock holds it, then retry the
+card. The retried card unlocks that file before each fix and test-fix session. A file name without its folders, or a
+path in the card's question, unlocks nothing, and each other locked file stays locked. When a session changes a proved test file, the check runs again before
 the next review or landing, and the card is blocked when the check does not hold.
 
 When the repository is public on GitHub, a follow-up's finding is filed with each part the privacy check flags

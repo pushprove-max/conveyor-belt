@@ -633,6 +633,43 @@ bugunlock() { # <worktree> <numbered() lines>
   [ "$n" != 0 ] || return 0
   if [ "$t" = 0 ]; then rm -f "$f"; else printf '%s\n' "${k[@]}" > "$f"; fi
 }
+# A locked test leaves the lock, too, when the owner's answer names it: a card that took up the kept work of blocked card
+# <from> (card.sh resumeplan()) reads the owner's decisions kept since <from> blocked (its last blocked line in the
+# retried records, as prior() reads them). They are the quoted lines under each DECIDEAT heading of that time or later in
+# the last section of the owner's decisions (decidesec(), DECIDESEC in lib/lane.sh: the DECIDEHEAD line, a blank line,
+# the scope line) of <issue json>'s body (a card with no GitHub issue: its entry's, carddecide(); a main-red fix card:
+# its entry's decided, redissue(); a GitHub issue: the answers `retry` kept, saidbody()) or of decidedpart() (the kept
+# decisions of `decide`): the owner's answers alone, never the question. The keepers add that section at the text's end
+# (DECIDEJQ), so a DECIDEHEAD of the issue's own text, an example in a fence or a quote too, comes before it and is not
+# read. Bug: such an example, with a later decision heading and a locked path, unlocked that path. The texts go to jq
+# on standard input, never as arguments: a process list shows those to each local account. Each line of the lock, but the lock's own
+# path, that one of them names as a whole path (exact in case; no path character before it, none after it but a full
+# stop that ends a sentence, so a file name without its folders does not match) goes to bugunlock() as a finding at
+# <path>:1, as the move onto main gives a conflict (claim.sh settle()). The other lines stay. card.sh cardfix() calls it
+# before each fix session, cardland.sh before each test-fix session: after the resumed build, whose proof locks
+# every proved file again (buglock()). A session that changes the file has the proof run again (bugcase.sh bugreproof()).
+bugdecided() { # <worktree> <issue number> <from card> <issue json>
+  local f=$1/$BUGLOCK t d l ls=()
+  [ -n "$3" ] && [ -f "$f" ] || return 0
+  t=$(stdb ask issue retried "$2" 2>/dev/null | jq -rn --arg c "$3" '[inputs | objects | select(.card == $c and .step == "blocked") | .time | strings] | last // empty' 2>/dev/null)
+  [ -n "$t" ] || return 0
+  while IFS= read -r l || [ -n "$l" ]; do [ -z "$l" ] || [ "$l" = "$BUGLOCK" ] || ls+=("$l"); done < "$f"
+  [ ${#ls[@]} != 0 ] || return 0
+  d=$(decidedpart "$4") || d=''
+  bugunlock "$1" "$({ jq -c '(.body | strings) // ""' <<<"$4"; printf '%s' "$d" | jq -Rs .; } 2>/dev/null \
+    | jq -rn --arg h "$DECIDEHEAD" --arg ap "$DECIDEAT" --arg t "$t" "$DECIDESEC"'
+    def esc: gsub("(?<c>[\\]\\[\\\\.^$|?*+(){}])"; "\\\(.c)");
+    def lastsec: decidesec($h) as $s | if $s == null then null
+      else (.[$s + 1:] | lastsec) as $n | if $n == null then $s else $s + 1 + $n end end;
+    def answers: split("\n") as $o | ($o | lastsec) as $s | select($s != null)
+      | foreach $o[$s + 1:][] as $x ({on: false, a: null};
+        if $x | startswith($ap) then {on: ($x[($ap | length):] >= $t), a: null}
+        elif .on and ($x | test("^>( |$)")) then .a = ($x | sub("^> ?"; ""))
+        else {on: (.on and $x == ""), a: null} end; .a | strings);
+    [inputs | strings | answers] | join("\n") as $txt
+    | $ARGS.positional[] | select(. as $p | $txt | test("(?<![A-Za-z0-9_./-])" + ($p | esc) + "(?![A-Za-z0-9_/-])(?!\\.[A-Za-z0-9_])"))
+    | {at: (. + ":1")} | tojson' --args "${ls[@]}" 2>/dev/null)"
+}
 # The bug-card check of a main-red fix card (bugproof(): a card its entry in $MAINRED names, mainred.sh mainred()). Its proof is
 # main's own failing cases, not new tests: a right fix for a red main (a rename, a fixture fix) often adds none, or one
 # that cannot fail on main's code. Each case its entry holds as it is now runs alone on a test slot, as the test step

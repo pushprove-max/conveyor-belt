@@ -2,7 +2,8 @@
 // Plan's stage 5, File held issues (parts/plan-page.js draws it): the sticky live preview of the plan's batch, @1 (the
 // umbrella) to @N in order, each with its exact Markdown body as it is filed, and its Created, Held, Visible change,
 // Benefit and Mockup registration states apart, beside the plan's saved decisions (each an Edit link to stage 2), the
-// stepper's foot and the chat. The batch and the filing journal are the plan record's batch and
+// Mockup control map (each control line of the batch's mockup with the issue that builds it), the stepper's foot and
+// the chat. The batch and the filing journal are the plan record's batch and
 // filing (GET api/plans, which `plan list` fills from planbatch() and planfiling() in lib/planrun.sh), each read whole
 // or refused (batchOf, filingOf). Preflight (POST api/plans/<id>/preflight, `plan preflight`) runs each check of the
 // filing on the host and files nothing: its answer is kept on the plan's planRev, and its refusal, as a refusal of
@@ -19,8 +20,21 @@
   const JOURNAL = ['filing', 'stopped', 'done'], ISSUE = ['pending', 'filed', 'ambiguous', 'unfiled'];
   const SEEN = ['none', 'nothing', 'change'], BENEFIT = ['hold', 'missing', 'ok'];
   const REFUSED = 'The stored batch is not one a filing takes. Run preflight to see the batch validator\'s refusal.';
-  // The batch of plan record p: list, its issues {at, pos, title, body, ui, seen, section, approved, benefit} in order
-  // (the engine's reading of each, planbatch()); refused when a batch is stored that a filing does not take (the
+  // A UI child's mockupRanges as planbatch() gives it: [[a, b]...] of whole numbers, 1 <= a <= b, or the filing's
+  // refusal of its line (a string).
+  const rangesOk = (r) => typeof r === 'string' || (Array.isArray(r) && r.length > 0
+    && r.every((x) => Array.isArray(x) && x.length === 2 && Number.isInteger(x[0]) && Number.isInteger(x[1]) && x[0] >= 1 && x[1] >= x[0]));
+  // Whether issue x's batchMockup and batchMockupSha are those of first (@1): a name and its sha256 digest, or null and
+  // null; a batch item with no batchMockupSha key (an item from before the engine gave it) is read by name alone.
+  const mockOk = (x, first) => (x.batchMockup === null || typeof x.batchMockup === 'string') && x.batchMockup === first.batchMockup
+    && x.batchMockupSha === first.batchMockupSha && (x.batchMockupSha === undefined
+      || (x.batchMockup === null ? x.batchMockupSha === null : typeof x.batchMockupSha === 'string' && /^[0-9a-f]{64}$/.test(x.batchMockupSha)));
+  // The batch of plan record p: list, its issues {at, pos, title, body, ui, mockupLines, mockupRanges, batchMockup,
+  // seen, section, approved, benefit} in order (the engine's reading of each, planbatch(); mockupLines the `Mockup
+  // lines:` line of a UI child, else null; mockupRanges its ranges in the batch's mockup as the filing reads them, else
+  // null; batchMockup the name of the mockup the batch names and batchMockupSha its digest, the same on each issue, null
+  // with none); refused when a
+  // batch is stored that a filing does not take (the
   // preflight says why); error when it has a batch of a shape this part does not read whole (then none is shown); none
   // with no batch.
   function batchOf(p) {
@@ -28,7 +42,9 @@
     if (b === null || b === undefined) return { list: [], error: '', refused: false };
     if (b === 'refused') return { list: [], error: '', refused: true };
     const ok = Array.isArray(b) && b.length >= 2 && b.every((x, i) => obj(x) && x.at === i + 1 && typeof x.title === 'string' && typeof x.body === 'string'
-      && typeof x.ui === 'boolean' && SEEN.includes(x.seen) && (x.section === null || typeof x.section === 'string') && typeof x.approved === 'boolean'
+      && typeof x.ui === 'boolean' && (x.ui ? typeof x.mockupLines === 'string' && rangesOk(x.mockupRanges) : x.mockupLines === null && x.mockupRanges === null)
+      && mockOk(x, b[0]) && (!x.ui || x.batchMockup !== null)
+      && SEEN.includes(x.seen) && (x.section === null || typeof x.section === 'string') && typeof x.approved === 'boolean'
       && BENEFIT.includes(x.benefit));
     if (!ok) return { list: [], error: 'The plan list gave a batch that is not a list of 2 or more issues of the shape the Board reads, in order, so none is shown.', refused: false };
     return { list: b.map((x) => ({ ...x, pos: `@${x.at}` })), error: '', refused: false };
@@ -137,13 +153,15 @@
       states.append(c);
     });
     card.append(top, states);
+    // The yes button sits in the chip row, beside the state chips (as the mockup has it); the wording stays under the row.
     if (s.need === 'ask' || s.need === 'changed') {
       const b = h('button', 'btn btn-sm', s.need === 'changed' ? 'Approve the new wording' : 'Approve visible wording');
       b.type = 'button'; b.id = `plan-file-yes-${x.at}`;
       b.addEventListener('click', () => api.approve(x.at, s.text));
+      states.append(b);
       const v = h('div', 'why-block plan-file-visible');
       v.append(h('strong', 'why-label', `${SEE.slice(3)}:`), fill(ctx, h('span'), s.text));
-      card.append(v, b);
+      card.append(v);
     }
     const d = h('details', 'plan-file-md'), pre = h('pre', 'plan-file-body', x.body);
     d.append(h('summary', null, 'Exact Markdown body, as it is filed (a Depends on line names @k by its number once @k is filed)'), pre);
@@ -194,13 +212,110 @@
     });
     return card;
   }
+  // A mockup line that draws a control: MOCKUPCTL of commands/parts.sh, which its awk matches after tolower() (so here
+  // with i, which also keeps A-Z out of the class after the tag).
+  const MOCKUPCTL = /<(button|h[1-6]|a|select|summary|nav)([^a-z0-9_]|$)|role="tab"/i;
+  // The label of control el, as the filing's label check reads it (labels() of pylib/foreman/mockup_labels.py): the
+  // text it holds, each run of white space made one space; a select's is the option it shows (the last marked
+  // selected, or else the first not disabled), by its label attribute when that is not empty, or else by its text; a
+  // nav has none (its links and buttons have their own).
+  function labelOf(el) {
+    const one = (t) => String(t || '').replace(/\s+/g, ' ').trim(), tag = el.localName;
+    if (tag === 'nav') return '';
+    if (tag !== 'select') return one(el.textContent);
+    const opts = Array.from(el.querySelectorAll('option'));
+    const pick = opts.filter((o) => o.hasAttribute('selected')).pop() || opts.find((o) => !o.hasAttribute('disabled'));
+    return pick ? one(pick.getAttribute('label') || pick.textContent) : '';
+  }
+  // The control map of mockup source html (its text as stored; the mockup the batch names, mockupOf) and batch list
+  // (batchOf's): rows, a {line, tag, label, ats} for each line MOCKUPCTL counts, ats the pos of each issue whose range
+  // (mockupRanges, the engine's own reading) holds it, in batch order; bad, a line for each issue whose `Mockup
+  // lines:` line the filing refuses, with its refusal. tag: the tag
+  // matched, or the one whose start tag holds role="tab" ('tab' when no tag holds it). The label is that of the
+  // control's own markup alone, from its start tag to its own end tag (or the end of the text), read by the browser's
+  // HTML parser (labelOf): so its text on later lines and a select's option are read whole, and no other part of the
+  // mockup (a comment, a script, a tag left open, such as an <iframe> named in a script comment) can change it. A
+  // control in a script's template string is read the same way: its label is then the text it holds in the source.
+  function controlRows(html, list) {
+    const src = String(html), lines = src.split('\n');
+    const bad = [], ranges = list.map((x) => {
+      const r = x.ui ? x.mockupRanges : [];
+      if (typeof r === 'string') bad.push(`The filing will refuse ${x.pos}: ${r}`);
+      return Array.isArray(r) ? r : [];
+    });
+    const rows = [];
+    let off = 0;
+    lines.forEach((l, i) => {
+      const m = MOCKUPCTL.exec(l), line = i + 1;
+      if (m) {
+        const start = m[1] ? off + m.index : src.lastIndexOf('<', off + m.index);
+        const t = start < 0 ? null : /^<([a-z][a-z0-9-]*)/i.exec(src.slice(start, start + 64));
+        const tag = t ? t[1].toLowerCase() : 'tab';
+        const end = t ? new RegExp(`</${tag}(?=[\\s/>])[^>]*>?`, 'ig') : null;
+        if (end) end.lastIndex = start;
+        const close = end && end.exec(src), stop = close ? close.index + close[0].length : src.length;
+        const box = t ? new window.DOMParser().parseFromString(`<template>${src.slice(start, stop)}</template>`, 'text/html').querySelector('template') : null;
+        const el = box && box.content.firstElementChild;
+        rows.push({ line, tag, label: el ? labelOf(el) : '',
+          ats: list.filter((x, k) => ranges[k].some(([a, b]) => a <= line && line <= b)).map((x) => x.pos) });
+      }
+      off += l.length + 1;
+    });
+    return { rows, bad };
+  }
+  // The mockup version of the control map of a plan whose versions are vs (PLAN_MOCKUP.versionsOf's list, oldest first)
+  // and whose batch list (batchOf's) names a mockup or none: {v} the version the batch names, as the filing checks the
+  // batch against it, else the newest; {why} when the batch names one the plan does not list, or one whose digest is
+  // not the batch's (batchMockupSha: a filing froze it, then the mockup was saved again under that name); {} when the
+  // plan has no version.
+  // Bug: the map read the newest version, so a shorter mockup saved after the batch showed a refusal the filing never
+  // gives; and it matched the name alone, so a filed batch's chips went on the controls of a mockup saved again.
+  function mockupOf(vs, list) {
+    const name = list.length ? list[0].batchMockup : null, sha = list.length ? list[0].batchMockupSha : undefined;
+    if (!vs.length) return {};
+    if (name === null) return { v: vs[vs.length - 1] };
+    const v = vs.find((x) => x.name === name);
+    if (!v) return { why: `The batch names the mockup ${name}, which the plan does not list.` };
+    if (sha !== undefined && v.digest !== sha) return { why: `The mockup \`${name}\` was saved again after the batch was filed with it, so the map does not show it.` };
+    return { v };
+  }
+  // The mockup of the control map of versions vs and batch b (batchOf's): mockupOf's, or {why} for a refused batch,
+  // which names no mockup the Board can read (planbatch() refuses one whose mockup the plan no longer has).
+  // Bug: a refused batch was drawn on the newest mockup, with No issue chips, in place of the one it names.
+  function mapOf(vs, b) {
+    if (b.refused) return { why: 'The stored batch is refused, so the map shows no mockup. Run preflight to see why, such as a mockup the batch names that the plan no longer has.' };
+    return mockupOf(vs, b.list);
+  }
+  // The Mockup control map of plan p and its batch b (batchOf's), built like decisionsEl: a row a control line of the
+  // mockup version mapOf picks, its source as PLAN_MOCKUP.readDoc reads it (once a version; api.paint draws it once
+  // read). Each refusal shows through the shared text part, so a value in backticks is a code span.
+  function controlsEl(h, ctx, api, b) {
+    const p = api.plan, card = h('div', 'why-block plan-file-controls'), m = mapOf(window.PLAN_MOCKUP.versionsOf(p).list, b);
+    const bad = (s) => { const c = ctx.chip('', 'bad'); fill(ctx, c.lastChild, s); return c; };
+    card.append(h('strong', 'why-label', 'Mockup control map (verified MOCKUPCTL)'));
+    if (m.why) { card.append(bad(m.why)); return card; }
+    if (!m.v) { card.append(h('span', 'why-line board-from', 'The plan has no mockup.')); return card; }
+    const doc = window.PLAN_MOCKUP.readDoc(api.repo, p, m.v, api.paint, true);
+    if (doc.failed) { card.append(bad(`The mockup could not be read: ${doc.failed}`)); return card; }
+    if (typeof doc.text !== 'string') { card.append(h('span', 'why-line board-from', 'Reading the mockup')); return card; }
+    const rs = controlRows(doc.text, b.list);
+    rs.bad.forEach((s) => card.append(bad(s)));
+    const { rows } = rs;
+    rows.forEach((r) => {
+      const row = h('span', 'why-line plan-bar-row plan-file-ctl');
+      row.dataset.line = String(r.line);
+      row.append(fill(ctx, h('span'), `M${r.line} ${r.tag} "${r.label}"`), ...(r.ats.length ? r.ats.map((at) => ctx.chip(at, 'info')) : [ctx.chip('No issue', 'warn')]));
+      card.append(row);
+    });
+    return card;
+  }
   // The words of the draft turn that Draft the issues again arms on plan p: the planner gets the whole talk, so what
   // you asked in the chat (the wording of an issue, say) reaches it.
   const draftLabel = (p) => `Draft the issues of plan ${p.id} again from its decisions, its newest mockup and what you said in the chat`;
-  // Stage 5 drawn from api: {plan, dr, busy, preflight(), file(), arm(act, body, label), approve(at, text), decision(id)}
-  // (plan-page.js's; arm, its armNewest(): an action armed in the bar on the plan's planRev),
-  // with the nodes of tail (the stepper's foot and the chat) under it in the left column; the preview is the right
-  // column, the full height of both, so it stays in view while the page scrolls down to the chat.
+  // Stage 5 drawn from api: {plan, repo, dr, busy, paint(), preflight(), file(), arm(act, body, label), approve(at, text),
+  // decision(id)} (plan-page.js's; arm, its armNewest(): an action armed in the bar on the plan's planRev),
+  // in a node that holds the split (the left column, then the sticky preview) and, after it at full width, the nodes
+  // of tail (the chat, then the stepper's foot), as the mockup orders them.
   function el(h, ctx, api, tail) {
     const p = api.plan, st = stateOf(api.dr, p.id), b = batchOf(p), { list, error, refused } = b, f = filingOf(p, list.length), filing = f.filing;
     const sec = h('section', 'plan-stage plan-file'), box = h('div', 'plan-file-preview'), pre = h('div', 'plan-file-pre');
@@ -209,7 +324,7 @@
     sec.append(h('h3', 'board-head', `5. File held issues (${counted(b, (n) => `${n} in batch`, 'batch refused')})`),
       fill(ctx, h('p', 'board-from'), 'The batch is filed in order: @1 is the umbrella, and each child is attached to it. Each issue is filed held. A UI child gets the approved mockup.'));
     [error, f.error].filter(Boolean).forEach((e) => sec.append(ctx.chip(e, 'bad')));
-    sec.append(decisionsEl(h, ctx, p, api, list.length));
+    sec.append(decisionsEl(h, ctx, p, api, list.length), controlsEl(h, ctx, api, b));
     box.id = 'plan-file-preview'; box.dataset.plan = p.id;
     const run = h('button', 'btn', api.busy ? 'Checking…' : 'Run preflight');
     run.type = 'button'; run.id = 'plan-preflight'; run.disabled = api.busy || !(list.length || refused) || Boolean(filing);
@@ -240,9 +355,11 @@
     list.forEach((x) => box.append(issueEl(h, ctx, x, filing ? filing.issues[x.at - 1] : null, st, api)));
     if (refused) box.append(h('p', 'board-from', REFUSED));
     else if (!list.length && !error) box.append(h('p', 'board-from', 'The plan has no batch yet. Ask the planner in the chat to store one as its decision batch.'));
-    col.append(sec, ...tail);
+    const page = h('div', 'plan-file-page');
+    col.append(sec);
     split.append(col, box);
-    return split;
+    page.append(split, ...tail);
+    return page;
   }
-  window.PLAN_FILE = { batchOf, filingOf, visibleNeed, statesOf, stateOf, gate, recovery, hold, decisionsHead, el };
+  window.PLAN_FILE = { batchOf, filingOf, visibleNeed, statesOf, stateOf, gate, recovery, hold, decisionsHead, controlRows, mockupOf, mapOf, el };
 })();

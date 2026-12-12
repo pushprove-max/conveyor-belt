@@ -594,6 +594,22 @@ class PlanRoutes(unittest.TestCase):
         got = {k: r.headers.get_all(k) for k in want}
         self.assertEqual(got, {k: [v] for k, v in want.items()}, f'mockup_headers: GET {MOCKUP_GET} sent {got}')
 
+    def test_mockup_source_goes_out_whole_as_plain_text(self):
+        # Bug it catches: stage 5's Mockup control map counted the lines of the cleaned page, so a control in a script
+        # mockup_clean() drops was lost and each later control got the line of another; or the source went out as a
+        # page a browser runs, or with a frame token, which only the lab's frame may note.
+        page = '<html><body>\n<script>v.innerHTML = "<button>Theme</button>"</script>\n<button>Go</button>\n</body></html>'
+        dh.write(MOCKUP, page)
+        url = mockup_get(page) + '&source=1'
+        r = dh.get(url, self.adm)
+        self.assertEqual((r.status, r.text), (200, page), f'mockup_source: GET {url} answered {r!r}')
+        want = {'Content-Type': 'text/plain; charset=utf-8', 'X-Content-Type-Options': 'nosniff',
+                'Content-Security-Policy': dh.get(mockup_get(page), self.adm).headers.get('Content-Security-Policy')}
+        got = {k: r.headers.get_all(k) for k in want}
+        self.assertEqual(got, {k: [v] for k, v in want.items()}, f'mockup_source_headers: GET {url} sent {got}')
+        for bad in (mockup_get(page) + '&source=0', url + '&frame=' + 'a' * 32):
+            self.assertEqual(dh.get(bad, self.adm).status, 400, f'mockup_source_refused: GET {bad}')
+
     def test_mockup_clean_keeps_only_what_its_allowlist_names(self):
         # Bug it catches: a script, an event handler or an outside URL that gets past the rewrite in a shape a plain
         # pattern misses: a self-closing or SVG script, a CSS escape that spells url(, image-set() of a string, @import,

@@ -307,11 +307,8 @@ button, input { font: inherit; color: inherit; }
 .plan-step:disabled { opacity: .45; cursor: not-allowed; }
 .plan-step[aria-current="step"] { border-color: var(--accent); background: color-mix(in srgb, var(--info-bg) 55%, var(--surface)); color: var(--text); font-weight: 700; }
 .plan-step-done { border-color: var(--ok); color: var(--text); }
-/* Under 700 px (a width of 699 px or less) the 5 stage buttons wrap to 2 rows; after .plan-step, so it wins. */
-@media (max-width: 699px) {
-  .plan-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .plan-step { flex-direction: column; align-items: flex-start; gap: var(--sp-1); padding: var(--sp-2); }
-}
+/* At 900 px and below the 5 stage buttons wrap to 2 columns, as the mockup's stepper. */
+@media (max-width: 900px) { .plan-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .plan-step-num { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
   font-family: var(--mono); font-size: var(--fs-xs); font-weight: 800; background: var(--surface-2); border: 1px solid var(--border); }
 .plan-step[aria-current="step"] .plan-step-num { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
@@ -328,12 +325,14 @@ button, input { font: inherit; color: inherit; }
 .plan-source[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); font-weight: 700; }
 .plan-start-seats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: var(--sp-3); align-items: start; }
 .plan-cap { width: 10ch; }
+.plan-ground-steps { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-2); font-family: var(--mono); font-size: var(--fs-xs); }
 .plan-brief { min-height: 6rem; resize: vertical; font-family: var(--mono); }
 .plan-seats { display: flex; flex-direction: column; gap: var(--sp-2); }
 .plan-seat, .plan-resume-row, .plan-bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .plan-seat-name { min-width: 6rem; }
 .plan-seat .field.plan-seat-other { flex: 1 1 14ch; }
-.plan-start-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.plan-start-foot, .plan-resume-head, .mock-pins-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sp-2); }
 .plan-bar { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-2) var(--sp-3); border: 1.5px solid var(--warn);
   border-radius: var(--radius-sm); background: var(--warn-bg); }
 .plan-bar-what { flex: 1 1 20ch; min-width: 0; overflow-wrap: anywhere; }
@@ -351,7 +350,10 @@ button, input { font: inherit; color: inherit; }
   border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
 .opt-card[aria-pressed="true"] { background: var(--surface-2); border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
 .opt-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); }
-.opt-letter { font-family: var(--mono); font-weight: 700; }
+/* An option's letter is a framed badge, in the accent's colours on the option chosen. */
+.opt-letter { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: var(--radius-sm);
+  background: var(--surface-2); border: 1px solid var(--border); font-family: var(--mono); font-size: var(--fs-xs); font-weight: 700; }
+.opt-card[aria-pressed="true"] .opt-letter { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .opt-what, .opt-pro, .opt-con { overflow-wrap: anywhere; }
 /* An option's small layout picture (plan-decisions.js preview()), as the mockup's: empty blocks in a framed box. */
 .opt-preview { display: block; justify-self: stretch; height: 74px; padding: var(--sp-2); overflow: hidden; border: 1px solid var(--border);
@@ -460,17 +462,24 @@ h4.plan-md-h { color: var(--muted); }
 .mock-curtain > .mock-frame { position: absolute; inset: 0; }
 .mock-diff { display: flex; flex-direction: column; gap: var(--sp-2); }
 @media (max-width: 900px) { .mock-grid, .mock-two { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 900px) { .plan-dec-layout { grid-template-columns: minmax(0, 1fr); } }
+/* At 900 px and below the rail stays a list down the page (Setup's rail turns to a row there), and the option cards
+   are one column. */
+@media (max-width: 900px) {
+  .plan-dec-layout { grid-template-columns: minmax(0, 1fr); }
+  .plan-dec-rail .onboard-steps { flex-direction: column; }
+  .plan-dec-main .options-grid { grid-template-columns: minmax(0, 1fr); }
+}
 /* Plan's File held issues (stage 5, parts/plan-file.js): the batch preview stays in view under the head as the page
    scrolls, and scrolls inside itself; each issue is a card with its states as chips and its exact Markdown body as
    written, wrapped with no sideways scroll. */
 .plan-file-preview { position: sticky; top: calc(var(--head-h, 64px) + var(--sp-2)); max-height: calc(100vh - var(--head-h, 64px) - 2 * var(--sp-2));
   overflow-y: auto; display: flex; flex-direction: column; gap: var(--sp-2); }
-/* Its grid row is as tall as the left column (the stage, the foot and the chat), so the preview sticks down to the
-   chat. On a narrow screen the preview comes first, above that column. */
+/* The split holds the left column (the stage's heading, decisions and control map) beside the preview; the foot and
+   the chat come after the split, full width (.plan-file-page). At 960 px and below the split is one column: the left
+   column first, then the preview. */
 .plan-file-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(22rem, 1.15fr); gap: var(--sp-3); align-items: start; }
-.plan-file-col { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
-@media (max-width: 900px) { .plan-file-split { grid-template-columns: minmax(0, 1fr); } .plan-file-preview { position: static; max-height: none; order: -1; } }
+.plan-file-page, .plan-file-col { display: flex; flex-direction: column; gap: var(--sp-3); min-width: 0; }
+@media (max-width: 960px) { .plan-file-split { grid-template-columns: minmax(0, 1fr); } .plan-file-preview { position: static; max-height: none; } }
 .plan-file-pre { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
 .plan-file-issue { display: flex; flex-direction: column; gap: var(--sp-1); padding: var(--sp-2) var(--sp-3); border: 1px solid var(--surface-2);
   border-radius: var(--radius-sm); }

@@ -485,3 +485,26 @@ test('a confirmed review still goes when another running plan is opened before i
   assert.ok(w.logAsks.includes(`api/plans/${other.id}/log?repo=sample&cursor=0`), 'the opened plan\'s run is followed');
   assert.deepEqual(await endDraft(w, 'done'), [`api/plans/${PLAN.id}/draft`, `api/plans/${PLAN.id}/review`]);
 });
+
+// Issue 3269 (D4, D9). Bug it catches: Review plan shows no cost, so the owner confirms a paid round without seeing
+// it; the figure leaves out the Judge or keeps the last list's seatUsd; or a seat with no cost gives a figure too low.
+test('Review plan shows the round\'s estimate from the plan list and arms the review', async () => {
+  // The one Codex reviewer at $0.26 and the Claude Judge at $0.50: $0.76 in all.
+  const costs = (codex) => ({ ...PLAN, seatUsd: [...(codex === null ? [] : [{ cli: 'codex', model: 'gpt-6.1-sol', effort: 'medium', usd: codex, n: 1 }]),
+    { cli: 'claude', model: 'claude-opus-5-5', effort: 'high', usd: 0.5, n: 1 }] });
+  const w = await page(4, costs(0.26));
+  const btn = () => $(w, '#plan-rv-run');
+  assert.equal(btn().textContent, 'Review plan (~$0.76)');
+  assert.equal(btn().className, 'btn btn-primary', 'the button keeps its class');
+  assert.equal(btn().previousElementSibling, $(w, '#plan-rv-add'), 'beside + Add reviewer, in the mockup\'s order (M2454-2455)');
+  [...w.document.querySelectorAll('button')].find((b) => b.textContent === 'Review plan (~$0.76)').click();
+  await settle();
+  assert.ok($(w, '#plan-confirm'), 'the bar has its confirm');
+  assert.match($(w, '#plan-bar').textContent, /plan review/);
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([costs(0.4)]) });
+  advance(w, 30000); await settle(); await settle();  // the page's own 30 s list read, while no plan runs
+  assert.equal(btn().textContent, 'Review plan (~$0.90)', 'the next list read shows the new figure');
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([costs(null)]) });
+  advance(w, 30000); await settle(); await settle();
+  assert.equal(btn().textContent, 'Review plan (no estimate)', 'a reviewer seat with no seatUsd gives no figure');
+});

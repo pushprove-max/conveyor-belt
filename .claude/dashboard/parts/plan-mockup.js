@@ -93,7 +93,7 @@
     if (!obj(dr.mock)) dr.mock = {};
     if (!dr.mock[plan.id]) {
       const pins = pinsOf(plan);
-      dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: false, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
+      dr.mock[plan.id] = { version: '', viewport: 'desktop', theme: 'dark', tool: 'pin', fit: true, pins, seq: Math.max(0, ...pins.map((p) => p.num)),
         draft: null, reply: null, undo: null, undid: new Map(), said: '', dropped: [], keep: null, unkept: false, active: '', mark: { x: 50, y: 50 }, drag: null, cmp: { a: '', b: '', mode: 'side', split: 50 },
         seen: plan, held: plan, put: { gen: 0, busy: false, again: false, waiting: false, fail: '', known: [canon(pins)], base: clone(pins), at: rawPins(plan), ended: 0, took: BEGAN.get(plan) || 0, stale: false, made: 0, kept: 0, lost: new Set() } };
     }
@@ -294,27 +294,37 @@
     st.draft.why = 'Save or cancel this note before you put another.'; api.paint(); quiet('plan-pin-text');
     return true;
   }
-  // repo, plan, name and digest -> {busy, controls, failed, plan}: a version's controls as read, under plan record plan
+  // repo, plan, name and digest (and `source` for its source) -> {busy, controls, text, failed, plan}: a version's
+  // controls, or its source text, as read, under plan record plan
   const docs = new Map();
-  const docKey = (repo, id, v) => [repo, id, v.name, v.digest].join('\n');
-  // Version v of plan id read now, by its name and digest: a promise of its controls, or of the server's refusal.
-  function fetchDoc(repo, id, v) {
+  const docKey = (repo, id, v, source) => [repo, id, v.name, v.digest, ...(source ? ['source'] : [])].join('\n');
+  // Version v of plan id read now, by its name and digest: a promise of its controls (those of the page the lab's frame
+  // shows, which the server cleans), or with source of its text as stored (&source=1, text/plain only), or of the
+  // server's refusal. Stage 5's Mockup control map counts the lines of the source, as the filing does (bug: it counted
+  // the cleaned page's, which has no script, so a control a script draws was lost and later ones took another line).
+  function fetchDoc(repo, id, v, source) {
     if (typeof window.fetch !== 'function') return Promise.reject(new Error('this browser cannot read it'));
-    return window.fetch(mockUrl(repo, id, v))
-      .then((res) => (res.ok ? res.text() : Promise.reject(Object.assign(new Error(`the server answered ${res.status}`), { status: res.status }))))
-      .then((t) => controlsOf(new window.DOMParser().parseFromString(String(t), 'text/html')));
+    return window.fetch(`${mockUrl(repo, id, v)}${source ? '&source=1' : ''}`)
+      .then((res) => {
+        if (!res.ok) return Promise.reject(Object.assign(new Error(`the server answered ${res.status}`), { status: res.status }));
+        const t = String((res.headers && res.headers.get('Content-Type')) || '');
+        return !source || t.split(';')[0].trim() === 'text/plain' ? res.text()
+          : Promise.reject(new Error(`the server gave ${t || 'no type'}, not the source as text/plain: restart the Board's server`));
+      })
+      .then((t) => (source ? String(t) : controlsOf(new window.DOMParser().parseFromString(String(t), 'text/html'))));
   }
   const failure = (e) => (e && e.message) || String(e);
-  // The controls of version v of plan record plan, read once (done: called when the read ends); null until read. A
+  // The controls of version v of plan record plan, or with source its source text (stage 5's Mockup control map,
+  // parts/plan-file.js), read once (done: called when the read ends); null until read. A
   // failed read is kept only while plan is the record in view: once the plan list is read again (each read gives new
   // records), the version is read again, as it may be back at its digest.
-  function readDoc(repo, plan, v, done) {
-    const k = docKey(repo, plan.id, v), was = docs.get(k);
+  function readDoc(repo, plan, v, done, source) {
+    const k = docKey(repo, plan.id, v, source), was = docs.get(k);
     if (was && !(was.failed && was.plan !== plan)) return was;
-    const r = { busy: true, controls: null, failed: '', plan };
+    const r = { busy: true, controls: null, text: null, failed: '', plan };
     docs.set(k, r);
-    fetchDoc(repo, plan.id, v)
-      .then((c) => { r.controls = c; }, (e) => { r.failed = failure(e); })
+    fetchDoc(repo, plan.id, v, source)
+      .then((c) => { if (source) r.text = c; else r.controls = c; }, (e) => { r.failed = failure(e); })
       .finally(() => { r.busy = false; done(); });
     return r;
   }
@@ -324,7 +334,7 @@
   // serves v by its digest, or of why not (whole: of {why, status}, the server's answer, 409 for v saved again); on a
   // failure the lab is drawn again, and its layer then takes no pin or box.
   function frameCheck(api, v, whole) {
-    const k = docKey(api.repo, api.plan.id, v), keep = (controls, failed) => docs.set(k, { busy: false, controls, failed, plan: api.plan });
+    const k = docKey(api.repo, api.plan.id, v), keep = (controls, failed) => docs.set(k, { busy: false, controls, text: null, failed, plan: api.plan });
     return fetchDoc(api.repo, api.plan.id, v).then((c) => { keep(c, ''); return ''; }, (e) => {
       keep(null, failure(e)); api.paint();
       return whole ? { why: failure(e), status: e && e.status } : failure(e);
@@ -466,6 +476,13 @@
     window.setTimeout(() => { if (gen === put.gen) { put.waiting = false; send(); } }, KEEP_MS);
   }
   const where = (p) => p.anchor || `${p.kind} (${Math.round(p.x)}%, ${Math.round(p.y)}%)`;
+  // The text of Update mockup from n open pins, as the mockup words it ("pin(s)", M2421), with the mean cost of a run
+  // of plan p (PLAN_DEC.moreUsd: its runUsd, or of messages, its saved talk, for a record with none), or "no estimate"
+  // when it has none.
+  function sendText(ctx, n, messages, p) {
+    const u = window.PLAN_DEC.moreUsd(messages, p);
+    return `Update mockup from ${n} open pin(s) (${u === null ? 'no estimate' : ctx.money(u, true)})`;
+  }
   // A dropped Undo d of st.dropped (lostSaid()) drawn: its head, then each text in a box of its own with its own Copy.
   function droppedEl(h, ctx, d) {
     const box = h('div', 'board-from mock-said mock-dropped');
@@ -491,13 +508,16 @@
     return bar;
   }
   // Stage 3 drawn from api: {plan, repo, dr, busy, paint() (the page drawn again, the focus kept on the control of
-  // its id), iterate(message, count) (a planner turn armed in the bar), read() (the plan list read again: a promise of
-  // the read, {list, failed}, once it ends)} (plan-page.js's).
+  // its id), iterate(message, count) (a planner turn armed in the bar), pick(n) (stage n opened: Back to decisions),
+  // read() (the plan list read again: a promise of the read, {list, failed}, once it ends)} (plan-page.js's).
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
     sec.dataset.stage = '3';
     keepDropped(ctx, api, st);
-    sec.append(h('h3', 'board-head', '3. Mockup lab'));
+    // The heading's row, where Update mockup goes once a version is in view, as the mockup has them (M2421).
+    const top = h('div', 'mock-pins-head');
+    top.append(h('h3', 'board-head', '3. Mockup lab'));
+    sec.append(top);
     if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
     const { v, vp, here, open } = inView(list, st);
     if (!v) { sec.append(h('p', 'board-from', 'The plan has no mockup to show yet. Ask the planner in the chat below.')); return sec; }
@@ -513,7 +533,9 @@
     if (vp[3] && doc.failed) sec.append(ctx.text.fill(h('p', 'board-from mock-said'), `The Board could not read ${v.name} (${doc.failed}): it may have been saved again. No pin or box can be put on it until the Board reads the plan again.`, '', new Set(), 'why'));
     const grid = h('div', 'mock-grid'), side = h('div', 'mock-pins');
     grid.append(canvas(h, ctx, st, api, v, vp, tool, here), side);
-    side.append(h('strong', null, `Pins on ${v.name} (${vp[1]}, ${st.theme})`));
+    const head = h('div', 'mock-pins-head');
+    head.append(h('strong', null, `Pins on ${v.name} (${vp[1]}, ${st.theme})`), btn(h, 'Back to decisions', 'btn btn-sm btn-quiet', 'plan-mock-back', () => api.pick(2)));
+    side.append(head);
     if (!vp[3]) side.append(h('p', 'board-from', '768px is a preview: pins are kept at 1280px and 390px.'));
     else if (!here.length) side.append(h('p', 'board-from', 'No pins on this version, width and theme.'));
     here.forEach((p) => side.append(pinCard(h, ctx, st, api, p)));
@@ -525,8 +547,10 @@
       side.append(row);
     }
     const n = open.length, msg = open.map((p) => `#${p.num} ${where(p)}${p.kind === 'box' ? ` ${Math.round(p.w)}% x ${Math.round(p.h)}%` : ''}: ${p.note}${p.replies.map((r) => `\n  Reply: ${r}`).join('')}`).join('\n');
-    side.append(btn(h, `Update mockup from ${n} open pin${n === 1 ? '' : 's'}`, 'btn btn-primary', 'plan-pins-send',
-      () => api.iterate(`Update mockup ${v.name} (${vp[1]}, ${st.theme} theme) from these open pins:\n${msg}`, n), api.busy || !n));
+    const send = btn(h, sendText(ctx, n, (api.dr.talk[api.plan.id] || {}).messages, api.plan), 'btn btn-primary', 'plan-pins-send',
+      () => api.iterate(`Update mockup ${v.name} (${vp[1]}, ${st.theme} theme) from these open pins:\n${msg}`, n), api.busy || !n);
+    send.dataset.pins = String(n);  // the count the saved talk's arrival writes the text again with (plan-page.js)
+    top.append(send);
     sec.append(grid);
     return sec;
   }
@@ -880,5 +904,5 @@
     });
     return box;
   }
-  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, change, undo, pinsOn, inView,controlsOf, controlDiff, anchorOf, unsaved, fitStyle, saveNew, el, swap };
+  window.PLAN_MOCKUP = { VIEWPORTS, versionsOf, savedOf, mark, listRead, stateOf, keepPins, change, undo, pinsOn, inView,controlsOf, controlDiff, anchorOf, unsaved, fitStyle, saveNew, readDoc, sendText, el, swap };
 })();

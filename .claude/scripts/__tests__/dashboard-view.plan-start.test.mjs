@@ -5,7 +5,7 @@
 // the one confirmation bar bound to the plan's planRev. Shared setup: dashboard-view.helpers.mjs and
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, cssAt, $, LIST } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, cssAt, advance, $, LIST } from './dashboard-view.helpers.mjs';
 import { v2 } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -256,6 +256,28 @@ test('a Planner CLI switch keeps an effort the new CLI takes', async () => {
   assert.equal($(w, '#plan-planner-effort').value, 'low');
 });
 
+// Bug it catches: the Planner seat with no price beside its name, a price that is not the pack's row of its model
+// (the built-in row shown over the pack's), or an unpriced model with a made-up price in place of "No price (not listed)".
+test('the Planner seat shows its model\'s price per 1M tokens, or No price (not listed)', async () => {
+  const d = full(), rate = (m, i, o) => ({ model: m, input: i, output: o, cacheRead: i / 10 });
+  d.panels.rules.data.prices = { builtIn: [rate('claude-opus-5-5', 4, 20)], aliases: {}, names: {},
+    overrides: { 'claude-opus-5-5': { input: 5, output: 25, cacheRead: 0.5 } }, seen: [], missing: [] };
+  const w = await page('?tab=plan', {}, d), price = () => $(w, '#plan-planner-cli').parentElement.querySelector('.plan-seat-price');
+  assert.equal(price().textContent, '$5 / $25 per 1M', 'the pack\'s row of claude-opus-5-5');
+  assert.equal(price().previousElementSibling.textContent, 'Planner', 'the price is at the right of the strong Planner');
+  choose(w, '#plan-planner-model', 'claude-sonnet-5-5');
+  assert.equal(price().textContent, 'No price (not listed)', 'claude-sonnet-5-5 has no row');
+  // Bug it catches: a name typed in Other… with a trailing space priced as typed, so it missed the row of the model
+  // Start plan sends (trimmed, opencode:<model>).
+  d.panels.rules.data.prices.overrides['opencode:acme/coder-9'] = { input: 3, output: 15, cacheRead: 0.3 };
+  const w2 = await page('?tab=plan', {}, d), price2 = () => $(w2, '#plan-planner-cli').parentElement.querySelector('.plan-seat-price');
+  choose(w2, '#plan-planner-cli', 'opencode');
+  choose(w2, '#plan-planner-model', '*other');
+  type(w2, '#plan-planner-other', 'acme/coder-9 ');
+  $(w2, '#plan-planner-other').dispatchEvent(new w2.Event('change', { bubbles: true }));  // the field's blur
+  assert.equal(price2().textContent, '$3 / $15 per 1M', 'the row of opencode:acme/coder-9');
+});
+
 // Bug it catches: leaving an edited Other… field by a click on Start plan redrew the page on the field's change,
 // between mouse down and mouse up, so Start plan was replaced and the click lost: no confirmation opened.
 test('a click on Start plan that leaves the Other… field keeps its button and arms the start', async () => {
@@ -332,7 +354,7 @@ test('each running plan has its own Stop run, armed on its rev, and a run starte
 // Bug it catches: a style attribute in Stage 1 (the mockup's inline styles copied), or a server's text drawn as HTML;
 // and a record typed for one source kept for the next (an issue number sent as a research report).
 test('Stage 1 draws no inline style, and a plan\'s text shows as text', async () => {
-  const w = await page('?tab=plan', { sample: [{ ...PLAN, state: '<img src=x>' }] });
+  const w = await page('?tab=plan', { sample: [{ ...PLAN, title: '<img src=x>' }] });
   $(w, '#plan-src-issue').click();
   choose(w, '#plan-record', '#41');
   $(w, '#plan-src-report').click();
@@ -393,7 +415,8 @@ test('Resume plan opens an older plan in the stepper and sends nothing', async (
   $(w, '#plan-prev').click();
   assert.equal(at(w), '1', 'Previous stage goes back to Saved plans');
   assert.match($(w, '.plan-head').textContent, /Plan ba9876543210/, 'the older plan stays in view');
-  assert.ok($(w, `#plan-resume-${PLAN.id}`) && !$(w, `#plan-resume-${older.id}`), 'the newest plan can be opened again');
+  // Every saved row keeps Resume plan, the plan in view's too (M1845): an "in view" chip in its place was not in the mockup.
+  assert.ok($(w, `#plan-resume-${PLAN.id}`) && $(w, `#plan-resume-${older.id}`), 'each saved plan, the one in view too, has Resume plan');
   assert.deepEqual(w.planPosts, [], 'opening a plan runs nothing');
   // A start opens the plan it made: the stepper must not stay on the older one opened before it. The host's list
   // holds the new plan once it is started (`plan list`, newest first).
@@ -501,4 +524,106 @@ test('the Budget cap chip shows the cap typed, and the start sends it', async ()
   $(w, '#plan-start').click(); $(w, '#plan-confirm').click();
   await settle(); await settle();
   assert.equal(w.planPosts[0].body.usd, 7.5);
+});
+
+// Issue 3267. Bug it catches: Saved plans showed "Plan <id>" alone, with no title and no spend, so the owner could
+// not tell saved plans apart (M1836-1845); and a title changed in the plan list stayed old until the page reloaded.
+test('Recent saved plans show each plan\'s title, id chip and spend, and a new title on the next list read', async () => {
+  const older = { ...PLAN, id: 'ba9876543210', title: 'Retry list', spent: 1.25 };
+  const plans = { sample: [{ ...PLAN, title: 'Settings layout' }, older, { ...PLAN, id: 'aaaaaaaaaaaa', title: '', spent: null }] };
+  const w = await page('?tab=plan', plans);
+  const rows = () => [...w.document.querySelectorAll('.plan-resume-row')];
+  const chips = (r) => [...r.querySelectorAll('.chip')].map((c) => c.textContent);
+  assert.match($(w, '.plan-resume').textContent, /Recent saved plans \(Resume without re-grounding\)Host folder: \$ST\/plans\//);
+  // A named region, so that a screen reader still reaches the saved plans once their h3 became the mockup's strong.
+  const named = w.document.getElementById($(w, '.plan-resume').getAttribute('aria-labelledby'));
+  assert.equal(named && named.textContent, 'Recent saved plans (Resume without re-grounding)', 'the saved plans region has its name');
+  assert.deepEqual(rows().map((r) => r.querySelector('strong').textContent), ['Settings layout', 'Retry list', 'Plan aaaaaaaaaaaa'], 'a record with no title shows Plan <id>');
+  assert.deepEqual(rows().map((r) => chips(r)[0]), [PLAN.id, older.id, 'aaaaaaaaaaaa'], 'each row has its id chip');
+  assert.ok(rows()[1].querySelector('.chip').classList.contains('chip-quiet'), 'the id chip is quiet');
+  // Bug it catches (follow-up of 3267): the row had no M1842 chip; each Board plan is not the mockup's example, so
+  // each row shows "Fresh plan" in the ok tone.
+  assert.deepEqual(rows().map((r) => chips(r)[1]), ['Fresh plan', 'Fresh plan', 'Fresh plan'], 'each row has the Fresh plan chip');
+  assert.ok(rows()[1].querySelectorAll('.chip')[1].classList.contains('chip-ok'), 'the Fresh plan chip has the ok tone');
+  assert.match(rows()[1].textContent, /\$1\.25 spent/);
+  assert.match(rows()[2].textContent, /not priced/, 'a spend with no price says so');
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([plans.sample[0], { ...older, title: 'Retry list, renamed' }, plans.sample[2]]) });
+  advance(w, 30000); await settle(); await settle();  // the page's own 30 s list read, while no plan runs
+  assert.equal(rows()[1].querySelector('strong').textContent, 'Retry list, renamed', 'the second draw shows the new title');
+});
+
+// Issue 3271. Bug it catches: stage 1 with no grounding chip or strip (M1791, M1824-1832), a state taken from no
+// plan, or one that stays old after the plan list gives the plan in view a new `ground`.
+test('the grounding chip and steps show pending with no plan, then the plan in view\'s ground on each list read', async () => {
+  const plans = { sample: [] }, w = await page('?tab=plan', plans);
+  const chip = () => $(w, '#plan-ground-chip'), steps = () => [...w.document.querySelectorAll('.plan-start .plan-ground-steps .chip')];
+  const tone = (el, t) => el.classList.contains(`chip-${t}`);
+  assert.equal(chip().textContent, 'Grounding: pending');
+  assert.ok(tone(chip(), 'quiet'), 'pending is quiet');
+  assert.deepEqual(steps().map((s) => s.textContent), ['1. Sync read-only worktree', '2. Read pack and area rules', '3. Harvest :root CSS tokens', '4. Generate grounded decisions']);
+  assert.equal(w.document.querySelectorAll('.plan-ground-steps > .board-from').length, 3, 'an arrow between each 2 steps');
+  const read = async (ground) => { plans.sample = [{ ...PLAN, ground }]; advance(w, 30000); await settle(); await settle(); };
+  await read('running');
+  assert.equal(chip().textContent, 'Grounding: running');
+  assert.ok(tone(chip(), 'info') && tone(steps()[0], 'info'), 'running: the chip and step 1 are info');
+  assert.ok(steps().slice(1).every((s) => tone(s, 'quiet')), 'steps 2 to 4 stay quiet');
+  await read('complete');
+  assert.equal(chip().textContent, 'Grounding: complete');
+  assert.ok(tone(chip(), 'ok') && tone(steps()[0], 'quiet'), 'complete: the chip is ok and step 1 quiet');
+  await read('failed');
+  assert.ok(tone(chip(), 'bad') && tone(steps()[0], 'quiet'), 'failed: the chip is bad and step 1 quiet');
+});
+
+// Issue 3267. Bug it catches: the seat menus listed raw model ids (claude-opus-5-5), not the names the pack gives them.
+test('the Planner model menu shows the pack\'s model name, with the raw id as its value', async () => {
+  const d = full();
+  d.panels.rules.data.prices = { overrides: { 'claude-opus-5-5': { name: 'Claude Opus 5.5' } } };
+  const w = await page('?tab=plan', {}, d);
+  choose(w, '#plan-planner-cli', 'claude');
+  const opts = [...$(w, '#plan-planner-model').options];
+  assert.equal(opts.find((o) => o.value === 'claude-opus-5-5').textContent, 'Claude Opus 5.5');
+  assert.equal(opts.find((o) => o.value === 'claude-sonnet-5-5').textContent, 'claude-sonnet-5-5', 'a model the pack does not name keeps its id');
+});
+
+// Issue 3269 (D5, D6). Bug it catches: the stepper draws no plan spend on stage 1 (M1562), or keeps an old figure after
+// the plan list gives the plan in view a new `spent`.
+test('the stepper shows the plan in view\'s spend of its cap on stage 1, and the new spend on the next list read', async () => {
+  const plans = { sample: [] }, w = await page('?tab=plan', plans);
+  const spend = () => [...w.document.querySelectorAll('.plan-stepper-top .fact-measure')].find((m) => m.querySelector('.fact-label').textContent === 'Plan spend');
+  const value = () => spend().querySelector('.fact-value').textContent;
+  assert.equal(value(), 'no plan open');
+  const read = async (spent) => { plans.sample = [{ ...PLAN, spent }]; advance(w, 30000); await settle(); await settle(); };
+  await read(1.25);
+  assert.equal(at(w), '1', 'the stepper is on stage 1');
+  assert.equal(value(), '$1.25 / $5.00');
+  await read(2.5);
+  assert.equal(value(), '$2.50 / $5.00', 'the next list read shows the new spend');
+  await read(null);
+  assert.equal(value(), 'not priced');
+});
+
+// Issue 3269 (D1, D7). Bug it catches: Start plan shows no cost before a paid run (M1794), counts a plan with no
+// runUsd as $0 in the mean, or keeps an old figure after the plan list gives a new `runUsd`.
+test('Start plan shows the mean runUsd of the plan list, no estimate with none, and the new mean on the next list read', async () => {
+  const plans = { sample: [{ ...PLAN, runUsd: 0.1 }, { ...PLAN, id: 'ba9876543210', runUsd: 0.3 }, { ...PLAN, id: 'abcdefabcdef', runUsd: null }] };
+  const w = await page('?tab=plan', plans);
+  const btn = () => $(w, '#plan-start');
+  assert.equal(btn().textContent, 'Start plan (est. ~$0.20)');
+  assert.equal(btn().className, 'btn btn-primary', 'the button keeps its class');
+  plans.sample = [{ ...PLAN, runUsd: 0.5 }];
+  advance(w, 30000); await settle(); await settle();  // the page's own 30 s list read, while no plan runs
+  assert.equal(btn().textContent, 'Start plan (est. ~$0.50)', 'the next list read shows the new figure');
+  plans.sample = [PLAN];
+  advance(w, 30000); await settle(); await settle();
+  assert.equal(btn().textContent, 'Start plan (no estimate)');
+});
+
+// Issue 3269 (D2). Bug it catches: the button with its estimate no longer arms the start of a new plan in the bar.
+test('a click on Start plan with its estimate shows the confirm of a new plan in the bar', async () => {
+  const w = await page('?tab=plan', { sample: [{ ...PLAN, runUsd: 0.16 }] });
+  type(w, '#plan-brief', 'Add a retry list');
+  const btn = [...w.document.querySelectorAll('button')].find((b) => b.textContent === 'Start plan (est. ~$0.16)');
+  btn.click();
+  assert.ok($(w, '#plan-confirm'), 'the bar has its confirm');
+  assert.match(barText(w), /Start a new plan on claude · claude-opus-5-5 · high/);
 });

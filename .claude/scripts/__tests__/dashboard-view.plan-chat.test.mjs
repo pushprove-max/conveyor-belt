@@ -486,7 +486,8 @@ test('saved decision, plan and issues blocks and a saved mockup show as links th
   const dec = (id, title) => `\`\`\`decision\n${json(id, title)}\n\`\`\``, draft = '```plan\n1. First step\n```\n\n```issues\n[{"title":"a"},{"title":"b"}]\n```';
   // D-02 first, so stage 2 opens on it: the link must move it to D-01. A fresh draft: its batch is stored (the plan
   // list's batch, planbatch()), and its review has not passed yet.
-  const item = (at, title) => ({ at, title, body: '## Cause\nx', ui: false, seen: 'none', section: null, approved: false, benefit: 'ok' });
+  const item = (at, title) => ({ at, title, body: '## Cause\nx', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null,
+    approved: false, benefit: 'ok' });
   const sha = (c) => c.repeat(64), plan = { ...PLAN, planRev: 2, run: 6, draftRun: 6, saved: { decision: true, mockup: true, review: false, filed: false },
     decisions: [DECISIONS[1], DECISIONS[0]], decisionNames: ['d2', 'd1'], batch: [item(1, 'a'), item(2, 'b')], filing: null,
     mockups: [{ name: 'v1', sha256: sha('a') }, { name: 'v2', sha256: sha('b') }, { name: 'v3', sha256: sha('c') }] };
@@ -547,13 +548,17 @@ test('a saved-talk read that failed is asked for again at the next draw, its err
   assert.equal(log.split('could not read the saved talk').length, 2, 'the error is said once');
 });
 
-// Bug it catches: the console missing on a stage, an inline style, or user or model text drawn as markup.
-test('the chat console shows on stages 1 to 5 with no inline style, and draws typed text as text', async () => {
+// Bug it catches: the console missing on a stage, an inline style, or user or model text drawn as markup; or the
+// stepper's foot (Previous stage, Next stage) drawn above the chat on a stage, where the mockup has it under the chat
+// on every stage (stages 1 to 4 had it above, so the Board's default view, stage 1, did not match the mockup).
+test('the chat console shows on stages 1 to 5 above the foot, with no inline style, and draws typed text as text', async () => {
   const all = { decision: true, filed: true, mockup: true, review: true };
   const w = await page([{ ...PLAN, model: '<img src=x>', saved: all }]);
   for (const n of [1, 2, 3, 4, 5]) {
     $(w, `#plan-stage-${n}`).click();
     assert.ok($(w, `.plan-stage[data-stage="${n}"]`) && $(w, '#plan-chat #plan-chat-input'), `stage ${n}`);
+    assert.ok($(w, '#plan-chat').compareDocumentPosition($(w, '#plan-next')) & w.Node.DOCUMENT_POSITION_FOLLOWING,
+      `stage ${n}: the foot comes after the chat, as in the mockup`);
   }
   await chat(w, '/<i>x</i>');
   const p = $(w, '#panel-plan');

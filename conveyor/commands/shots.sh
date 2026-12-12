@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-# `conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]`: pictures of a card's approved
+# `conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] [--mockup-click <label>]...`: pictures of a card's approved
 # mockup and of the page it changes, in a real browser, so a card can see spacing, colour and wrapping, which the text
-# compare (.claude/scripts/mockup-diff.mjs, in jsdom) cannot. It writes four PNG files, the mockup and the page each at
-# SHOTS_WIDTHS CSS pixels wide, each the full page up to SHOTS_HIGH pixels high, to <worktree>.shots/ beside the
-# worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
+# compare (.claude/scripts/mockup-diff.mjs, in jsdom) cannot. It writes PNG files, the mockup (once loaded, and again
+# in each view a click opens: each stage and tab, or with --mockup-click labels after each label, clicked in order) and the page, each at
+# SHOTS_WIDTHS CSS pixels wide (660 is the Board's narrow layout, between the wide page and the phone), each the full
+# page up to SHOTS_HIGH pixels high, to <worktree>.shots/ beside the worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
 # mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused); with no dock part, dock=closed is added after address(). The folder and the run count go when the card ends
 # (mutclear(), lib/push.sh).
-# The mockup can be a generated page, so it is untrusted: the browser never opens it from disk. Its bytes, read once,
-# are served alone over an ephemeral 127.0.0.1 port with a `script-src 'none'; sandbox` CSP, the tab's scripts are
+# The mockup can be a generated page, so it is untrusted: the browser never opens it from disk. Read once, its scripts
+# run only in mockup-diff.mjs's locked-down child (drawn()), which makes the clicks and gives each drawn view with no
+# script and no on... attribute left (with no jsdom to load and no label, the file as read is the one view:
+# shotViews()). Those views alone are served over an ephemeral 127.0.0.1 port with a `script-src 'none'; sandbox` CSP, the tab's scripts are
 # off (DevTools) and each request to another origin fails; a browser that refuses either takes no picture (exit 1).
 # The page argument runs its scripts only when it is a file of the checkout shots runs in or a copy of a file the
 # primary checkout's HEAD or the Board folder of the plugin the Board service runs holds, as the installed Board's page is (shotstrusted(), never by its text); any other page, such as a generated mockup given as the
@@ -27,10 +30,10 @@
 #   next ends 5. The start of each fix round (began(), lib/card.sh) removes the count.
 # - The browser is the newest Chromium that Playwright installed on the host (shotsbin); with none the run ends 6, and
 #   `conveyor.sh doctor` names it as a note (shotsnote).
-# Any other failure (a file that cannot be read, a snapshot with no panels object, or the Board's page with no --data and no data.js beside it: 2; a browser that took fewer than four pictures: 1) takes no picture
+# Any other failure (a file that cannot be read, a snapshot with no panels object, or the Board's page with no --data and no data.js beside it: 2; a mockup whose scripts fail or that has no control a label names, or a browser that took fewer pictures than that: 1) takes no picture
 # either. A card never blocks on a failed run. Sourced by conveyor.sh, and by doctor() (lib/setup.sh) for shotsnote
 # alone: only `conveyor.sh shots` takes pictures.
-SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_HIGH=6000 SHOTS_WIDTHS='1280 390'
+SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_HIGH=6000 SHOTS_WIDTHS='1280 660 390'
 
 # The newest Chromium of Playwright's browsers folder (PLAYWRIGHT_BROWSERS_PATH, else the cache folder Playwright uses
 # on this OS; SHOTS_BROWSERS, set by a test, in place of both), one whose install finished: prints its program. 1 with none.
@@ -50,9 +53,10 @@ shotsnote() {
 }
 
 # The browser step: <program> started with no window, its DevTools protocol driven by node, one tab a picture. Writes
-# mockup-<width>.png and page-<width>.png to <out>; <profile> is its own profile folder. Exit 0 once all are written.
-shotsbrowse() { # <program> <out> <profile> <mockup> <page[?address]> <snapshot or ''> <1: the page may run scripts, or ''>
-  node --input-type=module -e "$SHOTS_JS" "$1" "$2" "$3" "$4" "$5" "$6" "$HERE/../.claude/scripts/mockup-diff.mjs" "$SHOTS_WIDTHS" "$SHOTS_HIGH" "$7" < /dev/null
+# mockup-<width>.png, mockup-<n>-<width>.png of the mockup's nth other view, and page-<width>.png to <out>, and the
+# mockup's view names to <out>.views; <profile> is its own profile folder. Exit 0 once all are written.
+shotsbrowse() { # <program> <out> <profile> <mockup> <page[?address]> <snapshot or ''> <1: the page may run scripts, or ''> [<mockup click label>...]
+  node --input-type=module -e "$SHOTS_JS" "$1" "$2" "$3" "$4" "$5" "$6" "$HERE/../.claude/scripts/mockup-diff.mjs" "$SHOTS_WIDTHS" "$SHOTS_HIGH" "$7" "${@:8}" < /dev/null
 }
 read -r -d '' SHOTS_JS <<'EOF' || : # read ends 1 at the text's end, which has no NUL
 import { spawn } from 'node:child_process';
@@ -61,11 +65,11 @@ import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [bin, out, profile, mockup, page, data, diffjs, widths, high, trusted] = process.argv.slice(1);
+const [bin, out, profile, mockup, page, data, diffjs, widths, high, trusted, ...clicks] = process.argv.slice(1);
 const W = widths.split(' ').map(Number);
 const H = Number(high);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
-const { address, snapshot } = await import(pathToFileURL(diffjs).href);
+const { address, snapshot, shotViews } = await import(pathToFileURL(diffjs).href);
 
 // The DevTools address the browser prints on stderr once it listens.
 function listening(child) {
@@ -105,15 +109,16 @@ async function serve(dir, text) {
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   return srv;
 }
-// An untrusted page (the mockup, or a page from outside the checkout and the Board): its bytes as read once before the browser
-// started, alone at /<name> over 127.0.0.1, under a CSP that runs no script and sandboxes the page. Any other path is
-// a 404, so the page reads no other file of the host.
+// An untrusted page (the mockup, or a page from outside the checkout and the Board): bodies, a map of each name to its
+// bytes as read or drawn once before the browser started, each alone at /<name> over 127.0.0.1, under a CSP that runs
+// no script and sandboxes the page. Any other path is a 404, so the page reads no other file of the host.
 const INERT_CSP = "script-src 'none'; sandbox";
-async function serveInert(body, name) {
+async function serveInert(bodies) {
   const srv = http.createServer((req, res) => {
-    if (req.method !== 'GET' || req.url !== `/${name}`) { res.writeHead(404); res.end(); return; }
+    const name = req.url.slice(1);
+    if (req.method !== 'GET' || !req.url.startsWith('/') || !Object.hasOwn(bodies, name)) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': INERT_CSP, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
-    res.end(body);
+    res.end(bodies[name]);
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   return srv;
@@ -168,7 +173,26 @@ async function shoot(b, url, name, width, { wait = false, inert = false } = {}) 
 // The page runs its scripts only when shots() found it trusted (shotstrusted()). Any other page, such as a generated
 // mockup given as the page, is shot as the mockup is.
 const run = trusted === '1';
-const frozen = fs.readFileSync(mockup);
+// The mockup's views as its scripts drew them (drawn(), in mockup-diff.mjs's locked-down child, as its compare runs
+// it), with no code of the mockup left in them: once loaded, then after each --mockup-click label, or with no label each
+// view the child's walk opens (each stage and tab, a locked stage once a button unlocks it). They are mockup.html, then
+// mockup-<n>.html, each named on stderr with its clicks; their names go, one a line, to <out>.views, which shots()
+// reads to check and print the pictures. Bug: the browser shot the mockup's file with its scripts off, so a mockup its
+// scripts draw showed empty, and a stage that only a click opens, as the Plan mockup's Decisions and Mockup lab, was
+// never pictured. A plugin copy with no jsdom and no label pictures the mockup's file as read, scripts off, with a
+// note (shotViews()).
+let views;
+try {
+  const got = shotViews(mockup, clicks);
+  views = got.views;
+  if (got.note) process.stderr.write(`shots: note: ${got.note}\n`);
+} catch (e) { process.stderr.write(`shots: the mockup: ${e.message}\n`); process.exit(1); }
+const names = views.map((v, n) => (n ? `mockup-${n}` : 'mockup'));
+const bodies = Object.fromEntries(views.map((v, n) => [names[n], v.html]));
+for (const [n, v] of views.entries()) {
+  if (n) process.stderr.write(`shots: ${names[n]} is the mockup after a click on ${v.clicks.map((c) => JSON.stringify(c)).join(', then ')}\n`);
+}
+fs.writeFileSync(`${out}.views`, `${names.join('\n')}\n`);
 // The address part gets dock=closed when its query has no dock part, so the Board's pictures show the page, not the
 // Needs you dock drawn over it at 390 px (parts/ct-shell.js); a caller's dock part (dock=open to picture the dock) is
 // kept. A page with no dock ignores the part. A #fragment stays after the query.
@@ -187,14 +211,16 @@ try {
   const b = await connect(await listening(child));
   let url = pathToFileURL(file).href + at;
   if (!run) {
-    srv = await serveInert(pageBody, 'page.html');
+    srv = await serveInert({ 'page.html': pageBody });
     url = `http://127.0.0.1:${srv.address().port}/page.html`;
   } else if (data) {
     srv = await serve(path.dirname(file), snapshot(data));
     url = `http://127.0.0.1:${srv.address().port}/${encodeURIComponent(path.basename(file))}${at}`;
   }
-  msrv = await serveInert(frozen, 'mockup.html');
-  for (const w of W) await shoot(b, `http://127.0.0.1:${msrv.address().port}/mockup.html`, 'mockup', w, { inert: true });
+  msrv = await serveInert(Object.fromEntries(Object.entries(bodies).map(([k, v]) => [`${k}.html`, v])));
+  for (const name of names) {
+    for (const w of W) await shoot(b, `http://127.0.0.1:${msrv.address().port}/${name}.html`, name, w, { inert: true });
+  }
   for (const w of W) await shoot(b, url, 'page', w, run ? { wait: Boolean(data) } : { inert: true });
   await b.send('Browser.close').catch(() => {});
 } catch (e) {
@@ -249,14 +275,26 @@ shotsboards() {
 }
 
 shotsdue() { [ "$SECONDS" -ge "$SHOTS_DUE" ]; } # slot_take's stop (SLOT_STOP): the slot's wait has passed
-shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]" >&2; }
-# The run: see the head of this file. Exit 0 with the four paths printed, else 1 to 6, each with a line that says no
-# pictures were taken.
-shots() { # <mockup> <page[?address]> [--data <snapshot>]
-  local m p data='' wt bin n f lk lfd='' cfd='' sm='' rc pg w out nb why run=''
-  case $# in 2) ;; 4) [ "$3" = --data ] || { shotsusage; return 2; }; data=$4 ;; *) shotsusage; return 2 ;; esac
+shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>] [--mockup-click <label>]..." >&2; }
+# The run: see the head of this file. Exit 0 with the paths printed (the mockup's, those of each other view of it in
+# order, then the page's), else 1 to 6, each with a line that says no pictures were taken.
+shots() { # <mockup> <page[?address]> [--data <snapshot>] [--mockup-click <label>]...
+  local m p data='' dg='' wt bin n f lk lfd='' cfd='' sm='' rc pg w out nb why run='' clicks=() names=()
+  [ $# -ge 2 ] || { shotsusage; return 2; }
+  m=$1 p=$2; shift 2
+  # --data once; --mockup-click any number of times, each a label of a button, link or tab as mockup-diff.mjs's
+  # --mockup-click takes it: the mockup is pictured once loaded and again after each click, in order. With none, the
+  # browser step pictures each view its walk opens.
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --data) [ $# -ge 2 ] && [ -z "$dg" ] || { shotsusage; return 2; }; data=$2 dg=1 ;;
+      --mockup-click) [ $# -ge 2 ] && [ -n "$2" ] || { shotsusage; return 2; }; clicks+=("$2") ;;
+      *) shotsusage; return 2 ;;
+    esac
+    shift 2
+  done
   # conveyor.sh has moved to the main checkout by now: a relative path is of the folder it was called from (CALLED).
-  m=$1 p=$2; [[ $m == /* ]] || m=$CALLED/$m; [[ $p == /* ]] || p=$CALLED/$p; [ -z "$data" ] || [[ $data == /* ]] || data=$CALLED/$data
+  [[ $m == /* ]] || m=$CALLED/$m; [[ $p == /* ]] || p=$CALLED/$p; [ -z "$data" ] || [[ $data == /* ]] || data=$CALLED/$data
   for f in "$m" "${p%%[?#]*}" ${data:+"$data"}; do
     [ -f "$f" ] && [ -r "$f" ] || { echo "shots: $f is not a file that can be read; no pictures taken" >&2; return 2; }
   done
@@ -294,7 +332,7 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
     exec {lfd}>&-; echo "shots: another card holds the browser; no pictures taken" >&2; return 3
   fi
   # The last run's pictures go once the lock is held, so a run that waits changes nothing of a run that holds it.
-  out=$wt.shots.new; rm -rf "$wt.shots" "$out" "$out.late" "$wt.shots.profile"
+  out=$wt.shots.new; rm -rf "$wt.shots" "$out" "$out.late" "$out.views" "$wt.shots.profile"
   if ! mkdir -p "$out" "$wt.shots.profile"; then
     exec {lfd}>&-; echo "shots: $out cannot be made; no pictures taken" >&2; return 1
   fi
@@ -306,7 +344,7 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   # The browser step and its time limit's watcher, each a process group of its own (set -m), so the watcher ends the
   # step's whole group, and the watcher, holding neither the lock nor the slot, goes with its own.
   set -m
-  ( { [ -z "$sm" ] || slot_mine; } && shotsbrowse "$bin" "$out" "$wt.shots.profile" "$m" "$p" "$data" "$run" ) & pg=$!
+  ( { [ -z "$sm" ] || slot_mine; } && shotsbrowse "$bin" "$out" "$wt.shots.profile" "$m" "$p" "$data" "$run" "${clicks[@]}" ) & pg=$!
   ( exec {lfd}>&- </dev/null >/dev/null 2>&1; [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-; [ -z "${SLOT_CAPFD:-}" ] || exec {SLOT_CAPFD}>&-
     sleep "$SHOTS_LIMIT"; : > "$out.late"; kill -TERM -- -"$pg"; sleep 5; kill -KILL -- -"$pg" ) & w=$!
   set +m
@@ -316,10 +354,16 @@ shots() { # <mockup> <page[?address]> [--data <snapshot>]
   kill -KILL -- -"$w" 2>/dev/null; wait "$w" 2>/dev/null
   rm -rf "$wt.shots.profile"; exec {lfd}>&-
   [ -z "$sm" ] || slot_free
-  if [ -e "$out.late" ]; then rm -rf "$out" "$out.late"; echo "shots: the browser passed $SHOTS_LIMIT s; no pictures taken" >&2; return 4; fi
-  for w in $SHOTS_WIDTHS; do for f in mockup page; do [ -s "$out/$f-$w.png" ] || [ "$rc" != 0 ] || rc=1; done; done
+  if [ -e "$out.late" ]; then rm -rf "$out" "$out.late" "$out.views"; echo "shots: the browser passed $SHOTS_LIMIT s; no pictures taken" >&2; return 4; fi
+  # The mockup's views, as the browser step named them in <out>.views: mockup first, then mockup-<n>, one a line. Any
+  # other line, or no file, is a failed step.
+  [ "$rc" != 0 ] || { mapfile -t names < "$out.views"; } 2>/dev/null || rc=1
+  [ "$rc" != 0 ] || [ "${names[0]-}" = mockup ] || rc=1
+  for f in "${names[@]}"; do [[ $f =~ ^mockup(-[0-9]{1,3})?$ ]] || rc=1; done
+  rm -f "$out.views"; names+=(page)
+  for w in $SHOTS_WIDTHS; do for f in "${names[@]}"; do [ -s "$out/$f-$w.png" ] || [ "$rc" != 0 ] || rc=1; done; done
   if [ "$rc" != 0 ]; then rm -rf "$out"; echo "shots: the browser took no pictures (exit $rc); no pictures taken" >&2; return 1; fi
   mv "$out" "$wt.shots" || { rm -rf "$out"; echo "shots: $wt.shots cannot be written; no pictures taken" >&2; return 1; }
-  for f in mockup page; do for w in $SHOTS_WIDTHS; do echo "$wt.shots/$f-$w.png"; done; done
+  for f in "${names[@]}"; do for w in $SHOTS_WIDTHS; do echo "$wt.shots/$f-$w.png"; done; done
 }
 [ "${1-}" != shots ] || { . "$HERE/lib/slots.sh" || exit 1; shots "${@:2}"; exit; }

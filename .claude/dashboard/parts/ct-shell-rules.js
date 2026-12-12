@@ -390,6 +390,15 @@
     const s = String(usd);
     return `$${(s.split('.')[1] || '').length > 2 ? s : usd.toFixed(2)}`;
   }
+  // The grounding state of a plan record (its `ground`, which `plan list` gives: lib/planrun.sh) as stage 1 shows it
+  // (M1791, M1824-1832): {state, tone (the chip's), step (step 1's tone: info only while the run grounds)}. A value
+  // other than the engine's 4, or none (no plan in view), is pending.
+  const PLAN_GROUND_TONES = { pending: 'quiet', running: 'info', complete: 'ok', failed: 'bad' };
+  const PLAN_GROUND_STEPS = ['1. Sync read-only worktree', '2. Read pack and area rules', '3. Harvest :root CSS tokens', '4. Generate grounded decisions'];
+  function planGround(ground) {
+    const state = Object.hasOwn(PLAN_GROUND_TONES, ground) ? ground : 'pending';
+    return { state, tone: PLAN_GROUND_TONES[state], step: state === 'running' ? 'info' : 'quiet' };
+  }
   const RECORD_LABEL = 160;  // the most characters of a record's text in its menu entry
   const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
   const text = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -603,6 +612,6 @@
   }
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
-    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, planSeatOf, planRoster, planSeatMove, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
+    destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planTalk, planChat,
     planRecords, planInView, bareModel, sentModel, roleModels, ownEfforts };
 })();
