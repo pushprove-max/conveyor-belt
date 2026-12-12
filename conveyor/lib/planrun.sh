@@ -842,30 +842,36 @@ planseatusd() {
     | group_by([.cli, .model, .effort]) | map(.[0] + {usd: (map(.usd) | add / length), n: length})' "$PLANS/spend.jsonl"
 }
 # <id>: the plan's batch as the Board's stage 5 reads it (parts/plan-file.js batchOf), a JSON array of {at, title,
-# body, ui, mockupLines, seen, section, approved, benefit} in order: the batch its filing froze (filing/batch.json,
-# commands/plan-file.sh) once a filing has begun, else its decision batch while that is of the form a filing takes
-# (PFOK) and the plan it names is stored; "refused" for a stored decision batch that is not, so the Board sends you to
+# body, ui, mockupLines, mockupRanges, batchMockup, batchMockupSha, seen, section, approved, benefit} in order: the batch its filing
+# froze (filing/batch.json, commands/plan-file.sh) once a filing has begun, else its decision batch while that is of
+# the form a filing takes (PFOK) and the plan and mockup it names are stored; "refused" for a stored decision batch
+# that is not, so the Board sends you to
 # the preflight for the validator's refusal; null with neither. Each title and body is as `plan file` files it
 # (heldform() with the plan's line, then ghnamed(), lib/issues.sh: each `Depends on: @<k>` of an issue the journal has
 # filed as its number); ui is the journal's (a child with a `Mockup lines:` line outside fenced blocks, pfuiats(), of
-# a batch with a mockup), and mockupLines that line of a UI child (pfuilines()), else null; seen,
+# a batch with a mockup), mockupLines that line of a UI child (pfuilines()), else null, and mockupRanges its ranges in
+# the batch's mockup (pfuiranges()), else null; batchMockup is the name of the mockup the batch names, or null, and
+# batchMockupSha its sha256 (the frozen copy's once a filing has begun, so a mockup saved again under that name is not
+# taken for it), or null; seen,
 # section and approved (approvals > 0) are the engine's reading of its visible change (SEE, lib/prompts.sh); benefit is
 # hold (benefitwait, lib/benefit.sh, as the pick reads the filed text: a claim of no live benefit outside a code fence
 # with no approval line outside one, or a claim in a text the fence reader refuses), missing (no `Benefit:` or
 # `Guards:` line with text, as heldcheck() refuses, commands/parts.sh) or ok.
 planbatch() {
-  local d=$PLANS/$1 b p line mk ui x k t y tb=() ns=() out=()
+  local d=$PLANS/$1 b p line mk mn ms='' mf ui rs='[]' x k t y tb=() ns=() out=()
   if [ -f "$d/filing/batch.json" ]; then
     b=$(<"$d/filing/batch.json") && line=$(jq -r '"Plan: \(.plan.name) \(.plan.sha256[0:12])"' <<<"$b") || return 1
+    mn=$(jq -r '.mockup.name // empty' <<<"$b") && ms=$(jq -r '.mockup.sha256 // empty' <<<"$b") && mf=$d/filing/mockup.html || return 1
     [ ! -f "$d/filing/journal.json" ] || x=$(jq -r '.issues[] | select(.state == "filed") | .number' "$d/filing/journal.json") || return 1
     [ -z "${x:-}" ] || mapfile -t ns <<<"$x"
   else
     [ -f "$d/artifacts/decision/batch" ] || { echo null; return 0; }
     # The filing's own reader (pfbatch, commands/plan-file.sh): a batch it refuses is refused here, not an error of the list.
     b=$(pfbatch "$d/artifacts/decision/batch") || b=''
-    p=$(jq -r '.plan // empty' <<<"${b:-null}") || return 1
-    [ -n "$b" ] && [ -f "$d/artifacts/decision/$p" ] || { echo '"refused"'; return 0; }
+    p=$(jq -r '.plan // empty' <<<"${b:-null}") && mn=$(jq -r '.mockup // empty' <<<"${b:-null}") && mf=$d/artifacts/mockup/$mn || return 1
+    [ -n "$b" ] && [ -f "$d/artifacts/decision/$p" ] && { [ -z "$mn" ] || [ -f "$mf" ]; } || { echo '"refused"'; return 0; }
     line="Plan: $p $(p_sha256 < "$d/artifacts/decision/$p" | cut -c1-12)"
+    [ -z "$mn" ] || ms=$(p_sha256 < "$mf") || return 1
   fi
   # Each title and body to a NUL (jq -j), as $(...) would drop a body's last line ends.
   mk=$(jq '.mockup != null' <<<"$b") && x=$(jq '.issues | length' <<<"$b") && mapfile -d '' tb < <(jq -j '.issues[] | .title, "\u0000", .body, "\u0000"' <<<"$b") \
@@ -876,9 +882,10 @@ planbatch() {
   done
   x=$(printf '%s\0' "${out[@]}" | jq -Rsc 'split("\u0000")[:-1] | [range(0; length; 2) as $i | {at: ($i / 2 + 1), title: .[$i], body: .[$i + 1]}]') \
     && x=$(benefitmarked "$x" 2> /dev/null) || return 1
-  ui='[]'; [ "$mk" = false ] || ui=$(pfuilines "$b") || return 1 # a fenced `Mockup lines:` line is an example
-  jq -c --argjson mk "$mk" --argjson ui "$ui" "$SEE$BENEFIT"'map(($mk and .at > 1 and $ui[.at - 1] != null) as $u | {at, title, body} + {ui: $u,
-    mockupLines: (if $u then $ui[.at - 1] else null end), seen: seen, section: section, approved: (approvals > 0),
+  ui='[]'; [ "$mk" = false ] || { ui=$(pfuilines "$b") && rs=$(pfuiranges "$ui" "$mf"); } || return 1 # a fenced `Mockup lines:` line is an example
+  jq -c --argjson mk "$mk" --argjson ui "$ui" --argjson rs "$rs" --arg mn "$mn" --arg ms "$ms" "$SEE$BENEFIT"'map(($mk and .at > 1 and $ui[.at - 1] != null) as $u | {at, title, body} + {ui: $u,
+    mockupLines: (if $u then $ui[.at - 1] else null end), mockupRanges: (if $u then $rs[.at - 1] else null end),
+    batchMockup: (if $mk then $mn else null end), batchMockupSha: (if $mk then $ms else null end), seen: seen, section: section, approved: (approvals > 0),
     benefit: (if (.body | benefitclaims) and (.benefitmarked | type != "string" or (benefitclaims and (benefitapproves | not))) then "hold"
       elif .body | test("(^|\n)[ \t]*(Benefit|Guards):[ \t]*[^[:space:]]") then "ok" else "missing" end)})' <<<"$x"
 }

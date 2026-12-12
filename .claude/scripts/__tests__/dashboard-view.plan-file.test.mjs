@@ -15,9 +15,10 @@ const B1 = '## Cause\nThe plan needs one parent.\n\nBenefit: one place to follow
 const B2 = (see) => `## Cause\nNo start.\n\nBenefit: a plan can start.\n\n${SEE}\n${see}\n\nMockup lines: M1-5\n\n## Done when\n- The \`Start\` button shows.`;
 const B3 = '## Cause\nA batch is lost.\n\nBenefit: Not measured.\n\n## Done when\n- The batch is kept.';
 // Each issue as planbatch() gives it: the engine's own reading of its visible change (seen, section, approved), Benefit
-// and UI child, which the Board takes as given.
-const item = (at, title, body, more) => ({ at, title, body, ui: false, mockupLines: null, seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
-const batch = (see) => [item(1, 'Plan stepper', B1), item(2, 'Start button', B2(see), { ui: true, mockupLines: 'Mockup lines: M1-5', seen: 'change', section: see }),
+// and UI child, with the ranges of a UI child in the mockup the batch names (v1), which the Board takes as given.
+const item = (at, title, body, more) => ({ at, title, body, ui: false, mockupLines: null, mockupRanges: null, batchMockup: 'v1', seen: 'none', section: null,
+  approved: false, benefit: 'ok', ...more });
+const batch = (see) => [item(1, 'Plan stepper', B1), item(2, 'Start button', B2(see), { ui: true, mockupLines: 'Mockup lines: M1-5', mockupRanges: [[1, 5]], seen: 'change', section: see }),
   item(3, 'Plan batch store', B3, { benefit: 'hold' })];
 const WORDS = 'A Start button shows on the Plan tab.';
 // A plan record as `conveyor.sh plan list` gives it (lib/planrun.sh planlist()): stages 1 to 4 saved, so stage 5 is
@@ -38,8 +39,11 @@ const filed = (p) => ({ state: 'done', reason: null, running: false, issues: p.b
 // A mockup version's text with 5 lines that MOCKUPCTL counts (2, 3, 5, 6 and 7), and the bodies of a batch whose @2
 // and @3 build lines 2-3 and 5-6 of it: line 7 is in no range.
 const MOCK = '<!doctype html>\n<h1>Inbox</h1>\n<button type="button">Send <b>now</b></button>\n<p>Text</p>\n<a href="#">Help</a>\n<div role="tab">Feed</div>\n<summary>More</summary>';
-const mapped = (r2, r3) => [item(1, 'Plan stepper', B1), item(2, 'Inbox', `${B1}\n\nMockup lines: ${r2}`, { ui: true, mockupLines: `Mockup lines: ${r2}` }),
-  item(3, 'Help', `${B1}\n\nMockup lines: ${r3}`, { ui: true, mockupLines: `Mockup lines: ${r3}` })];
+// The engine's ranges of each such line (mockupRanges, planbatch()).
+const RANGES = { 'M2-3': [[2, 3]], 'M5–6': [[5, 6]], M2: [[2, 2]], 'M3, M5-7': [[3, 3], [5, 7]] };
+const ui = (r) => ({ ui: true, mockupLines: `Mockup lines: ${r}`, mockupRanges: RANGES[r] });
+const mapped = (r2, r3) => [item(1, 'Plan stepper', B1), item(2, 'Inbox', `${B1}\n\nMockup lines: ${r2}`, ui(r2)),
+  item(3, 'Help', `${B1}\n\nMockup lines: ${r3}`, ui(r3))];
 // The page on Plan's stage 5 with plan as the list's newest. A POST to api/plans… is kept in w.planPosts; a preflight
 // is answered with w.preflight ({status, text}), any other with 200. After a File (POST …/file), the plan list holds
 // the plan as filed, as the host's does. A read of a mockup is answered once hold resolves.
@@ -49,11 +53,13 @@ async function page(plan, hold = Promise.resolve()) {
   w.planPosts = [];
   w.preflight = { status: 200, text: `conveyor: plan ${ID} passes each check of its filing; nothing filed` };
   w.fetch = (url, opt) => {
-    // GET plan/mockup&source=1: the newest mockup version's source (PLAN_MOCKUP.readDoc), counted in w.mockupReads;
-    // without it, the page as the server cleans it, which has no control (bug: the map counted the cleaned page's lines).
+    // GET plan/mockup&source=1: a mockup version's source (PLAN_MOCKUP.readDoc), counted in w.mockupReads, its name
+    // kept in w.mockupNames; without it, the page as the server cleans it, which has no control (bug: the map counted
+    // the cleaned page's lines).
     if (!opt && /^plan\/mockup\?/.test(url)) {
       const source = /&source=1$/.test(url);
       w.mockupReads = (w.mockupReads || 0) + (source ? 1 : 0);
+      if (source) (w.mockupNames = w.mockupNames || []).push(new URLSearchParams(url.split('?')[1]).get('name'));
       return hold.then(() => ({ ok: true, status: 200, headers: new w.Headers({ 'Content-Type': `text/${source ? 'plain' : 'html'}; charset=utf-8` }),
         text: () => Promise.resolve(source ? MOCK : '<p>Text</p>') }));
     }
@@ -322,6 +328,14 @@ test('the Mockup control map says "Reading the mockup" until the read ends, then
   done();
   for (let i = 0; i < 4; i++) await settle();
   assert.equal($(w, '.plan-file-controls .board-from'), null, 'the line goes once the mockup is read');
+  assert.equal(ctlRows(w).length, 5);
+});
+
+// Bug it catches: the map read the newest mockup (v2, saved after the batch) in place of the v1 the batch names and
+// the filing checks, so its rows and chips were of a mockup the filing never reads.
+test('the Mockup control map reads the mockup the batch names, not a newer one', async () => {
+  const w = await page({ ...MAPPED, mockups: [...MAPPED.mockups, { name: 'v2', sha256: 'b'.repeat(64) }] });
+  assert.deepEqual(w.mockupNames, ['v1']);
   assert.equal(ctlRows(w).length, 5);
 });
 

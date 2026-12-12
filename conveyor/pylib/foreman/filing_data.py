@@ -18,7 +18,7 @@ any other form is refused, not skipped (a `*`, `+` or numbered marker, or an ind
 A body with a `Mockup lines:` line also says, on each bullet but the none bullet, the mockup lines that show the data and
 what makes the live page read it again (_refresh): `- <data name> (M<a>-M<b>): written by <writer>; read again:
 <trigger>`, the range inside one range of the body's one `Mockup lines:` line (read as mockupranges() in
-commands/parts.sh reads it, _ranges, and read with the none bullet too), <trigger> one of `timer <n> s` (n from 1 to 60), `end of <event>`,
+lib/issueform.sh reads it, _ranges, and read with the none bullet too), <trigger> one of `timer <n> s` (n from 1 to 60), `end of <event>`,
 `click "<label>"` (a label of the `## Controls` section) or `page load only`; and for each `timer` or `end of` bullet a
 top-level `## Done when` bullet holds the data name and the word "again" (_no_again). Each refusal of such a body gives
 the bullet forms in that shape (_form). It reads the sections by the filing checks' one reader, common.sections(), reads the checkout at the filing and keeps no data. Each text of the body
@@ -223,7 +223,7 @@ def _part(b, k, part, parts, mock=False):
 def _ranges(text):
     """The (a, b) ranges of the one `Mockup lines:` line of text, and None; or None and the refusal of a second such
     line, or of one that is not a comma-separated list of M<a> or M<a>-<b> (`-` or `–`), a from 1 and b not below a:
-    the forms mockupranges() (commands/parts.sh) reads, so planissues --mockup reads the same ranges."""
+    the forms mockupranges() (lib/issueform.sh) reads, so planissues --mockup reads the same ranges."""
     got = [ln for ln in text.split("\n") if ln.startswith("Mockup lines:")]
     if len(got) != 1:
         return None, TWO_LINES

@@ -366,7 +366,8 @@ const PF = pfCtx.window.PLAN_FILE;
 // Bug it catches: a `Visible change approved:` line carried over in the batch body when the planner changed @2's
 // visible wording armed File with no yes of yours to the new wording.
 test('plan file gate: an approval line in the batch body is no yes to the visible wording', () => {
-  const x = (at, more) => ({ at, title: `Issue ${at}`, body: 'b', ui: false, mockupLines: null, seen: 'none', section: null, approved: false, benefit: 'ok', ...more });
+  const x = (at, more) => ({ at, title: `Issue ${at}`, body: 'b', ui: false, mockupLines: null, mockupRanges: null, batchMockup: null, seen: 'none', section: null,
+    approved: false, benefit: 'ok', ...more });
   const two = x(2, { seen: 'change', section: 'The list shows the new wording.', approved: true });
   const p = { id: '0123456789ab', planRev: 3, batch: [x(1), two], filing: null };
   const st = { pre: { rev: 3, ok: true, text: '' }, yes: {} };
@@ -380,19 +381,20 @@ test('plan file gate: an approval line in the batch body is no yes to the visibl
 });
 
 // Bug it catches: the Mockup control map showed one issue of two whose ranges hold a line, a range line the filing
-// refuses as if it held no line, or a UI child's ranges read from its body rather than the engine's mockupLines (the
-// engine's fence reader says which line it is). Its labels were read from one line of text: a button whose text is on
-// its next line had none, a select showed all its options, and a `>` in a quoted attribute cut the label.
+// refuses as if it held no line, or a UI child's ranges read from its body rather than the engine's mockupRanges (the
+// engine's fence reader and range reader, planbatch()). Its labels were read from one line of text: a button whose
+// text is on its next line had none, a select showed all its options, and a `>` in a quoted attribute cut the label.
 test('plan file controlRows: each issue that holds a line, a refused range line named, labels as the filing reads them', () => {
-  const x = (at, lines) => ({ at, pos: `@${at}`, body: 'Mockup lines: M1-9', ui: lines !== null, mockupLines: lines });
+  const x = (at, ranges) => ({ at, pos: `@${at}`, body: 'Mockup lines: M1-9', ui: ranges !== null, mockupRanges: ranges });
   const html = ['<p>a</p>', '<BUTTON title="Start > first">Go <b>now</b></BUTTON>', '<nav class="n">', '<h2 id=t>Title</h2>',
     '<button>', '  &#83;top</button>', '<select><option>All</option><option selected label="My issues">Mine</option></select>',
     '<script>v.innerHTML = "<div class=\'x\' role="tab">" + n + "</div>"</script>'].join('\n');
-  const r = plain(PF.controlRows(html, [x(1, 'Mockup lines: M3'), x(2, 'Mockup lines: M3–4, M7'), x(3, 'Mockup lines: L2'), x(4, null)]));
+  const no = 'conveyor: planissues: issue 3: "Mockup lines: L2": "L2" is not M<a>-<b> or M<a>; nothing filed';
+  const r = plain(PF.controlRows(html, [x(1, [[3, 3]]), x(2, [[3, 4], [7, 7]]), x(3, no), x(4, null)]));
   assert.deepEqual(r.rows, [{ line: 2, tag: 'button', label: 'Go now', ats: [] }, { line: 3, tag: 'nav', label: '', ats: ['@1', '@2'] },
     { line: 4, tag: 'h2', label: 'Title', ats: ['@2'] }, { line: 5, tag: 'button', label: 'Stop', ats: [] },
     { line: 7, tag: 'select', label: 'My issues', ats: ['@2'] }, { line: 8, tag: 'div', label: '" + n + "', ats: [] }]);
-  assert.deepEqual(r.bad, ['@3: its "Mockup lines:" line is not a comma-separated list of M<a>-<b> or M<a>.']);
+  assert.deepEqual(r.bad, [`The filing will refuse @3: ${no}`]);
 });
 
 // Bug it catches: the map read each label from the whole mockup parsed as one page, so an <iframe> named in a script's
@@ -404,13 +406,31 @@ test('plan file controlRows: a tag left open elsewhere in the mockup does not em
     { line: 5, tag: 'a', label: 'Help', ats: [] }]);
 });
 
-// Bug it catches: a range past the mockup's last line (one the filing refuses) was shown as an issue that builds no
-// control, with no word that the filing will refuse it. The text ends with a newline, which awk counts as no line.
-test('plan file controlRows: a range past the mockup\'s last line is named as the filing refuses it', () => {
-  const x = (at, lines) => ({ at, pos: `@${at}`, ui: true, mockupLines: lines });
-  const r = plain(PF.controlRows('<h1>A</h1>\n<p>b</p>\n', [x(1, 'Mockup lines: M1-2'), x(2, 'Mockup lines: M2-3')]));
-  assert.deepEqual(r.rows, [{ line: 1, tag: 'h1', label: 'A', ats: ['@1'] }]);
-  assert.deepEqual(r.bad, ['@2: its "Mockup lines:" line has a range not within lines 1 to 2 of the mockup, first line first.']);
+// Bug it catches: the map read the newest mockup, so a batch drafted against v1 with `Mockup lines: M100` was mapped
+// onto a shorter v2 saved later, which the filing never checks it against. The map reads the version the batch names.
+test('plan file mockupOf: the version the batch names, not the newest; the newest only for a batch with none', () => {
+  const vs = [{ name: 'v1', digest: 'a'.repeat(64) }, { name: 'v2', digest: 'b'.repeat(64) }];
+  const x = (at, name) => ({ at, batchMockup: name });
+  assert.equal(PF.mockupOf(vs, [x(1, 'v1'), x(2, 'v1')]).v.name, 'v1', 'the batch names v1, v2 is newer');
+  assert.equal(PF.mockupOf(vs, [x(1, null), x(2, null)]).v.name, 'v2', 'a batch with no mockup');
+  assert.equal(PF.mockupOf(vs, []).v.name, 'v2', 'no batch');
+  assert.deepEqual(plain(PF.mockupOf(vs, [x(1, 'v9'), x(2, 'v9')])), { why: 'The batch names the mockup v9, which the plan does not list.' });
+  assert.deepEqual(plain(PF.mockupOf([], [])), {});
+});
+
+// Bug it catches: a batch item without the engine's mockupRanges or batchMockup, or with ranges of another shape, was
+// read, so the map drew chips from ranges the Board does not have.
+test('plan file batchOf: refuses a UI child with no ranges, bad ranges or another batch mockup', () => {
+  const x = (at, more) => ({ at, title: 't', body: 'b', ui: false, mockupLines: null, mockupRanges: null, batchMockup: 'v1', seen: 'none',
+    section: null, approved: false, benefit: 'ok', ...more });
+  const ui = { ui: true, mockupLines: 'Mockup lines: M1-5' };
+  const ok = (two) => PF.batchOf({ batch: [x(1), x(2, two)] }).error === '';
+  assert.ok(ok({ ...ui, mockupRanges: [[1, 5]] }));
+  assert.ok(ok({ ...ui, mockupRanges: 'conveyor: planissues: issue 2: refused' }), 'the filing\'s refusal');
+  assert.ok(!ok({ ...ui }), 'no ranges');
+  assert.ok(!ok({ ...ui, mockupRanges: [[5, 1]] }), 'b below a');
+  assert.ok(!ok({ ...ui, mockupRanges: [] }), 'no range');
+  assert.ok(!ok({ ...ui, mockupRanges: [[1, 5]], batchMockup: 'v2' }), 'another batch mockup than @1');
 });
 
 // Bug it catches: before the planner stored a batch, Stage 5 said "Decisions locked in this batch" beside a preview

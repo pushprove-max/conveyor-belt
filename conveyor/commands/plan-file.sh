@@ -58,6 +58,20 @@ pfuilines() {
   mapfile -d '' bs < <(jq -j '.issues[] | .body, "\u0000"' <<<"$1") && [ "${#bs[@]}" = "$(jq '.issues | length' <<<"$1")" ] || return 1
   for k in "${!bs[@]}"; do u=$(mockupline "${bs[k]}") || u=''; printf '%s\0' "$u"; done | jq -Rsc 'split("\u0000")[:-1] | map(if . == "" then null else . end)'
 }
+# <pfuilines() json> <mockup file>: the ranges of each of those lines as planissues reads them (mockupranges(),
+# lib/issueform.sh) in that mockup, the one the batch names: a JSON array, [[a, b]...] of each line it takes, the
+# filing's own refusal of each line it refuses, and null for null. Bug: the Board read the ranges again and checked
+# them against the newest mockup, so a shorter mockup saved after the batch showed a refusal that the filing never gives.
+pfuiranges() {
+  local ls=() l k=0 r last
+  last=$(LC_ALL=C awk 'END { print NR }' "$2") && mapfile -d '' ls < <(jq -j '.[] | (. // ""), "\u0000"' <<<"$1") || return 1
+  for l in "${ls[@]}"; do
+    k=$((k + 1))
+    if [ -z "$l" ]; then echo null
+    elif r=$(mockupranges "issue $k" "$last" "$l" 2>&1); then jq -Rsc 'split("\n")[:-1] | map(split(" ") | map(tonumber))' <<<"$r"
+    else jq -Rc . <<<"$r"; fi
+  done | jq -sc .
+}
 # <folder>: the ats of the UI children of the batch frozen in the folder, a JSON array: none when it has no mockup, else
 # each child (@2 to @N) pfuiats() gives. The journal's ui (pfclaim()) is written from it, on a resumed filing too.
 pfuichildren() {

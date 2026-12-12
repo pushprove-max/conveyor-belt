@@ -926,10 +926,15 @@ you how many it did not show.
 scroll in a wide window: `@1` is the umbrella, and `@2` to `@N` are its children, in the order they are filed. Beside the box,
 **Decisions locked in this batch** shows each saved decision with its chosen option. Before the planner stores a
 batch, its name is **Decisions saved in the plan**. Click **Edit** to open that decision on the Decisions stage.
-Under it, **Mockup control map (verified MOCKUPCTL)** shows each line of the newest mockup that draws a control, as
-`M<line> <tag> "<label>"`, with the chip `@k` of each issue whose `Mockup lines:` range holds that line. A line that
+Under it, **Mockup control map (verified MOCKUPCTL)** shows each line that draws a control, as
+`M<line> <tag> "<label>"`, with the chip `@k` of each issue whose `Mockup lines:` range holds that line. The map
+shows the mockup that the batch names, which is the mockup the filing checks. With no batch, or a batch with no
+mockup, it shows the newest mockup. The card tells you why and shows no line when the plan does not list the mockup
+that the batch names, when that mockup was saved again after the batch was filed with it, or when the stored batch is
+refused (for example, because the plan no longer has its mockup). A line that
 no issue's range holds has the chip **No issue**. When the filing will refuse the `Mockup lines:` line of an issue,
-because of its form or because a range goes past the last line of the mockup, a chip tells you why. While the Board reads the mockup, the card says **Reading the
+because of its form or because a range goes past the last line of the batch's mockup, a chip shows the filing's
+reason. While the Board reads the mockup, the card says **Reading the
 mockup**. A plan with no mockup shows **The plan has no mockup.** The chat, then the stage buttons, are under the box and
 the cards, the full width of the page. In a narrow window, the box comes under the cards. Each issue shows its
 title and its states: **Created**, **Held**, **Visible change**, **Benefit** and **Mockup registration**. Open **Exact

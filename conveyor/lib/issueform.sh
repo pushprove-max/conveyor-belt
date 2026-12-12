@@ -26,6 +26,27 @@ unfenced() { local t=${3//$'\r\n'/$'\n'}; python3 -I -S "$FENCES_PY" "$1" "$2" "
 mockuplined() { mockupline "$1" > /dev/null; }
 # <body>: prints the first such line (mockuplined()), whose ranges planissues reads; exit 1 with none.
 mockupline() { local u; u=$(unfenced 0 "" "$1") && grep -m 1 '^Mockup lines:' <<<"$u"; }
+# mockupranges <where> <last line of the mockup> <line>: the ranges of a `Mockup lines:` or `Mockup not built:` line,
+# `<a> <b>` a line each. The text after the first `:` is a list, comma-separated, of `M<a>-<b>` (`-` or `–`) or `M<a>`
+# (a to a), blanks around each allowed. Any other text, an empty item, an a below 1, a b below a or a b past the
+# mockup's last line refuse it, naming <where> and the line, with exit 2. planissues (commands/parts.sh) reads each
+# range by it, and the plan list's batch (pfuiranges(), commands/plan-file.sh) for the Board's Mockup control map.
+mockupranges() { # <where> <last line of the mockup> <line>
+  local t=${3#*:} r a b out='' rs=()
+  [[ $t =~ [^[:space:]] ]] && ! [[ $t =~ ,[[:space:]]*$ ]] && IFS=, read -ra rs <<<"$t" \
+    || { echo "conveyor: planissues: $1: \"${3:0:300}\" is not a comma-separated list of M<a>-<b> or M<a>; nothing filed" >&2; return 2; }
+  for r in "${rs[@]}"; do
+    r=${r#"${r%%[![:space:]]*}"} r=${r%"${r##*[![:space:]]}"}
+    if [[ $r =~ ^M([0-9]{1,9})$ ]]; then a=${BASH_REMATCH[1]} b=$a
+    elif [[ $r =~ ^M([0-9]{1,9})(-|–)([0-9]{1,9})$ ]]; then a=${BASH_REMATCH[1]} b=${BASH_REMATCH[3]}
+    else echo "conveyor: planissues: $1: \"${3:0:300}\": \"${r:0:100}\" is not M<a>-<b> or M<a>; nothing filed" >&2; return 2; fi
+    a=$((10#$a)) b=$((10#$b))
+    [ "$a" -ge 1 ] && [ "$b" -ge "$a" ] && [ "$b" -le "$2" ] \
+      || { echo "conveyor: planissues: $1: \"${3:0:300}\": the range ${r:0:100} is not within lines 1 to $2 of the mockup, first line first; nothing filed" >&2; return 2; }
+    out+="$a $b"$'\n'
+  done
+  printf '%s' "$out"
+}
 # UNFENCED_WHY: the refusal of a body the fence reader does not read; %s is unfenced's refusal, which names the line.
 # Its Python twin, for the filing checks, is pylib/foreman/common.py UNFENCED_WHY.
 UNFENCED_WHY='Not run: the fence reader cannot read this body (%s), so its sections could not be checked. Change that line and file it again.'
