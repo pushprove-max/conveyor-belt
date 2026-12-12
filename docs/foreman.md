@@ -23,7 +23,8 @@ If the ID changes, a permission prompt stalls the turn or no successful result a
 stays in the queue. If the conversation is missing, run `conveyor.sh foreman --cli antigravity --new`.
 
 Before a release can list an exact version of Codex, OpenCode or Antigravity, the owner must authorize
-a separate live check in a disposable project. Use one conversation, one synthetic wake, one terminal
+a separate [live check](../CONTRIBUTING.md#foreman-live-check) in a disposable project.
+Use one conversation, one synthetic wake, one terminal
 answer and one resume. File no real issues. Record the version and compare the conversation ID before
 and after resume. Check the ruling log for only the terminal answer. Check that no inherited tool ran
 and that a second holder could not act.
@@ -261,7 +262,10 @@ that names `foreman.mcpConfig` ([Configuration](configuration.md#the-foremans-mc
 The Foreman's subagents use `claude-sonnet-5-5` by default, and the Foreman keeps its own model. Set
 `foreman.subagentModel` in the host file to choose a different model for them, or to `"inherit"` to give them the
 Foreman's own model. Run `/conveyor-belt:setup --foreman` again
-after you change it. A bad value stops setup with an error line that names `foreman.subagentModel`
+after you change it. If the project's Claude models do not include the name, the subagents use the Foreman's model.
+The Foreman warns you if it reads the list at startup and the name is still missing. If setup cannot read the
+list, it keeps your choice.
+A value with the wrong type or characters stops setup with an error line that names `foreman.subagentModel`
 ([Configuration](configuration.md#the-foremans-subagent-model)).
 
 While the Foreman is idle in Claude Code, the waiter sends it a short keepalive turn every 50 minutes. It sends
@@ -393,7 +397,8 @@ see only that project. It shows:
   waiter that leaves the `conveyor` watcher out, `<time>` is when the waiter wrote it down
 - last, the Foreman's waiter: `waiter: listening`, `waiter: starting again` or `waiter: down: <why>`.
   When the process still runs but Conveyor cannot tell if it is the waiter, the reason is
-  `cannot verify the waiter`. Conveyor does not record a stop for that process. If the process started at a
+  `cannot verify the waiter`. Conveyor does not record a stop for that process.
+  Conveyor ignores spaces after the start time that `ps` shows on macOS. If the process started at a
   different time from the one Conveyor recorded, the waiter has stopped and another process has its PID.
 
 The Foreman uses this command for its status checks. Its rules also tell it to run short commands in the foreground,

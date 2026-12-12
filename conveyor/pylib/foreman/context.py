@@ -16,6 +16,7 @@ when the fixed text and the rest alone leave no room for the owner rules, a line
 owner-rules.md stands for them, and names rules.md in the same line when the project has one. That line comes first:
 the fixed text has no cap, and an output over the limit is shown as a short preview of its start, which keeps it."""
 import datetime
+import json
 import os
 import re
 import subprocess
@@ -349,10 +350,24 @@ def terminal_text(checks):
             "state": state_text(state_file(), terminal=True)}
 
 
+def _subagent_warning():
+    model = common.subagent_model()
+    if not isinstance(model, str) or model == "inherit" or not common.MODEL_NAME.fullmatch(model):
+        return ""
+    try:
+        env = json.loads(run.cat(common.FD + "/settings.json"))["env"]
+    except (ValueError, KeyError, TypeError):
+        return ""
+    if isinstance(env, dict) and "CLAUDE_CODE_SUBAGENT_MODEL" not in env and common.subagent_model_missing(model):
+        return (f"# WARNING: The project's Claude models do not include {model}. "
+                "Subagents use the Foreman's model.\n")
+    return ""
+
+
 def _start_parts(checks):
     terminal = checks is not None
     lw = launcher()  # a launcher not made: the start says so first
-    head = (f"# WARNING: {lw}\n" if lw else "") + run.sub(context_head(terminal))
+    head = (f"# WARNING: {lw}\n" if lw else "") + _subagent_warning() + run.sub(context_head(terminal))
     mid = context_mid(checks)
     if terminal:
         for line in (head + "\n" + mid).splitlines():

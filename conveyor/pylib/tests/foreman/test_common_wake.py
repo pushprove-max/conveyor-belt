@@ -342,6 +342,22 @@ class StatusTail(unittest.TestCase):
         with open(self.t + "/waiter.log", "w", encoding="utf-8") as f:
             f.write("".join(x + "\n" for x in lines))
 
+    def test_padded_ps_start_does_not_end_live_waiter(self):
+        pid = str(os.getpid())
+        birth = "Sat Dec 12 08:31:29 2026"
+        Path(self.t, "waiter.pid").write_text(f"{pid} abc\n{birth}\n")
+        start = f"2026-12-12T13:31:29Z {pid} started from /v/a"
+        self.log(start)
+        claim = common_wake.common_claim
+        lock = claim._lockfile(self.t + "/waiter.lock", 0)
+        self.assertIsNotNone(lock)
+        self.addCleanup(os.close, lock)
+        ps = ["bash /conveyor/foreman/waiter.sh", birth + "  "]
+        with mock.patch.object(common, "_out", side_effect=ps * 2):
+            self.assertEqual(self.status()[-1], "waiter: listening")
+            self.assertTrue(claim.waiter_matches(pid, signaling=True))
+        self.assertEqual(Path(self.t, "waiter.log").read_text(), start + "\n")
+
     def test_live_waiter_during_takeover(self):
         # A failed ps used to log a live waiter's death. Let the next stop publish its pid during that same probe.
         folder = Path(self.t)

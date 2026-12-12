@@ -309,6 +309,21 @@ class Delivery(Base):
             self.assertEqual(len(list(self.pending.glob("*.wake"))), 4)
             paid.assert_not_called()
 
+    def test_waiter_start_time_with_trailing_spaces(self):
+        # macOS ps pads lstart, which made status report a live waiter as down.
+        Path(common.FD).mkdir()
+        Path(common.FD, "waiter.pid").write_text("1 x\nSat Dec 12 07:05:10 2026\n")
+        lock = common_claim._lockfile(common.FD + "/waiter.lock", 0)
+        self.assertIsNotNone(lock)
+        self.addCleanup(os.close, lock)
+        args = "bash /conveyor/foreman/waiter.sh"
+        with mock.patch.object(common, "_out", side_effect=[
+            args, "Sat Dec 12 07:05:10 2026    ",
+            args, "Sat Dec 12 07:05:11 2026    ",
+        ]):
+            self.assertEqual(common_wake.waiter_state(), "listening")
+            self.assertIs(common_claim.waiter_matches("1"), False)
+
 
 if __name__ == "__main__":
     unittest.main()

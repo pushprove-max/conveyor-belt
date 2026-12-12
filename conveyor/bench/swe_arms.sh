@@ -228,22 +228,19 @@ swe_login() { # <claude | codex>
 # The logins an arm's container is given: the arm's own, and for a conveyor arm the CLI of each seat `run 1` uses
 # there (the sandbox's control record, swe_ctl, as swe_pack writes it: the builder, the reviewer, the judge only when
 # it is on, and the fix and testFix seats; the Tests seat serves `testaction`, which the run does not start), so a
-# Conveyor arm on Claude seats needs no Codex login. The seats are worked out on the models the engine in the
-# container offers, not this host's: the task's pack (swe_pack: the project's models.allowed, with a host arm's seats
-# in it) when it lists some, else the built-in MODELS0, as the arm's install puts Codex in the container even where
-# this host has none. Both are read from the run's copy of them for the arm in use (swe_root, swe_freeze), as the
-# sandbox's are: a seat moved while a run goes changes neither.
+# Conveyor arm on Claude seats needs no Codex login. Use the container's models plus a host arm's seats. Read the
+# pack and control record from the run's copy for the arm in use (swe_root, swe_freeze).
 swe_logins() { # <arm json>
   local c a x='' o PACK=$PACK
   if [ "$(jq -r .kind <<<"$1")" = conveyor ]; then
     swe_root
     c=$(swe_ctl "$1" 2>/dev/null | jq -c .) && [ -n "$c" ] || c=null
-    packget models.allowed a 2>/dev/null || a=''
-    x=$(jq -r --argjson c "$c" --argjson s "$(jq -c 'if has("revision") then {} else .seats // {} end' <<<"$1")" --argjson d "$MODELS0" "$SEATNOW$JUDGENOW$FIXSEAT"'
-        reduce ($s[] | objects | select(.cli != null)) as $x (.; .[$x.cli] = ((.[$x.cli] // []) + [$x.model] | unique)) | (. // $d)
+    modelsallowed a container || return 1
+    x=$(jq -r --argjson c "$c" --argjson s "$(jq -c 'if has("revision") then {} else .seats // {} end' <<<"$1")" "$SEATNOW$JUDGENOW$FIXSEAT"'
+        reduce ($s[] | objects | select(.cli != null)) as $x (.; .[$x.cli] = ((.[$x.cli] // []) + [$x.model] | unique))
         | ([try seatnow("builder"; $c)] | first) as $b | ([try seatnow("reviewer"; $c)] | first) as $r
         | $b, $r, (if $c.judgeOn == true and $r != null then [try judgenow($c; $r)] | first else null end), fixseat($c; "fix"; $b), fixseat($c; "testFix"; $b)
-        | .agent? // empty' <<<"${a:-null}")
+        | .agent? // empty' <<<"$a")
   fi
   jq -r --arg x "$x" '[(.login // [])[], ($x | splits("\n")) | select(IN("claude", "codex"))] | unique | join(" ")' <<<"$1"
 }

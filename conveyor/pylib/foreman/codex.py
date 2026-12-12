@@ -66,7 +66,8 @@ class Codex:
         self.command = client.command(path)
 
     def _check(self, cwd, env):
-        if client.probe(self, cwd, env, "--version").removesuffix(b"\n") not in QUALIFIED:
+        version = client.probe(self, cwd, env, "--version")
+        if not client.version_allowed(self.cli, version, QUALIFIED):
             raise step.Pause("Codex Foreman unavailable for this version. Use conveyor.sh foreman --cli claude.")
         client.probe(self, cwd, env, "login", "status")
 

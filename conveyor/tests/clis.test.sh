@@ -219,6 +219,35 @@ cliengine() { # <report json> <commands>
     && eval "$(grep -e '^\. "\$HERE/lib/' "$SRC/commands/run.sh")" && names \
     && sleep() { echo "$1" >> "$STUB/slept"; } && eval "$2" ) > "$STUB/eng.out" 2>&1
 }
+# First setup used built-in seats, missing Codex's first model and choosing Codex even when absent.
+t_clisfirstseat() {
+  cliengine '{"px":false,"clis":{"codex":["gpt-a","gpt-b"]}}' 'firstseat'
+  [ "$(cat "$STUB/eng.out")" = 'claude codex gpt-a' ] || fail "first setup chose the wrong reviewer: $(cat "$STUB/eng.out")"
+}
+firstseat() {
+  local PACK=$STUB/missing HOST=$STUB/routes
+  local -A rcli=()
+  . "$HERE/lib/setup.sh"
+  echo '{"claudeProxy":{},"codexProxy":{}}' > "$HOST"
+  routeask || return 1
+  printf '%s ' "${rcli[reviewer]}"
+  PATH=$(on claude codex)
+  routeask || return 1
+  echo "${rcli[reviewer]} $(seat reviewer null | jq -r .model)"
+}
+
+# A Claude-only host dropped the login for the Codex reviewer the container installs.
+t_clisarm() {
+  cliengine '{}' 'firstarm'
+  [ "$(cat "$STUB/eng.out")" = 'claude codex' ] || fail "wrong benchmark logins on a Claude-only host: $(cat "$STUB/eng.out")"
+}
+firstarm() {
+  local PACK=$STUB/project.json
+  jq 'del(.models.allowed)' "$R/.conveyor/project.json" > "$PACK" || return 1
+  . "$HERE/bench/swe_arms.sh"
+  swe_logins "$(cat "$HERE/bench/arms/conveyor.json")"
+}
+
 # Bug (R80): `control reviewer codex ...` reads codex alone (hostclis codex). With codex gone for a moment and a report
 # an engine before seen wrote, that read took codex out of clis and put it on no seen, so the reviewer's step failed at
 # once in place of waiting for codex (seatwait()). Here codex, which that report listed, is on seen after the read.
