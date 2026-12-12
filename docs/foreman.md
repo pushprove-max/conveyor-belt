@@ -318,7 +318,9 @@ seconds again:
   each such issue: `#<n> is held as new, not released, and the Foreman did not file it: <title> (opened by
   @<login>)`. The issues that one read finds share one wake, and the watcher names each issue in one wake only. The
   Foreman asks you about them, and `conveyor.sh control release <issue>` lets the loop build the ones you say yes to.
-  An issue that the Foreman filed, with `gh issue create` or with `foreman.sh ask`, is not in this wake.
+  This wake leaves out issues the Foreman filed with `gh issue create` or `foreman.sh ask`.
+  `foreman.sh ask <project> foreman status` shows only that project. Its Needs-you lines leave out those issues
+  even when the project is on another machine.
 - The file of a held review follow-up card changed on main after the card was made (the part `its file changed on
   main <date>` of the `held cards:` line of `foreman status`): the wake is `check owed: the file of the held follow-up
   <card> changed on main (<commit>) after the card was made: see if its finding still holds, then release or shut

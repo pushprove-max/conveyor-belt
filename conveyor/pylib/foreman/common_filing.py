@@ -140,7 +140,7 @@ def ask(repo, main, *args, limit=None, capture=False, merge=False, err=common.IN
             return 2, ""
         if note:
             print(f"foreman: {note}", file=sys.stderr)
-    cmd = common.ask_line(main, args, e)
+    cmd = common.ask_line(repo, main, args, e)
     if args[0] in ("parts", "planissues") and k == 0:  # no body: nothing is filed, so it runs as any other ask
         return common.askrun(cmd, lim, err=common.INHERIT, infile=infile, inherit=True)
     return askfiling(repo, cmd, lim, k, infile, args[0] == "planissues"), ""

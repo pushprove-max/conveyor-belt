@@ -178,6 +178,26 @@ class NewHeldOnce(Watcher):
             self.assertEqual(common_filing.askfiling("my acme", "cmd", 45, 0, None), 0)
         self.assertEqual(common.filed_of("my acme"), [45])
 
+    def test_status_through_the_ask_leaves_out_the_sent_filed_issues(self):
+        # Issue 3294. Bug it catches: `foreman status` run through the ask, where the record is and no filed.txt is,
+        # named the Foreman's own held issue #41 as one it did not file, though the ask sent CONVEYOR_FOREMAN_FILED.
+        # A value that is not numbers between commas leaves the line there.
+        for m, k in ((R, "KINDS"), (R, "PROBLEMS")):
+            self.addCleanup(setattr, m, k, getattr(m, k))
+        R.KINDS, R.PROBLEMS = f"{CODE}/../.claude/scripts/dashboard_needs.json", watch_jq.problems()
+        health = {"loop": True, "gh": True, "blocked": [], "waiting": [], "stuck": [], "unpushed": [], "before": [],
+                  "time": "2026-12-03T09:00:00Z", "pushFailingSince": None}
+        held = [{"issue": 41, "title": "Rotate keys", "by": {"login": "other-agent", "role": "you"}, "reasons": [{"kind": "you", "new": True}]}]
+        snap = json.dumps({"belt": [], "queue": {}, "open": {"held": held}, "health": health})
+        line = "needs you: #41 is held as new, not released, and the Foreman did not file it"
+        for v, shown in ((None, True), ("7,41", False), ("41;x", True), ("41,", True)):
+            with mock.patch.dict(os.environ, {"CONVEYOR_FOREMAN_FILED": v} if v else {}), redirect_stdout(io.StringIO()) as out:
+                if v is None:
+                    os.environ.pop("CONVEYOR_FOREMAN_FILED", None)
+                W.status_needs("acme", snap, NOW)
+            self.assertEqual(line in out.getvalue(), shown, f"CONVEYOR_FOREMAN_FILED={v}: {out.getvalue()}")
+        self.assertFalse(os.path.exists(f"{self.t}/filed.txt"))
+
 
 if __name__ == "__main__":
     unittest.main()
