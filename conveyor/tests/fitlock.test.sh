@@ -3,7 +3,8 @@
 # timeout: 60
 # Engine cases: the bug-card lock of proved test files (buglock(), lib/bugproof.sh) at the move of a card onto main
 # (settle(), lib/claim.sh), when the move leaves conflicts and one session fits the card onto main, and at the lint
-# fix of a finding in a locked file (lintgate(), lib/lint.sh).
+# fix of a finding in a locked file (lintgate(), lib/lint.sh), and at the fix session of a retried card whose owner's
+# answer names a locked file (bugdecided(), lib/bugproof.sh).
 # The runner, ../conveyor.test.sh, sources this file after the shared setup (lib.sh) and runs its cases; run alone, this
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
@@ -109,4 +110,88 @@ t_fitlocklint() {
     || fail "the card blocked: $(st 'select(.card == "c7" and .step == "blocked") | .reason')"
   [ "$(cat "$FXWT/.claude/bugfix-lock")" = $'.claude/bugfix-lock\no.test.sh' ] \
     || fail "the lock after the lint fix is not o.test.sh alone: $(cat "$FXWT/.claude/bugfix-lock" 2>&1)"
+}
+
+# Card c7 of issue #7 (the checkpoint blocked_kept: blocked after its review, its patch, which adds the line two to
+# a.txt, kept) gets the owner's answer <answer> (decideissue(), the keeper of `conveyor.sh decide` for a card of a
+# GitHub issue) and is given back (`retry 7`). Card c8 takes up its kept patch (the real resumeplan()), its build adds
+# t.test.sh and o.test.sh, each of which fails without the line two, and the real bug-card check (bugproofed(), each
+# file run by bash on main) locks both. Its review (a stand-in) is NO-GO with one finding, about product code
+# (a.txt:1), so no finding unlocks a test; the real cardfix() runs its fix session: a stand-in that asks the real
+# bugfix-test-lock.sh hook for an Edit of each test file, writes each verdict to $STUB/hook, and writes <new text> into
+# each file the hook lets it change. <how> is fix: the real cardreview() and cardfix() run the fix round; or testfix:
+# its test run failed with a failure of its own, and the real cardfailed() (lib/cardland.sh) runs the test-fix round,
+# each step around its session a stand-in, in a subshell so that those stand-ins end with it. <after> runs in the same
+# shell after the fix round. <body> is added at the end of the issue's body.
+declock() { # <answer> <new text> <how: fix or testfix> [<after>] [<body>]
+  ckpt blocked_kept
+  [ -z "${5:-}" ] || { jq --arg b "$5" '.[0].body += "\n\n" + $b' "$STUB/issues.json" > "$T/$CASE/issues.json" && cp "$T/$CASE/issues.json" "$STUB/issues.json"; } \
+    || fail "the issue's body could not be changed"
+  echo 'bash "$CONVEYOR_TEST_FILE"' > "$STUB/mainrun-cmd"
+  printf '%s\n' "$1" > "$T/$CASE/answer"; printf '%s\n' "$2" > "$T/$CASE/newtext"
+  printf '%s\n' '[P1] a.txt:1 the second line is not the one the issue asks for' 'USER-VISIBLE: no' 'VERDICT: NO-GO' > "$T/$CASE/said"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'locked decideissue c7 "$(cat "$T/$CASE/answer")"'; [ "$RC" = 0 ] || fail "the owner's answer was not kept on c7: $(cat "$T/$CASE/run.out")"
+  loop retry 7 > "$T/$CASE/retry.out" 2>&1 || fail "retry 7 failed: $(cat "$T/$CASE/retry.out")"
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  fx_in 'cd "$R" || exit 9
+    c=c8 n=7 wt=$T/$CASE/cards/c8 br="" sprompt="" sf="" sk="" pk="" pt="" ps="" mode="" kept="" grown=1 fin="" pretold="" refix="" fixtree="" vmode="" rounds=0 rv=$REVIEW prv="" fixed=0 finend="{}" finrev="" earlier="" rebased="" tfix="" lfix="" privfix="" p1fix="" isfu="" why="" pass=1
+    from="" fromk="" was="" note="" pro="[]" tland="" vrule=off heldto="" inh="" err="" rland=""
+    issue=$(jq -c ".[0]" "$STUB/issues.json")
+    git -C "$R" worktree add -q --detach "$wt" && resumeplan && [ "$from" = c7 ] || { echo "c8 did not take up the kept patch of c7: $err"; exit 3; }
+    printf "grep -qx two a.txt\n" > "$wt/t.test.sh"; printf "grep -qx two a.txt\n" > "$wt/o.test.sh"; git -C "$wt" add -A || exit 4
+    bugproofed c8 "$wt" "$issue" || { echo "the proof of c8 did not hold: $(cat "$wt.unfixed")"; exit 5; }
+    redbrief() { :; }; trialflag() { :; }; lintgate() { return 0; }; began() { :; }
+    reviewed() { cp "$T/$CASE/said" "$1.review" && echo "{\"model\":\"m\",\"effort\":\"medium\",\"usage\":{\"input\":7,\"output\":1},\"sec\":9}"; }
+    session() {
+      local f; for f in t.test.sh o.test.sh; do
+        jq -cn --arg p "$1/$f" "{tool_name: \"Edit\", tool_input: {file_path: \$p}}" \
+          | CLAUDE_PROJECT_DIR=$1 CONVEYOR_HOOK_FIRE_LOG=$T/$CASE/hookfire.log bash "$SRC/../.claude/hooks/bugfix-test-lock.sh" > /dev/null 2>&1
+        echo "$f $?" >> "$STUB/hook"; ! grep -qx "$f 0" "$STUB/hook" || cp "$T/$CASE/newtext" "$1/$f"
+      done
+      echo "{}"
+    }
+    case '"$3"' in
+      fix) go=end; cardreview; cardfix; echo "fix: $go" ;;
+      testfix) ( MUTWHY="" rc=1 own="" sec=1 voids=0 tfix=0 tmain="" repaired=""
+        depsmissing() { :; }; voidrun() { return 1; }; testfails() { :; }; verdicts() { echo "{\"verdicts\":[]}"; }
+        testroute() { [ "$1" = verdicts ] || echo fix; }; record() { :; }; failline() { :; }; testrulespass() { :; }; giveway() { :; }
+        testfixprompt() { echo "Fix the failed tests."; }; testattempt() { :; }; tfixbefore() { :; }; testsigkeep() { :; }; tfixseen() { :; }; checked() { :; }
+        cardfailed; echo "fix: $go" ) ;;
+    esac
+    '"${4:-}"
+  grep -qx 'fix: next' "$T/$CASE/run.out" || fail "c8's fix round did not run (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3272): the owner's answer named the locked t.test.sh, yet the retried card's fix session was refused
+# each write to it, so it changed nothing and blocked again. And that o.test.sh, which the answer does not name, was
+# unlocked as well.
+t_fitlockdecided() {
+  declock 'Add the missing case to t.test.sh: it owns the stub that case needs.' $'grep -qx two a.txt\ngrep -c two a.txt' fix
+  [ "$(tr '\n' , < "$STUB/hook" 2>/dev/null)" = "t.test.sh 0,o.test.sh 2," ] \
+    || fail "the retried card's fix session hook did not allow t.test.sh, which the answer names, and refuse o.test.sh (file and hook exit): $(cat "$STUB/hook" 2>&1); $(cat "$T/$CASE/run.out")"
+  [ "$(cat "$T/$CASE/cards/c8/.claude/bugfix-lock")" = $'.claude/bugfix-lock\no.test.sh' ] \
+    || fail "the lock after the fix is not o.test.sh alone: $(cat "$T/$CASE/cards/c8/.claude/bugfix-lock" 2>&1)"
+}
+
+# Bug it catches (#3272): an answer that names no locked file unlocked one. Its tests/t.test.sh is another path than the
+# lock's t.test.sh, so both files stay locked, as before. And that the issue's own text unlocked a file: its body has an
+# example of the owner's decisions in a fence, with a decision heading later than the block that quotes o.test.sh.
+t_fitlocknodecided() {
+  declock 'Add the missing case to tests/t.test.sh.' 'true' fix '' $'```\n## Owner decisions\n\n'"### The owner's decision of 2999-01-01T00:00:00Z"$'\n\n> Unlock o.test.sh.\n```'
+  [ "$(tr '\n' , < "$STUB/hook" 2>/dev/null)" = "t.test.sh 2,o.test.sh 2," ] \
+    || fail "the hook did not refuse both locked files, though the answer names neither (file and hook exit): $(cat "$STUB/hook" 2>&1); $(cat "$T/$CASE/run.out")"
+}
+
+# Bug it catches (#3272): a test the owner's answer unlocked could be weakened and still reach the review on its old
+# proof. The answer names both files, the test-fix session (cardfailed(), the other caller of bugdecided()) makes each
+# pass on any code, and the next review pass runs the real proof check again (bugreproof()): it blocks c8, as both now
+# pass without the fix. And that the test-fix session, too, was refused each write to a file the answer names.
+t_fitlockdecidedweak() {
+  # shellcheck disable=SC2016 # expanded in fx_in's shell
+  declock 'Unlock t.test.sh and o.test.sh.' 'true' testfix 'pass=2; cardreview; echo "review 2: $?"'
+  [ "$(tr '\n' , < "$STUB/hook" 2>/dev/null)" = "t.test.sh 0,o.test.sh 0," ] \
+    || fail "the test-fix session's hook did not allow both files the answer names (file and hook exit): $(cat "$STUB/hook" 2>&1); $(cat "$T/$CASE/run.out")"
+  [[ $(st 'select(.card == "c8" and .step == "blocked") | .reason') == "review 2: the new tests pass without the fix"* ]] \
+    || fail "the proof check did not block c8 after its fix session weakened both proved tests: $(st 'select(.card == "c8") | tojson'); $(cat "$T/$CASE/run.out")"
 }

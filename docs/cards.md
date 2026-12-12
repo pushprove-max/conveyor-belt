@@ -1472,7 +1472,10 @@ proof, or an `UNPROVEN:` line, unlocks nothing. When main moved and the card's c
 locked test file that conflicts is unlocked before the session that fits the card onto main, so the session can merge
 it. A locked test file that does not conflict stays locked. When the Lint check finds a finding of the change in a
 locked test file, that file is unlocked before the lint fix session, so the session can correct it. A locked test file
-with no lint finding stays locked. When a session changes a proved test file, the check runs again before
+with no lint finding stays locked. When a blocked card asks you to unlock a test file, answer with
+`conveyor.sh decide <card id> <decision>` and name the file by its whole path, as the lock holds it, then retry the
+card. The retried card unlocks that file before each fix and test-fix session. A file name without its folders, or a
+path in the card's question, unlocks nothing, and each other locked file stays locked. When a session changes a proved test file, the check runs again before
 the next review or landing, and the card is blocked when the check does not hold.
 
 When the repository is public on GitHub, a follow-up's finding is filed with each part the privacy check flags
