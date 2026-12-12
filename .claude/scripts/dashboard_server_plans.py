@@ -255,8 +255,7 @@ def plan_review_script(conv, plan, body):
     """The host's command for a checked review: `plan review` started in the background, as its round runs to its end
     (prvreview(), minutes), with HUP ignored so it outlives the ssh session. The command waits, at most
     PLAN_REVIEW_WAIT checks, for the round.json that names the review's pid (prvfreeze() writes it, as the round
-    starts) and prints that round's number; a review that ends before it has one was refused: its errors are given and
-    its exit kept."""
+    starts) and prints that round's number. If the review ends before the poll sees its pid, keep its exit status."""
     q = shlex.quote
     seats = ' '.join(f'--seat {q(",".join((s["cli"], s["model"], s["effort"], s["lens"])))}' for s in body['seats'])
     j = body.get('judge')
@@ -267,7 +266,7 @@ def plan_review_script(conv, plan, body):
             f'for _ in $(seq {PLAN_REVIEW_WAIT}); do kill -0 "$k" 2> /dev/null; a=$?; '
             'n=$(jq -r --argjson k "$k" \'select(.pid == $k) | .round\' "$p"/reviews/*/round.json 2> /dev/null | head -n 1); '
             f'[ -z "$n" ] || {{ rm -f "$e"; echo "conveyor: plan "{q(plan)}": review round $n started"; exit 0; }}; '
-            '[ "$a" = 0 ] || { wait "$k"; r=$?; cat "$e" >&2; rm -f "$e"; exit $((r ? r : 1)); }; sleep 0.2; done; '
+            '[ "$a" = 0 ] || { wait "$k"; r=$?; cat "$e" >&2; rm -f "$e"; exit "$r"; }; sleep 0.2; done; '
             f'rm -f "$e"; echo "conveyor: plan "{q(plan)}": the review has no round after {PLAN_REVIEW_WAIT // 5} s; it may start yet" >&2; exit 1')
 
 
@@ -630,13 +629,13 @@ def plan_frame_busy(user, token):
 
 
 def plan_frame_wait(user, token):
-    """Wait, up to PLAN_READ_LIMIT seconds each, for each GET plan/mockup of user's frame of token that runs now. The
+    """Wait for each active GET of this frame to finish. The body can take longer than the host read limit. The
     browser has the whole page before that GET notes the frame (plan_frame_note()), so a frame's load, or a Save on a
     frame that still loads, could ask plan/mockup-seen first. Bug: it then got 404 and the Board drew a good frame new."""
     with PLAN_FRAMES_LOCK:
         busy = list(PLAN_FRAMES_BUSY.get((user, token), ()))
     for done in busy:
-        done.wait(PLAN_READ_LIMIT)
+        done.wait()
 
 
 def plan_frame_seen(user, token):
@@ -859,7 +858,7 @@ class Plans:
 
     def plan_act(self, act, plan, body, user):
         """The checked act run on the host: a launch's (a start's, a step's, a mockup's, a draft's or a resume's) 202 {plan, run,
-        runId}; a review's 202 with the host's line of its round; a stop's, a preflight's, a decision's or a filing's 200
+        runId}; a review's 202 with its round when known; a stop's, a preflight's, a decision's or a filing's 200
         with the host's answer."""
         rec = self.plan_record(body['repo'])
         if rec is None:

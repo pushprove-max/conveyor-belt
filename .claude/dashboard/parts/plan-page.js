@@ -111,12 +111,13 @@
     timer = null;
   }
   // The timer set again: the list of the project in view read FAST_MS after the last read ended while something of it
-  // runs (a plan, a review round or a filing: CT_SHELL.planBusy), else SLOW_MS after (a project with no plan too). A
+  // runs, including a File still awaiting its reply before the list shows it, else SLOW_MS after. A
   // read in flight is not started again: its end sets the timer (load()). Out of view, the timer stops.
   function tick() {
     halt();
     if (!inView() || typeof window.fetch !== 'function') return;
-    const g = gen, { repo } = view, r = readOf(repo), every = CT().planBusy(r.list) ? FAST_MS : SLOW_MS;
+    const g = gen, { repo } = view, r = readOf(repo);
+    const every = draftOf(repo).filingPending || CT().planBusy(r.list) ? FAST_MS : SLOW_MS;
     ticking = true;
     timer = window.setTimeout(() => {
       if (g !== gen) return;
@@ -253,6 +254,7 @@
     const tell = (word, tone, text, refusedRetry) => { if (a.chat) say(repo, tone === 'bad' ? 'error' : 'system', text, a.id || null); else dr.note = { word, tone, text, refusedRetry }; };
     const sent = { brief: dr.brief, record: dr.record };  // what a start sends: openTaken() clears only that
     dr.busy = true; dr.note = null;
+    if (a.act === 'file') { dr.filingPending = true; tick(); }
     redraw(repo);
     ctx.post(path, Object.assign({ repo }, a.body))
       .then((res) => res.text().then((t) => ({ ok: res.ok, status: res.status, t: String(t || '').trim() })))
@@ -272,6 +274,7 @@
         if (!a.chat) dr.note = { word: WORD[a.act] || 'started', tone: 'ok', text: run ? `${SAID[a.act]} plan ${j.plan}, run ${j.run}.` : t || 'Done.' };
       }, (e) => { tell('unknown', 'bad', `Check the plan before you retry. The Board lost the reply: ${e.message || e}`); })
       .finally(async () => {
+        dr.filingPending = false;
         await reread(repo);
         dr.busy = false;
         redraw(repo);

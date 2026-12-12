@@ -81,8 +81,12 @@ t_planchain() {
   local l out
   pc_setup
   pc_front 1
+  # A slow draft lookup used to block launches on every plan. Try the shared index lock during the lookup.
+  printf '%s\n' "flock -n '$ST/plans/index.lock' true && touch '$STUB/free'" > "$STUB/newest-cmd"
   loop plan draft "$PCID" || fail "plan draft failed"
   pl_wait "$PCID" 'done'
+  [ -e "$STUB/free" ] || fail "draft lookup held the plans index lock"
+  rm -f "$STUB/newest-cmd"
   l=$(pc_list "$PCID")
   [ "$(jq -c '[(.decisions | map(.chosen)), .batchFresh, (.batch | length)]' <<<"$l")" = '[["B","A"],true,3]' ] \
     || fail "the draft did not save a fresh batch of 3 issues, with the picks B and A kept: $(jq -c '[.decisions, .batchFresh, .batch]' <<<"$l")"

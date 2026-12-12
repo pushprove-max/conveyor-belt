@@ -23,7 +23,10 @@ t_undokeptlock() {
     "[ \"\${1:-}\" = -rf ] && [ -d \"\${2:-}/u\" ] && [ -d \"\${2:-}/r\" ] && { echo paused > '$p'; read -r _ < '$g'; }" \
     "exec $(type -P rm) \"\$@\"" > "$b/rm" && chmod +x "$b/rm" || fail "the rm that pauses the Undo could not be made"
   printf '%s\n' '#!/usr/bin/env bash' \
-    "[ \"\$*\" = 9 ] && [ /dev/fd/9 -ef '$ST/cards.jsonl' ] && [ ! -e '$s/said' ] && : > '$s/said' && echo waits > '$w'" \
+    "if [ \"\$*\" = 9 ] && [ /dev/fd/9 -ef '$ST/cards.jsonl' ] && [ ! -e '$s/said' ]; then" \
+    "  $(type -P flock) -n 9 && exit 0" \
+    "  [ \$? = 1 ] && : > '$s/said' && echo waits > '$w'" \
+    'fi' \
     "exec $(type -P flock) \"\$@\"" > "$s/flock" && chmod +x "$s/flock" || fail "the flock that says the save waits could not be made"
   # ZYG_LOOP='': a process of its own, which takes the PATH that holds the pausing rm.
   ( ZYG_LOOP='' PATH=$b:$PATH CONVEYOR_UNDOES='[["rules",["healsdays=14"]]]' loop control rules healsdays=45 > "$T/$CASE/undo.out" 2>&1

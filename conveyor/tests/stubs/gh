@@ -199,7 +199,9 @@ case $2 in
   # gh api repos/<o>/<r>/issues?state=all&per_page=1 --jq '.[0].number // 0': the newest number (newest()), so the next
   # create below is one more. A number after it that is in neither
   # $STUB/issues.json nor $STUB/deleted was never given: its read below says `gh: Not Found (HTTP 404)`, as gh does.
-  repos/*/issues\?*) newest ;;
+  repos/*/issues\?*)
+    [ ! -f "$STUB/newest-cmd" ] || . "$STUB/newest-cmd"
+    newest ;;
   # gh api repos/<o>/<r>/issues/comments/<id>: the comment $STUB/comment.<id> holds (GitHub's JSON), each ask a line of
   # $STUB/comment-asked; with no such file, GitHub's 404 and gh's exit 1, as for a comment GitHub does not give.
   repos/*/issues/comments/*) c=${2##*/}; echo "$c" >> "$STUB/comment-asked"

@@ -196,7 +196,7 @@ pfready() {
   pfplanissues "$2" --check || return
   pfsplitsize "$1" "$2"
 }
-# <id> <plan markdown> <batch json>: the checks of pfready() that a draft turn's plan and batch take before they are
+# <id> <plan markdown> <batch json> <last issue number or 0>: the checks of pfready() that a draft turn's plan and batch take before they are
 # saved (plandraftsave(), lib/planrun.sh), with the same reasons: the batch frozen (pffreeze()) from a temporary copy
 # of the artifacts that holds the draft's plan and batch and the plan's mockup the batch names, then planissues
 # --check (pfplanissues()), then each child's size (pfsplitsize()). The gate needs a review of the saved batch: `plan
@@ -206,14 +206,13 @@ pfready() {
 # was saved and the preflight refused it. Exit 0 when each passes; exit 3 with the refusal on stdout, its lines joined
 # by "; " with each "conveyor: " taken off, cut to 4000 characters; exit 1 when the copy cannot be made.
 pfdraftcheck() {
-  local t mk rc=0 out top
+  local t mk rc=0 out
   t=$(mktemp -d "${TMPDIR:-/tmp}/conveyor-draftcheck.XXXXXX") || return 1
   mk=$(jq -r '.mockup // empty' <<<"$3") || rc=1
   # A mockup the plan no longer has is not copied: pffreeze() refuses the batch that names it, as a preflight does.
   [ "$rc" != 0 ] || { mkdir -p "$t/a/decision" "$t/a/mockup" "$t/f" && printf '%s\n' "$2" > "$t/a/decision/$(jq -r .plan <<<"$3")" \
     && printf '%s\n' "$3" > "$t/a/decision/batch" && { [ -z "$mk" ] || [ ! -f "$PLANS/$1/artifacts/mockup/$mk" ] || cp "$PLANS/$1/artifacts/mockup/$mk" "$t/a/mockup/$mk"; }; } || rc=1
-  [ "$rc" != 0 ] || top=$(pflastnumber "$1" 2> /dev/null) || top=0
-  [ "$rc" != 0 ] || out=$({ pffreeze "$1" "$t/f" "$t/a" && pfplanissues "$t/f" --check > /dev/null && pfsplitsize "$1" "$t/f" "$top"; } 2>&1) || rc=3
+  [ "$rc" != 0 ] || out=$({ pffreeze "$1" "$t/f" "$t/a" && pfplanissues "$t/f" --check > /dev/null && pfsplitsize "$1" "$t/f" "$4"; } 2>&1) || rc=3
   chmod -R u+w "$t"; rm -rf "$t"
   [ "$rc" = 3 ] || return "$rc"
   out=$(sed 's/^conveyor: //' <<<"$out") && out=${out//$'\n'/; }

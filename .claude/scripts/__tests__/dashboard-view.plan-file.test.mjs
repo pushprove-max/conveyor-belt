@@ -4,7 +4,7 @@
 // visible change holds only for the wording it was given to, and a filing that stopped part way shows its journal and
 // what to do next. Shared setup: dashboard-view.helpers.mjs and dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
-import { deliver, next, settle, full, cases, $ } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, advance, full, cases, $ } from './dashboard-view.helpers.mjs';
 import { v2, key } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -318,8 +318,21 @@ test('a change of the visible wording cancels its yes, and File stays off until 
   $(w, '#plan-file').click();
   const confirm = $(w, '#plan-confirm');
   assert.equal(confirm.textContent, 'Confirm action');
+  // An idle list used to wait 30 seconds for the journal while File was still posting.
+  const fetch = w.fetch;
+  let finish;
+  w.fetch = (url, opt) => url.endsWith('/file') ? new Promise((resolve) => {
+    const reply = fetch(url, opt);
+    finish = () => resolve(reply);
+  }) : fetch(url, opt);
   confirm.click();
   confirm.click();
+  await settle();
+  assert.equal(typeof finish, 'function', 'File is pending');
+  advance(w, 5000);
+  await settle(); await settle();
+  assert.equal($(w, '.plan-file-record')?.textContent.includes('filed'), true, 'journal read before File answers');
+  finish();
   await settle(); await settle(); await settle();
   // Review F3 of #3216: File named no rev, so a batch another session drafted again after this Confirm was filed.
   assert.deepEqual(w.planPosts.slice(posts), [{ url: `api/plans/${ID}/file`, body: { repo: 'sample', rev: 4 } }], 'Confirm sends File, on the rev confirmed, to the filing route');

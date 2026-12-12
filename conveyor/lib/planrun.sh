@@ -275,7 +275,7 @@ plango() {
   planevent "$id" "$(jq -cn --argjson n "$n" --arg now "$started" --arg c "$cli" --arg m "$model" --arg e "$effort" \
     --arg sh "${PLANSHARED:-}" '{run: $n, kind: "start", time: $now, cli: $c, model: $m, effort: $e} + (if $sh == "" then {} else {sharedAccount: true} end)')" || return 1
   # The runner holds no lock of this process's, and no descriptor of the caller's: it lives on after the command ends.
-  ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; planrun "$id" "$n" "$left" "$retry" "$kind" ) >> "$d/runs/$n.err" 2>&1 < /dev/null 8>&- {PIX}>&- {PLK}>&- &
+  ( trap - TERM; trap '' HUP; exec {LOGFD}>&- && exec {LOGFD}>&2; planrun "$id" "$n" "$left" "$retry" "$mk" ) >> "$d/runs/$n.err" 2>&1 < /dev/null 8>&- {PIX}>&- {PLK}>&- &
   p=$!; ps=$(p_started "$p")
   plansave "$id" '. + {state: "running", run: $n, pid: $p, pstart: $ps, kind: $kind, startedAt: $started, reason: null}
     + (if $k == "mockup" then {mockupRun: $n} elif $k == "draft" then {draftRun: $n, draftFrom: {of: $of, mockup: (if $v == "" then null else "v\($v)" end)}} else {} end)' \
@@ -357,7 +357,7 @@ planprompt() {
   else printf 'It is %s bytes, over the %s a prompt gives: too large to give.\n' "$s" "$PLANMOCKUPBYTES"; fi
 }
 . "$HERE/lib/planmock.sh" || exit 1
-# <id> <run> <answer> <usd of the run, JSON>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
+# <id> <run> <answer> <usd of the run, JSON> <last issue number>: a draft turn's answer saved as the plan and its batch: its one plan block (fenceblocks,
 # jq/plandecision.jq, of the answer as planmarked() marks it) as decision/plan, and {plan: "plan", mockup: the mockup
 # version the turn was given (the record's draftFrom, plango()) or null, issues: its one issues block} as
 # decision/batch, but only when the filing's reader takes it (pfbatch(), commands/plan-file.sh); then draftOf (draftFrom's
@@ -385,7 +385,7 @@ plandraftsave() {
   b=$(pfbatch <(printf '%s\n' "$b")) || b=''
   [ -n "$b" ] || { printf 'the batch of the draft is not %s\n' "$PFBATCHFORM"; return 3; }
   p=$(jq -r .plan <<<"$x") || return 1
-  why=$(pfdraftcheck "$1" "$p" "$b") || { rc=$?; [ "$rc" != 3 ] || printf 'the draft fails a check of its filing: %s\n' "$why"; return "$rc"; }
+  why=$(pfdraftcheck "$1" "$p" "$b" "$5") || { rc=$?; [ "$rc" != 3 ] || printf 'the draft fails a check of its filing: %s\n' "$why"; return "$rc"; }
   prvput "$1" decision plan "$p" > /dev/null && prvput "$1" decision batch "$b" > /dev/null \
     && plansave "$1" '. + {draftOf: $h}' --arg h "$o" && planline "$2" assistant "$3" "{\"usd\": $4}" >> "$d/messages.jsonl"
 }
@@ -535,7 +535,7 @@ plandecsave() {
 }
 # Why a run whose answer could not be saved failed (planfinish()).
 PLANNOSAVE="its answer could not be saved in the plan's folder"
-# <id> <run> <state> <reason, or ""> [ground] [mockup sources, JSON] [previous refusal reason]
+# <id> <run> <state> <reason, or ""> [ground] [mockup sources, JSON] [previous refusal reason] [last issue number]
 # After recording a refused mockup run, start one automatic retry (plango ... retry) unless a previous reason was given.
 # Run n ended, once: its spend added to the ledger (planspend()), the answer of one that is done
 # added to the talk and its decision blocks saved as decisions (plandecsave()); for the run mockupRun names, its HTML
@@ -567,7 +567,7 @@ planfinish() {
       if [ "$rc" = 3 ]; then st=failed why="the answer has no HTML document"
       elif [ "$rc" != 0 ]; then st=failed why=$PLANNOSAVE; fi
     elif jq -e --argjson n "$n" '.draftRun == $n' <<<"$r" > /dev/null; then
-      rc=0; why=$(plandraftsave "$id" "$n" "$a" "$usd") || rc=$?
+      rc=0; why=$(plandraftsave "$id" "$n" "$a" "$usd" "${8:-0}") || rc=$?
       [ "$rc" = 0 ] || [ "$rc" = 3 ] || why=$PLANNOSAVE
       [ "$rc" = 0 ] || st=failed
     else planline "$n" assistant "$a" "{\"usd\": $usd}" >> "$d/messages.jsonl" && plandecsave "$id" "$n" "$a" || st=failed why=$PLANNOSAVE; fi
@@ -634,13 +634,13 @@ planclilive() {
   [ -f "$PLANS/$1/runs/$2.cli" ] && read -r p ps < "$PLANS/$1/runs/$2.cli" && p_alive "$p" "$ps" && echo "$p"
   return 0
 }
-# <id> <run> <dollars left of the cap> <retry reason or empty> <kind>: one run, in the background (plango()): its worktree made, its CLI run on the
+# <id> <run> <dollars left of the cap> <retry reason or empty> <mockup, draft or empty>: one run, in the background (plango()): its worktree made, its CLI run on the
 # prompt plango() saved (runs/<n>.prompt, removed as the run ends) with its output going to runs/<n>.out and its text
 # to the events as it comes (planwatch()), the CLI's process and its start in runs/<n>.cli (planclilive()), then the worktree removed and
 # the run ended (planfinish()), so a record that says the run ended has no worktree left. A TERM (`plan stop`, which
 # ends the whole tree, or planwatch() at the cap) ends the CLI, and the run ends stopped.
 planrun() {
-  local sources=''
+  local sources='' top=0
   local id=$1 n=$2 d=$PLANS/$1 wt=$CARDS/plans/$1.$2 r cli model effort sha x tx txp tp rc=0 stopped='' st='done' why='' gr='' me=$BASHPID
   trap 'stopped=1' TERM
   r=$(<"$d/plan.json") && jqget "$r" cli cli model model effort effort || return 1
@@ -676,7 +676,9 @@ planrun() {
   fi
   [ ! -e "$wt" ] || tadrop "$wt"
   rm -f "$d/runs/$n.prompt"
-  planlocked "$id" planfinish "$id" "$n" "$st" "$why" "$gr" "$sources" "$4"
+  # GitHub can take longer than another plan's launch deadline. Keep the lookup outside index.lock.
+  if [ "$st" = 'done' ] && [ "$5" = draft ]; then top=$(pflastnumber "$id" 2> /dev/null) || top=0; fi
+  planlocked "$id" planfinish "$id" "$n" "$st" "$why" "$gr" "$sources" "$4" "$top"
 }
 # <id> [<run>] [<planRev>] [<round>]: its live run ended with the whole tree it started (taend(), lib/testaction.sh), and the run
 # ended stopped (planfinish()); its talk, events and earlier runs' files are kept. No lock is held while the tree ends,
