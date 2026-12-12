@@ -9,6 +9,14 @@ source it could not read. A fresh claim uses the Board's Open at start setting. 
 the Board alone. The Foreman reads the rules and state again for each message or wake. Each step gets
 the rules. Opening the terminal or clearing the conversation costs no model turn.
 
+Leave the terminal open to receive lane messages and other belt events. If a question is open, the
+messages wait for your answer. The Foreman saves the batch in `last-wake.txt`. It removes those
+messages from the queue when it accepts the reply. If the terminal closes first, the next Foreman
+gets the pending messages.
+Only Claude Code sends cache pings and renews its hook. Usage alerts show Claude usage.
+If a watcher stops four times in an hour without a report, the terminal shows `WATCHER DOWN`.
+The waiter starts that watcher again after one polling interval.
+
 The prompt shows the auto mode and the number of decisions. When auto is off, the count is from
 the last run. Type `/auto` for status. Use `/auto narrow` for answers you gave before or `/auto on`
 for all eligible decisions. Both check the open questions at once. Reserved questions stay open.
@@ -196,7 +204,7 @@ The same second output starts with the rules on working with the owner. Every pr
     A wake reply of "Idle" keeps its fixed form, for 14 and 15.
 16. A link to an issue, a pull request or a commit is copied from a command's output, never built by hand.
 
-The Foreman uses the 1-hour prompt cache. `conveyor.sh foreman` starts its session with it. For a session in the main
+In Claude Code, the Foreman uses the 1-hour prompt cache. `conveyor.sh foreman` starts its session with it. For a session in the main
 checkout, `/conveyor-belt:setup --foreman` sets `CLAUDE_CODE_PROMPT_CACHE_TTL` to `1h` in the `env` of
 `.claude/settings.local.json` there, and keeps the other settings in that file. When that file is not a JSON object,
 setup leaves it as it is and says so. A session keeps the cache time it started with. When the session that takes the
@@ -218,7 +226,7 @@ Foreman's own model. Run `/conveyor-belt:setup --foreman` again
 after you change it. A bad value stops setup with an error line that names `foreman.subagentModel`
 ([Configuration](configuration.md#the-foremans-subagent-model)).
 
-While the Foreman is idle, the waiter sends it a short keepalive turn every 50 minutes, so the cache stays warm. It sends
+While the Foreman is idle in Claude Code, the waiter sends it a short keepalive turn every 50 minutes. It sends
 at most 10 keepalive turns in one idle spell: the count starts again when you use the Foreman. Before
 the next one, it reads the usage of the last keepalive turn. When the turn wrote the cache again and read none of it,
 the cache did not stay warm, so the waiter sends no more keepalive turns until the Foreman is active again. When you
@@ -954,7 +962,7 @@ it lists the cards of the issue and shows the newest. It changes nothing. The ou
   - `no waiter running`: the waiter that runs is not this session's.
   - `waiter on an old install`: the waiter runs from a version that the project does not use now.
   - `watcher: down since <time> (<name>)`: one of the watchers (`conveyor`, `limit`, `alerts` or `idle`) stopped too
-    many times in an hour, and the waiter does not start it again until the next stop. A `WATCHER DOWN` wake names
+    many times in an hour. Claude Code starts it again at the next stop. A `WATCHER DOWN` wake names
     it. `<time>` is when the waiter wrote it down, in UTC.
 
 `/units` and the pane show one more line under it: the session that has the role, the waiter's process and its
@@ -965,7 +973,9 @@ does not ask the host.
 
 ## The watcher recovers by itself
 
-The waiter wakes the Foreman by ending. Before it ends, it starts a new waiter. The new waiter listens while the
+In a terminal, the waiter stays open across turns. If it stops, check `waiter.log` and restart the terminal Foreman.
+
+In Claude Code, the waiter wakes the Foreman by ending. Before it ends, it starts a new waiter. The new waiter listens while the
 Foreman answers the wake. A wake that comes during that turn waits. The Foreman gets it when the turn ends, and gets
 it once.
 

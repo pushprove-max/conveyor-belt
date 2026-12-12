@@ -303,12 +303,26 @@ def claim_(sid, observed=None, terminal=False):
             Path(common.FD, "client.json").unlink(missing_ok=True)
         except OSError:
             return 1
+    return _handoff(sid, terminal)
+
+
+def _handoff(sid, terminal):
+    transfer = terminal or common.terminal(common.marked())
     if not _remark(sid):
         return 1
     # The Claude process of the session just marked, so a /clear in it keeps the role (start.py cleared_).
     if not claude_rec(terminal):
         return 1
-    return _waiter_stop(sid)
+    if _waiter_stop(sid):
+        return 1
+    if transfer:
+        from . import delivery, step
+        try:
+            delivery.transfer()
+        except (OSError, step.Pause) as exc:
+            print(f"foreman: could not recover pending wakes. {exc}", file=sys.stderr)
+            return 1
+    return 0
 
 
 def _waiter_stop(sid):

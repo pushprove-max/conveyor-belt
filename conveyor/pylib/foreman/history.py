@@ -13,6 +13,7 @@ from . import (
     actions,
     common,
     common_claim,
+    delivery,
     files,
     filing_plan,
     note,
@@ -85,7 +86,10 @@ def _valid(kind, data):
                 and all(isinstance(data[k], str) and data[k] and not SECRET.search(data[k]) for k in ("root", "path"))
                 and type(data["size"]) is int and data["size"] >= 0 and type(data["utc"]) is int and data["utc"] > 0)
     if kind in ("read", "wake", "pick", "reply"):
-        return data.keys() == {"text"} and isinstance(data["text"], str) and not SECRET.search(data["text"])
+        text = data.get("text")
+        return (isinstance(text, str) and not SECRET.search(text)
+                and (data.keys() == {"text"} or (kind == "wake" and data.keys() == {"files", "text"}
+                     and bool(text.strip()) and delivery.valid(data["files"]))))
     return kind == "correction" and data.keys() == {"check"} and data["check"] in ("state", "reply", "duty")
 
 
@@ -99,6 +103,7 @@ class History:
         self.path = common.FD + "/turns.jsonl"
         self.seq = self.turn = self.size = 0
         self.active = []
+        self.accepted = set()
         self.keep = {}
         self.last = None
         self.pending = None
@@ -173,6 +178,7 @@ class History:
                 self._retain(opening)
             else:
                 self.keep.pop(key, None)
+                self.accepted.update(opening["data"].get("files", []))
         for i, item in enumerate(self.active):
             if item["kind"] == "read":
                 self._retain(item)
@@ -269,11 +275,17 @@ class History:
             raise step.Pause("This terminal no longer holds the role.")
         row = {"seq": self.seq + 1, "mark": self.mark, "turn": self.turn,
                "utc": int(time.time()), "kind": kind, "data": data}
+        opening = self.active[0] if kind == "accepted" and self.active else None
         try:
             self._record(row)
             line = _line(row)
         except (ValueError, RecursionError) as exc:
             raise step.Pause("Cannot save this request safely. Check its fields and remove credentials.") from exc
+        if kind == "wake" and "files" in data and self.size + len(line) > LIMIT:
+            if self.last:
+                self._compact()
+            if self.size + len(line) > LIMIT:
+                raise step.Pause("The wake exceeds the turn history limit. Check the files in pending.")
         fd = os.open(self.path, os.O_APPEND | os.O_WRONLY | os.O_CREAT, 0o600)
         with os.fdopen(fd, "ab") as f:
             if os.fstat(fd).st_size != self.size:
@@ -284,6 +296,8 @@ class History:
         if not self.size:
             dirflushed(common.FD)
         self.size += len(line)
+        if opening and not data and opening["kind"] == "wake" and "files" in opening["data"]:
+            delivery.settle(opening["mark"], opening["data"]["files"])
         return row
 
     def _recover(self, reader, owner, call):
@@ -313,6 +327,13 @@ class History:
         if not self.current():
             return 1
         self._load()
+        if callable(wake):
+            if self.active and (self.active[0]["mark"] == self.mark or any(
+                    row["kind"] in ("request", "ask") for row in self.active)):
+                return 1
+            wake = wake()
+            if not wake:
+                return 1
         if self.pending:
             self._recover(reader, owner, self.pending)
             return 1
@@ -340,6 +361,9 @@ class History:
                     raise step.Pause("Remove credentials from the message.")
                 self.prompt_id = picker.owner(owner)
             self._put("owner", {"text": owner} if owner else {})
+        elif isinstance(wake, dict):
+            self._put("wake", wake)
+            delivery.save(wake)
         else:
             self._put("wake", {"text": wake})
 

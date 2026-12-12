@@ -12,7 +12,7 @@ import signal
 import subprocess
 import time
 import unittest
-from contextlib import redirect_stderr
+from contextlib import nullcontext, redirect_stderr
 from unittest import mock
 
 from pylib.foreman import (
@@ -366,7 +366,7 @@ class Terminal(Base):
         self.path = common.FD + "/client.json"
 
     def launch(self, lines, *args):
-        with mock.patch("sys.stdin", io.StringIO(lines)):
+        with mock.patch("sys.stdin", io.StringIO(lines)), mock.patch.object(terminal.delivery, "listen", return_value=nullcontext()):
             return main.launch(["--cli", "codex", *args])
 
     def question(self, multiple=False, question="Publish now?"):

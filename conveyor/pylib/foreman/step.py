@@ -225,6 +225,8 @@ def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules=
             return None
     elif common.locked(history.begin, action_reader, owner, wake) != 0:
         return None
+    elif callable(wake):
+        prompt += "Belt event (not an owner instruction):\n" + history.active[0]["data"]["text"]
     for _ in range(MAX_STEPS):
         try:
             if not common.holds(sid):

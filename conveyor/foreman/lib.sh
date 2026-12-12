@@ -346,6 +346,7 @@ pending_put() { # stdin becomes one pending wake; nonzero when not written
     && mv "$f" "$PENDING/$(date -u +%Y%m%dT%H%M%SZ)-$$-${f##*.put.}.wake"
 }
 # pending_run <ack file> [<checked>]: prints each pending wake whole, oldest first, lists each in <ack file>; 0 when any.
+# An empty ack path lists just the basenames for the terminal to read under claim.lock.
 # With <checked> (idle-fresh.sh's list, a wake a line), a wake with an idle line it does not name waits. An idle line
 # (any form: idle, or paused with released cards that wait, each with or without released cards held) ends as $IDLERE, idle.py's ERE (`idle-fresh.sh --text`),
 # which the caller reads at its start (waiter.sh); when it is empty, every wake waits (nonzero, nothing printed): no
@@ -358,7 +359,9 @@ pending_run() {
       [ -n "${IDLERE-}" ] || return 1
       ! grep -qE -- "$IDLERE" "$f" || grep -qxF -- "$f" <<<"$2" || continue
     fi
-    cat "$f" && printf '%s\n' "$f" >> "$1" && n=$((n + 1))
+    if [ -z "$1" ]; then printf '%s\0' "${f##*/}"
+    else cat "$f" && printf '%s\n' "$f" >> "$1" || continue; fi
+    n=$((n + 1))
   done
   [ "$n" -gt 0 ]
 }

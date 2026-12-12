@@ -5,7 +5,18 @@ import select
 import sys
 from pathlib import Path
 
-from . import client, common, common_claim, context, history, picker, run, start, step
+from . import (
+    client,
+    common,
+    common_claim,
+    context,
+    delivery,
+    history,
+    picker,
+    run,
+    start,
+    step,
+)
 
 # Each supported CLI supplies a driver and an action reader for its executable.
 DRIVERS = {}
@@ -64,7 +75,8 @@ def _session(driver, reader, record):
     resume = common.locked(picker.pending, history.History(record["mark"]))
     if resume == 1:
         return 1
-    return _conversation(driver, reader, record, checks, parts, resume)
+    with delivery.listen(record["mark"]) as ready:
+        return _conversation(driver, reader, record, checks, parts, resume, ready)
 
 
 def _auto(command):
@@ -117,11 +129,20 @@ def _away():
     return ""
 
 
-def _prompt(sid):
+def _prompt(sid, ready):
     _band()
-    while sys.stdin.isatty() and not select.select([sys.stdin], [], [], 1)[0]:
+    while ready:
+        inputs = select.select([sys.stdin, ready], [], [], 1)[0]
         if not common.holds(sid):
             return ""
+        if ready in inputs:
+            signal = ready.readline()
+            if not signal:
+                raise step.Pause("The Foreman waiter stopped. Check waiter.log.")
+            if signal == b"ready\n":
+                return None
+        if sys.stdin in inputs:
+            break
     return input().strip()
 
 
@@ -148,36 +169,46 @@ class _Modes:
         return True
 
 
-def _conversation(driver, reader, record, checks, parts, resume):
+def _conversation(driver, reader, record, checks, parts, resume, ready):
     sid = record["mark"]
     message = None
     modes = _Modes()
+    deferred = retry = False
+
+    def batch():
+        nonlocal deferred
+        deferred = False
+        return delivery.batch()
+
     while common.holds(sid):
-        line = None if resume else message or _prompt(sid)
+        line = None if resume or retry else message or _prompt(sid, ready)
         message = None
         if not common.holds(sid):
             break
         if line == "/foreman off":
             return start.off(sid)
-        if line and modes.command(sid, line):
+        if line == "" or (line and modes.command(sid, line)):
             continue
         if line == "/clear":
             if common.locked(_save, record, None):
                 return 1
             context.terminal_text(checks)
             continue
-        if line == "":
-            continue
         native = record["nativeId"]
         if not resume:
             parts = context.terminal_text(checks)
         prompt = parts["state"] + "\n" + (line or "")
         mode = "Away rules for this turn:\n" + modes.rules if modes.away else "Away mode is off."
+        # A paused turn can refuse the signal before history.begin calls batch. Retry after owner input.
+        wake = line is None and not resume
+        deferred = deferred or wake
         try:
             step.turn(driver, prompt, reader, native, None if native else lambda value: _save(record, value),
-                      rules=parts["start"] + "\n" + parts["rules"] + "\n" + mode, owner=line, resume=resume)
+                      rules=parts["start"] + "\n" + parts["rules"] + "\n" + mode, owner=line, resume=resume,
+                      wake=batch if wake else None)
         except picker.Message as exc:
             message = str(exc)
+        retry = deferred and not wake and not message
         resume = None
     common.locked(common_claim.told, sid)
     print("This terminal no longer holds the Foreman role.", file=sys.stderr)

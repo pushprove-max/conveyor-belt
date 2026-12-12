@@ -83,7 +83,7 @@ def poll(t, seen):
                 return False
     except OSError:
         pass  # as `! grep -qxF` of a file that does not read: not seen
-    if not common.pending_put(f"7-day usage limit at {used:.0f}% (threshold {t}%; resets {reset})\n"):
+    if not common.pending_put(f"Claude 7-day usage limit at {used:.0f}% (threshold {t}%; resets {reset})\n"):
         return False
     try:
         with open(seen, "a", encoding="utf-8") as f:
