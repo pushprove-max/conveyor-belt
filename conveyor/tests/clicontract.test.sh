@@ -214,18 +214,21 @@ t_cxreviewsandbox() {
   cxreview || fail "the review failed: $(cat "$T/$CASE/out")"
   grep -q -- '^exec --json -s read-only ' "$T/$CASE/out" && ! grep -q -- 'dangerously-bypass-approvals' "$T/$CASE/out" \
     || fail "the review lost Codex's read-only sandbox: $(cat "$T/$CASE/out")"
-  # Bug (issue 3273): with no approval policy, Codex took its default on-request, and `codex exec`, with no person to
-  # ask, refused each command it asked about.
-  grep -q -- '^exec --json -s read-only -c approval_policy="never" ' "$T/$CASE/out" \
-    || fail "the review was not given the approval policy never: $(cat "$T/$CASE/out")"
+  # Bug (issue 3274): with no approval reviewer, Codex 0.176.0 and later sent each approval request to a person, whom
+  # `codex exec` has not, and under approval_policy never it refused each `rm -f`, so a review ran no command.
+  grep -q -- '^exec --json -s read-only -c approvals_reviewer="auto_review" ' "$T/$CASE/out" \
+    && ! grep -q -- 'approval_policy' "$T/$CASE/out" \
+    || fail "the review was not given the automatic approval reviewer alone: $(cat "$T/$CASE/out")"
 }
-# Bug (issue 3273): a Codex build got its sandbox but no approval policy, so Codex took its default on-request and
-# `codex exec`, with no person to ask, refused each shell command it asked about; the card blocked with no change.
+# Bug (issue 3274): a Codex build got no approval reviewer, so Codex 0.176.0 and later sent each approval request to a
+# person and `codex exec` refused it, and under approval_policy never Codex refused the `rm -f` that the Bash guard's
+# wrapper puts in each command; the card blocked with no change.
 t_cxbuildsandbox() {
   csession 'tune ".models.allowed[\"codex-builder\"] = [\"cx-1\"]"; seatset model cx-1
     sed -i "2a printf \"%s\\\\n\" \"\$*\" >> \"\$STUB/codex-args\"" "$STUB/codex"' || fail "the session failed: $(cat "$T/$CASE/out")"
-  grep -q -- '^exec --json -s workspace-write -c approval_policy="never" -C ' "$STUB/codex-args" \
-    || fail "the build was not given its sandbox and the approval policy never: $(cat "$STUB/codex-args" 2>&1)"
+  grep -q -- '^exec --json -s workspace-write -c approvals_reviewer="auto_review" -C ' "$STUB/codex-args" \
+    && ! grep -q -- 'approval_policy' "$STUB/codex-args" \
+    || fail "the build was not given its sandbox and the automatic approval reviewer alone: $(cat "$STUB/codex-args" 2>&1)"
 }
 # Bug: a Codex review that stopped before any work, whose words could not be kept (the kept folder is a file here, so
 # no folder can be made in it), gave a reason that first told staff to fix what its words say, words they cannot read;
