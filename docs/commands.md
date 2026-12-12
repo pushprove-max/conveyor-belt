@@ -170,9 +170,10 @@
   It then says why and exits 2.
 - `conveyor.sh shut <card id> --moved` drops a split part whose work you moved out of its issue, for example to a
   later card. The part must be blocked or shut. It is closed as not built and does not count as landed. The next turn
-  picks each part whose `Depends on:` line names it, and a part that waits on it blocked is given back. The comment
-  that closes the umbrella names the part as moved out and not built. Use `--done` only when main already has the
-  part's work. `--moved` refuses the same cards as `--done`, and also a part that you already dropped.
+  picks each part whose `Depends on:` line names it. The pick log says which blocked cards no longer wait on the
+  part and are given back. The comment that closes the umbrella names the part as moved out and not built.
+  Use `--done` only when main already has the part's work. `--moved` refuses the same cards as `--done`, and also
+  a part that you already dropped.
   `conveyor.sh retry` refuses a part that you dropped.
 - `conveyor.sh part <card id> amend --done-when <file>` replaces the Done-when items of a split part, for example
   when the owner picks a new way to check a part that is blocked. Put one item on each line of the file, as

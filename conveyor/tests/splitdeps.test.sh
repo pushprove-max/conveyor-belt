@@ -243,6 +243,9 @@ t_splitdepsmoved() {
   p=$(sed -n 's/^\(c[^ ]*\) 0 false$/\1/p' "$T/$CASE/run.out")
   [ -z "$got" ] && [ -n "$p" ] && [ "$(jq -r --arg b "$b" '.cards[] | select(.id == $b) | .card' "$ST/testactions/cards.json")" = "$p" ] \
     || fail "testpick did not give back and pick B, which waits on A dropped as moved out (exit $RC; B's blocked line: $got; card picked: $p): $(cut -c1-600 "$T/$CASE/run.out")"
+  # The pick used to say A landed when the owner moved its work out.
+  grep -Fx "conveyor: card $b no longer waits on a shut sibling and is given back" "$T/$CASE/run.out" >/dev/null \
+    || fail "testpick gave B back after A was moved out but misreported the wait: $(cut -c1-600 "$T/$CASE/run.out")"
   # Retry of A says it was dropped as moved out, not that it landed (retry(), lib/issues.sh).
   fx_in "retry $a"
   grep -F "was dropped as moved out" "$T/$CASE/run.out" >/dev/null || fail "retry $a did not say A was dropped as moved out (exit $RC): $(cut -c1-600 "$T/$CASE/run.out")"
