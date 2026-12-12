@@ -397,7 +397,8 @@ see only that project. It shows:
   waiter that leaves the `conveyor` watcher out, `<time>` is when the waiter wrote it down
 - last, the Foreman's waiter: `waiter: listening`, `waiter: starting again` or `waiter: down: <why>`.
   When the process still runs but Conveyor cannot tell if it is the waiter, the reason is
-  `cannot verify the waiter`. Conveyor does not record a stop for that process. If the process started at a
+  `cannot verify the waiter`. Conveyor does not record a stop for that process.
+  Conveyor ignores spaces after the start time that `ps` shows on macOS. If the process started at a
   different time from the one Conveyor recorded, the waiter has stopped and another process has its PID.
 
 The Foreman uses this command for its status checks. Its rules also tell it to run short commands in the foreground,

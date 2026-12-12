@@ -349,6 +349,7 @@ def _waiter_stop(sid):
 
 
 def _waiter_birth_matches(pid, lines, written):
+    # macOS ps puts spaces after lstart; the waiter writes it trimmed (waiter.sh started()): compare it trimmed.
     birth = (common._out(["ps", "-o", "lstart=", "-p", pid]) or "").strip()
     if not birth:
         return None
