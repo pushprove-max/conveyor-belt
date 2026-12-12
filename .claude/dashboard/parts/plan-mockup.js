@@ -478,7 +478,7 @@
     window.setTimeout(() => { if (gen === put.gen) { put.waiting = false; send(); } }, KEEP_MS);
   }
   const where = (p) => p.anchor || `${p.kind} (${Math.round(p.x)}%, ${Math.round(p.y)}%)`;
-  // The mean cost of a run beside Update, from the plan or its saved talk.
+  // The mean cost beside each mockup action, from the plan or its saved talk.
   function sendText(ctx, messages, p) {
     const u = window.PLAN_DEC.moreUsd(messages, p);
     return window.PLAN_REVIEW.estWords(ctx, u);
@@ -517,7 +517,7 @@
     }
   }
   // Stage 3 drawn from api: {plan, repo, dr, busy, paint() (the page drawn again, the focus kept on the control of
-  // its id), iterate(message, count) (a planner turn armed in the bar), pick(n) (stage n opened: Back to decisions),
+  // its id), armNewest (a planner turn armed in the bar), pick(n) (stage n opened: Back to decisions),
   // read() (the plan list read again: a promise of the read, {list, failed}, once it ends)} (plan-page.js's).
   function choices(h, pick, create, busy) {
     const row = h('div', 'plan-dec-btns');
@@ -540,7 +540,7 @@
     const top = heading(h, sec, list, bad, api.creating);
     if (api.creating && !list.length) return sec;
     const review = btn(h, 'Draft & review →', 'btn btn-primary', 'plan-mock-review', () => api.pick(4));
-    const { v, vp, here, open } = inView(list, st);
+    const view = inView(list, st), { v, vp, here } = view;
     if (!v) {
       const row = choices(h, api.pick, api.create, api.busy);
       row.append(review);
@@ -564,7 +564,7 @@
     head.append(h('strong', null, `Pins on ${v.name} (${vp[1]}, ${st.theme})`), btn(h, 'Back to decisions', 'btn btn-sm btn-quiet', 'plan-mock-back', () => api.pick(2)));
     side.append(head);
     if (!vp[3]) side.append(h('p', 'board-from', '768px is a preview: pins are kept at 1280px and 390px.'));
-    else if (!here.length) side.append(h('p', 'board-from', 'No pins on this version, width and theme.'));
+    else if (!here.length) side.append(h('p', 'board-from', 'No pins on this version, width and theme. Use Pin or Box to mark a control, or Ask for a change.'));
     here.forEach((p) => side.append(pinCard(h, ctx, st, api, p)));
     otherPins(h, side, st, here, list, api);
     if (st.undo) {
@@ -574,14 +574,48 @@
       }));
       side.append(row);
     }
-    const n = open.length, msg = open.map((p) => `#${p.num} ${where(p)}${p.kind === 'box' ? ` ${Math.round(p.w)}% x ${Math.round(p.h)}%` : ''}: ${p.note}${p.replies.map((r) => `\n  Reply: ${r}`).join('')}`).join('\n');
-    const send = btn(h, `Update from ${n} open pins`, 'btn btn-primary', 'plan-pins-send',
-      () => api.iterate(`Update mockup ${v.name} (${vp[1]}, ${st.theme} theme) from these open pins:\n${msg}`, n), api.busy || !n);
-    const estimate = h('span', 'board-from', sendText(ctx, (api.dr.talk[api.plan.id] || {}).messages, api.plan));
-    estimate.id = 'plan-pins-estimate';
-    top.append(send, estimate, review);
+    actions(h, ctx, api, st, view, top, review, sec);
     sec.append(grid);
     return sec;
+  }
+  function actions(h, ctx, api, st, { v, vp, open }, top, review, sec) {
+    const n = open.length, msg = open.map((p) => `#${p.num} ${where(p)}${p.kind === 'box' ? ` ${Math.round(p.w)}% x ${Math.round(p.h)}%` : ''}: ${p.note}${p.replies.map((r) => `\n  Reply: ${r}`).join('')}`).join('\n');
+    const target = `Update mockup ${v.name} (${vp[1]}, ${st.theme} theme)`;
+    const pins = n ? ` from these open pins:\n${msg}` : '';
+    const iterate = (message, request, change) => api.armNewest('mockup', { message },
+      `Ask the planner of plan ${api.plan.id} to ${request}`, { change });
+    const price = sendText(ctx, (api.dr.talk[api.plan.id] || {}).messages, api.plan);
+    const cost = () => h('span', 'board-from mock-estimate', price);
+    if (n) {
+      const estimate = cost();
+      estimate.id = 'plan-pins-estimate';
+      top.append(btn(h, `Update from ${n} open pins`, 'btn btn-primary', 'plan-pins-send',
+        () => iterate(target + pins, `update its mockup from ${n} open pin${n === 1 ? '' : 's'}`), api.busy), estimate);
+    }
+    top.append(btn(h, 'Make it again', 'btn', 'plan-mock-again',
+      () => iterate(`Version ${v.name} was refused as a whole. Do not start from it.`, `make the mockup again without using ${v.name}`), api.busy), cost(),
+      btn(h, 'Ask for a change', 'btn', 'plan-mock-change', () => {
+        st.change ||= { text: '' };
+        api.paint();
+        quiet('plan-change-text');
+      }, api.busy), cost(), review);
+    if (st.change?.run <= api.plan.run && !api.creating) st.change = null;
+    if (st.change) {
+      const row = h('div', 'plan-dec-btns'), field = h('textarea', 'field mock-text');
+      field.id = 'plan-change-text';
+      field.placeholder = 'What should change in this mockup?';
+      field.setAttribute('aria-label', field.placeholder);
+      field.value = st.change.text;
+      field.disabled = api.busy;
+      const send = btn(h, 'Send', 'btn btn-primary', 'plan-change-send',
+        () => iterate(`${target}${pins}\n${field.value}`, `change mockup ${v.name}`, st.change), api.busy || !field.value.trim());
+      field.addEventListener('input', () => {
+        st.change = { text: field.value };
+        send.disabled = api.busy || !field.value.trim();
+      });
+      row.append(field, send);
+      sec.append(row);
+    }
   }
   // The frame canvas() draws, st.frame: {was, the frame kept from the draw before, or null; kept, that frame or a new
   // one}, by the rule above canvas().

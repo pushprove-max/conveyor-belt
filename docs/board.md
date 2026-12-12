@@ -876,8 +876,15 @@ the Board restarted after you put the pin. At 768px you cannot
 put pins. Each pin has **Edit**, **Delete**, **Reply** and **Mark addressed**. **Undo** cancels the last change. A note or reply can have up to 1,000 characters.
 The update button sits beside the **Mockup** heading. For example, **Update from 2 open pins** sends the two
 open pins in this view after you confirm the cost.
-With no open pins in this view, the button is off. Beside it you see the mean cost of a run or **no estimate**
-when no run has a price. Its answer's HTML page becomes the plan's next mockup version (`conveyor.sh plan mockup`). One second after your last
+With no open pins in this view, the Board hides the update button.
+Click **Make it again** to have the planner start over without using the selected version.
+To revise that version, click **Ask for a change**, type what to change and click **Send**.
+The planner gets your text, the width and theme, and the open pins in this view. Your text stays until the run ends.
+Each action shows the mean cost of a run or **no estimate** when no run has a price.
+Confirm in the bar. Conveyor saves the answer as the next version (`conveyor.sh plan mockup`).
+You can select earlier versions in the picker and in **Compare**.
+
+One second after your last
 change of a pin or a box, the Board keeps the pins on the build host (`conveyor.sh plan pins`). When you open the plan
 again, also after a reload or in another browser, the lab shows them. If the build host refuses them, the stage tells
 you why, and the Board sends them again at your next change. Until then, the lab keeps your pins. When another tab

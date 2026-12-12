@@ -200,7 +200,7 @@ test('Create mockup asks for cost confirmation before sending the first version'
 });
 
 // Bug it catches: Save accepts over 1000 characters or loses the selected control, 768 allows marks,
-// or Update stays enabled with no open pins in view.
+// or Update stays visible with no open pins in view.
 test('Show recovers the exact pin view and Fit and Exact px store the same point', async () => {
   const w = await page(null, PLAN, null, [], false);
   const click = (id) => $(w, '#plan-' + id).click();
@@ -241,7 +241,7 @@ test('Show recovers the exact pin view and Fit and Exact px store the same point
   assert.equal($(w, '.mock-stage').dataset.px, '1280');
   assert.equal($(w, '.mock-frame').dataset.theme, 'light');
   version('v3');
-  assert.ok($(w, '#plan-pins-send').disabled);
+  assert.ok(!$(w, '#plan-pins-send'));
   assert.equal($(w, '#plan-show-pin-1').textContent, 'Show #1 · v2 / 390 Dark');
   click('show-pin-1');
   assert.equal($(w, '#plan-mock-ver').value, 'v2');
@@ -456,7 +456,7 @@ test('a pin and a box show only on the version digest, width and theme they were
   const ver = $(w, '#plan-mock-ver');
   ver.value = 'v2'; ver.dispatchEvent(new w.Event('change'));
   assert.deepEqual(pins(w), [], 'not on another version');
-  assert.ok($(w, '#plan-pins-send').disabled, 'no open pin to send on v2');
+  assert.ok(!$(w, '#plan-pins-send'), 'no open pin to send on v2');
   ver.value = 'v3'; ver.dispatchEvent(new w.Event('change'));
   assert.deepEqual(pins(w), ['1', '2'], 'back on its own version, width and theme');
   $(w, '#plan-mock-vp-tablet').click();
@@ -472,6 +472,59 @@ test('a pin and a box show only on the version digest, width and theme they were
   assert.equal($(w, '#plan-mock-ver').value, 'v3');
   assert.deepEqual(pins(w), [], 'not on the new text of v3');
   assert.match(frames($(w, '.plan-mockup'))[0].getAttribute('src'), new RegExp(`&name=v3&sha256=${sha('d')}&frame=[0-9a-f]{32}$`), 'the frame asks for the new text by its own sha256');
+});
+
+test('without pins the owner can reject a whole version or request a change without losing the text mid-run', async () => {
+  const plan = { ...PLAN, runUsd: 0.24, mockups: MOCKUPS.slice(0, 2) };
+  const w = await page(null, plan);
+  assert.ok(!$(w, '#plan-pins-send'));
+  assert.match($(w, '.mock-pins').textContent, /No pins on this version.*Use Pin or Box to mark a control, or Ask for a change\./);
+  const again = $(w, '#plan-mock-again');
+  assert.equal(again.textContent, 'Make it again');
+  assert.equal(again.nextElementSibling.textContent, '~$0.24');
+  again.click();
+  assert.equal(w.planPosts.length, 0);
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts[0].url, `api/plans/${PLAN.id}/mockup`);
+  assert.equal(w.planPosts[0].body.message, 'Version v2 was refused as a whole. Do not start from it.');
+  const change = $(w, '#plan-mock-change');
+  assert.equal(change.textContent, 'Ask for a change');
+  assert.equal(change.nextElementSibling.textContent, '~$0.24');
+  change.click();
+  assert.ok($(w, '#plan-change-send').disabled);
+  typeIn(w, '#plan-change-text', 'Move Save');
+  $(w, '#plan-change-send').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  assert.equal(w.planPosts[1].url, `api/plans/${PLAN.id}/mockup`);
+  assert.match(w.planPosts[1].body.message, /v2 .*1280px.*dark theme.*\nMove Save/);
+  const running = { ...plan, run: 2, state: 'running', live: { run: 2, kind: 'mockup', alive: true } };
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([running]) });
+  advance(w, 30000); await settle(); await settle();
+  assert.equal($(w, '#plan-change-text').value, 'Move Save');
+  assert.ok($(w, '#plan-change-send').disabled);
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([{ ...PLAN, run: 2 }]) });
+  advance(w, 30000); await settle(); await settle();
+  assert.ok(!$(w, '#plan-change-text'));
+  const versions = (id) => Array.from($(w, id).options, (o) => o.value);
+  assert.deepEqual(versions('#plan-mock-ver'), ['v1', 'v2', 'v3']);
+  $(w, '#plan-compare').click();
+  assert.deepEqual(versions('#plan-cmp-a'), ['v1', 'v2', 'v3']);
+});
+
+test('asking for a change must include both open pins in the selected view', async () => {
+  const w = await page();
+  await pin(w, 350, 300, 'Shorter header');
+  await pin(w, 700, 400, 'Higher footer');
+  assert.equal($(w, '#plan-pins-send').textContent, 'Update from 2 open pins');
+  $(w, '#plan-mock-change').click();
+  typeIn(w, '#plan-change-text', 'Move Save');
+  $(w, '#plan-change-send').click();
+  $(w, '#plan-confirm').click();
+  await settle(); await settle();
+  const post = w.planPosts.find((p) => p.url.endsWith('/mockup'));
+  assert.match(post.body.message, /v3 .*1280px.*dark theme[\s\S]*Shorter header[\s\S]*Higher footer[\s\S]*Move Save/);
 });
 
 // Bug it catches: Update mockup from open pins armed as a plain planner turn (POST …/step), so the planner's revised
@@ -531,7 +584,7 @@ test('pins are placed from the keyboard and edited, replied to, deleted and undo
   assert.match(cards(w)[0], /Bigger Save, in green/);
   assert.doesNotMatch(cards(w)[0], /button "/, 'No control clears the saved anchor');
   $(w, '#plan-pin-stat-pin-1').click();
-  assert.ok($(w, '#plan-pins-send').disabled);
+  assert.ok(!$(w, '#plan-pins-send'));
   $(w, '#plan-pin-stat-pin-1').click();
   assert.equal($(w, '#plan-pins-send').disabled, false);
   $(w, '#plan-pin-reply-pin-1').click();

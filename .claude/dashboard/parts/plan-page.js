@@ -278,6 +278,7 @@
       });
   }
   function followTaken(repo, dr, a, j) {
+    if (a.change) a.change.run = j.run;
     if (a.chat) say(repo, 'you', a.line, a.id).run = j.run;
     if (a.chat && a.back) {
       const { k, line } = a.back;
@@ -482,12 +483,13 @@
         if (dr.talk[id] !== token) return;
         if (!j || !Array.isArray(j.messages)) throw new Error('the server gave no talk of the shape the Board reads');
         dr.talk[id] = { at, messages: j.messages, failed: false };
-        // More options of this plan's stage 2, and Update mockup of its stage 3, drawn before the talk came, get the
+        // More options of this plan's stage 2, and the mockup actions of stage 3, drawn before the talk came, get the
         // cost of its runs in place (of the talk for a plan record with no runUsd: PLAN_DEC.moreUsd).
         const p = view && view.repo === repo ? planOf(repo) : null, more = p && p.id === id ? document.getElementById('plan-more') : null;
         if (more) more.textContent = window.PLAN_DEC.moreText(view.ctx, j.messages, p);
-        const send = p && p.id === id ? document.getElementById('plan-pins-estimate') : null;
-        if (send) send.textContent = window.PLAN_MOCKUP.sendText(view.ctx, j.messages, p);
+        if (p && p.id === id) document.querySelectorAll('.mock-estimate').forEach((cost) => {
+          cost.textContent = window.PLAN_MOCKUP.sendText(view.ctx, j.messages, p);
+        });
       })
       .catch((e) => {
         if (dr.talk[id] !== token) return;
@@ -595,11 +597,6 @@
     const inputs = `saved picks, ${newest ? 'newest mockup ' + newest.name : 'no mockup'} and chat`;
     const warning = p.batch != null ? ' This replaces the existing draft.' : '';
     armOn('draft', p, `Draft the issues of plan ${p.id} from ${inputs}.${warning} No estimate. No review will start.`);
-  }
-  // Update mockup from the n open pins: a mockup turn, whose answer the engine saves as the plan's mockup.
-  function pinsTurn(message, n) {
-    const p = planOf(view.repo);
-    if (p) armNewest('mockup',{ message }, `Ask the planner of plan ${p.id} to update its mockup from ${n} open pin${n === 1 ? '' : 's'}`);
   }
   // One disposition of a finding of Review plan, at its click: body (PLAN_REVIEW.decideOf's: {finding, how, round,
   // decided, reason?}) recorded on the plan in view with `plan decide` on that round and count (POST
@@ -840,7 +837,7 @@
           ctx.focusInto(document.getElementById('plan-question'));
         } })];
     } else if (s.n === 3) {
-      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy, creating: creatingMockup(plan), create: () => run('mockup', false), pin: toPin, paint: () => redraw(view.repo), iterate: pinsTurn, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
+      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy, creating: creatingMockup(plan), create: () => run('mockup', false), pin: toPin, paint: () => redraw(view.repo), armNewest, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
     } else if (s.n === 4) {
       body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy, seat: seatFor, pick, draft: armDraft,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
