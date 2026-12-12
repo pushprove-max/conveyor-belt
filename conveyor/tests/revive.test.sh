@@ -229,6 +229,31 @@ t_retrygone() {
     || fail "#7 was not picked again from the kept work and landed with it: $(st 'select(.issue == 7) | .step' | tr '\n' ' ') $out"
 }
 
+# A sleeping host used to make a quiet build look abandoned on the first check after wake.
+t_stuckcardsuspend() {
+  local c=c20260101T000000-t-7
+  setup "[$(issue 7 2026-01-01)]"
+  gonecard "$c" 7 $$ "$(p_started $$)"
+  mkdir -p "$T/$CASE/cards"
+  fx_in 'c='"$c"'
+    unset EPOCHSECONDS
+    EPOCHSECONDS=$(stdb ask card "$c" | jq -rs "last.time | fromdate")
+    STUCK=10 REVIEW_PAUSE=2
+    export awake_clock=100 CONVEYOR_AWAKE_CMD="printenv awake_clock"
+    stuckcard "$c" && exit 1
+    ((EPOCHSECONDS += 3600))
+    stuckcard "$c" && exit 2
+    awake_clock=112
+    stuckcard "$c" && exit 3
+    awake_clock=113
+    touch -d "@$((EPOCHSECONDS - 60))" "$CARDS/$c.out"
+    stuckcard "$c" && exit 4
+    awake_clock=126
+    stuckcard "$c"'
+  [ "$RC" = 0 ] && grep -qx "$$ build stuck" "$T/$CASE/run.out" \
+    || fail "expected stuck only after 13 awake seconds (exit $RC): $(cat "$T/$CASE/run.out")"
+}
+
 # Bug (#466): retry and shut refused a card alive with no process of its step, as one with a session running. Here
 # three cards' processes run (stand-ins): #7 is in its build with a live record (its session runs), #8 is past its
 # build line with no live record and nothing written for longer than stuck and reviewPause, and #9 too, its issue
@@ -247,7 +272,9 @@ t_retrystuck() {
   out=$(loop retry 7 2>&1) && fail "retry took #7, whose session runs: $out"
   grep -qF "issue #7 has a card that health lists as stuck, card $c7, its own process $p7 alive; nothing changed. To end it, run \`conveyor.sh shut $c7\`, then retry" <<<"$out" && kill -0 $p7 && [ "$(st "select(.card == \"$c7\") | .step" | tr '\n' ' ')" = "picked worktree start " ] \
     && [ -d "$T/$CASE/cards/$c7" ] || fail "retry touched #7, whose session runs: $out $(st "select(.card == \"$c7\")")"
-  out=$(loop retry 8 2>&1) || fail "retry of #8 exited non-zero: $out"
+  fx_in "CONVEYOR_AWAKE_CMD='echo 100' stuckcard $c8"
+  out=$(CONVEYOR_AWAKE_CMD='echo 102' loop retry 8 2>&1) || fail "retry of #8 exited non-zero: $out"
+  [ ! -e "$T/$CASE/cards/$c8.awake" ] || fail "retry left the awake clock of $c8"
   why="review: no process of this step ran for 1s (the pack's stuck and reviewPause), so the engine stopped the card"
   ! kill -0 $p8 2>/dev/null && [ "$(jq -r --arg c "$c8" 'select(.card == $c and .step == "blocked") | [.reason, .kept] | @tsv' "$ST/retried.jsonl")" = "$why"$'\t'"kept/$c8" ] \
     && grep -qF 'issue #8 can be picked again' <<<"$out" || fail "retry did not end #8, block it naming its step with its work kept, and give it back: $out $(cat "$ST/retried.jsonl" 2>&1)"

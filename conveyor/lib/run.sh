@@ -267,14 +267,14 @@ cardgone() { # <card> <its last step>
 # .unfixed.live, .live, .repair.live) keeps a live record while it runs, and watch() ends one that makes no progress for
 # STUCK seconds; the step then waits REVIEW_PAUSE and runs once more, writing nothing meanwhile. So a card in its build,
 # review, fix or test step with no live record, and with no new line and no write to its files for over STUCK and
-# REVIEW_PAUSE (whole-second times can read a second over the time passed), has no process of that step. Prints "<pid>
+# REVIEW_PAUSE on both wall and awake clocks, has no process of that step. Prints "<pid>
 # <step> gone" or "<pid> <step> stuck"; fails otherwise. With `turn` it reads the records the loop's turn kept
 # (turncards()), which can lack the newest line: only a reading from the store (fresh) ends a card. Outside the turn
 # (`retry`, `shut`), a process that a signal stopped (ps state T: `kill -STOP`, Ctrl-Z) does no work, so it prints
 # "<pid> <step> stopped"; the loop never leaves one stopped (freeze() kills it). With `any` (`shut`), a card whose
 # process runs prints "<pid> <step> running" too.
-stuckcard() { # <card> [turn | any] [fresh: with turn, the card's records are asked of the store]
-  local c=$1 p t s at m f
+stuckcard() { # <card> [turn | any | retry] [fresh: with turn, the card's records are asked of the store]
+  local c=$1 p t s at m f path anchor=$CARDS/$1.awake last seen now
   IFS=$'\t' read -r p t s at < <(if [ "${2:-}" = turn ] && [ -z "${3:-}" ]; then turncards; else stdb ask card "$c"; fi 2>/dev/null | jq -rs --arg c "$c" "$STEPLINE$PIDLINE"'map(select(.card == $c and .step != "push" and stepline)) as $l
     | ($l | pidline) as $w | ($l | last) as $z
     | select($w != null and all($l[]; .step | IN("landed", "closed", "blocked", "pushed") | not))
@@ -284,10 +284,26 @@ stuckcard() { # <card> [turn | any] [fresh: with turn, the card's records are as
   p_alive "$p" "$t" || { echo "$p $s gone"; return 0; }
   [ "${2:-}" = turn ] || [[ $(ps -o stat= -p "$p" 2>/dev/null) != *T* ]] || { echo "$p $s stopped"; return 0; }
   [ "${2:-}" != any ] || { echo "$p $s running"; return 0; }
-  [[ $s =~ ^(build|review|fix|test)$ ]] && [ ! -e "$CARDS/$c.live" ] && [ ! -e "$CARDS/mainrun/$c.live" ] && [ ! -e "$CARDS/mainrun/$c.unfixed.live" ] && [ ! -e "$CARDS/mainrun/$c.repair.live" ] || return 1
+  [[ $s =~ ^(build|review|fix|test)$ ]] || return 1
   m=$at
-  while read -r f _; do [[ ! $f =~ ^[0-9]+$ ]] || [ "$f" -le "$m" ] || m=$f; done < <(p_mtimes "$CARDS/$c" "$CARDS/$c".* "$CARDS/mainrun/$c".* 2>/dev/null)
-  [ $((EPOCHSECONDS - m)) -gt $((STUCK + REVIEW_PAUSE)) ] || return 1
+  while read -r f path; do
+    [[ $path != "$anchor" && $f =~ ^[0-9]+$ ]] && [ "$f" -gt "$m" ] && m=$f
+  done < <(p_mtimes "$CARDS/$c" "$CARDS/$c".* "$CARDS/mainrun/$c".* 2>/dev/null)
+  now=$(p_awake)
+  if [[ -e $CARDS/$c.live || -e $CARDS/mainrun/$c.live || -e $CARDS/mainrun/$c.unfixed.live || -e $CARDS/mainrun/$c.repair.live ]]; then
+    echo "$m $now" > "$anchor"
+    return 1
+  elif [[ ${2:-} == retry && ! -e $anchor ]]; then
+    # Only an explicit retry can count time before the first check, at most this boot's awake time.
+    seen=$((now - (EPOCHSECONDS - m)))
+    (( seen >= 0 )) || seen=0
+    echo "$m $seen" > "$anchor" || return 1
+  elif ! read -r last seen 2>/dev/null < "$anchor" || [[ ! $last =~ ^[0-9]+$ || ! $seen =~ ^[0-9]+$ ]] ||
+    (( m > last || now < seen )); then
+    echo "$m $now" > "$anchor"
+    return 1
+  fi
+  (( EPOCHSECONDS - m > STUCK + REVIEW_PAUSE && now - seen > STUCK + REVIEW_PAUSE )) || return 1
   if [ "${2:-}" = turn ] && [ -z "${3:-}" ]; then stuckcard "$c" turn fresh; else echo "$p $s stuck"; fi
 }
 # The reason a card stuck in flight is blocked with: <step> <gone | stopped | stuck>, as stuckcard() prints them.
@@ -345,7 +361,7 @@ unstick() { # <issue> [<check command...>]
   local c p s how w k='' l=''
   [ -n "${NAMED:-}" ] || names || return 1
   for c in $(stdb ask issue cards "$1" 2>/dev/null | jq -r '.card' 2>/dev/null | sort -u); do
-    read -r p s how < <(stuckcard "$c") || continue
+    read -r p s how < <(stuckcard "$c" retry) || continue
     [ $# -lt 2 ] || [ "$how" != stuck ] || k+=" $(freezecard "$p")"
     l+="$c $p $s $how"$'\n'
   done
@@ -535,7 +551,7 @@ turnended() {
   for p in "${!mine[@]}"; do
     # One alive with no process of its step for STUCK and REVIEW_PAUSE seconds (stuckcard(), #466) is ended and blocked, naming that
     # step, so `retry` can take it.
-    if kill -0 "$p" 2>/dev/null && [ ! -e "$CARDS/${mine[$p]% *}.live" ] && read -r _ gs gone < <(stuckcard "${mine[$p]% *}" turn) && [ "$gone" = stuck ]; then
+    if kill -0 "$p" 2>/dev/null && read -r _ gs gone < <(stuckcard "${mine[$p]% *}" turn) && [ "$gone" = stuck ]; then
       read -r c n <<<"${mine[$p]}"; unset 'mine[$p]' 'took[$p]' 'ranon[$p]' 'kids[$p]'
       gone=$(stuckwhy "$gs" stuck)
       endcard "$c" "$n" "$p" "$gs" "$gone" && [ -z "$ENDELSE" ] && echo "conveyor: card $c: $gone; it is blocked, and \`retry $n\` takes issue #$n again"

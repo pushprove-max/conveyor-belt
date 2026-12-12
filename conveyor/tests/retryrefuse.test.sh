@@ -7,6 +7,21 @@
 # file runs its own cases through the runner.
 [ "${BASH_SOURCE[0]}" != "$0" ] || CONVEYOR_SHELL_TEST_CASE=${CONVEYOR_SHELL_TEST_CASE:-$(sed -n 's/^t_\([a-z0-9]*\)() {.*/\1/p' "$0" | tr '\n' ' ')} \
   CONVEYOR_SHELL_TEST_FILE=$0 exec bash "$(dirname "$0")/../conveyor.test.sh"
+. "$(dirname "${BASH_SOURCE[0]}")/helpers/revive.sh" # gonecard(), wtchange()
+
+# With the loop stopped, retry refused a long-idle card until a second wait from its first check.
+t_retryunobserved() {
+  local c=c20260101T000000-t-7 p out rc
+  setup "[$(issue 7 2026-01-01)]"
+  sleep 600 & p=$! # sleep: the card process survives its missing build
+  gonecard "$c" 7 "$p" "$(p_started "$p")"
+  wtchange "$c"
+  touch -d @1000000000 "$T/$CASE/cards/$c"
+  out=$(CONVEYOR_AWAKE_CMD='echo 100000' loop retry 7 2>&1); rc=$?
+  kill "$p" 2>/dev/null; wait "$p" 2>/dev/null
+  [ "$rc" = 0 ] && jq -e --arg c "$c" 'select(.card == $c and .step == "blocked" and .kept == ("kept/" + $c))' "$ST/retried.jsonl" >/dev/null \
+    || fail "first retry did not block and keep the unchecked card: $out"
+}
 
 # Bug it catches: the raise's check before unstick() read the card records alone, so the $6 a failed session of a card
 # left in its <worktree>.spent (its process gone before it wrote the blocked line) was not counted: `retry 7 --usd 5`

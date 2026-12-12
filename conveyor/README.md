@@ -788,7 +788,12 @@ as for Claude, from the output lines and the worktree.
 Conveyor counts only the seconds the host is awake when it checks for a stalled session. A new line of output,
 a new Codex token count or a change in the worktree starts the wait again. If wall time gains more than 30 seconds
 on awake time between checks, Conveyor waits until the next check before it can stop the session.
-Live records, stall dates, prompt cache ages and quota resets use wall time.
+
+For a missing build, review, fix or test process, Conveyor waits until both wall time and awake time exceed
+the sum of the pack's `stuck` and `reviewPause` settings. A live record, a newer card record or a write to
+the card's files starts the wait again. The loop starts counting awake seconds at its first check. If no check
+has run, `retry` counts wall time since the last activity, up to the time the host has been awake since boot.
+That estimate can include sleep. Live records, stall dates, prompt cache ages and quota resets use wall time.
 
 `p_awake()` in `lib/portable.sh` reads whole seconds with `python3 -S`. It uses `CLOCK_UPTIME_RAW` on macOS and
 `CLOCK_MONOTONIC` on Linux. If the clock fails, it uses wall time (`EPOCHSECONDS`), so sleep can count toward
