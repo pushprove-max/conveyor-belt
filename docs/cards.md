@@ -284,7 +284,8 @@ Some views open only on a click, such as a stage of the Plan page after stage 1.
 `--mockup-click <label>` and `--page-click <label>` after the two pages. You can give each flag more than one time.
 The command clicks the button, link or tab with that text in the mockup or the page, in the order you give, and
 compares the views after the clicks. The label is the control's text as the output lists it after the kind, for
-example `--page-click '✓ Review plan 1 findings · 1 open'`. The command stops with exit 2 when no shown control has
+example `--page-click '4 Review plan'`. The output lists a Plan stage button by its number and name only, with no
+caption, on both pages. A done stage also takes its label with the tick, such as `'✓ Review plan'`. The command stops with exit 2 when no shown control has
 that text, when two or more have it, when that control is off, or when the control is a link to another page. To
 compare that other page, give it as the argument. `--inert` takes no click.
 

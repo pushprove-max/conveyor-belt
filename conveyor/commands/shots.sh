@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # `conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]`: pictures of a card's approved
 # mockup and of the page it changes, in a real browser, so a card can see spacing, colour and wrapping, which the text
-# compare (.claude/scripts/mockup-diff.mjs, in jsdom) cannot. It writes four PNG files, the mockup and the page each at
-# SHOTS_WIDTHS CSS pixels wide, each the full page up to SHOTS_HIGH pixels high, to <worktree>.shots/ beside the
-# worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
+# compare (.claude/scripts/mockup-diff.mjs, in jsdom) cannot. It writes six PNG files, the mockup and the page each at
+# SHOTS_WIDTHS CSS pixels wide (660 is the Board's narrow layout, between the wide page and the phone), each the full
+# page up to SHOTS_HIGH pixels high, to <worktree>.shots/ beside the worktree it is run in (not in it), and prints their paths. The page argument takes an address part and --data as
 # mockup-diff.mjs does (its address(), snapshot() and boardPage(), reused); with no dock part, dock=closed is added after address(). The folder and the run count go when the card ends
 # (mutclear(), lib/push.sh).
 # The mockup can be a generated page, so it is untrusted: the browser never opens it from disk. Its bytes, read once,
@@ -27,10 +27,10 @@
 #   next ends 5. The start of each fix round (began(), lib/card.sh) removes the count.
 # - The browser is the newest Chromium that Playwright installed on the host (shotsbin); with none the run ends 6, and
 #   `conveyor.sh doctor` names it as a note (shotsnote).
-# Any other failure (a file that cannot be read, a snapshot with no panels object, or the Board's page with no --data and no data.js beside it: 2; a browser that took fewer than four pictures: 1) takes no picture
+# Any other failure (a file that cannot be read, a snapshot with no panels object, or the Board's page with no --data and no data.js beside it: 2; a browser that took fewer than six pictures: 1) takes no picture
 # either. A card never blocks on a failed run. Sourced by conveyor.sh, and by doctor() (lib/setup.sh) for shotsnote
 # alone: only `conveyor.sh shots` takes pictures.
-SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_HIGH=6000 SHOTS_WIDTHS='1280 390'
+SHOTS_WAIT=300 SHOTS_LIMIT=120 SHOTS_MAX=3 SHOTS_HIGH=6000 SHOTS_WIDTHS='1280 660 390'
 
 # The newest Chromium of Playwright's browsers folder (PLAYWRIGHT_BROWSERS_PATH, else the cache folder Playwright uses
 # on this OS; SHOTS_BROWSERS, set by a test, in place of both), one whose install finished: prints its program. 1 with none.
@@ -250,7 +250,7 @@ shotsboards() {
 
 shotsdue() { [ "$SECONDS" -ge "$SHOTS_DUE" ]; } # slot_take's stop (SLOT_STOP): the slot's wait has passed
 shotsusage() { echo "usage: conveyor.sh shots <mockup.html> <page.html>[?<address>] [--data <snapshot.json>]" >&2; }
-# The run: see the head of this file. Exit 0 with the four paths printed, else 1 to 6, each with a line that says no
+# The run: see the head of this file. Exit 0 with the six paths printed, else 1 to 6, each with a line that says no
 # pictures were taken.
 shots() { # <mockup> <page[?address]> [--data <snapshot>]
   local m p data='' wt bin n f lk lfd='' cfd='' sm='' rc pg w out nb why run=''

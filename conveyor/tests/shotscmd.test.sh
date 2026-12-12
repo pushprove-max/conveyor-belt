@@ -144,23 +144,27 @@ shotstabs() { # <cdp.log>
 # Bug it catches: the mockup, an untrusted generated page, was opened from disk (file://) with its scripts on, or with
 # requests to other hosts let through, or served with no `script-src 'none'; sandbox` CSP or with the files beside it;
 # or the Board's page lost its scripts. Each tab is read from the DevTools calls the step made in it.
+# Bug it catches too (F1 of #3266's follow-up): the step shot only 1280 and 390 px, so no card could see the Plan
+# view's layout at 660 px; each of the mockup and the page must have a 660 px picture.
 t_shotscmdmockupsafe() {
   command -v node >/dev/null || fail "node is needed for the browser step"
-  local d=$T/$CASE out rc tabs
+  local d=$T/$CASE out rc tabs w f
   rc=0; out=$(shotsstubrun "$d" '') || rc=$?
-  [ "$rc" = 0 ] && [ -s "$d/out/mockup-1280.png" ] && [ -s "$d/out/mockup-390.png" ] && [ -s "$d/out/page-1280.png" ] \
-    && [ -s "$d/out/page-390.png" ] || fail "the browser step on the stub took no four pictures (exit $rc): $out"
+  [ "$rc" = 0 ] || fail "the browser step on the stub failed (exit $rc): $out"
+  for w in 1280 660 390; do for f in mockup page; do
+    [ -s "$d/out/$f-$w.png" ] || fail "the browser step on the stub took no $f-$w.png: $(ls "$d/out") $out"
+  done; done
   tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
-  jq -e 'length == 4 and (.[0:2] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/mockup\\.html$")))
-    and (.[0:2] | all(.off != null and .fetch != null and .off < .nav and .fetch < .nav and .evals == 0
+  jq -e 'length == 6 and (.[0:3] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/mockup\\.html$")))
+    and (.[0:3] | all(.off != null and .fetch != null and .off < .nav and .fetch < .nav and .evals == 0
       and .go == ["own"] and .stop == ["away"]))' <<<"$tabs" >/dev/null \
     || fail "a mockup tab was not opened over 127.0.0.1 with scripts off and other hosts blocked before it loaded: $tabs"
-  jq -e '.[2:4] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/index\\.html\\?tab=rules&dock=closed$"))
+  jq -e '.[3:6] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/index\\.html\\?tab=rules&dock=closed$"))
     and all(.off == null and .fetch == null and .evals == 1)' <<<"$tabs" >/dev/null \
     || fail "the Board's page tab did not run its scripts as before: $tabs"
   ! grep -qF -e 'file://' -e "$d/mock.html" "$d/cdp.log" || fail "the mockup's file reached the browser: $(grep -F -e 'file://' -e "$d/mock.html" "$d/cdp.log")"
   jq -se --arg body "$(cat "$d/mock.html")" '[.[] | select(.fetched // "" | test("/mockup\\.html$"))] as $m
-    | ($m | length) == 2 and ($m | all(.status == 200 and .csp == "script-src '\''none'\''; sandbox" and .body == $body))
+    | ($m | length) == 3 and ($m | all(.status == 200 and .csp == "script-src '\''none'\''; sandbox" and .body == $body))
     and ([.[] | select(.fetched // "" | test("/other\\.html$")) | .status] | length > 0 and all(. == 404))' "$d/cdp.log" >/dev/null \
     || fail "the mockup's origin did not serve the mockup alone under its CSP: $(grep -F fetched "$d/cdp.log")"
 }
@@ -176,16 +180,16 @@ t_shotscmdpageinert() {
   setup '[]'
   shotsstub "$d" "$d/browsers/chromium-1/chrome-linux/chrome" && : > "$d/browsers/chromium-1/INSTALLATION_COMPLETE" || fail "the stub's browsers folder"
   rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$d/mock.html" "$d/mock.html" 2>&1) || rc=$?
-  [ "$rc" = 0 ] && [ -s "$R.shots/page-1280.png" ] && [ -s "$R.shots/page-390.png" ] \
+  [ "$rc" = 0 ] && [ -s "$R.shots/page-1280.png" ] && [ -s "$R.shots/page-660.png" ] && [ -s "$R.shots/page-390.png" ] \
     || fail "shots on a generated page given twice took no page pictures (exit $rc): $out"
   tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
-  jq -e 'length == 4 and (.[2:4] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/page\\.html$")))
+  jq -e 'length == 6 and (.[3:6] | all(.url | test("^http://127\\.0\\.0\\.1:[0-9]+/page\\.html$")))
     and all(.off != null and .fetch != null and .off < .nav and .fetch < .nav and .evals == 0
       and .go == ["own"] and .stop == ["away"])' <<<"$tabs" >/dev/null \
     || fail "a generated page given as the page was not shot inert, as the mockup is: $tabs"
   ! grep -qF -e 'file://' "$d/cdp.log" || fail "the generated page's file reached the browser: $(grep -F 'file://' "$d/cdp.log")"
   jq -se --arg body "$(cat "$d/mock.html")" '[.[] | select(.fetched // "" | test("/page\\.html$"))]
-    | length == 2 and all(.status == 200 and .csp == "script-src '\''none'\''; sandbox" and .body == $body)' "$d/cdp.log" >/dev/null \
+    | length == 3 and all(.status == 200 and .csp == "script-src '\''none'\''; sandbox" and .body == $body)' "$d/cdp.log" >/dev/null \
     || fail "the page's origin did not serve the page alone under its CSP: $(grep -F fetched "$d/cdp.log")"
   # Bug it catches: the installed Board in a folder of its own (CONVEYOR_DASHBOARD_DIR, outside the checkout and the
   # state folder) lost its scripts, or shots() did not pass its trust result to the browser step. Its page, a copy of a
@@ -196,7 +200,7 @@ t_shotscmdpageinert() {
   rc=0; out=$(cd "$R" && SHOTS_BROWSERS=$d/browsers STUB_LOG=$d/cdp.log loop shots "$d/mock.html" "$d/board/index.html" 2>&1) || rc=$?
   [ "$rc" = 0 ] || fail "shots on the installed Board outside the checkout took no pictures (exit $rc): $out"
   tabs=$(shotstabs "$d/cdp.log") || fail "cdp.log cannot be read: $(head -c 600 "$d/cdp.log")"
-  jq -e 'length == 4 and (.[2:4] | all(.url | startswith("file://") and endswith("/board/index.html?dock=closed"))
+  jq -e 'length == 6 and (.[3:6] | all(.url | startswith("file://") and endswith("/board/index.html?dock=closed"))
     and all(.off == null and .fetch == null and .evals == 1))' <<<"$tabs" >/dev/null \
     || fail "the installed Board outside the checkout was not shot with its scripts on: $tabs"
 }

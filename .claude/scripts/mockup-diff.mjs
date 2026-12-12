@@ -4,7 +4,8 @@
 // jsdom with no browser. It runs the mockup's scripts in a locked-down child process (ran(): its HTML is not trusted,
 // so the child reads no host file but its own code and jsdom's, writes none and loads none) and loads the page (its own scripts run, its
 // local files only: it asks nothing of the network); it prints, for each of the two in page order, the headings, the
-// button and link labels, the tab names, the panel titles (<summary>) and the text of each chip; then each item that
+// button and link labels (a Plan stage button's number and name, with no caption: stageName()), the tab names, the
+// panel titles (<summary>) and the text of each chip; then each item that
 // is in one page and not the other (`only in mockup: <kind> <text>`, `only in page: <kind> <text>`) and each item in
 // both whose place in the page order differs (`order: <kind> <text>`). When the mockup has a <script src>, a last line
 // (UNLOADED) says that a control that file draws is not in the mockup's list.
@@ -17,8 +18,8 @@
 // exit 2 (load(); inert() with --inert), as with no snapshot it draws whatever data.js lies beside it, or only its
 // loading view with none: not data the card chose.
 // --mockup-click <label> and --page-click <label> (each any number of times, after the two pages, as --data is) click
-// in that page, in their order, the button, link or tab whose text is label, as the list prints it after the kind,
-// once the page drew and each after the last click drew (click()): a view that a page opens on a click alone (the
+// in that page, in their order, the button, link or tab whose text is label, as the list prints it after the kind
+// (a done Plan stage button also by its tick: "✓ Review plan"), once the page drew and each after the last click drew (click()): a view that a page opens on a click alone (the
 // Plan page's stage 4) is then compared. A label that names no shown control, two, a disabled one or a link to
 // another page exits 2.
 // Text in <script>, <style>, <template> and in an element with `hidden` or aria-hidden="true" is left out. jsdom has no
@@ -90,16 +91,35 @@ function kindOf(el) {
   return '';
 }
 
-// found(document): [{kind, text, el}] in page order, of the shown part of the body. An item with no text uses its
-// aria-label; one with neither is left out.
+// The shown text pieces of a node, each its own text node's text, in page order, the empty ones left out.
+const piecesOf = (node) => [...node.childNodes].flatMap((c) => (c.nodeType === 3 ? [flat(c.data)]
+  : c.nodeType === 1 && shown(c) ? piecesOf(c) : [])).filter(Boolean);
+// A Plan stage button (a button with data-stage, of the Board's plan-stepper.js and of the approved mockup): its
+// data-stage number and its name, with no caption, when its shown text is exactly three pieces, the first its
+// data-stage or the done tick. The caption is the live count on the Board and a fixed line in the mockup before a plan
+// opens, and the tick shows on one page only once a stage is done, so the two are compared by number and name only
+// (the owner's ruling). Returns [that text, the shown first piece and name] (the second is what click() also takes),
+// or null for any other button, which keeps its whole text.
+function stageName(el) {
+  const n = el.getAttribute('data-stage');
+  const p = n ? piecesOf(el) : [];
+  return p.length === 3 && (p[0] === n || p[0] === '✓') ? [`${n} ${p[1]}`, `${p[0]} ${p[1]}`] : null;
+}
+
+// found(document): [{kind, text, shown, stage, el}] in page order, of the shown part of the body. An item with no text
+// uses its aria-label; one with neither is left out. A Plan stage button's text is its data-stage number and name
+// alone, its shown is its number or done tick and name (stageName()) and its stage is true; any other item's shown is
+// its text.
 function found(doc) {
   const out = [];
   const walk = (el) => {
     if (!shown(el)) return;
     const kind = kindOf(el);
     if (kind) {
-      const text = flat(el.tagName === 'INPUT' ? el.value : textOf(el)) || flat(el.getAttribute('aria-label') || '');
-      if (text) out.push({ kind, text, el });
+      const stage = kind === 'button' && stageName(el);
+      const text = stage ? stage[0]
+        : flat(el.tagName === 'INPUT' ? el.value : textOf(el)) || flat(el.getAttribute('aria-label') || '');
+      if (text) out.push({ kind, text, shown: stage ? stage[1] : text, stage: !!stage, el });
     }
     for (const c of el.children) walk(c);
   };
@@ -116,7 +136,7 @@ export const frame = (w) => new Promise((res) => w.requestAnimationFrame(() => s
 // The kinds of item a click (click()) may name.
 const CLICKED = new Set(['button', 'link', 'tab']);
 // click(w, labels, flag, name): clicks in window w, in order, the control (found(): a button, link or tab) whose text
-// is each label, and waits for the frame() after each. Throws, naming flag, the label and page name, when a label
+// or shown text is each label (a done Plan stage button answers to "4 Review plan" and "✓ Review plan"), and waits for the frame() after each. Throws, naming flag, the label and page name, when a label
 // names no shown control of those kinds, two or more, or a disabled one (disabled, in a disabled fieldset, or under
 // aria-disabled="true", which the Board uses for a control that ignores a click): the click would open no view, or
 // one not chosen. Throws too when the click follows a link to another document, which jsdom does not open: the list
@@ -124,7 +144,7 @@ const CLICKED = new Set(['button', 'link', 'tab']);
 export async function click(w, labels, flag, name) {
   const noDoc = (u) => u.split('#')[0];
   for (const label of labels) {
-    const hit = found(w.document).filter((x) => CLICKED.has(x.kind) && x.text === label);
+    const hit = found(w.document).filter((x) => CLICKED.has(x.kind) && (x.text === label || x.shown === label));
     const off = (el) => el.matches(':disabled') || !!el.closest('[aria-disabled="true"]');
     const why = !hit.length ? 'no shown button, link or tab' : hit.length > 1 ? `${hit.length} controls` : off(hit[0].el) ? 'only a disabled control' : '';
     if (why) {
@@ -157,8 +177,15 @@ function outOfOrder(a, b) {
 
 // compare(mockup, page): the difference lines. Items are matched by kind and text, the n-th of one with the n-th of
 // the other; the matched items are then compared in page order, and those off the longest common order are named.
-export function compare(mock, page) {
+// stages are the page's Plan stage button texts (found()'s stage items): a mockup button with no data-stage whose
+// text is one of them and then a caption (`2 Decisions Choose options`) is matched as that stage button, as
+// stageName() leaves out the caption of one with data-stage.
+export function compare(mock, page, stages = []) {
   const lines = [];
+  mock = mock.map((x) => {
+    const s = x.kind === 'button' && stages.find((t) => x.text.startsWith(`${t} `));
+    return s ? { kind: x.kind, text: s } : x;
+  });
   const count = (list) => list.reduce((m, x) => m.set(key(x), (m.get(key(x)) || 0) + 1), new Map());
   const cm = count(mock), cp = count(page);
   const only = (list, theirs, side) => {
@@ -496,7 +523,7 @@ export async function main(args) {
   if (snap !== null) { try { ({ text: data, api } = snapshotOf(snap)); } catch (e) { return { code: 2, out: `mockup-diff: cannot read ${e.message}` }; } }
   args = args.slice(0, 2);
   const lists = [];
-  let note = '';
+  let note = '', stages = [];
   for (const [n, file] of args.entries()) {
     let dom;
     // The mockup (n 0) is read inert, for its notes, and with no --inert its list is that of ran(): a stored mockup is
@@ -518,11 +545,12 @@ export async function main(args) {
           try { await click(dom.window, clicks['--page-click'], '--page-click', file); } catch (e) { return { code: 2, out: `mockup-diff: ${e.message}` }; }
         }
         lists.push(items(doc));
+        stages = found(doc).filter((x) => x.stage).map((x) => x.text);
       }
     } finally { dom.window.close(); }
   }
   const [mock, page] = lists;
-  const diff = compare(mock, page);
+  const diff = compare(mock, page, stages);
   const out = [`mockup ${args[0]}:`, ...mock.map((x) => `  ${key(x)}`), `page ${args[1]}:`, ...page.map((x) => `  ${key(x)}`), ...diff];
   if (note) out.push(note);
   return { code: diff.length ? 1 : 0, out: out.join('\n') };
