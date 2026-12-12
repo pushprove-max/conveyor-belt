@@ -295,6 +295,23 @@ t_checkfixtestfile() {
     || fail "the check fix session (exit $RC) saw no checks' failure in <worktree>.test, or the earlier run's: $(cat "$STUB/seen" "$T/$CASE/run.out" 2>&1)"
 }
 
+# Bug it catches: Plan controls and shell navigation got no comparison guidance in a card's rules.
+t_plancontrolrules() {
+  setup '[]'
+  tune --slurpfile pack "$SRC/../.conveyor/project.json" '.areas = $pack[0].areas' &&
+    ln -s "$SRC/../.conveyor/rules" "$R/.conveyor/rules" || fail "the Board area rules"
+  fx_in 'for prefix in .claude/dashboard/parts parts; do
+    for part in plan-page plan-mockup ct-shell ct-shell-rules board-cards; do
+      path=$prefix/$part.js
+      case $part in board-*) rule=board-state ;; *) rule=board-plan ;; esac
+      expected=$(cat "$MAIN/.conveyor/rules/$rule.md") && [ -n "$expected" ] &&
+        rules=$(cardrules "{\"title\":\"$path\"}") && [[ $rules == *"$expected"* ]] ||
+        { echo "$path did not receive $rule"; exit 1; }
+    done
+  done'
+  [ "$RC" = 0 ] || fail "Board card rules: $(cat "$T/$CASE/run.out")"
+}
+
 # Bug it catches: cardrulestail() (lib/prompts.sh) matched a glob cut after its leading folders to a path that names no
 # file there, so an issue that quotes a log's tests/test_b.py got the area rule of conveyor/tests/*, though main has no
 # conveyor/tests/test_b.py. A path that names a file under the cut folders (panels/board.js) still gets its rule.
