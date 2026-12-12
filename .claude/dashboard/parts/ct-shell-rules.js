@@ -327,6 +327,7 @@
   function planStepLine(s, at, c) {
     const num = s.done && s.n !== at ? '✓' : String(s.n);
     if (!obj(c)) return { num, line: s.line };
+    if (s.n === ({ start: 1, chat: 2, mockup: 3, review: 4 })[c.kind]) return { num, count: 'running', line: 'running' };
     if (s.n === 1) return { num, count: c.spend, line: s.line };
     if (s.n === 2) {
       const count = `${c.decided}/${c.decisions}`;
@@ -588,9 +589,9 @@
   // a stop needs the same live run or round and a retry needs an unanswered turn below the cap.
   function planArmedLive(armed, list) {
     if (!obj(armed) || armed.rev !== planRevOf(list, armed.id)) return null;
-    if (!armed.id) return armed;
+    if (!armed.id) return Array.isArray(list) && list.some((p) => p?.live) ? null : armed;
     const p = planInView(list, armed.id);
-    if (!p || p.deletedAt || !Number.isInteger(p.planRev)) return null;
+    if (!p || p.deletedAt || !Number.isInteger(p.planRev) || (p.live && armed.act !== 'stop')) return null;
     if (armed.act === 'resume' && (!planResumable(p) || planAtCap(p))) return null;
     if (armed.act === 'stop' && !planStops(p).some(({ body }) =>
       body.run === armed.body?.run && body.round === armed.body?.round)) return null;
@@ -625,6 +626,17 @@
   // more often while one does. A list of another shape, or none, runs nothing.
   const planBusy = (list) => (Array.isArray(list) ? list : []).some((p) => obj(p) && (p.state === 'running'
     || (obj(p.round) && p.round.state === 'running') || (obj(p.filing) && p.filing.state === 'filing' && p.filing.running === true)));
+  function planRunLabel({ kind, run }) {
+    if (kind === 'start') return 'The planner is working';
+    if (kind === 'chat') return 'The planner answers the chat';
+    if (kind === 'mockup') return 'The mockup is being created';
+    if (kind === 'review') return `Review round ${run} is running`;
+    return 'The plan is running';
+  }
+  function planRunTime(now, at, output = false) {
+    const sec = Math.max(0, Math.floor((now - at) / 1000));
+    return output ? `${sec} s ago` : `${Math.floor(sec / 60)}m ${sec % 60}s`;
+  }
   const planCopyReady = (p) => p?.state === 'done' && (p.filing == null || p.filing.state === 'done');
   const planCopyName = (title) => Array.from(title).slice(0, 73).join('') + ' (copy)';
   // The saved talk of plan id (GET api/plans/<id>/talk, its messages.jsonl, lib/planrun.sh: [{run, role: user or
@@ -666,5 +678,5 @@
   window.CT_SHELL = { DESTS, SUBS, subsOf, subOf, destOf, firstSub, route, addressOf, destAddress, shownPanels, healthTab, testsParts, landing, tileHref, badges, subFigures, weekly, projectAct, steered,
     needsCount, navLeft, PALETTE, paletteHits, paletteEntries, toggled, DOCKED, DOCK_FILTERS, dockCounts, dockFilter, dockShows, dockSections,
     destByKey, dockMove, PLAN_STAGES, planStages, planStepLine, planSaved, PLAN_SOURCES, planSourceBadge, planFamily, planCap, planCapText, PLAN_GROUND_STEPS, planGround, planSeatOf, planRoster, planSeatMove, planSeatSent, planStartText, planStartBody, planStartLeft, PLAN_MESSAGE_MAX, planRevOf, planArmedLive, planAtCap, planCheckReview, planResumable, planStopRun, planStopRound, planStopOf, planStops, planBusy, planCopyReady, planCopyName, planTalk, planChat,
-    planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
+    planRunLabel, planRunTime, planRecords, planProject, planInView, planList, PLAN_QUERY_MAX, bareModel, sentModel, roleModels, ownEfforts };
 })();

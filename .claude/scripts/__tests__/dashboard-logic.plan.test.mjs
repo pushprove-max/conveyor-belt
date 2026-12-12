@@ -80,6 +80,17 @@ test('planStages: a stage past the last open is cut back to it, an invalid stage
   [0, -1, 6, 2.5, '3', 'x', null, undefined, NaN].forEach((n) => assert.equal(CT.planStages(all, n).at, 1, `stage ${String(n)}`));
 });
 
+test('a live run replaces only its own stage count and cancels conflicting confirmations even at the same revision', () => {
+  for (const [kind, n] of [['start', 1], ['chat', 2], ['mockup', 3], ['review', 4]]) {
+    const stages = CT.planStages({}, 1).stages;
+    assert.deepEqual(plain(stages.filter((s) => CT.planStepLine(s, 1, { kind }).count === 'running').map((s) => s.n)), [n]);
+  }
+  const p = { id: '0123456789ab', planRev: 1, live: { kind: 'mockup' } };
+  const rev = CT.planRevOf([p], p.id);
+  assert.equal(CT.planArmedLive({ id: p.id, rev, act: 'review' }, [p]), null);
+  assert.equal(CT.planArmedLive({ id: null, rev, act: 'start' }, [p]), null);
+});
+
 // Bug it catches: a stage button with its fixed line in place of the plan's counts, a tick on the stage in view or on
 // a stage not done, or counts with no plan open.
 test('planStepLine: each stage\'s count line from the plan\'s counts, and a tick only on a done stage out of view', () => {
@@ -588,6 +599,21 @@ test('planStopRound: the running review round of a plan, a turn of it live or no
   assert.equal(CT.planStopRound({ ...p, round: { round: 3, state: 'stopped' } }), null, 'a round that ended');
   assert.equal(CT.planStopRound({ ...p, state: 'running' }), 3, 'a running turn does not hide the round');
   assert.equal(CT.planStopRound({ ...p, round: null }), null, 'no round');
+});
+
+test('the run bar must distinguish planner work, chat, mockup and the numbered review round', () => {
+  assert.equal(CT.planRunLabel({ kind: 'start' }), 'The planner is working');
+  assert.equal(CT.planRunLabel({ kind: 'chat' }), 'The planner answers the chat');
+  assert.equal(CT.planRunLabel({ kind: 'mockup' }), 'The mockup is being created');
+  assert.equal(CT.planRunLabel({ kind: 'review', run: 3 }), 'Review round 3 is running');
+  assert.equal(CT.planRunLabel({}), 'The plan is running');
+});
+
+test('elapsed seconds roll over at a minute but output age stays in seconds and never goes negative', () => {
+  assert.equal(CT.planRunTime(60999, 1000), '0m 59s');
+  assert.equal(CT.planRunTime(61000, 1000), '1m 0s');
+  assert.equal(CT.planRunTime(61000, 1000, true), '60 s ago');
+  assert.equal(CT.planRunTime(999, 1000, true), '0 s ago');
 });
 
 // Bug it catches: a plan whose planner turn and review round both run showed Stop run alone, so the round's seats could

@@ -524,18 +524,20 @@
       btn(h, 'Choose options', 'btn', 'plan-mock-back', () => pick(2)));
     return row;
   }
-  function heading(h, sec, list, bad) {
+  function heading(h, sec, list, bad, creating) {
     const top = h('div', 'mock-pins-head');
     top.append(h('h3', 'board-head', list.length ? 'Mockup' : 'Mockup · optional'));
     sec.append(top);
     if (bad) sec.append(h('p', 'board-from', `${bad} mockup${bad === 1 ? '' : 's'} of the plan could not be read, so ${bad === 1 ? 'it is' : 'they are'} not shown.`));
+    if (creating) sec.append(h('p', 'board-from', 'The mockup is being created. It shows here when the run ends.'));
     return top;
   }
   function el(h, ctx, api) {
     const sec = h('section', 'plan-stage plan-mockup'), { list, bad } = versionsOf(api.plan), st = stateOf(api.dr, api.plan);
     sec.dataset.stage = '3';
     keepDropped(ctx, api, st);
-    const top = heading(h, sec, list, bad);
+    const top = heading(h, sec, list, bad, api.creating);
+    if (api.creating && !list.length) return sec;
     const review = btn(h, 'Draft & review →', 'btn btn-primary', 'plan-mock-review', () => api.pick(4));
     const { v, vp, here, open } = inView(list, st);
     if (!v) {
@@ -805,13 +807,14 @@
       else if (was) keep(d.text.trim(), controls());
       else saveNew(st, d, v, served, () => frameCheck(api, v, true), () => keep(d.text.trim(), controls()), refuse, empty);
     };
+    const saveButton = btn(h, 'Save', 'btn btn-primary', 'plan-pin-save', save);
     [t, a].forEach((f) => f.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); }
+      if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveButton.click(); }
     }));
     box.append(t, lab, a);
     if (d.why) box.append(h('p', 'board-from mock-why', d.why));
     const row = h('div', 'plan-dec-btns');
-    row.append(btn(h, 'Close', 'btn btn-quiet', 'plan-pin-close', cancel), btn(h, 'Cancel', 'btn btn-quiet', 'plan-pin-cancel', cancel), btn(h, 'Save', 'btn btn-primary', 'plan-pin-save', save));
+    row.append(btn(h, 'Close', 'btn btn-quiet', 'plan-pin-close', cancel), btn(h, 'Cancel', 'btn btn-quiet', 'plan-pin-cancel', cancel), saveButton);
     box.append(row);
     return box;
   }
@@ -852,9 +855,10 @@
       change(st, api, `Replied to pin #${p.num}.`, () => { st.pins.find((x) => x.id === p.id).replies.push(text); });
       st.reply = null; api.paint(); quiet(`plan-pin-reply-${p.id}`);
     };
-    t.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); save(); } });
+    const saveButton = btn(h, 'Save', 'btn btn-primary', 'plan-reply-save', save);
+    t.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); cancel(); } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); saveButton.click(); } });
     const row = h('div', 'plan-dec-btns');
-    row.append(btn(h, 'Close', 'btn btn-quiet', 'plan-reply-close', cancel), btn(h, 'Cancel', 'btn btn-quiet', 'plan-reply-cancel', cancel), btn(h, 'Save', 'btn btn-primary', 'plan-reply-save', save));
+    row.append(btn(h, 'Close', 'btn btn-quiet', 'plan-reply-close', cancel), btn(h, 'Cancel', 'btn btn-quiet', 'plan-reply-cancel', cancel), saveButton);
     box.append(t, row);
     return box;
   }

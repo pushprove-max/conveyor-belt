@@ -6,7 +6,7 @@
 // dashboard-view.ct2-helpers.mjs (index.html's page).
 import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
-import { deliver, next, settle, full, cases, cssAt, advance, newCopy } from './dashboard-view.helpers.mjs';
+import { deliver, next, settle, full, cases, cssAt, advance, newCopy, tick, T0 } from './dashboard-view.helpers.mjs';
 import { v2, key, $, frameSeen } from './dashboard-view.ct2-helpers.mjs';
 
 const test = cases(import.meta.url);
@@ -85,6 +85,75 @@ function select(w, selector, value) {
   assert.equal(field.value, value);
   field.dispatchEvent(new w.Event('change'));
 }
+
+test('Ctrl+Enter and Cmd+Enter must not bypass disabled pin and reply saves during a mockup run', async () => {
+  const w = await page();
+  await pin(w, 200, 150, 'Original note');
+  const running = { ...PLAN, state: 'running', run: 2, live: { run: 2, kind: 'mockup', alive: true } };
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([running]) });
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-pin-edit-pin-1').click();
+  typeIn(w, '#plan-pin-text', 'Changed note');
+  assert.ok($(w, '#plan-pin-save').disabled);
+  key(w, 'Enter', $(w, '#plan-pin-text'), { ctrlKey: true });
+  assert.match(cards(w)[0], /Original note/);
+  $(w, '#plan-pin-cancel').click();
+  $(w, '#plan-pin-reply-pin-1').click();
+  typeIn(w, '#plan-reply-text', 'New reply');
+  assert.ok($(w, '#plan-reply-save').disabled);
+  key(w, 'Enter', $(w, '#plan-reply-text'), { metaKey: true });
+  assert.doesNotMatch(cards(w)[0], /New reply/);
+});
+
+test('a live mockup must count up without a refresh and block conflicting actions only until it ends', async () => {
+  const idle = { ...PLAN, mockups: [], saved: { ...SAVED, mockup: false }, batchFresh: true, seatsMax: 6 };
+  const live = { run: 2, kind: 'mockup', startedAt: new Date(T0 - 62000).toISOString(),
+    alive: true, lastOutputAt: new Date(T0 - 3000).toISOString(), usd: 0.61 };
+  const w = await page(null, { ...idle, state: 'running', run: live.run, live });
+  const bar = () => $(w, '.plan-bar-run').textContent;
+  assert.ok(bar().includes('The mockup is being created · started ' + w.DASH_APP.stamp(T0 - 62000, { seconds: true })));
+  assert.match(bar(), /1m 2s · process alive, last output 3 s ago · \$0\.61 so far/);
+  tick(w, 1000);
+  assert.match(bar(), /1m 3s · process alive, last output 4 s ago/);
+  assert.equal($(w, '#plan-stage-3 .plan-step-count').textContent, 'running');
+  assert.equal($(w, '#plan-mock-create, #plan-mock-back'), null);
+  assert.ok($(w, '.plan-mockup').textContent.includes('The mockup is being created. It shows here when the run ends.'));
+  const check = (selector, locked) => {
+    const b = $(w, selector);
+    assert.equal(b.disabled, locked, selector);
+    assert.equal(b.title, locked ? 'A run of this plan is in flight' : '', selector);
+  };
+  const controls = (locked) => {
+    for (const act of ['rename', 'copy', 'delete']) check(`#plan-${act}-${PLAN.id}`, locked);
+    check('#plan-chat-form button', locked);
+    $(w, '#plan-stage-4').click();
+    check('#plan-rv-run', locked);
+    check('#plan-rv-draft', locked);
+    $(w, '#plan-back').click();
+    $(w, '#plan-new').click();
+    check('#plan-start', locked);
+  };
+  controls(true);
+  // When the planner and review share a number, only the review owns this output and cost.
+  const both = { ...idle, state: 'running', run: 2, round: { state: 'running', round: 2 },
+    live: { ...live, kind: 'review', usd: null, lastOutputAt: null } };
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([both]) });
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-back').click();
+  $(w, '#plan-resume-' + PLAN.id).click();
+  const stop = $(w, '#plan-stop-review-' + PLAN.id);
+  assert.equal(stop.disabled, false);
+  assert.match(stop.parentElement.textContent, /Review round 2 is running/);
+  assert.doesNotMatch(stop.parentElement.textContent, /last output|so far/);
+  assert.doesNotMatch($(w, '#plan-stop-' + PLAN.id).parentElement.textContent, /Review round/);
+  w.plansReply = () => ({ ok: true, status: 200, json: () => Promise.resolve([idle]) });
+  advance(w, 30000); await settle(); await settle();
+  $(w, '#plan-stage-3').click();
+  assert.equal($(w, '.plan-bar-run'), null);
+  check('#plan-mock-create', false);
+  check('#plan-mock-back', false);
+  controls(false);
+});
 
 test('Create mockup asks for cost confirmation before sending the first version', async () => {
   const w = await page(null, { ...PLAN, mockups: [], saved: { ...SAVED, mockup: false } });

@@ -10,6 +10,16 @@
     }
     if (r.readOnly) box.append(h('p', 'board-from', 'Read only. An admin can change plans.'));
   }
+  function lockRun(root) {
+    root.querySelectorAll(`[id^="plan-rename-"], [id^="plan-copy-"], [id^="plan-delete-"],
+      #plan-start, #plan-rv-check, #plan-check-reviewers, [id^="plan-rerun-"], #plan-dec-custom,
+      .plan-seats select, .plan-seats input, .plan-seats button, #plan-chat select,
+      .plan-stage button:disabled, #plan-chat-form button, [data-cli-cmd],
+      #plan-pin-save, #plan-reply-save, #plan-pin-undo, [id^="plan-pin-del-"], [id^="plan-pin-stat-"]`).forEach((b) => {
+      b.disabled = true;
+      b.title = 'A run of this plan is in flight';
+    });
+  }
   function lock(studio, h, r, api) {
     const box = h('div', 'plan-stage');
     notice(h, box, r, api);
@@ -54,6 +64,7 @@
     if (p.deletedAt) row.append(api.manage(p, 'restore', 'Restore', 'btn'));
     else row.append(api.manage(p, 'rename', 'Rename', 'btn btn-quiet'), api.manage(p, 'copy', 'Duplicate', 'btn btn-quiet'),
       api.manage(p, 'delete', 'Delete', 'btn btn-quiet board-danger'));
+    if (api.inFlight(p)) lockRun(row);
   }
   function planRow(h, ctx, api, { p, title, stage }) {
     const row = h('article', 'plan-resume-row'), info = h('div', 'plan-list-info'), open = () => api.screen('work', p.id, stage);
@@ -177,5 +188,5 @@
     else dialog.open = true;
     ctx.focusQuiet(named ? field : cancel);
   }
-  window.PLAN_LIST = { actions, confirm, renderList, lock, picker };
+  window.PLAN_LIST = { actions, confirm, renderList, lock, lockRun, picker };
 })();

@@ -36,6 +36,8 @@
   const OTHER = '*other';  // the model menu's Other…: a name it does not list, typed in (no model starts with *)
   const SEATS = [['planner', 'Planner', 'builder'], ['reviewer', 'Reviewer', 'reviewer'], ['judge', 'Judge', 'judge']];  // [seat, name, its Rules role]
   const planOf = (repo) => CT().planInView(readOf(repo).list, draftOf(repo).open);  // the plan the stepper shows
+  const inFlight = (plan) => Boolean(plan?.live);
+  const creatingMockup = (plan) => plan.live?.kind === 'mockup';
   const idOf = (plan) => (plan ? plan.id : null);
   // The chat lines of plan (null: those said with no plan): a plan opened shows its own talk, never another plan's:
   // its saved talk (readTalk()) and the lines this page said for it, in run order (CT_SHELL.planChat).
@@ -190,7 +192,7 @@
   // The host checks both the revision and the exact run or round after the Board's last read.
   const armOn = (act, p, label, body = {}) => armNewest(act, { ...body, rev: p.planRev }, label);
   function bar(h, ctx, dr) {
-    return window.PLAN_STEPPER.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, pick, screen, confirm, disarm, seatWords });
+    return window.PLAN_STEPPER.bar(h, ctx, dr, planOf(view.repo), view.repo, { button, armOn, pick, screen, confirm, disarm, seatWords, inFlight });
   }
   // The bar drawn again in place: an edit of the brief or a field keeps its caret.
   function rebar() {
@@ -534,6 +536,7 @@
       return bad;
     });
     st.active = id;
+    if (inFlight(p)) return;
     if (got.cannot) fail(got.cannot);
     else if (dr.busy) fail('the Board is still sending an action: wait for its answer, then pick again.');
     if (got.cannot || dr.busy || (got.none && fresh)) return paint();
@@ -817,9 +820,9 @@
       right.append(bar(h, ctx, dr));
       return right;
     }
-    const busy = dr.busy || Boolean(r.failed || r.readOnly);
+    const busy = dr.busy || inFlight(plan) || Boolean(r.failed || r.readOnly);
     let body;
-    if (!s.open && s.n !== 4) {
+    if (!s.open && s.n !== 4 && !(s.n === 3 && creatingMockup(plan))) {
       const missing = window.PLAN_STEPPER.missing(h, s);
       if (s.n === 5) missing.append(button(h, 'Draft & review', 'btn', 'plan-to-review', false, () => pick(4)));
       if (s.n === 3) missing.append(window.PLAN_MOCKUP.choices(h, pick, () => run('mockup', false), true));
@@ -835,7 +838,7 @@
           ctx.focusInto(document.getElementById('plan-question'));
         } })];
     } else if (s.n === 3) {
-      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy, create: () => run('mockup', false), pin: toPin, paint: () => redraw(view.repo), iterate: pinsTurn, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
+      body = [window.PLAN_MOCKUP.el(h, ctx, { plan, repo: view.repo, dr, busy, creating: creatingMockup(plan), create: () => run('mockup', false), pin: toPin, paint: () => redraw(view.repo), iterate: pinsTurn, pick, read: () => readNow(view.repo).then(() => readOf(view.repo)) })];
     } else if (s.n === 4) {
       body = [window.PLAN_REVIEW.el(h, ctx, { plan, dr, busy, seat: seatFor, pick, draft: armDraft,
         seatEl: (hh, c, key, name, holder, prop, role) => seatEl(hh, c, dr, key, name, { holder, prop, role }),
@@ -849,6 +852,7 @@
       h('span', 'board-from', `Stage ${st.at} of ${st.stages.length} · Progress comes from saved artifacts, not clicks`),
       button(h, 'Next stage', 'btn btn-primary', 'plan-next', !next || !next.open, () => pick(st.at + 1)));
     right.append(...sharedEl(h, dr, plan), bar(h, ctx, dr), ...body, chatEl(h, ctx, dr, plan), foot);
+    if (inFlight(plan)) window.PLAN_LIST.lockRun(right);
     return right;
   }
   // Each plan keeps its own unsent line and position in the project's history.
@@ -863,7 +867,7 @@
     };
     const recall = (dir, line) => { const v = window.PLAN_CHAT.walkTo(dr, k, dir, line); if (v !== null) typed(v); return v; };
     return window.PLAN_CHAT.el(h, ctx, { title: window.PLAN_STEPPER.titleOf(plan), seat: plannerEl(h, ctx, dr, seat, k),
-      chat: chatOf(dr, plan), line: dr.lines[k] || '', busy: dr.busy, button, pick,
+      chat: chatOf(dr, plan), line: dr.lines[k] || '', busy: dr.busy || inFlight(plan), button, pick,
       send: (...args) => { if (view?.repo === repo && dr.open === idOf(plan)) chatSend(...args); }, stop: () => run('stop', true),
       typed, to: chatTo(plan), recall,
       close: () => { dr.chatOpen = false; paint(); ctx.focusQuiet(document.getElementById('plan-show-chat')); } });
@@ -898,7 +902,7 @@
     const caret = was && typeof a.selectionStart === 'number' ? [a.value, a.selectionStart, a.selectionEnd, a.selectionDirection] : null;
     const studio = h('div', 'plan-studio');
     studio.dataset.repo = repo;
-    const api = { button, seatWords, select, pick, screen, retry: () => { r.at = 0; load(repo); } };
+    const api = { button, seatWords, select, pick, screen, inFlight, retry: () => { r.at = 0; load(repo); } };
     const openPlan = (id) => view?.repo === repo && screen('work', id);
     api.manage = (p, act, label, cls) => button(h, label, cls, `plan-${act}-${p.id}`,
       Boolean(dr.busy || r.failed || r.readOnly || CT().planBusy([p]) || (act === 'copy' && !CT().planCopyReady(p))),
@@ -910,6 +914,7 @@
         nav.append(h('h2', 'grow', 'New plan'), window.PLAN_LIST.picker(h, view, select));
         const form = h('div', 'onboard-work');
         form.append(bar(h, ctx, dr), startEl(h, ctx, dr));
+        if (plansIn(r).some(inFlight)) window.PLAN_LIST.lockRun(form);
         studio.append(nav, form);
       } else studio.append(nav, window.PLAN_STEPPER.el(h, ctx, st, plan, r, dr, api), work(h, ctx, st, plan, r));
       if (r.failed || r.readOnly) window.PLAN_LIST.lock(studio, h, r, api);
@@ -986,6 +991,7 @@
     isEmpty: () => false,
     empty(el) { el.replaceChildren(); },
     error(el, message, ctx) { el.append(ctx.state('error', 'The Board could not read the projects', message)); },
+    tick: window.PLAN_STEPPER.tick,
     render: show,
     same: show,
   });

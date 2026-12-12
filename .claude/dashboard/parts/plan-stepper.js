@@ -17,7 +17,7 @@
     const found = round ? round.findings : [];
     return { spend: spendOf(ctx, plan, ''), decided: D.decidedOf(dec, D.revisitOf(plan)), decisions: dec.length, version: v ? v.name : '', pins: pins.length,
       review: reviewText(review, plan.saved), findings: found.length, open: found.filter((f) => !window.PLAN_REVIEW.dispOf(f)).length, held: window.PLAN_FILE.filingOf(plan, b.list.length).filing?.state === 'done',
-      issues: b.refused ? null : b.list.length };
+      kind: plan.live?.kind, issues: b.refused ? null : b.list.length };
   }
   function reviewText({ round, bad, left }, saved) {
     if (bad || left) return 'Unreadable';
@@ -126,6 +126,31 @@
     ctx.focusQuiet(dialog.querySelector('#' + (['plan-close', 'plan-cancel'].includes(was) ? was : 'plan-confirm')));
     return true;
   }
+  function tick(el, ctx) {
+    const time = el.querySelector('#plan-elapsed'), output = el.querySelector('#plan-output-age');
+    if (time) time.textContent = CT().planRunTime(ctx.now(), Date.parse(time.dateTime));
+    if (output) output.textContent = CT().planRunTime(ctx.now(), Date.parse(output.dateTime), true);
+  }
+  function progress(h, ctx, live) {
+    const line = h('span', 'plan-bar-what', CT().planRunLabel(live));
+    const start = ctx.parse(live.startedAt);
+    if (start !== null) {
+      const time = h('time');
+      time.id = 'plan-elapsed'; time.dateTime = live.startedAt;
+      line.append(` · started ${ctx.stamp(start, { seconds: true })} · `, time);
+    }
+    if (live.alive) {
+      line.append(' · process alive');
+      if (ctx.parse(live.lastOutputAt) !== null) {
+        const output = h('time');
+        output.id = 'plan-output-age'; output.dateTime = live.lastOutputAt;
+        line.append(', last output ', output);
+      }
+    }
+    if (Number.isFinite(live.usd)) line.append(` · ${ctx.money(live.usd)} so far`);
+    tick(line, ctx);
+    return line;
+  }
   function bar(h, ctx, dr, plan, repo, api) {
     const box = h('div', 'plan-bar');
     box.id = 'plan-bar';
@@ -145,7 +170,8 @@
     if (CT().planCheckReview(plan)) box.append(button(h, 'Check reviewers', 'btn', 'plan-check-reviewers', false, () => api.pick(4)));
     CT().planStops(plan).forEach((s) => {
       const row = h('div', 'plan-bar-row plan-bar-run');
-      row.append(ctx.chip('running', 'info'), h('span', 'plan-bar-what', `Plan ${plan.id}, ${s.what}, is running.`),
+      const live = plan.live, match = live && live.run === (live.kind === 'review' ? s.body.round : s.body.run);
+      row.append(ctx.chip('running', 'info'), match ? progress(h, ctx, live) : h('span', 'plan-bar-what', `Plan ${plan.id}, ${s.what}, is running.`),
         button(h, s.word, 'btn', s.id, dr.busy, () => armOn('stop', plan, `Stop plan ${plan.id}, ${s.what}`, s.body)));
       box.append(row);
     });
@@ -154,8 +180,9 @@
       row.append(ctx.chip(dr.note.word, dr.note.tone), ctx.text.fill(h('span', 'plan-bar-what'), dr.note.text, '', new Set(), 'why'));
       box.append(row);
     }
+    if (api.inFlight(plan)) window.PLAN_LIST.lockRun(box);
     box.hidden = !box.childElementCount;
     return box;
   }
-  window.PLAN_STEPPER = { sections, bar, showConfirmation, countsOf, el, nameOf, titleOf, spendOf, nav, missing, chatText, reviewText };
+  window.PLAN_STEPPER = { sections, bar, tick, showConfirmation, countsOf, el, nameOf, titleOf, spendOf, nav, missing, chatText, reviewText };
 })();

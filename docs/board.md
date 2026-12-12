@@ -793,6 +793,11 @@ list again, and then they show the new plan on the **Decisions** stage. Click **
 Click it to read the original brief. At the cap, **New plan** opens the project's draft.
 After a review fails or stops, **Check reviewers** opens the review seats.
 
+The running bar tells you what the run makes, when it started and how long it has run. The time
+updates each second. For a live process, the bar shows when it last wrote output and
+the cost so far if known. The stage shows **running**. You can change stages while you wait.
+During a mockup run, the Mockup stage says “The mockup is being created. It shows here when the run ends.”
+
 **Retry last turn** runs an unanswered turn again on the same plan. You pay for the new run.
 **Stop run** stops the planner. **Stop review** stops the review round. Both can run at the same time.
 You still pay for work already done. Only an admin can start, retry or stop a run.
