@@ -490,6 +490,10 @@ session left, or names a file that is no longer in the worktree.
 A main-red fix card runs its cases on main one time before its build session. A case that fails that run keeps the
 card going. When every case passes that run, the card ends as `closed` with no session.
 
+The brief lists the cases that failed on main. The engine proves the fix by each case's name: keep the name of
+each case as it is here, and do not remove a case or fold it into an other one. A case whose name is not in the
+run with your change blocks this card.
+
 After the build, the card runs each case on main with its change. A case passes when the run prints a pass line for
 it: `ok <case>`, or the `ok <n> - <case>` line of a TAP report, as a Node test file prints. A case that is a whole file
 also passes when the file passes, and so does any case when the test runner keeps no log of its own. A case of an
