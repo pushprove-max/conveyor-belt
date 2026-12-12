@@ -719,7 +719,8 @@ conversation, picks, mockups, pins, planner and cap. It starts at $0. Drafts, re
 the original. You can change a pick in the copy without changing the original.
 
 Search by name or id. **Last changed** puts recent changes first. Choose **Newest** for creation order or
-**Name** for alphabetical order. The counts cover the whole project. **All** leaves out **Trash**.
+**Name** for alphabetical order. The counts appear when the list first loads and cover the whole project.
+**All** leaves out **Trash**.
 Choose **Needs you** for unfinished choices, **Running** for work in progress, **Ready** for plans to
 check with **Preflight**, or **Filed** for plans with filed issues. If nothing matches, **Clear filters**
 clears the search and shows all active plans.
@@ -890,7 +891,8 @@ change of a pin or a box, the Board keeps the pins on the build host (`conveyor.
 again, also after a reload or in another browser, the lab shows them. If the build host refuses them, the stage tells
 you why, and the Board sends them again at your next change. Until then, the lab keeps your pins. When another tab
 keeps other pins on the host, the lab adds them to yours and **Undo** goes away, so your next change does not remove
-them. While a reply or a pin's text is open, or in the second before the lab sends a change, the lab shows the other
+them. If the lab gives your selected pin a new number, the highlight stays on your pin.
+While a reply or a pin's text is open, or in the second before the lab sends a change, the lab shows the other
 tab's pins only when you close it, change a pin, or the lab sends your pins. Then the lab adds those pins to your
 pins and **Undo** goes away. If you click **Undo** then, the lab shows those pins and changes nothing else. But if you
 click **Undo** before the Board kept your last change, it cancels that change, adds the other tab's pins to yours and

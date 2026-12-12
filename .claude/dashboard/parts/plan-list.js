@@ -35,7 +35,7 @@
     project.addEventListener('change', () => view.choose(project.value));
     return project;
   }
-  function filters(h, api, state, counts, paint) {
+  function filters(h, api, state, counts, showCounts, paint) {
     const controls = h('div', 'plan-filters'), fields = h('div', 'plan-search'), search = h('input', 'field');
     search.id = 'plan-query';
     search.type = 'search';
@@ -52,7 +52,7 @@
     group.setAttribute('aria-label', 'Plan status');
     for (const [name, count] of Object.entries(counts)) {
       const active = state.filter === name;
-      const b = api.button(h, `${name} ${count}`, active ? 'active' : '', `plan-filter-${name.replace(' ', '-')}`, false,
+      const b = api.button(h, showCounts ? `${name} ${count}` : name, active ? 'active' : '', `plan-filter-${name.replace(' ', '-')}`, false,
         () => { state.filter = name; paint(); });
       b.setAttribute('aria-pressed', String(active));
       group.append(b);
@@ -97,7 +97,7 @@
       status.setAttribute('role', 'status');
       box.append(status);
     }
-    box.append(head, filters(h, api, state, counts, paint));
+    box.append(head, filters(h, api, state, counts, Boolean(r.list), paint));
     if (draft.missing) box.append(h('p', 'plan-list-status', `Plan ${draft.missing} is no longer available. Your draft stays with that plan.`));
     if (r.failed || r.readOnly || !r.list) {
       const status = h('div', 'plan-list-status');

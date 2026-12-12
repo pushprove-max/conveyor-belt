@@ -139,7 +139,7 @@
     if (at >= 0) { put.known = put.known.slice(at); return; }
     put.known = [text];
     const undone = (m) => { const u = st.undid.get(m.id); return !!u && u.to === canon([m]) && (u.made <= put.kept || put.lost.has(u.made)); };
-    const pins = put.fail || mine ? merge(base, st.pins, host, st.seq, undone) : host;
+    const pins = put.fail || mine ? merge(base, st, host, undone) : host;
     Object.assign(st, { pins, seq: Math.max(st.seq, ...pins.map((p) => p.num)), undo: null });
     if (!pins.some((p) => p.id === st.active)) st.active = '';
     sayDropped(st, old, base, host);
@@ -216,7 +216,8 @@
   // gives way there too, and hostPins() keeps the text it held in st.dropped (lostSaid()). A pin Undo put back of a change the host refused or was never sent (also one sent offline, or
   // only in a lost PUT sent after the Undo), and a pin changed again after Undo, are changes of mine as any other. Bug:
   // with each change up to a lost PUT's number counted as taken, the merge dropped a reply the host never got.
-  function merge(base, mine, theirs, seq, undone) {
+  function merge(base, st, theirs, undone) {
+    const { pins: mine, seq } = st;
     const key = (p) => canon([p]), was = new Map(base.map((p) => [p.id, key(p)])), ours = new Map(mine.map((p) => [p.id, p]));
     const out = [], host = new Map(theirs.map((p) => [p.id, p]));
     theirs.forEach((t) => {
@@ -228,7 +229,12 @@
       const b = was.get(m.id), t = host.get(m.id);
       if (key(m) === b || (b !== undefined && undone(m))) return;  // not changed here, or Undo of a change the host took
       if (!t) out.push(m);  // added here, or changed here and deleted there
-      else if (key(t) !== b && key(t) !== key(m)) { next += 1; out.push(Object.assign({}, m, { num: next, id: `pin-${next}` })); }
+      else if (key(t) !== b && key(t) !== key(m)) {
+        next += 1;
+        const id = `pin-${next}`;
+        out.push({ ...m, num: next, id });
+        if (st.active === m.id) st.active = id;
+      }
     });
     return out;
   }

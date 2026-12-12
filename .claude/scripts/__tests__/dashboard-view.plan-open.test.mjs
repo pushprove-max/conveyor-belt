@@ -303,6 +303,8 @@ test('Retry list reads rows again after failure, never reporting an empty projec
   w.plansReply = () => ({ ok: false, status: 503, text: async () => 'unavailable' });
   deliver(w, full());
   assert.match($(w, '.plan-resume').textContent, /Reading plans…/);
+  const all = () => $(w, '#plan-filter-All').textContent;
+  assert.equal(all(), 'All', 'a pending first read showed a false zero');
   await settle(); await settle();
   const failed = () => {
     assert.match($(w, '.plan-resume').textContent, /Could not read plans/);
@@ -310,6 +312,7 @@ test('Retry list reads rows again after failure, never reporting an empty projec
     assert.ok($(w, '#plan-new').disabled);
   };
   failed();
+  assert.equal(all(), 'All', 'a failed first read showed a false zero');
   w.plansReply = reply([PLAN]);
   $(w, '#plan-retry').click();
   await settle(); await settle();
@@ -318,6 +321,7 @@ test('Retry list reads rows again after failure, never reporting an empty projec
   w.plansReply = reply(null);
   advance(w, 30000); await settle(); await settle();
   failed();
+  assert.equal(all(), 'All 1', 'a failed refresh keeps the last known count');
   assert.ok($(w, `#plan-resume-${PLAN.id}`));
   w.plansReply = () => ({ ...reply([DECIDED])(), headers: new Map([['X-Plan-Access', 'read']]) });
   $(w, '#plan-retry').click();

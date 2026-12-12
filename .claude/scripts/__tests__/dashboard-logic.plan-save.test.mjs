@@ -190,7 +190,9 @@ test('mockup lab: pins the host refused stay when a newer plan list is read', as
 test('mockup lab: after a refused save, a pin another tab saved is kept, and no Undo goes back past it', async () => {
   const { host, dr, st } = await refused();
   const theirs = Object.assign(pin(200), { note: 'Tab B' });
+  st.active = 'pin-200';
   MK.stateOf(dr, readAt(host.concat(theirs), st.put.ended + 1));  // tab B saved its pin 200; tab A reads it
+  assert.equal(st.active, 'pin-202', 'the highlight follows the renumbered pin instead of jumping to tab B');
   assert.equal(st.undo, null, 'an Undo back to the list before tab B\'s pin would PUT that pin away');
   assert.equal(st.pins.find((p) => p.id === 'pin-200').note, 'Tab B', 'tab B\'s pin 200 is in the list tab A sends next');
   assert.deepEqual(Array.from(st.pins.filter((p) => p.note !== 'Tab B').slice(199), (p) => [p.num, p.note]),[[202, 'Note 200'], [201, 'Note 201']],
