@@ -856,7 +856,11 @@ says that nothing is asked of you. When the push goes through after such a wake,
 answer a picker in that turn, the reply answers you, and these limits do not apply to it. But while a wake names a
 blocked card as `not yet reported`, or names it in its own first wake (`<project>: <card> is blocked since <time>:
 <why>`), the Foreman cannot end its turn until it takes a step on that card: it logs an act
-for it with `auto act`, it asks you about it, or the card moves (retried, shut or landed). The same holds on a turn
+for it with `auto act`, you answer a question about it, or the card moves (retried, shut or landed).
+If you cancel the picker, the wake stays pending. In a terminal, the Foreman checks the saved state and the reply
+before it shows you the answer. It can correct the state once and the reply once. If a card still needs a step or
+a plugin problem still needs an issue, it can try again, up to three corrections in all. Then it pauses and tells
+you what still needs attention. The same rule for blocked cards holds on a turn
 that you open, while `foreman status` names a card `not yet reported`, also when the build host is down and the
 status shows the last snapshot. A `retry` of the card counts as a step also when its health does not read and the
 last snapshot still shows it blocked. When the build host is down but the build host made the last snapshot after the wake and
@@ -1039,7 +1043,9 @@ asks the host about the record over ssh. Open decisions for that record come fro
   and each `auto decide` of the Foreman sends them again. When the items of `owner-way.md` change, the end of the
   Foreman's next turn sends them to the host. This also occurs while auto is off, because the watcher on the host
   holds a card for `review-retry` by the items it got last ([Standing yes](#standing-yes)). If the host does not get
-  them, the Foreman tells you, because the engine and the watcher there decide by the items they got last. The end of each later turn sends them again. When the Foreman session starts again, it reads that log and
+  them, the Foreman tells you, because the engine and the watcher there decide by the items they got last.
+  The Foreman tries again at each stop. If the host stays offline, you can still get the corrected reply.
+  When the Foreman session starts again, it reads that log and
   tells you what the engine decided. What `auto.reserved` and `owner-way.md` hold, and anything against one of your
   rulings, still wait for you.
 - `owner-way.md`: a project can keep a written profile of how its owner decides. Make it from the ruling log, and put

@@ -55,6 +55,9 @@ class Turn(unittest.TestCase):
         self.addCleanup(holder.__exit__, None, None, None)
         self.driver.events = json.loads
         self.reader = mock.Mock(return_value=None)
+        send = mock.patch.object(history.stop, "_run", return_value=(0, ""))
+        self.send = send.start()
+        self.addCleanup(send.stop)
         self.err = io.StringIO()
         patch = mock.patch("sys.stderr", self.err)
         patch.start()
@@ -103,12 +106,30 @@ class Turn(unittest.TestCase):
         self.reader.assert_not_called()
 
     def test_reply_needs_stop_checks(self):
-        """A terminal reply must repair the same unfinished work Claude's Stop hook refuses."""
-        answers = [event('{"reply":"I haven\'t filed it."}'), event('{"reply":"Done."}')]
+        """An offline host must neither excuse unfinished work nor hold the corrected reply."""
+        self.send.return_value = (1, "build.example.com offline")
+        unfinished = event('{"reply":"I haven\'t filed it."}')
+        answers = [unfinished, unfinished, event('{"reply":"Done."}')]
         with mock.patch.object(step, "_run", side_effect=[json.dumps([a]) for a in answers]) as run:
-            step.turn(self.driver, "go", self.reader)
+            self.assertEqual(step.turn(self.driver, "go", self.reader), "a-1")
+        self.assertEqual(self.send.call_count, 3)
         self.assertIn("Unfinished work", run.call_args.args[-1])
         self.reader.assert_called_once_with({"reply": "Done."})
+
+    def test_stop_retries_profile_and_rechecks_work(self):
+        """A failed send must reach the CLI, and the reply repair must not excuse unfinished work."""
+        self.send.side_effect = [(1, "build.example.com offline"), (0, ""), (0, "")]
+        reply = json.dumps([event('{"reply":{"text":"I haven\'t filed it."}}')])
+        with mock.patch.object(step, "_run", return_value=reply) as paid:
+            self.assertIsNone(step.turn(self.driver, "go", self.reader))
+        self.assertIn("build.example.com offline", paid.call_args_list[1].args[-1])
+        self.assertIn("build.example.com offline", self.err.getvalue())
+        self.assertIn("Unfinished work", paid.call_args_list[2].args[-1])
+        self.assertNotIn("I haven't filed it", self.err.getvalue())
+        self.assertEqual(self.send.call_count, 3)
+        self.reader.assert_not_called()
+        self.assertIn("pending", self.err.getvalue())
+        self.assertFalse(Path(common.FD, "reply-mark").exists())
 
     def test_damaged_result_blocks_dispatch(self):
         """A result for another call must not make a pending write look safe to repeat."""
@@ -143,9 +164,9 @@ class Turn(unittest.TestCase):
         Path(common.CONVEYOR_MAIN).mkdir()
         Path(common.CONVEYOR_MAIN, "plan.md").write_text("private tool output")
         answers = [event('{"read":{"root":"project","path":"plan.md","offset":0,"length":32}}'),
-                   event(json.dumps({"reply": "x" * 1500})), event(EDIT), event()]
+                   event(json.dumps({"reply": "x" * 1500})), event(EDIT), event(), event()]
         with mock.patch.object(step, "_run", side_effect=[json.dumps([a]) for a in answers]) as run, \
-                mock.patch.object(files, "edit", return_value=None):
+                mock.patch.object(files, "edit", return_value="receipt"):
             with mock.patch.object(history, "LIMIT", 1024):
                 with mock.patch.object(picker, "owner"):
                     step.turn(self.driver, "private input", self.reader, owner="Read plan.md")
@@ -153,13 +174,15 @@ class Turn(unittest.TestCase):
                 self.assertNotIn("private", common._read(path))
                 step.turn(self.driver, "next", self.reader)
             rows = list(map(json.loads, common._read(path).splitlines()))
-            self.assertEqual([r["seq"] for r in rows], [2, 4, 5, 6, 7, 8])
+            self.assertEqual([r["seq"] for r in rows], [2, 4, 5, 6, 7, 8, 9])
+            # An edit receipt cannot close the turn before a checked reply.
+            self.assertEqual([r["kind"] for r in rows[-3:]], ["result", "reply", "accepted"])
             self.assertIn("plan.md", str(rows[0]))
             with mock.patch.object(history, "LIMIT", 1), self.assertRaisesRegex(step.Pause, "turns.jsonl"):
                 step.turn(self.driver, "full", self.reader)
             step.turn(self.driver, "next", self.reader)
-            self.assertEqual(run.call_count, 4)
-            self.assertEqual(json.loads(common._read(path).splitlines()[-1])["turn"], 9)
+            self.assertEqual(run.call_count, 5)
+            self.assertEqual(json.loads(common._read(path).splitlines()[-1])["turn"], 10)
 
     def test_retry_after_result(self):
         """A repeated step and a lost connection after a result must not dispatch the write again."""
@@ -893,8 +916,9 @@ class Turn(unittest.TestCase):
         def act(request):
             self.assertEqual(request, json.loads(EDIT)["edit"])
             self.assertFalse(common_claim._free(common.FD + "/claim.lock", 0))
+            return "receipt"
 
-        with mock.patch.object(step, "_run", return_value=json.dumps([event(EDIT)])), \
+        with mock.patch.object(step, "_run", side_effect=[json.dumps([event(EDIT)]), json.dumps([event()])]), \
                 mock.patch.object(files, "edit", side_effect=act):
             self.assertEqual(step.turn(self.driver, "prompt", self.reader), "a-1")
         self.assertTrue(common_claim._free(common.FD + "/claim.lock", 0))

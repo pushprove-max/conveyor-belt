@@ -75,25 +75,26 @@ def folder_alias():
     return {f: own[0][0]}
 
 
-def wake_left(turn, w, repos, alias=None):
-    """The "not yet reported" lines of the wake (last-wake.txt) of a turn the wake opens, of the projects repos (alias:
-    wake_lines)."""
-    if not w or not turn["meta"] or w not in turn["opening"]:
-        return []
-    out = []
-    for line, _ in wake_lines(repos, alias):
-        out += [line] if line not in out else []
-    return out
+def wake_data(turn):
+    """A later wake can replace last-wake.txt while a terminal turn is still open."""
+    if "waked" in turn:
+        return turn["opening"], turn["waked"]
+    path = common.FD + "/last-wake.txt"
+    try:
+        waked = os.stat(path).st_mtime
+    except OSError:
+        waked = None
+    return common._read(path), waked
 
 
-def wake_lines(repos, alias=None):
-    """Each "not yet reported" line of last-wake.txt of the projects repos, in order, with the block time its first
+def wake_lines(text, repos, alias=None):
+    """Each "not yet reported" line of the wake of the projects repos, in order, with the block time its first
     wake gives it ("<repo>: <ref> is blocked since <time>: <why>", a time of the full form "YYYY-MM-DDTHH:MM:SSZ" that
     epoch() reads), or "" when the line gives none (watch-conveyor.sh unreported's) or gives it in another form. A line
     under a name of alias (folder_alias) whose record is in repos is given under that record's name."""
     out, cut = [], " is blocked since "
     alias = {k: v for k, v in (alias or {}).items() if v in repos}
-    for x in common._read(common.FD + "/last-wake.txt").split("\n"):
+    for x in text.split("\n"):
         r = line_repo(x, [*repos, *alias])
         n = len(r) + 2 if r is not None else 0
         line, t = (x if r is not None and re.fullmatch(r"not yet reported: blocked .+", x[n:]) else ""), ""
@@ -201,10 +202,9 @@ def automode(path):
 
 class Cards:
     """What the stop reads, once each, to judge the cards: the turn, health now, this Foreman's ruling log, the
-    record's slug, its host's acts and its auto log's lines; repos are the projects this Foreman watches (mine), alias
-    the folder name read as its record (folder_alias)."""
+    record's slug, its host's acts and its auto log's lines; repos are the projects this Foreman watches (mine)."""
 
-    def __init__(self, turn, now, repos, alias=None):
+    def __init__(self, turn, now, repos, lines, waked):
         self.turn, self.now, self.repos = turn, now, repos
         log = common._read(common.FD + "/rulings.jsonl")
         # This Foreman's own ruling log: rows of an act, {utc, answer}; and its owner's live rulings, {utc, answer: the
@@ -215,15 +215,14 @@ class Cards:
         self.own = [{"utc": v.get("utc"), "answer": v["question"]} for v in map(_json, log.split("\n"))
                     if isinstance(v, dict) and v.get("source") == "ask" and not truth(v.get("void"))
                     and isinstance(v.get("answer"), str) and v["answer"] and isinstance(v.get("question"), str)]
-        wake = common.FD + "/last-wake.txt"
         # The wake's time, as a ruling row's utc: the time an act counts from when neither health nor the line's first
         # wake (self.ws below) gives a block time.
-        self.wt = todate(int(os.stat(wake).st_mtime)) if os.path.exists(wake) else ""
+        self.wt = todate(int(waked)) if waked is not None else ""
         # The block time each line of the wake gives (wake_lines), read before the wake's time: a waiter delivers a
         # wake after the card blocked, and a step taken between the two is a step on it (issue 2712 review). A line the
         # wake holds twice takes the later time, and none when a copy of it gives none.
         ws = {}
-        for line, t in wake_lines(repos, alias):
+        for line, t in lines:
             ws.setdefault(line, []).append(t)
         self.ws = {k: max(v) if all(v) else "" for k, v in ws.items()}
         self.slug, self.hostacts, self.hostwait, self.hostretried = {}, {}, {}, {}
@@ -328,7 +327,11 @@ def unreported(turn, w):
     """The refusal of a stop that leaves a card not yet reported, "" when none is left."""
     repos = [r for r, _ in common.mine(quiet=True) or []]
     alias = folder_alias() if repos else {}
-    left, now = wake_left(turn, w, repos, alias), None
+    text, waked = wake_data(turn)
+    lines = wake_lines(text, repos, alias)
+    opened = w and turn["meta"] and w in turn["opening"]
+    left = list(dict.fromkeys(line for line, _ in lines)) if opened else []
+    now = None
     # A released-but-held part (relheld.py) is cleared by this turn's question that names its card id, or, for a part
     # filed as GitHub issue n, n with its project or repository: a bare #n is another project's issue too. Its release
     # or the owner's new hold takes it off the list itself.
@@ -349,17 +352,13 @@ def unreported(turn, w):
     # time): the card had blocked by then, so a
     # snapshot that no longer holds it shows it moved (a retry in another session). One read before the wake can
     # predate the block, so its lack of the card says nothing, also when a slow status saved it after the wake.
-    try:
-        waked = os.stat(common.FD + "/last-wake.txt").st_mtime
-    except OSError:
-        waked = None
     after = common.keptblocked(now, lrepos, after=waked) if waked is not None else {}
     try:
         known = {*repos, *(r for r, _ in common.records(quiet=True) or [])}
         left = [x for x in left if not common_wake.fresh_gone(x, {**after, **now}, known=known)]
     except JqError:
         pass
-    cards, kept = Cards(turn, now, repos, alias),common.keptblocked(now, lrepos)
+    cards, kept = Cards(turn, now, repos, lines, waked), common.keptblocked(now, lrepos)
     keep = [x for x in left if not cards.cleared(x, kept)]
     kb = "; ".join(x for x in keep if ": not yet reported: blocked " in x)
     ka = "; ".join(x for x in keep if ": not yet reported: asks " in x)

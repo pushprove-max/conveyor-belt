@@ -22,6 +22,9 @@ class Base(unittest.TestCase):
         env = mock.patch.dict(os.environ)
         env.start()
         self.addCleanup(env.stop)
+        send = mock.patch("pylib.foreman.stop._run", return_value=(0, ""))
+        send.start()
+        self.addCleanup(send.stop)
         for k in ("CONVEYOR_FOREMAN_ASK", "CONVEYOR_REVIEWRETRY", "CONVEYOR_FOREMAN_LOCK_WAIT", "CONVEYOR_FOREMAN_DIR", "CONVEYOR_FOREMAN_FILED"):
             os.environ.pop(k, None)
         common.HOSTF = self.t + "/host.json"

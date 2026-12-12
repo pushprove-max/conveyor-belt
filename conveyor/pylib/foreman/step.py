@@ -18,6 +18,7 @@ MAX_BYTES = 4_194_304
 MAX_STEPS = 32
 INSTRUCTION = """Return one JSON object with one key. Use read for information, edit for a change,
 act for an owner action, note for a blocked card, ask for a question or reply for the final answer. Do not run commands.
+reply takes an object with one nonempty string field, text.
 note takes card (ID), ask (true only while waiting for the owner's answer), text (current action or question).
 Follow the waiting, blocked-push and follow-up procedures. Diagnose before retrying. Never run the build.
 act takes project (one group member), verb, args (array), rulingId (null for reads and proposals).
@@ -186,7 +187,13 @@ def _dispatch(history, action_reader, request, confirmed, native):
 def _respond(history, reader, request, confirmed, expected):
     from . import picker
 
-    prompt = common.locked(_dispatch, history, reader, request, confirmed, expected)
+    try:
+        prompt = common.locked(_dispatch, history, reader, request, confirmed, expected)
+    except Pause as exc:
+        if "reply" not in request:
+            raise
+        print(f"Foreman paused: {exc} The work is pending.", file=sys.stderr)
+        return None
     if "act" in request and callable(prompt):
         return prompt()
     if isinstance(prompt, dict) and prompt.get("kind") == "ask":
@@ -234,6 +241,6 @@ def turn(driver, prompt, action_reader, expected=None, confirmed=None, *, rules=
             print("Foreman paused: could not confirm the holder. The work is pending.", file=sys.stderr)
             return None
         if prompt is None:
-            return expected
+            return expected if not history.active and history.last and not history.last["data"] else None
     print("Foreman paused at the step limit. The work is pending.", file=sys.stderr)
     return None

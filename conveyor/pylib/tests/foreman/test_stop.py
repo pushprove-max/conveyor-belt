@@ -4,6 +4,8 @@ unreported() (pylib/foreman/unreported.py) still holds when the build host does 
 when stop.py or unreported.py changes: PYTHONPATH=conveyor python3 -S -m unittest, or alone:
 python3 conveyor/pylib/tests/foreman/test_stop.py."""
 # unit: conveyor/pylib/foreman/stop.py
+# unit: conveyor/pylib/foreman/history.py
+# unit: conveyor/pylib/foreman/step.py
 # unit: conveyor/pylib/foreman/unreported.py
 # unit: conveyor/pylib/foreman/relheld.py
 # unit: conveyor/pylib/foreman/watch_conveyor.py
@@ -24,6 +26,9 @@ if CODE not in sys.path:
     sys.path.insert(0, CODE)
 common = importlib.import_module("pylib.foreman.common")
 stop = importlib.import_module("pylib.foreman.stop")
+step = importlib.import_module("pylib.foreman.step")
+picker = importlib.import_module("pylib.foreman.picker")
+claim = importlib.import_module("pylib.foreman.common_claim")
 unreported = importlib.import_module("pylib.foreman.unreported")
 relheld = importlib.import_module("pylib.foreman.relheld")
 HOSTREAD, FRESHWAITS = relheld.hostread, relheld.freshwaits  # the real readers, for a case whose setUp mocks them
@@ -180,6 +185,52 @@ class HostDown(unittest.TestCase):
         os.utime(self.t + "/conveyor-snapshot-acme.json", (t, t))
         return unreported.unreported(self.turn, WAKE)
 
+    def test_terminal_blocked_wake(self):
+        """Neither Idle nor a cancelled question clears the block. A matching logged act clears it on retry."""
+        os.utime(self.t + "/conveyor-snapshot-acme.json", (1796082900, 1796082900))
+        # The watcher's next message must not erase the block from this turn.
+        with open(self.t + "/last-wake.txt", "w", encoding="utf-8") as f:
+            f.write("A later wake")
+        driver, reader = mock.Mock(), mock.Mock(return_value=None)
+        ask = {"header": "Review", "question": "Retry acme #7?", "multiple": False,
+               "options": [{"label": "Retry", "description": "Run again"}, {"label": "Wait", "description": "Hold"}]}
+        decision = json.dumps({"question": ask["question"], "answeredAt": None, "id": "one", "askedAt": "today"})
+        idle = {"reply": {"text": "Idle"}}
+        requests = iter([idle, {"ask": ask}, idle, idle, idle, idle, idle, idle])
+
+        def events(_):
+            return [{"id": "one", "finished": True, "error": False, "text": json.dumps(next(requests))}]
+
+        driver.events = events
+        output, errors = io.StringIO(), io.StringIO()
+        with mock.patch.object(common, "holds", return_value=True), \
+                mock.patch.object(picker.run, "MAIN", self.t), \
+                mock.patch.object(claim, "terminal_sid", "fm-codex-" + "a" * 32), \
+                mock.patch.object(stop, "_run", return_value=(0, "")), mock.patch.object(step, "_run") as paid, \
+                mock.patch.object(picker, "_input", return_value=None), \
+                mock.patch.object(picker, "_call", side_effect=["", decision, ""]), \
+                mock.patch("sys.stdout", output), mock.patch("sys.stderr", errors):
+            self.assertIsNone(step.turn(driver, WAKE, reader, wake=WAKE))
+            self.assertIn(LINE, paid.call_args.args[-1])
+            self.assertIsNone(step.turn(driver, WAKE, reader, wake=WAKE))
+            self.assertEqual(paid.call_count, 6)
+            self.assertIn("pending", errors.getvalue())
+            reader.assert_not_called()
+            self.assertNotIn("Idle", output.getvalue())
+
+            def record(*args):
+                if LINE in args[-1]:
+                    with open(self.t + "/rulings.jsonl", "w", encoding="utf-8") as f:
+                        f.write(json.dumps({"source": "standing", "answer": "retried acme #7",
+                                            "utc": "2026-12-01T00:01:00Z"}))
+
+            paid.side_effect = record
+            self.assertEqual(step.turn(driver, WAKE, reader, wake=WAKE), "one")
+        reader.assert_called_once_with(idle)
+        self.assertEqual(output.getvalue().splitlines().count("Idle"), 1)
+        rows = map(json.loads, common._read(self.t + "/turns.jsonl").splitlines())
+        self.assertEqual(sum(r["kind"] == "accepted" and not r["data"] for r in rows), 1)
+
     def test_a_snapshot_saved_after_the_wake_without_the_card_lets_the_stop_pass(self):
         # Bug caught (stop.sh:275 finding): the wake's line was kept while the host was down, though a snapshot saved
         # after the wake no longer held the card, so the hook refused "Idle" until the host read again.
@@ -245,7 +296,7 @@ class HostDown(unittest.TestCase):
                       self.stop_reason("Alpha: Work", "", waked=False))
 
     def test_a_blocked_wake_from_a_checkout_with_a_colon_is_held(self):
-        # Bug caught (review finding): wake_lines() and wake_left() read the project only up to its first ": ", so the
+        # Bug caught (review finding): wake_lines() read the project only up to its first ": ", so the
         # wake's line of the checkout "Alpha: Work" was read as Alpha's, left out, and Stop let "Idle" pass.
         self.assertIn("Alpha: Work: not yet reported: blocked #7",
                       self.stop_reason("Alpha: Work", "#7 is blocked since 2026-12-01T00:00:00Z: tests failed"))

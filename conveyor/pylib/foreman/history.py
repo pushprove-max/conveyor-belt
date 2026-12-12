@@ -86,7 +86,7 @@ def _valid(kind, data):
                 and type(data["size"]) is int and data["size"] >= 0 and type(data["utc"]) is int and data["utc"] > 0)
     if kind in ("read", "wake", "pick", "reply"):
         return data.keys() == {"text"} and isinstance(data["text"], str) and not SECRET.search(data["text"])
-    return False
+    return kind == "correction" and data.keys() == {"check"} and data["check"] in ("state", "reply", "duty")
 
 
 class Repair(Exception):
@@ -343,8 +343,34 @@ class History:
         else:
             self._put("wake", {"text": wake})
 
-    def block(self, reason):
-        raise Repair(reason)
+    def block(self, reason, check="duty"):
+        raise Repair(check, reason)
+
+    def _stop(self, text):
+        opening = self.active[0]
+        wake = opening["data"]["text"] if opening["kind"] == "wake" else ""
+        # The history reader pairs each successful pick with the preceding ask by call and decision ID.
+        asks = [json.dumps(self.active[i - 1]["data"]["ask"]) for i, row in enumerate(self.active)
+                if row["kind"] == "pick" and "call" in row["data"]]
+        turn = {"uuid": None, "opening": wake, "meta": bool(wake), "owner": bool(asks),
+                "asks": asks, "reply": text}
+        if wake:
+            turn["waked"] = opening["utc"]
+        previous = [r["data"]["check"] for r in self.active if r["kind"] == "correction"]
+        check, reason = "state", stop.state_reason(state_corrected="state" in previous)
+        try:
+            stop.check_reply(self, turn, wake)
+        except Repair as exc:
+            if not reason:
+                check, reason = exc.args
+        if not reason:
+            return None
+        if len(previous) >= 3 or check != "duty" and check in previous:
+            raise step.Pause({"state": "Check state.md and the profile send.",
+                              "reply": "The reply still reports progress or unfinished work.",
+                              "duty": "Check for unreported cards or unfiled plugin problems."}[check])
+        self._put("correction", {"check": check})
+        return reason.replace("AskUserQuestion", "ask")
 
     def _edit(self, request):
         key = json.dumps(request, sort_keys=True)
@@ -375,21 +401,16 @@ class History:
                 raise step.Pause("Remove credentials from the note.")
             return note.dispatch(value)
         if name == "edit":
-            prompt = self._edit(request)
-        else:
-            text = value if isinstance(value, str) else json.dumps(value)
-            if name == "reply":
-                opening = self.active[0]
-                wake = opening["data"]["text"] if opening["kind"] == "wake" else ""
-                turn = {"uuid": str(self.turn), "opening": wake, "meta": bool(wake),
-                        "owner": any(r["kind"] == "pick" for r in self.active),
-                        "asks": [json.dumps(r["data"]["ask"]) for r in self.active if r["kind"] == "ask"], "reply": text}
-                try:
-                    stop.check_reply(self, turn, wake)
-                except Repair as exc:
-                    return str(exc)
-            self._put(name, {"text": text})
-            prompt = reader(request)
+            return self._edit(request)
+        text = value["text"] if isinstance(value, dict) and value.keys() == {"text"} else value
+        if not isinstance(text, str) or not text.strip() or SECRET.search(text):
+            raise step.Pause("Give a nonempty reply without credentials.")
+        correction = self._stop(text)
+        if correction:
+            return correction
+        self._put(name, {"text": text})
+        prompt = reader(request)
         if prompt is None:
             self._put("accepted", {})
+            print(text, flush=True)
         return prompt
