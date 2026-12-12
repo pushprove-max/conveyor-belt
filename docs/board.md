@@ -766,8 +766,10 @@ issue has the first paragraph of its body, and the brief of a report has its lin
 menu. The count below **What should change?** updates as you type. The limit is 20,000 characters including the source line.
 **← Saved plans** keeps your draft. **Discard draft** clears it. Both take you back to the filtered list.
 
-Pick the planner's CLI, model and effort from the lists on the host. When you change the model, the seat keeps
-its effort if the new model takes it.
+In **New plan**, chat and **Review plan**, pick the CLI, model and effort from the lists for that role on the
+**Models** page. The planner uses the builder's lists. The chat command `/model` uses the same lists.
+For Claude and Codex, you must pick a listed model. If the saved model leaves the list, the seat shows
+**Pick a model**. Choose a listed model before you start. The seat keeps its effort if the new model takes it.
 The **Planner** seat runs the plan. Beside its name, the seat shows the price of its model in dollars per 1M input and output
 tokens, as **Model prices** on the Rules tab gives it, for example `$5 / $25 per 1M`. A model with no price shows
 "No price (not listed)". A Claude planner uses the default login, or an account in the host file's `accounts`,

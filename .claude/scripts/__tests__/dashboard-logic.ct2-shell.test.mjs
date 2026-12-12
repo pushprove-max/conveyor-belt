@@ -86,26 +86,25 @@ test('PLAN_MOCKUP.savedOf: stage 3 opens before every pick only on a listed mock
 const ROLE = { agent: 'claude', model: 'claude-opus-5-5', effort: 'max', allowed: { claude: ['claude-opus-5-5'] }, missing: null,
   clis: { claude: { models: null, efforts: ['low', 'high', 'max'] }, codex: { models: ['gpt-6.1-sol'], efforts: ['minimal', 'low', 'high'] },
     opencode: { models: ['prov/m-2'], efforts: ['low', 'medium'] } } };
-// The Rules part's planModels: the models a plan runs on Claude and Codex (MODELS0), not the host's Codex list.
-const PM = { claude: ['claude-opus-5-5'], codex: ['gpt-6.2-sol'] };
 
 // Bug it catches: an effort the new CLI does not take kept (the host refuses the start), or a fallback that skips high.
 test('planSeatMove: an effort the new CLI lacks becomes high, else the last one it takes', () => {
   const seat = CT.planSeatOf(ROLE);
-  assert.deepEqual(plain(CT.planSeatMove(ROLE, seat, { cli: 'codex' }, PM)), { cli: 'codex', model: 'gpt-6.2-sol', effort: 'high', other: false });
-  assert.deepEqual(plain(CT.planSeatMove(ROLE, seat, { cli: 'opencode' }, PM)), { cli: 'opencode', model: 'prov/m-2', effort: 'medium', other: false });
+  assert.deepEqual(plain(CT.planSeatMove(ROLE, seat, { cli: 'codex' })), { cli: 'codex', model: 'gpt-6.1-sol', effort: 'high', other: false });
+  assert.deepEqual(plain(CT.planSeatMove(ROLE, seat, { cli: 'opencode' })), { cli: 'opencode', model: 'prov/m-2', effort: 'medium', other: false });
 });
 
-// Bug it catches: a Codex seat offered the host's or the pack's Codex models, which `plan start` refuses (planseat()
-// takes MODELS0's alone), and its MODELS0 models left out; or Other… offered for a CLI that takes no name typed in.
-test('planRoster: a Claude or Codex seat picks from planModels alone, and one off that list cannot start', () => {
-  const codex = CT.planRoster(ROLE, { cli: 'codex', model: 'gpt-6.2-sol' }, PM);
-  assert.deepEqual(plain([codex.models, codex.typed, codex.cannot]), [['gpt-6.2-sol'], false, null]);
-  const host = CT.planRoster(ROLE, { cli: 'codex', model: 'gpt-6.1-sol', other: true }, PM);
-  assert.deepEqual(plain([host.unlisted, host.other]), [true, false]);
-  assert.match(host.cannot, /a plan runs codex on gpt-6.2-sol, not gpt-6.1-sol/);
-  assert.match(CT.planRoster(ROLE, { cli: 'codex', model: 'gpt-6.2-sol' }, null).cannot, /names no codex models a plan runs on/);
-  assert.equal(CT.planRoster(ROLE, { cli: 'opencode' }, PM).typed, true, 'OpenCode takes a name typed in');
+test('planRoster: Claude and Codex cannot bypass the role list with Other or start on a stale model', () => {
+  for (const cli of ['claude', 'codex']) {
+    const planner = { cli, model: 'gone', other: true, effort: 'high' };
+    const ro = CT.planRoster(ROLE, planner);
+    assert.deepEqual(plain([ro.typed, ro.other, ro.unlisted]), [false, false, true]);
+    const listed = CT.roleModels(ROLE, cli, ROLE.clis[cli]);
+    assert.equal(CT.planStartBody({ brief: 'x', planner }, ROLE).error,
+      `The Planner cannot start: a plan runs ${cli} on ${listed.join(', ')}, not gone.`);
+  }
+  assert.match(CT.planRoster({ clis: ROLE.clis }, { cli: 'claude' }).cannot, /names no claude models a plan runs on/);
+  assert.equal(CT.planRoster(ROLE, { cli: 'opencode' }).typed, true, 'OpenCode takes a name typed in');
 });
 
 // Bug it catches: an OpenCode role in force as opencode:<provider>/<model> shown "(not listed)" beside the same model
@@ -114,7 +113,7 @@ test('planSeatOf: an OpenCode model in force is its roster\'s bare name', () => 
   const role = { ...ROLE, agent: 'opencode', model: 'opencode:prov/m-2', effort: 'low' };
   const seat = CT.planSeatOf(role);
   assert.equal(seat.model, 'prov/m-2');
-  assert.equal(CT.planRoster(role, seat, PM).unlisted, false);
+  assert.equal(CT.planRoster(role, seat).unlisted, false);
 });
 
 // Bug it catches: Resume plan offered on a plan whose last turn has its answer (`plan resume` refuses it) or on a live

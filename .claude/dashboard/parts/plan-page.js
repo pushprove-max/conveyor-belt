@@ -48,7 +48,6 @@
     const m = view && view.d && view.d.modelSettings, r = m && typeof m === 'object' ? m[SEATS.find(([s]) => s === key)[2]] : null;
     return r && typeof r === 'object' ? r : null;
   };
-  const planModels = () => (view && view.d ? view.d.planModels : null);  // the models a plan runs on Claude and Codex
   // Whether el shows the stepper of project repo now (not a wait, an error or another project's).
   const shows = (el, repo) => Boolean(el.firstChild && el.firstChild.dataset && el.firstChild.dataset.repo === repo);
   // The page drawn again, if it still shows project repo's stepper.
@@ -353,8 +352,11 @@
     const { repo } = view, dr = draftOf(repo), p = planOf(repo), why = turnCannot(p, dr);
     if (why) { say(repo, 'error', why); return paint(); }
     const s = dr.reseat[p.id], body = { message: text };
-    if (s) {
-      const got = CT().planSeatSent(s, roleOf('planner'), planModels(), 'Planner', 'send');
+    if (!s) {
+      const ro = CT().planRoster(roleOf('planner'), p);
+      if (!ro.typed && ro.cannot) { say(repo, 'error', `The Planner cannot start: ${ro.cannot}.`); return paint(); }
+    } else {
+      const got = CT().planSeatSent(s, roleOf('planner'), 'Planner', 'send');
       if (got.error) { say(repo, 'error', got.error); return paint(); }
       body.seat = got.seat;
     }
@@ -369,7 +371,7 @@
   // the host refuses stays in the field. A turn that cannot be sent (turnCannot()) keeps the
   // line typed and adds no line of yours (bug: the line went from the field to the chat, and was never sent).
   function chatSend(line, typed) {
-    const { repo } = view, dr = draftOf(repo), got = window.PLAN_CHAT.parse(line, roleOf('planner'), planModels());
+    const { repo } = view, dr = draftOf(repo), got = window.PLAN_CHAT.parse(line, roleOf('planner'));
     if (got.kind === 'none') return;
     const k = lineKey(planOf(repo));
     if (got.kind === 'turn') return turn(got.text, line.trim(), typed ? { k, line } : null);
@@ -723,24 +725,25 @@
   // null when the build machine names no models for that role. The Planner's and the Judge's seats are dr[key]; a
   // reviewer row's is its own (PLAN_REVIEW.seatsOf, parts/plan-review.js).
   function seatFor(holder, prop, role = prop) {
-    const r = roleOf(role), pm = planModels();
+    const r = roleOf(role);
     if (!r) return null;
-    if (!holder[prop]) holder[prop] = CT().planSeatMove(r, CT().planSeatOf(r), {}, pm);
-    return { seat: holder[prop], cannot: CT().planRoster(r, holder[prop], pm).cannot || '' };
+    if (!holder[prop]) holder[prop] = CT().planSeatMove(r, CT().planSeatOf(r), {});
+    return { seat: holder[prop], cannot: CT().planRoster(r, holder[prop]).cannot || '' };
   }
   // Review seats share the Planner menu and also accept typed models on CLIs that support them.
   function seatEl(h, ctx, dr, key, name, at = { holder: dr, prop: key, role: key }) {
-    const role = roleOf(at.role), box = h('div', 'plan-seat'), pm = planModels(), { holder, prop } = at;
+    const role = roleOf(at.role), box = h('div', 'plan-seat'), { holder, prop } = at;
     box.append(h('strong', 'plan-seat-name', name));
     if (!seatFor(holder, prop, at.role)) { box.append(h('span', 'board-from', 'The build machine names no models yet.')); return box; }
-    const seat = holder[prop], ro = CT().planRoster(role, seat, pm), on = seat.cli && ro.clis.includes(seat.cli);
-    const move = (change) => { holder[prop] = CT().planSeatMove(role, holder[prop], change, pm); dr.armed = null; dr.note = null; paint(); };
-    const opts = window.PLAN_START.modelOptions(ctx, view.repo, role, pm, ro.clis);
+    const seat = holder[prop], ro = CT().planRoster(role, seat), on = seat.cli && ro.clis.includes(seat.cli);
+    const move = (change) => { holder[prop] = CT().planSeatMove(role, holder[prop], change); dr.armed = null; dr.note = null; paint(); };
+    const opts = window.PLAN_START.modelOptions(ctx, view.repo, role, ro.clis);
     for (const cli of ro.clis) {
-      if (CT().planRoster(role, { cli }, pm).typed) opts.push([cli + ' ' + OTHER, cli + ' · Other…']);
+      if (CT().planRoster(role, { cli }).typed) opts.push([cli + ' ' + OTHER, cli + ' · Other…']);
     }
     const value = seat.cli + ' ' + (ro.other ? OTHER : CT().bareModel(seat.cli, seat.model));
-    if (!opts.some(([v]) => v === value)) opts.unshift([value, on ? seat.model + ' (not listed)' : seat.cli + ' (not installed)']);
+    if (ro.unlisted && !ro.typed && on) opts.unshift(['', 'Pick a model']);
+    else if (!opts.some(([v]) => v === value)) opts.unshift([value, on ? seat.model + ' (not listed)' : seat.cli + ' (not installed)']);
     const model = select(h, `plan-${key}-model`, `${name} CLI and model`, opts, value);
     model.addEventListener('change', () => {
       const [cli, m] = model.value.split(' ');
@@ -755,7 +758,7 @@
       f.addEventListener('input', () => { holder[prop] = Object.assign({}, holder[prop], { model: f.value }); edited(); });
       // Its change (the field left) keeps the seat as the menus would at once, and draws the page after a held press,
       // so a click that left the field (Start plan, say) lands on the control it went down on.
-      f.addEventListener('change', () => { holder[prop] = CT().planSeatMove(role, holder[prop], {}, pm); const { repo } = view; afterPress(() => redraw(repo)); });
+      f.addEventListener('change', () => { holder[prop] = CT().planSeatMove(role, holder[prop], {}); const { repo } = view; afterPress(() => redraw(repo)); });
       box.append(f);
     }
     const effort = select(h, `plan-${key}-effort`, `${name} effort`, ro.efforts.length ? ro.efforts.map((e) => [e, e]) : [['', 'No effort']], seat.effort);
@@ -784,11 +787,11 @@
       planner: plannerEl(h, ctx, dr, seatFor(dr, 'planner')?.seat) });
   }
   function plannerEl(h, ctx, dr, seat, id) {
-    return window.PLAN_START.plannerEl(h, ctx, dr, seat, id, { role: roleOf('planner'), pm: planModels(), view, select, paint });
+    return window.PLAN_START.plannerEl(h, ctx, dr, seat, id, { role: roleOf('planner'), view, select, paint });
   }
   // Start plan: a blank brief or an unnamed record is refused in the bar; else the new plan is armed.
   function start() {
-    const { repo } = view, dr = draftOf(repo), got = CT().planStartBody(dr, roleOf('planner'), planModels()), list = readOf(repo).list;
+    const { repo } = view, dr = draftOf(repo), got = CT().planStartBody(dr, roleOf('planner')), list = readOf(repo).list;
     if (got.error) { dr.armed = null; dr.note = { word: 'not started', tone: 'bad', text: got.error }; paint(); return; }
     const b = got.body;
     arm({ act: 'start', id: null, rev: CT().planRevOf(list, null), words: revWords(list, null), label: `Start a new plan on ${b.cli} · ${b.model} · ${b.effort}`, body: b });

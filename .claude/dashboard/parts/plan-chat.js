@@ -57,16 +57,16 @@
     walks[k] = { at: to === sent.length ? null : to, draft, shown };
     return shown;
   }
-  // /model's seat, from words (the line split at its spaces), the Planner's Rules role and planModels (the Rules
-  // part's), each word as typed: {seat}, or {error} for a CLI, model or effort the roster (CT_SHELL.planRoster) does
+  // /model's seat, from words (the line split at its spaces) and the Planner's Rules role,
+  // each word as typed: {seat}, or {error} for a CLI, model or effort the roster (CT_SHELL.planRoster) does
   // not list whole, or a seat that cannot start. No part of a word is matched, and nothing is put in for one.
-  function model(words, role, planModels) {
+  function model(words, role) {
     const CT = window.CT_SHELL;
     if (words.length !== 4) return { error: USAGE };
     if (!role) return { error: 'The build machine names no models yet.' };
-    const [, cli, m, effort] = words, clis = CT.planRoster(role, { cli }, planModels).clis;
+    const [, cli, m, effort] = words, clis = CT.planRoster(role, { cli }).clis;
     if (!clis.includes(cli)) return { error: `Unknown CLI "${cli}". The CLIs here: ${list(clis)}.` };
-    const ro = CT.planRoster(role, { cli, model: m }, planModels);
+    const ro = CT.planRoster(role, { cli, model: m });
     if (!ro.models.includes(m)) return { error: `Model "${m}" is not listed for ${cli}. Listed: ${list(ro.models)}.` };
     if (!ro.efforts.includes(effort)) return { error: `Effort "${effort}" is not one that ${m} takes. It takes: ${list(ro.efforts)}.` };
     if (ro.cannot) return { error: `The Planner cannot start: ${ro.cannot}.` };
@@ -87,7 +87,7 @@
   // What line asks for: {kind: 'none'} (blank), 'help', 'act' {act}, 'option' {id} (Option A to D), 'model' {seat},
   // 'decide' {how, id, reason} (/accept, /decline or /defer of finding id), 'turn' {text} (any other text, for the
   // planner), or 'error' {text} (a /model or disposition that is not whole, or a slash command not in the list).
-  function parse(line, role, planModels) {
+  function parse(line, role) {
     const t = typeof line === 'string' ? line.trim() : '', low = t.toLowerCase(), words = t.split(/\s+/);
     if (!t) return { kind: 'none' };
     if (low === '/help') return { kind: 'help' };
@@ -95,7 +95,7 @@
     const o = /^option ([a-d])$/i.exec(t);
     if (o) return { kind: 'option', id: o[1].toUpperCase() };
     if (words[0].toLowerCase() === '/model') {
-      const got = model(words, role, planModels);
+      const got = model(words, role);
       return got.error ? { kind: 'error', text: got.error } : { kind: 'model', seat: got.seat };
     }
     if (Object.hasOwn(DISPOSE, words[0].toLowerCase())) {
